@@ -1,0 +1,263 @@
+"""Fortell (https://fortell.finance) as an exchange: Phoenix perps on an evaluation or funded account.
+
+Copy to ~/.opentradingagents/adapters/fortell.py, then in the dashboard:
+Connect exchange -> Local adapter -> fortell, and paste your `fk_live_...` key as the API key.
+
+Symbols: opentradingagents symbols map to Fortell market ids by stripping the quote currency,
+so BTCUSDT -> PHOENIX-PERP-BTC and AAPL -> PHOENIX-PERP-AAPL.
+
+Sizes: Fortell trades whole LOTS worth `lotUsd` each, so quantities are rounded in USD
+notional, not in base units. `minOrderUsd` is one lot.
+
+ponytail: stdlib urllib, no SDK. Ledger comes from the connection ("challenge" = paper).
+"""
+import hashlib
+import json
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from typing import Dict, Optional
+
+from dashboard.adapters import AdapterError, BaseAdapter, NoFillError
+
+BASE = "https://api.fortell.finance/v1/agent"
+QUOTES = ("USDT", "USDC", "USD", "PERP")
+
+
+def market_id(symbol: str) -> str:
+    s = symbol.upper().replace("PHOENIX-PERP-", "")
+    for q in QUOTES:
+        if len(s) > len(q) and s.endswith(q):
+            s = s[: -len(q)]
+            break
+    return f"PHOENIX-PERP-{s}"
+
+
+def _num(row: Dict, *keys, default=None):
+    """First present numeric field: Fortell suffixes prices/amounts with Usd."""
+    for k in keys:
+        v = row.get(k)
+        if isinstance(v, (int, float)):
+            return float(v)
+        if isinstance(v, str):
+            try:
+                return float(v)
+            except ValueError:
+                pass
+    return default
+
+
+class Adapter(BaseAdapter):
+    label = "Fortell"
+
+    def __init__(self, connection: Dict, secret: Dict[str, str]):
+        super().__init__(connection, secret)
+        self.key = (secret.get("api_key") or secret.get("secret") or "").strip()
+        if not self.key:
+            raise AdapterError("Fortell needs your fk_live_... key in the API key field")
+        self.ledger = connection.get("ledger") or "challenge"
+        if self.ledger == "funded":
+            # funded orders are UNSIGNED builds the owner signs in their wallet (scope
+            # funded-build), so no unattended strategy can place them. Evaluation only.
+            raise AdapterError("Fortell funded accounts need you to sign each order in your "
+                               "wallet, so they cannot be traded automatically. Use the evaluation.")
+        self._markets: Dict[str, Dict] = {}
+        self._markets_at = 0.0
+
+    # ------------------------------------------------------------------ transport
+
+    def _call(self, method: str, path: str, params: Optional[Dict] = None, body: Optional[Dict] = None) -> Dict:
+        url = f"{BASE}{path}"
+        if params:
+            url += "?" + urllib.parse.urlencode({k: v for k, v in params.items() if v is not None}, doseq=True)
+        data = json.dumps(body).encode() if body is not None else None
+        req = urllib.request.Request(url, data=data, method=method, headers={
+            "Authorization": f"Bearer {self.key}",
+            "Content-Type": "application/json",
+            "User-Agent": "opentradingagents/0.1",
+        })
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                out = json.loads(r.read() or b"{}")
+        except urllib.error.HTTPError as e:
+            detail = (e.read() or b"").decode()[:400]
+            raise AdapterError(f"Fortell {method} {path} failed ({e.code}): {detail}") from e
+        except (urllib.error.URLError, OSError, json.JSONDecodeError) as e:
+            raise AdapterError(f"Fortell {method} {path} failed: {e}") from e
+        err = out.get("error")
+        if err:
+            if isinstance(err, dict) and err.get("code") == "api_key_scope":
+                raise AdapterError(f"your Fortell key is missing the {err.get('needs')} scope "
+                                   f"(make a new key on fortell.finance with it enabled)")
+            raise AdapterError(f"Fortell {path}: {err}")
+        return out
+
+    def _market(self, symbol: str) -> Dict:
+        mid = market_id(symbol)
+        if time.time() - self._markets_at > 20 or mid not in self._markets:
+            res = self._call("GET", "/perps/markets", {"ledger": self.ledger, "detail": "compact"})
+            self._markets = {m["marketId"]: m for m in res.get("markets") or []}
+            self._markets_at = time.time()
+        m = self._markets.get(mid)
+        if not m:
+            raise AdapterError(f"{symbol} is not a Fortell market ({mid})")
+        return m
+
+    def _account(self) -> Dict:
+        """The ledger's account block from /perps/positions (equity, margin room, open positions)."""
+        res = self._call("GET", "/perps/positions", {"ledger": self.ledger})
+        acct = res.get(self.ledger) or res.get("challenge") or res.get("funded") or {}
+        if not acct:
+            raise AdapterError(f"no Fortell {self.ledger} account on this key")
+        return acct
+
+    # ------------------------------------------------------------------ account
+
+    def check(self) -> Dict:
+        who = self._call("GET", "/whoami")
+        scopes = who.get("scopes") or []
+        if "trade-evaluation" not in scopes:
+            raise AdapterError("this Fortell key can only read. Make one with the trade-evaluation "
+                               f"scope to place orders (this key has: {', '.join(scopes) or 'read'}).")
+        acct = self._account()
+        equity = _num(acct, "equityUsd", "capitalUsd", default=0.0)
+        return {"ok": True, "balance": equity, "currency": "USD",
+                "account": f"{self.ledger} · {who.get('name') or who.get('keyId') or 'key'}",
+                "scopes": who.get("scopes")}
+
+    def balance(self, symbol: str) -> float:
+        return _num(self._account(), "equityUsd", "capitalUsd", default=0.0)
+
+    def free_margin(self, symbol: str) -> float:
+        acct = self._account()
+        lim = acct.get("limits") or {}
+        room = _num(lim, "openMarginRoomUsd")
+        per_pos = _num(lim, "maxMarginPerPositionUsd")
+        free = room if room is not None else _num(acct, "equityUsd", default=0.0) - _num(acct, "marginInUseUsd", default=0.0)
+        # a prop account caps margin per position too: whichever bites first
+        return min(free, per_pos) if per_pos is not None else free
+
+    def price(self, symbol: str) -> float:
+        m = self._market(symbol)
+        if not m.get("tradable") or not m.get("fresh", True):
+            raise AdapterError(f"{symbol} is not tradable right now: {m.get('reason') or 'stale price'}")
+        return float(m["markUsd"])
+
+    # ------------------------------------------------------------------ sizing
+
+    def round_qty(self, symbol: str, qty: float) -> float:
+        m = self._market(symbol)
+        price, lot_usd = float(m["markUsd"]), float(m["lotUsd"])
+        min_usd = float(m.get("minOrderUsd") or lot_usd)
+        lots = int(qty * price / lot_usd)  # whole lots, rounded down
+        notional = lots * lot_usd
+        return 0.0 if notional < min_usd else notional / price
+
+    # ------------------------------------------------------------------ positions
+
+    def position(self, symbol: str) -> Optional[Dict]:
+        mid = market_id(symbol)
+        acct = self._account()
+        row = next((p for p in acct.get("positions") or [] if p.get("marketId") == mid), None)
+        if not row:
+            return None
+        entry = _num(row, "entryUsd", "entryPriceUsd", "entry", default=0.0)
+        qty = _num(row, "baseQty", "qty", "sizeBase")
+        if qty is None:  # size is in lots / USD notional on Fortell
+            notional = _num(row, "sizeUsd", "notionalUsd")
+            if notional is None:
+                lots = _num(row, "lots", default=0.0)
+                notional = lots * float(self._market(symbol)["lotUsd"])
+            qty = notional / entry if entry else 0.0
+        return {"side": str(row.get("side", "")).lower(), "qty": abs(qty), "entry": entry,
+                "liquidation": _num(row, "autoClosePriceUsd"),
+                "unrealized_pnl": _num(row, "unrealizedPnlUsd", "pnlUsd", default=0.0)}
+
+    def exit_fills(self, symbol: str, side: str, since_ms: int) -> Optional[Dict]:
+        mid = market_id(symbol)
+        res = self._call("GET", "/perps/positions", {
+            "ledger": self.ledger, "closed": json.dumps({"market": mid, "from": int(since_ms / 1000), "limit": 20})})
+        acct = res.get(self.ledger) or res.get("challenge") or {}
+        rows = [r for r in acct.get("closed") or []
+                if r.get("marketId") == mid and str(r.get("side", side)).lower() == side]
+        if not rows:
+            return None
+        r = rows[0]
+        costs = r.get("costs") or {}
+        fee = -sum(_num(costs, k, default=0.0) for k in ("feeUsd", "spreadUsd", "slippageUsd"))
+        exit_px = _num(r, "exitUsd", "exitPriceUsd", "exit")
+        if exit_px is None:
+            return None
+        qty = _num(r, "baseQty", "qty")
+        if qty is None:
+            lots = _num(r, "lots", default=0.0)
+            qty = lots * float(self._market(symbol)["lotUsd"]) / exit_px if exit_px else 0.0
+        return {"price": exit_px, "qty": abs(qty), "fee": round(fee, 6)}
+
+    # ------------------------------------------------------------------ orders
+
+    def open(self, symbol: str, side: str, qty: float, stop: float, target: Optional[float],
+             leverage: float, margin_mode: str, max_slippage_pct: float = 0.2) -> Dict:
+        m = self._market(symbol)
+        lev = min(float(leverage), float(m.get("maxLeverage") or 1))  # 2x on stocks, 5x on crypto
+        body = {
+            "marketId": m["marketId"],
+            "side": side,
+            "baseQty": qty,
+            "leverage": lev,
+            "stopLoss": stop,                      # placed WITH the entry, server-side
+            "slippageBps": max(5, min(500, int(round(max_slippage_pct * 100)))),
+            "clientOrderId": _client_id(symbol, side, qty, stop),
+            "tag": "opentradingagents",
+        }
+        if target is not None:
+            body["takeProfit"] = target
+        if self.ledger != "challenge":
+            body["ledger"] = self.ledger
+        res = self._call("POST", "/perps/open", body=body)
+        price = _num(res, "entryUsd", "entryPriceUsd", "fillPriceUsd", "price")
+        if price is None:
+            raise NoFillError(res.get("reason") or res.get("message") or "nothing filled within the slippage limit")
+        filled = _num(res, "baseQty", "filledQty", "qty", default=qty)
+        warnings = list(res.get("warnings") or [])
+        if lev < float(leverage):
+            warnings.append(f"leverage capped at {lev}x by Fortell for {symbol}")
+        if not res.get("stopLoss") and not res.get("stopLossOrderId"):
+            # the open is atomic: no stop in the reply means Fortell did not take it
+            warnings.append("Fortell did not confirm the stop-loss; auto-close level still applies")
+        return {"order_id": res.get("orderId") or res.get("tradeId") or body["clientOrderId"],
+                "price": price, "qty": abs(filled),
+                "stop_order_id": res.get("stopLossOrderId") or "fortell-attached",
+                "target_order_id": res.get("takeProfitOrderId"), "warnings": warnings}
+
+    def cleanup(self, symbol: str) -> int:
+        mid = market_id(symbol)
+        acct = self._account()
+        n = 0
+        for o in acct.get("stopAndTakeOrders") or []:
+            if o.get("marketId") != mid:
+                continue
+            self._call("POST", "/perps/protection", body={
+                "action": "cancel", "kind": o.get("kind"), "marketId": mid, "orderId": o.get("orderId")})
+            n += 1
+        return n
+
+    def close(self, symbol: str) -> Dict:
+        if self.position(symbol) is None:
+            self.cleanup(symbol)
+            return {}
+        res = self._call("POST", "/perps/close", body={
+            "marketId": market_id(symbol), "fraction": 1,
+            "slippageBps": 500, "clientOrderId": _client_id(symbol, "close", time.time() // 60, 0)})
+        self.cleanup(symbol)
+        return {"order_id": res.get("orderId") or res.get("tradeId"),
+                "price": _num(res, "exitUsd", "exitPriceUsd", "price"),
+                "qty": _num(res, "baseQty", "qty", default=0.0)}
+
+
+def _client_id(symbol: str, side: str, qty: float, stop: float) -> str:
+    """Deterministic, so a retry after a lost response cannot open twice.
+    ponytail: same inputs reuse the id; add a signal id here if the engine ever retries."""
+    raw = f"{symbol}|{side}|{qty:.8f}|{stop:.8f}"
+    return "ota-" + hashlib.sha1(raw.encode()).hexdigest()[:20]

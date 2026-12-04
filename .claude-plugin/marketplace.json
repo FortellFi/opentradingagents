@@ -1,0 +1,11 @@
+{
+  "name": "opentradingagents",
+  "owner": { "name": "FortellFi" },
+  "plugins": [
+    {
+      "name": "opentradingagents",
+      "source": "./",
+      "description": "Trading strategy library with a live signal dashboard, backtests, and optional CCXT futures trading with hard risk limits."
+    }
+  ]
+}

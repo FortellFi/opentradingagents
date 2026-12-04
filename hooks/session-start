@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# SessionStart hook: put the trading hard rules in front of the agent in EVERY session,
+# including sessions outside this repo where AGENTS.md is never read.
+#
+# The rules live in AGENTS.md (one source of truth); this reads the section out of it.
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+PLUGIN_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+
+# The "## Hard rules when trading" section, up to the next heading.
+rules=$(awk '/^## Hard rules when trading/{f=1;next} f && /^## /{exit} f{print}' \
+        "${PLUGIN_ROOT}/AGENTS.md" 2>/dev/null || true)
+
+if [ -z "$rules" ]; then
+    exit 0   # no AGENTS.md (unusual install): say nothing rather than something wrong
+fi
+
+read -r -d '' context <<EOF || true
+<EXTREMELY_IMPORTANT>
+You can run opentradingagents, which watches trading strategies and can place real orders.
+
+${rules}
+Before acting on anything about trading signals, strategies, backtests, the dashboard or an
+exchange, read the matching skill first (opentradingagents, -trade, -new-strategy, -port-strategy).
+
+Never state a trading result you have not just read from a command's output: not that a
+strategy is profitable, not that it is trading, not that a position is closed.
+</EXTREMELY_IMPORTANT>
+EOF
+
+escape_for_json() {
+    local s="$1"
+    s="${s//\\/\\\\}"
+    s="${s//\"/\\\"}"
+    s="${s//$'\n'/\\n}"
+    s="${s//$'\r'/\\r}"
+    s="${s//$'\t'/\\t}"
+    printf '%s' "$s"
+}
+
+escaped=$(escape_for_json "$context")
+
+# Claude Code reads hookSpecificOutput.additionalContext; Cursor reads additional_context;
+# Copilot CLI and other SDK hosts read a top-level additionalContext. Emit only one.
+if [ -n "${CURSOR_PLUGIN_ROOT:-}" ]; then
+    printf '{\n  "additional_context": "%s"\n}\n' "$escaped"
+elif [ -n "${CLAUDE_PLUGIN_ROOT:-}" ]; then
+    printf '{\n  "hookSpecificOutput": {\n    "hookEventName": "SessionStart",\n    "additionalContext": "%s"\n  }\n}\n' "$escaped"
+else
+    printf '{\n  "additionalContext": "%s"\n}\n' "$escaped"
+fi
