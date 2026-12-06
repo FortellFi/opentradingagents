@@ -1655,7 +1655,12 @@ function paintTrading(){
   fe.querySelectorAll("[data-ff]").forEach(i => { if (fresh || i !== document.activeElement){ const v = String(T.form[i.dataset.ff] ?? ""); if (i.value !== v) i.value = v; } });
   if (fresh && ff){ const n = fe.querySelector(`[data-ff="${ff}"]`); if (n){ n.focus(); try { if (caret != null) n.setSelectionRange(caret, caret); } catch (e){ /* ignore */ } } }
 }
-function autoName(){ const f = T.form; if (f.nameAuto) const xa = exList().find(e => e.id === f.exchange); f.name = f.kind === "local" ? f.adapter : f.exchange ? `${f.exchange}${f.testnet && !(xa && xa.fixed_testnet) ? "-testnet" : ""}` : ""; }
+function autoName(){
+  const f = T.form, xa = exList().find(e => e.id === f.exchange);
+  if (!f.nameAuto) return;
+  const suffix = f.testnet && !(xa && xa.fixed_testnet) ? "-testnet" : "";   // a venue with one account kind needs no suffix
+  f.name = f.kind === "local" ? f.adapter : f.exchange ? `${f.exchange}${suffix}` : "";
+}
 async function submitConnection(){
   const f = T.form, x = exList().find(e => e.id === f.exchange), name = f.name.trim(), lev = Number(f.leverage);
   const bad = !name ? "Give the connection a name." : !(lev >= 1) ? "Leverage must be 1 or more."
