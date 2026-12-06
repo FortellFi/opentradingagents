@@ -32,7 +32,7 @@ def candles():
 
 
 @pytest.fixture
-def strategy_factory(tmp_path):
+def strategy_factory(tmp_path, monkeypatch):
     """Create a throwaway strategy folder from a signal body."""
     def make(name="t-strategy", body="return {'action': 'hold'}", mode="algo", risk=None, lookback=50,
              skill=False, extra="", extra_front=""):
@@ -47,6 +47,14 @@ def strategy_factory(tmp_path):
             textwrap.dedent(extra) + "\ndef generate(candles, params, position):\n    " + body + "\n")
         if skill:
             (folder / "SKILL.md").write_text("# review\n")
+        monkeypatch.setenv("OPENTRADINGAGENTS_PATH", str(tmp_path / "strategies"))
         from dashboard.spec import load_strategy
         return load_strategy(folder)
     return make
+
+
+@pytest.fixture
+def built(strategy_factory):
+    """A runnable strategy that exists only for this test. The repo ships ideas, not code,
+    so nothing here may depend on a repo strategy having a signal.py."""
+    return strategy_factory(name="a-built-one")

@@ -5,11 +5,11 @@ import pytest
 from dashboard import dashboard, state
 
 
-def test_activate_deactivate_roundtrip():
-    dashboard.activate("donchian-breakout", "btcusdt")
-    dashboard.activate("donchian-breakout", "BTCUSDT")  # no duplicates
-    assert [(a["strategy"], a["symbol"]) for a in dashboard.load_active()] == [("donchian-breakout", "BTCUSDT")]
-    dashboard.deactivate("donchian-breakout", "BTCUSDT")
+def test_activate_deactivate_roundtrip(built):
+    dashboard.activate(built.name, "btcusdt")
+    dashboard.activate(built.name, "BTCUSDT")  # no duplicates
+    assert [(a["strategy"], a["symbol"]) for a in dashboard.load_active()] == [(built.name, "BTCUSDT")]
+    dashboard.deactivate(built.name, "BTCUSDT")
     assert dashboard.load_active() == []
 
 
@@ -144,16 +144,16 @@ def test_page_token_survives_restart():
     assert mode == 0o600
 
 
-def test_trade_settings_from_claude(monkeypatch):
+def test_trade_settings_from_claude(monkeypatch, built):
     from dashboard import trader
     state.write_json(trader.CONNECTIONS, {"demo": {"kind": "fake", "exchange": "binanceusdm", "testnet": True}})
-    dashboard.activate("donchian-breakout", "BTCUSDT")
-    res = dashboard.set_trade_settings("donchian-breakout", "BTCUSDT", None, "ask", source="claude")
+    dashboard.activate(built.name, "BTCUSDT")
+    res = dashboard.set_trade_settings(built.name, "BTCUSDT", None, "ask", source="claude")
     assert res["connection"] == "demo" and res["mode"] == "ask" and res["real_money"] is False
     assert dashboard.load_active()[0]["trade"] == {"connection": "demo", "mode": "ask", "ai_filter": False}
     assert trader.journal(1)[0]["source"] == "claude"
     with pytest.raises(ValueError, match="not active"):
-        dashboard.set_trade_settings("donchian-breakout", "ETHUSDT", None, "ask", source="claude")
+        dashboard.set_trade_settings(built.name, "ETHUSDT", None, "ask", source="claude")
 
 
 def test_cli_auto_requires_confirmation(capsys):

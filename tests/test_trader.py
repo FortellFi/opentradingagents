@@ -161,17 +161,15 @@ def test_hint_when_practice_keys_used_with_practice_off(monkeypatch):
         tr.add_connection("x", {"kind": "ccxt", "exchange": "binanceusdm", "testnet": False}, {"api_key": "k"})
 
 
-def test_trading_cannot_be_switched_on_without_a_total_loss_limit(strat_home, monkeypatch):
+def test_trading_cannot_be_switched_on_without_a_total_loss_limit(strat_home, built):
     """The floor is a decision, not a default: nothing trades until the user makes it."""
-    from dashboard import dashboard, spec, state
+    from dashboard import dashboard, state
     (strat_home / "config.yaml").write_text("limits: {}\n")          # no floor
-    s = spec.get("donchian-breakout")
-    monkeypatch.setattr(dashboard.spec, "get", lambda name: s)
     state.write_json("connections.json", {"test": {"kind": "fake", "testnet": True}})
-    state.write_json(dashboard.ACTIVE, [{"strategy": "donchian-breakout", "symbol": "BTCUSDT", "activated_at": 0}])
+    state.write_json(dashboard.ACTIVE, [{"strategy": built.name, "symbol": "BTCUSDT", "activated_at": 0}])
     with pytest.raises(ValueError, match="willing to lose"):
-        dashboard.set_trade_settings("donchian-breakout", "BTCUSDT", "test", "ask", source="test")
-    dashboard.set_trade_settings("donchian-breakout", "BTCUSDT", "test", "off", source="test")   # off is fine
+        dashboard.set_trade_settings(built.name, "BTCUSDT", "test", "ask", source="test")
+    dashboard.set_trade_settings(built.name, "BTCUSDT", "test", "off", source="test")   # off is fine
 
 
 def test_the_floor_stops_entries_once_the_account_is_down_that_much(t):

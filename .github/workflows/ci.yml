@@ -18,12 +18,8 @@ jobs:
       - run: pip install -e '.[dev]'
       - run: pytest -q
       - run: opentradingagents validate
-      - name: Backtest every strategy on live public Binance data
-        run: |
-          for dir in strategies/*/; do
-            name=$(basename "$dir")
-            opentradingagents backtest "$name" > /dev/null && echo "ok  $name"
-          done
+      - name: Every idea's strategy.md parses and declares what the engine needs
+        run: opentradingagents list | python -c "import json,sys; rows=json.load(sys.stdin); assert rows and not any('error' in r for r in rows), rows; print(len(rows), 'ideas ok')"
 
   # What most non-developer users have: macOS's built-in Python 3.9, no PyYAML, no install.
   macos-system-python:
@@ -34,7 +30,7 @@ jobs:
       - run: /usr/bin/python3 -m venv /tmp/t && /tmp/t/bin/pip install -q pytest
       - run: /tmp/t/bin/python -m pytest -q
       - run: /usr/bin/python3 bin/opentradingagents validate
-      - run: /usr/bin/python3 bin/opentradingagents backtest donchian-breakout > /dev/null && echo ok
+      - run: /usr/bin/python3 bin/opentradingagents list > /dev/null && echo ok
 
   # Do the skills hold under pressure? Needs the `claude` CLI and tokens, so it is run
   # on demand (Actions -> Run workflow), not on every push. Skips itself without the CLI.
