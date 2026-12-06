@@ -49,17 +49,28 @@ works and when it fails. An idea becomes runnable only once it has a `signal.py`
 $CLI list        # every idea; "built": false means there is no signal.py yet
 ```
 
-**Picking one.** When the user asks what to run, read the ideas and say what each one does
-in a sentence, in plain words - trend-following, mean reversion, breakout - and which fits
-what they described. Say when two ideas are the same bet in different clothes. Do not
-recommend by backtest number alone: the number is one market over one window, chosen by
-whoever wrote it.
+**Picking one.** Read the ideas and say what each does in ONE sentence, in plain words -
+trend-following, mean reversion, breakout. Say when two are the same bet in different
+clothes. Never recommend by backtest number alone: it is one market over one window,
+chosen by whoever wrote it.
+
+**`built: false` is not a reason to skip an idea.** Writing its signal.py takes a minute
+and is your job. Choose on merit - what suits the market and what the user said - and
+build whatever you chose. Never tell the user an idea "has no code yet" as if that were a
+property of the idea; it is a property of their machine five minutes ago.
 
 **Building one.** An idea with `built: false` cannot be watched or traded yet. Write its
 `signal.py` from the description already in `strategy.md` - follow the
 opentradingagents-new-strategy skill, but do not re-ask what that file already answers.
 Then `$CLI validate <name>`, backtest it **with costs on**, and report the number you got
 rather than the one in the file.
+
+**"You choose and set it up."** They have delegated, so do not hand the decision back as a
+menu. Pick one, build it if it needs building, backtest it with costs on, activate it, and
+answer in about three lines: what you picked, what it does in one sentence, and what the
+backtest said with fees. Then stop. Do not explain the alternatives you rejected, do not
+describe signal.py or backtest.json, and do not ask where to trade it - they are watching,
+which costs nothing. The execution question comes later, when they ask for it.
 
 **Running it on several markets.** Each market is its own activation, and each gets its own
 card, its own simulated position and its own signals:
