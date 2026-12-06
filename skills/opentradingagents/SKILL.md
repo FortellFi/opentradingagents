@@ -94,7 +94,9 @@ In one go, and report in a few lines:
    **They named a venue** (a Fortell evaluation, Binance, stocks) - they have already told
    you they intend to trade. Do not make them ask again. Say the dashboard is live and
    watching with no money involved, then **carry straight on into connecting it**, using
-   the opentradingagents-trade skill: its questions start with the floor and end with
+   the opentradingagents-trade skill - which starts by checking `$CLI trading`, because a
+   venue they have connected before needs no setup steps at all, only the decisions that
+   are still missing: its questions start with the floor and end with
    ask-or-auto, and the key itself goes into the dashboard, never the chat. Stop only if
    they say they would rather wait.
 

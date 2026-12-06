@@ -54,9 +54,18 @@ You explain, guide and report; the user connects and decides in the dashboard.
 
 ## Connecting an exchange: walk them through it, step by step
 
-The key goes into the dashboard, never into the chat. Start the dashboard yourself
-(`$CLI dashboard --open`), then give them one step at a time and wait - do not paste a
-wall of instructions. The steps differ by venue.
+**First, look.** Run `$CLI trading` and read `connections` before saying anything. If the
+venue they want is already there, do NOT walk them through connecting it - they will
+rightly wonder why you are asking for a key they already gave you. Say it is connected,
+name it, and go straight to the decisions that are still missing: the floor if it is
+unset, how much per trade, and ask-or-auto. The same applies the moment you have read
+anything out of that account, such as its balance or loss room: you could only have read
+it through a connection that exists.
+
+Only when there is no connection for that venue, walk them through it. The key goes into
+the dashboard, never into the chat. Start the dashboard yourself (`$CLI dashboard --open`),
+then give them one step at a time and wait - do not paste a wall of instructions. The
+steps differ by venue.
 
 ### Fortell (a paper evaluation)
 
