@@ -135,9 +135,14 @@ def _library() -> List[Dict]:
 _candle_cache: Dict[Tuple[str, str], Tuple[float, List[dict]]] = {}
 
 
-def _load_candles(symbol: str, timeframe: str, max_age: float = 30.0) -> List[dict]:
+def strategy_source(s: spec.Strategy, cfg: Dict) -> str:
+    """Where this strategy's candles come from: its own `data:`, else the config default."""
+    return s.data or cfg["data"]["source"]
+
+
+def _load_candles(source: str, symbol: str, timeframe: str, max_age: float = 30.0) -> List[dict]:
     """Closed candles, re-fetched at most every ``max_age`` seconds (or when a new candle is due)."""
-    key = (symbol.upper(), timeframe)
+    key = (source, symbol.upper(), timeframe)
     with _fetch_lock:
         hit = _candle_cache.get(key)
         now = time.time()
@@ -145,7 +150,7 @@ def _load_candles(symbol: str, timeframe: str, max_age: float = 30.0) -> List[di
             next_close_ms = hit[1][-1]["ts"] + 2 * data.timeframe_ms(timeframe)
             if now * 1000 < next_close_ms:
                 return list(hit[1])
-        candles = data.load("binance", symbol, timeframe, BARS)
+        candles = data.load(source, symbol, timeframe, BARS)
         _candle_cache[key] = (now, candles)
         return list(candles)
 
@@ -237,7 +242,7 @@ def scan_active(cfg: Dict) -> Dict:
     for a in load_active():
         try:
             s = spec.get(a["strategy"])
-            item, _ = evaluate(s, a["symbol"], _load_candles(a["symbol"], s.timeframe), cfg)
+            item, _ = evaluate(s, a["symbol"], _load_candles(strategy_source(s, cfg), a["symbol"], s.timeframe), cfg)
             rows.append(item)
         except Exception as e:  # noqa: BLE001
             errors.append({"strategy": a["strategy"], "symbol": a["symbol"], "error": str(e)})
@@ -257,6 +262,7 @@ class Live:
         self.ws = {"connected": False, "streams": [], "last_message_at": None}
         self._sock: Optional[WebSocket] = None
         self._streams_key = ""
+        self._poll: Dict[Tuple[str, str, str], Dict] = {}   # pairs whose source has no stream
         self._active_mtime = 0.0
         self._last_tick: Dict[str, float] = {}
         self._bt_cache: Dict[Tuple[str, str, int], Dict] = {}
@@ -295,16 +301,16 @@ class Live:
                 "signal_log": signal_log(), "trading": self.trading_snapshot()}
 
     # ---- evaluation
-    def _refresh_pair(self, symbol: str, timeframe: str) -> None:
-        candles = _load_candles(symbol, timeframe)
+    def _refresh_pair(self, source: str, symbol: str, timeframe: str) -> None:
+        candles = _load_candles(source, symbol, timeframe)
         with self.lock:
-            self.candles[(symbol, timeframe)] = candles
-        self._recompute(symbol, timeframe)
+            self.candles[(source, symbol, timeframe)] = candles
+        self._recompute(source, symbol, timeframe)
 
-    def _recompute(self, symbol: str, timeframe: str) -> None:
+    def _recompute(self, source: str, symbol: str, timeframe: str) -> None:
         with self.lock:
-            candles = list(self.candles.get((symbol, timeframe), []))
-            forming = self.forming.get((symbol, timeframe))
+            candles = list(self.candles.get((source, symbol, timeframe), []))
+            forming = self.forming.get((source, symbol, timeframe))
         if not candles:
             return
         for a in load_active():
@@ -314,7 +320,7 @@ class Live:
                 s = spec.get(a["strategy"])
             except spec.SpecError:
                 continue
-            if s.timeframe != timeframe:
+            if s.timeframe != timeframe or strategy_source(s, self.cfg) != source:
                 continue
             try:
                 item, new_sig = evaluate(s, symbol, candles, self.cfg)
@@ -422,23 +428,29 @@ class Live:
         pairs = set()
         for a in act:
             try:
-                pairs.add((a["symbol"], spec.get(a["strategy"]).timeframe))
+                s = spec.get(a["strategy"])
             except spec.SpecError:
-                pass
+                continue
+            pairs.add((strategy_source(s, self.cfg), a["symbol"], s.timeframe))
         ids = {f"{a['strategy']}:{a['symbol']}" for a in act}
         with self.lock:
             for k in list(self.items):
                 if k not in ids:
                     del self.items[k]
-            missing = [p for p in pairs if p not in self.candles or not any(
-                k.endswith(":" + p[0]) and k in self.items for k in ids)]
+            known = set(self.candles)
         self.publish("state", self.snapshot())
-        for symbol, tf in missing:
+        for pair in sorted(pairs):
             try:
-                self._refresh_pair(symbol, tf)
+                self._refresh_pair(*pair) if pair not in known else self._recompute(*pair)
             except Exception:  # noqa: BLE001
                 traceback.print_exc()
-        streams = sorted(f"{sym.lower()}@kline_{tf}" for sym, tf in pairs)
+
+        streamed = {p for p in pairs if p[0] == "binance"}
+        with self.lock:
+            self._poll = {p: self._poll.get(p, {}) for p in pairs - streamed}
+            self.ws["sources"] = sorted({p[0] for p in pairs})
+            self.ws["polled"] = sorted(f"{sym} {tf} ({src})" for src, sym, tf in pairs - streamed)
+        streams = sorted(f"{sym.lower()}@kline_{tf}" for _, sym, tf in streamed)
         key = "/".join(streams)
         if key != self._streams_key:
             self._streams_key = key
@@ -447,6 +459,85 @@ class Live:
             if self._sock:
                 self._sock.close()  # the stream loop reconnects with the new streams
         self.publish("state", self.snapshot())
+
+    def _ids_for(self, source: str, symbol: str, timeframe: str) -> List[str]:
+        """Active items watching this pair. Caller holds the lock."""
+        out = []
+        for i, it in self.items.items():
+            if it.get("symbol") != symbol or it.get("timeframe") != timeframe:
+                continue
+            try:
+                if strategy_source(spec.get(it["strategy"]), self.cfg) == source:
+                    out.append(i)
+            except spec.SpecError:
+                pass
+        return out
+
+    def _price_tick(self, source: str, symbol: str, tf: str, candle: Dict) -> None:
+        """A new price for a pair: update the forming candle, fill simulated orders, push a tick."""
+        now = time.time()
+        filled: List[str] = []
+        with self.lock:
+            self.forming[(source, symbol, tf)] = candle
+            ids = self._ids_for(source, symbol, tf)
+            for i in ids:
+                self.items[i]["candle"] = candle
+                self.items[i]["price_ts"] = candle.get("price_ts")
+                was_pending = self.items[i].get("pending")
+                _mark(self.items[i], candle["close"])
+                _apply_pending(self.items[i], candle)
+                if was_pending and not self.items[i].get("pending"):
+                    filled.append(i)
+        if filled:
+            self.publish("state", self.snapshot())
+            return
+        for i in ids:
+            if now - self._last_tick.get(i, 0) >= 0.5:
+                self._last_tick[i] = now
+                with self.lock:
+                    it = self.items[i]
+                    payload = {"id": i, "symbol": symbol, "price": it["price"],
+                               "price_ts": candle.get("price_ts"), "candle": candle,
+                               "open_trade": it.get("open_trade")}
+                self.publish("tick", payload)
+
+    def poll_loop(self) -> None:
+        """Live prices for sources with no WebSocket (Fortell, most user-written ones).
+
+        Two different clocks: the forming candle is re-read every few seconds for the price,
+        and the closed candles are re-fetched once, just after each candle closes.
+        """
+        while True:
+            with self.lock:
+                pairs = list(self._poll.items())
+            now = time.time()
+            for pair, st in pairs:
+                source, symbol, tf = pair
+                tf_s = data.timeframe_ms(tf) / 1000
+                try:
+                    if now >= st.get("next_close", 0):
+                        self._refresh_pair(source, symbol, tf)
+                        with self.lock:
+                            buf = self.candles.get(pair) or []
+                        last = buf[-1]["ts"] / 1000 if buf else now
+                        st["next_close"] = last + 2 * tf_s + 2   # the bar after the last closed one
+                        self.publish("state", self.snapshot())
+                    if now >= st.get("next_price", 0):
+                        st["next_price"] = now + max(15.0, min(tf_s / 20, 60.0))
+                        c = data.forming(source, symbol, tf)
+                        if c:
+                            self._price_tick(source, symbol, tf,
+                                             {"open_ts": c["ts"], "close_ts": c["ts"] + data.timeframe_ms(tf),
+                                              "open": c["open"], "high": c["high"], "low": c["low"],
+                                              "close": c["close"], "price_ts": int(now * 1000)})
+                    with self.lock:
+                        if pair in self._poll:
+                            self._poll[pair] = st
+                except Exception:  # noqa: BLE001 - one bad source must not stop the others
+                    st["next_price"] = now + 60
+                    st["next_close"] = now + 60
+                    traceback.print_exc()
+            time.sleep(2)
 
     def watch_active_file(self) -> None:
         path = state.home() / ACTIVE
@@ -475,7 +566,7 @@ class Live:
                 backoff = 1
                 # catch up on candles that closed while disconnected
                 for sym, tf in {tuple(s.split("@kline_")) for s in key.split("/")}:
-                    self._refresh_pair(sym.upper(), tf)
+                    self._refresh_pair("binance", sym.upper(), tf)
                 self.publish("state", self.snapshot())
                 for msg in self._sock.messages():
                     if key != self._streams_key:
@@ -499,51 +590,31 @@ class Live:
         k = d.get("k")
         if not k:
             return
-        symbol, tf = k["s"].upper(), k["i"]
+        symbol, tf, source = k["s"].upper(), k["i"], "binance"
         now = time.time()
         candle = {"open_ts": k["t"], "close_ts": k["T"] + 1, "open": float(k["o"]), "high": float(k["h"]),
                   "low": float(k["l"]), "close": float(k["c"]), "price_ts": d.get("E", int(now * 1000))}
-        filled: List[str] = []
         with self.lock:
             self.ws["last_message_at"] = int(now)
-            self.forming[(symbol, tf)] = candle
-            ids = [i for i, it in self.items.items() if it.get("symbol") == symbol and it.get("timeframe") == tf]
-            for i in ids:
-                self.items[i]["candle"] = candle
-                self.items[i]["price_ts"] = candle["price_ts"]
-                was_pending = self.items[i].get("pending")
-                _mark(self.items[i], candle["close"])
-                _apply_pending(self.items[i], candle)
-                if was_pending and not self.items[i].get("pending"):
-                    filled.append(i)
         if k.get("x"):  # candle closed: append it and evaluate immediately
             closed = {"ts": k["t"], "open": float(k["o"]), "high": float(k["h"]), "low": float(k["l"]),
                       "close": float(k["c"]), "volume": float(k["v"])}
             with self.lock:
-                buf = self.candles.setdefault((symbol, tf), [])
+                buf = self.candles.setdefault((source, symbol, tf), [])
                 if not buf or buf[-1]["ts"] < closed["ts"]:
                     buf.append(closed)
                     del buf[:-BARS]
-                self.forming.pop((symbol, tf), None)
-            self._recompute(symbol, tf)
+                self.forming.pop((source, symbol, tf), None)
+            self._recompute(source, symbol, tf)
             self.publish("state", self.snapshot())
             return
-        if filled:  # a simulated entry/exit just filled at this candle's open: push full state
-            self.publish("state", self.snapshot())
-        for i in ids:
-            if now - self._last_tick.get(i, 0) >= 0.5:
-                self._last_tick[i] = now
-                with self.lock:
-                    it = self.items[i]
-                    payload = {"id": i, "symbol": symbol, "price": it["price"], "price_ts": candle["price_ts"],
-                               "candle": candle, "open_trade": it.get("open_trade")}
-                self.publish("tick", payload)
+        self._price_tick(source, symbol, tf, candle)
 
     # ---- library backtest on demand
     def library_backtest(self, strategy: str, symbol: str) -> Dict:
         s = spec.get(strategy)
         symbol = symbol.upper()
-        candles = _load_candles(symbol, s.timeframe)
+        candles = _load_candles(strategy_source(s, self.cfg), symbol, s.timeframe)
         key = (s.name, symbol, candles[-1]["ts"])
         if key not in self._bt_cache:
             item, _ = evaluate(s, symbol, candles, self.cfg, log=False)
@@ -555,6 +626,7 @@ class Live:
     def start(self) -> None:
         threading.Thread(target=self.watch_active_file, daemon=True).start()
         threading.Thread(target=self.stream_loop, daemon=True).start()
+        threading.Thread(target=self.poll_loop, daemon=True).start()
         threading.Thread(target=self.reconcile_loop, daemon=True).start()
 
 

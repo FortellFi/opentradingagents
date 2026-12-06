@@ -48,6 +48,7 @@ Only `name`, `markets` and `timeframe` are required. Add the rest when they say 
 name: my-strategy
 timeframe: 4h              # 1m, 15m, 1h, 4h, 1d ...
 markets: [BTCUSDT]         # what it was designed for
+data: binance              # whose candles the rules run on (default: the user's config)
 lookback: 200              # closed bars passed to generate(); enough for the slowest indicator (default 300)
 params: {fast: 12, slow: 26}
 risk:
@@ -71,6 +72,19 @@ library, so write it for someone who has never traded.
 
 **Decisions made while writing this:** anything you chose because the user did not say.
 ```
+
+### Which data source
+
+`data:` says where the candles come from, because the rules only mean something against
+specific candles. `strat list --sources` shows what is available:
+
+- `binance` - crypto, free, no key, streamed live
+- `fortell` - crypto, US stocks and commodities; needs the Fortell connection; polled live
+- `csv:<path>` - a file the user has
+- a name the user wrote themselves in `~/.opentradingagents/data/<name>.py`
+
+Leave it out and the user's configured default is used. A strategy on a stock must set it:
+Binance has no AAPL.
 
 ## 4. signal.py
 

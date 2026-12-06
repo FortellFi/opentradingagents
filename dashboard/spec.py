@@ -58,6 +58,7 @@ class Strategy:
     markets: List[str]
     timeframe: str
     lookback: int
+    data: Optional[str]
     params: Dict[str, Any]
     risk: Dict[str, Any]
     tags: List[str] = field(default_factory=list)
@@ -158,6 +159,7 @@ def load_strategy(folder: Path) -> Strategy:
         markets=list(meta["markets"]),
         timeframe=meta["timeframe"],
         lookback=int(meta.get("lookback", 300)),
+        data=meta.get("data"),
         params=dict(meta.get("params") or {}),
         risk=risk,
         tags=list(meta.get("tags") or []),
@@ -179,6 +181,8 @@ def validate_meta(meta: dict, folder: Path) -> List[str]:
         errors.append("markets must be a non-empty list")
     if not TIMEFRAME_RE.match(str(meta.get("timeframe", ""))):
         errors.append("timeframe must look like 15m, 1h, 4h or 1d")
+    if meta.get("data") is not None and not isinstance(meta["data"], str):
+        errors.append("data must be a source name, e.g. binance or fortell")
     lookback = meta.get("lookback", 300)
     if not isinstance(lookback, int) or lookback < 10:
         errors.append("lookback must be an integer >= 10")

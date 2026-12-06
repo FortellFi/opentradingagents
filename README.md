@@ -98,7 +98,7 @@ include costs.
 
 ```
 strategies/my-idea/
-  strategy.md     # frontmatter (name, timeframe, markets...) then the idea in words
+  strategy.md     # frontmatter (name, timeframe, markets, data...) then the idea in words
   signal.py       # def generate(candles, params, position) -> {"action", "stop", "target", "reason"}
   README.md
   SKILL.md        # optional: review guide for the AI filter (coming next)

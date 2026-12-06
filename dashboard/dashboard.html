@@ -812,7 +812,7 @@ function paintLibrary(){
   let body = "";
   if (!sym) body = `<p class="note">Choose a market to see how this strategy would have performed on it.</p>`;
   else if (!bt || bt.status === "loading") body = `<div class="sec"><h3>Backtest</h3></div>` + loadingHTML(`Running the backtest on ${esc(sym)}. This usually takes a couple of seconds.`);
-  else if (bt.status === "error") body = `<div class="sec"><h3>Backtest</h3></div><p class="note">The backtest for ${esc(sym)} could not be run: ${esc(bt.error)}. Check that the symbol is spelled the way Binance lists it, for example BNBUSDT.<br><br><button class="btn" data-act="retry">Try again</button></p>`;
+  else if (bt.status === "error") body = `<div class="sec"><h3>Backtest</h3></div><p class="note">The backtest for ${esc(sym)} could not be run: ${esc(bt.error)}. Check that the symbol is spelled the way this strategy's data source lists it.<br><br><button class="btn" data-act="retry">Try again</button></p>`;
   else { CH["b:" + key] = bt.data; body = backtestHTML({...bt.data, params: bt.data.params || l.params}, "b:" + key, {}); }
   const busy = S.busy === id;
   const go = isActive
@@ -831,7 +831,7 @@ function paintLibrary(){
     <div class="pick">
       <span class="lab">Market</span>
       <span class="seg">${markets.map(m => `<button data-act="sym" data-symbol="${esc(m)}" aria-pressed="${m === sym}">${esc(m)}</button>`).join("")}</span>
-      <form data-act="custom"><input name="symbol" placeholder="Other, e.g. BNBUSDT" aria-label="Other market symbol" autocomplete="off" spellcheck="false" maxlength="20"></form>
+      <form data-act="custom"><input name="symbol" placeholder="Another market this strategy's data source lists" aria-label="Other market symbol" autocomplete="off" spellcheck="false" maxlength="20"></form>
       <span class="go">${go}</span>
     </div>
     <div style="border-top:1px solid var(--line)">${body}</div>`;
@@ -913,7 +913,10 @@ function paintClock(){
   const u = S.lastMsg ? `Updated ${fmtClock(S.lastMsg, true)}` : "";
   if ($("#upd").textContent !== u) $("#upd").textContent = u;
   paintExpiry();
-  conn.title = ws && (ws.streams || []).length ? `Live prices from Binance: ${ws.streams.join(", ")}` : "Live prices start when you activate a strategy.";
+  const watching = [...((ws && ws.streams) || []), ...((ws && ws.polled) || [])];
+  conn.title = watching.length
+    ? `Live prices from ${((ws && ws.sources) || ["the market"]).join(", ")}: ${watching.join(", ")}`
+    : "Live prices start when you activate a strategy.";
 }
 function applyFlash(){
   const t = Date.now();
@@ -1503,7 +1506,7 @@ function formHTML(){
       const q = f.q.trim().toLowerCase(), hits = xs.filter(e => !q || String(e.name).toLowerCase().includes(q) || String(e.id).toLowerCase().includes(q));
       rows += fld("Exchange", `<input class="in" id="ff-q" data-ff="q" placeholder="Search ${xs.length} exchanges" autocomplete="off" spellcheck="false">
         <div class="exlist" role="listbox" aria-label="Exchanges">${hits.map(e => `<button type="button" role="option" data-tr="ex" data-k="${esc(e.id)}"><span>${esc(e.name)}</span>${e.testnet ? `<span class="tag">${esc((e.practice_name || "testnet").toLowerCase())} available</span>` : ""}</button>`).join("") || `<div class="none">No exchange matches “${esc(f.q)}”.</div>`}</div>`,
-        "", "ff-q", "Futures accounts only. Not sure which? Bybit and Binance both have a free testnet.");
+        "", "ff-q", "Futures accounts only. Not sure which? Bybit and Binance both have a free testnet, and Fortell's evaluation is paper money.");
       ready = false;
     } else {
       rows += fld("Exchange", `<div class="inline"><b style="font-weight:600">${esc(x.name)}</b>${x.testnet ? `<span class="tag">${esc((x.practice_name || "testnet").toLowerCase())} available</span>` : `<span class="tag live">no testnet</span>`}<button type="button" class="link" data-tr="ex-clear">Change</button></div>`);

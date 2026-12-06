@@ -33,8 +33,8 @@ def test_live_message_updates_price_and_closes_candle(strategy_factory, candles,
     monkeypatch.setattr(dashboard.spec, "get", lambda name: s)
     state.write_json(dashboard.ACTIVE, [{"strategy": "live-test", "symbol": "TESTUSDT", "activated_at": 0}])
     live = dashboard.Live(state.load_config())
-    live.candles[("TESTUSDT", "1h")] = list(candles)
-    live._recompute("TESTUSDT", "1h")
+    live.candles[("binance", "TESTUSDT", "1h")] = list(candles)
+    live._recompute("binance", "TESTUSDT", "1h")
     last = candles[-1]["ts"]
     k = {"s": "TESTUSDT", "i": "1h", "t": last + 3_600_000, "T": last + 7_200_000 - 1, "o": "1", "h": "2", "l": "0.5",
          "c": "1.5", "v": "10", "x": False}
@@ -42,7 +42,7 @@ def test_live_message_updates_price_and_closes_candle(strategy_factory, candles,
     assert live.items["live-test:TESTUSDT"]["price"] == 1.5
     k["x"] = True
     live._on_message(json.dumps({"data": {"E": 2, "k": k}}))
-    assert live.candles[("TESTUSDT", "1h")][-1]["ts"] == last + 3_600_000
+    assert live.candles[("binance", "TESTUSDT", "1h")][-1]["ts"] == last + 3_600_000
 
 
 def _live_with(strategy_factory, candles, monkeypatch, body):
@@ -50,8 +50,8 @@ def _live_with(strategy_factory, candles, monkeypatch, body):
     monkeypatch.setattr(dashboard.spec, "get", lambda name: s)
     state.write_json(dashboard.ACTIVE, [{"strategy": "pend-test", "symbol": "TESTUSDT", "activated_at": 0}])
     live = dashboard.Live(state.load_config())
-    live.candles[("TESTUSDT", "1h")] = list(candles)
-    live._recompute("TESTUSDT", "1h")
+    live.candles[("binance", "TESTUSDT", "1h")] = list(candles)
+    live._recompute("binance", "TESTUSDT", "1h")
     return live, live.items["pend-test:TESTUSDT"]
 
 

@@ -1,21 +1,33 @@
-"""Candle sources.
+"""Candle sources. Each strategy says which one it wants (``data:`` in strategy.md);
+``config.yaml`` holds the default, and ``--data`` overrides both.
 
-* ``binance`` - public Binance spot klines from the market-data endpoint (data-api.binance.vision), no API key. Cached under ``~/.opentradingagents/cache``.
+Built in:
+
+* ``binance`` - public Binance spot klines (data-api.binance.vision), no API key, streamed
+  over a WebSocket when live. Cached under ``~/.opentradingagents/cache``.
+* ``fortell`` - Phoenix perps on fortell.finance: crypto, US stocks and commodities. Uses
+  the key from the Fortell connection added in the dashboard. No stream, so it is polled.
 * ``csv:<path>`` - a CSV with columns ts,open,high,low,close,volume.
 * ``-`` - JSON candles on stdin, e.g. fetched by the agent from its broker's MCP tools.
   Accepts a list of dicts (ts/open/high/low/close/volume, or t/o/h/l/c/v) or a list of
   ``[ts, open, high, low, close, volume]`` rows.
+
+Your own: drop ``~/.opentradingagents/data/<name>.py`` defining ``candles(symbol, timeframe,
+bars)``, and optionally ``forming(symbol, timeframe)`` for the candle still being built.
+It then works everywhere ``binance`` does, including live.
 """
 import csv
+import importlib.util
 import json
 import sys
 import time
 import urllib.parse
 import urllib.request
 from pathlib import Path
-from typing import List
+from typing import List, Optional
 
 from . import state
+from .providers import fortell
 
 BINANCE_URL = "https://data-api.binance.vision/api/v3/klines"
 _UNIT_MS = {"m": 60_000, "h": 3_600_000, "d": 86_400_000, "w": 604_800_000}
@@ -25,6 +37,40 @@ def timeframe_ms(tf: str) -> int:
     return int(tf[:-1]) * _UNIT_MS[tf[-1]]
 
 
+BUILTIN = ("binance", "fortell")
+
+
+def sources() -> List[str]:
+    """Everything that can be used as ``data:``: built in, then the user's own."""
+    d = state.home() / "data"
+    local = sorted(p.stem for p in d.glob("*.py")) if d.exists() else []
+    return list(BUILTIN) + [n for n in local if n not in BUILTIN]
+
+
+def _local(source: str):
+    """A user-written source in ~/.opentradingagents/data/<name>.py, or None."""
+    path = state.home() / "data" / f"{source}.py"
+    if not path.exists():
+        return None
+    spec_ = importlib.util.spec_from_file_location(f"opentradingagents_data_{source}", path)
+    mod = importlib.util.module_from_spec(spec_)
+    spec_.loader.exec_module(mod)
+    if not hasattr(mod, "candles"):
+        raise ValueError(f"{path} must define candles(symbol, timeframe, bars)")
+    return mod
+
+
+def forming(source: str, symbol: str, timeframe: str) -> Optional[dict]:
+    """The candle still being built, for sources polled instead of streamed. None if unknown."""
+    if source == "fortell":
+        return fortell.forming(symbol, timeframe)
+    mod = _local(source)
+    if mod is not None and hasattr(mod, "forming"):
+        got = mod.forming(symbol, timeframe)
+        return _norm(got) if got else None
+    return None
+
+
 def load(source: str, symbol: str, timeframe: str, bars: int, closed_only: bool = True) -> List[dict]:
     if source == "-":
         candles = parse_json(sys.stdin.read())
@@ -32,8 +78,13 @@ def load(source: str, symbol: str, timeframe: str, bars: int, closed_only: bool 
         candles = read_csv(Path(source[4:]))
     elif source == "binance":
         candles = fetch_binance(symbol, timeframe, bars)
+    elif source == "fortell":
+        candles = fortell.candles(symbol, timeframe, bars)
     else:
-        raise ValueError(f"unknown data source {source!r} (use binance, csv:<path> or -)")
+        mod = _local(source)
+        if mod is None:
+            raise ValueError(f"unknown data source {source!r} (have: {', '.join(sources())}, csv:<path>, -)")
+        candles = [_norm(c) for c in mod.candles(symbol, timeframe, bars)]
     candles.sort(key=lambda c: c["ts"])
     if closed_only:
         now_ms = int(time.time() * 1000)

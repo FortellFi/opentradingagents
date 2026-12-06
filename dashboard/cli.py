@@ -12,8 +12,13 @@ def _print(obj) -> None:
     sys.stdout.write("\n")
 
 
+def _source(args, strat: spec.Strategy, cfg) -> str:
+    """--data wins, then the strategy's own `data:`, then the config default."""
+    return getattr(args, "data", None) or strat.data or cfg["data"]["source"]
+
+
 def _candles(args, strat: spec.Strategy, cfg, bars: int) -> List[dict]:
-    return data.load(args.data or cfg["data"]["source"], args.symbol, strat.timeframe, bars)
+    return data.load(_source(args, strat, cfg), args.symbol, strat.timeframe, bars)
 
 
 def _params(pairs: Optional[List[str]]) -> dict:
@@ -33,6 +38,10 @@ def cmd_init(args) -> None:
 
 
 def cmd_list(args) -> None:
+    if getattr(args, "sources", False):
+        _print({"sources": data.sources() + ["csv:<path>", "-"],
+                "default": state.load_config()["data"]["source"]})
+        return
     rows = []
     for name, folder in spec.discover().items():
         try:
@@ -40,6 +49,7 @@ def cmd_list(args) -> None:
             bt = folder / "backtest.json"
             summary = json.loads(bt.read_text())["all"] if bt.exists() else None
             rows.append({"name": s.name, "mode": s.mode, "timeframe": s.timeframe, "markets": s.markets,
+                         "data": s.data,
                          "tags": s.tags, "description": s.description,
                          "backtest": {k: summary[k] for k in ("return_pct", "max_drawdown_pct", "trades", "sharpe")}
                          if summary else None})
@@ -52,7 +62,7 @@ def cmd_show(args) -> None:
     s = spec.get(args.name)
     _print({"name": s.name, "version": s.version, "author": s.author, "license": s.license, "mode": s.mode,
             "markets": s.markets, "timeframe": s.timeframe, "lookback": s.lookback, "params": s.params,
-            "risk": s.risk, "tags": s.tags, "path": str(s.path),
+            "risk": s.risk, "tags": s.tags, "data": s.data, "path": str(s.path),
             "skill": str(s.skill_path) if s.skill_path else None, "description": s.description})
 
 
@@ -81,7 +91,7 @@ def cmd_backtest(args) -> None:
     s = spec.get(args.name)
     cfg = state.load_config()
     symbol = args.symbol or s.markets[0]
-    source = args.data or cfg["data"]["source"]
+    source = _source(args, s, cfg)
     candles = data.load(source, symbol, s.timeframe, args.bars)
     res = backtest.run(s, candles, params=_params(args.param), fee_bps=args.fee_bps,
                        slippage_bps=args.slippage_bps)
@@ -187,7 +197,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = add("init", cmd_init, "create ~/.opentradingagents/config.yaml with default hard limits")
     sp.add_argument("--force", action="store_true")
-    add("list", cmd_list, "list strategies")
+    sp = add("list", cmd_list, "list strategies")
+    sp.add_argument("--sources", action="store_true", help="list candle sources instead")
     sp = add("show", cmd_show, "show one strategy")
     sp.add_argument("name")
     sp = add("validate", cmd_validate, "validate strategy folders")
@@ -197,7 +208,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("name")
     sp.add_argument("--symbol")
     sp.add_argument("--bars", type=int, default=3000)
-    sp.add_argument("--data", help="binance | csv:<path> | - (JSON on stdin)")
+    sp.add_argument("--data", help="a source name (see `strat list --sources`), csv:<path> or -")
     sp.add_argument("--param", action="append", help="override a param, e.g. --param fast=12")
     sp.add_argument("--fee-bps", type=float, default=0.0)
     sp.add_argument("--slippage-bps", type=float, default=0.0)
@@ -207,7 +218,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp = add("signal", cmd_signal, "compute the current signal (no orders)")
     sp.add_argument("name")
     sp.add_argument("--symbol", required=True)
-    sp.add_argument("--data", help="binance | csv:<path> | - (JSON on stdin)")
+    sp.add_argument("--data", help="a source name (see `strat list --sources`), csv:<path> or -")
     sp.add_argument("--position", default="flat", choices=["flat", "long", "short"])
     sp.add_argument("--param", action="append")
 

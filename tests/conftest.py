@@ -32,14 +32,14 @@ def candles():
 def strategy_factory(tmp_path):
     """Create a throwaway strategy folder from a signal body."""
     def make(name="t-strat", body="return {'action': 'hold'}", mode="algo", risk=None, lookback=50,
-             skill=False, extra=""):
+             skill=False, extra="", extra_front=""):
         folder = tmp_path / "strategies" / name
         folder.mkdir(parents=True)
         risk = risk or {"risk_per_trade_pct": 1.0, "max_leverage": 1.0, "allow_short": True}
         risk_yaml = "\n".join(f"  {k}: {str(v).lower() if isinstance(v, bool) else v}" for k, v in risk.items())
         (folder / "strategy.md").write_text(
             f"---\nname: {name}\nmode: {mode}\nmarkets: [TESTUSDT]\ntimeframe: 1h\nlookback: {lookback}\n"
-            f"params: {{}}\nrisk:\n{risk_yaml}\n---\n\nA throwaway strategy for the tests.\n")
+            f"params: {{}}\nrisk:\n{risk_yaml}\n{extra_front}---\n\nA throwaway strategy for the tests.\n")
         (folder / "signal.py").write_text(
             textwrap.dedent(extra) + "\ndef generate(candles, params, position):\n    " + body + "\n")
         if skill:
