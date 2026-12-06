@@ -192,7 +192,7 @@ def cmd_scan(args) -> None:
     res = dashboard.scan_active(state.load_config())
     if not res["rows"] and not res["errors"]:
         _print({"active": [], "hint": "Nothing is active. Use `opentradingagents activate <strategy> --symbol <SYMBOL>`.",
-                "library": [name for name in spec.discover()]})
+                "ideas": [name for name in spec.discover()]})
         return
     _print({"errors": res["errors"],
             "active": [{k: r.get(k) for k in ("strategy", "symbol", "timeframe", "state", "price", "signal",

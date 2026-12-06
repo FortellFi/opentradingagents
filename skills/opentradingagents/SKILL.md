@@ -22,7 +22,6 @@ Data, settings and history are kept in `~/.opentradingagents`.
 
 ## How it works
 
-- **Library**: every strategy in opentradingagents. Nothing runs until the user picks one.
 - **Active**: the strategy x market pairs the user switched on. Only these are watched,
   live, over one Binance WebSocket connection. A signal is computed the moment a candle
   closes (1m or 1d alike) and appears on the dashboard within about a second.
@@ -36,9 +35,9 @@ $CLI dashboard --open
 ```
 
 If it is already running, the same command just opens it in the browser
-(http://127.0.0.1:8765). In the dashboard the user can browse the Library, see each
-strategy's results, and press Activate. If nothing is active yet, suggest a strategy and
-market from `$CLI list` and offer to activate it.
+(http://127.0.0.1:8765). The dashboard shows what is being watched and what is being traded - it is not a catalog.
+Choosing an idea happens here, in the chat: read `$CLI list`, say what fits, and activate
+it yourself. A card appears within a couple of seconds.
 
 ## Ideas and strategies
 

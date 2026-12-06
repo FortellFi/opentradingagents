@@ -131,20 +131,6 @@ def signal_log(limit: int = 200) -> List[Dict]:
 
 # ----------------------------------------------------------------- evaluation
 
-def _library() -> List[Dict]:
-    out = []
-    for name, folder in spec.discover().items():
-        try:
-            s = spec.load_strategy(folder)
-        except spec.SpecError:
-            continue
-        out.append({"strategy": s.name, "description": s.description, "built": s.built,
-                    "mode": s.mode, "timeframe": s.timeframe,
-                    "markets": s.markets, "tags": s.tags, "params": s.params, "risk": s.risk,
-                    "author": s.author, "version": s.version})
-    return out
-
-
 _candle_cache: Dict[Tuple[str, str], Tuple[float, List[dict]]] = {}
 
 
@@ -316,7 +302,6 @@ class Live:
         self._poll: Dict[Tuple[str, str, str], Dict] = {}   # pairs whose source has no stream
         self._active_mtime = 0.0
         self._last_tick: Dict[str, float] = {}
-        self._bt_cache: Dict[Tuple[str, str, int], Dict] = {}
         self.trader = trader.Trader(cfg, publish=self.publish)
         self.live_positions: List[Dict] = []
         self.ccxt_status = {"installing": False, "error": None}
@@ -348,7 +333,7 @@ class Live:
                 active.append({**live, "activated_at": a.get("activated_at"), "trade": trade,
                                "ai": self.ai_stats(key) if trade.get("ai_filter") else None})
             ws = dict(self.ws)
-        return {"server_time": int(time.time()), "ws": ws, "active": active, "library": _library(),
+        return {"server_time": int(time.time()), "ws": ws, "active": active,
                 "signal_log": signal_log(), "trading": self.trading_snapshot()}
 
     # ---- evaluation
@@ -665,19 +650,6 @@ class Live:
             return
         self._price_tick(source, symbol, tf, candle)
 
-    # ---- library backtest on demand
-    def library_backtest(self, strategy: str, symbol: str) -> Dict:
-        s = spec.get(strategy)
-        symbol = symbol.upper()
-        candles = _load_candles(strategy_source(s, self.cfg), symbol, s.timeframe)
-        key = (s.name, symbol, candles[-1]["ts"])
-        if key not in self._bt_cache:
-            item, _ = evaluate(s, symbol, candles, self.cfg, log=False)
-            self._bt_cache[key] = {k: item[k] for k in ("strategy", "symbol", "timeframe", "metrics", "out_of_sample",
-                                                        "equity_curve", "trades", "bars", "from_ts", "to_ts",
-                                                        "params", "state", "signal", "open_trade")}
-        return self._bt_cache[key]
-
     def start(self) -> None:
         threading.Thread(target=self.watch_active_file, daemon=True).start()
         threading.Thread(target=self.stream_loop, daemon=True).start()
@@ -748,11 +720,6 @@ class _Handler(BaseHTTPRequestHandler):
             self.wfile.write(body)
         elif u.path == "/api/state":
             self._json(200, self.live.snapshot())
-        elif u.path == "/api/backtest":
-            try:
-                self._json(200, self.live.library_backtest(q.get("strategy", ""), q.get("symbol", "BTCUSDT")))
-            except Exception as e:  # noqa: BLE001
-                self._json(400, {"error": str(e)})
         elif u.path == "/api/exchanges":
             self._json(200, self.live.exchanges())
         elif u.path == "/api/events":

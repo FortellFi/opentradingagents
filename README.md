@@ -9,7 +9,7 @@ Trading the signals on an exchange is optional and fully under your control.
 
 ```
  strategies/<name>/        live dashboard                     optional: your exchange
- yaml + signal.py   ──►    Library · Active · Signal feed ──► opentradingagents.signal/v1 ──► CCXT connector
+ strategy.md (idea) ──►    Active · Signal feed ──────► opentradingagents.signal/v1 ──► CCXT connector
                            live prices over WebSocket          Off / Ask me / Auto      (or your local adapter)
                            signal at every candle close        hard risk limits         stop-loss on the exchange
 ```

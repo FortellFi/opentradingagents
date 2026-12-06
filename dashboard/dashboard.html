@@ -95,7 +95,6 @@ h1,h2,h3,p{margin:0}
 #v-active{grid-template-columns:304px minmax(0,1fr) 328px;grid-template-areas:"watch detail side"}
 #v-active.is-empty{grid-template-columns:minmax(0,1fr);grid-template-areas:"detail"}
 #v-active.is-empty.has-log{grid-template-columns:minmax(0,1fr) 328px;grid-template-areas:"detail side"}
-#v-library{grid-template-columns:340px minmax(0,1fr);grid-template-areas:"watch detail"}
 .col{min-height:0;min-width:0;overflow-y:auto;overscroll-behavior:contain}
 .col-watch{grid-area:watch;border-right:1px solid var(--line);background:var(--bg-sub)}
 .col-detail{grid-area:detail;container-type:inline-size}
@@ -126,7 +125,7 @@ h1,h2,h3,p{margin:0}
 .btn:disabled{opacity:.55;cursor:default}
 .link{color:var(--accent);font-weight:500}.link:hover{text-decoration:underline}
 
-/* ── watchlist / library rows ──────────── */
+/* ── watchlist rows ─────────────────────── */
 .row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;width:100%;padding:10px 16px;border-bottom:1px solid var(--line)}
 .row:hover{background:var(--bg-hover)}
 .row[aria-selected=true]{background:var(--bg-sel);box-shadow:inset 2px 0 0 var(--accent)}
@@ -138,13 +137,6 @@ h1,h2,h3,p{margin:0}
 .row .r{text-align:right;font-size:12px}
 .row.sig-flash,.frow.sig-flash,tr.sig-flash{animation:rowflash 1.6s ease-out}
 @keyframes rowflash{0%{background:var(--accent-bg)}100%{background:transparent}}
-.lrow{display:block;width:100%;padding:12px 16px;border-bottom:1px solid var(--line)}
-.lrow:hover{background:var(--bg-hover)}
-.lrow[aria-selected=true]{background:var(--bg-sel);box-shadow:inset 2px 0 0 var(--accent)}
-.lrow .l1{display:flex;justify-content:space-between;gap:12px;align-items:baseline}
-.lrow .name{font-weight:600}
-.lrow .desc{color:var(--text-2);font-size:12px;margin-top:2px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.lrow .meta{color:var(--text-3);font-size:11.5px;margin-top:6px;display:flex;justify-content:space-between;gap:12px}
 
 /* ── detail ────────────────────────────── */
 .dhead{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;padding:20px 16px 16px}
@@ -208,19 +200,12 @@ td.why{white-space:normal;min-width:22ch}
 a.btn{text-decoration:none;color:inherit}
 .pad-b{height:40px}
 
-/* ── library controls ──────────────────── */
-.pick{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 16px;border-top:1px solid var(--line)}
-.pick .lab{color:var(--text-2);font-size:12px}
+/* ── segmented controls, loading ───────── */
 .seg{display:inline-flex;border:1px solid var(--line-2);border-radius:6px;overflow:hidden}
 .seg button{height:26px;padding:0 10px;font-size:12.5px;font-weight:500;color:var(--text-2);border-right:1px solid var(--line-2)}
 .seg button:last-child{border-right:0}
 .seg button:hover{background:var(--bg-hover);color:var(--text)}
 .seg button[aria-pressed=true]{background:var(--bg-sel);color:var(--text)}
-.pick input{height:28px;width:150px;padding:0 8px;border:1px solid var(--line-2);border-radius:6px;background:var(--bg);font-size:12.5px;text-transform:uppercase}
-.pick input::placeholder{color:var(--text-3);text-transform:none}
-.pick .go{margin-left:auto;display:flex;align-items:center;gap:12px}
-.watching{display:inline-flex;align-items:center;gap:6px;color:var(--text-2);font-size:12px}
-.watching i{width:6px;height:6px;border-radius:50%;background:var(--text);animation:pulse 2.4s ease-in-out infinite}
 .loading{padding:16px}
 .loading p{color:var(--text-2)}
 .bar{height:2px;background:var(--line);margin:12px 0 20px;overflow:hidden;border-radius:1px;max-width:320px}
@@ -379,7 +364,6 @@ td.wrap{white-space:normal}
   #v-active .col-watch{max-height:50vh}
   #v-active .col-side{border-left:0;border-right:1px solid var(--line);border-top:1px solid var(--line)}
   #v-active.is-empty.has-log{grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto;grid-template-areas:"detail" "side"}
-  #v-library{grid-template-columns:300px minmax(0,1fr)}
 }
 @media (max-width:760px){
   html,body{height:auto}
@@ -394,7 +378,7 @@ td.wrap{white-space:normal}
   .form{grid-template-columns:minmax(0,1fr);gap:4px}
   .form>.lab{padding-top:10px}
   .almenu{right:-8px}
-  .shell,#v-active,#v-library,#v-active.is-empty.has-log{display:block}
+  .shell,#v-active,#v-active.is-empty.has-log{display:block}
   .col{overflow:visible}
   #v-active .col-watch{max-height:none}
   .col-watch,.col-side{border:0!important;border-bottom:1px solid var(--line)!important}
@@ -415,7 +399,6 @@ td.wrap{white-space:normal}
   <div class="brand">opentradingagents</div>
   <nav class="nav" aria-label="Views">
     <button data-view="active" aria-current="true">Active<span class="n" id="n-active"></span></button>
-    <button data-view="library" aria-current="false">Library<span class="n" id="n-library"></span></button>
     <button data-view="trading" aria-current="false">Trading<span class="n" id="n-trading"></span></button>
   </nav>
   <div class="conn" id="conn" data-s="wait" role="status">
@@ -432,11 +415,6 @@ td.wrap{white-space:normal}
   <section class="col col-detail" id="detail"></section>
   <aside class="col col-side" id="side" aria-label="Signal feed"></aside>
 </main>
-<main class="shell" id="v-library" hidden>
-  <aside class="col col-watch" id="lib-list" aria-label="Strategy library"></aside>
-  <section class="col col-detail" id="lib-detail"></section>
-</main>
-
 <main class="shell" id="v-trading" hidden>
   <section class="col" id="trading-col" aria-label="Trading"><div class="tpage">
     <div id="tr-head"></div><div id="tr-main"></div><div id="tr-conn" hidden></div><div id="tr-formhead" hidden></div>
@@ -456,7 +434,7 @@ if (qs.get("theme")) document.documentElement.dataset.theme = qs.get("theme");
 
 const $ = s => document.querySelector(s);
 const S = {
-  data: null, view: "active", sel: null, lib: null, libSym: {}, tab: "trades",
+  data: null, view: "active", sel: null, tab: "trades",
   bt: new Map(), busy: null, err: null, pending: null,
   sse: false, offset: 0, lastMsg: 0, flash: new Map(), flashId: new Map(), dtab: {}, dseen: {},
 };
@@ -555,7 +533,6 @@ addEventListener("resize", () => hideTip(true));
 
 /* ── data helpers ───────────────────────── */
 const active = () => (S.data && S.data.active) || [];
-const library = () => (S.data && S.data.library) || [];
 const sigLog = () => (S.data && S.data.signal_log) || [];
 const byId = id => active().find(a => a.id === id);
 const sigKey = s => `${s.strategy}|${s.symbol}|${s.bar_ts}|${s.action}`;
@@ -587,13 +564,10 @@ function paint(){
   normalize();
   document.querySelectorAll(".nav button").forEach(b => b.setAttribute("aria-current", String(b.dataset.view === S.view)));
   $("#n-active").textContent = active().length ? active().length : "";
-  $("#n-library").textContent = library().length ? library().length : "";
   $("#v-active").hidden = S.view !== "active";
-  $("#v-library").hidden = S.view !== "library";
   $("#v-trading").hidden = S.view !== "trading";
-  if (S.view === "active"){ paintWatch(); paintDetail(); paintSide(); }
-  else if (S.view === "trading") paintTrading();
-  else paintLibrary();
+  if (S.view === "trading") paintTrading();
+  else { paintWatch(); paintDetail(); paintSide(); }
   paintBar();
   paintLive(); paintClock(); drawCharts(); applyFlash();
 }
@@ -601,8 +575,6 @@ function normalize(){
   const ids = active().map(a => a.id);
   if (S.pending && (ids.includes(S.pending.id) || Date.now() > S.pending.until)) S.pending = null;
   if (!ids.includes(S.sel) && !(S.pending && S.pending.id === S.sel)) S.sel = ids[0] || null;
-  const libs = library().map(l => l.strategy);
-  if (!libs.includes(S.lib)) S.lib = libs[0] || null;
 }
 
 /* ── active: watchlist ──────────────────── */
@@ -647,7 +619,7 @@ function detailHTML(it){
       <h2>${esc(it.symbol)}</h2>
       <div class="who">${esc(it.strategy)} · ${tfLong(it.timeframe)} · ${modeWord(it.mode)}${it.data ? ` · prices from ${esc(it.data)}` : ""}</div>
       ${it.data_warning ? `<div class="hint warn">${esc(it.data_warning)}</div>` : ""}
-    </div><div class="acts"><button class="btn" data-act="deactivate" data-strategy="${esc(it.strategy)}" data-symbol="${esc(it.symbol)}" ${S.busy === it.id ? "disabled" : ""} title="Stop watching this strategy live. You can activate it again from the Library.">${S.busy === it.id ? "Stopping…" : "Deactivate"}</button></div></div>`;
+    </div><div class="acts"><button class="btn" data-act="deactivate" data-strategy="${esc(it.strategy)}" data-symbol="${esc(it.symbol)}" ${S.busy === it.id ? "disabled" : ""} title="Stop watching this strategy live. Ask Claude to start it again.">${S.busy === it.id ? "Stopping…" : "Deactivate"}</button></div></div>`;
   const live = `<div class="grid live">
     <div><div class="k">Last price</div><div class="v big" data-live="${id}" data-f="price"></div><div class="s" data-live="${id}" data-f="ohlc"></div></div>
     <div><div class="k">Candle closes in${itip(`${TIPS.cd}`)}</div><div class="v big" data-cd="${id}"></div><div class="cdbar"><b data-cdbar="${id}"></b></div></div>
@@ -680,7 +652,7 @@ function detailHTML(it){
     const ps = Object.entries(it.params || {});
     pane = `${it.description ? `<p class="note">${esc(it.description)}</p>` : ""}
       ${ps.length ? `<dl class="kv" ${it.description ? 'style="padding-top:0"' : ""}>${ps.map(([k, v]) => `<dt>${esc(human(k))}</dt><dd>${esc(typeof v === "object" ? JSON.stringify(v) : v)}</dd>`).join("")}</dl>` : ""}
-      <div class="more" ${it.description || ps.length ? "" : 'style="padding-top:16px"'}><a class="btn" href="#library/${encodeURIComponent(it.strategy)}/${encodeURIComponent(it.symbol)}">View backtest in Library</a></div>`;
+`;
   } else pane = log.length ? `<div class="tw"><table><thead><tr><th>Time</th><th>Signal</th><th class="num">Price</th><th class="num">Stop</th><th class="num">Target</th><th>Why</th></tr></thead><tbody>${
       log.map(s => `<tr data-sig="${esc(sigKey(s))}"><td>${fmtDT(s.logged_at ? s.logged_at * 1000 : s.bar_ts)}</td><td><span class="h"><b class="${actCls(s.action)}">${actWord(s.action)}</b></span></td><td class="num">${fmtP(s.price)}</td><td class="num">${fmtP(s.stop)}</td><td class="num">${fmtP(s.target)}</td><td class="mut why">${esc(s.reason)}</td></tr>`).join("")
     }</tbody></table></div>` : `<p class="note">No signals yet.</p>`;
@@ -724,12 +696,10 @@ function positionHTML(it, id){
   return `<div class="v">${v}</div><div class="s"${title ? ` title="${esc(title)}"` : ""}>${s}</div>`;
 }
 function emptyHTML(){
-  const libs = library().slice(0, 4);
   return `<div class="empty">
     <h2>Nothing is being watched yet</h2>
-    <p>Pick a strategy in the Library and activate it to follow it live.</p>
-    <button class="btn primary" data-view="library">Browse the library</button>
-    ${libs.length ? `<h3>In the library</h3>${libs.map(l => libRowHTML(l, false)).join("")}` : ""}
+    <p>Ask Claude for a trading idea to run, and it will appear here the moment it is watching.</p>
+    <p class="note">Try: <b>"what trading ideas do you have?"</b> or <b>"run supertrend on BTC, ETH and SOL"</b>.</p>
   </div>`;
 }
 function loadingHTML(msg){
@@ -788,75 +758,6 @@ function paintSide(){
     </${tag}>`;
   }).join("") : `<p class="quiet">No signals yet.</p>`;
   setHTML(el, `<div class="colhead"><span>Signal feed</span><span class="aux">${log.length ? "newest first" : ""}</span></div>${feed}`);
-}
-
-/* ── library ────────────────────────────── */
-function libRowHTML(l, selectable){
-  const n = active().filter(a => a.strategy === l.strategy).length;
-  return `<button class="lrow" data-lib="${esc(l.strategy)}" ${selectable ? `aria-selected="${l.strategy === S.lib}"` : ""}>
-    <span class="l1"><span class="name ell">${esc(l.strategy)}</span><span class="faint">${esc(l.timeframe)}</span></span>
-    <span class="desc">${esc(l.description)}</span>
-    <span class="meta"><span class="ell">${esc((l.tags || []).join(" · "))}</span>${n ? `<span class="mut">${n} active</span>` : ""}</span>
-  </button>`;
-}
-function libSymbol(l){ return S.libSym[l.strategy] || (l.markets || [])[0] || ""; }
-function paintLibrary(){
-  const libs = library();
-  setHTML($("#lib-list"), `<div class="colhead"><span>Library</span><span class="aux">${libs.length} strateg${libs.length === 1 ? "y" : "ies"}</span></div>` + libs.map(l => libRowHTML(l, true)).join(""));
-  const el = $("#lib-detail"), l = libs.find(x => x.strategy === S.lib);
-  if (!l){ setHTML(el, `<p class="note">No strategies found.</p>`); return; }
-  const sym = libSymbol(l), id = idOf(l.strategy, sym), isActive = !!byId(id), key = l.strategy + "|" + sym;
-  const markets = [...(l.markets || [])]; if (sym && !markets.includes(sym)) markets.push(sym);
-  const risk = l.risk || {};
-  if (sym) ensureBacktest(l.strategy, sym);
-  const bt = S.bt.get(key);
-  let body = "";
-  if (!sym) body = `<p class="note">Choose a market to see how this strategy would have performed on it.</p>`;
-  else if (!bt || bt.status === "loading") body = `<div class="sec"><h3>Backtest</h3></div>` + loadingHTML(`Running the backtest on ${esc(sym)}. This usually takes a couple of seconds.`);
-  else if (bt.status === "error") body = `<div class="sec"><h3>Backtest</h3></div><p class="note">The backtest for ${esc(sym)} could not be run: ${esc(bt.error)}. Check that the symbol is spelled the way this strategy's data source lists it.<br><br><button class="btn" data-act="retry">Try again</button></p>`;
-  else { CH["b:" + key] = bt.data; body = backtestHTML({...bt.data, params: bt.data.params || l.params}, "b:" + key, {}); }
-  const busy = S.busy === id;
-  const go = isActive
-    ? `<span class="watching"><i></i>Watching ${esc(sym)} live</span><button class="btn" data-act="open" data-id="${esc(id)}">Open</button><button class="btn" data-act="deactivate" data-strategy="${esc(l.strategy)}" data-symbol="${esc(sym)}" ${busy ? "disabled" : ""}>Deactivate</button>`
-    : `${S.err && S.err.id === id ? `<span class="down">${esc(S.err.msg)}</span>` : ""}<button class="btn primary" data-act="activate" data-strategy="${esc(l.strategy)}" data-symbol="${esc(sym)}" ${busy || !sym || (bt && bt.status === "error") ? "disabled" : ""} title="Start watching this strategy on ${esc(sym)} with live prices. Nothing is bought or sold.">${busy ? "Activating…" : `Activate on ${esc(sym)}`}</button>`;
-  const html = `<button class="back" data-act="back">‹ Library</button>
-    <div class="dhead"><div style="min-width:0"><h2>${esc(l.strategy)}</h2>
-      <div class="who">${tfLong(l.timeframe)} · ${modeWord(l.mode)}${(l.tags || []).length ? " · " + esc(l.tags.join(", ")) : ""}</div>
-      <p class="desc">${esc(l.description)}</p></div></div>
-    <div class="grid meta4" style="border-bottom:0">
-      <div><div class="k">Risk per trade${itip(`How much of the account each trade puts at risk if its stop is hit.`)}</div><div class="v">${isNum(risk.risk_per_trade_pct) ? risk.risk_per_trade_pct + "%" : DASH}</div></div>
-      <div><div class="k">Max leverage${itip(`The largest position allowed, as a multiple of the account. 1× means no borrowing.`)}</div><div class="v">${isNum(risk.max_leverage) ? risk.max_leverage + "×" : DASH}</div></div>
-      <div><div class="k">Direction${itip(`Whether the strategy also bets on prices falling (short), or only on prices rising (long).`)}</div><div class="v">${risk.allow_short ? "Long and short" : "Long only"}</div></div>
-      <div><div class="k">Version</div><div class="v">${esc(l.version || DASH)}</div><div class="s">by ${esc(l.author || "unknown")}</div></div>
-    </div>
-    <div class="pick">
-      <span class="lab">Market</span>
-      <span class="seg">${markets.map(m => `<button data-act="sym" data-symbol="${esc(m)}" aria-pressed="${m === sym}">${esc(m)}</button>`).join("")}</span>
-      <form data-act="custom"><input name="symbol" placeholder="Another market this strategy's data source lists" aria-label="Other market symbol" autocomplete="off" spellcheck="false" maxlength="20"></form>
-      <span class="go">${go}</span>
-    </div>
-    <div style="border-top:1px solid var(--line)">${body}</div>`;
-  // keep whatever the user is typing in the symbol box across re-renders
-  const inp = el.querySelector("input[name=symbol]"), typed = inp ? inp.value : "", focused = inp && document.activeElement === inp;
-  if (setHTML(el, html)){
-    const n = el.querySelector("input[name=symbol]");
-    if (n && typed){ n.value = typed; }
-    if (n && focused) n.focus();
-    if (el._k !== key) el.scrollTop = 0;
-  }
-  el._k = key;
-}
-async function ensureBacktest(strategy, symbol, force){
-  const key = strategy + "|" + symbol;
-  if (S.bt.has(key) && !force) return;
-  S.bt.set(key, {status: "loading"});
-  try {
-    const r = await fetch(`/api/backtest?strategy=${encodeURIComponent(strategy)}&symbol=${encodeURIComponent(symbol)}`);
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok || j.error) throw new Error(j.error || `server answered ${r.status}`);
-    S.bt.set(key, {status: "ok", data: j});
-  } catch (e){ S.bt.set(key, {status: "error", error: String(e.message || e).replace(/\.$/, "")}); }
-  render();
 }
 
 /* ── live paint (no re-render) ──────────── */
@@ -1030,42 +931,30 @@ new ResizeObserver(() => { cancelAnimationFrame(rz); rz = requestAnimationFrame(
 /* ── navigation ─────────────────────────── */
 function setPane(p){ document.body.dataset.pane = p; }
 function writeHash(){
-  const h = S.view === "trading" ? `#trading${T.sub && T.sub !== "overview" ? "/" + T.sub : ""}` : S.view === "library" ? `#library${S.lib ? "/" + encodeURIComponent(S.lib) + (S.libSym[S.lib] ? "/" + encodeURIComponent(S.libSym[S.lib]) : "") : ""}`
+  const h = S.view === "trading" ? `#trading${T.sub && T.sub !== "overview" ? "/" + T.sub : ""}`
                                  : `#active${S.sel ? "/" + encodeURIComponent(S.sel) : ""}`;
   if (location.hash !== h) history.replaceState(null, "", h);
 }
 function readHash(){
   const parts = location.hash.replace(/^#/, "").split("/").map(decodeURIComponent);
-  if (parts[0] === "library"){ S.view = "library"; if (parts[1]){ S.lib = parts[1]; setPane("detail"); if (parts[2]) S.libSym[parts[1]] = parts[2].toUpperCase(); } }
-  else if (parts[0] === "trading"){ S.view = "trading"; T.sub = parts[1] || "overview"; }
+  if (parts[0] === "trading"){ S.view = "trading"; T.sub = parts[1] || "overview"; }
   else if (parts[0] === "active"){ S.view = "active"; if (parts[1]){ S.sel = parts[1]; setPane("detail"); } }
 }
 addEventListener("hashchange", () => { readHash(); render(); });
 
 document.addEventListener("click", e => {
-  const t = e.target.closest("[data-view],[data-id],[data-lib],[data-act]");
+  const t = e.target.closest("[data-view],[data-id],[data-act]");
   if (!t) return;
   const act = t.dataset.act;
   if (t.dataset.view){ S.view = t.dataset.view; setPane("list"); }
   else if (act === "tab"){ S.tab = t.dataset.tab; }
   else if (act === "back"){ setPane("list"); scrollTo(0, 0); }
-  else if (act === "sym"){ S.libSym[S.lib] = t.dataset.symbol; S.err = null; }
-  else if (act === "retry"){ const l = library().find(x => x.strategy === S.lib); if (l) ensureBacktest(l.strategy, libSymbol(l), true); }
   else if (act === "activate"){ activate(t.dataset.strategy, t.dataset.symbol); return; }
   else if (act === "deactivate"){ deactivate(t.dataset.strategy, t.dataset.symbol); return; }
   else if (act === "open" || t.dataset.id){ S.view = "active"; S.sel = t.dataset.id; setPane("detail"); if (matchMedia("(max-width:760px)").matches) scrollTo(0, 0); }
-  else if (t.dataset.lib){ S.view = "library"; S.lib = t.dataset.lib; S.err = null; setPane("detail"); if (matchMedia("(max-width:760px)").matches) scrollTo(0, 0); }
   else return;
   paint(); writeHash();
 });
-document.addEventListener("submit", e => {
-  const f = e.target.closest("form[data-act=custom]"); if (!f) return;
-  e.preventDefault();
-  const v = f.symbol.value.trim().toUpperCase().replace(/[^A-Z0-9._-]/g, "");
-  if (!v || !S.lib) return;
-  f.symbol.value = ""; S.libSym[S.lib] = v; S.err = null; paint(); writeHash();
-});
-
 /* ── actions ────────────────────────────── */
 // every POST goes through here: the server rejects requests without the page's token
 const TOKEN = (document.querySelector('meta[name="opentradingagents-token"]') || {}).content || "";
