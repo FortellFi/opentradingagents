@@ -1,59 +1,78 @@
 ---
 name: opentradingagents-new-strategy
-description: Write a new opentradingagents strategy from an idea or a description of trading rules. Use when the user describes entry/exit rules and wants them turned into a strategy that can be backtested, shared and traded.
+description: Write a new opentradingagents strategy from an idea, a description of trading rules, or a markdown file someone shared. Use when the user describes entry/exit rules, pastes a strategy written in words, or wants an idea turned into a strategy that can be backtested, shared and traded.
 ---
 
 # Writing a opentradingagents strategy
 
-## Settle the rules before writing code
+<HARD-GATE>
+Do NOT write signal.py until you have asked the questions below and the user has answered
+them. This applies however simple the idea sounds. A strategy written from an incomplete
+description backtests fine and loses real money, because the gaps were filled silently.
+</HARD-GATE>
 
-A description in words is almost never complete enough to run. Ask about each missing
-piece below, **one question at a time, waiting for the answer**, before writing
-`signal.py`. Skip anything the user already said.
+## 1. Settle the rules first — one question at a time
 
-1. **The exit and the stop.** People describe entries and forget exits. Every entry needs
-   a `stop` (it sets the position size; without one the entry is refused). Ask what
-   closes a losing trade and what closes a winning one.
-2. **Long only, or short too.** Shorting is a separate decision, not a mirror.
-3. **Which market and timeframe**, which become `markets:` and `timeframe:`.
-4. **Which numbers are adjustable** (`params:`) and which are fixed.
-5. **What should NOT trade** — sideways markets, news, low volume, the weekend.
+Ask about each missing piece below, **one question per message, waiting for the answer**.
+Skip anything the user already said. Prefer a multiple choice over an open question.
 
-Then read the rules back in two or three sentences and get a yes before coding. If the
-user does not know, propose a default, say it is your choice, and record it in README.md.
+1. **What closes a losing trade?** Every entry needs a `stop` — it sets the position size,
+   and an entry without one is refused by the risk gate. A strategy with no stop cannot run.
+2. **What closes a winning trade?** A fixed target, an opposite signal, a trailing stop?
+3. **Long only, or short too?** Shorting is a separate decision, not a mirror image.
+4. **Which market and timeframe?** These become `markets:` and `timeframe:`.
+5. **Which numbers should stay adjustable?** Those go in `params:` so a backtest can sweep
+   them; the rest are fixed parts of the idea.
+6. **When should it NOT trade?** Chop, news, thin volume, the weekend.
 
-## Folder
+Then read the rules back in two or three sentences and get a yes before writing any code.
+If the user does not know an answer, propose a default, **say it is your choice**, and
+write it into strategy.md so nothing invented is invisible.
+
+## 2. The folder
 
 ```
-strategies/<name>/          # name: lowercase, digits, dashes; must match strategy.yaml
-  strategy.yaml
-  signal.py
-  README.md                 # the idea in plain words, when it works, when it fails
+strategies/<name>/          # name: lowercase, digits, dashes; must match the frontmatter
+  strategy.md               # frontmatter + the idea in plain words
+  signal.py                 # the rules as a pure function
   SKILL.md                  # optional: review guide for the AI filter
+  backtest.json             # written by `strat backtest --write`
 ```
 
-## strategy.yaml
+## 3. strategy.md
 
-```yaml
+Only `name`, `markets` and `timeframe` are required. Add the rest when they say something.
+
+```markdown
+---
 name: my-strategy
+timeframe: 4h              # 1m, 15m, 1h, 4h, 1d ...
+markets: [BTCUSDT]         # what it was designed for
+lookback: 200              # closed bars passed to generate(); enough for the slowest indicator (default 300)
+params: {fast: 12, slow: 26}
+risk:
+  risk_per_trade_pct: 1.0  # % of equity lost if the stop is hit, max 5 (the user's limits still win)
+tags: [trend]
+# for a strategy you intend to share:
 version: 0.1.0
 author: <github handle>
 license: Apache-2.0
-description: One or two sentences.
-mode: algo                 # rule-based (the only mode)
-markets: [BTCUSDT, ETHUSDT]
-timeframe: 4h              # 15m, 1h, 4h, 1d ...
-lookback: 200              # closed bars passed to generate(); enough for the slowest indicator
-params: { fast: 12, slow: 26 }
-risk:
-  risk_per_trade_pct: 1.0  # % of equity lost if the stop is hit, max 5
-  max_leverage: 1.0
-  allow_short: true
-tags: [trend]
-source_url: null           # link to the original idea if ported
+source_url: null
+---
+
+# My strategy
+
+What it does, in plain words. The first paragraph becomes the description shown in the
+library, so write it for someone who has never traded.
+
+**When it works:** ...
+
+**When it fails:** ... (be honest; every strategy has a market that eats it)
+
+**Decisions made while writing this:** anything you chose because the user did not say.
 ```
 
-## signal.py contract
+## 4. signal.py
 
 ```python
 from dashboard.indicators import atr, closes, ema   # sma, rsi, highest, lowest, crossed_above/below
@@ -67,18 +86,32 @@ def generate(candles, params, position):
 
 - `long`/`short` = be in that position (enter or flip). Every entry needs a `stop`.
 - `flat` = exit or stay out. `hold` = change nothing.
-- Pure function: no network, no files, no randomness, no global state between calls.
+- Pure function: no network, no files, no randomness, no state between calls.
 - Use only `candles` up to the last element. Never peek ahead.
 - Return `hold` while indicators are warming up.
+- **If an indicator you need is not in `dashboard.indicators`, write it in this file.**
+  It is an ordinary Python file; nothing is blocked by a missing helper.
 
-## Check it
+## 5. Debug it before you report anything
 
 ```
-strat validate my-strategy
-strat backtest my-strategy --symbol BTCUSDT
-strat backtest my-strategy --symbol BTCUSDT --param fast=20     # quick sensitivity check
-strat backtest my-strategy --symbol BTCUSDT --write             # writes backtest.json for the PR
+strat validate my-strategy                                   # does generate() run at all
+strat backtest my-strategy --symbol BTCUSDT --trades         # does it do what you meant
+strat backtest my-strategy --symbol BTCUSDT --fee-bps 10 --slippage-bps 5   # with costs
 ```
 
-Report results honestly, including out-of-sample. Do not tune parameters until the
-backtest looks good; a strategy that only works with one exact setting does not work.
+Read the result and check each of these. Every one is a real bug that passes `validate`:
+
+| What you see | What it usually means |
+|---|---|
+| `trades: 0` | the entry condition never fires — a warm-up `hold` that never ends, or an indicator that is always `None` |
+| `skipped_entries` > 0 | entries had no stop, or the stop was on the wrong side of the price |
+| every trade the same side | a crossover tested in one direction only, or `allow_short` off without meaning to |
+| `win_rate` above ~0.7 | usually look-ahead: an indicator using the bar it is deciding on |
+| `exit_reason` is almost never `stop` | the stop is so wide it never binds; the size is then wrong too |
+| out-of-sample much worse than `all` | the parameters fit the past, not the market |
+| the result changes a lot with `--param x=<nearby value>` | fragile; a real edge survives small changes |
+
+Then report honestly, **quoting the numbers you just ran, including out-of-sample and with
+costs on**. Do not tune parameters until the rules are right: a strategy that only works at
+one exact setting does not work.

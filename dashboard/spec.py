@@ -3,10 +3,9 @@
 A strategy is a folder::
 
     strategies/<name>/
-        strategy.yaml   # metadata, params, risk defaults, mode
+        strategy.md     # YAML frontmatter (name, timeframe, markets, ...) then the idea in words
         signal.py       # def generate(candles, params, position) -> dict
         SKILL.md        # optional review guide for the AI filter
-        README.md
         backtest.json   # written by `strat backtest --write` / CI
 
 ``generate`` receives only CLOSED candles (oldest first). Each candle is a dict with
@@ -112,15 +111,37 @@ def _load_generate(path: Path, name: str) -> Callable:
     return fn
 
 
+def read_front_matter(path: Path) -> tuple:
+    """Split ``strategy.md`` into its YAML frontmatter and the prose below it."""
+    text = path.read_text()
+    if not text.startswith("---"):
+        raise SpecError(f"{path.parent.name}: strategy.md must start with a --- frontmatter block")
+    parts = text.split("---", 2)
+    if len(parts) < 3:
+        raise SpecError(f"{path.parent.name}: strategy.md frontmatter is not closed with ---")
+    return parts[1], parts[2].strip()
+
+
+def _first_paragraph(body: str) -> str:
+    """The description, when the frontmatter does not give one: the first real paragraph."""
+    for block in body.split("\n\n"):
+        block = block.strip()
+        if block and not block.startswith("#"):
+            return " ".join(block.split())
+    return ""
+
+
 def load_strategy(folder: Path) -> Strategy:
     folder = Path(folder)
-    meta_path = folder / "strategy.yaml"
+    meta_path = folder / "strategy.md"
     if not meta_path.exists():
-        raise SpecError(f"{folder}: missing strategy.yaml")
+        raise SpecError(f"{folder}: missing strategy.md")
+    front, body = read_front_matter(meta_path)
     try:
-        meta = yaml.safe_load(meta_path.read_text()) or {}
+        meta = yaml.safe_load(front) or {}
     except yaml.YAMLError as e:
-        raise SpecError(f"{folder.name}: invalid YAML: {e}") from e
+        raise SpecError(f"{folder.name}: invalid frontmatter: {e}") from e
+    meta.setdefault("description", _first_paragraph(body))
     errors = validate_meta(meta, folder)
     if errors:
         raise SpecError(f"{folder.name}: " + "; ".join(errors))
@@ -194,7 +215,7 @@ def discover() -> Dict[str, Path]:
     found: Dict[str, Path] = {}
     for d in strategies_dirs():
         for child in sorted(d.iterdir()):
-            if (child / "strategy.yaml").exists() and child.name not in found:
+            if (child / "strategy.md").exists() and child.name not in found:
                 found[child.name] = child
     return found
 

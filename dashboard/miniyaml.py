@@ -1,6 +1,6 @@
 """A tiny YAML subset reader/writer so opentradingagents runs with zero dependencies.
 
-Used only when PyYAML is not installed. Supports what strategy.yaml and config.yaml use:
+Used only when PyYAML is not installed. Supports what strategy.md frontmatter and config.yaml use:
 nested mappings by indentation, ``- item`` lists, inline ``[a, b]`` lists and ``{a: 1}``
 maps, quoted/unquoted strings, numbers, booleans, null and ``#`` comments.
 """

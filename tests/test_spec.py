@@ -25,3 +25,20 @@ def test_signal_normalized():
                                                                  "reason": ""}
     with pytest.raises(SpecError):
         normalize_signal({"action": "buy"})
+
+
+def test_description_falls_back_to_the_first_paragraph(strategy_factory, tmp_path):
+    s = strategy_factory(name="described")
+    assert s.description == "A throwaway strategy for the tests."
+
+
+def test_frontmatter_must_be_present_and_closed(tmp_path):
+    folder = tmp_path / "strategies" / "broken"
+    folder.mkdir(parents=True)
+    (folder / "signal.py").write_text("def generate(c, p, pos): return {'action': 'hold'}\n")
+    (folder / "strategy.md").write_text("# no frontmatter here\n")
+    with pytest.raises(SpecError, match="frontmatter"):
+        load_strategy(folder)
+    (folder / "strategy.md").write_text("---\nname: broken\n")
+    with pytest.raises(SpecError, match="not closed"):
+        load_strategy(folder)

@@ -98,7 +98,7 @@ include costs.
 
 ```
 strategies/my-idea/
-  strategy.yaml   # metadata, params, risk, mode
+  strategy.md     # frontmatter (name, timeframe, markets...) then the idea in words
   signal.py       # def generate(candles, params, position) -> {"action", "stop", "target", "reason"}
   README.md
   SKILL.md        # optional: review guide for the AI filter (coming next)
@@ -126,4 +126,4 @@ This is software for research and education, not financial advice. Backtests are
 and past results do not predict future returns. You are responsible for your own trading,
 for following your broker's or prop firm's terms, and for local regulations.
 
-Licensed under Apache-2.0. Strategies may carry their own license in `strategy.yaml`.
+Licensed under Apache-2.0. Strategies may carry their own license in `strategy.md`.
