@@ -173,9 +173,6 @@ h1,h2,h3,p{margin:0}
 .legend i{width:8px;height:8px;border-radius:50%}
 .legend i.ln{width:14px;height:2px;border-radius:1px;background:var(--accent)}
 .legend i.bd{width:12px;height:10px;border-radius:2px;background:var(--band);box-shadow:inset 0 0 0 1px var(--line-2)}
-.chart{position:relative;height:232px;margin:4px 0 0 16px}
-.chart svg{display:block;overflow:visible}
-.chart text{font-size:10.5px;fill:var(--text-3);font-variant-numeric:tabular-nums}
 .ctip{position:absolute;top:8px;pointer-events:none;background:var(--bg);border:1px solid var(--line-2);border-radius:6px;box-shadow:var(--shadow);
   padding:8px 10px;font-size:12px;white-space:nowrap;z-index:2}
 .ctip .d{color:var(--text-2);font-size:11.5px}.ctip .e{font-weight:600;font-size:13px}
@@ -217,8 +214,6 @@ a.btn{text-decoration:none;color:inherit}
 .loading p{color:var(--text-2)}
 .bar{height:2px;background:var(--line);margin:12px 0 20px;overflow:hidden;border-radius:1px;max-width:320px}
 .bar b{display:block;width:35%;height:100%;background:var(--text-2);animation:slide 1.1s ease-in-out infinite}
-@keyframes slide{0%{transform:translateX(-100%)}100%{transform:translateX(290%)}}
-.sk{background:var(--bg-hover);border-radius:4px;animation:pulse 1.6s ease-in-out infinite}
 
 /* ── feed / account ────────────────────── */
 .frow{display:grid;grid-template-columns:48px minmax(0,1fr) auto;gap:2px 8px;width:100%;padding:10px 16px;border-bottom:1px solid var(--line)}
@@ -441,11 +436,10 @@ if (qs.get("theme")) document.documentElement.dataset.theme = qs.get("theme");
 
 const $ = s => document.querySelector(s);
 const S = {
-  data: null, view: "active", sel: null, tab: "trades",
+  data: null, view: "active", sel: null,
   bt: new Map(), busy: null, err: null, pending: null,
   sse: false, offset: 0, lastMsg: 0, flash: new Map(), flashId: new Map(), dtab: {}, dseen: {},
 };
-const CH = {};                      // chart data by key
 const START_EQUITY = 10000;
 
 /* ── formatting ─────────────────────────── */
@@ -576,7 +570,7 @@ function paint(){
   if (S.view === "trading") paintTrading();
   else { paintWatch(); paintDetail(); paintSide(); }
   paintBar();
-  paintLive(); paintClock(); drawCharts(); applyFlash();
+  paintLive(); paintClock(); applyFlash();
 }
 function normalize(){
   const ids = active().map(a => a.id);
@@ -730,44 +724,6 @@ function emptyHTML(){
     <p class="note">Try: <b>"what trading ideas do you have?"</b> or <b>"run supertrend on BTC, ETH and SOL"</b>.</p>
   </div>`;
 }
-function loadingHTML(msg){
-  return `<div class="loading"><p>${msg}</p><div class="bar"><b></b></div>
-    <div class="sk" style="height:56px;margin-bottom:16px"></div><div class="sk" style="height:200px"></div></div>`;
-}
-
-/* ── shared: backtest block ─────────────── */
-function backtestHTML(d, chartKey, opt){
-  const m = d.metrics || {}, o = d.out_of_sample, tr = d.trades || [];
-  const stat = (k, tip, v, s) => `<div><div class="k">${k}${itip(`${tip}`)}</div><div class="v">${v}</div><div class="s">${s || "&nbsp;"}</div></div>`;
-  const span = isNum(d.from_ts) && isNum(d.to_ts) ? `${fmtDay(d.from_ts, true)} – ${fmtDay(d.to_ts, true)}` : "";
-  const tabs = [["trades", "Trade history", tr.length]];
-  tabs.push(["settings", "Settings", null]);
-  const tab = tabs.some(t => t[0] === S.tab) ? S.tab : "trades";
-  let body;
-  if (tab === "trades") body = tr.length ? `<div class="tw"><table><thead><tr><th>Opened</th><th>Closed</th><th>Side</th><th class="num">Entry</th><th class="num">Exit</th><th class="num">Profit / loss</th><th class="num">R${itip(`${TIPS.avgr}`)}</th><th>Closed by</th></tr></thead><tbody>${
-      tr.map(t => `<tr><td>${fmtDT(t.entry_ts)}</td><td>${fmtDT(t.exit_ts)}</td><td>${sideHTML(t.side)}</td><td class="num">${fmtP(t.entry)}</td><td class="num">${fmtP(t.exit)}</td><td class="num ${cls(t.pnl)}">${fmtUsdS(t.pnl)}</td><td class="num">${isNum(t.r) ? sign(t.r) + Math.abs(t.r).toFixed(2) : DASH}</td><td class="mut">${esc(EXIT_WORD[t.exit_reason] || t.exit_reason || "")}</td></tr>`).join("")
-    }</tbody></table></div>` : `<p class="note">No completed trades in this period.</p>`;
-  else {
-    const ps = Object.entries(d.params || {});
-    body = `${opt.description ? `<p class="note">${esc(opt.description)}</p>` : ""}<dl class="kv" ${opt.description ? 'style="padding-top:0"' : ""}>${
-      ps.map(([k, v]) => `<dt>${esc(human(k))}</dt><dd>${esc(typeof v === "object" ? JSON.stringify(v) : v)}</dd>`).join("") || `<dt>Settings</dt><dd>Defaults</dd>`}</dl>`;
-  }
-  return `<div class="sec"><h3>Backtest</h3><span class="aux">${isNum(d.bars) ? d.bars.toLocaleString("en-US") + " candles" : ""}${span ? " · " + span : ""} · starting with ${fmtUsd(START_EQUITY, 0)}</span></div>
-  <div class="grid stats">
-    ${stat("Return", TIPS.ret, pctHTML(m.return_pct), isNum(m.final_equity) ? `${fmtUsd(m.final_equity, 0)} final` : "")}
-    ${stat("Untuned period", TIPS.oos, o ? pctHTML(o.return_pct) : DASH, o ? `${o.trades} trade${o.trades === 1 ? "" : "s"}${isNum(o.win_rate) ? ` · ${(o.win_rate * 100).toFixed(0)}% won` : ""}` : "")}
-    ${stat("Max drawdown", TIPS.dd, isNum(m.max_drawdown_pct) ? `${MINUS}${Math.abs(m.max_drawdown_pct).toFixed(1)}%` : DASH, "")}
-    ${stat("Win rate", TIPS.win, isNum(m.win_rate) ? (m.win_rate * 100).toFixed(0) + "%" : DASH, "")}
-    ${stat("Trades", TIPS.trades, isNum(m.trades) ? m.trades : DASH, isNum(m.net_pnl) ? `${fmtUsdS(m.net_pnl, 0)} net` : "")}
-    ${stat("Profit factor", TIPS.pf, fmtN(m.profit_factor), "")}
-    ${stat("Average trade", TIPS.avgr, isNum(m.avg_r) ? `${sign(m.avg_r)}${Math.abs(m.avg_r).toFixed(2)}R` : DASH, "")}
-    ${stat("Sharpe", TIPS.sharpe, fmtN(m.sharpe), "")}
-  </div>
-  <div class="legend"><span><i class="ln"></i>Account value</span><span><i style="background:var(--up)"></i>Winning trade</span><span><i style="background:var(--down)"></i>Losing trade</span>${o && isNum(o.from_ts) ? `<span title="${TIPS.oos}"><i class="bd"></i>Untuned period</span>` : ""}</div>
-  <div class="chart" data-chart="${esc(chartKey)}"></div>
-  <div class="tabs" role="tablist">${tabs.map(([k, l, n]) => `<button role="tab" data-act="tab" data-tab="${k}" aria-selected="${k === tab}">${l}${n != null ? `<span class="n">${n}</span>` : ""}</button>`).join("")}</div>
-  ${body}<div class="pad-b"></div>`;
-}
 
 /* ── active: signal feed + account ──────── */
 function paintSide(){
@@ -864,98 +820,6 @@ function applyFlash(){
   });
 }
 
-/* ── chart ──────────────────────────────── */
-function niceStep(raw){ const p = Math.pow(10, Math.floor(Math.log10(raw))), n = raw / p; return (n < 1.5 ? 1 : n < 3 ? 2 : n < 7 ? 5 : 10) * p; }
-function valueAt(curve, ts){
-  let lo = 0, hi = curve.length - 1;
-  if (ts <= curve[0][0]) return curve[0][1];
-  if (ts >= curve[hi][0]) return curve[hi][1];
-  while (hi - lo > 1){ const mid = (lo + hi) >> 1; if (curve[mid][0] <= ts) lo = mid; else hi = mid; }
-  const a = curve[lo], b = curve[hi], f = (ts - a[0]) / ((b[0] - a[0]) || 1);
-  return a[1] + (b[1] - a[1]) * f;
-}
-function drawCharts(force){
-  document.querySelectorAll(".chart[data-chart]").forEach(el => {
-    const d = CH[el.dataset.chart], W = el.clientWidth;
-    if (!W) return;
-    const sig = d && d.equity_curve ? `${W}|${d.equity_curve.length}|${(d.equity_curve[d.equity_curve.length - 1] || [])[1]}|${(d.trades || []).length}` : "none";
-    if (!force && el._sig === sig && el.firstChild) return;
-    el._sig = sig; drawChart(el, d, W);
-  });
-}
-function drawChart(el, d, W){
-  const curve = (d && d.equity_curve) || [];
-  if (curve.length < 2){ el.innerHTML = `<p class="note" style="padding-left:0">Not enough history to draw a chart yet.</p>`; el._geo = null; return; }
-  const oos = d.out_of_sample, band = !!(oos && isNum(oos.from_ts));
-  const H = el.clientHeight || 232, pr = 60, pt = band ? 24 : 12, pb = 24, x0 = 0, x1 = W - pr, y0 = pt, y1 = H - pb;
-  const ys = curve.map(p => p[1]);
-  let lo = Math.min(...ys, START_EQUITY), hi = Math.max(...ys, START_EQUITY);
-  const pad = (hi - lo || 1) * 0.08; lo -= pad; hi += pad;
-  const t0 = curve[0][0], t1 = curve[curve.length - 1][0], ts = (t1 - t0) || 1;
-  const X = t => x0 + (t - t0) / ts * (x1 - x0), Y = v => y1 - (v - lo) / (hi - lo) * (y1 - y0);
-  const step = niceStep((hi - lo) / 4), ticks = [];
-  for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) ticks.push(v);
-  let g = "";
-  if (band && oos.from_ts > t0 && oos.from_ts < t1){
-    const bx = X(oos.from_ts);
-    g += `<rect x="${bx.toFixed(1)}" y="${y0}" width="${(x1 - bx).toFixed(1)}" height="${y1 - y0}" fill="var(--band)"/>`;
-    g += `<line x1="${bx.toFixed(1)}" x2="${bx.toFixed(1)}" y1="${y0}" y2="${y1}" stroke="var(--line-2)" stroke-dasharray="2 3"/>`;
-    if (x1 - bx > 84) g += `<text x="${(bx + 1).toFixed(1)}" y="${y0 - 8}">Untuned period</text>`;
-  }
-  for (const v of ticks){
-    const y = Math.round(Y(v)) + .5;
-    g += `<line x1="${x0}" x2="${x1}" y1="${y}" y2="${y}" stroke="var(--line)"/><text x="${x1 + 8}" y="${y + 3.5}">${fmtUsd(v, 0)}</text>`;
-  }
-  if (!ticks.includes(START_EQUITY)){
-    const y = Math.round(Y(START_EQUITY)) + .5;
-    g += `<line x1="${x0}" x2="${x1}" y1="${y}" y2="${y}" stroke="var(--line-2)" stroke-dasharray="1 3"/>`;
-  }
-  const years = new Date(t0).getFullYear() !== new Date(t1).getFullYear();
-  const nx = Math.max(2, Math.min(6, Math.floor((x1 - x0) / 130)));
-  for (let i = 0; i <= nx; i++){
-    const t = t0 + ts * i / nx, x = X(t);
-    g += `<text x="${x.toFixed(1)}" y="${H - 6}" text-anchor="${i === 0 ? "start" : i === nx ? "end" : "middle"}">${fmtDay(t, years)}</text>`;
-  }
-  g += `<polyline fill="none" stroke="var(--accent)" stroke-width="1.75" stroke-linejoin="round" stroke-linecap="round" points="${curve.map(p => X(p[0]).toFixed(1) + "," + Y(p[1]).toFixed(1)).join(" ")}"/>`;
-  const trades = (d.trades || []).filter(t => isNum(t.exit_ts) && t.exit_ts >= t0 && t.exit_ts <= t1);
-  const r = trades.length > 80 ? 2.5 : 3.5;
-  const marks = trades.map(t => ({x: X(t.exit_ts), y: Y(valueAt(curve, t.exit_ts)), t}));
-  for (const m of marks) g += `<circle cx="${m.x.toFixed(1)}" cy="${m.y.toFixed(1)}" r="${r}" fill="var(${m.t.pnl >= 0 ? "--up" : "--down"})" stroke="var(--bg)" stroke-width="1.5"/>`;
-  g += `<g class="hov" visibility="hidden"><line y1="${y0}" y2="${y1}" stroke="var(--text-3)"/><circle r="4" fill="var(--accent)" stroke="var(--bg)" stroke-width="2"/></g>`;
-  el.innerHTML = `<svg width="${W}" height="${H}" role="img" aria-label="Account value over the backtest period">${g}</svg><div class="ctip" hidden></div>`;
-  el._geo = {curve, X, Y, x0, x1, t0, ts, marks, W};
-}
-function chartHover(el, ev){
-  const geo = el._geo; if (!geo) return;
-  const hov = el.querySelector(".hov"), tip = el.querySelector(".ctip");
-  if (!ev){ hov.setAttribute("visibility", "hidden"); tip.hidden = true; return; }
-  const rect = el.getBoundingClientRect(), mx = Math.min(geo.x1, Math.max(geo.x0, ev.clientX - rect.left));
-  const t = geo.t0 + (mx - geo.x0) / (geo.x1 - geo.x0) * geo.ts;
-  let lo = 0, hi = geo.curve.length - 1;
-  while (hi - lo > 1){ const mid = (lo + hi) >> 1; if (geo.curve[mid][0] <= t) lo = mid; else hi = mid; }
-  let p = (t - geo.curve[lo][0] < geo.curve[hi][0] - t) ? geo.curve[lo] : geo.curve[hi];
-  let near = null, nd = 7;
-  for (const m of geo.marks){ const dx = Math.abs(m.x - mx); if (dx < nd){ nd = dx; near = m; } }
-  let x = geo.X(p[0]), y = geo.Y(p[1]), extra = "";
-  if (near){
-    x = near.x; y = near.y; const tr = near.t;
-    extra = `<div>${tr.side === "short" ? "Short" : "Long"} closed <span class="${cls(tr.pnl)}">${fmtUsdS(tr.pnl)}</span>${isNum(tr.r) ? ` <span class="mut">(${sign(tr.r)}${Math.abs(tr.r).toFixed(2)}R)</span>` : ""}</div>`;
-    p = [tr.exit_ts, valueAt(geo.curve, tr.exit_ts)];
-  }
-  hov.setAttribute("visibility", "visible");
-  const ln = hov.firstChild, c = hov.lastChild;
-  ln.setAttribute("x1", x); ln.setAttribute("x2", x); c.setAttribute("cx", x); c.setAttribute("cy", y);
-  const ch = (p[1] / START_EQUITY - 1) * 100;
-  tip.innerHTML = `<div class="d">${fmtDT(p[0])}</div><div class="e">${fmtUsd(p[1])} <span class="${cls(ch)}" style="font-weight:500;font-size:12px">${fmtPct(ch)}</span></div>${extra}`;
-  tip.hidden = false;
-  const tw = tip.offsetWidth;
-  tip.style.left = (x + 12 + tw > geo.W ? Math.max(0, x - 12 - tw) : x + 12) + "px";
-}
-document.addEventListener("mousemove", e => { const c = e.target.closest && e.target.closest(".chart"); if (c) chartHover(c, e); });
-document.addEventListener("mouseout", e => { const c = e.target.closest && e.target.closest(".chart"); if (c && !c.contains(e.relatedTarget)) chartHover(c, null); });
-let rz = 0;
-new ResizeObserver(() => { cancelAnimationFrame(rz); rz = requestAnimationFrame(() => drawCharts()); }).observe(document.body);
-
 /* ── navigation ─────────────────────────── */
 function setPane(p){ document.body.dataset.pane = p; }
 function writeHash(){
@@ -975,7 +839,6 @@ document.addEventListener("click", e => {
   if (!t) return;
   const act = t.dataset.act;
   if (t.dataset.view){ S.view = t.dataset.view; setPane("list"); }
-  else if (act === "tab"){ S.tab = t.dataset.tab; }
   else if (act === "back"){ setPane("list"); scrollTo(0, 0); }
   else if (act === "activate"){ activate(t.dataset.strategy, t.dataset.symbol); return; }
   else if (act === "deactivate"){ deactivate(t.dataset.strategy, t.dataset.symbol); return; }
@@ -998,7 +861,7 @@ async function activate(strategy, symbol){
   S.busy = id; S.err = null; paint();
   try {
     await post("/api/activate", {strategy, symbol});
-    S.view = "active"; S.sel = id; S.tab = "trades"; S.pending = {id, until: Date.now() + 15000}; setPane("detail");
+    S.view = "active"; S.sel = id; S.pending = {id, until: Date.now() + 15000}; setPane("detail");
     await loadState();
   } catch (e){ S.err = {id, msg: `Could not activate: ${e.message}`}; }
   S.busy = null; paint(); writeHash();
