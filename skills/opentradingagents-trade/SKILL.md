@@ -1,11 +1,16 @@
 ---
 name: opentradingagents-trade
-description: Trading opentradingagents signals on an exchange (crypto futures via CCXT, or a local broker adapter). Use when the user wants to connect an exchange or broker, trade signals automatically or with approval, check positions or trades, or stop all trading.
+description: Trading opentradingagents strategy signals on an exchange (crypto futures via CCXT, a Fortell evaluation, or a local broker adapter). Use when the user wants to connect an exchange or broker, trade a strategy with real or paper money, set up trading on Fortell, Binance, Bybit or OKX, run a strategy on a prop evaluation, trade signals automatically or with approval, check positions or trades, set risk limits, or stop all trading.
 ---
 
 # Trading opentradingagents signals
 
 Trading is set up and controlled **in the opentradingagents dashboard**, not in this chat.
+
+Answer by the three rules in the opentradingagents skill: never name a file, never end
+with nothing running, do the work rather than listing commands. Setting up trading takes
+minutes and several answers from the user - put the strategy on the dashboard to watch
+first, so they have something real on screen while the rest is decided.
 
 ## Before anything trades: whose numbers are these?
 

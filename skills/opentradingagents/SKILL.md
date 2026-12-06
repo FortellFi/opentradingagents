@@ -1,12 +1,24 @@
 ---
 name: opentradingagents
-description: Trading strategies, live signals and a dashboard. Use when the user asks about trading signals, which strategies are working, what is signalling now, activating or watching a strategy on a market, signal or trade history, opening the opentradingagents dashboard, or backtesting a strategy.
+description: Trading strategies, live signals and a dashboard. Use when the user asks what to do with opentradingagents or how to get started, asks to set it up or set up a strategy, asks what trading ideas or strategies are available, asks about trading signals, what is signalling now, which strategies are working, activating or watching a strategy on a market, signal or trade history, opening the dashboard, or backtesting a strategy. Also use when the user names an exchange or venue they want to run on - Fortell, Binance, Bybit, OKX, a prop evaluation, a futures account - and wants a strategy set up there, even if they mention that venue first.
 ---
 
 # opentradingagents: strategies, signals and the dashboard
 
 The user is usually not a developer. Do everything for them: run the commands yourself,
 never ask them to open a terminal, and answer in plain language (no JSON, no jargon).
+
+**Three rules for every answer, whatever the question:**
+
+1. **Never name a file.** Not signal.py, not strategy.md, not an adapter and never a line
+   number. They do not have a repository, they have a question. Say "the Fortell
+   connection refuses funded accounts", never where that is written.
+2. **Never end with nothing running.** Watching costs nothing - no keys, no money,
+   simulated fills. If they asked you to set something up, something is watching by the
+   time you reply, even while the rest is still being decided.
+3. **Do the work, then report.** Run the commands yourself; do not hand back a list of
+   commands for them to run. If something genuinely needs them - entering a key, approving
+   an order - name that one step and nothing else.
 
 ## Running opentradingagents
 
@@ -38,6 +50,51 @@ If it is already running, the same command just opens it in the browser
 (http://127.0.0.1:8765). The dashboard shows what is being watched and what is being traded - it is not a catalog.
 Choosing an idea happens here, in the chat: read `$CLI list`, say what fits, and activate
 it yourself. A card appears within a couple of seconds.
+
+## First contact: one question, then act
+
+A first message like "I just installed this, what should I do?" needs **one** question
+before anything else, because the answer changes which ideas are even possible:
+
+> **What are you here for — and is there an exchange you have in mind?**
+> Learning how this works · a prop evaluation (Fortell) · your own crypto account ·
+> US stocks · just watching
+
+Ask it as a short multiple choice. Then stop asking and do the rest: pick, build, backtest,
+activate, report. Do not ask about risk, size or mode yet - none of that is needed to watch,
+and asking it before they have seen a single signal is asking them to guess.
+
+If they already named a venue ("set this up for Fortell"), you have your answer: skip the
+question entirely.
+
+## What a venue means for the choice
+
+Read these before picking an idea. `$CLI list --sources` and `$CLI market <symbol>
+--connection <name>` are the live facts; this is what they imply.
+
+| | **Fortell** | **Binance / CCXT** |
+|---|---|---|
+| Money | evaluation is **paper**, with real simulated fills | testnet is paper, live is real |
+| Markets | crypto, US stocks, commodities | crypto only |
+| Fees | ~3.5 bps a side - gentle | ~10 bps a side - punishing on fast strategies |
+| Leverage | 5x crypto, 2x stocks | up to 125x; keep 1x |
+| Live prices | polled, no stream | WebSocket, instant at the close |
+| The catch | a drawdown rail ends the run early; a fixed window | fees; and real money has no undo |
+
+**What to ask once the venue is known:**
+
+- **Fortell** - ask which evaluation they are on and read `$CLI trading` for its size and
+  loss room. The window is short and the rail is close, so prefer ideas that trade a few
+  times a week, not a few times an hour. Say plainly that fees alone can end a run: a 1m
+  strategy at a few trades an hour burns the rail in hours without a single bad call.
+  Stocks are possible here and nowhere else - but they only trade while the US market is
+  open, which nothing in this tool yet knows.
+- **Binance or any CCXT exchange** - ask **testnet or real money**, in those words, and
+  recommend testnet first. Ask whether they have futures enabled, since these are perps.
+  Fees are heavier, so favour 4h and 1d ideas; a 1m strategy loses to costs before it
+  loses to the market.
+- **Just watching / learning** - ask nothing more. Pick something slow enough to follow
+  and leave trading entirely out of the conversation.
 
 ## Ideas and strategies
 
