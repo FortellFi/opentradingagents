@@ -11,7 +11,9 @@ signal is computed immediately and new signals are logged and pushed to the page
     opentradingagents activate donchian-breakout --symbol BTCUSDT
 """
 import json
+import ipaddress
 import queue
+import socket
 import secrets as pysecrets
 import threading
 import time
@@ -683,9 +685,26 @@ class _Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
     def _host_ok(self) -> bool:
-        """Only answer requests addressed to this machine (blocks DNS-rebinding attacks)."""
+        """Only answer requests addressed to this machine (blocks DNS-rebinding attacks).
+
+        Bound to loopback (the default), that means exactly 127.0.0.1 or localhost. Bound
+        wider on purpose (``--host 0.0.0.0``), any IP ADDRESS is accepted but no hostname
+        is: a rebinding attack needs a name it controls, and a bare IP cannot be rebound.
+        """
         host = (self.headers.get("Host") or "").lower()
-        return host in (f"127.0.0.1:{self.port}", f"localhost:{self.port}")
+        name, _, port = host.rpartition(":")
+        name = name.strip("[]")
+        if port != str(self.port):
+            return False
+        if name in ("127.0.0.1", "localhost", "::1"):
+            return True
+        if self.bind_host in ("127.0.0.1", "localhost", "::1"):
+            return False
+        try:
+            ipaddress.ip_address(name)
+            return True
+        except ValueError:
+            return False
 
     def _token_ok(self) -> bool:
         """POSTs must carry the per-run token embedded in the page. Other websites cannot read it,
@@ -807,6 +826,27 @@ class _Handler(BaseHTTPRequestHandler):
                     self.live.subscribers.remove(q)
 
 
+def _own_addresses() -> List[str]:
+    """This machine's own usable IPs, so the warning can say where the dashboard is
+    reachable. Loopback and link-local are left out: they are not how another device
+    reaches this one. IPv6 is bracketed so the result is a URL you can paste."""
+    out = []
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None):
+            try:
+                ip = ipaddress.ip_address(info[4][0])
+            except ValueError:
+                continue
+            if ip.is_loopback or ip.is_link_local:
+                continue
+            addr = f"[{ip}]" if ip.version == 6 else str(ip)
+            if addr not in out:
+                out.append(addr)
+    except OSError:
+        pass
+    return out
+
+
 def _page_token() -> str:
     """Token the dashboard page must send with every action. Kept across restarts (owner-only
     file) so an open tab keeps working after the dashboard is restarted."""
@@ -822,9 +862,11 @@ def _page_token() -> str:
 
 
 def serve(cfg: Dict, host: str, port: int, open_browser: bool) -> None:
-    url = f"http://{host}:{port}"
+    shown = "127.0.0.1" if host in ("0.0.0.0", "::") else host
+    url = f"http://{shown}:{port}"
     live = Live(cfg)
-    handler = type("Handler", (_Handler,), {"live": live, "token": _page_token(), "port": port})
+    handler = type("Handler", (_Handler,), {"live": live, "token": _page_token(), "port": port,
+                                            "bind_host": host})
     try:
         server = ThreadingHTTPServer((host, port), handler)
     except OSError:  # already running: just show it
@@ -833,6 +875,14 @@ def serve(cfg: Dict, host: str, port: int, open_browser: bool) -> None:
             webbrowser.open(url)
         return
     server.daemon_threads = True
+    if host not in ("127.0.0.1", "localhost", "::1"):
+        print(json.dumps({"warning": "this dashboard is reachable from your network, not just "
+                                     "this computer. Anyone who can open the page can stop "
+                                     "trading, change settings and place orders. Use "
+                                     "--host 127.0.0.1 unless you need it.",
+                          "bound_to": f"{host}:{port}",
+                          "from_another_device": [f"http://{a}:{port}" for a in _own_addresses()]}),
+              flush=True)
 
     def quiet_errors(request, client_address):  # a browser tab closing mid-request is normal
         import sys as _sys
