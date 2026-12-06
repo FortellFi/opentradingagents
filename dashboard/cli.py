@@ -48,8 +48,8 @@ def cmd_list(args) -> None:
             s = spec.load_strategy(folder)
             bt = folder / "backtest.json"
             summary = json.loads(bt.read_text())["all"] if bt.exists() else None
-            rows.append({"name": s.name, "mode": s.mode, "timeframe": s.timeframe, "markets": s.markets,
-                         "data": s.data,
+            rows.append({"name": s.name, "built": s.built, "mode": s.mode, "timeframe": s.timeframe,
+                         "markets": s.markets, "data": s.data,
                          "tags": s.tags, "description": s.description,
                          "backtest": {k: summary[k] for k in ("return_pct", "max_drawdown_pct", "trades", "sharpe")}
                          if summary else None})
@@ -73,6 +73,10 @@ def cmd_validate(args) -> None:
     for n in names:
         try:
             s = spec.load_strategy(found[n]) if n in found else spec.get(n)
+            if not s.built:
+                report.append({"name": n, "ok": True, "built": False,
+                               "note": "an idea with no signal.py yet"})
+                continue
             # smoke test: generate() must run on synthetic candles without error
             candles = [{"ts": i * 3_600_000, "open": 100 + i % 7, "high": 102 + i % 7, "low": 98 + i % 7,
                         "close": 100 + (i * 13) % 9, "volume": 1.0} for i in range(max(s.lookback, 60))]

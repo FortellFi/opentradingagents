@@ -40,6 +40,38 @@ If it is already running, the same command just opens it in the browser
 strategy's results, and press Activate. If nothing is active yet, suggest a strategy and
 market from `$CLI list` and offer to activate it.
 
+## Ideas and strategies
+
+`strategies/` holds trading ideas as markdown. Each folder has a `strategy.md`: the
+frontmatter (timeframe, markets, params) and the idea written out in words, with when it
+works and when it fails. An idea becomes runnable only once it has a `signal.py`.
+
+```
+$CLI list        # every idea; "built": false means there is no signal.py yet
+```
+
+**Picking one.** When the user asks what to run, read the ideas and say what each one does
+in a sentence, in plain words - trend-following, mean reversion, breakout - and which fits
+what they described. Say when two ideas are the same bet in different clothes. Do not
+recommend by backtest number alone: the number is one market over one window, chosen by
+whoever wrote it.
+
+**Building one.** An idea with `built: false` cannot be watched or traded yet. Write its
+`signal.py` from the description already in `strategy.md` - follow the
+opentradingagents-new-strategy skill, but do not re-ask what that file already answers.
+Then `$CLI validate <name>`, backtest it **with costs on**, and report the number you got
+rather than the one in the file.
+
+**Running it on several markets.** Each market is its own activation, and each gets its own
+card, its own simulated position and its own signals:
+
+```
+for s in BTCUSDT ETHUSDT SOLUSDT; do $CLI activate <name> --symbol $s; done
+```
+
+Say plainly that three markets at one risk setting is three times the risk, not one trade
+spread thinner.
+
 ## "Run strategy X" — find out which one they mean
 
 "Run it" means two very different things, and they need different amounts of asking:

@@ -11,6 +11,15 @@ them. This applies however simple the idea sounds. A strategy written from an in
 description backtests fine and loses real money, because the gaps were filled silently.
 </HARD-GATE>
 
+## 0. Is the idea already written down?
+
+If `strategies/<name>/strategy.md` exists with `built: false`, the idea is already there:
+the rules, the markets, the timeframe, the params. **Do not re-ask what that file answers.**
+Read it, ask only about what it genuinely leaves open (usually the stop, if the description
+does not give one), and write `signal.py`.
+
+The questions below are for a new idea that exists only in the user's head.
+
 ## 1. Settle the rules first — one question at a time
 
 Ask about each missing piece below, **one question per message, waiting for the answer**.

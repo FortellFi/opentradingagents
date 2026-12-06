@@ -47,7 +47,11 @@ def _save_active(items: List[Dict]) -> None:
 
 
 def activate(strategy: str, symbol: str) -> Dict:
+    """Start watching a strategy live. An idea with no signal.py cannot be watched yet."""
     s = spec.get(strategy)  # validates the name
+    if not s.built:
+        raise ValueError(f"{strategy} is an idea, not a strategy yet: it has no signal.py. "
+                         f"Ask Claude to write it from {s.path / 'strategy.md'} first.")
     symbol = symbol.upper()
     items = load_active()
     if not any(a["strategy"] == s.name and a["symbol"] == symbol for a in items):
@@ -134,7 +138,8 @@ def _library() -> List[Dict]:
             s = spec.load_strategy(folder)
         except spec.SpecError:
             continue
-        out.append({"strategy": s.name, "description": s.description, "mode": s.mode, "timeframe": s.timeframe,
+        out.append({"strategy": s.name, "description": s.description, "built": s.built,
+                    "mode": s.mode, "timeframe": s.timeframe,
                     "markets": s.markets, "tags": s.tags, "params": s.params, "risk": s.risk,
                     "author": s.author, "version": s.version})
     return out

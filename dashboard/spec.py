@@ -66,11 +66,20 @@ class Strategy:
     _generate: Optional[Callable] = field(default=None, repr=False)
 
     @property
+    def built(self) -> bool:
+        """An idea becomes runnable when its signal.py exists. Until then it is a
+        description waiting to be written, not a broken strategy."""
+        return (self.path / "signal.py").exists()
+
+    @property
     def skill_path(self) -> Optional[Path]:
         p = self.path / "SKILL.md"
         return p if p.exists() else None
 
     def generate(self, candles: List[dict], position: str = "flat", params: Optional[dict] = None) -> dict:
+        if not self.built:
+            raise SpecError(f"{self.name} is an idea with no signal.py yet. "
+                            f"Ask Claude to write it: it has {self.path / 'strategy.md'} to work from.")
         if self._generate is None:
             self._generate = _load_generate(self.path / "signal.py", self.name)
         merged = dict(self.params)
@@ -196,8 +205,6 @@ def validate_meta(meta: dict, folder: Path) -> List[str]:
         rpt = risk.get("risk_per_trade_pct", 1.0)
         if not isinstance(rpt, (int, float)) or not 0 < rpt <= 5:
             errors.append("risk.risk_per_trade_pct must be in (0, 5]")
-    if not (folder / "signal.py").exists():
-        errors.append("missing signal.py")
     return errors
 
 
