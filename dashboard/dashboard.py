@@ -305,7 +305,7 @@ class Live:
         self.candles: Dict[Tuple[str, str], List[dict]] = {}
         self.forming: Dict[Tuple[str, str], Dict] = {}
         self.subscribers: List[queue.Queue] = []
-        self.ws = {"connected": False, "streams": [], "last_message_at": None}
+        self.ws = {"connected": False, "streams": [], "last_message_at": None, "polled_ok": None}
         self._sock: Optional[WebSocket] = None
         self._streams_key = ""
         self._poll: Dict[Tuple[str, str, str], Dict] = {}   # pairs whose source has no stream
@@ -571,6 +571,8 @@ class Live:
                     if now >= st.get("next_price", 0):
                         st["next_price"] = now + max(15.0, min(tf_s / 20, 60.0))
                         c = data.forming(source, symbol, tf)
+                        with self.lock:
+                            self.ws["polled_ok"] = True
                         if c:
                             self._price_tick(source, symbol, tf,
                                              {"open_ts": c["ts"], "close_ts": c["ts"] + data.timeframe_ms(tf),
@@ -582,6 +584,8 @@ class Live:
                 except Exception:  # noqa: BLE001 - one bad source must not stop the others
                     st["next_price"] = now + 60
                     st["next_close"] = now + 60
+                    with self.lock:
+                        self.ws["polled_ok"] = False
                     traceback.print_exc()
             time.sleep(2)
 

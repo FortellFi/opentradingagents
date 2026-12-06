@@ -907,6 +907,8 @@ function paintClock(){
   const ws = S.data && S.data.ws, conn = $("#conn");
   let s = "live", txt = "Live";
   if (!S.sse){ s = "wait"; txt = S.data ? "Reconnecting…" : "Connecting…"; }
+  else if (ws && (ws.polled || []).length && ws.polled_ok === false){ s = "wait"; txt = "Market feed retrying…"; }
+  else if (ws && (ws.polled || []).length && !(ws.streams || []).length){ s = "live"; txt = "Live"; }   // polled source: no socket to connect
   else if (ws && ws.connected === false && active().length){ s = "wait"; txt = "Market feed reconnecting…"; }
   else if (!active().length){ s = "idle"; txt = "Connected"; }
   if (conn.dataset.s !== s) conn.dataset.s = s;
