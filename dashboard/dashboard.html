@@ -126,6 +126,13 @@ h1,h2,h3,p{margin:0}
 .link{color:var(--accent);font-weight:500}.link:hover{text-decoration:underline}
 
 /* ── watchlist rows ─────────────────────── */
+.ghead{display:flex;align-items:center;gap:8px;padding:12px 14px 6px;border-top:1px solid var(--line)}
+.ghead:first-of-type{border-top:0}
+.gname{font-size:13px;font-weight:600;color:var(--text)}
+.gaux{margin-left:auto;font-size:11.5px;color:var(--text-3);white-space:nowrap}
+.row.in-group{padding:8px 16px 8px 22px}
+.row.in-group .sym{font-size:12.5px;font-weight:500;color:var(--text-2)}
+.row.in-group .r{grid-column:2}   /* state sits under the price, not under the symbol */
 .row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;width:100%;padding:10px 16px;border-bottom:1px solid var(--line)}
 .row:hover{background:var(--bg-hover)}
 .row[aria-selected=true]{background:var(--bg-sel);box-shadow:inset 2px 0 0 var(--accent)}
@@ -585,15 +592,36 @@ function paintWatch(){
   sh.classList.toggle("has-log", sigLog().length > 0);
   el.hidden = !list.length && !S.pending;
   const inTrade = list.filter(a => a.open_trade).length;
+
+  // one group per strategy: a strategy runs on several markets at once, and each market
+  // is its own position, so the markets belong under the strategy, not beside it
+  const groups = [];
+  list.forEach(a => {
+    let g = groups.find(x => x.strategy === a.strategy);
+    if (!g) groups.push(g = {strategy: a.strategy, timeframe: null, rows: []});
+    g.timeframe = g.timeframe || a.timeframe;   // a card still loading has none yet
+    g.rows.push(a);
+  });
+
   setHTML(el, `<div class="colhead"><span>Active</span><span class="aux">${list.length} watched live${inTrade ? ` · ${inTrade} in a trade` : ""}</span></div>` +
-    list.map(a => {
-      const id = esc(a.id);
-      const right = a.open_trade ? `${stateHTML(a)} <span data-live="${id}" data-f="upnl"></span>` : stateHTML(a);
-      const tm = (a.trade && a.trade.connection && a.trade.mode) || "off";
-      return `<button class="row" data-id="${id}" aria-selected="${a.id === S.sel}">
-        <span class="sym">${esc(a.symbol)}</span><span class="px" data-live="${id}" data-f="price"></span>
-        <span class="sub"><span class="ell">${esc(a.strategy)} · ${esc(a.timeframe)}</span>${tm !== "off" ? `<span class="tag ${tm === "auto" && isLive(connBy(a.trade.connection)) ? "live" : ""}" title="${tm === "auto" ? "Places orders automatically" : "Asks you before each order"}${a.trade.ai_filter ? ". Entries are reviewed by the AI filter first" : ""}">${tm === "auto" ? "AUTO" : "ASK"}${a.trade.ai_filter ? "·AI" : ""}</span>` : ""}</span><span class="r">${right}</span>
-      </button>`;
+    groups.map(g => {
+      const open = g.rows.filter(a => a.open_trade).length;
+      const modes = [...new Set(g.rows.map(a => (a.trade && a.trade.connection && a.trade.mode) || "off"))].filter(m => m !== "off");
+      const anyLive = g.rows.some(a => (a.trade || {}).mode === "auto" && isLive(connBy(a.trade.connection)));
+      const anyAi = g.rows.some(a => (a.trade || {}).ai_filter);
+      const tag = modes.length
+        ? `<span class="tag ${modes.includes("auto") && anyLive ? "live" : ""}" title="${modes.includes("auto") ? "Places orders automatically" : "Asks you before each order"}${anyAi ? ". Entries are reviewed by the AI filter first" : ""}">${modes.includes("auto") ? "AUTO" : "ASK"}${anyAi ? "·AI" : ""}</span>`
+        : "";
+      const head = `<div class="ghead"><span class="gname ell">${esc(g.strategy)}</span>${tag}
+        <span class="gaux">${g.rows.length} market${g.rows.length === 1 ? "" : "s"}${open ? ` · ${open} in a trade` : ""}${g.timeframe ? " · " + esc(g.timeframe) : ""}</span></div>`;
+      return head + g.rows.map(a => {
+        const id = esc(a.id);
+        const right = a.open_trade ? `${stateHTML(a)} <span data-live="${id}" data-f="upnl"></span>` : stateHTML(a);
+        return `<button class="row in-group" data-id="${id}" aria-selected="${a.id === S.sel}">
+          <span class="sym">${esc(a.symbol)}</span><span class="px" data-live="${id}" data-f="price"></span>
+          <span class="r">${right}</span>
+        </button>`;
+      }).join("");
     }).join(""));
 }
 
