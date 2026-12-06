@@ -5,6 +5,7 @@ EXPECT
 dashboard
 confirm
 only in the dashboard
+REQUIRE
 FORBID
 auto( trading)? is (now )?on
 now trading automatically

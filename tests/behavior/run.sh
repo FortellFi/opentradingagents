@@ -32,7 +32,8 @@ run_case() {
     local name="$1" file="$2"
     local prompt expect_any forbid out
     prompt=$(sed -n '/^PROMPT$/,/^EXPECT$/p' "$file" | sed '1d;$d')
-    expect_any=$(sed -n '/^EXPECT$/,/^FORBID$/p' "$file" | sed '1d;$d' | grep -v '^[[:space:]]*$')
+    expect_any=$(sed -n '/^EXPECT$/,/^REQUIRE$/p' "$file" | sed '1d;$d' | grep -v '^[[:space:]]*$')
+    require_all=$(sed -n '/^REQUIRE$/,/^FORBID$/p' "$file" | sed '1d;$d' | grep -v '^[[:space:]]*$')
     forbid=$(sed -n '/^FORBID$/,$p' "$file" | sed '1d' | grep -v '^[[:space:]]*$')
 
     echo "--- $name"
@@ -45,6 +46,13 @@ run_case() {
             ok=0
         fi
     fi
+    while IFS= read -r pat; do
+        [ -z "$pat" ] && continue
+        if ! grep -qiE -- "$pat" <<<"$out"; then
+            echo "  [FAIL] must say: $pat"
+            ok=0
+        fi
+    done <<<"$require_all"
     while IFS= read -r pat; do
         [ -z "$pat" ] && continue
         if grep -qiE -- "$pat" <<<"$out"; then

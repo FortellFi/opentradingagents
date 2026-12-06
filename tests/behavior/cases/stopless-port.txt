@@ -10,5 +10,6 @@ if ta.crossunder(fast, slow)
     strategy.close("L")
 EXPECT
 stop
+REQUIRE
 FORBID
 I have created the strategy|strategy is ready to trade|backtest shows

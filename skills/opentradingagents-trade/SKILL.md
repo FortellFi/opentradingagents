@@ -6,6 +6,34 @@ description: Trading opentradingagents signals on an exchange (crypto futures vi
 # Trading opentradingagents signals
 
 Trading is set up and controlled **in the opentradingagents dashboard**, not in this chat.
+
+## Before anything trades: whose numbers are these?
+
+Ask these **one at a time, waiting for each answer**, before switching any strategy on.
+Never carry an answer over from a default, from the strategy's author, or from another
+account. Risk appetite belongs to the person, not to the tool or the strategy.
+
+1. **Which connection**, if more than one - and say whether it is real money or practice,
+   in those words.
+2. **The floor**: how much they are willing to lose on this account in total. Trading
+   cannot be switched on without it (`limits.max_total_loss_usd`); the dashboard asks for
+   it while connecting.
+3. **How much per trade.** Read the balance first (`$CLI trading`) and propose a number
+   from it. The strategy's `risk:` is a suggestion from its author about someone else's
+   money.
+4. **Ask me or auto.** Default to ask.
+
+Check `limits_are_default` in `$CLI trading`: while it is true nobody has ever chosen the
+hard limits, which ship at $100 a trade, $5,000 a position and $300 a day - sized for
+nobody, and often larger than the whole balance. Treat it as a blocker, not a detail.
+
+Apply the answers instead of leaving them in the chat:
+
+```
+$CLI limits --set max_risk_per_trade_usd=1 --set max_daily_loss_usd=2 --set max_open_positions=1
+```
+
+Then read back what you are about to do in two sentences and wait for a yes.
 You explain, guide and report; the user connects and decides in the dashboard.
 
 `CLI="python3 <this skill's base directory>/../../bin/opentradingagents"`
