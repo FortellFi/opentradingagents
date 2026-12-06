@@ -118,6 +118,18 @@ def cmd_signal(args) -> None:
             "close": candles[-1]["close"], **sig})
 
 
+def cmd_profile(args) -> None:
+    """What onboarding learned about this user. Read it before asking anything."""
+    if args.set:
+        fields = {}
+        for pair in args.set:
+            k, _, v = pair.partition("=")
+            fields[k] = v
+        _print(state.set_profile(**fields))
+        return
+    _print(state.profile())
+
+
 def cmd_limits(args) -> None:
     """Show the hard limits, or change them to what the user actually chose."""
     cfg = state.load_config()
@@ -266,6 +278,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--symbol", required=True)
     sp.add_argument("--side", default="long", choices=["long", "short"])
 
+    sp = add("profile", cmd_profile, "what onboarding learned about this user; --set to record it")
+    sp.add_argument("--set", action="append", metavar="KEY=VALUE",
+                    help="experience, frequency, venue, goal, notes")
     sp = add("limits", cmd_limits, "show the hard limits, or set them to what the user chose")
     sp.add_argument("--set", action="append", metavar="KEY=VALUE",
                     help="e.g. --set max_risk_per_trade_usd=1 --set max_daily_loss_usd=2")

@@ -17,6 +17,19 @@ if [ -z "$rules" ]; then
     exit 0   # no AGENTS.md (unusual install): say nothing rather than something wrong
 fi
 
+# Has this person been onboarded? The agent must not interview them twice, and must not
+# skip it the first time. Read without the CLI so the hook stays instant and dependency-free.
+home="${OPENTRADINGAGENTS_HOME:-$HOME/.opentradingagents}"
+if [ -s "${home}/profile.json" ] && grep -q '"onboarded_at"' "${home}/profile.json" 2>/dev/null; then
+    onboarding="This person has been onboarded already. Read it with \`opentradingagents profile\`
+and use it. Do NOT interview them again; ask only what is genuinely missing."
+else
+    onboarding="This person has NOT been onboarded yet. If they ask what to do, what this is, or
+to set something up, run the onboarding in the opentradingagents skill first: a few short
+questions, then record the answers with \`opentradingagents profile --set\`, then set a
+strategy up and show them the dashboard."
+fi
+
 read -r -d '' context <<EOF || true
 <EXTREMELY_IMPORTANT>
 You can run opentradingagents, which watches trading strategies and can place real orders.
@@ -24,6 +37,8 @@ You can run opentradingagents, which watches trading strategies and can place re
 ${rules}
 Before acting on anything about trading signals, strategies, backtests, the dashboard or an
 exchange, read the matching skill first (opentradingagents, -trade, -new-strategy, -port-strategy).
+
+${onboarding}
 
 Never state a trading result you have not just read from a command's output: not that a
 strategy is profitable, not that it is trading, not that a position is closed.

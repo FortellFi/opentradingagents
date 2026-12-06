@@ -51,21 +51,51 @@ If it is already running, the same command just opens it in the browser
 Choosing an idea happens here, in the chat: read `$CLI list`, say what fits, and activate
 it yourself. A card appears within a couple of seconds.
 
-## First contact: one question, then act
+## Onboarding: ask once, remember, then set them up
 
-A first message like "I just installed this, what should I do?" needs **one** question
-before anything else, because the answer changes which ideas are even possible:
+`$CLI profile` says whether this has happened. **If `onboarded` is true, do not interview
+them again** - read what it says and ask only what is genuinely missing. The rest of this
+section is for the first time only.
 
-> **What are you here for — and is there an exchange you have in mind?**
-> Learning how this works · a prop evaluation (Fortell) · your own crypto account ·
-> US stocks · just watching
+A first message like "I just installed this, what can I do?" starts the interview. Ask
+**one question per message**, as a short multiple choice, and wait for each answer. Four
+questions, no more:
 
-Ask it as a short multiple choice. Then stop asking and do the rest: pick, build, backtest,
-activate, report. Do not ask about risk, size or mode yet - none of that is needed to watch,
-and asking it before they have seen a single signal is asking them to guess.
+1. **Have you traded before?** New to it · traded a bit · trade regularly
+2. **How often do you expect to trade?** Daily · a few times a week · now and then · just
+   watching for now
+3. **Where are you planning to trade?** A Fortell evaluation (paper money) · Binance or
+   another crypto exchange · US stocks · nowhere yet, just looking
+4. **What would make this worth your time?** Learn how it works · see if a strategy holds
+   up · trade a small account · pass an evaluation
 
-If they already named a venue ("set this up for Fortell"), you have your answer: skip the
-question entirely.
+Keep it light. These are not a form - if they answer two of them in one sentence, take it
+and move on.
+
+**Record it before you do anything else**, so no future session asks again:
+
+```
+$CLI profile --set experience=new --set frequency=weekly --set venue=fortell --set goal="learn how it works"
+```
+
+### Then set them up, without asking anything more
+
+In one go, and report in a few lines:
+
+1. **Pick an idea their answers fit.** Someone new trading daily should not be handed a
+   1-minute strategy - the fees alone decide the result. Someone watching only can have
+   anything slow enough to follow. Stocks mean Fortell, because nothing else here has them.
+2. **Build it** if it has no code yet, **backtest it with costs on**, and say what it
+   actually returned - including an idea you tried and rejected.
+3. **Activate it and open the dashboard.** They should have something live on screen before
+   the conversation ends.
+4. **Then offer the exchange, once.** "You are watching this with no money involved. When
+   you want it to actually trade on <their venue>, say so and I will walk you through
+   connecting it." Do not start that now, and do not ask the risk questions yet - the
+   trade skill covers them when they say yes.
+
+A first session ends with: a strategy watching live, a dashboard open, an honest number,
+and one sentence about what comes next if they want it.
 
 ## What a venue means for the choice
 

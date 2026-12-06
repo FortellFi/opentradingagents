@@ -97,6 +97,28 @@ def limits_are_default() -> bool:
     return all(lim.get(k) == v for k, v in DEFAULT_CONFIG["limits"].items())
 
 
+#: What onboarding asks once. Everything is optional; what matters is that the answers
+#: are remembered, so a returning user is never interviewed twice.
+PROFILE_FIELDS = ("experience", "frequency", "venue", "goal", "notes")
+
+
+def profile() -> Dict[str, Any]:
+    p = read_json("profile.json", {})
+    return {"onboarded": bool(p.get("onboarded_at")), **p}
+
+
+def set_profile(**fields) -> Dict[str, Any]:
+    unknown = set(fields) - set(PROFILE_FIELDS)
+    if unknown:
+        raise ValueError(f"unknown profile field(s): {', '.join(sorted(unknown))}. "
+                         f"Known: {', '.join(PROFILE_FIELDS)}")
+    p = read_json("profile.json", {})
+    p.update({k: v for k, v in fields.items() if v is not None})
+    p.setdefault("onboarded_at", int(time.time()))
+    write_json("profile.json", p)
+    return profile()
+
+
 def set_limit(key: str, value) -> Dict[str, Any]:
     """Change one hard limit in config.yaml, keeping the user's other edits and comments out
     of harm's way by rewriting the file from the merged config."""
