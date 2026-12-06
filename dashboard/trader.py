@@ -450,5 +450,5 @@ class Trader:
                 "connections": [{"name": n, **{k: v for k, v in c.items()}} for n, c in self.connections().items()],
                 "positions": list(self.positions().values()), "approvals": self.approvals(),
                 "journal": journal(200),
-                "limits": dict(self.cfg["limits"]),
+                "limits": dict(self.cfg["limits"]), "limits_are_default": state.limits_are_default(),
                 "execution": {k: self.cfg["execution"].get(k) for k in ("max_slippage_pct", "max_signal_drift")}}

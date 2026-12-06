@@ -165,3 +165,14 @@ def test_cli_auto_requires_confirmation(capsys):
     assert "--confirm-auto" in capsys.readouterr().out
     cli.main(["trade", "donchian-breakout", "--symbol", "BTCUSDT", "--mode", "auto", "--confirm-auto"])
     assert dashboard.load_active()[0]["trade"]["mode"] == "auto"
+
+
+def test_untouched_limits_are_reported_as_nobodys_decision(strat_home):
+    """$100 a trade and $300 a day ship as defaults; an agent must be able to see that
+    nobody ever chose them."""
+    (strat_home / "config.yaml").write_text("limits:\n  max_total_loss_usd: 1000.0\n")
+    assert state.limits_are_default() is False          # the floor was set, so not pristine
+    (strat_home / "config.yaml").write_text("{}\n")
+    assert state.limits_are_default() is True
+    state.set_limit("max_risk_per_trade_usd", 1.0)
+    assert state.limits_are_default() is False

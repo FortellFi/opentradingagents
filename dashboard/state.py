@@ -90,6 +90,13 @@ def init_config(force: bool = False) -> Path:
     return p
 
 
+def limits_are_default() -> bool:
+    """True while every hard limit is still the number this shipped with. A default is not
+    a decision: an agent that sees this should ask before anything trades."""
+    lim = load_config()["limits"]
+    return all(lim.get(k) == v for k, v in DEFAULT_CONFIG["limits"].items())
+
+
 def set_limit(key: str, value) -> Dict[str, Any]:
     """Change one hard limit in config.yaml, keeping the user's other edits and comments out
     of harm's way by rewriting the file from the merged config."""

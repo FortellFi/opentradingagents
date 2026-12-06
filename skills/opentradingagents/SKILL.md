@@ -40,6 +40,45 @@ If it is already running, the same command just opens it in the browser
 strategy's results, and press Activate. If nothing is active yet, suggest a strategy and
 market from `$CLI list` and offer to activate it.
 
+## "Run strategy X" — find out which one they mean
+
+"Run it" means two very different things, and they need different amounts of asking:
+
+**Watching** costs nothing: no keys, no money, fills are simulated. Just do it. Do not ask
+about risk to put a card on a screen. If the strategy lists several markets and they named
+none, pick the first, say which you picked, and offer the others.
+
+**Trading** spends their money, and every number has to be theirs. Ask these before it is
+switched on, **one at a time**, and never carry an answer over from another user, another
+account or a default:
+
+1. **Which exchange**, if more than one is connected. Say whether it is real money or
+   practice, in those words.
+2. **The floor: how much are they willing to lose on this account in total.** Trading
+   cannot be switched on without it, and the dashboard asks while connecting.
+3. **How much per trade.** The strategy suggests one (`risk:` in strategy.md), but it is a
+   suggestion from its author, not a decision about their money. Read the account balance
+   and propose a number from it, then let them change it.
+4. **Ask me, or auto.** Default to ask. Auto needs an explicit yes, after you have told
+   them which exchange and whether it is real money.
+
+Then read back what you are about to do in two sentences and wait for a yes.
+
+Apply the answers; do not leave them in the chat:
+
+```
+$CLI limits                                      # what they are now; chosen_by_you says if anyone ever picked them
+$CLI limits --set max_risk_per_trade_usd=1 --set max_daily_loss_usd=2 --set max_open_positions=1
+$CLI trade <strategy> --symbol <SYMBOL> --mode ask --connection <name>
+```
+
+**`limits_are_default: true` in `$CLI trading` means nobody has ever chosen these numbers.**
+They ship as $100 a trade, $5,000 a position, $300 a day - sized for nobody. Treat it as a
+blocker and ask, especially against a small account where those are larger than the balance.
+
+Risk appetite is not a property of a strategy and not a property of this tool. It is a
+property of the person, and it is asked, never assumed.
+
 ## "Watch / activate X on BTC" and "stop watching X"
 
 ```

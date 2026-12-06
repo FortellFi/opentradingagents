@@ -114,6 +114,22 @@ def cmd_signal(args) -> None:
             "close": candles[-1]["close"], **sig})
 
 
+def cmd_limits(args) -> None:
+    """Show the hard limits, or change them to what the user actually chose."""
+    cfg = state.load_config()
+    for pair in args.set or []:
+        k, _, v = pair.partition("=")
+        if k not in state.DEFAULT_CONFIG["limits"]:
+            raise ValueError(f"unknown limit {k!r}. Known: {', '.join(state.DEFAULT_CONFIG['limits'])}")
+        try:
+            value = json.loads(v)
+        except json.JSONDecodeError:
+            value = v
+        cfg = state.set_limit(k, value)
+    _print({"limits": cfg["limits"], "chosen_by_you": not state.limits_are_default(),
+            "config": str(state.config_path())})
+
+
 def cmd_market(args) -> None:
     """What a symbol is on a venue: base, quote, kind, tick, lot, minimum order."""
     cfg = state.load_config()
@@ -246,6 +262,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--symbol", required=True)
     sp.add_argument("--side", default="long", choices=["long", "short"])
 
+    sp = add("limits", cmd_limits, "show the hard limits, or set them to what the user chose")
+    sp.add_argument("--set", action="append", metavar="KEY=VALUE",
+                    help="e.g. --set max_risk_per_trade_usd=1 --set max_daily_loss_usd=2")
     sp = add("market", cmd_market, "what a symbol is: base, quote, kind, tick size, minimum order")
     sp.add_argument("symbol")
     sp.add_argument("--connection", help="ask this exchange; without it, only the symbol is parsed")
