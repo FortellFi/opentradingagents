@@ -30,6 +30,9 @@ class FakeAdapter(BaseAdapter):
         if not BOOK:
             reset()
 
+    def market(self, symbol):
+        return BOOK.get("markets", {}).get(symbol.upper())
+
     def check(self):
         return {"ok": True, "balance": BOOK["balance"], "currency": "USDT"}
 
@@ -50,8 +53,9 @@ class FakeAdapter(BaseAdapter):
         return BOOK["positions"].get(symbol)
 
     def round_qty(self, symbol, qty):
-        q = int(qty * 1000) / 1000
-        return q if q >= 0.001 else 0.0
+        step = BOOK.get("min_qty", 0.001)
+        q = int(qty / step) * step
+        return q if q >= step else 0.0
 
     def open(self, symbol, side, qty, stop, target, leverage, margin_mode, max_slippage_pct=0.2):
         from . import NoFillError

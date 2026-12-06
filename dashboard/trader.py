@@ -15,7 +15,7 @@ import threading
 import time
 from typing import Callable, Dict, List, Optional
 
-from . import adapters, ai_filter, risk, secrets, signals, state
+from . import adapters, ai_filter, markets, risk, secrets, signals, state
 
 CONNECTIONS, POSITIONS, APPROVALS, JOURNAL = "connections.json", "positions.json", "approvals.json", "trades.jsonl"
 MODES = ("off", "ask", "auto")
@@ -266,8 +266,11 @@ class Trader:
         qty = risk_usd / dist if dist > 0 else 0.0
         # never ask for more margin than is free (other positions use some); keep 5% for fees
         qty = min(qty, min(max(free, 0.0) * conn["leverage"] * 0.95, lim["max_notional_usd"]) / price)
+        wanted = qty
         qty = ad.round_qty(sig["symbol"], qty)
+        mkt = markets.resolve(sig["symbol"], ad, conn.get("exchange") or conn.get("kind"))
         return {"symbol": sig["symbol"], "side": signals.side(sig), "qty": qty, "price": price, "stop": stop,
+                "market": mkt.as_dict(), "wanted_qty": wanted,
                 "target": sig["target"], "risk_usd": round(dist * qty, 2), "balance": bal, "free_margin": free,
                 "leverage": conn["leverage"], "margin_mode": conn["margin_mode"]}
 

@@ -191,6 +191,21 @@ class CCXTAdapter(BaseAdapter):
     def _contracts(self, m: Dict, qty: float) -> float:
         return qty / float(m.get("contractSize") or 1)
 
+    CCXT_KINDS = {"swap": "perp", "future": "future", "spot": "spot", "option": "option"}
+
+    def market(self, symbol: str) -> Optional[Dict]:
+        try:
+            m = self._market(symbol)
+        except Exception:  # noqa: BLE001 - an unknown symbol is not an error here
+            return None
+        limits, precision = m.get("limits") or {}, m.get("precision") or {}
+        return {"base": m.get("base"), "quote": m.get("quote"),
+                "kind": self.CCXT_KINDS.get(m.get("type"), "unknown"),
+                "tick": precision.get("price"), "lot": (limits.get("amount") or {}).get("min"),
+                "min_notional": (limits.get("cost") or {}).get("min"),
+                "max_leverage": ((limits.get("leverage") or {}).get("max")),
+                "expires_at": int(m["expiry"] / 1000) if m.get("expiry") else None}
+
     def round_qty(self, symbol: str, qty: float) -> float:
         m = self._market(symbol)
         contracts = float(self.ex.amount_to_precision(m["symbol"], self._contracts(m, qty)))

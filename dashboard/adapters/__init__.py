@@ -59,6 +59,13 @@ class BaseAdapter:
         """Margin still free for new positions. Caps position size. Defaults to balance()."""
         return self.balance(symbol)
 
+    def market(self, symbol: str) -> Optional[Dict]:
+        """What this symbol IS on this venue, as a plain dict; None when unknown.
+        {"base","quote","kind","tick","lot","min_notional","max_leverage","expires_at"}
+        ``kind`` is one of markets.KINDS - it decides whether leverage and a margin mode
+        even apply. See ``markets.from_dict``."""
+        return None
+
     def loss_room(self) -> Optional[float]:
         """How much more this account may lose before the EXCHANGE closes it and stops it
         trading (a prop-firm drawdown rail, a margin floor). None when there is no such

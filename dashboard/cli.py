@@ -4,7 +4,7 @@ import json
 import sys
 from typing import List, Optional
 
-from . import backtest, dashboard, data, spec, state, trader
+from . import backtest, dashboard, data, markets, spec, state, trader
 
 
 def _print(obj) -> None:
@@ -112,6 +112,15 @@ def cmd_signal(args) -> None:
     sig = s.generate(candles[-s.lookback:], args.position, _params(args.param))
     _print({"strategy": s.name, "symbol": args.symbol.upper(), "bar_ts": candles[-1]["ts"],
             "close": candles[-1]["close"], **sig})
+
+
+def cmd_market(args) -> None:
+    """What a symbol is on a venue: base, quote, kind, tick, lot, minimum order."""
+    cfg = state.load_config()
+    ad = None
+    if args.connection:
+        ad = trader.Trader(cfg).adapter(args.connection)
+    _print(markets.resolve(args.symbol, ad, args.connection).as_dict())
 
 
 def cmd_trading(args) -> None:
@@ -237,6 +246,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--symbol", required=True)
     sp.add_argument("--side", default="long", choices=["long", "short"])
 
+    sp = add("market", cmd_market, "what a symbol is: base, quote, kind, tick size, minimum order")
+    sp.add_argument("symbol")
+    sp.add_argument("--connection", help="ask this exchange; without it, only the symbol is parsed")
     add("trading", cmd_trading, "trading status: connections (no keys), positions, approvals, journal")
     add("kill", cmd_kill, "kill switch ON: skip pending approvals, close every position opentradingagents opened")
     add("unkill", cmd_unkill, "kill switch OFF")

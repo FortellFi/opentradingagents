@@ -26,7 +26,12 @@ def check(order: Dict, ctx: Dict, cfg: Dict) -> List[str]:
     elif (order["stop"] - order["price"]) * d >= 0:
         v.append(f"the stop {order['stop']} is on the wrong side of the price {order['price']}")
     if order["qty"] <= 0:
-        v.append("the order is below the exchange's minimum size for your risk settings")
+        mkt = order.get("market") or {}
+        floor = mkt.get("min_notional")
+        wanted = (order.get("wanted_qty") or 0) * order["price"]
+        v.append(f"this trade would be ${wanted:,.2f}, under {mkt.get('venue') or 'the exchange'}'s "
+                 f"minimum of ${floor:,.2f}" if floor and wanted else
+                 "the order is below the exchange's minimum size for your risk settings")
     notional = order["qty"] * order["price"]
     if notional > lim["max_notional_usd"] * 1.0001:
         v.append(f"position size ${notional:,.0f} is above your max ${lim['max_notional_usd']:,.0f}")

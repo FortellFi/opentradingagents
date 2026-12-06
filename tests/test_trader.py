@@ -188,3 +188,13 @@ def test_the_exchanges_own_floor_blocks_a_trade_that_risks_more(t, monkeypatch):
     monkeypatch.setattr(type(t.adapter("test")), "loss_room", lambda self: 1.0, raising=False)
     ev = t.handle_signal(sig(), {"connection": "test", "mode": "auto"}, RISK)
     assert ev["event"] == "rejected" and any("the exchange closes this account" in r for r in ev["reasons"])
+
+
+def test_a_refused_size_names_the_venues_actual_minimum(t):
+    """Not 'below the minimum size' but which minimum, and what the trade would have been."""
+    fake.BOOK["markets"] = {"BTCUSDT": {"base": "BTC", "quote": "USDT", "kind": "perp",
+                                        "min_notional": 5000.0}}
+    fake.BOOK["min_qty"] = 1e9                       # nothing can be sized above it
+    ev = t.handle_signal(sig(), {"connection": "test", "mode": "auto"}, RISK)
+    assert ev["event"] == "rejected"
+    assert any("minimum of $5,000.00" in r for r in ev["reasons"]), ev["reasons"]

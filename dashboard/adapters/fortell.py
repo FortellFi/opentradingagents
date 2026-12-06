@@ -136,6 +136,18 @@ class Adapter(BaseAdapter):
         # a prop account caps margin per position too: whichever bites first
         return min(free, per_pos) if per_pos is not None else free
 
+    #: Fortell's "family" in our vocabulary.
+    KINDS = {"crypto": "perp", "equity": "stock", "commodity": "commodity", "fx": "fx"}
+
+    def market(self, symbol: str) -> Optional[Dict]:
+        m = self._market(symbol)
+        price, lot_usd = float(m["markUsd"]), float(m["lotUsd"])
+        return {"base": m["symbol"], "quote": "USDC",
+                "kind": self.KINDS.get(m.get("family"), "perp"),
+                "lot": lot_usd / price if price else None,   # a lot is priced in USD, not base units
+                "min_notional": _num(m, "minOrderUsd"),
+                "max_leverage": _num(m, "maxLeverage")}
+
     def loss_room(self) -> Optional[float]:
         """Fortell closes the account at its drawdown rail: this is what is left of it."""
         return _num(self._account(), "lossRoomUsd")
