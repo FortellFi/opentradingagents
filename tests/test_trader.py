@@ -196,3 +196,23 @@ def test_a_refused_size_names_the_venues_actual_minimum(t):
     ev = t.handle_signal(sig(), {"connection": "test", "mode": "auto"}, RISK)
     assert ev["event"] == "rejected"
     assert any("minimum of $5,000.00" in r for r in ev["reasons"]), ev["reasons"]
+
+
+def test_approving_two_strategies_on_one_market_does_not_lose_a_position(t):
+    """Positions are keyed connection:symbol. handle_signal refuses a second strategy on a
+    market, but an approval is decided later - and without the same check the second open
+    would overwrite the first one's record, leaving it live at the exchange untracked."""
+    a = t.handle_signal(sig(), {"connection": "test", "mode": "ask"}, RISK)
+    b = t.handle_signal(signals.make("s2", "0.1.0", "BTCUSDT", 60_000, "1m",
+                                     (int(time.time()) - 30) * 1000, "long",
+                                     60_000.0, 59_400.0, 61_200.0, "other strategy"),
+                        {"connection": "test", "mode": "ask"}, RISK)
+    assert a["status"] == "pending" and b["status"] == "pending"
+
+    first = t.decide(a["id"], True)
+    assert first["event"] == "opened"
+    second = t.decide(b["id"], True)
+    assert second["event"] == "rejected"
+    assert any("already has a position from s1" in r for r in second["reasons"])
+    assert len(t.positions()) == 1                      # the first one is still tracked
+    assert t.positions()["test:BTCUSDT"]["strategy"] == "s1"

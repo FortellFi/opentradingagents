@@ -207,6 +207,14 @@ class Trader:
                           symbol=sig["symbol"], reason=stale, ai=ai)
             self.publish("trade", ev)
             return ev
+        # Positions are keyed connection:symbol, so a second strategy opening the same market
+        # would overwrite the first one's record and leave it open at the exchange with
+        # nothing tracking it. handle_signal checks this when the signal arrives; an approval
+        # is decided later, by which time another strategy may have taken the market.
+        held = self.positions().get(f"{settings['connection']}:{sig['symbol']}")
+        if held and held["strategy"] != sig["strategy"]:
+            return self._reject(sig, settings,
+                                [f"{sig['symbol']} already has a position from {held['strategy']}"])
         problems = risk.check(order, self._ctx(settings["connection"]), self.cfg)
         if problems:
             return self._reject(sig, settings, problems)
