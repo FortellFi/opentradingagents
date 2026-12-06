@@ -7,8 +7,8 @@
 On every candle update the page gets the live price; when a candle CLOSES the strategy's
 signal is computed immediately and new signals are logged and pushed to the page.
 
-    strat dashboard [--open]          # http://127.0.0.1:8765
-    strat activate donchian-breakout --symbol BTCUSDT
+    opentradingagents dashboard [--open]          # http://127.0.0.1:8765
+    opentradingagents activate donchian-breakout --symbol BTCUSDT
 """
 import json
 import queue
@@ -63,7 +63,7 @@ def deactivate(strategy: str, symbol: str) -> Dict:
 
 def set_trade_settings(strategy: str, symbol: str, connection: Optional[str], mode: str, source: str,
                        ai: Optional[bool] = None) -> Dict:
-    """Choose where and how an active strategy trades. Shared by the dashboard and `strat trade`.
+    """Choose where and how an active strategy trades. Shared by the dashboard and `opentradingagents trade`.
     A running dashboard notices the change within ~2 seconds."""
     if mode not in trader.MODES:
         raise ValueError(f"mode must be one of: {', '.join(trader.MODES)}")
@@ -274,7 +274,7 @@ def _mark(item: Dict, price: float) -> None:
 
 
 def scan_active(cfg: Dict) -> Dict:
-    """One-off evaluation of every active pair (used by `strat scan`)."""
+    """One-off evaluation of every active pair (used by `opentradingagents scan`)."""
     rows, errors = [], []
     for a in load_active():
         try:

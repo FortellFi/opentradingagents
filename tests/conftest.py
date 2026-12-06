@@ -6,8 +6,8 @@ import pytest
 
 @pytest.fixture(autouse=True)
 def strat_home(tmp_path, monkeypatch):
-    home = tmp_path / ".strat"
-    monkeypatch.setenv("STRAT_HOME", str(home))
+    home = tmp_path / ".opentradingagents"
+    monkeypatch.setenv("OPENTRADINGAGENTS_HOME", str(home))
     return home
 
 
@@ -31,7 +31,7 @@ def candles():
 @pytest.fixture
 def strategy_factory(tmp_path):
     """Create a throwaway strategy folder from a signal body."""
-    def make(name="t-strat", body="return {'action': 'hold'}", mode="algo", risk=None, lookback=50,
+    def make(name="t-strategy", body="return {'action': 'hold'}", mode="algo", risk=None, lookback=50,
              skill=False, extra="", extra_front=""):
         folder = tmp_path / "strategies" / name
         folder.mkdir(parents=True)

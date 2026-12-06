@@ -6,7 +6,7 @@ A strategy is a folder::
         strategy.md     # YAML frontmatter (name, timeframe, markets, ...) then the idea in words
         signal.py       # def generate(candles, params, position) -> dict
         SKILL.md        # optional review guide for the AI filter
-        backtest.json   # written by `strat backtest --write` / CI
+        backtest.json   # written by `opentradingagents backtest --write` / CI
 
 ``generate`` receives only CLOSED candles (oldest first). Each candle is a dict with
 ``ts`` (ms epoch, bar open time), ``open``, ``high``, ``low``, ``close``, ``volume``.
@@ -101,7 +101,7 @@ def _opt_float(v: Any) -> Optional[float]:
 def _load_generate(path: Path, name: str) -> Callable:
     if not path.exists():
         raise SpecError(f"{name}: missing signal.py")
-    mod_name = "strat_signal_" + name.replace("-", "_")
+    mod_name = "opentradingagents_signal_" + name.replace("-", "_")
     spec = importlib.util.spec_from_file_location(mod_name, path)
     module = importlib.util.module_from_spec(spec)
     assert spec.loader is not None
@@ -203,7 +203,7 @@ def validate_meta(meta: dict, folder: Path) -> List[str]:
 
 def strategies_dirs() -> List[Path]:
     dirs = []
-    env = os.environ.get("STRAT_PATH")
+    env = os.environ.get("OPENTRADINGAGENTS_PATH")
     if env:
         dirs.extend(Path(p) for p in env.split(os.pathsep) if p)
     repo_default = Path(__file__).resolve().parents[1] / "strategies"

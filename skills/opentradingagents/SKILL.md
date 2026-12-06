@@ -15,7 +15,7 @@ Linux; on Windows install Python from python.org once). The CLI lives two folder
 this skill:
 
 ```
-STRAT="python3 <this skill's base directory>/../../bin/strat"
+CLI="python3 <this skill's base directory>/../../bin/opentradingagents"
 ```
 
 Data, settings and history are kept in `~/.opentradingagents`.
@@ -32,20 +32,20 @@ Data, settings and history are kept in `~/.opentradingagents`.
 Start the dashboard **in the background** (it keeps running and streams live data):
 
 ```
-$STRAT dashboard --open
+$CLI dashboard --open
 ```
 
 If it is already running, the same command just opens it in the browser
 (http://127.0.0.1:8765). In the dashboard the user can browse the Library, see each
 strategy's results, and press Activate. If nothing is active yet, suggest a strategy and
-market from `$STRAT list` and offer to activate it.
+market from `$CLI list` and offer to activate it.
 
 ## "Watch / activate X on BTC" and "stop watching X"
 
 ```
-$STRAT activate <strategy> --symbol BTCUSDT
-$STRAT deactivate <strategy> --symbol BTCUSDT
-$STRAT active                      # what is being watched
+$CLI activate <strategy> --symbol BTCUSDT
+$CLI deactivate <strategy> --symbol BTCUSDT
+$CLI active                      # what is being watched
 ```
 
 Any Binance spot symbol works (BTCUSDT, ETHUSDT, SOLUSDT, BNBUSDT ...). A running
@@ -54,7 +54,7 @@ dashboard picks up the change within a couple of seconds; no restart needed.
 ## "Any signals?" / "What's happening?"
 
 ```
-$STRAT scan            # evaluates every ACTIVE pair now: state, signal, open trade, recent signals
+$CLI scan            # evaluates every ACTIVE pair now: state, signal, open trade, recent signals
 ```
 
 Summarise: which strategy, which market, long/short/exit, price, stop, target, and the
@@ -64,9 +64,9 @@ If nothing is active, offer to activate something.
 ## "Which strategies work?" / "Tell me about X"
 
 ```
-$STRAT list
-$STRAT show <name>
-$STRAT backtest <name> --symbol ETHUSDT
+$CLI list
+$CLI show <name>
+$CLI backtest <name> --symbol ETHUSDT
 ```
 
 Explain results honestly: return, worst drawdown, win rate, number of trades, and the

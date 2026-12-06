@@ -78,8 +78,8 @@ Broker not covered by CCXT? Copy `dashboard/adapters/TEMPLATE.py` to
 
 ```bash
 git clone https://github.com/FortellFi/opentradingagents && cd opentradingagents
-python3 bin/strat list                    # works straight from the clone
-python3 bin/strat dashboard --open
+python3 bin/opentradingagents list                    # works straight from the clone
+python3 bin/opentradingagents dashboard --open
 python3 -m venv .venv && .venv/bin/pip install -e '.[dev]' && .venv/bin/pytest -q
 ```
 
@@ -106,19 +106,19 @@ strategies/my-idea/
 
 Ask your agent to "write a opentradingagents strategy that..." or "port this Pine script to opentradingagents".
 The `opentradingagents-new-strategy` and `opentradingagents-port-strategy` skills cover the details. Every pull request runs
-`strat validate`, the tests and a backtest in CI.
+`opentradingagents validate`, the tests and a backtest in CI.
 
 ## Commands (what Claude runs for you)
 
 | command | what it does |
 |---|---|
-| `strat list` / `show` / `validate` | browse and check strategies |
-| `strat backtest <name> [--symbol] [--param k=v] [--write]` | backtest with costs and an out-of-sample split |
-| `strat signal <name> --symbol X` | current signal, no orders |
-| `strat trading` / `kill` / `unkill` | trading status (no keys), stop or resume all trading |
-| `strat activate <name> --symbol X` / `deactivate` / `active` | choose which strategies are watched live |
-| `strat scan` | evaluate every active pair now |
-| `strat dashboard [--open]` | live dashboard at http://127.0.0.1:8765 |
+| `opentradingagents list` / `show` / `validate` | browse and check strategies |
+| `opentradingagents backtest <name> [--symbol] [--param k=v] [--write]` | backtest with costs and an out-of-sample split |
+| `opentradingagents signal <name> --symbol X` | current signal, no orders |
+| `opentradingagents trading` / `kill` / `unkill` | trading status (no keys), stop or resume all trading |
+| `opentradingagents activate <name> --symbol X` / `deactivate` / `active` | choose which strategies are watched live |
+| `opentradingagents scan` | evaluate every active pair now |
+| `opentradingagents dashboard [--open]` | live dashboard at http://127.0.0.1:8765 |
 
 ## Disclaimer
 

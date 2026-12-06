@@ -1,6 +1,6 @@
 """Local state: config, ledger, intents and the append-only journal.
 
-Everything lives in ``$STRAT_HOME`` (default ``~/.opentradingagents``) so each trader's state stays
+Everything lives in ``$OPENTRADINGAGENTS_HOME`` (default ``~/.opentradingagents``) so each trader's state stays
 on their machine and the dashboard shows the same data whatever folder the agent runs in.
 """
 import copy
@@ -54,7 +54,7 @@ DEFAULT_CONFIG = {
 
 
 def home() -> Path:
-    p = Path(os.environ.get("STRAT_HOME", Path.home() / ".opentradingagents"))
+    p = Path(os.environ.get("OPENTRADINGAGENTS_HOME", Path.home() / ".opentradingagents"))
     p.mkdir(parents=True, exist_ok=True)
     return p
 
@@ -122,7 +122,7 @@ def lock() -> Iterator[None]:
             except FileNotFoundError:
                 continue
             if time.time() > deadline:
-                raise RuntimeError(f"another strat run holds {p}")
+                raise RuntimeError(f"another opentradingagents run holds {p}")
             time.sleep(0.2)
     try:
         yield

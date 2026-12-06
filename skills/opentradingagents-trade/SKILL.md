@@ -8,7 +8,7 @@ description: Trading opentradingagents signals on an exchange (crypto futures vi
 Trading is set up and controlled **in the opentradingagents dashboard**, not in this chat.
 You explain, guide and report; the user connects and decides in the dashboard.
 
-`STRAT="python3 <this skill's base directory>/../../bin/strat"`
+`CLI="python3 <this skill's base directory>/../../bin/opentradingagents"`
 
 ## Never handle API keys
 
@@ -21,7 +21,7 @@ You explain, guide and report; the user connects and decides in the dashboard.
 
 ## Connecting an exchange: guide the user to the dashboard
 
-1. Make sure the dashboard is running: `$STRAT dashboard --open` (in the background).
+1. Make sure the dashboard is running: `$CLI dashboard --open` (in the background).
 2. Tell them: open the **Trading** tab, then **Connect exchange**. On first use it installs
    exchange support (CCXT, one time, about a minute).
 3. Explain, in plain words, before they create keys at their exchange:
@@ -39,14 +39,14 @@ You explain, guide and report; the user connects and decides in the dashboard.
 The user can do it in the dashboard (active strategy → Trading), or ask you:
 
 ```
-$STRAT trade <strategy> --symbol BTCUSDT --mode off          # always fine: reduces risk
-$STRAT trade <strategy> --symbol BTCUSDT --mode ask [--connection <name>]
-$STRAT trade <strategy> --symbol BTCUSDT --mode auto --confirm-auto [--connection <name>]
+$CLI trade <strategy> --symbol BTCUSDT --mode off          # always fine: reduces risk
+$CLI trade <strategy> --symbol BTCUSDT --mode ask [--connection <name>]
+$CLI trade <strategy> --symbol BTCUSDT --mode auto --confirm-auto [--connection <name>]
 ```
 
 - Only change modes when the user asks. Never switch anything on by yourself.
 - **Auto needs an explicit yes in the chat first.** Before running it, tell the user which
-  exchange it is and whether it is **real money or testnet/demo** (see `$STRAT trading`),
+  exchange it is and whether it is **real money or testnet/demo** (see `$CLI trading`),
   that orders will be placed without asking, and the risk limits that apply. Only after they
   confirm, run it with `--confirm-auto`.
 - The strategy must be active, and an exchange must already be connected in the dashboard.
@@ -74,8 +74,8 @@ runs on the user's own Claude login (Sonnet by default), takes about 5-20 second
 roughly $0.02-0.04. If Claude cannot answer, the trade is skipped (config `ai_filter.on_failure`).
 
 ```
-$STRAT trade <strategy> --symbol BTCUSDT --mode ask --ai-filter on    # or off
-$STRAT ai-review <strategy> --symbol BTCUSDT --side long              # dry run now, places no order
+$CLI trade <strategy> --symbol BTCUSDT --mode ask --ai-filter on    # or off
+$CLI ai-review <strategy> --symbol BTCUSDT --side long              # dry run now, places no order
 ```
 
 Before switching it on, tell the user the cost and that it is an experiment: the dashboard
@@ -85,7 +85,7 @@ strategies (1m) it can mean dozens of reviews a day per market.
 ## Reporting (read-only commands you may run)
 
 ```
-$STRAT trading      # connections (never keys), open positions, pending approvals, recent activity
+$CLI trading      # connections (never keys), open positions, pending approvals, recent activity
 ```
 
 Explain positions and the activity log in plain words: what opened, what closed with what
@@ -95,8 +95,8 @@ result, what was rejected and why.
 
 If the user wants to stop, or anything looks wrong:
 ```
-$STRAT kill         # skips pending approvals and closes every position opentradingagents opened
-$STRAT unkill       # allow trading again
+$CLI kill         # skips pending approvals and closes every position opentradingagents opened
+$CLI unkill       # allow trading again
 ```
 The dashboard has the same switch ("Stop all trading").
 
@@ -105,7 +105,7 @@ when the user moves from testnet to a live connection.
 
 ## Evidence before claims
 
-Say nothing about money you have not just read from `$STRAT trading` or the journal in this
+Say nothing about money you have not just read from `$CLI trading` or the journal in this
 message. "I placed it", "it should be closed", "it is probably filled" are not results.
 If a command failed or you could not check, say exactly that instead.
 

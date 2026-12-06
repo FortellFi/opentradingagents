@@ -1,4 +1,4 @@
-"""`strat` command line. Every command prints JSON so agents can parse it."""
+"""`opentradingagents` command line. Every command prints JSON so agents can parse it."""
 import argparse
 import json
 import sys
@@ -12,13 +12,13 @@ def _print(obj) -> None:
     sys.stdout.write("\n")
 
 
-def _source(args, strat: spec.Strategy, cfg) -> str:
+def _source(args, strategy: spec.Strategy, cfg) -> str:
     """--data wins, then the strategy's own `data:`, then the config default."""
-    return getattr(args, "data", None) or strat.data or cfg["data"]["source"]
+    return getattr(args, "data", None) or strategy.data or cfg["data"]["source"]
 
 
-def _candles(args, strat: spec.Strategy, cfg, bars: int) -> List[dict]:
-    return data.load(_source(args, strat, cfg), args.symbol, strat.timeframe, bars)
+def _candles(args, strategy: spec.Strategy, cfg, bars: int) -> List[dict]:
+    return data.load(_source(args, strategy, cfg), args.symbol, strategy.timeframe, bars)
 
 
 def _params(pairs: Optional[List[str]]) -> dict:
@@ -160,7 +160,7 @@ def cmd_unkill(args) -> None:
 def cmd_scan(args) -> None:
     res = dashboard.scan_active(state.load_config())
     if not res["rows"] and not res["errors"]:
-        _print({"active": [], "hint": "Nothing is active. Use `strat activate <strategy> --symbol <SYMBOL>`.",
+        _print({"active": [], "hint": "Nothing is active. Use `opentradingagents activate <strategy> --symbol <SYMBOL>`.",
                 "library": [name for name in spec.discover()]})
         return
     _print({"errors": res["errors"],
@@ -187,7 +187,7 @@ def cmd_dashboard(args) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="strat", description="Run portable trading strategies from any coding agent.")
+    p = argparse.ArgumentParser(prog="opentradingagents", description="Run portable trading strategies from any coding agent.")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     def add(name, fn, help_):
@@ -208,7 +208,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("name")
     sp.add_argument("--symbol")
     sp.add_argument("--bars", type=int, default=3000)
-    sp.add_argument("--data", help="a source name (see `strat list --sources`), csv:<path> or -")
+    sp.add_argument("--data", help="a source name (see `opentradingagents list --sources`), csv:<path> or -")
     sp.add_argument("--param", action="append", help="override a param, e.g. --param fast=12")
     sp.add_argument("--fee-bps", type=float, default=0.0)
     sp.add_argument("--slippage-bps", type=float, default=0.0)
@@ -218,7 +218,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp = add("signal", cmd_signal, "compute the current signal (no orders)")
     sp.add_argument("name")
     sp.add_argument("--symbol", required=True)
-    sp.add_argument("--data", help="a source name (see `strat list --sources`), csv:<path> or -")
+    sp.add_argument("--data", help="a source name (see `opentradingagents list --sources`), csv:<path> or -")
     sp.add_argument("--position", default="flat", choices=["flat", "long", "short"])
     sp.add_argument("--param", action="append")
 

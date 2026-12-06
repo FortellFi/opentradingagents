@@ -59,6 +59,6 @@ and write it in strategy.md under "Decisions made while porting" so nothing is h
    Pyramiding and partial exits are not supported in v0; note this in strategy.md.
 6. **Validate, then debug it** with the checklist in the opentradingagents-new-strategy skill
    (`trades: 0`, `skipped_entries`, suspiciously high win rate, out-of-sample collapse),
-   then `strat backtest <name> --write`.
+   then `opentradingagents backtest <name> --write`.
    Compare with the original platform's results if the user has them, and explain
    differences (costs, fill timing, data source).

@@ -36,7 +36,7 @@ strategies/<name>/          # name: lowercase, digits, dashes; must match the fr
   strategy.md               # frontmatter + the idea in plain words
   signal.py                 # the rules as a pure function
   SKILL.md                  # optional: review guide for the AI filter
-  backtest.json             # written by `strat backtest --write`
+  backtest.json             # written by `opentradingagents backtest --write`
 ```
 
 ## 3. strategy.md
@@ -76,7 +76,7 @@ library, so write it for someone who has never traded.
 ### Which data source
 
 `data:` says where the candles come from, because the rules only mean something against
-specific candles. `strat list --sources` shows what is available:
+specific candles. `opentradingagents list --sources` shows what is available:
 
 - `binance` - crypto, free, no key, streamed live
 - `fortell` - crypto, US stocks and commodities; needs the Fortell connection; polled live
@@ -109,9 +109,9 @@ def generate(candles, params, position):
 ## 5. Debug it before you report anything
 
 ```
-strat validate my-strategy                                   # does generate() run at all
-strat backtest my-strategy --symbol BTCUSDT --trades         # does it do what you meant
-strat backtest my-strategy --symbol BTCUSDT --fee-bps 10 --slippage-bps 5   # with costs
+opentradingagents validate my-strategy                                   # does generate() run at all
+opentradingagents backtest my-strategy --symbol BTCUSDT --trades         # does it do what you meant
+opentradingagents backtest my-strategy --symbol BTCUSDT --fee-bps 10 --slippage-bps 5   # with costs
 ```
 
 Read the result and check each of these. Every one is a real bug that passes `validate`:
