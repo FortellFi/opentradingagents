@@ -89,13 +89,21 @@ In one go, and report in a few lines:
    actually returned - including an idea you tried and rejected.
 3. **Activate it and open the dashboard.** They should have something live on screen before
    the conversation ends.
-4. **Then offer the exchange, once.** "You are watching this with no money involved. When
-   you want it to actually trade on <their venue>, say so and I will walk you through
-   connecting it." Do not start that now, and do not ask the risk questions yet - the
-   trade skill covers them when they say yes.
+4. **Then follow their answer about the venue.**
 
-A first session ends with: a strategy watching live, a dashboard open, an honest number,
-and one sentence about what comes next if they want it.
+   **They named a venue** (a Fortell evaluation, Binance, stocks) - they have already told
+   you they intend to trade. Do not make them ask again. Say the dashboard is live and
+   watching with no money involved, then **carry straight on into connecting it**, using
+   the opentradingagents-trade skill: its questions start with the floor and end with
+   ask-or-auto, and the key itself goes into the dashboard, never the chat. Stop only if
+   they say they would rather wait.
+
+   **They said "nowhere yet" or "just looking"** - offer it once, in a sentence, and stop.
+   "When you want this to trade somewhere real, say so and I will set it up." Do not ask
+   the risk questions of someone who has not decided to risk anything.
+
+A first session ends with a strategy watching live and an honest number. If they named a
+venue, it also ends with them knowing exactly what connecting it involves - or connected.
 
 ## What a venue means for the choice
 

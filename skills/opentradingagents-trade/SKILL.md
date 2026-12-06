@@ -52,20 +52,48 @@ You explain, guide and report; the user connects and decides in the dashboard.
 - Keys entered in the dashboard go to the macOS Keychain (or an owner-only private file on
   other systems) on their own computer. opentradingagents and Claude never see them.
 
-## Connecting an exchange: guide the user to the dashboard
+## Connecting an exchange: walk them through it, step by step
 
-1. Make sure the dashboard is running: `$CLI dashboard --open` (in the background).
-2. Tell them: open the **Trading** tab, then **Connect exchange**. On first use it installs
-   exchange support (CCXT, one time, about a minute).
-3. Explain, in plain words, before they create keys at their exchange:
-   - Start on **testnet** (fake money). Binance, Bybit and OKX all have one.
-   - Create a **trade-only** key with **withdrawals disabled**; restrict it to their IP if
-     the exchange allows it.
-   - Leverage **1x** and **isolated** margin are the defaults. Futures can lose more than
-     spot: higher leverage brings the liquidation price closer.
-4. Brokers CCXT does not cover: a local adapter. Copy `dashboard/adapters/TEMPLATE.py` to
-   `~/.opentradingagents/adapters/<name>.py` and implement it (you may help write the code, but the
-   keys still go only into the dashboard).
+The key goes into the dashboard, never into the chat. Start the dashboard yourself
+(`$CLI dashboard --open`), then give them one step at a time and wait - do not paste a
+wall of instructions. The steps differ by venue.
+
+### Fortell (a paper evaluation)
+
+1. **On fortell.finance**: Settings -> API keys -> create one with the **`trade-evaluation`**
+   scope. A read-only key connects fine and then fails at the first order. The key is shown
+   once.
+2. **In the dashboard**: Trading -> Connect exchange -> **Fortell** (first in the list).
+   No download: it talks to Fortell directly.
+3. Paste the key into **API key**. Leave **API secret** empty - Fortell has no secret, just
+   the one key. Leverage **1**.
+4. **"Stop everything after losing $..."** - this is the floor, and it is required. Read
+   their evaluation's own drawdown limit first (`$CLI trading` shows the loss room once
+   connected, or ask them) and set the floor **below** it, so opentradingagents stops
+   before Fortell does.
+5. **Connect & test** reads their balance back. Then come back to the chat and finish the
+   questions above: how much per trade, and ask-or-auto.
+
+Say plainly: an evaluation is paper money with real simulated fills, so this is the safest
+possible way to see the whole thing work. But the drawdown rail is real, and fees alone can
+end a run - a strategy trading several times a day burns it without a single bad call.
+
+### Binance, Bybit, OKX or any CCXT exchange
+
+1. **In the dashboard**: Trading -> Connect exchange -> pick it. First use installs exchange
+   support (about a minute, one time).
+2. **At the exchange**: create a **trade-only** key with **withdrawals disabled**, restricted
+   to their IP if offered. Futures must be enabled - these are perpetual futures, not spot.
+3. **Start on testnet** - Binance, Bybit and OKX all have one, and testnet keys are separate
+   from real ones. Leave the testnet switch on.
+4. Leverage **1x**, margin **isolated**. Higher leverage moves the liquidation price closer;
+   cross margin lets one trade drain the whole balance.
+5. Set the floor, then **Connect & test**, then finish the questions in the chat.
+
+### A broker CCXT does not cover
+
+Copy `dashboard/adapters/TEMPLATE.py` to `~/.opentradingagents/adapters/<name>.py` and
+implement it - you may write the code, but the keys still go only into the dashboard.
 
 ## Turning trading on or off for a strategy
 
