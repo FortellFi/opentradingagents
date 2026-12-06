@@ -120,3 +120,18 @@ A strategy that pins `data:` in strategy.md keeps it, because the author chose i
 card then warns that prices and orders come from different venues. Tell the user plainly:
 the backtest describes one market and the orders go to another, so the stop and target may
 sit at levels the trading venue never printed.
+
+## The floor
+
+Before anything can trade, the user has to decide **the most they are willing to lose on
+that account in total** (`limits.max_total_loss_usd`). There is no default: switching a
+strategy to `ask` or `auto` is refused until it is set, because a number nobody chose is
+not a decision. The dashboard asks for it while connecting the exchange, which is the only
+moment the account's size is known.
+
+It is counted from the account's balance when the connection was added. After a deposit or
+a withdrawal it must be re-measured, or a withdrawal reads as a loss.
+
+Some exchanges have a floor of their own — a prop-firm drawdown rail, a margin line — and
+the adapter reports what is left of it. An entry risking more than that remaining room is
+refused with the reason, so opentradingagents stops before the exchange does.

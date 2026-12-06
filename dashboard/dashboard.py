@@ -79,6 +79,12 @@ def set_trade_settings(strategy: str, symbol: str, connection: Optional[str], mo
             raise ValueError("no exchange is connected. Connect one in the dashboard (Trading tab) first.")
         if connection not in conns:
             raise ValueError(f"choose a connection: {', '.join(conns)}")
+        cfg = state.load_config()
+        if cfg["limits"].get("max_total_loss_usd") is None:
+            raise ValueError(
+                "decide how much you are willing to lose on this account in total before trading. "
+                "Set limits.max_total_loss_usd in ~/.opentradingagents/config.yaml (everything stops "
+                "and positions close once it is reached).")
     if ai is None:
         ai = bool((entry.get("trade") or {}).get("ai_filter"))
     if ai and not ai_filter.available():
@@ -739,7 +745,12 @@ class _Handler(BaseHTTPRequestHandler):
                 res = deactivate(body["strategy"], body["symbol"])
             elif u.path == "/api/connections/add":
                 secret = {k: body[k] for k in ("api_key", "secret", "password") if body.get(k)}
-                return self._json(200, T.add_connection(body.get("name", ""), body, secret))
+                res = T.add_connection(body.get("name", ""), body, secret)
+                floor = body.get("max_total_loss_usd")
+                if floor is not None:   # chosen while connecting: the only moment the size is known
+                    state.set_limit("max_total_loss_usd", float(floor))
+                    res["max_total_loss_usd"] = float(floor)
+                return self._json(200, res)
             elif u.path == "/api/connections/test":
                 return self._json(200, T.test_connection(body["name"]))
             elif u.path == "/api/connections/remove":

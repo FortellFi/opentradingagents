@@ -159,3 +159,32 @@ def test_hint_when_practice_keys_used_with_practice_off(monkeypatch):
     tr = trader.Trader(state.load_config())
     with pytest.raises(trader.TradeError, match="practice with fake money"):
         tr.add_connection("x", {"kind": "ccxt", "exchange": "binanceusdm", "testnet": False}, {"api_key": "k"})
+
+
+def test_trading_cannot_be_switched_on_without_a_total_loss_limit(strat_home, monkeypatch):
+    """The floor is a decision, not a default: nothing trades until the user makes it."""
+    from dashboard import dashboard, spec, state
+    (strat_home / "config.yaml").write_text("limits: {}\n")          # no floor
+    s = spec.get("donchian-breakout")
+    monkeypatch.setattr(dashboard.spec, "get", lambda name: s)
+    state.write_json("connections.json", {"test": {"kind": "fake", "testnet": True}})
+    state.write_json(dashboard.ACTIVE, [{"strategy": "donchian-breakout", "symbol": "BTCUSDT", "activated_at": 0}])
+    with pytest.raises(ValueError, match="willing to lose"):
+        dashboard.set_trade_settings("donchian-breakout", "BTCUSDT", "test", "ask", source="test")
+    dashboard.set_trade_settings("donchian-breakout", "BTCUSDT", "test", "off", source="test")   # off is fine
+
+
+def test_the_floor_stops_entries_once_the_account_is_down_that_much(t):
+    from dashboard import state as st
+    cfg = t.cfg
+    cfg["limits"]["max_total_loss_usd"] = 100.0
+    fake.reset(balance=9_850, prices={"BTCUSDT": 60_000.0})       # down 150 from the 10_000 baseline
+    ev = t.handle_signal(sig(), {"connection": "test", "mode": "auto"}, RISK)
+    assert ev["event"] == "rejected" and any("reached your limit" in r for r in ev["reasons"])
+
+
+def test_the_exchanges_own_floor_blocks_a_trade_that_risks_more(t, monkeypatch):
+    t.cfg["limits"]["max_total_loss_usd"] = 10_000.0              # ours is far away
+    monkeypatch.setattr(type(t.adapter("test")), "loss_room", lambda self: 1.0, raising=False)
+    ev = t.handle_signal(sig(), {"connection": "test", "mode": "auto"}, RISK)
+    assert ev["event"] == "rejected" and any("the exchange closes this account" in r for r in ev["reasons"])

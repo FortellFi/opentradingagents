@@ -68,6 +68,9 @@ class Trader:
                 hint = (" If these are Demo Trading or testnet keys, switch 'practice with fake money' on: "
                         "practice keys only work on the practice servers.")
             raise TradeError(f"{e}.{hint}") from e
+        if isinstance(result.get("balance"), (int, float)):
+            conn["baseline_equity"] = float(result["balance"])   # the floor is measured from here
+            conn["baseline_at"] = int(time.time())
         secrets.save(name, secret)
         all_ = self.connections()
         all_[name] = conn
@@ -124,10 +127,27 @@ class Trader:
     def kill_on(self) -> bool:
         return bool(state.read_json("kill.json", {}).get("on"))
 
-    def _ctx(self) -> Dict:
+    def account_state(self, connection: str) -> Dict:
+        """What this connection has lost since it was added, and how close the exchange's
+        own floor is. Both None when they cannot be read: the gate then says so."""
+        conn = self.connections().get(connection) or {}
+        out = {"account_loss": None, "venue_loss_room": None, "baseline_equity": conn.get("baseline_equity")}
+        try:
+            ad = self.adapter(connection)
+            out["venue_loss_room"] = ad.loss_room()
+            base = conn.get("baseline_equity")
+            if base is not None:
+                out["account_loss"] = round(float(base) - ad.balance(""), 6)
+        except (adapters.AdapterError, TradeError, KeyError):
+            pass
+        return out
+
+    def _ctx(self, connection: Optional[str] = None) -> Dict:
         day = risk.utc_day_start()
         rows = journal(2000)
+        acct = self.account_state(connection) if connection else {}
         return {"kill": self.kill_on(), "open_positions": len(self.positions()),
+                "account_loss": acct.get("account_loss"), "venue_loss_room": acct.get("venue_loss_room"),
                 "pnl_today": sum(r.get("pnl") or 0 for r in rows if r["event"] == "closed" and r["at"] >= day),
                 "orders_last_hour": sum(1 for r in rows if r["event"] == "opened" and r["at"] >= time.time() - 3600)}
 
@@ -155,7 +175,7 @@ class Trader:
             if pos:  # opposite signal from the same strategy: flip = close now, then enter
                 self._close(key, "reversed by a new signal")
             order = self._size(sig, settings, strategy_risk)  # cheap pre-check before paying for a review
-            problems = risk.check(order, self._ctx(), self.cfg)
+            problems = risk.check(order, self._ctx(settings["connection"]), self.cfg)
             if problems:
                 return self._reject(sig, settings, problems)
         ai = None
@@ -187,7 +207,7 @@ class Trader:
                           symbol=sig["symbol"], reason=stale, ai=ai)
             self.publish("trade", ev)
             return ev
-        problems = risk.check(order, self._ctx(), self.cfg)
+        problems = risk.check(order, self._ctx(settings["connection"]), self.cfg)
         if problems:
             return self._reject(sig, settings, problems)
         if mode == "ask":
@@ -401,6 +421,26 @@ class Trader:
                     closed.append(self._close(key, "kill switch"))
         self.publish("trade", {"event": "kill_switch", "on": on, "closed": len(closed)})
         return {"kill_switch": on, "closed": closed}
+
+    def rebaseline(self, connection: str) -> Dict:
+        """Measure the total-loss floor from the account's equity NOW. Needed after a deposit
+        or a withdrawal, which would otherwise read as profit or loss."""
+        conns = self.connections()
+        if connection not in conns:
+            raise TradeError(f"no connection called {connection!r}")
+        conns[connection]["baseline_equity"] = float(self.adapter(connection).balance(""))
+        conns[connection]["baseline_at"] = int(time.time())
+        state.write_json(CONNECTIONS, conns)
+        _journal("floor_rebaselined", connection=connection, equity=conns[connection]["baseline_equity"])
+        return {"ok": True, "connection": connection, "baseline_equity": conns[connection]["baseline_equity"]}
+
+    def floors(self) -> Dict:
+        """Per connection: what it has lost since it was added, your floor, and the venue's."""
+        out = {}
+        for name in self.connections():
+            st = self.account_state(name)
+            out[name] = {**st, "max_total_loss_usd": self.cfg["limits"].get("max_total_loss_usd")}
+        return out
 
     def summary(self) -> Dict:
         return {"kill_switch": self.kill_on(), "keys_stored_in": secrets.backend(),

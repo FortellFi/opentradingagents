@@ -164,6 +164,7 @@ def test_drift_beyond_half_the_stop_distance_is_stale(t):
 
 def test_second_entry_is_sized_from_free_margin_not_total(t):
     fake.reset(balance=5_000, prices={"BTCUSDT": 59_590.0, "ETHUSDT": 1_666.0})
+    t.rebaseline("test")   # the book changed size: re-measure the floor from here
     a = t.handle_signal(short_sig(), {"connection": "test", "mode": "auto"}, {**RISK, "risk_per_trade_pct": 0.5})
     assert a["event"] == "opened" and a["qty"] * a["entry"] <= 5_000 * 0.95 + 1
     b = t.handle_signal(short_sig("ETHUSDT", ref=1_666.0, stop=1_672.0, target=1_657.0),

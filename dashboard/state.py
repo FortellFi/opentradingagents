@@ -25,6 +25,9 @@ DEFAULT_CONFIG = {
         "max_notional_usd": 5000.0,
         "max_open_positions": 3,
         "max_daily_loss_usd": 300.0,
+        # The floor: stop everything once this much is lost on a connection since it was
+        # added. null until the user sets it, and trading cannot be switched on without it.
+        "max_total_loss_usd": None,
         "max_orders_per_hour": 20,
         "allowed_symbols": [],  # empty = any symbol
     },
@@ -85,6 +88,17 @@ def init_config(force: bool = False) -> Path:
         + yaml.safe_dump(DEFAULT_CONFIG, sort_keys=False)
     )
     return p
+
+
+def set_limit(key: str, value) -> Dict[str, Any]:
+    """Change one hard limit in config.yaml, keeping the user's other edits and comments out
+    of harm's way by rewriting the file from the merged config."""
+    p = config_path()
+    user = (yaml.safe_load(p.read_text()) if p.exists() else {}) or {}
+    user.setdefault("limits", {})[key] = value
+    p.write_text("# opentradingagents config. Hard limits here override every strategy.\n"
+                 + yaml.safe_dump(_deep_merge(DEFAULT_CONFIG, user), sort_keys=False))
+    return load_config()
 
 
 # ---------------------------------------------------------------- JSON helpers

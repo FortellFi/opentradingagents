@@ -1230,7 +1230,7 @@ document.addEventListener("visibilitychange", () => {
 /* ── trading ────────────────────────────── */
 const T = {
   ex: null, exBusy: false, exAt: 0,
-  form: {kind: "ccxt", name: "", nameAuto: true, exchange: "", q: "", testnet: true, leverage: "1", margin_mode: "isolated", adapter: "", api_key: "", secret: "", password: ""},
+  form: {kind: "ccxt", name: "", nameAuto: true, exchange: "", q: "", testnet: true, leverage: "1", margin_mode: "isolated", adapter: "", api_key: "", secret: "", password: "", floor: ""},
   formBusy: false, formMsg: null, installReq: false, installErr: "",
   reviewing: {}, connBusy: {}, connMsg: {}, setBusy: null, setErr: {}, apprBusy: {}, decided: new Set(), killBusy: false,
   dialog: null, notices: [], nid: 0, sub: "overview", formOpen: null, actFilter: "all", actShow: 50, aiShow: 10,
@@ -1529,6 +1529,9 @@ function formHTML(){
     rows += fld("Margin mode", `<span class="seg">${[["isolated", "Isolated"], ["cross", "Cross"]].map(([k, l]) => `<button type="button" data-tr="margin" data-v="${k}" aria-pressed="${f.margin_mode === k}">${l}</button>`).join("")}</span>`,
       f.margin_mode === "cross" ? hint("Cross: one bad trade can drain your whole futures balance.", true) : "", "",
       "Isolated: a position can only lose the money set aside for it. Recommended.\nCross: positions share your whole futures balance, so one bad trade can drain all of it.");
+    rows += fld("Stop everything after losing", `<span class="inline">$<input class="in" id="ff-floor" data-ff="floor" type="number" min="1" step="1" style="max-width:110px" placeholder="e.g. 50"></span>`,
+      hint("Once this account is down by that much, every position is closed and no new orders are placed until you change it.", !f.floor),
+      "ff-floor", "Your floor, in dollars, counted from this account's balance right now. The one limit nobody should leave at a default.");
     rows += fld("API key", `<input class="in" id="ff-key" data-ff="api_key" type="password" autocomplete="off" spellcheck="false">`, "", "ff-key");
     if (!(x && x.no_secret)) rows += fld("API secret", `<input class="in" id="ff-sec" data-ff="secret" type="password" autocomplete="new-password" spellcheck="false">`, "", "ff-sec", f.kind === "local" ? "Leave both empty if your adapter does not need keys." : "");
     if (x && x.needs_password) rows += fld("Passphrase", `<input class="in" id="ff-pw" data-ff="password" type="password" autocomplete="new-password" spellcheck="false">`, "", "ff-pw", `${x.name} asks you to set this when you create the API key.`);
@@ -1656,18 +1659,20 @@ function autoName(){ const f = T.form; if (f.nameAuto) const xa = exList().find(
 async function submitConnection(){
   const f = T.form, x = exList().find(e => e.id === f.exchange), name = f.name.trim(), lev = Number(f.leverage);
   const bad = !name ? "Give the connection a name." : !(lev >= 1) ? "Leverage must be 1 or more."
+    : !(Number(f.floor) > 0) ? "Set the most you are willing to lose on this account."
     : f.kind === "ccxt" && !f.api_key.trim() ? "Enter your API key."
     : f.kind === "ccxt" && !(x && x.no_secret) && !f.secret.trim() ? "Enter both the API key and the API secret."
     : f.kind === "ccxt" && x && x.needs_password && !f.password ? `${x.name} also needs the passphrase you set for this key.` : "";
   if (bad){ T.formMsg = {ok: false, text: bad}; paint(); return; }
-  const body = {name, kind: (x && x.kind) || f.kind, testnet: f.kind === "ccxt" ? !!f.testnet : false, leverage: lev, margin_mode: f.margin_mode, api_key: f.api_key.trim(), secret: f.secret.trim()};
+  const body = {name, max_total_loss_usd: Number(f.floor),
+    kind: (x && x.kind) || f.kind, testnet: f.kind === "ccxt" ? !!f.testnet : false, leverage: lev, margin_mode: f.margin_mode, api_key: f.api_key.trim(), secret: f.secret.trim()};
   if (f.kind === "ccxt") body.exchange = f.exchange; else body.adapter = f.adapter;
   if (x && x.needs_password) body.password = f.password;
   T.formBusy = true; T.formMsg = null; paint();
   try {
     const j = await post("/api/connections/add", body);
     T.formMsg = {ok: true, text: `Connected to ${j.exchange || name}${j.testnet ? " testnet" : ""}.${isNum(j.balance) ? ` Balance: ${j.balance.toLocaleString("en-US", {maximumFractionDigits: 2})} ${j.currency || ""}.` : ""}`};
-    Object.assign(f, {name: "", nameAuto: true, exchange: "", q: "", testnet: true, leverage: "1", margin_mode: "isolated", adapter: "", api_key: "", secret: "", password: ""});
+    Object.assign(f, {name: "", nameAuto: true, exchange: "", q: "", testnet: true, leverage: "1", margin_mode: "isolated", adapter: "", api_key: "", secret: "", password: "", floor: ""});
     T.formOpen = false;
   } catch (e){ T.formMsg = {ok: false, text: `Not connected. ${e.message}`}; }
   T.formBusy = false; await loadState(); paint();

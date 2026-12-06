@@ -9,7 +9,10 @@ from typing import Dict, List
 
 def check(order: Dict, ctx: Dict, cfg: Dict) -> List[str]:
     """order: {"symbol","side","qty","price","stop","risk_usd"}
-    ctx: {"kill": bool, "open_positions": int, "pnl_today": float, "orders_last_hour": int}"""
+    ctx: {"kill": bool, "open_positions": int, "pnl_today": float, "orders_last_hour": int,
+          "account_loss": float | None,     # lost on this connection since it was added
+          "venue_loss_room": float | None}  # what the exchange itself will close the account at
+    """
     lim = cfg["limits"]
     v: List[str] = []
     if ctx.get("kill"):
@@ -33,6 +36,16 @@ def check(order: Dict, ctx: Dict, cfg: Dict) -> List[str]:
         v.append(f"{ctx['open_positions']} positions are already open (your max is {lim['max_open_positions']})")
     if ctx.get("pnl_today", 0.0) <= -abs(lim["max_daily_loss_usd"]):
         v.append(f"today's loss ${-ctx['pnl_today']:,.2f} reached your daily max ${lim['max_daily_loss_usd']:,.2f}")
+    floor = lim.get("max_total_loss_usd")
+    lost = ctx.get("account_loss")
+    if floor is None:
+        v.append("no total loss limit is set: choose one before trading (limits.max_total_loss_usd)")
+    elif lost is not None and lost >= abs(floor):
+        v.append(f"this account is down ${lost:,.2f}, which reached your limit of ${abs(floor):,.2f}")
+    room = ctx.get("venue_loss_room")
+    if room is not None and order.get("risk_usd", 0) > room:
+        v.append(f"the exchange closes this account after another ${room:,.2f} of loss, "
+                 f"less than this trade risks (${order.get('risk_usd', 0):,.2f})")
     if ctx.get("orders_last_hour", 0) >= lim["max_orders_per_hour"]:
         v.append(f"you reached your max of {lim['max_orders_per_hour']} orders per hour")
     return v

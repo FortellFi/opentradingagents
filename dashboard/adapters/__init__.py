@@ -59,6 +59,12 @@ class BaseAdapter:
         """Margin still free for new positions. Caps position size. Defaults to balance()."""
         return self.balance(symbol)
 
+    def loss_room(self) -> Optional[float]:
+        """How much more this account may lose before the EXCHANGE closes it and stops it
+        trading (a prop-firm drawdown rail, a margin floor). None when there is no such
+        line, which is the normal case on a plain exchange account."""
+        return None
+
     def exit_fills(self, symbol: str, side: str, since_ms: int) -> Optional[Dict]:
         """Actual fills that closed a ``side`` position since ``since_ms``:
         {"price": average, "qty": total, "fee": total fees in quote} or None if unknown."""

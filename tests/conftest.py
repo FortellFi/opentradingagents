@@ -8,6 +8,9 @@ import pytest
 def strat_home(tmp_path, monkeypatch):
     home = tmp_path / ".opentradingagents"
     monkeypatch.setenv("OPENTRADINGAGENTS_HOME", str(home))
+    home.mkdir(parents=True, exist_ok=True)
+    # trading is blocked until a total loss limit is chosen; tests choose one
+    (home / "config.yaml").write_text("limits:\n  max_total_loss_usd: 1000.0\n")
     return home
 
 

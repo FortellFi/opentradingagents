@@ -116,7 +116,8 @@ def cmd_signal(args) -> None:
 
 def cmd_trading(args) -> None:
     """Read-only trading status. Connecting exchanges and entering keys happens ONLY in the dashboard."""
-    _print(trader.Trader(state.load_config()).summary())
+    t = trader.Trader(state.load_config())
+    _print({**t.summary(), "floors": t.floors()})
 
 
 def cmd_trade(args) -> None:
@@ -145,7 +146,8 @@ def cmd_ai_review(args) -> None:
     sig = signals.make(s.name, s.version, args.symbol.upper(), data.timeframe_ms(s.timeframe), s.timeframe,
                        last["ts"], args.side, last["close"], last["close"] - d * 1.5 * atr,
                        last["close"] + d * 2.25 * atr, "dry run requested by the user (hypothetical entry)")
-    ctx = {**trader.Trader(cfg)._ctx(), "limits": cfg["limits"]}
+    ctx = {**trader.Trader(cfg)._ctx(args.connection if hasattr(args, "connection") else None),
+           "limits": cfg["limits"]}
     _print({"signal": sig, "verdict": ai_filter.review(sig, s, candles, ctx, cfg)})
 
 

@@ -1,7 +1,5 @@
 """Fortell (https://fortell.finance) as an exchange: Phoenix perps on an evaluation or funded account.
 
-Copy to ~/.opentradingagents/adapters/fortell.py, then in the dashboard:
-Connect exchange -> Local adapter -> fortell, and paste your `fk_live_...` key as the API key.
 
 Symbols: opentradingagents symbols map to Fortell market ids by stripping the quote currency,
 so BTCUSDT -> PHOENIX-PERP-BTC and AAPL -> PHOENIX-PERP-AAPL.
@@ -137,6 +135,10 @@ class Adapter(BaseAdapter):
         free = room if room is not None else _num(acct, "equityUsd", default=0.0) - _num(acct, "marginInUseUsd", default=0.0)
         # a prop account caps margin per position too: whichever bites first
         return min(free, per_pos) if per_pos is not None else free
+
+    def loss_room(self) -> Optional[float]:
+        """Fortell closes the account at its drawdown rail: this is what is left of it."""
+        return _num(self._account(), "lossRoomUsd")
 
     def price(self, symbol: str) -> float:
         m = self._market(symbol)
