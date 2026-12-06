@@ -53,3 +53,35 @@ def test_a_source_without_a_stream_is_polled_not_streamed(strategy_factory, loca
     assert live._streams_key == ""                                  # nothing to stream
     assert (local_source, "TESTUSDT", "1h") in live._poll           # polled instead
     assert live.candles[(local_source, "TESTUSDT", "1h")]           # history was fetched
+
+
+def _connect(strat_home, name, conn):
+    state.write_json("connections.json", {name: conn})
+
+
+def test_trading_on_a_venue_switches_the_data_to_that_venue(strategy_factory, strat_home):
+    """A stop is an absolute price: the venue that has to fill it supplies the candles."""
+    s = strategy_factory(name="venue-data")                      # no data: of its own
+    cfg = state.load_config()
+    _connect(strat_home, "fortell", {"kind": "fortell", "leverage": 1})
+    entry = {"strategy": "venue-data", "symbol": "BTCUSDT",
+             "trade": {"connection": "fortell", "mode": "ask"}}
+    assert dashboard.strategy_source(s, cfg, entry) == "fortell"
+    assert dashboard.strategy_source(s, cfg, None) == "binance"   # config default when not trading
+
+
+def test_trading_off_does_not_change_the_data_source(strategy_factory, strat_home):
+    s = strategy_factory(name="venue-off")
+    _connect(strat_home, "fortell", {"kind": "fortell", "leverage": 1})
+    entry = {"strategy": "venue-off", "symbol": "BTCUSDT",
+             "trade": {"connection": "fortell", "mode": "off"}}
+    assert dashboard.strategy_source(s, state.load_config(), entry) == "binance"
+
+
+def test_an_explicit_data_wins_but_is_flagged(strategy_factory, strat_home, local_source):
+    s = strategy_factory(name="pinned", extra_front=f"data: {local_source}\n")
+    _connect(strat_home, "fortell", {"kind": "fortell", "leverage": 1})
+    entry = {"strategy": "pinned", "symbol": "BTCUSDT",
+             "trade": {"connection": "fortell", "mode": "ask"}}
+    assert dashboard.strategy_source(s, state.load_config(), entry) == local_source
+    assert "orders go to fortell" in dashboard.source_mismatch(s, entry)

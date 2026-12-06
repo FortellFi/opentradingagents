@@ -645,7 +645,8 @@ function detailHTML(it){
   const head = `<button class="back" data-act="back">‹ Active</button>
     <div class="dhead"><div style="min-width:0">
       <h2>${esc(it.symbol)}</h2>
-      <div class="who">${esc(it.strategy)} · ${tfLong(it.timeframe)} · ${modeWord(it.mode)}</div>
+      <div class="who">${esc(it.strategy)} · ${tfLong(it.timeframe)} · ${modeWord(it.mode)}${it.data ? ` · prices from ${esc(it.data)}` : ""}</div>
+      ${it.data_warning ? `<div class="hint warn">${esc(it.data_warning)}</div>` : ""}
     </div><div class="acts"><button class="btn" data-act="deactivate" data-strategy="${esc(it.strategy)}" data-symbol="${esc(it.symbol)}" ${S.busy === it.id ? "disabled" : ""} title="Stop watching this strategy live. You can activate it again from the Library.">${S.busy === it.id ? "Stopping…" : "Deactivate"}</button></div></div>`;
   const live = `<div class="grid live">
     <div><div class="k">Last price</div><div class="v big" data-live="${id}" data-f="price"></div><div class="s" data-live="${id}" data-f="ohlc"></div></div>

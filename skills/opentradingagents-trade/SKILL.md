@@ -108,3 +108,15 @@ when the user moves from testnet to a live connection.
 Say nothing about money you have not just read from `$STRAT trading` or the journal in this
 message. "I placed it", "it should be closed", "it is probably filled" are not results.
 If a command failed or you could not check, say exactly that instead.
+
+## Prices come from the exchange you trade on
+
+A `stop` is an absolute price, so the venue that has to fill it is the venue whose candles
+the strategy should be reading. Once a strategy is set to trade on a connection whose
+exchange also publishes candles (Fortell today), opentradingagents switches that strategy's data
+to it automatically — the dashboard card shows "prices from <source>".
+
+A strategy that pins `data:` in strategy.md keeps it, because the author chose it, but the
+card then warns that prices and orders come from different venues. Tell the user plainly:
+the backtest describes one market and the orders go to another, so the stop and target may
+sit at levels the trading venue never printed.

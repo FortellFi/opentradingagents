@@ -135,9 +135,40 @@ def _library() -> List[Dict]:
 _candle_cache: Dict[Tuple[str, str], Tuple[float, List[dict]]] = {}
 
 
-def strategy_source(s: spec.Strategy, cfg: Dict) -> str:
-    """Where this strategy's candles come from: its own `data:`, else the config default."""
-    return s.data or cfg["data"]["source"]
+#: Venues that also publish candles. Trading on one of these should read its prices, not
+#: another venue's: a stop is an absolute price, and the venue you trade on is the one that
+#: has to fill it.
+VENUE_SOURCE = {"fortell": "fortell", "binance": "binance", "binanceusdm": "binance"}
+
+
+def venue_source(entry: Optional[Dict]) -> Optional[str]:
+    """The data source of the exchange this strategy is set to trade on, if it has one."""
+    settings = (entry or {}).get("trade") or {}
+    if settings.get("mode", "off") == "off" or not settings.get("connection"):
+        return None
+    conn = state.read_json(trader.CONNECTIONS, {}).get(settings["connection"])
+    if not conn:
+        return None
+    return VENUE_SOURCE.get(conn.get("kind")) or VENUE_SOURCE.get(conn.get("exchange") or "")
+
+
+def strategy_source(s: spec.Strategy, cfg: Dict, entry: Optional[Dict] = None) -> str:
+    """Where this strategy's candles come from.
+
+    An explicit `data:` in strategy.md wins, because the author chose it deliberately.
+    Otherwise, once the strategy is trading somewhere, the venue it trades on supplies the
+    prices; only when nothing else applies does the config default decide.
+    """
+    return s.data or venue_source(entry) or cfg["data"]["source"]
+
+
+def source_mismatch(s: spec.Strategy, entry: Optional[Dict]) -> Optional[str]:
+    """A warning when a strategy pins one venue's data but places orders on another."""
+    venue = venue_source(entry)
+    if s.data and venue and s.data != venue:
+        return (f"prices come from {s.data} but orders go to {venue}: a stop is an absolute "
+                f"price, so the two venues must agree for it to mean what the backtest meant")
+    return None
 
 
 def _load_candles(source: str, symbol: str, timeframe: str, max_age: float = 30.0) -> List[dict]:
@@ -155,7 +186,12 @@ def _load_candles(source: str, symbol: str, timeframe: str, max_age: float = 30.
         return list(candles)
 
 
-def evaluate(s: spec.Strategy, symbol: str, candles: List[dict], cfg: Dict, log: bool = True) -> Tuple[Dict, Optional[Dict]]:
+def _entry_for(strategy: str, symbol: str) -> Optional[Dict]:
+    return next((a for a in load_active() if a["strategy"] == strategy and a["symbol"] == symbol), None)
+
+
+def evaluate(s: spec.Strategy, symbol: str, candles: List[dict], cfg: Dict, log: bool = True,
+             source: Optional[str] = None) -> Tuple[Dict, Optional[Dict]]:
     """Backtest + current signal for one strategy x market. Returns (item, new_signal_or_None)."""
     ex = cfg["execution"]
     bt = backtest.run(s, candles, fee_bps=ex["fee_bps"], slippage_bps=ex["slippage_bps"])
@@ -183,6 +219,7 @@ def evaluate(s: spec.Strategy, symbol: str, candles: List[dict], cfg: Dict, log:
             new_signal = entry
     item = {
         "id": f"{s.name}:{symbol}", "strategy": s.name, "symbol": symbol, "timeframe": s.timeframe, "mode": s.mode,
+        "data": source, "data_warning": source_mismatch(s, _entry_for(s.name, symbol)),
         "description": s.description, "params": s.params,
         "price": last["close"], "price_ts": last["ts"] + data.timeframe_ms(s.timeframe) - 1, "candle": None,
         "state": label, "fresh_signal": fresh, "signal": sig,
@@ -242,7 +279,8 @@ def scan_active(cfg: Dict) -> Dict:
     for a in load_active():
         try:
             s = spec.get(a["strategy"])
-            item, _ = evaluate(s, a["symbol"], _load_candles(strategy_source(s, cfg), a["symbol"], s.timeframe), cfg)
+            src = strategy_source(s, cfg, a)
+            item, _ = evaluate(s, a["symbol"], _load_candles(src, a["symbol"], s.timeframe), cfg, source=src)
             rows.append(item)
         except Exception as e:  # noqa: BLE001
             errors.append({"strategy": a["strategy"], "symbol": a["symbol"], "error": str(e)})
@@ -320,10 +358,10 @@ class Live:
                 s = spec.get(a["strategy"])
             except spec.SpecError:
                 continue
-            if s.timeframe != timeframe or strategy_source(s, self.cfg) != source:
+            if s.timeframe != timeframe or strategy_source(s, self.cfg, a) != source:
                 continue
             try:
-                item, new_sig = evaluate(s, symbol, candles, self.cfg)
+                item, new_sig = evaluate(s, symbol, candles, self.cfg, source=source)
             except Exception as e:  # noqa: BLE001
                 item, new_sig = {"id": f"{s.name}:{symbol}", "strategy": s.name, "symbol": symbol,
                                  "timeframe": timeframe, "state": "Error", "error": str(e)}, None
@@ -431,7 +469,7 @@ class Live:
                 s = spec.get(a["strategy"])
             except spec.SpecError:
                 continue
-            pairs.add((strategy_source(s, self.cfg), a["symbol"], s.timeframe))
+            pairs.add((strategy_source(s, self.cfg, a), a["symbol"], s.timeframe))
         ids = {f"{a['strategy']}:{a['symbol']}" for a in act}
         with self.lock:
             for k in list(self.items):
@@ -467,7 +505,7 @@ class Live:
             if it.get("symbol") != symbol or it.get("timeframe") != timeframe:
                 continue
             try:
-                if strategy_source(spec.get(it["strategy"]), self.cfg) == source:
+                if strategy_source(spec.get(it["strategy"]), self.cfg, _entry_for(it["strategy"], symbol)) == source:
                     out.append(i)
             except spec.SpecError:
                 pass
