@@ -20,6 +20,11 @@ from typing import Dict, Optional
 from dashboard.adapters import AdapterError, BaseAdapter, NoFillError
 
 BASE = "https://api.fortell.finance/v1/agent"
+#: Fortell refuses an order outright with one of these, and nothing fills.
+REFUSALS = {"slippage": "the price moved past your slippage limit",
+            "margin_short": "not enough free margin",
+            "leverage_above_max": "leverage above this market's maximum",
+            "post_above_max": "size above the most this order may post"}
 QUOTES = ("USDT", "USDC", "USD", "PERP")
 
 
@@ -92,14 +97,29 @@ class Adapter(BaseAdapter):
         return out
 
     def _market(self, symbol: str) -> Dict:
+        """One market's row.
+
+        ``detail: "full"`` is required, not preferred: the compact answer is a
+        columns/rows table carrying no marketId, lotUsd, fresh or reason, every one of
+        which this adapter reads.
+        """
         mid = market_id(symbol)
         if time.time() - self._markets_at > 20 or mid not in self._markets:
-            res = self._call("GET", "/perps/markets", {"ledger": self.ledger, "detail": "compact"})
-            self._markets = {m["marketId"]: m for m in res.get("markets") or []}
+            res = self._call("GET", "/perps/markets", {"ledger": self.ledger, "detail": "full"})
+            rows = res.get("markets")
+            if not isinstance(rows, list):
+                # Never let an unfamiliar shape become "this market does not exist": that
+                # reads like a typo in the symbol and hides an API change for hours.
+                raise AdapterError(f"Fortell /perps/markets did not return a market list "
+                                   f"(it sent: {', '.join(sorted(res))}). The API shape may "
+                                   f"have changed; this adapter needs detail=full.")
+            self._markets = {m["marketId"]: m for m in rows if m.get("marketId")}
             self._markets_at = time.time()
         m = self._markets.get(mid)
         if not m:
-            raise AdapterError(f"{symbol} is not a Fortell market ({mid})")
+            known = ", ".join(sorted(self._markets)[:6])
+            raise AdapterError(f"{symbol} is not a Fortell market ({mid}). Known markets "
+                               f"start: {known}, ... ({len(self._markets)} in total)")
         return m
 
     def _account(self) -> Dict:
@@ -230,20 +250,41 @@ class Adapter(BaseAdapter):
         if self.ledger != "challenge":
             body["ledger"] = self.ledger
         res = self._call("POST", "/perps/open", body=body)
-        price = _num(res, "entryUsd", "entryPriceUsd", "fillPriceUsd", "price")
-        if price is None:
-            raise NoFillError(res.get("reason") or res.get("message") or "nothing filled within the slippage limit")
-        filled = _num(res, "baseQty", "filledQty", "qty", default=qty)
+
+        # Never decide "nothing filled" from a field name we guessed. Fortell refuses with
+        # a named reason and fills nothing ("a refusal is never a retry"); anything else is
+        # confirmed by reading the position back, which is the only account of what is
+        # really open. Guessing here once left a live position the engine did not know it
+        # had: no stop of ours, no reconcile, and the kill switch could not close it.
+        refusal = str(res.get("reason") or res.get("refused") or "").lower()
+        if refusal in REFUSALS:
+            raise NoFillError(f"{REFUSALS[refusal]} ({refusal})")
+        pos = self.position(symbol)
+        if pos is None or pos["qty"] <= 0:
+            raise NoFillError(res.get("message") or refusal or "nothing filled within the slippage limit")
+        price, filled = pos["entry"], pos["qty"]
         warnings = list(res.get("warnings") or [])
+        wanted_lots, got_lots = _num(res, "requestedLots"), _num(res, "filledLots")
+        if wanted_lots and got_lots and got_lots < wanted_lots:
+            warnings.append(f"part fill: {got_lots:g} of {wanted_lots:g} lots")
         if lev < float(leverage):
             warnings.append(f"leverage capped at {lev}x by Fortell for {symbol}")
-        if not res.get("stopLoss") and not res.get("stopLossOrderId"):
-            # the open is atomic: no stop in the reply means Fortell did not take it
-            warnings.append("Fortell did not confirm the stop-loss; auto-close level still applies")
+        if not self._protection(symbol, "stop_loss"):
+            # the open is atomic, so a missing stop means Fortell did not take it: say so
+            # rather than trust the reply's shape
+            warnings.append("Fortell has no stop-loss on this position; its auto-close level still applies")
         return {"order_id": res.get("orderId") or res.get("tradeId") or body["clientOrderId"],
                 "price": price, "qty": abs(filled),
                 "stop_order_id": res.get("stopLossOrderId") or "fortell-attached",
                 "target_order_id": res.get("takeProfitOrderId"), "warnings": warnings}
+
+    def _protection(self, symbol: str, kind: str) -> Optional[Dict]:
+        """An active stop or take on this market, read back from the account."""
+        mid = market_id(symbol)
+        for o in self._account().get("stopAndTakeOrders") or []:
+            if o.get("marketId") == mid and o.get("kind") == kind and o.get("status") == "active":
+                return o
+        return None
 
     def cleanup(self, symbol: str) -> int:
         mid = market_id(symbol)

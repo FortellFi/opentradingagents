@@ -46,3 +46,68 @@ def test_a_read_only_key_is_rejected_at_connect_time(adapter, monkeypatch):
     monkeypatch.setattr(adapter, "_call", lambda *a, **k: {"scopes": ["read"], "name": "k"})
     with pytest.raises(fortell.AdapterError, match="only read"):
         adapter.check()
+
+
+def test_market_asks_for_the_shape_it_parses(monkeypatch):
+    """`detail: compact` answers with rows/columns and no marketId or lotUsd, so asking
+    for it leaves every symbol unresolvable ("is not a Fortell market"). Regression."""
+    a = fortell.Adapter({"ledger": "challenge"}, {"api_key": "fk_live_test"})
+
+    def fake_call(method, path, params=None, body=None):
+        if (params or {}).get("detail") == "full":
+            return {"markets": [{"marketId": "PHOENIX-PERP-BTC", "symbol": "BTC",
+                                 "family": "crypto", "markUsd": 46801.0, "lotUsd": 4.68,
+                                 "minOrderUsd": 4.68, "maxLeverage": 5, "tradable": True,
+                                 "fresh": True}]}
+        # what the server really sends for compact: no `markets`, no marketId, no lotUsd
+        return {"marketIdPrefix": "PHOENIX-PERP-",
+                "columns": ["symbol", "family", "markUsd", "ageSecs", "tradable", "maxLeverage"],
+                "rows": [["BTC", "crypto", 46801.0, 0, True, 5]]}
+
+    monkeypatch.setattr(a, "_call", fake_call)
+    m = a._market("BTCUSDT")
+    assert m["marketId"] == "PHOENIX-PERP-BTC"
+    assert float(m["lotUsd"]) > 0      # sizing needs it; compact has no lotUsd at all
+
+
+def test_an_unfamiliar_response_is_an_api_error_not_a_missing_market(monkeypatch):
+    """`or []` turned a shape it did not recognise into {} and then into "is not a Fortell
+    market", which reads like a typo in the symbol and hid the real cause."""
+    a = fortell.Adapter({"ledger": "challenge"}, {"api_key": "fk_live_test"})
+    monkeypatch.setattr(a, "_call", lambda *x, **k: {"rows": [], "columns": []})
+    with pytest.raises(fortell.AdapterError, match="did not return a market list"):
+        a._market("BTCUSDT")
+
+
+def _opened(monkeypatch, a, open_reply, position):
+    monkeypatch.setattr(a, "_market", lambda s: {"marketId": "PHOENIX-PERP-BTC", "symbol": "BTC",
+                                                 "markUsd": 46700.0, "lotUsd": 4.67, "minOrderUsd": 4.67,
+                                                 "maxLeverage": 5, "tradable": True, "fresh": True})
+    monkeypatch.setattr(a, "_call", lambda m, p, params=None, body=None: open_reply)
+    monkeypatch.setattr(a, "position", lambda s: position)
+    monkeypatch.setattr(a, "_protection", lambda s, k: {"id": "x"})
+    return a
+
+
+def test_a_fill_is_confirmed_from_the_position_not_the_replys_field_names(monkeypatch):
+    """The reply once used a key the adapter did not know, so a real fill was reported as
+    NoFill and the position became an orphan: open at the venue, absent from the engine."""
+    a = fortell.Adapter({"ledger": "challenge"}, {"api_key": "fk_live_test"})
+    _opened(monkeypatch, a, {"ok": True, "somethingNew": 1},
+            {"side": "short", "qty": 0.0002, "entry": 46668.0, "liquidation": None, "unrealized_pnl": 0.0})
+    res = a.open("BTCUSDT", "short", 0.0002, 46760.0, 46498.0, 1, "isolated")
+    assert res["price"] == 46668.0 and res["qty"] == 0.0002
+
+
+def test_a_named_refusal_is_a_nofill_and_never_reads_a_position(monkeypatch):
+    a = fortell.Adapter({"ledger": "challenge"}, {"api_key": "fk_live_test"})
+    _opened(monkeypatch, a, {"reason": "slippage"}, None)
+    with pytest.raises(fortell.NoFillError, match="slippage limit"):
+        a.open("BTCUSDT", "short", 0.0002, 46760.0, None, 1, "isolated")
+
+
+def test_no_position_after_the_call_is_a_nofill(monkeypatch):
+    a = fortell.Adapter({"ledger": "challenge"}, {"api_key": "fk_live_test"})
+    _opened(monkeypatch, a, {"ok": True}, None)
+    with pytest.raises(fortell.NoFillError):
+        a.open("BTCUSDT", "short", 0.0002, 46760.0, None, 1, "isolated")
