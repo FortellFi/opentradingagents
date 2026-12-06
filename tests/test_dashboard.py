@@ -156,14 +156,14 @@ def test_trade_settings_from_claude(monkeypatch, built):
         dashboard.set_trade_settings(built.name, "ETHUSDT", None, "ask", source="claude")
 
 
-def test_cli_auto_requires_confirmation(capsys):
+def test_cli_auto_requires_confirmation(capsys, built):
     from dashboard import cli, trader
     state.write_json(trader.CONNECTIONS, {"demo": {"kind": "fake", "exchange": "binanceusdm", "testnet": True}})
-    dashboard.activate("donchian-breakout", "BTCUSDT")
+    dashboard.activate(built.name, "BTCUSDT")
     with pytest.raises(SystemExit):
-        cli.main(["trade", "donchian-breakout", "--symbol", "BTCUSDT", "--mode", "auto"])
+        cli.main(["trade", built.name, "--symbol", "BTCUSDT", "--mode", "auto"])
     assert "--confirm-auto" in capsys.readouterr().out
-    cli.main(["trade", "donchian-breakout", "--symbol", "BTCUSDT", "--mode", "auto", "--confirm-auto"])
+    cli.main(["trade", built.name, "--symbol", "BTCUSDT", "--mode", "auto", "--confirm-auto"])
     assert dashboard.load_active()[0]["trade"]["mode"] == "auto"
 
 

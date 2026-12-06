@@ -56,3 +56,20 @@ def test_an_idea_without_signal_py_loads_but_is_not_built(tmp_path):
         s.generate([], "flat")
     (folder / "signal.py").write_text("def generate(c, p, pos): return {'action': 'hold'}\n")
     assert load_strategy(folder).built is True
+
+
+def test_the_repo_ships_ideas_not_code():
+    """A fresh clone must carry strategy.md only: signal.py is generated per user, so
+    nothing committed can go stale against the engine or prescribe someone else's code."""
+    from pathlib import Path
+    repo = Path(__file__).resolve().parents[1] / "strategies"
+    stray = [p.name for d in repo.iterdir() if d.is_dir()
+             for p in d.iterdir() if p.suffix == ".py" and p.name in _tracked(d)]
+    assert not stray, f"generated code is tracked in the repo: {stray}"
+
+
+def _tracked(folder):
+    import subprocess
+    out = subprocess.run(["git", "ls-files", str(folder)], capture_output=True, text=True,
+                         cwd=folder.parents[1]).stdout
+    return {line.rsplit("/", 1)[-1] for line in out.splitlines()}
