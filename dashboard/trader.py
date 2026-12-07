@@ -156,8 +156,15 @@ class Trader:
                       review: Optional[Callable[[Dict], Dict]] = None) -> Optional[Dict]:
         """Called once per NEW signal. settings = {"connection", "mode": off|ask|auto, "ai_filter": bool}.
         review(sig) -> verdict runs the AI filter on entries (only when settings["ai_filter"])."""
-        if not settings or settings.get("mode", "off") == "off" or not settings.get("connection"):
+        if not settings or not settings.get("connection"):
             return None
+        if settings.get("mode", "off") == "off":
+            # Off means stop TRADING, not abandon a trade. An exit for a position this engine
+            # opened still goes through, because the alternative is a live position whose
+            # strategy has decided to leave and cannot - left to its stop-loss alone.
+            held = self.positions().get(f"{settings['connection']}:{sig['symbol']}")
+            if not (sig["action"] == "exit" and held and held["strategy"] == sig["strategy"]):
+                return None
         if time.time() > sig["expires_at"]:
             return _journal("skipped", signal=sig["id"], reason="signal expired before it could be traded")
         with self.lock:

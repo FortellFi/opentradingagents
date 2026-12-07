@@ -216,3 +216,22 @@ def test_approving_two_strategies_on_one_market_does_not_lose_a_position(t):
     assert any("already has a position from s1" in r for r in second["reasons"])
     assert len(t.positions()) == 1                      # the first one is still tracked
     assert t.positions()["test:BTCUSDT"]["strategy"] == "s1"
+
+
+def test_off_still_closes_a_trade_it_opened(t):
+    """Off means stop trading, not abandon the open trade: an exit for a position this
+    engine opened is still placed, or the strategy decides to leave and cannot."""
+    opened = t.handle_signal(sig(), {"connection": "test", "mode": "auto"}, RISK)
+    assert opened["event"] == "opened"
+    off = {"connection": "test", "mode": "off"}
+    assert t.handle_signal(sig(), off, RISK) is None                 # no new entry while off
+    ev = t.handle_signal(sig("flat"), off, RISK)
+    assert ev["event"] == "closed" and t.positions() == {}
+
+
+def test_off_does_not_close_another_strategys_trade(t):
+    t.handle_signal(sig(), {"connection": "test", "mode": "auto"}, RISK)
+    other = signals.make("s2", "0.1.0", "BTCUSDT", 60_000, "1m", (int(time.time()) - 30) * 1000,
+                         "flat", 60_000.0, None, None, "not mine")
+    assert t.handle_signal(other, {"connection": "test", "mode": "off"}, RISK) is None
+    assert len(t.positions()) == 1

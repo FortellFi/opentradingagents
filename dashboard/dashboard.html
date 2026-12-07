@@ -1256,8 +1256,9 @@ function askStopWatching(strategy, symbol){
       <p>Stopping here only stops the watching. The position stays open, and because the strategy
       will no longer be deciding anything, <b>nothing will close it except the stop-loss it already
       placed at the exchange</b>.</p>
-      <p>To close it now instead, press <b>Stop all trading</b>, or set this strategy's trading to
-      Off and close the position at your exchange.</p>`,
+      <p>If you only want it to stop trading, set its trading to <b>Off</b> instead: it keeps
+      watching, opens nothing new, and still closes this position when the strategy decides to
+      exit. To close the position right now, press <b>Stop all trading</b>.</p>`,
     onOk: () => deactivate(strategy, symbol)});
 }
 
@@ -1276,9 +1277,9 @@ function tradeCtlHTML(it){
   const reviewing = tr.ai_filter && T.reviewing[it.id] > Date.now();
   let body;
   const where = c ? `${exName(c)} (${isLive(c) ? "real money" : "testnet"})` : "the exchange";
-  const modeTip = `Off: signals only. No orders are placed.\nAsk me: each signal shows an approval request; the order is placed only when you press Approve.\nAuto: orders are placed on ${where} right away, without asking.`;
+  const modeTip = `Off: paused. No new trades are opened. A trade this strategy already has is still closed when it decides to exit.\nAsk me: each signal shows an approval request; the order is placed only when you press Approve.\nAuto: orders are placed on ${where} right away, without asking.`;
   const aiTip = `Claude reviews every entry signal before it is traded: breaking news, unusually large moves, big upcoming events and the wider market. It answers Approve, Half size or Veto with a one-sentence reason. Exits are never reviewed.\nA review takes about 5–20 seconds and uses roughly $0.02–0.04 of your Claude usage. ${failTrade ? "If Claude cannot answer, the trade goes ahead without a review." : "If Claude cannot answer, the trade is skipped."}`;
-  const status = !c ? "Choose a connection to turn trading on." : mode === "auto" ? `Auto · places orders on ${esc(where)} without asking` : mode === "ask" ? `Ask me · you approve each order on ${esc(where)} first` : "Off · signals only, no orders";
+  const status = !c ? "Choose a connection to turn trading on." : mode === "auto" ? `Auto · places orders on ${esc(where)} without asking` : mode === "ask" ? `Ask me · you approve each order on ${esc(where)} first` : "Off · paused: no new trades, still closes an open one";
   if (!cs.length) body = `<div class="trow"><span class="mut">Signals only.</span><a class="btn" href="#trading/connections">Connect an exchange</a></div>`;
   else body = `<div class="trow"><label class="lab" for="trsel">Trade on</label>
         <select class="in" id="trsel" data-trset="${id}" ${busy ? "disabled" : ""}><option value="">Choose a connection</option>${

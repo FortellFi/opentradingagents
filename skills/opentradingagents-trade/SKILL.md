@@ -123,6 +123,19 @@ end a run - a strategy trading several times a day burns it without a single bad
 Copy `dashboard/adapters/TEMPLATE.py` to `~/.opentradingagents/adapters/<name>.py` and
 implement it - you may write the code, but the keys still go only into the dashboard.
 
+## Pausing
+
+**Off is the pause.** The strategy keeps watching, keeps deciding and keeps its signal
+history; it opens no new trades. A position it already holds is still closed when the
+strategy decides to exit - stopping trading is not the same as abandoning a trade.
+
+Two things that are NOT a pause, and say so when a user reaches for them:
+
+- **Stop watching** removes the card entirely. A position it holds is left to the
+  stop-loss at the exchange, because the strategy is no longer deciding anything.
+- **Stop all trading** (the kill switch) closes every position opentradingagents opened,
+  at once. That is an emergency stop, not a pause.
+
 ## Turning trading on or off for a strategy
 
 The user can do it in the dashboard (active strategy → Trading), or ask you:
