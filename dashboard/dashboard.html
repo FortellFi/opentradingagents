@@ -233,15 +233,16 @@ a.btn{text-decoration:none;color:inherit}
 .bar b{display:block;width:35%;height:100%;background:var(--text-2);animation:slide 1.1s ease-in-out infinite}
 
 /* ── feed / account ────────────────────── */
-.frow{display:grid;grid-template-columns:48px minmax(0,1fr) auto;gap:2px 8px;width:100%;padding:10px 16px;border-bottom:1px solid var(--line)}
+.frow{display:grid;grid-template-columns:44px 42px auto minmax(0,1fr) auto auto;gap:0 8px;align-items:baseline;width:100%;padding:7px 16px;border-bottom:1px solid var(--line)}
 button.frow:hover{background:var(--bg-hover)}
 .frow .t{color:var(--text-3);font-size:12px}
 .frow .h{display:flex;gap:8px;align-items:baseline;min-width:0}
 .frow .a{font-weight:600;font-size:12px;letter-spacing:.02em}
 .frow .sym{font-weight:600}
 .frow .p{font-weight:500;text-align:right}
-.frow .why{grid-column:2/4;color:var(--text-2);font-size:12px}
-.frow .lv{grid-column:2/4;color:var(--text-3);font-size:11.5px}
+.frow .who{color:var(--text-3);font-size:11.5px;text-align:right}
+.frow .aif{font-size:11px;color:var(--text-3);white-space:nowrap}
+.frow .sym{font-size:12.5px}
 .quiet{padding:4px 16px 16px;color:var(--text-3);font-size:12px}
 .acct{border-top:1px solid var(--line);margin-top:8px}
 .acct .sum{padding:0 16px 8px;color:var(--text-2);font-size:12px}
@@ -734,16 +735,21 @@ function emptyHTML(){
 function paintSide(){
   const el = $("#side"), log = sigLog().slice(0, 100), has = active().length > 0;
   el.hidden = !has && !log.length && !S.pending;
+  // one line each: the detail is a hover away, and a wall of four-line entries was the
+  // densest thing on the page for signals mostly belonging to strategies long since stopped
   const feed = log.length ? log.map(s => {
     const id = idOf(s.strategy, s.symbol), tag = byId(id) ? "button" : "div";
-    const levels = [isNum(s.stop) ? `Stop ${fmtP(s.stop)}` : "", isNum(s.target) ? `Target ${fmtP(s.target)}` : ""].filter(Boolean).join(" · ");
+    const levels = [isNum(s.stop) ? `stop ${fmtP(s.stop)}` : "", isNum(s.target) ? `target ${fmtP(s.target)}` : ""].filter(Boolean).join(" · ");
     const ts = s.logged_at ? s.logged_at * 1000 : s.bar_ts;
-    return `<${tag} class="frow" data-sig="${esc(sigKey(s))}" ${tag === "button" ? `data-id="${esc(id)}"` : ""}>
-      <span class="t" title="${fmtDT(ts)}">${fmtFeedTime(ts)}</span>
-      <span class="h"><span class="a ${actCls(s.action)}">${actWord(s.action)}</span><span class="sym ell">${esc(s.symbol)}</span></span>
-      <span class="p">${fmtP(s.price)}</span>
-      <span class="why">${esc(s.reason)}</span>
-      <span class="lv">${esc(s.strategy)}${s.timeframe ? " · " + esc(s.timeframe) : ""}${levels ? " · " + levels : ""}${aiNoteHTML(s)}</span>
+    const full = [fmtDT(ts), `${actWord(s.action)} ${s.symbol} at ${fmtP(s.price)}`,
+                  `${s.strategy}${s.timeframe ? " · " + s.timeframe : ""}`,
+                  s.reason, levels].filter(Boolean).join("\n");
+    return `<${tag} class="frow" data-sig="${esc(sigKey(s))}" ${tag === "button" ? `data-id="${esc(id)}"` : ""} title="${esc(full)}">
+      <span class="t">${fmtFeedTime(ts)}</span>
+      <span class="a ${actCls(s.action)}">${actWord(s.action)}</span>
+      <span class="sym ell">${esc(s.symbol)}</span>
+      <span class="who ell">${esc(s.strategy)}</span>
+      <span class="p">${fmtP(s.price)}</span>${aiNoteHTML(s) ? `<span class="aif">${aiNoteHTML(s)}</span>` : ""}
     </${tag}>`;
   }).join("") : `<p class="quiet">No signals yet.</p>`;
   setHTML(el, `<div class="colhead"><span>Signal feed</span><span class="aux">${log.length ? "every strategy · newest first" : ""}</span></div>${feed}`);
