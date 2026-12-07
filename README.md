@@ -8,10 +8,6 @@ hard is finding out whether one actually works before you fund an account. This 
 part: you pick an idea, Claude writes it, tests it with real fees included, and puts it on a
 live dashboard where you can watch it decide.
 
-**It will not make you money.** Most of these ideas lose after costs, and it tells you which
-ones, with the numbers. Finding that out in thirty seconds instead of with your savings is
-the point.
-
 ## Start
 
 Open Claude Code — in your terminal or the Claude desktop app — and ask:
