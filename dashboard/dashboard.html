@@ -676,16 +676,6 @@ function detailHTML(it){
     <div><div class="k">Simulated position${itip(`${TIPS.pos}`)}</div>
       ${positionHTML(it, id)}</div>
   </div>`;
-  const lv = v => isNum(v) ? `${fmtP(v)} <span class="aside" data-live="${id}" data-f="dist" data-lv="${v}"></span>` : `<span class="mut">None</span>`;
-  const st = statusText(it);
-  const now_ = `<div class="sec"><h3>Current signal</h3><span class="aux">${isNum(it.activated_at) ? `Watching since ${fmtDT(it.activated_at * 1000)}` : ""}</span></div>
-    <dl class="kv sigkv">
-      <dt>Status${itip(st.tip)}</dt><dd>${esc(st.text)}</dd>
-      <dt>Decision</dt><dd>${sigV}${isNum(sg.bar_ts) ? ` <span class="aside">${fmtDT(sg.bar_ts)}</span>` : ""}</dd>
-      <dt>Why</dt><dd>${sg.reason ? esc(sg.reason) : `<span class="mut">${DASH}</span>`}</dd>
-      <dt>Stop${itip(`The price at which the strategy would give up on the trade to limit the loss.`)}</dt><dd>${lv(sg.stop)}</dd>
-      <dt>Target${itip(`The price at which the strategy would take its profit.`)}</dt><dd>${lv(sg.target)}</dd>
-    </dl>`;
   // one tab group under the Trading block; the choice is remembered per item for the session
   const tr = it.trade || {}, reviews = (aiFilter().recent || []).filter(r => r.strategy === it.strategy && r.symbol === it.symbol);
   const nAi = Math.max((it.ai && it.ai.reviews) || 0, reviews.length), hasAi = !!tr.ai_filter || nAi > 0;
@@ -705,18 +695,7 @@ function detailHTML(it){
       log.map(s => `<tr data-sig="${esc(sigKey(s))}"><td>${fmtDT(s.logged_at ? s.logged_at * 1000 : s.bar_ts)}</td><td><span class="h"><b class="${actCls(s.action)}">${actWord(s.action)}</b></span></td><td class="num">${fmtP(s.price)}</td><td class="num">${fmtP(s.stop)}</td><td class="num">${fmtP(s.target)}</td><td class="mut why">${esc(s.reason)}</td></tr>`).join("")
     }</tbody></table></div>` : `<p class="note">No signals yet.</p>`;
   const group = `<div class="tabs dtabs" role="tablist">${tabs.map(([k, l, n]) => `<button role="tab" data-dt="${k}" aria-selected="${k === tab}">${l}${n != null ? `<span class="n">${n}</span>` : ""}${fresh(k) ? `<i class="dot" title="New since you last looked"></i>` : ""}</button>`).join("")}</div>${pane}`;
-  return head + live + now_ + tradeCtlHTML(it) + group + `<div class="pad-b"></div>`;
-}
-function statusText(it){
-  const ot = it.open_trade, sg = it.signal || {}, pend = pendingText(it), c = it.candle;
-  if (it.state === "Loading" || (!it.signal && !isNum(it.price))) return {text: "Loading price history.", tip: "The first decision appears once the history for this market has loaded."};
-  const close = c && isNum(c.close_ts) ? (new Date(c.close_ts).toDateString() === new Date().toDateString() ? fmtClock(c.close_ts) : fmtDT(c.close_ts)) : "";
-  const next = `Strategies only decide when a candle closes.${close ? ` The next decision comes when this candle closes at ${close}.` : ""}`;
-  if (pend) return {text: `${pend}.`, tip: `The ${ot ? "exit" : "entry"} price is known as soon as that candle starts.`};
-  if (ot) return {text: `In a simulated ${ot.side === "short" ? "short" : "long"} from ${fmtP(ot.entry)}.`, tip: `${ot.just_entered ? "Entered at this candle's open. " : ""}The strategy holds until it decides to exit${isNum(sg.stop) ? " or the stop is reached" : ""}. ${next}`};
-  if (sg.action === "long" || sg.action === "short") return {text: `Decided to go ${sg.action} on the last closed candle.`, tip: next};
-  if (sg.action === "flat") return {text: "Exited on the last closed candle. Waiting for the next entry.", tip: next};
-  return {text: "Waiting for an entry.", tip: `Nothing to do on the last closed candle. ${next}`};
+  return head + live + tradeCtlHTML(it) + group + `<div class="pad-b"></div>`;
 }
 function tradeSig(t){ return t ? `${t.side}|${t.entry}|${t.entry_ts}|${t.just_entered ? 1 : 0}` : ""; }
 function pendingText(it){
@@ -767,7 +746,7 @@ function paintSide(){
       <span class="lv">${esc(s.strategy)}${s.timeframe ? " · " + esc(s.timeframe) : ""}${levels ? " · " + levels : ""}${aiNoteHTML(s)}</span>
     </${tag}>`;
   }).join("") : `<p class="quiet">No signals yet.</p>`;
-  setHTML(el, `<div class="colhead"><span>Signal feed</span><span class="aux">${log.length ? "newest first" : ""}</span></div>${feed}`);
+  setHTML(el, `<div class="colhead"><span>Signal feed</span><span class="aux">${log.length ? "every strategy · newest first" : ""}</span></div>${feed}`);
 }
 
 /* ── live paint (no re-render) ──────────── */
