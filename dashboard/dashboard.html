@@ -763,7 +763,7 @@ function paintSide(){
       </button>${detail}
     </div>`;
   }).join("") : `<p class="quiet">No signals yet.</p>`;
-  setHTML(el, `<div class="colhead"><span>Signal feed</span><span class="aux">${log.length ? "every strategy · newest first" : ""}</span></div>${feed}`);
+  setHTML(el, `<div class="colhead"><span>Signal feed</span></div>${feed}`);
 }
 
 /* ── live paint (no re-render) ──────────── */
