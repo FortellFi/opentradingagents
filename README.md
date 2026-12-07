@@ -1,11 +1,17 @@
 # opentradingagents
 
-**An open library of trading strategies with a live signal dashboard, for people new to algo trading.**
+**A catalog of trading ideas your agent turns into working strategies, with a live dashboard
+and hard risk limits. For people new to algo trading.**
 
-Thousands of trading strategies exist, each locked to one platform. opentradingagents gives them one
-portable format, watches the ones you choose live, and shows every signal the second a candle
-closes. Claude Code (or Codex) is how you use it: you ask in plain words, it runs everything.
-Trading the signals on an exchange is optional and fully under your control.
+The ideas are public knowledge - breakouts, mean reversion, trend following. What is hard is
+everything after picking one: writing it, testing it honestly with fees on, watching it
+decide in real time, and placing orders without losing the account to a bug. That is what
+this does. You ask in plain words; Claude writes the strategy and runs everything.
+
+**It is not a source of edge.** Most of these ideas lose money after costs, and the catalog
+says so for each one, with the evidence. Finding that out in thirty seconds instead of with
+real money is most of the value here. Trading on an exchange is optional, off by default,
+and never switched on by the agent.
 
 ```
  strategies/<name>/        live dashboard                     optional: your exchange
@@ -15,36 +21,51 @@ Trading the signals on an exchange is optional and fully under your control.
 ```
 
 - **Nothing to install.** Runs on the `python3` that ships with macOS and Linux, no packages.
-- **Live, but only what you pick.** Activate a strategy on a market; it is watched over one
-  Binance WebSocket and decides the moment each candle closes (1m to 1d alike).
+- **Live, but only what you pick.** Activate a strategy on a market and it decides the moment
+  each candle closes (1m to 1d alike) - streamed where the venue has a WebSocket, polled
+  where it does not.
 - **Rule-based and reproducible.** `signal.py` is a pure function, so the backtest and the
   live dashboard make the same decision on the same candles.
 - **A standard signal.** Every decision is a `opentradingagents.signal/v1` object, so anything can
   consume it: the dashboard, your own tools, or the built-in trader.
 - **Safe trading, if you want it.** Keys only in the dashboard (stored in your OS keychain),
   testnet first, 1x isolated by default, stop-loss on the exchange, hard limits, kill switch.
-- **Honest backtests.** Next-bar fills (no fees or slippage by default), stop-first when a bar touches
-  both stop and target, and a separate untuned (out-of-sample) section.
+- **Honest backtests.** Next-bar fills, stop-first when a bar touches both stop and target,
+  and a separate untuned (out-of-sample) section. Fees and slippage are off by default and
+  the agent is told to turn them on before quoting you a number - they usually decide it.
 
 ## Get started (no coding, no terminal)
 
-In Claude Code, type:
+Open Claude Code — in your terminal, or the Claude desktop app — and ask for it in words:
+
+> **"Install the opentradingagents plugin from github.com/FortellFi/opentradingagents"**
+
+Claude adds it and installs it for you. Start a new session, then say:
+
+> **"I just installed this. What can I do?"**
+
+It asks a few short questions — have you traded before, how often you expect to trade, where
+you plan to trade — then picks a trading idea that fits, writes it, backtests it with real
+fees included, and puts it live on a dashboard. Watching costs nothing: no keys, no money,
+simulated fills.
+
+From there, just talk to it:
+
+- *"Watch donchian-breakout on BTC, ETH and SOL"*
+- *"Any signals right now?"* · *"How's it doing?"*
+- *"Which of these ideas actually holds up with fees on?"*
+- *"I want to trade this for real"* — it walks you through connecting an exchange, and asks
+  what you are willing to lose before anything can place an order.
+
+<details>
+<summary>Prefer to type the commands yourself?</summary>
 
 ```
 /plugin marketplace add FortellFi/opentradingagents
 /plugin install opentradingagents@opentradingagents
 ```
 
-Then just ask:
-
-- *"Open the opentradingagents dashboard"*: browse the strategy library with each strategy's results
-  and activate the ones you want.
-- *"Watch donchian-breakout on BTC and ETH"*: activated strategies are watched live over a
-  WebSocket. Signals appear the second a candle closes, with live price, open trade P&L and
-  full signal and trade history.
-- *"Any trading signals right now?"*
-- *"Which strategy has worked best on ETH?"*
-- *"How do I trade these signals on Bybit testnet?"* (optional; you connect in the dashboard)
+</details>
 
 Nothing to install: it runs on the `python3` that ships with macOS and Linux and needs no
 packages. Market data comes from public Binance candles, so no API key is needed. Your data
@@ -85,24 +106,31 @@ python3 -m venv .venv && .venv/bin/pip install -e '.[dev]' && .venv/bin/pytest -
 
 Codex and other agents: `AGENTS.md` points them to the skills in `skills/`.
 
-## Strategies
+## The ideas
 
-| name | mode | idea |
-|---|---|---|
-| `donchian-breakout` | algo | Turtle-style channel breakout, trailing exit channel |
+`strategies/` holds **62 trading ideas** as markdown - trend, mean reversion, levels,
+volatility, volume, seasonality - each with what it does, when it works, **when it fails**,
+and what the research actually found. Some entries exist to correct a popular claim: fair
+value gaps fill at 83.4% against 83.5% for random price levels, so the file says so.
 
-The dashboard ranks them with costs included. Backtests are hypothetical and
-include costs.
+```
+opentradingagents list        # every idea; "built": false means nobody has written it yet
+```
 
-## Add a strategy
+An idea has no code until someone picks it. Ask Claude for one and it writes the strategy,
+validates it, backtests it with costs, and puts it on the dashboard.
+
+## Add your own
 
 ```
 strategies/my-idea/
   strategy.md     # frontmatter (name, timeframe, markets, data...) then the idea in words
-  signal.py       # def generate(candles, params, position) -> {"action", "stop", "target", "reason"}
-  README.md
-  SKILL.md        # optional: review guide for the AI filter (coming next)
+  signal.py       # written by the agent: generate(candles, params, position) -> {"action", "stop", "target", "reason"}
+  SKILL.md        # optional: review guide for the AI filter
 ```
+
+`signal.py` and `backtest.json` are generated per user and are not committed - the repo
+ships ideas, not code.
 
 Ask your agent to "write a opentradingagents strategy that..." or "port this Pine script to opentradingagents".
 The `opentradingagents-new-strategy` and `opentradingagents-port-strategy` skills cover the details. Every pull request runs
@@ -112,7 +140,11 @@ The `opentradingagents-new-strategy` and `opentradingagents-port-strategy` skill
 
 | command | what it does |
 |---|---|
-| `opentradingagents list` / `show` / `validate` | browse and check strategies |
+| `opentradingagents list` / `show` / `validate` | browse the ideas and check them |
+| `opentradingagents list --sources` | where candles can come from |
+| `opentradingagents profile` | what onboarding learned about you |
+| `opentradingagents limits [--set k=v]` | the hard limits, and whether anyone chose them |
+| `opentradingagents market <symbol> [--connection]` | what a symbol is on a venue |
 | `opentradingagents backtest <name> [--symbol] [--param k=v] [--write]` | backtest with costs and an out-of-sample split |
 | `opentradingagents signal <name> --symbol X` | current signal, no orders |
 | `opentradingagents trading` / `kill` / `unkill` | trading status (no keys), stop or resume all trading |
