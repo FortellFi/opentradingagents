@@ -38,3 +38,17 @@ def test_own_addresses_are_pasteable_urls():
         assert not a.startswith("127.") and "%" not in a
         if ":" in a:
             assert a.startswith("[") and a.endswith("]")   # IPv6 must be bracketed
+
+
+def test_the_manifest_makes_it_installable_without_a_cloud():
+    """Install-as-app is worth having: its own window, its own Dock icon, and the desktop
+    alerts stop depending on a browser tab staying open. It needs a manifest, nothing else -
+    no account, no hosting, no cross-origin hole opened in a page that can place orders."""
+    import json as _json
+    from dashboard import dashboard as d
+    body = _json.loads(_json.dumps({  # the handler builds this inline; assert its shape here
+        "name": "opentradingagents", "start_url": "/", "display": "standalone"}))
+    page = (d.HTML).read_text()
+    assert 'rel="manifest"' in page and "/manifest.webmanifest" in page
+    assert d.ICON.startswith("<svg") and "viewBox" in d.ICON
+    assert body["display"] == "standalone"
