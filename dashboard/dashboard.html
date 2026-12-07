@@ -498,7 +498,6 @@ const now = () => Date.now() + S.offset;
 const human = k => String(k).replace(/_/g, " ").replace(/^./, c => c.toUpperCase());
 const TF_WORD = {m: "minute", h: "hour", d: "day", w: "week"};
 function tfLong(tf){ const m = /^(\d+)([mhdw])$/.exec(tf || ""); return m ? `${m[1]}-${TF_WORD[m[2]]} candles` : esc(tf || ""); }
-const modeWord = m => m === "agentic" ? "AI-assisted" : "Rule-based";
 const EXIT_WORD = {signal: "Strategy exit", stop: "Stop hit", target: "Target hit", stop_gap: "Stop hit (price gapped)"};
 const actWord = a => a === "long" ? "LONG" : a === "short" ? "SHORT" : a === "flat" ? "EXIT" : "";
 const actCls = a => a === "long" ? "up" : a === "short" ? "down" : "";
@@ -671,9 +670,9 @@ function detailHTML(it){
   const head = `<button class="back" data-act="back">‹ Active</button>
     <div class="dhead"><div style="min-width:0">
       <h2>${esc(it.symbol)}</h2>
-      <div class="who">${esc(it.strategy)} · ${tfLong(it.timeframe)} · ${modeWord(it.mode)}${it.data ? ` · prices from ${esc(it.data)}` : ""}</div>
+      <div class="who">${esc(it.strategy)} · ${tfLong(it.timeframe)}${it.data ? ` · prices from ${esc(it.data)}` : ""}</div>
       ${it.data_warning ? `<div class="hint warn">${esc(it.data_warning)}</div>` : ""}
-    </div><div class="acts"><button class="btn" data-act="deactivate" data-strategy="${esc(it.strategy)}" data-symbol="${esc(it.symbol)}" ${S.busy === it.id ? "disabled" : ""} title="Stop watching this strategy live. Ask Claude to start it again.">${S.busy === it.id ? "Stopping…" : "Deactivate"}</button></div></div>`;
+    </div><div class="acts"><button class="btn" data-act="stopwatch" data-strategy="${esc(it.strategy)}" data-symbol="${esc(it.symbol)}" ${S.busy === it.id ? "disabled" : ""} title="Stop watching this strategy on this market. Ask Claude to start it again.">${S.busy === it.id ? "Stopping…" : "Stop watching"}</button></div></div>`;
   const live = `<div class="grid live">
     <div><div class="k">Last price</div><div class="v big" data-live="${id}" data-f="price"></div><div class="s" data-live="${id}" data-f="ohlc"></div></div>
     <div><div class="k">Candle closes in${itip(`${TIPS.cd}`)}</div><div class="v big" data-cd="${id}"></div><div class="cdbar"><b data-cdbar="${id}"></b></div></div>
@@ -872,7 +871,7 @@ document.addEventListener("click", e => {
   if (t.dataset.view){ S.view = t.dataset.view; setPane("list"); }
   else if (act === "back"){ setPane("list"); scrollTo(0, 0); }
   else if (act === "activate"){ activate(t.dataset.strategy, t.dataset.symbol); return; }
-  else if (act === "deactivate"){ deactivate(t.dataset.strategy, t.dataset.symbol); return; }
+  else if (act === "stopwatch"){ askStopWatching(t.dataset.strategy, t.dataset.symbol); return; }
   else if (t.dataset.idea !== undefined && t.dataset.idea){ S.idea = t.dataset.idea; setPane("detail"); if (matchMedia("(max-width:760px)").matches) scrollTo(0, 0); }
   else if (t.dataset.itag !== undefined){ S.ideaTag = t.dataset.itag; S.idea = null; }
   else if (act === "open" || t.dataset.id){ S.view = "active"; S.sel = t.dataset.id; setPane("detail"); if (matchMedia("(max-width:760px)").matches) scrollTo(0, 0); }
@@ -1244,6 +1243,22 @@ function confirmKill(){
   askConfirm({title: "Stop all trading?", danger: true, ok: "Stop all trading",
     body: `<p>opentradingagents will <b>close every position it opened</b>${n ? ` (${n} open now)` : ""}, skip pending approval requests, and place no new orders until you press Resume.</p><p>Positions you opened yourself on the exchange are not touched.</p>`,
     onOk: () => setKill(true)});
+}
+
+function askStopWatching(strategy, symbol){
+  // a real position keeps running after the card goes: the strategy can no longer decide to
+  // exit it, so only the stop it placed at the exchange is left looking after it
+  const live = positions().find(p => p.strategy === strategy && p.symbol === symbol);
+  if (!live) return deactivate(strategy, symbol);
+  const c = connBy(live.connection);
+  askConfirm({title: "Stop watching while a trade is open?", danger: isLive(c), ok: "Stop watching anyway",
+    body: `<p><b>${esc(strategy)} is in a ${esc(live.side)} on ${esc(symbol)}</b> on ${esc(c ? exName(c) : live.connection)}${isLive(c) ? " with real money" : ""}.</p>
+      <p>Stopping here only stops the watching. The position stays open, and because the strategy
+      will no longer be deciding anything, <b>nothing will close it except the stop-loss it already
+      placed at the exchange</b>.</p>
+      <p>To close it now instead, press <b>Stop all trading</b>, or set this strategy's trading to
+      Off and close the position at your exchange.</p>`,
+    onOk: () => deactivate(strategy, symbol)});
 }
 
 /* per-strategy trading control (Active detail) */
