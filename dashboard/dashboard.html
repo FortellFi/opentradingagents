@@ -204,6 +204,23 @@ td.why{white-space:normal;min-width:22ch}
 a.btn{text-decoration:none;color:inherit}
 .pad-b{height:40px}
 
+/* ── ideas ─────────────────────────────── */
+#v-ideas{grid-template-columns:340px minmax(0,1fr);grid-template-areas:"watch detail"}
+.ifilter{padding:10px 14px;border-bottom:1px solid var(--line)}
+.ifilter .in{width:100%;height:28px;padding:0 8px;border:1px solid var(--line-2);border-radius:6px;background:var(--bg);font-size:12.5px}
+.itags{display:flex;flex-wrap:wrap;gap:5px;margin-top:8px}
+.itags button{padding:2px 8px;font-size:11.5px;border:1px solid var(--line-2);border-radius:999px;color:var(--text-2)}
+.itags button:hover{background:var(--bg-hover);color:var(--text)}
+.itags button[aria-pressed=true]{background:var(--bg-sel);color:var(--text);border-color:var(--text-3)}
+.row.irow .sym{font-size:12.5px}
+.row.irow .sub{grid-column:1/-1;color:var(--text-3)}
+.prose{padding:4px 16px 16px}
+.prose p{margin:0 0 12px;line-height:1.55;color:var(--text-2);max-width:62ch}
+.prose p b{color:var(--text)}
+.askbox{padding:4px 16px 24px}
+.askbox p{color:var(--text-2);font-size:12.5px;margin:0 0 8px}
+.askbox code{display:block;padding:10px 12px;border:1px solid var(--line-2);border-radius:6px;background:var(--bg-hover);font-size:12.5px;color:var(--text);margin-bottom:10px}
+
 /* ── segmented controls, loading ───────── */
 .seg{display:inline-flex;border:1px solid var(--line-2);border-radius:6px;overflow:hidden}
 .seg button{height:26px;padding:0 10px;font-size:12.5px;font-weight:500;color:var(--text-2);border-right:1px solid var(--line-2)}
@@ -380,7 +397,7 @@ td.wrap{white-space:normal}
   .form{grid-template-columns:minmax(0,1fr);gap:4px}
   .form>.lab{padding-top:10px}
   .almenu{right:-8px}
-  .shell,#v-active,#v-active.is-empty.has-log{display:block}
+  .shell,#v-active,#v-ideas,#v-active.is-empty.has-log{display:block}
   .col{overflow:visible}
   #v-active .col-watch{max-height:none}
   .col-watch,.col-side{border:0!important;border-bottom:1px solid var(--line)!important}
@@ -401,6 +418,7 @@ td.wrap{white-space:normal}
   <div class="brand">opentradingagents</div>
   <nav class="nav" aria-label="Views">
     <button data-view="active" aria-current="true">Active<span class="n" id="n-active"></span></button>
+    <button data-view="ideas" aria-current="false">Ideas<span class="n" id="n-ideas"></span></button>
     <button data-view="trading" aria-current="false">Trading<span class="n" id="n-trading"></span></button>
   </nav>
   <div class="conn" id="conn" data-s="wait" role="status">
@@ -417,6 +435,11 @@ td.wrap{white-space:normal}
   <section class="col col-detail" id="detail"></section>
   <aside class="col col-side" id="side" aria-label="Signal feed"></aside>
 </main>
+<main class="shell" id="v-ideas" hidden>
+  <aside class="col col-watch" id="idea-list" aria-label="Trading ideas"></aside>
+  <section class="col col-detail" id="idea-detail"></section>
+</main>
+
 <main class="shell" id="v-trading" hidden>
   <section class="col" id="trading-col" aria-label="Trading"><div class="tpage">
     <div id="tr-head"></div><div id="tr-main"></div><div id="tr-conn" hidden></div><div id="tr-formhead" hidden></div>
@@ -436,7 +459,7 @@ if (qs.get("theme")) document.documentElement.dataset.theme = qs.get("theme");
 
 const $ = s => document.querySelector(s);
 const S = {
-  data: null, view: "active", sel: null,
+  data: null, view: "active", sel: null, ideas: null, idea: null, ideaQ: "", ideaTag: "",
   bt: new Map(), busy: null, err: null, pending: null,
   sse: false, offset: 0, lastMsg: 0, flash: new Map(), flashId: new Map(), dtab: {}, dseen: {},
 };
@@ -565,9 +588,12 @@ function paint(){
   normalize();
   document.querySelectorAll(".nav button").forEach(b => b.setAttribute("aria-current", String(b.dataset.view === S.view)));
   $("#n-active").textContent = active().length ? active().length : "";
+  $("#n-ideas").textContent = S.ideas ? S.ideas.length : "";
   $("#v-active").hidden = S.view !== "active";
+  $("#v-ideas").hidden = S.view !== "ideas";
   $("#v-trading").hidden = S.view !== "trading";
   if (S.view === "trading") paintTrading();
+  else if (S.view === "ideas") paintIdeas();
   else { paintWatch(); paintDetail(); paintSide(); }
   paintBar();
   paintLive(); paintClock(); applyFlash();
@@ -824,24 +850,34 @@ function applyFlash(){
 function setPane(p){ document.body.dataset.pane = p; }
 function writeHash(){
   const h = S.view === "trading" ? `#trading${T.sub && T.sub !== "overview" ? "/" + T.sub : ""}`
-                                 : `#active${S.sel ? "/" + encodeURIComponent(S.sel) : ""}`;
+          : S.view === "ideas" ? `#ideas${S.idea ? "/" + encodeURIComponent(S.idea) : ""}`
+          : `#active${S.sel ? "/" + encodeURIComponent(S.sel) : ""}`;
   if (location.hash !== h) history.replaceState(null, "", h);
 }
 function readHash(){
   const parts = location.hash.replace(/^#/, "").split("/").map(decodeURIComponent);
-  if (parts[0] === "trading"){ S.view = "trading"; T.sub = parts[1] || "overview"; }
+  if (parts[0] === "ideas"){ S.view = "ideas"; if (parts[1]){ S.idea = parts[1]; setPane("detail"); } }
+  else if (parts[0] === "trading"){ S.view = "trading"; T.sub = parts[1] || "overview"; }
   else if (parts[0] === "active"){ S.view = "active"; if (parts[1]){ S.sel = parts[1]; setPane("detail"); } }
 }
+document.addEventListener("input", e => {
+  if (!e.target.matches("[data-iq]")) return;
+  S.ideaQ = e.target.value; S.idea = null;
+  paintIdeas(); writeHash();
+  const el = $("#idea-q"); if (el){ el.value = S.ideaQ; el.focus(); }
+});
 addEventListener("hashchange", () => { readHash(); render(); });
 
 document.addEventListener("click", e => {
-  const t = e.target.closest("[data-view],[data-id],[data-act]");
+  const t = e.target.closest("[data-view],[data-id],[data-act],[data-idea],[data-itag]");
   if (!t) return;
   const act = t.dataset.act;
   if (t.dataset.view){ S.view = t.dataset.view; setPane("list"); }
   else if (act === "back"){ setPane("list"); scrollTo(0, 0); }
   else if (act === "activate"){ activate(t.dataset.strategy, t.dataset.symbol); return; }
   else if (act === "deactivate"){ deactivate(t.dataset.strategy, t.dataset.symbol); return; }
+  else if (t.dataset.idea !== undefined && t.dataset.idea){ S.idea = t.dataset.idea; setPane("detail"); if (matchMedia("(max-width:760px)").matches) scrollTo(0, 0); }
+  else if (t.dataset.itag !== undefined){ S.ideaTag = t.dataset.itag; S.idea = null; }
   else if (act === "open" || t.dataset.id){ S.view = "active"; S.sel = t.dataset.id; setPane("detail"); if (matchMedia("(max-width:760px)").matches) scrollTo(0, 0); }
   else return;
   paint(); writeHash();
@@ -1008,6 +1044,71 @@ document.addEventListener("keydown", unlockAudio, true);
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden){ AL.unread = 0; paintTitle(); paintAlerts(); }
 });
+
+/* ── ideas ──────────────────────────────── */
+async function loadIdeas(){
+  if (S.ideas || S.ideasBusy) return;
+  S.ideasBusy = true;
+  try { const r = await fetch("/api/ideas", {cache: "no-store"}); if (r.ok) S.ideas = (await r.json()).ideas; }
+  catch (e){ /* the empty state explains it */ }
+  S.ideasBusy = false; paint();
+}
+function ideaTags(){
+  const c = new Map();
+  (S.ideas || []).forEach(i => (i.tags || []).forEach(x => { if (x !== "idea") c.set(x, (c.get(x) || 0) + 1); }));
+  return [...c.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 8);
+}
+function ideaList(){
+  const q = S.ideaQ.trim().toLowerCase();
+  return (S.ideas || []).filter(i =>
+    (!S.ideaTag || (i.tags || []).includes(S.ideaTag)) &&
+    (!q || i.name.includes(q) || (i.description || "").toLowerCase().includes(q)));
+}
+// the prose is written by hand in strategy.md: headings, bold labels, paragraphs
+function proseHTML(body){
+  return body.split(/\n{2,}/).map(block => {
+    const b = block.trim();
+    if (!b) return "";
+    if (b.startsWith("# ")) return "";                       // the title is the page heading
+    const html = esc(b).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/\n/g, " ");
+    return `<p>${html}</p>`;
+  }).join("");
+}
+function paintIdeas(){
+  if (!S.ideas){ loadIdeas();
+    setHTML($("#idea-list"), `<div class="colhead"><span>Ideas</span></div><p class="note">Loading…</p>`);
+    setHTML($("#idea-detail"), ""); return; }
+  const list = ideaList();
+  const tags = ideaTags();
+  setHTML($("#idea-list"),
+    `<div class="colhead"><span>Ideas</span><span class="aux">${list.length} of ${S.ideas.length}</span></div>
+     <div class="ifilter">
+       <input class="in" id="idea-q" data-iq placeholder="Search ideas" autocomplete="off" spellcheck="false">
+       <div class="itags"><button data-itag="" aria-pressed="${!S.ideaTag}">all</button>${
+         tags.map(([x, n]) => `<button data-itag="${esc(x)}" aria-pressed="${S.ideaTag === x}">${esc(x)}<span class="mut"> ${n}</span></button>`).join("")}</div>
+     </div>` +
+    (list.length ? list.map(i => `<button class="row irow" data-idea="${esc(i.name)}" aria-selected="${i.name === S.idea}">
+        <span class="sym">${esc(i.name)}</span><span class="px mut">${esc(i.timeframe)}</span>
+        <span class="sub"><span class="ell">${esc(i.description)}</span></span>
+      </button>`).join("")
+      : `<p class="note">No idea matches that.</p>`));
+
+  const i = S.ideas.find(x => x.name === S.idea) || list[0];
+  if (!i){ setHTML($("#idea-detail"), ""); return; }
+  const mk = (i.markets || []).join(", ");
+  const say = i.built ? `Run ${i.name} on ${(i.markets || ["BTCUSDT"])[0]}`
+                      : `Build ${i.name} and run it on ${(i.markets || ["BTCUSDT"])[0]}`;
+  setHTML($("#idea-detail"), `
+    <button class="back" data-act="back">‹ Ideas</button>
+    <div class="dhead"><div style="min-width:0"><h2>${esc(i.name)}</h2>
+      <div class="who">${tfLong(i.timeframe)} · ${esc(mk)}${i.data ? " · prices from " + esc(i.data) : ""}${
+        i.built ? "" : " · not written yet"}</div></div></div>
+    <div class="prose">${proseHTML(i.body || "")}</div>
+    <div class="sec"><h3>To run it</h3></div>
+    <div class="askbox"><p>Ask Claude:</p><code>${esc(say)}</code>
+      <p class="note">Claude writes the strategy, backtests it with fees included, and puts it
+      on the Active tab. Nothing here places an order.</p></div>`);
+}
 
 /* ── trading ────────────────────────────── */
 const T = {

@@ -151,6 +151,23 @@ def venue_source(entry: Optional[Dict]) -> Optional[str]:
     return VENUE_SOURCE.get(conn.get("kind")) or VENUE_SOURCE.get(conn.get("exchange") or "")
 
 
+def ideas() -> List[Dict]:
+    """Every idea in the catalog, with its prose. Served on its own endpoint rather than in
+    the live snapshot: it is ~90KB and changes only when a file does, while the snapshot
+    goes out on every tick."""
+    out = []
+    for name, folder in sorted(spec.discover().items()):
+        try:
+            s = spec.load_strategy(folder)
+            _, body = spec.read_front_matter(folder / "strategy.md")
+        except spec.SpecError:
+            continue
+        out.append({"name": s.name, "description": s.description, "built": s.built,
+                    "timeframe": s.timeframe, "markets": s.markets, "tags": s.tags,
+                    "params": s.params, "data": s.data, "body": body})
+    return out
+
+
 def strategy_source(s: spec.Strategy, cfg: Dict, entry: Optional[Dict] = None) -> str:
     """Where this strategy's candles come from.
 
@@ -720,6 +737,8 @@ class _Handler(BaseHTTPRequestHandler):
             self.wfile.write(body)
         elif u.path == "/api/state":
             self._json(200, self.live.snapshot())
+        elif u.path == "/api/ideas":
+            self._json(200, {"ideas": ideas()})
         elif u.path == "/api/exchanges":
             self._json(200, self.live.exchanges())
         elif u.path == "/api/events":
