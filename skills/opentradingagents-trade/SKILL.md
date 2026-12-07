@@ -69,6 +69,21 @@ steps differ by venue.
 
 ### Fortell (a paper evaluation)
 
+**If the Fortell MCP tools are connected, use them first.** They act for the user's wallet
+already, so you can read their account with no key at all: which evaluation is running, its
+equity, how much loss room is left, the markets, the prices. Do that BEFORE asking anything
+- it turns "which evaluation are you on?" into "you are on the $100 evaluation with $4.34
+of loss room, 17 days left".
+
+**But MCP cannot give you a key, and the key is still needed.** Fortell issues keys on the
+website only - the API cannot create one, and no tool can read one. More importantly the
+key is not for you, it is for opentradingagents: the engine is a program on their computer
+that places orders at candle close, long after this conversation ends, so it needs its own
+credential. Your MCP connection belongs to this chat and cannot be lent to it.
+
+Say that plainly if they ask why you need a key when you can already see their balance:
+**you are reading; the engine will be trading, at 3am, without either of us watching.**
+
 1. **On fortell.finance**: Settings -> API keys -> create one with the **`trade-evaluation`**
    scope. A read-only key connects fine and then fails at the first order. The key is shown
    once.

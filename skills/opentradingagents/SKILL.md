@@ -123,8 +123,11 @@ Read these before picking an idea. `$CLI list --sources` and `$CLI market <symbo
 
 **What to ask once the venue is known:**
 
-- **Fortell** - ask which evaluation they are on and read `$CLI trading` for its size and
-  loss room. The window is short and the rail is close, so prefer ideas that trade a few
+- **Fortell** - if the Fortell MCP tools are connected, read the account through them
+  instead of asking: the evaluation, its equity, its loss room and the days left are all
+  there with no key needed. (A key is still needed later, for the engine to place orders -
+  see the trade skill.) Otherwise ask which evaluation they are on and read `$CLI trading`
+  for its size and loss room. The window is short and the rail is close, so prefer ideas that trade a few
   times a week, not a few times an hour. Say plainly that fees alone can end a run: a 1m
   strategy at a few trades an hour burns the rail in hours without a single bad call.
   Stocks are possible here and nowhere else - but they only trade while the US market is
