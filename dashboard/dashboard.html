@@ -619,6 +619,8 @@ td.wrap{white-space:normal}
 .session-card .row{display:flex;align-items:center;gap:8px}
 .session-card .dot{width:7px;height:7px;border-radius:50%;background:var(--up);animation:pulse 2.2s infinite}
 .session-card .dot[data-s=down]{background:var(--down);animation:none}
+.session-card .dot[data-s=wait]{background:none;box-shadow:inset 0 0 0 1.5px var(--warn);animation:none}
+.session-card .dot[data-s=idle]{background:var(--ink-2);animation:none}
 @keyframes pulse{0%{box-shadow:0 0 0 0 rgba(63,185,80,.45)}70%{box-shadow:0 0 0 6px transparent}100%{box-shadow:0 0 0 0 transparent}}
 .session-card .state{margin-top:7px;font-size:12px;color:var(--ink-2)}
 /* Bounded to the viewport so each .col scrolls itself, as the three-column Signals view
@@ -738,9 +740,9 @@ td.wrap{white-space:normal}
     </nav>
     <div class="spacer"></div>
     <div class="session-card">
-      <div class="row"><span class="dot" id="sideDot"></span>
+      <div class="row"><span class="dot" id="sideDot" data-s="wait"></span>
         <b style="font-size:12.5px">Live data</b></div>
-      <div class="state" id="sideState">Connecting…</div>
+      <div class="state" id="sideState" role="status">Connecting…</div>
     </div>
   </aside>
   <div class="main">
