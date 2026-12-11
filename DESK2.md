@@ -224,11 +224,13 @@ works and needs no change. Keep `/api/ideas` (the Ideas tab reads it; Step 1 nee
 
 Add:
 
-- `GET  /api/runs?strategy=…` — run history for Compare
-- `POST /api/rules` — set pass rules; re-evaluates listed strategies
-- `POST /api/promote` — backtest → paper, or paper → live, for a deployment
+- `GET  /api/runs?strategy=…` — run history for Compare — DONE
+- `POST /api/rules` — set pass rules; re-evaluates listed strategies — DONE
+- `POST /api/promote` — backtest → paper, or paper → live, for a deployment — DONE
+- also built, alongside the state they serve: `GET /api/stages`, `GET /api/deployments`,
+  `GET /api/paper`, `POST /api/stop`, `POST /api/discard`
 - `GET  /api/library?kind=…&q=…&family=…` — the Library listing (Phase 3)
-- `GET|POST /api/profile` — onboarding, read and write (see Onboarding sync)
+- `GET|POST /api/profile` — onboarding, read and write (see Onboarding sync) — DONE
 
 # Phase 3 — the Library
 
@@ -370,20 +372,23 @@ definition in the backend that both read, so neither can drift.
 | `risk` | How much are you willing to lose on a single trade? | `limits.max_risk_per_trade_usd` |
 | `capital` | How much capital are you starting with? | `account.starting_equity_usd` |
 
-Changes this forces:
+**DONE.** `state.ONBOARDING` is the single definition — the questions, their options, and
+where each answer lands (`profile:experience`, `config:limits.max_total_loss_usd`, …).
+`state.answer(key, value)` validates and routes, so neither the chat nor the page needs to
+know the layout of the other's store. `GET|POST /api/profile` and `profile --questions` are
+the two doors; `missing` is what either should ask about.
 
-- `PROFILE_FIELDS` in `state.py` is `(experience, frequency, venue, goal, notes)`. `type`
-  is not `frequency`; `goal` **drops** (the mock's `type` covers what the skill used `goal`
-  for); `notes` stays.
-- **The floor joins the `capital` step** as a second field: "stop everything if you lose
-  this much in total". `limits.max_total_loss_usd` is the only value that gates trading
-  today, and the mock never asks for it — without this, a user finishes onboarding, presses
-  Go live, and gets a raw error about a config key.
-- `skills/opentradingagents/SKILL.md` documents a four-question interview. Rewrite it to
-  the six, and keep `--set` working for each.
-- The mock marks `exp`, `type` and `capital` as `fromChat: true` — pre-filled from the
-  chat, shown for confirmation. That is the sync requirement made concrete: the dashboard
-  shows what Claude already recorded and lets the user correct it.
+What this turned up:
+
+- **Whether a question is answered has to be recorded, not inferred.** The first cut read
+  "differs from the shipped default" as answered, which is tidy and wrong: somebody who
+  wants exactly the default number would be asked again every session and told their
+  decision was never made. `profile.json` now carries an `answered` list.
+- `PROFILE_FIELDS` is derived from `ONBOARDING` rather than written twice, so it cannot
+  fall out of step. It is now `(experience, trader_type, venues, notes)`: `frequency` and
+  `goal` are gone, and `venues` is a list because the mock's question is multi-select.
+- The floor is its own question sharing step 6 with capital — seven answers over six steps.
+  Onboarding now ends with the user able to actually trade.
 
 # Safety — must not regress
 

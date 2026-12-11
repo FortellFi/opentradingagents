@@ -240,15 +240,27 @@ def cmd_signal(args) -> None:
 
 
 def cmd_profile(args) -> None:
-    """What onboarding learned about this user. Read it before asking anything."""
+    """The onboarding interview: the questions, the answers, and what is still missing.
+
+    Read this before asking anything. `missing` is the only list worth interviewing about -
+    a returning user must never be asked something they have already answered."""
     if args.set:
-        fields = {}
+        out = None
         for pair in args.set:
             k, _, v = pair.partition("=")
-            fields[k] = v
-        _print(state.set_profile(**fields))
+            if k == "rules":           # rules=sharpe_min:1.2,trades_min:40
+                v = {a.partition(":")[0]: a.partition(":")[2]
+                     for a in v.split(",") if a}
+            elif k == "notes":
+                state.set_profile(notes=v)
+                continue
+            out = state.answer(k, v)
+        _print(out or state.onboarding())
         return
-    _print(state.profile())
+    out = state.onboarding()
+    if not args.questions:
+        out.pop("questions")
+    _print(out)
 
 
 def cmd_limits(args) -> None:
@@ -408,7 +420,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = add("profile", cmd_profile, "what onboarding learned about this user; --set to record it")
     sp.add_argument("--set", action="append", metavar="KEY=VALUE",
-                    help="experience, frequency, venue, goal, notes")
+                    help="e.g. --set experience=some --set venues=binance,fortell "
+                         "--set max_total_loss_usd=200 --set rules=sharpe_min:1.2,trades_min:40")
+    sp.add_argument("--questions", action="store_true",
+                    help="include the questions themselves, with their options")
     sp = add("limits", cmd_limits, "show the hard limits, or set them to what the user chose")
     sp.add_argument("--set", action="append", metavar="KEY=VALUE",
                     help="e.g. --set max_risk_per_trade_usd=1 --set max_daily_loss_usd=2")

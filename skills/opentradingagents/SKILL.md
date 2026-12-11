@@ -63,30 +63,52 @@ paper yourself. A card appears within a couple of seconds.
 
 ## Onboarding: ask once, remember, then set them up
 
-`$CLI profile` says whether this has happened. **If `onboarded` is true, do not interview
-them again** - read what it says and ask only what is genuinely missing. The rest of this
-section is for the first time only.
+**Read `$CLI profile` first, every time.** It gives you the questions, the answers so far,
+and `missing` - the only list worth asking about. If `missing` is empty they are onboarded;
+do not interview them again. If three of the six are answered, ask about those three and
+nothing else.
 
-A first message like "I just installed this, what can I do?" starts the interview. Ask
-**one question per message**, as a short multiple choice, and wait for each answer. Four
-questions, no more:
+The same six questions appear on the dashboard, and the user may answer them in either
+place. You are not the owner of the interview, you are one of two doors onto it - so always
+read before asking, and record an answer the moment you get it.
 
-1. **Have you traded before?** New to it · traded a bit · trade regularly
-2. **How often do you expect to trade?** Daily · a few times a week · now and then · just
-   watching for now
-3. **Where are you planning to trade?** A Fortell evaluation (paper money) · Binance or
-   another crypto exchange · US stocks · nowhere yet, just looking
-4. **What would make this worth your time?** Learn how it works · see if a strategy holds
-   up · trade a small account · pass an evaluation
+```
+$CLI profile                 # answers so far, and what is missing
+$CLI profile --questions     # the six questions with their exact options
+```
+
+Ask **one question per message**, as a short multiple choice, and wait for each answer.
+The six, in order:
+
+1. **How much trading have you done?** Never traded · some experience · experienced
+2. **What kind of trader are you, or want to be?** Scalper · day trader · swing trader ·
+   position trader · algo-curious
+3. **Where would you like to trade?** Binance · Fortell Finance · decide later *(several
+   are fine)*
+4. **How strict should Claude be before an idea moves to pretend money?** The four pass
+   rules. Offer the shipped numbers and say what each one means in plain words.
+5. **How much are you willing to lose on a single trade?**
+6. **How much capital are you starting with - and if you lose how much in total, stop
+   everything?** Both, together: the second is the floor, and **trading cannot be switched
+   on until it is set.**
 
 Keep it light. These are not a form - if they answer two of them in one sentence, take it
-and move on.
+and move on. Never ask question 4, 5 or 6 with a number of your own invention; offer the
+shipped one and let them change it.
 
-**Record it before you do anything else**, so no future session asks again:
+**Record each answer as it arrives**, so no future session and no dashboard visit asks
+again:
 
 ```
-$CLI profile --set experience=new --set frequency=weekly --set venue=fortell --set goal="learn how it works"
+$CLI profile --set experience=some
+$CLI profile --set trader_type=swing
+$CLI profile --set venues=binance,fortell
+$CLI profile --set rules=sharpe_min:1.2,trades_min:40
+$CLI profile --set risk_per_trade_usd=10 --set capital=500 --set max_total_loss_usd=50
 ```
+
+Answers 4, 5 and 6 are not notes about the person - they are what the software will do with
+their money. Writing them down is the point of asking.
 
 ### Then set them up, without asking anything more
 

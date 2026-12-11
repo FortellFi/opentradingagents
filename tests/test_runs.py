@@ -107,42 +107,6 @@ def test_no_runs_is_empty_not_an_error():
     assert state.read_runs("never-run") == []
 
 
-# ----------------------------------------------------------------- over http
-
-@pytest.fixture
-def api():
-    """The dashboard's own HTTP server, so the page's endpoints are tested as the page
-    reaches them rather than as Python calls."""
-    import json as _json
-    import threading
-    import urllib.error
-    import urllib.request
-    from http.server import ThreadingHTTPServer
-
-    from dashboard import dashboard as dash
-
-    live = dash.Live(state.load_config())
-    handler = type("H", (dash._Handler,), {"live": live, "token": "tok", "port": 0})
-    srv = ThreadingHTTPServer(("127.0.0.1", 0), handler)
-    handler.port = srv.server_address[1]
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
-    base = f"http://127.0.0.1:{handler.port}"
-
-    def call(path, body=None):
-        req = urllib.request.Request(
-            base + path, method="POST" if body is not None else "GET",
-            data=_json.dumps(body).encode() if body is not None else None)
-        req.add_header("X-Opentradingagents-Token", "tok")
-        try:
-            with urllib.request.urlopen(req) as r:
-                return r.status, _json.loads(r.read())
-        except urllib.error.HTTPError as e:
-            return e.code, _json.loads(e.read())
-
-    yield call
-    srv.shutdown()
-
-
 def test_the_page_can_read_a_strategys_history(api):
     state.record_run("orb", metrics={"return_pct": 12.1, **GOOD, "trades": 38}, verdict="fail")
     state.record_run("rsi", metrics={"return_pct": 9.4, **GOOD}, verdict="pass")

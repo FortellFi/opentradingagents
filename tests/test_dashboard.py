@@ -184,11 +184,11 @@ def test_untouched_limits_are_reported_as_nobodys_decision(strat_home):
 
 def test_the_profile_is_remembered_so_nobody_is_interviewed_twice(strat_home):
     assert state.profile() == {"onboarded": False}
-    p = state.set_profile(experience="new", frequency="daily", venue="fortell")
-    assert p["onboarded"] is True and p["venue"] == "fortell"
+    p = state.set_profile(experience="some", trader_type="swing")
+    assert p["onboarded"] is True and p["trader_type"] == "swing"
     assert "onboarded_at" in p
-    state.set_profile(goal="learn")                       # adding one keeps the rest
-    assert state.profile()["experience"] == "new"
+    state.set_profile(notes="prefers slow strategies")    # adding one keeps the rest
+    assert state.profile()["experience"] == "some"
     with pytest.raises(ValueError, match="unknown profile field"):
         state.set_profile(favourite_colour="blue")
 

@@ -773,6 +773,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(200, {"ideas": ideas()})
         elif u.path == "/api/deployments":
             self._json(200, {"deployments": deployments.summary()})
+        elif u.path == "/api/profile":
+            self._json(200, state.onboarding())
         elif u.path == "/api/paper":
             self._json(200, {"paper": paper.tracks(self.live.cfg)})
         elif u.path == "/api/stages":
@@ -835,6 +837,15 @@ class _Handler(BaseHTTPRequestHandler):
                 res = deployments.discard(body["strategy"], body.get("symbol"))
                 self.live.publish("state", self.live.snapshot())
                 return self._json(200, {"discarded": res, "deployments": deployments.summary()})
+            elif u.path == "/api/profile":
+                # The same six questions the chat asks. One definition, two places to
+                # answer it, so neither can tell the user something the other contradicts.
+                for k, v in (body.get("answers") or {}).items():
+                    if k == "notes":
+                        state.set_profile(notes=v)
+                    else:
+                        state.answer(k, v)
+                return self._json(200, state.onboarding())
             elif u.path == "/api/rules":
                 # Editing a rule re-decides every strategy that has a run on record, which
                 # is the whole point of showing them as settings rather than as a readout.
