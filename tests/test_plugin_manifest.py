@@ -23,3 +23,15 @@ def test_plugin_metadata_is_consistent():
             path = ROOT / h["command"].strip('"').replace("${CLAUDE_PLUGIN_ROOT}/", "")
             assert path.exists(), f"hook {path} is missing"
             assert os.access(path, os.X_OK), f"hook {path} is not executable"
+
+
+def test_no_skill_tells_an_agent_to_put_the_cli_in_a_shell_variable():
+    """`CLI="python3 path"; $CLI stages` works in bash and fails in zsh, the macOS default:
+    zsh does not split a variable into words, so it looks for a program named
+    "python3 path". Agents copy the skill's example literally, so the example must not be
+    an assignment."""
+    import re
+    for skill in sorted((ROOT / "skills").iterdir()):
+        text = (skill / "SKILL.md").read_text()
+        assert not re.search(r'^\s*`?CLI="[^"]*\s', text, re.M), \
+            f"{skill.name}/SKILL.md assigns a multi-word command to CLI"
