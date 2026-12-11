@@ -170,25 +170,31 @@ export function stepDescribe(){
    reason is still one hover away and still identical to what Claude says in the chat. */
 export const BT_STATS = [
   // signed, now that no sentence around it says "made" or "lost"
-  ["return_pct", "return", null, m => fmtPct(m.return_pct, 1)],
-  ["sharpe", "steadiness", "sharpe_min", m => isNum(m.sharpe) ? m.sharpe.toFixed(2) : DASH],
-  ["max_drawdown_pct", "worst drop", "max_drawdown_pct", m => pct1(m.max_drawdown_pct)],
-  ["trades", "trades", "trades_min", m => isNum(m.trades) ? String(m.trades) : DASH],
+  ["return_pct", "return", null, m => fmtPct(m.return_pct, 1),
+   "What the account would have ended at, as a percentage of what it started with, after the fees and slippage named on the left."],
+  ["sharpe", "steadiness", "sharpe_min", m => isNum(m.sharpe) ? m.sharpe.toFixed(2) : DASH,
+   "Sharpe ratio: the return measured against how much it lurched about on the way there. Two strategies can end at the same number, and the steadier one is the one you could actually have held. 1 is a reasonable ride; below 0 it lost money and was bumpy about it."],
+  ["max_drawdown_pct", "worst drop", "max_drawdown_pct", m => pct1(m.max_drawdown_pct),
+   "Max drawdown: the deepest fall from a peak to the low that followed before it recovered. The worst stretch you would have had to sit through without giving up."],
+  ["trades", "trades", "trades_min", m => isNum(m.trades) ? String(m.trades) : DASH,
+   "How many round trips the test took. A handful of trades can look brilliant by luck; the more there are, the more the other numbers mean."],
   ["profit_factor", "win / loss", "profit_factor_min",
-   m => isNum(m.profit_factor) ? m.profit_factor.toFixed(2) + "x" : "no losses"],
+   m => isNum(m.profit_factor) ? m.profit_factor.toFixed(2) + "x" : "no losses",
+   "Profit factor: every dollar the wins made, divided by every dollar the losses cost. Above 1 means the wins were bigger; 2x means twice as much won as lost."],
 ];
 
 export function btStats(s){
   const r = s.latest_run;
   if (!r) return `<span class="dnote">Not tested yet. Ask Claude to backtest it.</span>`;
   const m = r.metrics || {}, missed = r.missed || [], says = r.says || [];
-  return `<div class="btstats">${BT_STATS.map(([key, label, rule, fmt]) => {
+  return `<div class="btstats">${BT_STATS.map(([key, label, rule, fmt, means]) => {
     const i = rule ? missed.indexOf(rule) : -1;
     const why = i >= 0 ? says[i] : "";
     const tone = key === "return_pct" ? (m.return_pct >= 0 ? "up" : "down") : i >= 0 ? "down" : "";
+    // the label always says what the number is; the value, when it missed, says why
     return `<div class="btstat${i >= 0 ? " miss" : ""}">
       <b class="${tone}${why ? " jar" : ""}"${why ? ` data-tip="${esc(why)}"` : ""}>${fmt(m)}</b>
-      <span>${label}</span></div>`;
+      <span class="jar" data-tip="${esc(means)}">${label}</span></div>`;
   }).join("")}</div>`;
 }
 
@@ -223,8 +229,9 @@ export function stepBacktest(){
       : pass ? `<button class="dbtn primary" data-topaper="${esc(s.strategy)}">Try it on paper</button>`
       : `<button class="dbtn" disabled>Try it on paper</button>`;
     return `<div class="row2" data-row="${esc(s.strategy)}">
-      <div class="nm"><b>${esc(s.strategy)}</b><div class="dnote">${testedOn(s)}</div></div>
-      <div>${tag}</div><div class="say">${btStats(s)}</div><div class="act">${btn}</div></div>`;
+      <div class="nm"><div class="nmtop"><b>${esc(s.strategy)}</b>${tag}</div>
+        <div class="dnote">${testedOn(s)}</div></div>
+      <div class="say">${btStats(s)}</div><div class="act">${btn}</div></div>`;
   }).join("");
   return `<p class="lead"><b>Step 2 · Backtest.</b> Claude tested your idea against past data, as if
     you had traded it back then. Nothing is bought or sold; no money is involved.</p>
@@ -347,14 +354,16 @@ export function stepPaper(){
   return `<p class="lead"><b>Step 3 · Paper.</b> Running on today's real prices with pretend money,
     so you can watch it decide before risking anything. You don't need an exchange account.</p>
   ${rows.length ? `<div class="dcard">${rows.map(t => {
-    if (t.error) return `<div class="row2"><div class="nm"><b>${esc(t.strategy)}</b></div>
-      <div><span class="dtag bad">no prices</span></div><div class="say">${esc(t.error)}</div><div class="act"></div></div>`;
+    if (t.error) return `<div class="row2"><div class="nm"><div class="nmtop">
+      <b>${esc(t.strategy)}</b><span class="dtag bad">no prices</span></div></div>
+      <div class="say">${esc(t.error)}</div><div class="act"></div></div>`;
     const live = t.also_live_on || [], ready = t.readiness && t.readiness.ready;
     const m = t.metrics;
     return `<div class="row2" data-row="${esc(t.strategy)}|${esc(t.symbol)}">
-      <div class="nm"><b>${esc(t.strategy)}</b><div class="dnote">${esc(t.symbol)} ·
+      <div class="nm"><div class="nmtop"><b>${esc(t.strategy)}</b>
+        ${ready ? `<span class="dtag good">ready</span>` : `<span class="dtag">not yet</span>`}</div>
+        <div class="dnote">${esc(t.symbol)} ·
         ${t.days} day${t.days === 1 ? "" : "s"}${live.length ? ` · also live on ${esc(live.join(", "))}` : ""}</div></div>
-      <div>${ready ? `<span class="dtag good">ready</span>` : `<span class="dtag">not yet</span>`}</div>
       <div class="say">${m ? `<b>${m.return_pct >= 0 ? "Up" : "Down"} ${pct1(m.return_pct)}</b>
         on pretend money · ${m.trades} trades` : esc(t.says)}
         ${t.complete === false ? ` <span class="jar" data-tip="Paper has been running longer than the price history on hand, so these figures start later than the day it began.">from part of the run</span>` : ""}
