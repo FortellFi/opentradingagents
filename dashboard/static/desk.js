@@ -6,6 +6,7 @@ import {L, famWord} from "./library.js";
 import {loadState} from "./live.js";
 import {S, ago, fmtClock, fmtP, fmtUsd, fmtUsdS} from "./state.js";
 import {conns, trading} from "./trading.js";
+import {DET, closeDetail, detailHTML, detailLoad, openDetail} from "./detail.js";
 
 /* ── the Desk ───────────────────────────────────────────────────────────────
    Four steps: Describe, Backtest, Paper, Live. Inside the Desk the strip is the
@@ -176,23 +177,43 @@ export const BT_STATS = [
   // dollars, not percent: "made $1,262" is read; "+12.6%" has to be converted first
   ["return_pct", "return", null,
    m => isNum(m.net_pnl) ? fmtUsdS(m.net_pnl, 0) : isNum(m.return_pct) ? fmtUsdS(PRACTICE_USD * m.return_pct / 100, 0) : DASH,
-   m => `What the practice account made or lost, on ${fmtUsd(PRACTICE_USD, 0)} to start, after the fees and slippage named on the left.${isNum(m.return_pct) ? ` That is ${fmtPct(m.return_pct, 1)}.` : ""}`],
+   m => `What the practice account made or lost, on ${fmtUsd(PRACTICE_USD, 0)} to start, after the fees and slippage named on the left.${isNum(m.return_pct) ? ` That is ${fmtPct(m.return_pct, 1)}.` : ""}`,
+   m => isNum(m.final_equity) ? `on ${fmtUsd(PRACTICE_USD, 0)}, ended at ${fmtUsd(m.final_equity, 0)}` : ""],
   ["sharpe", "steadiness", "sharpe_min", m => isNum(m.sharpe) ? m.sharpe.toFixed(2) : DASH,
-   "Sharpe ratio: the return measured against how much it lurched about on the way there. Two strategies can end at the same number, and the steadier one is the one you could actually have held. 1 is a reasonable ride; below 0 it lost money and was bumpy about it."],
+   "Sharpe ratio: the return measured against how much it lurched about on the way there. Two strategies can end at the same number, and the steadier one is the one you could actually have held. 1 is a reasonable ride; below 0 it lost money and was bumpy about it.",
+   m => m.rules ? `you asked for ${m.rules.sharpe_min}` : ""],
   ["max_drawdown_pct", "worst drop", "max_drawdown_pct", m => pct1(m.max_drawdown_pct),
-   "Max drawdown: the deepest fall from a peak to the low that followed before it recovered. The worst stretch you would have had to sit through without giving up. Kept as a percentage because a drop only means anything next to what it dropped from."],
+   "Max drawdown: the deepest fall from a peak to the low that followed before it recovered. The worst stretch you would have had to sit through without giving up. Kept as a percentage because a drop only means anything next to what it dropped from.",
+   m => m.rules ? `your limit is ${m.rules.max_drawdown_pct}%` : ""],
   ["trades", "trades", "trades_min", m => isNum(m.trades) ? String(m.trades) : DASH,
-   "How many round trips the test took. A handful of trades can look brilliant by luck; the more there are, the more the other numbers mean."],
+   "How many round trips the test took. A handful of trades can look brilliant by luck; the more there are, the more the other numbers mean.",
+   m => wonLost(m.all_trades) || (m.rules ? `you asked for at least ${m.rules.trades_min}` : "")],
   ["profit_factor", "win / loss", "profit_factor_min",
    m => isNum(m.profit_factor) ? m.profit_factor.toFixed(2) + "x" : "no losses",
-   "Profit factor: every dollar the wins made, divided by every dollar the losses cost. Above 1 means the wins were bigger; 2x means twice as much won as lost."],
+   "Profit factor: every dollar the wins made, divided by every dollar the losses cost. Above 1 means the wins were bigger; 2x means twice as much won as lost.",
+   m => wonAgainst(m.all_trades)],
 ];
+
+/** "33 won, 28 lost" and "$4,197 won against $2,935 lost" - the two sentences the win/loss
+ *  numbers hide. Both are read off the trades, so they are empty for a run made before the
+ *  trades were kept rather than guessed at from the totals. */
+export function wonLost(trades){
+  if (!Array.isArray(trades) || !trades.length) return "";
+  const w = trades.filter(t => t.pnl > 0).length;
+  return `${w} won, ${trades.length - w} lost`;
+}
+export function wonAgainst(trades){
+  if (!Array.isArray(trades) || !trades.length) return "";
+  const w = trades.filter(t => t.pnl > 0).reduce((a, t) => a + t.pnl, 0);
+  const l = -trades.filter(t => t.pnl <= 0).reduce((a, t) => a + t.pnl, 0);
+  return `${fmtUsd(w, 0)} won against ${fmtUsd(l, 0)} lost`;
+}
 
 /* One strip, two steps. Step 3 keeps step 2's first four labels so paper can be read against
    the backtest column by column - that comparison is the only reason paper exists as a
    control, and a sentence makes it impossible. */
-export function statStrip(cells, m, missed, says){
-  return `<div class="btstats">${cells.map(([key, label, rule, fmt, means]) => {
+export function statStrip(cells, m, missed, says, big){
+  return `<div class="btstats${big ? " big" : ""}">${cells.map(([key, label, rule, fmt, means, small]) => {
     const i = rule ? (missed || []).indexOf(rule) : -1;
     const why = i >= 0 ? (says || [])[i] : "";
     const v = fmt(m);
@@ -200,9 +221,13 @@ export function statStrip(cells, m, missed, says){
       : i >= 0 ? "down" : "";
     const tip = typeof means === "function" ? means(m) : means;
     // the label always says what the number is; the value, when it missed a rule, says why
+    // the sub-line is the detail page's: a row has no room for it, and the same five cells
+    // serve both, so it is asked for rather than always drawn
+    const sub = big && small ? (typeof small === "function" ? small(m) : small) : "";
     return `<div class="btstat${i >= 0 ? " miss" : ""}">
       <b class="${tone}${why ? " jar" : ""}"${why ? ` data-tip="${esc(why)}"` : ""}>${v}</b>
-      <span class="jar" data-tip="${esc(tip)}">${label}</span></div>`;
+      <span class="jar" data-tip="${esc(tip)}">${label}</span>
+      ${sub ? `<small>${esc(sub)}</small>` : ""}</div>`;
   }).join("")}</div>`;
 }
 
@@ -242,8 +267,8 @@ export function stepBacktest(){
       : s.stage === "paper" ? `<button class="dbtn done">On paper · step 3</button>`
       : pass ? `<button class="dbtn primary" data-topaper="${esc(s.strategy)}">Try it on paper</button>`
       : `<button class="dbtn" disabled>Try it on paper</button>`;
-    return `<div class="row2" data-row="${esc(s.strategy)}">
-      <div class="nm"><div class="nmtop"><b>${esc(s.strategy)}</b>${tag}</div>
+    return `<div class="row2 open" data-row="${esc(s.strategy)}" data-detopen="bt|${esc(s.strategy)}">
+      <div class="nm"><div class="nmtop"><button class="rowopen" data-detopen="bt|${esc(s.strategy)}">${esc(s.strategy)}</button>${tag}</div>
         <div class="dnote">${testedOn(s)}</div></div>
       <div class="say">${btStats(s)}</div><div class="act">${btn}</div></div>`;
   }).join("");
@@ -373,19 +398,34 @@ export const PAPER_STATS = [
   ["return_pct", "return", null,
    t => t.metrics && isNum(t.metrics.net_pnl) ? fmtUsdS(t.metrics.net_pnl, 0) : DASH,
    t => `What the practice account has made or lost since this went on paper, on ${fmtUsd(PRACTICE_USD, 0)} to start.${
-     t.metrics && isNum(t.metrics.return_pct) ? ` That is ${fmtPct(t.metrics.return_pct, 1)}.` : " Too early to say."}`],
+     t.metrics && isNum(t.metrics.return_pct) ? ` That is ${fmtPct(t.metrics.return_pct, 1)}.` : " Too early to say."}`,
+   t => t.metrics && isNum(t.metrics.final_equity)
+     ? `on ${fmtUsd(PRACTICE_USD, 0)}, now ${fmtUsd(t.metrics.final_equity, 0)}` : "too early to say"],
   ["sharpe", "steadiness", null,
    t => t.metrics && isNum(t.metrics.sharpe) ? t.metrics.sharpe.toFixed(2) : DASH,
-   "Sharpe ratio: the return measured against how much it lurched about getting there. The same number step 2 shows, measured the same way, so the two can be compared."],
+   "Sharpe ratio: the return measured against how much it lurched about getting there. The same number step 2 shows, measured the same way, so the two can be compared.",
+   t => t.metrics ? "the same measure as step 2" : "too early to say"],
   ["max_drawdown_pct", "worst drop", null,
    t => t.metrics && isNum(t.metrics.max_drawdown_pct) ? pct1(t.metrics.max_drawdown_pct) : DASH,
-   "The deepest fall from a peak since this went on paper. Worse than the backtest's means the live-money version would have been harder to hold than the test suggested."],
-  ["trades", "trades", null, t => String(t.trades || 0),
+   "The deepest fall from a peak since this went on paper. Worse than the backtest's means the live-money version would have been harder to hold than the test suggested.",
+   t => t.metrics && isNum(t.metrics.max_drawdown_pct)
+     ? `about ${fmtUsd(PRACTICE_USD * t.metrics.max_drawdown_pct / 100, 0)} down from a high` : "too early to say"],
+  ["trades", "trades", null, t => isNum(t.trades) ? String(t.trades) : DASH,
    t => t.last_trade
      ? `Round trips closed since this went on paper. The last one closed ${ago(t.last_trade.exit_ts)}: ${t.last_trade.side}, ${fmtUsdS(t.last_trade.pnl, 2)}, ended on ${t.last_trade.exit_reason}.`
-     : "Round trips closed since this went on paper. Nothing has closed yet - a position still open is in the cell beside this one."],
-  ["position", "holding", null, t => posValue(t), t => posTip(t)],
+     : isNum(t.trades)
+       ? "Round trips closed since this went on paper. Nothing has closed yet - a position still open is in the cell beside this one."
+       : "Not counted yet: the engine needs a longer window before it can be run over this run at all, so there is no number to show rather than a zero.",
+   t => wonLost(t.closed) || (isNum(t.trades) ? "" : "not counted yet")],
+  ["position", "holding", null, t => posValue(t), t => posTip(t), t => posSmall(t)],
 ];
+/** The sub-line under HOLDING: what the open trade is doing, or why there is no trade. */
+export function posSmall(t){
+  const r = liveRow(t), o = r && r.open_trade;
+  if (!r) return "";
+  if (!o) return "watching";
+  return isNum(o.unrealized_pct) ? `${fmtPct(o.unrealized_pct, 2)} so far, not yet counted` : "open now";
+}
 
 function liveRow(t){
   const rows = (S.data && S.data.active) || [];
@@ -407,22 +447,6 @@ export function posTip(t){
   if (!o) return `Not in a trade. ${r.state}, last price ${fmtP(r.price)}.`;
   return `In a ${o.side} opened at ${fmtClock(o.entry_ts)} from ${fmtP(o.entry)}.${
     isNum(o.unrealized_pct) ? ` ${fmtPct(o.unrealized_pct, 2)} so far, which is not counted in the numbers beside this until it closes.` : ""}`;
-}
-
-/* A dash under RETURN has to say why it is a dash. Paper withholds its numbers until the
-   window is long enough to mean anything, so the honest answer is not "no data" but "not
-   yet, and here is when" - which for a 4-hour strategy is days away and worth knowing. */
-const TF_MS = {m: 60e3, h: 3600e3, d: 86400e3, w: 604800e3};
-export function tooEarly(t){
-  if (t.metrics || !isNum(t.bars_need)) return "";
-  const left = Math.max(0, t.bars_need - (t.bars || 0));
-  const m = /^(\d+)([mhdw])$/.exec(t.timeframe || "");
-  const ms = m ? +m[1] * TF_MS[m[2]] * left : 0;
-  const when = !ms ? "" : ms < 36e5 ? ` - about ${Math.round(ms / 6e4)} more minutes`
-    : ms < 864e5 ? ` - about ${Math.round(ms / 36e5)} more hours`
-    : ` - about ${Math.round(ms / 864e5)} more days`;
-  return `<div class="dnote">Measuring starts at ${t.bars_need} ${esc(t.timeframe || "")} candles,
-    ${t.bars || 0} so far${when}. The position beside is live now.</div>`;
 }
 
 /* The two gates to step 4, as the numbers they are. "Needs 30 more days and 20 more trades"
@@ -449,19 +473,18 @@ export function stepPaper(){
       <b>${esc(t.strategy)}</b><span class="dtag bad">no prices</span></div></div>
       <div class="say">${esc(t.error)}</div><div class="act"></div></div>`;
     const live = t.also_live_on || [], ready = t.readiness && t.readiness.ready;
-    const m = t.metrics;
-    return `<div class="row2" data-row="${esc(t.strategy)}|${esc(t.symbol)}">
-      <div class="nm"><div class="nmtop"><b>${esc(t.strategy)}</b>
-        ${ready ? `<span class="dtag good">ready</span>` : `<span class="dtag">not yet</span>`}</div>
-        <div class="dnote">${esc(t.symbol)} ·
-        ${t.days} day${t.days === 1 ? "" : "s"}${live.length ? ` · also live on ${esc(live.join(", "))}` : ""}</div></div>
-      <div class="say">${statStrip(PAPER_STATS, t, [], [])}
-        ${tooEarly(t)}
-        ${t.complete === false ? `<div class="dnote"><span class="jar" data-tip="Paper has been running longer than the price history on hand, so these figures start later than the day it began.">measured from part of the run</span></div>` : ""}
-        ${readyBars(t.readiness)}</div>
+    const door = `paper|${esc(t.strategy)}|${esc(t.symbol)}`;
+    return `<div class="row2 open" data-row="${esc(t.strategy)}|${esc(t.symbol)}" data-detopen="${door}">
+      <div class="nm"><div class="nmtop"><button class="rowopen" data-detopen="${door}">${esc(t.strategy)}</button>
+        ${ready ? `<span class="dtag good">ready</span>` : ""}</div>
+        <div class="dnote">${esc(t.symbol)} · ${esc(t.timeframe || "")} ·
+        ${t.days} day${t.days === 1 ? "" : "s"}${live.length ? ` · also live on ${esc(live.join(", "))}` : ""}</div>
+        ${t.complete === false ? `<div class="dnote"><span class="jar" data-tip="Paper has been running longer than the price history on hand, so these figures start later than the day it began.">measured from part of the run</span></div>` : ""}</div>
+      <div class="say">${statStrip(PAPER_STATS, t, [], [])}</div>
       <div class="act">${live.length
         ? `<button class="dbtn done">Live · paper continues</button>`
-        : `<button class="dbtn ${ready ? "primary" : ""}" data-golive="${esc(t.strategy)}|${esc(t.symbol)}" ${ready ? "" : "disabled"}>Go live</button>`}</div></div>`;
+        : `${readyBars(t.readiness)}
+           <button class="dbtn ${ready ? "primary" : ""}" data-golive="${esc(t.strategy)}|${esc(t.symbol)}" ${ready ? "" : "disabled"}>Go live</button>`}</div></div>`;
   }).join("")}<div class="dbody" style="border-top:1px solid var(--line)">
       <p class="dnote">"Ready" means it has run long enough and made enough trades to be worth
       believing. A strategy you have taken live <b>keeps running here on pretend money too</b>,
@@ -546,19 +569,46 @@ export function paintDesk(force){
       <span class="dnote">New idea? Tell Claude in the chat.</span></div>` : "";
   const failed = deskErrorHTML();
   if (failed) return setHTML(el, banner + failed);
-  const html = banner + head + deskStrip()
-             + [stepDescribe, stepBacktest, stepPaper, stepLive][D.step]() + deskFeed();
+  if (DET.kind && !DET.data && !DET.err) detailLoad(() => paintDesk(true));
+  const html = DET.kind
+    ? banner + deskStrip() + detailHTML()
+    : banner + head + deskStrip()
+      + [stepDescribe, stepBacktest, stepPaper, stepLive][D.step]() + deskFeed();
   if (force) el._h = null;
   setHTML(el, html);
   focusRow(el);
 }
 
+/** Open a detail page, or go back to the step it belongs to. Both write the hash, so a
+ *  detail page can be reloaded onto and the back button leaves it. */
+export function goDetail(kind, strategy, key){
+  D.msg = null;
+  D.step = kind === "paper" ? 2 : 1;
+  openDetail(kind, strategy, key);
+  paintDesk(true); writeHash(); scrollTo(0, 0);
+}
+export function goStep(step){
+  D.msg = null; D.step = step; closeDetail();
+  paintDesk(true); writeHash(); scrollTo(0, 0);
+}
+
 /* ── actions ── one door each, and they all go through the same endpoints the CLI uses ── */
 document.addEventListener("click", async e => {
-  const t = e.target.closest("[data-step],[data-topaper],[data-golive],[data-venue],[data-deskmsg]");
+  const t = e.target.closest("[data-step],[data-topaper],[data-golive],[data-venue],[data-deskmsg]"
+    + ",[data-detopen],[data-detback],[data-detbt],[data-detfilter]");
   if (!t) return;
   if (t.dataset.deskmsg !== undefined){ deskSay(null); return; }
-  if (t.dataset.step !== undefined){ D.msg = null; D.step = +t.dataset.step; paintDesk(true); writeHash(); scrollTo(0, 0); return; }
+  if (t.dataset.detfilter !== undefined){ DET.filter = t.dataset.detfilter; paintDesk(true); return; }
+  if (t.dataset.detback !== undefined){ goStep(+t.dataset.detback); return; }
+  if (t.dataset.detbt !== undefined){
+    const [strategy, n] = t.dataset.detbt.split("|");
+    return goDetail("bt", strategy, n);
+  }
+  if (t.dataset.detopen !== undefined && !e.target.closest("button:not(.rowopen),select,input,a")){
+    const [kind, strategy, symbol] = t.dataset.detopen.split("|");
+    return goDetail(kind === "paper" ? "paper" : "bt", strategy, kind === "paper" ? symbol : null);
+  }
+  if (t.dataset.step !== undefined){ D.msg = null; D.step = +t.dataset.step; closeDetail(); paintDesk(true); writeHash(); scrollTo(0, 0); return; }
   try {
     if (t.dataset.topaper){
       const s = (D.stages || []).find(x => x.strategy === t.dataset.topaper) || {};
@@ -600,6 +650,8 @@ document.addEventListener("change", async e => {
     } catch (err){ deskSay(err.message, true); }
     return;
   }
+  const tryPick = e.target.closest("select[data-dettry]");
+  if (tryPick){ goDetail("bt", DET.strategy, tryPick.value); return; }
   const cmp = e.target.closest("select[data-cmp]");
   if (cmp){
     const k = cmp.dataset.cmp;
@@ -607,4 +659,13 @@ document.addEventListener("change", async e => {
     if (k === "strategy"){ D.cmp.a = D.cmp.b = null; }
     paintDesk(true);
   }
+});
+
+/* A chart is drawn at a width rather than stretched to one, so a window that changes size
+   has to redraw it. Only while a detail page is open: nothing else here is measured. */
+let resizeWait = 0;
+addEventListener("resize", () => {
+  if (!DET.kind) return;
+  clearTimeout(resizeWait);
+  resizeWait = setTimeout(() => paintDesk(true), 200);
 });

@@ -13,6 +13,12 @@ deployment started. Identical rules by construction, and nothing to drift.
 It is also derived rather than accumulated, so a restart loses nothing -- there is no paper
 state to corrupt, only a date to remember.
 
+It is warmed up the way the live signal is: ``generate`` sees the strategy's ``lookback`` of
+history from before the start, and only what it enters from the start on counts. Without
+that, a 4h strategy said nothing for 50 bars (8 days), and one with a 300-bar lookback
+decided on truncated indicators for 50 days while the live signal, on full history, said
+something else.
+
 ponytail: derived from the candle window the data source will serve. Paper that has run for
 longer than that window silently starts at the oldest bar available, which ``from_ts`` and
 ``complete`` report rather than hide. Persist fills if anyone needs a paper run longer than
@@ -28,7 +34,8 @@ DAY = 86_400.0
 MIN_BARS = 50
 
 
-def track(strategy: str, symbol: str, cfg: Dict, candles: Optional[List[dict]] = None) -> Dict:
+def track(strategy: str, symbol: str, cfg: Dict, candles: Optional[List[dict]] = None,
+          with_trades: bool = False) -> Dict:
     """What the paper deployment of one strategy and market has done since it started."""
     d = next((x for x in deployments.for_strategy(strategy, symbol) if x["mode"] == "paper"), None)
     if d is None:
@@ -40,25 +47,40 @@ def track(strategy: str, symbol: str, cfg: Dict, candles: Optional[List[dict]] =
     if candles is None:
         source = s.data or cfg["data"]["source"]
         candles = data.load(source, symbol, s.timeframe, 1500)
-    window = [c for c in candles if c["ts"] >= since * 1000]
+    start = next((i for i, c in enumerate(candles) if c["ts"] >= since * 1000), len(candles))
+    # The candles reach back past the day this started, so the numbers cover the whole run.
+    # False means paper has run longer than the history on hand: the oldest `lookback` bars
+    # become the warm-up and the figures begin after them, later than the deployment did.
+    complete = bool(candles) and candles[0]["ts"] <= since * 1000
+    if not complete:
+        start = min(s.lookback, len(candles))
+    window, warm = candles[start:], candles[max(0, start - s.lookback):start]
     base = {"strategy": strategy, "symbol": symbol.upper(), "since": since,
-            "days": round(days, 1), "timeframe": s.timeframe}
-    if len(window) < MIN_BARS:
-        # Honest rather than wrong: a day-old daily strategy has no result yet, and saying
-        # so is worth more than a return computed from four bars.
-        return {**base, "bars": len(window), "complete": True, "from_ts": window[0]["ts"] if window else None,
-                "metrics": None, "trades": 0, "last_trade": None, "bars_need": MIN_BARS,
+            "days": round(days, 1), "timeframe": s.timeframe, "complete": complete,
+            "from_ts": window[0]["ts"] if window else None, "warmup_bars": len(warm)}
+    res = None
+    if window and len(warm) + len(window) >= MIN_BARS:
+        res = backtest.run(s, warm + window, fee_bps=ex["fee_bps"], slippage_bps=ex["slippage_bps"],
+                           oos_fraction=0.0, trade_from_ts=window[0]["ts"])
+    # What paper holds right now: its own run's last trade, if the run ended inside it. Not the
+    # full-history backtest's open trade, which can have been entered before this started.
+    position = ({k: res["trades"][-1][k] for k in ("side", "entry", "entry_ts")}
+                if res and res["trades"] and res["trades"][-1]["exit_reason"] == "end" else None)
+    if res is None or len(window) < MIN_BARS:
+        # Honest rather than wrong: a return computed from four bars is not a result. What it
+        # has done so far -- its trades, and the position it is in -- is still a fact worth
+        # showing. The count is None only when the engine was never run at all, because then
+        # nothing has counted the trades and a printed 0 is a claim rather than a count.
+        return {**base, "bars": len(window), "metrics": None, "position": position,
+                "trades": res["all"]["trades"] if res else None,
+                "last_trade": _last_trade(res["trades"]) if res else None, "bars_need": MIN_BARS,
                 "says": f"Started {_ago(days)}. Too early to say anything yet."}
-    res = backtest.run(s, window, fee_bps=ex["fee_bps"], slippage_bps=ex["slippage_bps"],
-                       oos_fraction=0.0)
-    return {**base, "bars": res["bars"], "from_ts": res["from_ts"],
-            # The candle window reaches back past the day this started, so the numbers cover
-            # the whole run. False means paper has been going longer than the available
-            # history and the figures begin later than the deployment did.
-            "complete": candles[0]["ts"] <= since * 1000,
-            "metrics": res["all"], "trades": res["all"]["trades"],
-            "last_trade": _last_trade(res["trades"]),
+    return {**base, "bars": res["bars"], "metrics": res["all"], "trades": res["all"]["trades"],
+            "position": position, "last_trade": _last_trade(res["trades"]),
             "equity_curve": res["equity_curve"],
+            # Only the detail page asks for these: the list of every paper track would carry
+            # every trade of every strategy on each poll.
+            **({"closed": res["trades"]} if with_trades else {}),
             "says": _says(days, res["all"])}
 
 
@@ -87,6 +109,18 @@ def _says(days: float, m: Dict) -> str:
             f"{abs(m['return_pct'])}% on pretend money.")
 
 
+def detail(strategy: str, symbol: str, cfg: Dict) -> Dict:
+    """One paper track with everything the row has no room for: every closed trade, the
+    readiness gates, and where else it runs. Derived on demand like the track itself."""
+    t = track(strategy, symbol, cfg, with_trades=True)
+    t["readiness"] = readiness(t, cfg)
+    row = next((r for r in deployments.summary()
+                if r["strategy"] == strategy and r["symbol"] == symbol.upper()), None)
+    t["also_live_on"] = [d["venue"] for d in (row or {}).get("live", [])]
+    t.setdefault("closed", [])
+    return t
+
+
 def readiness(t: Dict, cfg: Dict) -> Dict:
     """Is this paper track long enough and busy enough to risk real money on?
 
@@ -95,10 +129,11 @@ def readiness(t: Dict, cfg: Dict) -> Dict:
     that job for the backtest; this does it for the forward test.
     """
     need = cfg["promotion"]
+    trades = t["trades"] or 0          # None means not counted yet, which is not yet enough
     days_short = max(0, need["paper_days_min"] - int(t["days"]))
-    trades_short = max(0, need["paper_trades_min"] - t["trades"])
+    trades_short = max(0, need["paper_trades_min"] - trades)
     have = {"days": int(t["days"]), "days_need": need["paper_days_min"],
-            "trades": t["trades"], "trades_need": need["paper_trades_min"]}
+            "trades": trades, "trades_need": need["paper_trades_min"]}
     if not days_short and not trades_short:
         return {"ready": True, "says": "Ready for real money.", **have}
     missing = []

@@ -785,10 +785,19 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(200, state.onboarding())
         elif u.path == "/api/paper":
             self._json(200, {"paper": paper.tracks(self.live.cfg)})
+        elif u.path == "/api/paper/detail":
+            self._json(200, paper.detail(q["strategy"], q["symbol"], self.live.cfg))
         elif u.path == "/api/stages":
             self._json(200, {"stages": deployments.stages(), "steps": list(deployments.STAGES)})
         elif u.path == "/api/runs":
             runs = state.read_runs(q.get("strategy") or None)
+            # Every run keeps its trades, and the Desk polls this list: a hundred runs of
+            # three hundred trades is megabytes a minute. One run asked for by number gets
+            # them; the list gets everything else.
+            if q.get("n"):
+                runs = [r for r in runs if str(r.get("n")) == q["n"]]
+            else:
+                runs = [{k: v for k, v in r.items() if k != "trades"} for r in runs]
             self._json(200, {"runs": runs, "rules": state.load_config()["rules"],
                              "rules_chosen_by_you": not state.rules_are_default()})
         elif u.path == "/api/exchanges":

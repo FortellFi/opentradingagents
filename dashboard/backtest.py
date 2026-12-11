@@ -33,9 +33,19 @@ def run(
     fee_bps: float = 0.0,
     slippage_bps: float = 0.0,
     oos_fraction: float = 0.3,
+    trade_from_ts: Optional[int] = None,
 ) -> Dict:
+    """``trade_from_ts`` makes the bars before it warm-up only: ``generate`` sees them, as it
+    would see history in a live run, but nothing is entered before it and the curve, the
+    metrics and ``bars`` start there. Paper uses it so a strategy started today decides on
+    the same history the live signal does, instead of on the few bars since it started."""
     if len(candles) < 50:
         raise ValueError(f"need at least 50 candles, got {len(candles)}")
+    first = 0
+    if trade_from_ts is not None:
+        first = next((i for i, c in enumerate(candles) if c["ts"] >= trade_from_ts), len(candles))
+        if first >= len(candles):
+            raise ValueError("no candles at or after trade_from_ts")
     risk = strategy.risk
     fee = fee_bps / 10_000
     slip = slippage_bps / 10_000
@@ -45,7 +55,8 @@ def run(
     trades: List[dict] = []
     curve: List[float] = []
     skipped = 0
-    split_ts = candles[min(int(len(candles) * (1 - oos_fraction)), len(candles) - 1)]["ts"]
+    traded = candles[first:]
+    split_ts = traded[min(int(len(traded) * (1 - oos_fraction)), len(traded) - 1)]["ts"]
 
     def close(price: float, ts: int, why: str) -> None:
         nonlocal equity, pos
@@ -95,7 +106,9 @@ def run(
         return True
 
     for i, bar in enumerate(candles):
-        # 1. act on the previous bar's signal at this bar's open
+        # 1. act on the previous bar's signal at this bar's open -- not during warm-up
+        if pending is not None and i < first:
+            pending = None
         if pending is not None:
             action = pending["action"]
             if action == "short" and not risk["allow_short"]:
@@ -140,13 +153,16 @@ def run(
         curve[-1] = equity
 
     bars_per_year = YEAR_MS / timeframe_ms(strategy.timeframe)
+    # warm-up bars were flat at the starting equity; measuring them would only dilute
+    curve = curve[first:]
     return {
         "strategy": strategy.name,
         "version": strategy.version,
         "params": {**strategy.params, **(params or {})},
         "timeframe": strategy.timeframe,
-        "bars": len(candles),
-        "from_ts": candles[0]["ts"],
+        "bars": len(traded),
+        "warmup_bars": first,
+        "from_ts": traded[0]["ts"],
         "to_ts": candles[-1]["ts"],
         "costs": {"fee_bps": fee_bps, "slippage_bps": slippage_bps},
         "skipped_entries": skipped,
@@ -156,7 +172,7 @@ def run(
             **_trade_metrics([t for t in trades if t["entry_ts"] >= split_ts], starting_equity),
         },
         "trades": trades,
-        "equity_curve": _downsample([[c["ts"], round(v, 2)] for c, v in zip(candles, curve)], 240),
+        "equity_curve": _downsample([[c["ts"], round(v, 2)] for c, v in zip(traded, curve)], 240),
     }
 
 

@@ -133,3 +133,18 @@ def test_a_bad_answer_from_the_page_is_refused_and_changes_nothing(api):
     status, out = api("/api/profile", {"answers": {"experience": "expert"}})
     assert status == 400 and "must be one of" in out["error"]
     assert state.profile().get("experience") is None
+
+
+def test_the_first_run_screen_is_served_and_owns_no_class_the_page_already_uses():
+    """The first-run gate is markup in the page and one module beside it.
+
+    The class check is not fussiness: this screen's card has a footer, and the first
+    `.foot` in the document is the page's legal disclaimer, which another module reads
+    by that selector. Two of them and the disclaimer silently moves into this card."""
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent / "dashboard"
+    page = (root / "dashboard.html").read_text()
+    assert 'id="firstrun"' in page and 'id="frCard"' in page
+    assert page.count('class="foot"') == 1
+    js = (root / "static" / "onboard.js").read_text()
+    assert "openFirstRun" in js and "missing" in js

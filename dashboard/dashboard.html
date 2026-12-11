@@ -524,16 +524,16 @@ body.cx-open{overflow:hidden}
 .nowline{display:flex;align-items:center;gap:6px;color:var(--text);font-size:13px;margin-bottom:2px}
 .nowline i{width:6px;height:6px;border-radius:50%;background:var(--text-3);flex:0 0 auto}
 .nowline i.on{background:var(--up)}
-.gates{display:flex;flex-wrap:wrap;gap:4px 18px;margin-top:3px}
-.gate{display:flex;flex-direction:column;gap:3px;min-width:96px}
-.gate span{font-size:11px;color:var(--text-3)}
-.gate i{display:block;height:3px;border-radius:2px;background:var(--line-2)}
+.gates{display:grid;grid-template-columns:repeat(2,92px);gap:4px 16px}
+.gate{display:flex;flex-direction:column;gap:4px}
+.gate span{font-size:11px;color:var(--text-3);font-variant-numeric:tabular-nums}
+.gate i{display:block;height:4px;border-radius:2px;background:var(--line-strong)}
 .gate i b{display:block;height:100%;border-radius:2px;background:var(--accent)}
 .gateok{font-size:11.5px;color:var(--up)}
 .btstat .flat{color:var(--text-3)}
 .row2 .say{font-size:13px;color:var(--text-2)}
 .row2 .say b{color:var(--text)}
-.row2 .act{justify-self:end}
+.row2 .act{justify-self:end;display:flex;align-items:center;gap:18px}
 .btstats{display:grid;grid-template-columns:repeat(5,minmax(62px,1fr));gap:4px 14px;max-width:460px}
 .btstat{display:flex;flex-direction:column;align-items:flex-start;gap:1px}
 .btstat b{font-size:14px;font-weight:600;line-height:1.25;font-variant-numeric:tabular-nums;color:var(--text)}
@@ -592,11 +592,98 @@ body.cx-open{overflow:hidden}
 .guard{display:flex;gap:10px;align-items:flex-start;padding:11px 13px;border-radius:8px;
        background:var(--surface);border:1px solid var(--line);font-size:12.5px;color:var(--ink-2)}
 .guard b{color:var(--ink)}
+
+/* ── a row, opened: the detail page for one backtest or one paper track ──────────────
+   Everything here is scoped to .det so the shared classes it leans on (.legend, .kv,
+   .btstats) keep the padding the rest of the page gives them. */
+.row2.open{cursor:pointer}
+.row2.open:hover{background:var(--bg-hover)}
+.rowopen{font:inherit;font-size:13.5px;font-weight:700;color:var(--text);cursor:pointer;border-bottom:1px solid transparent}
+.row2.open:hover .rowopen{border-bottom-color:var(--line-strong)}
+.det{display:flex;flex-direction:column;gap:16px;min-width:0}
+.det .g2{align-items:start}
+.det .dstack{display:flex;flex-direction:column;gap:16px;min-width:0}
+.crumb{display:flex;align-items:center;gap:8px;color:var(--text-2);font-weight:500;font-size:12.5px;width:max-content;cursor:pointer}
+.crumb:hover{color:var(--text)}
+.crumb svg{width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.dethead{display:flex;align-items:flex-start;gap:16px 24px;flex-wrap:wrap}
+.dethead .who{flex:1 1 320px;min-width:0}
+.dethead h1{font-size:22px;letter-spacing:-.02em;font-weight:600;line-height:1.2;overflow-wrap:anywhere}
+.dethead .sub{color:var(--text-2);font-size:13px;margin-top:6px}
+.dethead .sub b{color:var(--text);font-weight:500}
+.dethead .act{display:flex;flex-direction:column;align-items:flex-end;gap:6px;flex:none}
+.dethead .act .dnote{text-align:right;max-width:34ch}
+.trypick{background:var(--bg-sub);border:1px solid var(--line);color:var(--text-2);border-radius:5px;font:inherit;font-size:11px;font-weight:600;padding:1px 4px}
+.dtag.paper{color:var(--paper);border-color:var(--paper)}
+.dtag.live{color:var(--live);border-color:var(--live)}
+/* the five numbers from the row, bigger, because here they are the headline */
+.btstats.big{max-width:none;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px 18px}
+.btstats.big .btstat b{font-size:22px;letter-spacing:-.015em}
+.btstats.big .btstat span{font-size:10.5px}
+.btstats.big .btstat small{font-size:11.5px;color:var(--text-3);margin-top:1px}
+/* the four pass rules, one row each: what you asked for, what it got, why it missed */
+.vrow{display:grid;grid-template-columns:18px minmax(0,1fr) auto;gap:4px 12px;align-items:start;padding:11px 15px;border-bottom:1px solid var(--line)}
+.vrow:last-of-type{border-bottom:0}
+.vrow .mark{width:18px;height:18px;border-radius:50%;display:grid;place-items:center;margin-top:1px}
+.vrow .mark svg{width:11px;height:11px;stroke:currentColor;fill:none;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.vrow.ok .mark{color:var(--up);background:var(--up-bg)}
+.vrow.miss .mark{color:var(--down);background:var(--down-bg)}
+.vrow .l{font-size:13px}
+.vrow .l small{display:block;font-size:11.5px;color:var(--text-3);margin-top:1px}
+.vrow .why{grid-column:2/4;font-size:12.5px;color:var(--text-2);padding:7px 10px;border-radius:7px;background:var(--down-bg)}
+.vrow .have{font-size:13px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
+.vrow .have small{display:block;font-weight:400;font-size:11px;color:var(--text-3);text-align:right}
+.vrow.miss .have{color:var(--down)}
+/* what it holds right now, and the last thing that finished */
+.det .now2{display:grid;grid-template-columns:1fr 1fr}
+.det .now2>div{padding:14px 15px;min-width:0}
+.det .now2>div+div{border-left:1px solid var(--line)}
+.det .nowbig{font-size:18px;font-weight:600;letter-spacing:-.015em;line-height:1.25;font-variant-numeric:tabular-nums;margin-top:4px}
+.det .nowbig small{font-size:12.5px;font-weight:400;color:var(--text-2);margin-left:6px}
+.det .nowsub{font-size:12.5px;color:var(--text-2);margin-top:4px}
+.det .flat{color:var(--text-3)}
+/* the two gates at full width: the row shows them at 92px, here they get the room */
+.gates.big{grid-template-columns:1fr;gap:14px;max-width:none}
+.gates.big .gate span{font-size:13px;color:var(--text);display:flex;justify-content:space-between;gap:12px}
+.gates.big .gate span small{color:var(--text-3);font-size:12px}
+.gates.big .gate i{height:6px;border-radius:3px}
+.gates.big .gate.ok i b{background:var(--up)}
+.det .legend{padding:0 0 10px}
+.det .legend i.ds{width:14px;height:0;border-radius:0;border-top:2px dashed var(--ink-3);background:none}
+.det .kv{padding:0;gap:7px 18px;font-size:12.5px}
+.det .kv dt{color:var(--text-3)}
+.det .kv dd{margin:0;color:var(--text);min-width:0;overflow-wrap:anywhere}
+.det .kv dd code{font-family:var(--num);font-size:12px;color:var(--text-2)}
+.det .cmpkv .n.best{color:var(--up)}
+.det .cmpkv .lab small{display:block;color:var(--text-3);font-size:11px}
+.hist{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px 14px;margin-top:12px}
+.hist .btstat b{font-size:15px}
+.det .side-long{color:var(--up);font-weight:600;font-size:11px;letter-spacing:.04em}
+.det .side-short{color:var(--down);font-weight:600;font-size:11px;letter-spacing:.04em}
+.det td.reason{color:var(--text-2)}
+.det th.num,.det td.num{text-align:right;font-variant-numeric:tabular-nums}
+.det th:first-child,.det td:first-child{padding-left:15px}
+.det th:last-child,.det td:last-child{padding-right:15px}
+.det tbody tr:hover{background:var(--bg-hover)}
+.det tbody tr:last-child td{border-bottom:0}
+.det .lseg .n{font-family:var(--num);font-size:10.5px;opacity:.7;margin-left:5px}
 @media (max-width:860px){
   .g2,.steps3{grid-template-columns:1fr}
   .row2{grid-template-columns:1fr auto;gap:8px}
   .row2 .say{grid-column:1/-1}
   .row2 .act{grid-column:1/-1;justify-self:start}
+  .btstats{grid-template-columns:repeat(3,minmax(0,1fr));max-width:none}
+  .btstats.big{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .btstats.big .btstat b{font-size:19px}
+  .dethead .act{align-items:flex-start;flex:1 1 100%}
+  .dethead .act .dnote{text-align:left}
+  .vrow .have small{text-align:left}
+  .hist{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .det .now2{grid-template-columns:1fr}
+  .det .now2>div+div{border-left:0;border-top:1px solid var(--line)}
+  .det .kv{grid-template-columns:1fr;gap:2px}
+  .det .kv dt{margin-top:6px}
+  .det th.hidesm,.det td.hidesm{display:none}
   .liverow{grid-template-columns:1fr}
   .journey{flex-direction:column}
   .jstep{border-right:0;border-bottom:1px solid var(--line)}
@@ -784,9 +871,58 @@ body.cx-open{overflow:hidden}
 .repocard svg{width:14px;height:14px;flex:none;stroke:currentColor;fill:none;
       stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 @media (max-width:620px){.libfilters,.libchips{justify-content:flex-start}.countbar i{display:none}}
+
+/* ── first run: the same six questions, one at a time, before anything else ──
+   The profile page is the place to change one answer; this is the place to give
+   the first six. Same questions, same controls, same backend - only the shape
+   differs, because a first run has an order and a revisit does not. */
+.firstrun{position:fixed;inset:0;z-index:80;background:var(--bg);overflow:auto;
+  display:flex;align-items:center;justify-content:center;padding:40px 20px}
+.firstrun[hidden]{display:none}
+body.fr-open{overflow:hidden}
+.fr-inner{width:min(720px,100%);display:flex;flex-direction:column;gap:14px}
+.fr-brand{display:flex;align-items:center;gap:10px;margin-bottom:10px}
+.fr-brand .mark{width:30px;height:30px;border-radius:7px;background:var(--ink);color:var(--bg);
+  display:grid;place-items:center;font-weight:700;font-size:11px;letter-spacing:.04em}
+.fr-brand b{font-weight:600;font-size:14px;letter-spacing:-.01em}
+.fr-brand small{display:block;color:var(--ink-3);font-size:11px;font-weight:500}
+.fr-title{font-size:26px;letter-spacing:-.02em;margin:0;font-weight:600}
+.fr-sub{color:var(--ink-2);font-size:14px;max-width:58ch;margin:0}
+.fr-foot{display:flex;align-items:center;gap:8px;color:var(--ink-3);font-size:12px;margin:2px 0 0}
+.fr-foot svg{width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:1.7;flex:none}
+.onb{max-width:720px;margin:0 auto;width:100%}
+.onb .card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);overflow:hidden}
+.onb .prog{display:flex;gap:6px;padding:16px 24px 0}
+.onb .prog i{flex:1;height:3px;border-radius:2px;background:var(--line)}
+.onb .prog i.on{background:var(--ink)}
+.onb .q{padding:24px}
+.onb .q h2{font-size:20px;margin:0 0 6px;font-weight:600;letter-spacing:-.01em}
+.onb .q .help{color:var(--ink-2);font-size:13.5px;margin:0 0 20px;max-width:60ch}
+.onb .q + .q{padding-top:0}
+.onb .onbfoot{display:flex;align-items:center;gap:10px;padding:14px 24px;
+  border-top:1px solid var(--line);background:var(--surface-2)}
+.onb .onbfoot .right{margin-left:auto;display:flex;gap:8px}
+.synced{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--claude);font-weight:500}
+.synced svg{width:13px;height:13px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.onb .cap{display:flex;align-items:center;gap:10px;font-family:var(--num);font-size:26px;font-weight:600}
+.onb .cap input{width:100%;font:inherit;font-size:26px;font-weight:600;border:0;
+  border-bottom:1px solid var(--line-2);background:none;padding:6px 0;outline:0;font-family:var(--num);color:var(--text)}
+.onb .cap input:focus{border-color:var(--accent)}
+@media (max-width:620px){.fr-title{font-size:21px}.firstrun{padding:24px 16px;align-items:flex-start}}
 </style>
 </head>
 <body data-pane="list">
+<div class="firstrun" id="firstrun" hidden>
+  <div class="fr-inner">
+    <div class="fr-brand"><div class="mark">OTA</div>
+      <div><b>opentradingagents</b><small id="frSub">Local desk</small></div></div>
+    <h1 class="fr-title">Let's set up your desk.</h1>
+    <p class="fr-sub">Six short questions. Claude already answered some of them from your chat -
+      look them over and change anything that is not right.</p>
+    <div class="onb" style="max-width:none"><div class="card" id="frCard"></div></div>
+    <p class="fr-foot"><svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg>Nothing is connected and nothing can trade until you say so.</p>
+  </div>
+</div>
 <div class="app">
   <aside class="side">
     <div class="brand">
