@@ -34,6 +34,7 @@ const setHTML = () => {};
 const scrollTo = () => {};
 const S = {ideas: [], data: null};      // the page's own state, stubbed to what the Desk reads
 const feedHTML = n => __FEED__;         // the shared feed, rendered elsewhere in the page
+const famWord = f => String(f || "").replace(/-/g, " · ");   // lives with the Library code
 __DESK__
 Object.assign(D, __STATE__);
 S.ideas = __IDEAS__;
@@ -56,12 +57,15 @@ def desk_source() -> str:
     return js[start:end]
 
 
-def render(stages, runs, paper, deps, ideas, state, tmp_path, feed="") -> dict:
+def render(stages, runs, paper, deps, ideas, state, tmp_path, feed="", teaser=None) -> dict:
     # plain replacement, not %-formatting: the harness is JavaScript and full of % and `
     src = (HARNESS
            .replace("__DESK__", desk_source())
-           .replace("__STATE__", json.dumps({"stages": stages, "runs": runs,
-                                             "paper": paper, "deps": deps}))
+           .replace("__STATE__", json.dumps({"stages": stages, "runs": runs, "paper": paper,
+                                             "deps": deps,
+                                             "teaser": teaser if teaser is not None else [
+                                                 {"slug": "vwap", "name": "VWAP",
+                                                  "family": "volume-orderflow", "image": "/x.png"}]}))
            .replace("__IDEAS__", json.dumps(ideas))
            .replace("__PAGE__", json.dumps(state))
            .replace("__FEED__", json.dumps(feed)))
@@ -499,7 +503,7 @@ const history = {replaceState: (a, b, h) => { location.hash = h.replace(/^#?/, "
 const decodeURIComponent_ = decodeURIComponent;
 __HASH__
 const out = [];
-for (const view of ["desk", "library", "profile", "trading", "ideas", "active"]) {
+for (const view of ["desk", "library", "profile", "trading"]) {
   S.view = view;
   if (view === "desk") D.step = 2;
   writeHash();
@@ -522,9 +526,9 @@ def hash_source() -> str:
 
 
 def test_every_view_survives_a_reload(tmp_path):
-    """writeHash used to fall through to #active for anything it did not know about, so
-    opening the Desk rewrote the address to #active and the next reload landed on Signals.
-    The Desk could be reached and never returned to."""
+    """writeHash used to fall through for anything it did not know about, so opening the
+    Desk rewrote the address to another view and the next reload landed there instead. The
+    Desk could be reached and never returned to."""
     f = tmp_path / "hash.js"
     f.write_text(HASH_HARNESS.replace("__HASH__", hash_source()))
     r = subprocess.run(["node", str(f)], capture_output=True, text=True)
@@ -586,3 +590,72 @@ def test_describe_opens_with_the_three_cards_then_the_grid(payloads, tmp_path):
     assert d.index("steps3") < d.index('class="g2"')
     for heading in ("You say it", "Claude writes and tests it", "Then it runs on pretend money"):
         assert heading in d
+
+
+def test_the_nav_is_the_four_the_design_has():
+    """Signals and Ideas are gone. The old three-column screen and the ideas tab were the
+    architecture this replaces, so leaving them in the rail left two products in one page."""
+    html = PAGE.read_text()
+    views = sorted(set(re.findall(r'data-view="([a-z]+)"', html)))
+    assert views == ["desk", "library", "profile", "trading"]
+    assert 'id="v-active"' not in html and 'id="v-ideas"' not in html
+    assert "paintWatch" not in html and "paintIdeas" not in html
+
+
+def test_the_library_holds_all_three_kinds_to_build_from():
+    """The repository's own ideas are a third kind of ingredient, not a tab of their own."""
+    html = PAGE.read_text()
+    assert '["indicators", "Indicators"], ["concepts", "Concepts"], ["ideas", "Ideas"]' in html
+
+
+# ----------------------------------------------------------------- the page actually runs
+
+def test_the_page_boots_and_paints_the_desk(payloads, tmp_path):
+    """The one test that executes paint().
+
+    Everything else here builds a panel's HTML by calling its function directly. paint() is
+    the thing that calls them, and it touches shared state declared elsewhere in the file --
+    so a declaration deleted by a refactor throws there, inside a requestAnimationFrame
+    callback where nothing catches it. The static shell still draws, so the page looks like
+    a sidebar with an empty middle and the server log stays clean.
+    """
+    api = tmp_path / "api"
+    api.mkdir()
+    (api / "stages.json").write_text(json.dumps({"stages": payloads["stages"]}))
+    (api / "runs.json").write_text(json.dumps(payloads["runs"]))
+    (api / "paper.json").write_text(json.dumps({"paper": payloads["paper"]}))
+    (api / "deployments.json").write_text(json.dumps({"deployments": payloads["deps"]}))
+    (api / "ideas.json").write_text(json.dumps({"ideas": payloads["ideas"]}))
+    (api / "state.json").write_text(json.dumps({
+        "server_time": 0, "ws": {"connected": True, "streams": []}, "active": [],
+        "deployments": payloads["deps"], "signal_log": [], "trading": payloads["state"]["trading"]}))
+    boot = Path(__file__).resolve().parent / "support" / "boot.js"
+    r = subprocess.run(["node", str(boot), str(PAGE), str(api)], capture_output=True, text=True)
+    out = r.stdout + r.stderr
+    assert "THREW" not in out, f"the page threw while painting:\n{out}"
+    assert "RENDERED" in out, f"the Desk painted nothing:\n{out}"
+
+
+def test_nothing_in_a_scrolling_pane_is_allowed_to_shrink():
+    """The panes are flex columns inside a viewport-bounded main. Without this the four-step
+    strip collapses to a line on any step tall enough to overflow -- it is the most
+    compressible thing on the page, so it goes first, and only on the tall steps."""
+    css = PAGE.read_text()
+    assert "#desk > *,#library > *,#profile > *{flex:0 0 auto}" in css
+
+
+def test_the_repositorys_ideas_are_fetched_at_startup():
+    """The Ideas view used to ask for them and it is gone. Without this the Desk counts
+    zero ideas and the Library's Ideas segment is empty, with no error anywhere."""
+    html = PAGE.read_text()
+    assert re.search(r"^loadIdeas\(\);", html, re.M), "nothing calls loadIdeas()"
+
+
+def test_a_count_that_has_not_arrived_is_not_shown_as_zero(payloads, tmp_path):
+    """It loads after the first paint, so for a moment there is no number. Saying "0 ideas"
+    then is worse than saying nothing: the repository ships 62."""
+    empty = render(**{**payloads, "ideas": []}, tmp_path=tmp_path)["describe"]
+    assert "of them" not in empty
+    assert "ready-made ideas" in empty
+    loaded = render(**payloads, tmp_path=tmp_path)["describe"]
+    assert f"all {len(payloads['ideas'])} of them" in loaded

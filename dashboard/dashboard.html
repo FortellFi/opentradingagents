@@ -103,13 +103,7 @@ h1,h2,h3,p{margin:0}
 
 /* ── shells ────────────────────────────── */
 .shell{display:grid;min-height:0;min-width:0}
-#v-active{grid-template-columns:304px minmax(0,1fr) 328px;grid-template-areas:"watch detail side"}
-#v-active.is-empty{grid-template-columns:minmax(0,1fr);grid-template-areas:"detail"}
-#v-active.is-empty.has-log{grid-template-columns:minmax(0,1fr) 328px;grid-template-areas:"detail side"}
 .col{min-height:0;min-width:0;overflow-y:auto;overscroll-behavior:contain}
-.col-watch{grid-area:watch;border-right:1px solid var(--line);background:var(--bg-sub)}
-.col-detail{grid-area:detail;container-type:inline-size}
-.col-side{grid-area:side;border-left:1px solid var(--line);background:var(--bg-sub)}
 .colhead{position:sticky;top:0;z-index:1;display:flex;align-items:baseline;justify-content:space-between;gap:8px;
   padding:12px 16px 8px;background:var(--bg-sub);font-size:12px;font-weight:600;color:var(--text)}
 .colhead .aux{font-weight:400;color:var(--text-3);font-size:11.5px}
@@ -216,7 +210,6 @@ a.btn{text-decoration:none;color:inherit}
 .pad-b{height:40px}
 
 /* ── ideas ─────────────────────────────── */
-#v-ideas{grid-template-columns:340px minmax(0,1fr);grid-template-areas:"watch detail"}
 .ifilter{padding:10px 14px;border-bottom:1px solid var(--line)}
 .ifilter .in{width:100%;height:28px;padding:0 8px;border:1px solid var(--line-2);border-radius:6px;background:var(--bg);font-size:12.5px}
 .itags{display:flex;flex-wrap:wrap;gap:5px;margin-top:8px}
@@ -396,10 +389,6 @@ td.wrap{white-space:normal}
 @container (max-width:600px){.live{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @container (max-width:460px){.stats,.meta4{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:1180px){
-  #v-active{grid-template-columns:296px minmax(0,1fr);grid-template-rows:minmax(0,auto) minmax(0,1fr);grid-template-areas:"watch detail" "side detail"}
-  #v-active .col-watch{max-height:50vh}
-  #v-active .col-side{border-left:0;border-right:1px solid var(--line);border-top:1px solid var(--line)}
-  #v-active.is-empty.has-log{grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto;grid-template-areas:"detail" "side"}
 }
 @media (max-width:760px){
   html,body{height:auto}
@@ -414,13 +403,9 @@ td.wrap{white-space:normal}
   .form{grid-template-columns:minmax(0,1fr);gap:4px}
   .form>.lab{padding-top:10px}
   .almenu{right:-8px}
-  .shell,#v-active,#v-ideas,#v-active.is-empty.has-log{display:block}
+  .shell{display:block}
   .col{overflow:visible}
-  #v-active .col-watch{max-height:none}
-  .col-watch,.col-side{border:0!important;border-bottom:1px solid var(--line)!important}
   .colhead{position:static}
-  body[data-pane=detail] .shell:not(.is-empty) .col-watch,body[data-pane=detail] .shell:not(.is-empty) .col-side{display:none}
-  body[data-pane=list] .shell:not(.is-empty) .col-detail{display:none}
   .back{display:block}
   .dhead{flex-wrap:wrap}
   .empty{padding:32px 16px}
@@ -431,6 +416,11 @@ td.wrap{white-space:normal}
 /* ── the Desk: four steps, and the four-step strip is the only navigation in it ── */
 #v-desk{grid-template-columns:minmax(0,1fr);grid-template-areas:"desk"}
 #desk{padding:18px 22px 44px;display:flex;flex-direction:column;gap:16px;max-width:1180px;width:100%;margin:0 auto}
+/* These columns are flex, inside a pane bounded by the viewport, so a child that can
+   shrink will. On a tall step the four-step strip is the most compressible thing on the
+   page and collapses to a line while the content below keeps its height. Nothing here
+   should shrink: the pane scrolls instead. */
+#desk > *,#library > *,#profile > *{flex:0 0 auto}
 .lead{font-size:14px;color:var(--text-2);max-width:68ch;margin:0}
 .lead b{color:var(--text)}
 .journey{display:flex;align-items:stretch;border:1px solid var(--line);border-radius:var(--r);overflow:hidden;background:var(--surface)}
@@ -555,11 +545,19 @@ td.wrap{white-space:normal}
 .lsearch input{border:0;background:none;flex:1;font:inherit;font-size:13.5px;color:var(--text);outline:0;min-width:0}
 .lsearch input::placeholder{color:var(--text-3)}
 .lbar{display:flex;align-items:center;gap:9px;flex-wrap:wrap;justify-content:center}
-.seg{display:inline-flex;gap:4px}
-.seg button{padding:5px 13px;border-radius:999px;border:1px solid var(--line);background:var(--bg);color:var(--text-2);font:inherit;font-weight:500;font-size:12px;cursor:pointer}
-.seg button:hover{color:var(--text);border-color:var(--line-2)}
-.seg button[aria-pressed=true]{background:var(--text);color:var(--bg);border-color:var(--text);font-weight:600}
-.seg.sm button{padding:3px 10px;font-size:11.5px}
+/* Pills, not the boxed segmented control the Connections page uses - that one is also
+   called .seg, and the two were drawing one inside the other. */
+.lseg{display:inline-flex;gap:4px}
+.lseg button{padding:5px 13px;border-radius:999px;border:1px solid var(--line);background:var(--bg);
+      color:var(--text-2);font:inherit;font-weight:500;font-size:12px;cursor:pointer;height:auto}
+.lseg button:hover{color:var(--text);border-color:var(--line-2)}
+.lseg button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink);font-weight:600}
+.lseg.sm button{padding:3px 10px;font-size:11.5px}
+/* The kind toggle is outlined rather than filled, so the two groups do not read as the
+   same control: one picks what you are looking at, the other how it is ordered. */
+#libkind button[aria-pressed=true]{background:transparent;color:var(--ink);border-color:var(--ink-2);
+      box-shadow:0 0 0 1px var(--ink-2) inset}
+#libkind button[aria-pressed=true]:focus-visible{outline-offset:3px}
 .chips{display:flex;gap:6px;flex-wrap:wrap;justify-content:center}
 .chip{padding:4px 11px;border-radius:999px;border:1px solid var(--line);background:none;color:var(--text-2);font:inherit;font-weight:500;font-size:12px;cursor:pointer}
 .chip:hover{color:var(--text);border-color:var(--line-2)}
@@ -671,9 +669,6 @@ td.wrap{white-space:normal}
 .lsearch svg{width:15px;height:15px;stroke:var(--ink-3);fill:none;stroke-width:1.8;stroke-linecap:round;flex:none}
 .libfilters{display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:center}
 .segdiv{width:1px;height:18px;background:var(--line-strong)}
-.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink);font-weight:600}
-#libkind button[aria-pressed=true]{background:transparent;color:var(--ink);border-color:var(--ink-2);
-      box-shadow:0 0 0 1px var(--ink-2) inset}
 .countbar{display:flex;align-items:center;gap:14px;margin-top:2px}
 .countbar i{flex:1;height:1px;background:var(--line)}
 .lgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:16px}
@@ -715,8 +710,6 @@ td.wrap{white-space:normal}
     </div>
     <nav class="nav" aria-label="Views">
       <button data-view="desk" aria-current="true"><svg viewBox="0 0 24 24"><path d="M3 12l9-8 9 8M5 10v10h14V10"/></svg>Desk<span class="count" id="n-desk"></span></button>
-      <button data-view="active" aria-current="false"><svg viewBox="0 0 24 24"><path d="M3 17l6-6 4 4 8-8M14 7h7v7"/></svg>Signals<span class="count" id="n-active"></span></button>
-      <button data-view="ideas" aria-current="false"><svg viewBox="0 0 24 24"><path d="M9 18h6M10 21h4M12 3a6 6 0 00-3.5 10.9V16h7v-2.1A6 6 0 0012 3z"/></svg>Ideas<span class="count" id="n-ideas"></span></button>
       <button data-view="library" aria-current="false"><svg viewBox="0 0 24 24"><path d="M4 5h5v14H4zM9 5h5v14H9zM14 6l5-1 2 13-5 1z"/></svg>Library<span class="count" id="n-library"></span></button>
       <button data-view="trading" aria-current="false"><svg viewBox="0 0 24 24"><path d="M9 7H6a3 3 0 000 6h3M15 7h3a3 3 0 010 6h-3M8 10h8"/></svg>Connections<span class="count" id="n-trading"></span></button>
       <button data-view="profile" aria-current="false"><svg viewBox="0 0 24 24"><path d="M12 3l2.5 5.5L20 9l-4 4 1 6-5-2.6L7 19l1-6-4-4 5.5-.5z"/></svg>Your profile<span class="count" id="n-profile"></span></button>
@@ -757,15 +750,6 @@ td.wrap{white-space:normal}
   <section class="col" id="library" aria-label="Indicators and concepts"></section>
 </main>
 
-<main class="shell" id="v-active" hidden>
-  <aside class="col col-watch" id="watch" aria-label="Active strategies"></aside>
-  <section class="col col-detail" id="detail"></section>
-  <aside class="col col-side" id="side" aria-label="Signal feed"></aside>
-</main>
-<main class="shell" id="v-ideas" hidden>
-  <aside class="col col-watch" id="idea-list" aria-label="Trading ideas"></aside>
-  <section class="col col-detail" id="idea-detail"></section>
-</main>
 
 <main class="shell" id="v-trading" hidden>
   <section class="col" id="trading-col" aria-label="Trading"><div class="tpage">
@@ -820,36 +804,12 @@ function fmtFeedTime(ts){ const d = new Date(ts), n = new Date(); return d.toDat
 const now = () => Date.now() + S.offset;
 const human = k => String(k).replace(/_/g, " ").replace(/^./, c => c.toUpperCase());
 const TF_WORD = {m: "minute", h: "hour", d: "day", w: "week"};
-function tfLong(tf){ const m = /^(\d+)([mhdw])$/.exec(tf || ""); return m ? `${m[1]}-${TF_WORD[m[2]]} candles` : esc(tf || ""); }
-const EXIT_WORD = {signal: "Strategy exit", stop: "Stop hit", target: "Target hit", stop_gap: "Stop hit (price gapped)"};
+/* Restored. The pass that deleted the code behind the removed screens cut through these
+   too: they sit between functions, and "the next line that is only a brace" is not where a
+   function ends when it contains an object literal. */
 const actWord = a => a === "long" ? "LONG" : a === "short" ? "SHORT" : a === "flat" ? "EXIT" : "";
 const actCls = a => a === "long" ? "up" : a === "short" ? "down" : "";
 const sideHTML = s => `<span class="${s === "short" ? "down" : "up"}">${s === "short" ? "Short" : "Long"}</span>`;
-
-const TIPS = {
-  ret: "Total gain or loss if you had followed every trade with $10,000, before fees and slippage.",
-  oos: "Results on the most recent 30% of the data. The strategy's settings were never tuned on this part, so it is the more honest test.",
-  dd: "The largest peak-to-bottom drop in account value along the way. Smaller is easier to live with.",
-  win: "Share of closed trades that made money.",
-  trades: "Number of completed trades in the test period.",
-  pf: "Money made on winning trades divided by money lost on losing trades. Above 1 means winners outweighed losers.",
-  avgr: "Average result per trade, measured in multiples of the amount risked. +1.0R means the average trade made as much as it put at risk.",
-  sharpe: "Sharpe ratio: return relative to how bumpy the ride was. Above 1 is generally considered good.",
-  pos: "Where the strategy stands if you had followed all of its signals. This is simulated, not a real order.",
-  sig: "The strategy's decision on the most recently closed candle.",
-  cd: "Strategies only decide when a candle closes. This is the time left on the current one.",
-};
-
-try { const d = JSON.parse(sessionStorage.getItem("opentradingagents.dtab") || "{}"); if (d && typeof d === "object") S.dtab = d; } catch (e){ /* tabs start on Signal history */ }
-document.addEventListener("click", e => {
-  const t = e.target.closest && e.target.closest("[data-dt]");
-  if (!t || !S.sel) return;
-  S.dtab[S.sel] = t.dataset.dt;
-  try { sessionStorage.setItem("opentradingagents.dtab", JSON.stringify(S.dtab)); } catch (e2){ /* remembered for this page load only */ }
-  paint();
-});
-
-/* ── info tip: one small "i" after a label; the text shows on hover, keyboard focus or tap ── */
 const itip = text => text ? `<button type="button" class="itip" aria-label="More information" aria-expanded="false" data-tip="${esc(text)}"></button>` : "";
 const TIP = {el: null, pinned: false};
 function showTip(el, pinned){
@@ -894,17 +854,6 @@ function upnl(it){
   if (!isNum(it.price) || !isNum(t.entry) || !t.entry) return isNum(t.unrealized_pct) ? t.unrealized_pct : null;
   return (t.side === "short" ? (t.entry - it.price) : (it.price - t.entry)) / t.entry * 100;
 }
-function stateHTML(it){
-  const s = String(it.state || "");
-  const l = s.toLowerCase();
-  if (l.includes("signal")){
-    const c = l.includes("long") ? "long" : l.includes("short") ? "short" : "exit";
-    return `<span class="st ${c}"><i></i>${esc(s)}</span>`;
-  }
-  if (l.startsWith("in ")) return `<span class="st hold ${l.includes("short") ? "short" : "long"}"><i></i>${l.includes("short") ? "In short" : "In long"}</span>`;
-  if (l === "loading") return `<span class="st idle">Loading…</span>`;
-  return `<span class="st idle">${esc(s || "Waiting")}</span>`;
-}
 
 /* ── render plumbing ────────────────────── */
 function setHTML(el, html){ if (el._h === html) return false; el.innerHTML = html; el._h = html; return true; }
@@ -915,24 +864,19 @@ function paint(){
   if (TIP.el && !TIP.el.isConnected) setTimeout(() => { if (TIP.el && !TIP.el.isConnected) hideTip(true); }, 0);
   normalize();
   document.querySelectorAll(".nav button").forEach(b => b.setAttribute("aria-current", String(b.dataset.view === S.view)));
-  const TITLES = {desk: "Desk", active: "Signals", ideas: "Ideas", library: "Library",
-                  trading: "Connections", profile: "Your profile"};
+  const TITLES = {desk: "Desk", library: "Library", trading: "Connections",
+                  profile: "Your profile"};
   const title = $("#pageTitle");
   if (title) title.textContent = TITLES[S.view] || "Desk";
-  $("#n-active").textContent = active().length ? active().length : "";
-  $("#n-ideas").textContent = S.ideas ? S.ideas.length : "";
+  $("#n-library").textContent = "";
   $("#v-desk").hidden = S.view !== "desk";
   if (S.view === "desk") paintDesk();
   $("#v-profile").hidden = S.view !== "profile";
   if (S.view === "profile") paintProfile();
   $("#v-library").hidden = S.view !== "library";
   if (S.view === "library") paintLibrary();
-  $("#v-active").hidden = S.view !== "active";
-  $("#v-ideas").hidden = S.view !== "ideas";
   $("#v-trading").hidden = S.view !== "trading";
   if (S.view === "trading") paintTrading();
-  else if (S.view === "ideas") paintIdeas();
-  else { paintWatch(); paintDetail(); paintSide(); }
   paintBar();
   paintLive(); paintClock(); applyFlash();
 }
@@ -943,130 +887,9 @@ function normalize(){
 }
 
 /* ── active: watchlist ──────────────────── */
-function paintWatch(){
-  const list = active(), el = $("#watch");
-  const sh = $("#v-active");
-  sh.classList.toggle("is-empty", !list.length && !S.pending);
-  sh.classList.toggle("has-log", sigLog().length > 0);
-  el.hidden = !list.length && !S.pending;
-  const inTrade = list.filter(a => a.open_trade).length;
-
-  // one group per strategy: a strategy runs on several markets at once, and each market
-  // is its own position, so the markets belong under the strategy, not beside it
-  const groups = [];
-  list.forEach(a => {
-    let g = groups.find(x => x.strategy === a.strategy);
-    if (!g) groups.push(g = {strategy: a.strategy, timeframe: null, rows: []});
-    g.timeframe = g.timeframe || a.timeframe;   // a card still loading has none yet
-    g.rows.push(a);
-  });
-
-  setHTML(el, `<div class="colhead"><span>Active</span><span class="aux">${list.length} watched live${inTrade ? ` · ${inTrade} in a trade` : ""}</span></div>` +
-    groups.map(g => {
-      const open = g.rows.filter(a => a.open_trade).length;
-      const modes = [...new Set(g.rows.map(a => (a.trade && a.trade.connection && a.trade.mode) || "off"))].filter(m => m !== "off");
-      const anyLive = g.rows.some(a => (a.trade || {}).mode === "auto" && isLive(connBy(a.trade.connection)));
-      const anyAi = g.rows.some(a => (a.trade || {}).ai_filter);
-      const tag = modes.length
-        ? `<span class="tag ${modes.includes("auto") && anyLive ? "live" : ""}" title="${modes.includes("auto") ? "Places orders automatically" : "Asks you before each order"}${anyAi ? ". Entries are reviewed by the AI filter first" : ""}">${modes.includes("auto") ? "AUTO" : "ASK"}${anyAi ? "·AI" : ""}</span>`
-        : "";
-      const head = `<div class="ghead"><span class="gname ell">${esc(g.strategy)}</span>${tag}
-        <span class="gaux">${g.rows.length} market${g.rows.length === 1 ? "" : "s"}${open ? ` · ${open} in a trade` : ""}${g.timeframe ? " · " + esc(g.timeframe) : ""}</span></div>`;
-      return head + g.rows.map(a => {
-        const id = esc(a.id);
-        const right = a.open_trade ? `${stateHTML(a)} <span data-live="${id}" data-f="upnl"></span>` : stateHTML(a);
-        return `<button class="row in-group" data-id="${id}" aria-selected="${a.id === S.sel}">
-          <span class="sym">${esc(a.symbol)}</span><span class="px" data-live="${id}" data-f="price"></span>
-          <span class="r">${right}</span>
-        </button>`;
-      }).join("");
-    }).join(""));
-}
 
 /* ── active: detail ─────────────────────── */
-function paintDetail(){
-  const el = $("#detail"), it = byId(S.sel);
-  let html;
-  if (!active().length && !S.pending) html = emptyHTML();
-  else if (!it) html = `<button class="back" data-act="back">‹ Active</button><div class="dhead"><div><h2>${esc((S.sel || "").split(":")[1] || "")}</h2><div class="who">Starting live tracking…</div></div></div><div class="loading"><div class="bar"><b></b></div></div>`;
-  else html = detailHTML(it);
-  const key = S.sel || "";
-  if (setHTML(el, html) && el._k !== key){ el.scrollTop = 0; }
-  el._k = key;
-}
-function detailHTML(it){
-  const id = esc(it.id), sg = it.signal || {}, ot = it.open_trade;
-  const act = actWord(sg.action);
-  const levels = [isNum(sg.stop) ? `Stop ${fmtP(sg.stop)}` : "", isNum(sg.target) ? `Target ${fmtP(sg.target)}` : ""].filter(Boolean).join(" · ");
-  const sigV = act ? `<span class="${actCls(sg.action)}">${act === "EXIT" ? "Exit" : act === "LONG" ? "Go long" : "Go short"}</span>` : `<span class="mut">No action</span>`;
-  const log = sigLog().filter(s => s.strategy === it.strategy && s.symbol === it.symbol);
-  const head = `<button class="back" data-act="back">‹ Active</button>
-    <div class="dhead"><div style="min-width:0">
-      <h2>${esc(it.symbol)}</h2>
-      <div class="who">${esc(it.strategy)} · ${tfLong(it.timeframe)}${it.data ? ` · prices from ${esc(it.data)}` : ""}</div>
-      ${it.data_warning ? `<div class="hint warn">${esc(it.data_warning)}</div>` : ""}
-    </div><div class="acts"><button class="btn" data-act="stopwatch" data-strategy="${esc(it.strategy)}" data-symbol="${esc(it.symbol)}" ${S.busy === it.id ? "disabled" : ""} title="Stop watching this strategy on this market. Ask Claude to start it again.">${S.busy === it.id ? "Stopping…" : "Stop watching"}</button></div></div>`;
-  const live = `<div class="grid live">
-    <div><div class="k">Last price</div><div class="v big" data-live="${id}" data-f="price"></div><div class="s" data-live="${id}" data-f="ohlc"></div></div>
-    <div><div class="k">Candle closes in${itip(`${TIPS.cd}`)}</div><div class="v big" data-cd="${id}"></div><div class="cdbar"><b data-cdbar="${id}"></b></div></div>
-    <div><div class="k">Latest decision${itip(`${TIPS.sig}`)}${it.fresh_signal ? `<span class="new">NEW</span>` : ""}</div><div class="v">${sigV}</div>
-      <div class="s wrap" title="${esc(sg.reason)}">${esc(sg.reason || (it.state === "Loading" ? "Loading history" : ""))}${levels ? `${sg.reason ? " · " : ""}${levels}` : ""}</div></div>
-    <div><div class="k">Simulated position${itip(`${TIPS.pos}`)}</div>
-      ${positionHTML(it, id)}</div>
-  </div>`;
-  // one tab group under the Trading block; the choice is remembered per item for the session
-  const tr = it.trade || {}, reviews = (aiFilter().recent || []).filter(r => r.strategy === it.strategy && r.symbol === it.symbol);
-  const nAi = Math.max((it.ai && it.ai.reviews) || 0, reviews.length), hasAi = !!tr.ai_filter || nAi > 0;
-  const tabs = [["history", "Signal history", log.length]]; if (hasAi) tabs.push(["ai", "AI filter", nAi]); tabs.push(["about", "About", null]);
-  const tab = tabs.some(t => t[0] === S.dtab[it.id]) ? S.dtab[it.id] : "history";
-  const seen = S.dseen[it.id] = S.dseen[it.id] || {history: log.length, ai: nAi};
-  seen[tab] = tab === "ai" ? nAi : log.length;                                  // what is on screen counts as seen
-  const fresh = k => k !== tab && ((k === "history" && log.length > seen.history) || (k === "ai" && nAi > seen.ai));
-  let pane;
-  if (tab === "ai") pane = `<div style="height:12px"></div>${aiStatsHTML(it.ai)}${aiRecentHTML(reviews.slice(0, 8), false)}`;
-  else if (tab === "about"){
-    const ps = Object.entries(it.params || {});
-    pane = `${it.description ? `<p class="note">${esc(it.description)}</p>` : ""}
-      ${ps.length ? `<dl class="kv" ${it.description ? 'style="padding-top:0"' : ""}>${ps.map(([k, v]) => `<dt>${esc(human(k))}</dt><dd>${esc(typeof v === "object" ? JSON.stringify(v) : v)}</dd>`).join("")}</dl>` : ""}
-`;
-  } else pane = log.length ? `<div class="tw"><table><thead><tr><th>Time</th><th>Signal</th><th class="num">Price</th><th class="num">Stop</th><th class="num">Target</th><th>Why</th></tr></thead><tbody>${
-      log.map(s => `<tr data-sig="${esc(sigKey(s))}"><td>${fmtDT(s.logged_at ? s.logged_at * 1000 : s.bar_ts)}</td><td><span class="h"><b class="${actCls(s.action)}">${actWord(s.action)}</b></span></td><td class="num">${fmtP(s.price)}</td><td class="num">${fmtP(s.stop)}</td><td class="num">${fmtP(s.target)}</td><td class="mut why">${esc(s.reason)}</td></tr>`).join("")
-    }</tbody></table></div>` : `<p class="note">No signals yet.</p>`;
-  const group = `<div class="tabs dtabs" role="tablist">${tabs.map(([k, l, n]) => `<button role="tab" data-dt="${k}" aria-selected="${k === tab}">${l}${n != null ? `<span class="n">${n}</span>` : ""}${fresh(k) ? `<i class="dot" title="New since you last looked"></i>` : ""}</button>`).join("")}</div>${pane}`;
-  return head + live + tradeCtlHTML(it) + group + `<div class="pad-b"></div>`;
-}
 function tradeSig(t){ return t ? `${t.side}|${t.entry}|${t.entry_ts}|${t.just_entered ? 1 : 0}` : ""; }
-function pendingText(it){
-  // "pending" covers the moment between a candle close and the first price of the next candle, before the fill is known
-  const pd = it.pending, ot = it.open_trade;
-  if (!pd || typeof pd !== "object") return "";
-  if (pd.kind === "exit") return ot ? "Exiting at the next candle open" : "";
-  if (pd.kind === "entry") return ot && ot.side === pd.side ? "" : `Entering ${pd.side === "short" ? "SHORT" : "LONG"} at the next candle open`;
-  return "";
-}
-function positionHTML(it, id){
-  const ot = it.open_trade, lx = it.last_exit, pend = pendingText(it);
-  let v, s, title = "";
-  if (ot){
-    v = `${sideHTML(ot.side)} <span data-live="${id}" data-f="upnl"></span>`;
-    if (pend){ title = `${pend}. ${ot.side === "short" ? "Short" : "Long"} from ${fmtP(ot.entry)}.`; s = `<span class="pend">${pend}</span> · from ${fmtP(ot.entry)}`; }
-    else if (ot.just_entered){ s = `from ${fmtP(ot.entry)} · Entered at this candle's open (simulated)`; title = "The strategy signalled on the last closed candle. The simulated entry is filled at the opening price of the current candle."; }
-    else s = `from ${fmtP(ot.entry)} · ${fmtDT(ot.entry_ts)}`;
-  } else {
-    v = `<span class="mut">Not in a trade</span>`;
-    if (pend){ s = `<span class="pend">${pend}</span>`; title = `${pend}. The entry price is known once the next candle starts.`; }
-    else if (lx && isNum(lx.exit)){ s = `Last trade closed at ${fmtP(lx.exit)}${isNum(lx.pnl_pct) ? ` (${pctHTML(lx.pnl_pct)})` : ""}`; title = `${lx.side === "short" ? "Short" : "Long"} from ${fmtP(lx.entry)}, closed at ${fmtP(lx.exit)}${isNum(lx.exit_ts) ? " on " + fmtDT(lx.exit_ts) : ""} (simulated).`; }
-    else s = "Waiting for the next entry";
-  }
-  return `<div class="v">${v}</div><div class="s"${title ? ` title="${esc(title)}"` : ""}>${s}</div>`;
-}
-function emptyHTML(){
-  return `<div class="empty">
-    <h2>Nothing is being watched yet</h2>
-    <p>Ask Claude for a trading idea to run, and it will appear here the moment it is watching.</p>
-    <p class="note">Try: <b>"what trading ideas do you have?"</b> or <b>"run supertrend on BTC, ETH and SOL"</b>.</p>
-  </div>`;
-}
 
 /* ── active: signal feed + account ──────── */
 // The feed renders in two places now - the rail here and a card on the Desk - so it is one
@@ -1098,12 +921,6 @@ function feedHTML(limit){
   }).join("") : "";
 }
 
-function paintSide(){
-  const el = $("#side"), log = sigLog(), has = active().length > 0;
-  el.hidden = !has && !log.length && !S.pending;
-  const feed = feedHTML(100) || `<p class="quiet">No signals yet.</p>`;
-  setHTML(el, `<div class="colhead"><span>Signal feed</span></div>${feed}`);
-}
 
 /* ── live paint (no re-render) ──────────── */
 function paintLive(only, prev){
@@ -1191,8 +1008,7 @@ function writeHash(){
           : S.view === "library" ? `#library/${L.kind}${L.item && L.item.slug ? "/" + encodeURIComponent(L.item.slug) : ""}`
           : S.view === "profile" ? "#profile"
           : S.view === "trading" ? `#trading${T.sub && T.sub !== "overview" ? "/" + T.sub : ""}`
-          : S.view === "ideas" ? `#ideas${S.idea ? "/" + encodeURIComponent(S.idea) : ""}`
-          : `#active${S.sel ? "/" + encodeURIComponent(S.sel) : ""}`;
+          : "#desk";
   if (location.hash !== h) history.replaceState(null, "", h);
 }
 function readHash(){
@@ -1200,16 +1016,9 @@ function readHash(){
   if (parts[0] === "desk"){ S.view = "desk"; if (parts[1]) D.step = Math.max(0, Math.min(3, +parts[1] || 0)); }
   else if (parts[0] === "profile"){ S.view = "profile"; }
   else if (parts[0] === "library"){ S.view = "library"; if (parts[1]){ L.kind = parts[1] === "concepts" ? "concepts" : "indicators"; if (parts[2]) libOpen(parts[2]); } }
-  else if (parts[0] === "ideas"){ S.view = "ideas"; if (parts[1]){ S.idea = parts[1]; setPane("detail"); } }
   else if (parts[0] === "trading"){ S.view = "trading"; T.sub = parts[1] || "overview"; }
-  else if (parts[0] === "active"){ S.view = "active"; if (parts[1]){ S.sel = parts[1]; setPane("detail"); } }
+
 }
-document.addEventListener("input", e => {
-  if (!e.target.matches("[data-iq]")) return;
-  S.ideaQ = e.target.value; S.idea = null;
-  paintIdeas(); writeHash();
-  const el = $("#idea-q"); if (el){ el.value = S.ideaQ; el.focus(); }
-});
 addEventListener("hashchange", () => { readHash(); render(); });
 
 document.addEventListener("click", e => {
@@ -1218,7 +1027,7 @@ document.addEventListener("click", e => {
   const act = t.dataset.act;
   if (t.dataset.sigopen !== undefined){
     S.sigOpen = S.sigOpen === t.dataset.sigopen ? null : t.dataset.sigopen;
-    if (S.view === "desk") paintDesk(true); else paintSide();
+    paintDesk(true);
     return;
   }
   if (t.dataset.view){ S.view = t.dataset.view; setPane("list"); }
@@ -1408,62 +1217,7 @@ async function loadIdeas(){
   catch (e){ /* the empty state explains it */ }
   S.ideasBusy = false; paint();
 }
-function ideaTags(){
-  const c = new Map();
-  (S.ideas || []).forEach(i => (i.tags || []).forEach(x => { if (x !== "idea") c.set(x, (c.get(x) || 0) + 1); }));
-  return [...c.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 8);
-}
-function ideaList(){
-  const q = S.ideaQ.trim().toLowerCase();
-  return (S.ideas || []).filter(i =>
-    (!S.ideaTag || (i.tags || []).includes(S.ideaTag)) &&
-    (!q || i.name.includes(q) || (i.description || "").toLowerCase().includes(q)));
-}
 // the prose is written by hand in strategy.md: headings, bold labels, paragraphs
-function proseHTML(body){
-  return body.split(/\n{2,}/).map(block => {
-    const b = block.trim();
-    if (!b) return "";
-    if (b.startsWith("# ")) return "";                       // the title is the page heading
-    const html = esc(b).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/\n/g, " ");
-    return `<p>${html}</p>`;
-  }).join("");
-}
-function paintIdeas(){
-  if (!S.ideas){ loadIdeas();
-    setHTML($("#idea-list"), `<div class="colhead"><span>Ideas</span></div><p class="note">Loading…</p>`);
-    setHTML($("#idea-detail"), ""); return; }
-  const list = ideaList();
-  const tags = ideaTags();
-  setHTML($("#idea-list"),
-    `<div class="colhead"><span>Ideas</span><span class="aux">${list.length} of ${S.ideas.length}</span></div>
-     <div class="ifilter">
-       <input class="in" id="idea-q" data-iq placeholder="Search ideas" autocomplete="off" spellcheck="false">
-       <div class="itags"><button data-itag="" aria-pressed="${!S.ideaTag}">all</button>${
-         tags.map(([x, n]) => `<button data-itag="${esc(x)}" aria-pressed="${S.ideaTag === x}">${esc(x)}<span class="mut"> ${n}</span></button>`).join("")}</div>
-     </div>` +
-    (list.length ? list.map(i => `<button class="row irow" data-idea="${esc(i.name)}" aria-selected="${i.name === S.idea}">
-        <span class="sym">${esc(i.name)}</span><span class="px mut">${esc(i.timeframe)}</span>
-        <span class="sub"><span class="ell">${esc(i.description)}</span></span>
-      </button>`).join("")
-      : `<p class="note">No idea matches that.</p>`));
-
-  const i = S.ideas.find(x => x.name === S.idea) || list[0];
-  if (!i){ setHTML($("#idea-detail"), ""); return; }
-  const mk = (i.markets || []).join(", ");
-  const say = i.built ? `Run ${i.name} on ${(i.markets || ["BTCUSDT"])[0]}`
-                      : `Build ${i.name} and run it on ${(i.markets || ["BTCUSDT"])[0]}`;
-  setHTML($("#idea-detail"), `
-    <button class="back" data-act="back">‹ Ideas</button>
-    <div class="dhead"><div style="min-width:0"><h2>${esc(i.name)}</h2>
-      <div class="who">${tfLong(i.timeframe)} · ${esc(mk)}${i.data ? " · prices from " + esc(i.data) : ""}${
-        i.built ? "" : " · not written yet"}</div></div></div>
-    <div class="prose">${proseHTML(i.body || "")}</div>
-    <div class="sec"><h3>To run it</h3></div>
-    <div class="askbox"><p>Ask Claude:</p><code>${esc(say)}</code>
-      <p class="note">Claude writes the strategy, backtests it with fees included, and puts it
-      on the Active tab. Nothing here places an order.</p></div>`);
-}
 
 /* ── trading ────────────────────────────── */
 const T = {
@@ -1622,38 +1376,6 @@ function askStopWatching(strategy, symbol){
 }
 
 /* per-strategy trading control (Active detail) */
-function positionCells(p){
-  const k = esc(posKey(p)), c = connBy(p.connection);
-  return `<div><div class="k">Open position</div><div class="v">${sideHTML(p.side)} ${fmtQty(p.qty)}</div><div class="s">${esc(c ? exName(c) : p.connection || "")} ${netTag(c)}</div></div>
-    <div><div class="k">Entry price</div><div class="v">${fmtP(p.entry)}</div><div class="s">${isNum(p.opened_at) ? "opened " + fmtDT(tsMs(p.opened_at)) : "&nbsp;"}</div></div>
-    <div><div class="k">Unrealized profit / loss${itip(`Profit or loss if the position were closed now, as reported by the exchange. Refreshed about every 15 seconds.`)}</div><div class="v"><span data-pl="${k}" data-f="pnl"></span></div><div class="s">&nbsp;</div></div>
-    <div><div class="k">Liquidation price${itip(`If the price reaches this level the exchange closes the position and the margin set aside for it is lost.`)}</div><div class="v"><span data-pl="${k}" data-f="liq"></span></div><div class="s">Stop ${fmtP(p.stop)} · Target ${fmtP(p.target)}</div></div>`;
-}
-function tradeCtlHTML(it){
-  const tr = it.trade || {}, mode = tr.mode || "off", cs = conns(), c = connBy(tr.connection), busy = T.setBusy === it.id, err = T.setErr[it.id], id = esc(it.id);
-  const pos = positions().filter(p => p.strategy === it.strategy && p.symbol === it.symbol);
-  const kill = !!trading().kill_switch, af = aiFilter(), failTrade = (af.settings || {}).on_failure === "trade";
-  const reviewing = tr.ai_filter && T.reviewing[it.id] > Date.now();
-  let body;
-  const where = c ? `${exName(c)} (${isLive(c) ? "real money" : "testnet"})` : "the exchange";
-  const modeTip = `Off: paused. No new trades are opened. A trade this strategy already has is still closed when it decides to exit.\nAsk me: each signal shows an approval request; the order is placed only when you press Approve.\nAuto: orders are placed on ${where} right away, without asking.`;
-  const aiTip = `Claude reviews every entry signal before it is traded: breaking news, unusually large moves, big upcoming events and the wider market. It answers Approve, Half size or Veto with a one-sentence reason. Exits are never reviewed.\nA review takes about 5–20 seconds and uses roughly $0.02–0.04 of your Claude usage. ${failTrade ? "If Claude cannot answer, the trade goes ahead without a review." : "If Claude cannot answer, the trade is skipped."}`;
-  const status = !c ? "Choose a connection to turn trading on." : mode === "auto" ? `Auto · places orders on ${esc(where)} without asking` : mode === "ask" ? `Ask me · you approve each order on ${esc(where)} first` : "Off · paused: no new trades, still closes an open one";
-  if (!cs.length) body = `<div class="trow"><span class="mut">Signals only.</span><a class="btn" href="#trading/connections">Connect an exchange</a></div>`;
-  else body = `<div class="trow"><label class="lab" for="trsel">Trade on</label>
-        <select class="in" id="trsel" data-trset="${id}" ${busy ? "disabled" : ""}><option value="">Choose a connection</option>${
-          cs.map(x => `<option value="${esc(x.name)}" ${x.name === tr.connection ? "selected" : ""}>${esc(x.name)} · ${esc(exName(x))} · ${isLive(x) ? "LIVE, real money" : "testnet"}</option>`).join("")}</select>
-        <span class="seg" role="group" aria-label="Trading mode">${[["off", "Off"], ["ask", "Ask me"], ["auto", "Auto"]].map(([m, l]) =>
-          `<button data-tr="mode" data-v="${m}" data-k="${id}" aria-pressed="${m === mode}" ${busy || (m !== "off" && !c) ? "disabled" : ""}>${l}</button>`).join("")}</span>
-        ${netTag(c)}${busy ? `<span class="faint">Saving…</span>` : ""}${err ? `<span class="down">${esc(err)}</span>` : ""}</div>
-      <div class="aihint">${status}</div>
-      <div class="trow" style="margin-top:12px"><span class="lab" id="ai-l">AI filter${itip(aiTip)}</span>
-        <button class="sw" role="switch" data-tr="ai" data-k="${id}" aria-checked="${!!tr.ai_filter}" aria-labelledby="ai-l" ${busy || !af.available ? "disabled" : ""}></button>
-        <span class="${tr.ai_filter ? "" : "mut"}">${tr.ai_filter ? "On" : "Off"}</span>${reviewing ? `<span class="faint">Claude is reviewing the latest signal…</span>` : ""}
-        ${!af.available ? `<span class="down">Claude Code was not found on this computer.</span>` : tr.ai_filter && mode === "off" ? `<span class="faint">starts once trading is on</span>` : ""}</div>`;
-  return `<div class="sec"><h3>Trading${cs.length ? itip(modeTip) : ""}</h3><span class="aux">${kill ? `<span class="down">Stopped by the kill switch</span>` : mode === "off" || !c ? "Off" : mode === "auto" ? "Automatic" : "Asks before each order"}</span></div>${body}
-    ${pos.map(p => `<div class="grid meta4 pos4">${positionCells(p)}</div>`).join("")}`;
-}
 /* AI filter */
 const aiFilter = () => trading().ai_filter || {};
 const fmtR = v => isNum(v) ? `${sign(v)}${Math.abs(v).toFixed(1)}R` : DASH;
@@ -2178,9 +1900,8 @@ function stepDescribe(){
             <div class="in"><div class="m">${esc(famWord(t.family))}</div><h4>${esc(t.name)}</h4></div>
           </button>`).join("")}</div>
           <p class="dnote" style="margin-top:12px">Click one to see what it does and the exact
-            sentence to hand Claude. Or read the
-            <button class="dbtn" data-view="ideas" style="padding:2px 7px">${(S.ideas || []).length} ideas</button>
-            that ship with this - each says when it fails, not just when it works.</p>`
+            sentence to hand Claude. The ready-made ideas${(S.ideas || []).length ? ` - all ${S.ideas.length} of them` : ""}
+            are in there too, and each one says when it fails, not just when it works.</p>`
         : `<p class="dnote">Loading the library…</p>`}
       </div>
     </div>
@@ -2418,8 +2139,7 @@ function deskFeed(){
   const feed = feedHTML(12), running = (D.paper || []).length;
   if (!feed && !running) return "";
   return `<div class="dcard" id="deskfeed"><div class="dhead"><h2>What just happened</h2>
-      ${running ? `<span class="dnote">${running} strateg${running === 1 ? "y" : "ies"} watching</span>` : ""}
-      <button class="dbtn" data-view="active">Open one in full</button></div>
+      ${running ? `<span class="dnote">${running} strateg${running === 1 ? "y" : "ies"} watching</span>` : ""}</div>
     ${feed || `<div class="dempty">Nothing yet. A signal appears here the moment a candle
       closes and a strategy decides something - usually within a second of the close.</div>`}
     </div>`;
@@ -2512,24 +2232,56 @@ document.addEventListener("change", async e => {
    actually use the thing and search reaches the tail.                        */
 const L = {kind: "indicators", q: "", family: null, sort: "popular", limit: 36,
            data: null, about: null, item: null, loading: false, qTimer: 0};
+//: Three kinds of thing to build from. Ideas are this repository's own -- whole strategies
+//: in words, each documenting when it fails -- and they come from a different endpoint, so
+//: they are shaped into the same card here rather than pretending to be indicators.
+const LIB_KINDS = [["indicators", "Indicators"], ["concepts", "Concepts"], ["ideas", "Ideas"]];
 
 async function libLoad(){
   L.loading = true; paintLibrary(true);
   try {
     if (!L.about) L.about = await getJSON("/api/library/families");
-    const qs = new URLSearchParams({kind: L.kind, q: L.q, sort: L.sort, limit: L.limit});
-    if (L.family) qs.set("family", L.family);
-    L.data = await getJSON(`/api/library?${qs}`);
+    if (L.kind === "ideas"){
+      L.data = ideaCards();
+    } else {
+      const qs = new URLSearchParams({kind: L.kind, q: L.q, sort: L.sort, limit: L.limit});
+      if (L.family) qs.set("family", L.family);
+      L.data = await getJSON(`/api/library?${qs}`);
+    }
     L.err = null;
   } catch (e){ L.err = e.message; }
   L.loading = false; paintLibrary(true);
 }
 async function libOpen(slug){
+  if (L.kind === "ideas"){
+    const i = (S.ideas || []).find(x => x.name === slug);
+    L.item = i ? {kind: "ideas", slug: i.name, name: i.name, says: i.description,
+                  article: i.body, by: "ships with opentradingagents",
+                  family: (i.tags || [])[0] || "idea", built: i.built,
+                  markets: i.markets, timeframe: i.timeframe}
+               : {error: `no idea called ${slug}`};
+    paintLibrary(true); scrollTo(0, 0);
+    return;
+  }
   L.item = {loading: true}; paintLibrary(true);
   const kind = L.kind;
   try { L.item = {kind, ...await getJSON(`/api/library/item?kind=${encodeURIComponent(kind)}&slug=${encodeURIComponent(slug)}`)}; }
   catch (e){ L.item = {error: e.message}; }
   paintLibrary(true); scrollTo(0, 0);
+}
+
+function ideaCards(){
+  const q = L.q.toLowerCase().trim();
+  let rows = (S.ideas || []).filter(i => !q
+    || i.name.toLowerCase().includes(q) || (i.description || "").toLowerCase().includes(q)
+    || (i.tags || []).some(t => t.toLowerCase().includes(q)));
+  if (L.sort === "name") rows = rows.slice().sort((a, b) => a.name.localeCompare(b.name));
+  return {kind: "ideas", total: rows.length, offset: 0,
+          items: rows.slice(0, L.limit).map(i => ({
+            slug: i.name, name: i.name, family: (i.tags || [])[0] || "idea",
+            says: i.description || "", used_by: null, chart_adds: null,
+            by: "ships with opentradingagents", url: null, image: null,
+            built: i.built, timeframe: i.timeframe, markets: i.markets, body: i.body}))};
 }
 
 function libFamilies(){
@@ -2547,6 +2299,12 @@ const ARROW = `<svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>`
 function libCard(i){
   // an indicator is a picture of a chart; a concept is an idea, and a picture of one would
   // be decoration. So they are different cards, as the design has them.
+  if (L.kind === "ideas") return `<button class="concard" data-libopen="${esc(i.slug)}">
+    <div class="meta" style="font-size:10.5px;font-weight:600;letter-spacing:.07em;text-transform:uppercase;color:var(--ink-3)">
+      ${esc((i.markets || []).join(", "))} · ${esc(i.timeframe || "")}</div>
+    <h3>${esc(i.name)}</h3><p>${esc(i.says || "")}</p>
+    <div class="foot"><span>${i.built ? "ready to run" : "Claude writes it on request"}</span>
+      <span class="lnk">Read ${ARROW}</span></div></button>`;
   if (L.kind === "concepts") return `<button class="concard" data-libopen="${esc(i.slug)}">
     <h3>${esc(i.name)}</h3><p>${esc(i.says || "")}</p>
     <div class="foot"><span>${i.used_by ? `${i.used_by} indicator${i.used_by === 1 ? "" : "s"} use it` : "\u2014"}</span>
@@ -2568,15 +2326,16 @@ function libDetail(){
   const it = L.item;
   if (it.loading) return `<div class="dcard"><div class="dempty">Opening…</div></div>`;
   if (it.error) return `<div class="dcard"><div class="dempty">${esc(it.error)}</div></div>`;
-  const ask = it.kind === "concepts"
-    ? `Build me a strategy that uses ${it.name}.`
+  const ask = it.kind === "ideas" ? `Set up ${it.name} and show me the backtest.`
+    : it.kind === "concepts" ? `Build me a strategy that uses ${it.name}.`
     : `Build me a strategy around ${it.name}.`;
   return `<div class="ldetail">
     <div><button class="dbtn" data-libback="1">← Back to the library</button></div>
     <div class="dcard">
       <div class="dhead"><h2>${esc(it.name)}</h2>
         <span class="dtag">${esc(famWord(it.family))}</span>
-        <a class="dbtn" href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">Open on luxalgo.com ↗</a></div>
+        ${it.url ? `<a class="dbtn" href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">Open on luxalgo.com ↗</a>`
+          : `<span class="dtag">${it.built ? "ready to run" : "Claude writes it on request"}</span>`}</div>
       <div class="dbody">
         <p class="lsay">${esc(it.says || "")}</p>
         ${(it.uses || []).length ? `<p class="dnote" style="margin-top:9px">Built on
@@ -2590,10 +2349,10 @@ function libDetail(){
       </div>
       ${it.article ? `<div class="dbody" style="border-top:1px solid var(--line)">
         <div class="art">${mdHTML(it.article)}</div></div>` : ""}
-      <div class="dbody" style="border-top:1px solid var(--line)"><p class="dnote">
+      ${it.url ? `<div class="dbody" style="border-top:1px solid var(--line)"><p class="dnote">
         ${esc(it.name)} and the text above are the work of ${esc(it.by)}, shown here with
         attribution. ${it.code ? `The code is ${esc(it.code_licence)}.` : ""}
-        See library/LICENSE - that part of the repository is not under its Apache licence.</p></div>
+        See library/LICENSE - that part of the repository is not under its Apache licence.</p></div>` : ""}
     </div></div>`;
 }
 
@@ -2646,9 +2405,8 @@ function paintLibrary(force){
         <input id="libq" type="search" value="${esc(L.q)}" autocomplete="off"
           placeholder="Search the library - liquidity sweep, RSI divergence, supertrend…"></label></div>
       <div class="libfilters">
-        <div class="seg" id="libkind">
-          <button data-libkind="indicators" aria-pressed="${L.kind === "indicators"}">Indicators</button>
-          <button data-libkind="concepts" aria-pressed="${L.kind === "concepts"}">Concepts</button></div>
+        <div class="lseg" id="libkind">${LIB_KINDS.map(([k, label]) =>
+          `<button data-libkind="${k}" aria-pressed="${L.kind === k}">${label}</button>`).join("")}</div>
         ${L.kind === "indicators" ? `<span class="segdiv"></span>` : ""}
         ${libFamilies()}
       </div>
@@ -2656,7 +2414,7 @@ function paintLibrary(force){
         <span class="eyebrow">${L.err ? "could not load" : L.loading ? "loading" :
           `${total.toLocaleString("en-US")} ${L.kind}${L.q ? ` matching "${esc(L.q)}"` : ""}`}</span>
         <i></i>
-        <div class="seg sm">
+        <div class="lseg sm">
           <button data-libsort="popular" aria-pressed="${L.sort === "popular"}">Most used</button>
           <button data-libsort="newest" aria-pressed="${L.sort === "newest"}">Newest</button>
           <button data-libsort="name" aria-pressed="${L.sort === "name"}">A–Z</button></div></div>
@@ -2835,6 +2593,9 @@ document.addEventListener("change", e => {
 readHash();
 paintAlerts();
 loadState();
+// The repository's own ideas: step 1 counts them and the Library lists them, so they are
+// fetched once at startup. The view that used to ask for them is gone.
+loadIdeas();
 connect();
 setInterval(paintClock, 1000);
 setInterval(loadState, 60000);
