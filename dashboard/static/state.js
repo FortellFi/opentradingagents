@@ -1,5 +1,5 @@
 /** Page state, the API doors, and the accessors over the last /api/state. */
-import {$, DASH, MINUS, fmtPct, isNum, sign} from "./util.js";
+import {$, DASH, MINUS, cls, esc, fmtPct, isNum, sign} from "./util.js";
 import {paintDesk} from "./desk.js";
 import {applyFlash, paintClock, paintLive} from "./feed.js";
 import {paintLibrary} from "./library.js";
