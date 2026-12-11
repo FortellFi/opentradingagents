@@ -246,9 +246,9 @@ def test_approval_after_adverse_move_resizes_and_opens(t):
     """You approved and used to get nothing. Now the trade is re-sized on the price now and opened."""
     a = t.handle_signal(sig(), {"connection": "test", "mode": "ask"}, RISK)
     assert a["status"] == "pending"
-    fake.BOOK["prices"]["BTCUSDT"] = 59_600.0        # 400 against a long = 67% of the 600 stop distance
+    fake.BOOK["prices"]["BTCUSDT"] = 59_760.0        # 240 against a long = 40% of the 600 stop distance (under the 0.5 bound)
     ev = t.decide(a["id"], True)
-    assert ev["event"] == "opened" and ev["entry"] == 59_600.0
+    assert ev["event"] == "opened" and ev["entry"] == 59_760.0
     risk_now = abs(ev["entry"] - ev["stop"]) * ev["qty"]
     assert risk_now <= t.cfg["limits"]["max_risk_per_trade_usd"] + 1e-6
     assert "test:BTCUSDT" in t.positions()
@@ -294,14 +294,60 @@ def test_the_chase_bound_is_configurable(t):
 
 
 def test_resizing_keeps_risk_and_notional_within_limits(t):
-    """A sharp adverse move leaves a tiny stop distance, which would mean a huge qty. The
-    per-trade risk cap and the notional cap both hold, and auto re-prices at signal time too."""
-    fake.BOOK["prices"]["BTCUSDT"] = 59_500.0            # stop distance now only 100
+    """An adverse move shrinks the stop distance, which would mean a larger qty. The per-trade
+    risk cap and the notional cap both hold, and auto re-prices at signal time too."""
+    fake.BOOK["prices"]["BTCUSDT"] = 59_760.0            # 40% of the way to the stop (under the 0.5 bound)
     ev = t.handle_signal(sig(), {"connection": "test", "mode": "auto"}, RISK)
-    assert ev["event"] == "opened" and ev["entry"] == 59_500.0
+    assert ev["event"] == "opened" and ev["entry"] == 59_760.0
     risk_now = abs(ev["entry"] - ev["stop"]) * ev["qty"]
     assert risk_now <= t.cfg["limits"]["max_risk_per_trade_usd"] + 1e-6
     assert ev["qty"] * ev["entry"] <= t.cfg["limits"]["max_notional_usd"] * 1.0001
+
+
+def test_adverse_reprice_never_grows_the_approved_qty(t):
+    """Fail closed: an adverse move shrinks the stop distance, which would otherwise grow the
+    re-sized qty past what the user saw and approved. Risk may fall; the size never rises."""
+    t.cfg["limits"]["max_notional_usd"] = 200_000           # take notional out of the way
+    fake.BOOK["balance"] = 1_000_000                        # free margin not the binding cap: risk governs sizing
+    a = t.handle_signal(sig(stop=59_900.0, target=60_200.0), {"connection": "test", "mode": "ask"}, RISK)
+    approved_qty = a["order"]["qty"]
+    assert approved_qty == pytest.approx(1.0)              # risk $100 / $100 stop distance
+    fake.BOOK["prices"]["BTCUSDT"] = 59_960.0              # 40 against = 40% of the 100 stop distance
+    ev = t.decide(a["id"], True)
+    assert ev["event"] == "opened"
+    assert ev["qty"] <= approved_qty + 1e-9               # re-sized DOWN or equal, never up
+    assert ev["qty"] == pytest.approx(approved_qty)       # held at the approved size
+    risk_now = abs(ev["entry"] - ev["stop"]) * ev["qty"]
+    assert risk_now < t.cfg["limits"]["max_risk_per_trade_usd"]   # risk actually fell
+
+
+def test_approval_refused_when_price_moved_most_of_the_way_to_the_stop(t):
+    a = t.handle_signal(sig(), {"connection": "test", "mode": "ask"}, RISK)
+    fake.BOOK["prices"]["BTCUSDT"] = 59_600.0             # 400 against = 67% of the 600 stop distance > 0.5
+    ev = t.decide(a["id"], True)
+    assert ev["event"] == "skipped" and "most of the way to the stop" in ev["reason"]
+    assert t.positions() == {}
+
+
+def test_the_adverse_bound_is_configurable(t):
+    t.cfg["execution"]["max_adverse_drift"] = 0.25        # a quarter of the stop distance
+    a = t.handle_signal(sig(), {"connection": "test", "mode": "ask"}, RISK)
+    fake.BOOK["prices"]["BTCUSDT"] = 59_760.0             # 240 against = 40% of stop > 25%
+    ev = t.decide(a["id"], True)
+    assert ev["event"] == "skipped" and "most of the way to the stop" in ev["reason"]
+
+
+def test_approval_quote_caps_qty_and_flags_an_adverse_refusal(t):
+    t.cfg["limits"]["max_notional_usd"] = 200_000
+    fake.BOOK["balance"] = 1_000_000
+    a = t.handle_signal(sig(stop=59_900.0, target=60_200.0), {"connection": "test", "mode": "ask"}, RISK)
+    fake.BOOK["prices"]["BTCUSDT"] = 59_960.0             # 40% toward the stop: re-size would grow qty, so it is capped
+    q = t.approval_quote(a)
+    assert q["qty"] == pytest.approx(a["order"]["qty"]) and q["capped"] is True
+    assert q["invalid"] is None
+    fake.BOOK["prices"]["BTCUSDT"] = 59_920.0             # 80% toward the 100-wide stop: past the adverse bound, not yet the stop
+    q2 = t.approval_quote(a)
+    assert q2["invalid"] and "most of the way to the stop" in q2["invalid"]
 
 
 def test_approval_quote_reports_drift_and_the_fresh_size(t):

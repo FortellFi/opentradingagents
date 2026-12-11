@@ -55,10 +55,12 @@ DEFAULT_CONFIG = {
         "max_slippage_pct": 0.2,
         # Polled venues (Fortell etc.) deliver 1m signals late, so by the time an entry is placed
         # (e.g. after your approval) price has moved. We do NOT drop the trade: we re-size at the
-        # current price so the risk stays within your per-trade limit, then place it. The only
-        # favourable-move guard is this chase bound: refuse if price has already run MORE than this
-        # fraction of the original stop distance our way since the signal (1.0 = one stop distance),
-        # because entering that far into the move would be chasing.
+        # current price so the risk stays within your per-trade limit, then place it. The size is
+        # never raised above what was sized / approved (an adverse move may only shrink it).
+        # Two bounds, measured in fractions of the original stop distance, decide when to refuse:
+        # how far price may move TOWARD the stop (adverse) before the setup is too far gone to enter,
+        "max_adverse_drift": 0.5,
+        # and how far it may run OUR WAY (favourable) before entering now would be chasing.
         "max_favourable_drift": 1.0,
         # If nothing fills within max_slippage_pct, try again this many more times with a fresh
         # price (re-checking the setup is still valid each time) before giving up.

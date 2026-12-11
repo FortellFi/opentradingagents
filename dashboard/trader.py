@@ -186,21 +186,30 @@ class Trader:
             problems = risk.check(order, self._ctx(settings["connection"]), self.cfg)
             if problems:
                 return self._reject(sig, settings, problems)
-            # entries are placed one at a time, each sized on fresh price and free margin
-            return self._place(sig, settings, strategy_risk, settings["mode"])
+            # entries are placed one at a time, each sized on fresh price and free margin. The
+            # signal-time qty is the ceiling: a later adverse re-price may lower the size, never
+            # raise it past what was sized (and, in ask, approved) here.
+            return self._place(sig, settings, strategy_risk, settings["mode"], cap_qty=order["qty"])
 
-    def _place(self, sig: Dict, settings: Dict, strategy_risk: Dict, mode: str) -> Dict:
+    def _place(self, sig: Dict, settings: Dict, strategy_risk: Dict, mode: str,
+               cap_qty: Optional[float] = None) -> Dict:
         """Re-price on the CURRENT price and free margin, refuse only a broken setup, check limits,
         then ask or open. A polled 1m signal often arrives after price has drifted; we re-size at
         the price now (so risk stays within the per-trade limit, stop distance measured from the
         price now) rather than drop the trade. This runs for an auto entry at signal time and for
-        an approved entry when it is decided - the same late-delivery problem, handled the same way."""
+        an approved entry when it is decided - the same late-delivery problem, handled the same way.
+
+        ``cap_qty`` is the ceiling the size may never exceed: the qty sized at signal time (auto) or
+        the qty on the approval (ask). An adverse move shrinks the stop distance, which would grow the
+        re-sized qty past what the user saw; the cap keeps the size at or below that. Risk can fall,
+        size never rises."""
         if time.time() > sig["expires_at"]:
             ev = _journal("skipped", signal=sig["id"], strategy=sig["strategy"], symbol=sig["symbol"],
                           reason="the signal expired before it could be placed")
             self.publish("trade", ev)
             return ev
         order = self._size(sig, settings, strategy_risk)
+        self._cap_qty(order, cap_qty)
         broken = self._setup_invalid(sig, order["price"])
         if broken:
             ev = _journal("skipped", signal=sig["id"], connection=settings["connection"], strategy=sig["strategy"],
@@ -220,16 +229,26 @@ class Trader:
             return self._reject(sig, settings, problems)
         if mode == "ask":
             return self._ask(sig, settings, order, strategy_risk)
-        return self._open(sig, settings, order, strategy_risk)
+        return self._open(sig, settings, order, strategy_risk, cap_qty)
+
+    @staticmethod
+    def _cap_qty(order: Dict, cap_qty: Optional[float]) -> Dict:
+        """Hold the size at or below ``cap_qty`` (the approved / signal-time qty), re-pricing the
+        risk to match. Fail closed: a re-price may only lower the size, never raise it."""
+        if cap_qty is not None and order["qty"] > cap_qty:
+            order["qty"] = cap_qty
+            if order.get("stop") is not None:
+                order["risk_usd"] = round(abs(order["price"] - order["stop"]) * order["qty"], 2)
+        return order
 
     def _setup_invalid(self, sig: Dict, price: float) -> Optional[str]:
         """Why this setup can no longer be entered at ``price`` (None = fine; re-size and place).
 
-        We re-price rather than reject on drift, so the only reasons to refuse are a genuinely
-        broken setup or chasing: price past the stop, price past the target, or price already run
-        more than ``max_favourable_drift`` stop distances our way since the signal. Sizing keeps the
-        risk within the per-trade limit (and ``risk.check`` catches notional / free-margin breaches),
-        so an adverse move that has not reached the stop is re-sized and placed, not dropped."""
+        We re-price rather than reject on a small drift, so the reasons to refuse are a genuinely
+        broken setup, a move most of the way to the stop, or chasing: price past the stop, past the
+        target, more than ``max_adverse_drift`` stop distances TOWARD the stop, or more than
+        ``max_favourable_drift`` stop distances our way. Within those bounds an adverse move is
+        re-sized (smaller) and placed, never dropped; the qty cap keeps the size from growing."""
         d = 1 if signals.side(sig) == "long" else -1
         ref, stop, target = sig["ref_price"], sig.get("stop"), sig.get("target")
         if stop is not None and (price - stop) * d <= 0:
@@ -237,19 +256,25 @@ class Trader:
         if target is not None and (target - price) * d <= 0:
             return f"price {price:,.2f} already reached the target {target:,.2f}"
         dist = abs(ref - stop) if stop is not None else 0.0
-        favour = (price - ref) * d  # >0 when price has moved our way since the signal
-        chase = float(self.cfg["execution"].get("max_favourable_drift", 1.0))
-        if dist > 0 and favour > chase * dist:
-            return (f"price moved {favour / ref * 100:.2f}% our way since the signal "
-                    f"({favour / dist:.0%} of the stop distance, limit {chase:.0%}); "
-                    f"entering now would be chasing")
+        favour = (price - ref) * d  # >0 our way, <0 toward the stop, since the signal
+        if dist > 0:
+            adverse = float(self.cfg["execution"].get("max_adverse_drift", 0.5))
+            if -favour > adverse * dist:
+                return (f"price has moved most of the way to the stop since the signal: "
+                        f"{-favour / ref * 100:.2f}% ({-favour / dist:.0%} of the stop distance, "
+                        f"limit {adverse:.0%})")
+            chase = float(self.cfg["execution"].get("max_favourable_drift", 1.0))
+            if favour > chase * dist:
+                return (f"price moved {favour / ref * 100:.2f}% our way since the signal "
+                        f"({favour / dist:.0%} of the stop distance, limit {chase:.0%}); "
+                        f"entering now would be chasing")
         return None
 
     def approval_quote(self, a: Dict) -> Optional[Dict]:
         """A fresh re-price for a pending approval: where price is now versus the signal, and the
-        size/risk you would actually get if you approved this instant (exactly what ``decide`` does).
-        None when it cannot be priced, or for an exit. Shown on the approval card so you decide on the
-        real trade, not the signal-time numbers. Kept out of approvals.json: assembled on each poll."""
+        size/risk you would actually get if you approved this instant (exactly what ``decide`` does,
+        cap included). None when it cannot be priced, or for an exit. Shown on the approval card so
+        you decide on the real trade, not the signal-time numbers. Kept out of approvals.json."""
         sig = a.get("signal") or {}
         conn = a.get("connection")
         if not conn or signals.side(sig) is None:
@@ -258,6 +283,9 @@ class Trader:
             order = self._size(sig, {"connection": conn}, a.get("strategy_risk") or {})
         except (adapters.AdapterError, TradeError, KeyError):
             return None
+        cap = (a.get("order") or {}).get("qty")
+        raw_qty = order["qty"]
+        self._cap_qty(order, cap)
         price, ref, stop = order["price"], sig.get("ref_price"), sig.get("stop")
         d = 1 if signals.side(sig) == "long" else -1
         dist0 = abs(ref - stop) if (ref is not None and stop is not None) else 0.0
@@ -266,7 +294,8 @@ class Trader:
                 "stop": order["stop"], "target": order["target"], "drift": round(drift, 8),
                 "drift_pct": round(drift / ref * 100, 4) if ref else None,
                 "drift_frac_of_stop": round(abs(drift) / dist0, 4) if dist0 else None,
-                "favourable": (drift * d) > 0, "invalid": self._setup_invalid(sig, price)}
+                "favourable": (drift * d) > 0, "capped": order["qty"] < raw_qty - 1e-12,
+                "invalid": self._setup_invalid(sig, price)}
 
     def _size(self, sig: Dict, settings: Dict, strategy_risk: Dict) -> Dict:
         ad = self.adapter(settings["connection"])
@@ -324,11 +353,13 @@ class Trader:
                 self.publish("trade", e)
                 return a
             settings = {"connection": a["connection"], "mode": "ask"}
-            # the world moved while you decided: re-size on fresh price/margin and place; refuse only
-            # a broken setup (past the stop or target, or chasing a move that already ran our way)
-            return self._place(a["signal"], settings, a.get("strategy_risk") or {}, "auto")
+            # the world moved while you decided: re-size on fresh price/margin and place, but never
+            # above the qty you approved (an adverse move may only shrink it); refuse only a broken
+            # setup (past the stop or target, most of the way to the stop, or chasing a run our way)
+            return self._place(a["signal"], settings, a.get("strategy_risk") or {}, "auto",
+                               cap_qty=(a.get("order") or {}).get("qty"))
 
-    def _open(self, sig, settings, order, strategy_risk=None) -> Dict:
+    def _open(self, sig, settings, order, strategy_risk=None, cap_qty=None) -> Dict:
         ad = self.adapter(settings["connection"])
         slip = float(self.cfg["execution"].get("max_slippage_pct", 0.2))
         retries = max(0, int(self.cfg["execution"].get("nofill_retries", 2)))
@@ -353,6 +384,7 @@ class Trader:
                     return ev
                 attempt += 1
                 order = self._size(sig, settings, strategy_risk or {})
+                self._cap_qty(order, cap_qty)
                 broken = self._setup_invalid(sig, order["price"])
                 if broken:  # the setup turned invalid between tries: stop retrying
                     ev = _journal("skipped", signal=sig["id"], connection=settings["connection"],
@@ -492,5 +524,5 @@ class Trader:
                 "positions": list(self.positions().values()), "approvals": self.approvals(),
                 "journal": journal(200),
                 "limits": dict(self.cfg["limits"]), "limits_are_default": state.limits_are_default(),
-                "execution": {k: self.cfg["execution"].get(k)
-                              for k in ("max_slippage_pct", "max_favourable_drift", "nofill_retries")}}
+                "execution": {k: self.cfg["execution"].get(k) for k in
+                              ("max_slippage_pct", "max_adverse_drift", "max_favourable_drift", "nofill_retries")}}

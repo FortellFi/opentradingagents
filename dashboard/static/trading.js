@@ -73,7 +73,10 @@ export function driftHTML(q){
   if (!q || !isNum(q.drift_pct)) return "";
   const up = !!q.favourable, sign = q.drift_pct >= 0 ? "+" : "";
   const ofStop = isNum(q.drift_frac_of_stop) ? ` · ${Math.round(q.drift_frac_of_stop * 100)}% of the stop distance` : "";
-  return `<div class="why">Price has moved <b class="${up ? "up" : "down"}">${sign}${q.drift_pct.toFixed(2)}%</b> ${up ? "your way" : "against you"} since the signal${ofStop}. Re-sized to keep your risk within its limit.</div>`;
+  const note = up ? "Re-sized at the price now."
+    : q.capped ? "Size held to what you approved; risk re-sized down."
+    : "Re-sized at the price now to keep your risk within its limit.";
+  return `<div class="why">Price has moved <b class="${up ? "up" : "down"}">${sign}${q.drift_pct.toFixed(2)}%</b> ${up ? "your way" : "against you"} since the signal${ofStop}. ${note}</div>`;
 }
 export function approvalHTML(a){
   const sg = a.signal || {}, o = a.order || {}, q = a.quote || null, c = connBy(a.connection), side = sideOf(sg.action || o.side), busy = !!T.apprBusy[a.id];
@@ -384,7 +387,8 @@ export function limitsHTML(){
     ["Max orders per hour", num(L.max_orders_per_hour), "A brake in case a strategy starts firing far more often than it should."],
     ["Allowed symbols", syms, "Only these markets may be traded. An empty list means any market."],
     ["Max slippage", isNum(X.max_slippage_pct) ? `${X.max_slippage_pct}%` : na, "An entry only fills within this distance of the current price; whatever does not fill is cancelled."],
-    ["Chase limit", isNum(X.max_favourable_drift) ? `${Math.round(X.max_favourable_drift * 100)}% of the stop distance` : na, "A late signal is re-sized at the current price and placed, not skipped. The one exception: if price has already run this far your way since the signal, entering now would be chasing, so it is refused."],
+    ["Adverse limit", isNum(X.max_adverse_drift) ? `${Math.round(X.max_adverse_drift * 100)}% of the stop distance` : na, "A late signal is re-sized at the current price and placed, never at a larger size than you approved. But if price has already moved this far toward the stop since the signal, the setup is too far gone and the entry is refused."],
+    ["Chase limit", isNum(X.max_favourable_drift) ? `${Math.round(X.max_favourable_drift * 100)}% of the stop distance` : na, "The other side of the same idea: if price has already run this far your way since the signal, entering now would be chasing, so it is refused."],
     ["Missed-fill retries", isNum(X.nofill_retries) ? String(X.nofill_retries) : na, "If nothing fills within the max slippage, how many more times to try with a fresh price before giving up."],
   ];
   return `<div class="sec"><h3>Hard limits${itip("Checked before every order, for every strategy. They cannot be changed from this page.")}</h3></div>
