@@ -21,6 +21,10 @@ def safe_load(text: str) -> Any:
             lines.append((len(line) - len(line.lstrip(" ")), line.strip()))
     if not lines:
         return None
+    # A whole document that is one flow collection -- "{}" for an empty config, "[]" as
+    # safe_dump writes an empty list -- is a value, not a block of "key: value" lines.
+    if len(lines) == 1 and lines[0][1][:1] in "[{":
+        return _scalar(lines[0][1])
     value, pos = _block(lines, 0, lines[0][0])
     if pos != len(lines):
         raise YAMLError(f"could not parse line: {lines[pos][1]!r}")
