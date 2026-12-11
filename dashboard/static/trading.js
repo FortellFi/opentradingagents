@@ -337,10 +337,10 @@ export function connCardHTML(c, tr){
   const busy = T.connBusy[c.name], m = T.connMsg[c.name], lev = Number(c.leverage), floor = (tr.limits || {}).max_total_loss_usd;
   const mark = esc(String(c.exchange || c.adapter || c.name || "?").slice(0, 2).toUpperCase());
   const say = [
-    !isNum(lev) ? "" : lev <= 1 ? `<span class="jar" data-tip="Leverage 1×">No borrowing</span>: a position can only lose what you put into it.`
-      : `Borrows <b><span class="jar" data-tip="Leverage ${lev}×">${lev}× your money</span></b>: a move of about ${(100 / lev).toFixed(lev > 20 ? 1 : 0)}% against you wipes out a position.`,
-    c.margin_mode === "cross" ? `<span class="jar" data-tip="Cross margin">One bad trade can drain the whole futures balance</span>.`
-      : `<span class="jar" data-tip="Isolated margin">Each trade can only lose the money set aside for it</span>.`,
+    !isNum(lev) ? "" : lev <= 1 ? `No borrowing: a position can only lose what you put into it. <span class="faint">(1× leverage)</span>`
+      : `Borrows <b>${lev}× your money</b>: a move of about ${(100 / lev).toFixed(lev > 20 ? 1 : 0)}% against you wipes out a position.`,
+    c.margin_mode === "cross" ? `One bad trade can drain the whole futures balance. <span class="faint">(cross margin)</span>`
+      : `Each trade can only lose the money set aside for it. <span class="faint">(isolated margin)</span>`,
     isNum(floor) ? `Stops everything after losing <b>${fmtUsd(floor)}</b>${isNum(c.baseline_equity) ? `, counted from the ${fmtUsd(c.baseline_equity)} it had when added` : ""}.`
       : `<span class="dtag warn">no loss floor</span> Nothing stops this account from losing more.`,
     isNum(c.added_at) ? `<span class="faint">Added ${fmtDay(tsMs(c.added_at))}</span>` : "",
@@ -354,19 +354,24 @@ export function connCardHTML(c, tr){
       <button class="dbtn danger" data-tr="conn-remove" data-name="${esc(c.name)}" ${busy ? "disabled" : ""}>${busy === "remove" ? "Removing…" : "Remove"}</button></div></div>`;
 }
 export function connectionsHTML(cs, tr, open){
-  const add = open ? "" : `<button class="dbtn primary" data-tr="form-open">+ Connect exchange</button>`;
+  const add = `<button class="dbtn primary" data-tr="form-open">+ Connect exchange</button>`;
   const steps = `<div class="steps3">
       <div><b>1 · Connect</b>Pick an exchange and paste a trade-only API key - on this page, never in the chat.</div>
       <div><b>2 · Tested</b>opentradingagents checks the keys by reading your balance. Nothing is bought or sold.</div>
       <div><b>3 · Choose what trades</b>Set a strategy's trading mode: Off, Ask me, or Auto.</div></div>`;
+  /* The tab above already says "Connections", so the page says what it is FOR instead. And
+     when the form is open it IS the page: a hero above it would only say, at four times the
+     size, what the form is already showing. */
+  const body = cs.length ? `<div class="cgrid">${cs.map(c => connCardHTML(c, tr)).join("")}</div>`
+    : open ? steps
+    : `<div class="hero"><div><h1>Nothing is connected yet.</h1>
+        <p>Your strategies keep showing signals, but none of them can trade until you connect an exchange. Start on a testnet: fake money, so mistakes cost nothing.</p></div>
+        <div>${add}</div></div>${steps}`;
   return `<div class="cwrap">
-    <div class="chead"><div><h2>Connections</h2><p class="lead">The exchanges your strategies can place orders on. Nothing trades until one is connected.</p></div>${cs.length ? add : ""}</div>
+    <div class="chead"><p class="lead">The exchanges your strategies can place orders on. Nothing trades until one is connected.</p>${cs.length && !open ? add : ""}</div>
     <div class="guard" role="note"><div><b>Your keys stay on this computer.</b> Type them only on this page, never into the Claude chat. They are stored in ${esc(tr.keys_stored_in || "a private store")}, and Claude only ever sees "connected" or "not connected".</div></div>
     ${T.formMsg && T.formMsg.ok ? `<div class="guard" role="status" style="border-color:var(--up)"><div><b>${esc(T.formMsg.text)}</b> Next: set a strategy's trading mode in the Active tab.</div></div>` : ""}
-    ${cs.length ? `<div class="cgrid">${cs.map(c => connCardHTML(c, tr)).join("")}</div>`
-      : `<div class="hero"><div><h1>Nothing is connected yet.</h1>
-          <p>Your strategies keep showing signals, but none of them can trade until you connect an exchange. Start on a testnet: fake money, so mistakes cost nothing.</p></div>
-          ${open ? `<span class="dnote">The form is just below.</span>` : `<div>${add}</div>`}</div>${steps}`}
+    ${body}
   </div>`;
 }
 export function paintTrading(){

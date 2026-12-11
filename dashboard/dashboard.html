@@ -323,6 +323,9 @@ select.in{width:auto;max-width:280px;padding-right:4px;font:inherit;font-size:12
 .chead{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .chead>div{display:flex;flex-direction:column;gap:6px;min-width:0}
 .cgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px}
+/* cards in a row are as tall as the tallest, so the footers line up rather than floating */
+.cgrid .dcard{display:flex;flex-direction:column}
+.cgrid .dbody{flex:1}
 .ctop{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .ctop .nm{flex:1;min-width:0}
 .ctop .nm b{display:block;font-size:13.5px}
