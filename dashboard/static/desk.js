@@ -4,7 +4,7 @@ import {getJSON, post, writeHash} from "./app.js";
 import {feedHTML} from "./feed.js";
 import {L, famWord} from "./library.js";
 import {loadState} from "./live.js";
-import {S, ago, fmtClock, fmtP} from "./state.js";
+import {S, ago, fmtClock, fmtP, fmtUsd, fmtUsdS} from "./state.js";
 import {conns, trading} from "./trading.js";
 
 /* ── the Desk ───────────────────────────────────────────────────────────────
@@ -168,14 +168,19 @@ export function stepDescribe(){
    to be parsed. The rule each one answers to is how a cell knows to mark itself failed,
    and the sentence verdict() wrote for it becomes that cell's tooltip - so the plain-words
    reason is still one hover away and still identical to what Claude says in the chat. */
+/** Every backtest and every paper track runs the same practice account, so a dollar on one
+    row means a dollar on another, and the step's lead line says so once. */
+export const PRACTICE_USD = 10000;
+
 export const BT_STATS = [
-  // signed, now that no sentence around it says "made" or "lost"
-  ["return_pct", "return", null, m => fmtPct(m.return_pct, 1),
-   "What the account would have ended at, as a percentage of what it started with, after the fees and slippage named on the left."],
+  // dollars, not percent: "made $1,262" is read; "+12.6%" has to be converted first
+  ["return_pct", "return", null,
+   m => isNum(m.net_pnl) ? fmtUsdS(m.net_pnl, 0) : isNum(m.return_pct) ? fmtUsdS(PRACTICE_USD * m.return_pct / 100, 0) : DASH,
+   m => `What the practice account made or lost, on ${fmtUsd(PRACTICE_USD, 0)} to start, after the fees and slippage named on the left.${isNum(m.return_pct) ? ` That is ${fmtPct(m.return_pct, 1)}.` : ""}`],
   ["sharpe", "steadiness", "sharpe_min", m => isNum(m.sharpe) ? m.sharpe.toFixed(2) : DASH,
    "Sharpe ratio: the return measured against how much it lurched about on the way there. Two strategies can end at the same number, and the steadier one is the one you could actually have held. 1 is a reasonable ride; below 0 it lost money and was bumpy about it."],
   ["max_drawdown_pct", "worst drop", "max_drawdown_pct", m => pct1(m.max_drawdown_pct),
-   "Max drawdown: the deepest fall from a peak to the low that followed before it recovered. The worst stretch you would have had to sit through without giving up."],
+   "Max drawdown: the deepest fall from a peak to the low that followed before it recovered. The worst stretch you would have had to sit through without giving up. Kept as a percentage because a drop only means anything next to what it dropped from."],
   ["trades", "trades", "trades_min", m => isNum(m.trades) ? String(m.trades) : DASH,
    "How many round trips the test took. A handful of trades can look brilliant by luck; the more there are, the more the other numbers mean."],
   ["profit_factor", "win / loss", "profit_factor_min",
@@ -183,19 +188,28 @@ export const BT_STATS = [
    "Profit factor: every dollar the wins made, divided by every dollar the losses cost. Above 1 means the wins were bigger; 2x means twice as much won as lost."],
 ];
 
+/* One strip, two steps. Step 3 keeps step 2's first four labels so paper can be read against
+   the backtest column by column - that comparison is the only reason paper exists as a
+   control, and a sentence makes it impossible. */
+export function statStrip(cells, m, missed, says){
+  return `<div class="btstats">${cells.map(([key, label, rule, fmt, means]) => {
+    const i = rule ? (missed || []).indexOf(rule) : -1;
+    const why = i >= 0 ? (says || [])[i] : "";
+    const v = fmt(m);
+    const tone = v === DASH ? "" : key === "return_pct" ? (m.net_pnl >= 0 || m.return_pct >= 0 ? "up" : "down")
+      : i >= 0 ? "down" : "";
+    const tip = typeof means === "function" ? means(m) : means;
+    // the label always says what the number is; the value, when it missed a rule, says why
+    return `<div class="btstat${i >= 0 ? " miss" : ""}">
+      <b class="${tone}${why ? " jar" : ""}"${why ? ` data-tip="${esc(why)}"` : ""}>${v}</b>
+      <span class="jar" data-tip="${esc(tip)}">${label}</span></div>`;
+  }).join("")}</div>`;
+}
+
 export function btStats(s){
   const r = s.latest_run;
   if (!r) return `<span class="dnote">Not tested yet. Ask Claude to backtest it.</span>`;
-  const m = r.metrics || {}, missed = r.missed || [], says = r.says || [];
-  return `<div class="btstats">${BT_STATS.map(([key, label, rule, fmt, means]) => {
-    const i = rule ? missed.indexOf(rule) : -1;
-    const why = i >= 0 ? says[i] : "";
-    const tone = key === "return_pct" ? (m.return_pct >= 0 ? "up" : "down") : i >= 0 ? "down" : "";
-    // the label always says what the number is; the value, when it missed, says why
-    return `<div class="btstat${i >= 0 ? " miss" : ""}">
-      <b class="${tone}${why ? " jar" : ""}"${why ? ` data-tip="${esc(why)}"` : ""}>${fmt(m)}</b>
-      <span class="jar" data-tip="${esc(means)}">${label}</span></div>`;
-  }).join("")}</div>`;
+  return statStrip(BT_STATS, r.metrics || {}, r.missed, r.says);
 }
 
 /* What the last run was tested on, so "passed" is never read as passing on every market
@@ -234,7 +248,8 @@ export function stepBacktest(){
       <div class="say">${btStats(s)}</div><div class="act">${btn}</div></div>`;
   }).join("");
   return `<p class="lead"><b>Step 2 · Backtest.</b> Claude tested your idea against past data, as if
-    you had traded it back then. Nothing is bought or sold; no money is involved.</p>
+    you had traded it back then on a ${fmtUsd(PRACTICE_USD, 0)} practice account. Nothing is
+    bought or sold; no money is involved.</p>
   ${rows.length ? `<div class="dcard">${body}<div class="dbody" style="border-top:1px solid var(--line)">
       <p class="dnote">"Passed" means the test cleared your rules. A strategy that passed and moved
       on keeps its row here, so ideas do not vanish the moment they work.</p></div></div>`
@@ -349,32 +364,49 @@ export function cmpCard(){
 }
 
 /* ── step 3 ── paper never stops, so a live strategy keeps its row here ── */
-/* What this strategy is doing at this second. It lives in the live state rather than in the
-   paper track, so a row that has traded nothing yet can still show it is in a position -
-   three true lines ("In SHORT", "nothing happened", "0 trades") read as broken otherwise. */
-export function liveState(strategy, symbol){
+/* Step 3's strip. The first four cells are step 2's, label for label, so paper reads against
+   the backtest column by column - that comparison is the only reason paper exists as a
+   control group. The fifth is paper's alone: what it is holding at this second, which lives
+   in the live state rather than the track, so a row that has closed nothing yet can still
+   show it is in a position. */
+export const PAPER_STATS = [
+  ["return_pct", "return", null,
+   t => t.metrics && isNum(t.metrics.net_pnl) ? fmtUsdS(t.metrics.net_pnl, 0) : DASH,
+   t => `What the practice account has made or lost since this went on paper, on ${fmtUsd(PRACTICE_USD, 0)} to start.${
+     t.metrics && isNum(t.metrics.return_pct) ? ` That is ${fmtPct(t.metrics.return_pct, 1)}.` : " Too early to say."}`],
+  ["sharpe", "steadiness", null,
+   t => t.metrics && isNum(t.metrics.sharpe) ? t.metrics.sharpe.toFixed(2) : DASH,
+   "Sharpe ratio: the return measured against how much it lurched about getting there. The same number step 2 shows, measured the same way, so the two can be compared."],
+  ["max_drawdown_pct", "worst drop", null,
+   t => t.metrics && isNum(t.metrics.max_drawdown_pct) ? pct1(t.metrics.max_drawdown_pct) : DASH,
+   "The deepest fall from a peak since this went on paper. Worse than the backtest's means the live-money version would have been harder to hold than the test suggested."],
+  ["trades", "trades", null, t => String(t.trades || 0),
+   t => t.last_trade
+     ? `Round trips closed since this went on paper. The last one closed ${ago(t.last_trade.exit_ts)}: ${t.last_trade.side}, ${fmtUsdS(t.last_trade.pnl, 2)}, ended on ${t.last_trade.exit_reason}.`
+     : "Round trips closed since this went on paper. Nothing has closed yet - a position still open is in the cell beside this one."],
+  ["position", "holding", null, t => posValue(t), t => posTip(t)],
+];
+
+function liveRow(t){
   const rows = (S.data && S.data.active) || [];
-  const r = rows.find(x => x.strategy === strategy && x.symbol === symbol);
-  if (!r) return "";
-  const t = r.open_trade;
-  const body = t
-    ? `${esc(r.state)} since ${fmtClock(t.entry_ts)} · from ${fmtP(t.entry)}${
-        isNum(t.unrealized_pct) ? ` · <span class="${t.unrealized_pct >= 0 ? "up" : "down"}">${fmtPct(t.unrealized_pct, 2)}</span> so far` : ""}`
-    : `${esc(r.state)} · last ${fmtP(r.price)}`;
-  return `<div class="nowline"><i class="${t ? "on" : ""}"></i>${body}</div>`;
+  return rows.find(x => x.strategy === t.strategy && x.symbol === t.symbol) || null;
 }
 
-/* What it has done since the day it went on paper -- the number of round trips and when the
-   last one closed. The backtest's trade count is over the whole history and would answer a
-   different question, so this comes from the paper track only. */
-export function paperActivity(t){
-  const last = t.last_trade;
-  const n = t.trades || 0;
-  if (!n) return `<div class="dnote">No trade has closed yet on paper.</div>`;
-  const pnl = last && isNum(last.pnl_pct)
-    ? ` <span class="${last.pnl_pct >= 0 ? "up" : "down"}">${fmtPct(last.pnl_pct, 2)}</span>` : "";
-  return `<div class="dnote">${n} trade${n === 1 ? "" : "s"} on paper${last
-    ? ` · last closed ${ago(last.exit_ts)}, ${esc(last.side)}${pnl} (${esc(last.exit_reason)})` : ""}</div>`;
+export function posValue(t){
+  const r = liveRow(t);
+  if (!r) return DASH;
+  const o = r.open_trade;
+  if (!o) return `<span class="flat">flat</span>`;
+  return `<span class="${o.side === "short" ? "down" : "up"}">${esc(String(o.side).toUpperCase())}</span>`;
+}
+
+export function posTip(t){
+  const r = liveRow(t);
+  if (!r) return "Nothing is reporting on this one right now.";
+  const o = r.open_trade;
+  if (!o) return `Not in a trade. ${r.state}, last price ${fmtP(r.price)}.`;
+  return `In a ${o.side} opened at ${fmtClock(o.entry_ts)} from ${fmtP(o.entry)}.${
+    isNum(o.unrealized_pct) ? ` ${fmtPct(o.unrealized_pct, 2)} so far, which is not counted in the numbers beside this until it closes.` : ""}`;
 }
 
 /* The two gates to step 4, as the numbers they are. "Needs 30 more days and 20 more trades"
@@ -393,8 +425,9 @@ export function readyBars(r){
 
 export function stepPaper(){
   const rows = D.paper || [];
-  return `<p class="lead"><b>Step 3 · Paper.</b> Running on today's real prices with pretend money,
-    so you can watch it decide before risking anything. You don't need an exchange account.</p>
+  return `<p class="lead"><b>Step 3 · Paper.</b> Running on today's real prices with pretend money -
+    the same ${fmtUsd(PRACTICE_USD, 0)} practice account as step 2, so the two can be read against
+    each other. You don't need an exchange account.</p>
   ${rows.length ? `<div class="dcard">${rows.map(t => {
     if (t.error) return `<div class="row2"><div class="nm"><div class="nmtop">
       <b>${esc(t.strategy)}</b><span class="dtag bad">no prices</span></div></div>
@@ -406,10 +439,8 @@ export function stepPaper(){
         ${ready ? `<span class="dtag good">ready</span>` : `<span class="dtag">not yet</span>`}</div>
         <div class="dnote">${esc(t.symbol)} ·
         ${t.days} day${t.days === 1 ? "" : "s"}${live.length ? ` · also live on ${esc(live.join(", "))}` : ""}</div></div>
-      <div class="say">${liveState(t.strategy, t.symbol)}
-        ${m ? `<div><b>${m.return_pct >= 0 ? "Up" : "Down"} ${pct1(m.return_pct)}</b>
-          on pretend money${t.complete === false ? ` <span class="jar" data-tip="Paper has been running longer than the price history on hand, so these figures start later than the day it began.">from part of the run</span>` : ""}</div>` : ""}
-        ${paperActivity(t)}
+      <div class="say">${statStrip(PAPER_STATS, t, [], [])}
+        ${t.complete === false ? `<div class="dnote"><span class="jar" data-tip="Paper has been running longer than the price history on hand, so these figures start later than the day it began.">measured from part of the run</span></div>` : ""}
         ${readyBars(t.readiness)}</div>
       <div class="act">${live.length
         ? `<button class="dbtn done">Live · paper continues</button>`

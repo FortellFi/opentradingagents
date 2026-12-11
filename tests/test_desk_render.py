@@ -72,7 +72,7 @@ def fmt_source() -> str:
     really prints. state.js itself cannot be inlined: it installs document listeners."""
     src = module("state")              # module() has already stripped the export keyword
     out = []
-    for name in ("p2", "MON", "fmtP", "fmtClock", "now", "ago"):
+    for name in ("p2", "MON", "fmtP", "fmtUsd", "fmtUsdS", "fmtClock", "now", "ago"):
         m = re.search(r"^(const %s = |function %s\()" % (name, name), src, re.M)
         assert m, f"state.js no longer exports {name}"
         start = m.start()
@@ -214,7 +214,7 @@ def test_the_verdict_and_its_reason_reach_the_row(payloads, tmp_path):
     bt = out["backtest"]
     assert "passed" in bt
     assert "a-real-one" in bt
-    assert "+31.2%" in bt           # the latest try, not the first, and signed
+    assert "+$3,120" in bt          # the latest try, not the first, in money and signed
     assert "6.8%" in bt and "worst drop" in bt
 
 
@@ -265,10 +265,10 @@ def test_every_reason_a_run_failed_is_on_the_row(payloads, tmp_path):
 
 
 def test_a_losing_return_keeps_its_minus_sign(payloads, tmp_path):
-    """The old row said "lost 3.5%" in words; a bare 3.5% under "return" reads as a gain."""
-    payloads["stages"][0]["latest_run"]["metrics"]["return_pct"] = -3.5
+    """The old row said "lost 3.5%" in words; a bare $350 under "return" reads as a gain."""
+    payloads["stages"][0]["latest_run"]["metrics"]["net_pnl"] = -350.0
     bt = render(**payloads, tmp_path=tmp_path)["backtest"]
-    assert "3.5%" in bt and "+3.5%" not in bt
+    assert "$350" in bt and "+$350" not in bt
 
 
 def test_a_passing_number_is_not_marked_as_a_miss(payloads, tmp_path):
@@ -310,9 +310,10 @@ def test_compare_two_tries_leads_with_what_changed(payloads, tmp_path):
 
 
 def test_paper_says_how_long_and_whether_it_is_ready(payloads, tmp_path):
+    payloads["paper"][0]["metrics"]["net_pnl"] = 640.0
     p = render(**payloads, tmp_path=tmp_path)["paper"]
     assert "60 days" in p
-    assert "Up 6.4%" in p and "41 trades" in p
+    assert "+$640" in p and ">41<" in p
     assert "Ready for real money" in p or "Not yet" in p
 
 
@@ -344,8 +345,8 @@ def test_a_paper_row_says_what_it_has_done_and_when(payloads, tmp_path):
     t["last_trade"] = {"side": "short", "exit_ts": int(time.time() * 1000) - 12 * 60_000,
                        "exit_reason": "target", "pnl": 4.37, "pnl_pct": 0.47, "r": 0.28}
     p = render(**payloads, tmp_path=tmp_path)["paper"]
-    assert "7 trades on paper" in p
-    assert "12 minutes ago" in p
+    assert ">7<" in p                                  # the count, under its own label
+    assert "12 minutes ago" in p                       # and when the last one closed
     assert "target" in p and "short" in p
 
 
@@ -353,7 +354,7 @@ def test_a_paper_row_with_no_closed_trade_says_so_plainly(payloads, tmp_path):
     payloads["paper"][0]["trades"] = 0
     payloads["paper"][0]["last_trade"] = None
     p = render(**payloads, tmp_path=tmp_path)["paper"]
-    assert "No trade has closed yet on paper" in p
+    assert "Nothing has closed yet" in p
 
 
 def test_the_gates_to_step_four_show_what_you_have_not_only_what_is_missing(payloads, tmp_path):
@@ -373,7 +374,7 @@ def test_an_open_position_shows_its_entry_and_where_it_stands(payloads, tmp_path
         "open_trade": {"side": "short", "entry": 46853.06, "unrealized_pct": 0.27,
                        "entry_ts": 1796984340000}}]
     p = render(**payloads, tmp_path=tmp_path)["paper"]
-    assert "In SHORT since" in p
+    assert "SHORT" in p and "holding" in p
     assert "46,853.06" in p
     assert "+0.27%" in p
 
