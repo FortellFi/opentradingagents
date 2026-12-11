@@ -534,3 +534,55 @@ def test_every_view_survives_a_reload(tmp_path):
     # and the Desk remembers which step was open
     desk = next(x for x in json.loads(r.stdout) if x[0] == "desk")
     assert desk[1] == "#desk/2" and desk[3] == 2
+
+
+def test_compare_draws_both_curves_on_one_axis(payloads, tmp_path):
+    """Same window, same start, so the only difference is the rules beside them. Two numbers
+    without their curves is a table, not a comparison."""
+    for i, r in enumerate(payloads["runs"]["runs"]):
+        r["equity_curve"] = [[j * 1000, 10000 + j * (10 + i * 5)] for j in range(60)]
+    bt = render(**payloads, tmp_path=tmp_path)["backtest"]
+    assert "<svg class=\"chart\"" in bt
+    assert bt.count("<path d=\"M") >= 2          # one line per try
+    assert "swatch" in bt                        # and a way to tell them apart
+
+
+def test_runs_without_a_curve_say_so_rather_than_drawing_nothing(payloads, tmp_path):
+    bt = render(**payloads, tmp_path=tmp_path)["backtest"]
+    assert "before curves were kept" in bt
+
+
+def test_an_empty_desk_leads_with_the_hero(payloads, tmp_path):
+    """An empty desk is the one moment the product has to explain itself, so it is the
+    biggest thing on the page."""
+    payloads["stages"] = [{"strategy": "x", "stage": "describe", "built": False, "runs": 0,
+                           "latest_run": None, "markets": [], "timeframe": "1h"}]
+    out = render(**payloads, tmp_path=tmp_path)
+    assert "Let's find your first strategy" in out["describe"]
+    assert "before any money is involved" in out["describe"]
+    assert "class=\"prompt\"" in out["describe"]
+    assert "locked" in out["strip"]              # later steps are visibly not reachable yet
+
+
+def test_a_desk_with_strategies_drops_the_hero_for_a_header(payloads, tmp_path):
+    out = render(**payloads, tmp_path=tmp_path)
+    assert "Let's find your first strategy" not in out["describe"]
+    assert "locked" not in out["strip"]
+
+
+def test_describe_is_the_two_column_layout_the_design_has(payloads, tmp_path):
+    """Ideas to start from IS the thumbnail teaser, with Claude's status beside it -- not
+    three cards stacked, and not a list of rows."""
+    d = render(**payloads, tmp_path=tmp_path)["describe"]
+    # the card headings, not the word anywhere: "Claude" is in the lead sentence too
+    assert d.index("<h2>Ideas to start from</h2>") < d.index("<h2>Claude</h2>")
+    assert 'class="g2"' in d
+    assert "See the whole library" in d
+    assert "Waiting for you in the chat" in d
+
+
+def test_describe_opens_with_the_three_cards_then_the_grid(payloads, tmp_path):
+    d = render(**payloads, tmp_path=tmp_path)["describe"]
+    assert d.index("steps3") < d.index('class="g2"')
+    for heading in ("You say it", "Claude writes and tests it", "Then it runs on pretend money"):
+        assert heading in d

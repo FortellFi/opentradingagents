@@ -2,47 +2,56 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Albert+Sans:wght@400;500;600;700&family=Public+Sans:wght@400;500;600&display=swap">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>opentradingagents</title>
 <style>
+/* Dark-first, as the design is. Light is an explicit opt-in via data-theme=light.
+   Two names for the same values: this page's (--text, --bg-sub) and the design's
+   (--ink, --surface), so old screens and new ones draw from one palette. */
 :root{
-  --bg:#ffffff;--bg-sub:#fafafb;--bg-hover:#f4f4f6;--bg-sel:#eff0f3;
-  --line:#ebebee;--line-2:#d9dade;
-  --text:#17181b;--text-2:#5c6068;--text-3:#8b8f97;
-  --accent:#2a56c6;--accent-ink:#ffffff;
-  --up:#0a7a4a;--down:#c2362b;--warn:#8f5f00;
-  --up-bg:rgba(10,122,74,.10);--down-bg:rgba(194,54,43,.10);--accent-bg:rgba(42,86,198,.08);
-  --band:rgba(23,24,27,.035);
-  --shadow:0 4px 16px rgba(0,0,0,.10);
+  color-scheme:dark;
+  --bg:#0a0a0b; --bg-sub:#121214; --bg-hover:#18181b; --bg-sel:#1f1f23;
+  --surface:#121214; --surface-2:#18181b; --surface-3:#1f1f23;
+  --line:#232326; --line-2:#2f2f35; --line-strong:#2f2f35;
+  --text:#f4f4f5; --text-2:#9b9ba3; --text-3:#5f5f67;
+  --ink:#f4f4f5; --ink-2:#9b9ba3; --ink-3:#5f5f67;
+  --accent:#7fa6ea; --accent-ink:#0a0a0b; --claude:#7fa6ea; --claude-soft:#141a26;
+  --up:#3fb950; --down:#f0616d; --warn:#d9a441;
+  --live:#f0616d; --paper:#e0a04a; --back:#6b9bea;
+  --up-bg:rgba(63,185,80,.13); --down-bg:rgba(240,97,109,.13); --accent-bg:rgba(127,166,234,.12);
+  --band:rgba(255,255,255,.035);
+  --shadow:0 4px 16px rgba(0,0,0,.5);
+  --r:8px;
+  --font:"Albert Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --num:"Public Sans","Albert Sans",system-ui,sans-serif;
 }
-@media (prefers-color-scheme:dark){:root:not([data-theme=light]){
-  --bg:#101113;--bg-sub:#0c0d0f;--bg-hover:#17181b;--bg-sel:#1d1e22;
-  --line:#202125;--line-2:#303238;
-  --text:#e8e9eb;--text-2:#9b9ea5;--text-3:#6b6f77;
-  --accent:#7198f2;--accent-ink:#0b0d12;
-  --up:#35c088;--down:#ef6b5f;--warn:#d9a43a;
-  --up-bg:rgba(53,192,136,.13);--down-bg:rgba(239,107,95,.13);--accent-bg:rgba(113,152,242,.12);
-  --band:rgba(255,255,255,.035);
-  --shadow:0 4px 16px rgba(0,0,0,.5);
-}}
-:root[data-theme=dark]{
-  --bg:#101113;--bg-sub:#0c0d0f;--bg-hover:#17181b;--bg-sel:#1d1e22;
-  --line:#202125;--line-2:#303238;
-  --text:#e8e9eb;--text-2:#9b9ea5;--text-3:#6b6f77;
-  --accent:#7198f2;--accent-ink:#0b0d12;
-  --up:#35c088;--down:#ef6b5f;--warn:#d9a43a;
-  --up-bg:rgba(53,192,136,.13);--down-bg:rgba(239,107,95,.13);--accent-bg:rgba(113,152,242,.12);
-  --band:rgba(255,255,255,.035);
-  --shadow:0 4px 16px rgba(0,0,0,.5);
+:root[data-theme=light]{
+  color-scheme:light;
+  --bg:#f7f7f8; --bg-sub:#ffffff; --bg-hover:#f1f1f3; --bg-sel:#e9e9ec;
+  --surface:#ffffff; --surface-2:#f1f1f3; --surface-3:#e9e9ec;
+  --line:#e3e3e7; --line-2:#cfcfd5; --line-strong:#cfcfd5;
+  --text:#0b0b0d; --text-2:#55555e; --text-3:#8b8b94;
+  --ink:#0b0b0d; --ink-2:#55555e; --ink-3:#8b8b94;
+  --accent:#2e63c9; --accent-ink:#ffffff; --claude:#2e63c9; --claude-soft:#e8eefb;
+  --up:#1a7f54; --down:#c23b3b; --warn:#9a5e00;
+  --live:#c23b3b; --paper:#b86f1c; --back:#2a68c9;
+  --up-bg:rgba(26,127,84,.10); --down-bg:rgba(194,59,59,.10); --accent-bg:rgba(46,99,201,.08);
+  --band:rgba(11,11,13,.035);
+  --shadow:0 4px 16px rgba(0,0,0,.10);
 }
 *{box-sizing:border-box}
 html,body{height:100%}
 body{margin:0;background:var(--bg);color:var(--text);
-  font:13px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,"Helvetica Neue",Arial,sans-serif;
-  font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;
-  display:grid;grid-template-rows:48px auto minmax(0,1fr) auto}
+  font:13px/1.45 var(--font);
+  -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;
+  display:block;height:100%}
+html{height:100%}
+.num,td.num,th.num,.money input,input[type=number]{font-family:var(--num);font-variant-numeric:tabular-nums}
 button,input{font:inherit;color:inherit}
 button{background:none;border:0;padding:0;cursor:pointer;text-align:inherit}
 :focus-visible{outline:2px solid var(--accent);outline-offset:-2px;border-radius:4px}
@@ -50,7 +59,7 @@ h1,h2,h3,p{margin:0}
 [hidden]{display:none!important}
 
 /* ── top bar ───────────────────────────── */
-.top{display:flex;align-items:stretch;gap:24px;padding:0 16px;border-bottom:1px solid var(--line);background:var(--bg);min-width:0}
+.top{display:none}
 .brand{display:flex;align-items:center;font-size:14px;font-weight:650;letter-spacing:-.01em}
 .nav{display:flex;gap:4px}
 .nav button{position:relative;padding:0 10px;color:var(--text-2);font-weight:500;white-space:nowrap}
@@ -424,23 +433,51 @@ td.wrap{white-space:normal}
 #desk{padding:18px 22px 44px;display:flex;flex-direction:column;gap:16px;max-width:1180px;width:100%;margin:0 auto}
 .lead{font-size:14px;color:var(--text-2);max-width:68ch;margin:0}
 .lead b{color:var(--text)}
-.journey{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--bg-sub)}
-.jstep{flex:1;padding:11px 14px;border-right:1px solid var(--line);display:flex;flex-direction:column;gap:2px;position:relative;text-align:left;background:none;color:inherit;cursor:pointer;font:inherit}
+.journey{display:flex;align-items:stretch;border:1px solid var(--line);border-radius:var(--r);overflow:hidden;background:var(--surface)}
+.jstep{flex:1;padding:13px 16px;border-right:1px solid var(--line);display:flex;flex-direction:column;gap:3px;position:relative;text-align:left;background:none;color:inherit;cursor:pointer;font:inherit}
 .jstep:last-child{border-right:0}
-.jstep b{font-size:12.5px;font-weight:600;color:var(--text-3)}
-.jstep small{font-size:11.5px;color:var(--text-3)}
-.jstep:hover{background:var(--bg-hover)}
-.jstep[aria-current=true]{background:var(--bg)}
-.jstep[aria-current=true] b{color:var(--text)}
-.jstep[aria-current=true]::before{content:"";position:absolute;inset:0 0 auto 0;height:2px;background:var(--text)}
-.jstep .cnt{position:absolute;right:11px;top:10px;font-size:11px;color:var(--text-3);border:1px solid var(--line-2);border-radius:999px;padding:0 6px;line-height:16px;font-variant-numeric:tabular-nums}
+.jstep b{font-size:12.5px;font-weight:600;color:var(--ink-3)}
+.jstep small{font-size:11.5px;color:var(--ink-3)}
+.jstep:hover{background:var(--surface-2)}
+.jstep.done b{color:var(--ink-2)}
+.jstep.done::before{content:"";position:absolute;left:0;right:0;top:0;height:2px;background:var(--line-strong)}
+.jstep[aria-current=true]{background:var(--surface-2)}
+.jstep[aria-current=true] b{color:var(--ink)}
+.jstep[aria-current=true]::before{content:"";position:absolute;left:0;right:0;top:0;height:2px;background:var(--ink)}
+.jstep.locked b,.jstep.locked small{opacity:.5}
+.jstep .cnt{position:absolute;right:12px;top:12px;font-size:11px;color:var(--ink-3);border:1px solid var(--line);border-radius:999px;padding:0 6px;line-height:16px;font-family:var(--num)}
+.jstep[aria-current=true] .cnt{color:var(--ink-2);border-color:var(--line-strong)}
+/* the empty state is the biggest thing on the page, because an empty desk is the one
+   moment the product has to explain itself */
+.hero{border:1px solid var(--line);border-radius:12px;padding:30px 32px;display:flex;flex-direction:column;gap:16px;
+      background:radial-gradient(120% 140% at 0% 0%, var(--surface-2) 0%, var(--surface) 55%)}
+.hero h1{font-size:27px;letter-spacing:-.025em;margin:0;font-weight:600}
+.hero p{color:var(--ink-2);font-size:14px;max-width:56ch;margin:0}
+.hero .row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.hero.mini{padding:16px 20px;flex-direction:row;align-items:center;gap:14px;flex-wrap:wrap;background:var(--surface)}
+.hero.mini h1{font-size:16px}
+.hero.mini p{font-size:12.5px}
+.prompts{display:flex;gap:8px;flex-wrap:wrap}
+.prompt{border:1px dashed var(--line-strong);border-radius:999px;padding:6px 13px;font:inherit;font-size:12.5px;
+        color:var(--ink-2);background:transparent;cursor:pointer}
+.prompt:hover{color:var(--ink);border-color:var(--ink-3);border-style:solid}
+.libteaser{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.lc{border:1px solid var(--line);border-radius:var(--r);overflow:hidden;background:var(--surface);
+    text-align:left;padding:0;font:inherit;color:inherit;cursor:pointer;display:block;width:100%}
+.lc:hover{border-color:var(--line-strong)}
+.lc .th{aspect-ratio:16/10;background:#000;border-bottom:1px solid var(--line)}
+.lc .th img{width:100%;height:100%;object-fit:cover;display:block}
+.lc .in{padding:11px 13px}
+.lc h4{font-size:13px;margin:0;font-weight:600}
+.lc .m{font-size:10.5px;letter-spacing:.07em;text-transform:uppercase;color:var(--ink-3);margin-bottom:4px}
+@media (max-width:820px){.hero{padding:20px 18px}.hero h1{font-size:22px}.libteaser{grid-template-columns:1fr}}
 .dcard{background:var(--bg);border:1px solid var(--line);border-radius:10px}
 .dcard .dhead{display:flex;align-items:center;gap:10px;padding:11px 15px;border-bottom:1px solid var(--line)}
 .dcard .dhead h2{flex:1;font-size:13.5px;margin:0}
 .dcard .dbody{padding:14px 15px}
 .dnote{font-size:12px;color:var(--text-3);margin:0}
 .dempty{padding:34px 20px;text-align:center;color:var(--text-3);font-size:13px;line-height:1.6}
-.g2{display:grid;gap:16px;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr)}
+.g2{display:grid;gap:16px;grid-template-columns:minmax(0,1.7fr) minmax(0,1fr)}
 .steps3{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
 .steps3 div{padding:11px 13px;border:1px solid var(--line);border-radius:10px;background:var(--bg);font-size:12.5px;color:var(--text-2)}
 .steps3 b{display:block;color:var(--text);margin-bottom:3px}
@@ -463,16 +500,19 @@ td.wrap{white-space:normal}
 .dtag.warn{color:var(--warn);border-color:var(--warn)}
 /* the jargon stays, quietly, under the plain words */
 .jar{border-bottom:1px dotted var(--text-3);cursor:help}
-.crit{display:grid;grid-template-columns:1fr auto;gap:12px;align-items:center;padding:10px 15px;border-bottom:1px solid var(--line)}
-.crit:last-of-type{border-bottom:0}
-.crit .l{font-size:13px}
-.crit .l small{display:block;font-size:11.5px;color:var(--text-3);margin-top:1px}
-.crit .in{display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--text-3)}
-.crit input{width:72px;font:inherit;font-size:13px;font-weight:600;color:var(--text);background:var(--bg-sub);border:1px solid var(--line-2);border-radius:6px;padding:4px 6px;text-align:right}
+.crit2{display:grid;grid-template-columns:1fr auto;gap:12px;align-items:center;padding:10px 15px;border-bottom:1px solid var(--line)}
+.crit2:last-of-type{border-bottom:0}
+.crit2 .l{font-size:13px}
+.crit2 .l small{display:block;font-size:11.5px;color:var(--text-3);margin-top:1px}
+.crit2 .in{display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--text-3)}
+.crit2 input{width:72px;font:inherit;font-size:13px;font-weight:600;color:var(--text);background:var(--bg-sub);border:1px solid var(--line-2);border-radius:6px;padding:4px 6px;text-align:right}
 .flash{padding:8px 15px;font-size:12.5px;border-top:1px solid var(--line);background:var(--bg-sub);color:var(--text-2)}
 .flash b{color:var(--text)}
 .pick{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:11px 15px;border-bottom:1px solid var(--line)}
 .pick select{font:inherit;font-size:12.5px;color:var(--text);background:var(--bg-sub);border:1px solid var(--line);border-radius:7px;padding:5px 8px}
+.swatch{display:inline-block;width:12px;height:3px;border-radius:2px;vertical-align:middle}
+.chart{width:100%;display:block;overflow:visible}
+.chart text{font-family:var(--num);font-size:10px;fill:var(--ink-3)}
 .chg{display:grid;gap:6px;font-size:12.5px}
 .chg div{display:flex;gap:8px;align-items:flex-start;padding:7px 10px;border:1px solid var(--line);border-radius:7px;background:var(--bg-sub)}
 .chg b{color:var(--text-3);font-weight:500;flex:none}
@@ -570,27 +610,140 @@ td.wrap{white-space:normal}
 .money .cur{font-size:21px;font-weight:600;color:var(--text-3)}
 .fromchat{font-size:11px;color:var(--accent);border:1px solid var(--accent);border-radius:5px;padding:1px 6px;font-weight:600;white-space:nowrap}
 .unset{font-size:11px;color:var(--warn);border:1px solid var(--warn);border-radius:5px;padding:1px 6px;font-weight:600;white-space:nowrap}
+/* ── app shell: 232px rail, sticky topbar, views fill the rest ── */
+.app{display:grid;grid-template-columns:232px 1fr;height:100%;min-height:100vh}
+.side{background:var(--bg);border-right:1px solid var(--line);display:flex;flex-direction:column;
+      padding:16px 12px;gap:4px;position:sticky;top:0;height:100vh}
+.side .brand{display:flex;align-items:center;gap:10px;padding:2px 8px 16px}
+.side .brand .mark{width:26px;height:26px;border-radius:6px;background:var(--ink);color:var(--bg);
+      display:grid;place-items:center;font-weight:700;font-size:10.5px;letter-spacing:.04em}
+.side .brand b{font-weight:600;font-size:13.5px;letter-spacing:-.01em}
+.side .brand small{display:block;color:var(--ink-3);font-size:11px;font-weight:500}
+.side .nav{display:flex;flex-direction:column;gap:2px}
+.side .nav button{display:flex;align-items:center;gap:10px;width:100%;padding:7px 10px;border-radius:7px;
+      color:var(--ink-2);font-weight:500;text-align:left;border:1px solid transparent;font-size:13px;
+      background:none;cursor:pointer;position:static}
+.side .nav button svg{width:16px;height:16px;flex:none;stroke:currentColor;fill:none;stroke-width:1.6;
+      stroke-linecap:round;stroke-linejoin:round;opacity:.85}
+.side .nav button:hover{color:var(--ink)}
+.side .nav button[aria-current=true]{background:var(--surface-2);border-color:var(--line);color:var(--ink)}
+.side .nav button[aria-current=true]::after{content:none}
+.side .nav .count{margin-left:auto;font-size:11.5px;color:var(--ink-3);font-family:var(--num)}
+.side .nav .count:empty{display:none}
+.side .spacer{flex:1}
+.session-card{border:1px solid var(--line);border-radius:var(--r);padding:11px 12px;background:var(--surface)}
+.session-card .row{display:flex;align-items:center;gap:8px}
+.session-card .dot{width:7px;height:7px;border-radius:50%;background:var(--up);animation:pulse 2.2s infinite}
+.session-card .dot[data-s=down]{background:var(--down);animation:none}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(63,185,80,.45)}70%{box-shadow:0 0 0 6px transparent}100%{box-shadow:0 0 0 0 transparent}}
+.session-card .state{margin-top:7px;font-size:12px;color:var(--ink-2)}
+/* Bounded to the viewport so each .col scrolls itself, as the three-column Signals view
+   has always relied on. Without this the whole page scrolls and the rails go with it. */
+.main{min-width:0;display:flex;flex-direction:column;height:100vh;overflow:hidden}
+.topbar{display:flex;align-items:center;gap:12px;padding:0 24px;height:52px;border-bottom:1px solid var(--line);
+      background:var(--bg);position:sticky;top:0;z-index:5}
+.topbar h1{font-size:15px;margin:0;font-weight:600;letter-spacing:-.01em}
+.topbar .right{margin-left:auto;display:flex;align-items:center;gap:8px}
+.iconbtn{width:30px;height:30px;border-radius:7px;border:1px solid var(--line);display:grid;place-items:center;
+      color:var(--ink-2);background:var(--surface);cursor:pointer}
+.iconbtn:hover{color:var(--ink);border-color:var(--line-strong)}
+.iconbtn svg{width:15px;height:15px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.main .shell{flex:1;min-height:0}
+@media (max-width:900px){.main{height:auto;overflow:visible}.main .shell{min-height:0}}
+@media (max-width:900px){
+  .app{grid-template-columns:1fr}
+  .side{position:static;height:auto;flex-direction:row;align-items:center;gap:2px;padding:10px 14px;
+        overflow-x:auto;border-right:0;border-bottom:1px solid var(--line)}
+  .side .brand{padding:0 10px 0 0}
+  .side .brand small{display:none}
+  .side .nav{flex-direction:row;gap:2px}
+  .side .nav button{white-space:nowrap;padding:6px 10px}
+  .side .nav .count,.side .spacer,.session-card{display:none}
+  .main{min-height:0}
+  .topbar{padding:0 14px}
+}
+
+/* ── the catalog: thumbnail cards, centred search, chips, a rule either side of the count ── */
+.libhead{display:flex;justify-content:center}
+.lsearch{max-width:680px;width:100%;padding:11px 18px;border-radius:999px;border:1px solid var(--line);
+      background:var(--surface);display:flex;align-items:center;gap:9px}
+.lsearch:focus-within{border-color:var(--line-strong)}
+.lsearch svg{width:15px;height:15px;stroke:var(--ink-3);fill:none;stroke-width:1.8;stroke-linecap:round;flex:none}
+.libfilters{display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:center}
+.segdiv{width:1px;height:18px;background:var(--line-strong)}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink);font-weight:600}
+#libkind button[aria-pressed=true]{background:transparent;color:var(--ink);border-color:var(--ink-2);
+      box-shadow:0 0 0 1px var(--ink-2) inset}
+.countbar{display:flex;align-items:center;gap:14px;margin-top:2px}
+.countbar i{flex:1;height:1px;background:var(--line)}
+.lgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:16px}
+.indcard{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);overflow:hidden;
+      display:flex;flex-direction:column;transition:border-color .15s;text-align:left;padding:0;
+      font:inherit;color:inherit;cursor:pointer}
+.indcard:hover{border-color:var(--line-strong)}
+.indcard .thumb{aspect-ratio:16/10;background:#000;border-bottom:1px solid var(--line);overflow:hidden}
+.indcard .thumb img{width:100%;height:100%;object-fit:cover;display:block}
+.indcard .in{padding:13px 15px 14px;display:flex;flex-direction:column;gap:7px;flex:1}
+.indcard .meta{display:flex;align-items:center;gap:7px;font-size:10.5px;font-weight:600;letter-spacing:.07em;
+      text-transform:uppercase;color:var(--ink-3)}
+.indcard .meta .lux{display:inline-flex;align-items:center;gap:5px;color:var(--ink-2)}
+.indcard .meta .lux i{width:13px;height:13px;border-radius:50%;background:var(--claude);display:inline-block;flex:none}
+.indcard h3{font-size:14.5px;margin:0;font-weight:600;letter-spacing:-.01em}
+.indcard p{font-size:12.5px;color:var(--ink-2);line-height:1.45;flex:1;margin:0;
+      display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.indcard .foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:2px}
+.indcard .foot .lnk{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:500;color:var(--ink)}
+.indcard .foot .lnk svg{width:13px;height:13px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.concard{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:16px;
+      display:flex;flex-direction:column;gap:9px;cursor:pointer;transition:border-color .15s;
+      text-align:left;font:inherit;color:inherit}
+.concard:hover{border-color:var(--line-strong)}
+.concard h3{font-size:16px;letter-spacing:-.015em;margin:0;font-weight:600}
+.concard p{font-size:12.5px;color:var(--ink-2);line-height:1.5;flex:1;margin:0;
+      display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.concard .foot{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:10px;
+      border-top:1px solid var(--line);font-size:12px;color:var(--ink-3)}
+@media (max-width:620px){.libfilters,.chips{justify-content:flex-start}.countbar i{display:none}}
 </style>
 </head>
 <body data-pane="list">
-<header class="top">
-  <div class="brand">opentradingagents</div>
-  <nav class="nav" aria-label="Views">
-    <button data-view="desk" aria-current="true">Desk<span class="n" id="n-desk"></span></button>
-    <button data-view="active" aria-current="false">Signals<span class="n" id="n-active"></span></button>
-    <button data-view="ideas" aria-current="false">Ideas<span class="n" id="n-ideas"></span></button>
-    <button data-view="library" aria-current="false">Library<span class="n" id="n-library"></span></button>
-    <button data-view="trading" aria-current="false">Connections<span class="n" id="n-trading"></span></button>
-    <button data-view="profile" aria-current="false">Your profile</button>
-  </nav>
-  <div class="conn" id="conn" data-s="wait" role="status">
-    <span class="dot"></span><span id="conn-text">Connecting</span>
-    <span class="sep"></span><span class="upd" id="upd"></span>
-  </div>
-  <div class="topkill" id="topkill"></div>
-  <div class="alerts" id="alerts"></div>
-</header>
-<div id="bar"></div>
+<div class="app">
+  <aside class="side">
+    <div class="brand">
+      <div class="mark">OTA</div>
+      <div><b>opentradingagents</b><small id="brandSub">Local desk · 127.0.0.1:8765</small></div>
+    </div>
+    <nav class="nav" aria-label="Views">
+      <button data-view="desk" aria-current="true"><svg viewBox="0 0 24 24"><path d="M3 12l9-8 9 8M5 10v10h14V10"/></svg>Desk<span class="count" id="n-desk"></span></button>
+      <button data-view="active" aria-current="false"><svg viewBox="0 0 24 24"><path d="M3 17l6-6 4 4 8-8M14 7h7v7"/></svg>Signals<span class="count" id="n-active"></span></button>
+      <button data-view="ideas" aria-current="false"><svg viewBox="0 0 24 24"><path d="M9 18h6M10 21h4M12 3a6 6 0 00-3.5 10.9V16h7v-2.1A6 6 0 0012 3z"/></svg>Ideas<span class="count" id="n-ideas"></span></button>
+      <button data-view="library" aria-current="false"><svg viewBox="0 0 24 24"><path d="M4 5h5v14H4zM9 5h5v14H9zM14 6l5-1 2 13-5 1z"/></svg>Library<span class="count" id="n-library"></span></button>
+      <button data-view="trading" aria-current="false"><svg viewBox="0 0 24 24"><path d="M9 7H6a3 3 0 000 6h3M15 7h3a3 3 0 010 6h-3M8 10h8"/></svg>Connections<span class="count" id="n-trading"></span></button>
+      <button data-view="profile" aria-current="false"><svg viewBox="0 0 24 24"><path d="M12 3l2.5 5.5L20 9l-4 4 1 6-5-2.6L7 19l1-6-4-4 5.5-.5z"/></svg>Your profile<span class="count" id="n-profile"></span></button>
+    </nav>
+    <div class="spacer"></div>
+    <div class="session-card">
+      <div class="row"><span class="dot" id="sideDot"></span>
+        <b style="font-size:12.5px">Live data</b></div>
+      <div class="state" id="sideState">Connecting…</div>
+    </div>
+  </aside>
+  <div class="main">
+    <header class="topbar">
+      <h1 id="pageTitle">Desk</h1>
+      <div class="right">
+        <div class="conn" id="conn" data-s="wait" role="status">
+          <span class="dot"></span><span id="conn-text">Connecting</span>
+          <span class="sep"></span><span class="upd" id="upd"></span>
+        </div>
+        <div class="topkill" id="topkill"></div>
+        <div class="alerts" id="alerts"></div>
+        <button class="iconbtn" id="themeBtn" title="Light or dark" aria-label="Switch between light and dark">
+          <svg viewBox="0 0 24 24"><path d="M12 3v2M12 19v2M4.2 4.2l1.4 1.4M18.4 18.4l1.4 1.4M3 12h2M19 12h2M4.2 19.8l1.4-1.4M18.4 5.6l1.4-1.4"/><circle cx="12" cy="12" r="4"/></svg>
+        </button>
+      </div>
+    </header>
+    <div id="bar"></div>
 
 <main class="shell" id="v-desk">
   <section class="col" id="desk" aria-label="Your strategies"></section>
@@ -620,6 +773,8 @@ td.wrap{white-space:normal}
     <div class="connwrap" id="tr-connwrap" hidden><div id="tr-safe"></div><div id="tr-form"></div></div>
   </div></section>
 </main>
+  </div>
+</div>
 <div id="modal"></div>
 <div id="tipbox" role="tooltip" hidden></div>
 
@@ -760,6 +915,10 @@ function paint(){
   if (TIP.el && !TIP.el.isConnected) setTimeout(() => { if (TIP.el && !TIP.el.isConnected) hideTip(true); }, 0);
   normalize();
   document.querySelectorAll(".nav button").forEach(b => b.setAttribute("aria-current", String(b.dataset.view === S.view)));
+  const TITLES = {desk: "Desk", active: "Signals", ideas: "Ideas", library: "Library",
+                  trading: "Connections", profile: "Your profile"};
+  const title = $("#pageTitle");
+  if (title) title.textContent = TITLES[S.view] || "Desk";
   $("#n-active").textContent = active().length ? active().length : "";
   $("#n-ideas").textContent = S.ideas ? S.ideas.length : "";
   $("#v-desk").hidden = S.view !== "desk";
@@ -1966,6 +2125,7 @@ async function deskLoad(){
     const [stages, runs, paper, deps] = await Promise.all(
       ["/api/stages", "/api/runs", "/api/paper", "/api/deployments"].map(getJSON));
     D.stages = stages.stages; D.runs = runs; D.paper = paper.paper; D.deps = deps.deployments;
+    if (!D.teaser) D.teaser = (await getJSON("/api/library?limit=3").catch(() => ({items: []}))).items || [];
   } catch (e){ D.error = e.message; }
   paintDesk(true);
 }
@@ -1975,36 +2135,60 @@ function deskStrip(){
   const counts = [null, n.length || null,
                   (D.paper || []).length || null,
                   (D.deps || []).filter(d => (d.trading_on || []).length).length || null];
+  const empty = !(D.stages || []).some(x => x.runs > 0 || x.stage !== "describe");
   return `<div class="journey" role="tablist">${STEP_NAMES.map(([name, sub], i) =>
-    `<button class="jstep" role="tab" data-step="${i}" aria-current="${i === D.step}">
+    `<button class="jstep ${i === D.step ? "" : empty && i > 0 ? "locked" : "done"}"
+       role="tab" data-step="${i}" aria-current="${i === D.step}">
        <b>${i + 1} · ${esc(name)}</b><small>${esc(sub)}</small>
        ${counts[i] != null ? `<span class="cnt">${counts[i]}</span>` : ""}</button>`).join("")}</div>`;
 }
 
 /* ── step 1 ── nothing here costs anything, and the page says so first ── */
+const PROMPTS = ["Fade the opening gap on SPY", "Buy RSI dips while the trend is up on BTC",
+                 "Long the week's top 5 gainers, short the losers",
+                 "Trade the first break out of a quiet range"];
+function heroHTML(){
+  return `<div class="hero">
+    <div><h1>Let's find your first strategy.</h1>
+      <p>Describe a trading idea in plain English. Claude writes the rules, tests them against
+        history, and shows you whether it would have worked - before any money is involved.</p></div>
+    <div class="row"><span class="dnote">Say it in the Claude chat - or start from one of these</span></div>
+    <div class="prompts">${PROMPTS.map(t => `<button class="prompt" data-libask="${esc(t)}">${esc(t)}</button>`).join("")}</div>
+  </div>`;
+}
 function stepDescribe(){
-  const picks = (S.ideas || []).slice(0, 3);
+  const teaser = (D.teaser || []).slice(0, 3);
+  const empty = !(D.stages || []).some(x => x.runs > 0 || x.stage !== "describe");
   return `<p class="lead"><b>Step 1 · Describe.</b> Tell Claude your idea, in your own words -
     in the Claude chat, not here. No money is involved.</p>
+  ${empty ? heroHTML() : ""}
   <div class="steps3">
     <div><b>You say it</b>"Buy when it dips in an uptrend, sell when it recovers." Plain words are enough.</div>
     <div><b>Claude writes and tests it</b>It turns that into rules and checks them against years of past data. You see pass or fail in step 2.</div>
     <div><b>Then it runs on pretend money</b>If it passes, press "Try it on paper" and it runs on today's prices with pretend money - step 3. Real money is step 4, and only you can switch that on.</div>
   </div>
-  <div class="dcard">
-    <div class="dhead"><h2>Ideas to start from</h2>
-      <button class="dbtn" data-view="ideas">All ${(S.ideas || []).length} ideas</button></div>
-    ${picks.length ? picks.map(i => `<div class="row2">
-        <div class="nm"><b>${esc(i.name)}</b><div class="dnote">${esc((i.markets || []).join(", "))} · ${esc(i.timeframe || "")}</div></div>
-        <div>${i.built ? "" : `<span class="dtag">needs writing</span>`}</div>
-        <div class="say">${esc(trim(i.description || "", 150))}</div>
-        <div class="act"><button class="dbtn" data-idea="${esc(i.name)}">Read it</button></div>
-      </div>`).join("")
-      : `<div class="dempty">Loading the ideas that ship with this.</div>`}
-    <div class="dbody" style="border-top:1px solid var(--line)">
-      <p class="dnote">Each one says what it does and <b>when it fails</b>. Ask Claude for any of
-        them by name, or describe something of your own. For the indicators and concepts to
-        build from, see the <button class="dbtn" data-view="library" style="padding:2px 7px">Library</button>.</p></div>
+  <div class="g2">
+    <div class="dcard">
+      <div class="dhead"><h2>Ideas to start from</h2>
+        <button class="dbtn" data-view="library">See the whole library</button></div>
+      <div class="dbody">
+        ${teaser.length ? `<div class="libteaser">${teaser.map(t => `
+          <button class="lc" data-libteaser="${esc(t.slug)}">
+            ${t.image ? `<div class="th"><img src="${esc(t.image)}" alt="" loading="lazy"></div>` : ""}
+            <div class="in"><div class="m">${esc(famWord(t.family))}</div><h4>${esc(t.name)}</h4></div>
+          </button>`).join("")}</div>
+          <p class="dnote" style="margin-top:12px">Click one to see what it does and the exact
+            sentence to hand Claude. Or read the
+            <button class="dbtn" data-view="ideas" style="padding:2px 7px">${(S.ideas || []).length} ideas</button>
+            that ship with this - each says when it fails, not just when it works.</p>`
+        : `<p class="dnote">Loading the library…</p>`}
+      </div>
+    </div>
+    <div class="dcard">
+      <div class="dhead"><h2>Claude</h2><span class="dtag">in the chat</span></div>
+      <div class="dbody"><p class="dnote">Waiting for you in the chat. Anything you change
+        here, Claude sees on its next turn - the rules, your profile, what is running.</p></div>
+    </div>
   </div>`;
 }
 
@@ -2058,7 +2242,7 @@ function rulesCard(){
     <div class="dbody" style="padding-bottom:6px"><p class="dnote">These are your rules, not
       ours. Change one and every strategy is judged again - rows below flip between passed
       and failed as you move it.</p></div>
-    ${RULE_ROWS.map(([k, label, pre, tip, step, unit]) => `<div class="crit">
+    ${RULE_ROWS.map(([k, label, pre, tip, step, unit]) => `<div class="crit2">
         <div class="l">${esc(label)} - ${esc(pre)} <b>${esc(String(r[k]))}${esc(unit)}</b>
           <small><span class="jar" data-tip="${esc(tip)}">${esc(tip.split(" - ")[0])}</span></small></div>
         <div class="in"><input type="number" data-rule="${k}" value="${esc(String(r[k]))}"
@@ -2069,6 +2253,32 @@ function rulesCard(){
 }
 
 /* ── compare two tries: the diff is the product, the curves are decoration ── */
+/* Two equity curves on the same axes: same window, same start, so the only difference is
+   the rules listed beside them. */
+function eqSVG(series, h = 170){
+  const all = series.flatMap(x => x.v);
+  if (all.length < 2) return "";
+  const W = 820, pad = {l: 52, r: 10, t: 8, b: 18};
+  let mn = Math.min(...all), mx = Math.max(...all);
+  const room = (mx - mn) * 0.06 || 1;
+  mn -= room; mx += room;
+  const n = Math.max(...series.map(x => x.v.length));
+  const X = i => pad.l + i / (n - 1) * (W - pad.l - pad.r);
+  const Y = v => pad.t + (1 - (v - mn) / (mx - mn)) * (h - pad.t - pad.b);
+  const ticks = [mn + room, (mn + mx) / 2, mx - room];
+  return `<svg class="chart" viewBox="0 0 ${W} ${h}" preserveAspectRatio="none"
+      style="height:${h}px;width:100%;display:block">
+    ${ticks.map(t => `<line x1="${pad.l}" x2="${W - pad.r}" y1="${Y(t)}" y2="${Y(t)}" stroke="var(--line)"/>
+      <text x="${pad.l - 6}" y="${Y(t) + 3}" text-anchor="end">$${Math.round(t / 1000)}k</text>`).join("")}
+    ${series.map(x => `<path d="${x.v.map((v, i) => (i ? "L" : "M") + X(i).toFixed(1) + " " + Y(v).toFixed(1)).join(" ")}"
+      fill="none" stroke="${x.c}" stroke-width="${x.w || 1.8}" ${x.dash ? 'stroke-dasharray="4 3"' : ""}
+      vector-effect="non-scaling-stroke" stroke-linejoin="round"/>`).join("")}
+    ${series.map(x => `<circle cx="${X(x.v.length - 1)}" cy="${Y(x.v[x.v.length - 1])}" r="3"
+      fill="${x.c}" stroke="var(--surface)" stroke-width="1.5"/>`).join("")}
+  </svg>`;
+}
+const curveOf = r => (r.equity_curve || []).map(p => p[1]);
+
 function cmpCard(){
   const all = (D.runs && D.runs.runs) || [];
   const byStrategy = {};
@@ -2102,14 +2312,25 @@ function cmpCard(){
       <span class="dnote">what Claude changed, and what it did</span></div>
     <div class="pick">
       <select data-cmp="strategy">${names.map(n => `<option ${n === D.cmp.strategy ? "selected" : ""}>${esc(n)}</option>`).join("")}</select>
+      <span class="swatch" style="background:var(--ink-3)"></span>
       <select data-cmp="a">${opt(D.cmp.a)}</select><span class="dnote">vs</span>
+      <span class="swatch" style="background:var(--claude)"></span>
       <select data-cmp="b">${opt(D.cmp.b)}</select></div>
+    <div class="g2" style="gap:0">
     <div class="dbody">
-      <div style="font-size:11px;text-transform:uppercase;letter-spacing:.07em;color:var(--text-3);margin-bottom:8px">What Claude changed, try #${lo} → #${hi}</div>
+      ${eqSVG([{v: curveOf(A), c: "var(--ink-3)", w: 1.5, dash: true},
+               {v: curveOf(B), c: "var(--claude)"}])
+        || `<p class="dnote">These two tries were run before curves were kept. Re-run the
+             strategy and the next comparison draws them.</p>`}
+      <p class="dnote" style="margin-top:6px">Same past data, same window, same start. The only
+        difference is the rules listed beside it.</p>
+    </div>
+    <div class="dbody" style="border-left:1px solid var(--line)">
+      <div style="font-size:11px;text-transform:uppercase;letter-spacing:.07em;color:var(--ink-3);margin-bottom:8px">What Claude changed, try #${lo} → #${hi}</div>
       ${changed.length ? `<div class="chg">${changed.map(c => `<div><b>→</b><span>${esc(c)}</span></div>`).join("")}</div>`
         : `<p class="dnote">Claude did not record what it changed between these two. It writes
            that down when it re-runs a strategy; without it, two numbers are just two numbers.</p>`}
-    </div>
+    </div></div>
     <div class="dbody" style="border-top:1px solid var(--line)"><div class="cmpkv">
       <span></span><span class="n dnote">Try #${D.cmp.a}</span><span class="n dnote">Try #${D.cmp.b}</span>
       ${CMP_ROWS.map(([k, label, sub]) => { const w = better(k); return `<span class="lab">${esc(label)}${sub ? `<small>${esc(sub)}</small>` : ""}</span>
@@ -2211,8 +2432,14 @@ function paintDesk(force){
   const banner = D.msg ? `<div class="safe" ${D.msg.bad ? 'style="border-color:var(--down)"' : ""}>
       <div>${D.msg.bad ? "<b>That did not work.</b> " : ""}${esc(D.msg.text)}</div>
       <button class="dbtn" data-deskmsg="x">Dismiss</button></div>` : "";
-  const html = banner + deskStrip() + [stepDescribe, stepBacktest, stepPaper, stepLive][D.step]()
-             + deskFeed();
+  const n = (D.stages || []).filter(x => x.runs > 0 || x.stage !== "describe").length;
+  const live = (D.deps || []).filter(x => (x.trading_on || []).length).length;
+  const head = n ? `<div class="hero mini"><div style="flex:1">
+      <h1>Your strategies</h1>
+      <p>${n} idea${n === 1 ? "" : "s"} so far · ${live} trading real money</p></div>
+      <span class="dnote">New idea? Tell Claude in the chat.</span></div>` : "";
+  const html = banner + head + deskStrip()
+             + [stepDescribe, stepBacktest, stepPaper, stepLive][D.step]() + deskFeed();
   if (force) el._h = null;
   setHTML(el, html);
 }
@@ -2316,17 +2543,24 @@ function libFamilies(){
 // the families arrive as slugs; nobody reads "volume-orderflow"
 function famWord(f){ return String(f || "").replace(/-/g, " · ").replace(/\b\w/g, c => c.toUpperCase()); }
 
+const ARROW = `<svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>`;
 function libCard(i){
-  return `<button class="lcard" data-libopen="${esc(i.slug)}">
+  // an indicator is a picture of a chart; a concept is an idea, and a picture of one would
+  // be decoration. So they are different cards, as the design has them.
+  if (L.kind === "concepts") return `<button class="concard" data-libopen="${esc(i.slug)}">
+    <h3>${esc(i.name)}</h3><p>${esc(i.says || "")}</p>
+    <div class="foot"><span>${i.used_by ? `${i.used_by} indicator${i.used_by === 1 ? "" : "s"} use it` : "\u2014"}</span>
+      <span class="lnk">Read ${ARROW}</span></div></button>`;
+  return `<button class="indcard" data-libopen="${esc(i.slug)}">
     ${i.image ? `<div class="thumb"><img src="${esc(i.image)}" alt="" loading="lazy"></div>` : ""}
     <div class="in">
-      <div class="meta">${esc(famWord(i.family))}</div>
+      <div class="meta"><span>${esc(famWord(i.family))}</span>
+        <span class="lux"><i></i>${esc(i.by || "LuxAlgo")}</span></div>
       <h3>${esc(i.name)}</h3>
       <p>${esc(i.says || "")}</p>
       <div class="foot">
-        <span>${i.chart_adds != null ? `${i.chart_adds.toLocaleString("en-US")} charts`
-              : i.used_by ? `used by ${i.used_by} indicator${i.used_by === 1 ? "" : "s"}` : ""}</span>
-        <span>${esc(i.by || "")}</span></div>
+        <span>${i.chart_adds != null ? `${i.chart_adds.toLocaleString("en-US")} charts` : ""}</span>
+        <span class="lnk">Open ${ARROW}</span></div>
     </div></button>`;
 }
 
@@ -2403,18 +2637,21 @@ function paintLibrary(force){
   } else {
     const d = L.data, total = d ? d.total : 0;
     const shown = d ? d.items.length : 0;
-    html = `<p class="lsay"><b>Ingredients, not strategies.</b> These are the indicators and
-        ideas Claude builds from - you cannot trade one on its own. Search for something, read
-        what it does, then ask Claude for a strategy that uses it.</p>
-      <label class="lsearch"><input id="libq" type="search" value="${esc(L.q)}"
-        placeholder="Search ${L.about ? (L.kind === "concepts" ? L.about.concepts : L.about.indicators) : ""} ${L.kind} - liquidity sweep, RSI divergence, supertrend…"
-        autocomplete="off"></label>
-      <div class="lbar">
+    html = `<p class="lsay"><b>Ingredients, not strategies.</b> Indicators are ready-made tools
+        Claude can wire into a strategy. Concepts explain the ideas behind them in plain
+        English. You cannot trade one on its own - open it and ask Claude for a strategy
+        that uses it.</p>
+      <div class="libhead"><label class="lsearch">
+        <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
+        <input id="libq" type="search" value="${esc(L.q)}" autocomplete="off"
+          placeholder="Search the library - liquidity sweep, RSI divergence, supertrend…"></label></div>
+      <div class="libfilters">
         <div class="seg" id="libkind">
           <button data-libkind="indicators" aria-pressed="${L.kind === "indicators"}">Indicators</button>
           <button data-libkind="concepts" aria-pressed="${L.kind === "concepts"}">Concepts</button></div>
+        ${L.kind === "indicators" ? `<span class="segdiv"></span>` : ""}
+        ${libFamilies()}
       </div>
-      ${libFamilies()}
       <div class="countbar"><i></i>
         <span class="eyebrow">${L.err ? "could not load" : L.loading ? "loading" :
           `${total.toLocaleString("en-US")} ${L.kind}${L.q ? ` matching "${esc(L.q)}"` : ""}`}</span>
@@ -2445,7 +2682,7 @@ function paintLibrary(force){
 }
 
 document.addEventListener("click", e => {
-  const t = e.target.closest("[data-libkind],[data-libsort],[data-libfam],[data-libopen],[data-libback],[data-libmore],[data-libask]");
+  const t = e.target.closest("[data-libkind],[data-libsort],[data-libfam],[data-libopen],[data-libback],[data-libmore],[data-libask],[data-libteaser]");
   if (!t) return;
   const d = t.dataset;
   if (d.libask !== undefined){
@@ -2453,6 +2690,7 @@ document.addEventListener("click", e => {
     t.textContent = "Copied"; setTimeout(() => { t.textContent = "Copy"; }, 1400);
     return;
   }
+  if (d.libteaser !== undefined){ S.view = "library"; L.kind = "indicators"; paint(); libOpen(d.libteaser); writeHash(); return; }
   if (d.libopen !== undefined){ libOpen(d.libopen); return; }
   if (d.libback !== undefined){ L.item = null; paintLibrary(true); return; }
   if (d.libmore !== undefined){ L.limit += 36; libLoad(); return; }
@@ -2514,7 +2752,7 @@ function profControl(q, answer){
       <p class="dnote" style="margin-top:7px">Press Enter to save.</p>`;
   if (q.kind === "rules"){
     const r = answer || {};
-    return `${RULE_ROWS.map(([k, label, pre, tip, step, unit]) => `<div class="crit">
+    return `${RULE_ROWS.map(([k, label, pre, tip, step, unit]) => `<div class="crit2">
         <div class="l">${esc(label)} - ${esc(pre)} <b>${esc(String(r[k]))}${esc(unit)}</b>
           <small><span class="jar" data-tip="${esc(tip)}">${esc(tip.split(" - ")[0])}</span></small></div>
         <div class="in"><input type="number" data-rule="${k}" value="${esc(String(r[k]))}"
@@ -2579,6 +2817,20 @@ document.addEventListener("change", e => {
   const m = e.target.closest && e.target.closest("input[data-profmoney]");
   if (m) profAnswer(m.dataset.profmoney, m.value);
 });
+
+/* Dark is the design; light is there for anyone who wants it, and is remembered. */
+(function theme(){
+  const KEY = "opentradingagents-theme";
+  let t = null;
+  try { t = localStorage.getItem(KEY); } catch (e){ /* private window */ }
+  if (t) document.documentElement.setAttribute("data-theme", t);
+  document.addEventListener("click", e => {
+    if (!e.target.closest("#themeBtn")) return;
+    const now = document.documentElement.getAttribute("data-theme") === "light" ? "dark" : "light";
+    document.documentElement.setAttribute("data-theme", now);
+    try { localStorage.setItem(KEY, now); } catch (e2){ /* not remembered */ }
+  });
+})();
 
 readHash();
 paintAlerts();

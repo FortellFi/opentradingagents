@@ -141,6 +141,10 @@ def cmd_backtest(args) -> None:
             symbols=res.get("symbols") or [res.get("symbol")],
             timeframe=s.timeframe, params=res["params"], bars=res["bars"], costs=res["costs"],
             metrics=res["all"], out_of_sample=res["out_of_sample"],
+            # already downsampled to 240 points by the backtester. Comparing two tries is
+            # the point of keeping a history, and two numbers without their curves is a
+            # table, not a comparison.
+            equity_curve=res["equity_curve"],
             verdict=res["verdict"], missed=res["missed"], says=res["says"],
             rules=dict(cfg_rules), data_source=source,
             changed_from_previous=list(args.changed or []),
