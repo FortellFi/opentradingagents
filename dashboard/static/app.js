@@ -1,0 +1,102 @@
+/** Boot, routing and the paint that calls every view. */
+import {$} from "./util.js";
+import {loadIdeas, paintAlerts} from "./alerts.js";
+import {D, paintDesk} from "./desk.js";
+import {paintClock} from "./feed.js";
+import {L, libOpen} from "./library.js";
+import {connect, loadState} from "./live.js";
+import {S, active, idOf, paint, render} from "./state.js";
+import {T, askStopWatching} from "./trading.js";
+
+/* ── navigation ─────────────────────────── */
+export function setPane(p){ document.body.dataset.pane = p; }
+export function writeHash(){
+  // Every view writes its own. This used to fall through to #active for anything it did not
+  // know about, so opening the Desk wrote #active and the next reload landed on Signals --
+  // which meant the Desk could be reached but never returned to.
+  const h = S.view === "desk" ? `#desk${D.step ? "/" + D.step : ""}`
+          : S.view === "library" ? `#library/${L.kind}${L.item && L.item.slug ? "/" + encodeURIComponent(L.item.slug) : ""}`
+          : S.view === "profile" ? "#profile"
+          : S.view === "trading" ? `#trading${T.sub && T.sub !== "overview" ? "/" + T.sub : ""}`
+          : "#desk";
+  if (location.hash !== h) history.replaceState(null, "", h);
+}
+export function readHash(){
+  const parts = location.hash.replace(/^#/, "").split("/").map(decodeURIComponent);
+  if (parts[0] === "desk"){ S.view = "desk"; if (parts[1]) D.step = Math.max(0, Math.min(3, +parts[1] || 0)); }
+  else if (parts[0] === "profile"){ S.view = "profile"; }
+  else if (parts[0] === "library"){ S.view = "library"; if (parts[1]){ L.kind = parts[1] === "concepts" ? "concepts" : "indicators"; if (parts[2]) libOpen(parts[2]); } }
+  else if (parts[0] === "trading"){ S.view = "trading"; T.sub = parts[1] || "overview"; }
+
+}
+addEventListener("hashchange", () => { readHash(); render(); });
+
+document.addEventListener("click", e => {
+  const t = e.target.closest("[data-view],[data-id],[data-act],[data-idea],[data-itag],[data-sigopen]");
+  if (!t) return;
+  const act = t.dataset.act;
+  if (t.dataset.sigopen !== undefined){
+    S.sigOpen = S.sigOpen === t.dataset.sigopen ? null : t.dataset.sigopen;
+    paintDesk(true);
+    return;
+  }
+  if (t.dataset.view){ S.view = t.dataset.view; setPane("list"); }
+  else if (act === "back"){ setPane("list"); scrollTo(0, 0); }
+  else if (act === "activate"){ activate(t.dataset.strategy, t.dataset.symbol); return; }
+  else if (act === "stopwatch"){ askStopWatching(t.dataset.strategy, t.dataset.symbol); return; }
+  else if (t.dataset.idea !== undefined && t.dataset.idea){ S.idea = t.dataset.idea; setPane("detail"); if (matchMedia("(max-width:760px)").matches) scrollTo(0, 0); }
+  else if (t.dataset.itag !== undefined){ S.ideaTag = t.dataset.itag; S.idea = null; }
+  else if (act === "open" || t.dataset.id){ S.view = "active"; S.sel = t.dataset.id; setPane("detail"); if (matchMedia("(max-width:760px)").matches) scrollTo(0, 0); }
+  else return;
+  paint(); writeHash();
+});
+/* ── actions ────────────────────────────── */
+// every POST goes through here: the server rejects requests without the page's token
+export const TOKEN = (document.querySelector('meta[name="opentradingagents-token"]') || {}).content || "";
+export async function getJSON(url){
+  const r = await fetch(url, {cache: "no-store"});
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || j.error) throw new Error(j.error || `server answered ${r.status}`);
+  return j;
+}
+export async function post(path, body){
+  const r = await fetch(path, {method: "POST", headers: {"Content-Type": "application/json", "X-Opentradingagents-Token": TOKEN}, body: JSON.stringify(body || {})});
+  const j = await r.json().catch(() => ({}));
+  if (r.status === 403 && !j.error) throw new Error("this page is out of date. Reload it and try again");
+  if (!r.ok || j.error || j.ok === false) throw new Error(String(j.error || `server answered ${r.status}`).replace(/\.$/, ""));
+  return j;
+}
+export async function activate(strategy, symbol){
+  symbol = String(symbol || "").toUpperCase(); const id = idOf(strategy, symbol);
+  S.busy = id; S.err = null; paint();
+  try {
+    await post("/api/activate", {strategy, symbol});
+    S.view = "active"; S.sel = id; S.pending = {id, until: Date.now() + 15000}; setPane("detail");
+    await loadState();
+  } catch (e){ S.err = {id, msg: `Could not activate: ${e.message}`}; }
+  S.busy = null; paint(); writeHash();
+}
+export async function deactivate(strategy, symbol){
+  const id = idOf(strategy, symbol);
+  S.busy = id; paint();
+  try {
+    await post("/api/deactivate", {strategy, symbol});
+    if (S.data) S.data.active = active().filter(a => a.id !== id);
+    if (S.pending && S.pending.id === id) S.pending = null;
+    if (S.view === "active") setPane("list");
+    await loadState();
+  } catch (e){ /* state refresh below shows the truth */ }
+  S.busy = null; paint(); writeHash();
+}
+
+
+/* ── boot ── */
+readHash();
+paintAlerts();
+loadState();
+// The repository's own ideas: step 1 counts them and the Library lists them, so they are
+// fetched once at startup. The view that used to ask for them is gone.
+loadIdeas();
+connect();
+setInterval(paintClock, 1000);
+setInterval(loadState, 60000);

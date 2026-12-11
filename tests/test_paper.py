@@ -1,0 +1,145 @@
+"""The paper track: the permanent control group, and whether it is ready for real money."""
+import time
+
+import pytest
+
+from dashboard import deployments, paper, state, trader
+
+DAY = 86_400_000
+
+
+def daily(n, drift=0.004, start=100.0, end_ms=None):
+    """n daily bars ending yesterday, so they are all closed."""
+    end = end_ms if end_ms is not None else (int(time.time() * 1000) // DAY) * DAY - DAY
+    out, price = [], start
+    for i in range(n):
+        o = price
+        c = max(1.0, o * (1 + drift * (1 if i % 3 else -2)))
+        out.append({"ts": end - (n - 1 - i) * DAY, "open": o, "high": max(o, c) * 1.01,
+                    "low": min(o, c) * 0.99, "close": c, "volume": 1.0})
+        price = c
+    return out
+
+
+@pytest.fixture
+def papered(strategy_factory):
+    """A built strategy already on paper, with its start date pushed back by `days`."""
+    def make(days=60, body=None):
+        s = strategy_factory(
+            name="a-paper-one", lookback=50,
+            body=body or ("return {'action': 'long', 'stop': candles[-1]['close'] * 0.97}"
+                          " if position == 'flat' else {'action': 'flat'}"))
+        deployments.send_to_paper(s.name, "BTCUSDT")
+        items = deployments.load()
+        items[0]["since"] = int(time.time()) - days * 86_400
+        state.write_json(deployments.FILE, items)
+        return s
+    return make
+
+
+# ----------------------------------------------------------------- readiness, in plain words
+
+@pytest.mark.parametrize("days,trades,says", [
+    (2, 18, "Not yet - needs 28 more days and 2 more trades."),
+    (29, 25, "Not yet - needs 1 more day."),
+    (45, 19, "Not yet - needs 1 more trade."),
+    (45, 31, "Ready for real money."),
+])
+def test_readiness_says_exactly_what_is_missing(days, trades, says):
+    r = paper.readiness({"days": float(days), "trades": trades}, state.DEFAULT_CONFIG)
+    assert r["says"] == says
+    assert r["ready"] is (days >= 30 and trades >= 20)
+
+
+# ----------------------------------------------------------------- the track itself
+
+def test_paper_measures_only_what_happened_since_it_started(papered):
+    """The whole point of the control: a backtest covers all of history, paper covers only
+    the part the user has actually been watching."""
+    s = papered(days=60)
+    candles = daily(400)
+    t = paper.track(s.name, "BTCUSDT", state.load_config(), candles=candles)
+    assert t["bars"] < 400                      # not the whole series
+    assert t["from_ts"] >= t["since"] * 1000
+    assert 59 <= t["days"] <= 61
+    assert t["metrics"]["trades"] > 0
+    assert t["complete"] is True                # the candles reach back past the start
+
+
+def test_paper_and_the_backtest_use_the_same_engine(papered):
+    """Comparing the two is the product. Two different simulators would make the comparison
+    meaningless, so paper is the backtester run over a later window, not a second one."""
+    from dashboard import backtest
+    s = papered(days=60)
+    candles = daily(400)
+    t = paper.track(s.name, "BTCUSDT", state.load_config(), candles=candles)
+    same = backtest.run(s, [c for c in candles if c["ts"] >= t["since"] * 1000], oos_fraction=0.0)
+    assert t["metrics"] == same["all"]
+
+
+def test_a_track_that_just_started_says_so_rather_than_inventing_a_number(papered):
+    s = papered(days=0)
+    t = paper.track(s.name, "BTCUSDT", state.load_config(), candles=daily(400))
+    assert t["metrics"] is None
+    assert t["trades"] == 0
+    assert "Too early to say anything yet" in t["says"]
+
+
+def test_paper_running_longer_than_the_candles_says_it_is_incomplete(papered):
+    """A year of paper and a month of candles is not a year of results, and the number must
+    not pretend otherwise."""
+    s = papered(days=400)
+    t = paper.track(s.name, "BTCUSDT", state.load_config(), candles=daily(90))
+    assert t["complete"] is False
+    assert t["days"] >= 399
+
+
+def test_a_strategy_not_on_paper_has_no_track(built):
+    with pytest.raises(ValueError, match="not running on paper"):
+        paper.track(built.name, "BTCUSDT", state.load_config())
+
+
+# ----------------------------------------------------------------- the gate on real money
+
+def test_real_money_waits_for_the_forward_test(papered, monkeypatch):
+    s = papered(days=3)
+    monkeypatch.setattr(paper, "track", lambda *a, **k: {"days": 3.0, "trades": 2})
+    with pytest.raises(ValueError, match="not ready for real money"):
+        paper.check_ready(s.name, "BTCUSDT", state.load_config())
+
+
+def test_someone_who_has_read_the_number_can_go_anyway(papered, monkeypatch):
+    s = papered(days=3)
+    monkeypatch.setattr(paper, "track", lambda *a, **k: {"days": 3.0, "trades": 2})
+    r = paper.check_ready(s.name, "BTCUSDT", state.load_config(), anyway=True)
+    assert r["ready"] is False                  # it still says so; it just does not block
+
+
+def test_a_ready_track_passes_the_gate(papered, monkeypatch):
+    s = papered(days=90)
+    monkeypatch.setattr(paper, "track", lambda *a, **k: {"days": 90.0, "trades": 44})
+    assert paper.check_ready(s.name, "BTCUSDT", state.load_config())["ready"] is True
+
+
+# ----------------------------------------------------------------- live keeps its control
+
+def test_a_live_strategy_still_has_a_paper_row(papered, monkeypatch):
+    """Step 3 keeps listing it, tagged with where else it is running, because paper is the
+    control for the live result. The mock drops live strategies, which is the bug."""
+    s = papered(days=60)
+    state.write_json(trader.CONNECTIONS,
+                     {"demo": {"kind": "fake", "exchange": "binanceusdm", "testnet": True}})
+    deployments.go_live(s.name, "BTCUSDT", "demo")
+    monkeypatch.setattr(paper, "track", lambda st, sy, cfg: {"strategy": st, "symbol": sy,
+                                                             "days": 60.0, "trades": 40})
+    rows = paper.tracks(state.load_config())
+    assert len(rows) == 1
+    assert rows[0]["also_live_on"] == ["demo"]
+    assert rows[0]["readiness"]["ready"] is True
+
+
+def test_one_broken_data_source_does_not_hide_the_other_tracks(papered, monkeypatch):
+    s = papered(days=60)
+    monkeypatch.setattr(paper, "track", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("no network")))
+    rows = paper.tracks(state.load_config())
+    assert rows[0]["error"] == "no network" and rows[0]["strategy"] == s.name

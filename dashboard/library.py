@@ -1,0 +1,184 @@
+"""The Library: indicators and concepts Claude composes a strategy from.
+
+**An indicator is not a strategy.** You cannot trade "VWAP" -- you trade rules built on it.
+``strategies/`` holds tradeable ideas; this holds the ingredients, and nothing here can be
+backtested until Claude has written entry, exit and risk rules around it. Never label this
+"strategies" to a user, or the Backtest step fills with rows that cannot be tested.
+
+Everything is listed, and almost nothing is shown. 1,657 items would be noise to a human and
+coverage to an agent, so the whole set ships and ``chartAdds`` -- how many people put the
+indicator on a chart -- orders it. The top 50 hold just over half of all adds and 106 items
+have none at all, so searching and sorting is the curation; there is no hand-picked list to
+maintain and go stale.
+
+Article text is read per item rather than held in the index, so listing 1,657 things does not
+mean parsing 15MB. Card images are not in the repository at all: the index keeps the remote
+URL and ``image_path`` caches one on first view, outside the repository.
+
+See ``library/LICENSE`` -- that directory is LuxAlgo's work under different terms from the
+rest of this repository.
+"""
+import json
+import urllib.request
+from pathlib import Path
+from typing import Dict, List, Optional
+
+from . import state
+
+DIR = Path(__file__).resolve().parents[1] / "library"
+KINDS = ("indicators", "concepts")
+#: The families, as people read them. The snapshot stores slugs; nobody reads
+#: "volume-orderflow", and the order here is the order they are offered in.
+FAMILY_NAMES = {
+    "trend": "Trend", "momentum": "Momentum", "volatility": "Volatility",
+    "volume-orderflow": "Volume & Flow", "market-structure": "Structure",
+    "smc-ict": "SMC / ICT", "wyckoff": "Wyckoff", "elliott-harmonics": "Elliott & Harmonics",
+    "patterns": "Patterns", "levels": "Levels", "statistics": "Statistics",
+    "machine-learning": "Machine Learning", "time-seasonality": "Time & Sessions",
+    "sentiment-breadth": "Sentiment & Breadth", "risk-exits": "Risk & Exits",
+    "meta-composition": "Meta",
+}
+_cache: Dict[str, List[Dict]] = {}
+
+
+def available() -> bool:
+    return (DIR / "indicators.json").exists()
+
+
+def load(kind: str) -> List[Dict]:
+    if kind not in KINDS:
+        raise ValueError(f"kind must be one of: {', '.join(KINDS)}")
+    if kind not in _cache:
+        p = DIR / f"{kind}.json"
+        if not p.exists():
+            raise ValueError(f"the library is not installed: {p} is missing")
+        _cache[kind] = json.loads(p.read_text())
+    return _cache[kind]
+
+
+def families(kind: str = "indicators") -> List[Dict]:
+    """Every family, in the order they are offered, with how many are in it.
+
+    Families with nothing in them are still listed: a user looking for Wyckoff should see
+    that it exists and is empty, rather than wonder whether they searched wrong."""
+    counts: Dict[str, int] = {}
+    for r in load(kind):
+        counts[r.get("family") or "other"] = counts.get(r.get("family") or "other", 0) + 1
+    out = [{"family": k, "name": v, "count": counts.pop(k, 0)} for k, v in FAMILY_NAMES.items()]
+    out += [{"family": k, "name": k.replace("-", " ").title(), "count": v}
+            for k, v in sorted(counts.items())]
+    return out
+
+
+def search(kind: str = "indicators", q: str = "", family: Optional[str] = None,
+           sort: str = "popular", limit: int = 50, offset: int = 0,
+           min_implementations: int = 0) -> Dict:
+    """Find items. Default order is by how many people actually use the indicator."""
+    rows = load(kind)
+    if family:
+        rows = [r for r in rows if r.get("family") == family]
+    if min_implementations:
+        # a concept nothing implements is a definition; one with five is a working idea
+        rows = [r for r in rows if len(r.get("indicators") or []) >= min_implementations]
+    if q:
+        needle = q.lower().strip()
+        rows = [r for r in rows if _matches(r, needle)]
+    if sort == "popular":
+        rows = sorted(rows, key=lambda r: -(r.get("chartAdds") or 0))
+    elif sort == "newest":
+        rows = sorted(rows, key=lambda r: r.get("date") or "", reverse=True)
+    elif sort == "name":
+        rows = sorted(rows, key=lambda r: r.get("name", "").lower())
+    elif sort == "used":
+        rows = sorted(rows, key=lambda r: (-len(r.get("indicators") or []), r.get("name", "")))
+    else:
+        raise ValueError("sort must be popular, newest or name")
+    return {"kind": kind, "total": len(rows), "offset": offset,
+            "items": [_card(r) for r in rows[offset:offset + limit]]}
+
+
+def _matches(r: Dict, needle: str) -> bool:
+    if needle in r.get("name", "").lower() or needle in (r.get("slug") or ""):
+        return True
+    if needle in (r.get("description") or r.get("definition") or "").lower():
+        return True
+    if any(needle in a.lower() for a in (r.get("aliases") or [])):
+        return True
+    return any(needle in (c.get("name", "") if isinstance(c, dict) else str(c)).lower()
+               for c in (r.get("concepts") or r.get("indicators") or []))
+
+
+def _card(r: Dict) -> Dict:
+    """What a listed row carries. The credit and the link are not decoration: every item is
+    LuxAlgo's work, shown here on that basis."""
+    return {
+        "slug": r["slug"], "name": r["name"], "family": r.get("family"),
+        "says": r.get("description") or r.get("definition") or "",
+        "uses": [c["name"] for c in (r.get("concepts") or []) if isinstance(c, dict)],
+        "used_by": len(r.get("indicators") or []) or None,
+        "chart_adds": r.get("chartAdds"),
+        "family_name": FAMILY_NAMES.get(r.get("family"), (r.get("family") or "").replace("-", " ").title()),
+        "date": r.get("date"),
+        "by": r.get("author") or "LuxAlgo", "url": r.get("url"),
+        "image": f"/api/library/image?kind={_kind_of(r)}&slug={r['slug']}" if r.get("imageUrl") else None,
+        "has_article": bool(r.get("article")),
+    }
+
+
+def _kind_of(r: Dict) -> str:
+    return "concepts" if "definition" in r or "cluster" in r else "indicators"
+
+
+def get(kind: str, slug: str) -> Dict:
+    """One item in full: its card, its article, and its code if there is any.
+
+    ``code`` is the Pine source as LuxAlgo published it, licence header included. Claude
+    writes a strategy from the *technique* an article describes, which is public method; it
+    does not copy from here, and the header on each file says why."""
+    r = next((x for x in load(kind) if x["slug"] == slug), None)
+    if r is None:
+        raise ValueError(f"no {kind[:-1]} called {slug!r} in the library")
+    out = {**_card(r), "related": r.get("related") or []}
+    article = DIR / kind / f"{slug}.md"
+    if article.exists():
+        out["article"] = article.read_text()
+    pine = DIR / "code" / f"{slug}.pine"
+    if pine.exists():
+        out["code"] = pine.read_text()
+        out["code_licence"] = _licence_of(out["code"])
+    return out
+
+
+def _licence_of(code: str) -> str:
+    head = code[:400]
+    if "CC BY-NC-SA" in head:
+        return "CC BY-NC-SA 4.0"
+    if "MPL" in head or "Mozilla Public License" in head:
+        return "MPL-2.0"
+    return "unknown - treat as all rights reserved"
+
+
+def image_path(kind: str, slug: str) -> Path:
+    """A card image, fetched on first view and cached outside the repository.
+
+    The 856 images are 50MB of chart screenshots that no strategy is ever written from, so
+    they are not committed. A card without one is still a card."""
+    r = next((x for x in load(kind) if x["slug"] == slug), None)
+    if r is None or not r.get("imageUrl"):
+        raise ValueError(f"no image for {slug!r}")
+    cache = state.home() / "cache" / "library"
+    cache.mkdir(parents=True, exist_ok=True)
+    local = cache / f"{kind}-{slug}.png"
+    if not local.exists():
+        with urllib.request.urlopen(r["imageUrl"], timeout=20) as resp:
+            local.write_bytes(resp.read())
+    return local
+
+
+def summary() -> Dict:
+    """Both kinds, each with its own family counts: a family full of indicators can be
+    empty of concepts, and the chips have to say which."""
+    return {"indicators": len(load("indicators")), "concepts": len(load("concepts")),
+            "families": families("indicators"), "concept_families": families("concepts"),
+            "by": "LuxAlgo", "source": "https://www.luxalgo.com/library/",
+            "licence": "see library/LICENSE - not this repository's Apache licence"}

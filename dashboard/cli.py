@@ -4,7 +4,7 @@ import json
 import sys
 from typing import List, Optional
 
-from . import backtest, dashboard, data, markets, spec, state, trader
+from . import backtest, dashboard, data, deployments, library, markets, paper, spec, state, trader
 
 
 def _print(obj) -> None:
@@ -77,9 +77,14 @@ def cmd_validate(args) -> None:
                 report.append({"name": n, "ok": True, "built": False,
                                "note": "an idea with no signal.py yet"})
                 continue
-            # smoke test: generate() must run on synthetic candles without error
+            # smoke test: the signal function must run on synthetic candles without error
             candles = [{"ts": i * 3_600_000, "open": 100 + i % 7, "high": 102 + i % 7, "low": 98 + i % 7,
                         "close": 100 + (i * 13) % 9, "volume": 1.0} for i in range(max(s.lookback, 60))]
+            if s.is_universe:
+                # two symbols is the smallest thing that can be ranked against itself
+                s.generate_universe({"AAAUSDT": candles, "BBBUSDT": candles})
+                report.append({"name": n, "ok": True, "universe": s.universe.get("kind")})
+                continue
             for pos in ("flat", "long", "short"):
                 s.generate(candles, pos)
             report.append({"name": n, "ok": True})
@@ -91,16 +96,60 @@ def cmd_validate(args) -> None:
         sys.exit(1)
 
 
+def _universe_symbols(args, strategy: spec.Strategy) -> List[str]:
+    """Which symbols a universe strategy is tested over: --symbols wins, then a basket's own
+    list, then `markets:`. A dynamic universe names where its members come from, but nothing
+    resolves an index to its constituents yet, so say that rather than guess a list."""
+    if getattr(args, "symbols", None):
+        return [x.strip().upper() for x in args.symbols.split(",") if x.strip()]
+    syms = strategy.symbols
+    if len(syms) >= 2:
+        return syms
+    why = f"{strategy.name} ranks symbols against each other, so it needs at least two."
+    if strategy.universe.get("kind") == "dynamic":
+        why += (f" It picks them from {strategy.universe.get('source')!r}, and nothing here "
+                f"turns that into a list of symbols yet.")
+    raise SystemExit(why + " Pass them with --symbols A,B,C.")
+
+
 def cmd_backtest(args) -> None:
     s = spec.get(args.name)
     cfg = state.load_config()
-    symbol = args.symbol or s.markets[0]
     source = _source(args, s, cfg)
-    candles = data.load(source, symbol, s.timeframe, args.bars)
-    res = backtest.run(s, candles, params=_params(args.param), fee_bps=args.fee_bps,
-                       slippage_bps=args.slippage_bps)
-    res["symbol"] = symbol
+    if s.is_universe:
+        symbols = _universe_symbols(args, s)
+        candles = {sym: data.load(source, sym, s.timeframe, args.bars) for sym in symbols}
+        res = backtest.run_universe(s, candles, params=_params(args.param), fee_bps=args.fee_bps,
+                                    slippage_bps=args.slippage_bps)
+        # A dynamic universe names an index; nothing resolves one to its members yet, so a
+        # run over a handful of symbols must not read as a run over the whole index.
+        res["universe_resolved"] = s.universe.get("kind") != "dynamic"
+    else:
+        symbol = args.symbol or s.markets[0]
+        candles = data.load(source, symbol, s.timeframe, args.bars)
+        res = backtest.run(s, candles, params=_params(args.param), fee_bps=args.fee_bps,
+                           slippage_bps=args.slippage_bps)
+        res["symbol"] = symbol
     res["data_source"] = source
+    cfg_rules = cfg["rules"]
+    res.update(backtest.verdict(res["all"], cfg_rules))
+    res["rules"] = dict(cfg_rules)
+    res["rules_chosen_by_you"] = not state.rules_are_default()
+    if not args.no_record:
+        run = state.record_run(
+            s.name,
+            symbols=res.get("symbols") or [res.get("symbol")],
+            timeframe=s.timeframe, params=res["params"], bars=res["bars"], costs=res["costs"],
+            metrics=res["all"], out_of_sample=res["out_of_sample"],
+            # already downsampled to 240 points by the backtester. Comparing two tries is
+            # the point of keeping a history, and two numbers without their curves is a
+            # table, not a comparison.
+            equity_curve=res["equity_curve"],
+            verdict=res["verdict"], missed=res["missed"], says=res["says"],
+            rules=dict(cfg_rules), data_source=source,
+            changed_from_previous=list(args.changed or []),
+        )
+        res["run"] = run["n"]
     if args.write:
         (s.path / "backtest.json").write_text(
             json.dumps({k: v for k, v in res.items() if k not in ("trades", "equity_curve")}, indent=2) + "\n")
@@ -108,6 +157,96 @@ def cmd_backtest(args) -> None:
     if not args.trades:
         res.pop("trades")
     _print(res)
+
+
+def cmd_promote(args) -> None:
+    """Move a strategy a step along: on to paper, or on to real money at one venue."""
+    if args.to == "paper":
+        res = deployments.send_to_paper(args.name, args.symbol)
+    else:
+        if not args.venue:
+            raise SystemExit("--venue is needed for real money: which exchange or broker it trades on")
+        paper.check_ready(args.name, args.symbol, state.load_config(), args.anyway)
+        res = deployments.go_live(args.name, args.symbol, args.venue, args.account, args.approval)
+    _print({"promoted": res, "running": deployments.for_strategy(args.name, args.symbol)})
+
+
+def cmd_stop(args) -> None:
+    """Stop real-money trading. Paper carries on, so the next live run is comparable."""
+    _print({"stopped": deployments.stop_live(args.name, args.symbol, args.venue),
+            "still_running": deployments.for_strategy(args.name, args.symbol)})
+
+
+def cmd_discard(args) -> None:
+    _print({"discarded": deployments.discard(args.name, args.symbol)})
+
+
+def cmd_deployments(args) -> None:
+    _print({"deployments": deployments.summary()})
+
+
+def cmd_library(args) -> None:
+    """Search the indicators and concepts a strategy can be built from.
+
+    These are ingredients, not strategies: nothing here can be backtested until entry, exit
+    and risk rules are written around it."""
+    if args.slug:
+        _print(library.get(args.kind, args.slug))
+    elif args.families:
+        _print(library.summary())
+    else:
+        _print(library.search(kind=args.kind, q=args.q or "", family=args.family,
+                              sort=args.sort, limit=args.limit))
+
+
+def cmd_paper(args) -> None:
+    """What every forward test has done since it started, and whether it is ready."""
+    cfg = state.load_config()
+    if args.name:
+        t = paper.track(args.name, args.symbol, cfg)
+        _print({**t, "readiness": paper.readiness(t, cfg)})
+    else:
+        _print({"paper": paper.tracks(cfg)})
+
+
+def cmd_stages(args) -> None:
+    """Which of the four steps every strategy is on: describe, backtest, paper, live."""
+    rows = deployments.stages()
+    if args.stage:
+        rows = [r for r in rows if r["stage"] == args.stage]
+    _print({"steps": list(deployments.STAGES), "stages": rows})
+
+
+def cmd_rules(args) -> None:
+    """Show the pass rules, or change them. Moving one re-decides every strategy."""
+    cfg = state.load_config()
+    for pair in args.set or []:
+        k, _, v = pair.partition("=")
+        if k not in state.DEFAULT_CONFIG["rules"]:
+            raise ValueError(f"unknown rule {k!r}. Known: {', '.join(state.DEFAULT_CONFIG['rules'])}")
+        try:
+            value = json.loads(v)
+        except json.JSONDecodeError:
+            value = v
+        cfg = state.set_rule(k, value)
+    out = {"rules": cfg["rules"], "chosen_by_you": not state.rules_are_default(),
+           "config": str(state.config_path())}
+    if args.reevaluate:
+        out["strategies"] = dashboard.reevaluate(cfg["rules"])
+    _print(out)
+
+
+def cmd_runs(args) -> None:
+    """Every backtest on record for a strategy, oldest first: what changed and what it did."""
+    runs = state.read_runs(args.name)
+    if args.name and not runs:
+        raise SystemExit(f"no backtest on record for {args.name}. Run `backtest {args.name}` first.")
+    _print(runs if args.full else [
+        {k: r.get(k) for k in ("n", "strategy", "started_at", "symbols", "verdict", "missed",
+                               "says", "changed_from_previous")}
+        | {"metrics": {k: (r.get("metrics") or {}).get(k)
+                       for k in ("return_pct", "sharpe", "max_drawdown_pct", "trades", "profit_factor")}}
+        for r in runs])
 
 
 def cmd_signal(args) -> None:
@@ -119,15 +258,27 @@ def cmd_signal(args) -> None:
 
 
 def cmd_profile(args) -> None:
-    """What onboarding learned about this user. Read it before asking anything."""
+    """The onboarding interview: the questions, the answers, and what is still missing.
+
+    Read this before asking anything. `missing` is the only list worth interviewing about -
+    a returning user must never be asked something they have already answered."""
     if args.set:
-        fields = {}
+        out = None
         for pair in args.set:
             k, _, v = pair.partition("=")
-            fields[k] = v
-        _print(state.set_profile(**fields))
+            if k == "rules":           # rules=sharpe_min:1.2,trades_min:40
+                v = {a.partition(":")[0]: a.partition(":")[2]
+                     for a in v.split(",") if a}
+            elif k == "notes":
+                state.set_profile(notes=v)
+                continue
+            out = state.answer(k, v)
+        _print(out or state.onboarding())
         return
-    _print(state.profile())
+    out = state.onboarding()
+    if not args.questions:
+        out.pop("questions")
+    _print(out)
 
 
 def cmd_limits(args) -> None:
@@ -162,7 +313,7 @@ def cmd_trading(args) -> None:
 
 
 def cmd_trade(args) -> None:
-    """Set how an ACTIVE strategy trades. Keys and connections are dashboard-only."""
+    """Set how a running strategy trades. Keys and connections are dashboard-only."""
     if args.mode == "auto" and not args.confirm_auto:
         conns = trader.Trader(state.load_config()).connections()
         c = conns.get(args.connection) if args.connection else (next(iter(conns.values())) if len(conns) == 1 else {})
@@ -213,15 +364,18 @@ def cmd_scan(args) -> None:
 
 
 def cmd_activate(args) -> None:
-    _print(dashboard.activate(args.name, args.symbol))
+    """The old name for sending a strategy to paper, kept so older instructions still work."""
+    _print({"promoted": deployments.send_to_paper(args.name, args.symbol)})
 
 
 def cmd_deactivate(args) -> None:
-    _print(dashboard.deactivate(args.name, args.symbol))
+    """The old name for discarding. A real position it holds is left to its stop at the
+    exchange, because nothing is deciding for it any more."""
+    _print({"discarded": deployments.discard(args.name, args.symbol)})
 
 
 def cmd_active(args) -> None:
-    _print(dashboard.load_active())
+    _print(dashboard.watched())
 
 
 def cmd_dashboard(args) -> None:
@@ -250,6 +404,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp = add("backtest", cmd_backtest, "backtest a strategy")
     sp.add_argument("name")
     sp.add_argument("--symbol")
+    sp.add_argument("--symbols", help="for a strategy that ranks symbols against each other: A,B,C")
     sp.add_argument("--bars", type=int, default=3000)
     sp.add_argument("--data", help="a source name (see `opentradingagents list --sources`), csv:<path> or -")
     sp.add_argument("--param", action="append", help="override a param, e.g. --param fast=12")
@@ -257,6 +412,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--slippage-bps", type=float, default=0.0)
     sp.add_argument("--write", action="store_true", help="write backtest.json into the strategy folder")
     sp.add_argument("--trades", action="store_true", help="include the trade list")
+    sp.add_argument("--changed", action="append", metavar="LINE",
+                    help="what changed since the last try, in plain words (repeatable)")
+    sp.add_argument("--no-record", action="store_true", help="do not add this run to the history")
 
     sp = add("signal", cmd_signal, "compute the current signal (no orders)")
     sp.add_argument("name")
@@ -280,10 +438,61 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = add("profile", cmd_profile, "what onboarding learned about this user; --set to record it")
     sp.add_argument("--set", action="append", metavar="KEY=VALUE",
-                    help="experience, frequency, venue, goal, notes")
+                    help="e.g. --set experience=some --set venues=binance,fortell "
+                         "--set max_total_loss_usd=200 --set rules=sharpe_min:1.2,trades_min:40")
+    sp.add_argument("--questions", action="store_true",
+                    help="include the questions themselves, with their options")
     sp = add("limits", cmd_limits, "show the hard limits, or set them to what the user chose")
     sp.add_argument("--set", action="append", metavar="KEY=VALUE",
                     help="e.g. --set max_risk_per_trade_usd=1 --set max_daily_loss_usd=2")
+    sp = add("promote", cmd_promote, "send a strategy to paper, or to real money at a venue")
+    sp.add_argument("name")
+    sp.add_argument("--symbol", required=True)
+    sp.add_argument("--to", choices=["paper", "live"], default="paper")
+    sp.add_argument("--venue", help="the connection to trade on (real money only)")
+    sp.add_argument("--account")
+    sp.add_argument("--approval", choices=["ask", "auto"], default="ask",
+                    help="ask before every order, or let it trade on its own")
+    sp.add_argument("--anyway", action="store_true",
+                    help="go live even though the forward test is not ready yet")
+
+    sp = add("stop", cmd_stop, "stop real-money trading; paper keeps running as the control")
+    sp.add_argument("name")
+    sp.add_argument("--symbol", required=True)
+    sp.add_argument("--venue", help="just this venue; otherwise every live venue")
+
+    sp = add("discard", cmd_discard, "stop running a strategy at all -- the only way out")
+    sp.add_argument("name")
+    sp.add_argument("--symbol")
+
+    sp = add("deployments", cmd_deployments, "what is running: paper, live, or both")
+
+    sp = add("library", cmd_library, "indicators and concepts to build a strategy from (by LuxAlgo)")
+    sp.add_argument("--kind", choices=list(library.KINDS), default="indicators")
+    sp.add_argument("--q", help="search names, descriptions, aliases and linked concepts")
+    sp.add_argument("--family")
+    sp.add_argument("--sort", choices=["popular", "newest", "name"], default="popular")
+    sp.add_argument("--limit", type=int, default=20)
+    sp.add_argument("--slug", help="one item in full, with its article and code")
+    sp.add_argument("--families", action="store_true", help="what is in the library, by family")
+
+    sp = add("paper", cmd_paper, "what each forward test has done, and whether it is ready for real money")
+    sp.add_argument("name", nargs="?")
+    sp.add_argument("--symbol")
+
+    sp = add("stages", cmd_stages, "which of the four steps each strategy is on")
+    sp.add_argument("--stage", choices=list(deployments.STAGES))
+
+    sp = add("rules", cmd_rules, "show the pass rules a backtest must clear, or set them")
+    sp.add_argument("--set", action="append", metavar="KEY=VALUE",
+                    help="e.g. --set sharpe_min=1.2 --set trades_min=40")
+    sp.add_argument("--reevaluate", action="store_true",
+                    help="re-decide every strategy's latest run against these rules")
+
+    sp = add("runs", cmd_runs, "the backtests on record for a strategy: what changed, what it did")
+    sp.add_argument("name", nargs="?")
+    sp.add_argument("--full", action="store_true", help="every field, not just the summary")
+
     sp = add("market", cmd_market, "what a symbol is: base, quote, kind, tick size, minimum order")
     sp.add_argument("symbol")
     sp.add_argument("--connection", help="ask this exchange; without it, only the symbol is parsed")
@@ -291,13 +500,13 @@ def build_parser() -> argparse.ArgumentParser:
     add("kill", cmd_kill, "kill switch ON: skip pending approvals, close every position opentradingagents opened")
     add("unkill", cmd_unkill, "kill switch OFF")
 
-    sp = add("activate", cmd_activate, "start watching a strategy on a market (live)")
+    sp = add("activate", cmd_activate, "the old name for promote --to paper")
     sp.add_argument("name")
     sp.add_argument("--symbol", required=True)
-    sp = add("deactivate", cmd_deactivate, "stop watching a strategy on a market")
+    sp = add("deactivate", cmd_deactivate, "the old name for discard")
     sp.add_argument("name")
     sp.add_argument("--symbol", required=True)
-    add("active", cmd_active, "list active strategy x market pairs")
+    add("active", cmd_active, "what is being watched, and how each one trades")
     add("scan", cmd_scan, "evaluate every active pair once and print signals")
     sp = add("dashboard", cmd_dashboard, "open the live dashboard (active strategies, signals, history)")
     sp.add_argument("--port", type=int, default=8765)

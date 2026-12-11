@@ -34,9 +34,19 @@ Data, settings and history are kept in `~/.opentradingagents`.
 
 ## How it works
 
-- **Active**: the strategy x market pairs the user switched on. Only these are watched,
-  live, over one Binance WebSocket connection. A signal is computed the moment a candle
-  closes (1m or 1d alike) and appears on the dashboard within about a second.
+- **The four steps**: every strategy is on exactly one of **Describe -> Backtest -> Paper ->
+  Live**. `$CLI stages` says which. Describe is an idea with no code; Backtest has tried it
+  against past data; Paper is forward-testing it on today's real prices with pretend money;
+  Live is trading real money on a venue the user switched on.
+- **Paper is also the watch.** Sending a strategy to paper is what starts it being watched:
+  it is streamed live over one Binance WebSocket connection and a signal is computed the
+  moment a candle closes (1m or 1d alike), on the dashboard within about a second. There is
+  no separate "activate" - watching a strategy and running it on pretend money are the same
+  thing, so there is one act, not two.
+- **Paper never stops.** Going live adds a second track and leaves paper running underneath
+  as a permanent control. That comparison is the point: live behind paper means the venue is
+  expensive, both behind the backtest means the edge is fading. The only way out of a
+  strategy is to discard it.
 
 ## "Show me the dashboard" / first use
 
@@ -48,35 +58,57 @@ $CLI dashboard --open
 
 If it is already running, the same command just opens it in the browser
 (http://127.0.0.1:8765). The dashboard shows what is being watched and what is being traded - it is not a catalog.
-Choosing an idea happens here, in the chat: read `$CLI list`, say what fits, and activate
-it yourself. A card appears within a couple of seconds.
+Choosing an idea happens here, in the chat: read `$CLI list`, say what fits, and send it to
+paper yourself. A card appears within a couple of seconds.
 
 ## Onboarding: ask once, remember, then set them up
 
-`$CLI profile` says whether this has happened. **If `onboarded` is true, do not interview
-them again** - read what it says and ask only what is genuinely missing. The rest of this
-section is for the first time only.
+**Read `$CLI profile` first, every time.** It gives you the questions, the answers so far,
+and `missing` - the only list worth asking about. If `missing` is empty they are onboarded;
+do not interview them again. If three of the six are answered, ask about those three and
+nothing else.
 
-A first message like "I just installed this, what can I do?" starts the interview. Ask
-**one question per message**, as a short multiple choice, and wait for each answer. Four
-questions, no more:
+The same six questions appear on the dashboard, and the user may answer them in either
+place. You are not the owner of the interview, you are one of two doors onto it - so always
+read before asking, and record an answer the moment you get it.
 
-1. **Have you traded before?** New to it · traded a bit · trade regularly
-2. **How often do you expect to trade?** Daily · a few times a week · now and then · just
-   watching for now
-3. **Where are you planning to trade?** A Fortell evaluation (paper money) · Binance or
-   another crypto exchange · US stocks · nowhere yet, just looking
-4. **What would make this worth your time?** Learn how it works · see if a strategy holds
-   up · trade a small account · pass an evaluation
+```
+$CLI profile                 # answers so far, and what is missing
+$CLI profile --questions     # the six questions with their exact options
+```
+
+Ask **one question per message**, as a short multiple choice, and wait for each answer.
+The six, in order:
+
+1. **How much trading have you done?** Never traded · some experience · experienced
+2. **What kind of trader are you, or want to be?** Scalper · day trader · swing trader ·
+   position trader · algo-curious
+3. **Where would you like to trade?** Binance · Fortell Finance · decide later *(several
+   are fine)*
+4. **How strict should Claude be before an idea moves to pretend money?** The four pass
+   rules. Offer the shipped numbers and say what each one means in plain words.
+5. **How much are you willing to lose on a single trade?**
+6. **How much capital are you starting with - and if you lose how much in total, stop
+   everything?** Both, together: the second is the floor, and **trading cannot be switched
+   on until it is set.**
 
 Keep it light. These are not a form - if they answer two of them in one sentence, take it
-and move on.
+and move on. Never ask question 4, 5 or 6 with a number of your own invention; offer the
+shipped one and let them change it.
 
-**Record it before you do anything else**, so no future session asks again:
+**Record each answer as it arrives**, so no future session and no dashboard visit asks
+again:
 
 ```
-$CLI profile --set experience=new --set frequency=weekly --set venue=fortell --set goal="learn how it works"
+$CLI profile --set experience=some
+$CLI profile --set trader_type=swing
+$CLI profile --set venues=binance,fortell
+$CLI profile --set rules=sharpe_min:1.2,trades_min:40
+$CLI profile --set risk_per_trade_usd=10 --set capital=500 --set max_total_loss_usd=50
 ```
+
+Answers 4, 5 and 6 are not notes about the person - they are what the software will do with
+their money. Writing them down is the point of asking.
 
 ### Then set them up, without asking anything more
 
@@ -139,6 +171,38 @@ Read these before picking an idea. `$CLI list --sources` and `$CLI market <symbo
 - **Just watching / learning** - ask nothing more. Pick something slow enough to follow
   and leave trading entirely out of the conversation.
 
+## "Find me a profitable strategy" — the Library
+
+When the user arrives with nothing, you compose something from the Library: 856 indicators
+and 801 concepts, by LuxAlgo, every one linking back to its page.
+
+```
+$CLI library --families                       # what is in there
+$CLI library --q "mean reversion" --limit 10  # search names, descriptions and concepts
+$CLI library --kind concepts --q "value area"
+$CLI library --kind concepts --slug value-area   # the full article: what it is, how to compute it
+```
+
+Default order is how many people actually put the indicator on a chart, so the first page is
+the useful page. 106 of them have never been used by anyone; search reaches the tail if you
+want it.
+
+**These are ingredients, not strategies.** You cannot trade "VWAP" - you trade rules built
+on it. Nothing in the Library can be backtested until you have written entry, exit and risk
+rules around it, so never present a Library item to the user as a strategy.
+
+**Write from the technique, not from the code.** A concept article describes a public method
+- the value-area calculation is 1980s market-profile work, not LuxAlgo's invention - and
+that is what you build from. The Pine source is there for reference and most of it is
+CC BY-NC-SA, which is non-commercial and share-alike: do not copy from it. See
+`library/LICENSE`.
+
+What to do with it: pick the concepts that fit what onboarding recorded, write the
+`signal.py`, backtest it with costs on, and say what you got. The structural primitives the
+Library leans on hardest - swing highs and lows, fair value gaps, break of structure, order
+blocks, liquidity levels, volume profile, VWAP - are already in the indicator helpers, so
+you rarely have to write that maths yourself.
+
 ## Ideas and strategies
 
 `strategies/` holds trading ideas as markdown. Each folder has a `strategy.md`: the
@@ -166,8 +230,8 @@ Then `$CLI validate <name>`, backtest it **with costs on**, and report the numbe
 rather than the one in the file.
 
 **"You choose and set it up."** They have delegated, so do not hand the decision back as a
-menu. Pick one, build it if it needs building, backtest it with costs on, activate it, and
-answer in about three lines: what you picked, what it does in one sentence, and what the
+menu. Pick one, build it if it needs building, backtest it with costs on, send it to paper,
+and answer in about three lines: what you picked, what it does in one sentence, and what the
 backtest said with fees. Then stop.
 
 - **Say when an idea is not worth running.** If you tried another and it came out poor,
@@ -187,7 +251,7 @@ backtest said with fees. Then stop.
 card, its own simulated position and its own signals:
 
 ```
-for s in BTCUSDT ETHUSDT SOLUSDT; do $CLI activate <name> --symbol $s; done
+for s in BTCUSDT ETHUSDT SOLUSDT; do $CLI promote <name> --symbol $s --to paper; done
 ```
 
 Say plainly that three markets at one risk setting is three times the risk, not one trade
@@ -232,13 +296,29 @@ blocker and ask, especially against a small account where those are larger than 
 Risk appetite is not a property of a strategy and not a property of this tool. It is a
 property of the person, and it is asked, never assumed.
 
-## "Watch / activate X on BTC" and "stop watching X"
+## "Watch X on BTC" / "run X on BTC" and "stop X"
+
+Watching is paper, so there is one command for both:
 
 ```
-$CLI activate <strategy> --symbol BTCUSDT
-$CLI deactivate <strategy> --symbol BTCUSDT
-$CLI active                      # what is being watched
+$CLI promote <strategy> --symbol BTCUSDT --to paper   # start watching and forward-testing
+$CLI paper                                            # what every forward test has done
+$CLI stages                                           # which step each strategy is on
+$CLI discard <strategy> --symbol BTCUSDT              # the only way out
 ```
+
+**Three different things a user can mean by "stop", and they are not the same.** Say which
+one you are about to do:
+
+- **"stop trading it"** - `$CLI trade <strategy> --symbol X --mode off`. It keeps watching
+  and deciding and opens nothing new, and a position it already holds is still closed when
+  the strategy decides to exit. Stopping trading is not abandoning a trade.
+- **"stop running it"** - `$CLI discard`. The card goes. A real position it holds is left to
+  its stop-loss at the exchange, because nothing is deciding for it any more.
+- **"stop everything"** - `$CLI kill`. Closes every position at once. An emergency stop.
+
+`activate` and `deactivate` still work as the old names for the first and second of these,
+but say what you are doing in the user's words, not in either spelling.
 
 Any Binance spot symbol works (BTCUSDT, ETHUSDT, SOLUSDT, BNBUSDT ...). A running
 dashboard picks up the change within a couple of seconds; no restart needed.
@@ -251,7 +331,7 @@ $CLI scan            # evaluates every ACTIVE pair now: state, signal, open trad
 
 Summarise: which strategy, which market, long/short/exit, price, stop, target, and the
 reason in one line each. If nothing fired, say so and mention what is currently in a trade.
-If nothing is active, offer to activate something.
+If nothing is running, offer to put something on paper - it costs nothing.
 
 ## "Which strategies work?" / "Tell me about X"
 

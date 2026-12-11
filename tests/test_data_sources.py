@@ -1,7 +1,7 @@
 """Each strategy can name its own candle source, including one the user wrote."""
 import pytest
 
-from dashboard import dashboard, data, state
+from dashboard import deployments, dashboard, data, state
 
 LOCAL = '''
 def candles(symbol, timeframe, bars):
@@ -47,7 +47,7 @@ def test_config_default_is_used_when_the_strategy_says_nothing(strategy_factory)
 def test_a_source_without_a_stream_is_polled_not_streamed(strategy_factory, local_source, monkeypatch):
     s = strategy_factory(name="polled", extra_front=f"data: {local_source}\n")
     monkeypatch.setattr(dashboard.spec, "get", lambda name: s)
-    state.write_json(dashboard.ACTIVE, [{"strategy": "polled", "symbol": "TESTUSDT", "activated_at": 0}])
+    deployments.send_to_paper("polled", "TESTUSDT")
     live = dashboard.Live(state.load_config())
     live.sync_active()
     assert live._streams_key == ""                                  # nothing to stream

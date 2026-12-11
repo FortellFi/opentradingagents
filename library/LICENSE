@@ -1,0 +1,22 @@
+The contents of this directory are NOT covered by the repository's Apache
+License 2.0.
+
+The indicator and concept listings, the article text and the Pine Script sources in this
+directory are the work of LuxAlgo (https://www.luxalgo.com/library/), reproduced here with
+attribution. Each Pine file carries its own licence header:
+
+  * 734 files are licensed CC BY-NC-SA 4.0
+    (https://creativecommons.org/licenses/by-nc-sa/4.0/) -- attribution, non-commercial,
+    share-alike. Anything derived from them carries the same terms.
+  * 34 files are licensed MPL-2.0 (https://www.mozilla.org/MPL/2.0/).
+  * 82 files carry no licence header that could be recognised. Treat them as all
+    rights reserved: do not copy from them.
+
+The indicator descriptions, the concept articles and the card images on luxalgo.com carry
+no licence statement of their own. They are reproduced, and linked back to, on the same
+attribution basis.
+
+opentradingagents is free and open source with no paid tier. Every item links back to its
+page on luxalgo.com. Anything here is removed on request: open an issue.
+
+Snapshot taken 2026-12-10 from https://www.luxalgo.com/library/.

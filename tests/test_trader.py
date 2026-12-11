@@ -2,7 +2,7 @@ import time
 
 import pytest
 
-from dashboard import secrets, signals, state, trader
+from dashboard import deployments, secrets, signals, state, trader
 from dashboard.adapters import fake
 
 RISK = {"risk_per_trade_pct": 1.0, "max_leverage": 1.0, "allow_short": True}
@@ -166,7 +166,7 @@ def test_trading_cannot_be_switched_on_without_a_total_loss_limit(strat_home, bu
     from dashboard import dashboard, state
     (strat_home / "config.yaml").write_text("limits: {}\n")          # no floor
     state.write_json("connections.json", {"test": {"kind": "fake", "testnet": True}})
-    state.write_json(dashboard.ACTIVE, [{"strategy": built.name, "symbol": "BTCUSDT", "activated_at": 0}])
+    deployments.send_to_paper(built.name, "BTCUSDT")
     with pytest.raises(ValueError, match="willing to lose"):
         dashboard.set_trade_settings(built.name, "BTCUSDT", "test", "ask", source="test")
     dashboard.set_trade_settings(built.name, "BTCUSDT", "test", "off", source="test")   # off is fine

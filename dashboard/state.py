@@ -9,7 +9,7 @@ import os
 import time
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Dict, Iterator, List
+from typing import Any, Dict, Iterator, List, Optional
 
 try:
     import yaml
@@ -30,6 +30,24 @@ DEFAULT_CONFIG = {
         "max_total_loss_usd": None,
         "max_orders_per_hour": 20,
         "allowed_symbols": [],  # empty = any symbol
+    },
+    # Pass rules: what a backtest must clear before an idea is worth forward-testing. The
+    # user moves these and watches strategies qualify or stop qualifying, which is how
+    # someone who has never traded learns what "steadiness" costs.
+    "rules": {
+        "sharpe_min": 1.0,
+        "max_drawdown_pct": 15.0,
+        # Absolute, not per year: telling skill from luck needs a sample whatever the
+        # timeframe. It does mean a slow strategy needs a long window to qualify at all --
+        # a daily strategy over one year of bars cannot reach 80 trades however good it is.
+        "trades_min": 80,
+        "profit_factor_min": 1.2,
+    },
+    # When a forward test has run long enough to risk real money on. Separate from the pass
+    # rules on purpose: those judge a backtest, these judge a paper run.
+    "promotion": {
+        "paper_days_min": 30,
+        "paper_trades_min": 20,
     },
     "execution": {
         # Entries are limit orders that only fill within this % of the current price (the rest is
@@ -97,9 +115,74 @@ def limits_are_default() -> bool:
     return all(lim.get(k) == v for k, v in DEFAULT_CONFIG["limits"].items())
 
 
-#: What onboarding asks once. Everything is optional; what matters is that the answers
-#: are remembered, so a returning user is never interviewed twice.
-PROFILE_FIELDS = ("experience", "frequency", "venue", "goal", "notes")
+def rules_are_default() -> bool:
+    """True while nobody has chosen what "good enough to forward-test" means. Same reasoning
+    as the limits: a shipped number is not the user's judgement."""
+    r = load_config()["rules"]
+    return all(r.get(k) == v for k, v in DEFAULT_CONFIG["rules"].items())
+
+
+#: The onboarding interview, defined once and read by both the chat and the dashboard.
+#:
+#: The user answers these in whichever place they happen to be, and sees the same six
+#: questions in the other. That is the whole point of defining them here rather than in the
+#: page: two copies would drift, and a user asked the same thing twice in different words
+#: learns that nothing is listening.
+#:
+#: ``writes`` says where an answer lands -- the profile, which only shapes how Claude talks,
+#: or the config, which decides what the software will actually do with money. Three of them
+#: are money, and they are asked plainly because a number nobody chose is not a decision.
+ONBOARDING = (
+    {"key": "experience", "step": 1, "from_chat": True, "kind": "one",
+     "writes": "profile:experience",
+     "ask": "How much trading have you done?",
+     "why": "This sets how much Claude explains along the way. You can change it any time.",
+     "options": (("none", "Never traded", "I want to learn by doing, with guard rails."),
+                 ("some", "Some experience", "I have placed trades and know the basics."),
+                 ("pro", "Experienced", "I know what a stop and a drawdown are. Skip the primers."))},
+    {"key": "trader_type", "step": 2, "from_chat": True, "kind": "one",
+     "writes": "profile:trader_type",
+     "ask": "What kind of trader are you, or want to be?",
+     "why": "Claude uses this to pick timeframes and suggest sensible ideas.",
+     "options": (("scalp", "Scalper", "Many quick trades, minutes at a time."),
+                 ("day", "Day trader", "In and out within the session."),
+                 ("swing", "Swing trader", "Holding for days to weeks."),
+                 ("position", "Position trader", "Weeks to months, fewer decisions."),
+                 ("algo", "Algo-curious", "I have ideas and want them tested properly."))},
+    {"key": "venues", "step": 3, "from_chat": False, "kind": "many",
+     "writes": "profile:venues",
+     "ask": "Where would you like to trade?",
+     "why": "Nothing is connected yet - you do that yourself on the Connections page, with "
+            "your own login. Claude never handles credentials.",
+     "options": (("binance", "Binance", "Crypto spot and futures"),
+                 ("fortell", "Fortell Finance", "Futures, prop evaluations, US stocks"),
+                 ("later", "Decide later", "Paper trading works without a broker"))},
+    {"key": "rules", "step": 4, "from_chat": False, "kind": "rules",
+     "writes": "config:rules",
+     "ask": "How strict should Claude be before an idea moves to pretend money?",
+     "why": "An idea must clear all four of these in its test. You can change them later on "
+            "the Desk, and moving one re-decides every strategy."},
+    {"key": "risk_per_trade_usd", "step": 5, "from_chat": False, "kind": "money",
+     "writes": "config:limits.max_risk_per_trade_usd",
+     "ask": "How much are you willing to lose on a single trade?",
+     "why": "Claude will refuse to write strategies that risk more than this without asking."},
+    {"key": "capital", "step": 6, "from_chat": True, "kind": "money",
+     "writes": "config:account.starting_equity_usd",
+     "ask": "How much capital are you starting with?",
+     "why": "Used to size positions and to show returns in real money. Paper accounts start "
+            "with this amount too."},
+    {"key": "max_total_loss_usd", "step": 6, "from_chat": False, "kind": "money",
+     "writes": "config:limits.max_total_loss_usd",
+     "ask": "And if you lose this much in total, stop everything?",
+     "why": "The floor. Trading cannot be switched on until you have chosen it: everything "
+            "stops and open positions close once it is reached."},
+)
+
+#: What the profile remembers about the person. Everything else an answer touches is config,
+#: because it decides what happens to money rather than how Claude talks.
+PROFILE_FIELDS = tuple(q["key"] for q in ONBOARDING if q["writes"].startswith("profile:")) + ("notes",)
+
+_BY_KEY = {q["key"]: q for q in ONBOARDING}
 
 
 def profile() -> Dict[str, Any]:
@@ -119,15 +202,139 @@ def set_profile(**fields) -> Dict[str, Any]:
     return profile()
 
 
-def set_limit(key: str, value) -> Dict[str, Any]:
-    """Change one hard limit in config.yaml, keeping the user's other edits and comments out
-    of harm's way by rewriting the file from the merged config."""
+def answer(key: str, value: Any) -> Dict[str, Any]:
+    """Record one onboarding answer, wherever it belongs.
+
+    The caller does not need to know whether a question shapes the conversation or the
+    money: it hands over the answer and this routes it. That is what keeps the chat and the
+    dashboard in step without either of them knowing the layout of the other's store."""
+    q = _BY_KEY.get(key)
+    if q is None:
+        raise ValueError(f"unknown onboarding question {key!r}. "
+                         f"Known: {', '.join(_BY_KEY)}")
+    value = _check(q, value)
+    target, _, path = q["writes"].partition(":")
+    if target == "profile":
+        set_profile(**{key: value})
+    elif key == "rules":
+        for k, v in value.items():
+            set_rule(k, v)
+    else:
+        set_config_path(path, value)
+    _mark_answered(key)
+    return onboarding()
+
+
+def _mark_answered(key: str) -> None:
+    """Remember that this question was answered, rather than guessing from the value.
+
+    Inferring it from "differs from the shipped default" looks tidy and is wrong: someone
+    who wants exactly the number this ships with would be asked again every session, and
+    told their decision was never made."""
+    p = read_json("profile.json", {})
+    done = [k for k in p.get("answered", []) if k != key]
+    p["answered"] = done + [key]
+    p.setdefault("onboarded_at", int(time.time()))
+    write_json("profile.json", p)
+
+
+def _check(q: Dict, value: Any) -> Any:
+    kind = q["kind"]
+    if kind == "one":
+        allowed = [o[0] for o in q["options"]]
+        if value not in allowed:
+            raise ValueError(f"{q['key']} must be one of: {', '.join(allowed)}")
+        return value
+    if kind == "many":
+        allowed = [o[0] for o in q["options"]]
+        if isinstance(value, str):
+            value = [v.strip() for v in value.split(",") if v.strip()]
+        if not isinstance(value, list) or not value:
+            raise ValueError(f"{q['key']} must be a list, e.g. binance,fortell")
+        bad = [v for v in value if v not in allowed]
+        if bad:
+            raise ValueError(f"{q['key']}: unknown {', '.join(bad)}. Choose from: {', '.join(allowed)}")
+        return value
+    if kind == "money":
+        try:
+            value = float(value)
+        except (TypeError, ValueError) as e:
+            raise ValueError(f"{q['key']} must be an amount in dollars") from e
+        if value <= 0:
+            raise ValueError(f"{q['key']} must be more than zero")
+        return value
+    if kind == "rules":
+        if not isinstance(value, dict) or not value:
+            raise ValueError("rules must be given as a mapping, e.g. sharpe_min=1.2")
+        bad = set(value) - set(DEFAULT_CONFIG["rules"])
+        if bad:
+            raise ValueError(f"unknown rule(s): {', '.join(sorted(bad))}")
+        return {k: float(v) for k, v in value.items()}
+    raise ValueError(f"unknown question kind {kind!r}")
+
+
+def onboarding() -> Dict[str, Any]:
+    """The six questions, what has been answered, and what is still missing.
+
+    A returning user must never be interviewed twice, so this says plainly which questions
+    still have no answer -- those are the only ones worth asking again."""
+    cfg = load_config()
+    prof = read_json("profile.json", {})
+    answered = set(prof.get("answered", []))
+    questions, answers, missing = [], {}, []
+    for q in ONBOARDING:
+        target, _, path = q["writes"].partition(":")
+        if target == "profile":
+            got = prof.get(q["key"])
+        elif q["key"] == "rules":
+            got = cfg["rules"]
+        else:
+            got = _config_path(cfg, path)
+        answers[q["key"]] = got
+        if q["key"] not in answered:
+            missing.append(q["key"])
+        questions.append({k: v for k, v in q.items()})
+    return {"onboarded": not missing, "questions": questions, "answers": answers,
+            "missing": missing, "steps": max(q["step"] for q in ONBOARDING)}
+
+
+def _config_path(cfg: Dict, path: str) -> Any:
+    node: Any = cfg
+    for part in path.split("."):
+        if not isinstance(node, dict):
+            return None
+        node = node.get(part)
+    return node
+
+
+def set_config_path(path: str, value) -> Dict[str, Any]:
+    """Change one value in config.yaml by dotted path, keeping everything else."""
     p = config_path()
     user = (yaml.safe_load(p.read_text()) if p.exists() else {}) or {}
-    user.setdefault("limits", {})[key] = value
+    node = user
+    parts = path.split(".")
+    for part in parts[:-1]:
+        node = node.setdefault(part, {})
+    node[parts[-1]] = value
     p.write_text("# opentradingagents config. Hard limits here override every strategy.\n"
                  + yaml.safe_dump(_deep_merge(DEFAULT_CONFIG, user), sort_keys=False))
     return load_config()
+
+
+def set_limit(key: str, value) -> Dict[str, Any]:
+    """Change one hard limit in config.yaml, keeping the user's other edits and comments out
+    of harm's way by rewriting the file from the merged config."""
+    return _set_section("limits", key, value)
+
+
+def set_rule(key: str, value) -> Dict[str, Any]:
+    """Change one pass rule. Moving one re-decides every strategy's verdict, which is the
+    point: the rules are settings, not a readout."""
+    return _set_section("rules", key, value)
+
+
+def _set_section(section: str, key: str, value) -> Dict[str, Any]:
+    return set_config_path(f"{section}.{key}", value)
 
 
 # ---------------------------------------------------------------- JSON helpers
@@ -184,6 +391,35 @@ def journal(event: str, **fields: Any) -> dict:
         f.write(json.dumps(entry, sort_keys=True) + "\n")
     return entry
 
+
+# ---------------------------------------------------------------- runs
+
+RUNS = "runs.jsonl"
+
+
+def record_run(strategy: str, **fields: Any) -> dict:
+    """Append one backtest to the history and return it, numbered per strategy.
+
+    Append-only on purpose: the whole value of a run history is that try 2 can be compared
+    with try 1 after try 3 disappointed. A result that can be overwritten is not a history,
+    and ``backtest.json`` -- one file per strategy, rewritten every run -- is why comparing
+    two tries was impossible before."""
+    n = sum(1 for r in read_runs(strategy)) + 1
+    entry = {"n": n, "strategy": strategy, "started_at": int(time.time()), **fields}
+    with open(home() / RUNS, "a") as f:
+        f.write(json.dumps(entry, sort_keys=True) + "\n")
+    return entry
+
+
+def read_runs(strategy: Optional[str] = None) -> List[dict]:
+    p = home() / RUNS
+    if not p.exists():
+        return []
+    runs = [json.loads(line) for line in p.read_text().splitlines() if line.strip()]
+    return [r for r in runs if strategy is None or r.get("strategy") == strategy]
+
+
+# ---------------------------------------------------------------- journal
 
 def read_journal() -> List[dict]:
     p = home() / "journal.jsonl"

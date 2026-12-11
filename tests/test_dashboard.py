@@ -2,15 +2,17 @@ import json
 
 import pytest
 
-from dashboard import dashboard, state
+from dashboard import dashboard, deployments, state
 
 
-def test_activate_deactivate_roundtrip(built):
+def test_the_old_activate_and_deactivate_names_still_work(built):
+    """Older instructions and the page before it is replaced still use these words. They are
+    now the same acts as sending to paper and discarding."""
     dashboard.activate(built.name, "btcusdt")
     dashboard.activate(built.name, "BTCUSDT")  # no duplicates
-    assert [(a["strategy"], a["symbol"]) for a in dashboard.load_active()] == [(built.name, "BTCUSDT")]
+    assert [(a["strategy"], a["symbol"]) for a in dashboard.watched()] == [(built.name, "BTCUSDT")]
     dashboard.deactivate(built.name, "BTCUSDT")
-    assert dashboard.load_active() == []
+    assert dashboard.watched() == []
 
 
 def test_activate_unknown_strategy():
@@ -31,7 +33,7 @@ def test_evaluate_logs_each_signal_once(strategy_factory, candles):
 def test_live_message_updates_price_and_closes_candle(strategy_factory, candles, monkeypatch):
     s = strategy_factory(name="live-test", body="return {'action': 'hold'}")
     monkeypatch.setattr(dashboard.spec, "get", lambda name: s)
-    state.write_json(dashboard.ACTIVE, [{"strategy": "live-test", "symbol": "TESTUSDT", "activated_at": 0}])
+    deployments.send_to_paper("live-test", "TESTUSDT")
     live = dashboard.Live(state.load_config())
     live.candles[("binance", "TESTUSDT", "1h")] = list(candles)
     live._recompute("binance", "TESTUSDT", "1h")
@@ -48,7 +50,7 @@ def test_live_message_updates_price_and_closes_candle(strategy_factory, candles,
 def _live_with(strategy_factory, candles, monkeypatch, body):
     s = strategy_factory(name="pend-test", body=body)
     monkeypatch.setattr(dashboard.spec, "get", lambda name: s)
-    state.write_json(dashboard.ACTIVE, [{"strategy": "pend-test", "symbol": "TESTUSDT", "activated_at": 0}])
+    deployments.send_to_paper("pend-test", "TESTUSDT")
     live = dashboard.Live(state.load_config())
     live.candles[("binance", "TESTUSDT", "1h")] = list(candles)
     live._recompute("binance", "TESTUSDT", "1h")
@@ -150,9 +152,11 @@ def test_trade_settings_from_claude(monkeypatch, built):
     dashboard.activate(built.name, "BTCUSDT")
     res = dashboard.set_trade_settings(built.name, "BTCUSDT", None, "ask", source="claude")
     assert res["connection"] == "demo" and res["mode"] == "ask" and res["real_money"] is False
-    assert dashboard.load_active()[0]["trade"] == {"connection": "demo", "mode": "ask", "ai_filter": False}
+    assert dashboard.watched()[0]["trade"] == {"connection": "demo", "mode": "ask", "ai_filter": False}
     assert trader.journal(1)[0]["source"] == "claude"
-    with pytest.raises(ValueError, match="not active"):
+    # "not active" was jargon for a concept the user never had. A market the strategy is not
+    # running on is told what to do about it instead.
+    with pytest.raises(ValueError, match="not running. Send it to paper first"):
         dashboard.set_trade_settings(built.name, "ETHUSDT", None, "ask", source="claude")
 
 
@@ -164,7 +168,7 @@ def test_cli_auto_requires_confirmation(capsys, built):
         cli.main(["trade", built.name, "--symbol", "BTCUSDT", "--mode", "auto"])
     assert "--confirm-auto" in capsys.readouterr().out
     cli.main(["trade", built.name, "--symbol", "BTCUSDT", "--mode", "auto", "--confirm-auto"])
-    assert dashboard.load_active()[0]["trade"]["mode"] == "auto"
+    assert dashboard.watched()[0]["trade"]["mode"] == "auto"
 
 
 def test_untouched_limits_are_reported_as_nobodys_decision(strat_home):
@@ -180,11 +184,11 @@ def test_untouched_limits_are_reported_as_nobodys_decision(strat_home):
 
 def test_the_profile_is_remembered_so_nobody_is_interviewed_twice(strat_home):
     assert state.profile() == {"onboarded": False}
-    p = state.set_profile(experience="new", frequency="daily", venue="fortell")
-    assert p["onboarded"] is True and p["venue"] == "fortell"
+    p = state.set_profile(experience="some", trader_type="swing")
+    assert p["onboarded"] is True and p["trader_type"] == "swing"
     assert "onboarded_at" in p
-    state.set_profile(goal="learn")                       # adding one keeps the rest
-    assert state.profile()["experience"] == "new"
+    state.set_profile(notes="prefers slow strategies")    # adding one keeps the rest
+    assert state.profile()["experience"] == "some"
     with pytest.raises(ValueError, match="unknown profile field"):
         state.set_profile(favourite_colour="blue")
 

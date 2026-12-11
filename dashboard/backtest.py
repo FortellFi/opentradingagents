@@ -11,9 +11,13 @@ Rules (kept simple and conservative so results are comparable across strategies)
 * Fees and slippage are off by default (``fee_bps`` / ``slippage_bps`` = 0); set them to
   charge every fill.
 * The last ``oos_fraction`` of bars is reported separately as out-of-sample.
+
+``run_universe`` is the same engine for a strategy that ranks symbols against each other.
+It asks for TARGET WEIGHTS every bar and trades the difference from what is held, so a
+weekly rotation simply returns the same weights in between and nothing changes hands.
 """
 import math
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from .data import timeframe_ms
 from .spec import Strategy
@@ -41,7 +45,7 @@ def run(
     trades: List[dict] = []
     curve: List[float] = []
     skipped = 0
-    split_ts = candles[int(len(candles) * (1 - oos_fraction))]["ts"]
+    split_ts = candles[min(int(len(candles) * (1 - oos_fraction)), len(candles) - 1)]["ts"]
 
     def close(price: float, ts: int, why: str) -> None:
         nonlocal equity, pos
@@ -153,6 +157,201 @@ def run(
         },
         "trades": trades,
         "equity_curve": _downsample([[c["ts"], round(v, 2)] for c, v in zip(candles, curve)], 240),
+    }
+
+
+def verdict(metrics: Dict, rules: Dict) -> Dict:
+    """Does this run clear all four pass rules, and if not, say so in the user's own numbers.
+
+    The sentences live here rather than in the page so the chat and the dashboard explain a
+    failure identically -- a user told two different reasons for the same number learns
+    nothing. Plain words lead; the jargon is the page's job to put in a sub-label.
+
+    Two metrics can be absent rather than bad, and they are not the same case:
+
+    * ``sharpe`` is None when the equity curve never moved or there are too few bars to
+      measure. That is a fail -- nothing was demonstrated.
+    * ``profit_factor`` is None when there were no losing trades at all, which is the best
+      possible result, not a missing one. That passes, and ``trades_min`` is what guards
+      against reading three lucky trades as an edge.
+    """
+    missed, says = [], []
+
+    sharpe = metrics.get("sharpe")
+    if sharpe is None:
+        missed.append("sharpe_min")
+        says.append("The equity curve barely moved, so there is no steadiness to measure yet.")
+    elif sharpe < rules["sharpe_min"]:
+        missed.append("sharpe_min")
+        says.append(f"Steadiness {sharpe} is below the {rules['sharpe_min']} you asked for.")
+
+    dd = metrics.get("max_drawdown_pct")
+    if dd is not None and dd > rules["max_drawdown_pct"]:
+        missed.append("max_drawdown_pct")
+        says.append(f"Worst drop {dd}% is deeper than your {rules['max_drawdown_pct']}% limit.")
+
+    trades = metrics.get("trades", 0)
+    if trades < rules["trades_min"]:
+        missed.append("trades_min")
+        says.append(f"Only {trades} trades, and you asked for at least {rules['trades_min']} "
+                    f"-- too few to tell skill from luck.")
+
+    pf = metrics.get("profit_factor")
+    if pf is not None and pf < rules["profit_factor_min"]:
+        missed.append("profit_factor_min")
+        says.append(f"Wins outweigh losses by {pf}x, under the {rules['profit_factor_min']}x you asked for.")
+
+    return {"verdict": "fail" if missed else "pass", "missed": missed, "says": says}
+
+
+def align(candles_by_symbol: Dict[str, List[dict]]) -> Tuple[List[int], Dict[str, Dict[int, dict]]]:
+    """Timestamps present in EVERY symbol, plus each symbol's bars keyed by timestamp.
+
+    Ranking symbols against each other means comparing them at the same instant, so a bar
+    one symbol is missing is a bar none of them can be ranked on. Intersecting is the
+    conservative read; it also means one late listing shortens the whole test, which
+    ``bars_dropped`` in the result reports rather than hides.
+
+    ponytail: intersection, not forward-fill. Revisit if real equity universes with
+    staggered listings lose too much history -- it needs point-in-time membership anyway.
+    """
+    by_sym = {s: {c["ts"]: c for c in cs} for s, cs in candles_by_symbol.items()}
+    if not by_sym:
+        return [], {}
+    common = set.intersection(*(set(d) for d in by_sym.values()))
+    return sorted(common), by_sym
+
+
+def run_universe(
+    strategy: Strategy,
+    candles_by_symbol: Dict[str, List[dict]],
+    params: Optional[dict] = None,
+    starting_equity: float = 10_000.0,
+    fee_bps: float = 0.0,
+    slippage_bps: float = 0.0,
+    oos_fraction: float = 0.3,
+) -> Dict:
+    """Backtest a universe strategy: weights in, orders out, one book across all symbols."""
+    if not strategy.is_universe:
+        raise ValueError(f"{strategy.name} is single-symbol: use run()")
+    if len(candles_by_symbol) < 2:
+        raise ValueError(f"a universe needs at least two symbols, got {len(candles_by_symbol)}")
+    stamps, by_sym = align(candles_by_symbol)
+    if len(stamps) < 50:
+        raise ValueError(f"need at least 50 bars common to every symbol, got {len(stamps)}")
+    longest = max(len(c) for c in candles_by_symbol.values())
+    fee = fee_bps / 10_000
+    slip = slippage_bps / 10_000
+    #: No-trade band, in weight terms. A leg is only touched once it is this far from its
+    #: target, because fees alone move the equity/price ratio every bar and chasing that
+    #: exactly would re-trade the whole book forever for nothing.
+    #: ponytail: one number for every strategy. Make it a risk key if a strategy ever needs
+    #: tighter tracking than half a percent of equity.
+    band = 0.005
+    cash = starting_equity
+    held: Dict[str, dict] = {}   # symbol -> {qty, entry, ts}
+    pending: Optional[Dict[str, float]] = None
+    trades: List[dict] = []
+    curve: List[float] = []
+    split_ts = stamps[min(int(len(stamps) * (1 - oos_fraction)), len(stamps) - 1)]
+
+    def price_at(sym: str, ts: int, field: str) -> float:
+        return by_sym[sym][ts][field]
+
+    def equity_at(ts: int, field: str = "close") -> float:
+        return cash + sum(h["qty"] * price_at(s, ts, field) for s, h in held.items())
+
+    def trade_leg(sym: str, delta: float, price: float, ts: int, why: str) -> None:
+        """Move one symbol's position by ``delta`` contracts, booking any part that closes."""
+        nonlocal cash
+        d = 1 if delta > 0 else -1
+        fill = price * (1 + d * slip)
+        fee_paid = abs(delta) * fill * fee
+        cash -= delta * fill + fee_paid
+        h = held.get(sym)
+        if h is None or h["qty"] == 0:
+            held[sym] = {"qty": delta, "entry": fill, "ts": ts}
+            return
+        if (h["qty"] > 0) == (delta > 0):          # adding to the same side
+            total = h["qty"] + delta
+            h["entry"] = (h["qty"] * h["entry"] + delta * fill) / total
+            h["qty"] = total
+            return
+        closed = min(abs(delta), abs(h["qty"]))     # reducing, closing or flipping
+        side = 1 if h["qty"] > 0 else -1
+        pnl = (fill - h["entry"]) * closed * side - closed * fill * fee - closed * h["entry"] * fee
+        trades.append({
+            "symbol": sym, "side": "long" if side > 0 else "short",
+            "entry_ts": h["ts"], "exit_ts": ts,
+            "entry": round(h["entry"], 8), "exit": round(fill, 8), "qty": closed,
+            "pnl": pnl,
+            # ponytail: legs carry no stop yet, so R per trade is undefined. Phase 1 adds
+            # per-name stops and this becomes pnl / risk_usd like the single-symbol engine.
+            "r": 0.0,
+            "exit_reason": why,
+        })
+        left = h["qty"] + delta
+        if abs(left) < 1e-12:
+            del held[sym]
+        else:
+            held[sym] = {"qty": left, "entry": fill if (left > 0) != (h["qty"] > 0) else h["entry"],
+                         "ts": ts if (left > 0) != (h["qty"] > 0) else h["ts"]}
+
+    lookback = max(strategy.lookback, 50)
+    for i, ts in enumerate(stamps):
+        # 1. move the book to the previous bar's targets, at this bar's open
+        if pending is not None:
+            eq = equity_at(ts, "open")
+            for sym in sorted(set(pending) | set(held)):
+                px = price_at(sym, ts, "open")
+                qty = held.get(sym, {}).get("qty", 0.0)
+                current_w = qty * px / eq if eq else 0.0
+                target_w = pending.get(sym, 0.0)
+                if abs(target_w - current_w) < band:
+                    continue
+                trade_leg(sym, target_w * eq / px - qty, px, ts, "rebalance")
+            pending = None
+
+        # 2. mark the whole book to market
+        curve.append(equity_at(ts, "close"))
+
+        # 3. ask for new targets at this bar's close
+        if i < len(stamps) - 1 and i + 1 >= lookback:
+            window = stamps[max(0, i + 1 - strategy.lookback): i + 1]
+            eq = curve[-1]
+            windows = {s: [by_sym[s][t] for t in window] for s in by_sym}
+            positions = {s: h["qty"] * price_at(s, ts, "close") / eq for s, h in held.items()} if eq else {}
+            pending = strategy.generate_universe(windows, positions, params)
+
+    for sym in list(held):                                   # flatten at the end
+        trade_leg(sym, -held[sym]["qty"], price_at(sym, stamps[-1], "close"), stamps[-1], "end")
+    if curve:
+        curve[-1] = cash
+
+    bars_per_year = YEAR_MS / timeframe_ms(strategy.timeframe)
+    return {
+        "strategy": strategy.name,
+        "version": strategy.version,
+        "params": {**strategy.params, **(params or {})},
+        "timeframe": strategy.timeframe,
+        "universe": dict(strategy.universe),
+        "symbols": sorted(candles_by_symbol),
+        "bars": len(stamps),
+        "bars_dropped": longest - len(stamps),
+        "from_ts": stamps[0],
+        "to_ts": stamps[-1],
+        "costs": {"fee_bps": fee_bps, "slippage_bps": slippage_bps},
+        "skipped_entries": 0,
+        "all": _metrics(trades, curve, starting_equity, bars_per_year),
+        # Split on the EXIT, not the entry: a rebalanced leg keeps its original entry
+        # timestamp while it is trimmed, so splitting on entry_ts reports a book that has
+        # traded all year as having done nothing out of sample.
+        "out_of_sample": {
+            "from_ts": split_ts,
+            **_trade_metrics([t for t in trades if t["exit_ts"] >= split_ts], starting_equity),
+        },
+        "trades": trades,
+        "equity_curve": _downsample([[t, round(v, 2)] for t, v in zip(stamps, curve)], 240),
     }
 
 
