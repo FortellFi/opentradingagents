@@ -349,6 +349,17 @@ export function cmpCard(){
 }
 
 /* ── step 3 ── paper never stops, so a live strategy keeps its row here ── */
+/* What this strategy is doing at this second. It lives in the live state rather than in the
+   paper track, so a row that has traded nothing yet can still show it is in a position -
+   three true lines ("In SHORT", "nothing happened", "0 trades") read as broken otherwise. */
+export function liveState(strategy, symbol){
+  const rows = (S.data && S.data.active) || [];
+  const r = rows.find(x => x.strategy === strategy && x.symbol === symbol);
+  if (!r) return "";
+  const price = isNum(r.price) ? ` · last ${r.price.toLocaleString("en-US")}` : "";
+  return `<div class="nowline"><i class="${r.state === "Waiting" ? "" : "on"}"></i>${esc(r.state)}${price}</div>`;
+}
+
 export function stepPaper(){
   const rows = D.paper || [];
   return `<p class="lead"><b>Step 3 · Paper.</b> Running on today's real prices with pretend money,
@@ -364,7 +375,8 @@ export function stepPaper(){
         ${ready ? `<span class="dtag good">ready</span>` : `<span class="dtag">not yet</span>`}</div>
         <div class="dnote">${esc(t.symbol)} ·
         ${t.days} day${t.days === 1 ? "" : "s"}${live.length ? ` · also live on ${esc(live.join(", "))}` : ""}</div></div>
-      <div class="say">${m ? `<b>${m.return_pct >= 0 ? "Up" : "Down"} ${pct1(m.return_pct)}</b>
+      <div class="say">${liveState(t.strategy, t.symbol)}
+        ${m ? `<b>${m.return_pct >= 0 ? "Up" : "Down"} ${pct1(m.return_pct)}</b>
         on pretend money · ${m.trades} trades` : esc(t.says)}
         ${t.complete === false ? ` <span class="jar" data-tip="Paper has been running longer than the price history on hand, so these figures start later than the day it began.">from part of the run</span>` : ""}
         <div class="dnote">${esc((t.readiness && t.readiness.says) || "")}</div></div>

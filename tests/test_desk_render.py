@@ -285,6 +285,27 @@ def test_paper_says_how_long_and_whether_it_is_ready(payloads, tmp_path):
     assert "Ready for real money" in p or "Not yet" in p
 
 
+def test_a_paper_row_says_what_the_strategy_is_doing_right_now(payloads, tmp_path):
+    """A strategy can hold a position inherited from the history it was handed, so the feed
+    is empty and the track says 0 trades while it is in fact short. The row has to say so,
+    or three true statements read as "nothing is running"."""
+    t = payloads["paper"][0]
+    payloads["state"]["active"] = [{"strategy": t["strategy"], "symbol": t["symbol"],
+                                    "state": "In SHORT", "price": 46816.91}]
+    p = render(**payloads, tmp_path=tmp_path)["paper"]
+    assert "In SHORT" in p
+    assert "46,816.91" in p
+
+
+def test_a_waiting_strategy_is_not_dressed_up_as_a_position(payloads, tmp_path):
+    t = payloads["paper"][0]
+    payloads["state"]["active"] = [{"strategy": t["strategy"], "symbol": t["symbol"],
+                                    "state": "Waiting", "price": 1.0}]
+    p = render(**payloads, tmp_path=tmp_path)["paper"]
+    assert "Waiting" in p
+    assert '<i class="on">' not in p
+
+
 def test_a_live_strategy_keeps_its_paper_row_as_the_control(payloads, tmp_path):
     """The mock drops live strategies from step 3, which contradicts the model. Paper is the
     control for the live result, so it stays listed and says where else it runs."""
