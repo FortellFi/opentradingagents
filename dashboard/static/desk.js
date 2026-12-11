@@ -411,22 +411,6 @@ export function posTip(t){
     isNum(o.unrealized_pct) ? ` ${fmtPct(o.unrealized_pct, 2)} so far, which is not counted in the numbers beside this until it closes.` : ""}`;
 }
 
-/* A dash under RETURN has to say why it is a dash. Paper withholds its numbers until the
-   window is long enough to mean anything, so the honest answer is not "no data" but "not
-   yet, and here is when" - which for a 4-hour strategy is days away and worth knowing. */
-const TF_MS = {m: 60e3, h: 3600e3, d: 86400e3, w: 604800e3};
-export function tooEarly(t){
-  if (t.metrics || !isNum(t.bars_need)) return "";
-  const left = Math.max(0, t.bars_need - (t.bars || 0));
-  const m = /^(\d+)([mhdw])$/.exec(t.timeframe || "");
-  const ms = m ? +m[1] * TF_MS[m[2]] * left : 0;
-  const when = !ms ? "" : ms < 36e5 ? ` - about ${Math.round(ms / 6e4)} more minutes`
-    : ms < 864e5 ? ` - about ${Math.round(ms / 36e5)} more hours`
-    : ` - about ${Math.round(ms / 864e5)} more days`;
-  return `<div class="dnote">Measuring starts at ${t.bars_need} ${esc(t.timeframe || "")} candles,
-    ${t.bars || 0} so far${when}. The position beside is live now.</div>`;
-}
-
 /* The two gates to step 4, as the numbers they are. "Needs 30 more days and 20 more trades"
    says what is missing but never what you have, so progress is invisible until it is done. */
 export function readyBars(r){
@@ -451,19 +435,17 @@ export function stepPaper(){
       <b>${esc(t.strategy)}</b><span class="dtag bad">no prices</span></div></div>
       <div class="say">${esc(t.error)}</div><div class="act"></div></div>`;
     const live = t.also_live_on || [], ready = t.readiness && t.readiness.ready;
-    const m = t.metrics;
     return `<div class="row2" data-row="${esc(t.strategy)}|${esc(t.symbol)}">
       <div class="nm"><div class="nmtop"><b>${esc(t.strategy)}</b>
         ${ready ? `<span class="dtag good">ready</span>` : `<span class="dtag">not yet</span>`}</div>
-        <div class="dnote">${esc(t.symbol)} ·
-        ${t.days} day${t.days === 1 ? "" : "s"}${live.length ? ` · also live on ${esc(live.join(", "))}` : ""}</div></div>
-      <div class="say">${statStrip(PAPER_STATS, t, [], [])}
-        ${tooEarly(t)}
-        ${t.complete === false ? `<div class="dnote"><span class="jar" data-tip="Paper has been running longer than the price history on hand, so these figures start later than the day it began.">measured from part of the run</span></div>` : ""}
-        ${readyBars(t.readiness)}</div>
+        <div class="dnote">${esc(t.symbol)} · ${esc(t.timeframe || "")} ·
+        ${t.days} day${t.days === 1 ? "" : "s"}${live.length ? ` · also live on ${esc(live.join(", "))}` : ""}</div>
+        ${t.complete === false ? `<div class="dnote"><span class="jar" data-tip="Paper has been running longer than the price history on hand, so these figures start later than the day it began.">measured from part of the run</span></div>` : ""}</div>
+      <div class="say">${statStrip(PAPER_STATS, t, [], [])}</div>
       <div class="act">${live.length
         ? `<button class="dbtn done">Live · paper continues</button>`
-        : `<button class="dbtn ${ready ? "primary" : ""}" data-golive="${esc(t.strategy)}|${esc(t.symbol)}" ${ready ? "" : "disabled"}>Go live</button>`}</div></div>`;
+        : `${readyBars(t.readiness)}
+           <button class="dbtn ${ready ? "primary" : ""}" data-golive="${esc(t.strategy)}|${esc(t.symbol)}" ${ready ? "" : "disabled"}>Go live</button>`}</div></div>`;
   }).join("")}<div class="dbody" style="border-top:1px solid var(--line)">
       <p class="dnote">"Ready" means it has run long enough and made enough trades to be worth
       believing. A strategy you have taken live <b>keeps running here on pretend money too</b>,
