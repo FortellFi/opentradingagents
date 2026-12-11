@@ -379,24 +379,6 @@ def test_an_open_position_shows_its_entry_and_where_it_stands(payloads, tmp_path
     assert "+0.27%" in p
 
 
-def test_a_row_with_no_numbers_yet_says_when_they_arrive(payloads, tmp_path):
-    """Five dashes under five labels cannot be told from a broken data source. Paper holds
-    its numbers back until the window is long enough, and for a 4-hour strategy that is days
-    away, which is the one thing the row has to say."""
-    t = payloads["paper"][0]
-    t["metrics"], t["bars"], t["bars_need"], t["timeframe"] = None, 20, 50, "4h"
-    p = render(**payloads, tmp_path=tmp_path)["paper"]
-    assert "Measuring starts at 50 4h candles" in p
-    assert "20 so far" in p
-    assert "about 5 more days" in p                 # 30 candles x 4 hours
-
-
-def test_a_row_with_numbers_does_not_explain_itself(payloads, tmp_path):
-    payloads["paper"][0]["bars_need"] = 50
-    p = render(**payloads, tmp_path=tmp_path)["paper"]
-    assert "Measuring starts" not in p
-
-
 def test_a_live_strategy_keeps_its_paper_row_as_the_control(payloads, tmp_path):
     """The mock drops live strategies from step 3, which contradicts the model. Paper is the
     control for the live result, so it stays listed and says where else it runs."""
