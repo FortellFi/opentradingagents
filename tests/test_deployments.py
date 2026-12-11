@@ -185,6 +185,14 @@ def test_a_backtested_strategy_moves_to_the_backtest_step(built):
     assert row["latest_run"]["says"] == ["Steadiness 0.6 is below the 1.0 you asked for."]
 
 
+def test_the_latest_run_says_what_it_was_tested_on(built):
+    state.record_run(built.name, symbols=["SOLUSDT"], timeframe="4h", verdict="fail",
+                     costs={"fee_bps": 3.5, "slippage_bps": 2.0}, metrics={})
+    run = next(r for r in deployments.stages() if r["strategy"] == built.name)["latest_run"]
+    assert run["symbols"] == ["SOLUSDT"] and run["timeframe"] == "4h"
+    assert run["costs"] == {"fee_bps": 3.5, "slippage_bps": 2.0}
+
+
 def test_the_step_follows_what_is_running_not_a_stored_field(built, connected):
     state.record_run(built.name, metrics={"return_pct": 12.1}, verdict="pass")
     assert _stage(built.name) == "backtest"
