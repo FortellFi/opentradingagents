@@ -40,9 +40,10 @@ const tradesHere = () => false;
 const VENUES = JSON.parse(/VENUES = (\[[\s\S]*?\n\];)/.exec(src)[1].slice(0, -1)
   .replace(/(\w+):/g, '"$1":').replace(/,(\s*[\]}])/g, "$1"));
 const venueOf = c => VENUES.find(v => v.exchange === (c.exchange || c.adapter) && v.testnet === !!c.testnet && (v.dex || "") === (c.dex || ""));
+const evalSrc = /const isEvaluation[^\n]*\nconst EVAL_TAG = `[^`]*`;/.exec(src)[0];
 const {connRowHTML, connectionsHTML, canDoHTML, brokerRowHTML} = new Function(
   "esc", "isNum", "fmtUsd", "fmtDay", "tsMs", "exName", "isLive", "T", "venueOf", "VENUES", "tradesHere",
-  `${lift("connRowHTML")}\n${lift("canDoHTML")}\n${lift("brokerRowHTML")}\n${lift("connectionsHTML")}\nreturn {connRowHTML, connectionsHTML, canDoHTML, brokerRowHTML};`
+  `${evalSrc}\n${lift("connRowHTML")}\n${lift("canDoHTML")}\n${lift("brokerRowHTML")}\n${lift("connectionsHTML")}\nreturn {connRowHTML, connectionsHTML, canDoHTML, brokerRowHTML};`
 )(esc, isNum, fmtUsd, fmtDay, tsMs, exName, isLive, T, venueOf, VENUES, tradesHere);
 const connCardHTML = connRowHTML;
 
@@ -50,6 +51,9 @@ const tr = {keys_stored_in: "the macOS keychain", limits: {max_total_loss_usd: 5
 const real = {name: "binance-live", exchange: "binanceusdm", kind: "ccxt", testnet: false, leverage: 25, margin_mode: "cross", added_at: 1765000000, baseline_equity: 1240.5};
 const paper = {name: "fortell-eval", exchange: "fortell", kind: "fortell", testnet: true, leverage: 1, margin_mode: "isolated", added_at: 1765400000};
 const local = {name: "my-adapter", kind: "local", adapter: "my-adapter", testnet: false};
+const demoConn = {name: "binance-demo", exchange: "binanceusdm", kind: "ccxt", testnet: true, leverage: 1, margin_mode: "isolated"};
+// how a Fortell connection is saved today: no exchange, testnet false
+const evalSaved = {name: "fortell-eval", exchange: null, kind: "fortell", testnet: false, leverage: 1};
 
 const fail = [];
 const ok = (cond, what) => cond ? console.log(`ok  ${what}`) : fail.push(what);
@@ -71,8 +75,15 @@ ok(balanced(connCardHTML(local, {limits: {}})), "a row with no loss floor balanc
 /* real money must never be mistakable for practice money */
 ok(connCardHTML(real, tr).includes("LIVE"), "a live connection says LIVE");
 ok(!connCardHTML(real, tr).includes("TESTNET"), "a live connection never also says TESTNET");
-ok(connCardHTML(paper, tr).includes("Paper"), "a practice connection says Paper");
-ok(!connCardHTML(paper, tr).includes("LIVE"), "a practice connection never says LIVE");
+ok(connCardHTML(demoConn, tr).includes("Paper"), "a practice connection says Paper");
+ok(!connCardHTML(demoConn, tr).includes("LIVE"), "a practice connection never says LIVE");
+/* an evaluation is paper money bought with real money: its own kind, never "Paper" or LIVE */
+for (const c of [paper, evalSaved]){
+  const h = connCardHTML(c, tr);
+  ok(h.includes("Evaluation") && !h.includes(">Paper<") && !h.includes("LIVE"), `an evaluation says Evaluation (testnet ${c.testnet})`);
+}
+ok(brokerRowHTML(VENUES.find(v => v.k === "fortell-eval"), [], tr).includes("Evaluation"),
+   "the Fortell row in the list says Evaluation before it is connected");
 ok(connCardHTML(local, tr).includes("LIVE"), "a local adapter counts as real money");
 
 /* the floor is the one limit nobody should leave unset, so its absence has to show */

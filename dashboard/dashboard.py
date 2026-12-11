@@ -252,11 +252,11 @@ def finish_setup(T: "trader.Trader", name: str, cfg: Dict) -> Dict:
             "source": source,
             "accounts": accounts, "account": accounts[0] if accounts else None,
             "account_error": account_error,
-            "limits": cfg["limits"], "limits_chosen_by_you": not state.limits_are_default(),
+            "limits": state.load_config()["limits"], "limits_chosen_by_you": not state.limits_are_default(),
             "strategies": {"passed": passed, "active": active}}
 
 
-def apply_limits(chosen: Dict) -> Dict:
+def apply_limits(chosen: Dict, engine: Optional["Live"] = None) -> Dict:
     """Write the limits the user kept, through the very path ``opentradingagents limits
     --set`` uses, so the floor rules keep working and ``chosen_by_you`` becomes true. Only
     the known hard limits may be set; anything else is a mistake worth naming."""
@@ -266,6 +266,12 @@ def apply_limits(chosen: Dict) -> Dict:
     cfg = state.load_config()
     for k, v in chosen.items():
         cfg = state.set_limit(k, v)
+    if engine is not None:
+        # The running engine sizes and checks every order from the config it loaded at
+        # start. Hand it the new limits now: a number saved on screen but enforced only
+        # after a restart is a limit the user believes in and does not have.
+        for c in {id(engine.cfg): engine.cfg, id(engine.trader.cfg): engine.trader.cfg}.values():
+            c["limits"] = dict(cfg["limits"])
     return {"limits": cfg["limits"], "chosen_by_you": not state.limits_are_default()}
 
 
@@ -938,7 +944,7 @@ class _Handler(BaseHTTPRequestHandler):
             elif u.path == "/api/connections/limits":
                 # The limits the user kept in "Finish setup", written the same way the CLI
                 # writes them so the floor rules and chosen_by_you stay correct.
-                return self._json(200, apply_limits(body.get("limits") or {}))
+                return self._json(200, apply_limits(body.get("limits") or {}, self.live))
             elif u.path == "/api/ccxt/install":
                 threading.Thread(target=self.live.install_ccxt, daemon=True).start()
                 return self._json(202, {"ok": True})

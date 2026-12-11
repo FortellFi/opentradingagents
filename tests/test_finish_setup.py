@@ -134,3 +134,19 @@ def test_limits_endpoint_refuses_an_unknown_limit(api):
     assert code == 400 and "bogus" in j["error"]
     # nothing partial was written
     assert state.load_config()["limits"]["max_total_loss_usd"] != 5
+
+
+def test_limits_saved_on_screen_are_enforced_at_once_not_after_a_restart():
+    """The engine checks orders against the config it loaded at start; the setup step must
+    hand it the new limits, or the screen says $0.30 a trade while orders still size at $100."""
+    cfg = state.load_config()
+    tr = trader.Trader(cfg)
+
+    class Engine:  # the two things apply_limits touches on the running Live
+        pass
+    eng = Engine()
+    eng.cfg, eng.trader = cfg, tr
+    dashboard.apply_limits({"max_risk_per_trade_usd": 0.3, "max_daily_loss_usd": 2}, eng)
+    assert tr.cfg["limits"]["max_risk_per_trade_usd"] == 0.3
+    assert eng.cfg["limits"]["max_daily_loss_usd"] == 2
+    assert state.load_config()["limits"]["max_risk_per_trade_usd"] == 0.3

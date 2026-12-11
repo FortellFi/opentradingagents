@@ -212,7 +212,7 @@ export function journalHTML(e, timeOnly){
    before they had any reason to. Three, each explained in a line. */
 export const VENUES = [
   {k: "fortell-eval", mark: "FT", name: "Fortell evaluation", kind: "fortell", exchange: "fortell", testnet: true,
-   say: "Paper money with real Phoenix fills. Nothing to install."},
+   stakes: "evaluation", say: "A paper balance with real Phoenix fills and real stakes, since losing the loss room ends the run. Nothing to install."},
   {k: "binance-demo", mark: "BN", name: "Binance demo", kind: "ccxt", exchange: "binanceusdm", testnet: true,
    say: "Binance's own practice account. Fake money, real prices."},
   {k: "binance-live", mark: "BN", name: "Binance live", kind: "ccxt", exchange: "binanceusdm", testnet: false,
@@ -229,6 +229,9 @@ export const VENUES = [
    say: "Real money, your own account on Solana. Trades with a key that cannot withdraw."},
 ];
 export const venueOf = c => VENUES.find(v => v.exchange === (c.exchange || c.adapter) && v.testnet === !!c.testnet && (v.dex || "") === (c.dex || ""));
+/* An evaluation is paper money bought with real money: neither "Paper" nor "real money". */
+const isEvaluation = (c, v) => (v && v.stakes === "evaluation") || (!!c && c.kind === "fortell");
+const EVAL_TAG = `<span class="dtag warn" title="A paper balance, but real stakes: losing the loss room ends the run you paid for.">Evaluation</span>`;
 /* Plain words lead and the jargon follows quietly, so each block asks one thing and says
    what it costs. Leverage, margin and the label have safe defaults and live behind "more". */
 export function formHTML(){
@@ -390,7 +393,7 @@ export function connRowHTML(c, tr){
   return `<div class="brow">
     <span class="cmark" aria-hidden="true">${esc((v ? v.mark : String(c.exchange || c.name || "?").slice(0, 2)).toUpperCase())}</span>
     <span class="nm"><b>${esc(c.name)}</b><small>Connected · ${where}</small></span>
-    ${isLive(c) ? `<span class="dtag bad" title="Orders on this connection use your actual funds.">LIVE · real money</span>`
+    ${isEvaluation(c, v) ? EVAL_TAG : isLive(c) ? `<span class="dtag bad" title="Orders on this connection use your actual funds.">LIVE · real money</span>`
       : `<span class="dtag good" title="Practice money.">Paper</span>`}
     <span class="acts"><button class="dbtn" data-tr="conn-setup" data-name="${esc(c.name)}">${tradesHere(c.name) ? "Review limits" : "Finish setup"}</button><button class="dbtn" data-tr="conn-test" data-name="${esc(c.name)}" ${busy ? "disabled" : ""}>${busy === "test" ? "Testing…" : "Test"}</button><button class="dbtn danger" data-tr="conn-remove" data-name="${esc(c.name)}" ${busy ? "disabled" : ""}>${busy === "remove" ? "Removing…" : "Remove"}</button></span>
     ${m ? `<span class="msg ${m.ok ? "up" : "down"}" role="status">${esc(m.text)}</span>` : ""}</div>`;
@@ -413,7 +416,7 @@ export function brokerRowHTML(v, cs, tr){
   return `<div class="brow">
     <span class="cmark" aria-hidden="true">${esc(v.mark)}</span>
     <span class="nm"><b>${esc(v.name)}</b><small>${esc(v.say)}</small></span>
-    ${v.testnet ? `<span class="dtag good">Paper</span>` : `<span class="dtag bad" title="Orders here spend your actual funds.">Real money</span>`}
+    ${isEvaluation(null, v) ? EVAL_TAG : v.testnet ? `<span class="dtag good">Paper</span>` : `<span class="dtag bad" title="Orders here spend your actual funds.">Real money</span>`}
     <span class="acts"><button class="dbtn" data-tr="connect-venue" data-v="${v.k}">Connect</button></span></div>`;
 }
 export function connectionsHTML(cs, tr){
@@ -620,7 +623,7 @@ function recTableHTML(su, acct){
     return `<p class="cxsay">This venue did not report enough to suggest limits. You can still set them by asking Claude.</p>`;
   const rows = Object.entries(rec.limits).map(([k, v]) => {
     const val = su.edits[k] != null ? su.edits[k] : v, cents = !INT_LIMITS.has(k) && (Number(v) % 1 !== 0);
-    return `<tr><td style="font-weight:600;white-space:normal">${esc(LIMIT_NAMES[k] || k)}<br><small class="faint">${esc(k)}</small></td>
+    return `<tr><td style="font-weight:600;white-space:normal">${esc(LIMIT_NAMES[k] || k)}</td>
       <td class="num"><span class="money" style="gap:3px;justify-content:flex-start">${INT_LIMITS.has(k) ? "" : `<span class="cur" style="font-size:14px">$</span>`}<input data-sf="${esc(k)}" type="number" min="${INT_LIMITS.has(k) ? 1 : 0}" step="${INT_LIMITS.has(k) ? 1 : cents ? "0.01" : "any"}" value="${esc(String(val))}" style="width:72px;font-size:14px"></span></td>
       <td class="faint" style="font-size:11.5px;white-space:normal;line-height:1.35">${esc((rec.how || {})[k] || "")}</td></tr>`;
   }).join("");
