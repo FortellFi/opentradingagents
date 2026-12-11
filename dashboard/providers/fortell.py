@@ -8,6 +8,7 @@ and a page holds at most 1000 candles. Candles come from trades; positions mark 
 Fortell's own mark price, so a backtest here and a live fill will not agree exactly.
 """
 import json
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -18,6 +19,8 @@ from .. import state
 URL = "https://api.fortell.finance/v1/agent/price-history"
 PAGE = 1000
 INTERVALS = ("1m", "5m", "15m", "1h", "4h", "1d")
+RETRIES = 2          # extra tries for a page that failed or came back cut short
+BACKOFF = 0.5        # seconds; doubles each retry
 
 
 def market_id(symbol: str) -> str:
@@ -64,9 +67,40 @@ def _rows(res: Dict) -> List[dict]:
     return out
 
 
+def _page(params: Dict):
+    """One page, as (rows, prevTo, ended). ``ended`` is True only when the history really
+    ends here: no ``prevTo``, which is Fortell's pointer to older candles. A page that
+    fails, or comes back short or empty with no ``prevTo``, may only have been cut short
+    under load, so it is asked for again a couple of times before it is believed."""
+    last: Optional[Exception] = None
+    got = ([], None)
+    for attempt in range(RETRIES + 1):
+        if attempt:
+            time.sleep(BACKOFF * 2 ** (attempt - 1))
+        try:
+            res = _get(params)
+        except ValueError as e:
+            last = e
+            continue
+        last = None
+        rows, prev = _rows(res), res.get("prevTo")
+        got = (rows, int(prev) if prev else None)
+        if prev or len(rows) >= params["limit"]:
+            return got[0], got[1], not prev
+        # short with no prevTo: believe it only if it repeats
+    if last is not None:
+        raise last
+    return got[0], None, True
+
+
 def candles(symbol: str, timeframe: str, bars: int) -> List[dict]:
     """The most recent ``bars`` candles, paging backwards. The forming one is dropped by
-    ``data.load``'s closed-only filter."""
+    ``data.load``'s closed-only filter.
+
+    Paging stops only when Fortell says the history ends (no ``prevTo``). A short page that
+    still has a ``prevTo`` does not end it. If a page keeps failing, this raises instead of
+    returning a short list: a backtest on a third of the history looks like a real result
+    (39 trades instead of 121), so an error is safer than a silent shortfall."""
     if timeframe not in INTERVALS:
         raise ValueError(f"Fortell has no {timeframe} candles (it has {', '.join(INTERVALS)})")
     out: List[dict] = []
@@ -75,15 +109,18 @@ def candles(symbol: str, timeframe: str, bars: int) -> List[dict]:
         params = {"marketId": market_id(symbol), "candles": timeframe, "limit": min(PAGE, bars - len(out) + 1)}
         if to is not None:
             params["to"] = to
-        res = _get(params)
-        page = _rows(res)
-        if not page:
-            break
+        try:
+            page, prev, ended = _page(params)
+        except ValueError as e:
+            raise ValueError(f"Fortell gave only {len(out)} of the {bars} {timeframe} candles asked "
+                             f"for {symbol}, so the history is incomplete. Try again. ({e})") from e
         out = page + out
-        prev = res.get("prevTo")
-        if not prev or len(page) < params["limit"]:
+        if ended:
             break
-        to = int(prev)
+        if to is not None and prev >= to:
+            raise ValueError(f"Fortell gave only {len(out)} of the {bars} {timeframe} candles asked "
+                             f"for {symbol}: paging did not move back. Try again.")
+        to = prev
     return out[-bars:]
 
 

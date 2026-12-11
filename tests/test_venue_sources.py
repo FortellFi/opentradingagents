@@ -121,3 +121,72 @@ def test_the_forming_candle_is_the_one_still_open(http):
     assert data.forming("tradexyz", "AAPL", "1h")["ts"] == start
     http.answer = lambda url, body: [{"t": start - H, "o": 1, "h": 1, "l": 1, "c": 1, "v": 0}]
     assert data.forming("hyperliquid", "BTC", "1h") is None          # newest one has closed
+
+
+# --- Fortell paging: a short page is not the end of the history ---------------------------
+
+def _fort_page(first, n, prev_to):
+    """n hourly candles starting at hour ``first``, newest last, like the real response."""
+    cols = ["ts", "open", "high", "low", "close", "trades", "volume", "volumeQuote"]
+    rows = [[(first + i) * 3600, 1, 2, 0.5, 1.5, 1, 3, 4] for i in range(n)]
+    res = {"columns": cols, "candles": rows}
+    if prev_to is not None:
+        res["prevTo"] = prev_to
+    return res
+
+
+@pytest.fixture
+def fort(monkeypatch):
+    from dashboard.providers import fortell
+    monkeypatch.setattr(fortell, "_key", lambda: "k")
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    calls, script = [], []
+
+    def urlopen(req, timeout=None):
+        calls.append(req.full_url)
+        step = script.pop(0)
+        if isinstance(step, Exception):
+            raise step
+        return _Resp(json.dumps(step).encode())
+
+    monkeypatch.setattr("urllib.request.urlopen", urlopen)
+    return fortell, calls, script
+
+
+def test_fortell_short_page_with_prevto_does_not_end_paging(fort):
+    fortell, calls, script = fort
+    # newest 1000 (hours 2000-2999), a short 900 page that still points earlier, then 1100 asked
+    script += [_fort_page(2000, 1000, 7_200_000), _fort_page(1100, 900, 3_960_000),
+               _fort_page(0, 1100, None)]
+    got = fortell.candles("BTCUSDT", "1h", 3000)
+    assert len(got) == 3000 and len(calls) == 3
+    assert [c["ts"] for c in got] == sorted(c["ts"] for c in got)
+
+
+def test_fortell_retries_a_page_that_fails_twice(fort):
+    import urllib.error
+    fortell, calls, script = fort
+    script += [urllib.error.URLError("busy"), urllib.error.URLError("busy"), _fort_page(0, 500, None)]
+    assert len(fortell.candles("BTCUSDT", "1h", 500)) == 500
+    assert len(calls) == 3
+
+
+def test_fortell_short_page_without_prevto_is_asked_again(fort):
+    fortell, calls, script = fort
+    script += [_fort_page(2000, 300, None), _fort_page(1000, 1001, None)]
+    assert len(fortell.candles("BTCUSDT", "1h", 1000)) == 1000
+    assert len(calls) == 2
+
+
+def test_fortell_real_end_of_history_is_not_an_error(fort):
+    fortell, calls, script = fort
+    script += [_fort_page(0, 300, None)] * 3          # a new listing: same short answer every time
+    assert len(fortell.candles("AAPL", "1h", 1000)) == 300
+
+
+def test_fortell_persistent_failure_raises_instead_of_a_short_list(fort):
+    import urllib.error
+    fortell, calls, script = fort
+    script += [_fort_page(2000, 1000, 7_200_000)] + [urllib.error.URLError("busy")] * 3
+    with pytest.raises(ValueError, match="only 1000 of the 3000"):
+        fortell.candles("BTCUSDT", "1h", 3000)
