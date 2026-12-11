@@ -30,6 +30,10 @@ class Adapter(BaseAdapter):
     def free_margin(self, symbol):
         raise NotImplementedError  # margin still available for new positions
 
+    # Optional: max_notional(symbol, free, leverage, max_slippage_pct) -> the largest position
+    # value free margin can open. The default keeps 5% back; override it if your broker's rule
+    # (fees, reserves) is known exactly.
+
     def exit_fills(self, symbol, side, since_ms):
         return None  # optional: {"price", "qty", "fee"} of the fills that closed the position
 

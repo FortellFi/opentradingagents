@@ -156,6 +156,19 @@ class Adapter(BaseAdapter):
         # a prop account caps margin per position too: whichever bites first
         return min(free, per_pos) if per_pos is not None else free
 
+    def max_notional(self, symbol: str, free: float, leverage: float, max_slippage_pct: float) -> float:
+        """Fortell's own rule, so the account is not left 5% under-used: at the fill price, the
+        margin posted must cover the position (value / leverage) plus the taker fee, and nothing
+        else is held back. Sized at the worst fill the slippage limit allows, so a fill at the
+        edge of it still fits. Without a published fee, the generic reserve applies."""
+        m = self._market(symbol)
+        fee_bps = _num(m, "takerFeeBps")
+        if fee_bps is None:
+            return super().max_notional(symbol, free, leverage, max_slippage_pct)
+        lev = min(float(leverage), float(m.get("maxLeverage") or 1))  # what open() will send
+        worst = 1 + max(float(max_slippage_pct), 0.0) / 100
+        return max(free, 0.0) / (1 / lev + fee_bps / 1e4) / worst
+
     #: Fortell's "family" in our vocabulary.
     KINDS = {"crypto": "perp", "equity": "stock", "commodity": "commodity", "fx": "fx"}
 
