@@ -82,7 +82,11 @@ export async function post(path, body){
   const r = await fetch(path, {method: "POST", headers: {"Content-Type": "application/json", "X-Opentradingagents-Token": TOKEN}, body: JSON.stringify(body || {})});
   const j = await r.json().catch(() => ({}));
   if (r.status === 403 && !j.error) throw new Error("this page is out of date. Reload it and try again");
-  if (!r.ok || j.error || j.ok === false) throw new Error(String(j.error || `server answered ${r.status}`).replace(/\.$/, ""));
+  if (!r.ok || j.error || j.ok === false){
+    const err = new Error(String(j.error || `server answered ${r.status}`).replace(/\.$/, ""));
+    err.data = j;   // a caller that can act on the refusal (not ready yet) reads it here
+    throw err;
+  }
   return j;
 }
 export async function activate(strategy, symbol){

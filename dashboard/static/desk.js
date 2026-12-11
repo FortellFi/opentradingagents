@@ -5,7 +5,7 @@ import {feedHTML} from "./feed.js";
 import {L, famWord} from "./library.js";
 import {loadState} from "./live.js";
 import {S, ago, fmtClock, fmtP, fmtUsd, fmtUsdS} from "./state.js";
-import {conns, trading} from "./trading.js";
+import {askConfirm, conns, trading} from "./trading.js";
 import {DET, closeDetail, detailHTML, detailLoad, openDetail} from "./detail.js";
 
 /* ── the Desk ───────────────────────────────────────────────────────────────
@@ -60,6 +60,41 @@ function focusRow(el){
   setTimeout(() => row.classList.remove("hl"), 2400);
 }
 
+/* The server says "not yet" with a 409 instead of an error. That is a question, not a failure:
+   say what is missing and let the person decide. Nothing here weakens the check: the same
+   choice is what the command line's --anyway is. */
+export function missingWords(m){
+  m = m || {};
+  const part = (n, w) => n > 0 ? `${n} more ${w}${n === 1 ? "" : "s"}` : "";
+  return [part(m.days, "day"), part(m.trades, "trade")].filter(Boolean).join(" and ");
+}
+export function askNotReady(err, what, trade){
+  const d = err && err.data;
+  if (!d || !d.not_ready) return false;
+  const c = conns().find(x => x.name === what.venue), need = missingWords(d.missing);
+  askConfirm({title: "Not ready for real money yet", danger: !c || c.testnet !== true,
+    ok: "Trade it anyway", cancel: "Not yet",
+    body: `<p><b>${esc(what.strategy)}</b> on ${esc(what.symbol)} has not finished its practice run${need ? `: it needs ${esc(need)}` : ""}.
+      Until then there is little to say it works on anything but luck.</p>
+      <p>If you trade it now, it can lose real money. Claude will still ask you before each order.</p>`,
+    onOk: trade});
+  return true;
+}
+// Switch an exchange on for a strategy. A strategy that is not ready asks first, and only a
+// yes sends it again with anyway; a no leaves the switch off. True means "asked, nothing yet".
+async function tradeLive(strategy, symbol, venue, anyway){
+  try {
+    await post("/api/promote", {strategy, symbol, to: "live", venue, approval: "ask", ...(anyway ? {anyway: true} : {})});
+  } catch (err){
+    const again = async () => {
+      try { await tradeLive(strategy, symbol, venue, true); await deskLoad(); await loadState(); }
+      catch (e){ deskSay(e.message, true); }
+    };
+    if (!anyway && askNotReady(err, {strategy, symbol, venue}, again)) return true;
+    throw err;
+  }
+  return false;
+}
 export function deskSay(text, bad){ D.msg = text ? {text, bad: !!bad} : null; paintDesk(true); }
 export const STEP_NAMES = [["Describe", "Tell Claude your idea"], ["Backtest", "Tested against past data"],
                     ["Paper", "Pretend money, real prices"], ["Live", "Real money, your say-so"]];
@@ -642,7 +677,7 @@ document.addEventListener("click", async e => {
       if (on) await post("/api/stop", {strategy, symbol, venue});
       else if (confirm(`Trade ${strategy} on ${symbol} with real money at ${venue}?\n\n`
                        + `Claude will ask you before each order.`))
-        await post("/api/promote", {strategy, symbol, to: "live", venue, approval: "ask"});
+        { if (await tradeLive(strategy, symbol, venue, false)) return; }
       else return;
     }
     await deskLoad();
