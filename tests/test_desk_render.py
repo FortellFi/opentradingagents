@@ -39,7 +39,9 @@ __UTILSRC__
 const scrollTo = () => {};
 const S = {data: null, offset: 0};      // the page's own state, stubbed to what the Desk reads
 __FMTSRC__                              // the real price/clock/ago formatters, from state.js
-const feedHTML = n => __FEED__;         // the shared feed, rendered elsewhere in the page
+// the shared feed, rendered elsewhere in the page. `keep` is the Desk's own filter, so the
+// stub runs it against the seeded strategy rather than ignoring it.
+const feedHTML = (n, keep) => keep && !keep({strategy: "a-real-one", symbol: "BTCUSDT"}) ? "" : __FEED__;
 const famWord = f => String(f || "").replace(/-/g, " · ");   // lives with the Library code
 __DESK__
 __DETAIL__
@@ -51,6 +53,11 @@ for (const [name, fn] of [["strip", deskStrip], ["describe", stepDescribe],
                           ["feed", deskFeed], ["error", deskErrorHTML]]) {
   try { out[name] = fn(); } catch (e){ out[name] = "THREW: " + e.message; }
 }
+// step 4's feed is a different feed: real money only, so it is rendered on its own
+const wasStep = D.step;
+D.step = 3;
+try { out.feed_live = deskFeed(); } catch (e){ out.feed_live = "THREW: " + e.message; }
+D.step = wasStep;
 out.paper_symbol = Object.fromEntries((D.stages || []).map(s => [s.strategy, paperSymbol(s)]));
 // the two detail pages, each handed what its endpoint serves rather than fetching it
 for (const [name, set] of [["bt_detail", __BT_DETAIL__], ["paper_detail", __PAPER_DETAIL__]]) {
@@ -208,6 +215,7 @@ def details(payloads):
 def test_every_step_renders_from_the_real_payloads(payloads, details, tmp_path):
     out = render(**payloads, **details, tmp_path=tmp_path)
     out.pop("paper_symbol")
+    assert out.pop("feed_live") == ""      # nothing is live in the fixture, so step 4 is quiet
     out.pop("open")
     # nothing failed here, so the error panel is correctly empty
     assert out.pop("error") == ""
@@ -1067,3 +1075,19 @@ def test_a_paper_track_longer_than_the_price_history_says_where_it_starts(payloa
     p = render(**payloads, **details, tmp_path=tmp_path)["paper_detail"]
     assert "part of the run" in p
     assert "no price history on hand" in p
+
+
+def test_step_four_shows_no_feed_while_nothing_trades_real_money(payloads, tmp_path):
+    """Paper lines under "Real money, your say-so" read as money moving, which is the one
+    mistake this page must never make. Three strategies on paper and nothing live is a step
+    with nothing to report."""
+    out = render(**payloads, tmp_path=tmp_path)
+    assert out["feed"] != ""                     # the other steps still have their feed
+    assert out["feed_live"] == ""
+
+
+def test_step_four_reports_only_what_real_money_did(payloads, tmp_path):
+    out = render(**taken_live(payloads), tmp_path=tmp_path, feed='<div class="frow">LONG</div>')
+    assert "trading real money" in out["feed_live"]
+    assert "watching on paper" not in out["feed_live"]
+    assert "watching on paper" in out["feed"]    # and step 3's wording is untouched

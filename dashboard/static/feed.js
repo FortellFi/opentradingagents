@@ -11,8 +11,10 @@ export function tradeSig(t){ return t ? `${t.side}|${t.entry}|${t.entry_ts}|${t.
 /* ── active: signal feed + account ──────── */
 // The feed renders in two places now - the rail here and a card on the Desk - so it is one
 // function. Two copies would drift, and the accordion state is shared either way.
-export function feedHTML(limit){
-  const log = sigLog().slice(0, limit);
+export function feedHTML(limit, keep){
+  // `keep` filters before the limit, not after: step 4 asks for the live lines only, and
+  // slicing first would hand it twelve paper signals and then throw them all away.
+  const log = (keep ? sigLog().filter(keep) : sigLog()).slice(0, limit);
   // two lines: what happened, then which strategy said so - the rail is too narrow to put
   // the strategy name on the same line without truncating it to nothing. Click opens the
   // rest (why, stop, target) rather than hiding it in a tooltip no phone can reach.

@@ -541,16 +541,29 @@ export function stepLive(){
 }
 
 /* What the running strategies have decided, newest first. On every step, because it is the
-   thing a user came to look at whichever step they happen to be reading. */
+   thing a user came to look at whichever step they happen to be reading.
+
+   Step 4 is the exception: there the feed is the real-money record, so it shows only what a
+   strategy trading real money decided. Paper lines under "Real money, your say-so" read as
+   money moving, which is the one mistake this page must never make - and with nothing live
+   there is nothing to show, so the card does not appear at all. */
 export function deskFeed(){
-  const feed = feedHTML(12), running = (D.paper || []).length;
+  const onLive = D.step === 3;
+  const liveOn = (D.deps || []).filter(d => (d.trading_on || []).length);
+  if (onLive && !liveOn.length) return "";
+  const ids = new Set(liveOn.map(d => `${d.strategy}|${d.symbol}`));
+  const feed = feedHTML(12, onLive ? (s => ids.has(`${s.strategy}|${s.symbol}`)) : null);
+  const running = onLive ? liveOn.length : (D.paper || []).length;
   if (!feed && !running) return "";
   return `<div class="dcard" id="deskfeed"><div class="dhead"><h2>What just happened</h2>
-      ${running ? `<span class="dnote">${running} strateg${running === 1 ? "y" : "ies"} watching
-        on paper</span>` : ""}</div>
-    ${feed || `<div class="dempty">Nothing yet. A line appears when a strategy changes its mind -
-      it opens a trade or closes one. A candle where nothing changes is not news, so a quiet
-      stretch here means the strategies are watching and waiting, not that something is wrong.</div>`}
+      ${running ? `<span class="dnote">${running} strateg${running === 1 ? "y" : "ies"} ${
+        onLive ? "trading real money" : "watching on paper"}</span>` : ""}</div>
+    ${feed || `<div class="dempty">${onLive
+      ? `Nothing yet. A line appears here when a strategy you took live opens or closes a
+         trade with real money. What it does on paper stays in step 3.`
+      : `Nothing yet. A line appears when a strategy changes its mind - it opens a trade or
+         closes one. A candle where nothing changes is not news, so a quiet stretch here means
+         the strategies are watching and waiting, not that something is wrong.`}</div>`}
     </div>`;
 }
 
