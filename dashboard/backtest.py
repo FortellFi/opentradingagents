@@ -45,7 +45,7 @@ def run(
     trades: List[dict] = []
     curve: List[float] = []
     skipped = 0
-    split_ts = candles[int(len(candles) * (1 - oos_fraction))]["ts"]
+    split_ts = candles[min(int(len(candles) * (1 - oos_fraction)), len(candles) - 1)]["ts"]
 
     def close(price: float, ts: int, why: str) -> None:
         nonlocal equity, pos
@@ -253,7 +253,7 @@ def run_universe(
     pending: Optional[Dict[str, float]] = None
     trades: List[dict] = []
     curve: List[float] = []
-    split_ts = stamps[int(len(stamps) * (1 - oos_fraction))]
+    split_ts = stamps[min(int(len(stamps) * (1 - oos_fraction)), len(stamps) - 1)]
 
     def price_at(sym: str, ts: int, field: str) -> float:
         return by_sym[sym][ts][field]

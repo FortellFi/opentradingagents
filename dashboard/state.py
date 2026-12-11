@@ -43,6 +43,12 @@ DEFAULT_CONFIG = {
         "trades_min": 80,
         "profit_factor_min": 1.2,
     },
+    # When a forward test has run long enough to risk real money on. Separate from the pass
+    # rules on purpose: those judge a backtest, these judge a paper run.
+    "promotion": {
+        "paper_days_min": 30,
+        "paper_trades_min": 20,
+    },
     "execution": {
         # Entries are limit orders that only fill within this % of the current price (the rest is
         # cancelled), so a thin or jumpy order book can never give a terrible fill.

@@ -4,7 +4,7 @@ import json
 import sys
 from typing import List, Optional
 
-from . import backtest, dashboard, data, deployments, markets, spec, state, trader
+from . import backtest, dashboard, data, deployments, markets, paper, spec, state, trader
 
 
 def _print(obj) -> None:
@@ -162,6 +162,7 @@ def cmd_promote(args) -> None:
     else:
         if not args.venue:
             raise SystemExit("--venue is needed for real money: which exchange or broker it trades on")
+        paper.check_ready(args.name, args.symbol, state.load_config(), args.anyway)
         res = deployments.go_live(args.name, args.symbol, args.venue, args.account, args.approval)
     _print({"promoted": res, "running": deployments.for_strategy(args.name, args.symbol)})
 
@@ -178,6 +179,16 @@ def cmd_discard(args) -> None:
 
 def cmd_deployments(args) -> None:
     _print({"deployments": deployments.summary()})
+
+
+def cmd_paper(args) -> None:
+    """What every forward test has done since it started, and whether it is ready."""
+    cfg = state.load_config()
+    if args.name:
+        t = paper.track(args.name, args.symbol, cfg)
+        _print({**t, "readiness": paper.readiness(t, cfg)})
+    else:
+        _print({"paper": paper.tracks(cfg)})
 
 
 def cmd_stages(args) -> None:
@@ -406,6 +417,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--account")
     sp.add_argument("--approval", choices=["ask", "auto"], default="ask",
                     help="ask before every order, or let it trade on its own")
+    sp.add_argument("--anyway", action="store_true",
+                    help="go live even though the forward test is not ready yet")
 
     sp = add("stop", cmd_stop, "stop real-money trading; paper keeps running as the control")
     sp.add_argument("name")
@@ -417,6 +430,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--symbol")
 
     sp = add("deployments", cmd_deployments, "what is running: paper, live, or both")
+
+    sp = add("paper", cmd_paper, "what each forward test has done, and whether it is ready for real money")
+    sp.add_argument("name", nargs="?")
+    sp.add_argument("--symbol")
 
     sp = add("stages", cmd_stages, "which of the four steps each strategy is on")
     sp.add_argument("--stage", choices=list(deployments.STAGES))

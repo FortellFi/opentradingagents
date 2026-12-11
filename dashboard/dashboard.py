@@ -24,7 +24,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from . import ai_filter, backtest, data, deployments, signals, spec, state, trader
+from . import ai_filter, backtest, data, deployments, paper, signals, spec, state, trader
 from .wsclient import WebSocket
 
 HTML = Path(__file__).with_name("dashboard.html")
@@ -780,6 +780,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(200, {"ideas": ideas()})
         elif u.path == "/api/deployments":
             self._json(200, {"deployments": deployments.summary()})
+        elif u.path == "/api/paper":
+            self._json(200, {"paper": paper.tracks(self.live.cfg)})
         elif u.path == "/api/stages":
             self._json(200, {"stages": deployments.stages(), "steps": list(deployments.STAGES)})
         elif u.path == "/api/runs":
@@ -824,6 +826,8 @@ class _Handler(BaseHTTPRequestHandler):
                 # Step 3's Go live and step 2's Try it on paper are the same door. Going
                 # live adds a deployment; the paper one is left running underneath it.
                 if body.get("to") == "live":
+                    paper.check_ready(body["strategy"], body["symbol"], self.live.cfg,
+                                      bool(body.get("anyway")))
                     res = deployments.go_live(body["strategy"], body["symbol"], body["venue"],
                                               body.get("account"), body.get("approval", "ask"))
                 else:
