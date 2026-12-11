@@ -139,7 +139,11 @@ def test_no_new_view_borrows_a_class_the_old_page_owns():
 
     Only unscoped rules leak -- `.bad` inside `.dbtn.bad` cannot reach anything else -- so
     that is what this looks for.
+
+    The Desk's own vocabulary is the exception: Connections was redrawn in it on purpose, so
+    a card, a button or a tag looking the same on both pages is the point, not a leak.
     """
+    DESK = {"dcard", "dhead", "dbody", "dbtn", "dtag", "dnote", "dempty", "guard", "hero", "lead", "steps3", "jar"}
     import re
     css = "".join(re.findall(r"<style[^>]*>(.*?)</style>", PAGE.read_text(), re.S))
 
@@ -156,7 +160,7 @@ def test_no_new_view_borrows_a_class_the_old_page_owns():
     old = classes("trading.js") | classes("feed.js") | classes("alerts.js")
     new = {}
     for view in ("desk.js", "library.js", "profile.js"):
-        for c in sorted(classes(view) & old):
+        for c in sorted(classes(view) & old - DESK):
             if leaks(c):
                 new.setdefault(c, []).append(view)
     assert not new, "classes the older page already owns, with a rule that reaches them:\n  " + \
@@ -221,3 +225,13 @@ def test_module_urls_change_when_a_module_changes():
     # and the page's own entry point, which is the one nothing else can stamp
     page = PAGE.read_text()
     assert 'src="/static/app.js"' in page   # stamped when served, plain on disk
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node is needed to render the modules")
+def test_the_connection_cards_render():
+    """Parsing proves nothing about what a card SAYS. A connection card is the only place
+    the page states whether an exchange spends real money, so that line and the loss floor
+    get rendered and read back. The script lifts the two renderers out of trading.js."""
+    r = subprocess.run(["node", str(ROOT / "tests" / "connections_render.mjs")],
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr

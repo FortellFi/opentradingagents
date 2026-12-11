@@ -332,6 +332,43 @@ export function limitsHTML(){
     <div class="tw"><table><thead><tr><th>Limit</th><th style="width:70%">Value</th></tr></thead><tbody>${rows.map(([k, v, d]) => `<tr><td style="font-weight:600">${k}${itip(d)}</td><td>${v}</td></tr>`).join("")}</tbody></table></div>
     <p class="note">Change them by asking Claude, or edit <code>~/.opentradingagents/config.yaml</code>.</p>`;
 }
+/* one card per connection: what it is, then its settings as sentences, then Test / Remove */
+export function connCardHTML(c, tr){
+  const busy = T.connBusy[c.name], m = T.connMsg[c.name], lev = Number(c.leverage), floor = (tr.limits || {}).max_total_loss_usd;
+  const mark = esc(String(c.exchange || c.adapter || c.name || "?").slice(0, 2).toUpperCase());
+  const say = [
+    !isNum(lev) ? "" : lev <= 1 ? `<span class="jar" data-tip="Leverage 1×">No borrowing</span>: a position can only lose what you put into it.`
+      : `Borrows <b><span class="jar" data-tip="Leverage ${lev}×">${lev}× your money</span></b>: a move of about ${(100 / lev).toFixed(lev > 20 ? 1 : 0)}% against you wipes out a position.`,
+    c.margin_mode === "cross" ? `<span class="jar" data-tip="Cross margin">One bad trade can drain the whole futures balance</span>.`
+      : `<span class="jar" data-tip="Isolated margin">Each trade can only lose the money set aside for it</span>.`,
+    isNum(floor) ? `Stops everything after losing <b>${fmtUsd(floor)}</b>${isNum(c.baseline_equity) ? `, counted from the ${fmtUsd(c.baseline_equity)} it had when added` : ""}.`
+      : `<span class="dtag warn">no loss floor</span> Nothing stops this account from losing more.`,
+    isNum(c.added_at) ? `<span class="faint">Added ${fmtDay(tsMs(c.added_at))}</span>` : "",
+  ].filter(Boolean);
+  return `<div class="dcard"><div class="dbody">
+      <div class="ctop"><span class="cmark" aria-hidden="true">${mark}</span><div class="nm"><b>${esc(c.name)}</b>${exName(c) === c.name ? "" : `<small>${esc(exName(c))}</small>`}</div>
+        ${isLive(c) ? `<span class="dtag bad" title="Orders on this connection use your actual funds.">LIVE · real money</span>` : `<span class="dtag good" title="Practice with fake money.">TESTNET</span>`}</div>
+      <div class="csay">${say.map(t => `<div>${t}</div>`).join("")}</div></div>
+    <div class="cfoot">${m ? `<span class="msg ${m.ok ? "up" : "down"}" role="status">${esc(m.text)}</span>` : ""}
+      <button class="dbtn" data-tr="conn-test" data-name="${esc(c.name)}" ${busy ? "disabled" : ""}>${busy === "test" ? "Testing…" : "Test"}</button>
+      <button class="dbtn danger" data-tr="conn-remove" data-name="${esc(c.name)}" ${busy ? "disabled" : ""}>${busy === "remove" ? "Removing…" : "Remove"}</button></div></div>`;
+}
+export function connectionsHTML(cs, tr, open){
+  const add = open ? "" : `<button class="dbtn primary" data-tr="form-open">+ Connect exchange</button>`;
+  const steps = `<div class="steps3">
+      <div><b>1 · Connect</b>Pick an exchange and paste a trade-only API key - on this page, never in the chat.</div>
+      <div><b>2 · Tested</b>opentradingagents checks the keys by reading your balance. Nothing is bought or sold.</div>
+      <div><b>3 · Choose what trades</b>Set a strategy's trading mode: Off, Ask me, or Auto.</div></div>`;
+  return `<div class="cwrap">
+    <div class="chead"><div><h2>Connections</h2><p class="lead">The exchanges your strategies can place orders on. Nothing trades until one is connected.</p></div>${cs.length ? add : ""}</div>
+    <div class="guard" role="note"><div><b>Your keys stay on this computer.</b> Type them only on this page, never into the Claude chat. They are stored in ${esc(tr.keys_stored_in || "a private store")}, and Claude only ever sees "connected" or "not connected".</div></div>
+    ${T.formMsg && T.formMsg.ok ? `<div class="guard" role="status" style="border-color:var(--up)"><div><b>${esc(T.formMsg.text)}</b> Next: set a strategy's trading mode in the Active tab.</div></div>` : ""}
+    ${cs.length ? `<div class="cgrid">${cs.map(c => connCardHTML(c, tr)).join("")}</div>`
+      : `<div class="hero"><div><h1>Nothing is connected yet.</h1>
+          <p>Your strategies keep showing signals, but none of them can trade until you connect an exchange. Start on a testnet: fake money, so mistakes cost nothing.</p></div>
+          ${open ? `<span class="dnote">The form is just below.</span>` : `<div>${add}</div>`}</div>${steps}`}
+  </div>`;
+}
 export function paintTrading(){
   const tr = trading(), cs = conns(), cc = ccxtState(), sub = TSUBS.some(t => t[0] === T.sub) ? T.sub : "overview";
   if (cc.installed && !(T.ex && (T.ex.exchanges || []).length) && !T.exAfter){ T.exAfter = true; loadExchanges(true); }   // list is empty until the install is done
@@ -343,15 +380,9 @@ export function paintTrading(){
   setHTML($("#tr-main"), sub === "overview" ? overviewHTML() : sub === "activity" ? activityHTML() : sub === "limits" ? limitsHTML() : "");
   $("#tr-conn").hidden = !isConn; $("#tr-formhead").hidden = $("#tr-connwrap").hidden = !(isConn && open);
   if (!isConn) return;
-  setHTML($("#tr-conn"), `<div class="sec"><h3>Connections</h3><span class="aux">${cs.length && tr.keys_stored_in ? `keys kept in ${esc(tr.keys_stored_in)}` : ""}${open ? "" : ` <button class="btn primary" data-tr="form-open" style="margin-left:12px">+ Connect exchange</button>`}</span></div>
-    ${T.formMsg && T.formMsg.ok ? `<p class="fmsg" role="status"><span class="ok">${esc(T.formMsg.text)}</span> <span class="mut">Next: set a strategy's Trading mode in the Active tab.</span></p>` : ""}` +
-    (cs.length ? `<div class="tw"><table><thead><tr><th>Name</th><th>Exchange</th><th></th><th class="num">Leverage</th><th>Margin</th><th>Added</th><th></th></tr></thead><tbody>${
-      cs.map(c => { const busy = T.connBusy[c.name], m = T.connMsg[c.name]; return `<tr><td style="font-weight:600">${esc(c.name)}</td><td>${esc(exName(c))}</td><td>${netTag(c)}${isLive(c) ? ` <span class="faint">real money</span>` : ""}</td><td class="num">${isNum(c.leverage) ? c.leverage + "×" : DASH}</td><td>${esc(human(c.margin_mode || ""))}</td><td class="mut">${isNum(c.added_at) ? fmtDay(tsMs(c.added_at)) : DASH}</td>
-        <td class="acts wrap">${m ? `<span class="${m.ok ? "up" : "down"}">${esc(m.text)}</span> ` : ""}<button class="btn" data-tr="conn-test" data-name="${esc(c.name)}" ${busy ? "disabled" : ""}>${busy === "test" ? "Testing…" : "Test"}</button><button class="btn danger" data-tr="conn-remove" data-name="${esc(c.name)}" ${busy ? "disabled" : ""}>${busy === "remove" ? "Removing…" : "Remove"}</button></td></tr>`; }).join("")
-    }</tbody></table></div>` : `<p class="note" style="padding-top:0">No exchange connected yet.</p>`));
+  setHTML($("#tr-conn"), connectionsHTML(cs, tr, open));
   if (!open) return;
-  setHTML($("#tr-formhead"), `<div class="sec formhead"><h3>${cs.length ? "Connect another exchange" : "Connect an exchange"}</h3>${cs.length ? `<button class="link" data-tr="form-close">Close</button>` : ""}</div>
-    ${cs.length ? "" : ""}`);
+  setHTML($("#tr-formhead"), `<div class="dhead"><h2>${cs.length ? "Connect another exchange" : "Connect an exchange"}</h2>${cs.length ? `<button class="link" data-tr="form-close">Close</button>` : ""}</div>`);
   setHTML($("#tr-safe"), `<div class="safe" role="note"><h4>Before you enter API keys</h4><ul>
       <li><b>Type keys only on this page</b>, never into the Claude chat.</li>
       <li>Stored in <b>${esc(tr.keys_stored_in || "a private store")}</b> on this computer.</li>
@@ -359,7 +390,7 @@ export function paintTrading(){
       <li><b>Start on testnet</b>: fake money, so mistakes cost nothing.</li></ul></div>`);
   const fe = $("#tr-form"), a = document.activeElement, ff = a && fe.contains(a) ? a.dataset.ff : null;
   let caret = null; try { caret = ff && a.type !== "number" ? a.selectionStart : null; } catch (e){ /* not a text field */ }
-  const fresh = setHTML(fe, formHTML());
+  const fresh = setHTML(fe, `<div class="dbody">${formHTML()}</div>`);
   fe.querySelectorAll("[data-ff]").forEach(i => { if (fresh || i !== document.activeElement){ const v = String(T.form[i.dataset.ff] ?? ""); if (i.value !== v) i.value = v; } });
   if (fresh && ff){ const n = fe.querySelector(`[data-ff="${ff}"]`); if (n){ n.focus(); try { if (caret != null) n.setSelectionRange(caret, caret); } catch (e){ /* ignore */ } } }
 }

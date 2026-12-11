@@ -311,8 +311,30 @@ select.in{width:auto;max-width:280px;padding-right:4px;font:inherit;font-size:12
 .chips .n{color:var(--text-3);font-weight:400;margin-left:5px}
 .morerow{display:flex;align-items:center;gap:12px;padding:12px 16px}
 .formhead{border-top:1px solid var(--line);margin-top:20px;align-items:center}
-.connwrap{display:grid;grid-template-columns:minmax(0,1fr);align-items:start}
+.connwrap{display:grid;grid-template-columns:minmax(0,1fr);align-items:start;gap:14px;padding:14px 16px 0}
 @container (min-width:1120px){.connwrap{grid-template-columns:minmax(0,728px) minmax(0,420px)}.connwrap #tr-safe{order:2}}
+/* Connections, in the Desk's clothes: cards in a grid, not a seven-column table. The old
+   .form/.safe/.fmsg/.setup bring their own 16px gutters from the days they sat straight on
+   the page; inside a card the card is the gutter. */
+.cwrap{display:flex;flex-direction:column;gap:14px;padding:16px 16px 0}
+.cwrap h2,.connwrap h2{padding:0}
+.cwrap>h2,.chead h2{font-size:17px}
+.cwrap .lead{padding:0}
+.chead{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.chead>div{display:flex;flex-direction:column;gap:6px;min-width:0}
+.cgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px}
+.ctop{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.ctop .nm{flex:1;min-width:0}
+.ctop .nm b{display:block;font-size:13.5px}
+.ctop .nm small{display:block;color:var(--text-3);font-size:11.5px;margin-top:1px}
+.cmark{width:34px;height:34px;border-radius:8px;display:grid;place-items:center;font-weight:700;font-size:12px;letter-spacing:.02em;background:var(--surface-2);border:1px solid var(--line);color:var(--ink-2);flex:none}
+.csay{display:grid;gap:5px;margin-top:12px;font-size:12.5px;color:var(--text-2)}
+.csay b{color:var(--text)}
+.cfoot{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 15px;border-top:1px solid var(--line);font-size:12.5px}
+.cfoot .msg{flex:1 1 100%}
+.connwrap .safe{margin:0;max-width:none}
+.connwrap .form,.connwrap .fmsg{padding-left:0;padding-right:0}
+.connwrap .setup{margin-left:0;margin-right:0}
 @container (max-width:900px){.ov5{grid-template-columns:repeat(3,minmax(0,1fr))}.ov5>div:last-child{grid-column:span 2}}
 @container (max-width:460px){.ov5{grid-template-columns:repeat(2,minmax(0,1fr))}.ov5>div:last-child{grid-column:auto}.ov5>div:first-child{grid-column:1/-1}}
 .note code,.hint code{font-size:12px}
@@ -795,8 +817,8 @@ td.wrap{white-space:normal}
 
 <main class="shell" id="v-trading" hidden>
   <section class="col" id="trading-col" aria-label="Trading"><div class="tpage">
-    <div id="tr-head"></div><div id="tr-main"></div><div id="tr-conn" hidden></div><div id="tr-formhead" hidden></div>
-    <div class="connwrap" id="tr-connwrap" hidden><div id="tr-safe"></div><div id="tr-form"></div></div>
+    <div id="tr-head"></div><div id="tr-main"></div><div id="tr-conn" hidden></div>
+    <div class="connwrap" id="tr-connwrap" hidden><div id="tr-safe"></div><div class="dcard"><div id="tr-formhead" hidden></div><div id="tr-form"></div></div></div>
   </div></section>
 </main>
     <footer class="foot">Backtests are hypothetical; each one says whether it charged fees and
