@@ -549,12 +549,98 @@ td.wrap{white-space:normal}
 .guard{display:flex;gap:10px;align-items:flex-start;padding:11px 13px;border-radius:8px;
        background:var(--surface);border:1px solid var(--line);font-size:12.5px;color:var(--ink-2)}
 .guard b{color:var(--ink)}
+
+/* ── a row, opened: the detail page for one backtest or one paper track ──────────────
+   Everything here is scoped to .det so the shared classes it leans on (.legend, .kv,
+   .btstats) keep the padding the rest of the page gives them. */
+.row2.open{cursor:pointer}
+.row2.open:hover{background:var(--bg-hover)}
+.rowopen{font:inherit;font-size:13.5px;font-weight:700;color:var(--text);cursor:pointer;border-bottom:1px solid transparent}
+.row2.open:hover .rowopen{border-bottom-color:var(--line-strong)}
+.det{display:flex;flex-direction:column;gap:16px;min-width:0}
+.det .g2{align-items:start}
+.det .dstack{display:flex;flex-direction:column;gap:16px;min-width:0}
+.crumb{display:flex;align-items:center;gap:8px;color:var(--text-2);font-weight:500;font-size:12.5px;width:max-content;cursor:pointer}
+.crumb:hover{color:var(--text)}
+.crumb svg{width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.dethead{display:flex;align-items:flex-start;gap:16px 24px;flex-wrap:wrap}
+.dethead .who{flex:1 1 320px;min-width:0}
+.dethead h1{font-size:22px;letter-spacing:-.02em;font-weight:600;line-height:1.2;overflow-wrap:anywhere}
+.dethead .sub{color:var(--text-2);font-size:13px;margin-top:6px}
+.dethead .sub b{color:var(--text);font-weight:500}
+.dethead .act{display:flex;flex-direction:column;align-items:flex-end;gap:6px;flex:none}
+.dethead .act .dnote{text-align:right;max-width:34ch}
+.trypick{background:var(--bg-sub);border:1px solid var(--line);color:var(--text-2);border-radius:5px;font:inherit;font-size:11px;font-weight:600;padding:1px 4px}
+.dtag.paper{color:var(--paper);border-color:var(--paper)}
+.dtag.live{color:var(--live);border-color:var(--live)}
+/* the five numbers from the row, bigger, because here they are the headline */
+.btstats.big{max-width:none;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px 18px}
+.btstats.big .btstat b{font-size:22px;letter-spacing:-.015em}
+.btstats.big .btstat span{font-size:10.5px}
+.btstats.big .btstat small{font-size:11.5px;color:var(--text-3);margin-top:1px}
+/* the four pass rules, one row each: what you asked for, what it got, why it missed */
+.vrow{display:grid;grid-template-columns:18px minmax(0,1fr) auto;gap:4px 12px;align-items:start;padding:11px 15px;border-bottom:1px solid var(--line)}
+.vrow:last-of-type{border-bottom:0}
+.vrow .mark{width:18px;height:18px;border-radius:50%;display:grid;place-items:center;margin-top:1px}
+.vrow .mark svg{width:11px;height:11px;stroke:currentColor;fill:none;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.vrow.ok .mark{color:var(--up);background:var(--up-bg)}
+.vrow.miss .mark{color:var(--down);background:var(--down-bg)}
+.vrow .l{font-size:13px}
+.vrow .l small{display:block;font-size:11.5px;color:var(--text-3);margin-top:1px}
+.vrow .why{grid-column:2/4;font-size:12.5px;color:var(--text-2);padding:7px 10px;border-radius:7px;background:var(--down-bg)}
+.vrow .have{font-size:13px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
+.vrow .have small{display:block;font-weight:400;font-size:11px;color:var(--text-3);text-align:right}
+.vrow.miss .have{color:var(--down)}
+/* what it holds right now, and the last thing that finished */
+.det .now2{display:grid;grid-template-columns:1fr 1fr}
+.det .now2>div{padding:14px 15px;min-width:0}
+.det .now2>div+div{border-left:1px solid var(--line)}
+.det .nowbig{font-size:18px;font-weight:600;letter-spacing:-.015em;line-height:1.25;font-variant-numeric:tabular-nums;margin-top:4px}
+.det .nowbig small{font-size:12.5px;font-weight:400;color:var(--text-2);margin-left:6px}
+.det .nowsub{font-size:12.5px;color:var(--text-2);margin-top:4px}
+.det .flat{color:var(--text-3)}
+/* the two gates at full width: the row shows them at 92px, here they get the room */
+.gates.big{grid-template-columns:1fr;gap:14px;max-width:none}
+.gates.big .gate span{font-size:13px;color:var(--text);display:flex;justify-content:space-between;gap:12px}
+.gates.big .gate span small{color:var(--text-3);font-size:12px}
+.gates.big .gate i{height:6px;border-radius:3px}
+.gates.big .gate.ok i b{background:var(--up)}
+.det .legend{padding:0 0 10px}
+.det .legend i.ds{width:14px;height:0;border-radius:0;border-top:2px dashed var(--ink-3);background:none}
+.det .kv{padding:0;gap:7px 18px;font-size:12.5px}
+.det .kv dt{color:var(--text-3)}
+.det .kv dd{margin:0;color:var(--text);min-width:0;overflow-wrap:anywhere}
+.det .kv dd code{font-family:var(--num);font-size:12px;color:var(--text-2)}
+.det .cmpkv .n.best{color:var(--up)}
+.det .cmpkv .lab small{display:block;color:var(--text-3);font-size:11px}
+.hist{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px 14px;margin-top:12px}
+.hist .btstat b{font-size:15px}
+.det .side-long{color:var(--up);font-weight:600;font-size:11px;letter-spacing:.04em}
+.det .side-short{color:var(--down);font-weight:600;font-size:11px;letter-spacing:.04em}
+.det td.reason{color:var(--text-2)}
+.det th.num,.det td.num{text-align:right;font-variant-numeric:tabular-nums}
+.det th:first-child,.det td:first-child{padding-left:15px}
+.det th:last-child,.det td:last-child{padding-right:15px}
+.det tbody tr:hover{background:var(--bg-hover)}
+.det tbody tr:last-child td{border-bottom:0}
+.det .lseg .n{font-family:var(--num);font-size:10.5px;opacity:.7;margin-left:5px}
 @media (max-width:860px){
   .g2,.steps3{grid-template-columns:1fr}
   .row2{grid-template-columns:1fr auto;gap:8px}
   .row2 .say{grid-column:1/-1}
   .row2 .act{grid-column:1/-1;justify-self:start}
   .btstats{grid-template-columns:repeat(3,minmax(0,1fr));max-width:none}
+  .btstats.big{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .btstats.big .btstat b{font-size:19px}
+  .dethead .act{align-items:flex-start;flex:1 1 100%}
+  .dethead .act .dnote{text-align:left}
+  .vrow .have small{text-align:left}
+  .hist{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .det .now2{grid-template-columns:1fr}
+  .det .now2>div+div{border-left:0;border-top:1px solid var(--line)}
+  .det .kv{grid-template-columns:1fr;gap:2px}
+  .det .kv dt{margin-top:6px}
+  .det th.hidesm,.det td.hidesm{display:none}
   .liverow{grid-template-columns:1fr}
   .journey{flex-direction:column}
   .jstep{border-right:0;border-bottom:1px solid var(--line)}

@@ -145,6 +145,11 @@ def cmd_backtest(args) -> None:
             # the point of keeping a history, and two numbers without their curves is a
             # table, not a comparison.
             equity_curve=res["equity_curve"],
+            # The detail page is a trade list or it is a table of five numbers. Kept here
+            # rather than re-run on demand: a re-run reads today's candles, which is a
+            # different test from the one the verdict was passed on.
+            trades=res.get("trades"), from_ts=res.get("from_ts"), to_ts=res.get("to_ts"),
+            skipped_entries=res.get("skipped_entries"), version=s.version,
             verdict=res["verdict"], missed=res["missed"], says=res["says"],
             rules=dict(cfg_rules), data_source=source,
             changed_from_previous=list(args.changed or []),

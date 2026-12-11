@@ -34,7 +34,8 @@ DAY = 86_400.0
 MIN_BARS = 50
 
 
-def track(strategy: str, symbol: str, cfg: Dict, candles: Optional[List[dict]] = None) -> Dict:
+def track(strategy: str, symbol: str, cfg: Dict, candles: Optional[List[dict]] = None,
+          with_trades: bool = False) -> Dict:
     """What the paper deployment of one strategy and market has done since it started."""
     d = next((x for x in deployments.for_strategy(strategy, symbol) if x["mode"] == "paper"), None)
     if d is None:
@@ -77,6 +78,9 @@ def track(strategy: str, symbol: str, cfg: Dict, candles: Optional[List[dict]] =
     return {**base, "bars": res["bars"], "metrics": res["all"], "trades": res["all"]["trades"],
             "position": position, "last_trade": _last_trade(res["trades"]),
             "equity_curve": res["equity_curve"],
+            # Only the detail page asks for these: the list of every paper track would carry
+            # every trade of every strategy on each poll.
+            **({"closed": res["trades"]} if with_trades else {}),
             "says": _says(days, res["all"])}
 
 
@@ -103,6 +107,18 @@ def _says(days: float, m: Dict) -> str:
     verb = "up" if m["return_pct"] >= 0 else "down"
     return (f"Running {int(days)} days, {m['trades']} trades, {verb} "
             f"{abs(m['return_pct'])}% on pretend money.")
+
+
+def detail(strategy: str, symbol: str, cfg: Dict) -> Dict:
+    """One paper track with everything the row has no room for: every closed trade, the
+    readiness gates, and where else it runs. Derived on demand like the track itself."""
+    t = track(strategy, symbol, cfg, with_trades=True)
+    t["readiness"] = readiness(t, cfg)
+    row = next((r for r in deployments.summary()
+                if r["strategy"] == strategy and r["symbol"] == symbol.upper()), None)
+    t["also_live_on"] = [d["venue"] for d in (row or {}).get("live", [])]
+    t.setdefault("closed", [])
+    return t
 
 
 def readiness(t: Dict, cfg: Dict) -> Dict:

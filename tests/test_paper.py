@@ -217,3 +217,22 @@ def test_readiness_carries_the_numbers_not_only_the_shortfall(papered):
     assert r["days"] == 3 and r["days_need"] == cfg["promotion"]["paper_days_min"]
     assert r["trades"] == 5 and r["trades_need"] == cfg["promotion"]["paper_trades_min"]
     assert not r["ready"]
+
+
+def test_the_detail_of_a_track_carries_its_trades_and_the_list_does_not(papered, monkeypatch):
+    """One page lists every paper trade; the list of tracks is polled every minute and shows
+    five numbers a row. The trades go to the one that asks."""
+    s = papered(days=60)
+    candles = daily(400)
+    monkeypatch.setattr(paper.data, "load", lambda *a, **k: candles)
+    cfg = state.load_config()
+
+    listed = paper.tracks(cfg)[0]
+    assert "closed" not in listed
+    assert listed["trades"] >= 1                 # the count, not the list
+
+    one = paper.detail(s.name, "btcusdt", cfg)
+    assert len(one["closed"]) == one["trades"]
+    assert {"side", "entry", "exit", "pnl", "r", "exit_reason"} <= set(one["closed"][0])
+    assert one["readiness"]["days_need"] == 30   # and the gates the page draws
+    assert one["also_live_on"] == []

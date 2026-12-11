@@ -142,3 +142,33 @@ def test_an_unknown_rule_is_refused(api):
     assert status == 400
     assert "make_me_rich" in out["error"]
     assert state.rules_are_default() is True
+
+
+def test_the_list_of_runs_does_not_carry_every_trade_of_every_run(api):
+    """A run keeps its trades so the detail page can list them, and the Desk polls this
+    endpoint every minute. A hundred runs of three hundred trades each is megabytes a
+    minute for a list that shows five numbers per row."""
+    state.record_run("orb", metrics={**GOOD, "trades": 2}, verdict="pass",
+                     trades=[{"side": "long", "pnl": 12.0}, {"side": "short", "pnl": -4.0}])
+    listed = api("/api/runs?strategy=orb")[1]["runs"][0]
+    assert "trades" not in listed
+    assert listed["metrics"]["trades"] == 2        # the count is still there; the list is not
+
+    one = api("/api/runs?strategy=orb&n=1")[1]["runs"]
+    assert len(one) == 1 and [t["pnl"] for t in one[0]["trades"]] == [12.0, -4.0]
+
+
+def test_a_recorded_run_keeps_the_trades_it_took(built, monkeypatch, capsys):
+    """The detail page is a trade list or it is a table of five numbers, and re-running the
+    backtest on demand would read today's candles - a different test from the one the
+    verdict was passed on."""
+    from dashboard import cli, data
+    candles = [{"ts": 1_700_000_000_000 + i * 3_600_000, "open": 100 + i % 7, "high": 104 + i % 7,
+                "low": 96 + i % 7, "close": 100 + (i * 3) % 11, "volume": 1.0} for i in range(300)]
+    monkeypatch.setattr(data, "load", lambda *a, **k: candles)
+    cli.main(["backtest", built.name, "--symbol", "BTCUSDT"])
+    capsys.readouterr()
+    run = state.read_runs(built.name)[-1]
+    assert run["from_ts"] == candles[0]["ts"] and run["to_ts"] == candles[-1]["ts"]
+    assert isinstance(run["trades"], list)
+    assert run["version"] == built.version

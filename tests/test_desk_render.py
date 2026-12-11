@@ -42,6 +42,7 @@ __FMTSRC__                              // the real price/clock/ago formatters, 
 const feedHTML = n => __FEED__;         // the shared feed, rendered elsewhere in the page
 const famWord = f => String(f || "").replace(/-/g, " · ");   // lives with the Library code
 __DESK__
+__DETAIL__
 Object.assign(D, __STATE__);
 S.data = __PAGE__;
 const out = {};
@@ -51,6 +52,13 @@ for (const [name, fn] of [["strip", deskStrip], ["describe", stepDescribe],
   try { out[name] = fn(); } catch (e){ out[name] = "THREW: " + e.message; }
 }
 out.paper_symbol = Object.fromEntries((D.stages || []).map(s => [s.strategy, paperSymbol(s)]));
+// the two detail pages, each handed what its endpoint serves rather than fetching it
+for (const [name, set] of [["bt_detail", __BT_DETAIL__], ["paper_detail", __PAPER_DETAIL__]]) {
+  if (!set) { out[name] = ""; continue; }
+  Object.assign(DET, {kind: null, strategy: "", symbol: "", n: null, filter: "all"}, set);
+  try { out[name] = detailHTML(); } catch (e){ out[name] = "THREW: " + e.message; }
+}
+Object.assign(DET, {kind: null, data: null});
 out.open = {};
 for (const id of [...(D.paper || []).map(t => t.strategy + ":" + t.symbol), "never-tested:BTCUSDT"]) {
   openStrategy(id);
@@ -58,6 +66,11 @@ for (const id of [...(D.paper || []).map(t => t.strategy + ":" + t.symbol), "nev
 }
 console.log(JSON.stringify(out));
 """
+
+
+def detail_source() -> str:
+    """The detail pages. No document listeners of their own: the Desk owns the clicks."""
+    return module("detail")
 
 
 def desk_source() -> str:
@@ -72,7 +85,8 @@ def fmt_source() -> str:
     really prints. state.js itself cannot be inlined: it installs document listeners."""
     src = module("state")              # module() has already stripped the export keyword
     out = []
-    for name in ("p2", "MON", "fmtP", "fmtUsd", "fmtUsdS", "fmtClock", "now", "ago"):
+    for name in ("p2", "MON", "fmtP", "fmtUsd", "fmtUsdS", "fmtDay", "fmtDT", "fmtClock",
+                 "now", "ago"):
         m = re.search(r"^(const %s = |function %s\()" % (name, name), src, re.M)
         assert m, f"state.js no longer exports {name}"
         start = m.start()
@@ -95,10 +109,14 @@ def fmt_source() -> str:
     return "\n".join(out)
 
 
-def render(stages, runs, paper, deps, state, tmp_path, feed="", teaser=None, error=None) -> dict:
+def render(stages, runs, paper, deps, state, tmp_path, feed="", teaser=None, error=None,
+           bt_detail=None, paper_detail=None) -> dict:
     # plain replacement, not %-formatting: the harness is JavaScript and full of % and `
     src = (HARNESS
            .replace("__DESK__", desk_source())
+           .replace("__DETAIL__", detail_source())
+           .replace("__BT_DETAIL__", json.dumps(bt_detail) if bt_detail else "null")
+           .replace("__PAPER_DETAIL__", json.dumps(paper_detail) if paper_detail else "null")
            .replace("__STATE__", json.dumps({"stages": stages, "runs": runs, "paper": paper,
                                              "deps": deps, "error": error,
                                              "teaser": None if teaser == "unloaded" else teaser if teaser is not None else [
@@ -164,8 +182,31 @@ def payloads(seeded, monkeypatch):
     }
 
 
-def test_every_step_renders_from_the_real_payloads(payloads, tmp_path):
-    out = render(**payloads, tmp_path=tmp_path)
+@pytest.fixture
+def details(payloads):
+    """What the two detail endpoints serve: one run with its trades, one paper track with
+    its closed trades. Both are the shapes the server builds, not hand-written ones."""
+    from dashboard import backtest, paper as paper_mod, spec, state
+    s = spec.get("a-real-one")
+    candles = [{"ts": 1_700_000_000_000 + i * 3_600_000, "open": 100 + i % 7, "high": 103 + i % 7,
+                "low": 97 + i % 7, "close": 100 + (i * 3) % 11, "volume": 10.0} for i in range(400)]
+    res = backtest.run(s, candles, fee_bps=4, slippage_bps=2)
+    run = state.read_runs("a-real-one")[-1]
+    run = {**run, "trades": res["trades"], "equity_curve": res["equity_curve"],
+           "from_ts": res["from_ts"], "to_ts": res["to_ts"], "out_of_sample": res["out_of_sample"],
+           "skipped_entries": res["skipped_entries"], "version": s.version}
+    t = payloads["paper"][0]
+    track = {**t, "closed": res["trades"], "equity_curve": res["equity_curve"],
+             "readiness": {"ready": False, "says": "Not yet - needs 2 more trades.",
+                           "days": 60, "days_need": 30, "trades": 41, "trades_need": 43},
+             "also_live_on": []}
+    return {"bt_detail": {"kind": "bt", "strategy": run["strategy"], "n": run["n"], "data": run},
+            "paper_detail": {"kind": "paper", "strategy": t["strategy"], "symbol": t["symbol"],
+                             "data": track}}
+
+
+def test_every_step_renders_from_the_real_payloads(payloads, details, tmp_path):
+    out = render(**payloads, **details, tmp_path=tmp_path)
     out.pop("paper_symbol")
     out.pop("open")
     # nothing failed here, so the error panel is correctly empty
@@ -689,6 +730,12 @@ const T = {sub: "overview"};
 const setPane = () => {};
 const libOpen = () => {};
 const location = {hash: ""};
+const DET = {kind: null, strategy: "", symbol: "", n: null};
+const openDetail = (kind, strategy, key) => {
+  DET.kind = kind; DET.strategy = strategy;
+  if (kind === "paper") DET.symbol = String(key || "").toUpperCase(); else DET.n = key == null ? null : +key;
+};
+const closeDetail = () => { DET.kind = null; };
 const history = {replaceState: (a, b, h) => { location.hash = h.replace(/^#?/, "#"); }};
 const decodeURIComponent_ = decodeURIComponent;
 __HASH__
@@ -703,6 +750,20 @@ for (const view of ["desk", "library", "profile", "trading"]) {
   readHash();
   out.push([view, written, S.view, D.step]);
 }
+// a detail page is a place: the address has to bring it back, not the step behind it
+S.view = "desk"; D.step = 1; openDetail("bt", "a-real-one", 3);
+writeHash();
+const btHash = location.hash;
+closeDetail(); D.step = 0;
+readHash();
+out.push(["detail/bt", btHash, DET.kind + "/" + DET.strategy + "/" + DET.n, D.step]);
+D.step = 2; openDetail("paper", "a-real-one", "BTCUSDT");
+writeHash();
+const pHash = location.hash;
+closeDetail();
+readHash();
+out.push(["detail/paper", pHash, DET.kind + "/" + DET.strategy + "/" + DET.symbol, D.step]);
+closeDetail();
 S.view = "library";
 for (const kind of LIB_KINDS.map(k => k[0])) {
   L.kind = kind;
@@ -733,6 +794,14 @@ def test_every_view_survives_a_reload(tmp_path):
     assert r.returncode == 0, r.stderr
     rows = json.loads(r.stdout)
     for view, written, got, step in rows:
+        if view == "detail/bt":
+            assert written == "#desk/1/bt/a-real-one/3", written
+            assert got == "bt/a-real-one/3" and step == 1
+            continue
+        if view == "detail/paper":
+            assert written == "#desk/2/paper/a-real-one/BTCUSDT", written
+            assert got == "paper/a-real-one/BTCUSDT" and step == 2
+            continue
         if view.startswith("library/"):
             # the router knew two library kinds while the address bar wrote three, so the
             # Repos tab came back as Indicators on every reload
@@ -914,3 +983,83 @@ def test_a_desk_that_could_not_be_read_says_so(payloads, tmp_path):
     assert "Could not read the Desk" in out["error"]
     assert "server answered 500" in out["error"]
     assert "Nothing has been changed" in out["error"]
+
+
+# ── the detail pages: a row, opened ──────────────────────────────────────────────────
+
+def test_a_row_is_a_door_to_its_detail_page(payloads, tmp_path):
+    """Clicking a strategy used to do nothing at all, which is the whole reason these pages
+    exist. Both steps open the same way."""
+    out = render(**payloads, tmp_path=tmp_path)
+    assert 'data-detopen="bt|a-real-one"' in out["backtest"]
+    assert 'data-detopen="paper|a-real-one|BTCUSDT"' in out["paper"]
+    assert "rowopen" in out["backtest"] and "rowopen" in out["paper"]
+
+
+def test_the_backtest_detail_shows_what_the_row_cannot(payloads, details, tmp_path):
+    bt = render(**payloads, **details, tmp_path=tmp_path)["bt_detail"]
+    assert not bt.startswith("THREW:"), bt
+    assert "Step 2 · Backtest" in bt                     # the way back
+    assert "Did it pass your rules?" in bt               # the verdict, rule by rule
+    assert "On the months it never saw" in bt            # out of sample
+    assert "How the trades went" in bt                   # the spread of wins and losses
+    assert "Every trade" in bt and "<table>" in bt
+    assert '<svg class="chart"' in bt                    # the equity curve
+    assert "Tested on" in bt and "Costs charged" in bt
+
+
+def test_the_backtest_detail_judges_a_run_by_the_rules_it_was_judged_on(payloads, details, tmp_path):
+    """A rule moved last week did not judge a run made last month. The thresholds come from
+    the run record, so an old run never reports against today's numbers."""
+    details["bt_detail"]["data"]["rules"] = {"sharpe_min": 2.5, "max_drawdown_pct": 4.0,
+                                             "trades_min": 500, "profit_factor_min": 3.0}
+    payloads["runs"]["rules"] = {"sharpe_min": 0.1, "max_drawdown_pct": 99.0,
+                                 "trades_min": 1, "profit_factor_min": 0.1}
+    bt = render(**payloads, **details, tmp_path=tmp_path)["bt_detail"]
+    assert "at least 2.5" in bt and "no more than 4" in bt
+
+
+def test_a_run_made_before_trades_were_kept_says_so(payloads, details, tmp_path):
+    """Old runs in runs.jsonl have no trades and no curve. That is a different thing from a
+    strategy that took none, and the page must not read as the second."""
+    details["bt_detail"]["data"].pop("trades")
+    details["bt_detail"]["data"]["equity_curve"] = []
+    bt = render(**payloads, **details, tmp_path=tmp_path)["bt_detail"]
+    assert "before curves were kept" in bt
+    assert "trade list was not kept" in bt
+
+
+def test_the_paper_detail_reads_paper_against_the_backtest(payloads, details, tmp_path):
+    """The comparison is the only reason paper runs at all, so it is the centre of the page
+    rather than a footnote."""
+    p = render(**payloads, **details, tmp_path=tmp_path)["paper_detail"]
+    assert not p.startswith("THREW:"), p
+    assert "Step 3 · Paper" in p                         # the way back
+    assert "Paper against the backtest" in p
+    assert "Holding right now" in p and "Last closed trade" in p
+    assert "Ready for real money?" in p
+    assert "Where it came from" in p                     # and the run it is a forward test of
+    assert "Every trade on paper" in p and "<table>" in p
+
+
+def test_the_paper_detail_waits_rather_than_inventing_numbers(payloads, details, tmp_path):
+    """Before 50 candles the track has no metrics at all. Five dashes and a drawn curve
+    would both be claims; the page says what it is waiting for instead."""
+    d = details["paper_detail"]["data"]
+    d["metrics"], d["trades"], d["equity_curve"], d["closed"] = None, None, [], []
+    d["bars"], d["bars_need"], d["timeframe"] = 11, 50, "4h"
+    d["says"] = "Started yesterday. Too early to say anything yet."
+    p = render(**payloads, **details, tmp_path=tmp_path)["paper_detail"]
+    assert "Too early to say anything yet." in p
+    assert "11 / 50 candles" in p
+    assert "about 7 more days" in p                      # 39 candles x 4 hours
+    assert "Nothing to compare yet" in p
+
+
+def test_a_paper_track_longer_than_the_price_history_says_where_it_starts(payloads, details, tmp_path):
+    d = details["paper_detail"]["data"]
+    d["complete"] = False
+    d["from_ts"] = (d["since"] + 86_400 * 5) * 1000
+    p = render(**payloads, **details, tmp_path=tmp_path)["paper_detail"]
+    assert "part of the run" in p
+    assert "no price history on hand" in p

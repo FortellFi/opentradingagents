@@ -3,6 +3,7 @@ import {$} from "./util.js";
 import {paintAlerts} from "./alerts.js";
 import "./onboard.js";
 import {D, openStrategy, paintDesk} from "./desk.js";
+import {DET, closeDetail, openDetail} from "./detail.js";
 import {paintClock} from "./feed.js";
 import {L, libOpen, LIB_KINDS} from "./library.js";
 import {connect, loadState} from "./live.js";
@@ -15,7 +16,11 @@ export function writeHash(){
   // Every view writes its own. This used to fall through to #active for anything it did not
   // know about, so opening the Desk wrote #active and the next reload landed on Signals --
   // which meant the Desk could be reached but never returned to.
-  const h = S.view === "desk" ? `#desk${D.step ? "/" + D.step : ""}`
+  const det = S.view === "desk" && DET.kind
+    ? `/${DET.kind === "paper" ? "paper" : "bt"}/${encodeURIComponent(DET.strategy)}`
+      + (DET.kind === "paper" ? `/${encodeURIComponent(DET.symbol)}` : DET.n ? `/${DET.n}` : "")
+    : "";
+  const h = S.view === "desk" ? `#desk${D.step || det ? "/" + D.step : ""}${det}`
           : S.view === "library" ? `#library/${L.kind}${L.item && L.item.slug ? "/" + encodeURIComponent(L.item.slug) : ""}`
           : S.view === "profile" ? "#profile"
           : S.view === "trading" ? `#trading${T.sub && T.sub !== "overview" ? "/" + T.sub : ""}`
@@ -24,7 +29,14 @@ export function writeHash(){
 }
 export function readHash(){
   const parts = location.hash.replace(/^#/, "").split("/").map(decodeURIComponent);
-  if (parts[0] === "desk"){ S.view = "desk"; if (parts[1]) D.step = Math.max(0, Math.min(3, +parts[1] || 0)); }
+  if (parts[0] === "desk"){
+    S.view = "desk";
+    if (parts[1]) D.step = Math.max(0, Math.min(3, +parts[1] || 0));
+    // #desk/1/bt/<strategy>/<try> and #desk/2/paper/<strategy>/<symbol>: a detail page is a
+    // place, so it survives a reload and the back button leaves it.
+    if (parts[2] === "bt" || parts[2] === "paper") openDetail(parts[2] === "paper" ? "paper" : "bt", parts[3] || "", parts[4]);
+    else if (DET.kind) closeDetail();
+  }
   else if (parts[0] === "profile"){ S.view = "profile"; }
   else if (parts[0] === "library"){ S.view = "library"; if (parts[1]){ L.kind = LIB_KINDS.some(([k]) => k === parts[1]) ? parts[1] : "indicators"; if (parts[2]) libOpen(parts[2]); } }
   else if (parts[0] === "trading"){ S.view = "trading"; T.sub = parts[1] || "overview"; }
