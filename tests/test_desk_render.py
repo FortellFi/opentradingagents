@@ -819,10 +819,11 @@ def test_the_nav_is_the_four_the_design_has():
     architecture this replaces, so leaving them in the rail left two products in one page.
 
     Connections joined them: it is where you hand the thing your money, which is not a tab
-    under Trading."""
+    under Trading. Trading itself is out of the rail for now -- #trading still answers, and
+    the kill switch and approvals ride the bar on every screen."""
     html = PAGE.read_text() + "".join(f.read_text() for f in sorted(STATIC.glob("*.js")))
     views = sorted(set(re.findall(r'data-view="([a-z]+)"', html)))
-    assert views == ["connections", "desk", "library", "profile", "trading"]
+    assert views == ["connections", "desk", "library", "profile"]
     assert 'id="v-active"' not in html and 'id="v-ideas"' not in html
     assert "paintWatch" not in html and "paintIdeas" not in html
 

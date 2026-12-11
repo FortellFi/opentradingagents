@@ -93,7 +93,9 @@ export function paintBar(){
     T.notices.map(n => `<div class="banner ${n.kind}" role="status"><div class="grow">${n.text}</div><button class="link" data-tr="notice-x" data-k="${n.id}">Dismiss</button></div>`).join("") +
     pendingApprovals().map(approvalHTML).join(""));
   setHTML($("#topkill"), conns().length && !kill ? `<button class="albtn" data-tr="kill" title="Emergency stop: closes the positions opentradingagents opened and stops placing orders.">Stop all trading</button>` : "");
-  const np = positions().length; $("#n-trading").textContent = np ? np : ""; $("#n-connections").textContent = conns().length ? conns().length : "";
+  const np = positions().length, nt = $("#n-trading");   // Trading has no rail seat at the moment
+  if (nt) nt.textContent = np ? np : "";
+  $("#n-connections").textContent = conns().length ? conns().length : "";
   const foot = FOOT + (conns().some(isLive) ? " Trading on a LIVE connection uses real money, and you can lose it." : "");
   if ($(".foot").textContent !== foot) $(".foot").textContent = foot;
   paintExpiry(); paintPosLive();
