@@ -4,7 +4,7 @@ import {getJSON, post, writeHash} from "./app.js";
 import {feedHTML} from "./feed.js";
 import {L, famWord} from "./library.js";
 import {loadState} from "./live.js";
-import {S} from "./state.js";
+import {S, ago, fmtClock, fmtP} from "./state.js";
 import {conns, trading} from "./trading.js";
 
 /* ── the Desk ───────────────────────────────────────────────────────────────
@@ -356,8 +356,39 @@ export function liveState(strategy, symbol){
   const rows = (S.data && S.data.active) || [];
   const r = rows.find(x => x.strategy === strategy && x.symbol === symbol);
   if (!r) return "";
-  const price = isNum(r.price) ? ` · last ${r.price.toLocaleString("en-US")}` : "";
-  return `<div class="nowline"><i class="${r.state === "Waiting" ? "" : "on"}"></i>${esc(r.state)}${price}</div>`;
+  const t = r.open_trade;
+  const body = t
+    ? `${esc(r.state)} since ${fmtClock(t.entry_ts)} · from ${fmtP(t.entry)}${
+        isNum(t.unrealized_pct) ? ` · <span class="${t.unrealized_pct >= 0 ? "up" : "down"}">${fmtPct(t.unrealized_pct, 2)}</span> so far` : ""}`
+    : `${esc(r.state)} · last ${fmtP(r.price)}`;
+  return `<div class="nowline"><i class="${t ? "on" : ""}"></i>${body}</div>`;
+}
+
+/* What it has done since the day it went on paper -- the number of round trips and when the
+   last one closed. The backtest's trade count is over the whole history and would answer a
+   different question, so this comes from the paper track only. */
+export function paperActivity(t){
+  const last = t.last_trade;
+  const n = t.trades || 0;
+  if (!n) return `<div class="dnote">No trade has closed yet on paper.</div>`;
+  const pnl = last && isNum(last.pnl_pct)
+    ? ` <span class="${last.pnl_pct >= 0 ? "up" : "down"}">${fmtPct(last.pnl_pct, 2)}</span>` : "";
+  return `<div class="dnote">${n} trade${n === 1 ? "" : "s"} on paper${last
+    ? ` · last closed ${ago(last.exit_ts)}, ${esc(last.side)}${pnl} (${esc(last.exit_reason)})` : ""}</div>`;
+}
+
+/* The two gates to step 4, as the numbers they are. "Needs 30 more days and 20 more trades"
+   says what is missing but never what you have, so progress is invisible until it is done. */
+export function readyBars(r){
+  if (!r || !isNum(r.days_need)) return `<div class="dnote">${esc((r && r.says) || "")}</div>`;
+  if (r.ready) return `<div class="gateok">Ready for real money.</div>`;
+  const bar = (have, need, label) => {
+    const pct = Math.max(0, Math.min(100, (have / need) * 100));
+    return `<div class="gate"><span>${have} / ${need} ${label}</span>
+      <i><b style="width:${pct.toFixed(1)}%"></b></i></div>`;
+  };
+  return `<div class="gates">${bar(r.trades, r.trades_need, "trades")}
+    ${bar(r.days, r.days_need, r.days_need === 1 ? "day" : "days")}</div>`;
 }
 
 export function stepPaper(){
@@ -376,10 +407,10 @@ export function stepPaper(){
         <div class="dnote">${esc(t.symbol)} ·
         ${t.days} day${t.days === 1 ? "" : "s"}${live.length ? ` · also live on ${esc(live.join(", "))}` : ""}</div></div>
       <div class="say">${liveState(t.strategy, t.symbol)}
-        ${m ? `<b>${m.return_pct >= 0 ? "Up" : "Down"} ${pct1(m.return_pct)}</b>
-        on pretend money · ${m.trades} trades` : esc(t.says)}
-        ${t.complete === false ? ` <span class="jar" data-tip="Paper has been running longer than the price history on hand, so these figures start later than the day it began.">from part of the run</span>` : ""}
-        <div class="dnote">${esc((t.readiness && t.readiness.says) || "")}</div></div>
+        ${m ? `<div><b>${m.return_pct >= 0 ? "Up" : "Down"} ${pct1(m.return_pct)}</b>
+          on pretend money${t.complete === false ? ` <span class="jar" data-tip="Paper has been running longer than the price history on hand, so these figures start later than the day it began.">from part of the run</span>` : ""}</div>` : ""}
+        ${paperActivity(t)}
+        ${readyBars(t.readiness)}</div>
       <div class="act">${live.length
         ? `<button class="dbtn done">Live · paper continues</button>`
         : `<button class="dbtn ${ready ? "primary" : ""}" data-golive="${esc(t.strategy)}|${esc(t.symbol)}" ${ready ? "" : "disabled"}>Go live</button>`}</div></div>`;

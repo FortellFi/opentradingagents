@@ -34,6 +34,17 @@ export function fmtDT(ts){ if (!isNum(ts)) return DASH; const d = new Date(ts); 
 export function fmtClock(ts, secs){ const d = new Date(ts); return `${p2(d.getHours())}:${p2(d.getMinutes())}${secs ? ":" + p2(d.getSeconds()) : ""}`; }
 export function fmtFeedTime(ts){ const d = new Date(ts), n = new Date(); return d.toDateString() === n.toDateString() ? fmtClock(ts) : `${MON[d.getMonth()]} ${d.getDate()}`; }
 export const now = () => Date.now() + S.offset;
+/** How long ago, in the coarsest unit that is still true. */
+export function ago(ts){
+  if (!isNum(ts)) return DASH;
+  const m = Math.max(0, Math.round((now() - ts) / 60000));
+  if (m < 1) return "just now";
+  if (m < 60) return `${m} minute${m === 1 ? "" : "s"} ago`;
+  const h = Math.round(m / 60);
+  if (h < 24) return `${h} hour${h === 1 ? "" : "s"} ago`;
+  const d = Math.round(h / 24);
+  return `${d} day${d === 1 ? "" : "s"} ago`;
+}
 export const human = k => String(k).replace(/_/g, " ").replace(/^./, c => c.toUpperCase());
 export const TF_WORD = {m: "minute", h: "hour", d: "day", w: "week"};
 /* Restored. The pass that deleted the code behind the removed screens cut through these

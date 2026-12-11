@@ -143,3 +143,30 @@ def test_one_broken_data_source_does_not_hide_the_other_tracks(papered, monkeypa
     monkeypatch.setattr(paper, "track", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("no network")))
     rows = paper.tracks(state.load_config())
     assert rows[0]["error"] == "no network" and rows[0]["strategy"] == s.name
+
+
+def test_the_track_names_the_last_trade_that_closed(papered):
+    """"3 trades" with no "when" cannot tell a strategy that traded this morning from one
+    that last did anything in March."""
+    from dashboard import paper
+    assert paper._last_trade([]) is None
+    assert paper._last_trade([{"exit_reason": "end", "side": "long", "entry": 1.0, "qty": 1.0,
+                               "exit_ts": 1, "pnl": 0.0, "r": 0.0}]) is None
+    got = paper._last_trade([
+        {"exit_reason": "target", "side": "short", "entry": 100.0, "qty": 2.0,
+         "exit_ts": 1796985540000, "pnl": 4.0, "r": 0.28},
+        {"exit_reason": "end", "side": "long", "entry": 100.0, "qty": 1.0,
+         "exit_ts": 1796985600000, "pnl": 9.0, "r": 1.0},      # still open: not a last trade
+    ])
+    assert got["exit_reason"] == "target" and got["side"] == "short"
+    assert got["exit_ts"] == 1796985540000
+    assert got["pnl_pct"] == 2.0                                # 4 on 200 of entry value
+
+
+def test_readiness_carries_the_numbers_not_only_the_shortfall(papered):
+    from dashboard import paper, state
+    cfg = state.load_config()
+    r = paper.readiness({"days": 3.0, "trades": 5}, cfg)
+    assert r["days"] == 3 and r["days_need"] == cfg["promotion"]["paper_days_min"]
+    assert r["trades"] == 5 and r["trades_need"] == cfg["promotion"]["paper_trades_min"]
+    assert not r["ready"]

@@ -47,7 +47,7 @@ def track(strategy: str, symbol: str, cfg: Dict, candles: Optional[List[dict]] =
         # Honest rather than wrong: a day-old daily strategy has no result yet, and saying
         # so is worth more than a return computed from four bars.
         return {**base, "bars": len(window), "complete": True, "from_ts": window[0]["ts"] if window else None,
-                "metrics": None, "trades": 0,
+                "metrics": None, "trades": 0, "last_trade": None,
                 "says": f"Started {_ago(days)}. Too early to say anything yet."}
     res = backtest.run(s, window, fee_bps=ex["fee_bps"], slippage_bps=ex["slippage_bps"],
                        oos_fraction=0.0)
@@ -57,8 +57,22 @@ def track(strategy: str, symbol: str, cfg: Dict, candles: Optional[List[dict]] =
             # history and the figures begin later than the deployment did.
             "complete": candles[0]["ts"] <= since * 1000,
             "metrics": res["all"], "trades": res["all"]["trades"],
+            "last_trade": _last_trade(res["trades"]),
             "equity_curve": res["equity_curve"],
             "says": _says(days, res["all"])}
+
+
+def _last_trade(trades: List[dict]) -> Optional[Dict]:
+    """The most recent round trip that actually closed. A trade still open is the position,
+    which the live state already reports; this is the last thing that finished."""
+    done = [t for t in trades if t["exit_reason"] != "end"]
+    if not done:
+        return None
+    t = done[-1]
+    cost = abs(t["entry"] * t["qty"]) or 1.0
+    return {"side": t["side"], "exit_ts": t["exit_ts"], "exit_reason": t["exit_reason"],
+            "pnl": round(t["pnl"], 2), "pnl_pct": round(t["pnl"] / cost * 100, 2),
+            "r": round(t["r"], 2)}
 
 
 def _ago(days: float) -> str:
@@ -83,14 +97,16 @@ def readiness(t: Dict, cfg: Dict) -> Dict:
     need = cfg["promotion"]
     days_short = max(0, need["paper_days_min"] - int(t["days"]))
     trades_short = max(0, need["paper_trades_min"] - t["trades"])
+    have = {"days": int(t["days"]), "days_need": need["paper_days_min"],
+            "trades": t["trades"], "trades_need": need["paper_trades_min"]}
     if not days_short and not trades_short:
-        return {"ready": True, "says": "Ready for real money."}
+        return {"ready": True, "says": "Ready for real money.", **have}
     missing = []
     if days_short:
         missing.append(f"{days_short} more day" + ("s" if days_short != 1 else ""))
     if trades_short:
         missing.append(f"{trades_short} more trade" + ("s" if trades_short != 1 else ""))
-    return {"ready": False, "says": "Not yet - needs " + " and ".join(missing) + "."}
+    return {"ready": False, "says": "Not yet - needs " + " and ".join(missing) + ".", **have}
 
 
 def check_ready(strategy: str, symbol: str, cfg: Dict, anyway: bool = False) -> Dict:

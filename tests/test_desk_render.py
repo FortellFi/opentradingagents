@@ -37,7 +37,8 @@ HARNESS = """
 const document = {querySelector: () => null};   // util's $ is real; there is just no page
 __UTILSRC__
 const scrollTo = () => {};
-const S = {data: null};                 // the page's own state, stubbed to what the Desk reads
+const S = {data: null, offset: 0};      // the page's own state, stubbed to what the Desk reads
+__FMTSRC__                              // the real price/clock/ago formatters, from state.js
 const feedHTML = n => __FEED__;         // the shared feed, rendered elsewhere in the page
 const famWord = f => String(f || "").replace(/-/g, " · ");   // lives with the Library code
 __DESK__
@@ -65,6 +66,35 @@ def desk_source() -> str:
     return src[:src.index("document.addEventListener")]
 
 
+def fmt_source() -> str:
+    """The price, clock and "x ago" formatters the Desk imports from state.js. Pulled out by
+    name rather than stubbed, so a test that asserts "46,816.91" is asserting what the page
+    really prints. state.js itself cannot be inlined: it installs document listeners."""
+    src = module("state")              # module() has already stripped the export keyword
+    out = []
+    for name in ("p2", "MON", "fmtP", "fmtClock", "now", "ago"):
+        m = re.search(r"^(const %s = |function %s\()" % (name, name), src, re.M)
+        assert m, f"state.js no longer exports {name}"
+        start = m.start()
+        if src[start:].startswith("function"):
+            # count braces: fmtClock closes on its own line, and "the next line that is
+            # only a brace" would swallow everything down to the next multi-line function
+            depth, i = 0, start
+            while True:
+                if src[i] == "{":
+                    depth += 1
+                elif src[i] == "}":
+                    depth -= 1
+                    if depth == 0:
+                        break
+                i += 1
+            end = i + 1
+        else:
+            end = src.index("\n", start) + 1
+        out.append(src[start:end])
+    return "\n".join(out)
+
+
 def render(stages, runs, paper, deps, state, tmp_path, feed="", teaser=None, error=None) -> dict:
     # plain replacement, not %-formatting: the harness is JavaScript and full of % and `
     src = (HARNESS
@@ -76,7 +106,8 @@ def render(stages, runs, paper, deps, state, tmp_path, feed="", teaser=None, err
                                                   "family": "volume-orderflow", "image": "/x.png"}]}))
            .replace("__PAGE__", json.dumps(state))
            .replace("__FEED__", json.dumps(feed))
-           .replace("__UTILSRC__", module("util")))
+           .replace("__UTILSRC__", module("util"))
+           .replace("__FMTSRC__", fmt_source()))
     f = tmp_path / "desk.js"
     f.write_text(src)
     r = subprocess.run(["node", str(f)], capture_output=True, text=True)
@@ -304,6 +335,47 @@ def test_a_waiting_strategy_is_not_dressed_up_as_a_position(payloads, tmp_path):
     p = render(**payloads, tmp_path=tmp_path)["paper"]
     assert "Waiting" in p
     assert '<i class="on">' not in p
+
+
+def test_a_paper_row_says_what_it_has_done_and_when(payloads, tmp_path):
+    """"0 trades" and nothing else cannot be told apart from "not running"."""
+    t = payloads["paper"][0]
+    t["trades"] = 7
+    t["last_trade"] = {"side": "short", "exit_ts": int(time.time() * 1000) - 12 * 60_000,
+                       "exit_reason": "target", "pnl": 4.37, "pnl_pct": 0.47, "r": 0.28}
+    p = render(**payloads, tmp_path=tmp_path)["paper"]
+    assert "7 trades on paper" in p
+    assert "12 minutes ago" in p
+    assert "target" in p and "short" in p
+
+
+def test_a_paper_row_with_no_closed_trade_says_so_plainly(payloads, tmp_path):
+    payloads["paper"][0]["trades"] = 0
+    payloads["paper"][0]["last_trade"] = None
+    p = render(**payloads, tmp_path=tmp_path)["paper"]
+    assert "No trade has closed yet on paper" in p
+
+
+def test_the_gates_to_step_four_show_what_you_have_not_only_what_is_missing(payloads, tmp_path):
+    """"Needs 30 more days and 20 more trades" never says how far along you are."""
+    payloads["paper"][0]["readiness"] = {"ready": False, "says": "Not yet - needs 1 more day.",
+                                         "days": 29, "days_need": 30,
+                                         "trades": 14, "trades_need": 20}
+    p = render(**payloads, tmp_path=tmp_path)["paper"]
+    assert "14 / 20 trades" in p
+    assert "29 / 30 days" in p
+
+
+def test_an_open_position_shows_its_entry_and_where_it_stands(payloads, tmp_path):
+    t = payloads["paper"][0]
+    payloads["state"]["active"] = [{
+        "strategy": t["strategy"], "symbol": t["symbol"], "state": "In SHORT", "price": 46724.86,
+        "open_trade": {"side": "short", "entry": 46853.06, "unrealized_pct": 0.27,
+                       "entry_ts": 1796984340000}}]
+    p = render(**payloads, tmp_path=tmp_path)["paper"]
+    assert "In SHORT since" in p
+    assert "46,853.06" in p
+    assert "+0.27%" in p
 
 
 def test_a_live_strategy_keeps_its_paper_row_as_the_control(payloads, tmp_path):
