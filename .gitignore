@@ -8,3 +8,6 @@ __pycache__/
 # strategies/ ships ideas, not code: signal.py is written per user by the agent
 strategies/*/signal.py
 strategies/*/backtest.json
+
+# scratch worktrees this tool creates
+.claude/worktrees/

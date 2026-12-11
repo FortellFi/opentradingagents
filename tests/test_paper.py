@@ -81,7 +81,9 @@ def test_a_track_that_just_started_says_so_rather_than_inventing_a_number(papere
     s = papered(days=0)
     t = paper.track(s.name, "BTCUSDT", state.load_config(), candles=daily(400))
     assert t["metrics"] is None
-    assert t["trades"] == 0
+    # not 0: the engine was never run over this window, so nothing counted the trades, and
+    # a printed 0 beside a row that is holding a position is a claim rather than a count
+    assert t["trades"] is None
     assert "Too early to say anything yet" in t["says"]
 
 

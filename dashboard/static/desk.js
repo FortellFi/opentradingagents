@@ -380,10 +380,12 @@ export const PAPER_STATS = [
   ["max_drawdown_pct", "worst drop", null,
    t => t.metrics && isNum(t.metrics.max_drawdown_pct) ? pct1(t.metrics.max_drawdown_pct) : DASH,
    "The deepest fall from a peak since this went on paper. Worse than the backtest's means the live-money version would have been harder to hold than the test suggested."],
-  ["trades", "trades", null, t => String(t.trades || 0),
+  ["trades", "trades", null, t => isNum(t.trades) ? String(t.trades) : DASH,
    t => t.last_trade
      ? `Round trips closed since this went on paper. The last one closed ${ago(t.last_trade.exit_ts)}: ${t.last_trade.side}, ${fmtUsdS(t.last_trade.pnl, 2)}, ended on ${t.last_trade.exit_reason}.`
-     : "Round trips closed since this went on paper. Nothing has closed yet - a position still open is in the cell beside this one."],
+     : isNum(t.trades)
+       ? "Round trips closed since this went on paper. Nothing has closed yet - a position still open is in the cell beside this one."
+       : "Not counted yet: the engine needs a longer window before it can be run over this run at all, so there is no number to show rather than a zero."],
   ["position", "holding", null, t => posValue(t), t => posTip(t)],
 ];
 

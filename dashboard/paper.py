@@ -45,9 +45,11 @@ def track(strategy: str, symbol: str, cfg: Dict, candles: Optional[List[dict]] =
             "days": round(days, 1), "timeframe": s.timeframe}
     if len(window) < MIN_BARS:
         # Honest rather than wrong: a day-old daily strategy has no result yet, and saying
-        # so is worth more than a return computed from four bars.
+        # so is worth more than a return computed from four bars. The trade count is None
+        # rather than 0 for the same reason -- the engine has not been run over this window,
+        # so nothing here has counted the trades, and a printed 0 is a claim, not a count.
         return {**base, "bars": len(window), "complete": True, "from_ts": window[0]["ts"] if window else None,
-                "metrics": None, "trades": 0, "last_trade": None, "bars_need": MIN_BARS,
+                "metrics": None, "trades": None, "last_trade": None, "bars_need": MIN_BARS,
                 "says": f"Started {_ago(days)}. Too early to say anything yet."}
     res = backtest.run(s, window, fee_bps=ex["fee_bps"], slippage_bps=ex["slippage_bps"],
                        oos_fraction=0.0)
@@ -95,10 +97,11 @@ def readiness(t: Dict, cfg: Dict) -> Dict:
     that job for the backtest; this does it for the forward test.
     """
     need = cfg["promotion"]
+    trades = t["trades"] or 0          # None means not counted yet, which is not yet enough
     days_short = max(0, need["paper_days_min"] - int(t["days"]))
-    trades_short = max(0, need["paper_trades_min"] - t["trades"])
+    trades_short = max(0, need["paper_trades_min"] - trades)
     have = {"days": int(t["days"]), "days_need": need["paper_days_min"],
-            "trades": t["trades"], "trades_need": need["paper_trades_min"]}
+            "trades": trades, "trades_need": need["paper_trades_min"]}
     if not days_short and not trades_short:
         return {"ready": True, "says": "Ready for real money.", **have}
     missing = []
