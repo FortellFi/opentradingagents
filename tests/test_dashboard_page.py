@@ -78,3 +78,32 @@ def test_no_two_rules_claim_the_same_selector():
     selectors = [x.strip() for x in re.findall(r"^([.#][\w.#\s,>:\[\]=-]*?)\{", css, re.M)]
     clashes = sorted(s for s, n in Counter(selectors).items() if n > 1 and s not in SHARED)
     assert not clashes, "defined twice, and both apply:\n  " + "\n  ".join(clashes)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node is needed to run the function")
+def test_the_rails_live_data_card_follows_the_connection(tmp_path):
+    """The card was drawn with the shell and never written to: it said "Connecting…" under a
+    green, pulsing dot for as long as the page was open, while the topbar said "Live"."""
+    import json
+    src = (STATIC / "feed.js").read_text()
+    fn = re.search(r"^export function paintSideState\(.*?^}", src, re.S | re.M).group(0)
+    harness = """
+const els = {"#sideDot": {dataset: {s: "wait"}}, "#sideState": {textContent: "Connecting…"}};
+const $ = q => els[q];
+%s
+const out = [];
+for (const [s, txt, n] of [["wait", "Connecting…", 0], ["live", "Live", 3], ["live", "Live", 1],
+                           ["idle", "Connected", 0], ["wait", "Market feed reconnecting…", 2]]) {
+  paintSideState(s, txt, n);
+  out.push([els["#sideDot"].dataset.s, els["#sideState"].textContent]);
+}
+console.log(JSON.stringify(out));
+""" % fn.replace("export ", "", 1)
+    f = tmp_path / "side.js"
+    f.write_text(harness)
+    r = subprocess.run(["node", str(f)], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    assert json.loads(r.stdout) == [
+        ["wait", "Connecting…"], ["live", "Streaming 3 markets"], ["live", "Streaming 1 market"],
+        ["idle", "Connected"], ["wait", "Market feed reconnecting…"]]
+    assert "paintSideState(s, txt" in src, "paintClock no longer feeds the rail's card"

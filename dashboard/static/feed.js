@@ -100,6 +100,17 @@ export function paintClock(){
   conn.title = watching.length
     ? `Live prices from ${((ws && ws.sources) || ["the market"]).join(", ")}: ${watching.join(", ")}`
     : "Live prices start when you activate a strategy.";
+  paintSideState(s, txt, watching.length);
+}
+
+/* The rail's "Live data" card says the same thing as the topbar, in a sentence. */
+export function paintSideState(s, txt, watching){
+  const dot = $("#sideDot"), el = $("#sideState");
+  if (!dot || !el) return;
+  const line = s !== "live" ? txt
+    : watching ? `Streaming ${watching} market${watching === 1 ? "" : "s"}` : "Live";
+  if (dot.dataset.s !== s) dot.dataset.s = s;
+  if (el.textContent !== line) el.textContent = line;
 }
 export function applyFlash(){
   const t = Date.now();
