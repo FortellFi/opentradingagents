@@ -1,0 +1,536 @@
+"""The Desk's four steps, rendered in node against the real payloads.
+
+The page is one HTML file with no build step, so a renamed backend field breaks it silently:
+the JavaScript still parses, the step just throws while rendering and the user gets a blank
+panel. `node --check` cannot see that and neither can a screenshot of a page that happens to
+have no data in it.
+
+So this feeds the step renderers the shapes the API actually serves -- computed here by
+calling the same functions the endpoints call -- and fails if one of them throws or stops
+saying what it is for.
+"""
+import json
+import re
+import shutil
+import subprocess
+import time
+from pathlib import Path
+
+import pytest
+
+PAGE = Path(__file__).resolve().parents[1] / "dashboard" / "dashboard.html"
+pytestmark = pytest.mark.skipif(not shutil.which("node"),
+                                reason="node is needed to run the page's render functions")
+
+HARNESS = """
+// the handful of helpers the step renderers lean on, and nothing else
+const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g,
+  c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+const isNum = v => typeof v === "number" && isFinite(v);
+const DASH = "\\u2014";
+const fmtPct = (v, d = 2) => isNum(v) ? `${v > 0 ? "+" : v < 0 ? "\\u2212" : ""}${Math.abs(v).toFixed(d)}%` : DASH;
+const $ = () => null;
+const setHTML = () => {};
+const scrollTo = () => {};
+const S = {ideas: [], data: null};      // the page's own state, stubbed to what the Desk reads
+const feedHTML = n => __FEED__;         // the shared feed, rendered elsewhere in the page
+__DESK__
+Object.assign(D, __STATE__);
+S.ideas = __IDEAS__;
+S.data = __PAGE__;
+const out = {};
+for (const [name, fn] of [["strip", deskStrip], ["describe", stepDescribe],
+                          ["backtest", stepBacktest], ["paper", stepPaper], ["live", stepLive],
+                          ["feed", deskFeed]]) {
+  try { out[name] = fn(); } catch (e){ out[name] = "THREW: " + e.message; }
+}
+console.log(JSON.stringify(out));
+"""
+
+
+def desk_source() -> str:
+    """The Desk's render functions, without the listeners that need a document."""
+    js = "\n".join(re.findall(r"<script[^>]*>(.*?)</script>", PAGE.read_text(), re.S))
+    start = js.index("/* ── the Desk ─")
+    end = js.index("document.addEventListener", start)
+    return js[start:end]
+
+
+def render(stages, runs, paper, deps, ideas, state, tmp_path, feed="") -> dict:
+    # plain replacement, not %-formatting: the harness is JavaScript and full of % and `
+    src = (HARNESS
+           .replace("__DESK__", desk_source())
+           .replace("__STATE__", json.dumps({"stages": stages, "runs": runs,
+                                             "paper": paper, "deps": deps}))
+           .replace("__IDEAS__", json.dumps(ideas))
+           .replace("__PAGE__", json.dumps(state))
+           .replace("__FEED__", json.dumps(feed)))
+    f = tmp_path / "desk.js"
+    f.write_text(src)
+    r = subprocess.run(["node", str(f)], capture_output=True, text=True)
+    assert r.returncode == 0, f"the Desk's render functions crashed:\n{r.stderr}"
+    return json.loads(r.stdout)
+
+
+@pytest.fixture
+def seeded(strategy_factory, strat_home):
+    """A strategy with two tries on record and a paper deployment, as a real desk would be."""
+    from dashboard import deployments, paper as paper_mod, state, trader
+    s = strategy_factory(name="a-real-one", lookback=50,
+                         body="return {'action': 'long', 'stop': candles[-1]['close'] * 0.97}"
+                              " if position == 'flat' else {'action': 'flat'}")
+    state.answer("rules", {"trades_min": 1})
+    state.record_run(s.name, symbols=["BTCUSDT"],
+                     metrics={"return_pct": 12.1, "sharpe": 0.62, "max_drawdown_pct": 18.3,
+                              "trades": 268, "profit_factor": 1.12},
+                     verdict="fail", missed=["max_drawdown_pct"],
+                     says=["Worst drop 18.3% is deeper than your 15.0% limit."],
+                     changed_from_previous=["First version, straight from your description"])
+    state.record_run(s.name, symbols=["BTCUSDT"],
+                     metrics={"return_pct": 31.2, "sharpe": 1.62, "max_drawdown_pct": 6.8,
+                              "trades": 214, "profit_factor": 1.71},
+                     verdict="pass", missed=[], says=[],
+                     changed_from_previous=["Volume filter added: breakout needs 1.5x average volume",
+                                            "Take profit moved from 1.5R to 2R"])
+    deployments.send_to_paper(s.name, "BTCUSDT")
+    items = deployments.load()
+    items[0]["since"] = int(time.time()) - 60 * 86_400
+    state.write_json(deployments.FILE, items)
+    state.write_json(trader.CONNECTIONS,
+                     {"demo": {"kind": "fake", "exchange": "binanceusdm", "testnet": True}})
+    return s
+
+
+@pytest.fixture
+def payloads(seeded, monkeypatch):
+    """Exactly what the four endpoints serve, from the functions they call."""
+    from dashboard import dashboard as dash, deployments, paper as paper_mod, state
+    monkeypatch.setattr(paper_mod, "track", lambda st, sy, cfg: {
+        "strategy": st, "symbol": sy, "since": 0, "days": 60.0, "timeframe": "1h",
+        "bars": 1400, "complete": True, "trades": 41,
+        "metrics": {"return_pct": 6.4, "trades": 41, "sharpe": 1.31, "max_drawdown_pct": 4.1},
+        "says": "Running 60 days, 41 trades, up 6.4% on pretend money."})
+    cfg = state.load_config()
+    return {
+        "stages": deployments.stages(),
+        "runs": {"runs": state.read_runs(), "rules": cfg["rules"],
+                 "rules_chosen_by_you": not state.rules_are_default()},
+        "paper": paper_mod.tracks(cfg),
+        "deps": deployments.summary(),
+        "ideas": dash.ideas()[:3],
+        "state": {"trading": dash.Live(cfg).trading_snapshot()},
+    }
+
+
+def test_every_step_renders_from_the_real_payloads(payloads, tmp_path):
+    out = render(**payloads, tmp_path=tmp_path)
+    for name, html in out.items():
+        assert not html.startswith("THREW:"), f"step {name}: {html}"
+        assert len(html) > 100, f"step {name} rendered almost nothing"
+
+
+def test_the_feed_is_on_the_desk_whichever_step_is_open(payloads, tmp_path):
+    """What a strategy decided is the thing a user came to look at, so it is not buried in
+    one step. It is one function with the rail, not a second feed."""
+    out = render(**payloads, tmp_path=tmp_path, feed='<div class="frow">LONG BTCUSDT</div>')
+    assert "What just happened" in out["feed"]
+    assert "LONG BTCUSDT" in out["feed"]
+    assert "1 strategy watching" in out["feed"]
+
+
+def test_an_empty_feed_says_when_to_expect_something(payloads, tmp_path):
+    out = render(**payloads, tmp_path=tmp_path, feed="")
+    assert "the moment a candle" in out["feed"]
+
+
+def test_no_strategies_and_no_signals_means_no_feed_card(payloads, tmp_path):
+    payloads["paper"] = []
+    out = render(**payloads, tmp_path=tmp_path, feed="")
+    assert out["feed"] == ""
+
+
+def test_each_step_says_up_front_whether_money_is_involved(payloads, tmp_path):
+    """The audience constraint: a step opens with one sentence saying what it is and whether
+    money is at stake, before anything else on the panel."""
+    out = render(**payloads, tmp_path=tmp_path)
+    assert "No money is involved" in out["describe"]
+    assert "no money is involved" in out["backtest"]
+    assert "pretend money" in out["paper"]
+    assert "Trading real money" in out["live"]
+
+
+def test_the_verdict_and_its_reason_reach_the_row(payloads, tmp_path):
+    out = render(**payloads, tmp_path=tmp_path)
+    bt = out["backtest"]
+    assert "passed" in bt
+    assert "a-real-one" in bt
+    assert "31.2%" in bt            # the latest try, not the first
+    assert "worst drop 6.8%" in bt
+
+
+def test_a_failing_run_names_the_rule_it_missed_in_the_users_numbers(payloads, tmp_path):
+    """Step 2 has to say why, in the user's own numbers, not just show a red tag."""
+    payloads["runs"]["runs"] = [payloads["runs"]["runs"][0]]        # only the failing try
+    payloads["stages"][0]["latest_run"] = payloads["runs"]["runs"][0]
+    out = render(**payloads, tmp_path=tmp_path)
+    assert "failed" in out["backtest"]
+    assert "deeper than your 15.0% limit" in out["backtest"]
+
+
+def test_the_four_pass_rules_are_editable_with_the_jargon_underneath(payloads, tmp_path):
+    out = render(**payloads, tmp_path=tmp_path)
+    bt = out["backtest"]
+    for plain, jargon in (("Steadiness", "Sharpe ratio"), ("Worst drop", "max drawdown"),
+                          ("Trades tested", "trade count"), ("Wins outweigh losses", "profit factor")):
+        assert plain in bt, plain
+        assert jargon in bt, jargon           # a quiet sub-label, never the headline
+    assert 'data-rule="sharpe_min"' in bt     # editable, not a readout
+
+
+def test_compare_two_tries_leads_with_what_changed(payloads, tmp_path):
+    """For this audience the diff is the product; the numbers are decoration without it."""
+    bt = render(**payloads, tmp_path=tmp_path)["backtest"]
+    assert "What Claude changed" in bt
+    assert "Volume filter added" in bt
+    assert "Take profit moved from 1.5R to 2R" in bt
+
+
+def test_paper_says_how_long_and_whether_it_is_ready(payloads, tmp_path):
+    p = render(**payloads, tmp_path=tmp_path)["paper"]
+    assert "60 days" in p
+    assert "Up 6.4%" in p and "41 trades" in p
+    assert "Ready for real money" in p or "Not yet" in p
+
+
+def test_a_live_strategy_keeps_its_paper_row_as_the_control(payloads, tmp_path):
+    """The mock drops live strategies from step 3, which contradicts the model. Paper is the
+    control for the live result, so it stays listed and says where else it runs."""
+    payloads["paper"][0]["also_live_on"] = ["demo"]
+    out = render(**payloads, tmp_path=tmp_path)
+    assert "also live on demo" in out["paper"]
+    assert "Live · paper continues" in out["paper"]
+
+
+def test_live_has_one_toggle_per_connected_exchange(payloads, tmp_path):
+    live = render(**payloads, tmp_path=tmp_path)["live"]
+    assert 'role="switch"' in live
+    assert "demo" in live
+    assert "Stop everything" in live
+
+
+def test_live_says_the_stop_is_at_the_exchange(payloads, tmp_path):
+    """Stronger reassurance than anything else on the page, and it was not on screen before."""
+    live = render(**payloads, tmp_path=tmp_path)["live"]
+    assert "stop sits at the exchange" in live
+    assert "Only you can switch these on" in live
+
+
+def test_without_a_floor_the_toggles_are_disabled_and_say_why(payloads, tmp_path):
+    payloads["state"]["trading"]["limits"]["max_total_loss_usd"] = None
+    live = render(**payloads, tmp_path=tmp_path)["live"]
+    assert "until you set a floor" in live
+    assert "disabled" in live
+
+
+def test_the_strip_counts_what_is_at_each_step(payloads, tmp_path):
+    strip = render(**payloads, tmp_path=tmp_path)["strip"]
+    assert 'data-step="0"' in strip and 'data-step="3"' in strip
+    assert "Describe" in strip and "Backtest" in strip and "Paper" in strip and "Live" in strip
+
+
+def test_empty_steps_teach_instead_of_going_blank(payloads, tmp_path):
+    for k in ("stages", "runs", "paper", "deps"):
+        payloads[k] = {"runs": [], "rules": {"sharpe_min": 1.0, "max_drawdown_pct": 15.0,
+                                             "trades_min": 80, "profit_factor_min": 1.2},
+                       "rules_chosen_by_you": False} if k == "runs" else []
+    out = render(**payloads, tmp_path=tmp_path)
+    assert "Describe an idea in step 1" in out["backtest"]
+    assert 'press "Try it on paper"' in out["paper"]
+    assert "running on paper in step 3" in out["live"]
+
+
+# ----------------------------------------------------------------- the Library
+
+LIB_HARNESS = """
+const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g,
+  c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+const $ = () => null;
+const setHTML = () => {};
+const scrollTo = () => {};
+const getJSON = async () => ({});
+__LIB__
+Object.assign(L, __STATE__);
+const out = {grid: null, detail: null};
+try { out.grid = paintLibraryHTML(); } catch (e){ out.grid = "THREW: " + e.message; }
+L.item = __ITEM__;
+try { out.detail = libDetail(); } catch (e){ out.detail = "THREW: " + e.message; }
+console.log(JSON.stringify(out));
+"""
+
+
+def library_source() -> str:
+    js = "\n".join(re.findall(r"<script[^>]*>(.*?)</script>", PAGE.read_text(), re.S))
+    start = js.index("/* ── the Library ─")
+    end = js.index("document.addEventListener", start)
+    src = js[start:end]
+    # paintLibrary writes to the document; the HTML it builds is what is under test
+    src = src.replace("function paintLibrary(force){\n  const el = $(\"#library\");\n  if (!el) return;",
+                      "function paintLibraryHTML(){")
+    src = src.replace("  if (!L.data && !L.loading && !L.err) libLoad();\n", "")
+    src = src.replace("""  if (force) el._h = null;
+  if (setHTML(el, html)){
+    const q = $("#libq");
+    if (q && L.focusQ){ q.focus(); q.setSelectionRange(q.value.length, q.value.length); }
+  }
+}""", "  return html;\n}")
+    return src
+
+
+def render_library(state, item, tmp_path) -> dict:
+    src = (LIB_HARNESS.replace("__LIB__", library_source())
+                      .replace("__STATE__", json.dumps(state))
+                      .replace("__ITEM__", json.dumps(item)))
+    f = tmp_path / "lib.js"
+    f.write_text(src)
+    r = subprocess.run(["node", str(f)], capture_output=True, text=True)
+    assert r.returncode == 0, f"the Library's render crashed:\n{r.stderr}"
+    return json.loads(r.stdout)
+
+
+@pytest.fixture
+def lib_payloads():
+    from dashboard import library
+    if not library.available():
+        pytest.skip("library/ is not installed in this checkout")
+    return {
+        "state": {"kind": "indicators", "q": "", "family": None, "sort": "popular",
+                  "limit": 36, "about": library.summary(), "data": library.search(limit=6)},
+        "item": {"kind": "concepts", **library.get("concepts", "value-area")},
+    }
+
+
+def test_the_library_renders_real_items(lib_payloads, tmp_path):
+    out = render_library(lib_payloads["state"], lib_payloads["item"], tmp_path)
+    for k, html in out.items():
+        assert not str(html).startswith("THREW:"), f"{k}: {html}"
+    assert "Most used" in out["grid"]
+    assert "Indicators" in out["grid"] and "Concepts" in out["grid"]
+
+
+def test_a_family_slug_is_never_shown_raw(lib_payloads, tmp_path):
+    """Nobody reads "volume-orderflow"."""
+    out = render_library(lib_payloads["state"], lib_payloads["item"], tmp_path)
+    assert ">volume-orderflow<" not in out["grid"]        # never as the label
+    assert 'data-libfam="volume-orderflow"' in out["grid"]  # still the value sent back
+    assert "Volume · Orderflow" in out["grid"]
+
+
+def test_the_library_never_calls_these_strategies(lib_payloads, tmp_path):
+    """You cannot trade VWAP. Calling the Library strategies would fill step 2 with rows
+    that cannot be backtested."""
+    out = render_library(lib_payloads["state"], lib_payloads["item"], tmp_path)
+    assert "Ingredients, not strategies" in out["grid"]
+    assert "cannot trade one on its own" in out["grid"]
+
+
+def test_every_row_credits_luxalgo_and_the_page_links_back(lib_payloads, tmp_path):
+    out = render_library(lib_payloads["state"], lib_payloads["item"], tmp_path)
+    assert "LuxAlgo" in out["grid"]
+    assert "luxalgo.com/library" in out["grid"]
+    assert "library/LICENSE" in out["grid"]
+
+
+def test_an_item_says_what_to_ask_claude_for(lib_payloads, tmp_path):
+    """The Library cannot build anything itself; the one useful action is the sentence to
+    say in the chat."""
+    out = render_library(lib_payloads["state"], lib_payloads["item"], tmp_path)
+    assert "Ask Claude for it in the chat" in out["detail"]
+    assert "Build me a strategy that uses Value Area" in out["detail"]
+    assert "data-libask=" in out["detail"]
+
+
+def test_an_items_article_is_rendered_not_dumped(lib_payloads, tmp_path):
+    out = render_library(lib_payloads["state"], lib_payloads["item"], tmp_path)
+    assert "<h1>Value Area</h1>" in out["detail"]
+    assert "<pre>" in out["detail"]            # the calculation block
+    assert "## What is a" not in out["detail"]  # not raw markdown
+
+
+def test_an_items_licence_travels_with_it(lib_payloads, tmp_path):
+    from dashboard import library
+    item = {"kind": "indicators", **library.get("indicators", "1-2-3-reversal")}
+    out = render_library({**lib_payloads["state"], "kind": "indicators"}, item, tmp_path)
+    assert "CC BY-NC-SA 4.0" in out["detail"]
+    assert "not from the code" in out["detail"]
+
+
+def test_an_empty_search_teaches_instead_of_going_blank(lib_payloads, tmp_path):
+    state = {**lib_payloads["state"], "q": "zzzznothing",
+             "data": {"kind": "indicators", "total": 0, "offset": 0, "items": []}}
+    out = render_library(state, lib_payloads["item"], tmp_path)
+    assert "Nothing matches" in out["grid"]
+    assert "Try a plainer word" in out["grid"]
+
+
+def test_the_tail_is_reachable_without_showing_all_of_it(lib_payloads, tmp_path):
+    """1,657 rows at once is noise. The count says how many are left."""
+    out = render_library(lib_payloads["state"], lib_payloads["item"], tmp_path)
+    assert "Show more" in out["grid"]
+    assert "left)" in out["grid"]
+
+
+# ----------------------------------------------------------------- your profile
+
+PROF_HARNESS = """
+const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g,
+  c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+const $ = () => null;
+const setHTML = () => {};
+const RULE_ROWS = __RULES__;
+__PROF__
+Object.assign(P, {data: __DATA__});
+try { console.log(JSON.stringify({html: paintProfileHTML()})); }
+catch (e){ console.log(JSON.stringify({html: "THREW: " + e.message})); }
+"""
+
+
+def profile_source() -> str:
+    js = "\n".join(re.findall(r"<script[^>]*>(.*?)</script>", PAGE.read_text(), re.S))
+    start = js.index("/* ── your profile ─")
+    end = js.index("document.addEventListener", start)
+    src = js[start:end]
+    src = src.replace("function paintProfile(force){\n  const el = $(\"#profile\");\n  if (!el) return;",
+                      "function paintProfileHTML(){")
+    src = src.replace("  if (!P.data && !P.loading && !P.err) profLoad();\n", "")
+    src = src.replace("  if (force) el._h = null;\n  setHTML(el, html);\n}", "  return html;\n}")
+    return src
+
+
+def rule_rows() -> str:
+    js = "\n".join(re.findall(r"<script[^>]*>(.*?)</script>", PAGE.read_text(), re.S))
+    i = js.index("const RULE_ROWS = [")
+    return js[js.index("[", i):js.index("];", i) + 1]
+
+
+def render_profile(data, tmp_path) -> str:
+    src = (PROF_HARNESS.replace("__PROF__", profile_source())
+                       .replace("__RULES__", rule_rows())
+                       .replace("__DATA__", json.dumps(data)))
+    f = tmp_path / "prof.js"
+    f.write_text(src)
+    r = subprocess.run(["node", str(f)], capture_output=True, text=True)
+    assert r.returncode == 0, f"the profile render crashed:\n{r.stderr}"
+    return json.loads(r.stdout)["html"]
+
+
+def test_the_profile_shows_the_same_six_questions_the_chat_asks(strat_home, tmp_path):
+    from dashboard import state
+    html = render_profile(state.onboarding(), tmp_path)
+    assert not html.startswith("THREW:"), html
+    for q in state.ONBOARDING:
+        assert q["ask"] in html, q["key"]
+        assert q["why"] in html, q["key"]
+
+
+def test_an_unanswered_question_is_marked_and_counted(strat_home, tmp_path):
+    from dashboard import state
+    html = render_profile(state.onboarding(), tmp_path)
+    assert "7 still unanswered" in html
+    assert "not answered" in html
+    assert "never re-asks something you have already told it" in html
+
+
+def test_an_answer_given_in_the_chat_shows_up_here(strat_home, tmp_path):
+    """The requirement in one test: answered in the chat, visible on the dashboard."""
+    from dashboard import state
+    state.answer("experience", "none")
+    state.answer("trader_type", "swing")
+    html = render_profile(state.onboarding(), tmp_path)
+    assert 'data-prof="experience" data-val="none" aria-pressed="true"' in html
+    assert 'data-val="swing" aria-pressed="true"' in html
+    assert "from your chat" in html          # pre-filled, shown for confirmation
+    assert "2 still unanswered" not in html  # five left, not two
+
+
+def test_the_money_questions_take_a_number(strat_home, tmp_path):
+    from dashboard import state
+    state.answer("max_total_loss_usd", 250)
+    html = render_profile(state.onboarding(), tmp_path)
+    assert 'data-profmoney="max_total_loss_usd"' in html
+    assert 'value="250"' in html      # JSON 250.0 is a JS number, so String() drops the .0
+    assert 'data-profmoney="capital"' in html
+
+
+def test_the_pass_rules_are_editable_here_too_and_point_at_the_desk(strat_home, tmp_path):
+    """Step 2 and this page read and write the same four values, so they cannot disagree."""
+    from dashboard import state
+    html = render_profile(state.onboarding(), tmp_path)
+    assert 'data-rule="sharpe_min"' in html
+    assert "Steadiness" in html and "Sharpe ratio" in html
+    assert "Also on step 2 of the Desk" in html
+
+
+def test_several_venues_can_be_chosen(strat_home, tmp_path):
+    from dashboard import state
+    state.answer("venues", ["binance", "fortell"])
+    html = render_profile(state.onboarding(), tmp_path)
+    assert html.count('aria-pressed="true"') >= 2
+    assert "Pick as many as you like" in html
+    assert "with your own login" in html
+
+
+def test_the_page_says_the_answers_never_leave_the_machine(strat_home, tmp_path):
+    from dashboard import state
+    html = render_profile(state.onboarding(), tmp_path)
+    assert "Nothing here is sent anywhere" in html
+
+
+# ----------------------------------------------------------------- the address bar
+
+HASH_HARNESS = """
+const S = {view: "desk", sel: null, idea: null};
+const D = {step: 0};
+const L = {kind: "indicators", item: null};
+const T = {sub: "overview"};
+const setPane = () => {};
+const libOpen = () => {};
+const location = {hash: ""};
+const history = {replaceState: (a, b, h) => { location.hash = h.replace(/^#?/, "#"); }};
+const decodeURIComponent_ = decodeURIComponent;
+__HASH__
+const out = [];
+for (const view of ["desk", "library", "profile", "trading", "ideas", "active"]) {
+  S.view = view;
+  if (view === "desk") D.step = 2;
+  writeHash();
+  const written = location.hash;
+  // forget everything, then read the address back
+  S.view = null; D.step = 0;
+  readHash();
+  out.push([view, written, S.view, D.step]);
+}
+console.log(JSON.stringify(out));
+"""
+
+
+def hash_source() -> str:
+    js = "\n".join(re.findall(r"<script[^>]*>(.*?)</script>", PAGE.read_text(), re.S))
+    w = js.index("function writeHash(){")
+    r = js.index("function readHash(){")
+    end = js.index("\n}", r) + 2
+    return js[w:js.index("\n}", w) + 2] + "\n" + js[r:end]
+
+
+def test_every_view_survives_a_reload(tmp_path):
+    """writeHash used to fall through to #active for anything it did not know about, so
+    opening the Desk rewrote the address to #active and the next reload landed on Signals.
+    The Desk could be reached and never returned to."""
+    f = tmp_path / "hash.js"
+    f.write_text(HASH_HARNESS.replace("__HASH__", hash_source()))
+    r = subprocess.run(["node", str(f)], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    for view, written, got, step in json.loads(r.stdout):
+        assert got == view, f"{view} wrote {written} and came back as {got}"
+    # and the Desk remembers which step was open
+    desk = next(x for x in json.loads(r.stdout) if x[0] == "desk")
+    assert desk[1] == "#desk/2" and desk[3] == 2

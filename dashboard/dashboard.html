@@ -419,15 +419,169 @@ td.wrap{white-space:normal}
   .foot{border-top:1px solid var(--line)}
 }
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+/* ── the Desk: four steps, and the four-step strip is the only navigation in it ── */
+#v-desk{grid-template-columns:minmax(0,1fr);grid-template-areas:"desk"}
+#desk{padding:18px 22px 44px;display:flex;flex-direction:column;gap:16px;max-width:1180px;width:100%;margin:0 auto}
+.lead{font-size:14px;color:var(--text-2);max-width:68ch;margin:0}
+.lead b{color:var(--text)}
+.journey{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--bg-sub)}
+.jstep{flex:1;padding:11px 14px;border-right:1px solid var(--line);display:flex;flex-direction:column;gap:2px;position:relative;text-align:left;background:none;color:inherit;cursor:pointer;font:inherit}
+.jstep:last-child{border-right:0}
+.jstep b{font-size:12.5px;font-weight:600;color:var(--text-3)}
+.jstep small{font-size:11.5px;color:var(--text-3)}
+.jstep:hover{background:var(--bg-hover)}
+.jstep[aria-current=true]{background:var(--bg)}
+.jstep[aria-current=true] b{color:var(--text)}
+.jstep[aria-current=true]::before{content:"";position:absolute;inset:0 0 auto 0;height:2px;background:var(--text)}
+.jstep .cnt{position:absolute;right:11px;top:10px;font-size:11px;color:var(--text-3);border:1px solid var(--line-2);border-radius:999px;padding:0 6px;line-height:16px;font-variant-numeric:tabular-nums}
+.dcard{background:var(--bg);border:1px solid var(--line);border-radius:10px}
+.dcard .dhead{display:flex;align-items:center;gap:10px;padding:11px 15px;border-bottom:1px solid var(--line)}
+.dcard .dhead h2{flex:1;font-size:13.5px;margin:0}
+.dcard .dbody{padding:14px 15px}
+.dnote{font-size:12px;color:var(--text-3);margin:0}
+.dempty{padding:34px 20px;text-align:center;color:var(--text-3);font-size:13px;line-height:1.6}
+.g2{display:grid;gap:16px;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr)}
+.steps3{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.steps3 div{padding:11px 13px;border:1px solid var(--line);border-radius:10px;background:var(--bg);font-size:12.5px;color:var(--text-2)}
+.steps3 b{display:block;color:var(--text);margin-bottom:3px}
+/* one row per strategy: four things, and the fifth goes behind an expand */
+.row2{display:grid;grid-template-columns:minmax(170px,1.1fr) auto minmax(210px,1.9fr) auto;gap:14px;align-items:center;padding:13px 15px;border-bottom:1px solid var(--line)}
+.row2:last-of-type{border-bottom:0}
+.row2 .nm b{font-size:13.5px}
+.row2 .say{font-size:13px;color:var(--text-2)}
+.row2 .say b{color:var(--text)}
+.row2 .act{justify-self:end}
+.dbtn{display:inline-flex;align-items:center;gap:6px;padding:6px 11px;border-radius:7px;font:inherit;font-size:12.5px;font-weight:500;border:1px solid var(--line-2);background:var(--bg);color:var(--text);cursor:pointer}
+.dbtn:hover{background:var(--bg-hover)}
+.dbtn.primary{background:var(--accent);color:var(--accent-ink);border-color:transparent;font-weight:600}
+.dbtn.danger{color:var(--down);border-color:var(--down)}
+.dbtn.done{color:var(--text-3);border-style:dashed;cursor:default}
+.dbtn[disabled]{opacity:.45;cursor:not-allowed}
+.dtag{display:inline-flex;align-items:center;gap:5px;padding:1px 7px;border-radius:5px;font-size:11px;font-weight:600;border:1px solid var(--line);color:var(--text-2);background:var(--bg-sub);white-space:nowrap}
+.dtag.good{color:var(--up);border-color:var(--up)}
+.dtag.bad{color:var(--down);border-color:var(--down)}
+.dtag.warn{color:var(--warn);border-color:var(--warn)}
+/* the jargon stays, quietly, under the plain words */
+.jar{border-bottom:1px dotted var(--text-3);cursor:help}
+.crit{display:grid;grid-template-columns:1fr auto;gap:12px;align-items:center;padding:10px 15px;border-bottom:1px solid var(--line)}
+.crit:last-of-type{border-bottom:0}
+.crit .l{font-size:13px}
+.crit .l small{display:block;font-size:11.5px;color:var(--text-3);margin-top:1px}
+.crit .in{display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--text-3)}
+.crit input{width:72px;font:inherit;font-size:13px;font-weight:600;color:var(--text);background:var(--bg-sub);border:1px solid var(--line-2);border-radius:6px;padding:4px 6px;text-align:right}
+.flash{padding:8px 15px;font-size:12.5px;border-top:1px solid var(--line);background:var(--bg-sub);color:var(--text-2)}
+.flash b{color:var(--text)}
+.pick{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:11px 15px;border-bottom:1px solid var(--line)}
+.pick select{font:inherit;font-size:12.5px;color:var(--text);background:var(--bg-sub);border:1px solid var(--line);border-radius:7px;padding:5px 8px}
+.chg{display:grid;gap:6px;font-size:12.5px}
+.chg div{display:flex;gap:8px;align-items:flex-start;padding:7px 10px;border:1px solid var(--line);border-radius:7px;background:var(--bg-sub)}
+.chg b{color:var(--text-3);font-weight:500;flex:none}
+.cmpkv{display:grid;grid-template-columns:1fr auto auto;gap:6px 18px;font-size:12.5px;align-items:baseline}
+.cmpkv .n{text-align:right;min-width:62px;font-variant-numeric:tabular-nums}
+.cmpkv .n.best{color:var(--up)}
+.cmpkv .lab small{display:block;color:var(--text-3);font-size:11px}
+/* step 4: one toggle per exchange, because that is the only thing that turns real money on */
+.lv{padding:13px 15px;border-bottom:1px solid var(--line);display:grid;grid-template-columns:minmax(180px,1fr) minmax(250px,1.5fr);gap:16px;align-items:start}
+.lv:last-of-type{border-bottom:0}
+.lv .how{font-size:12.5px;color:var(--text-2);display:grid;gap:3px;margin-top:6px}
+.lv .how b{color:var(--text)}
+.venues{display:flex;gap:8px;flex-wrap:wrap}
+.venue{display:flex;align-items:center;gap:10px;padding:7px 11px;border:1px solid var(--line);border-radius:8px;background:var(--bg-sub);font-size:12.5px;min-width:190px}
+.venue.on{border-color:var(--down)}
+.venue .nm2{flex:1}
+.venue .nm2 small{display:block;color:var(--text-3);font-size:11.5px}
+.tog{position:relative;width:38px;height:20px;border-radius:10px;background:var(--bg-hover);border:1px solid var(--line-2);flex:none;cursor:pointer;padding:0}
+.tog::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:var(--text-3);transition:left .12s}
+.tog[aria-checked=true]{background:var(--down);border-color:var(--down)}
+.tog[aria-checked=true]::after{left:20px;background:#fff}
+.tog[disabled]{opacity:.4;cursor:not-allowed}
+.safe{display:flex;gap:10px;align-items:flex-start;padding:11px 13px;border-radius:8px;background:var(--bg-sub);border:1px solid var(--line);font-size:12.5px;color:var(--text-2)}
+.safe b{color:var(--text)}
+@media (max-width:860px){
+  .g2,.steps3{grid-template-columns:1fr}
+  .row2{grid-template-columns:1fr auto;gap:8px}
+  .row2 .say{grid-column:1/-1}
+  .row2 .act{grid-column:1/-1;justify-self:start}
+  .lv{grid-template-columns:1fr}
+  .journey{flex-direction:column}
+  .jstep{border-right:0;border-bottom:1px solid var(--line)}
+  .jstep:last-child{border-bottom:0}
+  #desk{padding:14px 14px 40px}
+}
+/* ── the Library: ingredients to build a strategy from. Not strategies. ── */
+#v-library{grid-template-columns:minmax(0,1fr);grid-template-areas:"lib"}
+#library{padding:18px 22px 44px;display:flex;flex-direction:column;gap:14px;max-width:1180px;width:100%;margin:0 auto}
+.lsearch{display:flex;align-items:center;gap:9px;border:1px solid var(--line-2);background:var(--bg);border-radius:999px;padding:10px 16px;max-width:620px;width:100%;margin:0 auto}
+.lsearch input{border:0;background:none;flex:1;font:inherit;font-size:13.5px;color:var(--text);outline:0;min-width:0}
+.lsearch input::placeholder{color:var(--text-3)}
+.lbar{display:flex;align-items:center;gap:9px;flex-wrap:wrap;justify-content:center}
+.seg{display:inline-flex;gap:4px}
+.seg button{padding:5px 13px;border-radius:999px;border:1px solid var(--line);background:var(--bg);color:var(--text-2);font:inherit;font-weight:500;font-size:12px;cursor:pointer}
+.seg button:hover{color:var(--text);border-color:var(--line-2)}
+.seg button[aria-pressed=true]{background:var(--text);color:var(--bg);border-color:var(--text);font-weight:600}
+.seg.sm button{padding:3px 10px;font-size:11.5px}
+.chips{display:flex;gap:6px;flex-wrap:wrap;justify-content:center}
+.chip{padding:4px 11px;border-radius:999px;border:1px solid var(--line);background:none;color:var(--text-2);font:inherit;font-weight:500;font-size:12px;cursor:pointer}
+.chip:hover{color:var(--text);border-color:var(--line-2)}
+.chip[aria-pressed=true]{background:var(--bg-sel);color:var(--text);border-color:var(--line-2)}
+.chip .n{font-size:10.5px;color:var(--text-3);margin-left:5px;font-variant-numeric:tabular-nums}
+.countbar{display:flex;align-items:center;gap:13px}
+.countbar i{flex:1;height:1px;background:var(--line)}
+.countbar .eyebrow{font-size:10.5px;font-weight:600;letter-spacing:.07em;text-transform:uppercase;color:var(--text-3);white-space:nowrap}
+.lgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(282px,1fr));gap:15px}
+.lcard{background:var(--bg);border:1px solid var(--line);border-radius:10px;overflow:hidden;display:flex;flex-direction:column;text-align:left;padding:0;font:inherit;color:inherit;cursor:pointer}
+.lcard:hover{border-color:var(--line-2);background:var(--bg-sub)}
+.lcard .thumb{aspect-ratio:16/10;background:var(--bg-sel);border-bottom:1px solid var(--line);overflow:hidden}
+.lcard .thumb img{width:100%;height:100%;object-fit:cover;display:block}
+.lcard .in{padding:12px 14px 13px;display:flex;flex-direction:column;gap:6px;flex:1}
+.lcard .meta{display:flex;align-items:center;gap:7px;font-size:10.5px;font-weight:600;letter-spacing:.07em;text-transform:uppercase;color:var(--text-3)}
+.lcard h3{font-size:14.5px;margin:0}
+.lcard p{font-size:12.5px;color:var(--text-2);line-height:1.45;flex:1;margin:0;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.lcard .foot{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11.5px;color:var(--text-3)}
+.ldetail{display:flex;flex-direction:column;gap:14px}
+.ldetail .art{font-size:13.5px;line-height:1.65;color:var(--text-2);max-width:74ch}
+.ldetail .art h1,.ldetail .art h2,.ldetail .art h3{color:var(--text);font-size:15px;margin:18px 0 6px}
+.ldetail .art h1{font-size:17px}
+.ldetail .art code,.ldetail .art pre{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}
+.ldetail .art pre{background:var(--bg-sub);border:1px solid var(--line);border-radius:8px;padding:11px 13px;overflow-x:auto;white-space:pre-wrap}
+.ldetail .art a{color:var(--accent)}
+.ldetail .art ul,.ldetail .art ol{padding-left:20px}
+.lsay{font-size:13px;color:var(--text-2);max-width:72ch;margin:0}
+@media (max-width:620px){.lbar,.chips{justify-content:flex-start}.countbar i{display:none}#library{padding:14px 14px 40px}}
+/* ── your profile: the same six questions the chat asks ── */
+#v-profile{grid-template-columns:minmax(0,1fr);grid-template-areas:"prof"}
+#profile{padding:18px 22px 44px;display:flex;flex-direction:column;gap:14px;max-width:740px;width:100%;margin:0 auto}
+.q{border-bottom:1px solid var(--line);padding:16px 16px 18px}
+.q:last-of-type{border-bottom:0}
+.q .qh{display:flex;align-items:baseline;gap:9px;flex-wrap:wrap}
+.q h3{font-size:14.5px;margin:0;flex:1;min-width:220px}
+.q .help{color:var(--text-2);font-size:12.5px;margin:5px 0 12px;max-width:62ch;line-height:1.5}
+.opts{display:grid;grid-template-columns:repeat(auto-fit,minmax(168px,1fr));gap:9px}
+.opt{border:1px solid var(--line);border-radius:9px;padding:11px 12px;text-align:left;display:flex;
+     flex-direction:column;gap:3px;background:var(--bg);font:inherit;color:inherit;cursor:pointer}
+.opt b{font-weight:600;font-size:13px}
+.opt small{color:var(--text-2);font-size:12px;line-height:1.4}
+.opt:hover{border-color:var(--line-2);background:var(--bg-hover)}
+.opt[aria-pressed=true]{border-color:var(--accent);background:var(--accent-bg)}
+.money{display:flex;align-items:center;gap:10px}
+.money input{font:inherit;font-size:21px;font-weight:600;color:var(--text);background:none;border:0;
+             border-bottom:1px solid var(--line-2);padding:5px 0;outline:0;width:150px;font-variant-numeric:tabular-nums}
+.money input:focus{border-color:var(--accent)}
+.money .cur{font-size:21px;font-weight:600;color:var(--text-3)}
+.fromchat{font-size:11px;color:var(--accent);border:1px solid var(--accent);border-radius:5px;padding:1px 6px;font-weight:600;white-space:nowrap}
+.unset{font-size:11px;color:var(--warn);border:1px solid var(--warn);border-radius:5px;padding:1px 6px;font-weight:600;white-space:nowrap}
 </style>
 </head>
 <body data-pane="list">
 <header class="top">
   <div class="brand">opentradingagents</div>
   <nav class="nav" aria-label="Views">
-    <button data-view="active" aria-current="true">Active<span class="n" id="n-active"></span></button>
+    <button data-view="desk" aria-current="true">Desk<span class="n" id="n-desk"></span></button>
+    <button data-view="active" aria-current="false">Signals<span class="n" id="n-active"></span></button>
     <button data-view="ideas" aria-current="false">Ideas<span class="n" id="n-ideas"></span></button>
-    <button data-view="trading" aria-current="false">Trading<span class="n" id="n-trading"></span></button>
+    <button data-view="library" aria-current="false">Library<span class="n" id="n-library"></span></button>
+    <button data-view="trading" aria-current="false">Connections<span class="n" id="n-trading"></span></button>
+    <button data-view="profile" aria-current="false">Your profile</button>
   </nav>
   <div class="conn" id="conn" data-s="wait" role="status">
     <span class="dot"></span><span id="conn-text">Connecting</span>
@@ -438,7 +592,19 @@ td.wrap{white-space:normal}
 </header>
 <div id="bar"></div>
 
-<main class="shell" id="v-active">
+<main class="shell" id="v-desk">
+  <section class="col" id="desk" aria-label="Your strategies"></section>
+</main>
+
+<main class="shell" id="v-profile" hidden>
+  <section class="col" id="profile" aria-label="Your profile"></section>
+</main>
+
+<main class="shell" id="v-library" hidden>
+  <section class="col" id="library" aria-label="Indicators and concepts"></section>
+</main>
+
+<main class="shell" id="v-active" hidden>
   <aside class="col col-watch" id="watch" aria-label="Active strategies"></aside>
   <section class="col col-detail" id="detail"></section>
   <aside class="col col-side" id="side" aria-label="Signal feed"></aside>
@@ -467,7 +633,7 @@ if (qs.get("theme")) document.documentElement.dataset.theme = qs.get("theme");
 
 const $ = s => document.querySelector(s);
 const S = {
-  data: null, view: "active", sel: null, sigOpen: null, ideas: null, idea: null, ideaQ: "", ideaTag: "",
+  data: null, view: "desk", sel: null, sigOpen: null, ideas: null, idea: null, ideaQ: "", ideaTag: "",
   bt: new Map(), busy: null, err: null, pending: null,
   sse: false, offset: 0, lastMsg: 0, flash: new Map(), flashId: new Map(), dtab: {}, dseen: {},
 };
@@ -596,6 +762,12 @@ function paint(){
   document.querySelectorAll(".nav button").forEach(b => b.setAttribute("aria-current", String(b.dataset.view === S.view)));
   $("#n-active").textContent = active().length ? active().length : "";
   $("#n-ideas").textContent = S.ideas ? S.ideas.length : "";
+  $("#v-desk").hidden = S.view !== "desk";
+  if (S.view === "desk") paintDesk();
+  $("#v-profile").hidden = S.view !== "profile";
+  if (S.view === "profile") paintProfile();
+  $("#v-library").hidden = S.view !== "library";
+  if (S.view === "library") paintLibrary();
   $("#v-active").hidden = S.view !== "active";
   $("#v-ideas").hidden = S.view !== "ideas";
   $("#v-trading").hidden = S.view !== "trading";
@@ -738,13 +910,14 @@ function emptyHTML(){
 }
 
 /* ── active: signal feed + account ──────── */
-function paintSide(){
-  const el = $("#side"), log = sigLog().slice(0, 100), has = active().length > 0;
-  el.hidden = !has && !log.length && !S.pending;
+// The feed renders in two places now - the rail here and a card on the Desk - so it is one
+// function. Two copies would drift, and the accordion state is shared either way.
+function feedHTML(limit){
+  const log = sigLog().slice(0, limit);
   // two lines: what happened, then which strategy said so - the rail is too narrow to put
   // the strategy name on the same line without truncating it to nothing. Click opens the
   // rest (why, stop, target) rather than hiding it in a tooltip no phone can reach.
-  const feed = log.length ? log.map(s => {
+  return log.length ? log.map(s => {
     const key = sigKey(s), id = idOf(s.strategy, s.symbol), open = S.sigOpen === key;
     const levels = [isNum(s.stop) ? `stop ${fmtP(s.stop)}` : "", isNum(s.target) ? `target ${fmtP(s.target)}` : ""].filter(Boolean).join(" · ");
     const ts = s.logged_at ? s.logged_at * 1000 : s.bar_ts;
@@ -763,7 +936,13 @@ function paintSide(){
         <span class="who ell">${esc(s.strategy)}${s.timeframe ? " · " + esc(s.timeframe) : ""}</span>
       </button>${detail}
     </div>`;
-  }).join("") : `<p class="quiet">No signals yet.</p>`;
+  }).join("") : "";
+}
+
+function paintSide(){
+  const el = $("#side"), log = sigLog(), has = active().length > 0;
+  el.hidden = !has && !log.length && !S.pending;
+  const feed = feedHTML(100) || `<p class="quiet">No signals yet.</p>`;
   setHTML(el, `<div class="colhead"><span>Signal feed</span></div>${feed}`);
 }
 
@@ -846,14 +1025,23 @@ function applyFlash(){
 /* ── navigation ─────────────────────────── */
 function setPane(p){ document.body.dataset.pane = p; }
 function writeHash(){
-  const h = S.view === "trading" ? `#trading${T.sub && T.sub !== "overview" ? "/" + T.sub : ""}`
+  // Every view writes its own. This used to fall through to #active for anything it did not
+  // know about, so opening the Desk wrote #active and the next reload landed on Signals --
+  // which meant the Desk could be reached but never returned to.
+  const h = S.view === "desk" ? `#desk${D.step ? "/" + D.step : ""}`
+          : S.view === "library" ? `#library/${L.kind}${L.item && L.item.slug ? "/" + encodeURIComponent(L.item.slug) : ""}`
+          : S.view === "profile" ? "#profile"
+          : S.view === "trading" ? `#trading${T.sub && T.sub !== "overview" ? "/" + T.sub : ""}`
           : S.view === "ideas" ? `#ideas${S.idea ? "/" + encodeURIComponent(S.idea) : ""}`
           : `#active${S.sel ? "/" + encodeURIComponent(S.sel) : ""}`;
   if (location.hash !== h) history.replaceState(null, "", h);
 }
 function readHash(){
   const parts = location.hash.replace(/^#/, "").split("/").map(decodeURIComponent);
-  if (parts[0] === "ideas"){ S.view = "ideas"; if (parts[1]){ S.idea = parts[1]; setPane("detail"); } }
+  if (parts[0] === "desk"){ S.view = "desk"; if (parts[1]) D.step = Math.max(0, Math.min(3, +parts[1] || 0)); }
+  else if (parts[0] === "profile"){ S.view = "profile"; }
+  else if (parts[0] === "library"){ S.view = "library"; if (parts[1]){ L.kind = parts[1] === "concepts" ? "concepts" : "indicators"; if (parts[2]) libOpen(parts[2]); } }
+  else if (parts[0] === "ideas"){ S.view = "ideas"; if (parts[1]){ S.idea = parts[1]; setPane("detail"); } }
   else if (parts[0] === "trading"){ S.view = "trading"; T.sub = parts[1] || "overview"; }
   else if (parts[0] === "active"){ S.view = "active"; if (parts[1]){ S.sel = parts[1]; setPane("detail"); } }
 }
@@ -869,7 +1057,11 @@ document.addEventListener("click", e => {
   const t = e.target.closest("[data-view],[data-id],[data-act],[data-idea],[data-itag],[data-sigopen]");
   if (!t) return;
   const act = t.dataset.act;
-  if (t.dataset.sigopen !== undefined){ S.sigOpen = S.sigOpen === t.dataset.sigopen ? null : t.dataset.sigopen; paintSide(); return; }
+  if (t.dataset.sigopen !== undefined){
+    S.sigOpen = S.sigOpen === t.dataset.sigopen ? null : t.dataset.sigopen;
+    if (S.view === "desk") paintDesk(true); else paintSide();
+    return;
+  }
   if (t.dataset.view){ S.view = t.dataset.view; setPane("list"); }
   else if (act === "back"){ setPane("list"); scrollTo(0, 0); }
   else if (act === "activate"){ activate(t.dataset.strategy, t.dataset.symbol); return; }
@@ -883,6 +1075,12 @@ document.addEventListener("click", e => {
 /* ── actions ────────────────────────────── */
 // every POST goes through here: the server rejects requests without the page's token
 const TOKEN = (document.querySelector('meta[name="opentradingagents-token"]') || {}).content || "";
+async function getJSON(url){
+  const r = await fetch(url, {cache: "no-store"});
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || j.error) throw new Error(j.error || `server answered ${r.status}`);
+  return j;
+}
 async function post(path, body){
   const r = await fetch(path, {method: "POST", headers: {"Content-Type": "application/json", "X-Opentradingagents-Token": TOKEN}, body: JSON.stringify(body || {})});
   const j = await r.json().catch(() => ({}));
@@ -1736,6 +1934,651 @@ function connect(){
   es.addEventListener("ws", J(w => { if (S.data){ S.data.ws = {...(S.data.ws || {}), ...w}; paintClock(); } }));
 }
 
+
+/* ── the Desk ───────────────────────────────────────────────────────────────
+   Four steps: Describe, Backtest, Paper, Live. Inside the Desk the strip is the
+   only navigation, so a step is never reachable except by choosing it there.
+
+   Every plain word is the label and the jargon is a quiet sub-label with a hover,
+   never the other way round: a row says "Worst drop", not "max drawdown". At most
+   four things per row; a fifth goes behind an expand. One primary action per step,
+   the same button on every row of it.                                        */
+const D = {step: 0, stages: null, runs: null, paper: null, deps: null, flash: "",
+           cmp: {strategy: null, a: null, b: null}, busy: false, msg: null};
+// One place for anything the Desk needs to say back, shown above the strip. The rest of the
+// page reports per-item errors in the item; a step-wide action has no item to report in.
+function deskSay(text, bad){ D.msg = text ? {text, bad: !!bad} : null; paintDesk(true); }
+const trim = (t, n) => t.length > n ? t.slice(0, n - 1).replace(/\s+\S*$/, "") + "…" : t;
+const STEP_NAMES = [["Describe", "Tell Claude your idea"], ["Backtest", "Tested against past data"],
+                    ["Paper", "Pretend money, real prices"], ["Live", "Real money, your say-so"]];
+const RULE_ROWS = [
+  ["sharpe_min", "Steadiness", "at least", "Sharpe ratio - how smooth the gains were, not just how big", 0.1, ""],
+  ["max_drawdown_pct", "Worst drop", "no more than", "max drawdown - the biggest fall from a high point before recovering", 1, "%"],
+  ["trades_min", "Trades tested", "at least", "trade count - too few and a pass could be luck", 10, ""],
+  ["profit_factor_min", "Wins outweigh losses", "by at least", "profit factor - total won divided by total lost", 0.1, "x"],
+];
+const CMP_ROWS = [["return_pct", "Would have made", "return"], ["sharpe", "Steadiness", "Sharpe ratio"],
+                  ["max_drawdown_pct", "Worst drop", "max drawdown"], ["trades", "Trades tested", ""],
+                  ["profit_factor", "Wins outweigh losses by", "profit factor"]];
+
+async function deskLoad(){
+  try {
+    const [stages, runs, paper, deps] = await Promise.all(
+      ["/api/stages", "/api/runs", "/api/paper", "/api/deployments"].map(getJSON));
+    D.stages = stages.stages; D.runs = runs; D.paper = paper.paper; D.deps = deps.deployments;
+  } catch (e){ D.error = e.message; }
+  paintDesk(true);
+}
+
+function deskStrip(){
+  const n = (D.stages || []).filter(s => s.runs > 0 || s.stage !== "describe");
+  const counts = [null, n.length || null,
+                  (D.paper || []).length || null,
+                  (D.deps || []).filter(d => (d.trading_on || []).length).length || null];
+  return `<div class="journey" role="tablist">${STEP_NAMES.map(([name, sub], i) =>
+    `<button class="jstep" role="tab" data-step="${i}" aria-current="${i === D.step}">
+       <b>${i + 1} · ${esc(name)}</b><small>${esc(sub)}</small>
+       ${counts[i] != null ? `<span class="cnt">${counts[i]}</span>` : ""}</button>`).join("")}</div>`;
+}
+
+/* ── step 1 ── nothing here costs anything, and the page says so first ── */
+function stepDescribe(){
+  const picks = (S.ideas || []).slice(0, 3);
+  return `<p class="lead"><b>Step 1 · Describe.</b> Tell Claude your idea, in your own words -
+    in the Claude chat, not here. No money is involved.</p>
+  <div class="steps3">
+    <div><b>You say it</b>"Buy when it dips in an uptrend, sell when it recovers." Plain words are enough.</div>
+    <div><b>Claude writes and tests it</b>It turns that into rules and checks them against years of past data. You see pass or fail in step 2.</div>
+    <div><b>Then it runs on pretend money</b>If it passes, press "Try it on paper" and it runs on today's prices with pretend money - step 3. Real money is step 4, and only you can switch that on.</div>
+  </div>
+  <div class="dcard">
+    <div class="dhead"><h2>Ideas to start from</h2>
+      <button class="dbtn" data-view="ideas">All ${(S.ideas || []).length} ideas</button></div>
+    ${picks.length ? picks.map(i => `<div class="row2">
+        <div class="nm"><b>${esc(i.name)}</b><div class="dnote">${esc((i.markets || []).join(", "))} · ${esc(i.timeframe || "")}</div></div>
+        <div>${i.built ? "" : `<span class="dtag">needs writing</span>`}</div>
+        <div class="say">${esc(trim(i.description || "", 150))}</div>
+        <div class="act"><button class="dbtn" data-idea="${esc(i.name)}">Read it</button></div>
+      </div>`).join("")
+      : `<div class="dempty">Loading the ideas that ship with this.</div>`}
+    <div class="dbody" style="border-top:1px solid var(--line)">
+      <p class="dnote">Each one says what it does and <b>when it fails</b>. Ask Claude for any of
+        them by name, or describe something of your own. For the indicators and concepts to
+        build from, see the <button class="dbtn" data-view="library" style="padding:2px 7px">Library</button>.</p></div>
+  </div>`;
+}
+
+/* ── step 2 ── the verdict, the rules that decided it, and what changed ── */
+function btSentence(s){
+  const r = s.latest_run;
+  if (!r) return "Not tested yet. Ask Claude to backtest it.";
+  const m = r.metrics || {};
+  const head = `Would have <b>${m.return_pct >= 0 ? "made" : "lost"} ${pct1(m.return_pct)}</b>`
+    + ` over ${m.trades} trade${m.trades === 1 ? "" : "s"}, worst drop ${pct1(m.max_drawdown_pct)}`;
+  if (r.verdict === "pass") return head + ".";
+  const says = r.says || [];
+  return head + ` - but ${esc(lower1(says[0] || "it missed one of your rules"))}`
+    + (says.length > 1 ? ` (and ${says.length - 1} more)` : "");
+}
+// no sign: the sentence around it already says "made", "lost", "Up" or "worst drop"
+const pct1 = v => isNum(v) ? `${Math.abs(v).toFixed(1)}%` : DASH;
+const lower1 = t => t.charAt(0).toLowerCase() + t.slice(1);
+
+function stepBacktest(){
+  const rows = (D.stages || []).filter(s => s.runs > 0);
+  const order = {live: 0, paper: 1, backtest: 2, describe: 3};
+  rows.sort((a, b) => order[a.stage] - order[b.stage] || a.strategy.localeCompare(b.strategy));
+  const body = rows.map(s => {
+    const r = s.latest_run, pass = r && r.verdict === "pass";
+    const tag = !r ? `<span class="dtag">not tested</span>`
+      : pass ? `<span class="dtag good">passed</span>` : `<span class="dtag bad">failed</span>`;
+    const btn = s.stage === "live" ? `<button class="dbtn done">Trading real money</button>`
+      : s.stage === "paper" ? `<button class="dbtn done">On paper · step 3</button>`
+      : pass ? `<button class="dbtn primary" data-topaper="${esc(s.strategy)}">Try it on paper</button>`
+      : `<button class="dbtn" disabled>Try it on paper</button>`;
+    return `<div class="row2">
+      <div class="nm"><b>${esc(s.strategy)}</b><div class="dnote">trades ${esc((s.markets || []).join(", "))} · ${esc(s.timeframe || "")}</div></div>
+      <div>${tag}</div><div class="say">${btSentence(s)}</div><div class="act">${btn}</div></div>`;
+  }).join("");
+  return `<p class="lead"><b>Step 2 · Backtest.</b> Claude tested your idea against past data, as if
+    you had traded it back then. Nothing is bought or sold; no money is involved.</p>
+  ${rows.length ? `<div class="dcard">${body}<div class="dbody" style="border-top:1px solid var(--line)">
+      <p class="dnote">"Passed" means the test cleared your rules. A strategy that passed and moved
+      on keeps its row here, so ideas do not vanish the moment they work.</p></div></div>`
+    : `<div class="dcard"><div class="dempty">Nothing here yet.<br>Describe an idea in step 1 -
+       Claude tests it and the result shows up here.</div></div>`}
+  <div class="g2"><div>${cmpCard()}</div><div>${rulesCard()}</div></div>`;
+}
+
+function rulesCard(){
+  const r = (D.runs && D.runs.rules) || {};
+  const chosen = D.runs && D.runs.rules_chosen_by_you;
+  return `<div class="dcard"><div class="dhead"><h2>Your pass rules</h2>
+      ${chosen ? "" : `<span class="dtag warn">still the shipped numbers</span>`}</div>
+    <div class="dbody" style="padding-bottom:6px"><p class="dnote">These are your rules, not
+      ours. Change one and every strategy is judged again - rows below flip between passed
+      and failed as you move it.</p></div>
+    ${RULE_ROWS.map(([k, label, pre, tip, step, unit]) => `<div class="crit">
+        <div class="l">${esc(label)} - ${esc(pre)} <b>${esc(String(r[k]))}${esc(unit)}</b>
+          <small><span class="jar" data-tip="${esc(tip)}">${esc(tip.split(" - ")[0])}</span></small></div>
+        <div class="in"><input type="number" data-rule="${k}" value="${esc(String(r[k]))}"
+          step="${step}" min="0" aria-label="${esc(label)}">${esc(unit)}</div></div>`).join("")}
+    ${D.flash ? `<div class="flash">${D.flash}</div>` : ""}
+    <div class="dbody" style="border-top:1px solid var(--line)"><p class="dnote">Asked during
+      setup and kept with your profile, so Claude uses the same four.</p></div></div>`;
+}
+
+/* ── compare two tries: the diff is the product, the curves are decoration ── */
+function cmpCard(){
+  const all = (D.runs && D.runs.runs) || [];
+  const byStrategy = {};
+  all.forEach(r => (byStrategy[r.strategy] = byStrategy[r.strategy] || []).push(r));
+  const names = Object.keys(byStrategy).filter(n => byStrategy[n].length > 1).sort();
+  if (!names.length) return `<div class="dcard"><div class="dhead"><h2>Compare two tries</h2></div>
+    <div class="dempty">Once Claude has tried a strategy twice, the two tries can be compared
+    here - and what it changed between them is the part worth reading.</div></div>`;
+  if (!names.includes(D.cmp.strategy)) D.cmp = {strategy: names[0], a: null, b: null};
+  const runs = byStrategy[D.cmp.strategy].slice().sort((x, y) => x.n - y.n);
+  const ns = runs.map(r => r.n);
+  if (!ns.includes(D.cmp.a)) D.cmp.a = ns[ns.length - 2];
+  if (!ns.includes(D.cmp.b) || D.cmp.b === D.cmp.a) D.cmp.b = ns[ns.length - 1];
+  const A = runs.find(r => r.n === D.cmp.a), B = runs.find(r => r.n === D.cmp.b);
+  const lo = Math.min(D.cmp.a, D.cmp.b), hi = Math.max(D.cmp.a, D.cmp.b);
+  const changed = runs.filter(r => r.n > lo && r.n <= hi)
+                      .flatMap(r => r.changed_from_previous || []);
+  const opt = sel => runs.map(r => `<option value="${r.n}" ${r.n === sel ? "selected" : ""}>Try #${r.n} · ${r.verdict === "pass" ? "passed" : "failed"}</option>`).join("");
+  const better = k => {
+    const a = (A.metrics || {})[k], b = (B.metrics || {})[k];
+    if (!isNum(a) || !isNum(b) || a === b) return "";
+    const lowerIsBetter = k === "max_drawdown_pct";
+    return (lowerIsBetter ? a < b : a > b) ? "a" : "b";
+  };
+  const cell = (r, k) => {
+    const v = (r.metrics || {})[k];
+    if (!isNum(v)) return DASH;
+    return k === "trades" ? String(v) : k === "return_pct" || k === "max_drawdown_pct" ? pct1(v) : v.toFixed(2);
+  };
+  return `<div class="dcard"><div class="dhead"><h2>Compare two tries</h2>
+      <span class="dnote">what Claude changed, and what it did</span></div>
+    <div class="pick">
+      <select data-cmp="strategy">${names.map(n => `<option ${n === D.cmp.strategy ? "selected" : ""}>${esc(n)}</option>`).join("")}</select>
+      <select data-cmp="a">${opt(D.cmp.a)}</select><span class="dnote">vs</span>
+      <select data-cmp="b">${opt(D.cmp.b)}</select></div>
+    <div class="dbody">
+      <div style="font-size:11px;text-transform:uppercase;letter-spacing:.07em;color:var(--text-3);margin-bottom:8px">What Claude changed, try #${lo} → #${hi}</div>
+      ${changed.length ? `<div class="chg">${changed.map(c => `<div><b>→</b><span>${esc(c)}</span></div>`).join("")}</div>`
+        : `<p class="dnote">Claude did not record what it changed between these two. It writes
+           that down when it re-runs a strategy; without it, two numbers are just two numbers.</p>`}
+    </div>
+    <div class="dbody" style="border-top:1px solid var(--line)"><div class="cmpkv">
+      <span></span><span class="n dnote">Try #${D.cmp.a}</span><span class="n dnote">Try #${D.cmp.b}</span>
+      ${CMP_ROWS.map(([k, label, sub]) => { const w = better(k); return `<span class="lab">${esc(label)}${sub ? `<small>${esc(sub)}</small>` : ""}</span>
+        <span class="n ${w === "a" ? "best" : ""}">${cell(A, k)}</span>
+        <span class="n ${w === "b" ? "best" : ""}">${cell(B, k)}</span>`; }).join("")}
+    </div><p class="dnote" style="margin-top:9px">Green is the better of the two.</p></div></div>`;
+}
+
+/* ── step 3 ── paper never stops, so a live strategy keeps its row here ── */
+function stepPaper(){
+  const rows = D.paper || [];
+  return `<p class="lead"><b>Step 3 · Paper.</b> Running on today's real prices with pretend money,
+    so you can watch it decide before risking anything. You don't need an exchange account.</p>
+  ${rows.length ? `<div class="dcard">${rows.map(t => {
+    if (t.error) return `<div class="row2"><div class="nm"><b>${esc(t.strategy)}</b></div>
+      <div><span class="dtag bad">no prices</span></div><div class="say">${esc(t.error)}</div><div class="act"></div></div>`;
+    const live = t.also_live_on || [], ready = t.readiness && t.readiness.ready;
+    const m = t.metrics;
+    return `<div class="row2">
+      <div class="nm"><b>${esc(t.strategy)}</b><div class="dnote">${esc(t.symbol)} ·
+        ${t.days} day${t.days === 1 ? "" : "s"}${live.length ? ` · also live on ${esc(live.join(", "))}` : ""}</div></div>
+      <div>${ready ? `<span class="dtag good">ready</span>` : `<span class="dtag">not yet</span>`}</div>
+      <div class="say">${m ? `<b>${m.return_pct >= 0 ? "Up" : "Down"} ${pct1(m.return_pct)}</b>
+        on pretend money · ${m.trades} trades` : esc(t.says)}
+        ${t.complete === false ? ` <span class="jar" data-tip="Paper has been running longer than the price history on hand, so these figures start later than the day it began.">from part of the run</span>` : ""}
+        <div class="dnote">${esc((t.readiness && t.readiness.says) || "")}</div></div>
+      <div class="act">${live.length
+        ? `<button class="dbtn done">Live · paper continues</button>`
+        : `<button class="dbtn ${ready ? "primary" : ""}" data-golive="${esc(t.strategy)}|${esc(t.symbol)}" ${ready ? "" : "disabled"}>Go live</button>`}</div></div>`;
+  }).join("")}<div class="dbody" style="border-top:1px solid var(--line)">
+      <p class="dnote">"Ready" means it has run long enough and made enough trades to be worth
+      believing. A strategy you have taken live <b>keeps running here on pretend money too</b>,
+      as the control: if live falls behind paper, the exchange is costing you more than the
+      strategy is making.</p></div></div>`
+    : `<div class="dcard"><div class="dempty">Nothing here yet.<br>When a strategy passes its test
+       in step 2, press "Try it on paper" and it appears here.</div></div>`}`;
+}
+
+/* ── step 4 ── only the person at the keyboard can switch this on ── */
+function stepLive(){
+  const conns = ((S.data && S.data.trading && S.data.trading.connections) || []);
+  const rows = (D.deps || []);
+  const floorSet = S.data && S.data.trading && S.data.trading.limits
+    && S.data.trading.limits.max_total_loss_usd != null;
+  return `<p class="lead"><b>Step 4 · Live.</b> Trading real money on the exchanges you choose.
+    <b>Only you can switch these on</b> - Claude can watch and can stop everything, but it
+    cannot start anything.</p>
+  ${floorSet ? "" : `<div class="safe"><div><b>Trading is switched off until you set a floor.</b>
+    Decide how much you are willing to lose in total, and everything stops and closes once it
+    is reached. Set it on <button class="dbtn" data-view="trading" style="padding:2px 7px">Connections</button>.</div></div>`}
+  ${rows.length ? `<div class="dcard">
+    <div class="dhead"><h2>Real money</h2><span class="dnote">${conns.length} exchange${conns.length === 1 ? "" : "s"} connected</span>
+      <button class="dbtn danger" data-act="kill">Stop everything</button></div>
+    ${rows.map(d => {
+      const on = d.trading_on || [];
+      return `<div class="lv"><div><b>${esc(d.strategy)}</b>
+        <div class="dnote">${esc(d.symbol)}</div>
+        <div class="how">${on.length ? on.map(v => `<div><b>${esc(v)}</b> · trading real money</div>`).join("")
+          : "<div>Not trading real money. Switch on an exchange to start.</div>"}</div></div>
+        <div class="venues">${conns.length ? conns.map(c => {
+          const live = (d.live || []).find(x => x.venue === c.name);
+          const isOn = !!(live && live.approval !== "off");
+          const real = c.testnet === false;
+          return `<div class="venue ${isOn ? "on" : ""}"><div class="nm2">${esc(c.name)}
+            <small>${isOn ? (real ? "trading real money" : "trading, practice account") : real ? "real money, off" : "practice, off"}</small></div>
+            <button class="tog" role="switch" aria-checked="${isOn}" ${floorSet ? "" : "disabled"}
+              data-venue="${esc(d.strategy)}|${esc(d.symbol)}|${esc(c.name)}"
+              aria-label="${isOn ? "Stop" : "Start"} ${esc(d.strategy)} on ${esc(c.name)}"></button></div>`;
+        }).join("") : `<p class="dnote">No exchange is connected, so there is nothing to switch
+          on. Connect one on <button class="dbtn" data-view="trading" style="padding:2px 7px">Connections</button> -
+          your key goes into this page and never into the chat.</p>`}</div></div>`;
+    }).join("")}
+    <div class="dbody" style="border-top:1px solid var(--line)"><p class="dnote">
+      <b>Your stop sits at the exchange</b>, so a position stays protected even if this software
+      stops running. "Stop everything" closes every position at once, on every exchange - it is
+      an emergency stop, not a pause. Switching one exchange off leaves the strategy watching
+      and still closes a trade it already opened.</p></div></div>`
+    : `<div class="dcard"><div class="dempty">Nothing here yet.<br>A strategy appears when it is
+       running on paper in step 3. Until then there is nothing to switch on.</div></div>`}`;
+}
+
+/* What the running strategies have decided, newest first. On every step, because it is the
+   thing a user came to look at whichever step they happen to be reading. */
+function deskFeed(){
+  const feed = feedHTML(12), running = (D.paper || []).length;
+  if (!feed && !running) return "";
+  return `<div class="dcard" id="deskfeed"><div class="dhead"><h2>What just happened</h2>
+      ${running ? `<span class="dnote">${running} strateg${running === 1 ? "y" : "ies"} watching</span>` : ""}
+      <button class="dbtn" data-view="active">Open one in full</button></div>
+    ${feed || `<div class="dempty">Nothing yet. A signal appears here the moment a candle
+      closes and a strategy decides something - usually within a second of the close.</div>`}
+    </div>`;
+}
+
+function paintDesk(force){
+  const el = $("#desk");
+  if (!el) return;
+  if (D.stages === null && !D.busy){ D.busy = true; deskLoad().finally(() => { D.busy = false; }); }
+  const banner = D.msg ? `<div class="safe" ${D.msg.bad ? 'style="border-color:var(--down)"' : ""}>
+      <div>${D.msg.bad ? "<b>That did not work.</b> " : ""}${esc(D.msg.text)}</div>
+      <button class="dbtn" data-deskmsg="x">Dismiss</button></div>` : "";
+  const html = banner + deskStrip() + [stepDescribe, stepBacktest, stepPaper, stepLive][D.step]()
+             + deskFeed();
+  if (force) el._h = null;
+  setHTML(el, html);
+}
+
+/* ── actions ── one door each, and they all go through the same endpoints the CLI uses ── */
+document.addEventListener("click", async e => {
+  const t = e.target.closest("[data-step],[data-topaper],[data-golive],[data-venue],[data-deskmsg]");
+  if (!t) return;
+  if (t.dataset.deskmsg !== undefined){ deskSay(null); return; }
+  if (t.dataset.step !== undefined){ D.msg = null; D.step = +t.dataset.step; paintDesk(true); writeHash(); scrollTo(0, 0); return; }
+  try {
+    if (t.dataset.topaper){
+      const s = (D.stages || []).find(x => x.strategy === t.dataset.topaper) || {};
+      const symbol = (s.markets || [])[0];
+      if (!symbol) throw new Error(`${t.dataset.topaper} does not say which market it trades`);
+      await post("/api/promote", {strategy: t.dataset.topaper, symbol, to: "paper"});
+      D.step = 2;
+    } else if (t.dataset.golive){
+      const [strategy, symbol] = t.dataset.golive.split("|");
+      const conns = (S.data && S.data.trading && S.data.trading.connections) || [];
+      if (!conns.length) throw new Error("connect an exchange first, on the Connections page");
+      D.step = 3;
+      deskSay(`${strategy} is ready for real money. Switch on an exchange below to start -
+               nothing trades until you do.`);
+    } else if (t.dataset.venue){
+      const [strategy, symbol, venue] = t.dataset.venue.split("|");
+      const on = t.getAttribute("aria-checked") === "true";
+      if (on) await post("/api/stop", {strategy, symbol, venue});
+      else if (confirm(`Trade ${strategy} on ${symbol} with real money at ${venue}?\n\n`
+                       + `Claude will ask you before each order.`))
+        await post("/api/promote", {strategy, symbol, to: "live", venue, approval: "ask"});
+      else return;
+    }
+    await deskLoad();
+    await loadState();
+  } catch (err){ deskSay(err.message, true); }
+});
+document.addEventListener("change", async e => {
+  const rule = e.target.closest("input[data-rule]");
+  if (rule){
+    const before = (D.stages || []).map(s => [s.strategy, s.latest_run && s.latest_run.verdict]);
+    try {
+      const out = await post("/api/rules", {rules: {[rule.dataset.rule]: rule.value}});
+      const flipped = (out.strategies || []).filter(x => x.was !== x.verdict);
+      D.flash = flipped.length
+        ? flipped.map(x => `<b>${esc(x.strategy)}</b> ${x.verdict === "pass" ? "now passes" : "no longer passes"}`).join(" · ")
+        : "Rules changed - every verdict still stands.";
+      await deskLoad();
+    } catch (err){ deskSay(err.message, true); }
+    return;
+  }
+  const cmp = e.target.closest("select[data-cmp]");
+  if (cmp){
+    const k = cmp.dataset.cmp;
+    D.cmp[k] = k === "strategy" ? cmp.value : +cmp.value;
+    if (k === "strategy"){ D.cmp.a = D.cmp.b = null; }
+    paintDesk(true);
+  }
+});
+
+/* ── the Library ────────────────────────────────────────────────────────────
+   856 indicators and 801 concepts, by LuxAlgo, each linking back to its page.
+
+   Ingredients, not strategies: you cannot trade "VWAP", you trade rules built on
+   it. Nothing here can be backtested until Claude has written entry, exit and
+   risk rules around it, so the word "strategy" never appears on a row.
+
+   All of it ships and almost none of it is shown. The top fifty hold half of all
+   chart-adds and 106 items have none, so the default order is how many people
+   actually use the thing and search reaches the tail.                        */
+const L = {kind: "indicators", q: "", family: null, sort: "popular", limit: 36,
+           data: null, about: null, item: null, loading: false, qTimer: 0};
+
+async function libLoad(){
+  L.loading = true; paintLibrary(true);
+  try {
+    if (!L.about) L.about = await getJSON("/api/library/families");
+    const qs = new URLSearchParams({kind: L.kind, q: L.q, sort: L.sort, limit: L.limit});
+    if (L.family) qs.set("family", L.family);
+    L.data = await getJSON(`/api/library?${qs}`);
+    L.err = null;
+  } catch (e){ L.err = e.message; }
+  L.loading = false; paintLibrary(true);
+}
+async function libOpen(slug){
+  L.item = {loading: true}; paintLibrary(true);
+  const kind = L.kind;
+  try { L.item = {kind, ...await getJSON(`/api/library/item?kind=${encodeURIComponent(kind)}&slug=${encodeURIComponent(slug)}`)}; }
+  catch (e){ L.item = {error: e.message}; }
+  paintLibrary(true); scrollTo(0, 0);
+}
+
+function libFamilies(){
+  const fams = (L.about && L.about.families) || [];
+  if (L.kind !== "indicators" || !fams.length) return "";
+  return `<div class="chips">
+    <button class="chip" data-libfam="" aria-pressed="${!L.family}">Everything</button>
+    ${fams.map(f => `<button class="chip" data-libfam="${esc(f.family)}" aria-pressed="${L.family === f.family}">
+        ${esc(famWord(f.family))}<span class="n">${f.count}</span></button>`).join("")}</div>`;
+}
+// the families arrive as slugs; nobody reads "volume-orderflow"
+function famWord(f){ return String(f || "").replace(/-/g, " · ").replace(/\b\w/g, c => c.toUpperCase()); }
+
+function libCard(i){
+  return `<button class="lcard" data-libopen="${esc(i.slug)}">
+    ${i.image ? `<div class="thumb"><img src="${esc(i.image)}" alt="" loading="lazy"></div>` : ""}
+    <div class="in">
+      <div class="meta">${esc(famWord(i.family))}</div>
+      <h3>${esc(i.name)}</h3>
+      <p>${esc(i.says || "")}</p>
+      <div class="foot">
+        <span>${i.chart_adds != null ? `${i.chart_adds.toLocaleString("en-US")} charts`
+              : i.used_by ? `used by ${i.used_by} indicator${i.used_by === 1 ? "" : "s"}` : ""}</span>
+        <span>${esc(i.by || "")}</span></div>
+    </div></button>`;
+}
+
+function libDetail(){
+  const it = L.item;
+  if (it.loading) return `<div class="dcard"><div class="dempty">Opening…</div></div>`;
+  if (it.error) return `<div class="dcard"><div class="dempty">${esc(it.error)}</div></div>`;
+  const ask = it.kind === "concepts"
+    ? `Build me a strategy that uses ${it.name}.`
+    : `Build me a strategy around ${it.name}.`;
+  return `<div class="ldetail">
+    <div><button class="dbtn" data-libback="1">← Back to the library</button></div>
+    <div class="dcard">
+      <div class="dhead"><h2>${esc(it.name)}</h2>
+        <span class="dtag">${esc(famWord(it.family))}</span>
+        <a class="dbtn" href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">Open on luxalgo.com ↗</a></div>
+      <div class="dbody">
+        <p class="lsay">${esc(it.says || "")}</p>
+        ${(it.uses || []).length ? `<p class="dnote" style="margin-top:9px">Built on
+          ${it.uses.map(u => esc(u)).join(", ")}.</p>` : ""}
+        <div class="safe" style="margin-top:13px"><div>
+          <b>Ask Claude for it in the chat.</b> Say: "${esc(ask)}" - it writes the rules,
+          tests them, and the result lands in step 2 of the Desk.
+          ${it.code ? `<br><span class="dnote">Claude writes from the method described below,
+            not from the code: that is ${esc(it.code_licence)}, by ${esc(it.by)}.</span>` : ""}
+        </div><button class="dbtn" data-libask="${esc(ask)}">Copy</button></div>
+      </div>
+      ${it.article ? `<div class="dbody" style="border-top:1px solid var(--line)">
+        <div class="art">${mdHTML(it.article)}</div></div>` : ""}
+      <div class="dbody" style="border-top:1px solid var(--line)"><p class="dnote">
+        ${esc(it.name)} and the text above are the work of ${esc(it.by)}, shown here with
+        attribution. ${it.code ? `The code is ${esc(it.code_licence)}.` : ""}
+        See library/LICENSE - that part of the repository is not under its Apache licence.</p></div>
+    </div></div>`;
+}
+
+/* just enough markdown for an article: headings, code, lists, links, emphasis */
+function mdHTML(md){
+  // Fenced blocks come out first: they contain blank lines, so splitting paragraphs on
+  // blank lines would tear a code block into pieces and lose the fence.
+  const fences = [];
+  const held = esc(md).replace(/```[\w]*\n([\s\S]*?)```/g,
+    (m, code) => `\u0000${fences.push(code) - 1}\u0000`);
+  return held.split(/\n{2,}/).map(b => {
+    b = b.trim();
+    if (!b) return "";
+    const only = /^\u0000(\d+)\u0000$/.exec(b);
+    if (only) return `<pre>${fences[+only[1]]}</pre>`;
+    const h = /^(#{1,4})\s+(.*)$/.exec(b);
+    if (h) return `<h${h[1].length}>${inline(h[2])}</h${h[1].length}>`;
+    if (/^\s*[-*]\s/.test(b))
+      return `<ul>${b.split("\n").map(l => l.replace(/^\s*[-*]\s*/, "")).filter(Boolean)
+        .map(l => `<li>${inline(l)}</li>`).join("")}</ul>`;
+    if (/^\s*\d+\.\s/.test(b))
+      return `<ol>${b.split("\n").map(l => l.replace(/^\s*\d+\.\s*/, "")).filter(Boolean)
+        .map(l => `<li>${inline(l)}</li>`).join("")}</ol>`;
+    return `<p>${inline(b)}</p>`;
+  }).join("").replace(/\u0000(\d+)\u0000/g, (m, i) => `<pre>${fences[+i]}</pre>`);
+}
+function inline(t){
+  return t.replace(/`([^`]+)`/g, "<code>$1</code>")
+          .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (m, a, b) =>
+            /^https?:\/\//.test(b) ? `<a href="${b}" target="_blank" rel="noopener noreferrer">${a}</a>` : a)
+          .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>");
+}
+
+function paintLibrary(force){
+  const el = $("#library");
+  if (!el) return;
+  if (!L.data && !L.loading && !L.err) libLoad();
+  let html;
+  if (L.item){
+    html = libDetail();
+  } else {
+    const d = L.data, total = d ? d.total : 0;
+    const shown = d ? d.items.length : 0;
+    html = `<p class="lsay"><b>Ingredients, not strategies.</b> These are the indicators and
+        ideas Claude builds from - you cannot trade one on its own. Search for something, read
+        what it does, then ask Claude for a strategy that uses it.</p>
+      <label class="lsearch"><input id="libq" type="search" value="${esc(L.q)}"
+        placeholder="Search ${L.about ? (L.kind === "concepts" ? L.about.concepts : L.about.indicators) : ""} ${L.kind} - liquidity sweep, RSI divergence, supertrend…"
+        autocomplete="off"></label>
+      <div class="lbar">
+        <div class="seg" id="libkind">
+          <button data-libkind="indicators" aria-pressed="${L.kind === "indicators"}">Indicators</button>
+          <button data-libkind="concepts" aria-pressed="${L.kind === "concepts"}">Concepts</button></div>
+      </div>
+      ${libFamilies()}
+      <div class="countbar"><i></i>
+        <span class="eyebrow">${L.err ? "could not load" : L.loading ? "loading" :
+          `${total.toLocaleString("en-US")} ${L.kind}${L.q ? ` matching "${esc(L.q)}"` : ""}`}</span>
+        <i></i>
+        <div class="seg sm">
+          <button data-libsort="popular" aria-pressed="${L.sort === "popular"}">Most used</button>
+          <button data-libsort="newest" aria-pressed="${L.sort === "newest"}">Newest</button>
+          <button data-libsort="name" aria-pressed="${L.sort === "name"}">A–Z</button></div></div>
+      ${L.err ? `<div class="dcard"><div class="dempty">${esc(L.err)}<br>
+          <span class="dnote">The library ships with this repository; if it is missing, the
+          install is incomplete.</span></div></div>`
+        : !d ? `<div class="dcard"><div class="dempty">Loading…</div></div>`
+        : !shown ? `<div class="dcard"><div class="dempty">Nothing matches "${esc(L.q)}".<br>
+            <span class="dnote">Try a plainer word - "liquidity" rather than "liquidity sweep
+            detector".</span></div></div>`
+        : `<div class="lgrid">${d.items.map(libCard).join("")}</div>
+           ${total > shown ? `<div style="display:flex;justify-content:center">
+             <button class="dbtn" data-libmore="1">Show more (${(total - shown).toLocaleString("en-US")} left)</button></div>` : ""}`}
+      <p class="dnote" style="text-align:center">Every item here is the work of
+        <a href="https://www.luxalgo.com/library/" target="_blank" rel="noopener noreferrer">LuxAlgo</a>,
+        shown with attribution and linking back. See library/LICENSE.</p>`;
+  }
+  if (force) el._h = null;
+  if (setHTML(el, html)){
+    const q = $("#libq");
+    if (q && L.focusQ){ q.focus(); q.setSelectionRange(q.value.length, q.value.length); }
+  }
+}
+
+document.addEventListener("click", e => {
+  const t = e.target.closest("[data-libkind],[data-libsort],[data-libfam],[data-libopen],[data-libback],[data-libmore],[data-libask]");
+  if (!t) return;
+  const d = t.dataset;
+  if (d.libask !== undefined){
+    navigator.clipboard && navigator.clipboard.writeText(d.libask);
+    t.textContent = "Copied"; setTimeout(() => { t.textContent = "Copy"; }, 1400);
+    return;
+  }
+  if (d.libopen !== undefined){ libOpen(d.libopen); return; }
+  if (d.libback !== undefined){ L.item = null; paintLibrary(true); return; }
+  if (d.libmore !== undefined){ L.limit += 36; libLoad(); return; }
+  if (d.libkind !== undefined){ L.kind = d.libkind; L.family = null; L.limit = 36; }
+  else if (d.libsort !== undefined){ L.sort = d.libsort; L.limit = 36; }
+  else if (d.libfam !== undefined){ L.family = d.libfam || null; L.limit = 36; }
+  libLoad();
+});
+document.addEventListener("input", e => {
+  if (e.target.id !== "libq") return;
+  L.q = e.target.value; L.limit = 36; L.focusQ = true;
+  clearTimeout(L.qTimer);
+  L.qTimer = setTimeout(libLoad, 220);   // one request per pause, not per keystroke
+});
+
+/* ── your profile ───────────────────────────────────────────────────────────
+   The same six questions the chat asks, defined once in the backend and served
+   to both. A user who answered in the chat sees their own answers here; a user
+   who answers here has told Claude, and it will not ask again.
+
+   Not a wizard. The first run is a wizard because there is an order to it; this
+   is where somebody comes back to change one thing, and making them click
+   through six steps to do that would be the wrong shape.                     */
+const P = {data: null, loading: false, err: null, msg: ""};
+
+async function profLoad(){
+  P.loading = true;
+  try { P.data = await getJSON("/api/profile"); P.err = null; }
+  catch (e){ P.err = e.message; }
+  P.loading = false; paintProfile(true);
+}
+async function profAnswer(key, value){
+  try {
+    // the answer comes back as the whole interview, so there is nothing to re-fetch
+    P.data = await post("/api/profile", {answers: {[key]: value}});
+    P.msg = "Saved. Claude sees this on its next turn.";
+  } catch (e){ P.msg = `Not saved: ${e.message}`; }
+  paintProfile(true);
+}
+
+function profControl(q, answer){
+  if (q.kind === "one")
+    return `<div class="opts">${q.options.map(([v, label, note]) => `
+      <button class="opt" data-prof="${esc(q.key)}" data-val="${esc(v)}" aria-pressed="${answer === v}">
+        <b>${esc(label)}</b><small>${esc(note)}</small></button>`).join("")}</div>`;
+  if (q.kind === "many"){
+    const on = Array.isArray(answer) ? answer : [];
+    return `<div class="opts">${q.options.map(([v, label, note]) => `
+      <button class="opt" data-profmany="${esc(q.key)}" data-val="${esc(v)}" aria-pressed="${on.includes(v)}">
+        <b>${esc(label)}</b><small>${esc(note)}</small></button>`).join("")}</div>
+      <p class="dnote" style="margin-top:8px">Pick as many as you like. Nothing is connected
+        until you connect it yourself, with your own login.</p>`;
+  }
+  if (q.kind === "money")
+    return `<div class="money"><span class="cur">$</span>
+      <input type="number" min="0" step="any" data-profmoney="${esc(q.key)}"
+        value="${answer == null ? "" : esc(String(answer))}" aria-label="${esc(q.ask)}"
+        placeholder="0"></div>
+      <p class="dnote" style="margin-top:7px">Press Enter to save.</p>`;
+  if (q.kind === "rules"){
+    const r = answer || {};
+    return `${RULE_ROWS.map(([k, label, pre, tip, step, unit]) => `<div class="crit">
+        <div class="l">${esc(label)} - ${esc(pre)} <b>${esc(String(r[k]))}${esc(unit)}</b>
+          <small><span class="jar" data-tip="${esc(tip)}">${esc(tip.split(" - ")[0])}</span></small></div>
+        <div class="in"><input type="number" data-rule="${k}" value="${esc(String(r[k]))}"
+          step="${step}" min="0" aria-label="${esc(label)}">${esc(unit)}</div></div>`).join("")}
+      <p class="dnote" style="margin:10px 0 0 16px">Also on step 2 of the Desk, where you can
+        watch a strategy stop qualifying as you move one.</p>`;
+  }
+  return "";
+}
+
+function paintProfile(force){
+  const el = $("#profile");
+  if (!el) return;
+  if (!P.data && !P.loading && !P.err) profLoad();
+  const d = P.data;
+  let html;
+  if (P.err) html = `<div class="dcard"><div class="dempty">${esc(P.err)}</div></div>`;
+  else if (!d) html = `<div class="dcard"><div class="dempty">Loading…</div></div>`;
+  else {
+    const missing = d.missing || [];
+    html = `<p class="lsay">Your answers shape how Claude talks to you and how cautious it is
+        with your money. <b>Change anything here or just tell Claude in the chat</b> - these
+        are the same six questions, so both stay in step.</p>
+      ${missing.length ? `<div class="safe"><div><b>${missing.length} still unanswered.</b>
+          Claude will ask about ${missing.length === 1 ? "it" : "those"} and nothing else -
+          it never re-asks something you have already told it.</div></div>` : ""}
+      ${P.msg ? `<div class="safe" ${P.msg.startsWith("Not saved") ? 'style="border-color:var(--down)"' : ""}>
+          <div>${esc(P.msg)}</div><button class="dbtn" data-profmsg="x">Dismiss</button></div>` : ""}
+      <div class="dcard">${d.questions.map((q, i) => {
+        const answer = d.answers[q.key];
+        const unanswered = missing.includes(q.key);
+        return `<div class="q">
+          <div class="qh"><h3>${q.step} · ${esc(q.ask)}</h3>
+            ${unanswered ? `<span class="unset">not answered</span>`
+              : q.from_chat ? `<span class="fromchat">from your chat</span>` : ""}</div>
+          <p class="help">${esc(q.why)}</p>
+          ${profControl(q, answer)}</div>`;
+      }).join("")}</div>
+      <p class="dnote">Nothing here is sent anywhere. It lives on this computer, next to your
+        strategies, and only Claude running on this machine can read it.</p>`;
+  }
+  if (force) el._h = null;
+  setHTML(el, html);
+}
+
+document.addEventListener("click", e => {
+  const t = e.target.closest("[data-prof],[data-profmany],[data-profmsg]");
+  if (!t) return;
+  if (t.dataset.profmsg !== undefined){ P.msg = ""; paintProfile(true); return; }
+  if (t.dataset.prof !== undefined){ profAnswer(t.dataset.prof, t.dataset.val); return; }
+  const key = t.dataset.profmany, val = t.dataset.val;
+  const now = (P.data && P.data.answers[key]) || [];
+  const next = now.includes(val) ? now.filter(x => x !== val) : [...now, val];
+  if (!next.length){ P.msg = "Pick at least one - choose \"Decide later\" if you have not."; paintProfile(true); return; }
+  profAnswer(key, next);
+});
+document.addEventListener("keydown", e => {
+  const m = e.target.closest && e.target.closest("input[data-profmoney]");
+  if (m && e.key === "Enter"){ e.preventDefault(); profAnswer(m.dataset.profmoney, m.value); }
+});
+document.addEventListener("change", e => {
+  const m = e.target.closest && e.target.closest("input[data-profmoney]");
+  if (m) profAnswer(m.dataset.profmoney, m.value);
+});
 
 readHash();
 paintAlerts();

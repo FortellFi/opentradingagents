@@ -322,18 +322,41 @@ Two things they all get right, and must keep getting right:
 because an OHLCV bar does not say where inside itself the volume happened. It is an
 approximation and the docstring says so.
 
-# Phase 4 — UI
+# Phase 4 — UI — DONE
 
-Replace `dashboard/dashboard.html`. Navigation becomes **Desk · Library · Connections ·
-Your profile**. The old Overview, Strategies, strategy-detail and Trading-desk screens go.
-Inside Desk the four-step strip is the *only* navigation; clicking a step swaps the content
-below it.
+Navigation is **Desk · Signals · Library · Connections · Your profile**. Inside the Desk the
+four-step strip is the only navigation; clicking a step swaps the content below it.
 
-**Carry these forward deliberately** — they are the last ten commits of work on this file
-and will otherwise be silently lost: the accordion signal feed with one line per signal
-(`a7c5800`, `b3ebd5b`), the Ideas tab over `/api/ideas` (`811774f`), the sidebar grouped by
-strategy with markets under it (`10e56e5`), and the web manifest / installability
-(`d03a216`).
+**Two deviations from this plan, both deliberate:**
+
+1. **Grafted onto `dashboard.html` rather than replacing it.** That file also holds the API
+   key handling, the SSE stream, approvals and desktop alerts, and none of it needed
+   changing to put the Desk on screen. The Desk, Library and Profile use the page's own
+   design tokens, so they theme light and dark with everything else, and reuse its percent
+   formatting and fetch rather than shadowing them.
+2. **The old Active view stayed, renamed "Signals".** The plan said the strategy-detail
+   screen goes. But it is the only place showing an open trade with its unrealised figure,
+   the stop and target, the AI filter's record and the journal — and a Desk row is capped at
+   four pieces of information, so none of that has anywhere to go. Deleting it would have
+   lost information rather than moved it. The signal feed *is* folded into the Desk, as one
+   shared `feedHTML` rather than a second copy, and the Desk links into Signals for the rest.
+
+Everything the plan said to carry forward is carried: the accordion feed one line per signal
+(now on the Desk and in the rail from the same function), `/api/ideas` (step 1 reads it), the
+sidebar grouped by strategy (in Signals), and the manifest.
+
+### What the page cannot test, and what replaced it
+
+`node --check` proves the script parses. It cannot see a renamed backend field: the script
+still parses and the step throws while rendering, so the user gets a blank panel and nothing
+reaches the server log. `tests/test_desk_render.py` runs the Desk, Library and Profile
+renderers **in node against the payloads the endpoints really serve**, computed by calling
+the same functions the endpoints call. 32 tests. It has already caught a call to a helper
+this page never had, a markdown renderer that tore every fenced block apart, and a panel
+reading its kind from global state instead of its argument.
+
+A browser check was attempted and abandoned: the headless Chromium daemon was SIGKILLed
+three times under memory pressure. **Nobody has looked at these screens in a browser yet.**
 
 ### Step 1 · Describe
 
