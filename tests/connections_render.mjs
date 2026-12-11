@@ -75,8 +75,8 @@ ok(connCardHTML(local, tr).includes("LIVE"), "a local adapter counts as real mon
 /* the floor is the one limit nobody should leave unset, so its absence has to show */
 ok(connCardHTML(real, tr).includes("$50"), "the loss floor is on the row");
 ok(/no loss floor/.test(connCardHTML(real, {limits: {}})), "an unset floor is called out");
-ok(VENUES.length === 7 && VENUES.every(v => /^(fortell|binanceusdm|hyperliquid)$/.test(v.exchange)),
-   "only Fortell, Binance and Hyperliquid (with trade.xyz) can be connected");
+ok(VENUES.length === 8 && VENUES.every(v => /^(fortell|binanceusdm|hyperliquid|phoenix)$/.test(v.exchange)),
+   "only Fortell, Binance, Hyperliquid (with trade.xyz) and Phoenix can be connected");
 ok(canDoHTML().includes("Connect a broker"), "the page says Claude cannot connect a broker");
 
 /* the empty state is the only thing that explains the page when nothing is connected */
@@ -143,6 +143,19 @@ ok(connCardHTML(xyzLive, tr).includes("LIVE") && connCardHTML(hlPaper, tr).inclu
 ok(!brokerRowHTML(VENUES.find(v => v.k === "tradexyz-live"), [xyzLive], tr).includes("connect-venue") &&
    brokerRowHTML(VENUES.find(v => v.k === "hyperliquid-live"), [xyzLive], tr).includes("connect-venue"),
    "connecting trade.xyz leaves Hyperliquid's own perps still on offer");
+
+T.form = {...T.form, kind: "phoenix", exchange: "phoenix", dex: "", testnet: false};
+const px = formHTML();
+ok(balanced(px), "the Phoenix form's tags balance");
+ok(/Wallet address/.test(px) && /Trading key/.test(px), "Phoenix asks for the wallet address and a trading key");
+ok(/position authority/.test(px) && /is refused/.test(px), "and says the main wallet's key, which can withdraw, is refused");
+ok(/id="ff-key"[^>]*type="text"/.test(px), "a public wallet address is not hidden like a secret");
+ok(/id="ff-sec"[^>]*type="password"/.test(px), "but the trading key is");
+const pxv = VENUES.find(v => v.k === "phoenix");
+ok(pxv && !pxv.testnet && /real money/i.test(pxv.say), "the Phoenix row says it spends real money");
+const pxConn = {name: "phoenix", exchange: "phoenix", kind: "phoenix", testnet: false, leverage: 1, margin_mode: "isolated", added_at: 1765500000};
+ok(connCardHTML(pxConn, tr).includes("LIVE"), "a Phoenix connection is LIVE");
+ok(!brokerRowHTML(pxv, [pxConn], tr).includes("connect-venue"), "and, once connected, stops offering Connect");
 
 T.form = {...T.form, kind: "ccxt", exchange: "binanceusdm", dex: "", testnet: true, floor: "", leverage: "25"};
 ok(/wipes out the whole position/.test(formHTML()), "25x leverage spells out what it costs");
