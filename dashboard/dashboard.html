@@ -243,7 +243,7 @@ a.btn{text-decoration:none;color:inherit}
 .fline:hover{background:var(--bg-hover)}
 .fmore{padding:0 16px 10px 70px}
 .fmore .why{color:var(--text-2);font-size:12px;margin-bottom:3px}
-.fmore .lv{color:var(--text-3);font-size:11.5px}
+.fmore .liverow{color:var(--text-3);font-size:11.5px}
 .fmore .link{margin-top:6px;font-size:11.5px}
 button.frow:hover{background:var(--bg-hover)}
 .fline .t{color:var(--text-3);font-size:12px}
@@ -284,7 +284,7 @@ select.in{width:auto;max-width:280px;padding-right:4px;font:inherit;font-size:12
 .banner.kill .grow b{color:var(--down)}
 .banner.bad .grow b{color:var(--down)}
 .appr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 24px;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line);background:var(--accent-bg)}
-.appr .q{font-size:12px;color:var(--text-2);display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.appr .profq{font-size:12px;color:var(--text-2);display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .appr .what{font-size:15px;font-weight:650;letter-spacing:-.01em}
 .appr .what .mut{font-weight:400;font-size:13px}
 .appr .nums{display:flex;flex-wrap:wrap;gap:2px 16px;color:var(--text-2)}
@@ -459,7 +459,7 @@ td.wrap{white-space:normal}
 .lc:hover{border-color:var(--line-strong)}
 .lc .th{aspect-ratio:16/10;background:#000;border-bottom:1px solid var(--line)}
 .lc .th img{width:100%;height:100%;object-fit:cover;display:block}
-.lc .in{padding:11px 13px}
+.lc .cardin{padding:11px 13px}
 .lc h4{font-size:13px;margin:0;font-weight:600}
 .lc .m{font-size:10.5px;letter-spacing:.07em;text-transform:uppercase;color:var(--ink-3);margin-bottom:4px}
 @media (max-width:820px){.hero{padding:20px 18px}.hero h1{font-size:22px}.libteaser{grid-template-columns:1fr}}
@@ -496,7 +496,7 @@ td.wrap{white-space:normal}
 .crit2:last-of-type{border-bottom:0}
 .crit2 .l{font-size:13px}
 .crit2 .l small{display:block;font-size:11.5px;color:var(--text-3);margin-top:1px}
-.crit2 .in{display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--text-3)}
+.crit2 .critval{display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--text-3)}
 .crit2 input{width:72px;font:inherit;font-size:13px;font-weight:600;color:var(--text);background:var(--bg-sub);border:1px solid var(--line-2);border-radius:6px;padding:4px 6px;text-align:right}
 .flash{padding:8px 15px;font-size:12.5px;border-top:1px solid var(--line);background:var(--bg-sub);color:var(--text-2)}
 .flash b{color:var(--text)}
@@ -513,10 +513,10 @@ td.wrap{white-space:normal}
 .cmpkv .n.best{color:var(--up)}
 .cmpkv .lab small{display:block;color:var(--text-3);font-size:11px}
 /* step 4: one toggle per exchange, because that is the only thing that turns real money on */
-.lv{padding:13px 15px;border-bottom:1px solid var(--line);display:grid;grid-template-columns:minmax(180px,1fr) minmax(250px,1.5fr);gap:16px;align-items:start}
-.lv:last-of-type{border-bottom:0}
-.lv .how{font-size:12.5px;color:var(--text-2);display:grid;gap:3px;margin-top:6px}
-.lv .how b{color:var(--text)}
+.liverow{padding:13px 15px;border-bottom:1px solid var(--line);display:grid;grid-template-columns:minmax(180px,1fr) minmax(250px,1.5fr);gap:16px;align-items:start}
+.liverow:last-of-type{border-bottom:0}
+.liverow .how{font-size:12.5px;color:var(--text-2);display:grid;gap:3px;margin-top:6px}
+.liverow .how b{color:var(--text)}
 .venues{display:flex;gap:8px;flex-wrap:wrap}
 .venue{display:flex;align-items:center;gap:10px;padding:7px 11px;border:1px solid var(--line);border-radius:8px;background:var(--bg-sub);font-size:12.5px;min-width:190px}
 .venue.on{border-color:var(--down)}
@@ -536,7 +536,7 @@ td.wrap{white-space:normal}
   .row2{grid-template-columns:1fr auto;gap:8px}
   .row2 .say{grid-column:1/-1}
   .row2 .act{grid-column:1/-1;justify-self:start}
-  .lv{grid-template-columns:1fr}
+  .liverow{grid-template-columns:1fr}
   .journey{flex-direction:column}
   .jstep{border-right:0;border-bottom:1px solid var(--line)}
   .jstep:last-child{border-bottom:0}
@@ -575,11 +575,11 @@ td.wrap{white-space:normal}
 /* ── your profile: the same six questions the chat asks ── */
 #v-profile{grid-template-columns:minmax(0,1fr);grid-template-areas:"prof"}
 #profile{padding:22px 28px 44px;display:flex;flex-direction:column;gap:14px;max-width:720px;width:100%;margin:0 auto}
-.q{border-bottom:1px solid var(--line);padding:16px 16px 18px}
+.profq{border-bottom:1px solid var(--line);padding:16px 16px 18px}
 .q:last-of-type{border-bottom:0}
-.q .qh{display:flex;align-items:baseline;gap:9px;flex-wrap:wrap}
-.q h3{font-size:14.5px;margin:0;flex:1;min-width:220px}
-.q .help{color:var(--text-2);font-size:12.5px;margin:5px 0 12px;max-width:62ch;line-height:1.5}
+.profq .qh{display:flex;align-items:baseline;gap:9px;flex-wrap:wrap}
+.profq h3{font-size:14.5px;margin:0;flex:1;min-width:220px}
+.profq .help{color:var(--text-2);font-size:12.5px;margin:5px 0 12px;max-width:62ch;line-height:1.5}
 .opts{display:grid;grid-template-columns:repeat(auto-fit,minmax(168px,1fr));gap:9px}
 .opt{border:1px solid var(--line);border-radius:9px;padding:11px 12px;text-align:left;display:flex;
      flex-direction:column;gap:3px;background:var(--bg);font:inherit;color:inherit;cursor:pointer}
@@ -676,7 +676,7 @@ td.wrap{white-space:normal}
 .indcard:hover{border-color:var(--line-strong)}
 .indcard .thumb{aspect-ratio:16/10;background:#000;border-bottom:1px solid var(--line);overflow:hidden}
 .indcard .thumb img{width:100%;height:100%;object-fit:cover;display:block}
-.indcard .in{padding:13px 15px 14px;display:flex;flex-direction:column;gap:7px;flex:1}
+.indcard .cardin{padding:13px 15px 14px;display:flex;flex-direction:column;gap:7px;flex:1}
 .indcard .meta{display:flex;align-items:center;gap:7px;font-size:10.5px;font-weight:600;letter-spacing:.07em;
       text-transform:uppercase;color:var(--ink-3)}
 .indcard .meta .lux{display:inline-flex;align-items:center;gap:5px;color:var(--ink-2)}

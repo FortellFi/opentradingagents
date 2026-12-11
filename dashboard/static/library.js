@@ -122,7 +122,7 @@ export function libCard(i){
   }
   return `<article class="indcard">
     ${i.image ? `<div class="thumb"><img src="${esc(i.image)}" alt="${esc(i.name)} on a chart" loading="lazy"></div>` : ""}
-    <div class="in">
+    <div class="cardin">
       <div class="meta"><span class="lux"><i></i>${esc(i.by || "LuxAlgo")}</span>·<span>${esc(libDate(i.date))}</span></div>
       <h3>${esc(i.name)}</h3><p>${esc(i.says || "")}</p>
       <div class="cardfoot">
