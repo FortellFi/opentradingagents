@@ -50,6 +50,11 @@ for (const [name, fn] of [["strip", deskStrip], ["describe", stepDescribe],
   try { out[name] = fn(); } catch (e){ out[name] = "THREW: " + e.message; }
 }
 out.paper_symbol = Object.fromEntries((D.stages || []).map(s => [s.strategy, paperSymbol(s)]));
+out.open = {};
+for (const id of [...(D.paper || []).map(t => t.strategy + ":" + t.symbol), "never-tested:BTCUSDT"]) {
+  openStrategy(id);
+  out.open[id] = [D.step, S.view, D.focus && D.focus.symbol];
+}
 console.log(JSON.stringify(out));
 """
 
@@ -131,6 +136,7 @@ def payloads(seeded, monkeypatch):
 def test_every_step_renders_from_the_real_payloads(payloads, tmp_path):
     out = render(**payloads, tmp_path=tmp_path)
     out.pop("paper_symbol")
+    out.pop("open")
     for name, html in out.items():
         assert not html.startswith("THREW:"), f"step {name}: {html}"
         assert len(html) > 100, f"step {name} rendered almost nothing"
@@ -216,6 +222,17 @@ def test_every_reason_a_run_failed_is_on_the_row(payloads, tmp_path):
     assert "steadiness 0.3 is below" in bt
     assert "and 2 more" in bt
     assert "Only 49 trades" in bt and "0.8x, under the 1.2x" in bt
+
+
+def test_open_a_strategy_lands_on_its_row_on_the_desk(payloads, tmp_path):
+    """The feed's "Open <strategy> ->" set the view to "active", a page Desk 2 removed, so
+    every view was hidden and the user got a blank page. It now opens the step the strategy
+    is on, with the row marked."""
+    out = render(**payloads, tmp_path=tmp_path)
+    assert out["open"]["a-real-one:BTCUSDT"] == [2, "desk", "BTCUSDT"]       # on paper
+    assert out["open"]["never-tested:BTCUSDT"] == [1, "desk", "BTCUSDT"]     # its backtest row
+    assert 'data-row="a-real-one|BTCUSDT"' in out["paper"]
+    assert 'data-row="a-real-one"' in out["backtest"]
 
 
 def test_the_four_pass_rules_are_editable_with_the_jargon_underneath(payloads, tmp_path):

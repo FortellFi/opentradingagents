@@ -16,9 +16,36 @@ import {conns, trading} from "./trading.js";
    four things per row; a fifth goes behind an expand. One primary action per step,
    the same button on every row of it.                                        */
 export const D = {step: 0, stages: null, runs: null, paper: null, deps: null, flash: "",
-           cmp: {strategy: null, a: null, b: null}, busy: false, msg: null};
+           cmp: {strategy: null, a: null, b: null}, busy: false, msg: null, focus: null};
 // One place for anything the Desk needs to say back, shown above the strip. The rest of the
 // page reports per-item errors in the item; a step-wide action has no item to report in.
+/* "Open <strategy>" from the feed, a position or an alert. There is no page per strategy any
+   more, so it lands on the step that strategy is on, with its row scrolled to and marked:
+   live if it trades real money anywhere, paper if it runs there, otherwise its backtest. */
+export function openStrategy(id){
+  const at = String(id || "").lastIndexOf(":");
+  const strategy = at > 0 ? id.slice(0, at) : String(id || ""), symbol = at > 0 ? id.slice(at + 1) : "";
+  const dep = (D.deps || []).find(d => d.strategy === strategy && d.symbol === symbol);
+  const paper = (D.paper || []).some(t => t.strategy === strategy && t.symbol === symbol);
+  D.step = dep && (dep.trading_on || []).length ? 3 : paper || dep ? 2 : 1;
+  D.focus = {strategy, symbol};
+  D.msg = null;
+  S.view = "desk";
+}
+function focusRow(el){
+  if (!D.focus) return;
+  const {strategy, symbol} = D.focus;
+  const rows = [...el.querySelectorAll("[data-row]")];
+  const row = rows.find(r => r.dataset.row === `${strategy}|${symbol}`)
+           || rows.find(r => r.dataset.row.split("|")[0] === strategy);
+  if (!row && D.stages === null) return;          // still loading: try again on the next paint
+  D.focus = null;
+  if (!row) return;
+  row.classList.add("hl");
+  row.scrollIntoView({block: "center", behavior: "smooth"});
+  setTimeout(() => row.classList.remove("hl"), 2400);
+}
+
 export function deskSay(text, bad){ D.msg = text ? {text, bad: !!bad} : null; paintDesk(true); }
 export const STEP_NAMES = [["Describe", "Tell Claude your idea"], ["Backtest", "Tested against past data"],
                     ["Paper", "Pretend money, real prices"], ["Live", "Real money, your say-so"]];
@@ -147,7 +174,7 @@ export function stepBacktest(){
       : s.stage === "paper" ? `<button class="dbtn done">On paper · step 3</button>`
       : pass ? `<button class="dbtn primary" data-topaper="${esc(s.strategy)}">Try it on paper</button>`
       : `<button class="dbtn" disabled>Try it on paper</button>`;
-    return `<div class="row2">
+    return `<div class="row2" data-row="${esc(s.strategy)}">
       <div class="nm"><b>${esc(s.strategy)}</b><div class="dnote">${testedOn(s)}</div></div>
       <div>${tag}</div><div class="say">${btSentence(s)}</div><div class="act">${btn}</div></div>`;
   }).join("");
@@ -276,7 +303,7 @@ export function stepPaper(){
       <div><span class="dtag bad">no prices</span></div><div class="say">${esc(t.error)}</div><div class="act"></div></div>`;
     const live = t.also_live_on || [], ready = t.readiness && t.readiness.ready;
     const m = t.metrics;
-    return `<div class="row2">
+    return `<div class="row2" data-row="${esc(t.strategy)}|${esc(t.symbol)}">
       <div class="nm"><b>${esc(t.strategy)}</b><div class="dnote">${esc(t.symbol)} ·
         ${t.days} day${t.days === 1 ? "" : "s"}${live.length ? ` · also live on ${esc(live.join(", "))}` : ""}</div></div>
       <div>${ready ? `<span class="dtag good">ready</span>` : `<span class="dtag">not yet</span>`}</div>
@@ -313,7 +340,7 @@ export function stepLive(){
       <button class="dbtn danger" data-act="kill">Stop everything</button></div>
     ${rows.map(d => {
       const on = d.trading_on || [];
-      return `<div class="liverow"><div><b>${esc(d.strategy)}</b>
+      return `<div class="liverow" data-row="${esc(d.strategy)}|${esc(d.symbol)}"><div><b>${esc(d.strategy)}</b>
         <div class="dnote">${esc(d.symbol)}</div>
         <div class="how">${on.length ? on.map(v => `<div><b>${esc(v)}</b> · trading real money</div>`).join("")
           : "<div>Not trading real money. Switch on an exchange to start.</div>"}</div></div>
@@ -368,6 +395,7 @@ export function paintDesk(force){
              + [stepDescribe, stepBacktest, stepPaper, stepLive][D.step]() + deskFeed();
   if (force) el._h = null;
   setHTML(el, html);
+  focusRow(el);
 }
 
 /* ── actions ── one door each, and they all go through the same endpoints the CLI uses ── */
