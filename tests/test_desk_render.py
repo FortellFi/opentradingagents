@@ -232,6 +232,10 @@ def test_open_a_strategy_lands_on_its_row_on_the_desk(payloads, tmp_path):
     assert out["open"]["a-real-one:BTCUSDT"] == [2, "desk", "BTCUSDT"]       # on paper
     assert out["open"]["never-tested:BTCUSDT"] == [1, "desk", "BTCUSDT"]     # its backtest row
     assert 'data-row="a-real-one|BTCUSDT"' in out["paper"]
+    # clicked before the Desk has loaded: the step waits for the data instead of guessing
+    payloads["paper"], payloads["deps"] = None, None
+    out = render(**payloads, tmp_path=tmp_path)
+    assert out["open"]["never-tested:BTCUSDT"][0] == 0        # unchanged, not "step 2"
     assert 'data-row="a-real-one"' in out["backtest"]
 
 

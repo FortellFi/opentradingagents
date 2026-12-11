@@ -25,20 +25,33 @@ export const D = {step: 0, stages: null, runs: null, paper: null, deps: null, fl
 export function openStrategy(id){
   const at = String(id || "").lastIndexOf(":");
   const strategy = at > 0 ? id.slice(0, at) : String(id || ""), symbol = at > 0 ? id.slice(at + 1) : "";
-  const dep = (D.deps || []).find(d => d.strategy === strategy && d.symbol === symbol);
-  const paper = (D.paper || []).some(t => t.strategy === strategy && t.symbol === symbol);
-  D.step = dep && (dep.trading_on || []).length ? 3 : paper || dep ? 2 : 1;
-  D.focus = {strategy, symbol};
+  D.focus = {strategy, symbol, pick: true};
   D.msg = null;
   S.view = "desk";
+  pickStep();
+}
+// Which step a strategy is on is only known once paper and deployments have loaded, which
+// on a cold start takes a while; until then the step is left alone and chosen when they land.
+function pickStep(){
+  const f = D.focus;
+  if (!f || !f.pick || (D.paper === null && D.deps === null)) return false;
+  const dep = (D.deps || []).find(d => d.strategy === f.strategy && d.symbol === f.symbol);
+  const paper = (D.paper || []).some(t => t.strategy === f.strategy && t.symbol === f.symbol);
+  D.step = dep && (dep.trading_on || []).length ? 3 : paper || dep ? 2 : 1;
+  f.pick = false;
+  return true;
 }
 function focusRow(el){
   if (!D.focus) return;
+  if (D.focus.pick){
+    if (pickStep()){ writeHash(); paintDesk(true); }
+    return;
+  }
   const {strategy, symbol} = D.focus;
   const rows = [...el.querySelectorAll("[data-row]")];
   const row = rows.find(r => r.dataset.row === `${strategy}|${symbol}`)
            || rows.find(r => r.dataset.row.split("|")[0] === strategy);
-  if (!row && D.stages === null) return;          // still loading: try again on the next paint
+  if (!row && (D.stages === null || D.paper === null)) return;   // still loading: next paint
   D.focus = null;
   if (!row) return;
   row.classList.add("hl");
