@@ -55,6 +55,12 @@ export function paintLive(only, prev){
           clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove(c), 400);
         }
       }
+    } else if (f === "ppnl"){
+      // a paper position's open profit at the live price; the paper run itself, not the backtest
+      const e = Number(el.dataset.entry), d = el.dataset.side === "short" ? -1 : 1;
+      const v = isNum(it.price) && e ? (it.price - e) / e * 100 * d : null;
+      const t = v === null ? "" : fmtPct(v);
+      if (el.textContent !== t){ el.textContent = t; el.className = cls(v); }
     } else if (f === "upnl"){
       const v = upnl(it); el.textContent = fmtPct(v); el.className = cls(v);
     } else if (f === "dist"){

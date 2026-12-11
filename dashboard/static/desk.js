@@ -1,10 +1,10 @@
 /** The Desk: four steps, and the strip is the only way between them. */
 import {$, DASH, esc, isNum, lower1, pct1, setHTML} from "./util.js";
 import {getJSON, post, writeHash} from "./app.js";
-import {feedHTML} from "./feed.js";
+import {feedHTML, paintClock, paintLive} from "./feed.js";
 import {L, famWord} from "./library.js";
 import {loadState} from "./live.js";
-import {S} from "./state.js";
+import {S, byId, fmtP, idOf} from "./state.js";
 import {conns, trading} from "./trading.js";
 
 /* ── the Desk ───────────────────────────────────────────────────────────────
@@ -81,6 +81,15 @@ export async function deskLoad(){
   } catch (e){ D.error = e.message; }
   paintDesk(true);
 }
+
+// Paper totals come from closed candles, so they can change every minute on a 1m strategy.
+// Re-ask while the Paper step is open, one request at a time.
+setInterval(async () => {
+  if (S.view !== "desk" || D.step !== 2 || D.paperBusy || D.stages === null) return;
+  D.paperBusy = true;
+  try { D.paper = (await getJSON("/api/paper")).paper; paintDesk(); } catch (e){ /* next minute */ }
+  D.paperBusy = false;
+}, 60000);
 
 export function deskStrip(){
   const n = (D.stages || []).filter(s => s.runs > 0 || s.stage !== "describe");
@@ -307,6 +316,25 @@ export function cmpCard(){
 }
 
 /* ── step 3 ── paper never stops, so a live strategy keeps its row here ── */
+/* What a paper strategy is doing right now: the price it is watching, what it makes of the
+   last candle, what it holds, and how long until it decides again. The numbers tick in place
+   (data-live / data-cd), the same helpers the price feed already drives. */
+export function paperLive(t){
+  const id = idOf(t.strategy, t.symbol), it = byId(id);
+  if (!it) return `<div class="plive"><span class="pdot off"></span>Waiting for live prices.</div>`;
+  const sig = it.signal || {}, pos = t.position;
+  const holds = pos
+    ? `<b class="${pos.side === "short" ? "down" : "up"}">${esc(pos.side.toUpperCase())}</b> from ${fmtP(pos.entry)}
+       <span data-live="${esc(id)}" data-f="ppnl" data-entry="${esc(String(pos.entry))}" data-side="${esc(pos.side)}"></span>`
+    : `flat`;
+  return `<div class="plive"><span class="pdot"></span>
+    <span data-live="${esc(id)}" data-f="price">${fmtP(it.price)}</span>
+    <span class="faint">·</span> ${holds}
+    ${sig.reason ? `<span class="faint">·</span> <span>now: ${esc(sig.reason)}</span>` : ""}
+    <span class="faint">·</span> <span>next ${esc(it.timeframe || t.timeframe || "")} candle in <span data-cd="${esc(id)}"></span></span>
+    <div class="cdbar"><b data-cdbar="${esc(id)}"></b></div></div>`;
+}
+
 export function stepPaper(){
   const rows = D.paper || [];
   return `<p class="lead"><b>Step 3 · Paper.</b> Running on today's real prices with pretend money,
@@ -323,7 +351,7 @@ export function stepPaper(){
       <div class="say">${m ? `<b>${m.return_pct >= 0 ? "Up" : "Down"} ${pct1(m.return_pct)}</b>
         on pretend money · ${m.trades} trades` : esc(t.says)}
         ${t.complete === false ? ` <span class="jar" data-tip="Paper has been running longer than the price history on hand, so these figures start later than the day it began.">from part of the run</span>` : ""}
-        <div class="dnote">${esc((t.readiness && t.readiness.says) || "")}</div></div>
+        <div class="dnote">${esc((t.readiness && t.readiness.says) || "")}</div>${paperLive(t)}</div>
       <div class="act">${live.length
         ? `<button class="dbtn done">Live · paper continues</button>`
         : `<button class="dbtn ${ready ? "primary" : ""}" data-golive="${esc(t.strategy)}|${esc(t.symbol)}" ${ready ? "" : "disabled"}>Go live</button>`}</div></div>`;
@@ -408,6 +436,8 @@ export function paintDesk(force){
              + [stepDescribe, stepBacktest, stepPaper, stepLive][D.step]() + deskFeed();
   if (force) el._h = null;
   setHTML(el, html);
+  // fresh rows start blank: fill the ticking parts now, not at the next tick
+  paintLive(); paintClock();
   focusRow(el);
 }
 

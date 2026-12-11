@@ -38,6 +38,11 @@ const document = {querySelector: () => null};   // util's $ is real; there is ju
 __UTILSRC__
 const scrollTo = () => {};
 const S = {data: null};                 // the page's own state, stubbed to what the Desk reads
+const idOf = (strategy, symbol) => `${strategy}:${symbol}`;              // state.js
+const byId = id => ((S.data && S.data.active) || []).find(a => a.id === id);
+const fmtP = p => typeof p === "number" ? p.toFixed(2) : "-";
+const setInterval = () => 0;            // the paper refresh timer: no clock in a test
+const paintLive = () => {}, paintClock = () => {};   // feed.js: they write into a page
 const feedHTML = n => __FEED__;         // the shared feed, rendered elsewhere in the page
 const famWord = f => String(f || "").replace(/-/g, " · ");   // lives with the Library code
 __DESK__
@@ -237,6 +242,28 @@ def test_open_a_strategy_lands_on_its_row_on_the_desk(payloads, tmp_path):
     out = render(**payloads, tmp_path=tmp_path)
     assert out["open"]["never-tested:BTCUSDT"][0] == 0        # unchanged, not "step 2"
     assert 'data-row="a-real-one"' in out["backtest"]
+
+
+def test_a_paper_row_shows_what_the_strategy_is_doing_now(payloads, tmp_path):
+    """A row of totals reads as dormant: 7 strategies watching every candle looked like 7
+    switched off. Each row says the live price, what the strategy makes of the last candle,
+    what paper holds, and when it decides next -- ticking in place."""
+    t = payloads["paper"][0]
+    sid = f'{t["strategy"]}:{t["symbol"]}'
+    out = render(**payloads, tmp_path=tmp_path)
+    assert "Waiting for live prices" in out["paper"]          # nothing watched yet
+    payloads["state"]["active"] = [{"id": sid, "price": 46562.36, "timeframe": "4h",
+                                    "signal": {"action": "hold", "reason": "inside channel"}}]
+    paper = render(**payloads, tmp_path=tmp_path)["paper"]
+    assert "46562.36" in paper and f'data-live="{sid}" data-f="price"' in paper
+    assert "now: inside channel" in paper
+    assert f'data-cd="{sid}"' in paper and f'data-cdbar="{sid}"' in paper
+    assert "next 4h candle in" in paper
+    assert "flat" in paper
+    payloads["paper"][0]["position"] = {"side": "short", "entry": 57.4, "entry_ts": 0}
+    paper = render(**payloads, tmp_path=tmp_path)["paper"]
+    assert "SHORT</b> from 57.40" in paper
+    assert 'data-f="ppnl" data-entry="57.4" data-side="short"' in paper
 
 
 def test_the_four_pass_rules_are_editable_with_the_jargon_underneath(payloads, tmp_path):
