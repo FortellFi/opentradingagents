@@ -188,7 +188,6 @@ export function paintLibrary(force){
       <div class="libfilters">
         <div class="lseg" id="libkind">${LIB_KINDS.map(([k, label]) =>
           `<button data-libkind="${k}" aria-pressed="${L.kind === k}">${label}</button>`).join("")}</div>
-        <span class="segdiv"></span>
       </div>
       ${libFamilies()}
       ${L.kind === "concepts" ? `<div class="implrow">

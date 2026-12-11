@@ -3,7 +3,7 @@ import {$} from "./util.js";
 import {paintAlerts} from "./alerts.js";
 import {D, openStrategy, paintDesk} from "./desk.js";
 import {paintClock} from "./feed.js";
-import {L, libOpen} from "./library.js";
+import {L, libOpen, LIB_KINDS} from "./library.js";
 import {connect, loadState} from "./live.js";
 import {S, active, idOf, paint, render} from "./state.js";
 import {T, askStopWatching} from "./trading.js";
@@ -25,7 +25,7 @@ export function readHash(){
   const parts = location.hash.replace(/^#/, "").split("/").map(decodeURIComponent);
   if (parts[0] === "desk"){ S.view = "desk"; if (parts[1]) D.step = Math.max(0, Math.min(3, +parts[1] || 0)); }
   else if (parts[0] === "profile"){ S.view = "profile"; }
-  else if (parts[0] === "library"){ S.view = "library"; if (parts[1]){ L.kind = parts[1] === "concepts" ? "concepts" : "indicators"; if (parts[2]) libOpen(parts[2]); } }
+  else if (parts[0] === "library"){ S.view = "library"; if (parts[1]){ L.kind = LIB_KINDS.some(([k]) => k === parts[1]) ? parts[1] : "indicators"; if (parts[2]) libOpen(parts[2]); } }
   else if (parts[0] === "trading"){ S.view = "trading"; T.sub = parts[1] || "overview"; }
 
 }

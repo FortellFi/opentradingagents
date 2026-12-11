@@ -549,6 +549,7 @@ HASH_HARNESS = """
 const S = {view: "desk", sel: null, idea: null};
 const D = {step: 0};
 const L = {kind: "indicators", item: null};
+const LIB_KINDS = [["indicators"], ["concepts"], ["repos"]];
 const T = {sub: "overview"};
 const setPane = () => {};
 const libOpen = () => {};
@@ -566,6 +567,15 @@ for (const view of ["desk", "library", "profile", "trading"]) {
   S.view = null; D.step = 0;
   readHash();
   out.push([view, written, S.view, D.step]);
+}
+S.view = "library";
+for (const kind of LIB_KINDS.map(k => k[0])) {
+  L.kind = kind;
+  writeHash();
+  const written = location.hash;
+  L.kind = null;
+  readHash();
+  out.push(["library/" + kind, written, S.view, L.kind]);
 }
 console.log(JSON.stringify(out));
 """
@@ -586,10 +596,16 @@ def test_every_view_survives_a_reload(tmp_path):
     f.write_text(HASH_HARNESS.replace("__HASH__", hash_source()))
     r = subprocess.run(["node", str(f)], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
-    for view, written, got, step in json.loads(r.stdout):
+    rows = json.loads(r.stdout)
+    for view, written, got, step in rows:
+        if view.startswith("library/"):
+            # the router knew two library kinds while the address bar wrote three, so the
+            # Repos tab came back as Indicators on every reload
+            assert "library/" + str(step) == view, f"{view} wrote {written}, came back {step}"
+            continue
         assert got == view, f"{view} wrote {written} and came back as {got}"
     # and the Desk remembers which step was open
-    desk = next(x for x in json.loads(r.stdout) if x[0] == "desk")
+    desk = next(x for x in rows if x[0] == "desk")
     assert desk[1] == "#desk/2" and desk[3] == 2
 
 
