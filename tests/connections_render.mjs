@@ -91,6 +91,36 @@ T.connMsg = {};
 ok(!connCardHTML({...paper, name: '<img src=x onerror=alert(1)>'}, tr).includes("<img"),
    "a connection name cannot inject markup");
 
+/* ---- the connect form, which is where real money gets switched on ---- */
+const itip = () => "";
+const venuePickHTML = () => `<div class="venuepick">${VENUES.map(v => `<button data-tr="venue" data-v="${v.k}">${v.name}</button>`).join("")}</div>`;
+const trading = () => ({keys_stored_in: "macOS Keychain", local_adapters: []});
+const ccxtState = () => ({installed: true});
+const connsOf = [];
+const formHTML = new Function("esc", "isNum", "T", "VENUES", "venuePickHTML", "trading",
+  `${lift("formHTML")}\nreturn formHTML;`)(esc, isNum, T, VENUES, venuePickHTML, trading);
+
+T.form = {kind: "ccxt", exchange: "binanceusdm", testnet: true, leverage: "1", margin_mode: "isolated",
+          api_key: "", secret: "", floor: "", name: "", adapter: "", adv: false};
+const demo = formHTML();
+ok(balanced(demo), "the demo form's tags balance");
+ok(!/real money/i.test(demo), "a demo account is never called real money");
+ok(demo.includes('data-ff="secret"'), "Binance asks for a secret");
+
+T.form.testnet = false;
+const liveForm = formHTML();
+ok(/spends real money/i.test(liveForm), "choosing the live account says it spends real money");
+ok(balanced(liveForm), "the live form's tags balance");
+
+T.form = {...T.form, kind: "fortell", exchange: "fortell", testnet: true};
+const fortell = formHTML();
+ok(!fortell.includes('data-ff="secret"'), "Fortell, which has one key, is not asked for a secret");
+ok(/fortell\.finance/.test(fortell), "and is pointed at its own key page");
+
+T.form = {...T.form, kind: "ccxt", exchange: "binanceusdm", testnet: true, floor: "", leverage: "25"};
+ok(/wipes out the whole position/.test(formHTML()), "25x leverage spells out what it costs");
+ok(/nobody should leave empty/.test(formHTML()), "an empty loss floor is pushed back on");
+
 if (fail.length){
   console.error("\nFAILED:\n  " + fail.join("\n  "));
   process.exit(1);

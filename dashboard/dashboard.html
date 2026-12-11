@@ -310,9 +310,6 @@ select.in{width:auto;max-width:280px;padding-right:4px;font:inherit;font-size:12
 .chips{padding:16px 16px 12px}
 .chips .n{color:var(--text-3);font-weight:400;margin-left:5px}
 .morerow{display:flex;align-items:center;gap:12px;padding:12px 16px}
-.formhead{border-top:1px solid var(--line);margin-top:20px;align-items:center}
-.connwrap{display:grid;grid-template-columns:minmax(0,1fr);align-items:start;gap:14px;padding:14px 16px 0;max-width:1180px}
-@container (min-width:1120px){.connwrap{grid-template-columns:minmax(0,728px) minmax(0,420px)}.connwrap #tr-safe{order:2}}
 /* Connections, in the Desk's clothes: cards in a grid, not a seven-column table. The old
    .form/.safe/.fmsg/.setup bring their own 16px gutters from the days they sat straight on
    the page; inside a card the card is the gutter. */
@@ -354,36 +351,11 @@ select.in{width:auto;max-width:280px;padding-right:4px;font:inherit;font-size:12
 .csay b{color:var(--text)}
 .cfoot{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 15px;border-top:1px solid var(--line);font-size:12.5px}
 .cfoot .msg{flex:1 1 100%}
-.connwrap .safe{margin:0;max-width:none}
-.connwrap .form,.connwrap .fmsg{padding-left:0;padding-right:0}
-.connwrap .setup{margin-left:0;margin-right:0}
 @container (max-width:900px){.ov5{grid-template-columns:repeat(3,minmax(0,1fr))}.ov5>div:last-child{grid-column:span 2}}
 @container (max-width:460px){.ov5{grid-template-columns:repeat(2,minmax(0,1fr))}.ov5>div:last-child{grid-column:auto}.ov5>div:first-child{grid-column:1/-1}}
 .note code,.hint code{font-size:12px}
 .tpage h2{font-size:20px;line-height:1.2;font-weight:650;letter-spacing:-.015em;padding:20px 16px 0}
 .tpage .lead{color:var(--text-2);padding:6px 16px 0;max-width:72ch}
-.safe{margin:4px 16px 16px;padding:14px 16px;border:1px solid var(--line-2);border-left:3px solid var(--warn);border-radius:6px;background:var(--bg-sub);max-width:680px}
-.safe h4{margin:0;font-size:14px;font-weight:650}
-.safe ul{margin:8px 0 0;padding:0;list-style:none;display:grid;gap:6px;color:var(--text-2)}
-.safe li{padding-left:14px;position:relative}
-.safe li::before{content:"";position:absolute;left:0;top:.6em;width:5px;height:5px;border-radius:50%;background:var(--text-3)}
-.safe b{color:var(--text);font-weight:600}
-.setup{margin:0 16px 16px;padding:14px 16px;border:1px solid var(--line-2);border-radius:6px;max-width:680px}
-.setup p{color:var(--text-2);margin-bottom:12px}
-.setup .bar{margin:12px 0 0}
-.form{display:grid;grid-template-columns:150px minmax(0,1fr);gap:14px 16px;padding:0 16px 8px;max-width:712px}
-.form>.lab{color:var(--text-2);padding-top:5px;white-space:nowrap}
-.form .hint{color:var(--text-3);font-size:12px;margin-top:4px;max-width:60ch}
-.form .hint.warn{color:var(--warn)}
-.form .f{min-width:0}
-.form .inline{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.exlist{max-height:214px;overflow:auto;border:1px solid var(--line-2);border-radius:6px;margin-top:6px;max-width:420px}
-.exlist button{display:flex;justify-content:space-between;align-items:center;gap:12px;width:100%;padding:6px 10px;border-bottom:1px solid var(--line)}
-.exlist button:last-child{border-bottom:0}
-.exlist button:hover{background:var(--bg-hover)}
-.exlist .none{padding:8px 10px;color:var(--text-3)}
-.fmsg{padding:0 16px 8px;max-width:712px}
-.fmsg .ok{color:var(--up)}.fmsg .bad{color:var(--down)}
 .trow{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap;padding:0 16px}
 .trow .lab{color:var(--text-2)}
 .modes{display:grid;gap:2px;padding:10px 16px 0;font-size:12px;color:var(--text-3);max-width:76ch}
@@ -409,6 +381,41 @@ td.acts{text-align:right}
 td.acts .btn{height:24px;padding:0 8px;font-size:12px;margin-left:4px}
 td.wrap{white-space:normal}
 .modal{position:fixed;inset:0;z-index:20;display:grid;place-items:center;background:rgba(0,0,0,.4);padding:16px}
+/* Connecting a broker has an order to it -- which one, then its keys, then the money it is
+   allowed to lose -- so it is one card of questions, not a page of labelled boxes. The two
+   answers with a safe default sit behind "more", because a first connection should be three
+   decisions, not six. */
+.cxwrap{position:fixed;inset:0;z-index:18;display:grid;place-items:start center;background:rgba(0,0,0,.5);padding:28px 16px;overflow:auto}
+.cxwrap:empty{display:none}
+body.cx-open{overflow:hidden}
+.cx{width:min(560px,100%);background:var(--bg);border:1px solid var(--line-2);border-radius:12px;box-shadow:var(--shadow);overflow:hidden}
+.cxhead{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;padding:18px 20px 14px;border-bottom:1px solid var(--line)}
+.cxhead h3{font-size:17px;font-weight:650;letter-spacing:-.01em}
+.cxhead .dnote{grid-column:1;max-width:48ch}
+.cxhead .iconbtn{grid-column:2;grid-row:1/3;align-self:start;font-size:15px;line-height:1}
+.cxq{padding:15px 20px;border-bottom:1px solid var(--line)}
+.cxq h4{margin:0 0 2px;font-size:13.5px;font-weight:600}
+.cxq .help{margin:0 0 11px;color:var(--text-2);font-size:12.5px;max-width:52ch}
+.cxq .help:last-child{margin-bottom:0}
+.cxrow{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.cxrow+.cxrow{margin-top:10px}
+.cxrow label{color:var(--text-2);font-size:12.5px;min-width:74px}
+.cxsay{margin-top:9px;font-size:12px;color:var(--text-3);max-width:52ch}
+.cxsay.warn{color:var(--warn)}
+.cxmore{padding:0 20px;border-bottom:1px solid var(--line)}
+.cxmore>summary{list-style:none;cursor:pointer;padding:12px 0;font-size:12.5px;color:var(--text-2);display:flex;align-items:center;gap:7px}
+.cxmore>summary::-webkit-details-marker{display:none}
+.cxmore>summary::before{content:"";width:5px;height:5px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(-45deg);transition:transform .15s}
+.cxmore[open]>summary::before{transform:rotate(45deg)}
+.cxmore>summary:hover{color:var(--text)}
+.cxmore .inner{padding-bottom:16px;display:grid;gap:14px}
+.cxfoot{display:flex;align-items:center;gap:12px;padding:13px 20px;background:var(--bg-sub)}
+.cxfoot .msg{flex:1;font-size:12.5px;color:var(--text-2);min-width:0}
+.cxfoot .msg .bad{color:var(--down)}
+.cxfoot .right{display:flex;gap:8px;margin-left:auto}
+.cx .money input{width:120px}
+.cx .money input::placeholder{color:var(--text-3);font-weight:500}
+@media (max-width:620px){.cxwrap{padding:0}.cx{width:100%;min-height:100%;border:0;border-radius:0}}
 .dialog{width:440px;max-width:100%;background:var(--bg);border:1px solid var(--line-2);border-radius:10px;box-shadow:var(--shadow);padding:20px}
 .dialog h3{font-size:15px;font-weight:650}
 .dialog p{color:var(--text-2);margin-top:8px}
@@ -847,9 +854,9 @@ td.wrap{white-space:normal}
 <main class="shell" id="v-connections" hidden>
   <section class="col" id="conn-col" aria-label="Connections"><div class="tpage">
     <div id="tr-conn"></div>
-    <div class="connwrap" id="tr-connwrap" hidden><div id="tr-safe"></div><div class="dcard"><div id="tr-formhead" hidden></div><div id="tr-form"></div></div></div>
   </div></section>
 </main>
+<div id="cxmodal"></div>
     <footer class="foot">Backtests are hypothetical; each one says whether it charged fees and
       slippage. Past results do not predict future ones. Nothing here is financial advice.</footer>
   </div>

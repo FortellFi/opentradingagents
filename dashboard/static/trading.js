@@ -10,7 +10,7 @@ import {S, active, byId, fmtClock, fmtDT, fmtDay, fmtP, fmtUsd, fmtUsdS, human, 
 /* ── trading ────────────────────────────── */
 export const T = {
   ex: null, exBusy: false, exAt: 0,
-  form: {kind: "ccxt", name: "", nameAuto: true, exchange: "", q: "", testnet: true, leverage: "1", margin_mode: "isolated", adapter: "", api_key: "", secret: "", password: "", floor: ""},
+  form: {kind: "ccxt", name: "", nameAuto: true, exchange: "", q: "", testnet: true, leverage: "1", margin_mode: "isolated", adapter: "", api_key: "", secret: "", password: "", floor: "", adv: false},
   formBusy: false, formMsg: null, installReq: false, installErr: "",
   connBusy: {}, connMsg: {}, setBusy: null, setErr: {}, apprBusy: {}, decided: new Set(), killBusy: false,
   dialog: null, notices: [], nid: 0, sub: "overview", formOpen: null, actFilter: "all", actShow: 50,
@@ -221,42 +221,67 @@ export function venuePickHTML(){
   return `<div class="venuepick">${VENUES.map(v => `<button type="button" class="vopt" data-tr="venue" data-v="${v.k}" aria-pressed="${f.kind === v.kind && f.exchange === v.exchange && !!f.testnet === v.testnet}">
     <span class="cmark">${v.mark}</span><span><b>${esc(v.name)}</b><small>${esc(v.say)}</small></span></button>`).join("")}</div>`;
 }
+/* Plain words lead and the jargon follows quietly, so each block asks one thing and says
+   what it costs. Leverage, margin and the label have safe defaults and live behind "more". */
 export function formHTML(){
-  const f = T.form, cc = ccxtState(), tr = trading(), locals = tr.local_adapters || (T.ex && T.ex.local_adapters) || [];
-  const fld = (label, inner, hint, forId, tipText) => `<div class="lab">${label ? `<label ${forId ? `for="${forId}"` : ""}>${label}</label>` : ""}${itip(tipText)}</div><div class="f">${inner}${hint || ""}</div>`;
-  const hint = (t, warn) => `<div class="hint ${warn ? "warn" : ""}">${t}</div>`;
+  const f = T.form, tr = trading(), locals = tr.local_adapters || (T.ex && T.ex.local_adapters) || [];
   const v = VENUES.find(x => x.kind === f.kind && x.exchange === f.exchange && x.testnet === !!f.testnet);
-  let rows = fld("Broker", venuePickHTML(), f.kind === "local" ? hint(`Using the local adapter <b>${esc(f.adapter)}</b>. <button type="button" class="link" data-tr="venue" data-v="fortell-eval">Pick a broker instead</button>`) : "", "",
-    "Fortell: a paper evaluation account with real fills.\nBinance demo: Binance's practice account.\nBinance live: real money.");
-  if (locals.length && f.kind !== "local") rows += fld("", `<button type="button" class="link" data-tr="kind" data-v="local">Use a local adapter instead (${locals.map(esc).join(", ")})</button>`);
-  if (f.kind === "local"){
-    rows += fld("Adapter", `<span class="seg">${locals.map(a => `<button type="button" data-tr="adapter" data-v="${esc(a)}" aria-pressed="${f.adapter === a}">${esc(a)}</button>`).join("")}</span>`);
-  }
-  // Fortell talks to its own API; Binance needs the CCXT download first.
-  if (f.kind === "ccxt" && !cc.installed){
-    return `<div class="form">${rows}</div><div class="setup"><p><b>One-time setup for Binance.</b> Exchange support is a download of about 60 MB, around a minute. Fortell needs none of it.</p>
-      ${cc.installing ? `<span class="mut">Installing exchange support… You can keep using the rest of the dashboard.</span><div class="bar"><b></b></div>`
-        : `${cc.error ? `<p class="down" style="color:var(--down)">The install did not finish: ${esc(cc.error)}</p>` : ""}<button class="btn primary" data-tr="install">${cc.error ? "Try the install again" : "Install exchange support"}</button>`}</div>`;
-  }
-  if (v && !v.testnet) rows += fld("", hint("This connection trades with real money. Every order spends your actual funds.", true));
-  if (v && v.kind === "fortell") rows += fld("", hint('Funded Fortell accounts need you to sign every order in your wallet, so only the evaluation account can be traded automatically.'));
-  const lev = Number(f.leverage), x = exList().find(e => e.id === f.exchange);
-  rows += fld("Name", `<input class="in" id="ff-name" data-ff="name" placeholder="e.g. binance-demo" autocomplete="off" spellcheck="false" maxlength="40">`, "", "ff-name", "Your own label for this connection.");
-  rows += fld("Leverage", `<input class="in" id="ff-lev" data-ff="leverage" type="number" min="1" max="125" step="1" style="max-width:88px">`,
-    lev > 3 ? hint(`At ${lev}× a move of about ${(100 / lev).toFixed(lev > 20 ? 1 : 0)}% against you wipes out the whole position. Beginners should stay at 1×.`, true) : "", "ff-lev", "1× means no borrowing. Higher leverage multiplies losses as well as gains.");
-  rows += fld("Margin mode", `<span class="seg">${[["isolated", "Isolated"], ["cross", "Cross"]].map(([k, l]) => `<button type="button" data-tr="margin" data-v="${k}" aria-pressed="${f.margin_mode === k}">${l}</button>`).join("")}</span>`,
-    f.margin_mode === "cross" ? hint("Cross: one bad trade can drain your whole futures balance.", true) : "", "",
-    "Isolated: a position can only lose the money set aside for it. Recommended.\nCross: positions share your whole futures balance, so one bad trade can drain all of it.");
-  rows += fld("Stop after losing", `<span class="inline">$<input class="in" id="ff-floor" data-ff="floor" type="number" min="1" step="1" style="max-width:110px" placeholder="e.g. 50"></span>`,
-    hint("Once this account is down by that much, every position is closed and no new orders are placed until you change it.", !f.floor),
-    "ff-floor", "Your floor, in dollars, counted from this account's balance right now. The one limit nobody should leave at a default.");
-  rows += fld("API key", `<input class="in" id="ff-key" data-ff="api_key" type="password" autocomplete="off" spellcheck="false">`,
-    v && v.kind === "fortell" ? hint(`<a class="link" href="https://fortell.finance/developers/authentication" target="_blank" rel="noopener">Create your Fortell key here</a>`) : "", "ff-key");
-  if (!(x && x.no_secret) && !(v && v.kind === "fortell")) rows += fld("API secret", `<input class="in" id="ff-sec" data-ff="secret" type="password" autocomplete="new-password" spellcheck="false">`, "", "ff-sec", f.kind === "local" ? "Leave both empty if your adapter does not need keys." : "");
-  if (x && x.needs_password) rows += fld("Passphrase", `<input class="in" id="ff-pw" data-ff="password" type="password" autocomplete="new-password" spellcheck="false">`, "", "ff-pw", `${x.name} asks you to set this when you create the API key.`);
-  rows += fld("", `<button class="btn primary" type="submit" ${T.formBusy ? "disabled" : ""}>${T.formBusy ? "Testing your keys…" : "Connect &amp; test"}</button>${itip("opentradingagents checks the keys by reading your balance, then saves them. Nothing is bought or sold.")}`);
-  return `<form data-tr-form="conn" autocomplete="off"><div class="form">${rows}</div></form>${T.formMsg && !T.formMsg.ok ? `<div class="fmsg" role="status"><span class="bad">${esc(T.formMsg.text)}</span></div>` : ""}`;
+  const lev = Number(f.leverage) || 1, real = v && !v.testnet;
+  const q = (title, help, body, say) => `<section class="cxq"><h4>${title}</h4>${help ? `<p class="help">${help}</p>` : ""}${body}${say || ""}</section>`;
+  const say = (t, warn) => `<p class="cxsay ${warn ? "warn" : ""}">${t}</p>`;
+
+  const which = q("Which broker?", "", venuePickHTML(),
+    real ? say("This one spends real money. Every order uses your actual funds.", true) : "");
+
+  const keyHelp = v && v.kind === "fortell"
+    ? `Fortell gives you one key. <a class="link" href="https://fortell.finance/developers/authentication" target="_blank" rel="noopener">Create it here</a>.`
+    : `Make a <b>trade-only</b> key with withdrawals disabled. Type it here, never into the chat.`;
+  const keys = q("Its keys", keyHelp,
+    `<div class="cxrow"><label for="ff-key">API key</label><input class="in" id="ff-key" data-ff="api_key" type="password" autocomplete="off" spellcheck="false"></div>` +
+    (v && v.kind === "fortell" ? "" : `<div class="cxrow"><label for="ff-sec">Secret</label><input class="in" id="ff-sec" data-ff="secret" type="password" autocomplete="new-password" spellcheck="false"></div>`),
+    say(`Stored in ${esc(tr.keys_stored_in || "a private store")} on this computer. Claude never sees them.`));
+
+  const floor = q("Stop everything after losing", "Once this account is down by that much, every position closes and nothing new is placed until you change it.",
+    `<div class="money"><span class="cur">$</span><input id="ff-floor" data-ff="floor" type="number" min="1" step="1" placeholder="50"></div>`,
+    f.floor ? "" : say("The one limit nobody should leave empty.", true));
+
+  const LEV = [1, 2, 5, 10, 25];
+  const more = `<details class="cxmore" ${f.adv ? "open" : ""} data-tr="adv"><summary>More: borrowing, margin and a name</summary><div class="inner">
+    <div><div class="cxrow"><label>Borrowing</label><span class="seg">${LEV.map(n => `<button type="button" data-tr="lev" data-v="${n}" aria-pressed="${lev === n}">${n}×</button>`).join("")}</span></div>
+      ${lev <= 1 ? say("No borrowing: a position can only lose what you put into it.")
+        : say(`At ${lev}× a move of about ${(100 / lev).toFixed(lev > 20 ? 1 : 0)}% against you wipes out the whole position.`, lev > 3)}</div>
+    <div><div class="cxrow"><label>Margin</label><span class="seg">${[["isolated", "Isolated"], ["cross", "Cross"]].map(([k, l]) => `<button type="button" data-tr="margin" data-v="${k}" aria-pressed="${f.margin_mode === k}">${l}</button>`).join("")}</span></div>
+      ${f.margin_mode === "cross" ? say("Cross: one bad trade can drain your whole futures balance.", true) : say("Isolated: each trade can only lose the money set aside for it.")}</div>
+    <div class="cxrow"><label for="ff-name">Call it</label><input class="in" id="ff-name" data-ff="name" placeholder="${esc(v ? v.k : "my-broker")}" autocomplete="off" spellcheck="false" maxlength="40" style="max-width:220px"></div>
+    ${locals.length ? `<div class="cxrow"><label>Your own</label><span class="seg">${locals.map(a => `<button type="button" data-tr="adapter" data-v="${esc(a)}" aria-pressed="${f.kind === "local" && f.adapter === a}">${esc(a)}</button>`).join("")}</span></div>` : ""}
+  </div></details>`;
+
+  return which + keys + floor + more;
 }
+/* The whole flow lives in one overlay: the page behind it is the answer, not a step. */
+export function connectModalHTML(){
+  const f = T.form, tr = trading(), cc = ccxtState(), cs = conns();
+  const v = VENUES.find(x => x.kind === f.kind && x.exchange === f.exchange && x.testnet === !!f.testnet);
+  const needsCcxt = f.kind === "ccxt" && !cc.installed;
+  const body = needsCcxt
+    ? `<section class="cxq">${venuePickHTML()}</section><section class="cxq"><h4>One-time setup for Binance</h4>
+       <p class="help">Exchange support is a download of about 60 MB, around a minute. Fortell needs none of it.</p>
+       ${cc.installing ? `<p class="cxsay">Installing… you can keep using the rest of the dashboard.</p>`
+         : `${cc.error ? say_err(cc.error) : ""}<button class="dbtn primary" data-tr="install">${cc.error ? "Try the install again" : "Install exchange support"}</button>`}</section>`
+    : formHTML();
+  return `<div class="cxwrap" data-tr="cx-bg"><div class="cx" role="dialog" aria-modal="true" aria-labelledby="cx-t">
+    <form data-tr-form="conn" autocomplete="off">
+      <div class="cxhead"><h3 id="cx-t">${cs.length ? "Connect another broker" : "Connect a broker"}</h3>
+        <button type="button" class="iconbtn" data-tr="form-close" aria-label="Close">✕</button>
+        <p class="dnote">Nothing can trade until one is connected. Start on a demo account: fake money, so mistakes cost nothing.</p></div>
+      ${body}
+      <div class="cxfoot"><span class="msg">${T.formMsg && !T.formMsg.ok ? `<span class="bad">${esc(T.formMsg.text)}</span>`
+        : v ? `Checks the keys by reading your balance. Nothing is bought or sold.` : ""}</span>
+        <span class="right"><button type="button" class="dbtn" data-tr="form-close">Cancel</button>
+          <button class="dbtn primary" type="submit" ${T.formBusy || needsCcxt ? "disabled" : ""}>${T.formBusy ? "Testing your keys…" : "Connect &amp; test"}</button></span></div>
+    </form></div></div>`;
+}
+const say_err = t => `<p class="cxsay warn">The install did not finish: ${esc(t)}</p>`;
 export const journal = () => (trading().journal || []).slice().sort((x, y) => (tsMs(y.at) || 0) - (tsMs(x.at) || 0));   // newest first, whatever order it arrives in
 export const TSUBS = [["overview", "Overview"], ["activity", "Activity"], ["limits", "Limits"]];
 export const JCAT = {opened: "trades", closed: "trades", approval_requested: "trades", rejected: "problems", failed: "problems", skipped: "problems",
@@ -358,13 +383,14 @@ export function canDoHTML(){
 }
 export function connectionsHTML(cs, tr, open){
   const add = `<button class="dbtn primary" data-tr="form-open">+ Connect a broker</button>`;
+  void open;   // the form is an overlay now; the page under it never changes shape
   const card = (title, body, aside) => `<div class="dcard"><div class="dhead"><h2>${title}</h2>${aside || ""}</div>${body}</div>`;
   const rows = cs.length ? cs.map(c => connRowHTML(c, tr)).join("")
     : `<div class="dempty">Nothing is connected, so nothing can trade.<br>Your strategies keep watching and showing signals.</div>`;
   return `<div class="cwrap">
     <div class="guard" role="note"><div><b>Your keys stay on this computer.</b> Type them only on this page, never into the Claude chat. They are stored in ${esc(tr.keys_stored_in || "a private store")}, and Claude only ever sees "connected" or "not connected".</div></div>
     ${T.formMsg && T.formMsg.ok ? `<div class="guard" role="status" style="border-color:var(--up)"><div><b>${esc(T.formMsg.text)}</b> Next: set a strategy's trading mode under Trading.</div></div>` : ""}
-    ${card("Brokers &amp; exchanges", rows, open ? "" : add)}
+    ${card("Brokers &amp; exchanges", rows, add)}
     ${card("What Claude can and cannot do", `<div class="dbody">${canDoHTML()}</div>`)}
   </div>`;
 }
@@ -372,21 +398,20 @@ export function paintConnections(){
   const tr = trading(), cs = conns(), cc = ccxtState();
   if (cc.installed && !(T.ex && (T.ex.exchanges || []).length) && !T.exAfter){ T.exAfter = true; loadExchanges(true); }
   else if (!T.ex) loadExchanges();
-  const open = T.formOpen == null ? !cs.length : T.formOpen;
-  setHTML($("#tr-conn"), connectionsHTML(cs, tr, open));
-  $("#tr-formhead").hidden = $("#tr-connwrap").hidden = !open;
+  setHTML($("#tr-conn"), connectionsHTML(cs, tr, T.formOpen));
+  paintConnectModal();
+}
+export function paintConnectModal(){
+  const el = $("#cxmodal"); if (!el) return;
+  const open = !!T.formOpen;
+  document.body.classList.toggle("cx-open", open);
+  const fresh = setHTML(el, open ? connectModalHTML() : "");
   if (!open) return;
-  setHTML($("#tr-formhead"), `<div class="dhead"><h2>${cs.length ? "Connect another broker" : "Connect a broker"}</h2>${cs.length ? `<button class="link" data-tr="form-close">Close</button>` : ""}</div>`);
-  setHTML($("#tr-safe"), `<div class="safe" role="note"><h4>Before you enter API keys</h4><ul>
-      <li><b>Type keys only on this page</b>, never into the Claude chat.</li>
-      <li>Stored in <b>${esc(tr.keys_stored_in || "a private store")}</b> on this computer.</li>
-      <li>Use a <b>trade-only key, withdrawals disabled</b>, restricted to your IP if possible.</li>
-      <li><b>Start on a demo account</b>: fake money, so mistakes cost nothing.</li></ul></div>`);
-  const fe = $("#tr-form"), a = document.activeElement, ff = a && fe.contains(a) ? a.dataset.ff : null;
+  const a = document.activeElement, ff = a && el.contains(a) ? a.dataset.ff : null;
   let caret = null; try { caret = ff && a.type !== "number" ? a.selectionStart : null; } catch (e){ /* not a text field */ }
-  const fresh = setHTML(fe, `<div class="dbody">${formHTML()}</div>`);
-  fe.querySelectorAll("[data-ff]").forEach(i => { if (fresh || i !== document.activeElement){ const v = String(T.form[i.dataset.ff] ?? ""); if (i.value !== v) i.value = v; } });
-  if (fresh && ff){ const n = fe.querySelector(`[data-ff="${ff}"]`); if (n){ n.focus(); try { if (caret != null) n.setSelectionRange(caret, caret); } catch (e){ /* ignore */ } } }
+  el.querySelectorAll("[data-ff]").forEach(i => { const v = String(T.form[i.dataset.ff] ?? ""); if (i.value !== v && i !== document.activeElement) i.value = v; });
+  if (fresh && ff){ const n = el.querySelector(`[data-ff="${ff}"]`); if (n){ n.focus(); try { if (caret != null) n.setSelectionRange(caret, caret); } catch (e){ /* ignore */ } } }
+  else if (fresh){ const first = el.querySelector(".vopt, [data-ff]"); if (first) first.focus(); }
 }
 export function paintTrading(){
   const cs = conns(), sub = TSUBS.some(t => t[0] === T.sub) ? T.sub : "overview";
@@ -405,7 +430,8 @@ export function autoName(){
 }
 export async function submitConnection(){
   const f = T.form, x = exList().find(e => e.id === f.exchange), name = f.name.trim(), lev = Number(f.leverage);
-  const bad = !name ? "Give the connection a name." : !(lev >= 1) ? "Leverage must be 1 or more."
+  const picked = VENUES.some(v => v.kind === f.kind && v.exchange === f.exchange && v.testnet === !!f.testnet) || f.kind === "local";
+  const bad = !picked ? "Choose a broker first." : !name ? "Give the connection a name." : !(lev >= 1) ? "Leverage must be 1 or more."
     : !(Number(f.floor) > 0) ? "Set the most you are willing to lose on this account."
     : f.kind === "ccxt" && !f.api_key.trim() ? "Enter your API key."
     : f.kind === "ccxt" && !(x && x.no_secret) && !f.secret.trim() ? "Enter both the API key and the API secret."
@@ -457,9 +483,12 @@ document.addEventListener("click", e => {
       onOk: () => connAction(name, "remove")});
   }
   if (a === "ex-reload") return void loadExchanges(true);
-  if (a === "venue"){ const v = VENUES.find(x => x.k === t.dataset.v); if (v){ Object.assign(f, {kind: v.kind, exchange: v.exchange, testnet: v.testnet, adapter: "", q: ""}); T.formMsg = null; autoName(); } }
+  if (a === "cx-bg"){ if (e.target !== t) return; T.formOpen = false; T.formMsg = null; paint(); return; }
+  if (a === "adv"){ return; }   // <details> keeps its own state; the next paint reads it
+  if (a === "lev"){ f.leverage = t.dataset.v; }
+  else if (a === "venue"){ const v = VENUES.find(x => x.k === t.dataset.v); if (v){ Object.assign(f, {kind: v.kind, exchange: v.exchange, testnet: v.testnet, adapter: "", q: ""}); T.formMsg = null; autoName(); } }
   else if (a === "kind"){ f.kind = t.dataset.v; T.formMsg = null; autoName(); }
-  else if (a === "adapter"){ f.adapter = t.dataset.v; autoName(); }
+  else if (a === "adapter"){ f.kind = "local"; f.adapter = t.dataset.v; autoName(); }
   else if (a === "ex"){ const x = exList().find(v => v.id === t.dataset.k); f.exchange = t.dataset.k; f.q = ""; f.testnet = !!(x && x.testnet); T.formMsg = null; autoName(); }
   else if (a === "ex-clear"){ f.exchange = ""; autoName(); }
   else if (a === "testnet"){ f.testnet = !f.testnet; autoName(); }
@@ -472,6 +501,9 @@ document.addEventListener("click", e => {
   else return;
   paint();
 });
+document.addEventListener("toggle", e => {
+  if (e.target && e.target.classList && e.target.classList.contains("cxmore")) T.form.adv = e.target.open;
+}, true);
 document.addEventListener("input", e => {
   const k = e.target.dataset && e.target.dataset.ff; if (!k) return;
   T.form[k] = e.target.value;
@@ -488,6 +520,7 @@ document.addEventListener("submit", e => {
   e.preventDefault(); if (!T.formBusy) submitConnection();
 });
 document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && !T.dialog && T.formOpen){ T.formOpen = false; T.formMsg = null; paint(); return; }
   if (e.key === "Escape" && T.dialog){ const d = T.dialog; T.dialog = null; paintDialog(); if (d.onCancel) d.onCancel(); }
 });
 export function onApproval(a){
