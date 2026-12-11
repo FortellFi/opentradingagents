@@ -157,6 +157,17 @@ def venue_source(entry: Optional[Dict]) -> Optional[str]:
     return VENUE_SOURCE.get(conn.get("kind")) or VENUE_SOURCE.get(conn.get("exchange") or "")
 
 
+def reevaluate(rules: Dict) -> List[Dict]:
+    """Re-decide the latest run of every strategy that has one. Shared by the page and the
+    CLI so a rule change reads the same in the dashboard and in the chat."""
+    out = []
+    for name in sorted({r["strategy"] for r in state.read_runs()}):
+        latest = max(state.read_runs(name), key=lambda r: r["n"])
+        out.append({"strategy": name, "run": latest["n"], "was": latest.get("verdict"),
+                    **backtest.verdict(latest.get("metrics") or {}, rules)})
+    return out
+
+
 def ideas() -> List[Dict]:
     """Every idea in the catalog, with its prose. Served on its own endpoint rather than in
     the live snapshot: it is ~90KB and changes only when a file does, while the snapshot
@@ -766,6 +777,10 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(200, self.live.snapshot())
         elif u.path == "/api/ideas":
             self._json(200, {"ideas": ideas()})
+        elif u.path == "/api/runs":
+            runs = state.read_runs(q.get("strategy") or None)
+            self._json(200, {"runs": runs, "rules": state.load_config()["rules"],
+                             "rules_chosen_by_you": not state.rules_are_default()})
         elif u.path == "/api/exchanges":
             self._json(200, self.live.exchanges())
         elif u.path == "/api/events":
@@ -800,6 +815,16 @@ class _Handler(BaseHTTPRequestHandler):
             elif u.path == "/api/ccxt/install":
                 threading.Thread(target=self.live.install_ccxt, daemon=True).start()
                 return self._json(202, {"ok": True})
+            elif u.path == "/api/rules":
+                # Editing a rule re-decides every strategy that has a run on record, which
+                # is the whole point of showing them as settings rather than as a readout.
+                for k, v in (body.get("rules") or {}).items():
+                    if k not in state.DEFAULT_CONFIG["rules"]:
+                        raise ValueError(f"unknown rule {k!r}")
+                    state.set_rule(k, float(v))
+                rules = state.load_config()["rules"]
+                return self._json(200, {"rules": rules, "chosen_by_you": not state.rules_are_default(),
+                                        "strategies": reevaluate(rules)})
             elif u.path == "/api/trade-settings":
                 res = self.live.set_trade_settings(body["strategy"], body["symbol"], body.get("connection"),
                                                    body.get("mode", "off"), body.get("ai_filter"))

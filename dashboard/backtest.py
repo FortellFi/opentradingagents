@@ -160,6 +160,50 @@ def run(
     }
 
 
+def verdict(metrics: Dict, rules: Dict) -> Dict:
+    """Does this run clear all four pass rules, and if not, say so in the user's own numbers.
+
+    The sentences live here rather than in the page so the chat and the dashboard explain a
+    failure identically -- a user told two different reasons for the same number learns
+    nothing. Plain words lead; the jargon is the page's job to put in a sub-label.
+
+    Two metrics can be absent rather than bad, and they are not the same case:
+
+    * ``sharpe`` is None when the equity curve never moved or there are too few bars to
+      measure. That is a fail -- nothing was demonstrated.
+    * ``profit_factor`` is None when there were no losing trades at all, which is the best
+      possible result, not a missing one. That passes, and ``trades_min`` is what guards
+      against reading three lucky trades as an edge.
+    """
+    missed, says = [], []
+
+    sharpe = metrics.get("sharpe")
+    if sharpe is None:
+        missed.append("sharpe_min")
+        says.append("The equity curve barely moved, so there is no steadiness to measure yet.")
+    elif sharpe < rules["sharpe_min"]:
+        missed.append("sharpe_min")
+        says.append(f"Steadiness {sharpe} is below the {rules['sharpe_min']} you asked for.")
+
+    dd = metrics.get("max_drawdown_pct")
+    if dd is not None and dd > rules["max_drawdown_pct"]:
+        missed.append("max_drawdown_pct")
+        says.append(f"Worst drop {dd}% is deeper than your {rules['max_drawdown_pct']}% limit.")
+
+    trades = metrics.get("trades", 0)
+    if trades < rules["trades_min"]:
+        missed.append("trades_min")
+        says.append(f"Only {trades} trades, and you asked for at least {rules['trades_min']} "
+                    f"-- too few to tell skill from luck.")
+
+    pf = metrics.get("profit_factor")
+    if pf is not None and pf < rules["profit_factor_min"]:
+        missed.append("profit_factor_min")
+        says.append(f"Wins outweigh losses by {pf}x, under the {rules['profit_factor_min']}x you asked for.")
+
+    return {"verdict": "fail" if missed else "pass", "missed": missed, "says": says}
+
+
 def align(candles_by_symbol: Dict[str, List[dict]]) -> Tuple[List[int], Dict[str, Dict[int, dict]]]:
     """Timestamps present in EVERY symbol, plus each symbol's bars keyed by timestamp.
 

@@ -9,7 +9,7 @@ import os
 import time
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Dict, Iterator, List
+from typing import Any, Dict, Iterator, List, Optional
 
 try:
     import yaml
@@ -30,6 +30,18 @@ DEFAULT_CONFIG = {
         "max_total_loss_usd": None,
         "max_orders_per_hour": 20,
         "allowed_symbols": [],  # empty = any symbol
+    },
+    # Pass rules: what a backtest must clear before an idea is worth forward-testing. The
+    # user moves these and watches strategies qualify or stop qualifying, which is how
+    # someone who has never traded learns what "steadiness" costs.
+    "rules": {
+        "sharpe_min": 1.0,
+        "max_drawdown_pct": 15.0,
+        # Absolute, not per year: telling skill from luck needs a sample whatever the
+        # timeframe. It does mean a slow strategy needs a long window to qualify at all --
+        # a daily strategy over one year of bars cannot reach 80 trades however good it is.
+        "trades_min": 80,
+        "profit_factor_min": 1.2,
     },
     "execution": {
         # Entries are limit orders that only fill within this % of the current price (the rest is
@@ -97,6 +109,13 @@ def limits_are_default() -> bool:
     return all(lim.get(k) == v for k, v in DEFAULT_CONFIG["limits"].items())
 
 
+def rules_are_default() -> bool:
+    """True while nobody has chosen what "good enough to forward-test" means. Same reasoning
+    as the limits: a shipped number is not the user's judgement."""
+    r = load_config()["rules"]
+    return all(r.get(k) == v for k, v in DEFAULT_CONFIG["rules"].items())
+
+
 #: What onboarding asks once. Everything is optional; what matters is that the answers
 #: are remembered, so a returning user is never interviewed twice.
 PROFILE_FIELDS = ("experience", "frequency", "venue", "goal", "notes")
@@ -122,9 +141,19 @@ def set_profile(**fields) -> Dict[str, Any]:
 def set_limit(key: str, value) -> Dict[str, Any]:
     """Change one hard limit in config.yaml, keeping the user's other edits and comments out
     of harm's way by rewriting the file from the merged config."""
+    return _set_section("limits", key, value)
+
+
+def set_rule(key: str, value) -> Dict[str, Any]:
+    """Change one pass rule. Moving one re-decides every strategy's verdict, which is the
+    point: the rules are settings, not a readout."""
+    return _set_section("rules", key, value)
+
+
+def _set_section(section: str, key: str, value) -> Dict[str, Any]:
     p = config_path()
     user = (yaml.safe_load(p.read_text()) if p.exists() else {}) or {}
-    user.setdefault("limits", {})[key] = value
+    user.setdefault(section, {})[key] = value
     p.write_text("# opentradingagents config. Hard limits here override every strategy.\n"
                  + yaml.safe_dump(_deep_merge(DEFAULT_CONFIG, user), sort_keys=False))
     return load_config()
@@ -184,6 +213,35 @@ def journal(event: str, **fields: Any) -> dict:
         f.write(json.dumps(entry, sort_keys=True) + "\n")
     return entry
 
+
+# ---------------------------------------------------------------- runs
+
+RUNS = "runs.jsonl"
+
+
+def record_run(strategy: str, **fields: Any) -> dict:
+    """Append one backtest to the history and return it, numbered per strategy.
+
+    Append-only on purpose: the whole value of a run history is that try 2 can be compared
+    with try 1 after try 3 disappointed. A result that can be overwritten is not a history,
+    and ``backtest.json`` -- one file per strategy, rewritten every run -- is why comparing
+    two tries was impossible before."""
+    n = sum(1 for r in read_runs(strategy)) + 1
+    entry = {"n": n, "strategy": strategy, "started_at": int(time.time()), **fields}
+    with open(home() / RUNS, "a") as f:
+        f.write(json.dumps(entry, sort_keys=True) + "\n")
+    return entry
+
+
+def read_runs(strategy: Optional[str] = None) -> List[dict]:
+    p = home() / RUNS
+    if not p.exists():
+        return []
+    runs = [json.loads(line) for line in p.read_text().splitlines() if line.strip()]
+    return [r for r in runs if strategy is None or r.get("strategy") == strategy]
+
+
+# ---------------------------------------------------------------- journal
 
 def read_journal() -> List[dict]:
     p = home() / "journal.jsonl"

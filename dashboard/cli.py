@@ -131,6 +131,21 @@ def cmd_backtest(args) -> None:
                            slippage_bps=args.slippage_bps)
         res["symbol"] = symbol
     res["data_source"] = source
+    cfg_rules = cfg["rules"]
+    res.update(backtest.verdict(res["all"], cfg_rules))
+    res["rules"] = dict(cfg_rules)
+    res["rules_chosen_by_you"] = not state.rules_are_default()
+    if not args.no_record:
+        run = state.record_run(
+            s.name,
+            symbols=res.get("symbols") or [res.get("symbol")],
+            timeframe=s.timeframe, params=res["params"], bars=res["bars"], costs=res["costs"],
+            metrics=res["all"], out_of_sample=res["out_of_sample"],
+            verdict=res["verdict"], missed=res["missed"], says=res["says"],
+            rules=dict(cfg_rules), data_source=source,
+            changed_from_previous=list(args.changed or []),
+        )
+        res["run"] = run["n"]
     if args.write:
         (s.path / "backtest.json").write_text(
             json.dumps({k: v for k, v in res.items() if k not in ("trades", "equity_curve")}, indent=2) + "\n")
@@ -138,6 +153,38 @@ def cmd_backtest(args) -> None:
     if not args.trades:
         res.pop("trades")
     _print(res)
+
+
+def cmd_rules(args) -> None:
+    """Show the pass rules, or change them. Moving one re-decides every strategy."""
+    cfg = state.load_config()
+    for pair in args.set or []:
+        k, _, v = pair.partition("=")
+        if k not in state.DEFAULT_CONFIG["rules"]:
+            raise ValueError(f"unknown rule {k!r}. Known: {', '.join(state.DEFAULT_CONFIG['rules'])}")
+        try:
+            value = json.loads(v)
+        except json.JSONDecodeError:
+            value = v
+        cfg = state.set_rule(k, value)
+    out = {"rules": cfg["rules"], "chosen_by_you": not state.rules_are_default(),
+           "config": str(state.config_path())}
+    if args.reevaluate:
+        out["strategies"] = dashboard.reevaluate(cfg["rules"])
+    _print(out)
+
+
+def cmd_runs(args) -> None:
+    """Every backtest on record for a strategy, oldest first: what changed and what it did."""
+    runs = state.read_runs(args.name)
+    if args.name and not runs:
+        raise SystemExit(f"no backtest on record for {args.name}. Run `backtest {args.name}` first.")
+    _print(runs if args.full else [
+        {k: r.get(k) for k in ("n", "strategy", "started_at", "symbols", "verdict", "missed",
+                               "says", "changed_from_previous")}
+        | {"metrics": {k: (r.get("metrics") or {}).get(k)
+                       for k in ("return_pct", "sharpe", "max_drawdown_pct", "trades", "profit_factor")}}
+        for r in runs])
 
 
 def cmd_signal(args) -> None:
@@ -288,6 +335,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--slippage-bps", type=float, default=0.0)
     sp.add_argument("--write", action="store_true", help="write backtest.json into the strategy folder")
     sp.add_argument("--trades", action="store_true", help="include the trade list")
+    sp.add_argument("--changed", action="append", metavar="LINE",
+                    help="what changed since the last try, in plain words (repeatable)")
+    sp.add_argument("--no-record", action="store_true", help="do not add this run to the history")
 
     sp = add("signal", cmd_signal, "compute the current signal (no orders)")
     sp.add_argument("name")
@@ -315,6 +365,16 @@ def build_parser() -> argparse.ArgumentParser:
     sp = add("limits", cmd_limits, "show the hard limits, or set them to what the user chose")
     sp.add_argument("--set", action="append", metavar="KEY=VALUE",
                     help="e.g. --set max_risk_per_trade_usd=1 --set max_daily_loss_usd=2")
+    sp = add("rules", cmd_rules, "show the pass rules a backtest must clear, or set them")
+    sp.add_argument("--set", action="append", metavar="KEY=VALUE",
+                    help="e.g. --set sharpe_min=1.2 --set trades_min=40")
+    sp.add_argument("--reevaluate", action="store_true",
+                    help="re-decide every strategy's latest run against these rules")
+
+    sp = add("runs", cmd_runs, "the backtests on record for a strategy: what changed, what it did")
+    sp.add_argument("name", nargs="?")
+    sp.add_argument("--full", action="store_true", help="every field, not just the summary")
+
     sp = add("market", cmd_market, "what a symbol is: base, quote, kind, tick size, minimum order")
     sp.add_argument("symbol")
     sp.add_argument("--connection", help="ask this exchange; without it, only the symbol is parsed")
