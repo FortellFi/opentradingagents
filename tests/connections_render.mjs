@@ -33,14 +33,17 @@ const tsMs = v => v * 1000;
 const exName = c => c.exchange || c.adapter || c.name;
 const isLive = c => !!c && c.testnet === false;
 const T = {connBusy: {}, connMsg: {}, formMsg: null};
+// whether a strategy already trades on a connection; stubbed false so the card reads
+// "Finish setup" (the real one reads the active set, which this harness does not boot).
+const tradesHere = () => false;
 
 const VENUES = JSON.parse(/VENUES = (\[[\s\S]*?\n\];)/.exec(src)[1].slice(0, -1)
   .replace(/(\w+):/g, '"$1":').replace(/,(\s*[\]}])/g, "$1"));
 const venueOf = c => VENUES.find(v => v.exchange === (c.exchange || c.adapter) && v.testnet === !!c.testnet && (v.dex || "") === (c.dex || ""));
 const {connRowHTML, connectionsHTML, canDoHTML, brokerRowHTML} = new Function(
-  "esc", "isNum", "fmtUsd", "fmtDay", "tsMs", "exName", "isLive", "T", "venueOf", "VENUES",
+  "esc", "isNum", "fmtUsd", "fmtDay", "tsMs", "exName", "isLive", "T", "venueOf", "VENUES", "tradesHere",
   `${lift("connRowHTML")}\n${lift("canDoHTML")}\n${lift("brokerRowHTML")}\n${lift("connectionsHTML")}\nreturn {connRowHTML, connectionsHTML, canDoHTML, brokerRowHTML};`
-)(esc, isNum, fmtUsd, fmtDay, tsMs, exName, isLive, T, venueOf, VENUES);
+)(esc, isNum, fmtUsd, fmtDay, tsMs, exName, isLive, T, venueOf, VENUES, tradesHere);
 const connCardHTML = connRowHTML;
 
 const tr = {keys_stored_in: "the macOS keychain", limits: {max_total_loss_usd: 50}};
@@ -85,6 +88,8 @@ ok(VENUES.every(v => connectionsHTML([], tr).includes(`data-v="${v.k}"`)),
 ok((connectionsHTML([], tr).match(/data-tr="connect-venue"/g) || []).length === VENUES.length,
    "each broker row has its own Connect");
 ok(connectionsHTML([real], tr).includes('data-tr="conn-remove"'), "a row offers Remove");
+ok(connCardHTML(real, tr).includes('data-tr="conn-setup"') && connCardHTML(real, tr).includes("Finish setup"),
+   "a row offers to finish its setup");
 ok(!brokerRowHTML(VENUES.find(v => v.k === "binance-live"), [real], tr).includes("connect-venue"),
    "a broker you have connected stops offering Connect");
 ok(brokerRowHTML(VENUES.find(v => v.k === "binance-demo"), [real], tr).includes("connect-venue"),

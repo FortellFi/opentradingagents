@@ -4,7 +4,7 @@ import {paintDesk} from "./desk.js";
 import {applyFlash, paintClock, paintLive} from "./feed.js";
 import {paintLibrary} from "./library.js";
 import {paintProfile} from "./profile.js";
-import {paintBar, paintConnections, paintTrading, trading} from "./trading.js";
+import {paintBar, paintConnections, paintSetup, paintTrading, trading} from "./trading.js";
 
 export const qs = new URLSearchParams(location.search);
 if (qs.get("theme")) document.documentElement.dataset.theme = qs.get("theme");
@@ -123,6 +123,7 @@ export function paint(){
   $("#v-connections").hidden = S.view !== "connections";
   if (S.view === "connections") paintConnections();
   paintBar();
+  paintSetup();
   paintLive(); paintClock(); applyFlash();
 }
 export function normalize(){

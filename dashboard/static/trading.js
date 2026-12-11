@@ -1,7 +1,7 @@
 /** Connections: exchanges, keys, limits, positions and the journal. */
 import {$, DASH, cls, esc, isNum, setHTML} from "./util.js";
 import {alertOnce} from "./alerts.js";
-import {deactivate, post} from "./app.js";
+import {deactivate, getJSON, post} from "./app.js";
 import {L} from "./library.js";
 import {connect, loadState} from "./live.js";
 import {P} from "./profile.js";
@@ -14,6 +14,7 @@ export const T = {
   formBusy: false, formMsg: null, installReq: false, installErr: "",
   connBusy: {}, connMsg: {}, setBusy: null, setErr: {}, apprBusy: {}, decided: new Set(), killBusy: false,
   dialog: null, notices: [], nid: 0, sub: "overview", formOpen: null, actFilter: "all", actShow: 50,
+  setup: null,   // the "Finish setup" overlay for one connection; see openSetup
 };
 export const FOOT = $(".foot").textContent;
 export const trading = () => (S.data && S.data.trading) || {};
@@ -378,6 +379,9 @@ export function limitsHTML(){
 }
 /* one row per connection: what it is, whether it spends real money, and the two things
    you can do to it */
+/* Whether any strategy is already set to trade on this connection: decides whether its card
+   invites you to finish setup or to review the limits you chose. */
+export const tradesHere = name => active().some(a => (a.trade || {}).connection === name && (a.trade || {}).mode && (a.trade || {}).mode !== "off");
 export function connRowHTML(c, tr){
   const busy = T.connBusy[c.name], m = T.connMsg[c.name], v = venueOf(c), floor = (tr.limits || {}).max_total_loss_usd;
   const lev = Number(c.leverage);
@@ -388,7 +392,7 @@ export function connRowHTML(c, tr){
     <span class="nm"><b>${esc(c.name)}</b><small>Connected · ${where}</small></span>
     ${isLive(c) ? `<span class="dtag bad" title="Orders on this connection use your actual funds.">LIVE · real money</span>`
       : `<span class="dtag good" title="Practice money.">Paper</span>`}
-    <span class="acts"><button class="dbtn" data-tr="conn-test" data-name="${esc(c.name)}" ${busy ? "disabled" : ""}>${busy === "test" ? "Testing…" : "Test"}</button><button class="dbtn danger" data-tr="conn-remove" data-name="${esc(c.name)}" ${busy ? "disabled" : ""}>${busy === "remove" ? "Removing…" : "Remove"}</button></span>
+    <span class="acts"><button class="dbtn" data-tr="conn-setup" data-name="${esc(c.name)}">${tradesHere(c.name) ? "Review limits" : "Finish setup"}</button><button class="dbtn" data-tr="conn-test" data-name="${esc(c.name)}" ${busy ? "disabled" : ""}>${busy === "test" ? "Testing…" : "Test"}</button><button class="dbtn danger" data-tr="conn-remove" data-name="${esc(c.name)}" ${busy ? "disabled" : ""}>${busy === "remove" ? "Removing…" : "Remove"}</button></span>
     ${m ? `<span class="msg ${m.ok ? "up" : "down"}" role="status">${esc(m.text)}</span>` : ""}</div>`;
 }
 /* The one claim worth making on this page: what the thing reading your account may do with
@@ -485,6 +489,7 @@ export async function submitConnection(){
     T.formMsg = {ok: true, text: `Connected to ${j.exchange || name}${j.testnet ? " testnet" : ""}.${isNum(j.balance) ? ` Balance: ${j.balance.toLocaleString("en-US", {maximumFractionDigits: 2})} ${j.currency || ""}.` : ""}`};
     Object.assign(f, {name: "", nameAuto: true, exchange: "", q: "", testnet: true, leverage: "1", margin_mode: "isolated", adapter: "", dex: "", api_key: "", secret: "", password: "", wallet_address: "", private_key: "", floor: ""});
     T.formOpen = false;
+    openSetup(name);   // straight into choosing the account's limits, what to trade, and how
   } catch (e){ T.formMsg = {ok: false, text: `Not connected. ${e.message}`}; }
   T.formBusy = false; await loadState(); paint();
 }
@@ -501,6 +506,214 @@ export async function installCcxt(){
   try { await post("/api/ccxt/install", {}); } catch (e){ T.installReq = false; T.installErr = e.message; }
   paint();
 }
+
+/* ── Finish setup ───────────────────────────────────────────────────
+   The step after a connection succeeds: pick the account and its limits, pick what to
+   trade, and choose Ask or Auto. One overlay, the same shape as the connect one, reachable
+   again later from the connection's card. Limits go in through /api/connections/limits
+   (the limits --set path); the strategy and mode go in through the paths the rest of the
+   page already uses, so nothing here can drift from what Trading shows. */
+const INT_LIMITS = new Set(["max_open_positions", "max_orders_per_hour"]);
+/* What is really at stake, kept distinct from testnet-or-not: an evaluation is paper money
+   bought with real money, so it is neither "real" nor "practice". */
+const STAKES = {
+  real: {tag: `<span class="dtag bad">Real money</span>`, warn: true,
+    line: "Real money. Orders on this connection spend your actual funds."},
+  evaluation: {tag: `<span class="dtag warn">Evaluation</span>`, warn: true,
+    line: "Evaluation — a paper balance, but real stakes: losing the loss room ends the run you paid for."},
+  practice: {tag: `<span class="dtag good">Practice</span>`, warn: false,
+    line: "Practice money — a safe place to see it work, with nothing at risk."},
+};
+const stakesOf = d => STAKES[(d && d.stakes) || (d && d.real_money ? "real" : "practice")] || STAKES.practice;
+const LIMIT_NAMES = {
+  max_total_loss_usd: "Total loss limit", max_risk_per_trade_usd: "Risk per trade",
+  max_daily_loss_usd: "Daily loss", max_open_positions: "Positions open at once",
+  max_notional_usd: "Biggest position", max_orders_per_hour: "Orders per hour",
+};
+export function openSetup(name){
+  T.setup = {name, loading: true, err: null, data: null, acct: 0, edits: {}, limitErr: null,
+    busy: false, limitsDone: false, pick: null, pickBusy: null, pickErr: null, mode: null,
+    modeBusy: false, modeErr: null};
+  paintSetup();
+  loadSetup(name);
+}
+export async function loadSetup(name){
+  try {
+    const j = await getJSON(`/api/connections/setup?name=${encodeURIComponent(name)}`);
+    if (!T.setup || T.setup.name !== name) return;
+    T.setup.data = j; T.setup.loading = false;
+    // if a strategy is already set to trade here, show it as the current pick
+    const on = (j.strategies.active || []).find(a => a.connection === name && a.mode && a.mode !== "off");
+    if (on){ T.setup.pick = {strategy: on.strategy, symbol: on.symbol}; T.setup.mode = on.mode; T.setup.limitsDone = !j.limits_chosen_by_you ? false : true; }
+  } catch (e){ if (T.setup && T.setup.name === name){ T.setup.loading = false; T.setup.err = e.message; } }
+  paintSetup();
+}
+export function closeSetup(){ T.setup = null; paintSetup(); }
+const curAcct = () => { const su = T.setup, d = su && su.data; return d && (d.accounts || [])[su.acct || 0]; };
+export async function applySetupLimits(){
+  const su = T.setup, acct = curAcct(), rec = acct && acct.recommended;
+  if (!rec || !rec.limits) return;
+  const limits = {};
+  for (const [k, v] of Object.entries(rec.limits)){
+    const raw = su.edits[k] != null ? su.edits[k] : v, n = Number(raw);
+    if (!isFinite(n) || (INT_LIMITS.has(k) ? n < 1 : n <= 0)){ su.limitErr = `${LIMIT_NAMES[k] || k} must be a number greater than zero.`; return void paintSetup(); }
+    limits[k] = INT_LIMITS.has(k) ? Math.round(n) : n;
+  }
+  su.busy = true; su.limitErr = null; paintSetup();
+  try {
+    const j = await post("/api/connections/limits", {limits});
+    su.data.limits = j.limits; su.data.limits_chosen_by_you = j.chosen_by_you; su.limitsDone = true;
+    await loadState();
+  } catch (e){ su.limitErr = e.message; }
+  su.busy = false; paintSetup();
+}
+export async function setupPick(strategy, symbol){
+  const su = T.setup; su.pickBusy = `${strategy}|${symbol}`; su.pickErr = null; paintSetup();
+  try { await post("/api/activate", {strategy, symbol}); su.pick = {strategy, symbol: String(symbol || "").toUpperCase()}; await loadState(); }
+  catch (e){ su.pickErr = e.message; }
+  su.pickBusy = null; paintSetup();
+}
+export function setupMode(mode){
+  const su = T.setup; if (!su || !su.pick) return;
+  const {strategy, symbol} = su.pick, name = su.name, c = connBy(name), d = su.data || {}, L = d.limits || {};
+  const st = (d.stakes) || (d.real_money ? "real" : "practice");
+  if (mode !== "auto") return void applySetupMode(strategy, symbol, name, mode);
+  const where = `<b>${esc(exName(c) || name)}</b>`;
+  const stakeLine = st === "real" ? `<p><b>This connection uses real money.</b> You can lose it.</p>`
+    : st === "evaluation" ? `<p><b>This is an evaluation: a paper balance, but real stakes.</b> Losing its loss room ends the run you paid for.</p>`
+    : `<p>This is practice money, so nothing real is at stake.</p>`;
+  askConfirm({title: "Place orders automatically?", ok: "Turn on Auto", danger: st !== "practice",
+    body: `<p>Orders will be placed on ${where} without asking, every time ${esc(strategy)} signals on ${esc(symbol)}.</p>
+      ${stakeLine}
+      ${isNum(L.max_total_loss_usd) ? `<p>It still stops at your limits: everything closes once this account is down ${fmtUsd(L.max_total_loss_usd)}.</p>` : ""}
+      <p>You can switch back to Ask me or Off at any time, or press Stop all trading.</p>`,
+    onOk: () => applySetupMode(strategy, symbol, name, "auto")});
+}
+async function applySetupMode(strategy, symbol, connection, mode){
+  const su = T.setup; su.modeBusy = true; su.modeErr = null; paintSetup();
+  try { await post("/api/trade-settings", {strategy, symbol, connection, mode}); su.mode = mode; await loadState(); }
+  catch (e){ su.modeErr = e.message; }
+  su.modeBusy = false; paintSetup();
+}
+function acctCardHTML(a, d){
+  const size = isNum(a.capital_usd) ? a.capital_usd : a.equity_usd;
+  const room = a.loss_room_usd, days = a.days_left, isEval = (d && d.stakes) === "evaluation";
+  const head = isNum(room)
+    ? `You're on the ${isNum(size) ? fmtUsd(size) : esc(a.label || "account")} ${isEval ? "evaluation" : "account"}, with <b>${fmtUsd(room)}</b> of loss room left${isNum(days) ? ` · ${Math.round(days)} day${Math.round(days) === 1 ? "" : "s"} left` : ""}.`.replace(/\s+/g, " ")
+    : `This account holds about <b>${isNum(a.equity_usd) ? fmtUsd(a.equity_usd) : "—"}</b>.`;
+  const stake = isNum(room) ? `<p class="cxsay${isEval ? " warn" : ""}" style="margin:0 0 11px">${isEval ? "Lose that loss room and the run you paid for ends — real stakes, even though the balance is paper." : "The venue closes this account once that loss room is gone."}</p>` : "";
+  return `<p class="help" style="margin-bottom:${stake ? "6px" : "11px"}">${head}</p>${stake}${leverageNoteHTML(d)}`;
+}
+/* Leverage lives on the connection, not in the hard limits, but it decides how much of the
+   chosen per-trade risk a tight stop can actually use (size is capped at free margin ×
+   leverage × 0.95). Worth a word on Fortell, where the default of 1× often leaves the risk
+   unreached. Changed where it was set: the connection's "More" options. */
+function leverageNoteHTML(d){
+  if (!d || d.source !== "fortell") return "";
+  const lev = Number(d.leverage) || 1;
+  const caps = "Fortell allows up to 5× on crypto, 2× on stocks.";
+  return `<p class="cxsay" style="margin:0 0 11px">Borrowing is <b>${lev}×</b> on this connection. At 1× a tight stop can hold back most of your per-trade risk, so if trades come out smaller than the risk you set, raise it a little when you connect. ${caps}</p>`;
+}
+function recTableHTML(su, acct){
+  const rec = acct.recommended;
+  if (!rec || rec.basis === "none" || !Object.keys(rec.limits).length)
+    return `<p class="cxsay">This venue did not report enough to suggest limits. You can still set them by asking Claude.</p>`;
+  const rows = Object.entries(rec.limits).map(([k, v]) => {
+    const val = su.edits[k] != null ? su.edits[k] : v, cents = !INT_LIMITS.has(k) && (Number(v) % 1 !== 0);
+    return `<tr><td style="font-weight:600;white-space:normal">${esc(LIMIT_NAMES[k] || k)}<br><small class="faint">${esc(k)}</small></td>
+      <td class="num"><span class="money" style="gap:3px;justify-content:flex-start">${INT_LIMITS.has(k) ? "" : `<span class="cur" style="font-size:14px">$</span>`}<input data-sf="${esc(k)}" type="number" min="${INT_LIMITS.has(k) ? 1 : 0}" step="${INT_LIMITS.has(k) ? 1 : cents ? "0.01" : "any"}" value="${esc(String(val))}" style="width:72px;font-size:14px"></span></td>
+      <td class="faint" style="font-size:11.5px;white-space:normal;line-height:1.35">${esc((rec.how || {})[k] || "")}</td></tr>`;
+  }).join("");
+  const done = su.limitsDone && !su.busy;
+  return `<div class="tw"><table><thead><tr><th>Limit</th><th class="num">Recommended</th><th>How it's worked out</th></tr></thead><tbody>${rows}</tbody></table></div>
+    ${su.limitErr ? `<p class="cxsay warn">${esc(su.limitErr)}</p>` : ""}
+    <div class="trow" style="margin-top:11px;display:flex;align-items:center;gap:10px">
+      <button class="dbtn primary" data-tr="setup-limits" ${su.busy ? "disabled" : ""}>${su.busy ? "Saving…" : done ? "Save again" : "Use these"}</button>
+      ${done ? `<span class="up" role="status">✓ Limits saved.</span>` : `<span class="faint" style="font-size:12px">Edit any number, then save. They apply to every strategy on every venue.</span>`}</div>`;
+}
+function tradeStepHTML(su){
+  const d = su.data, passed = (d.strategies.passed || []), active = (d.strategies.active || []);
+  const picked = su.pick;
+  const row = (strat, sym, note, busyKey) => {
+    const on = picked && picked.strategy === strat && picked.symbol === String(sym || "").toUpperCase();
+    return `<div class="brow" style="grid-template-columns:minmax(0,1fr) auto">
+      <span class="nm"><b>${esc(strat)}</b><small>${esc(sym || "")}${note ? ` · ${note}` : ""}</small></span>
+      <span class="acts">${on ? `<span class="dtag good">Trading this</span>`
+        : `<button class="dbtn" data-tr="setup-pick" data-strategy="${esc(strat)}" data-symbol="${esc(sym || "")}" ${su.pickBusy ? "disabled" : ""}>${su.pickBusy === `${strat}|${sym}` ? "Setting…" : "Trade this"}</button>`}</span></div>`;
+  };
+  let body;
+  if (passed.length){
+    body = `<p class="help">These passed your checks on ${esc(d.source || "this venue")}'s prices. Pick one to trade on this connection.</p>
+      <div class="dcard" style="margin-top:6px">${passed.map(p => row(p.strategy, p.symbol, p.metrics && isNum(p.metrics.trades) ? `${p.metrics.trades} trades` : "", )).join("")}</div>`;
+  } else if (active.length){
+    body = `<p class="cxsay">No strategy has passed the checks on ${esc(d.source || "this venue")}'s prices yet. You can still trade one you already have running:</p>
+      <div class="dcard" style="margin-top:6px">${active.map(a => row(a.strategy, a.symbol, a.mode && a.mode !== "off" ? `already ${a.mode}` : "", )).join("")}</div>`;
+  } else {
+    body = `<p class="cxsay">Nothing is ready to trade here yet. Back a strategy, backtest it on ${esc(d.source || "this venue")}'s prices, and run it on paper first — then it shows up here.</p>`;
+  }
+  return body + (su.pickErr ? `<p class="cxsay warn">${esc(su.pickErr)}</p>` : "");
+}
+function modeStepHTML(su){
+  const picked = su.pick, L = (su.data || {}).limits || {}, cur = su.mode;
+  if (!picked) return `<p class="cxsay">Pick what to trade first, then choose how orders go in.</p>`;
+  const opt = (k, title, note) => `<button class="dbtn ${cur === k ? "primary" : ""}" data-tr="setup-mode" data-v="${k}" ${su.modeBusy ? "disabled" : ""} style="flex-direction:column;align-items:flex-start;gap:2px;flex:1;text-align:left"><b>${title}</b><small class="${cur === k ? "" : "faint"}" style="font-weight:400">${note}</small></button>`;
+  return `<p class="help">Every time <b>${esc(picked.strategy)}</b> signals on ${esc(picked.symbol)}:</p>
+    <div style="display:flex;gap:8px;margin-top:4px">
+      ${opt("ask", "Ask me", "Nothing is placed until you approve it.")}
+      ${opt("auto", "Auto", `Orders go in without asking${isNum(L.max_total_loss_usd) ? `, stopping at ${fmtUsd(L.max_total_loss_usd)} lost` : ""}.`)}
+    </div>
+    ${cur ? `<p class="cxsay up" role="status">✓ ${esc(picked.strategy)} is set to ${cur === "auto" ? "Auto" : "Ask me"} on this connection.</p>` : `<p class="cxsay">Default is Ask me. Auto asks you to confirm once.</p>`}
+    ${su.modeErr ? `<p class="cxsay warn">${esc(su.modeErr)}</p>` : ""}`;
+}
+export function setupModalHTML(){
+  const su = T.setup; if (!su) return "";
+  const d = su.data;
+  const title = `Finish setting up ${esc(su.name)}`;
+  const st = stakesOf(d);
+  const sub = st.warn ? `<p class="cxsay warn" style="margin:0">${st.line}</p>` : `<p class="dnote">${st.line}</p>`;
+  let body;
+  if (su.loading) body = `<section class="cxq"><p class="help">Reading your account…</p></section>`;
+  else if (su.err) body = `<section class="cxq"><p class="cxsay warn">${esc(su.err)}</p></section>`;
+  else {
+    const accts = (d.accounts || []);
+    let step1;
+    if (!accts.length){
+      const msg = d.account_error
+        ? (d.source === "fortell"
+          ? "We couldn't read an account on this connection. Start an evaluation at the venue first, then reopen this."
+          : "This venue didn't report an account, so there are no numbers to suggest limits from. You can still set your limits by asking Claude.")
+        : "No account is active on this connection yet. Start one at the venue first.";
+      step1 = `<p class="cxsay">${esc(msg)}</p>`;
+    } else {
+      const acct = accts[su.acct || 0] || accts[0];
+      const chooser = accts.length > 1
+        ? `<p class="help">This connection has more than one account. Which one will you trade with?</p>
+           <div class="dcard" style="margin-bottom:11px">${accts.map((a, i) => `<div class="brow" style="grid-template-columns:auto minmax(0,1fr)"><span class="seg"><button data-tr="setup-acct" data-i="${i}" aria-pressed="${(su.acct || 0) === i}">${(su.acct || 0) === i ? "Using" : "Use"}</button></span><span class="nm"><b>${esc(a.label || `account ${i + 1}`)}</b><small>${isNum(a.loss_room_usd) ? `${fmtUsd(a.loss_room_usd)} loss room left` : isNum(a.equity_usd) ? fmtUsd(a.equity_usd) : ""}${isNum(a.days_left) ? ` · ${Math.round(a.days_left)} days left` : ""}</small></span></div>`).join("")}</div>`
+        : "";
+      step1 = chooser + acctCardHTML(acct, d) + recTableHTML(su, acct);
+    }
+    body = `<section class="cxq"><h4>1 · Which account, and your limits</h4>${step1}</section>
+      <section class="cxq"><h4>2 · What should it trade?</h4>${tradeStepHTML(su)}</section>
+      <section class="cxq"><h4>3 · Ask me, or auto?</h4>${modeStepHTML(su)}</section>`;
+  }
+  return `<div class="cxwrap" data-tr="setup-bg"><div class="cx" role="dialog" aria-modal="true" aria-labelledby="su-t">
+    <div class="cxhead"><h3 id="su-t">${title}</h3>
+      <button type="button" class="iconbtn" data-tr="setup-close" aria-label="Close">✕</button>${sub}</div>
+    ${body}
+    <div class="cxfoot"><span class="msg faint">Set up once; you can reopen this from the connection later.</span>
+      <span class="right"><button type="button" class="dbtn primary" data-tr="setup-close">Done</button></span></div>
+  </div></div>`;
+}
+export function paintSetup(){
+  const el = $("#setupmodal"); if (!el) return;
+  const open = !!(T.setup && T.setup.name);
+  document.body.classList.toggle("cx-open", open || !!T.formOpen);
+  const fresh = setHTML(el, open ? setupModalHTML() : "");
+  if (!open || !fresh) return;
+  // keep the caret in a limit field being edited across repaints
+  const a = document.activeElement;
+  el.querySelectorAll("[data-sf]").forEach(i => { const v = T.setup.edits[i.dataset.sf]; if (v != null && i.value !== v && i !== a) i.value = v; });
+}
 document.addEventListener("click", e => {
   const t = e.target.closest && e.target.closest("[data-tr]");
   if (!t) return;
@@ -513,6 +726,13 @@ document.addEventListener("click", e => {
   if (a === "notice-x") return dismissNotice(Number(t.dataset.k));
   if (a === "mode"){ const it = byId(t.dataset.k); if (it) chooseTrade(it.id, (it.trade || {}).connection || null, t.dataset.v); return; }
   if (a === "install") return void installCcxt();
+  if (a === "conn-setup") return void openSetup(t.dataset.name);
+  if (a === "setup-close") return closeSetup();
+  if (a === "setup-bg"){ if (e.target === t) closeSetup(); return; }
+  if (a === "setup-limits") return void applySetupLimits();
+  if (a === "setup-pick") return void setupPick(t.dataset.strategy, t.dataset.symbol);
+  if (a === "setup-mode") return setupMode(t.dataset.v);
+  if (a === "setup-acct"){ if (T.setup){ T.setup.acct = Number(t.dataset.i) || 0; T.setup.edits = {}; T.setup.limitsDone = false; } return void paintSetup(); }
   if (a === "conn-test") return void connAction(t.dataset.name, "test");
   if (a === "conn-remove"){
     const c = connBy(t.dataset.name), name = t.dataset.name;
@@ -547,6 +767,8 @@ document.addEventListener("toggle", e => {
   if (e.target && e.target.classList && e.target.classList.contains("cxmore")) T.form.adv = e.target.open;
 }, true);
 document.addEventListener("input", e => {
+  const sf = e.target.dataset && e.target.dataset.sf;
+  if (sf && T.setup){ T.setup.edits[sf] = e.target.value; if (T.setup.limitsDone){ T.setup.limitsDone = false; paintSetup(); } return; }
   const k = e.target.dataset && e.target.dataset.ff; if (!k) return;
   T.form[k] = e.target.value;
   if (k === "name") T.form.nameAuto = false;
@@ -562,8 +784,9 @@ document.addEventListener("submit", e => {
   e.preventDefault(); if (!T.formBusy) submitConnection();
 });
 document.addEventListener("keydown", e => {
-  if (e.key === "Escape" && !T.dialog && T.formOpen){ T.formOpen = false; T.formMsg = null; paint(); return; }
-  if (e.key === "Escape" && T.dialog){ const d = T.dialog; T.dialog = null; paintDialog(); if (d.onCancel) d.onCancel(); }
+  if (e.key === "Escape" && T.dialog){ const d = T.dialog; T.dialog = null; paintDialog(); if (d.onCancel) d.onCancel(); return; }
+  if (e.key === "Escape" && T.setup && T.setup.name){ closeSetup(); return; }
+  if (e.key === "Escape" && T.formOpen){ T.formOpen = false; T.formMsg = null; paint(); return; }
 });
 export function onApproval(a){
   if (!S.data || !a || a.id == null) return;
