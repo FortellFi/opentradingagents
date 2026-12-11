@@ -190,3 +190,17 @@ console.log(JSON.stringify(out));
         ["wait", "Connecting…"], ["live", "Streaming 3 markets"], ["live", "Streaming 1 market"],
         ["idle", "Connected"], ["wait", "Market feed reconnecting…"]]
     assert "paintSideState(s, txt" in src, "paintClock no longer feeds the rail's card"
+
+
+def test_every_view_a_module_can_switch_to_exists_on_the_page():
+    """Desk 2 removed the "active" view but three places still set S.view = "active": every
+    <main> was then hidden and the user saw a blank page under the topbar."""
+    html = PAGE.read_text()
+    views = set(re.findall(r'<main[^>]*\bid="v-([\w-]+)"', html))
+    used = set(re.findall(r'data-view="([\w-]+)"', html))
+    for m in MODULES:
+        src = m.read_text()
+        used.update(re.findall(r'S\.view\s*=\s*"([\w-]+)"', src))
+        used.update(re.findall(r'data-view="([\w-]+)"', src))
+    missing = sorted(used - views)
+    assert not missing, f"views set in code with no <main id=v-...> on the page: {missing}"

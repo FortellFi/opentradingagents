@@ -1,7 +1,7 @@
 /** Boot, routing and the paint that calls every view. */
 import {$} from "./util.js";
 import {paintAlerts} from "./alerts.js";
-import {D, paintDesk} from "./desk.js";
+import {D, openStrategy, paintDesk} from "./desk.js";
 import {paintClock} from "./feed.js";
 import {L, libOpen} from "./library.js";
 import {connect, loadState} from "./live.js";
@@ -46,7 +46,7 @@ document.addEventListener("click", e => {
   else if (act === "stopwatch"){ askStopWatching(t.dataset.strategy, t.dataset.symbol); return; }
   else if (t.dataset.idea !== undefined && t.dataset.idea){ S.idea = t.dataset.idea; setPane("detail"); if (matchMedia("(max-width:760px)").matches) scrollTo(0, 0); }
   else if (t.dataset.itag !== undefined){ S.ideaTag = t.dataset.itag; S.idea = null; }
-  else if (act === "open" || t.dataset.id){ S.view = "active"; S.sel = t.dataset.id; setPane("detail"); if (matchMedia("(max-width:760px)").matches) scrollTo(0, 0); }
+  else if (act === "open" || t.dataset.id){ S.sel = t.dataset.id; openStrategy(t.dataset.id); setPane("list"); }
   else return;
   paint(); writeHash();
 });
@@ -71,7 +71,7 @@ export async function activate(strategy, symbol){
   S.busy = id; S.err = null; paint();
   try {
     await post("/api/activate", {strategy, symbol});
-    S.view = "active"; S.sel = id; S.pending = {id, until: Date.now() + 15000}; setPane("detail");
+    S.sel = id; S.pending = {id, until: Date.now() + 15000}; openStrategy(id); setPane("list");
     await loadState();
   } catch (e){ S.err = {id, msg: `Could not activate: ${e.message}`}; }
   S.busy = null; paint(); writeHash();

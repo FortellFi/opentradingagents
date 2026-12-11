@@ -1,6 +1,7 @@
 /** Desktop alerts and the sound. */
 import {$, esc, isNum, setHTML} from "./util.js";
 import {setPane, writeHash} from "./app.js";
+import {openStrategy} from "./desk.js";
 import {S, actWord, byId, fmtP, idOf, itip, paint, sigKey} from "./state.js";
 
 /* ── alerts ─────────────────────────────── */
@@ -61,7 +62,7 @@ export function showNote(title, body, tag, id){
     const n = new Notification(title, {body, tag, renotify: true});
     n.onclick = () => {
       try { window.focus(); } catch (e){ /* not allowed: ignore */ }
-      if (id && byId(id)){ S.view = "active"; S.sel = id; setPane("detail"); paint(); writeHash(); }
+      if (id && byId(id)){ S.sel = id; openStrategy(id); setPane("list"); paint(); writeHash(); }
       n.close();
     };
     return true;
