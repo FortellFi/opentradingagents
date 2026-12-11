@@ -4,7 +4,7 @@ import json
 import sys
 from typing import List, Optional
 
-from . import backtest, dashboard, data, markets, spec, state, trader
+from . import backtest, dashboard, data, deployments, markets, spec, state, trader
 
 
 def _print(obj) -> None:
@@ -153,6 +153,39 @@ def cmd_backtest(args) -> None:
     if not args.trades:
         res.pop("trades")
     _print(res)
+
+
+def cmd_promote(args) -> None:
+    """Move a strategy a step along: on to paper, or on to real money at one venue."""
+    if args.to == "paper":
+        res = deployments.send_to_paper(args.name, args.symbol)
+    else:
+        if not args.venue:
+            raise SystemExit("--venue is needed for real money: which exchange or broker it trades on")
+        res = deployments.go_live(args.name, args.symbol, args.venue, args.account, args.approval)
+    _print({"promoted": res, "running": deployments.for_strategy(args.name, args.symbol)})
+
+
+def cmd_stop(args) -> None:
+    """Stop real-money trading. Paper carries on, so the next live run is comparable."""
+    _print({"stopped": deployments.stop_live(args.name, args.symbol, args.venue),
+            "still_running": deployments.for_strategy(args.name, args.symbol)})
+
+
+def cmd_discard(args) -> None:
+    _print({"discarded": deployments.discard(args.name, args.symbol)})
+
+
+def cmd_deployments(args) -> None:
+    _print({"deployments": deployments.summary()})
+
+
+def cmd_stages(args) -> None:
+    """Which of the four steps every strategy is on: describe, backtest, paper, live."""
+    rows = deployments.stages()
+    if args.stage:
+        rows = [r for r in rows if r["stage"] == args.stage]
+    _print({"steps": list(deployments.STAGES), "stages": rows})
 
 
 def cmd_rules(args) -> None:
@@ -365,6 +398,29 @@ def build_parser() -> argparse.ArgumentParser:
     sp = add("limits", cmd_limits, "show the hard limits, or set them to what the user chose")
     sp.add_argument("--set", action="append", metavar="KEY=VALUE",
                     help="e.g. --set max_risk_per_trade_usd=1 --set max_daily_loss_usd=2")
+    sp = add("promote", cmd_promote, "send a strategy to paper, or to real money at a venue")
+    sp.add_argument("name")
+    sp.add_argument("--symbol", required=True)
+    sp.add_argument("--to", choices=["paper", "live"], default="paper")
+    sp.add_argument("--venue", help="the connection to trade on (real money only)")
+    sp.add_argument("--account")
+    sp.add_argument("--approval", choices=["ask", "auto"], default="ask",
+                    help="ask before every order, or let it trade on its own")
+
+    sp = add("stop", cmd_stop, "stop real-money trading; paper keeps running as the control")
+    sp.add_argument("name")
+    sp.add_argument("--symbol", required=True)
+    sp.add_argument("--venue", help="just this venue; otherwise every live venue")
+
+    sp = add("discard", cmd_discard, "stop running a strategy at all -- the only way out")
+    sp.add_argument("name")
+    sp.add_argument("--symbol")
+
+    sp = add("deployments", cmd_deployments, "what is running: paper, live, or both")
+
+    sp = add("stages", cmd_stages, "which of the four steps each strategy is on")
+    sp.add_argument("--stage", choices=list(deployments.STAGES))
+
     sp = add("rules", cmd_rules, "show the pass rules a backtest must clear, or set them")
     sp.add_argument("--set", action="append", metavar="KEY=VALUE",
                     help="e.g. --set sharpe_min=1.2 --set trades_min=40")

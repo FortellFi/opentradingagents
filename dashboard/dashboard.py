@@ -24,7 +24,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from . import ai_filter, backtest, data, signals, spec, state, trader
+from . import ai_filter, backtest, data, deployments, signals, spec, state, trader
 from .wsclient import WebSocket
 
 HTML = Path(__file__).with_name("dashboard.html")
@@ -368,6 +368,7 @@ class Live:
                                "ai": self.ai_stats(key) if trade.get("ai_filter") else None})
             ws = dict(self.ws)
         return {"server_time": int(time.time()), "ws": ws, "active": active,
+                "deployments": deployments.summary(),
                 "signal_log": signal_log(), "trading": self.trading_snapshot()}
 
     # ---- evaluation
@@ -777,6 +778,10 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(200, self.live.snapshot())
         elif u.path == "/api/ideas":
             self._json(200, {"ideas": ideas()})
+        elif u.path == "/api/deployments":
+            self._json(200, {"deployments": deployments.summary()})
+        elif u.path == "/api/stages":
+            self._json(200, {"stages": deployments.stages(), "steps": list(deployments.STAGES)})
         elif u.path == "/api/runs":
             runs = state.read_runs(q.get("strategy") or None)
             self._json(200, {"runs": runs, "rules": state.load_config()["rules"],
@@ -815,6 +820,24 @@ class _Handler(BaseHTTPRequestHandler):
             elif u.path == "/api/ccxt/install":
                 threading.Thread(target=self.live.install_ccxt, daemon=True).start()
                 return self._json(202, {"ok": True})
+            elif u.path == "/api/promote":
+                # Step 3's Go live and step 2's Try it on paper are the same door. Going
+                # live adds a deployment; the paper one is left running underneath it.
+                if body.get("to") == "live":
+                    res = deployments.go_live(body["strategy"], body["symbol"], body["venue"],
+                                              body.get("account"), body.get("approval", "ask"))
+                else:
+                    res = deployments.send_to_paper(body["strategy"], body["symbol"])
+                self.live.publish("state", self.live.snapshot())
+                return self._json(200, {"promoted": res, "deployments": deployments.summary()})
+            elif u.path == "/api/stop":
+                res = deployments.stop_live(body["strategy"], body["symbol"], body.get("venue"))
+                self.live.publish("state", self.live.snapshot())
+                return self._json(200, {"stopped": res, "deployments": deployments.summary()})
+            elif u.path == "/api/discard":
+                res = deployments.discard(body["strategy"], body.get("symbol"))
+                self.live.publish("state", self.live.snapshot())
+                return self._json(200, {"discarded": res, "deployments": deployments.summary()})
             elif u.path == "/api/rules":
                 # Editing a rule re-decides every strategy that has a run on record, which
                 # is the whole point of showing them as settings rather than as a readout.
