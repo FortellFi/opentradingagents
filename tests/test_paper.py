@@ -73,7 +73,9 @@ def test_paper_and_the_backtest_use_the_same_engine(papered):
     s = papered(days=60)
     candles = daily(400)
     t = paper.track(s.name, "BTCUSDT", state.load_config(), candles=candles)
-    same = backtest.run(s, [c for c in candles if c["ts"] >= t["since"] * 1000], oos_fraction=0.0)
+    start = next(i for i, c in enumerate(candles) if c["ts"] >= t["since"] * 1000)
+    same = backtest.run(s, candles[start - s.lookback:], oos_fraction=0.0,
+                        trade_from_ts=candles[start]["ts"])
     assert t["metrics"] == same["all"]
 
 
@@ -83,6 +85,49 @@ def test_a_track_that_just_started_says_so_rather_than_inventing_a_number(papere
     assert t["metrics"] is None
     assert t["trades"] == 0
     assert "Too early to say anything yet" in t["says"]
+
+
+def test_paper_decides_on_the_history_before_it_started(papered):
+    """The live signal sees the strategy's full lookback. Paper used to see only the bars
+    since its start, so a strategy needing 50 bars of history could not act for 50 bars --
+    8 days on 4h candles, 50 days for a 300-bar lookback -- and said nothing meanwhile."""
+    s = papered(days=10, body="return {'action': 'long', 'stop': candles[-1]['close'] * 0.97}"
+                              " if position == 'flat' and len(candles) >= 50 else {'action': 'flat'}")
+    candles = daily(400)
+    t = paper.track(s.name, "BTCUSDT", state.load_config(), candles=candles)
+    assert t["warmup_bars"] == s.lookback
+    assert t["trades"] > 0                       # it acted within its first 10 days
+    assert t["metrics"] is None                  # ...but 10 bars is still too few to score
+
+
+def test_warm_up_never_trades(papered):
+    """History is for deciding, not for counting: nothing entered before the start date."""
+    from dashboard import backtest
+    s = papered(days=60)
+    candles = daily(400)
+    start = next(i for i, c in enumerate(candles) if c["ts"] >= (time.time() - 60 * 86_400) * 1000)
+    res = backtest.run(s, candles, oos_fraction=0.0, trade_from_ts=candles[start]["ts"])
+    assert res["trades"] and min(t["entry_ts"] for t in res["trades"]) >= candles[start]["ts"]
+    assert res["bars"] == len(candles) - start and res["warmup_bars"] == start
+    assert res["equity_curve"][0][0] >= candles[start]["ts"]
+
+
+def test_without_a_start_the_engine_is_unchanged(papered):
+    from dashboard import backtest
+    s = papered(days=60)
+    candles = daily(400)
+    assert backtest.run(s, candles)["all"] == backtest.run(s, candles, trade_from_ts=None)["all"]
+    assert backtest.run(s, candles, trade_from_ts=candles[0]["ts"])["all"] == backtest.run(s, candles)["all"]
+
+
+def test_the_track_says_what_paper_holds_now(papered):
+    """The row needs the paper position, not the backtest's: the backtest over all history
+    can be in a trade opened weeks before paper started."""
+    s = papered(days=60, body="return {'action': 'long', 'stop': candles[-1]['close'] * 0.5}"
+                              " if position == 'flat' else {'action': 'hold'}")
+    t = paper.track(s.name, "BTCUSDT", state.load_config(), candles=daily(400))
+    assert t["position"]["side"] == "long"
+    assert t["position"]["entry_ts"] >= t["since"] * 1000
 
 
 def test_paper_running_longer_than_the_candles_says_it_is_incomplete(papered):
