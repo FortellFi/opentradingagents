@@ -383,7 +383,9 @@ export function stepPaper(){
 /* ── step 4 ── only the person at the keyboard can switch this on ── */
 export function stepLive(){
   const conns = ((S.data && S.data.trading && S.data.trading.connections) || []);
-  const rows = (D.deps || []);
+  // only what you took live: a paper deployment is step 3's business, and listing it here
+  // made step 4 look like three strategies were one switch away from real money
+  const rows = (D.deps || []).filter(d => (d.live || []).length);
   const floorSet = S.data && S.data.trading && S.data.trading.limits
     && S.data.trading.limits.max_total_loss_usd != null;
   return `<p class="lead"><b>Step 4 · Live.</b> Trading real money on the exchanges you choose.
@@ -419,8 +421,9 @@ export function stepLive(){
       stops running. "Stop everything" closes every position at once, on every exchange - it is
       an emergency stop, not a pause. Switching one exchange off leaves the strategy watching
       and still closes a trade it already opened.</p></div></div>`
-    : `<div class="dcard"><div class="dempty">Nothing here yet.<br>A strategy appears when it is
-       running on paper in step 3. Until then there is nothing to switch on.</div></div>`}`;
+    : `<div class="dcard"><div class="dempty">Nothing is trading real money.<br>Watch a strategy
+       on paper in step 3, and when you are satisfied with what it does, take it live from
+       there. Nothing arrives here on its own.</div></div>`}`;
 }
 
 /* What the running strategies have decided, newest first. On every step, because it is the

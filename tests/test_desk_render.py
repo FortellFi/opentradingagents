@@ -290,8 +290,30 @@ def test_a_live_strategy_keeps_its_paper_row_as_the_control(payloads, tmp_path):
     assert "Live · paper continues" in out["paper"]
 
 
-def test_live_has_one_toggle_per_connected_exchange(payloads, tmp_path):
+def taken_live(payloads, venue="demo", approval="ask"):
+    """Step 4 lists only what the user took live, so a test about it has to put it there."""
+    payloads["deps"][0]["live"] = [{"venue": venue, "approval": approval}]
+    payloads["deps"][0]["trading_on"] = [venue] if approval != "off" else []
+    return payloads
+
+
+def test_live_is_empty_until_you_take_something_live(payloads, tmp_path):
+    """Every paper deployment used to be listed here, under "Real money", each with its own
+    "Switch on an exchange to start" - three strategies looking one click from real money
+    when the user had only ever pressed "Try it on paper"."""
     live = render(**payloads, tmp_path=tmp_path)["live"]
+    assert "Nothing is trading real money" in live
+    assert payloads["deps"][0]["strategy"] not in live
+    assert "Stop everything" not in live
+
+
+def test_live_lists_a_strategy_once_it_is_taken_live(payloads, tmp_path):
+    live = render(**taken_live(payloads), tmp_path=tmp_path)["live"]
+    assert payloads["deps"][0]["strategy"] in live
+
+
+def test_live_has_one_toggle_per_connected_exchange(payloads, tmp_path):
+    live = render(**taken_live(payloads), tmp_path=tmp_path)["live"]
     assert 'role="switch"' in live
     assert "demo" in live
     assert "Stop everything" in live
@@ -299,14 +321,14 @@ def test_live_has_one_toggle_per_connected_exchange(payloads, tmp_path):
 
 def test_live_says_the_stop_is_at_the_exchange(payloads, tmp_path):
     """Stronger reassurance than anything else on the page, and it was not on screen before."""
-    live = render(**payloads, tmp_path=tmp_path)["live"]
+    live = render(**taken_live(payloads), tmp_path=tmp_path)["live"]
     assert "stop sits at the exchange" in live
     assert "Only you can switch these on" in live
 
 
 def test_without_a_floor_the_toggles_are_disabled_and_say_why(payloads, tmp_path):
     payloads["state"]["trading"]["limits"]["max_total_loss_usd"] = None
-    live = render(**payloads, tmp_path=tmp_path)["live"]
+    live = render(**taken_live(payloads), tmp_path=tmp_path)["live"]
     assert "until you set a floor" in live
     assert "disabled" in live
 
@@ -325,7 +347,7 @@ def test_empty_steps_teach_instead_of_going_blank(payloads, tmp_path):
     out = render(**payloads, tmp_path=tmp_path)
     assert "Describe an idea in step 1" in out["backtest"]
     assert 'press "Try it on paper"' in out["paper"]
-    assert "running on paper in step 3" in out["live"]
+    assert "Nothing is trading real money" in out["live"]
 
 
 # ----------------------------------------------------------------- the Library
