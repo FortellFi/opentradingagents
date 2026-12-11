@@ -1,5 +1,5 @@
 /** The Desk: four steps, and the strip is the only way between them. */
-import {$, DASH, esc, isNum, lower1, pct1, setHTML} from "./util.js";
+import {$, DASH, esc, fmtPct, isNum, pct1, setHTML} from "./util.js";
 import {getJSON, post, writeHash} from "./app.js";
 import {feedHTML} from "./feed.js";
 import {L, famWord} from "./library.js";
@@ -163,17 +163,33 @@ export function stepDescribe(){
 }
 
 /* ── step 2 ── the verdict, the rules that decided it, and what changed ── */
-export function btSentence(s){
+/* The four numbers your rules judge, plus the return that is the point of the thing. A
+   number under its own label is read at a glance; the same figures inside a sentence have
+   to be parsed. The rule each one answers to is how a cell knows to mark itself failed,
+   and the sentence verdict() wrote for it becomes that cell's tooltip - so the plain-words
+   reason is still one hover away and still identical to what Claude says in the chat. */
+export const BT_STATS = [
+  // signed, now that no sentence around it says "made" or "lost"
+  ["return_pct", "return", null, m => fmtPct(m.return_pct, 1)],
+  ["sharpe", "steadiness", "sharpe_min", m => isNum(m.sharpe) ? m.sharpe.toFixed(2) : DASH],
+  ["max_drawdown_pct", "worst drop", "max_drawdown_pct", m => pct1(m.max_drawdown_pct)],
+  ["trades", "trades", "trades_min", m => isNum(m.trades) ? String(m.trades) : DASH],
+  ["profit_factor", "win / loss", "profit_factor_min",
+   m => isNum(m.profit_factor) ? m.profit_factor.toFixed(2) + "x" : "no losses"],
+];
+
+export function btStats(s){
   const r = s.latest_run;
-  if (!r) return "Not tested yet. Ask Claude to backtest it.";
-  const m = r.metrics || {};
-  const head = `Would have <b>${m.return_pct >= 0 ? "made" : "lost"} ${pct1(m.return_pct)}</b>`
-    + ` over ${m.trades} trade${m.trades === 1 ? "" : "s"}, worst drop ${pct1(m.max_drawdown_pct)}`;
-  if (r.verdict === "pass") return head + ".";
-  const says = r.says || [];
-  const more = says.slice(1);
-  return head + ` - but ${esc(lower1(says[0] || "it missed one of your rules"))}`
-    + (more.length ? ` <span class="jar" data-tip="${esc(more.join(" "))}">and ${more.length} more</span>` : "");
+  if (!r) return `<span class="dnote">Not tested yet. Ask Claude to backtest it.</span>`;
+  const m = r.metrics || {}, missed = r.missed || [], says = r.says || [];
+  return `<div class="btstats">${BT_STATS.map(([key, label, rule, fmt]) => {
+    const i = rule ? missed.indexOf(rule) : -1;
+    const why = i >= 0 ? says[i] : "";
+    const tone = key === "return_pct" ? (m.return_pct >= 0 ? "up" : "down") : i >= 0 ? "down" : "";
+    return `<div class="btstat${i >= 0 ? " miss" : ""}">
+      <b class="${tone}${why ? " jar" : ""}"${why ? ` data-tip="${esc(why)}"` : ""}>${fmt(m)}</b>
+      <span>${label}</span></div>`;
+  }).join("")}</div>`;
 }
 
 /* What the last run was tested on, so "passed" is never read as passing on every market
@@ -193,7 +209,6 @@ export function paperSymbol(s){
   const single = !s.universe || s.universe === "single";
   return single && tested.length === 1 ? tested[0] : (s.markets || [])[0];
 }
-// no sign: the sentence around it already says "made", "lost", "Up" or "worst drop"
 
 export function stepBacktest(){
   const rows = (D.stages || []).filter(s => s.runs > 0);
@@ -209,7 +224,7 @@ export function stepBacktest(){
       : `<button class="dbtn" disabled>Try it on paper</button>`;
     return `<div class="row2" data-row="${esc(s.strategy)}">
       <div class="nm"><b>${esc(s.strategy)}</b><div class="dnote">${testedOn(s)}</div></div>
-      <div>${tag}</div><div class="say">${btSentence(s)}</div><div class="act">${btn}</div></div>`;
+      <div>${tag}</div><div class="say">${btStats(s)}</div><div class="act">${btn}</div></div>`;
   }).join("");
   return `<p class="lead"><b>Step 2 · Backtest.</b> Claude tested your idea against past data, as if
     you had traded it back then. Nothing is bought or sold; no money is involved.</p>

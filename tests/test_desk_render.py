@@ -179,8 +179,8 @@ def test_the_verdict_and_its_reason_reach_the_row(payloads, tmp_path):
     bt = out["backtest"]
     assert "passed" in bt
     assert "a-real-one" in bt
-    assert "31.2%" in bt            # the latest try, not the first
-    assert "worst drop 6.8%" in bt
+    assert "+31.2%" in bt           # the latest try, not the first, and signed
+    assert "6.8%" in bt and "worst drop" in bt
 
 
 def test_a_failing_run_names_the_rule_it_missed_in_the_users_numbers(payloads, tmp_path):
@@ -215,15 +215,30 @@ def test_try_it_on_paper_sends_the_market_that_passed(payloads, tmp_path):
 
 
 def test_every_reason_a_run_failed_is_on_the_row(payloads, tmp_path):
-    """The first in the sentence, the rest one hover away -- not cut to "(and 2 more)"."""
+    """Each number carries its own rule's reason, so all of them are reachable -- not one in
+    a sentence with the rest folded into "(and 2 more)"."""
     run = payloads["stages"][0]["latest_run"]
-    run.update(verdict="fail", says=["Steadiness 0.3 is below the 1.0 you asked for.",
-                                     "Only 49 trades, and you asked for at least 80.",
-                                     "Wins outweigh losses by 0.8x, under the 1.2x you asked for."])
+    run.update(verdict="fail",
+               missed=["sharpe_min", "trades_min", "profit_factor_min"],
+               says=["Steadiness 0.3 is below the 1.0 you asked for.",
+                     "Only 49 trades, and you asked for at least 80.",
+                     "Wins outweigh losses by 0.8x, under the 1.2x you asked for."])
     bt = render(**payloads, tmp_path=tmp_path)["backtest"]
-    assert "steadiness 0.3 is below" in bt
-    assert "and 2 more" in bt
-    assert "Only 49 trades" in bt and "0.8x, under the 1.2x" in bt
+    for reason in run["says"]:
+        assert reason.replace('"', "&quot;") in bt, reason
+    assert bt.count("btstat miss") == 3          # and only the three that actually missed
+
+
+def test_a_losing_return_keeps_its_minus_sign(payloads, tmp_path):
+    """The old row said "lost 3.5%" in words; a bare 3.5% under "return" reads as a gain."""
+    payloads["stages"][0]["latest_run"]["metrics"]["return_pct"] = -3.5
+    bt = render(**payloads, tmp_path=tmp_path)["backtest"]
+    assert "3.5%" in bt and "+3.5%" not in bt
+
+
+def test_a_passing_number_is_not_marked_as_a_miss(payloads, tmp_path):
+    bt = render(**payloads, tmp_path=tmp_path)["backtest"]
+    assert "btstat miss" not in bt
 
 
 def test_open_a_strategy_lands_on_its_row_on_the_desk(payloads, tmp_path):
