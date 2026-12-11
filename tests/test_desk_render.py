@@ -46,7 +46,7 @@ S.data = __PAGE__;
 const out = {};
 for (const [name, fn] of [["strip", deskStrip], ["describe", stepDescribe],
                           ["backtest", stepBacktest], ["paper", stepPaper], ["live", stepLive],
-                          ["feed", deskFeed]]) {
+                          ["feed", deskFeed], ["error", deskErrorHTML]]) {
   try { out[name] = fn(); } catch (e){ out[name] = "THREW: " + e.message; }
 }
 out.paper_symbol = Object.fromEntries((D.stages || []).map(s => [s.strategy, paperSymbol(s)]));
@@ -65,13 +65,13 @@ def desk_source() -> str:
     return src[:src.index("document.addEventListener")]
 
 
-def render(stages, runs, paper, deps, state, tmp_path, feed="", teaser=None) -> dict:
+def render(stages, runs, paper, deps, state, tmp_path, feed="", teaser=None, error=None) -> dict:
     # plain replacement, not %-formatting: the harness is JavaScript and full of % and `
     src = (HARNESS
            .replace("__DESK__", desk_source())
            .replace("__STATE__", json.dumps({"stages": stages, "runs": runs, "paper": paper,
-                                             "deps": deps,
-                                             "teaser": teaser if teaser is not None else [
+                                             "deps": deps, "error": error,
+                                             "teaser": None if teaser == "unloaded" else teaser if teaser is not None else [
                                                  {"slug": "vwap", "name": "VWAP",
                                                   "family": "volume-orderflow", "image": "/x.png"}]}))
            .replace("__PAGE__", json.dumps(state))
@@ -137,6 +137,8 @@ def test_every_step_renders_from_the_real_payloads(payloads, tmp_path):
     out = render(**payloads, tmp_path=tmp_path)
     out.pop("paper_symbol")
     out.pop("open")
+    # nothing failed here, so the error panel is correctly empty
+    assert out.pop("error") == ""
     for name, html in out.items():
         assert not html.startswith("THREW:"), f"step {name}: {html}"
         assert len(html) > 100, f"step {name} rendered almost nothing"
@@ -735,3 +737,29 @@ def test_a_repo_card_says_what_it_is_and_why_it_is_here(lib_payloads, tmp_path):
     assert 'rel="noopener noreferrer"' in grid         # a link out, opened safely
     assert 'class="addbtn"' in grid                    # and the sentence to hand Claude
     assert "Repos" in grid                             # the fourth segment
+
+
+def test_a_desk_that_has_not_loaded_does_not_claim_to_be_empty(payloads, tmp_path):
+    """D.stages is null until the first load lands, which is "not known yet", not "nothing
+    here". Treating the two the same showed the empty-desk hero and locked steps 2 to 4 for
+    as long as the endpoints took -- on a cold start, long enough to read as "my strategies
+    are gone"."""
+    out = render(**{**payloads, "stages": None}, tmp_path=tmp_path, teaser="unloaded")
+    assert "Let's find your first strategy" not in out["describe"]
+    assert "locked" not in out["strip"]
+    assert "Loading the library" in out["describe"]       # honest about what it is doing
+
+
+def test_a_desk_that_has_loaded_and_is_empty_still_leads_with_the_hero(payloads, tmp_path):
+    out = render(**{**payloads, "stages": []}, tmp_path=tmp_path, teaser="unloaded")
+    assert "Let's find your first strategy" in out["describe"]
+    assert "locked" in out["strip"]
+
+
+def test_a_desk_that_could_not_be_read_says_so(payloads, tmp_path):
+    """Otherwise a server that stopped answering looks exactly like a desk with nothing on
+    it, and the user is told to describe their first strategy."""
+    out = render(**{**payloads, "stages": None}, tmp_path=tmp_path, error="server answered 500")
+    assert "Could not read the Desk" in out["error"]
+    assert "server answered 500" in out["error"]
+    assert "Nothing has been changed" in out["error"]

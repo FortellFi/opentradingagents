@@ -79,7 +79,25 @@ export async function deskLoad(){
     D.stages = stages.stages; D.runs = runs; D.paper = paper.paper; D.deps = deps.deployments;
     if (!D.teaser) D.teaser = (await getJSON("/api/library?limit=3").catch(() => ({items: []}))).items || [];
   } catch (e){ D.error = e.message; }
+  if (!D.error && D.stages === null) D.stages = [];   // answered, and genuinely nothing there
   paintDesk(true);
+}
+
+/** True only once the Desk knows. Until the first load lands, D.stages is null -- which is
+ *  "not known yet", not "nothing here". Treating the two the same showed the empty-desk hero
+ *  and locked the later steps for as long as the endpoints took, which on a cold start is
+ *  long enough to read as "none of my strategies are here any more". */
+const deskKnown = () => D.stages !== null;
+const deskEmpty = () => deskKnown() && !D.stages.some(x => x.runs > 0 || x.stage !== "describe");
+
+/** Shown instead of the steps when the Desk could not be read. Without it a server that
+ *  stopped answering looks exactly like a desk with nothing on it, and the user is invited
+ *  to describe their first strategy. */
+export function deskErrorHTML(){
+  if (!D.error) return "";
+  return `<div class="dcard"><div class="dempty">Could not read the Desk: ${esc(D.error)}<br>
+    <span class="dnote">The dashboard is still running; this is the server not answering.
+    Nothing has been changed.</span></div></div>`;
 }
 
 export function deskStrip(){
@@ -87,7 +105,7 @@ export function deskStrip(){
   const counts = [null, n.length || null,
                   (D.paper || []).length || null,
                   (D.deps || []).filter(d => (d.trading_on || []).length).length || null];
-  const empty = !(D.stages || []).some(x => x.runs > 0 || x.stage !== "describe");
+  const empty = deskEmpty();
   return `<div class="journey" role="tablist">${STEP_NAMES.map(([name, sub], i) =>
     `<button class="jstep ${i === D.step ? "" : empty && i > 0 ? "locked" : "done"}"
        role="tab" data-step="${i}" aria-current="${i === D.step}">
@@ -110,7 +128,7 @@ export function heroHTML(){
 }
 export function stepDescribe(){
   const teaser = (D.teaser || []).slice(0, 3);
-  const empty = !(D.stages || []).some(x => x.runs > 0 || x.stage !== "describe");
+  const empty = deskEmpty();
   return `<p class="lead"><b>Step 1 · Describe.</b> Tell Claude your idea, in your own words -
     in the Claude chat, not here. No money is involved.</p>
   ${empty ? heroHTML() : ""}
@@ -131,7 +149,9 @@ export function stepDescribe(){
           </button>`).join("")}</div>
           <p class="dnote" style="margin-top:12px">Click one to see what it does and the
             exact sentence to hand Claude.</p>`
-        : `<p class="dnote">Loading the library…</p>`}
+        : D.teaser ? `<p class="dnote">The library could not be read. It ships with this
+            repository, so if this persists the install is incomplete.</p>`
+          : `<p class="dnote">Loading the library…</p>`}
       </div>
     </div>
     <div class="dcard">
@@ -404,6 +424,8 @@ export function paintDesk(force){
       <h1>Your strategies</h1>
       <p>${n} idea${n === 1 ? "" : "s"} so far · ${live} trading real money</p></div>
       <span class="dnote">New idea? Tell Claude in the chat.</span></div>` : "";
+  const failed = deskErrorHTML();
+  if (failed) return setHTML(el, banner + failed);
   const html = banner + head + deskStrip()
              + [stepDescribe, stepBacktest, stepPaper, stepLive][D.step]() + deskFeed();
   if (force) el._h = null;

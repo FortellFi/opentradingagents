@@ -67,4 +67,5 @@ setImmediate(() => setImmediate(() => setImmediate(() => {
   console.log("desk innerHTML:", desk ? desk.innerHTML.length + " chars" : "ELEMENT MISSING");
   if (errs.length) console.log(errs.join("\n"));
   console.log(desk && desk.innerHTML.length > 100 ? "RENDERED" : "EMPTY");
+  if (process.env.SHOW) console.log(desk.innerHTML.slice(0, 600));
 })));
