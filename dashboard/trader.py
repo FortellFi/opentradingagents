@@ -46,6 +46,25 @@ class Trader:
         self.lock = threading.RLock()
         self._adapters: Dict[str, adapters.BaseAdapter] = {}
 
+    def _refresh_config(self) -> None:
+        """Re-read the hard limits (and execution) from config.yaml so a change the user just
+        made with ``opentradingagents limits --set`` or in the dashboard takes effect on the
+        very next order, not only after a restart. ``self.cfg`` is the same dict object the
+        dashboard's ``Live`` holds, so we update its ``limits``/``execution`` keys in place
+        and both see the fresh values. config.yaml is tiny, so this is cheap to do per signal.
+
+        Fail closed: a broken or half-written config file must never crash the engine or
+        loosen a limit. On any read error we keep the last good values that are already on
+        ``self.cfg`` -- never the shipped defaults, which could be looser than what the user
+        chose."""
+        try:
+            fresh = state.load_config()
+        except Exception:
+            return  # keep the last good limits; a bad file never loosens or crashes
+        for section in ("limits", "execution"):
+            if isinstance(fresh.get(section), dict):
+                self.cfg[section] = fresh[section]
+
     # ------------------------------------------------------------ connections
     def connections(self) -> Dict[str, Dict]:
         return state.read_json(CONNECTIONS, {})
@@ -159,6 +178,7 @@ class Trader:
         """Called once per NEW signal. settings = {"connection", "mode": off|ask|auto}."""
         if not settings or not settings.get("connection"):
             return None
+        self._refresh_config()  # size and check against the limits on disk right now
         if settings.get("mode", "off") == "off":
             # Off means stop TRADING, not abandon a trade. An exit for a position this engine
             # opened still goes through, because the alternative is a live position whose
@@ -273,6 +293,7 @@ class Trader:
         return a
 
     def decide(self, approval_id: str, approve: bool) -> Dict:
+        self._refresh_config()  # the approval re-sizes and re-checks: use the limits on disk now
         with self.lock:
             all_ = state.read_json(APPROVALS, {})
             a = all_.get(approval_id)
@@ -427,6 +448,7 @@ class Trader:
         return out
 
     def summary(self) -> Dict:
+        self._refresh_config()  # the snapshot shows the limits on disk now, not those loaded at startup
         return {"kill_switch": self.kill_on(), "keys_stored_in": secrets.backend(),
                 "connections": [{"name": n, **{k: v for k, v in c.items()}} for n, c in self.connections().items()],
                 "positions": list(self.positions().values()), "approvals": self.approvals(),
