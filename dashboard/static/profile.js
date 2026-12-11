@@ -54,7 +54,7 @@ export function profControl(q, answer){
     return `${RULE_ROWS.map(([k, label, pre, tip, step, unit]) => `<div class="crit2">
         <div class="l">${esc(label)} - ${esc(pre)} <b>${esc(String(r[k]))}${esc(unit)}</b>
           <small><span class="jar" data-tip="${esc(tip)}">${esc(tip.split(" - ")[0])}</span></small></div>
-        <div class="in"><input type="number" data-rule="${k}" value="${esc(String(r[k]))}"
+        <div class="critval"><input type="number" data-rule="${k}" value="${esc(String(r[k]))}"
           step="${step}" min="0" aria-label="${esc(label)}">${esc(unit)}</div></div>`).join("")}
       <p class="dnote" style="margin:10px 0 0 16px">Also on step 2 of the Desk, where you can
         watch a strategy stop qualifying as you move one.</p>`;
@@ -83,7 +83,7 @@ export function paintProfile(force){
       <div class="dcard">${d.questions.map((q, i) => {
         const answer = d.answers[q.key];
         const unanswered = missing.includes(q.key);
-        return `<div class="q">
+        return `<div class="profq">
           <div class="qh"><h3>${q.step} · ${esc(q.ask)}</h3>
             ${unanswered ? `<span class="unset">not answered</span>`
               : q.from_chat ? `<span class="fromchat">from your chat</span>` : ""}</div>

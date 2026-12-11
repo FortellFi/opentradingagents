@@ -78,3 +78,40 @@ def test_no_two_rules_claim_the_same_selector():
     selectors = [x.strip() for x in re.findall(r"^([.#][\w.#\s,>:\[\]=-]*?)\{", css, re.M)]
     clashes = sorted(s for s, n in Counter(selectors).items() if n > 1 and s not in SHARED)
     assert not clashes, "defined twice, and both apply:\n  " + "\n  ".join(clashes)
+
+
+def test_no_new_view_borrows_a_class_the_old_page_owns():
+    """The fifth collision, and the one the duplicate-selector test cannot see: `.in` and
+    `.indcard .in` are two different selectors, each defined once, and both apply.
+
+    `.in` is the Connections form's input -- 28px tall, bordered, capped at 320px. The
+    Library's card used it for its text block, so the text was capped at 320px inside a
+    wider card, with a border around it, while the thumbnail above ran the full width. It
+    read as the image overflowing the card. `.lv` leaked the other way: the Desk's live row
+    is a grid with padding and a border, and the signal feed uses `.lv` for its stop and
+    target line.
+
+    Only unscoped rules leak -- `.bad` inside `.dbtn.bad` cannot reach anything else -- so
+    that is what this looks for.
+    """
+    import re
+    css = "".join(re.findall(r"<style[^>]*>(.*?)</style>", PAGE.read_text(), re.S))
+
+    def classes(name):
+        out = set()
+        for attr in re.findall(r'class="([^"${}]*)"', (STATIC / name).read_text()):
+            out.update(c for c in attr.split() if c)
+        return out
+
+    def leaks(cls):
+        """True when some rule selects this class with no ancestor to hold it in."""
+        return bool(re.search(r"(?m)^\.%s(?:[:.\[][^\s,{]*)?\s*[,{]" % re.escape(cls), css))
+
+    old = classes("trading.js") | classes("feed.js") | classes("alerts.js")
+    new = {}
+    for view in ("desk.js", "library.js", "profile.js"):
+        for c in sorted(classes(view) & old):
+            if leaks(c):
+                new.setdefault(c, []).append(view)
+    assert not new, "classes the older page already owns, with a rule that reaches them:\n  " + \
+        "\n  ".join(f".{c} -- also used by {', '.join(v)}" for c, v in new.items())

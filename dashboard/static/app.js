@@ -1,6 +1,6 @@
 /** Boot, routing and the paint that calls every view. */
 import {$} from "./util.js";
-import {loadIdeas, paintAlerts} from "./alerts.js";
+import {paintAlerts} from "./alerts.js";
 import {D, paintDesk} from "./desk.js";
 import {paintClock} from "./feed.js";
 import {L, libOpen} from "./library.js";
@@ -94,9 +94,6 @@ export async function deactivate(strategy, symbol){
 readHash();
 paintAlerts();
 loadState();
-// The repository's own ideas: step 1 counts them and the Library lists them, so they are
-// fetched once at startup. The view that used to ask for them is gone.
-loadIdeas();
 connect();
 setInterval(paintClock, 1000);
 setInterval(loadState, 60000);

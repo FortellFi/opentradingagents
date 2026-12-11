@@ -87,11 +87,10 @@ export function stepDescribe(){
         ${teaser.length ? `<div class="libteaser">${teaser.map(t => `
           <button class="lc" data-libteaser="${esc(t.slug)}">
             ${t.image ? `<div class="th"><img src="${esc(t.image)}" alt="" loading="lazy"></div>` : ""}
-            <div class="in"><div class="m">${esc(famWord(t.family))}</div><h4>${esc(t.name)}</h4></div>
+            <div class="cardin"><div class="m">${esc(famWord(t.family))}</div><h4>${esc(t.name)}</h4></div>
           </button>`).join("")}</div>
-          <p class="dnote" style="margin-top:12px">Click one to see what it does and the exact
-            sentence to hand Claude. The ready-made ideas${(S.ideas || []).length ? ` - all ${S.ideas.length} of them` : ""}
-            are in there too, and each one says when it fails, not just when it works.</p>`
+          <p class="dnote" style="margin-top:12px">Click one to see what it does and the
+            exact sentence to hand Claude.</p>`
         : `<p class="dnote">Loading the library…</p>`}
       </div>
     </div>
@@ -154,7 +153,7 @@ export function rulesCard(){
     ${RULE_ROWS.map(([k, label, pre, tip, step, unit]) => `<div class="crit2">
         <div class="l">${esc(label)} - ${esc(pre)} <b>${esc(String(r[k]))}${esc(unit)}</b>
           <small><span class="jar" data-tip="${esc(tip)}">${esc(tip.split(" - ")[0])}</span></small></div>
-        <div class="in"><input type="number" data-rule="${k}" value="${esc(String(r[k]))}"
+        <div class="critval"><input type="number" data-rule="${k}" value="${esc(String(r[k]))}"
           step="${step}" min="0" aria-label="${esc(label)}">${esc(unit)}</div></div>`).join("")}
     ${D.flash ? `<div class="flash">${D.flash}</div>` : ""}
     <div class="dbody" style="border-top:1px solid var(--line)"><p class="dnote">Asked during
@@ -295,7 +294,7 @@ export function stepLive(){
       <button class="dbtn danger" data-act="kill">Stop everything</button></div>
     ${rows.map(d => {
       const on = d.trading_on || [];
-      return `<div class="lv"><div><b>${esc(d.strategy)}</b>
+      return `<div class="liverow"><div><b>${esc(d.strategy)}</b>
         <div class="dnote">${esc(d.symbol)}</div>
         <div class="how">${on.length ? on.map(v => `<div><b>${esc(v)}</b> · trading real money</div>`).join("")
           : "<div>Not trading real money. Switch on an exchange to start.</div>"}</div></div>

@@ -1,4 +1,4 @@
-/** The Library: indicators, concepts and this repository's ideas. */
+/** The Library: indicators, concepts, and the repositories worth reading. */
 import {$, esc, setHTML} from "./util.js";
 import {getJSON, writeHash} from "./app.js";
 import {S, paint, qs} from "./state.js";
@@ -15,18 +15,16 @@ import {S, paint, qs} from "./state.js";
    actually use the thing and search reaches the tail.                        */
 export const L = {kind: "indicators", q: "", family: null, sort: "popular", limit: 36,
            data: null, about: null, item: null, loading: false, qTimer: 0, minImpl: 0};
-//: Three kinds of thing to build from. Ideas are this repository's own -- whole strategies
-//: in words, each documenting when it fails -- and they come from a different endpoint, so
-//: they are shaped into the same card here rather than pretending to be indicators.
-export const LIB_KINDS = [["indicators", "Indicators"], ["concepts", "Concepts"], ["ideas", "Ideas"]];
+//: Three kinds of thing to build from: a tool, the idea behind it, and somebody else's
+//: project worth reading.
+export const LIB_KINDS = [["indicators", "Indicators"], ["concepts", "Concepts"],
+                          ["repos", "Repos"]];
 
 export async function libLoad(){
   L.loading = true; paintLibrary(true);
   try {
     if (!L.about) L.about = await getJSON("/api/library/families");
-    if (L.kind === "ideas"){
-      L.data = ideaCards();
-    } else {
+    {
       const qs = new URLSearchParams({kind: L.kind, q: L.q, limit: L.limit,
                                       sort: L.kind === "concepts" ? "used" : L.sort});
       if (L.family) qs.set("family", L.family);
@@ -38,16 +36,6 @@ export async function libLoad(){
   L.loading = false; paintLibrary(true);
 }
 export async function libOpen(slug){
-  if (L.kind === "ideas"){
-    const i = (S.ideas || []).find(x => x.name === slug);
-    L.item = i ? {kind: "ideas", slug: i.name, name: i.name, says: i.description,
-                  article: i.body, by: "ships with opentradingagents",
-                  family: (i.tags || [])[0] || "idea", built: i.built,
-                  markets: i.markets, timeframe: i.timeframe}
-               : {error: `no idea called ${slug}`};
-    paintLibrary(true); scrollTo(0, 0);
-    return;
-  }
   L.item = {loading: true}; paintLibrary(true);
   const kind = L.kind;
   try { L.item = {kind, ...await getJSON(`/api/library/item?kind=${encodeURIComponent(kind)}&slug=${encodeURIComponent(slug)}`)}; }
@@ -55,25 +43,12 @@ export async function libOpen(slug){
   paintLibrary(true); scrollTo(0, 0);
 }
 
-export function ideaCards(){
-  const q = L.q.toLowerCase().trim();
-  let rows = (S.ideas || []).filter(i => !q
-    || i.name.toLowerCase().includes(q) || (i.description || "").toLowerCase().includes(q)
-    || (i.tags || []).some(t => t.toLowerCase().includes(q)));
-  if (L.sort === "name") rows = rows.slice().sort((a, b) => a.name.localeCompare(b.name));
-  return {kind: "ideas", total: rows.length, offset: 0,
-          items: rows.slice(0, L.limit).map(i => ({
-            slug: i.name, name: i.name, family: (i.tags || [])[0] || "idea",
-            says: i.description || "", used_by: null, chart_adds: null,
-            by: "ships with opentradingagents", url: null, image: null,
-            built: i.built, timeframe: i.timeframe, markets: i.markets, body: i.body}))};
-}
-
 export function libFamilies(){
   // a family can be full of indicators and empty of concepts, so each kind has its own counts
   const about = L.about || {};
-  const fams = (L.kind === "concepts" ? about.concept_families : about.families) || [];
-  if (L.kind === "ideas" || !fams.length) return "";
+  const fams = (L.kind === "concepts" ? about.concept_families
+                : L.kind === "repos" ? about.repo_tags : about.families) || [];
+  if (!fams.length) return "";
   const total = fams.reduce((n, f) => n + f.count, 0);
   return `<div class="libchips">
     <button class="chip" data-libfam="" aria-pressed="${!L.family}">All<span class="n">${total}</span></button>
@@ -89,13 +64,29 @@ const libDate = d => d
   ? new Date(d + "T00:00:00").toLocaleDateString("en-US", {month: "short", day: "numeric", year: "numeric"})
   : "";
 
+/** A repository: code somebody else wrote, so the card is text - who, what, why, in what. */
+export function repoCard(i){
+  const full = `${i.owner}/${i.name}`;
+  return `<article class="repocard">
+    <span class="eyebrow">GitHub</span>
+    <h3><span class="repoowner">${esc(i.owner)}/</span>${esc(i.name)}</h3>
+    <p class="reposays">${esc(i.says || "")}</p>
+    <p class="repowhy">${esc(i.why || "")}</p>
+    <div class="repometa"><span>${esc(i.language)}</span>·<span>${esc(i.licence)}</span></div>
+    <div class="repofoot">
+      <a href="${esc(i.url)}" target="_blank" rel="noopener noreferrer">Open on github.com ${ARROW}</a>
+      <button class="addbtn" data-libask="Look at ${esc(full)} and tell me what from it is worth porting into a strategy here."
+        title="Hand it to Claude" aria-label="Hand ${esc(full)} to Claude">${PLUS}</button>
+    </div></article>`;
+}
+
 export function libCard(i){
+  if (L.kind === "repos") return repoCard(i);
   // An indicator is a picture of a chart, so it gets one. A concept is an idea, and a
   // picture of an idea is decoration, so it gets its family and how many tools use it.
-  if (L.kind === "concepts" || L.kind === "ideas"){
-    const foot = L.kind === "ideas"
-      ? (i.built ? "Ready to run" : "Claude writes it on request")
-      : i.used_by ? `${i.used_by} implementation${i.used_by === 1 ? "" : "s"}` : "Reference entry";
+  if (L.kind === "concepts"){
+    const foot = i.used_by ? `${i.used_by} implementation${i.used_by === 1 ? "" : "s"}`
+                           : "Reference entry";
     return `<article class="concard" data-libopen="${esc(i.slug)}" tabindex="0" role="button">
       <span class="eyebrow">${esc(i.family_name || famWord(i.family))}</span>
       <h3>${esc(i.name)}</h3><p>${esc(i.says || "")}</p>
@@ -103,7 +94,7 @@ export function libCard(i){
   }
   return `<article class="indcard">
     ${i.image ? `<div class="thumb"><img src="${esc(i.image)}" alt="${esc(i.name)} on a chart" loading="lazy"></div>` : ""}
-    <div class="in">
+    <div class="cardin">
       <div class="meta"><span class="lux"><i></i>${esc(i.by || "LuxAlgo")}</span>·<span>${esc(libDate(i.date))}</span></div>
       <h3>${esc(i.name)}</h3><p>${esc(i.says || "")}</p>
       <div class="cardfoot">
@@ -117,8 +108,7 @@ function libDetail(){
   const it = L.item;
   if (it.loading) return `<div class="dcard"><div class="dempty">Opening…</div></div>`;
   if (it.error) return `<div class="dcard"><div class="dempty">${esc(it.error)}</div></div>`;
-  const ask = it.kind === "ideas" ? `Set up ${it.name} and show me the backtest.`
-    : it.kind === "concepts" ? `Build me a strategy that uses ${it.name}.`
+  const ask = it.kind === "concepts" ? `Build me a strategy that uses ${it.name}.`
     : `Build me a strategy around ${it.name}.`;
   return `<div class="ldetail">
     <div><button class="dbtn" data-libback="1">← Back to the library</button></div>
@@ -188,9 +178,9 @@ export function paintLibrary(force){
     const d = L.data, total = d ? d.total : 0;
     const shown = d ? d.items.length : 0;
     html = `<p class="lsay">Indicators are ready-made tools Claude can wire into a strategy.
-        Concepts explain the ideas behind them in plain English. Ideas are whole strategies
-        this repository ships. <b>None of them is tradeable on its own</b> - open one and ask
-        Claude for a strategy that uses it.</p>
+        Concepts explain the ideas behind them in plain English. Repos are the
+        open-source projects worth reading. <b>None of them is tradeable on its own</b> -
+        open one and ask Claude for a strategy that uses it.</p>
       <div class="libhead"><label class="lsearch">
         <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
         <input id="libq" type="search" value="${esc(L.q)}" autocomplete="off"
@@ -198,7 +188,7 @@ export function paintLibrary(force){
       <div class="libfilters">
         <div class="lseg" id="libkind">${LIB_KINDS.map(([k, label]) =>
           `<button data-libkind="${k}" aria-pressed="${L.kind === k}">${label}</button>`).join("")}</div>
-        ${L.kind === "indicators" ? `<span class="segdiv"></span>` : ""}
+        <span class="segdiv"></span>
       </div>
       ${libFamilies()}
       ${L.kind === "concepts" ? `<div class="implrow">

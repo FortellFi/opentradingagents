@@ -26,7 +26,10 @@ from typing import Dict, List, Optional
 from . import state
 
 DIR = Path(__file__).resolve().parents[1] / "library"
-KINDS = ("indicators", "concepts")
+KINDS = ("indicators", "concepts", "repos")
+#: What a listed repository is for. Four groups, because "useful" on its own is not a
+#: reason to click: a user is looking for an engine, or data, or a method, or an agent.
+REPO_TAGS = {"agents": "Agents", "engines": "Engines", "data": "Data", "research": "Research"}
 #: The families, as people read them. The snapshot stores slugs; nobody reads
 #: "volume-orderflow", and the order here is the order they are offered in.
 FAMILY_NAMES = {
@@ -52,8 +55,23 @@ def load(kind: str) -> List[Dict]:
         p = DIR / f"{kind}.json"
         if not p.exists():
             raise ValueError(f"the library is not installed: {p} is missing")
-        _cache[kind] = json.loads(p.read_text())
+        rows = json.loads(p.read_text())
+        if kind == "repos":
+            # Written by hand here, not scraped: a slug, a name and a URL so the rest of
+            # the Library can treat a repository like anything else you can open.
+            for r in rows:
+                r.setdefault("slug", f"{r['owner']}/{r['name']}".lower().replace("/", "--"))
+                r.setdefault("url", f"https://github.com/{r['owner']}/{r['name']}")
+                r.setdefault("family", r.get("tag"))
+        _cache[kind] = rows
     return _cache[kind]
+
+
+def repo_tags() -> List[Dict]:
+    counts: Dict[str, int] = {}
+    for r in load("repos"):
+        counts[r.get("tag")] = counts.get(r.get("tag"), 0) + 1
+    return [{"family": k, "name": v, "count": counts.get(k, 0)} for k, v in REPO_TAGS.items()]
 
 
 def families(kind: str = "indicators") -> List[Dict]:
@@ -83,6 +101,11 @@ def search(kind: str = "indicators", q: str = "", family: Optional[str] = None,
     if q:
         needle = q.lower().strip()
         rows = [r for r in rows if _matches(r, needle)]
+    if kind == "repos":
+        rows = sorted(rows, key=lambda r: (list(REPO_TAGS).index(r.get("tag", "research")),
+                                           r["name"].lower()))
+        return {"kind": kind, "total": len(rows), "offset": offset,
+                "items": [_card(r) for r in rows[offset:offset + limit]]}
     if sort == "popular":
         rows = sorted(rows, key=lambda r: -(r.get("chartAdds") or 0))
     elif sort == "newest":
@@ -104,13 +127,21 @@ def _matches(r: Dict, needle: str) -> bool:
         return True
     if any(needle in a.lower() for a in (r.get("aliases") or [])):
         return True
+    if needle in f"{r.get('owner', '')} {r.get('why', '')} {r.get('language', '')}".lower():
+        return True
     return any(needle in (c.get("name", "") if isinstance(c, dict) else str(c)).lower()
                for c in (r.get("concepts") or r.get("indicators") or []))
 
 
 def _card(r: Dict) -> Dict:
     """What a listed row carries. The credit and the link are not decoration: every item is
-    LuxAlgo's work, shown here on that basis."""
+    somebody else's work, shown here on that basis."""
+    if "owner" in r:
+        return {"slug": r["slug"], "name": r["name"], "owner": r["owner"],
+                "family": r.get("tag"), "family_name": REPO_TAGS.get(r.get("tag"), ""),
+                "says": r.get("says", ""), "why": r.get("why", ""),
+                "language": r.get("language"), "licence": r.get("licence"),
+                "by": r["owner"], "url": r["url"], "image": None, "has_article": False}
     return {
         "slug": r["slug"], "name": r["name"], "family": r.get("family"),
         "says": r.get("description") or r.get("definition") or "",
@@ -126,6 +157,8 @@ def _card(r: Dict) -> Dict:
 
 
 def _kind_of(r: Dict) -> str:
+    if "owner" in r:
+        return "repos"
     return "concepts" if "definition" in r or "cluster" in r else "indicators"
 
 
@@ -138,6 +171,8 @@ def get(kind: str, slug: str) -> Dict:
     r = next((x for x in load(kind) if x["slug"] == slug), None)
     if r is None:
         raise ValueError(f"no {kind[:-1]} called {slug!r} in the library")
+    if kind == "repos":
+        return {**_card(r), "related": []}
     out = {**_card(r), "related": r.get("related") or []}
     article = DIR / kind / f"{slug}.md"
     if article.exists():
@@ -179,6 +214,8 @@ def summary() -> Dict:
     """Both kinds, each with its own family counts: a family full of indicators can be
     empty of concepts, and the chips have to say which."""
     return {"indicators": len(load("indicators")), "concepts": len(load("concepts")),
+            "repos": len(load("repos")),
             "families": families("indicators"), "concept_families": families("concepts"),
+            "repo_tags": repo_tags(),
             "by": "LuxAlgo", "source": "https://www.luxalgo.com/library/",
             "licence": "see library/LICENSE - not this repository's Apache licence"}

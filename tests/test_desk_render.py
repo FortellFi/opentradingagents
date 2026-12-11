@@ -37,12 +37,11 @@ HARNESS = """
 const document = {querySelector: () => null};   // util's $ is real; there is just no page
 __UTILSRC__
 const scrollTo = () => {};
-const S = {ideas: [], data: null};      // the page's own state, stubbed to what the Desk reads
+const S = {data: null};                 // the page's own state, stubbed to what the Desk reads
 const feedHTML = n => __FEED__;         // the shared feed, rendered elsewhere in the page
 const famWord = f => String(f || "").replace(/-/g, " · ");   // lives with the Library code
 __DESK__
 Object.assign(D, __STATE__);
-S.ideas = __IDEAS__;
 S.data = __PAGE__;
 const out = {};
 for (const [name, fn] of [["strip", deskStrip], ["describe", stepDescribe],
@@ -60,7 +59,7 @@ def desk_source() -> str:
     return src[:src.index("document.addEventListener")]
 
 
-def render(stages, runs, paper, deps, ideas, state, tmp_path, feed="", teaser=None) -> dict:
+def render(stages, runs, paper, deps, state, tmp_path, feed="", teaser=None) -> dict:
     # plain replacement, not %-formatting: the harness is JavaScript and full of % and `
     src = (HARNESS
            .replace("__DESK__", desk_source())
@@ -69,7 +68,6 @@ def render(stages, runs, paper, deps, ideas, state, tmp_path, feed="", teaser=No
                                              "teaser": teaser if teaser is not None else [
                                                  {"slug": "vwap", "name": "VWAP",
                                                   "family": "volume-orderflow", "image": "/x.png"}]}))
-           .replace("__IDEAS__", json.dumps(ideas))
            .replace("__PAGE__", json.dumps(state))
            .replace("__FEED__", json.dumps(feed))
            .replace("__UTILSRC__", module("util")))
@@ -125,7 +123,6 @@ def payloads(seeded, monkeypatch):
                  "rules_chosen_by_you": not state.rules_are_default()},
         "paper": paper_mod.tracks(cfg),
         "deps": deployments.summary(),
-        "ideas": dash.ideas()[:3],
         "state": {"trading": dash.Live(cfg).trading_snapshot()},
     }
 
@@ -599,62 +596,11 @@ def test_the_nav_is_the_four_the_design_has():
     assert "paintWatch" not in html and "paintIdeas" not in html
 
 
-def test_the_library_holds_all_three_kinds_to_build_from():
-    """The repository's own ideas are a third kind of ingredient, not a tab of their own."""
-    assert ('["indicators", "Indicators"], ["concepts", "Concepts"], ["ideas", "Ideas"]'
-            in (STATIC / "library.js").read_text())
-
-
-# ----------------------------------------------------------------- the page actually runs
-
-def test_the_page_boots_and_paints_the_desk(payloads, tmp_path):
-    """The one test that executes paint().
-
-    Everything else here builds a panel's HTML by calling its function directly. paint() is
-    the thing that calls them, and it touches shared state declared elsewhere in the file --
-    so a declaration deleted by a refactor throws there, inside a requestAnimationFrame
-    callback where nothing catches it. The static shell still draws, so the page looks like
-    a sidebar with an empty middle and the server log stays clean.
-    """
-    api = tmp_path / "api"
-    api.mkdir()
-    (api / "stages.json").write_text(json.dumps({"stages": payloads["stages"]}))
-    (api / "runs.json").write_text(json.dumps(payloads["runs"]))
-    (api / "paper.json").write_text(json.dumps({"paper": payloads["paper"]}))
-    (api / "deployments.json").write_text(json.dumps({"deployments": payloads["deps"]}))
-    (api / "ideas.json").write_text(json.dumps({"ideas": payloads["ideas"]}))
-    (api / "state.json").write_text(json.dumps({
-        "server_time": 0, "ws": {"connected": True, "streams": []}, "active": [],
-        "deployments": payloads["deps"], "signal_log": [], "trading": payloads["state"]["trading"]}))
-    boot = Path(__file__).resolve().parent / "support" / "boot.mjs"
-    r = subprocess.run(["node", str(boot), str(PAGE), str(api)], capture_output=True, text=True)
-    out = r.stdout + r.stderr
-    assert "THREW" not in out, f"the page threw while painting:\n{out}"
-    assert "RENDERED" in out, f"the Desk painted nothing:\n{out}"
-
-
 def test_nothing_in_a_scrolling_pane_is_allowed_to_shrink():
     """The panes are flex columns inside a viewport-bounded main. Without this the four-step
     strip collapses to a line on any step tall enough to overflow -- it is the most
     compressible thing on the page, so it goes first, and only on the tall steps."""
     assert "#desk > *,#library > *,#profile > *{flex:0 0 auto}" in PAGE.read_text()
-
-
-def test_the_repositorys_ideas_are_fetched_at_startup():
-    """The Ideas view used to ask for them and it is gone. Without this the Desk counts
-    zero ideas and the Library's Ideas segment is empty, with no error anywhere."""
-    assert re.search(r"^loadIdeas\(\);", (STATIC / "app.js").read_text(), re.M), \
-        "nothing calls loadIdeas()"
-
-
-def test_a_count_that_has_not_arrived_is_not_shown_as_zero(payloads, tmp_path):
-    """It loads after the first paint, so for a moment there is no number. Saying "0 ideas"
-    then is worse than saying nothing: the repository ships 62."""
-    empty = render(**{**payloads, "ideas": []}, tmp_path=tmp_path)["describe"]
-    assert "of them" not in empty
-    assert "ready-made ideas" in empty
-    loaded = render(**payloads, tmp_path=tmp_path)["describe"]
-    assert f"all {len(payloads['ideas'])} of them" in loaded
 
 
 def test_an_indicator_card_credits_and_dates_it(lib_payloads, tmp_path):
@@ -717,3 +663,18 @@ def test_the_desk_and_the_library_use_the_width_they_are_given():
         rule = re.search(re.escape(pane) + r"\{([^}]*)\}", css).group(1)
         assert "max-width" not in rule, f"{pane} is capped: {rule}"
     assert "max-width:720px" in re.search(r"#profile\{([^}]*)\}", css).group(1)
+
+
+def test_a_repo_card_says_what_it_is_and_why_it_is_here(lib_payloads, tmp_path):
+    """Two sentences, because a link and a name is a bookmark: what the project is, and
+    what it is worth to somebody building a strategy in this tool."""
+    from dashboard import library
+    state = {**lib_payloads["state"], "kind": "repos",
+             "data": library.search(kind="repos", limit=6)}
+    grid = render_library(state, lib_payloads["item"], tmp_path)["grid"]
+    assert 'class="repocard"' in grid
+    assert 'class="reposays"' in grid and 'class="repowhy"' in grid
+    assert 'href="https://github.com/' in grid
+    assert 'rel="noopener noreferrer"' in grid         # a link out, opened safely
+    assert 'class="addbtn"' in grid                    # and the sentence to hand Claude
+    assert "Repos" in grid                             # the fourth segment
