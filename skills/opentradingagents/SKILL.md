@@ -27,8 +27,12 @@ Linux; on Windows install Python from python.org once). The CLI lives two folder
 this skill:
 
 ```
-CLI="python3 <this skill's base directory>/../../bin/opentradingagents"
+python3 "<this skill's base directory>/../../bin/opentradingagents" <command>
 ```
+
+`$CLI` below is shorthand for that whole command: write it out in every call. Do not
+store it in a shell variable -- zsh, the macOS default shell, does not split a variable
+into words, so `CLI="python3 ..."; $CLI stages` fails with "no such file or directory".
 
 Data, settings and history are kept in `~/.opentradingagents`.
 

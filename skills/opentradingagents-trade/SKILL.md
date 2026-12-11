@@ -41,7 +41,8 @@ $CLI limits --set max_risk_per_trade_usd=1 --set max_daily_loss_usd=2 --set max_
 Then read back what you are about to do in two sentences and wait for a yes.
 You explain, guide and report; the user connects and decides in the dashboard.
 
-`CLI="python3 <this skill's base directory>/../../bin/opentradingagents"`
+`$CLI` is `python3 "<this skill's base directory>/../../bin/opentradingagents"`, written out
+in full in every call: not stored in a shell variable, which zsh does not split into words.
 
 ## Never handle API keys
 
