@@ -8,10 +8,14 @@
 // and an empty middle, and the server log is clean.
 //
 //   node tests/support/boot.js dashboard/dashboard.html <dir-of-api-json>
-const fs = require("fs"), path = process.argv[2];
-const html = fs.readFileSync(path, "utf8");
-const js = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map(m => m[1]).join("\n");
+import fs from "node:fs";
+import path from "node:path";
+import {pathToFileURL} from "node:url";
+const page = process.argv[2];
+const html = fs.readFileSync(page, "utf8");
 const ids = new Set([...html.matchAll(/id="([^"]+)"/g)].map(m => m[1]));
+// the page loads one module and the browser does the rest of the importing
+const entry = /<script[^>]*src="\/static\/([\w.-]+)"/.exec(html);
 const el = () => ({ _h: null, hidden: false, textContent: "", value: "", innerHTML: "",
   dataset: {}, classList: {add(){}, remove(){}, toggle(){}, contains(){return false}},
   style: {}, setAttribute(){}, getAttribute(){return null}, removeAttribute(){},
@@ -30,12 +34,14 @@ global.window = global; global.self = global;
 global.location = {hash: "", href: "http://127.0.0.1:8765/", host: "127.0.0.1:8765"};
 global.history = {replaceState(){}, pushState(){}};
 global.localStorage = {getItem: () => null, setItem(){}, removeItem(){}};
-global.navigator = {clipboard: {writeText(){}}, permissions: {query: async () => ({state: "denied"})}};
+// node defines navigator as a getter, so it has to be replaced rather than assigned
+Object.defineProperty(global, "navigator", {configurable: true, writable: true,
+  value: {clipboard: {writeText(){}}, permissions: {query: async () => ({state: "denied"})}}});
 const API = process.argv[3];
 global.fetch = async (url) => {
   const name = String(url).replace(/^.*\/api\//, "").replace(/\?.*$/, "").replace(/\//g, "-");
   let body = {};
-  try { body = JSON.parse(fs.readFileSync(`${API}/${name}.json`, "utf8")); }
+  try { body = JSON.parse(fs.readFileSync(path.join(API, name + ".json"), "utf8")); }
   catch (e){ /* an endpoint this run does not have */ }
   return {ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body)};
 };
@@ -53,7 +59,8 @@ global.setInterval = () => 0;            // a live page's timers would hold node
 global.setTimeout = (fn) => { try { fn(); } catch (e){ console.log("TIMER THREW: " + e.message); } return 0; };
 const errs = [];
 process.on("unhandledRejection", e => errs.push("unhandled rejection: " + (e && e.message || e)));
-try { new Function(js)(); }
+const mod = pathToFileURL(path.join(path.dirname(page), "static", entry[1])).href;
+try { await import(mod); }
 catch (e){ console.log("BOOT THREW: " + e.message + "\n" + (e.stack || "").split("\n").slice(0, 5).join("\n")); process.exit(1); }
 setImmediate(() => setImmediate(() => setImmediate(() => {
   const desk = made["desk"];

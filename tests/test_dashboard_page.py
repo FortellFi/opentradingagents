@@ -1,6 +1,9 @@
-"""The dashboard is one HTML file with no build step, so nothing catches a typo in its
-JavaScript: one syntax error stops the whole script and every button in the page goes
-dead at once, with no error anywhere the server can see."""
+"""The dashboard is ES modules with no build step, so nothing catches a typo before the
+browser does. One syntax error stops that module and every button it wired goes dead.
+
+Modules at least fail by name: an import that is not exported is an error naming the symbol
+and the file, where the single script this replaced died silently in a paint frame.
+"""
 import re
 import shutil
 import subprocess
@@ -8,22 +11,53 @@ from pathlib import Path
 
 import pytest
 
-PAGE = Path(__file__).resolve().parents[1] / "dashboard" / "dashboard.html"
+ROOT = Path(__file__).resolve().parents[1]
+PAGE = ROOT / "dashboard" / "dashboard.html"
+STATIC = ROOT / "dashboard" / "static"
+MODULES = sorted(STATIC.glob("*.js"))
 
 
-def scripts() -> str:
-    return "\n".join(re.findall(r"<script[^>]*>(.*?)</script>", PAGE.read_text(), re.S))
-
-
-@pytest.mark.skipif(not shutil.which("node"), reason="node is needed to parse the page's JavaScript")
-def test_the_pages_javascript_parses(tmp_path):
-    js = tmp_path / "page.js"
-    js.write_text(scripts())
-    r = subprocess.run(["node", "--check", str(js)], capture_output=True, text=True)
-    assert r.returncode == 0, f"the dashboard's JavaScript does not parse:\n{r.stderr}"
-
-
-def test_the_page_has_its_script_and_mount_point():
+def test_the_page_loads_one_module_and_nothing_inline():
     html = PAGE.read_text()
-    assert "<script" in html and len(scripts()) > 1000
-    assert 'id="app"' in html or "<body" in html
+    assert '<script type="module" src="/static/app.js"></script>' in html
+    assert not re.search(r"<script(?![^>]*\bsrc=)[^>]*>\s*\S", html), \
+        "the page has inline script again; it belongs in a module"
+    assert "<body" in html
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node is needed to parse the modules")
+@pytest.mark.parametrize("mod", MODULES, ids=lambda p: p.name)
+def test_each_module_parses(mod):
+    r = subprocess.run(["node", "--check", str(mod)], capture_output=True, text=True)
+    assert r.returncode == 0, f"{mod.name} does not parse:\n{r.stderr}"
+
+
+def test_every_import_resolves_to_something_the_other_module_exports():
+    """The reason for the split. A name that is not exported is an error at load, naming the
+    symbol and the file -- not a dead frame with nothing in the log."""
+    exports = {}
+    for m in MODULES:
+        src = m.read_text()
+        names = set()
+        for decl in re.findall(r"^export (?:async function|function|class)\s+([A-Za-z_$][\w$]*)", src, re.M):
+            names.add(decl)
+        # "export const a = 1, b = 2;" declares both
+        for line in re.findall(r"^export (?:const|let|var)\s+(.*)$", src, re.M):
+            names.update(re.findall(r"(?:^|,)\s*([A-Za-z_$][\w$]*)\s*=", line))
+        exports[m.name] = names
+    problems = []
+    for m in MODULES:
+        for names, target in re.findall(r'^import \{([^}]*)\} from "\./([\w.]+)";', m.read_text(), re.M):
+            for name in (n.strip() for n in names.split(",") if n.strip()):
+                if name not in exports.get(target, set()):
+                    problems.append(f"{m.name} imports {name} from {target}, which does not export it")
+    assert not problems, "\n".join(problems)
+
+
+def test_nothing_imports_a_module_that_is_not_there():
+    missing = []
+    for m in MODULES:
+        for target in re.findall(r'from "\./([\w.]+)";', m.read_text()):
+            if not (STATIC / target).exists():
+                missing.append(f"{m.name} imports {target}, which does not exist")
+    assert not missing, "\n".join(missing)

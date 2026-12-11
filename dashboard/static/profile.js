@@ -1,0 +1,132 @@
+/** Your profile: the chat's interview, on screen. */
+import {$, esc, setHTML} from "./util.js";
+import {getJSON, post} from "./app.js";
+import {RULE_ROWS} from "./desk.js";
+import {connect} from "./live.js";
+import {now} from "./state.js";
+
+/* ── your profile ───────────────────────────────────────────────────────────
+   The same six questions the chat asks, defined once in the backend and served
+   to both. A user who answered in the chat sees their own answers here; a user
+   who answers here has told Claude, and it will not ask again.
+
+   Not a wizard. The first run is a wizard because there is an order to it; this
+   is where somebody comes back to change one thing, and making them click
+   through six steps to do that would be the wrong shape.                     */
+export const P = {data: null, loading: false, err: null, msg: ""};
+
+export async function profLoad(){
+  P.loading = true;
+  try { P.data = await getJSON("/api/profile"); P.err = null; }
+  catch (e){ P.err = e.message; }
+  P.loading = false; paintProfile(true);
+}
+export async function profAnswer(key, value){
+  try {
+    // the answer comes back as the whole interview, so there is nothing to re-fetch
+    P.data = await post("/api/profile", {answers: {[key]: value}});
+    P.msg = "Saved. Claude sees this on its next turn.";
+  } catch (e){ P.msg = `Not saved: ${e.message}`; }
+  paintProfile(true);
+}
+
+export function profControl(q, answer){
+  if (q.kind === "one")
+    return `<div class="opts">${q.options.map(([v, label, note]) => `
+      <button class="opt" data-prof="${esc(q.key)}" data-val="${esc(v)}" aria-pressed="${answer === v}">
+        <b>${esc(label)}</b><small>${esc(note)}</small></button>`).join("")}</div>`;
+  if (q.kind === "many"){
+    const on = Array.isArray(answer) ? answer : [];
+    return `<div class="opts">${q.options.map(([v, label, note]) => `
+      <button class="opt" data-profmany="${esc(q.key)}" data-val="${esc(v)}" aria-pressed="${on.includes(v)}">
+        <b>${esc(label)}</b><small>${esc(note)}</small></button>`).join("")}</div>
+      <p class="dnote" style="margin-top:8px">Pick as many as you like. Nothing is connected
+        until you connect it yourself, with your own login.</p>`;
+  }
+  if (q.kind === "money")
+    return `<div class="money"><span class="cur">$</span>
+      <input type="number" min="0" step="any" data-profmoney="${esc(q.key)}"
+        value="${answer == null ? "" : esc(String(answer))}" aria-label="${esc(q.ask)}"
+        placeholder="0"></div>
+      <p class="dnote" style="margin-top:7px">Press Enter to save.</p>`;
+  if (q.kind === "rules"){
+    const r = answer || {};
+    return `${RULE_ROWS.map(([k, label, pre, tip, step, unit]) => `<div class="crit2">
+        <div class="l">${esc(label)} - ${esc(pre)} <b>${esc(String(r[k]))}${esc(unit)}</b>
+          <small><span class="jar" data-tip="${esc(tip)}">${esc(tip.split(" - ")[0])}</span></small></div>
+        <div class="in"><input type="number" data-rule="${k}" value="${esc(String(r[k]))}"
+          step="${step}" min="0" aria-label="${esc(label)}">${esc(unit)}</div></div>`).join("")}
+      <p class="dnote" style="margin:10px 0 0 16px">Also on step 2 of the Desk, where you can
+        watch a strategy stop qualifying as you move one.</p>`;
+  }
+  return "";
+}
+
+export function paintProfile(force){
+  const el = $("#profile");
+  if (!el) return;
+  if (!P.data && !P.loading && !P.err) profLoad();
+  const d = P.data;
+  let html;
+  if (P.err) html = `<div class="dcard"><div class="dempty">${esc(P.err)}</div></div>`;
+  else if (!d) html = `<div class="dcard"><div class="dempty">Loading…</div></div>`;
+  else {
+    const missing = d.missing || [];
+    html = `<p class="lsay">Your answers shape how Claude talks to you and how cautious it is
+        with your money. <b>Change anything here or just tell Claude in the chat</b> - these
+        are the same six questions, so both stay in step.</p>
+      ${missing.length ? `<div class="safe"><div><b>${missing.length} still unanswered.</b>
+          Claude will ask about ${missing.length === 1 ? "it" : "those"} and nothing else -
+          it never re-asks something you have already told it.</div></div>` : ""}
+      ${P.msg ? `<div class="safe" ${P.msg.startsWith("Not saved") ? 'style="border-color:var(--down)"' : ""}>
+          <div>${esc(P.msg)}</div><button class="dbtn" data-profmsg="x">Dismiss</button></div>` : ""}
+      <div class="dcard">${d.questions.map((q, i) => {
+        const answer = d.answers[q.key];
+        const unanswered = missing.includes(q.key);
+        return `<div class="q">
+          <div class="qh"><h3>${q.step} · ${esc(q.ask)}</h3>
+            ${unanswered ? `<span class="unset">not answered</span>`
+              : q.from_chat ? `<span class="fromchat">from your chat</span>` : ""}</div>
+          <p class="help">${esc(q.why)}</p>
+          ${profControl(q, answer)}</div>`;
+      }).join("")}</div>
+      <p class="dnote">Nothing here is sent anywhere. It lives on this computer, next to your
+        strategies, and only Claude running on this machine can read it.</p>`;
+  }
+  if (force) el._h = null;
+  setHTML(el, html);
+}
+
+document.addEventListener("click", e => {
+  const t = e.target.closest("[data-prof],[data-profmany],[data-profmsg]");
+  if (!t) return;
+  if (t.dataset.profmsg !== undefined){ P.msg = ""; paintProfile(true); return; }
+  if (t.dataset.prof !== undefined){ profAnswer(t.dataset.prof, t.dataset.val); return; }
+  const key = t.dataset.profmany, val = t.dataset.val;
+  const now = (P.data && P.data.answers[key]) || [];
+  const next = now.includes(val) ? now.filter(x => x !== val) : [...now, val];
+  if (!next.length){ P.msg = "Pick at least one - choose \"Decide later\" if you have not."; paintProfile(true); return; }
+  profAnswer(key, next);
+});
+document.addEventListener("keydown", e => {
+  const m = e.target.closest && e.target.closest("input[data-profmoney]");
+  if (m && e.key === "Enter"){ e.preventDefault(); profAnswer(m.dataset.profmoney, m.value); }
+});
+document.addEventListener("change", e => {
+  const m = e.target.closest && e.target.closest("input[data-profmoney]");
+  if (m) profAnswer(m.dataset.profmoney, m.value);
+});
+
+/* Dark is the design; light is there for anyone who wants it, and is remembered. */
+(function theme(){
+  const KEY = "opentradingagents-theme";
+  let t = null;
+  try { t = localStorage.getItem(KEY); } catch (e){ /* private window */ }
+  if (t) document.documentElement.setAttribute("data-theme", t);
+  document.addEventListener("click", e => {
+    if (!e.target.closest("#themeBtn")) return;
+    const now = document.documentElement.getAttribute("data-theme") === "light" ? "dark" : "light";
+    document.documentElement.setAttribute("data-theme", now);
+    try { localStorage.setItem(KEY, now); } catch (e2){ /* not remembered */ }
+  });
+})();

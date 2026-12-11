@@ -19,18 +19,23 @@ from pathlib import Path
 import pytest
 
 PAGE = Path(__file__).resolve().parents[1] / "dashboard" / "dashboard.html"
+STATIC = Path(__file__).resolve().parents[1] / "dashboard" / "static"
+
+
+def module(name: str) -> str:
+    """One view's module, ready to inline in a harness: imports dropped because the harness
+    stubs what they provide, and `export` dropped because the harness is not a module."""
+    src = (STATIC / f"{name}.js").read_text()
+    # no re.S: with it, ".*?;" spans lines and swallows the code after the imports
+    src = re.sub(r"^import .*;$", "", src, flags=re.M)
+    return re.sub(r"^export ", "", src, flags=re.M)
 pytestmark = pytest.mark.skipif(not shutil.which("node"),
                                 reason="node is needed to run the page's render functions")
 
 HARNESS = """
-// the handful of helpers the step renderers lean on, and nothing else
-const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g,
-  c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
-const isNum = v => typeof v === "number" && isFinite(v);
-const DASH = "\\u2014";
-const fmtPct = (v, d = 2) => isNum(v) ? `${v > 0 ? "+" : v < 0 ? "\\u2212" : ""}${Math.abs(v).toFixed(d)}%` : DASH;
-const $ = () => null;
-const setHTML = () => {};
+// the real util module, so these tests cannot drift from what the page actually formats with
+const document = {querySelector: () => null};   // util's $ is real; there is just no page
+__UTILSRC__
 const scrollTo = () => {};
 const S = {ideas: [], data: null};      // the page's own state, stubbed to what the Desk reads
 const feedHTML = n => __FEED__;         // the shared feed, rendered elsewhere in the page
@@ -50,11 +55,9 @@ console.log(JSON.stringify(out));
 
 
 def desk_source() -> str:
-    """The Desk's render functions, without the listeners that need a document."""
-    js = "\n".join(re.findall(r"<script[^>]*>(.*?)</script>", PAGE.read_text(), re.S))
-    start = js.index("/* ── the Desk ─")
-    end = js.index("document.addEventListener", start)
-    return js[start:end]
+    """The Desk, without the listeners that need a document."""
+    src = module("desk")
+    return src[:src.index("document.addEventListener")]
 
 
 def render(stages, runs, paper, deps, ideas, state, tmp_path, feed="", teaser=None) -> dict:
@@ -68,7 +71,8 @@ def render(stages, runs, paper, deps, ideas, state, tmp_path, feed="", teaser=No
                                                   "family": "volume-orderflow", "image": "/x.png"}]}))
            .replace("__IDEAS__", json.dumps(ideas))
            .replace("__PAGE__", json.dumps(state))
-           .replace("__FEED__", json.dumps(feed)))
+           .replace("__FEED__", json.dumps(feed))
+           .replace("__UTILSRC__", module("util")))
     f = tmp_path / "desk.js"
     f.write_text(src)
     r = subprocess.run(["node", str(f)], capture_output=True, text=True)
@@ -256,10 +260,8 @@ def test_empty_steps_teach_instead_of_going_blank(payloads, tmp_path):
 # ----------------------------------------------------------------- the Library
 
 LIB_HARNESS = """
-const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g,
-  c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
-const $ = () => null;
-const setHTML = () => {};
+const document = {querySelector: () => null};   // util's $ is real; there is just no page
+__UTILSRC__
 const scrollTo = () => {};
 const getJSON = async () => ({});
 __LIB__
@@ -273,12 +275,10 @@ console.log(JSON.stringify(out));
 
 
 def library_source() -> str:
-    js = "\n".join(re.findall(r"<script[^>]*>(.*?)</script>", PAGE.read_text(), re.S))
-    start = js.index("/* ── the Library ─")
-    end = js.index("document.addEventListener", start)
-    src = js[start:end]
+    src = module("library")
+    src = src[:src.index("document.addEventListener")]
     # paintLibrary writes to the document; the HTML it builds is what is under test
-    src = src.replace("function paintLibrary(force){\n  const el = $(\"#library\");\n  if (!el) return;",
+    src = src.replace('function paintLibrary(force){\n  const el = $("#library");\n  if (!el) return;',
                       "function paintLibraryHTML(){")
     src = src.replace("  if (!L.data && !L.loading && !L.err) libLoad();\n", "")
     src = src.replace("""  if (force) el._h = null;
@@ -293,7 +293,8 @@ def library_source() -> str:
 def render_library(state, item, tmp_path) -> dict:
     src = (LIB_HARNESS.replace("__LIB__", library_source())
                       .replace("__STATE__", json.dumps(state))
-                      .replace("__ITEM__", json.dumps(item)))
+                      .replace("__ITEM__", json.dumps(item))
+                      .replace("__UTILSRC__", module("util")))
     f = tmp_path / "lib.js"
     f.write_text(src)
     r = subprocess.run(["node", str(f)], capture_output=True, text=True)
@@ -386,10 +387,8 @@ def test_the_tail_is_reachable_without_showing_all_of_it(lib_payloads, tmp_path)
 # ----------------------------------------------------------------- your profile
 
 PROF_HARNESS = """
-const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g,
-  c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
-const $ = () => null;
-const setHTML = () => {};
+const document = {querySelector: () => null};
+__UTILSRC__
 const RULE_ROWS = __RULES__;
 __PROF__
 Object.assign(P, {data: __DATA__});
@@ -399,11 +398,9 @@ catch (e){ console.log(JSON.stringify({html: "THREW: " + e.message})); }
 
 
 def profile_source() -> str:
-    js = "\n".join(re.findall(r"<script[^>]*>(.*?)</script>", PAGE.read_text(), re.S))
-    start = js.index("/* ── your profile ─")
-    end = js.index("document.addEventListener", start)
-    src = js[start:end]
-    src = src.replace("function paintProfile(force){\n  const el = $(\"#profile\");\n  if (!el) return;",
+    src = module("profile")
+    src = src[:src.index("document.addEventListener")]
+    src = src.replace('function paintProfile(force){\n  const el = $("#profile");\n  if (!el) return;',
                       "function paintProfileHTML(){")
     src = src.replace("  if (!P.data && !P.loading && !P.err) profLoad();\n", "")
     src = src.replace("  if (force) el._h = null;\n  setHTML(el, html);\n}", "  return html;\n}")
@@ -411,15 +408,16 @@ def profile_source() -> str:
 
 
 def rule_rows() -> str:
-    js = "\n".join(re.findall(r"<script[^>]*>(.*?)</script>", PAGE.read_text(), re.S))
-    i = js.index("const RULE_ROWS = [")
-    return js[js.index("[", i):js.index("];", i) + 1]
+    src = module("desk")
+    i = src.index("const RULE_ROWS = [")
+    return src[src.index("[", i):src.index("];", i) + 1]
 
 
 def render_profile(data, tmp_path) -> str:
     src = (PROF_HARNESS.replace("__PROF__", profile_source())
                        .replace("__RULES__", rule_rows())
-                       .replace("__DATA__", json.dumps(data)))
+                       .replace("__DATA__", json.dumps(data))
+                       .replace("__UTILSRC__", module("util")))
     f = tmp_path / "prof.js"
     f.write_text(src)
     r = subprocess.run(["node", str(f)], capture_output=True, text=True)
@@ -518,11 +516,10 @@ console.log(JSON.stringify(out));
 
 
 def hash_source() -> str:
-    js = "\n".join(re.findall(r"<script[^>]*>(.*?)</script>", PAGE.read_text(), re.S))
-    w = js.index("function writeHash(){")
-    r = js.index("function readHash(){")
-    end = js.index("\n}", r) + 2
-    return js[w:js.index("\n}", w) + 2] + "\n" + js[r:end]
+    src = module("app")
+    w = src.index("function writeHash(){")
+    r = src.index("function readHash(){")
+    return src[w:src.index("\n}", w) + 2] + "\n" + src[r:src.index("\n}", r) + 2]
 
 
 def test_every_view_survives_a_reload(tmp_path):
@@ -595,7 +592,7 @@ def test_describe_opens_with_the_three_cards_then_the_grid(payloads, tmp_path):
 def test_the_nav_is_the_four_the_design_has():
     """Signals and Ideas are gone. The old three-column screen and the ideas tab were the
     architecture this replaces, so leaving them in the rail left two products in one page."""
-    html = PAGE.read_text()
+    html = PAGE.read_text() + "".join(f.read_text() for f in sorted(STATIC.glob("*.js")))
     views = sorted(set(re.findall(r'data-view="([a-z]+)"', html)))
     assert views == ["desk", "library", "profile", "trading"]
     assert 'id="v-active"' not in html and 'id="v-ideas"' not in html
@@ -604,8 +601,8 @@ def test_the_nav_is_the_four_the_design_has():
 
 def test_the_library_holds_all_three_kinds_to_build_from():
     """The repository's own ideas are a third kind of ingredient, not a tab of their own."""
-    html = PAGE.read_text()
-    assert '["indicators", "Indicators"], ["concepts", "Concepts"], ["ideas", "Ideas"]' in html
+    assert ('["indicators", "Indicators"], ["concepts", "Concepts"], ["ideas", "Ideas"]'
+            in (STATIC / "library.js").read_text())
 
 
 # ----------------------------------------------------------------- the page actually runs
@@ -629,7 +626,7 @@ def test_the_page_boots_and_paints_the_desk(payloads, tmp_path):
     (api / "state.json").write_text(json.dumps({
         "server_time": 0, "ws": {"connected": True, "streams": []}, "active": [],
         "deployments": payloads["deps"], "signal_log": [], "trading": payloads["state"]["trading"]}))
-    boot = Path(__file__).resolve().parent / "support" / "boot.js"
+    boot = Path(__file__).resolve().parent / "support" / "boot.mjs"
     r = subprocess.run(["node", str(boot), str(PAGE), str(api)], capture_output=True, text=True)
     out = r.stdout + r.stderr
     assert "THREW" not in out, f"the page threw while painting:\n{out}"
@@ -640,15 +637,14 @@ def test_nothing_in_a_scrolling_pane_is_allowed_to_shrink():
     """The panes are flex columns inside a viewport-bounded main. Without this the four-step
     strip collapses to a line on any step tall enough to overflow -- it is the most
     compressible thing on the page, so it goes first, and only on the tall steps."""
-    css = PAGE.read_text()
-    assert "#desk > *,#library > *,#profile > *{flex:0 0 auto}" in css
+    assert "#desk > *,#library > *,#profile > *{flex:0 0 auto}" in PAGE.read_text()
 
 
 def test_the_repositorys_ideas_are_fetched_at_startup():
     """The Ideas view used to ask for them and it is gone. Without this the Desk counts
     zero ideas and the Library's Ideas segment is empty, with no error anywhere."""
-    html = PAGE.read_text()
-    assert re.search(r"^loadIdeas\(\);", html, re.M), "nothing calls loadIdeas()"
+    assert re.search(r"^loadIdeas\(\);", (STATIC / "app.js").read_text(), re.M), \
+        "nothing calls loadIdeas()"
 
 
 def test_a_count_that_has_not_arrived_is_not_shown_as_zero(payloads, tmp_path):

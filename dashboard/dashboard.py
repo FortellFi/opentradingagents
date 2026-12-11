@@ -29,6 +29,7 @@ from . import (ai_filter, backtest, data, deployments, library, paper, signals, 
 from .wsclient import WebSocket
 
 HTML = Path(__file__).with_name("dashboard.html")
+STATIC = Path(__file__).with_name("static")
 #: App icon: a candle with its wick, which is what the whole thing watches.
 ICON = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
         '<rect width="64" height="64" rx="14" fill="#0b0b0c"/>'
@@ -766,6 +767,16 @@ class _Handler(BaseHTTPRequestHandler):
                 "icons": [{"src": "/icon.svg", "sizes": "any", "type": "image/svg+xml",
                            "purpose": "any maskable"}],
             }).encode(), "application/manifest+json")
+        elif u.path.startswith("/static/"):
+            # The page is ES modules now, served from dashboard/static. No build step: the
+            # browser does the importing, so a missing symbol is a named error in the
+            # console instead of a dead frame.
+            name = u.path[len("/static/"):]
+            f = STATIC / name
+            if not name or "/" in name or ".." in name or not f.is_file():
+                return self._json(404, {"error": "not found"})
+            types = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8"}
+            self._bytes(200, f.read_bytes(), types.get(f.suffix, "application/octet-stream"))
         elif u.path == "/icon.svg":
             self._bytes(200, ICON.encode(), "image/svg+xml")
         elif u.path == "/api/state":
