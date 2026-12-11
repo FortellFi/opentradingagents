@@ -35,16 +35,7 @@ def test_each_module_parses(mod):
 def test_every_import_resolves_to_something_the_other_module_exports():
     """The reason for the split. A name that is not exported is an error at load, naming the
     symbol and the file -- not a dead frame with nothing in the log."""
-    exports = {}
-    for m in MODULES:
-        src = m.read_text()
-        names = set()
-        for decl in re.findall(r"^export (?:async function|function|class)\s+([A-Za-z_$][\w$]*)", src, re.M):
-            names.add(decl)
-        # "export const a = 1, b = 2;" declares both
-        for line in re.findall(r"^export (?:const|let|var)\s+(.*)$", src, re.M):
-            names.update(re.findall(r"(?:^|,)\s*([A-Za-z_$][\w$]*)\s*=", line))
-        exports[m.name] = names
+    exports = _exports()
     problems = []
     for m in MODULES:
         for names, target in re.findall(r'^import \{([^}]*)\} from "\./([\w.]+)";', m.read_text(), re.M):
@@ -52,6 +43,61 @@ def test_every_import_resolves_to_something_the_other_module_exports():
                 if name not in exports.get(target, set()):
                     problems.append(f"{m.name} imports {name} from {target}, which does not export it")
     assert not problems, "\n".join(problems)
+
+
+def _exports():
+    out = {}
+    for m in MODULES:
+        src = m.read_text()
+        names = set(re.findall(r"^export (?:async function|function|class)\s+([A-Za-z_$][\w$]*)", src, re.M))
+        # "export const a = 1, b = 2;" declares both
+        for line in re.findall(r"^export (?:const|let|var)\s+(.*)$", src, re.M):
+            names.update(re.findall(r"(?:^|,)\s*([A-Za-z_$][\w$]*)\s*=", line))
+        out[m.name] = names
+    return out
+
+
+def _code_only(src: str) -> str:
+    """Drop comments, so a name mentioned in prose does not count as a use. Strings stay:
+    the bug this guards against was a call inside a template literal's ${...}."""
+    src = re.sub(r"/\*.*?\*/", " ", src, flags=re.S)
+    return re.sub(r"(^|[^:\\])//[^\n]*", r"\1", src, flags=re.M)
+
+
+def test_every_shared_name_a_module_uses_is_imported_there():
+    """Splitting one script into modules left three helpers used where they were no longer
+    in scope: actCls in the signal feed and the activity table, esc and cls in state.js.
+    Each is a ReferenceError at render time. The first blanked the whole Desk as soon as
+    any signal had been logged; the second blanked Connections -> Overview. Nothing in the
+    suite saw it, because the render harness inlines every module into one scope.
+
+    So: a name another module exports, used here, must be imported or declared here."""
+    exports = _exports()
+    owner = {}
+    for mod, names in exports.items():
+        for name in names:
+            owner.setdefault(name, mod)
+    problems = []
+    for m in MODULES:
+        src = m.read_text()
+        imported = set()
+        for names in re.findall(r"^import \{([^}]*)\} from", src, re.M):
+            imported.update(n.strip().split(" as ")[-1] for n in names.split(",") if n.strip())
+        local = set(re.findall(r"\b(?:const|let|var|function|class)\s+([A-Za-z_$][\w$]*)", src))
+        # parameters, so a callback argument that shadows an export is not reported
+        for params in re.findall(r"\(([^()]*)\)\s*=>|function\s*[\w$]*\s*\(([^()]*)\)", src):
+            for p in ",".join(params).split(","):
+                p = p.strip().split("=")[0].strip().lstrip(".")
+                if re.fullmatch(r"[A-Za-z_$][\w$]*", p):
+                    local.add(p)
+        local.update(re.findall(r"(?<![\w$.])([A-Za-z_$][\w$]*)\s*=>", src))
+        code = re.sub(r"^import .*$", "", _code_only(src), flags=re.M)
+        for name, mod in owner.items():
+            if mod == m.name or name in imported or name in local or name in exports[m.name]:
+                continue
+            if re.search(rf"(?<![\w$.]){re.escape(name)}\s*\(", code):
+                problems.append(f"{m.name} calls {name}() but does not import it from {mod}")
+    assert not problems, "\n".join(sorted(problems))
 
 
 def test_nothing_imports_a_module_that_is_not_there():

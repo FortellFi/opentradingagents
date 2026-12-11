@@ -1,6 +1,6 @@
 /** The signal feed, and the per-tick updates that do not re-render. */
 import {$, DASH, cls, esc, fmtPct, isNum} from "./util.js";
-import {S, actWord, active, byId, fmtClock, fmtDT, fmtFeedTime, fmtP, idOf, now, p2, sigKey, sigLog, upnl} from "./state.js";
+import {S, actCls, actWord, active, byId, fmtClock, fmtDT, fmtFeedTime, fmtP, idOf, now, p2, sigKey, sigLog, upnl} from "./state.js";
 import {aiNoteHTML, paintExpiry} from "./trading.js";
 
 /* ── active: watchlist ──────────────────── */
