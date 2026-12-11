@@ -93,4 +93,31 @@ def test_the_library_is_not_a_list_of_strategies():
     written around it, and calling it a strategy would fill the Backtest step with rows that
     cannot be tested."""
     assert "strategies" not in library.KINDS
-    assert library.KINDS == ("indicators", "concepts")
+    assert library.KINDS == ("indicators", "concepts", "repos")
+
+
+def test_the_repos_are_this_repositorys_own_list():
+    """Not scraped and not a licence question: a name, a link and a sentence about somebody
+    else's public project. Every one is somewhere a reader might actually want to go."""
+    rows = library.search(kind="repos", limit=100)["items"]
+    assert len(rows) >= 12
+    for r in rows:
+        assert r["url"].startswith("https://github.com/")
+        assert r["owner"] and r["name"] and r["says"] and r["why"]
+        assert r["language"] and r["licence"]
+        assert r["family"] in library.REPO_TAGS
+
+
+def test_repos_are_grouped_by_what_they_are_for():
+    """"Useful" is not a reason to click. Somebody is looking for an engine, or data, or a
+    method, or an agent."""
+    tags = {t["family"]: t["count"] for t in library.repo_tags()}
+    assert set(tags) == set(library.REPO_TAGS)
+    assert all(n > 0 for n in tags.values())
+    assert sum(tags.values()) == library.summary()["repos"]
+
+
+def test_a_repo_can_be_searched_by_what_it_is_written_in():
+    assert library.search(kind="repos", q="rust")["total"] >= 1
+    assert library.search(kind="repos", q="freqtrade")["total"] == 1
+    assert library.search(kind="repos", q="zzzznothing")["total"] == 0

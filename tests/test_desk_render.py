@@ -717,3 +717,18 @@ def test_the_desk_and_the_library_use_the_width_they_are_given():
         rule = re.search(re.escape(pane) + r"\{([^}]*)\}", css).group(1)
         assert "max-width" not in rule, f"{pane} is capped: {rule}"
     assert "max-width:720px" in re.search(r"#profile\{([^}]*)\}", css).group(1)
+
+
+def test_a_repo_card_says_what_it_is_and_why_it_is_here(lib_payloads, tmp_path):
+    """Two sentences, because a link and a name is a bookmark: what the project is, and
+    what it is worth to somebody building a strategy in this tool."""
+    from dashboard import library
+    state = {**lib_payloads["state"], "kind": "repos",
+             "data": library.search(kind="repos", limit=6)}
+    grid = render_library(state, lib_payloads["item"], tmp_path)["grid"]
+    assert 'class="repocard"' in grid
+    assert 'class="reposays"' in grid and 'class="repowhy"' in grid
+    assert 'href="https://github.com/' in grid
+    assert 'rel="noopener noreferrer"' in grid         # a link out, opened safely
+    assert 'class="addbtn"' in grid                    # and the sentence to hand Claude
+    assert "Repos" in grid                             # the fourth segment

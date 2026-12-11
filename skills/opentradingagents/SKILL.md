@@ -181,7 +181,14 @@ $CLI library --families                       # what is in there
 $CLI library --q "mean reversion" --limit 10  # search names, descriptions and concepts
 $CLI library --kind concepts --q "value area"
 $CLI library --kind concepts --slug value-area   # the full article: what it is, how to compute it
+$CLI library --kind repos                     # open-source projects worth knowing about
 ```
+
+**Repos** are other people's projects, grouped by what they are for: agents, engines, data,
+research. Read one when the user asks something this tool does not answer - how a serious
+engine models fills, how to size a position, whether an edge survives its parameters. Say
+what you took from it; do not copy code into a strategy without saying where it came from
+and under what licence.
 
 Default order is how many people actually put the indicator on a chart, so the first page is
 the useful page. 106 of them have never been used by anyone; search reaches the tail if you
