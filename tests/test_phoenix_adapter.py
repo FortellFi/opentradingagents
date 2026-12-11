@@ -32,7 +32,22 @@ STOPS = "FdD7wW6jHakv7iPvZrhFYP2Y9CPeT4CafeYPVNY6nrSA"       # ["stoploss", CHIL
 CONDS = "FLDqzqwTcBU15bf4V48XZNfww9HKSM1RV8xEYEyqmE1d"       # ["conditional_orders", CHILD]
 LOG, CONFIG = "GdxfTLSsdSY37G6fZoYtdGDSfgFnbT2EmRpuePZxWShS", "2zskx2iyCvb6Stg7RBZkt1f6MrF4dpYtMG3yMvKwqtUZ"
 SYSTEM = "11111111111111111111111111111111"
-PERP, GTI, ATB = (px.b58encode(bytes([i]) * 32) for i in (10, 11, 12))
+PERP = px.b58encode(bytes([10]) * 32)
+GTI = "HCrPXLByGqRh2szQi3gj7oRdRVBNi1gccAyn4CQCT3HK"           # ["global_trader_index", 0u16]
+GTI1 = "4UswZSTcY6CGu6tTLFzjG95CZqm2hp39US22uViiW5ob"          # ["global_trader_index", 1u16]
+ATB = "2U32rSzzrQS3eVmGHsnbw5kcqKF3wQXpHGd3hMq5YJok"           # ["active_trader_buffer", 0u16]
+
+
+def orderbook_header(symbol=b"SOL", asset=ASSET, decimals=2):
+    """The first 56 bytes of a Phoenix orderbook account (Rise SDK orderbook/header.rs)."""
+    import hashlib
+    return (hashlib.sha256(b"account:orderbook").digest()[:8] + bytes([0, decimals & 0xFF]) + bytes(22)
+            + asset.to_bytes(4, "little") + bytes(4) + symbol.ljust(16, b"\0"))
+
+
+def global_config(perp=PERP):
+    import hashlib
+    return hashlib.sha256(b"account:global_configuration").digest()[:8] + bytes(352) + px.b58decode(perp)
 SOL = {"symbol": "SOL", "marketStatus": "active", "tickSize": 100, "baseLotsDecimals": 2,
        "takerFee": 0.00035, "leverageTiers": [{"maxLeverage": 25.0}], "metadata": {"assetClass": "crypto"},
        "assetId": ASSET, "marketPubkey": MARKET_ACCT, "splinePubkey": SPLINE}
@@ -68,7 +83,7 @@ def _ix(name, keys, args=b""):
 
 
 ME = _a(TRADER, signer=True)
-ARENAS = [_a(PERP, writable=True), _a(GTI, writable=True), _a(ATB, writable=True)]
+ARENAS = [_a(PERP, writable=True), _a(GTI, writable=True), _a(GTI1, writable=True), _a(ATB, writable=True)]
 
 
 def register(sub=1):
@@ -203,6 +218,7 @@ class Venue:
         self.sol = 1_000_000_000
         self.tamper = None       # (instructions, path) -> what a compromised API would send instead
         self.style = "legacy"    # the entry's stop as place_stop_loss legs, or "conditional"
+        self.chain = {CONFIG: global_config(), MARKET_ACCT: orderbook_header()}   # Phoenix accounts on Solana
 
     # -------------------------------------------------- Phoenix API
     def api(self, method, path, params=None, body=None):
@@ -243,6 +259,12 @@ class Venue:
             return 50
         if method == "getBalance":
             return {"value": self.sol}
+        if method == "getAccountInfo":
+            data = self.chain.get(params[0])
+            cut = params[1]["dataSlice"]
+            return {"value": None if data is None else {
+                "owner": PROGRAM, "data": [base64.b64encode(data[cut["offset"]:cut["offset"] + cut["length"]]).decode(),
+                                           "base64"]}}
         raise AssertionError(method)
 
     def _iso(self):
@@ -744,7 +766,7 @@ ENTRY_TAMPERS = {
                                             "not one of your isolated"),
     "another of your accounts": (_edit("place_market_order", _key(4, CHILD2)), "not your subaccount 1"),
     "trader key as the account": (_edit("place_market_order", _key(4, TRADER, signer=True)), "signature"),
-    "extra signer": (_edit("place_market_order", _extra_signer_slot), "signature in a place"),
+    "extra signer": (_edit("place_market_order", _extra_signer_slot), "does not belong|signature in a place"),
     "extra order": (lambda ixs, p: ixs + [order(0, 10020, 50)], "more times"),
     "reduce-only entry": (_edit("place_market_order", lambda ix: ix["data"].__setitem__(ORDER_FLAGS, 128)),
                           "reduce-only"),
@@ -814,7 +836,7 @@ CLOSE_TAMPERS = {
     "trader account": (_edit("place_market_order", _key(4, CHILD2)), "not your subaccount 1"),
     "not reduce-only": (_edit("place_market_order", lambda ix: ix["data"].__setitem__(ORDER_FLAGS, 0)),
                         "not reduce-only"),
-    "extra signer": (_edit("place_market_order", _extra_signer_slot), "signature in a place"),
+    "extra signer": (_edit("place_market_order", _extra_signer_slot), "does not belong|signature in a place"),
     "extra order": (lambda ixs, p: ixs + [order(1, 9500, 50, reduce_only=True)], "more times"),
     "collateral moved in": (_add(lambda: transfer(1)), "at most 0"),
     "a stop added": (_add(lambda: stop(9000, 8500, 1, 1)), "did not ask"),
@@ -839,7 +861,7 @@ STOP_TAMPERS = {
     "size": (_poke(STOP_SIZE, u64(10)), "whole position"),
     "market": (_key(-5, OTHER_MARKET), "SOL market"),
     "trader account": (_key(4, STRANGER), "not your subaccount 1"),
-    "extra signer": (_extra_signer_slot, "signature in a place"),
+    "extra signer": (_extra_signer_slot, "does not belong|signature in a place"),
 }
 
 
@@ -986,3 +1008,102 @@ def test_an_instruction_kind_without_a_checked_layout_is_never_signed():
     with pytest.raises(px._Bad):
         px.decode(px.discriminator("transfer_spot_from_child_to_parent"))
     assert "transfer_spot_from_child_to_parent" not in px.ACTIONS["entry"][0]
+
+
+# ---------------------------------------------------------------- review follow-up: exact layouts
+
+def _insert(at, pubkey):
+    def fn(ix):
+        ix["keys"].insert(at, _a(pubkey, writable=True))
+    return fn
+
+
+MIDDLE_TAMPERS = {
+    "order, account slipped among the arenas": ("place_market_order", _insert(7, STRANGER)),
+    "order, account slipped before the market": ("place_market_order", _insert(-2, STRANGER)),
+    "order, an arena listed twice": ("place_market_order", _insert(6, GTI)),
+    "order, arenas out of order": ("place_market_order", _insert(-2, GTI)),
+    "order, another perp asset map": ("place_market_order", _key(5, STRANGER)),
+    "stop, account slipped among the arenas": ("place_stop_loss", _insert(8, STRANGER)),
+    "stop, account slipped before the market": ("place_stop_loss", _insert(-5, STRANGER)),
+    "transfer, a trailing permission account": ("transfer_collateral", lambda ix: ix["keys"].append(_a(STRANGER))),
+    "sync, a trailing account": ("sync_parent_to_child", lambda ix: ix["keys"].append(_a(STRANGER))),
+    "sweep, account slipped among the arenas": ("transfer_collateral_child_to_parent", _insert(8, STRANGER)),
+}
+
+
+@pytest.mark.parametrize("case", sorted(MIDDLE_TAMPERS))
+def test_an_account_the_layout_does_not_name_is_never_signed(ad, venue, case):
+    name, fn = MIDDLE_TAMPERS[case]
+    _refused(ad, venue, _edit(name, fn), "does not belong|out of their layout|perp asset map|accounts, not the")
+
+
+def test_a_conditional_stop_with_an_account_slipped_in_is_never_signed(ad, venue):
+    venue.style = "conditional"
+    _refused(ad, venue, _edit("place_position_conditional_order", _insert(7, STRANGER)), "does not belong")
+
+
+# ---------------------------------------------------------------- review follow-up: the market, from Solana
+
+MARKET_CASES = [
+    ("another symbol", orderbook_header(symbol=b"ETH"), "disagree"),
+    ("another asset id", orderbook_header(asset=9), "disagree"),
+    ("another lot size", orderbook_header(decimals=4), "disagree"),
+    ("not an orderbook", global_config(), "not show"),
+    ("no such account", None, "not show"),
+]
+
+
+@pytest.mark.parametrize("case,account,match", MARKET_CASES, ids=[c[0] for c in MARKET_CASES])
+def test_a_market_solana_does_not_confirm_is_never_traded(ad, venue, case, account, match):
+    venue.chain[MARKET_ACCT] = account
+    _refused(ad, venue, lambda ixs, p: ixs, match)
+
+
+def test_the_perp_asset_map_comes_from_solana_not_the_api(ad, venue):
+    venue.chain[px.GLOBAL_CONFIG] = global_config(perp=STRANGER)       # Solana names another map
+    _refused(ad, venue, lambda ixs, p: ixs, "perp asset map")
+
+
+# ---------------------------------------------------------------- review follow-up: the entry's subaccount
+
+def _sub1(**extra):
+    return {"subaccountIndex": 1, "positions": [], "triggers": [],
+            "margin": {"portfolioValue": _money(5.0)}, **extra}
+
+
+@pytest.mark.parametrize("case,sub", [
+    ("a position in another market", _sub1(positions=[{"symbol": "ETH", "basePositionLots": "-3"}])),
+    ("a stop left in another market", _sub1(triggers=[{"symbol": "ETH", "stopLossTriggers": [
+        {"status": "active", "stopLossId": "4", "trigger": {"side": "bid"}}]}])),
+    ("a conditional order left", _sub1(triggers=[{"symbol": "BTC", "conditionalTakeProfitTriggers": [
+        {"status": "active", "conditionalTakeProfitId": "2", "trigger": {"side": "ask"}}]}])),
+])
+def test_an_entry_into_a_subaccount_already_in_use_is_never_signed(ad, venue, case, sub):
+    venue.subs.append(sub)              # Phoenix's builder still picks subaccount 1 for the new position
+    _refused(ad, venue, lambda ixs, p: ixs, "subaccount 1, which already holds")
+
+
+def test_an_entry_may_reuse_an_empty_subaccount_but_not_register_it_again(ad, venue):
+    venue.subs.append(_sub1(triggers=[{"symbol": "ETH", "stopLossTriggers": [
+        {"status": "cancelled", "stopLossId": "4", "trigger": {"side": "bid"}}]}]))
+    _refused(ad, venue, lambda ixs, p: ixs, "already exists")          # register_trader for subaccount 1
+    venue.subs = [_cross(), _sub1()]
+    venue.tamper = lambda ixs, p: [ix for ix in ixs
+                                   if bytes(ix["data"][:8]) != px.discriminator("register_trader")]
+    venue.subs[1]["positions"] = []
+    r = ad.open("SOL", "long", 0.5, 95.0, None, 1, "isolated")
+    assert r["qty"] == pytest.approx(0.5) and len(venue.sent) == 1
+
+
+def test_an_entry_is_not_built_when_the_account_cannot_be_read(ad, venue):
+    api = venue.api
+
+    def down(method, path, params=None, body=None):
+        if path.startswith("/v1/trader/state/"):
+            raise AdapterError("Phoenix /v1/trader/state failed: timed out")
+        return api(method, path, params, body)
+    ad._api = down
+    with pytest.raises(AdapterError, match="timed out"):
+        ad.open("SOL", "long", 0.5, 95.0, None, 1, "isolated")
+    assert venue.built == [] and venue.sent == []
