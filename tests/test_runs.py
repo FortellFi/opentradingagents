@@ -128,6 +128,15 @@ def test_editing_a_rule_from_the_page_redecides_every_strategy(api):
     assert state.load_config()["rules"]["trades_min"] == 20
 
 
+def test_choosing_the_shipped_rules_is_still_a_choice():
+    """Onboarding offers "use the defaults". Taking it is an answer: the Desk must not go on
+    calling them "still the shipped numbers", and an agent must not ask again."""
+    assert state.rules_are_default() is True
+    state.answer("rules", dict(state.DEFAULT_CONFIG["rules"]))
+    assert state.load_config()["rules"] == state.DEFAULT_CONFIG["rules"]
+    assert state.rules_are_default() is False
+
+
 def test_an_unknown_rule_is_refused(api):
     status, out = api("/api/rules", {"rules": {"make_me_rich": 1}})
     assert status == 400

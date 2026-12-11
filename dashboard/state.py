@@ -108,16 +108,29 @@ def init_config(force: bool = False) -> Path:
     return p
 
 
+def _answered_any(prefix: str) -> bool:
+    """Whether an onboarding question that writes under ``prefix`` was answered. Someone
+    who picks exactly the shipped number has still decided; see ``_mark_answered``."""
+    done = set(read_json("profile.json", {}).get("answered", []))
+    return any(q["key"] in done and q["writes"].startswith(prefix) for q in ONBOARDING)
+
+
 def limits_are_default() -> bool:
-    """True while every hard limit is still the number this shipped with. A default is not
-    a decision: an agent that sees this should ask before anything trades."""
+    """True while every hard limit is still the number this shipped with and nobody was
+    asked. A default is not a decision: an agent that sees this should ask before anything
+    trades."""
+    if _answered_any("config:limits."):
+        return False
     lim = load_config()["limits"]
     return all(lim.get(k) == v for k, v in DEFAULT_CONFIG["limits"].items())
 
 
 def rules_are_default() -> bool:
     """True while nobody has chosen what "good enough to forward-test" means. Same reasoning
-    as the limits: a shipped number is not the user's judgement."""
+    as the limits: a shipped number is not the user's judgement -- but a user who was asked
+    and chose the shipped numbers has made one."""
+    if _answered_any("config:rules"):
+        return False
     r = load_config()["rules"]
     return all(r.get(k) == v for k, v in DEFAULT_CONFIG["rules"].items())
 
