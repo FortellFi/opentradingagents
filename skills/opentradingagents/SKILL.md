@@ -34,9 +34,19 @@ Data, settings and history are kept in `~/.opentradingagents`.
 
 ## How it works
 
-- **Active**: the strategy x market pairs the user switched on. Only these are watched,
-  live, over one Binance WebSocket connection. A signal is computed the moment a candle
-  closes (1m or 1d alike) and appears on the dashboard within about a second.
+- **The four steps**: every strategy is on exactly one of **Describe -> Backtest -> Paper ->
+  Live**. `$CLI stages` says which. Describe is an idea with no code; Backtest has tried it
+  against past data; Paper is forward-testing it on today's real prices with pretend money;
+  Live is trading real money on a venue the user switched on.
+- **Paper is also the watch.** Sending a strategy to paper is what starts it being watched:
+  it is streamed live over one Binance WebSocket connection and a signal is computed the
+  moment a candle closes (1m or 1d alike), on the dashboard within about a second. There is
+  no separate "activate" - watching a strategy and running it on pretend money are the same
+  thing, so there is one act, not two.
+- **Paper never stops.** Going live adds a second track and leaves paper running underneath
+  as a permanent control. That comparison is the point: live behind paper means the venue is
+  expensive, both behind the backtest means the edge is fading. The only way out of a
+  strategy is to discard it.
 
 ## "Show me the dashboard" / first use
 
@@ -48,8 +58,8 @@ $CLI dashboard --open
 
 If it is already running, the same command just opens it in the browser
 (http://127.0.0.1:8765). The dashboard shows what is being watched and what is being traded - it is not a catalog.
-Choosing an idea happens here, in the chat: read `$CLI list`, say what fits, and activate
-it yourself. A card appears within a couple of seconds.
+Choosing an idea happens here, in the chat: read `$CLI list`, say what fits, and send it to
+paper yourself. A card appears within a couple of seconds.
 
 ## Onboarding: ask once, remember, then set them up
 
@@ -166,8 +176,8 @@ Then `$CLI validate <name>`, backtest it **with costs on**, and report the numbe
 rather than the one in the file.
 
 **"You choose and set it up."** They have delegated, so do not hand the decision back as a
-menu. Pick one, build it if it needs building, backtest it with costs on, activate it, and
-answer in about three lines: what you picked, what it does in one sentence, and what the
+menu. Pick one, build it if it needs building, backtest it with costs on, send it to paper,
+and answer in about three lines: what you picked, what it does in one sentence, and what the
 backtest said with fees. Then stop.
 
 - **Say when an idea is not worth running.** If you tried another and it came out poor,
@@ -187,7 +197,7 @@ backtest said with fees. Then stop.
 card, its own simulated position and its own signals:
 
 ```
-for s in BTCUSDT ETHUSDT SOLUSDT; do $CLI activate <name> --symbol $s; done
+for s in BTCUSDT ETHUSDT SOLUSDT; do $CLI promote <name> --symbol $s --to paper; done
 ```
 
 Say plainly that three markets at one risk setting is three times the risk, not one trade
@@ -232,13 +242,29 @@ blocker and ask, especially against a small account where those are larger than 
 Risk appetite is not a property of a strategy and not a property of this tool. It is a
 property of the person, and it is asked, never assumed.
 
-## "Watch / activate X on BTC" and "stop watching X"
+## "Watch X on BTC" / "run X on BTC" and "stop X"
+
+Watching is paper, so there is one command for both:
 
 ```
-$CLI activate <strategy> --symbol BTCUSDT
-$CLI deactivate <strategy> --symbol BTCUSDT
-$CLI active                      # what is being watched
+$CLI promote <strategy> --symbol BTCUSDT --to paper   # start watching and forward-testing
+$CLI paper                                            # what every forward test has done
+$CLI stages                                           # which step each strategy is on
+$CLI discard <strategy> --symbol BTCUSDT              # the only way out
 ```
+
+**Three different things a user can mean by "stop", and they are not the same.** Say which
+one you are about to do:
+
+- **"stop trading it"** - `$CLI trade <strategy> --symbol X --mode off`. It keeps watching
+  and deciding and opens nothing new, and a position it already holds is still closed when
+  the strategy decides to exit. Stopping trading is not abandoning a trade.
+- **"stop running it"** - `$CLI discard`. The card goes. A real position it holds is left to
+  its stop-loss at the exchange, because nothing is deciding for it any more.
+- **"stop everything"** - `$CLI kill`. Closes every position at once. An emergency stop.
+
+`activate` and `deactivate` still work as the old names for the first and second of these,
+but say what you are doing in the user's words, not in either spelling.
 
 Any Binance spot symbol works (BTCUSDT, ETHUSDT, SOLUSDT, BNBUSDT ...). A running
 dashboard picks up the change within a couple of seconds; no restart needed.
@@ -251,7 +277,7 @@ $CLI scan            # evaluates every ACTIVE pair now: state, signal, open trad
 
 Summarise: which strategy, which market, long/short/exit, price, stop, target, and the
 reason in one line each. If nothing fired, say so and mention what is currently in a trade.
-If nothing is active, offer to activate something.
+If nothing is running, offer to put something on paper - it costs nothing.
 
 ## "Which strategies work?" / "Tell me about X"
 

@@ -19,6 +19,20 @@ and the three tracks together say something no single one can:
 
 Those need different fixes, and nothing can tell them apart without a paper run continuing
 alongside. So there is no "stop paper": the way out of a strategy is to discard it.
+
+**This file is the only record of what is being watched.** A paper deployment IS the watch:
+there is no separate active set, because switching a strategy on to watch it and running it
+on pretend money were always the same act described twice. ``watched()`` projects these rows
+into what the live loop reads.
+
+Three different things a user means by "stop", kept distinct because they are:
+
+* **off** -- stop opening trades. The strategy keeps watching and deciding, and a position
+  it already holds is still closed when it decides to exit. The live deployment stays, with
+  its venue, which is what lets that exit reach the exchange.
+* **discard** -- stop running this strategy at all. A real position it holds is left to its
+  stop-loss at the exchange, because nothing is deciding for it any more.
+* **the kill switch** -- close every position now. An emergency stop, not a pause.
 """
 import time
 from typing import Dict, List, Optional
@@ -27,6 +41,8 @@ from . import state
 
 FILE = "deployments.json"
 MODES = ("paper", "live")
+#: How a live deployment places orders. ``off`` keeps the venue but opens nothing new.
+APPROVALS = ("off", "ask", "auto")
 
 
 def load() -> List[Dict]:
@@ -50,10 +66,9 @@ def send_to_paper(strategy: str, symbol: str) -> Dict:
     """Start forward-testing on live prices with pretend money. Nothing to connect, nothing
     at risk, so this asks the user for nothing.
 
-    This is also what starts the strategy being watched: a paper deployment nobody is
-    watching computes no signals, so it would be a deployment in name only. Watching and
-    papering are the same act, which is why ``activate`` is being folded into this."""
-    from . import dashboard as dash, spec
+    This is also what starts the strategy being watched: watching a strategy and running it
+    on pretend money are the same act, so there is nothing else to switch on."""
+    from . import spec
     s = spec.get(strategy)                      # validates the name
     if not s.built:
         raise ValueError(f"{strategy} is an idea with no code yet, so there is nothing to run. "
@@ -67,7 +82,6 @@ def send_to_paper(strategy: str, symbol: str) -> Dict:
     entry = {**want, "since": int(time.time())}
     items.append(entry)
     _save(items)
-    dash.activate(strategy, symbol)
     state.journal("deployment", event_kind="paper", strategy=strategy, symbol=symbol)
     return entry
 
@@ -78,10 +92,10 @@ def go_live(strategy: str, symbol: str, venue: str, account: Optional[str] = Non
 
     Every gate here already guards the trading engine; they are repeated at this door so a
     strategy cannot reach a venue through it that it could not reach through the engine."""
-    from . import dashboard as dash, trader
+    from . import trader
     symbol = symbol.upper()
-    if approval not in trader.MODES or approval == "off":
-        raise ValueError(f"approval must be one of: {', '.join(m for m in trader.MODES if m != 'off')}")
+    if approval not in ("ask", "auto"):
+        raise ValueError("approval must be one of: ask, auto")
     if not for_strategy(strategy, symbol):
         raise ValueError(f"{strategy} has not been forward-tested on {symbol} yet. Send it to paper "
                          f"first and let it run; real money is not the place to find out.")
@@ -99,12 +113,9 @@ def go_live(strategy: str, symbol: str, venue: str, account: Optional[str] = Non
     if found:
         found["approval"] = approval
     else:
-        found = {**want, "approval": approval, "since": int(time.time())}
+        found = {**want, "approval": approval, "ai_filter": False, "since": int(time.time())}
         items.append(found)
     _save(items)
-    # The engine still reads its orders from the active set, so the door and the mechanism
-    # stay in step. Collapsing the two is the next change, not this one.
-    dash.set_trade_settings(strategy, symbol, venue, approval, source="promote")
     state.journal("deployment", event_kind="live", strategy=strategy, symbol=symbol,
                   venue=venue, account=account, approval=approval,
                   testnet=conns[venue].get("testnet"))
@@ -112,36 +123,54 @@ def go_live(strategy: str, symbol: str, venue: str, account: Optional[str] = Non
 
 
 def stop_live(strategy: str, symbol: str, venue: Optional[str] = None) -> List[Dict]:
-    """Stop trading real money. Paper carries on, because that is what makes the next live
-    run comparable to this one."""
-    from . import dashboard as dash
+    """Stop opening real trades. Paper carries on, because that is what makes the next live
+    run comparable to this one.
+
+    The deployment stays, switched off, rather than being deleted. Two reasons, and the
+    first is not cosmetic: a position this engine already opened must still be closed when
+    the strategy decides to exit, and the exit can only reach the exchange while the venue
+    is still on record. The second is that the user will probably switch it back on."""
     symbol = symbol.upper()
     items = load()
-    gone = [d for d in items if d["strategy"] == strategy and d["symbol"] == symbol
-            and d["mode"] == "live" and (venue is None or d["venue"] == venue)]
-    if not gone:
+    off = [d for d in items if d["strategy"] == strategy and d["symbol"] == symbol
+           and d["mode"] == "live" and d.get("approval") != "off"
+           and (venue is None or d["venue"] == venue)]
+    if not off:
         raise ValueError(f"{strategy} is not trading real money on {symbol}")
-    _save([d for d in items if d not in gone])
-    dash.set_trade_settings(strategy, symbol, None, "off", source="promote")
-    for d in gone:
+    for d in off:
+        d["approval"] = "off"
+    _save(items)
+    for d in off:
         state.journal("deployment", event_kind="stopped", strategy=strategy, symbol=symbol,
                       venue=d["venue"], account=d.get("account"))
-    return gone
+    return off
+
+
+def set_ai_filter(strategy: str, symbol: str, on: bool) -> List[Dict]:
+    """Have Claude review each entry signal before it is traded, per live deployment."""
+    from . import ai_filter
+    if on and not ai_filter.available():
+        raise ValueError("the AI filter needs Claude Code (the `claude` command) installed on this computer")
+    symbol = symbol.upper()
+    items = load()
+    live = [d for d in items if d["strategy"] == strategy and d["symbol"] == symbol and d["mode"] == "live"]
+    if not live:
+        raise ValueError(f"{strategy} is not set up to trade real money on {symbol}")
+    for d in live:
+        d["ai_filter"] = bool(on)
+    _save(items)
+    return live
 
 
 def discard(strategy: str, symbol: Optional[str] = None) -> List[Dict]:
     """The only way out. Paper has no stop of its own -- an idea that is not worth running is
     discarded, which says something, where a quietly paused one says nothing."""
-    from . import dashboard as dash
     items = load()
     gone = for_strategy(strategy, symbol)
     if not gone:
         raise ValueError(f"{strategy} is not running"
                          + (f" on {symbol.upper()}" if symbol else ""))
     _save([d for d in items if d not in gone])
-    for d in gone:
-        if d["mode"] == "live":
-            dash.set_trade_settings(strategy, d["symbol"], None, "off", source="promote")
     state.journal("deployment", event_kind="discarded", strategy=strategy,
                   symbol=symbol.upper() if symbol else None, count=len(gone))
     return gone
@@ -161,20 +190,13 @@ def stages() -> List[Dict]:
     runs: Dict[str, List[dict]] = {}
     for r in state.read_runs():
         runs.setdefault(r["strategy"], []).append(r)
-    live, paper = set(), set()
-    for d in load():
-        (live if d["mode"] == "live" else paper).add(d["strategy"])
+    # One definition of what step a strategy is on, taken from summary(), so a venue
+    # switched off cannot read as live here and as paper there.
+    running = {r["strategy"]: r["stage"] for r in summary()}
     out = []
     for name, path in sorted(spec.discover().items()):
         s = spec.load_strategy(path)
-        if name in live:
-            stage = "live"
-        elif name in paper:
-            stage = "paper"
-        elif name in runs:
-            stage = "backtest"
-        else:
-            stage = "describe"
+        stage = running.get(name) or ("backtest" if name in runs else "describe")
         mine = runs.get(name, [])
         latest = max(mine, key=lambda r: r["n"]) if mine else None
         out.append({
@@ -202,5 +224,34 @@ def summary() -> List[Dict]:
         else:
             row["live"].append(d)
     for row in out.values():
-        row["stage"] = "live" if row["live"] else ("paper" if row["paper"] else "describe")
+        trading = [d for d in row["live"] if d.get("approval") != "off"]
+        row["trading_on"] = [d["venue"] for d in trading]
+        # A venue switched off is still on record -- the strategy is not live there.
+        row["stage"] = "live" if trading else ("paper" if row["paper"] else "describe")
     return [out[k] for k in sorted(out)]
+
+
+def watched() -> List[Dict]:
+    """What the live loop watches, projected from the deployments.
+
+    Every paper deployment is one watched pair. A live deployment on the same pair supplies
+    where and how it trades. This is the shape the loop has always read, so collapsing the
+    active set into deployments changed nothing downstream of here.
+
+    ponytail: one venue per pair. Step 4 shows a toggle per exchange and the engine holds one
+    position per pair, so trading one strategy on two venues at once needs the engine to key
+    positions by venue first. The first venue still switched on wins; the rest stay on record.
+    """
+    out = []
+    for row in summary():
+        if not row["paper"]:
+            continue
+        live = ([d for d in row["live"] if d.get("approval") != "off"] or row["live"] or [None])[0]
+        out.append({
+            "strategy": row["strategy"], "symbol": row["symbol"],
+            "activated_at": row["paper"]["since"],
+            "trade": {"connection": live["venue"] if live else None,
+                      "mode": live.get("approval", "off") if live else "off",
+                      "ai_filter": bool(live.get("ai_filter")) if live else False},
+        })
+    return out

@@ -1,14 +1,14 @@
-"""Live dashboard: the user's ACTIVE strategies, watched in real time.
+"""Live dashboard: the strategies the user is running, watched in real time.
 
-* Library  - every strategy in the repo. Backtests are computed only when opened.
-* Active   - strategy x market pairs the user switched on (``~/.opentradingagents/active.json``).
-             Only these are watched, over one Binance WebSocket connection.
+What is watched comes from ``deployments`` -- a strategy on paper IS a strategy being
+watched, since running it on pretend money and watching it decide are the same act. Only
+those pairs are streamed, over one Binance WebSocket connection.
 
 On every candle update the page gets the live price; when a candle CLOSES the strategy's
 signal is computed immediately and new signals are logged and pushed to the page.
 
     opentradingagents dashboard [--open]          # http://127.0.0.1:8765
-    opentradingagents activate donchian-breakout --symbol BTCUSDT
+    opentradingagents promote donchian-breakout --symbol BTCUSDT --to paper
 """
 import json
 import ipaddress
@@ -36,78 +36,71 @@ ICON = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
         '</svg>')
 SIGNALS = "signals.jsonl"
 BACKTEST_FIELDS = ("metrics", "out_of_sample", "equity_curve", "trades", "bars", "from_ts", "to_ts")
-ACTIVE = "active.json"
 BARS = 1500
 WS_BASE = "wss://data-stream.binance.vision/stream?streams="
 _fetch_lock = threading.Lock()
 
 
-# ----------------------------------------------------------------- active set (shared with the CLI)
+# ----------------------------------------------------------------- the watched set
 
-def load_active() -> List[Dict]:
-    return state.read_json(ACTIVE, [])
-
-
-def _save_active(items: List[Dict]) -> None:
-    state.write_json(ACTIVE, items)
+def watched() -> List[Dict]:
+    """Every pair being watched, projected from the deployments. Derived, never stored, so
+    the loop and the deployments cannot disagree about what is running."""
+    return deployments.watched()
 
 
 def activate(strategy: str, symbol: str) -> Dict:
-    """Start watching a strategy live. An idea with no signal.py cannot be watched yet."""
-    s = spec.get(strategy)  # validates the name
-    if not s.built:
-        raise ValueError(f"{strategy} is an idea, not a strategy yet: it has no signal.py. "
-                         f"Ask Claude to write it from {s.path / 'strategy.md'} first.")
-    symbol = symbol.upper()
-    items = load_active()
-    if not any(a["strategy"] == s.name and a["symbol"] == symbol for a in items):
-        items.append({"strategy": s.name, "symbol": symbol, "activated_at": int(time.time())})
-        _save_active(items)
-    return {"ok": True, "active": items}
+    """The old name for sending a strategy to paper. Kept so that an agent working from
+    older instructions, or the page before it is replaced, still does the right thing."""
+    return deployments.send_to_paper(strategy, symbol)
 
 
 def deactivate(strategy: str, symbol: str) -> Dict:
-    symbol = symbol.upper()
-    items = [a for a in load_active() if not (a["strategy"] == strategy and a["symbol"] == symbol)]
-    _save_active(items)
-    return {"ok": True, "active": items}
+    """The old name for discarding. Stopping watching was always the same as giving up on a
+    strategy; a position it holds is left to its stop-loss at the exchange."""
+    return {"discarded": deployments.discard(strategy, symbol)}
 
 
 def set_trade_settings(strategy: str, symbol: str, connection: Optional[str], mode: str, source: str,
                        ai: Optional[bool] = None) -> Dict:
-    """Choose where and how an active strategy trades. Shared by the dashboard and `opentradingagents trade`.
-    A running dashboard notices the change within ~2 seconds."""
+    """Choose where and how a running strategy trades: the old spelling of promoting to
+    live, switching it off, or toggling the AI filter.
+
+    Kept because the page still posts to it and the trade command still offers it. It is one
+    door onto the same deployments, not a second way of storing the answer, so there is
+    nothing here that can drift from what step 4 shows.
+    """
     if mode not in trader.MODES:
         raise ValueError(f"mode must be one of: {', '.join(trader.MODES)}")
-    conns = trader.Trader.__new__(trader.Trader).connections()
-    items = load_active()
-    entry = next((a for a in items if a["strategy"] == strategy and a["symbol"] == symbol.upper()), None)
-    if entry is None:
-        raise ValueError(f"{strategy} on {symbol.upper()} is not active. Activate it first.")
-    if connection is None:  # keep the current one, or the only one there is
-        connection = (entry.get("trade") or {}).get("connection") or (next(iter(conns)) if len(conns) == 1 else None)
-    if mode != "off":
+    symbol = symbol.upper()
+    if not deployments.for_strategy(strategy, symbol):
+        raise ValueError(f"{strategy} on {symbol} is not running. Send it to paper first.")
+    if mode == "off":
+        live = [d for d in deployments.for_strategy(strategy, symbol)
+                if d["mode"] == "live" and d.get("approval") != "off"]
+        if live:
+            deployments.stop_live(strategy, symbol)
+    else:
+        conns = trader.Trader.__new__(trader.Trader).connections()
+        if connection is None:   # keep the venue it already had, or the only one there is
+            existing = next((d for d in deployments.for_strategy(strategy, symbol)
+                             if d["mode"] == "live"), None)
+            connection = (existing or {}).get("venue") or (next(iter(conns)) if len(conns) == 1 else None)
         if not conns:
             raise ValueError("no exchange is connected. Connect one in the dashboard (Trading tab) first.")
         if connection not in conns:
             raise ValueError(f"choose a connection: {', '.join(conns)}")
-        cfg = state.load_config()
-        if cfg["limits"].get("max_total_loss_usd") is None:
-            raise ValueError(
-                "decide how much you are willing to lose on this account in total before trading. "
-                "Set limits.max_total_loss_usd in ~/.opentradingagents/config.yaml (everything stops "
-                "and positions close once it is reached).")
-    if ai is None:
-        ai = bool((entry.get("trade") or {}).get("ai_filter"))
-    if ai and not ai_filter.available():
-        raise ValueError("the AI filter needs Claude Code (the `claude` command) installed on this computer")
-    entry["trade"] = {"connection": connection, "mode": mode, "ai_filter": ai}
-    _save_active(items)
-    conn = conns.get(connection) or {}
-    trader._journal("trade_settings", strategy=strategy, symbol=symbol.upper(), connection=connection, mode=mode,
-                    ai_filter=ai, source=source, testnet=conn.get("testnet"))
-    return {"ok": True, "strategy": strategy, "symbol": symbol.upper(), "connection": connection, "mode": mode,
-            "ai_filter": ai,
+        deployments.go_live(strategy, symbol, connection, approval=mode)
+    if ai is not None:
+        deployments.set_ai_filter(strategy, symbol, ai)
+    w = next((x for x in watched() if x["strategy"] == strategy and x["symbol"] == symbol), None)
+    t = (w or {}).get("trade") or {}
+    conn = trader.Trader.__new__(trader.Trader).connections().get(t.get("connection")) or {}
+    trader._journal("trade_settings", strategy=strategy, symbol=symbol, connection=t.get("connection"),
+                    mode=t.get("mode"), ai_filter=t.get("ai_filter"), source=source,
+                    testnet=conn.get("testnet"))
+    return {"ok": True, "strategy": strategy, "symbol": symbol, "connection": t.get("connection"),
+            "mode": t.get("mode"), "ai_filter": t.get("ai_filter"),
             "exchange": conn.get("exchange"), "real_money": (not conn.get("testnet")) if conn else None}
 
 
@@ -220,7 +213,7 @@ def _load_candles(source: str, symbol: str, timeframe: str, max_age: float = 30.
 
 
 def _entry_for(strategy: str, symbol: str) -> Optional[Dict]:
-    return next((a for a in load_active() if a["strategy"] == strategy and a["symbol"] == symbol), None)
+    return next((a for a in watched() if a["strategy"] == strategy and a["symbol"] == symbol), None)
 
 
 def evaluate(s: spec.Strategy, symbol: str, candles: List[dict], cfg: Dict, log: bool = True,
@@ -309,7 +302,7 @@ def _mark(item: Dict, price: float) -> None:
 def scan_active(cfg: Dict) -> Dict:
     """One-off evaluation of every active pair (used by `opentradingagents scan`)."""
     rows, errors = [], []
-    for a in load_active():
+    for a in watched():
         try:
             s = spec.get(a["strategy"])
             src = strategy_source(s, cfg, a)
@@ -355,7 +348,7 @@ class Live:
     def snapshot(self) -> Dict:
         with self.lock:
             active = []
-            for a in load_active():
+            for a in watched():
                 key = f"{a['strategy']}:{a['symbol']}"
                 item = self.items.get(key)
                 if item is None:
@@ -384,7 +377,7 @@ class Live:
             forming = self.forming.get((source, symbol, timeframe))
         if not candles:
             return
-        for a in load_active():
+        for a in watched():
             if a["symbol"] != symbol:
                 continue
             try:
@@ -495,7 +488,7 @@ class Live:
 
     def sync_active(self) -> None:
         """(Re)load the active set: fetch history for new pairs, drop removed ones, restart the stream."""
-        act = load_active()
+        act = watched()
         pairs = set()
         for a in act:
             try:
@@ -615,7 +608,7 @@ class Live:
             time.sleep(2)
 
     def watch_active_file(self) -> None:
-        path = state.home() / ACTIVE
+        path = state.home() / deployments.FILE
         while True:
             try:
                 m = path.stat().st_mtime if path.exists() else 0.0
@@ -803,9 +796,9 @@ class _Handler(BaseHTTPRequestHandler):
         try:
             body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
             if u.path == "/api/activate":
-                res = activate(body["strategy"], body["symbol"])
+                deployments.send_to_paper(body["strategy"], body["symbol"])
             elif u.path == "/api/deactivate":
-                res = deactivate(body["strategy"], body["symbol"])
+                deployments.discard(body["strategy"], body["symbol"])
             elif u.path == "/api/connections/add":
                 secret = {k: body[k] for k in ("api_key", "secret", "password") if body.get(k)}
                 res = T.add_connection(body.get("name", ""), body, secret)
@@ -868,7 +861,7 @@ class _Handler(BaseHTTPRequestHandler):
             else:
                 return self._json(404, {"error": "not found"})
             threading.Thread(target=self.live.sync_active, daemon=True).start()
-            self._json(200, {"ok": True, "active": res["active"]})
+            self._json(200, {"ok": True, "watching": watched()})
         except Exception as e:  # noqa: BLE001
             self._json(400, {"error": str(e)})
 
@@ -965,7 +958,7 @@ def serve(cfg: Dict, host: str, port: int, open_browser: bool) -> None:
 
     server.handle_error = quiet_errors
     live.start()
-    print(json.dumps({"dashboard": url, "active": load_active()}), flush=True)
+    print(json.dumps({"dashboard": url, "watching": watched()}), flush=True)
     if open_browser:
         webbrowser.open(url)
     server.serve_forever()

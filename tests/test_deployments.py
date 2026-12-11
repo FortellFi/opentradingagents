@@ -28,12 +28,14 @@ def test_an_idea_with_no_code_cannot_be_run(unbuilt):
     assert deployments.load() == []
 
 
-def test_sending_to_paper_starts_it_being_watched(built):
-    """A paper deployment nobody watches computes no signals, so it would be paper in name
-    only. This is the first half of folding activate into paper."""
+def test_sending_to_paper_is_what_starts_it_being_watched(built):
+    """There is no separate switch: watching a strategy and running it on pretend money are
+    the same act, so the watched set is a projection of the deployments."""
     from dashboard import dashboard as dash
     deployments.send_to_paper(built.name, "BTCUSDT")
-    assert [(a["strategy"], a["symbol"]) for a in dash.load_active()] == [(built.name, "BTCUSDT")]
+    w = dash.watched()
+    assert [(a["strategy"], a["symbol"]) for a in w] == [(built.name, "BTCUSDT")]
+    assert w[0]["trade"] == {"connection": None, "mode": "off", "ai_filter": False}
 
 
 def test_paper_needs_nothing_connected_and_nothing_at_risk(built):
@@ -106,24 +108,32 @@ def test_going_live_twice_on_one_venue_updates_it_rather_than_doubling(built, co
 
 
 def test_going_live_switches_the_engine_on(built, connected):
-    """The door and the mechanism have to stay in step: the engine reads its orders from the
-    active set, so promoting has to set them there too."""
+    """The engine reads where and how to trade from the same rows, so there is nothing to
+    keep in step -- promoting IS switching it on."""
     from dashboard import dashboard as dash
     deployments.send_to_paper(built.name, "BTCUSDT")
     deployments.go_live(built.name, "BTCUSDT", connected, approval="auto")
-    entry = next(a for a in dash.load_active() if a["strategy"] == built.name)
+    entry = next(a for a in dash.watched() if a["strategy"] == built.name)
     assert entry["trade"] == {"connection": connected, "mode": "auto", "ai_filter": False}
 
 
 # ----------------------------------------------------------------- stopping and discarding
 
-def test_stopping_real_money_keeps_the_paper_control(built, connected):
+def test_stopping_real_money_keeps_the_venue_so_a_held_position_can_still_exit(built, connected):
+    """Off is not the absence of a live deployment. The engine can only send an exit for a
+    position it already opened while the venue is still on record, so the row stays and its
+    approval goes to off -- which is exactly what "off is a pause" has always meant."""
     from dashboard import dashboard as dash
     deployments.send_to_paper(built.name, "BTCUSDT")
     deployments.go_live(built.name, "BTCUSDT", connected)
     deployments.stop_live(built.name, "BTCUSDT")
-    assert [d["mode"] for d in deployments.for_strategy(built.name)] == ["paper"]
-    assert next(a for a in dash.load_active())["trade"]["mode"] == "off"
+    rows = {d["mode"]: d for d in deployments.for_strategy(built.name)}
+    assert sorted(rows) == ["live", "paper"]
+    assert rows["live"]["approval"] == "off"
+    w = next(a for a in dash.watched())
+    assert w["trade"]["mode"] == "off"
+    assert w["trade"]["connection"] == connected          # still reachable for the exit
+    assert deployments.summary()[0]["stage"] == "paper"    # but not live any more
 
 
 def test_stopping_what_is_not_live_says_so(built):
@@ -140,7 +150,7 @@ def test_discard_is_the_only_way_out(built, connected):
     gone = deployments.discard(built.name)
     assert len(gone) == 2
     assert deployments.load() == []
-    assert next(a for a in dash.load_active())["trade"]["mode"] == "off"
+    assert dash.watched() == []
 
 
 def test_discarding_what_is_not_running_says_so(built):
@@ -183,7 +193,7 @@ def test_the_step_follows_what_is_running_not_a_stored_field(built, connected):
     deployments.go_live(built.name, "BTCUSDT", connected)
     assert _stage(built.name) == "live"
     deployments.stop_live(built.name, "BTCUSDT")
-    assert _stage(built.name) == "paper"      # paper is still the control, so still step 3
+    assert _stage(built.name) == "paper"      # the venue is off, so not live; paper goes on
     deployments.discard(built.name)
     assert _stage(built.name) == "backtest"   # the runs are still on record
 

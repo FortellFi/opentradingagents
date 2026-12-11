@@ -196,21 +196,26 @@ fills and the equity curve per paper deployment, written like the journal. Witho
 "paper runs forever as the control group" is a claim the software cannot keep — and the
 whole live-vs-paper diagnostic reads from it.
 
-### 6. `activate` collapses into paper
+### 6. `activate` collapses into paper — DONE
 
-Watching **is** paper. A paper deployment is what makes a strategy watched, and
-`active.json` stops being a separate concept.
+Watching **is** paper. `watched()` projects the deployments into the shape the live loop
+already read, so nothing downstream changed. `active.json` is gone entirely — no reader, no
+writer, no migration. Nothing was running that was worth carrying over, so the old state is
+simply dropped.
 
-Consequences, all of which are in scope:
+What this turned up, against the predictions above:
 
-- `deactivate` has no meaning any more — the way out is **discard**. Rename the verb.
-- `cli.py`, the watcher's read of `active.json`, and the `trade_settings` path all change.
-- **All three skill docs** (`opentradingagents`, `-trade`, `-new-strategy`,
-  `-port-strategy`) document `activate`/`deactivate` and must be rewritten in the same
-  change, or an agent following older text breaks.
-- The test suite references the active set throughout.
-- Commit `7b9e79b` ("Off is a pause, so it still closes the trade it opened") is the
-  behaviour to re-think in these terms: what does pausing mean when paper is permanent?
+- **Only two skill docs needed changing**, not four. `-new-strategy` and `-port-strategy`
+  never mention the verbs.
+- **`stop_live` must keep the deployment, not delete it.** `handle_signal` requires
+  `settings["connection"]` even when mode is off — that is what makes `7b9e79b` work. So
+  off is a *state* of the live deployment (`approval: off`), not its absence, and the venue
+  stays on record so a held position's exit can still reach the exchange. Deleting the row
+  would have silently regressed that, and no test would have caught it.
+- `activate`/`deactivate` are kept as aliases for `promote --to paper` / `discard`, so an
+  agent on older instructions still does the right thing.
+- `stages()` had its own copy of the stage rule and read a switched-off strategy as live.
+  One definition now, taken from `summary()`.
 
 # Phase 2 — API
 

@@ -126,13 +126,16 @@ implement it - you may write the code, but the keys still go only into the dashb
 ## Pausing
 
 **Off is the pause.** The strategy keeps watching, keeps deciding and keeps its signal
-history; it opens no new trades. A position it already holds is still closed when the
+history; it opens no new trades. The venue stays on record while it is off, which is what
+lets that held position's exit still reach the exchange. A position it already holds is still closed when the
 strategy decides to exit - stopping trading is not the same as abandoning a trade.
 
 Two things that are NOT a pause, and say so when a user reaches for them:
 
-- **Stop watching** removes the card entirely. A position it holds is left to the
-  stop-loss at the exchange, because the strategy is no longer deciding anything.
+- **Discarding it** removes the card entirely. A position it holds is left to the
+  stop-loss at the exchange, because the strategy is no longer deciding anything. Paper has
+  no stop of its own: an idea that is not worth running is discarded, which says something,
+  where a quietly paused one says nothing.
 - **Stop all trading** (the kill switch) closes every position opentradingagents opened,
   at once. That is an emergency stop, not a pause.
 

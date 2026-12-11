@@ -283,7 +283,7 @@ def cmd_trading(args) -> None:
 
 
 def cmd_trade(args) -> None:
-    """Set how an ACTIVE strategy trades. Keys and connections are dashboard-only."""
+    """Set how a running strategy trades. Keys and connections are dashboard-only."""
     if args.mode == "auto" and not args.confirm_auto:
         conns = trader.Trader(state.load_config()).connections()
         c = conns.get(args.connection) if args.connection else (next(iter(conns.values())) if len(conns) == 1 else {})
@@ -334,15 +334,18 @@ def cmd_scan(args) -> None:
 
 
 def cmd_activate(args) -> None:
-    _print(dashboard.activate(args.name, args.symbol))
+    """The old name for sending a strategy to paper, kept so older instructions still work."""
+    _print({"promoted": deployments.send_to_paper(args.name, args.symbol)})
 
 
 def cmd_deactivate(args) -> None:
-    _print(dashboard.deactivate(args.name, args.symbol))
+    """The old name for discarding. A real position it holds is left to its stop at the
+    exchange, because nothing is deciding for it any more."""
+    _print({"discarded": deployments.discard(args.name, args.symbol)})
 
 
 def cmd_active(args) -> None:
-    _print(dashboard.load_active())
+    _print(dashboard.watched())
 
 
 def cmd_dashboard(args) -> None:
@@ -455,13 +458,13 @@ def build_parser() -> argparse.ArgumentParser:
     add("kill", cmd_kill, "kill switch ON: skip pending approvals, close every position opentradingagents opened")
     add("unkill", cmd_unkill, "kill switch OFF")
 
-    sp = add("activate", cmd_activate, "start watching a strategy on a market (live)")
+    sp = add("activate", cmd_activate, "the old name for promote --to paper")
     sp.add_argument("name")
     sp.add_argument("--symbol", required=True)
-    sp = add("deactivate", cmd_deactivate, "stop watching a strategy on a market")
+    sp = add("deactivate", cmd_deactivate, "the old name for discard")
     sp.add_argument("name")
     sp.add_argument("--symbol", required=True)
-    add("active", cmd_active, "list active strategy x market pairs")
+    add("active", cmd_active, "what is being watched, and how each one trades")
     add("scan", cmd_scan, "evaluate every active pair once and print signals")
     sp = add("dashboard", cmd_dashboard, "open the live dashboard (active strategies, signals, history)")
     sp.add_argument("--port", type=int, default=8765)
