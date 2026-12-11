@@ -237,6 +237,14 @@ def test_off_does_not_close_another_strategys_trade(t):
     assert len(t.positions()) == 1
 
 
+def _set(t, path, value):
+    """Set an option where the engine reads it: on disk (an engine that re-reads config per
+    order) and in the running Trader's config (one that does not)."""
+    state.set_config_path(path, value)
+    section, key = path.split(".")
+    t.cfg[section][key] = value
+
+
 # ---------------------------------------------------------------- re-pricing a late signal
 # A polled 1m signal arrives after price has drifted. The old behaviour skipped the trade once
 # price had moved past a fraction of the stop distance ("stale"); now it re-sizes at the current
@@ -286,7 +294,7 @@ def test_approval_refused_when_a_favourable_move_would_be_chasing(t):
 
 
 def test_the_chase_bound_is_configurable(t):
-    t.cfg["execution"]["max_favourable_drift"] = 0.5      # half a stop distance
+    _set(t, "execution.max_favourable_drift", 0.5) # half a stop distance
     a = t.handle_signal(sig(), {"connection": "test", "mode": "ask"}, RISK)
     fake.BOOK["prices"]["BTCUSDT"] = 60_400.0            # 400 our way = 67% of stop > 50%
     ev = t.decide(a["id"], True)
@@ -307,7 +315,7 @@ def test_resizing_keeps_risk_and_notional_within_limits(t):
 def test_adverse_reprice_never_grows_the_approved_qty(t):
     """Fail closed: an adverse move shrinks the stop distance, which would otherwise grow the
     re-sized qty past what the user saw and approved. Risk may fall; the size never rises."""
-    t.cfg["limits"]["max_notional_usd"] = 200_000           # take notional out of the way
+    _set(t, "limits.max_notional_usd", 200_000) # take notional out of the way
     fake.BOOK["balance"] = 1_000_000                        # free margin not the binding cap: risk governs sizing
     a = t.handle_signal(sig(stop=59_900.0, target=60_200.0), {"connection": "test", "mode": "ask"}, RISK)
     approved_qty = a["order"]["qty"]
@@ -330,7 +338,7 @@ def test_approval_refused_when_price_moved_most_of_the_way_to_the_stop(t):
 
 
 def test_the_adverse_bound_is_configurable(t):
-    t.cfg["execution"]["max_adverse_drift"] = 0.25        # a quarter of the stop distance
+    _set(t, "execution.max_adverse_drift", 0.25) # a quarter of the stop distance
     a = t.handle_signal(sig(), {"connection": "test", "mode": "ask"}, RISK)
     fake.BOOK["prices"]["BTCUSDT"] = 59_760.0             # 240 against = 40% of stop > 25%
     ev = t.decide(a["id"], True)
@@ -338,7 +346,7 @@ def test_the_adverse_bound_is_configurable(t):
 
 
 def test_approval_quote_caps_qty_and_flags_an_adverse_refusal(t):
-    t.cfg["limits"]["max_notional_usd"] = 200_000
+    _set(t, "limits.max_notional_usd", 200_000)
     fake.BOOK["balance"] = 1_000_000
     a = t.handle_signal(sig(stop=59_900.0, target=60_200.0), {"connection": "test", "mode": "ask"}, RISK)
     fake.BOOK["prices"]["BTCUSDT"] = 59_960.0             # 40% toward the stop: re-size would grow qty, so it is capped
@@ -380,7 +388,7 @@ def test_nofill_is_retried_then_opens(t, monkeypatch):
 
 
 def test_nofill_gives_up_after_the_configured_retries(t, monkeypatch):
-    t.cfg["execution"]["nofill_retries"] = 1
+    _set(t, "execution.nofill_retries", 1)
     ad = t.adapter("test")
 
     def never(*a, **k):
