@@ -10,8 +10,9 @@ signal is computed immediately and new signals are logged and pushed to the page
     opentradingagents dashboard [--open]          # http://127.0.0.1:8765
     opentradingagents promote donchian-breakout --symbol BTCUSDT --to paper
 """
-import json
 import ipaddress
+import json
+import re
 import queue
 import socket
 import secrets as pysecrets
@@ -30,6 +31,18 @@ from .wsclient import WebSocket
 
 HTML = Path(__file__).with_name("dashboard.html")
 STATIC = Path(__file__).with_name("static")
+
+
+def _static_stamp() -> str:
+    """The newest module's mtime. One number for the whole folder: a module that imports a
+    changed one must be re-fetched too, and it is cheaper to re-fetch ten small files than
+    to work out which."""
+    return str(max((int(p.stat().st_mtime) for p in STATIC.glob("*.js")), default=0))
+
+
+def _stamp_imports(src: str) -> bytes:
+    stamp = _static_stamp()
+    return re.sub(r'(from\s+"\./[\w.-]+)"', r'\1?v=%s"' % stamp, src).encode()
 #: App icon: a candle with its wick, which is what the whole thing watches.
 ICON = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
         '<rect width="64" height="64" rx="14" fill="#0b0b0c"/>'
@@ -731,8 +744,10 @@ class _Handler(BaseHTTPRequestHandler):
         u = urllib.parse.urlparse(self.path)
         q = dict(urllib.parse.parse_qsl(u.query))
         if u.path in ("/", "/index.html"):
-            body = HTML.read_text().replace(
-                "</head>", f'<meta name="opentradingagents-token" content="{self.token}">\n</head>', 1).encode()
+            page = HTML.read_text().replace(
+                "</head>", f'<meta name="opentradingagents-token" content="{self.token}">\n</head>', 1)
+            page = page.replace('src="/static/app.js"', f'src="/static/app.js?v={_static_stamp()}"')
+            body = page.encode()
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
@@ -759,7 +774,13 @@ class _Handler(BaseHTTPRequestHandler):
             if not name or "/" in name or ".." in name or not f.is_file():
                 return self._json(404, {"error": "not found"})
             types = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8"}
-            self._bytes(200, f.read_bytes(), types.get(f.suffix, "application/octet-stream"))
+            body = f.read_bytes()
+            if f.suffix == ".js":
+                # Every relative import carries the newest file's stamp, so one edited module
+                # changes the URL of every module that reaches it. no-store should be enough
+                # on its own; this makes "did it reload?" a question nobody has to ask.
+                body = _stamp_imports(body.decode())
+            self._bytes(200, body, types.get(f.suffix, "application/octet-stream"))
         elif u.path == "/icon.svg":
             self._bytes(200, ICON.encode(), "image/svg+xml")
         elif u.path == "/api/state":

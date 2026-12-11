@@ -204,3 +204,20 @@ def test_every_view_a_module_can_switch_to_exists_on_the_page():
         used.update(re.findall(r'data-view="([\w-]+)"', src))
     missing = sorted(used - views)
     assert not missing, f"views set in code with no <main id=v-...> on the page: {missing}"
+
+
+def test_module_urls_change_when_a_module_changes():
+    """no-store should be enough, and was not in practice: a stale module left the Desk
+    showing the empty-desk hero to somebody with strategies, and "have you reloaded?" is not
+    a thing a user should ever have to answer. Every relative import carries the newest
+    module's stamp, so one edited file changes the URL of everything that reaches it."""
+    from dashboard import dashboard as dash
+    stamp = dash._static_stamp()
+    assert stamp.isdigit() and int(stamp) > 0
+    stamped = dash._stamp_imports((STATIC / "app.js").read_text()).decode()
+    imports = re.findall(r'from "(\./[^"]+)"', stamped)
+    assert imports, "app.js imports nothing"
+    assert all(f"?v={stamp}" in i for i in imports), imports
+    # and the page's own entry point, which is the one nothing else can stamp
+    page = PAGE.read_text()
+    assert 'src="/static/app.js"' in page   # stamped when served, plain on disk
