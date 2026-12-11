@@ -68,15 +68,28 @@ export function pendingApprovals(){
   const t = now(), seen = new Set();
   return (trading().approvals || []).filter(a => a && (a.status || "pending") === "pending" && !T.decided.has(a.id) && !(tsMs(a.expires_at) <= t) && !seen.has(a.id) && seen.add(a.id));
 }
+export function driftHTML(q){
+  // How far price has moved since the signal, so you can see what you are approving against.
+  if (!q || !isNum(q.drift_pct)) return "";
+  const up = !!q.favourable, sign = q.drift_pct >= 0 ? "+" : "";
+  const ofStop = isNum(q.drift_frac_of_stop) ? ` · ${Math.round(q.drift_frac_of_stop * 100)}% of the stop distance` : "";
+  return `<div class="why">Price has moved <b class="${up ? "up" : "down"}">${sign}${q.drift_pct.toFixed(2)}%</b> ${up ? "your way" : "against you"} since the signal${ofStop}. Re-sized to keep your risk within its limit.</div>`;
+}
 export function approvalHTML(a){
-  const sg = a.signal || {}, o = a.order || {}, c = connBy(a.connection), side = sideOf(sg.action || o.side), busy = !!T.apprBusy[a.id];
-  const price = isNum(o.price) ? o.price : sg.ref_price, stop = isNum(o.stop) ? o.stop : sg.stop, target = isNum(o.target) ? o.target : sg.target;
+  const sg = a.signal || {}, o = a.order || {}, q = a.quote || null, c = connBy(a.connection), side = sideOf(sg.action || o.side), busy = !!T.apprBusy[a.id];
+  // The card shows the trade you would actually get now (re-priced), not the signal-time numbers:
+  // a polled 1m signal arrives late, so on approval opentradingagents re-sizes at the current price.
+  const price = q ? q.price : (isNum(o.price) ? o.price : sg.ref_price);
+  const qty = q ? q.qty : o.qty, risk = q && isNum(q.risk_usd) ? q.risk_usd : o.risk_usd;
+  const stop = isNum(o.stop) ? o.stop : sg.stop, target = isNum(o.target) ? o.target : sg.target;
   const num = (k, v) => `<span>${k} <b>${v}</b></span>`;
   return `<div class="appr" role="group" aria-label="Order waiting for your approval">
     <div class="q">Approve this order?${netTag(c)}<span>${esc(c ? exName(c) : a.connection || "")}${c ? ` · ${esc(c.name)}` : ""}</span>${isLive(c) ? `<span class="down">Real money</span>` : ""}</div>
     <div class="what"><span class="${side === "short" ? "down" : "up"}">${side === "short" ? "SHORT" : "LONG"}</span> ${esc(sg.symbol || o.symbol || "")} <span class="mut">${esc(sg.strategy || "")}${sg.timeframe ? " · " + esc(sg.timeframe) : ""}</span></div>
-    <div class="nums">${num("Quantity", fmtQty(o.qty))}${num("Price about", fmtP(price))}${num("Stop", fmtP(stop))}${num("Target", fmtP(target))}${
-      isNum(o.risk_usd) ? `<span title="What this trade loses if the stop is hit.">At risk <b>${fmtUsd(o.risk_usd)}</b></span>` : ""}${isNum(o.leverage) ? num("Leverage", `${o.leverage}× ${esc(o.margin_mode || "")}`) : ""}</div>
+    <div class="nums">${num(q ? "Quantity now" : "Quantity", fmtQty(qty))}${num(q ? "Price now" : "Price about", fmtP(price))}${num("Stop", fmtP(stop))}${num("Target", fmtP(target))}${
+      isNum(risk) ? `<span title="What this trade loses if the stop is hit, at the price now.">At risk <b>${fmtUsd(risk)}</b></span>` : ""}${isNum(o.leverage) ? num("Leverage", `${o.leverage}× ${esc(o.margin_mode || "")}`) : ""}</div>
+    ${driftHTML(q)}
+    ${q && q.invalid ? `<div class="why down">This can no longer be placed: ${esc(q.invalid)}</div>` : ""}
     ${sg.reason ? `<div class="why">Why: ${esc(sg.reason)}</div>` : ""}
     <div class="do"><span class="left" data-exp="${tsMs(a.expires_at) || ""}"></span>
       <button class="btn primary" data-tr="approve" data-k="${esc(a.id)}" ${busy ? "disabled" : ""}>${busy ? "Sending…" : "Approve order"}</button>
@@ -197,6 +210,7 @@ export function journalHTML(e, timeOnly){
     case "rejected": t = `<span class="down">Order rejected</span> for ${side}${sym}${on}`; break;
     case "failed": t = `<span class="down">Order failed</span> for ${side}${sym}${on}`; break;
     case "skipped": t = `Skipped ${side}${sym}${on}`; break;
+    case "nofill": t = `No fill for ${side}${sym}${on}${isNum(e.attempt) && isNum(e.of) ? ` · try ${e.attempt} of ${e.of}` : ""}`; break;
     case "approval_requested": t = `Asked for your approval: ${side}${sym}${on}`; break;
     case "kill_switch": t = e.on === false ? "Kill switch turned off. Trading resumed." : "Kill switch turned on. All trading stopped."; break;
     case "connection_added": t = `Connection ${esc(e.connection || e.name || "")} added`; break;
@@ -304,7 +318,7 @@ export function connectModalHTML(){
 const say_err = t => `<p class="cxsay warn">The install did not finish: ${esc(t)}</p>`;
 export const journal = () => (trading().journal || []).slice().sort((x, y) => (tsMs(y.at) || 0) - (tsMs(x.at) || 0));   // newest first, whatever order it arrives in
 export const TSUBS = [["overview", "Overview"], ["activity", "Activity"], ["limits", "Limits"]];
-export const JCAT = {opened: "trades", closed: "trades", approval_requested: "trades", rejected: "problems", failed: "problems", skipped: "problems",
+export const JCAT = {opened: "trades", closed: "trades", approval_requested: "trades", rejected: "problems", failed: "problems", skipped: "problems", nofill: "problems",
   trade_settings: "settings", kill_switch: "settings", connection_added: "settings", connection_removed: "settings"};
 export const jIn = (e, f) => f === "all" || JCAT[e.event] === f;
 export function dayLabel(ms){
@@ -370,7 +384,8 @@ export function limitsHTML(){
     ["Max orders per hour", num(L.max_orders_per_hour), "A brake in case a strategy starts firing far more often than it should."],
     ["Allowed symbols", syms, "Only these markets may be traded. An empty list means any market."],
     ["Max slippage", isNum(X.max_slippage_pct) ? `${X.max_slippage_pct}%` : na, "An entry only fills within this distance of the current price; whatever does not fill is cancelled."],
-    ["Stale-signal limit", isNum(X.max_signal_drift) ? `${Math.round(X.max_signal_drift * 100)}% of the stop distance` : na, "An entry is skipped if, by the time it is placed, price has already moved this far from the signal price."],
+    ["Chase limit", isNum(X.max_favourable_drift) ? `${Math.round(X.max_favourable_drift * 100)}% of the stop distance` : na, "A late signal is re-sized at the current price and placed, not skipped. The one exception: if price has already run this far your way since the signal, entering now would be chasing, so it is refused."],
+    ["Missed-fill retries", isNum(X.nofill_retries) ? String(X.nofill_retries) : na, "If nothing fills within the max slippage, how many more times to try with a fresh price before giving up."],
   ];
   return `<div class="sec"><h3>Hard limits${itip("Checked before every order, for every strategy. They cannot be changed from this page.")}</h3></div>
     <div class="tw"><table><thead><tr><th>Limit</th><th style="width:70%">Value</th></tr></thead><tbody>${rows.map(([k, v, d]) => `<tr><td style="font-weight:600">${k}${itip(d)}</td><td>${v}</td></tr>`).join("")}</tbody></table></div>

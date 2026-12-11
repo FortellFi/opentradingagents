@@ -420,6 +420,11 @@ class Live:
         live = {f"{p['connection']}:{p['symbol']}": p.get("live") for p in self.live_positions}
         for pos in summ["positions"]:
             pos["live"] = live.get(f"{pos['connection']}:{pos['symbol']}")
+        for a in summ.get("approvals", []):   # a fresh re-price so each card shows the real trade
+            try:
+                a["quote"] = self.trader.approval_quote(a)
+            except Exception:  # noqa: BLE001 - a quote is a nicety; never break the snapshot
+                a["quote"] = None
         from .adapters import ccxt_connector, local_adapters
         summ["ccxt"] = {"installed": ccxt_connector.ccxt_available(), **self.ccxt_status}
         summ["local_adapters"] = local_adapters()

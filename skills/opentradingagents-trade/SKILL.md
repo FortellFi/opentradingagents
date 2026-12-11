@@ -204,6 +204,17 @@ position is closed at once). Hard limits from `~/.opentradingagents/config.yaml`
 risk per trade, max position size, max open positions, max daily loss, orders per hour,
 allowed symbols.
 
+Polled venues (Fortell etc.) deliver 1m signals a little late, so by the time an entry is
+placed — immediately in Auto, or when you approve in Ask me — price has usually moved. The
+entry is **re-sized at the current price and placed**, not dropped: the stop distance is
+measured from the price now, so the risk still stays within your per-trade limit (the
+approval card shows how far price has moved and the size/risk you would actually get). An
+entry is refused only when the setup is genuinely broken — price already past the stop or the
+target — or when price has run more than the chase limit (`execution.max_favourable_drift`,
+default 1× the original stop distance) your way since the signal, which would be chasing. If
+nothing fills within `execution.max_slippage_pct`, the entry is retried with a fresh price up
+to `execution.nofill_retries` times (default 2), re-checking the setup each time, then given up.
+
 ## Reporting (read-only commands you may run)
 
 ```

@@ -2,7 +2,7 @@ import time
 
 import pytest
 
-from dashboard import deployments, secrets, signals, state, trader
+from dashboard import adapters, deployments, secrets, signals, state, trader
 from dashboard.adapters import fake
 
 RISK = {"risk_per_trade_pct": 1.0, "max_leverage": 1.0, "allow_short": True}
@@ -235,3 +235,142 @@ def test_off_does_not_close_another_strategys_trade(t):
                          "flat", 60_000.0, None, None, "not mine")
     assert t.handle_signal(other, {"connection": "test", "mode": "off"}, RISK) is None
     assert len(t.positions()) == 1
+
+
+# ---------------------------------------------------------------- re-pricing a late signal
+# A polled 1m signal arrives after price has drifted. The old behaviour skipped the trade once
+# price had moved past a fraction of the stop distance ("stale"); now it re-sizes at the current
+# price and places it, refusing only a genuinely broken setup or a chase.
+
+def test_approval_after_adverse_move_resizes_and_opens(t):
+    """You approved and used to get nothing. Now the trade is re-sized on the price now and opened."""
+    a = t.handle_signal(sig(), {"connection": "test", "mode": "ask"}, RISK)
+    assert a["status"] == "pending"
+    fake.BOOK["prices"]["BTCUSDT"] = 59_600.0        # 400 against a long = 67% of the 600 stop distance
+    ev = t.decide(a["id"], True)
+    assert ev["event"] == "opened" and ev["entry"] == 59_600.0
+    risk_now = abs(ev["entry"] - ev["stop"]) * ev["qty"]
+    assert risk_now <= t.cfg["limits"]["max_risk_per_trade_usd"] + 1e-6
+    assert "test:BTCUSDT" in t.positions()
+
+
+def test_approval_after_favourable_move_resizes_and_opens(t):
+    a = t.handle_signal(sig(), {"connection": "test", "mode": "ask"}, RISK)
+    fake.BOOK["prices"]["BTCUSDT"] = 60_400.0        # 400 our way = 67% of the stop distance, under the 1x chase bound
+    ev = t.decide(a["id"], True)
+    assert ev["event"] == "opened" and ev["entry"] == 60_400.0
+
+
+def test_approval_refused_when_price_is_past_the_stop(t):
+    a = t.handle_signal(sig(), {"connection": "test", "mode": "ask"}, RISK)
+    fake.BOOK["prices"]["BTCUSDT"] = 59_300.0        # below the 59,400 stop for a long
+    ev = t.decide(a["id"], True)
+    assert ev["event"] == "skipped" and "past the stop" in ev["reason"]
+    assert t.positions() == {}
+
+
+def test_approval_refused_when_price_reached_the_target(t):
+    a = t.handle_signal(sig(), {"connection": "test", "mode": "ask"}, RISK)
+    fake.BOOK["prices"]["BTCUSDT"] = 61_300.0        # above the 61,200 target
+    ev = t.decide(a["id"], True)
+    assert ev["event"] == "skipped" and "reached the target" in ev["reason"]
+    assert t.positions() == {}
+
+
+def test_approval_refused_when_a_favourable_move_would_be_chasing(t):
+    a = t.handle_signal(sig(), {"connection": "test", "mode": "ask"}, RISK)
+    fake.BOOK["prices"]["BTCUSDT"] = 61_100.0        # 1,100 our way > 1x the 600 stop distance (target not yet hit)
+    ev = t.decide(a["id"], True)
+    assert ev["event"] == "skipped" and "chasing" in ev["reason"]
+    assert t.positions() == {}
+
+
+def test_the_chase_bound_is_configurable(t):
+    t.cfg["execution"]["max_favourable_drift"] = 0.5      # half a stop distance
+    a = t.handle_signal(sig(), {"connection": "test", "mode": "ask"}, RISK)
+    fake.BOOK["prices"]["BTCUSDT"] = 60_400.0            # 400 our way = 67% of stop > 50%
+    ev = t.decide(a["id"], True)
+    assert ev["event"] == "skipped" and "chasing" in ev["reason"]
+
+
+def test_resizing_keeps_risk_and_notional_within_limits(t):
+    """A sharp adverse move leaves a tiny stop distance, which would mean a huge qty. The
+    per-trade risk cap and the notional cap both hold, and auto re-prices at signal time too."""
+    fake.BOOK["prices"]["BTCUSDT"] = 59_500.0            # stop distance now only 100
+    ev = t.handle_signal(sig(), {"connection": "test", "mode": "auto"}, RISK)
+    assert ev["event"] == "opened" and ev["entry"] == 59_500.0
+    risk_now = abs(ev["entry"] - ev["stop"]) * ev["qty"]
+    assert risk_now <= t.cfg["limits"]["max_risk_per_trade_usd"] + 1e-6
+    assert ev["qty"] * ev["entry"] <= t.cfg["limits"]["max_notional_usd"] * 1.0001
+
+
+def test_approval_quote_reports_drift_and_the_fresh_size(t):
+    a = t.handle_signal(sig(), {"connection": "test", "mode": "ask"}, RISK)
+    fake.BOOK["prices"]["BTCUSDT"] = 59_700.0
+    q = t.approval_quote(a)
+    assert q is not None and q["price"] == 59_700.0
+    assert q["drift_pct"] == pytest.approx(-0.5, abs=0.01)    # (59,700-60,000)/60,000
+    assert q["favourable"] is False and q["invalid"] is None
+    assert abs(q["price"] - q["stop"]) * q["qty"] <= t.cfg["limits"]["max_risk_per_trade_usd"] + 1e-6
+
+
+# ---------------------------------------------------------------- retrying a missed fill
+
+def test_nofill_is_retried_then_opens(t, monkeypatch):
+    ad = t.adapter("test")
+    real_open, calls = ad.open, {"n": 0}
+
+    def flaky(*a, **k):
+        calls["n"] += 1
+        if calls["n"] <= 2:
+            raise adapters.NoFillError("nothing filled within the allowed slippage")
+        return real_open(*a, **k)
+
+    monkeypatch.setattr(ad, "open", flaky)
+    ev = t.handle_signal(sig(), {"connection": "test", "mode": "auto"}, RISK)
+    assert ev["event"] == "opened"
+    assert calls["n"] == 3                                   # 1 try + 2 retries (default)
+    assert sum(1 for e in trader.journal() if e["event"] == "nofill") == 2
+
+
+def test_nofill_gives_up_after_the_configured_retries(t, monkeypatch):
+    t.cfg["execution"]["nofill_retries"] = 1
+    ad = t.adapter("test")
+
+    def never(*a, **k):
+        raise adapters.NoFillError("nothing filled within the allowed slippage")
+
+    monkeypatch.setattr(ad, "open", never)
+    ev = t.handle_signal(sig(), {"connection": "test", "mode": "auto"}, RISK)
+    assert ev["event"] == "skipped" and "no fill within the allowed slippage" in ev["reason"]
+    assert sum(1 for e in trader.journal() if e["event"] == "nofill") == 2    # 1 try + 1 retry
+    assert t.positions() == {}
+
+
+def test_retry_stops_as_soon_as_the_setup_turns_invalid(t, monkeypatch):
+    ad = t.adapter("test")
+
+    def flaky(*a, **k):
+        fake.BOOK["prices"]["BTCUSDT"] = 59_300.0            # past the stop before the retry re-check
+        raise adapters.NoFillError("nothing filled within the allowed slippage")
+
+    monkeypatch.setattr(ad, "open", flaky)
+    ev = t.handle_signal(sig(), {"connection": "test", "mode": "auto"}, RISK)
+    assert ev["event"] == "skipped" and "past the stop" in ev["reason"]
+    assert sum(1 for e in trader.journal() if e["event"] == "nofill") == 1    # did not keep retrying
+    assert t.positions() == {}
+
+
+def test_protection_error_is_never_retried(t, monkeypatch):
+    ad = t.adapter("test")
+    calls = {"n": 0}
+
+    def boom(*a, **k):
+        calls["n"] += 1
+        raise adapters.ProtectionError("exchange rejected the stop order; position closed")
+
+    monkeypatch.setattr(ad, "open", boom)
+    ev = t.handle_signal(sig(), {"connection": "test", "mode": "auto"}, RISK)
+    assert ev["event"] == "failed" and ev["protection"] is True
+    assert calls["n"] == 1
+    assert t.positions() == {}
