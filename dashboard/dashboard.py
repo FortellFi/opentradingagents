@@ -25,7 +25,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from . import (ai_filter, backtest, data, deployments, library, paper, signals, spec,
+from . import (backtest, data, deployments, library, paper, signals, spec,
                state, trader)
 from .wsclient import WebSocket
 
@@ -76,10 +76,9 @@ def deactivate(strategy: str, symbol: str) -> Dict:
     return {"discarded": deployments.discard(strategy, symbol)}
 
 
-def set_trade_settings(strategy: str, symbol: str, connection: Optional[str], mode: str, source: str,
-                       ai: Optional[bool] = None) -> Dict:
+def set_trade_settings(strategy: str, symbol: str, connection: Optional[str], mode: str, source: str) -> Dict:
     """Choose where and how a running strategy trades: the old spelling of promoting to
-    live, switching it off, or toggling the AI filter.
+    live or switching it off.
 
     Kept because the page still posts to it and the trade command still offers it. It is one
     door onto the same deployments, not a second way of storing the answer, so there is
@@ -106,17 +105,13 @@ def set_trade_settings(strategy: str, symbol: str, connection: Optional[str], mo
         if connection not in conns:
             raise ValueError(f"choose a connection: {', '.join(conns)}")
         deployments.go_live(strategy, symbol, connection, approval=mode)
-    if ai is not None:
-        deployments.set_ai_filter(strategy, symbol, ai)
     w = next((x for x in watched() if x["strategy"] == strategy and x["symbol"] == symbol), None)
     t = (w or {}).get("trade") or {}
     conn = trader.Trader.__new__(trader.Trader).connections().get(t.get("connection")) or {}
     trader._journal("trade_settings", strategy=strategy, symbol=symbol, connection=t.get("connection"),
-                    mode=t.get("mode"), ai_filter=t.get("ai_filter"), source=source,
-                    testnet=conn.get("testnet"))
+                    mode=t.get("mode"), source=source, testnet=conn.get("testnet"))
     return {"ok": True, "strategy": strategy, "symbol": symbol, "connection": t.get("connection"),
-            "mode": t.get("mode"), "ai_filter": t.get("ai_filter"),
-            "exchange": conn.get("exchange"), "real_money": (not conn.get("testnet")) if conn else None}
+            "mode": t.get("mode"), "exchange": conn.get("exchange"), "real_money": (not conn.get("testnet")) if conn else None}
 
 
 # ----------------------------------------------------------------- signal log
@@ -354,9 +349,8 @@ class Live:
                             "timeframe": None, "mode": None, "price": None, "candle": None, "fresh_signal": False,
                             "signal": None, "open_trade": None, "pending": None, "last_exit": None}
                 live = {k: v for k, v in item.items() if k not in BACKTEST_FIELDS}  # backtest lives in the Library
-                trade = {"connection": None, "mode": "off", "ai_filter": False, **(a.get("trade") or {})}
-                active.append({**live, "activated_at": a.get("activated_at"), "trade": trade,
-                               "ai": self.ai_stats(key) if trade.get("ai_filter") else None})
+                trade = {"connection": None, "mode": "off", **(a.get("trade") or {})}
+                active.append({**live, "activated_at": a.get("activated_at"), "trade": trade})
             ws = dict(self.ws)
         return {"server_time": int(time.time()), "ws": ws, "active": active,
                 "deployments": deployments.summary(),
@@ -408,16 +402,9 @@ class Live:
         v1 = signals.make(s.name, s.version, sig["symbol"], data.timeframe_ms(s.timeframe), s.timeframe,
                           sig["bar_ts"], sig["action"], sig["price"], sig["stop"], sig["target"], sig["reason"])
 
-        review = None
-        if settings.get("ai_filter"):
-            with self.lock:
-                candles = list(self.candles.get((sig["symbol"], s.timeframe), []))
-            ctx = {**self.trader._ctx(), "limits": self.cfg["limits"]}
-            review = lambda v: ai_filter.review(v, s, candles, ctx, self.cfg)  # noqa: E731
-
         def run():
             try:
-                self.trader.handle_signal(v1, settings, s.risk, review=review)
+                self.trader.handle_signal(v1, settings, s.risk)
             except Exception as e:  # noqa: BLE001 - never let a trading error kill the live loop
                 self.publish("trade", trader._journal("failed", signal=v1["id"], error=str(e)))
             self.publish("state", self.snapshot())
@@ -431,18 +418,8 @@ class Live:
             pos["live"] = live.get(f"{pos['connection']}:{pos['symbol']}")
         from .adapters import ccxt_connector, local_adapters
         summ["ccxt"] = {"installed": ccxt_connector.ccxt_available(), **self.ccxt_status}
-        summ["ai_filter"] = {"available": bool(ai_filter.available()), "settings": ai_filter.config(self.cfg),
-                             "stats": self.ai_stats(), "recent": ai_filter.reviews(30)}
         summ["local_adapters"] = local_adapters()
         return summ
-
-    def ai_stats(self, item_id: Optional[str] = None) -> Dict:
-        """Approved vs vetoed signals, scored by what they did in the rule-based simulation."""
-        with self.lock:
-            sims = {k: v.get("trades") or [] for k, v in self.items.items()}
-            tfs = {k: data.timeframe_ms(v["timeframe"]) for k, v in self.items.items() if v.get("timeframe")}
-        rows = [r for r in ai_filter.reviews(1000) if item_id is None or f"{r['strategy']}:{r['symbol']}" == item_id]
-        return ai_filter.stats(rows, sims, tfs)
 
     def reconcile_loop(self) -> None:
         while True:
@@ -480,9 +457,8 @@ class Live:
                 "exchanges": NATIVE_EXCHANGES + (self._exchanges or []),
                 "local_adapters": local_adapters()}
 
-    def set_trade_settings(self, strategy: str, symbol: str, connection: Optional[str], mode: str,
-                           ai: Optional[bool] = None) -> Dict:
-        return set_trade_settings(strategy, symbol, connection, mode, source="dashboard", ai=ai)
+    def set_trade_settings(self, strategy: str, symbol: str, connection: Optional[str], mode: str) -> Dict:
+        return set_trade_settings(strategy, symbol, connection, mode, source="dashboard")
 
     def sync_active(self) -> None:
         """(Re)load the active set: fetch history for new pairs, drop removed ones, restart the stream."""
@@ -890,7 +866,7 @@ class _Handler(BaseHTTPRequestHandler):
                                         "strategies": reevaluate(rules)})
             elif u.path == "/api/trade-settings":
                 res = self.live.set_trade_settings(body["strategy"], body["symbol"], body.get("connection"),
-                                                   body.get("mode", "off"), body.get("ai_filter"))
+                                                   body.get("mode", "off"))
                 self.live.publish("state", self.live.snapshot())
                 return self._json(200, res)
             elif u.path == "/api/approvals/decide":

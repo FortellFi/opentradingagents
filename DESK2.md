@@ -336,7 +336,7 @@ four-step strip is the only navigation; clicking a step swaps the content below 
    formatting and fetch rather than shadowing them.
 2. **The old Active view stayed, renamed "Signals".** The plan said the strategy-detail
    screen goes. But it is the only place showing an open trade with its unrealised figure,
-   the stop and target, the AI filter's record and the journal — and a Desk row is capped at
+   the stop and target and the journal — and a Desk row is capped at
    four pieces of information, so none of that has anywhere to go. Deleting it would have
    lost information rather than moved it. The signal feed *is* folded into the Desk, as one
    shared `feedHTML` rather than a second copy, and the Desk links into Signals for the rest.

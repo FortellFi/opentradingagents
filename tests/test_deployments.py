@@ -35,7 +35,7 @@ def test_sending_to_paper_is_what_starts_it_being_watched(built):
     deployments.send_to_paper(built.name, "BTCUSDT")
     w = dash.watched()
     assert [(a["strategy"], a["symbol"]) for a in w] == [(built.name, "BTCUSDT")]
-    assert w[0]["trade"] == {"connection": None, "mode": "off", "ai_filter": False}
+    assert w[0]["trade"] == {"connection": None, "mode": "off"}
 
 
 def test_paper_needs_nothing_connected_and_nothing_at_risk(built):
@@ -114,7 +114,7 @@ def test_going_live_switches_the_engine_on(built, connected):
     deployments.send_to_paper(built.name, "BTCUSDT")
     deployments.go_live(built.name, "BTCUSDT", connected, approval="auto")
     entry = next(a for a in dash.watched() if a["strategy"] == built.name)
-    assert entry["trade"] == {"connection": connected, "mode": "auto", "ai_filter": False}
+    assert entry["trade"] == {"connection": connected, "mode": "auto"}
 
 
 # ----------------------------------------------------------------- stopping and discarding

@@ -5,7 +5,6 @@ A strategy is a folder::
     strategies/<name>/
         strategy.md     # YAML frontmatter (name, timeframe, markets, ...) then the idea in words
         signal.py       # def generate(candles, params, position) -> dict
-        SKILL.md        # optional review guide for the AI filter
         backtest.json   # written by `opentradingagents backtest --write` / CI
 
 ``generate`` receives only CLOSED candles (oldest first). Each candle is a dict with
@@ -103,11 +102,6 @@ class Strategy:
         if self.universe.get("kind") == "basket":
             return list(self.universe.get("symbols") or [])
         return list(self.markets)
-
-    @property
-    def skill_path(self) -> Optional[Path]:
-        p = self.path / "SKILL.md"
-        return p if p.exists() else None
 
     def generate(self, candles: List[dict], position: str = "flat", params: Optional[dict] = None) -> dict:
         if not self.built:

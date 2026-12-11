@@ -53,23 +53,12 @@ DEFAULT_CONFIG = {
         # Entries are limit orders that only fill within this % of the current price (the rest is
         # cancelled), so a thin or jumpy order book can never give a terrible fill.
         "max_slippage_pct": 0.2,
-        # Skip an entry if, by the time it is placed (e.g. after an AI review or your approval),
-        # price has moved more than this fraction of the stop distance away from the signal price.
+        # Skip an entry if, by the time it is placed (e.g. after your approval), price has
+        # moved more than this fraction of the stop distance away from the signal price.
         "max_signal_drift": 0.5,
         "fee_bps": 0.0,  # set e.g. 10 (0.1%) to include exchange fees
         "slippage_bps": 0.0,  # set e.g. 5 (0.05%) to include slippage
         "intent_ttl_minutes": 15,
-    },
-    # AI filter: Claude reviews each entry signal (approve / half / veto) before it is traded.
-    "ai_filter": {
-        "model": "sonnet",            # any Claude model alias or name
-        "fallback_model": "haiku",
-        "timeout_seconds": 120,
-        "on_failure": "skip",         # skip (safe) | trade (as if approved) when Claude can't answer
-        "web_search": True,
-        "news_search_min_timeframe": "15m",  # faster strategies skip the news search (~5 s instead of ~15 s)
-        "fast_effort": "low",         # thinking effort on those fast timeframes (low/medium/high): ~1-1.5 s faster
-        "max_budget_usd": 0.25,       # cost cap per review
     },
 }
 

@@ -1,7 +1,7 @@
 /** The signal feed, and the per-tick updates that do not re-render. */
 import {$, DASH, cls, esc, fmtPct, isNum} from "./util.js";
 import {S, actCls, actWord, active, byId, fmtClock, fmtDT, fmtFeedTime, fmtP, idOf, now, p2, sigKey, sigLog, upnl} from "./state.js";
-import {aiNoteHTML, paintExpiry} from "./trading.js";
+import {paintExpiry} from "./trading.js";
 
 /* ── active: watchlist ──────────────────── */
 
@@ -23,7 +23,7 @@ export function feedHTML(limit){
     const detail = open ? `<div class="fmore">
         ${s.reason ? `<div class="why">${esc(s.reason)}</div>` : ""}
         ${levels ? `<div class="lv">${levels}</div>` : ""}
-        <div class="lv">${fmtDT(ts)}${aiNoteHTML(s)}</div>
+        <div class="lv">${fmtDT(ts)}</div>
         ${byId(id) ? `<button class="link" data-id="${esc(id)}">Open ${esc(s.strategy)} →</button>` : ""}
       </div>` : "";
     return `<div class="frow ${open ? "is-open" : ""}" data-sig="${esc(key)}">

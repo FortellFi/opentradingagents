@@ -40,11 +40,6 @@ export function onSignal(s){
   if (!sigLog().some(x => sigKey(x) === key)) S.data.signal_log = [s, ...sigLog()];
   S.flash.set(key, Date.now() + 1600); S.flashId.set(idOf(s.strategy, s.symbol), Date.now() + 1600); S.lastMsg = Date.now();
   alertSignal(s);
-  // entries on a filtered, trading strategy are reviewed for a few seconds before anything else happens
-  const it = byId(idOf(s.strategy, s.symbol)), tr = (it && it.trade) || {};
-  if ((s.action === "long" || s.action === "short") && tr.ai_filter && tr.connection && tr.mode && tr.mode !== "off"){
-    T.reviewing[it.id] = Date.now() + 30000; setTimeout(render, 30200);
-  }
   render();
 }
 export function connect(){

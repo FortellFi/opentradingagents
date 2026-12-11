@@ -171,23 +171,6 @@ position is closed at once). Hard limits from `~/.opentradingagents/config.yaml`
 risk per trade, max position size, max open positions, max daily loss, orders per hour,
 allowed symbols.
 
-## AI filter (Claude reviews each entry)
-
-With the AI filter on, every ENTRY signal of that strategy is reviewed by Claude before it is
-traded: one news search, unusual move size, upcoming events, market-wide moves. The answer is
-approve, half size or veto, with a one-sentence reason. Exits are never reviewed. Each review
-runs on the user's own Claude login (Sonnet by default), takes about 5-20 seconds and costs
-roughly $0.02-0.04. If Claude cannot answer, the trade is skipped (config `ai_filter.on_failure`).
-
-```
-$CLI trade <strategy> --symbol BTCUSDT --mode ask --ai-filter on    # or off
-$CLI ai-review <strategy> --symbol BTCUSDT --side long              # dry run now, places no order
-```
-
-Before switching it on, tell the user the cost and that it is an experiment: the dashboard
-shows whether vetoed signals would have lost (the filter helped) or won (it hurt). On fast
-strategies (1m) it can mean dozens of reviews a day per market.
-
 ## Reporting (read-only commands you may run)
 
 ```

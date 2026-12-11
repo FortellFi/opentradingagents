@@ -1,19 +1,19 @@
 /** Connections: exchanges, keys, limits, positions and the journal. */
-import {$, DASH, cls, esc, isNum, setHTML, sign} from "./util.js";
+import {$, DASH, cls, esc, isNum, setHTML} from "./util.js";
 import {alertOnce} from "./alerts.js";
 import {deactivate, post} from "./app.js";
 import {L} from "./library.js";
 import {connect, loadState} from "./live.js";
 import {P} from "./profile.js";
-import {S, actCls, actWord, active, byId, fmtClock, fmtDT, fmtDay, fmtP, fmtUsd, fmtUsdS, human, idOf, itip, now, p2, paint, render, sideHTML} from "./state.js";
+import {S, active, byId, fmtClock, fmtDT, fmtDay, fmtP, fmtUsd, fmtUsdS, human, idOf, itip, now, p2, paint, render, sideHTML} from "./state.js";
 
 /* ── trading ────────────────────────────── */
 export const T = {
   ex: null, exBusy: false, exAt: 0,
   form: {kind: "ccxt", name: "", nameAuto: true, exchange: "", q: "", testnet: true, leverage: "1", margin_mode: "isolated", adapter: "", api_key: "", secret: "", password: "", floor: ""},
   formBusy: false, formMsg: null, installReq: false, installErr: "",
-  reviewing: {}, connBusy: {}, connMsg: {}, setBusy: null, setErr: {}, apprBusy: {}, decided: new Set(), killBusy: false,
-  dialog: null, notices: [], nid: 0, sub: "overview", formOpen: null, actFilter: "all", actShow: 50, aiShow: 10,
+  connBusy: {}, connMsg: {}, setBusy: null, setErr: {}, apprBusy: {}, decided: new Set(), killBusy: false,
+  dialog: null, notices: [], nid: 0, sub: "overview", formOpen: null, actFilter: "all", actShow: 50,
 };
 export const FOOT = $(".foot").textContent;
 export const trading = () => (S.data && S.data.trading) || {};
@@ -78,7 +78,6 @@ export function approvalHTML(a){
     <div class="nums">${num("Quantity", fmtQty(o.qty))}${num("Price about", fmtP(price))}${num("Stop", fmtP(stop))}${num("Target", fmtP(target))}${
       isNum(o.risk_usd) ? `<span title="What this trade loses if the stop is hit.">At risk <b>${fmtUsd(o.risk_usd)}</b></span>` : ""}${isNum(o.leverage) ? num("Leverage", `${o.leverage}× ${esc(o.margin_mode || "")}`) : ""}</div>
     ${sg.reason ? `<div class="why">Why: ${esc(sg.reason)}</div>` : ""}
-    ${o.ai ? `<div class="aiv">${aiVerdictHTML(o.ai)}</div>` : ""}
     <div class="do"><span class="left" data-exp="${tsMs(a.expires_at) || ""}"></span>
       <button class="btn primary" data-tr="approve" data-k="${esc(a.id)}" ${busy ? "disabled" : ""}>${busy ? "Sending…" : "Approve order"}</button>
       <button class="btn" data-tr="skip" data-k="${esc(a.id)}" ${busy ? "disabled" : ""} title="Do not place this order. The strategy keeps running.">Skip</button></div>
@@ -164,53 +163,10 @@ export function askStopWatching(strategy, symbol){
 }
 
 /* per-strategy trading control (Active detail) */
-/* AI filter */
-export const aiFilter = () => trading().ai_filter || {};
-export const fmtR = v => isNum(v) ? `${sign(v)}${Math.abs(v).toFixed(1)}R` : DASH;
-export const DEC = {approve: "Approve", half: "Half size", veto: "Veto"};
-export function fmtConf(c){ return isNum(c) ? (c <= 1 ? `${Math.round(c * 100)}% confident` : `confidence ${c}`) : c ? `confidence ${esc(c)}` : ""; }
-export function aiVerdictHTML(ai){
-  if (!ai.decision) return `<b>AI filter:</b> no answer${ai.error ? ` (${esc(ai.error)})` : ""}. This order was not reviewed.`;
-  const extra = [fmtConf(ai.confidence), ai.news_checked === true ? "news checked" : ai.news_checked === false ? "news not checked" : "", ai.model ? esc(ai.model) : ""].filter(Boolean).join(" · ");
-  return `<b>AI filter: <span class="${ai.decision === "veto" ? "veto" : ""}">${DEC[ai.decision] || esc(ai.decision)}</span></b>${ai.decision === "half" ? " (the quantity above is already halved)" : ""}${ai.reason ? ` — ${esc(ai.reason)}` : ""}${extra ? ` <span class="faint">${extra}</span>` : ""}`;
-}
-export function outcomeHTML(r){
-  const o = String(r.outcome || r.decision || ""), l = o.toLowerCase();
-  const c = l.includes("veto") ? "veto" : l.includes("skip") || l.includes("without") ? "skip" : "";
-  return `<span class="dec ${c}">${esc(l === "halved" ? "Half size" : human(o))}</span>`;
-}
-export function aiNoteHTML(s){
-  if (s.action !== "long" && s.action !== "short") return "";
-  const r = (aiFilter().recent || []).find(x => x.strategy === s.strategy && x.symbol === s.symbol && x.bar_ts === s.bar_ts);
-  return r ? ` · AI: ${outcomeHTML(r)}` : "";
-}
-export function aiStatsHTML(st){
-  if (!st || !st.reviews) return `<p class="note" style="padding-top:0">No reviews yet.</p>`;
-  const n = v => isNum(v) ? v : 0, vr = st.vetoed_r, ar = n(st.approved_r) + n(st.half_r);
-  const cell = (k, tip, v, sub) => `<div><div class="k">${k}${itip(tip)}</div><div class="v">${v}</div><div class="s">${sub || "&nbsp;"}</div></div>`;
-  const R = "R is the amount a trade puts at risk: +1R made as much as it risked, −1R hit its stop.";
-  const verdict = !n(st.veto) || !n(st.known) || !isNum(vr) || !vr ? ""
-    : vr < 0 ? `Vetoed signals would have made <b class="down">${fmtR(vr)}</b> in the simulation, so <b class="up">the filter saved ${Math.abs(vr).toFixed(1)}R</b>.`
-    : `The filter vetoed signals that went on to win <b class="up">${fmtR(vr)}</b> in the simulation, so <b class="down">it has cost ${vr.toFixed(1)}R so far</b>.`;
-  return `<div class="grid meta4 aigrid">
-    ${cell("Reviews", `Entry signals Claude has reviewed.${n(st.failed) ? ` ${st.failed} got no answer.` : ""} The outcome is known for ${n(st.known)}; ${n(st.pending)} still open (their simulated trade has not closed yet).`, n(st.reviews), `${n(st.approve)} approved · ${n(st.half)} half · ${n(st.veto)} vetoed`)}
-    ${cell("Vetoed signals", `What the vetoed signals went on to make in the simulation. Negative is good: those were losses avoided. ${!n(st.veto) ? "Nothing has been vetoed yet, so there is no verdict on the filter. " : ""}${R}`, `<span class="${vr < 0 ? "up" : vr > 0 ? "down" : ""}">${n(st.veto) ? fmtR(vr) : DASH}</span>`, vr < 0 ? "losses avoided" : vr > 0 ? "winners missed" : "")}
-    ${cell("Approved signals", `What the approved and half-size signals made in the simulation. ${R}`, n(st.approve) + n(st.half) ? `<span class="${cls(ar)}">${fmtR(ar)}</span>` : DASH, n(st.half) && isNum(st.half_r) ? `half size ${fmtR(st.half_r)}` : "")}
-    ${cell("Cost so far", "Claude usage spent on these reviews.", isNum(st.cost_usd) ? fmtUsd(st.cost_usd) : DASH, "")}
-  </div>${verdict ? `<p class="aisum">${verdict}</p>` : ""}`;
-}
-export function aiRecentHTML(list, withMarket){
-  if (!list.length) return "";
-  return `<div class="tw"><table><thead><tr><th>Reviewed</th>${withMarket ? "<th>Market</th>" : ""}<th>Signal</th><th>AI decision</th><th>Reason</th><th class="num">Cost</th></tr></thead><tbody>${
-    list.map(r => `<tr><td>${isNum(r.at) ? fmtDT(tsMs(r.at)) : DASH}</td>${withMarket ? `<td><span style="font-weight:600">${esc(r.symbol || "")}</span> <span class="faint">${esc(r.strategy || "")}</span></td>` : ""}<td><b class="${actCls(r.action)}" style="font-weight:600;font-size:12px">${actWord(r.action) || esc(r.action || "")}</b></td>
-      <td>${outcomeHTML(r)}</td><td class="mut why">${esc(r.reason || r.error || "")}${r.error && r.reason && !String(r.reason).includes(r.error) ? ` <span class="faint">(${esc(r.error)})</span>` : ""}${isNum(r.confidence) ? ` <span class="faint">${fmtConf(r.confidence)}</span>` : ""}</td><td class="num mut">${isNum(r.cost_usd) ? "$" + r.cost_usd.toFixed(3) : DASH}</td></tr>`).join("")
-  }</tbody></table></div>`;
-}
-export async function setTrade(id, connection, mode, ai){
+export async function setTrade(id, connection, mode){
   const it = byId(id); if (!it) return;
   const prev = it.trade, body = {strategy: it.strategy, symbol: it.symbol, connection, mode};
-  if (ai != null) body.ai_filter = ai;
-  it.trade = {...(prev || {}), connection, mode, ...(ai != null ? {ai_filter: ai} : {})}; T.setBusy = id; delete T.setErr[id]; paint();
+  it.trade = {...(prev || {}), connection, mode}; T.setBusy = id; delete T.setErr[id]; paint();
   try { await post("/api/trade-settings", body); }
   catch (e){ const cur = byId(id); if (cur) cur.trade = prev; T.setErr[id] = `Not saved: ${e.message}`; }
   T.setBusy = null; await loadState(); paint();
@@ -239,16 +195,14 @@ export function journalHTML(e, timeOnly){
     case "rejected": t = `<span class="down">Order rejected</span> for ${side}${sym}${on}`; break;
     case "failed": t = `<span class="down">Order failed</span> for ${side}${sym}${on}`; break;
     case "skipped": t = `Skipped ${side}${sym}${on}`; break;
-    case "vetoed": t = `<span class="down">AI vetoed</span> ${side}${sym}${on}`; break;
     case "approval_requested": t = `Asked for your approval: ${side}${sym}${on}`; break;
     case "kill_switch": t = e.on === false ? "Kill switch turned off. Trading resumed." : "Kill switch turned on. All trading stopped."; break;
     case "connection_added": t = `Connection ${esc(e.connection || e.name || "")} added`; break;
     case "connection_removed": t = `Connection ${esc(e.connection || e.name || "")} removed`; break;
-    case "trade_settings": t = `${esc(e.strategy || "")} on ${sym} set to ${e.mode === "auto" ? "Auto" : e.mode === "ask" ? "Ask me" : "Off"}${e.connection && e.mode !== "off" ? on : ""}${e.ai_filter === true ? ", AI filter on" : e.ai_filter === false ? ", AI filter off" : ""}`; break;
+    case "trade_settings": t = `${esc(e.strategy || "")} on ${sym} set to ${e.mode === "auto" ? "Auto" : e.mode === "ask" ? "Ask me" : "Off"}${e.connection && e.mode !== "off" ? on : ""}`; break;
     default: t = esc(human(e.event || "event")) + (sym ? ` · ${sym}` : "");
   }
-  const ai = e.ai && e.event === "opened" && e.ai.decision ? `AI filter: ${e.ai.decision === "half" ? "half size" : e.ai.decision === "approve" ? "approved" : esc(e.ai.decision)}${e.ai.reason ? ` — ${esc(e.ai.reason)}` : ""}` : "";
-  const sub = [e.strategy && e.event !== "trade_settings" ? esc(e.strategy) : "", why, ai].filter(Boolean).join(" · ");
+  const sub = [e.strategy && e.event !== "trade_settings" ? esc(e.strategy) : "", why].filter(Boolean).join(" · ");
   return `<div class="jrow"><span class="t">${isNum(e.at) ? (timeOnly ? fmtClock(tsMs(e.at)) : fmtDT(tsMs(e.at))) : ""}</span><span>${t}</span>${sub ? `<span class="x">${sub}</span>` : ""}</div>`;
 }
 export function formHTML(){
@@ -305,10 +259,10 @@ export function formHTML(){
   return `<form data-tr-form="conn" autocomplete="off"><div class="form">${rows}</div></form>${T.formMsg && !T.formMsg.ok ? `<div class="fmsg" role="status"><span class="bad">${esc(T.formMsg.text)}</span></div>` : ""}`;
 }
 export const journal = () => (trading().journal || []).slice().sort((x, y) => (tsMs(y.at) || 0) - (tsMs(x.at) || 0));   // newest first, whatever order it arrives in
-export const TSUBS = [["overview", "Overview"], ["connections", "Connections"], ["ai", "AI filter"], ["activity", "Activity"], ["limits", "Limits"]];
-export const JCAT = {opened: "trades", closed: "trades", approval_requested: "trades", rejected: "problems", failed: "problems", skipped: "problems", vetoed: "ai",
+export const TSUBS = [["overview", "Overview"], ["connections", "Connections"], ["activity", "Activity"], ["limits", "Limits"]];
+export const JCAT = {opened: "trades", closed: "trades", approval_requested: "trades", rejected: "problems", failed: "problems", skipped: "problems",
   trade_settings: "settings", kill_switch: "settings", connection_added: "settings", connection_removed: "settings"};
-export const jIn = (e, f) => f === "all" || JCAT[e.event] === f || (f === "ai" && e.ai && (e.ai.decision === "half" || e.event === "skipped"));
+export const jIn = (e, f) => f === "all" || JCAT[e.event] === f;
 export function dayLabel(ms){
   const d = new Date(ms), t = new Date(), y = new Date(Date.now() - 864e5);
   return d.toDateString() === t.toDateString() ? "Today" : d.toDateString() === y.toDateString() ? "Yesterday" : fmtDay(ms, d.getFullYear() !== t.getFullYear());
@@ -339,7 +293,7 @@ export function overviewHTML(){
     ${ap.length ? `<div class="sec"><h3>Pending approvals</h3></div><div class="jlist">${ap.map(a => {
       const sg = a.signal || {}, o = a.order || {}, c = connBy(a.connection), side = sideOf(sg.action || o.side);
       return `<div class="jrow"><span class="t" data-exp="${tsMs(a.expires_at) || ""}"></span><span><span class="${side === "short" ? "down" : "up"}">${side === "short" ? "SHORT" : "LONG"}</span> ${esc(sg.symbol || o.symbol || "")} · ${fmtQty(o.qty)} at about ${fmtP(isNum(o.price) ? o.price : sg.ref_price)} on ${esc(a.connection || "")} ${netTag(c)} <button class="link" data-tr="goto-appr" data-k="${esc(a.id)}" style="margin-left:8px">Review</button></span>
-        <span class="x">${esc(sg.strategy || "")}${o.ai && o.ai.decision ? ` · AI filter: ${(DEC[o.ai.decision] || esc(o.ai.decision)).toLowerCase()}` : ""}</span></div>`; }).join("")}</div>` : ""}
+        <span class="x">${esc(sg.strategy || "")}</span></div>`; }).join("")}</div>` : ""}
     <div class="sec"><h3>Open positions${itip("Positions opentradingagents opened for you. Profit, loss and the liquidation price come from the exchange and refresh about every 15 seconds.")}</h3></div>
     ${ps.length ? positionsTableHTML(ps) : `<p class="note" style="padding-top:0">No open positions.</p>`}
     <div class="sec"><h3>Recent activity</h3><span class="aux">${log.length ? `<a class="link" href="#trading/activity">View all activity →</a>` : ""}</span></div>
@@ -347,20 +301,9 @@ export function overviewHTML(){
     ${cs.length || kill ? `<div class="sec"><h3>Emergency stop${itip("Stops everything at once: closes the positions opentradingagents opened, skips pending approval requests, and places no new orders until you resume.")}</h3></div><div class="trow">
       ${kill ? `<button class="btn primary" data-tr="resume" ${T.killBusy ? "disabled" : ""}>Resume trading</button>` : `<button class="btn stop" data-tr="kill" ${T.killBusy ? "disabled" : ""}>Stop all trading</button>`}</div>` : ""}`;
 }
-export function aiTabHTML(){
-  const af = aiFilter(), st = af.stats, cfg = af.settings || {}, anyOn = active().some(a => a.trade && a.trade.ai_filter), rec = af.recent || [];
-  const setup = [cfg.model ? `Model ${esc(cfg.model)}${cfg.fallback_model ? `, then ${esc(cfg.fallback_model)}` : ""}` : "", isNum(cfg.timeout_seconds) ? `gives up after ${cfg.timeout_seconds} s` : "",
-    cfg.on_failure ? (cfg.on_failure === "trade" ? "no answer: trade anyway" : "no answer: skip the trade") : "", cfg.web_search != null ? (cfg.web_search ? "news search on" : "news search off") : "", isNum(cfg.max_budget_usd) ? `at most ${fmtUsd(cfg.max_budget_usd)} per review` : ""].filter(Boolean).join(" · ");
-  const intro = "When it is on for a strategy, Claude checks each entry signal for breaking news, unusually large moves and big upcoming events before it is traded, and can approve it, halve it or veto it. The results here score those decisions against the strategy's own rule-based simulation. Turn the filter on per strategy in the Active tab, under Trading.";
-  return `<div class="sec"><h3>AI filter results${itip(intro)}</h3><span class="aux">${af.available === false ? `<span class="down">Claude Code not found on this computer</span>` : anyOn ? "all strategies together" : "off for every strategy"}</span></div>
-    ${!st || !st.reviews ? `<p class="note" style="padding-top:0">${af.available === false ? "The AI filter needs Claude Code installed and signed in." : "No reviews yet."}</p>`
-      : aiStatsHTML(st) + `<div class="sec"><h3>Recent reviews</h3><span class="aux">${rec.length ? "newest first" : ""}</span></div>` + (rec.length ? aiRecentHTML(rec.slice(0, T.aiShow), true) : `<p class="note" style="padding-top:0">None yet.</p>`)
-        + (rec.length > T.aiShow ? `<div class="morerow"><button class="btn" data-tr="ai-more">Show more</button><span class="faint">${T.aiShow} of ${rec.length}</span></div>` : "")}
-    ${setup ? `<div class="sec"><h3>How it is set up</h3></div><p class="note" style="padding-top:0">${setup}.</p>` : ""}`;
-}
 export function activityHTML(){
   const all = journal(), f = T.actFilter, list = all.filter(e => jIn(e, f)), shown = list.slice(0, T.actShow);
-  const chips = [["all", "All"], ["trades", "Trades"], ["problems", "Problems"], ["ai", "AI"], ["settings", "Settings"]];
+  const chips = [["all", "All"], ["trades", "Trades"], ["problems", "Problems"], ["settings", "Settings"]];
   let day = "", rows = "";
   for (const e of shown){
     const d = isNum(e.at) ? dayLabel(tsMs(e.at)) : "";
@@ -397,7 +340,7 @@ export function paintTrading(){
   setHTML($("#tr-head"), `<h2>Trading</h2><nav class="tabs subtabs" aria-label="Trading sections">${TSUBS.map(([k, l]) =>
     `<a href="#trading${k === "overview" ? "" : "/" + k}" aria-current="${k === sub ? "page" : "false"}">${l}${k === "overview" ? count.overview : count[k] ? `<span class="n">${count[k]}</span>` : ""}</a>`).join("")}</nav>`);
   const isConn = sub === "connections", open = T.formOpen == null ? !cs.length : T.formOpen;
-  setHTML($("#tr-main"), sub === "overview" ? overviewHTML() : sub === "ai" ? aiTabHTML() : sub === "activity" ? activityHTML() : sub === "limits" ? limitsHTML() : "");
+  setHTML($("#tr-main"), sub === "overview" ? overviewHTML() : sub === "activity" ? activityHTML() : sub === "limits" ? limitsHTML() : "");
   $("#tr-conn").hidden = !isConn; $("#tr-formhead").hidden = $("#tr-connwrap").hidden = !(isConn && open);
   if (!isConn) return;
   setHTML($("#tr-conn"), `<div class="sec"><h3>Connections</h3><span class="aux">${cs.length && tr.keys_stored_in ? `keys kept in ${esc(tr.keys_stored_in)}` : ""}${open ? "" : ` <button class="btn primary" data-tr="form-open" style="margin-left:12px">+ Connect exchange</button>`}</span></div>
@@ -471,7 +414,6 @@ document.addEventListener("click", e => {
   if (a === "resume") return void setKill(false);
   if (a === "notice-x") return dismissNotice(Number(t.dataset.k));
   if (a === "mode"){ const it = byId(t.dataset.k); if (it) chooseTrade(it.id, (it.trade || {}).connection || null, t.dataset.v); return; }
-  if (a === "ai"){ const it = byId(t.dataset.k), tr = (it && it.trade) || {}; if (it) setTrade(it.id, tr.connection || null, tr.mode || "off", !tr.ai_filter); return; }
   if (a === "install") return void installCcxt();
   if (a === "conn-test") return void connAction(t.dataset.name, "test");
   if (a === "conn-remove"){
@@ -491,7 +433,6 @@ document.addEventListener("click", e => {
   else if (a === "form-close"){ T.formOpen = false; T.formMsg = null; }
   else if (a === "act-filter"){ T.actFilter = t.dataset.v; T.actShow = 50; }
   else if (a === "act-more"){ T.actShow += 50; }
-  else if (a === "ai-more"){ T.aiShow += 20; }
   else if (a === "goto-appr"){ $("#bar").scrollIntoView({block: "start"}); const b = document.querySelector(`#bar [data-tr="approve"][data-k="${CSS.escape(t.dataset.k)}"]`); if (b) b.focus(); return; }
   else return;
   paint();
@@ -520,8 +461,7 @@ export function onApproval(a){
   if (!(tr.approvals || []).some(x => x.id === a.id)) tr.approvals = [a, ...(tr.approvals || [])];
   const sg = a.signal || {}, o = a.order || {}, c = connBy(a.connection), side = sideOf(sg.action || o.side) === "short" ? "SHORT" : "LONG";
   const sym = sg.symbol || o.symbol || "", id = sg.strategy ? idOf(sg.strategy, sym) : null;
-  if (id) delete T.reviewing[id];
-  const line = [sg.strategy, isNum(o.qty) ? `qty ${fmtQty(o.qty)}` : "", isNum(o.price) ? `about ${fmtP(o.price)}` : "", isNum(o.stop) ? `stop ${fmtP(o.stop)}` : "", isNum(o.risk_usd) ? `at risk ${fmtUsd(o.risk_usd)}` : "", o.ai && o.ai.decision ? `AI: ${(DEC[o.ai.decision] || o.ai.decision).toLowerCase()}` : ""].filter(Boolean).join(" · ");
+  const line = [sg.strategy, isNum(o.qty) ? `qty ${fmtQty(o.qty)}` : "", isNum(o.price) ? `about ${fmtP(o.price)}` : "", isNum(o.stop) ? `stop ${fmtP(o.stop)}` : "", isNum(o.risk_usd) ? `at risk ${fmtUsd(o.risk_usd)}` : ""].filter(Boolean).join(" · ");
   alertOnce(`approval|${a.id}`, `Approve? ${side} · ${sym}`, line + (c ? `\n${exName(c)} (${netWord(c)})` : ""), `approval:${a.id}`, id);
   S.lastMsg = Date.now(); render();
 }
@@ -534,9 +474,6 @@ export function onTrade(ev){
   else if (ev.event === "closed") notice(`<b>Position closed.</b> ${side}${sym}${isNum(ev.exit) ? ` at ${fmtP(ev.exit)}` : ""}${isNum(ev.pnl) ? ` · <span class="${cls(ev.pnl)}">${fmtUsdS(ev.pnl)}</span>` : ""}.`);
   else if (ev.event === "failed") notice(`<b>Order failed</b> for ${side}${sym}. ${why}`, "bad");
   else if (ev.event === "rejected") notice(`<b>Order rejected</b> for ${side}${sym}. ${why}`, "bad");
-  else if (ev.event === "vetoed") notice(`<b>AI vetoed</b> ${side}${sym}. ${why} No order was placed.`);
-  else if (ev.event === "skipped" && ev.ai) notice(`<b>Skipped</b> ${side}${sym}. ${why}`);
-  if (ev.strategy && ev.symbol) delete T.reviewing[idOf(ev.strategy, ev.symbol)];
   S.lastMsg = Date.now(); render(); loadState();
 }
 export function onPositions(m){

@@ -113,7 +113,7 @@ def go_live(strategy: str, symbol: str, venue: str, account: Optional[str] = Non
     if found:
         found["approval"] = approval
     else:
-        found = {**want, "approval": approval, "ai_filter": False, "since": int(time.time())}
+        found = {**want, "approval": approval, "since": int(time.time())}
         items.append(found)
     _save(items)
     state.journal("deployment", event_kind="live", strategy=strategy, symbol=symbol,
@@ -144,22 +144,6 @@ def stop_live(strategy: str, symbol: str, venue: Optional[str] = None) -> List[D
         state.journal("deployment", event_kind="stopped", strategy=strategy, symbol=symbol,
                       venue=d["venue"], account=d.get("account"))
     return off
-
-
-def set_ai_filter(strategy: str, symbol: str, on: bool) -> List[Dict]:
-    """Have Claude review each entry signal before it is traded, per live deployment."""
-    from . import ai_filter
-    if on and not ai_filter.available():
-        raise ValueError("the AI filter needs Claude Code (the `claude` command) installed on this computer")
-    symbol = symbol.upper()
-    items = load()
-    live = [d for d in items if d["strategy"] == strategy and d["symbol"] == symbol and d["mode"] == "live"]
-    if not live:
-        raise ValueError(f"{strategy} is not set up to trade real money on {symbol}")
-    for d in live:
-        d["ai_filter"] = bool(on)
-    _save(items)
-    return live
 
 
 def discard(strategy: str, symbol: Optional[str] = None) -> List[Dict]:
@@ -255,7 +239,6 @@ def watched() -> List[Dict]:
             "strategy": row["strategy"], "symbol": row["symbol"],
             "activated_at": row["paper"]["since"],
             "trade": {"connection": live["venue"] if live else None,
-                      "mode": live.get("approval", "off") if live else "off",
-                      "ai_filter": bool(live.get("ai_filter")) if live else False},
+                      "mode": live.get("approval", "off") if live else "off"},
         })
     return out

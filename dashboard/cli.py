@@ -63,7 +63,7 @@ def cmd_show(args) -> None:
     _print({"name": s.name, "version": s.version, "author": s.author, "license": s.license, "mode": s.mode,
             "markets": s.markets, "timeframe": s.timeframe, "lookback": s.lookback, "params": s.params,
             "risk": s.risk, "tags": s.tags, "data": s.data, "path": str(s.path),
-            "skill": str(s.skill_path) if s.skill_path else None, "description": s.description})
+            "description": s.description})
 
 
 def cmd_validate(args) -> None:
@@ -322,25 +322,7 @@ def cmd_trade(args) -> None:
         _print({"error": f"Auto places orders on {where} without asking. Confirm with the user in the chat, "
                          f"then re-run with --confirm-auto."})
         sys.exit(2)
-    ai = None if args.ai_filter is None else args.ai_filter == "on"
-    _print(dashboard.set_trade_settings(args.name, args.symbol, args.connection, args.mode, source="claude", ai=ai))
-
-
-def cmd_ai_review(args) -> None:
-    """Dry run: ask the AI filter about a hypothetical entry right now. Places no order."""
-    from . import ai_filter, indicators, signals
-    s = spec.get(args.name)
-    cfg = state.load_config()
-    candles = data.load("binance", args.symbol, s.timeframe, 300)
-    last = candles[-1]
-    atr = indicators.atr(candles, 14)[-1] or last["close"] * 0.01
-    d = 1 if args.side == "long" else -1
-    sig = signals.make(s.name, s.version, args.symbol.upper(), data.timeframe_ms(s.timeframe), s.timeframe,
-                       last["ts"], args.side, last["close"], last["close"] - d * 1.5 * atr,
-                       last["close"] + d * 2.25 * atr, "dry run requested by the user (hypothetical entry)")
-    ctx = {**trader.Trader(cfg)._ctx(args.connection if hasattr(args, "connection") else None),
-           "limits": cfg["limits"]}
-    _print({"signal": sig, "verdict": ai_filter.review(sig, s, candles, ctx, cfg)})
+    _print(dashboard.set_trade_settings(args.name, args.symbol, args.connection, args.mode, source="claude"))
 
 
 def cmd_kill(args) -> None:
@@ -429,12 +411,6 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--mode", required=True, choices=["off", "ask", "auto"])
     sp.add_argument("--connection", help="connection name (defaults to the current or only one)")
     sp.add_argument("--confirm-auto", action="store_true", help="required for auto, after the user confirmed")
-    sp.add_argument("--ai-filter", choices=["on", "off"], help="Claude reviews each entry before it is traded")
-
-    sp = add("ai-review", cmd_ai_review, "dry run: ask the AI filter about a hypothetical entry now (no order)")
-    sp.add_argument("name")
-    sp.add_argument("--symbol", required=True)
-    sp.add_argument("--side", default="long", choices=["long", "short"])
 
     sp = add("profile", cmd_profile, "what onboarding learned about this user; --set to record it")
     sp.add_argument("--set", action="append", metavar="KEY=VALUE",

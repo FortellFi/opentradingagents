@@ -15,7 +15,7 @@ import threading
 import time
 from typing import Callable, Dict, List, Optional
 
-from . import adapters, ai_filter, markets, risk, secrets, signals, state
+from . import adapters, markets, risk, secrets, signals, state
 
 CONNECTIONS, POSITIONS, APPROVALS, JOURNAL = "connections.json", "positions.json", "approvals.json", "trades.jsonl"
 MODES = ("off", "ask", "auto")
@@ -152,10 +152,8 @@ class Trader:
                 "orders_last_hour": sum(1 for r in rows if r["event"] == "opened" and r["at"] >= time.time() - 3600)}
 
     # ------------------------------------------------------------ signals
-    def handle_signal(self, sig: Dict, settings: Optional[Dict], strategy_risk: Dict,
-                      review: Optional[Callable[[Dict], Dict]] = None) -> Optional[Dict]:
-        """Called once per NEW signal. settings = {"connection", "mode": off|ask|auto, "ai_filter": bool}.
-        review(sig) -> verdict runs the AI filter on entries (only when settings["ai_filter"])."""
+    def handle_signal(self, sig: Dict, settings: Optional[Dict], strategy_risk: Dict) -> Optional[Dict]:
+        """Called once per NEW signal. settings = {"connection", "mode": off|ask|auto}."""
         if not settings or not settings.get("connection"):
             return None
         if settings.get("mode", "off") == "off":
@@ -181,20 +179,14 @@ class Trader:
                 return None  # already in it
             if pos:  # opposite signal from the same strategy: flip = close now, then enter
                 self._close(key, "reversed by a new signal")
-            order = self._size(sig, settings, strategy_risk)  # cheap pre-check before paying for a review
+            order = self._size(sig, settings, strategy_risk)
             problems = risk.check(order, self._ctx(settings["connection"]), self.cfg)
             if problems:
                 return self._reject(sig, settings, problems)
-        ai = None
-        if settings.get("ai_filter") and review is not None:  # outside the lock: a review takes seconds
-            res = self._ai_review(sig, settings, review)
-            if res.get("event"):  # vetoed / skipped
-                return res
-            ai = res["ai"]
-        with self.lock:  # entries are placed one at a time, each sized on fresh price and free margin
-            return self._place(sig, settings, strategy_risk, ai, settings["mode"])
+            # entries are placed one at a time, each sized on fresh price and free margin
+            return self._place(sig, settings, strategy_risk, settings["mode"])
 
-    def _place(self, sig: Dict, settings: Dict, strategy_risk: Dict, ai: Optional[Dict], mode: str) -> Dict:
+    def _place(self, sig: Dict, settings: Dict, strategy_risk: Dict, mode: str) -> Dict:
         """Size on the CURRENT price and free margin, refuse stale signals, check limits, then ask or open."""
         if time.time() > sig["expires_at"]:
             ev = _journal("skipped", signal=sig["id"], strategy=sig["strategy"], symbol=sig["symbol"],
@@ -202,16 +194,10 @@ class Trader:
             self.publish("trade", ev)
             return ev
         order = self._size(sig, settings, strategy_risk)
-        if ai is not None:
-            order["ai"] = ai
-            if ai.get("decision") == "half":
-                ad = self.adapter(settings["connection"])
-                order["qty"] = ad.round_qty(sig["symbol"], order["qty"] / 2)
-                order["risk_usd"] = round(order["risk_usd"] / 2, 2)
         stale = self._stale(sig, order["price"])
         if stale:
             ev = _journal("skipped", signal=sig["id"], connection=settings["connection"], strategy=sig["strategy"],
-                          symbol=sig["symbol"], reason=stale, ai=ai)
+                          symbol=sig["symbol"], reason=stale)
             self.publish("trade", ev)
             return ev
         # Positions are keyed connection:symbol, so a second strategy opening the same market
@@ -244,29 +230,6 @@ class Trader:
             return (f"price moved {drift / ref * 100:.2f}% since the signal ({drift / dist:.0%} of the stop distance, "
                     f"limit {limit:.0%}); the setup is stale")
         return None
-
-    def _ai_review(self, sig: Dict, settings: Dict, review: Callable[[Dict], Dict]) -> Dict:
-        verdict = review(sig)
-        decision = verdict.get("decision")
-        brief = {k: verdict.get(k) for k in ("decision", "reason", "confidence", "news_checked", "model", "error")}
-        if decision is None:
-            if ai_filter.config(self.cfg).get("on_failure", "skip") != "trade":
-                ai_filter.log(sig, verdict, "skipped")
-                ev = _journal("skipped", signal=sig["id"], connection=settings["connection"], strategy=sig["strategy"],
-                              symbol=sig["symbol"], reason=f"the AI filter could not answer ({verdict.get('error')})",
-                              ai=brief)
-                self.publish("trade", ev)
-                return ev
-            ai_filter.log(sig, verdict, "traded without review")
-            return {"ai": brief}
-        if decision == "veto":
-            ai_filter.log(sig, verdict, "vetoed")
-            ev = _journal("vetoed", signal=sig["id"], connection=settings["connection"], strategy=sig["strategy"],
-                          symbol=sig["symbol"], side=signals.side(sig), reason=verdict.get("reason"), ai=brief)
-            self.publish("trade", ev)
-            return ev
-        ai_filter.log(sig, verdict, "approved" if decision == "approve" else "halved")
-        return {"ai": brief}
 
     def _size(self, sig: Dict, settings: Dict, strategy_risk: Dict) -> Dict:
         ad = self.adapter(settings["connection"])
@@ -325,7 +288,7 @@ class Trader:
                 return a
             settings = {"connection": a["connection"], "mode": "ask"}
             # the world moved while you decided: re-size on fresh price/margin and refuse a stale setup
-            return self._place(a["signal"], settings, a.get("strategy_risk") or {}, a["order"].get("ai"), "auto")
+            return self._place(a["signal"], settings, a.get("strategy_risk") or {}, "auto")
 
     def _open(self, sig, settings, order) -> Dict:
         ad = self.adapter(settings["connection"])
@@ -348,7 +311,7 @@ class Trader:
                "side": order["side"], "qty": res["qty"], "entry": res["price"], "stop": order["stop"],
                "target": order["target"], "order_id": res["order_id"], "stop_order_id": res["stop_order_id"],
                "target_order_id": res.get("target_order_id"), "signal": sig["id"], "opened_at": int(time.time()),
-               "ai": order.get("ai"), "expected_price": order["price"]}
+               "expected_price": order["price"]}
         p = self.positions()
         p[key] = pos
         self._save_positions(p)

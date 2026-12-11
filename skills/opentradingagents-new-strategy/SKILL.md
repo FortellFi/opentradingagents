@@ -59,7 +59,6 @@ write it into strategy.md so nothing invented is invisible.
 strategies/<name>/          # name: lowercase, digits, dashes; must match the frontmatter
   strategy.md               # frontmatter + the idea in plain words
   signal.py                 # the rules as a pure function
-  SKILL.md                  # optional: review guide for the AI filter
   backtest.json             # written by `opentradingagents backtest --write`
 ```
 

@@ -152,7 +152,7 @@ def test_trade_settings_from_claude(monkeypatch, built):
     dashboard.activate(built.name, "BTCUSDT")
     res = dashboard.set_trade_settings(built.name, "BTCUSDT", None, "ask", source="claude")
     assert res["connection"] == "demo" and res["mode"] == "ask" and res["real_money"] is False
-    assert dashboard.watched()[0]["trade"] == {"connection": "demo", "mode": "ask", "ai_filter": False}
+    assert dashboard.watched()[0]["trade"] == {"connection": "demo", "mode": "ask"}
     assert trader.journal(1)[0]["source"] == "claude"
     # "not active" was jargon for a concept the user never had. A market the strategy is not
     # running on is told what to do about it instead.
