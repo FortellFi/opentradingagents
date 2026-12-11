@@ -484,7 +484,7 @@ export function stepLive(){
     cannot start anything.</p>
   ${floorSet ? "" : `<div class="guard"><div><b>Trading is switched off until you set a floor.</b>
     Decide how much you are willing to lose in total, and everything stops and closes once it
-    is reached. Set it on <button class="dbtn" data-view="trading" style="padding:2px 7px">Connections</button>.</div></div>`}
+    is reached. Set it on <button class="dbtn" data-view="connections" style="padding:2px 7px">Connections</button>.</div></div>`}
   ${rows.length ? `<div class="dcard">
     <div class="dhead"><h2>Real money</h2><span class="dnote">${conns.length} exchange${conns.length === 1 ? "" : "s"} connected</span>
       <button class="dbtn danger" data-act="kill">Stop everything</button></div>
@@ -504,7 +504,7 @@ export function stepLive(){
               data-venue="${esc(d.strategy)}|${esc(d.symbol)}|${esc(c.name)}"
               aria-label="${isOn ? "Stop" : "Start"} ${esc(d.strategy)} on ${esc(c.name)}"></button></div>`;
         }).join("") : `<p class="dnote">No exchange is connected, so there is nothing to switch
-          on. Connect one on <button class="dbtn" data-view="trading" style="padding:2px 7px">Connections</button> -
+          on. Connect one on <button class="dbtn" data-view="connections" style="padding:2px 7px">Connections</button> -
           your key goes into this page and never into the chat.</p>`}</div></div>`;
     }).join("")}
     <div class="dbody" style="border-top:1px solid var(--line)"><p class="dnote">

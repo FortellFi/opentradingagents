@@ -4,7 +4,7 @@ import {paintDesk} from "./desk.js";
 import {applyFlash, paintClock, paintLive} from "./feed.js";
 import {paintLibrary} from "./library.js";
 import {paintProfile} from "./profile.js";
-import {paintBar, paintTrading, trading} from "./trading.js";
+import {paintBar, paintConnections, paintTrading, trading} from "./trading.js";
 
 export const qs = new URLSearchParams(location.search);
 if (qs.get("theme")) document.documentElement.dataset.theme = qs.get("theme");
@@ -107,8 +107,8 @@ export function paint(){
   if (TIP.el && !TIP.el.isConnected) setTimeout(() => { if (TIP.el && !TIP.el.isConnected) hideTip(true); }, 0);
   normalize();
   document.querySelectorAll(".nav button").forEach(b => b.setAttribute("aria-current", String(b.dataset.view === S.view)));
-  const TITLES = {desk: "Desk", library: "Library", trading: "Connections",
-                  profile: "Your profile"};
+  const TITLES = {desk: "Desk", library: "Library", trading: "Trading",
+                  connections: "Connections", profile: "Your profile"};
   const title = $("#pageTitle");
   if (title) title.textContent = TITLES[S.view] || "Desk";
   $("#n-library").textContent = "";
@@ -120,6 +120,8 @@ export function paint(){
   if (S.view === "library") paintLibrary();
   $("#v-trading").hidden = S.view !== "trading";
   if (S.view === "trading") paintTrading();
+  $("#v-connections").hidden = S.view !== "connections";
+  if (S.view === "connections") paintConnections();
   paintBar();
   paintLive(); paintClock(); applyFlash();
 }

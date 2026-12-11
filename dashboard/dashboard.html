@@ -296,13 +296,13 @@ select.in{width:auto;max-width:280px;padding-right:4px;font:inherit;font-size:12
 .topkill:empty{display:none}
 .topkill .albtn{color:var(--down)}
 .tpage{padding-bottom:40px}
-#trading-col{container-type:inline-size}
-.subtabs{margin-top:12px;overflow-x:auto;scrollbar-width:none}
+#trading-col,#conn-col{container-type:inline-size}
+.subtabs{display:flex;gap:6px;padding:0 16px;margin-top:12px;overflow-x:auto;scrollbar-width:none}
 .subtabs::-webkit-scrollbar{display:none}
-.subtabs a{position:relative;padding:8px 10px;color:var(--text-2);font-weight:500;text-decoration:none;white-space:nowrap}
-.subtabs a:hover{color:var(--text)}
-.subtabs a[aria-current=page]{color:var(--text)}
-.subtabs a[aria-current=page]::after{content:"";position:absolute;left:10px;right:10px;bottom:-1px;height:2px;background:var(--text)}
+.subtabs a{padding:5px 13px;border-radius:999px;border:1px solid var(--line);background:var(--bg);
+  color:var(--text-2);font-weight:500;font-size:12.5px;text-decoration:none;white-space:nowrap}
+.subtabs a:hover{color:var(--text);border-color:var(--line-2)}
+.subtabs a[aria-current=page]{background:var(--ink);color:var(--bg);border-color:var(--ink);font-weight:600}
 .subtabs .dot,.dtabs .dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--accent);margin-left:6px;vertical-align:2px}
 .ov5{grid-template-columns:repeat(5,minmax(0,1fr));border-top:0}
 .jlist{border-top:1px solid var(--line)}
@@ -311,18 +311,37 @@ select.in{width:auto;max-width:280px;padding-right:4px;font:inherit;font-size:12
 .chips .n{color:var(--text-3);font-weight:400;margin-left:5px}
 .morerow{display:flex;align-items:center;gap:12px;padding:12px 16px}
 .formhead{border-top:1px solid var(--line);margin-top:20px;align-items:center}
-.connwrap{display:grid;grid-template-columns:minmax(0,1fr);align-items:start;gap:14px;padding:14px 16px 0}
+.connwrap{display:grid;grid-template-columns:minmax(0,1fr);align-items:start;gap:14px;padding:14px 16px 0;max-width:1180px}
 @container (min-width:1120px){.connwrap{grid-template-columns:minmax(0,728px) minmax(0,420px)}.connwrap #tr-safe{order:2}}
 /* Connections, in the Desk's clothes: cards in a grid, not a seven-column table. The old
    .form/.safe/.fmsg/.setup bring their own 16px gutters from the days they sat straight on
    the page; inside a card the card is the gutter. */
-.cwrap{display:flex;flex-direction:column;gap:14px;padding:16px 16px 0}
+.cwrap{display:flex;flex-direction:column;gap:14px;padding:16px 16px 0;max-width:1180px}
 .cwrap h2,.connwrap h2{padding:0}
 .cwrap>h2,.chead h2{font-size:17px}
 .cwrap .lead{padding:0}
 .chead{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .chead>div{display:flex;flex-direction:column;gap:6px;min-width:0}
 .cgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px}
+/* one broker per row: a connection is a thing you scan down, not a tile you compare */
+.brow{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;gap:12px;align-items:center;padding:13px 15px;border-bottom:1px solid var(--line)}
+.brow:last-child{border-bottom:0}
+.brow .nm b{display:block;font-size:13.5px}
+.brow .nm small{display:block;color:var(--text-3);font-size:12px;margin-top:2px}
+.brow .acts{display:flex;align-items:center;gap:6px}
+.brow .msg{grid-column:2/-1;font-size:12px}
+.can{display:grid;gap:7px;font-size:12.5px}
+.can div{display:grid;grid-template-columns:16px minmax(0,1fr);gap:8px;align-items:start;color:var(--text-2)}
+.can .y{color:var(--up);font-weight:700}
+.can .n{color:var(--down);font-weight:700}
+/* three venues, each a sentence: the 57-exchange search bought nothing but doubt */
+.venuepick{display:grid;gap:8px}
+.vopt{display:grid;grid-template-columns:34px minmax(0,1fr);gap:11px;align-items:center;text-align:left;
+  padding:11px 13px;border:1px solid var(--line-2);border-radius:9px;background:var(--bg);cursor:pointer;font:inherit;color:inherit}
+.vopt:hover{background:var(--bg-hover)}
+.vopt[aria-pressed=true]{border-color:var(--ink);background:var(--bg-sel)}
+.vopt b{display:block;font-size:13px}
+.vopt small{display:block;color:var(--text-2);font-size:12px;margin-top:1px}
 /* cards in a row are as tall as the tallest, so the footers line up rather than floating */
 .cgrid .dcard{display:flex;flex-direction:column}
 .cgrid .dbody{flex:1}
@@ -778,7 +797,8 @@ td.wrap{white-space:normal}
     <nav class="nav" aria-label="Views">
       <button data-view="desk" aria-current="true"><svg viewBox="0 0 24 24"><path d="M3 12l9-8 9 8M5 10v10h14V10"/></svg>Desk<span class="count" id="n-desk"></span></button>
       <button data-view="library" aria-current="false"><svg viewBox="0 0 24 24"><path d="M4 5h5v14H4zM9 5h5v14H9zM14 6l5-1 2 13-5 1z"/></svg>Library<span class="count" id="n-library"></span></button>
-      <button data-view="trading" aria-current="false"><svg viewBox="0 0 24 24"><path d="M9 7H6a3 3 0 000 6h3M15 7h3a3 3 0 010 6h-3M8 10h8"/></svg>Connections<span class="count" id="n-trading"></span></button>
+      <button data-view="trading" aria-current="false"><svg viewBox="0 0 24 24"><path d="M4 19V5M4 19h16M8 16V9M12 16v-4M16 16v-7"/></svg>Trading<span class="count" id="n-trading"></span></button>
+      <button data-view="connections" aria-current="false"><svg viewBox="0 0 24 24"><path d="M9 7H6a3 3 0 000 6h3M15 7h3a3 3 0 010 6h-3M8 10h8"/></svg>Connections<span class="count" id="n-connections"></span></button>
       <button data-view="profile" aria-current="false"><svg viewBox="0 0 24 24"><path d="M12 3l2.5 5.5L20 9l-4 4 1 6-5-2.6L7 19l1-6-4-4 5.5-.5z"/></svg>Your profile<span class="count" id="n-profile"></span></button>
     </nav>
     <div class="spacer"></div>
@@ -820,7 +840,13 @@ td.wrap{white-space:normal}
 
 <main class="shell" id="v-trading" hidden>
   <section class="col" id="trading-col" aria-label="Trading"><div class="tpage">
-    <div id="tr-head"></div><div id="tr-main"></div><div id="tr-conn" hidden></div>
+    <div id="tr-head"></div><div id="tr-main"></div>
+  </div></section>
+</main>
+
+<main class="shell" id="v-connections" hidden>
+  <section class="col" id="conn-col" aria-label="Connections"><div class="tpage">
+    <div id="tr-conn"></div>
     <div class="connwrap" id="tr-connwrap" hidden><div id="tr-safe"></div><div class="dcard"><div id="tr-formhead" hidden></div><div id="tr-form"></div></div></div>
   </div></section>
 </main>

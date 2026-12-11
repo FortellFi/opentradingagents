@@ -34,14 +34,18 @@ const exName = c => c.exchange || c.adapter || c.name;
 const isLive = c => !!c && c.testnet === false;
 const T = {connBusy: {}, connMsg: {}, formMsg: null};
 
-const {connCardHTML, connectionsHTML} = new Function(
-  "esc", "isNum", "fmtUsd", "fmtDay", "tsMs", "exName", "isLive", "T",
-  `${lift("connCardHTML")}\n${lift("connectionsHTML")}\nreturn {connCardHTML, connectionsHTML};`
-)(esc, isNum, fmtUsd, fmtDay, tsMs, exName, isLive, T);
+const VENUES = JSON.parse(/VENUES = (\[[\s\S]*?\n\];)/.exec(src)[1].slice(0, -1)
+  .replace(/(\w+):/g, '"$1":').replace(/,(\s*[\]}])/g, "$1"));
+const venueOf = c => VENUES.find(v => v.exchange === (c.exchange || c.adapter) && v.testnet === !!c.testnet);
+const {connRowHTML, connectionsHTML, canDoHTML} = new Function(
+  "esc", "isNum", "fmtUsd", "fmtDay", "tsMs", "exName", "isLive", "T", "venueOf",
+  `${lift("connRowHTML")}\n${lift("canDoHTML")}\n${lift("connectionsHTML")}\nreturn {connRowHTML, connectionsHTML, canDoHTML};`
+)(esc, isNum, fmtUsd, fmtDay, tsMs, exName, isLive, T, venueOf);
+const connCardHTML = connRowHTML;
 
 const tr = {keys_stored_in: "the macOS keychain", limits: {max_total_loss_usd: 50}};
-const real = {name: "binance", exchange: "binance", kind: "ccxt", testnet: false, leverage: 25, margin_mode: "cross", added_at: 1765000000, baseline_equity: 1240.5};
-const paper = {name: "bybit-testnet", exchange: "bybit", kind: "ccxt", testnet: true, leverage: 1, margin_mode: "isolated", added_at: 1765400000};
+const real = {name: "binance-live", exchange: "binanceusdm", kind: "ccxt", testnet: false, leverage: 25, margin_mode: "cross", added_at: 1765000000, baseline_equity: 1240.5};
+const paper = {name: "fortell-eval", exchange: "fortell", kind: "fortell", testnet: true, leverage: 1, margin_mode: "isolated", added_at: 1765400000};
 const local = {name: "my-adapter", kind: "local", adapter: "my-adapter", testnet: false};
 
 const fail = [];
@@ -59,26 +63,28 @@ function balanced(html){
 }
 ok(balanced(connectionsHTML([], tr, true)), "the empty state's tags balance");
 ok(balanced(connectionsHTML([real, paper], tr, true)), "two cards' tags balance");
-ok(balanced(connCardHTML(local, {limits: {}})), "a card with no loss floor balances");
+ok(balanced(connCardHTML(local, {limits: {}})), "a row with no loss floor balances");
 
 /* real money must never be mistakable for practice money */
 ok(connCardHTML(real, tr).includes("LIVE"), "a live connection says LIVE");
 ok(!connCardHTML(real, tr).includes("TESTNET"), "a live connection never also says TESTNET");
-ok(connCardHTML(paper, tr).includes("TESTNET"), "a testnet connection says TESTNET");
-ok(!connCardHTML(paper, tr).includes("LIVE"), "a testnet connection never says LIVE");
+ok(connCardHTML(paper, tr).includes("Paper"), "a practice connection says Paper");
+ok(!connCardHTML(paper, tr).includes("LIVE"), "a practice connection never says LIVE");
 ok(connCardHTML(local, tr).includes("LIVE"), "a local adapter counts as real money");
 
 /* the floor is the one limit nobody should leave unset, so its absence has to show */
-ok(connCardHTML(real, tr).includes("$50"), "the loss floor is on the card");
-ok(connCardHTML(real, tr).includes("$1,241"), "so is the balance it is measured from");
+ok(connCardHTML(real, tr).includes("$50"), "the loss floor is on the row");
 ok(/no loss floor/.test(connCardHTML(real, {limits: {}})), "an unset floor is called out");
+ok(VENUES.length === 3 && VENUES.every(v => /fortell|binanceusdm/.test(v.exchange)),
+   "only Fortell and Binance can be connected");
+ok(canDoHTML().includes("Connect a broker"), "the page says Claude cannot connect a broker");
 
 /* the empty state is the only thing that explains the page when nothing is connected */
 ok(connectionsHTML([], tr, false).includes('data-tr="form-open"'), "the empty state offers the form");
-ok(connectionsHTML([real], tr, true).includes('data-tr="conn-remove"'), "a card offers Remove");
+ok(connectionsHTML([real], tr, true).includes('data-tr="conn-remove"'), "a row offers Remove");
 ok(connectionsHTML([real], tr, true).includes("the macOS keychain"), "the page says where keys are kept");
 
-T.connMsg = {binance: {ok: false, text: "Invalid API key"}};
+T.connMsg = {"binance-live": {ok: false, text: "Invalid API key"}};
 ok(connectionsHTML([real], tr, false).includes("Invalid API key"), "a failed Test shows its reason");
 T.connMsg = {};
 

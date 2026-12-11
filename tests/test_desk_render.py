@@ -816,10 +816,13 @@ def test_describe_opens_with_the_three_cards_then_the_grid(payloads, tmp_path):
 
 def test_the_nav_is_the_four_the_design_has():
     """Signals and Ideas are gone. The old three-column screen and the ideas tab were the
-    architecture this replaces, so leaving them in the rail left two products in one page."""
+    architecture this replaces, so leaving them in the rail left two products in one page.
+
+    Connections joined them: it is where you hand the thing your money, which is not a tab
+    under Trading."""
     html = PAGE.read_text() + "".join(f.read_text() for f in sorted(STATIC.glob("*.js")))
     views = sorted(set(re.findall(r'data-view="([a-z]+)"', html)))
-    assert views == ["desk", "library", "profile", "trading"]
+    assert views == ["connections", "desk", "library", "profile", "trading"]
     assert 'id="v-active"' not in html and 'id="v-ideas"' not in html
     assert "paintWatch" not in html and "paintIdeas" not in html
 
