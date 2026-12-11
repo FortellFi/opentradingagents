@@ -182,6 +182,13 @@ def test_untouched_limits_are_reported_as_nobodys_decision(strat_home):
     assert state.limits_are_default() is False
 
 
+def test_answering_a_limit_with_its_shipped_value_is_a_decision(strat_home):
+    (strat_home / "config.yaml").write_text("{}\n")
+    assert state.limits_are_default() is True
+    state.answer("risk_per_trade_usd", state.DEFAULT_CONFIG["limits"]["max_risk_per_trade_usd"])
+    assert state.limits_are_default() is False
+
+
 def test_the_profile_is_remembered_so_nobody_is_interviewed_twice(strat_home):
     assert state.profile() == {"onboarded": False}
     p = state.set_profile(experience="some", trader_type="swing")
