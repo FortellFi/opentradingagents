@@ -10,7 +10,7 @@ live dashboard where you can watch it decide.
 
 ## Start
 
-Open Claude Code — in your terminal or the Claude desktop app — and ask:
+Ask Claude:
 
 > **"Install the opentradingagents plugin from github.com/FortellFi/opentradingagents"**
 
