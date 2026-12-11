@@ -1,4 +1,4 @@
-/** Desktop alerts and the sound, plus the repository's ideas. */
+/** Desktop alerts and the sound. */
 import {$, esc, isNum, setHTML} from "./util.js";
 import {setPane, writeHash} from "./app.js";
 import {S, actWord, byId, fmtP, idOf, itip, paint, sigKey} from "./state.js";
@@ -132,13 +132,3 @@ document.addEventListener("keydown", unlockAudio, true);
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden){ AL.unread = 0; paintTitle(); paintAlerts(); }
 });
-
-/* ── ideas ──────────────────────────────── */
-export async function loadIdeas(){
-  if (S.ideas || S.ideasBusy) return;
-  S.ideasBusy = true;
-  try { const r = await fetch("/api/ideas", {cache: "no-store"}); if (r.ok) S.ideas = (await r.json()).ideas; }
-  catch (e){ /* the empty state explains it */ }
-  S.ideasBusy = false; paint();
-}
-// the prose is written by hand in strategy.md: headings, bold labels, paragraphs

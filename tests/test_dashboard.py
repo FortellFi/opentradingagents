@@ -191,14 +191,3 @@ def test_the_profile_is_remembered_so_nobody_is_interviewed_twice(strat_home):
     assert state.profile()["experience"] == "some"
     with pytest.raises(ValueError, match="unknown profile field"):
         state.set_profile(favourite_colour="blue")
-
-
-def test_ideas_endpoint_carries_the_prose_not_just_the_metadata():
-    """The Ideas tab is a reading surface: what an idea does, and when it fails. Served on
-    its own endpoint because it is ~120KB and must not ride on every live snapshot."""
-    ideas = dashboard.ideas()
-    assert len(ideas) > 10
-    one = ideas[0]
-    assert {"name", "description", "built", "timeframe", "markets", "tags", "body"} <= set(one)
-    assert "**When it fails:**" in one["body"]
-    assert "body" not in dashboard.Live(state.load_config()).snapshot()

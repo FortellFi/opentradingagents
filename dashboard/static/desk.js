@@ -89,9 +89,8 @@ export function stepDescribe(){
             ${t.image ? `<div class="th"><img src="${esc(t.image)}" alt="" loading="lazy"></div>` : ""}
             <div class="cardin"><div class="m">${esc(famWord(t.family))}</div><h4>${esc(t.name)}</h4></div>
           </button>`).join("")}</div>
-          <p class="dnote" style="margin-top:12px">Click one to see what it does and the exact
-            sentence to hand Claude. The ready-made ideas${(S.ideas || []).length ? ` - all ${S.ideas.length} of them` : ""}
-            are in there too, and each one says when it fails, not just when it works.</p>`
+          <p class="dnote" style="margin-top:12px">Click one to see what it does and the
+            exact sentence to hand Claude.</p>`
         : `<p class="dnote">Loading the library…</p>`}
       </div>
     </div>

@@ -10,7 +10,7 @@ export const qs = new URLSearchParams(location.search);
 if (qs.get("theme")) document.documentElement.dataset.theme = qs.get("theme");
 
 export const S = {
-  data: null, view: "desk", sel: null, sigOpen: null, ideas: null, idea: null, ideaQ: "", ideaTag: "",
+  data: null, view: "desk", sel: null, sigOpen: null,
   bt: new Map(), busy: null, err: null, pending: null,
   sse: false, offset: 0, lastMsg: 0, flash: new Map(), flashId: new Map(), dtab: {}, dseen: {},
 };

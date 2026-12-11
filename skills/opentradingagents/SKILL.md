@@ -184,6 +184,10 @@ $CLI library --kind concepts --slug value-area   # the full article: what it is,
 $CLI library --kind repos                     # open-source projects worth knowing about
 ```
 
+The 62 ideas in `strategies/` are still there and are still how you pick something to
+build - `$CLI list` reads them. They are not in the dashboard's Library, which is for the
+indicators, concepts and projects you build *from*.
+
 **Repos** are other people's projects, grouped by what they are for: agents, engines, data,
 research. Read one when the user asks something this tool does not answer - how a serious
 engine models fills, how to size a position, whether an edge survives its parameters. Say
