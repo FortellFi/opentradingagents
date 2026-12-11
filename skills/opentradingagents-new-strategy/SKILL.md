@@ -3,6 +3,21 @@ name: opentradingagents-new-strategy
 description: Write a new opentradingagents strategy from an idea, a description of trading rules, or a markdown file someone shared. Use when the user describes entry/exit rules, pastes a strategy written in words, or wants an idea turned into a strategy that can be backtested, shared and traded.
 ---
 
+
+## Where the ideas come from
+
+`$CLI library` holds 856 indicators and 801 concepts to build from (see the
+opentradingagents skill). A concept article gives you the technique; write from that, not
+from the Pine source beside it, which is mostly non-commercial and share-alike licensed.
+
+The indicator helpers already cover what those concepts lean on most: `swings`,
+`fair_value_gaps`, `structure` (break of structure and change of character), `order_blocks`,
+`liquidity_levels`, `volume_profile` and `vwap`, alongside the classical `sma`, `ema`, `rsi`
+and `atr`. Each structural helper returns events with the bar index they happened at, and
+all of them are confirmed-only - a pivot does not exist until the bars after it do, so
+reading the newest bar as a swing high is a lookahead that backtests beautifully and loses
+money.
+
 # Writing a opentradingagents strategy
 
 <HARD-GATE>

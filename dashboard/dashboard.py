@@ -24,7 +24,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from . import ai_filter, backtest, data, deployments, paper, signals, spec, state, trader
+from . import (ai_filter, backtest, data, deployments, library, paper, signals, spec,
+               state, trader)
 from .wsclient import WebSocket
 
 HTML = Path(__file__).with_name("dashboard.html")
@@ -773,6 +774,23 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(200, {"ideas": ideas()})
         elif u.path == "/api/deployments":
             self._json(200, {"deployments": deployments.summary()})
+        elif u.path == "/api/library":
+            self._json(200, library.search(
+                kind=q.get("kind", "indicators"), q=q.get("q", ""), family=q.get("family") or None,
+                sort=q.get("sort", "popular"), limit=min(int(q.get("limit", 50)), 200),
+                offset=int(q.get("offset", 0))))
+        elif u.path == "/api/library/item":
+            self._json(200, library.get(q.get("kind", "indicators"), q["slug"]))
+        elif u.path == "/api/library/families":
+            self._json(200, library.summary())
+        elif u.path == "/api/library/image":
+            # Fetched from luxalgo.com on first view and cached outside the repository, so
+            # 50MB of screenshots are not in everyone's install.
+            try:
+                self._bytes(200, library.image_path(q.get("kind", "indicators"), q["slug"]).read_bytes(),
+                            "image/png")
+            except Exception as e:  # noqa: BLE001 - a missing picture must not break a page
+                self._json(404, {"error": str(e)})
         elif u.path == "/api/profile":
             self._json(200, state.onboarding())
         elif u.path == "/api/paper":

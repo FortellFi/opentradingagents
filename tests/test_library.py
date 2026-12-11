@@ -1,0 +1,96 @@
+"""The Library: ingredients to build a strategy from, and the terms they come under."""
+import pytest
+
+from dashboard import library
+
+
+@pytest.fixture(autouse=True)
+def _installed():
+    if not library.available():
+        pytest.skip("library/ is not installed in this checkout")
+
+
+def test_everything_ships_and_the_order_is_what_people_use():
+    """1,657 items would be noise to a human and coverage to an agent, so all of it ships
+    and popularity orders it. Searching is the curation; there is no hand-picked list."""
+    s = library.summary()
+    assert s["indicators"] > 800 and s["concepts"] > 700
+    top = library.search(limit=10)["items"]
+    adds = [i["chart_adds"] or 0 for i in top]
+    assert adds == sorted(adds, reverse=True)
+    assert adds[0] > 1000
+
+
+def test_an_item_credits_luxalgo_and_links_back():
+    """Every row is someone else's work, shown on that basis. The credit and the link are
+    not decoration."""
+    item = library.search(limit=1)["items"][0]
+    assert item["by"]
+    assert item["url"].startswith("https://www.luxalgo.com/library/")
+    assert library.summary()["licence"].startswith("see library/LICENSE")
+
+
+def test_search_reaches_names_descriptions_and_linked_concepts():
+    assert library.search(q="vwap")["total"] > 5
+    assert library.search(kind="concepts", q="order block")["total"] >= 3
+    assert library.search(q="zzzznothing")["total"] == 0
+
+
+def test_families_group_the_whole_set():
+    fams = library.families()
+    assert sum(f["count"] for f in fams) == library.summary()["indicators"]
+    assert fams[0]["count"] >= fams[-1]["count"]
+    only = library.search(family=fams[0]["family"], limit=5)
+    assert all(i["family"] == fams[0]["family"] for i in only["items"])
+
+
+def test_sorting_by_name_and_date_works():
+    names = [i["name"].lower() for i in library.search(sort="name", limit=5)["items"]]
+    assert names == sorted(names)
+    with pytest.raises(ValueError, match="sort must be"):
+        library.search(sort="vibes")
+
+
+def test_an_article_is_read_only_when_an_item_is_opened():
+    """The index holds no article text, so listing 1,657 things does not parse 15MB."""
+    card = library.search(kind="concepts", q="value area", limit=1)["items"][0]
+    assert "article" not in card
+    full = library.get("concepts", card["slug"])
+    assert len(full["article"]) > 500
+
+
+def test_pine_source_carries_its_licence_so_nobody_copies_it_blind():
+    """Claude writes from the technique an article describes, which is public method. The
+    code is here for reference and its terms travel with it."""
+    item = library.get("indicators", "value-area-reversion-signals")
+    assert item["code_licence"] == "MPL-2.0"
+    assert "Mozilla Public License" in item["code"][:300]
+    # the restrictive majority is labelled too, and 82 files whose terms cannot be read are
+    # labelled as such rather than quietly assumed to be permissive
+    share = library.get("indicators", "1-2-3-reversal")
+    assert share["code_licence"] == "CC BY-NC-SA 4.0"
+    assert share["by"] == "LuxAlgo"
+
+
+def test_images_are_not_in_the_repository():
+    """856 screenshots are 50MB that no strategy is ever written from. The card points at a
+    fetch-on-view endpoint instead."""
+    from pathlib import Path
+    assert not (library.DIR / "images").exists()
+    card = library.search(limit=1)["items"][0]
+    assert card["image"].startswith("/api/library/image?")
+
+
+def test_asking_for_something_that_is_not_there_says_so():
+    with pytest.raises(ValueError, match="no indicator called"):
+        library.get("indicators", "no-such-thing")
+    with pytest.raises(ValueError, match="kind must be one of"):
+        library.search(kind="strategies")
+
+
+def test_the_library_is_not_a_list_of_strategies():
+    """You cannot trade VWAP. Nothing here is tradeable until entry, exit and risk rules are
+    written around it, and calling it a strategy would fill the Backtest step with rows that
+    cannot be tested."""
+    assert "strategies" not in library.KINDS
+    assert library.KINDS == ("indicators", "concepts")

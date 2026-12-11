@@ -171,6 +171,38 @@ Read these before picking an idea. `$CLI list --sources` and `$CLI market <symbo
 - **Just watching / learning** - ask nothing more. Pick something slow enough to follow
   and leave trading entirely out of the conversation.
 
+## "Find me a profitable strategy" — the Library
+
+When the user arrives with nothing, you compose something from the Library: 856 indicators
+and 801 concepts, by LuxAlgo, every one linking back to its page.
+
+```
+$CLI library --families                       # what is in there
+$CLI library --q "mean reversion" --limit 10  # search names, descriptions and concepts
+$CLI library --kind concepts --q "value area"
+$CLI library --kind concepts --slug value-area   # the full article: what it is, how to compute it
+```
+
+Default order is how many people actually put the indicator on a chart, so the first page is
+the useful page. 106 of them have never been used by anyone; search reaches the tail if you
+want it.
+
+**These are ingredients, not strategies.** You cannot trade "VWAP" - you trade rules built
+on it. Nothing in the Library can be backtested until you have written entry, exit and risk
+rules around it, so never present a Library item to the user as a strategy.
+
+**Write from the technique, not from the code.** A concept article describes a public method
+- the value-area calculation is 1980s market-profile work, not LuxAlgo's invention - and
+that is what you build from. The Pine source is there for reference and most of it is
+CC BY-NC-SA, which is non-commercial and share-alike: do not copy from it. See
+`library/LICENSE`.
+
+What to do with it: pick the concepts that fit what onboarding recorded, write the
+`signal.py`, backtest it with costs on, and say what you got. The structural primitives the
+Library leans on hardest - swing highs and lows, fair value gaps, break of structure, order
+blocks, liquidity levels, volume profile, VWAP - are already in the indicator helpers, so
+you rarely have to write that maths yourself.
+
 ## Ideas and strategies
 
 `strategies/` holds trading ideas as markdown. Each folder has a `strategy.md`: the

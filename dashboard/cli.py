@@ -4,7 +4,7 @@ import json
 import sys
 from typing import List, Optional
 
-from . import backtest, dashboard, data, deployments, markets, paper, spec, state, trader
+from . import backtest, dashboard, data, deployments, library, markets, paper, spec, state, trader
 
 
 def _print(obj) -> None:
@@ -179,6 +179,20 @@ def cmd_discard(args) -> None:
 
 def cmd_deployments(args) -> None:
     _print({"deployments": deployments.summary()})
+
+
+def cmd_library(args) -> None:
+    """Search the indicators and concepts a strategy can be built from.
+
+    These are ingredients, not strategies: nothing here can be backtested until entry, exit
+    and risk rules are written around it."""
+    if args.slug:
+        _print(library.get(args.kind, args.slug))
+    elif args.families:
+        _print(library.summary())
+    else:
+        _print(library.search(kind=args.kind, q=args.q or "", family=args.family,
+                              sort=args.sort, limit=args.limit))
 
 
 def cmd_paper(args) -> None:
@@ -448,6 +462,15 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--symbol")
 
     sp = add("deployments", cmd_deployments, "what is running: paper, live, or both")
+
+    sp = add("library", cmd_library, "indicators and concepts to build a strategy from (by LuxAlgo)")
+    sp.add_argument("--kind", choices=list(library.KINDS), default="indicators")
+    sp.add_argument("--q", help="search names, descriptions, aliases and linked concepts")
+    sp.add_argument("--family")
+    sp.add_argument("--sort", choices=["popular", "newest", "name"], default="popular")
+    sp.add_argument("--limit", type=int, default=20)
+    sp.add_argument("--slug", help="one item in full, with its article and code")
+    sp.add_argument("--families", action="store_true", help="what is in the library, by family")
 
     sp = add("paper", cmd_paper, "what each forward test has done, and whether it is ready for real money")
     sp.add_argument("name", nargs="?")

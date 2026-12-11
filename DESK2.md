@@ -232,7 +232,7 @@ Add:
 - `GET  /api/library?kind=…&q=…&family=…` — the Library listing (Phase 3)
 - `GET|POST /api/profile` — onboarding, read and write (see Onboarding sync) — DONE
 
-# Phase 3 — the Library
+# Phase 3 — the Library — DONE
 
 Source snapshot: `/Users/puneeth/workplace/fortel/vella/luxalgo-library` — 856 indicators,
 801 concepts, 850 Pine files, 856 images, 80MB.
@@ -257,12 +257,23 @@ CC BY-NC-SA. Therefore:
 Compilation rights cover this repo's selection and arrangement, not the underlying works —
 the license + attribution above is what permits hosting them, not the aggregation.
 
-### What gets committed
+### What got committed — 20MB, not 26
 
-Commit the JSON, the concept articles and the Pine (~26MB). **Do not commit the 50MB of
-images** — Claude never reads them, they only decorate a card for a human. Fetch on first
-view into a local cache outside the repo. Same product, a third of the weight in every
-user's plugin install.
+`tools/import_library.py` writes `library/` from a snapshot, committed so the import is
+reproducible rather than a folder someone once copied in.
+
+- `indicators.json` (852K) and `concepts.json` (484K) — a lean index, no article text. The
+  snapshot's own JSON is 15MB because it carries every article inline, and the concepts
+  carry a further 5MB of LaTeX already present in those articles.
+- `indicators/<slug>.md` and `concepts/<slug>.md` — the articles, one file each, read when
+  an item is opened. Nothing is lost; it is the same words in a servable shape.
+- `code/<slug>.pine` — 850 files, copied with their licence headers intact.
+- **No images.** 50MB of screenshots that no strategy is written from. The index keeps the
+  remote URL and `/api/library/image` caches one on first view, outside the repo.
+
+The licence count is in `library/LICENSE`, and it found a third category the earlier note
+missed: **734 CC BY-NC-SA, 34 MPL-2.0, and 82 with no recognisable licence header at all.**
+Those 82 are declared as all-rights-reserved rather than rounded into the others.
 
 ### Presentation
 
@@ -282,17 +293,34 @@ Nothing in the 856 is tradeable — you cannot trade "VWAP", you trade rules bui
 from. **Never label the Library "strategies" in the UI**, or Step 2 fills with rows that
 cannot be backtested.
 
-### `indicators.py` grows — to primitives, not to 856
+### `indicators.py` grew — to primitives, and not the ones guessed above
 
-`indicators.py` ships six primitives (SMA, EMA, RSI, ATR, highest/lowest, cross helpers).
-The 856 library indicators are largely recombinations of a much smaller set. Grow it toward
-what the top ~100 by chart-adds actually need — volume profile, VWAP, Bollinger/Keltner,
-Supertrend, linear regression, swing high/low, ATR bands, Donchian, session anchors —
-roughly 25–40 functions. **Verify that against the real top 100 before fixing the list.**
+The guess in the paragraph this replaces was wrong, which is why it said to verify. Across
+the 100 indicators with the most chart-adds, the concepts that recur are **price structure**,
+not moving-average maths:
 
-Writing one function per library indicator gets 800 that nothing calls. Shared primitives
-also mean two strategies using "VWAP" compute the same VWAP, which per-strategy inline
-maths does not guarantee.
+```
+13x Fair Value Gap      9x Change of Character    6x Order Block        5x Volume Profile
+12x Liquidity Sweep     7x Break of Structure     6x Swing High/Low     3x RSI
+```
+
+Bollinger, Keltner, Supertrend and linear regression barely feature. So what was added is
+`swings`, `fair_value_gaps`, `structure` (break of structure vs change of character),
+`order_blocks`, `liquidity_levels`, `volume_profile` and `vwap` — seven functions rather
+than 25–40, because the structural set is smaller and more load-bearing than the classical
+one.
+
+Two things they all get right, and must keep getting right:
+
+- **Confirmed-only.** A pivot does not exist until the bars after it do. A strategy reading
+  the newest bar as a swing high is reading a lookahead that backtests beautifully and loses
+  money. `swings` is the single place that rule lives, and everything else builds on it.
+- **Events, not series.** A gap happens at a bar; it does not have a value at every bar. So
+  these return lists carrying the index they occurred at, unlike `sma` and friends.
+
+`volume_profile` spreads each candle's volume evenly across the rows its range covers,
+because an OHLCV bar does not say where inside itself the volume happened. It is an
+approximation and the docstring says so.
 
 # Phase 4 — UI
 
