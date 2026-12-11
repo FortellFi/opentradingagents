@@ -150,3 +150,28 @@ def test_limits_saved_on_screen_are_enforced_at_once_not_after_a_restart():
     assert tr.cfg["limits"]["max_risk_per_trade_usd"] == 0.3
     assert eng.cfg["limits"]["max_daily_loss_usd"] == 2
     assert state.load_config()["limits"]["max_risk_per_trade_usd"] == 0.3
+
+
+def test_an_evaluation_saved_with_testnet_off_is_still_an_evaluation(monkeypatch):
+    """Fortell connections are saved with testnet off. The account (it has a loss room)
+    says what is at stake, not the flag: a paid evaluation must not read as real money."""
+    state.write_json(trader.CONNECTIONS, {"fortell-eval": {"kind": "fortell", "exchange": None, "testnet": False}})
+    cfg = state.load_config()
+    T = trader.Trader(cfg)
+
+    class Eval(fake.FakeAdapter):
+        def account_summary(self, symbol=None):
+            return {"label": "challenge evaluation", "equity_usd": 100.0, "capital_usd": 100.0,
+                    "loss_room_usd": 6.0, "max_notional_usd": 100.0, "active": True}
+    monkeypatch.setattr(T, "adapter", lambda name: Eval({"kind": "fake"}, {}))
+    assert dashboard.finish_setup(T, "fortell-eval", cfg)["stakes"] == "evaluation"
+
+
+def test_a_pass_on_one_market_survives_a_later_fail_on_another():
+    good = {"sharpe": 2.0, "profit_factor": 1.5, "trades": 120, "max_drawdown_pct": 5.0}
+    bad = {"sharpe": 0.1, "profit_factor": 1.0, "trades": 3, "max_drawdown_pct": 40.0}
+    state.record_run("seasonal", data_source="fortell", symbols=["ETHUSDT"], metrics=good)
+    state.record_run("seasonal", data_source="fortell", symbols=["BTCUSDT"], metrics=bad)
+    state.record_run("seasonal", data_source="fortell", symbols=["SOLUSDT"], metrics=good)
+    hits = dashboard.strategies_on_source("fortell", state.load_config()["rules"])
+    assert [(h["strategy"], h["symbol"]) for h in hits] == [("seasonal", "ETHUSDT"), ("seasonal", "SOLUSDT")]

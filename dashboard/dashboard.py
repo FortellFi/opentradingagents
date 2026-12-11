@@ -193,18 +193,23 @@ def strategies_on_source(source: Optional[str], rules: Dict) -> List[Dict]:
         return []
     out = []
     for name in sorted({r["strategy"] for r in state.read_runs()}):
-        here = [r for r in state.read_runs(name) if r.get("data_source") == source]
-        if not here:
-            continue
-        latest = max(here, key=lambda r: r["n"])
-        metrics = latest.get("metrics") or {}
-        if backtest.verdict(metrics, rules)["verdict"] != "pass":
-            continue
-        syms = latest.get("symbols") or []
-        out.append({"strategy": name, "run": latest["n"], "symbol": (syms[0] if syms else None),
-                    "symbols": syms,
-                    "metrics": {k: metrics.get(k) for k in ("sharpe", "profit_factor", "trades",
-                                                            "max_drawdown_pct")}})
+        # the latest run per market: a strategy that passed on ETH is still a candidate
+        # after a later run on SOL failed
+        latest: Dict[Tuple, Dict] = {}
+        for r in state.read_runs(name):
+            if r.get("data_source") != source:
+                continue
+            k = tuple(r.get("symbols") or [])
+            if k not in latest or r["n"] > latest[k]["n"]:
+                latest[k] = r
+        for syms, run in sorted(latest.items()):
+            metrics = run.get("metrics") or {}
+            if backtest.verdict(metrics, rules)["verdict"] != "pass":
+                continue
+            out.append({"strategy": name, "run": run["n"], "symbol": (syms[0] if syms else None),
+                        "symbols": list(syms),
+                        "metrics": {k: metrics.get(k) for k in ("sharpe", "profit_factor", "trades",
+                                                                "max_drawdown_pct")}})
     return out
 
 
@@ -245,7 +250,9 @@ def finish_setup(T: "trader.Trader", name: str, cfg: Dict) -> Dict:
     venue_meta = next((e for e in NATIVE_EXCHANGES if e.get("id") == conn.get("exchange")), None)
     is_eval = (venue_meta or {}).get("practice") == "evaluation" or any(
         isinstance((a or {}).get("loss_room_usd"), (int, float)) for a in accounts)
-    stakes = "real" if not testnet else ("evaluation" if is_eval else "practice")
+    # An evaluation is decided by what the account IS, before the testnet flag: Fortell
+    # connections are saved with testnet off, and a paid evaluation is not "real money".
+    stakes = "evaluation" if is_eval else ("real" if not testnet else "practice")
     return {"connection": name, "exchange": conn.get("exchange") or conn.get("adapter"),
             "testnet": testnet, "real_money": not testnet, "stakes": stakes,
             "leverage": conn.get("leverage"), "kind": conn.get("kind"),
