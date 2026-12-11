@@ -80,6 +80,8 @@ def _page(params: Dict):
         try:
             res = _get(params)
         except ValueError as e:
+            if "(429)" in str(e):
+                raise  # rate-limited: asking again only extends the wait, so say so at once
             last = e
             continue
         last = None

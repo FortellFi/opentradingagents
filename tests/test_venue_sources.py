@@ -190,3 +190,17 @@ def test_fortell_persistent_failure_raises_instead_of_a_short_list(fort):
     script += [_fort_page(2000, 1000, 7_200_000)] + [urllib.error.URLError("busy")] * 3
     with pytest.raises(ValueError, match="only 1000 of the 3000"):
         fortell.candles("BTCUSDT", "1h", 3000)
+
+
+def test_fortell_rate_limit_is_not_retried(fort):
+    """Asking again while rate-limited only extends the wait (it once grew to two hours), so a
+    429 surfaces at once with Fortell's own retry-after message."""
+    import io
+    import urllib.error
+    fortell, calls, script = fort
+    body = b'{"error":"too many requests - try again in 7152s","code":"rate_limited","retryAfterSeconds":7152}'
+    script += [urllib.error.HTTPError("u", 429, "Too Many Requests", {}, io.BytesIO(body)),
+               _fort_page(0, 500, None)]
+    with pytest.raises(ValueError, match="7152s"):
+        fortell.candles("BTCUSDT", "1h", 500)
+    assert len(calls) == 1
