@@ -324,21 +324,13 @@ select.in{width:auto;max-width:280px;padding-right:4px;font:inherit;font-size:12
 .brow{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;gap:12px;align-items:center;padding:13px 15px;border-bottom:1px solid var(--line)}
 .brow:last-child{border-bottom:0}
 .brow .nm b{display:block;font-size:13.5px}
-.brow .nm small{display:block;color:var(--text-3);font-size:12px;margin-top:2px}
+.brow .nm small{display:block;color:var(--text-3);font-size:12px;margin-top:2px;max-width:60ch}
 .brow .acts{display:flex;align-items:center;gap:6px}
 .brow .msg{grid-column:2/-1;font-size:12px}
 .can{display:grid;gap:7px;font-size:12.5px}
 .can div{display:grid;grid-template-columns:16px minmax(0,1fr);gap:8px;align-items:start;color:var(--text-2)}
 .can .y{color:var(--up);font-weight:700}
 .can .n{color:var(--down);font-weight:700}
-/* three venues, each a sentence: the 57-exchange search bought nothing but doubt */
-.venuepick{display:grid;gap:8px}
-.vopt{display:grid;grid-template-columns:34px minmax(0,1fr);gap:11px;align-items:center;text-align:left;
-  padding:11px 13px;border:1px solid var(--line-2);border-radius:9px;background:var(--bg);cursor:pointer;font:inherit;color:inherit}
-.vopt:hover{background:var(--bg-hover)}
-.vopt[aria-pressed=true]{border-color:var(--ink);background:var(--bg-sel)}
-.vopt b{display:block;font-size:13px}
-.vopt small{display:block;color:var(--text-2);font-size:12px;margin-top:1px}
 /* cards in a row are as tall as the tallest, so the footers line up rather than floating */
 .cgrid .dcard{display:flex;flex-direction:column}
 .cgrid .dbody{flex:1}

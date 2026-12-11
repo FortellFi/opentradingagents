@@ -37,10 +37,10 @@ const T = {connBusy: {}, connMsg: {}, formMsg: null};
 const VENUES = JSON.parse(/VENUES = (\[[\s\S]*?\n\];)/.exec(src)[1].slice(0, -1)
   .replace(/(\w+):/g, '"$1":').replace(/,(\s*[\]}])/g, "$1"));
 const venueOf = c => VENUES.find(v => v.exchange === (c.exchange || c.adapter) && v.testnet === !!c.testnet);
-const {connRowHTML, connectionsHTML, canDoHTML} = new Function(
-  "esc", "isNum", "fmtUsd", "fmtDay", "tsMs", "exName", "isLive", "T", "venueOf",
-  `${lift("connRowHTML")}\n${lift("canDoHTML")}\n${lift("connectionsHTML")}\nreturn {connRowHTML, connectionsHTML, canDoHTML};`
-)(esc, isNum, fmtUsd, fmtDay, tsMs, exName, isLive, T, venueOf);
+const {connRowHTML, connectionsHTML, canDoHTML, brokerRowHTML} = new Function(
+  "esc", "isNum", "fmtUsd", "fmtDay", "tsMs", "exName", "isLive", "T", "venueOf", "VENUES",
+  `${lift("connRowHTML")}\n${lift("canDoHTML")}\n${lift("brokerRowHTML")}\n${lift("connectionsHTML")}\nreturn {connRowHTML, connectionsHTML, canDoHTML, brokerRowHTML};`
+)(esc, isNum, fmtUsd, fmtDay, tsMs, exName, isLive, T, venueOf, VENUES);
 const connCardHTML = connRowHTML;
 
 const tr = {keys_stored_in: "the macOS keychain", limits: {max_total_loss_usd: 50}};
@@ -61,8 +61,8 @@ function balanced(html){
   }
   return !stack.length;
 }
-ok(balanced(connectionsHTML([], tr, true)), "the empty state's tags balance");
-ok(balanced(connectionsHTML([real, paper], tr, true)), "two cards' tags balance");
+ok(balanced(connectionsHTML([], tr)), "the empty state's tags balance");
+ok(balanced(connectionsHTML([real, paper], tr)), "two cards' tags balance");
 ok(balanced(connCardHTML(local, {limits: {}})), "a row with no loss floor balances");
 
 /* real money must never be mistakable for practice money */
@@ -80,12 +80,19 @@ ok(VENUES.length === 3 && VENUES.every(v => /fortell|binanceusdm/.test(v.exchang
 ok(canDoHTML().includes("Connect a broker"), "the page says Claude cannot connect a broker");
 
 /* the empty state is the only thing that explains the page when nothing is connected */
-ok(connectionsHTML([], tr, false).includes('data-tr="form-open"'), "the empty state offers the form");
-ok(connectionsHTML([real], tr, true).includes('data-tr="conn-remove"'), "a row offers Remove");
-ok(connectionsHTML([real], tr, true).includes("the macOS keychain"), "the page says where keys are kept");
+ok(VENUES.every(v => connectionsHTML([], tr).includes(`data-v="${v.k}"`)),
+   "with nothing connected, every broker is still offered");
+ok((connectionsHTML([], tr).match(/data-tr="connect-venue"/g) || []).length === VENUES.length,
+   "each broker row has its own Connect");
+ok(connectionsHTML([real], tr).includes('data-tr="conn-remove"'), "a row offers Remove");
+ok(!brokerRowHTML(VENUES.find(v => v.k === "binance-live"), [real], tr).includes("connect-venue"),
+   "a broker you have connected stops offering Connect");
+ok(brokerRowHTML(VENUES.find(v => v.k === "binance-demo"), [real], tr).includes("connect-venue"),
+   "but the ones you have not still do");
+ok(connectionsHTML([real], tr).includes("the macOS keychain"), "the page says where keys are kept");
 
 T.connMsg = {"binance-live": {ok: false, text: "Invalid API key"}};
-ok(connectionsHTML([real], tr, false).includes("Invalid API key"), "a failed Test shows its reason");
+ok(connectionsHTML([real], tr).includes("Invalid API key"), "a failed Test shows its reason");
 T.connMsg = {};
 
 ok(!connCardHTML({...paper, name: '<img src=x onerror=alert(1)>'}, tr).includes("<img"),
@@ -93,12 +100,11 @@ ok(!connCardHTML({...paper, name: '<img src=x onerror=alert(1)>'}, tr).includes(
 
 /* ---- the connect form, which is where real money gets switched on ---- */
 const itip = () => "";
-const venuePickHTML = () => `<div class="venuepick">${VENUES.map(v => `<button data-tr="venue" data-v="${v.k}">${v.name}</button>`).join("")}</div>`;
 const trading = () => ({keys_stored_in: "macOS Keychain", local_adapters: []});
 const ccxtState = () => ({installed: true});
 const connsOf = [];
-const formHTML = new Function("esc", "isNum", "T", "VENUES", "venuePickHTML", "trading",
-  `${lift("formHTML")}\nreturn formHTML;`)(esc, isNum, T, VENUES, venuePickHTML, trading);
+const formHTML = new Function("esc", "isNum", "T", "VENUES", "trading",
+  `${lift("formHTML")}\nreturn formHTML;`)(esc, isNum, T, VENUES, trading);
 
 T.form = {kind: "ccxt", exchange: "binanceusdm", testnet: true, leverage: "1", margin_mode: "isolated",
           api_key: "", secret: "", floor: "", name: "", adapter: "", adv: false};
@@ -108,9 +114,9 @@ ok(!/real money/i.test(demo), "a demo account is never called real money");
 ok(demo.includes('data-ff="secret"'), "Binance asks for a secret");
 
 T.form.testnet = false;
-const liveForm = formHTML();
-ok(/spends real money/i.test(liveForm), "choosing the live account says it spends real money");
-ok(balanced(liveForm), "the live form's tags balance");
+ok(balanced(formHTML()), "the live form's tags balance");
+const live = VENUES.find(v => v.k === "binance-live");
+ok(live && !live.testnet && /real money/i.test(live.say), "the live venue row says it spends real money");
 
 T.form = {...T.form, kind: "fortell", exchange: "fortell", testnet: true};
 const fortell = formHTML();

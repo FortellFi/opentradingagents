@@ -216,11 +216,6 @@ export const VENUES = [
    say: "Real money. Orders spend your actual funds."},
 ];
 export const venueOf = c => VENUES.find(v => v.exchange === (c.exchange || c.adapter) && v.testnet === !!c.testnet);
-export function venuePickHTML(){
-  const f = T.form;
-  return `<div class="venuepick">${VENUES.map(v => `<button type="button" class="vopt" data-tr="venue" data-v="${v.k}" aria-pressed="${f.kind === v.kind && f.exchange === v.exchange && !!f.testnet === v.testnet}">
-    <span class="cmark">${v.mark}</span><span><b>${esc(v.name)}</b><small>${esc(v.say)}</small></span></button>`).join("")}</div>`;
-}
 /* Plain words lead and the jargon follows quietly, so each block asks one thing and says
    what it costs. Leverage, margin and the label have safe defaults and live behind "more". */
 export function formHTML(){
@@ -229,9 +224,6 @@ export function formHTML(){
   const lev = Number(f.leverage) || 1, real = v && !v.testnet;
   const q = (title, help, body, say) => `<section class="cxq"><h4>${title}</h4>${help ? `<p class="help">${help}</p>` : ""}${body}${say || ""}</section>`;
   const say = (t, warn) => `<p class="cxsay ${warn ? "warn" : ""}">${t}</p>`;
-
-  const which = q("Which broker?", "", venuePickHTML(),
-    real ? say("This one spends real money. Every order uses your actual funds.", true) : "");
 
   const keyHelp = v && v.kind === "fortell"
     ? `Fortell gives you one key. <a class="link" href="https://fortell.finance/developers/authentication" target="_blank" rel="noopener">Create it here</a>.`
@@ -256,27 +248,32 @@ export function formHTML(){
     ${locals.length ? `<div class="cxrow"><label>Your own</label><span class="seg">${locals.map(a => `<button type="button" data-tr="adapter" data-v="${esc(a)}" aria-pressed="${f.kind === "local" && f.adapter === a}">${esc(a)}</button>`).join("")}</span></div>` : ""}
   </div></details>`;
 
-  return which + keys + floor + more;
+  void real;
+  return keys + floor + more;
 }
 /* The whole flow lives in one overlay: the page behind it is the answer, not a step. */
 export function connectModalHTML(){
-  const f = T.form, tr = trading(), cc = ccxtState(), cs = conns();
+  const f = T.form, cc = ccxtState();
   const v = VENUES.find(x => x.kind === f.kind && x.exchange === f.exchange && x.testnet === !!f.testnet);
   const needsCcxt = f.kind === "ccxt" && !cc.installed;
   const body = needsCcxt
-    ? `<section class="cxq">${venuePickHTML()}</section><section class="cxq"><h4>One-time setup for Binance</h4>
-       <p class="help">Exchange support is a download of about 60 MB, around a minute. Fortell needs none of it.</p>
+    ? `<section class="cxq"><h4>One-time setup</h4>
+       <p class="help">${esc(v ? v.name : "This broker")} needs exchange support: a download of about 60 MB, around a minute. Fortell needs none of it.</p>
        ${cc.installing ? `<p class="cxsay">Installing… you can keep using the rest of the dashboard.</p>`
          : `${cc.error ? say_err(cc.error) : ""}<button class="dbtn primary" data-tr="install">${cc.error ? "Try the install again" : "Install exchange support"}</button>`}</section>`
     : formHTML();
+  const title = v ? `Connect ${esc(v.name)}` : f.kind === "local" ? `Connect ${esc(f.adapter || "your adapter")}` : "Connect a broker";
+  const sub = v && !v.testnet
+    ? `<p class="cxsay warn" style="margin:0">Real money. Every order this places spends your actual funds.</p>`
+    : `<p class="dnote">${esc(v ? v.say : "Nothing can trade until a broker is connected.")}</p>`;
   return `<div class="cxwrap" data-tr="cx-bg"><div class="cx" role="dialog" aria-modal="true" aria-labelledby="cx-t">
     <form data-tr-form="conn" autocomplete="off">
-      <div class="cxhead"><h3 id="cx-t">${cs.length ? "Connect another broker" : "Connect a broker"}</h3>
+      <div class="cxhead"><h3 id="cx-t">${title}</h3>
         <button type="button" class="iconbtn" data-tr="form-close" aria-label="Close">✕</button>
-        <p class="dnote">Nothing can trade until one is connected. Start on a demo account: fake money, so mistakes cost nothing.</p></div>
+        ${sub}</div>
       ${body}
       <div class="cxfoot"><span class="msg">${T.formMsg && !T.formMsg.ok ? `<span class="bad">${esc(T.formMsg.text)}</span>`
-        : v ? `Checks the keys by reading your balance. Nothing is bought or sold.` : ""}</span>
+        : `Checks the keys by reading your balance. Nothing is bought or sold.`}</span>
         <span class="right"><button type="button" class="dbtn" data-tr="form-close">Cancel</button>
           <button class="dbtn primary" type="submit" ${T.formBusy || needsCcxt ? "disabled" : ""}>${T.formBusy ? "Testing your keys…" : "Connect &amp; test"}</button></span></div>
     </form></div></div>`;
@@ -381,16 +378,27 @@ export function canDoHTML(){
   return `<div class="can">${yes.map(t => `<div><span class="y">✓</span><span>${t}</span></div>`).join("")
     }${no.map(t => `<div><span class="n">✗</span><span>${t}</span></div>`).join("")}</div>`;
 }
-export function connectionsHTML(cs, tr, open){
-  const add = `<button class="dbtn primary" data-tr="form-open">+ Connect a broker</button>`;
-  void open;   // the form is an overlay now; the page under it never changes shape
+/* A broker you could connect and one you have are the same row, a step apart: the list is
+   what we support, and your account is what that row became. */
+export function brokerRowHTML(v, cs, tr){
+  const mine = cs.filter(c => venueOf(c) === v);
+  if (mine.length) return mine.map(c => connRowHTML(c, tr)).join("");
+  return `<div class="brow">
+    <span class="cmark" aria-hidden="true">${esc(v.mark)}</span>
+    <span class="nm"><b>${esc(v.name)}</b><small>${esc(v.say)}</small></span>
+    ${v.testnet ? `<span class="dtag good">Paper</span>` : `<span class="dtag bad" title="Orders here spend your actual funds.">Real money</span>`}
+    <span class="acts"><button class="dbtn" data-tr="connect-venue" data-v="${v.k}">Connect</button></span></div>`;
+}
+export function connectionsHTML(cs, tr){
   const card = (title, body, aside) => `<div class="dcard"><div class="dhead"><h2>${title}</h2>${aside || ""}</div>${body}</div>`;
-  const rows = cs.length ? cs.map(c => connRowHTML(c, tr)).join("")
-    : `<div class="dempty">Nothing is connected, so nothing can trade.<br>Your strategies keep watching and showing signals.</div>`;
+  const known = new Set(VENUES);
+  const rest = cs.filter(c => !known.has(venueOf(c)));   // a local adapter, or a venue we no longer offer
+  const rows = VENUES.map(v => brokerRowHTML(v, cs, tr)).join("") + rest.map(c => connRowHTML(c, tr)).join("");
+  const n = cs.length;
   return `<div class="cwrap">
     <div class="guard" role="note"><div><b>Your keys stay on this computer.</b> Type them only on this page, never into the Claude chat. They are stored in ${esc(tr.keys_stored_in || "a private store")}, and Claude only ever sees "connected" or "not connected".</div></div>
     ${T.formMsg && T.formMsg.ok ? `<div class="guard" role="status" style="border-color:var(--up)"><div><b>${esc(T.formMsg.text)}</b> Next: set a strategy's trading mode under Trading.</div></div>` : ""}
-    ${card("Brokers &amp; exchanges", rows, add)}
+    ${card("Brokers &amp; exchanges", rows, `<span class="dnote">${n ? `${n} connected` : "Nothing connected, so nothing can trade"}</span>`)}
     ${card("What Claude can and cannot do", `<div class="dbody">${canDoHTML()}</div>`)}
   </div>`;
 }
@@ -398,7 +406,7 @@ export function paintConnections(){
   const tr = trading(), cs = conns(), cc = ccxtState();
   if (cc.installed && !(T.ex && (T.ex.exchanges || []).length) && !T.exAfter){ T.exAfter = true; loadExchanges(true); }
   else if (!T.ex) loadExchanges();
-  setHTML($("#tr-conn"), connectionsHTML(cs, tr, T.formOpen));
+  setHTML($("#tr-conn"), connectionsHTML(cs, tr));
   paintConnectModal();
 }
 export function paintConnectModal(){
@@ -483,6 +491,11 @@ document.addEventListener("click", e => {
       onOk: () => connAction(name, "remove")});
   }
   if (a === "ex-reload") return void loadExchanges(true);
+  if (a === "connect-venue"){
+    const v = VENUES.find(x => x.k === t.dataset.v);
+    if (v){ Object.assign(f, {kind: v.kind, exchange: v.exchange, testnet: v.testnet, adapter: "", q: "", adv: false}); autoName(); }
+    T.formMsg = null; T.formOpen = true; paint(); return;
+  }
   if (a === "cx-bg"){ if (e.target !== t) return; T.formOpen = false; T.formMsg = null; paint(); return; }
   if (a === "adv"){ return; }   // <details> keeps its own state; the next paint reads it
   if (a === "lev"){ f.leverage = t.dataset.v; }
@@ -493,7 +506,6 @@ document.addEventListener("click", e => {
   else if (a === "ex-clear"){ f.exchange = ""; autoName(); }
   else if (a === "testnet"){ f.testnet = !f.testnet; autoName(); }
   else if (a === "margin"){ f.margin_mode = t.dataset.v; }
-  else if (a === "form-open"){ T.formOpen = true; T.formMsg = null; }
   else if (a === "form-close"){ T.formOpen = false; T.formMsg = null; }
   else if (a === "act-filter"){ T.actFilter = t.dataset.v; T.actShow = 50; }
   else if (a === "act-more"){ T.actShow += 50; }
