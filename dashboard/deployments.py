@@ -204,9 +204,13 @@ def stages() -> List[Dict]:
             "description": s.description, "timeframe": s.timeframe, "markets": s.markets,
             "universe": s.universe.get("kind"),
             "runs": len(mine),
+            # what the run was actually tested on: an idea lists several markets, a run
+            # tests one, and "passed" only means something for the one it tested
             "latest_run": {"n": latest["n"], "verdict": latest.get("verdict"),
                            "missed": latest.get("missed"), "says": latest.get("says"),
-                           "metrics": latest.get("metrics")} if latest else None,
+                           "metrics": latest.get("metrics"), "symbols": latest.get("symbols"),
+                           "timeframe": latest.get("timeframe"),
+                           "costs": latest.get("costs")} if latest else None,
         })
     return out
 

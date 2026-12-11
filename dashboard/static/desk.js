@@ -112,8 +112,27 @@ export function btSentence(s){
     + ` over ${m.trades} trade${m.trades === 1 ? "" : "s"}, worst drop ${pct1(m.max_drawdown_pct)}`;
   if (r.verdict === "pass") return head + ".";
   const says = r.says || [];
+  const more = says.slice(1);
   return head + ` - but ${esc(lower1(says[0] || "it missed one of your rules"))}`
-    + (says.length > 1 ? ` (and ${says.length - 1} more)` : "");
+    + (more.length ? ` <span class="jar" data-tip="${esc(more.join(" "))}">and ${more.length} more</span>` : "");
+}
+
+/* What the last run was tested on, so "passed" is never read as passing on every market
+   the idea lists, and a result tested with no costs says so beside the number. */
+export function testedOn(s){
+  const r = s.latest_run;
+  if (!r || !(r.symbols || []).filter(Boolean).length)
+    return `trades ${esc((s.markets || []).join(", "))} · ${esc(s.timeframe || "")}`;
+  const c = r.costs || {}, fee = +c.fee_bps || 0, slip = +c.slippage_bps || 0;
+  const costs = fee || slip ? `fees ${fee} bps + slippage ${slip} bps` : "no fees or slippage";
+  return `tested on ${esc(r.symbols.filter(Boolean).join(", "))} · ${esc(r.timeframe || s.timeframe || "")} · ${costs}`;
+}
+
+/* The market "Try it on paper" sends: the one the backtest passed on, when it tested one. */
+export function paperSymbol(s){
+  const tested = ((s.latest_run || {}).symbols || []).filter(Boolean);
+  const single = !s.universe || s.universe === "single";
+  return single && tested.length === 1 ? tested[0] : (s.markets || [])[0];
 }
 // no sign: the sentence around it already says "made", "lost", "Up" or "worst drop"
 
@@ -130,7 +149,7 @@ export function stepBacktest(){
       : pass ? `<button class="dbtn primary" data-topaper="${esc(s.strategy)}">Try it on paper</button>`
       : `<button class="dbtn" disabled>Try it on paper</button>`;
     return `<div class="row2">
-      <div class="nm"><b>${esc(s.strategy)}</b><div class="dnote">trades ${esc((s.markets || []).join(", "))} · ${esc(s.timeframe || "")}</div></div>
+      <div class="nm"><b>${esc(s.strategy)}</b><div class="dnote">${testedOn(s)}</div></div>
       <div>${tag}</div><div class="say">${btSentence(s)}</div><div class="act">${btn}</div></div>`;
   }).join("");
   return `<p class="lead"><b>Step 2 · Backtest.</b> Claude tested your idea against past data, as if
@@ -361,7 +380,7 @@ document.addEventListener("click", async e => {
   try {
     if (t.dataset.topaper){
       const s = (D.stages || []).find(x => x.strategy === t.dataset.topaper) || {};
-      const symbol = (s.markets || [])[0];
+      const symbol = paperSymbol(s);
       if (!symbol) throw new Error(`${t.dataset.topaper} does not say which market it trades`);
       await post("/api/promote", {strategy: t.dataset.topaper, symbol, to: "paper"});
       D.step = 2;

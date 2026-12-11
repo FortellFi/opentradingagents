@@ -342,8 +342,10 @@ $CLI backtest <name> --symbol ETHUSDT
 ```
 
 Explain results honestly: return, worst drawdown, win rate, number of trades, and the
-"untuned period" (the most recent 30% of data, a fairer test). Backtests are hypothetical
-and do not include fees or slippage, so real results would be lower. Never present them as a promise.
+"untuned period" (the most recent 30% of data, a fairer test). Backtests are hypothetical.
+Fees and slippage are off unless `--fee-bps` / `--slippage-bps` (or `execution` in the config)
+set them; the result's `costs` says which, and with them off real results would be lower.
+Never present them as a promise.
 
 ## Trading the signals
 

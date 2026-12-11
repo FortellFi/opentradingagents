@@ -50,6 +50,7 @@ for (const [name, fn] of [["strip", deskStrip], ["describe", stepDescribe],
                           ["feed", deskFeed]]) {
   try { out[name] = fn(); } catch (e){ out[name] = "THREW: " + e.message; }
 }
+out.paper_symbol = Object.fromEntries((D.stages || []).map(s => [s.strategy, paperSymbol(s)]));
 console.log(JSON.stringify(out));
 """
 
@@ -132,6 +133,7 @@ def payloads(seeded, monkeypatch):
 
 def test_every_step_renders_from_the_real_payloads(payloads, tmp_path):
     out = render(**payloads, tmp_path=tmp_path)
+    out.pop("paper_symbol")
     for name, html in out.items():
         assert not html.startswith("THREW:"), f"step {name}: {html}"
         assert len(html) > 100, f"step {name} rendered almost nothing"
@@ -183,6 +185,40 @@ def test_a_failing_run_names_the_rule_it_missed_in_the_users_numbers(payloads, t
     out = render(**payloads, tmp_path=tmp_path)
     assert "failed" in out["backtest"]
     assert "deeper than your 15.0% limit" in out["backtest"]
+
+
+def test_a_row_says_which_market_it_was_tested_on_and_whether_costs_were_on(payloads, tmp_path):
+    """An idea lists several markets and a run tests one. "Passed" next to "trades BTCUSDT,
+    ETHUSDT" reads as passing on both. And a number tested without fees has to say so where
+    the number is, not in a footer that cannot know."""
+    payloads["stages"][0]["markets"] = ["ETHUSDT", "BTCUSDT"]
+    bt = render(**payloads, tmp_path=tmp_path)["backtest"]
+    assert "tested on BTCUSDT" in bt
+    assert "no fees or slippage" in bt
+    payloads["stages"][0]["latest_run"]["costs"] = {"fee_bps": 3.5, "slippage_bps": 2}
+    bt = render(**payloads, tmp_path=tmp_path)["backtest"]
+    assert "fees 3.5 bps + slippage 2 bps" in bt
+
+
+def test_try_it_on_paper_sends_the_market_that_passed(payloads, tmp_path):
+    """Not the first market the idea happens to list: that one may never have been tested."""
+    row = payloads["stages"][0]
+    row["markets"] = ["ETHUSDT", "BTCUSDT"]          # tested on BTCUSDT only
+    assert render(**payloads, tmp_path=tmp_path)["paper_symbol"][row["strategy"]] == "BTCUSDT"
+    row["latest_run"]["symbols"] = ["ETHUSDT", "BTCUSDT"]   # a run over several: no single answer
+    assert render(**payloads, tmp_path=tmp_path)["paper_symbol"][row["strategy"]] == "ETHUSDT"
+
+
+def test_every_reason_a_run_failed_is_on_the_row(payloads, tmp_path):
+    """The first in the sentence, the rest one hover away -- not cut to "(and 2 more)"."""
+    run = payloads["stages"][0]["latest_run"]
+    run.update(verdict="fail", says=["Steadiness 0.3 is below the 1.0 you asked for.",
+                                     "Only 49 trades, and you asked for at least 80.",
+                                     "Wins outweigh losses by 0.8x, under the 1.2x you asked for."])
+    bt = render(**payloads, tmp_path=tmp_path)["backtest"]
+    assert "steadiness 0.3 is below" in bt
+    assert "and 2 more" in bt
+    assert "Only 49 trades" in bt and "0.8x, under the 1.2x" in bt
 
 
 def test_the_four_pass_rules_are_editable_with_the_jargon_underneath(payloads, tmp_path):
