@@ -1,6 +1,7 @@
 /** Boot, routing and the paint that calls every view. */
 import {$} from "./util.js";
 import {paintAlerts} from "./alerts.js";
+import "./onboard.js";
 import {D, openStrategy, paintDesk} from "./desk.js";
 import {paintClock} from "./feed.js";
 import {L, libOpen, LIB_KINDS} from "./library.js";

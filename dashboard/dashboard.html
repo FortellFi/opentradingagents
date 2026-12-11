@@ -741,9 +741,58 @@ td.wrap{white-space:normal}
 .repocard svg{width:14px;height:14px;flex:none;stroke:currentColor;fill:none;
       stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 @media (max-width:620px){.libfilters,.libchips{justify-content:flex-start}.countbar i{display:none}}
+
+/* ── first run: the same six questions, one at a time, before anything else ──
+   The profile page is the place to change one answer; this is the place to give
+   the first six. Same questions, same controls, same backend - only the shape
+   differs, because a first run has an order and a revisit does not. */
+.firstrun{position:fixed;inset:0;z-index:80;background:var(--bg);overflow:auto;
+  display:flex;align-items:center;justify-content:center;padding:40px 20px}
+.firstrun[hidden]{display:none}
+body.fr-open{overflow:hidden}
+.fr-inner{width:min(720px,100%);display:flex;flex-direction:column;gap:14px}
+.fr-brand{display:flex;align-items:center;gap:10px;margin-bottom:10px}
+.fr-brand .mark{width:30px;height:30px;border-radius:7px;background:var(--ink);color:var(--bg);
+  display:grid;place-items:center;font-weight:700;font-size:11px;letter-spacing:.04em}
+.fr-brand b{font-weight:600;font-size:14px;letter-spacing:-.01em}
+.fr-brand small{display:block;color:var(--ink-3);font-size:11px;font-weight:500}
+.fr-title{font-size:26px;letter-spacing:-.02em;margin:0;font-weight:600}
+.fr-sub{color:var(--ink-2);font-size:14px;max-width:58ch;margin:0}
+.fr-foot{display:flex;align-items:center;gap:8px;color:var(--ink-3);font-size:12px;margin:2px 0 0}
+.fr-foot svg{width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:1.7;flex:none}
+.onb{max-width:720px;margin:0 auto;width:100%}
+.onb .card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);overflow:hidden}
+.onb .prog{display:flex;gap:6px;padding:16px 24px 0}
+.onb .prog i{flex:1;height:3px;border-radius:2px;background:var(--line)}
+.onb .prog i.on{background:var(--ink)}
+.onb .q{padding:24px}
+.onb .q h2{font-size:20px;margin:0 0 6px;font-weight:600;letter-spacing:-.01em}
+.onb .q .help{color:var(--ink-2);font-size:13.5px;margin:0 0 20px;max-width:60ch}
+.onb .q + .q{padding-top:0}
+.onb .onbfoot{display:flex;align-items:center;gap:10px;padding:14px 24px;
+  border-top:1px solid var(--line);background:var(--surface-2)}
+.onb .onbfoot .right{margin-left:auto;display:flex;gap:8px}
+.synced{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--claude);font-weight:500}
+.synced svg{width:13px;height:13px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.onb .cap{display:flex;align-items:center;gap:10px;font-family:var(--num);font-size:26px;font-weight:600}
+.onb .cap input{width:100%;font:inherit;font-size:26px;font-weight:600;border:0;
+  border-bottom:1px solid var(--line-2);background:none;padding:6px 0;outline:0;font-family:var(--num);color:var(--text)}
+.onb .cap input:focus{border-color:var(--accent)}
+@media (max-width:620px){.fr-title{font-size:21px}.firstrun{padding:24px 16px;align-items:flex-start}}
 </style>
 </head>
 <body data-pane="list">
+<div class="firstrun" id="firstrun" hidden>
+  <div class="fr-inner">
+    <div class="fr-brand"><div class="mark">OTA</div>
+      <div><b>opentradingagents</b><small id="frSub">Local desk</small></div></div>
+    <h1 class="fr-title">Let's set up your desk.</h1>
+    <p class="fr-sub">Six short questions. Claude already answered some of them from your chat -
+      look them over and change anything that is not right.</p>
+    <div class="onb" style="max-width:none"><div class="card" id="frCard"></div></div>
+    <p class="fr-foot"><svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg>Nothing is connected and nothing can trade until you say so.</p>
+  </div>
+</div>
 <div class="app">
   <aside class="side">
     <div class="brand">

@@ -28,6 +28,8 @@ export async function profAnswer(key, value){
     P.msg = "Saved. Claude sees this on its next turn.";
   } catch (e){ P.msg = `Not saved: ${e.message}`; }
   paintProfile(true);
+  // the first-run screen asks these same questions and listens for this
+  document.dispatchEvent(new CustomEvent("profile-saved"));
 }
 
 export function profControl(q, answer){
