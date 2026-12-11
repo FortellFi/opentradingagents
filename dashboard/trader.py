@@ -58,9 +58,16 @@ class Trader:
         ``self.cfg`` -- never the shipped defaults, which could be looser than what the user
         chose."""
         try:
+            path = state.config_path()
+            user = state.yaml.safe_load(path.read_text()) if path.exists() else None
             fresh = state.load_config()
         except Exception:
             return  # keep the last good limits; a bad file never loosens or crashes
+        if path.exists() and not (isinstance(user, dict) and isinstance(user.get("limits"), dict)):
+            # An empty or cut-off file parses without error but has no limits in it, and
+            # load_config would then fill in the shipped defaults ($100 a trade). Keep what
+            # was being enforced instead.
+            return
         for section in ("limits", "execution"):
             if isinstance(fresh.get(section), dict):
                 self.cfg[section] = fresh[section]

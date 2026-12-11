@@ -264,3 +264,29 @@ def test_off_does_not_close_another_strategys_trade(t):
                          "flat", 60_000.0, None, None, "not mine")
     assert t.handle_signal(other, {"connection": "test", "mode": "off"}, RISK) is None
     assert len(t.positions()) == 1
+
+
+@pytest.mark.parametrize("contents", ["", "# opentradingagents config. Hard limits here", "limits:\n"])
+def test_an_empty_or_cut_off_config_never_loosens_a_limit(t, contents):
+    """A file caught half-written parses without error but holds no limits, and loading it
+    fills in the shipped $100 default. The engine must keep what it was enforcing."""
+    state.set_limit("max_risk_per_trade_usd", 1.0)
+    t._refresh_config()
+    state.config_path().write_text(contents)
+    t._refresh_config()
+    assert t.cfg["limits"]["max_risk_per_trade_usd"] == 1.0
+
+
+def test_limits_are_written_whole_then_swapped_in(monkeypatch):
+    """set_limit never truncates config.yaml in place: a reader sees the old file or the new."""
+    from pathlib import Path
+    seen = []
+    real = Path.write_text
+
+    def spy(self, data, *a, **k):
+        seen.append(self.name)
+        return real(self, data, *a, **k)
+    monkeypatch.setattr(Path, "write_text", spy)
+    state.set_limit("max_risk_per_trade_usd", 2.0)
+    assert state.config_path().name not in seen
+    assert state.load_config()["limits"]["max_risk_per_trade_usd"] == 2.0
