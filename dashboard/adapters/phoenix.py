@@ -842,7 +842,12 @@ _TRIGGER_FIELDS = ("stopLossTriggers", "takeProfitTriggers", "conditionalStopLos
 
 def _busy(sub: Dict) -> bool:
     """Does this subaccount hold a position, a live stop or target, or orders, in any market?
-    A new isolated position must never land in one that does."""
+    A new isolated position must never land in one that does.
+
+    LIMIT: this reads Phoenix's API (trader state), not Solana, so it catches a buggy builder but
+    NOT a compromised API, which could report a used subaccount as empty. It is not read from
+    the chain because the trader account's position map and its stop-loss and conditional-order
+    accounts are not documented well enough here to decide "empty" with confidence."""
     rows = list(sub.get("positions") or []) + list(sub.get("triggers") or [])
     if any(float(r.get("basePositionLots") or 0) != 0 for r in sub.get("positions") or []):
         return True
@@ -874,7 +879,7 @@ class Adapter(BaseAdapter):
         self.secret = {"api_key": self.authority}   # the key lives in the signer, nowhere else
         self._markets: Dict[str, Tuple[float, Dict]] = {}
         self._perp_map: Optional[str] = None
-        self._chain_markets: set = set()
+        self._chain_markets: Dict[str, Tuple[str, int, int]] = {}   # market -> (symbol, asset id, lot decimals)
         self._sleep = time.sleep
 
     # ------------------------------------------------------------------ transport
@@ -977,16 +982,19 @@ class Adapter(BaseAdapter):
         order at another market."""
         market, _, asset = market_keys(m, symbol)
         name = phoenix_symbol(symbol)
-        if (market, asset, name) in self._chain_markets:
-            return
-        data = self._phoenix_account(market, ORDERBOOK_HEADER_LEN, "orderbook")
-        on_chain = (data[40:56].split(b"\0")[0].decode("ascii", "replace"),
-                    int.from_bytes(data[32:36], "little"), int.from_bytes(data[9:10], "little", signed=True))
-        said = (name, asset, int(m.get("baseLotsDecimals", -999)))
+        on_chain = self._chain_markets.get(market)       # what Solana said: read once, compared every call
+        if on_chain is None:
+            data = self._phoenix_account(market, ORDERBOOK_HEADER_LEN, "orderbook")
+            on_chain = (data[40:56].split(b"\0")[0].decode("ascii", "replace"),
+                        int.from_bytes(data[32:36], "little"), int.from_bytes(data[9:10], "little", signed=True))
+            self._chain_markets[market] = on_chain
+        try:
+            said = (name, asset, int(m.get("baseLotsDecimals")))
+        except (TypeError, ValueError):
+            said = None
         if on_chain != said or str(m.get("symbol", name)) != name:
             raise AdapterError(f"Phoenix's API and Solana disagree about the {name} market "
                                f"(symbol, asset id or lot size), so nothing was signed")
-        self._chain_markets.add((market, asset, name))
 
     def _confirm(self, txid: str, last_valid: int) -> bool:
         for _ in range(CONFIRM_POLLS):

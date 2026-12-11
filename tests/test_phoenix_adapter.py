@@ -1107,3 +1107,22 @@ def test_an_entry_is_not_built_when_the_account_cannot_be_read(ad, venue):
     with pytest.raises(AdapterError, match="timed out"):
         ad.open("SOL", "long", 0.5, 95.0, None, 1, "isolated")
     assert venue.built == [] and venue.sent == []
+
+
+def test_market_details_are_compared_with_solana_on_every_order(ad, venue):
+    ad.open("SOL", "long", 0.5, 95.0, None, 1, "isolated")
+    ad.close("SOL")
+    FakeSigner.signed, venue.sent = [], []
+    reads = []
+    rpc = venue.rpc
+    venue_rpc = lambda method, params: reads.append(method) or rpc(method, params)   # noqa: E731
+    ad._rpc = venue_rpc
+    api = venue.api
+    ad._api = lambda m, p, params=None, body=None: (
+        dict(api(m, p, params, body), baseLotsDecimals=3) if p.startswith("/v1/view/exchange/market/")
+        else api(m, p, params, body))
+    ad._markets.clear()                             # the API now says another lot size for SOL
+    with pytest.raises(AdapterError, match="disagree"):
+        ad.open("SOL", "long", 0.5, 95.0, None, 1, "isolated")
+    assert venue.sent == [] and FakeSigner.signed == []
+    assert "getAccountInfo" not in reads            # compared with what Solana said before, not re-read
