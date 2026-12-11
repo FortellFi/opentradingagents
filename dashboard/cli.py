@@ -55,6 +55,14 @@ def cmd_list(args) -> None:
                          if summary else None})
         except spec.SpecError as e:
             rows.append({"name": name, "error": str(e)})
+    if not rows:
+        # Nothing ships prebuilt: a strategy exists once Claude has written one. An empty
+        # list is the normal first state, so it says what to do rather than reading as a
+        # broken install.
+        _print({"strategies": [], "written_to": str(spec.user_dir()),
+                "next": "Nothing has been written yet. Describe an idea to Claude, or ask it to "
+                        "compose one from the library (`opentradingagents library`)."})
+        return
     _print(rows)
 
 
@@ -341,8 +349,8 @@ def cmd_unkill(args) -> None:
 def cmd_scan(args) -> None:
     res = dashboard.scan_active(state.load_config())
     if not res["rows"] and not res["errors"]:
-        _print({"active": [], "hint": "Nothing is active. Use `opentradingagents activate <strategy> --symbol <SYMBOL>`.",
-                "ideas": [name for name in spec.discover()]})
+        _print({"active": [], "hint": "Nothing is active. Use `opentradingagents promote <strategy> --symbol <SYMBOL>`.",
+                "written": [name for name in spec.discover()]})
         return
     _print({"errors": res["errors"],
             "active": [{k: r.get(k) for k in ("strategy", "symbol", "timeframe", "state", "price", "signal",

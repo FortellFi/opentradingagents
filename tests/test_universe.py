@@ -48,17 +48,12 @@ def rotation(strategy_factory):
 
 # ----------------------------------------------------------------- nothing regresses
 
-def test_every_shipped_strategy_is_still_single_symbol(monkeypatch):
-    """62 ideas were written before universes existed. All of them must load unchanged and
-    take the generate() path, or Phase 0 broke the thing it promised not to."""
-    monkeypatch.delenv("OPENTRADINGAGENTS_PATH", raising=False)   # the repo's ideas, not the caller's
-    found = spec.discover()
-    assert len(found) >= 60
-    for name, path in found.items():
-        s = spec.load_strategy(path)
-        assert s.universe == {"kind": "single"}, name
-        assert s.is_universe is False, name
-        assert s.symbols == s.markets, name
+def test_a_strategy_with_no_universe_block_is_single_symbol(built):
+    """Every strategy written before universes existed says nothing about one, and must keep
+    taking the generate() path untouched."""
+    assert built.universe == {"kind": "single"}
+    assert built.is_universe is False
+    assert built.symbols == built.markets
 
 
 def test_single_symbol_strategy_refuses_the_universe_call(built):

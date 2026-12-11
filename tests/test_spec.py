@@ -1,13 +1,25 @@
+from pathlib import Path
+
 import pytest
 
+from dashboard import spec
 from dashboard.spec import SpecError, discover, load_strategy, normalize_signal
 
 
-def test_repo_strategies_load():
-    found = discover()
-    assert "donchian-breakout" in found
-    for folder in found.values():
-        load_strategy(folder)
+def test_a_strategy_lands_where_every_session_can_see_it(tmp_path, monkeypatch):
+    """What Claude writes has to be on the dashboard whatever folder the next session opens
+    in. A strategy under ./strategies used to vanish from the Desk while its deployment
+    stayed on the books, deciding nothing."""
+    monkeypatch.delenv("OPENTRADINGAGENTS_PATH", raising=False)
+    folder = spec.user_dir() / "written-in-chat"
+    folder.mkdir(parents=True)
+    (folder / "strategy.md").write_text(
+        "---\nname: written-in-chat\nmarkets: [BTCUSDT]\ntimeframe: 1h\n---\n\nAn idea.\n")
+    (folder / "signal.py").write_text("def generate(c, p, pos): return {'action': 'hold'}\n")
+
+    monkeypatch.chdir(tmp_path)                      # a session started anywhere else
+    assert "written-in-chat" in discover()
+    assert load_strategy(discover()["written-in-chat"]).built is True
 
 
 def test_agentic_mode_removed(strategy_factory):
@@ -45,7 +57,7 @@ def test_frontmatter_must_be_present_and_closed(tmp_path):
 
 
 def test_an_idea_without_signal_py_loads_but_is_not_built(tmp_path):
-    """strategies/ is a catalog of ideas; a signal.py is what makes one runnable."""
+    """An idea can be captured before it is written; a signal.py is what makes it runnable."""
     folder = tmp_path / "strategies" / "an-idea"
     folder.mkdir(parents=True)
     (folder / "strategy.md").write_text(
@@ -58,18 +70,8 @@ def test_an_idea_without_signal_py_loads_but_is_not_built(tmp_path):
     assert load_strategy(folder).built is True
 
 
-def test_the_repo_ships_ideas_not_code():
-    """A fresh clone must carry strategy.md only: signal.py is generated per user, so
-    nothing committed can go stale against the engine or prescribe someone else's code."""
-    from pathlib import Path
-    repo = Path(__file__).resolve().parents[1] / "strategies"
-    stray = [p.name for d in repo.iterdir() if d.is_dir()
-             for p in d.iterdir() if p.suffix == ".py" and p.name in _tracked(d)]
-    assert not stray, f"generated code is tracked in the repo: {stray}"
-
-
-def _tracked(folder):
-    import subprocess
-    out = subprocess.run(["git", "ls-files", str(folder)], capture_output=True, text=True,
-                         cwd=folder.parents[1]).stdout
-    return {line.rsplit("/", 1)[-1] for line in out.splitlines()}
+def test_the_repo_ships_no_strategies_at_all():
+    """Strategies are composed per user from the Library, one at a time, and live in their
+    own folder. A catalog committed here would be a menu nobody can judge and code that
+    goes stale against the engine."""
+    assert not (Path(__file__).resolve().parents[1] / "strategies").exists()

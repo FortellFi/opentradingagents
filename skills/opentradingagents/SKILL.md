@@ -62,8 +62,8 @@ $CLI dashboard --open
 
 If it is already running, the same command just opens it in the browser
 (http://127.0.0.1:8765). The dashboard shows what is being watched and what is being traded - it is not a catalog.
-Choosing an idea happens here, in the chat: read `$CLI list`, say what fits, and send it to
-paper yourself. A card appears within a couple of seconds.
+Choosing happens here, in the chat: compose a strategy, backtest it, and send it to paper
+yourself. A card appears within a couple of seconds.
 
 ## Onboarding: ask once, remember, then set them up
 
@@ -145,7 +145,7 @@ venue, it also ends with them knowing exactly what connecting it involves - or c
 
 ## What a venue means for the choice
 
-Read these before picking an idea. `$CLI list --sources` and `$CLI market <symbol>
+Read these before composing a strategy. `$CLI list --sources` and `$CLI market <symbol>
 --connection <name>` are the live facts; this is what they imply.
 
 | | **Fortell** | **Binance / CCXT** |
@@ -188,9 +188,9 @@ $CLI library --kind concepts --slug value-area   # the full article: what it is,
 $CLI library --kind repos                     # open-source projects worth knowing about
 ```
 
-The 62 ideas in `strategies/` are still there and are still how you pick something to
-build - `$CLI list` reads them. They are not in the dashboard's Library, which is for the
-indicators, concepts and projects you build *from*.
+**Nothing ships prebuilt.** There is no catalog of ready strategies to pick from: the
+Library is ingredients, and a strategy exists once you have written one from them. `$CLI
+list` shows what has been written on this machine, which on a first run is nothing.
 
 **Repos** are other people's projects, grouped by what they are for: agents, engines, data,
 research. Read one when the user asks something this tool does not answer - how a serious
@@ -218,31 +218,33 @@ Library leans on hardest - swing highs and lows, fair value gaps, break of struc
 blocks, liquidity levels, volume profile, VWAP - are already in the indicator helpers, so
 you rarely have to write that maths yourself.
 
-## Ideas and strategies
+## Strategies: written, never shipped
 
-`strategies/` holds trading ideas as markdown. Each folder has a `strategy.md`: the
-frontmatter (timeframe, markets, params) and the idea written out in words, with when it
-works and when it fails. An idea becomes runnable only once it has a `signal.py`.
+A strategy is something you wrote for this user, out of the Library and out of what they
+said they wanted. It lives in their own folder - `~/.opentradingagents/strategies/<name>/` -
+which is the one place the dashboard and every future session both read. Never write one
+into a `strategies/` folder beside the current directory: it disappears from their Desk the
+next time they open Claude somewhere else.
 
 ```
-$CLI list        # every idea; "built": false means there is no signal.py yet
+$CLI list        # what has been written here; empty on a first run, which is normal
 ```
 
-**Picking one.** Read the ideas and say what each does in ONE sentence, in plain words -
-trend-following, mean reversion, breakout. Say when two are the same bet in different
-clothes. Never recommend by backtest number alone: it is one market over one window,
-chosen by whoever wrote it.
+**One at a time.** Compose a strategy, backtest it with costs on, say what it did, and only
+then consider the next. Do not generate a batch of strategies to let the user browse: the
+user cannot judge ten rows, each one costs them nothing to keep and something to understand,
+and a run history only means anything per strategy. If the first one disappoints, say so in
+one line and compose a different one - that is the loop, not a catalog.
 
-**`built: false` is not a reason to skip an idea.** Writing its signal.py takes a minute
-and is your job. Choose on merit - what suits the market and what the user said - and
-build whatever you chose. Never tell the user an idea "has no code yet" as if that were a
-property of the idea; it is a property of their machine five minutes ago.
+**Choose on merit and say what you chose.** Name the technique in one plain sentence -
+trend-following, mean reversion, breakout - and say when two candidate ideas are the same bet
+in different clothes. Never recommend on a backtest number alone: it is one market over one
+window.
 
-**Building one.** An idea with `built: false` cannot be watched or traded yet. Write its
-`signal.py` from the description already in `strategy.md` - follow the
-opentradingagents-new-strategy skill, but do not re-ask what that file already answers.
-Then `$CLI validate <name>`, backtest it **with costs on**, and report the number you got
-rather than the one in the file.
+**An idea with `built: false` is half-finished work, not a menu item.** Writing its
+`signal.py` is your job and takes a minute. Never tell the user an idea "has no code yet" as
+if that were a property of the idea. Then `$CLI validate <name>`, backtest it **with costs
+on**, and report the number you got.
 
 **"You choose and set it up."** They have delegated, so do not hand the decision back as a
 menu. Pick one, build it if it needs building, backtest it with costs on, send it to paper,

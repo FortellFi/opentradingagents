@@ -1,8 +1,8 @@
 """The Library: indicators and concepts Claude composes a strategy from.
 
 **An indicator is not a strategy.** You cannot trade "VWAP" -- you trade rules built on it.
-``strategies/`` holds tradeable ideas; this holds the ingredients, and nothing here can be
-backtested until Claude has written entry, exit and risk rules around it. Never label this
+Nothing here can be backtested until Claude has written entry, exit and risk rules around
+it; the strategies those become live in the user's own folder. Never label this
 "strategies" to a user, or the Backtest step fills with rows that cannot be tested.
 
 Everything is listed, and almost nothing is shown. 1,657 items would be noise to a human and

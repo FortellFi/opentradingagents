@@ -1,8 +1,9 @@
 """Strategy spec: loading, validation and the signal contract.
 
-A strategy is a folder::
+A strategy is a folder in ``$OPENTRADINGAGENTS_HOME/strategies`` (``~/.opentradingagents/strategies``),
+which is where ``user_dir()`` puts the ones Claude writes::
 
-    strategies/<name>/
+    <name>/
         strategy.md     # YAML frontmatter (name, timeframe, markets, ...) then the idea in words
         signal.py       # def generate(candles, params, position) -> dict
         backtest.json   # written by `opentradingagents backtest --write` / CI
@@ -35,6 +36,8 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
+
+from . import state
 
 try:
     import yaml
@@ -315,14 +318,27 @@ def _validate_universe(u: Any) -> List[str]:
     return errors
 
 
+def user_dir() -> Path:
+    """Where a strategy Claude writes belongs: beside the user's other state, not beside
+    whatever folder the agent happened to be opened in.
+
+    This is the one path that is the same in every session, so a strategy written in chat
+    this morning is on the dashboard this afternoon however it was started. A strategy under
+    ``./strategies`` used to vanish from the Desk the moment the dashboard ran somewhere
+    else -- while its paper deployment stayed on the books, quietly deciding nothing.
+    """
+    p = state.home() / "strategies"
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
 def strategies_dirs() -> List[Path]:
+    """Every folder a strategy can be read from, in precedence order."""
     dirs = []
     env = os.environ.get("OPENTRADINGAGENTS_PATH")
     if env:
         dirs.extend(Path(p) for p in env.split(os.pathsep) if p)
-    repo_default = Path(__file__).resolve().parents[1] / "strategies"
-    if repo_default.exists():
-        dirs.append(repo_default)
+    dirs.append(user_dir())
     local = Path.cwd() / "strategies"
     if local.exists() and local.resolve() not in [d.resolve() for d in dirs]:
         dirs.append(local)

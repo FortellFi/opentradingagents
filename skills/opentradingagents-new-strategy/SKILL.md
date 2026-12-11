@@ -28,10 +28,11 @@ description backtests fine and loses real money, because the gaps were filled si
 
 ## 0. Is the idea already written down?
 
-If `strategies/<name>/strategy.md` exists with `built: false`, the idea is already there:
-the rules, the markets, the timeframe, the params. **Do not re-ask what that file answers.**
-Read it, ask only about what it genuinely leaves open (usually the stop, if the description
-does not give one), and write `signal.py`.
+Nothing ships prebuilt: every strategy on this machine is one you wrote. So check what is
+already there with `$CLI list` before writing another, and if a folder exists with
+`built: false`, the idea is already captured - the rules, the markets, the timeframe, the
+params. **Do not re-ask what that file answers.** Read it, ask only about what it genuinely
+leaves open (usually the stop), and write `signal.py`.
 
 The questions below are for a new idea that exists only in the user's head.
 
@@ -55,8 +56,13 @@ write it into strategy.md so nothing invented is invisible.
 
 ## 2. The folder
 
+Write it to the user's own strategy folder, **not** to a `strategies/` folder beside
+whatever directory this session started in. `~/.opentradingagents/strategies` (or
+`$OPENTRADINGAGENTS_HOME/strategies`) is the one place every session and the dashboard both
+read, so a strategy written here is on their Desk whatever folder they open next time.
+
 ```
-strategies/<name>/          # name: lowercase, digits, dashes; must match the frontmatter
+~/.opentradingagents/strategies/<name>/   # name: lowercase, digits, dashes; matches the frontmatter
   strategy.md               # frontmatter + the idea in plain words
   signal.py                 # the rules as a pure function
   backtest.json             # written by `opentradingagents backtest --write`

@@ -46,14 +46,17 @@ That part is deliberately slow.
 
 You can start on a paper account, where fills are simulated but the mistakes are free.
 
-## The ideas
+## Where the strategies come from
 
-`strategies/` holds 62 trading ideas written in plain English — what each one does, when it
-works, and **when it fails**. Some are there to correct a popular claim rather than to be
-traded. None of them has any code until you pick one; Claude writes that part.
+There is no catalog of ready-made strategies here, because a strategy that fits you is not
+one off a shelf. What ships instead is the Library: 856 indicators and 801 technique
+articles (by LuxAlgo, credited and linked). Say what you want in plain English and Claude
+composes a strategy from those, one at a time — writes the rules, backtests them with fees
+on, and tells you what happened before any money is involved.
 
 Bring your own too: describe it in a sentence, or paste a TradingView script, and ask Claude
-to build it.
+to build it. Either way it lands in `~/.opentradingagents`, yours, and shows up on the
+dashboard.
 
 ## Disclaimer
 
