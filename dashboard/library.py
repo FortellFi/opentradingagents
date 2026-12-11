@@ -27,6 +27,17 @@ from . import state
 
 DIR = Path(__file__).resolve().parents[1] / "library"
 KINDS = ("indicators", "concepts")
+#: The families, as people read them. The snapshot stores slugs; nobody reads
+#: "volume-orderflow", and the order here is the order they are offered in.
+FAMILY_NAMES = {
+    "trend": "Trend", "momentum": "Momentum", "volatility": "Volatility",
+    "volume-orderflow": "Volume & Flow", "market-structure": "Structure",
+    "smc-ict": "SMC / ICT", "wyckoff": "Wyckoff", "elliott-harmonics": "Elliott & Harmonics",
+    "patterns": "Patterns", "levels": "Levels", "statistics": "Statistics",
+    "machine-learning": "Machine Learning", "time-seasonality": "Time & Sessions",
+    "sentiment-breadth": "Sentiment & Breadth", "risk-exits": "Risk & Exits",
+    "meta-composition": "Meta",
+}
 _cache: Dict[str, List[Dict]] = {}
 
 
@@ -46,18 +57,29 @@ def load(kind: str) -> List[Dict]:
 
 
 def families(kind: str = "indicators") -> List[Dict]:
+    """Every family, in the order they are offered, with how many are in it.
+
+    Families with nothing in them are still listed: a user looking for Wyckoff should see
+    that it exists and is empty, rather than wonder whether they searched wrong."""
     counts: Dict[str, int] = {}
     for r in load(kind):
         counts[r.get("family") or "other"] = counts.get(r.get("family") or "other", 0) + 1
-    return [{"family": k, "count": v} for k, v in sorted(counts.items(), key=lambda x: -x[1])]
+    out = [{"family": k, "name": v, "count": counts.pop(k, 0)} for k, v in FAMILY_NAMES.items()]
+    out += [{"family": k, "name": k.replace("-", " ").title(), "count": v}
+            for k, v in sorted(counts.items())]
+    return out
 
 
 def search(kind: str = "indicators", q: str = "", family: Optional[str] = None,
-           sort: str = "popular", limit: int = 50, offset: int = 0) -> Dict:
+           sort: str = "popular", limit: int = 50, offset: int = 0,
+           min_implementations: int = 0) -> Dict:
     """Find items. Default order is by how many people actually use the indicator."""
     rows = load(kind)
     if family:
         rows = [r for r in rows if r.get("family") == family]
+    if min_implementations:
+        # a concept nothing implements is a definition; one with five is a working idea
+        rows = [r for r in rows if len(r.get("indicators") or []) >= min_implementations]
     if q:
         needle = q.lower().strip()
         rows = [r for r in rows if _matches(r, needle)]
@@ -67,6 +89,8 @@ def search(kind: str = "indicators", q: str = "", family: Optional[str] = None,
         rows = sorted(rows, key=lambda r: r.get("date") or "", reverse=True)
     elif sort == "name":
         rows = sorted(rows, key=lambda r: r.get("name", "").lower())
+    elif sort == "used":
+        rows = sorted(rows, key=lambda r: (-len(r.get("indicators") or []), r.get("name", "")))
     else:
         raise ValueError("sort must be popular, newest or name")
     return {"kind": kind, "total": len(rows), "offset": offset,
@@ -93,6 +117,8 @@ def _card(r: Dict) -> Dict:
         "uses": [c["name"] for c in (r.get("concepts") or []) if isinstance(c, dict)],
         "used_by": len(r.get("indicators") or []) or None,
         "chart_adds": r.get("chartAdds"),
+        "family_name": FAMILY_NAMES.get(r.get("family"), (r.get("family") or "").replace("-", " ").title()),
+        "date": r.get("date"),
         "by": r.get("author") or "LuxAlgo", "url": r.get("url"),
         "image": f"/api/library/image?kind={_kind_of(r)}&slug={r['slug']}" if r.get("imageUrl") else None,
         "has_article": bool(r.get("article")),
@@ -150,6 +176,9 @@ def image_path(kind: str, slug: str) -> Path:
 
 
 def summary() -> Dict:
+    """Both kinds, each with its own family counts: a family full of indicators can be
+    empty of concepts, and the chips have to say which."""
     return {"indicators": len(load("indicators")), "concepts": len(load("concepts")),
-            "families": families(), "by": "LuxAlgo", "source": "https://www.luxalgo.com/library/",
+            "families": families("indicators"), "concept_families": families("concepts"),
+            "by": "LuxAlgo", "source": "https://www.luxalgo.com/library/",
             "licence": "see library/LICENSE - not this repository's Apache licence"}

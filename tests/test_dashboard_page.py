@@ -61,3 +61,20 @@ def test_nothing_imports_a_module_that_is_not_there():
             if not (STATIC / target).exists():
                 missing.append(f"{m.name} imports {target}, which does not exist")
     assert not missing, "\n".join(missing)
+
+
+def test_no_two_rules_claim_the_same_selector():
+    """Four bugs came from this. A new view reuses a class the old page already had -- .seg,
+    .foot, .chips, .safe -- and both rules apply: a ring inside a ring, a legal footer's
+    border on every card, 16px of padding around a chip row, a warning border on a
+    reassurance box. None of it errors anywhere.
+
+    Anything genuinely shared is listed here on purpose, so adding to the list is a decision
+    rather than an accident."""
+    import re
+    from collections import Counter
+    SHARED = {".row .sym"}
+    css = "".join(re.findall(r"<style[^>]*>(.*?)</style>", PAGE.read_text(), re.S))
+    selectors = [x.strip() for x in re.findall(r"^([.#][\w.#\s,>:\[\]=-]*?)\{", css, re.M)]
+    clashes = sorted(s for s, n in Counter(selectors).items() if n > 1 and s not in SHARED)
+    assert not clashes, "defined twice, and both apply:\n  " + "\n  ".join(clashes)

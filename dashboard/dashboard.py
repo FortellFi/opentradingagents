@@ -789,7 +789,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(200, library.search(
                 kind=q.get("kind", "indicators"), q=q.get("q", ""), family=q.get("family") or None,
                 sort=q.get("sort", "popular"), limit=min(int(q.get("limit", 50)), 200),
-                offset=int(q.get("offset", 0))))
+                offset=int(q.get("offset", 0)),
+                min_implementations=int(q.get("min_implementations", 0))))
         elif u.path == "/api/library/item":
             self._json(200, library.get(q.get("kind", "indicators"), q["slug"]))
         elif u.path == "/api/library/families":

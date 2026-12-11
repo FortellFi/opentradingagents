@@ -75,10 +75,10 @@ export function paintProfile(force){
     html = `<p class="lsay">Your answers shape how Claude talks to you and how cautious it is
         with your money. <b>Change anything here or just tell Claude in the chat</b> - these
         are the same six questions, so both stay in step.</p>
-      ${missing.length ? `<div class="safe"><div><b>${missing.length} still unanswered.</b>
+      ${missing.length ? `<div class="guard"><div><b>${missing.length} still unanswered.</b>
           Claude will ask about ${missing.length === 1 ? "it" : "those"} and nothing else -
           it never re-asks something you have already told it.</div></div>` : ""}
-      ${P.msg ? `<div class="safe" ${P.msg.startsWith("Not saved") ? 'style="border-color:var(--down)"' : ""}>
+      ${P.msg ? `<div class="guard" ${P.msg.startsWith("Not saved") ? 'style="border-color:var(--down)"' : ""}>
           <div>${esc(P.msg)}</div><button class="dbtn" data-profmsg="x">Dismiss</button></div>` : ""}
       <div class="dcard">${d.questions.map((q, i) => {
         const answer = d.answers[q.key];

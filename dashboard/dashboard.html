@@ -415,7 +415,9 @@ td.wrap{white-space:normal}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 /* ── the Desk: four steps, and the four-step strip is the only navigation in it ── */
 #v-desk{grid-template-columns:minmax(0,1fr);grid-template-areas:"desk"}
-#desk{padding:18px 22px 44px;display:flex;flex-direction:column;gap:16px;max-width:1180px;width:100%;margin:0 auto}
+/* Full width, like the Library: the four steps are rows and a row reads better long than
+   broken in half. Your profile is the exception below - a form is read, not scanned. */
+#desk{padding:22px 28px 44px;display:flex;flex-direction:column;gap:16px;width:100%}
 /* These columns are flex, inside a pane bounded by the viewport, so a child that can
    shrink will. On a tall step the four-step strip is the most compressible thing on the
    page and collapses to a line while the content below keeps its height. Nothing here
@@ -525,8 +527,10 @@ td.wrap{white-space:normal}
 .tog[aria-checked=true]{background:var(--down);border-color:var(--down)}
 .tog[aria-checked=true]::after{left:20px;background:#fff}
 .tog[disabled]{opacity:.4;cursor:not-allowed}
-.safe{display:flex;gap:10px;align-items:flex-start;padding:11px 13px;border-radius:8px;background:var(--bg-sub);border:1px solid var(--line);font-size:12.5px;color:var(--text-2)}
-.safe b{color:var(--text)}
+/* Not .safe: the Connections page had that first, with a warning border and a 680px cap. */
+.guard{display:flex;gap:10px;align-items:flex-start;padding:11px 13px;border-radius:8px;
+       background:var(--surface);border:1px solid var(--line);font-size:12.5px;color:var(--ink-2)}
+.guard b{color:var(--ink)}
 @media (max-width:860px){
   .g2,.steps3{grid-template-columns:1fr}
   .row2{grid-template-columns:1fr auto;gap:8px}
@@ -540,11 +544,8 @@ td.wrap{white-space:normal}
 }
 /* ── the Library: ingredients to build a strategy from. Not strategies. ── */
 #v-library{grid-template-columns:minmax(0,1fr);grid-template-areas:"lib"}
-#library{padding:18px 22px 44px;display:flex;flex-direction:column;gap:14px;max-width:1180px;width:100%;margin:0 auto}
-.lsearch{display:flex;align-items:center;gap:9px;border:1px solid var(--line-2);background:var(--bg);border-radius:999px;padding:10px 16px;max-width:620px;width:100%;margin:0 auto}
-.lsearch input{border:0;background:none;flex:1;font:inherit;font-size:13.5px;color:var(--text);outline:0;min-width:0}
-.lsearch input::placeholder{color:var(--text-3)}
-.lbar{display:flex;align-items:center;gap:9px;flex-wrap:wrap;justify-content:center}
+/* No max-width: this is a catalog, and the grid should use the width it is given. */
+#library{padding:22px 28px 44px;display:flex;flex-direction:column;gap:14px;width:100%}
 /* Pills, not the boxed segmented control the Connections page uses - that one is also
    called .seg, and the two were drawing one inside the other. */
 .lseg{display:inline-flex;gap:4px}
@@ -558,24 +559,9 @@ td.wrap{white-space:normal}
 #libkind button[aria-pressed=true]{background:transparent;color:var(--ink);border-color:var(--ink-2);
       box-shadow:0 0 0 1px var(--ink-2) inset}
 #libkind button[aria-pressed=true]:focus-visible{outline-offset:3px}
-.chips{display:flex;gap:6px;flex-wrap:wrap;justify-content:center}
 .chip{padding:4px 11px;border-radius:999px;border:1px solid var(--line);background:none;color:var(--text-2);font:inherit;font-weight:500;font-size:12px;cursor:pointer}
 .chip:hover{color:var(--text);border-color:var(--line-2)}
 .chip[aria-pressed=true]{background:var(--bg-sel);color:var(--text);border-color:var(--line-2)}
-.chip .n{font-size:10.5px;color:var(--text-3);margin-left:5px;font-variant-numeric:tabular-nums}
-.countbar{display:flex;align-items:center;gap:13px}
-.countbar i{flex:1;height:1px;background:var(--line)}
-.countbar .eyebrow{font-size:10.5px;font-weight:600;letter-spacing:.07em;text-transform:uppercase;color:var(--text-3);white-space:nowrap}
-.lgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(282px,1fr));gap:15px}
-.lcard{background:var(--bg);border:1px solid var(--line);border-radius:10px;overflow:hidden;display:flex;flex-direction:column;text-align:left;padding:0;font:inherit;color:inherit;cursor:pointer}
-.lcard:hover{border-color:var(--line-2);background:var(--bg-sub)}
-.lcard .thumb{aspect-ratio:16/10;background:var(--bg-sel);border-bottom:1px solid var(--line);overflow:hidden}
-.lcard .thumb img{width:100%;height:100%;object-fit:cover;display:block}
-.lcard .in{padding:12px 14px 13px;display:flex;flex-direction:column;gap:6px;flex:1}
-.lcard .meta{display:flex;align-items:center;gap:7px;font-size:10.5px;font-weight:600;letter-spacing:.07em;text-transform:uppercase;color:var(--text-3)}
-.lcard h3{font-size:14.5px;margin:0}
-.lcard p{font-size:12.5px;color:var(--text-2);line-height:1.45;flex:1;margin:0;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
-.lcard .foot{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11.5px;color:var(--text-3)}
 .ldetail{display:flex;flex-direction:column;gap:14px}
 .ldetail .art{font-size:13.5px;line-height:1.65;color:var(--text-2);max-width:74ch}
 .ldetail .art h1,.ldetail .art h2,.ldetail .art h3{color:var(--text);font-size:15px;margin:18px 0 6px}
@@ -588,7 +574,7 @@ td.wrap{white-space:normal}
 @media (max-width:620px){.lbar,.chips{justify-content:flex-start}.countbar i{display:none}#library{padding:14px 14px 40px}}
 /* ── your profile: the same six questions the chat asks ── */
 #v-profile{grid-template-columns:minmax(0,1fr);grid-template-areas:"prof"}
-#profile{padding:18px 22px 44px;display:flex;flex-direction:column;gap:14px;max-width:740px;width:100%;margin:0 auto}
+#profile{padding:22px 28px 44px;display:flex;flex-direction:column;gap:14px;max-width:720px;width:100%;margin:0 auto}
 .q{border-bottom:1px solid var(--line);padding:16px 16px 18px}
 .q:last-of-type{border-bottom:0}
 .q .qh{display:flex;align-items:baseline;gap:9px;flex-wrap:wrap}
@@ -663,15 +649,27 @@ td.wrap{white-space:normal}
 
 /* ── the catalog: thumbnail cards, centred search, chips, a rule either side of the count ── */
 .libhead{display:flex;justify-content:center}
+.libchips{display:flex;gap:6px;flex-wrap:wrap;justify-content:center}
+.lsearch input{border:0;background:none;flex:1;font:inherit;font-size:13.5px;color:var(--ink);outline:0;min-width:0}
+.lsearch input::placeholder{color:var(--ink-3)}
 .lsearch{max-width:680px;width:100%;padding:11px 18px;border-radius:999px;border:1px solid var(--line);
       background:var(--surface);display:flex;align-items:center;gap:9px}
 .lsearch:focus-within{border-color:var(--line-strong)}
 .lsearch svg{width:15px;height:15px;stroke:var(--ink-3);fill:none;stroke-width:1.8;stroke-linecap:round;flex:none}
 .libfilters{display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:center}
+.implrow{display:flex;align-items:center;gap:10px;justify-content:center}
 .segdiv{width:1px;height:18px;background:var(--line-strong)}
 .countbar{display:flex;align-items:center;gap:14px;margin-top:2px}
 .countbar i{flex:1;height:1px;background:var(--line)}
-.lgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:16px}
+.lgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:16px;align-items:stretch}
+.eyebrow{font-size:10.5px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--ink-3)}
+.chip .n{font-family:var(--num);font-size:10.5px;color:var(--ink-3);margin-left:5px}
+.chip.off{opacity:.35;pointer-events:none}
+/* hand it to Claude: the one thing a card can do, so it gets its own target */
+.addbtn{width:30px;height:30px;border-radius:50%;border:1px solid var(--line);display:grid;
+        place-items:center;color:var(--ink-2);background:var(--surface-2);flex:none;cursor:pointer;padding:0}
+.addbtn:hover{color:var(--ink);border-color:var(--line-strong)}
+.addbtn svg{width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round}
 .indcard{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);overflow:hidden;
       display:flex;flex-direction:column;transition:border-color .15s;text-align:left;padding:0;
       font:inherit;color:inherit;cursor:pointer}
@@ -686,9 +684,13 @@ td.wrap{white-space:normal}
 .indcard h3{font-size:14.5px;margin:0;font-weight:600;letter-spacing:-.01em}
 .indcard p{font-size:12.5px;color:var(--ink-2);line-height:1.45;flex:1;margin:0;
       display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
-.indcard .foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:2px}
-.indcard .foot .lnk{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:500;color:var(--ink)}
-.indcard .foot .lnk svg{width:13px;height:13px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.indcard .cardfoot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:2px}
+.indcard .cardfoot .lnk{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:500;color:var(--ink)}
+.indcard .cardfoot .lnk svg{width:13px;height:13px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+/* Every inline icon in a card. Without this an svg has no size and the browser's default
+   fill, so a 24x24 arrow becomes a black triangle the height of the card. */
+.indcard svg,.concard svg{width:14px;height:14px;flex:none;stroke:currentColor;fill:none;
+      stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .concard{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:16px;
       display:flex;flex-direction:column;gap:9px;cursor:pointer;transition:border-color .15s;
       text-align:left;font:inherit;color:inherit}
@@ -696,9 +698,9 @@ td.wrap{white-space:normal}
 .concard h3{font-size:16px;letter-spacing:-.015em;margin:0;font-weight:600}
 .concard p{font-size:12.5px;color:var(--ink-2);line-height:1.5;flex:1;margin:0;
       display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
-.concard .foot{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:10px;
+.concard .cardfoot{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:10px;
       border-top:1px solid var(--line);font-size:12px;color:var(--ink-3)}
-@media (max-width:620px){.libfilters,.chips{justify-content:flex-start}.countbar i{display:none}}
+@media (max-width:620px){.libfilters,.libchips{justify-content:flex-start}.countbar i{display:none}}
 </style>
 </head>
 <body data-pane="list">
@@ -757,12 +759,14 @@ td.wrap{white-space:normal}
     <div class="connwrap" id="tr-connwrap" hidden><div id="tr-safe"></div><div id="tr-form"></div></div>
   </div></section>
 </main>
+    <footer class="foot">Backtests are hypothetical and do not include trading fees or
+      slippage. Past results do not predict future ones. Nothing here is financial advice.</footer>
   </div>
 </div>
 <div id="modal"></div>
 <div id="tipbox" role="tooltip" hidden></div>
 
-<footer class="foot">Backtests are hypothetical and do not include trading fees or slippage. Past results do not predict future ones. Nothing here is financial advice.</footer>
+
 
 <script type="module" src="/static/app.js"></script>
 </body>

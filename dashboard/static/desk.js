@@ -287,7 +287,7 @@ export function stepLive(){
   return `<p class="lead"><b>Step 4 · Live.</b> Trading real money on the exchanges you choose.
     <b>Only you can switch these on</b> - Claude can watch and can stop everything, but it
     cannot start anything.</p>
-  ${floorSet ? "" : `<div class="safe"><div><b>Trading is switched off until you set a floor.</b>
+  ${floorSet ? "" : `<div class="guard"><div><b>Trading is switched off until you set a floor.</b>
     Decide how much you are willing to lose in total, and everything stops and closes once it
     is reached. Set it on <button class="dbtn" data-view="trading" style="padding:2px 7px">Connections</button>.</div></div>`}
   ${rows.length ? `<div class="dcard">
@@ -337,7 +337,7 @@ export function paintDesk(force){
   const el = $("#desk");
   if (!el) return;
   if (D.stages === null && !D.busy){ D.busy = true; deskLoad().finally(() => { D.busy = false; }); }
-  const banner = D.msg ? `<div class="safe" ${D.msg.bad ? 'style="border-color:var(--down)"' : ""}>
+  const banner = D.msg ? `<div class="guard" ${D.msg.bad ? 'style="border-color:var(--down)"' : ""}>
       <div>${D.msg.bad ? "<b>That did not work.</b> " : ""}${esc(D.msg.text)}</div>
       <button class="dbtn" data-deskmsg="x">Dismiss</button></div>` : "";
   const n = (D.stages || []).filter(x => x.runs > 0 || x.stage !== "describe").length;

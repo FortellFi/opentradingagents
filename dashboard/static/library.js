@@ -14,7 +14,7 @@ import {S, paint, qs} from "./state.js";
    chart-adds and 106 items have none, so the default order is how many people
    actually use the thing and search reaches the tail.                        */
 export const L = {kind: "indicators", q: "", family: null, sort: "popular", limit: 36,
-           data: null, about: null, item: null, loading: false, qTimer: 0};
+           data: null, about: null, item: null, loading: false, qTimer: 0, minImpl: 0};
 //: Three kinds of thing to build from. Ideas are this repository's own -- whole strategies
 //: in words, each documenting when it fails -- and they come from a different endpoint, so
 //: they are shaped into the same card here rather than pretending to be indicators.
@@ -27,8 +27,10 @@ export async function libLoad(){
     if (L.kind === "ideas"){
       L.data = ideaCards();
     } else {
-      const qs = new URLSearchParams({kind: L.kind, q: L.q, sort: L.sort, limit: L.limit});
+      const qs = new URLSearchParams({kind: L.kind, q: L.q, limit: L.limit,
+                                      sort: L.kind === "concepts" ? "used" : L.sort});
       if (L.family) qs.set("family", L.family);
+      if (L.kind === "concepts" && L.minImpl) qs.set("min_implementations", L.minImpl);
       L.data = await getJSON(`/api/library?${qs}`);
     }
     L.err = null;
@@ -68,44 +70,50 @@ export function ideaCards(){
 }
 
 export function libFamilies(){
-  const fams = (L.about && L.about.families) || [];
-  if (L.kind !== "indicators" || !fams.length) return "";
-  return `<div class="chips">
-    <button class="chip" data-libfam="" aria-pressed="${!L.family}">Everything</button>
-    ${fams.map(f => `<button class="chip" data-libfam="${esc(f.family)}" aria-pressed="${L.family === f.family}">
-        ${esc(famWord(f.family))}<span class="n">${f.count}</span></button>`).join("")}</div>`;
+  // a family can be full of indicators and empty of concepts, so each kind has its own counts
+  const about = L.about || {};
+  const fams = (L.kind === "concepts" ? about.concept_families : about.families) || [];
+  if (L.kind === "ideas" || !fams.length) return "";
+  const total = fams.reduce((n, f) => n + f.count, 0);
+  return `<div class="libchips">
+    <button class="chip" data-libfam="" aria-pressed="${!L.family}">All<span class="n">${total}</span></button>
+    ${fams.map(f => `<button class="chip ${f.count ? "" : "off"}" data-libfam="${esc(f.family)}"
+        aria-pressed="${L.family === f.family}">${esc(f.name)}<span class="n">${f.count}</span></button>`).join("")}</div>`;
 }
-// the families arrive as slugs; nobody reads "volume-orderflow"
-export function famWord(f){ return String(f || "").replace(/-/g, " · ").replace(/\b\w/g, c => c.toUpperCase()); }
+/** A slug, when no display name came with it. */
+export const famWord = f => String(f || "").replace(/-/g, " ").replace(/\b\w/g, c => c.toUpperCase());
 
 export const ARROW = `<svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>`;
+const PLUS = `<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>`;
+const libDate = d => d
+  ? new Date(d + "T00:00:00").toLocaleDateString("en-US", {month: "short", day: "numeric", year: "numeric"})
+  : "";
+
 export function libCard(i){
-  // an indicator is a picture of a chart; a concept is an idea, and a picture of one would
-  // be decoration. So they are different cards, as the design has them.
-  if (L.kind === "ideas") return `<button class="concard" data-libopen="${esc(i.slug)}">
-    <div class="meta" style="font-size:10.5px;font-weight:600;letter-spacing:.07em;text-transform:uppercase;color:var(--ink-3)">
-      ${esc((i.markets || []).join(", "))} · ${esc(i.timeframe || "")}</div>
-    <h3>${esc(i.name)}</h3><p>${esc(i.says || "")}</p>
-    <div class="foot"><span>${i.built ? "ready to run" : "Claude writes it on request"}</span>
-      <span class="lnk">Read ${ARROW}</span></div></button>`;
-  if (L.kind === "concepts") return `<button class="concard" data-libopen="${esc(i.slug)}">
-    <h3>${esc(i.name)}</h3><p>${esc(i.says || "")}</p>
-    <div class="foot"><span>${i.used_by ? `${i.used_by} indicator${i.used_by === 1 ? "" : "s"} use it` : "\u2014"}</span>
-      <span class="lnk">Read ${ARROW}</span></div></button>`;
-  return `<button class="indcard" data-libopen="${esc(i.slug)}">
-    ${i.image ? `<div class="thumb"><img src="${esc(i.image)}" alt="" loading="lazy"></div>` : ""}
+  // An indicator is a picture of a chart, so it gets one. A concept is an idea, and a
+  // picture of an idea is decoration, so it gets its family and how many tools use it.
+  if (L.kind === "concepts" || L.kind === "ideas"){
+    const foot = L.kind === "ideas"
+      ? (i.built ? "Ready to run" : "Claude writes it on request")
+      : i.used_by ? `${i.used_by} implementation${i.used_by === 1 ? "" : "s"}` : "Reference entry";
+    return `<article class="concard" data-libopen="${esc(i.slug)}" tabindex="0" role="button">
+      <span class="eyebrow">${esc(i.family_name || famWord(i.family))}</span>
+      <h3>${esc(i.name)}</h3><p>${esc(i.says || "")}</p>
+      <div class="cardfoot"><span>${esc(foot)}</span>${ARROW}</div></article>`;
+  }
+  return `<article class="indcard">
+    ${i.image ? `<div class="thumb"><img src="${esc(i.image)}" alt="${esc(i.name)} on a chart" loading="lazy"></div>` : ""}
     <div class="in">
-      <div class="meta"><span>${esc(famWord(i.family))}</span>
-        <span class="lux"><i></i>${esc(i.by || "LuxAlgo")}</span></div>
-      <h3>${esc(i.name)}</h3>
-      <p>${esc(i.says || "")}</p>
-      <div class="foot">
-        <span>${i.chart_adds != null ? `${i.chart_adds.toLocaleString("en-US")} charts` : ""}</span>
-        <span class="lnk">Open ${ARROW}</span></div>
-    </div></button>`;
+      <div class="meta"><span class="lux"><i></i>${esc(i.by || "LuxAlgo")}</span>·<span>${esc(libDate(i.date))}</span></div>
+      <h3>${esc(i.name)}</h3><p>${esc(i.says || "")}</p>
+      <div class="cardfoot">
+        <button class="lnk" data-libopen="${esc(i.slug)}">View indicator ${ARROW}</button>
+        <button class="addbtn" data-libask="Build me a strategy around ${esc(i.name)}."
+          title="Hand it to Claude" aria-label="Hand ${esc(i.name)} to Claude">${PLUS}</button>
+      </div></div></article>`;
 }
 
-export function libDetail(){
+function libDetail(){
   const it = L.item;
   if (it.loading) return `<div class="dcard"><div class="dempty">Opening…</div></div>`;
   if (it.error) return `<div class="dcard"><div class="dempty">${esc(it.error)}</div></div>`;
@@ -123,7 +131,7 @@ export function libDetail(){
         <p class="lsay">${esc(it.says || "")}</p>
         ${(it.uses || []).length ? `<p class="dnote" style="margin-top:9px">Built on
           ${it.uses.map(u => esc(u)).join(", ")}.</p>` : ""}
-        <div class="safe" style="margin-top:13px"><div>
+        <div class="guard" style="margin-top:13px"><div>
           <b>Ask Claude for it in the chat.</b> Say: "${esc(ask)}" - it writes the rules,
           tests them, and the result lands in step 2 of the Desk.
           ${it.code ? `<br><span class="dnote">Claude writes from the method described below,
@@ -179,35 +187,39 @@ export function paintLibrary(force){
   } else {
     const d = L.data, total = d ? d.total : 0;
     const shown = d ? d.items.length : 0;
-    html = `<p class="lsay"><b>Ingredients, not strategies.</b> Indicators are ready-made tools
-        Claude can wire into a strategy. Concepts explain the ideas behind them in plain
-        English. You cannot trade one on its own - open it and ask Claude for a strategy
-        that uses it.</p>
+    html = `<p class="lsay">Indicators are ready-made tools Claude can wire into a strategy.
+        Concepts explain the ideas behind them in plain English. Ideas are whole strategies
+        this repository ships. <b>None of them is tradeable on its own</b> - open one and ask
+        Claude for a strategy that uses it.</p>
       <div class="libhead"><label class="lsearch">
         <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
         <input id="libq" type="search" value="${esc(L.q)}" autocomplete="off"
-          placeholder="Search the library - liquidity sweep, RSI divergence, supertrend…"></label></div>
+          placeholder="Search the library - SMC, liquidity, RSI divergence, supertrend…"></label></div>
       <div class="libfilters">
         <div class="lseg" id="libkind">${LIB_KINDS.map(([k, label]) =>
           `<button data-libkind="${k}" aria-pressed="${L.kind === k}">${label}</button>`).join("")}</div>
         ${L.kind === "indicators" ? `<span class="segdiv"></span>` : ""}
-        ${libFamilies()}
       </div>
+      ${libFamilies()}
+      ${L.kind === "concepts" ? `<div class="implrow">
+        <span class="eyebrow">Implementations</span>
+        <div class="lseg sm">${[[0, "Any"], [1, "1+"], [2, "2+"], [5, "5+"]].map(([n, label]) =>
+          `<button data-libimpl="${n}" aria-pressed="${L.minImpl === n}">${label}</button>`).join("")}</div>
+        </div>` : ""}
       <div class="countbar"><i></i>
-        <span class="eyebrow">${L.err ? "could not load" : L.loading ? "loading" :
-          `${total.toLocaleString("en-US")} ${L.kind}${L.q ? ` matching "${esc(L.q)}"` : ""}`}</span>
+        <span class="eyebrow">${L.err ? "could not load" : L.loading ? "loading"
+          : `${total.toLocaleString("en-US")} ${L.kind.replace(/s$/, "")}${total === 1 ? "" : "s"}`}</span>
         <i></i>
-        <div class="lseg sm">
-          <button data-libsort="popular" aria-pressed="${L.sort === "popular"}">Most used</button>
+        ${L.kind === "indicators" ? `<div class="lseg sm">
+          <button data-libsort="popular" aria-pressed="${L.sort === "popular"}">Relevant</button>
           <button data-libsort="newest" aria-pressed="${L.sort === "newest"}">Newest</button>
-          <button data-libsort="name" aria-pressed="${L.sort === "name"}">A–Z</button></div></div>
+          <button data-libsort="name" aria-pressed="${L.sort === "name"}">A–Z</button></div>` : ""}</div>
       ${L.err ? `<div class="dcard"><div class="dempty">${esc(L.err)}<br>
           <span class="dnote">The library ships with this repository; if it is missing, the
           install is incomplete.</span></div></div>`
         : !d ? `<div class="dcard"><div class="dempty">Loading…</div></div>`
         : !shown ? `<div class="dcard"><div class="dempty">Nothing matches "${esc(L.q)}".<br>
-            <span class="dnote">Try a plainer word - "liquidity" rather than "liquidity sweep
-            detector".</span></div></div>`
+            <span class="dnote">Try "liquidity", "volume" or "structure" - or just ask Claude.</span></div></div>`
         : `<div class="lgrid">${d.items.map(libCard).join("")}</div>
            ${total > shown ? `<div style="display:flex;justify-content:center">
              <button class="dbtn" data-libmore="1">Show more (${(total - shown).toLocaleString("en-US")} left)</button></div>` : ""}`}
@@ -223,7 +235,7 @@ export function paintLibrary(force){
 }
 
 document.addEventListener("click", e => {
-  const t = e.target.closest("[data-libkind],[data-libsort],[data-libfam],[data-libopen],[data-libback],[data-libmore],[data-libask],[data-libteaser]");
+  const t = e.target.closest("[data-libkind],[data-libsort],[data-libfam],[data-libopen],[data-libback],[data-libmore],[data-libask],[data-libteaser],[data-libimpl]");
   if (!t) return;
   const d = t.dataset;
   if (d.libask !== undefined){
@@ -235,7 +247,8 @@ document.addEventListener("click", e => {
   if (d.libopen !== undefined){ libOpen(d.libopen); return; }
   if (d.libback !== undefined){ L.item = null; paintLibrary(true); return; }
   if (d.libmore !== undefined){ L.limit += 36; libLoad(); return; }
-  if (d.libkind !== undefined){ L.kind = d.libkind; L.family = null; L.limit = 36; }
+  if (d.libimpl !== undefined){ L.minImpl = +d.libimpl; L.limit = 36; }
+  else if (d.libkind !== undefined){ L.kind = d.libkind; L.family = null; L.minImpl = 0; L.limit = 36; }
   else if (d.libsort !== undefined){ L.sort = d.libsort; L.limit = 36; }
   else if (d.libfam !== undefined){ L.family = d.libfam || null; L.limit = 36; }
   libLoad();

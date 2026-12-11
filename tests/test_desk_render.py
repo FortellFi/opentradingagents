@@ -318,7 +318,7 @@ def test_the_library_renders_real_items(lib_payloads, tmp_path):
     out = render_library(lib_payloads["state"], lib_payloads["item"], tmp_path)
     for k, html in out.items():
         assert not str(html).startswith("THREW:"), f"{k}: {html}"
-    assert "Most used" in out["grid"]
+    assert "Relevant" in out["grid"]
     assert "Indicators" in out["grid"] and "Concepts" in out["grid"]
 
 
@@ -327,15 +327,15 @@ def test_a_family_slug_is_never_shown_raw(lib_payloads, tmp_path):
     out = render_library(lib_payloads["state"], lib_payloads["item"], tmp_path)
     assert ">volume-orderflow<" not in out["grid"]        # never as the label
     assert 'data-libfam="volume-orderflow"' in out["grid"]  # still the value sent back
-    assert "Volume · Orderflow" in out["grid"]
+    assert "Volume &amp; Flow" in out["grid"]               # as people read it
 
 
 def test_the_library_never_calls_these_strategies(lib_payloads, tmp_path):
     """You cannot trade VWAP. Calling the Library strategies would fill step 2 with rows
     that cannot be backtested."""
     out = render_library(lib_payloads["state"], lib_payloads["item"], tmp_path)
-    assert "Ingredients, not strategies" in out["grid"]
-    assert "cannot trade one on its own" in out["grid"]
+    assert "None of them is tradeable on its own" in out["grid"]
+    assert "ready-made tools Claude can wire into a strategy" in out["grid"]
 
 
 def test_every_row_credits_luxalgo_and_the_page_links_back(lib_payloads, tmp_path):
@@ -374,7 +374,7 @@ def test_an_empty_search_teaches_instead_of_going_blank(lib_payloads, tmp_path):
              "data": {"kind": "indicators", "total": 0, "offset": 0, "items": []}}
     out = render_library(state, lib_payloads["item"], tmp_path)
     assert "Nothing matches" in out["grid"]
-    assert "Try a plainer word" in out["grid"]
+    assert "or just ask Claude" in out["grid"]
 
 
 def test_the_tail_is_reachable_without_showing_all_of_it(lib_payloads, tmp_path):
@@ -655,3 +655,65 @@ def test_a_count_that_has_not_arrived_is_not_shown_as_zero(payloads, tmp_path):
     assert "ready-made ideas" in empty
     loaded = render(**payloads, tmp_path=tmp_path)["describe"]
     assert f"all {len(payloads['ideas'])} of them" in loaded
+
+
+def test_an_indicator_card_credits_and_dates_it(lib_payloads, tmp_path):
+    """The author row the design has: a mark, who made it, and when - not the family, which
+    is already a filter above the grid."""
+    grid = render_library(lib_payloads["state"], lib_payloads["item"], tmp_path)["grid"]
+    assert 'class="indcard"' in grid
+    assert '<span class="lux"><i></i>LuxAlgo</span>' in grid
+    assert re.search(r"<span>[A-Z][a-z]{2} \d{1,2}, \d{4}</span>", grid), "no date on the card"
+    assert "View indicator" in grid
+    assert 'class="addbtn"' in grid           # the one action: hand it to Claude
+
+
+def test_a_concept_card_says_how_many_tools_use_it(lib_payloads, tmp_path):
+    state = {**lib_payloads["state"], "kind": "concepts"}
+    from dashboard import library
+    state["data"] = library.search(kind="concepts", limit=6)
+    grid = render_library(state, lib_payloads["item"], tmp_path)["grid"]
+    assert 'class="concard"' in grid
+    assert "implementation" in grid or "Reference entry" in grid
+    assert "thumb" not in grid                # a picture of an idea is decoration
+
+
+def test_every_family_is_offered_and_empty_ones_are_dimmed(lib_payloads, tmp_path):
+    """Somebody looking for Wyckoff should see that it exists and is empty, rather than
+    wonder whether they searched it wrong."""
+    grid = render_library(lib_payloads["state"], lib_payloads["item"], tmp_path)["grid"]
+    assert 'data-libfam=""' in grid and ">All<" in grid
+    assert "Wyckoff" in grid and "SMC / ICT" in grid
+    assert 'class="n"' in grid                # each chip carries its count
+
+
+def test_every_icon_in_a_card_is_sized_and_stroked():
+    """An svg with no size and no fill is a black triangle the height of the card: the
+    browser defaults to filling it and scaling it to whatever room there is."""
+    css = PAGE.read_text()
+    rule = re.search(r"\.indcard svg,\.concard svg\{([^}]*)\}", css)
+    assert rule, "no sizing rule for icons inside cards"
+    for need in ("width:14px", "height:14px", "fill:none", "stroke:currentColor"):
+        assert need in rule.group(1), need
+
+
+def test_concepts_get_their_own_family_counts(lib_payloads, tmp_path):
+    """A family can be full of indicators and empty of concepts, so the chips cannot share
+    one set of counts."""
+    from dashboard import library
+    state = {**lib_payloads["state"], "kind": "concepts",
+             "data": library.search(kind="concepts", limit=6)}
+    grid = render_library(state, lib_payloads["item"], tmp_path)["grid"]
+    assert "Implementations" in grid                  # the filter that ranks a concept
+    assert 'data-libimpl="5"' in grid
+    assert "Relevant" not in grid                     # sorting by chart-adds means nothing here
+
+
+def test_the_desk_and_the_library_use_the_width_they_are_given():
+    """Both are made of rows and a grid, and both read worse broken in half. Only the
+    profile is capped, because a form is read rather than scanned."""
+    css = PAGE.read_text()
+    for pane in ("#desk", "#library"):
+        rule = re.search(re.escape(pane) + r"\{([^}]*)\}", css).group(1)
+        assert "max-width" not in rule, f"{pane} is capped: {rule}"
+    assert "max-width:720px" in re.search(r"#profile\{([^}]*)\}", css).group(1)
