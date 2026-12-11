@@ -432,9 +432,11 @@ export function deskFeed(){
   const feed = feedHTML(12), running = (D.paper || []).length;
   if (!feed && !running) return "";
   return `<div class="dcard" id="deskfeed"><div class="dhead"><h2>What just happened</h2>
-      ${running ? `<span class="dnote">${running} strateg${running === 1 ? "y" : "ies"} watching</span>` : ""}</div>
-    ${feed || `<div class="dempty">Nothing yet. A signal appears here the moment a candle
-      closes and a strategy decides something - usually within a second of the close.</div>`}
+      ${running ? `<span class="dnote">${running} strateg${running === 1 ? "y" : "ies"} watching
+        on paper</span>` : ""}</div>
+    ${feed || `<div class="dempty">Nothing yet. A line appears when a strategy changes its mind -
+      it opens a trade or closes one. A candle where nothing changes is not news, so a quiet
+      stretch here means the strategies are watching and waiting, not that something is wrong.</div>`}
     </div>`;
 }
 

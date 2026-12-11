@@ -154,8 +154,12 @@ def test_the_feed_is_on_the_desk_whichever_step_is_open(payloads, tmp_path):
 
 
 def test_an_empty_feed_says_when_to_expect_something(payloads, tmp_path):
+    """It used to say a signal appears the moment a candle closes, which reads as one line
+    per candle. Only a change is logged, so a 1-minute strategy can sit quiet for ten
+    minutes and look broken."""
     out = render(**payloads, tmp_path=tmp_path, feed="")
-    assert "the moment a candle" in out["feed"]
+    assert "changes its mind" in out["feed"]
+    assert "not that something is wrong" in out["feed"]
 
 
 def test_no_strategies_and_no_signals_means_no_feed_card(payloads, tmp_path):
