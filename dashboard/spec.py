@@ -17,6 +17,18 @@ A strategy is a folder::
 
 ``long``/``short`` = be in that position (enter or flip). ``flat`` = exit / stay out.
 ``hold`` = change nothing. A new entry must carry a ``stop`` (it is used for sizing).
+
+A strategy that trades a whole universe at once -- ranking many symbols against each other,
+which single-symbol ``generate`` cannot express -- implements ``generate_universe`` INSTEAD::
+
+    def generate_universe(candles, params, positions) -> dict[str, float]
+
+``candles`` is ``{symbol: [bars]}`` (closed bars, oldest first, time-aligned across
+symbols), ``positions`` is ``{symbol: current weight}``. It returns TARGET WEIGHTS as a
+signed fraction of equity, e.g. ``{"NVDA": 0.1, "UNH": -0.1}``: "hold these, this big".
+The engine diffs the targets against what is held and trades the difference, so a strategy
+that rebalances weekly simply returns the same weights in between and nothing is traded.
+Symbols left out of the dict are flattened.
 """
 import importlib.util
 import os
@@ -34,6 +46,11 @@ ACTIONS = ("long", "short", "flat", "hold")
 MODES = ("algo",)
 TIMEFRAME_RE = re.compile(r"^\d+[mhdw]$")
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}$")
+
+UNIVERSE_KINDS = ("single", "basket", "dynamic")
+#: Absent from frontmatter, a strategy is single-symbol: one activation per market, the
+#: ``generate`` contract, exactly as every strategy written before universes existed.
+DEFAULT_UNIVERSE = {"kind": "single"}
 
 DEFAULT_RISK = {
     "risk_per_trade_pct": 1.0,  # % of equity lost if the stop is hit
@@ -61,15 +78,31 @@ class Strategy:
     data: Optional[str]
     params: Dict[str, Any]
     risk: Dict[str, Any]
+    universe: Dict[str, Any] = field(default_factory=lambda: dict(DEFAULT_UNIVERSE))
     tags: List[str] = field(default_factory=list)
     source_url: Optional[str] = None
     _generate: Optional[Callable] = field(default=None, repr=False)
+    _generate_universe: Optional[Callable] = field(default=None, repr=False)
 
     @property
     def built(self) -> bool:
         """An idea becomes runnable when its signal.py exists. Until then it is a
         description waiting to be written, not a broken strategy."""
         return (self.path / "signal.py").exists()
+
+    @property
+    def is_universe(self) -> bool:
+        """True when the strategy ranks symbols against each other and so implements
+        ``generate_universe`` rather than ``generate``."""
+        return self.universe.get("kind", "single") != "single"
+
+    @property
+    def symbols(self) -> List[str]:
+        """The symbols this strategy trades, when they are known up front. A ``dynamic``
+        universe is resolved from its source at run time, so this is empty for one."""
+        if self.universe.get("kind") == "basket":
+            return list(self.universe.get("symbols") or [])
+        return list(self.markets)
 
     @property
     def skill_path(self) -> Optional[Path]:
@@ -88,6 +121,21 @@ class Strategy:
         sig = self._generate(candles, merged, position)
         return normalize_signal(sig)
 
+    def generate_universe(self, candles: Dict[str, List[dict]], positions: Optional[Dict[str, float]] = None,
+                          params: Optional[dict] = None) -> Dict[str, float]:
+        if not self.is_universe:
+            raise SpecError(f"{self.name} is a single-symbol strategy: call generate() instead")
+        if not self.built:
+            raise SpecError(f"{self.name} is an idea with no signal.py yet. "
+                            f"Ask Claude to write it: it has {self.path / 'strategy.md'} to work from.")
+        if self._generate_universe is None:
+            self._generate_universe = _load_generate(self.path / "signal.py", self.name, "generate_universe")
+        merged = dict(self.params)
+        if params:
+            merged.update(params)
+        w = self._generate_universe(candles, merged, dict(positions or {}))
+        return normalize_weights(w, set(candles), self.risk["max_leverage"], allow_short=self.risk["allow_short"])
+
 
 def normalize_signal(sig: Any) -> dict:
     if not isinstance(sig, dict):
@@ -103,11 +151,41 @@ def normalize_signal(sig: Any) -> dict:
     }
 
 
+def normalize_weights(w: Any, known: set, max_leverage: float, allow_short: bool = True) -> Dict[str, float]:
+    """Check a universe strategy's target weights and scale them to fit ``max_leverage``.
+
+    Gross exposure is the sum of the absolute weights, so a 5-long/5-short book at 0.1 each
+    is 1.0x. Scaling down rather than rejecting keeps a strategy that asks for too much
+    tradeable, and the caller can see it happened from the returned numbers."""
+    if not isinstance(w, dict):
+        raise SpecError(f"generate_universe() must return a dict of symbol -> weight, got {type(w).__name__}")
+    out: Dict[str, float] = {}
+    for sym, weight in w.items():
+        sym = str(sym).upper()
+        if sym not in known:
+            raise SpecError(f"generate_universe() returned a weight for {sym!r}, which it was given no candles for")
+        try:
+            weight = float(weight)
+        except (TypeError, ValueError) as e:
+            raise SpecError(f"weight for {sym} must be a number, got {weight!r}") from e
+        if weight != weight or weight in (float("inf"), float("-inf")):
+            raise SpecError(f"weight for {sym} must be a finite number, got {weight!r}")
+        if weight < 0 and not allow_short:
+            raise SpecError(f"{sym}: this strategy sets risk.allow_short false, so it cannot ask for a short")
+        if weight:
+            out[sym] = weight
+    gross = sum(abs(v) for v in out.values())
+    if gross > max_leverage and gross:
+        scale = max_leverage / gross
+        out = {k: v * scale for k, v in out.items()}
+    return out
+
+
 def _opt_float(v: Any) -> Optional[float]:
     return None if v is None else float(v)
 
 
-def _load_generate(path: Path, name: str) -> Callable:
+def _load_generate(path: Path, name: str, fn_name: str = "generate") -> Callable:
     if not path.exists():
         raise SpecError(f"{name}: missing signal.py")
     mod_name = "opentradingagents_signal_" + name.replace("-", "_")
@@ -115,9 +193,11 @@ def _load_generate(path: Path, name: str) -> Callable:
     module = importlib.util.module_from_spec(spec)
     assert spec.loader is not None
     spec.loader.exec_module(module)
-    fn = getattr(module, "generate", None)
+    fn = getattr(module, fn_name, None)
     if not callable(fn):
-        raise SpecError(f"{name}: signal.py must define generate(candles, params, position)")
+        sig = ("generate(candles, params, position)" if fn_name == "generate"
+               else "generate_universe(candles, params, positions)")
+        raise SpecError(f"{name}: signal.py must define {sig}")
     return fn
 
 
@@ -171,6 +251,7 @@ def load_strategy(folder: Path) -> Strategy:
         data=meta.get("data"),
         params=dict(meta.get("params") or {}),
         risk=risk,
+        universe={**DEFAULT_UNIVERSE, **(meta.get("universe") or {})},
         tags=list(meta.get("tags") or []),
         source_url=meta.get("source_url"),
     )
@@ -205,6 +286,38 @@ def validate_meta(meta: dict, folder: Path) -> List[str]:
         rpt = risk.get("risk_per_trade_pct", 1.0)
         if not isinstance(rpt, (int, float)) or not 0 < rpt <= 5:
             errors.append("risk.risk_per_trade_pct must be in (0, 5]")
+    errors.extend(_validate_universe(meta.get("universe")))
+    return errors
+
+
+def _validate_universe(u: Any) -> List[str]:
+    if u is None:
+        return []
+    if not isinstance(u, dict):
+        return ["universe must be a mapping"]
+    errors = []
+    unknown = set(u) - {"kind", "symbols", "source", "rebalance"}
+    if unknown:
+        errors.append(f"unknown universe keys: {sorted(unknown)}")
+    kind = u.get("kind", "single")
+    if kind not in UNIVERSE_KINDS:
+        return errors + [f"universe.kind must be one of {UNIVERSE_KINDS}"]
+    symbols, source = u.get("symbols"), u.get("source")
+    if kind == "basket":
+        if not isinstance(symbols, list) or len(symbols) < 2:
+            errors.append("universe.symbols must list at least two symbols for a basket")
+        if source is not None:
+            errors.append("universe.source belongs to a dynamic universe, not a basket")
+    elif kind == "dynamic":
+        if not isinstance(source, str) or not source:
+            errors.append("universe.source must name where the symbols come from, e.g. sp500")
+        if symbols is not None:
+            errors.append("universe.symbols belongs to a basket, not a dynamic universe")
+    else:  # single
+        if symbols is not None or source is not None:
+            errors.append("universe.symbols and universe.source need kind basket or dynamic")
+    if u.get("rebalance") is not None and not isinstance(u["rebalance"], str):
+        errors.append("universe.rebalance must be a string, e.g. 'weekly mon 09:35'")
     return errors
 
 

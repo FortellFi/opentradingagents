@@ -77,9 +77,14 @@ def cmd_validate(args) -> None:
                 report.append({"name": n, "ok": True, "built": False,
                                "note": "an idea with no signal.py yet"})
                 continue
-            # smoke test: generate() must run on synthetic candles without error
+            # smoke test: the signal function must run on synthetic candles without error
             candles = [{"ts": i * 3_600_000, "open": 100 + i % 7, "high": 102 + i % 7, "low": 98 + i % 7,
                         "close": 100 + (i * 13) % 9, "volume": 1.0} for i in range(max(s.lookback, 60))]
+            if s.is_universe:
+                # two symbols is the smallest thing that can be ranked against itself
+                s.generate_universe({"AAAUSDT": candles, "BBBUSDT": candles})
+                report.append({"name": n, "ok": True, "universe": s.universe.get("kind")})
+                continue
             for pos in ("flat", "long", "short"):
                 s.generate(candles, pos)
             report.append({"name": n, "ok": True})
@@ -91,15 +96,40 @@ def cmd_validate(args) -> None:
         sys.exit(1)
 
 
+def _universe_symbols(args, strategy: spec.Strategy) -> List[str]:
+    """Which symbols a universe strategy is tested over: --symbols wins, then a basket's own
+    list, then `markets:`. A dynamic universe names where its members come from, but nothing
+    resolves an index to its constituents yet, so say that rather than guess a list."""
+    if getattr(args, "symbols", None):
+        return [x.strip().upper() for x in args.symbols.split(",") if x.strip()]
+    syms = strategy.symbols
+    if len(syms) >= 2:
+        return syms
+    why = f"{strategy.name} ranks symbols against each other, so it needs at least two."
+    if strategy.universe.get("kind") == "dynamic":
+        why += (f" It picks them from {strategy.universe.get('source')!r}, and nothing here "
+                f"turns that into a list of symbols yet.")
+    raise SystemExit(why + " Pass them with --symbols A,B,C.")
+
+
 def cmd_backtest(args) -> None:
     s = spec.get(args.name)
     cfg = state.load_config()
-    symbol = args.symbol or s.markets[0]
     source = _source(args, s, cfg)
-    candles = data.load(source, symbol, s.timeframe, args.bars)
-    res = backtest.run(s, candles, params=_params(args.param), fee_bps=args.fee_bps,
-                       slippage_bps=args.slippage_bps)
-    res["symbol"] = symbol
+    if s.is_universe:
+        symbols = _universe_symbols(args, s)
+        candles = {sym: data.load(source, sym, s.timeframe, args.bars) for sym in symbols}
+        res = backtest.run_universe(s, candles, params=_params(args.param), fee_bps=args.fee_bps,
+                                    slippage_bps=args.slippage_bps)
+        # A dynamic universe names an index; nothing resolves one to its members yet, so a
+        # run over a handful of symbols must not read as a run over the whole index.
+        res["universe_resolved"] = s.universe.get("kind") != "dynamic"
+    else:
+        symbol = args.symbol or s.markets[0]
+        candles = data.load(source, symbol, s.timeframe, args.bars)
+        res = backtest.run(s, candles, params=_params(args.param), fee_bps=args.fee_bps,
+                           slippage_bps=args.slippage_bps)
+        res["symbol"] = symbol
     res["data_source"] = source
     if args.write:
         (s.path / "backtest.json").write_text(
@@ -250,6 +280,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp = add("backtest", cmd_backtest, "backtest a strategy")
     sp.add_argument("name")
     sp.add_argument("--symbol")
+    sp.add_argument("--symbols", help="for a strategy that ranks symbols against each other: A,B,C")
     sp.add_argument("--bars", type=int, default=3000)
     sp.add_argument("--data", help="a source name (see `opentradingagents list --sources`), csv:<path> or -")
     sp.add_argument("--param", action="append", help="override a param, e.g. --param fast=12")
