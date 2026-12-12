@@ -245,8 +245,11 @@ class Trader:
         risk_usd = min(bal * float(strategy_risk.get("risk_per_trade_pct", 1.0)) / 100, lim["max_risk_per_trade_usd"])
         dist = abs(price - stop) if stop is not None else 0.0
         qty = risk_usd / dist if dist > 0 else 0.0
-        # never ask for more margin than is free (other positions use some); keep 5% for fees
-        qty = min(qty, min(max(free, 0.0) * conn["leverage"] * 0.95, lim["max_notional_usd"]) / price)
+        # never ask for more margin than is free (other positions use some); how much of it a
+        # position may use is the venue's rule (fees, reserves), so the adapter says
+        slip = float(self.cfg["execution"].get("max_slippage_pct", 0.2))
+        cap = ad.max_notional(sig["symbol"], max(free, 0.0), conn["leverage"], slip)
+        qty = min(qty, min(cap, lim["max_notional_usd"]) / price)
         wanted = qty
         qty = ad.round_qty(sig["symbol"], qty)
         mkt = markets.resolve(sig["symbol"], ad, conn.get("exchange") or conn.get("kind"))

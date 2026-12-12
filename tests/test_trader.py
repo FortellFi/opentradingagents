@@ -235,3 +235,25 @@ def test_off_does_not_close_another_strategys_trade(t):
                          "flat", 60_000.0, None, None, "not mine")
     assert t.handle_signal(other, {"connection": "test", "mode": "off"}, RISK) is None
     assert len(t.positions()) == 1
+
+
+
+def test_the_venue_decides_how_much_of_free_margin_a_position_may_use(t, monkeypatch):
+    """Sizing asks the adapter for the cap instead of a fixed 5% reserve: the default keeps
+    the reserve, a venue whose rule is known can say exactly."""
+    t.cfg["limits"].update(max_notional_usd=1_000_000, max_risk_per_trade_usd=1_000_000)
+    fake.reset(balance=600, prices={"BTCUSDT": 60_000.0})
+    settings, risk = {"connection": "test", "mode": "auto"}, {**RISK, "risk_per_trade_pct": 100.0}
+    s = sig(stop=59_999.0)                                      # tight stop: margin is what binds
+    default = t._size(s, settings, risk)
+    assert 0 < default["qty"] * 60_000 <= 600 * 0.95            # generic reserve
+
+    seen = {}
+
+    def exact(self, symbol, free, leverage, max_slippage_pct):
+        seen.update(free=free, leverage=leverage, slip=max_slippage_pct)
+        return free * leverage
+    monkeypatch.setattr(fake.FakeAdapter, "max_notional", exact)
+    exact_size = t._size(s, settings, risk)
+    assert default["qty"] < exact_size["qty"] and exact_size["qty"] * 60_000 <= 600
+    assert seen == {"free": 600, "leverage": 1.0, "slip": 0.2}

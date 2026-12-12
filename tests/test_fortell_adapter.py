@@ -111,3 +111,40 @@ def test_no_position_after_the_call_is_a_nofill(monkeypatch):
     _opened(monkeypatch, a, {"ok": True}, None)
     with pytest.raises(fortell.NoFillError):
         a.open("BTCUSDT", "short", 0.0002, 46760.0, None, 1, "isolated")
+
+
+# ---- how much of the margin a position may use: Fortell's own rule, not a 5% reserve
+
+ETH = {"marketId": "PHOENIX-PERP-ETH", "markUsd": 1445.0, "lotUsd": 1.445, "minOrderUsd": 1.445,
+       "maxLeverage": 5, "takerFeeBps": 3.5, "tradable": True, "fresh": True}
+
+
+@pytest.fixture
+def eth(monkeypatch):
+    a = fortell.Adapter({"ledger": "challenge"}, {"api_key": "fk_live_test"})
+    monkeypatch.setattr(a, "_market", lambda symbol: dict(ETH))
+    return a
+
+
+def test_a_100_dollar_account_at_1x_can_use_nearly_all_of_it(eth):
+    """Live test, 2026-12-11: $100 free at 1x became 65 lots ($93.93) under the generic 5%
+    reserve. Fortell only needs the position plus its taker fee to fit the margin."""
+    cap = eth.max_notional("ETHUSDT", 100.0, 1.0, 0.2)
+    qty = eth.round_qty("ETHUSDT", cap / ETH["markUsd"])
+    assert round(qty * ETH["markUsd"] / ETH["lotUsd"]) == 69          # was 65
+    # and it still fits at the worst fill the slippage limit allows
+    worst = ETH["markUsd"] * 1.002
+    value = qty * worst
+    assert value + value * 3.5 / 1e4 <= 100.0
+
+
+def test_the_cap_follows_the_leverage_fortell_will_actually_use(eth):
+    asked_10x = eth.max_notional("ETHUSDT", 100.0, 10.0, 0.0)
+    at_5x = 100.0 / (1 / 5 + 3.5 / 1e4)
+    assert asked_10x == pytest.approx(at_5x)                           # capped at the market's 5x
+
+
+def test_without_a_published_fee_the_generic_reserve_applies(monkeypatch):
+    a = fortell.Adapter({"ledger": "challenge"}, {"api_key": "fk_live_test"})
+    monkeypatch.setattr(a, "_market", lambda symbol: {k: v for k, v in ETH.items() if k != "takerFeeBps"})
+    assert a.max_notional("ETHUSDT", 100.0, 1.0, 0.2) == pytest.approx(95.0)

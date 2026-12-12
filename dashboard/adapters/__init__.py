@@ -66,6 +66,15 @@ class BaseAdapter:
         """Margin still free for new positions. Caps position size. Defaults to balance()."""
         return self.balance(symbol)
 
+    def max_notional(self, symbol: str, free: float, leverage: float, max_slippage_pct: float) -> float:
+        """The largest position value, in the quote currency at today's price, that ``free``
+        margin can open at ``leverage``. Caps position size before rounding.
+
+        Most exchanges do not publish what they hold back for fees and their own margin
+        buffers, so the default keeps 5% in reserve. A venue whose rule is known overrides
+        this with the exact figure, so the account is not left 5% under-used."""
+        return max(free, 0.0) * leverage * 0.95
+
     def market(self, symbol: str) -> Optional[Dict]:
         """What this symbol IS on this venue, as a plain dict; None when unknown.
         {"base","quote","kind","tick","lot","min_notional","max_leverage","expires_at"}
