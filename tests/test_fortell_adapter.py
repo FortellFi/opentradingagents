@@ -217,3 +217,17 @@ def test_exit_fills_never_invents_a_price(monkeypatch):
     a = fortell.Adapter({"ledger": "challenge"}, {"api_key": "fk_live_test"})
     monkeypatch.setattr(a, "_call", lambda *x, **k: {"trades": [_closed_row(exitUsd=None, priceUnavailable=True)]})
     assert a.exit_fills("ETHUSDT", "short", 1000 * 1000) is None
+def test_free_margin_is_the_cash_not_the_margin_limit(monkeypatch):
+    """After a $0.16 loss Fortell still reported openMarginRoomUsd 100 while the account held
+    $99.84; every entry sized to 100 was refused with margin_short and nothing traded."""
+    a = fortell.Adapter({"ledger": "challenge"}, {"api_key": "fk_live_test"})
+    acct = {"equityUsd": 99.835555, "marginInUseUsd": 0,
+            "limits": {"openMarginRoomUsd": 100, "maxMarginPerPositionUsd": 100}}
+    monkeypatch.setattr(a, "_account", lambda: acct)
+    assert a.free_margin("CRVUSDT") == pytest.approx(99.835555)
+    # in profit, the evaluation's own limits bite first
+    acct.update(equityUsd=104.0)
+    assert a.free_margin("CRVUSDT") == 100
+    # margin already in use comes off the cash
+    acct.update(equityUsd=99.0, marginInUseUsd=40.0, limits={"openMarginRoomUsd": 60, "maxMarginPerPositionUsd": 100})
+    assert a.free_margin("CRVUSDT") == pytest.approx(59.0)
