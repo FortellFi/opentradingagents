@@ -81,7 +81,9 @@ class BaseAdapter:
 
     def exit_fills(self, symbol: str, side: str, since_ms: int) -> Optional[Dict]:
         """Actual fills that closed a ``side`` position since ``since_ms``:
-        {"price": average, "qty": total, "fee": total fees in quote} or None if unknown."""
+        {"price": average, "qty": total, "fee": total fees in quote} or None if unknown.
+        A venue that reports its own net result may add "pnl" (after fees and funding);
+        the engine then records that instead of recomputing it from the prices."""
         return None
 
     def price(self, symbol: str) -> float:

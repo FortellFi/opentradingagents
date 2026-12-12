@@ -235,3 +235,24 @@ def test_off_does_not_close_another_strategys_trade(t):
                          "flat", 60_000.0, None, None, "not mine")
     assert t.handle_signal(other, {"connection": "test", "mode": "off"}, RISK) is None
     assert len(t.positions()) == 1
+
+
+def test_a_stop_hit_records_the_venues_own_net_result(t):
+    """A venue that reports its net result (after fees and funding) is the record: the
+    estimate from prices left fees out and showed a $0.16 loss as $0.08."""
+    t.handle_signal(sig(), {"connection": "test", "mode": "auto"}, RISK)
+    fake.BOOK["positions"].clear()
+    fake.BOOK["exit_fills"]["BTCUSDT"] = {"price": 59_390.0, "qty": 0.083, "fee": 3.1, "pnl": -53.77}
+    t.reconcile()
+    closed = [e for e in trader.journal() if e["event"] == "closed"][0]
+    assert closed["pnl"] == -53.77 and closed["exit"] == 59_390.0
+    assert closed["fee"] == 3.1 and closed["estimated"] is False
+
+
+def test_a_stop_hit_without_a_venue_result_subtracts_the_fee(t):
+    t.handle_signal(sig(), {"connection": "test", "mode": "auto"}, RISK)
+    fake.BOOK["positions"].clear()
+    fake.BOOK["exit_fills"]["BTCUSDT"] = {"price": 59_400.0, "qty": 0.083, "fee": 2.0}
+    t.reconcile()
+    closed = [e for e in trader.journal() if e["event"] == "closed"][0]
+    assert closed["pnl"] == pytest.approx(-600 * 0.083 - 2.0)
