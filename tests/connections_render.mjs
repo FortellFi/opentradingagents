@@ -6,7 +6,7 @@
  * graph boots the whole app (app.js does, at import time), and the two functions need
  * nothing from it but eight small helpers.
  */
-import {readFileSync} from "node:fs";
+import {readFileSync, existsSync} from "node:fs";
 import {fileURLToPath} from "node:url";
 import {dirname, join} from "node:path";
 
@@ -41,11 +41,13 @@ const VENUES = JSON.parse(/VENUES = (\[[\s\S]*?\n\];)/.exec(src)[1].slice(0, -1)
   .replace(/(\w+):/g, '"$1":').replace(/,(\s*[\]}])/g, "$1"));
 // lifted from the source so the test and the app can never drift on how a connection is matched to a venue
 const venueOf = new Function("VENUES", "return " + /venueOf = (c => .*);/.exec(src)[1])(VENUES);
+const VENUE_LOGOS = JSON.parse(/VENUE_LOGOS = (\{[\s\S]*?\n\};)/.exec(src)[1].slice(0, -1)
+  .replace(/,(\s*[\]}])/g, "$1"));
 const evalSrc = /const isEvaluation[^\n]*\nconst EVAL_TAG = `[^`]*`;/.exec(src)[0];
-const {connRowHTML, connectionsHTML, canDoHTML, brokerRowHTML} = new Function(
-  "esc", "isNum", "fmtUsd", "fmtDay", "tsMs", "exName", "isLive", "T", "venueOf", "VENUES", "tradesHere",
-  `${evalSrc}\n${lift("connRowHTML")}\n${lift("canDoHTML")}\n${lift("brokerRowHTML")}\n${lift("connectionsHTML")}\nreturn {connRowHTML, connectionsHTML, canDoHTML, brokerRowHTML};`
-)(esc, isNum, fmtUsd, fmtDay, tsMs, exName, isLive, T, venueOf, VENUES, tradesHere);
+const {connRowHTML, connectionsHTML, canDoHTML, brokerRowHTML, markHTML} = new Function(
+  "esc", "isNum", "fmtUsd", "fmtDay", "tsMs", "exName", "isLive", "T", "venueOf", "VENUES", "VENUE_LOGOS", "tradesHere",
+  `${evalSrc}\n${lift("markHTML")}\n${lift("connRowHTML")}\n${lift("canDoHTML")}\n${lift("brokerRowHTML")}\n${lift("connectionsHTML")}\nreturn {connRowHTML, connectionsHTML, canDoHTML, brokerRowHTML, markHTML};`
+)(esc, isNum, fmtUsd, fmtDay, tsMs, exName, isLive, T, venueOf, VENUES, VENUE_LOGOS, tradesHere);
 const connCardHTML = connRowHTML;
 
 const tr = {keys_stored_in: "the macOS keychain", limits: {max_total_loss_usd: 50}};
@@ -130,8 +132,27 @@ T.connMsg = {"binance-live": {ok: false, text: "Invalid API key"}};
 ok(connectionsHTML([real], tr).includes("Invalid API key"), "a failed Test shows its reason");
 T.connMsg = {};
 
-ok(!connCardHTML({...paper, name: '<img src=x onerror=alert(1)>'}, tr).includes("<img"),
+ok(!connCardHTML({...paper, name: '<img src=x onerror=alert(1)>'}, tr).includes("<img src=x"),
    "a connection name cannot inject markup");
+
+/* ---- the venue logo, with the two-letter mark as the fallback ---- */
+const bnMark = markHTML("binance-live", "BN");
+ok(bnMark.includes('<img') && bnMark.includes('src="/static/venues/binance.png"'),
+   "a known venue shows its own logo image");
+ok(bnMark.includes("BN"), "and keeps the two-letter mark behind it as a fallback");
+ok(bnMark.includes("onerror"), "the logo drops back to the text mark if it fails to load");
+const unknownMark = markHTML(null, "AB");
+ok(!unknownMark.includes("cmark-logo") && unknownMark.includes("AB"),
+   "an unknown venue shows only the two-letter text mark, no image");
+ok(brokerRowHTML(VENUES.find(v => v.k === "phoenix"), [], tr).includes('src="/static/venues/phoenix.svg"'),
+   "the Phoenix broker row renders its logo");
+ok(!connCardHTML(local, tr).includes("cmark-logo"),
+   "a local adapter with no known venue shows its text mark, not a logo");
+ok(balanced(connectionsHTML([real, paper], tr)),
+   "the cards' tags still balance with logo images present");
+/* every logo filename the lookup points at must actually be in /static/venues */
+ok(Object.values(VENUE_LOGOS).every(f => existsSync(join(dirname(fileURLToPath(import.meta.url)), "..", "dashboard", "static", "venues", f))),
+   "every logo file the lookup names exists on disk");
 
 /* ---- the connect form, which is where real money gets switched on ---- */
 const itip = () => "";

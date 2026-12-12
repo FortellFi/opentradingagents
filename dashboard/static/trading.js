@@ -257,6 +257,33 @@ export const VENUES = [
    A non-ccxt venue (Fortell, Phoenix) is the only one of its kind, and is saved without an
    exchange (e.g. {kind: "fortell", exchange: null, testnet: false}), so match it on kind. */
 export const venueOf = c => VENUES.find(v => v.kind === "ccxt" ? (v.exchange === (c.exchange || c.adapter) && v.testnet === !!c.testnet && (v.dex || "") === (c.dex || "")) : v.kind === c.kind);
+/* Each venue's own logo, keyed by venue k, served from /static/venues. The two-letter text
+   mark stays the fallback when a logo is missing or fails to load. The new venues other agents
+   are adding on their own branches (pacifica, gmtrade, jupiter-perps, velocity, bullet,
+   imperial) are listed here too, so their logo shows the moment their VENUES entry merges in. */
+export const VENUE_LOGOS = {
+  "fortell-eval": "fortell.svg",
+  "binance-demo": "binance.png", "binance-live": "binance.png",
+  "hyperliquid-testnet": "hyperliquid.png", "hyperliquid-live": "hyperliquid.png",
+  "tradexyz-testnet": "tradexyz.png", "tradexyz-live": "tradexyz.png",
+  "phoenix": "phoenix.svg",
+  "pacifica": "pacifica.svg",
+  "gmtrade": "gmtrade.svg",
+  "jupiter-perps": "jupiter.svg",
+  "velocity": "drift.svg",
+  "bullet": "bullet.png",
+  "imperial": "imperial.png"
+};
+/* The mark box: the venue's logo laid over its two-letter fallback. If the logo is unknown or
+   fails to load the <img> drops out and the text shows through. An <img>, never inline SVG, so
+   a logo file can never run script. The venue's name sits right beside it, so the box is
+   aria-hidden. */
+export function markHTML(key, text){
+  const logo = key && VENUE_LOGOS[key];
+  return `<span class="cmark" aria-hidden="true">${logo
+    ? `<img class="cmark-logo" src="/static/venues/${logo}" alt="" aria-hidden="true" loading="lazy" onerror="this.remove()">` : ""
+  }<span class="cmark-txt">${esc(text)}</span></span>`;
+}
 /* An evaluation is paper money bought with real money: neither "Paper" nor "real money". */
 const isEvaluation = (c, v) => (v && v.stakes === "evaluation") || (!!c && c.kind === "fortell");
 const EVAL_TAG = `<span class="dtag warn" title="A paper balance, but real stakes: losing the loss room ends the run you paid for.">Evaluation</span>`;
@@ -435,7 +462,7 @@ export function connRowHTML(c, tr){
   const where = [v ? esc(v.name) : esc(exName(c)), isNum(lev) && lev > 1 ? `${lev}× leverage` : "no borrowing",
     isNum(floor) ? `stops after losing ${fmtUsd(floor)}` : "no loss floor"].filter(Boolean).join(" · ");
   return `<div class="brow">
-    <span class="cmark" aria-hidden="true">${esc((v ? v.mark : String(c.exchange || c.name || "?").slice(0, 2)).toUpperCase())}</span>
+    ${markHTML(v && v.k, (v ? v.mark : String(c.exchange || c.name || "?").slice(0, 2)).toUpperCase())}
     <span class="nm"><b>${esc(c.name)}</b><small>Connected · ${where}</small></span>
     ${isEvaluation(c, v) ? EVAL_TAG : isLive(c) ? `<span class="dtag bad" title="Orders on this connection use your actual funds.">LIVE · real money</span>`
       : `<span class="dtag good" title="Practice money.">Paper</span>`}
@@ -458,7 +485,7 @@ export function brokerRowHTML(v, cs, tr){
   const mine = cs.filter(c => venueOf(c) === v);
   if (mine.length) return mine.map(c => connRowHTML(c, tr)).join("");
   return `<div class="brow">
-    <span class="cmark" aria-hidden="true">${esc(v.mark)}</span>
+    ${markHTML(v.k, v.mark)}
     <span class="nm"><b>${esc(v.name)}</b><small>${esc(v.say)}</small></span>
     ${isEvaluation(null, v) ? EVAL_TAG : v.testnet ? `<span class="dtag good">Paper</span>` : `<span class="dtag bad" title="Orders here spend your actual funds.">Real money</span>`}
     <span class="acts"><button class="dbtn" data-tr="connect-venue" data-v="${v.k}">Connect</button></span></div>`;

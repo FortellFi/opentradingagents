@@ -985,9 +985,12 @@ class _Handler(BaseHTTPRequestHandler):
             # console instead of a dead frame.
             name = u.path[len("/static/"):]
             f = STATIC / name
-            if not name or "/" in name or ".." in name or not f.is_file():
+            # top-level files, plus the venues/ logo subfolder (venue brand marks).
+            ok_name = bool(re.fullmatch(r"[\w.-]+", name) or re.fullmatch(r"venues/[\w.-]+", name))
+            if not name or ".." in name or not ok_name or not f.is_file():
                 return self._json(404, {"error": "not found"})
-            types = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8"}
+            types = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
+                     ".svg": "image/svg+xml", ".png": "image/png"}
             body = f.read_bytes()
             if f.suffix == ".js":
                 # Every relative import carries the newest file's stamp, so one edited module
