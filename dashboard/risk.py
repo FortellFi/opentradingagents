@@ -4,7 +4,93 @@
 Closing a position is never blocked.
 """
 import time
-from typing import Dict, List
+from typing import Dict, List, Optional
+
+
+def _r(x: float, places: int = 2) -> float:
+    """Round to cents, then drop a pointless trailing .0 so a whole-dollar limit reads like one."""
+    v = round(float(x), places)
+    return int(v) if v == int(v) else v
+
+
+def recommend_limits(summary: Optional[Dict]) -> Dict:
+    """Work out sensible hard limits for one account, with a plain sentence for each.
+
+    Venue-agnostic on purpose: it reads only the fields every ``account_summary`` can carry,
+    so the same maths serves a Fortell evaluation and a plain exchange balance. The caller
+    (the dashboard's "Finish setup" step) shows the numbers, lets the user edit them, and
+    then writes the ones they keep through the very same path ``opentradingagents limits
+    --set`` uses, so ``chosen_by_you`` becomes true exactly as if they had typed them.
+
+    Two ways to size the limits, and which one applies is the account's own doing:
+
+    * **A venue loss room** (a prop evaluation's drawdown rail, say): the account is closed
+      by the venue after losing that much, so every limit is cut from it. The total-loss
+      floor sits just under the room, so this tool stops first; the rest are fractions of
+      the room, small enough that one bad day cannot reach it.
+    * **No loss room** (an ordinary balance): there is no hard line to respect, so the
+      limits are a modest slice of the balance -- risk 0.5% a trade, 3% a day, and a 10%
+      total-loss floor -- the same shape as the numbers this ships with.
+
+    ``summary`` is one account from ``BaseAdapter.account_summary`` (or None). Returns::
+
+        {"basis": "loss_room" | "balance" | "none",
+         "limits": {max_total_loss_usd, max_risk_per_trade_usd, max_daily_loss_usd,
+                    max_open_positions, max_notional_usd, max_orders_per_hour},
+         "how":    {<same keys>: "one line saying where the number came from"}}
+    """
+    s = summary or {}
+    room = s.get("loss_room_usd")
+    equity = s.get("equity_usd")
+    if equity is None:
+        equity = s.get("capital_usd")
+    per_pos = s.get("max_notional_usd")   # a per-position ceiling the venue itself imposes, if any
+
+    limits: Dict[str, float] = {}
+    how: Dict[str, str] = {}
+
+    if isinstance(room, (int, float)) and room > 0:
+        basis = "loss_room"
+        # Keep a little of the room in hand so this tool's floor is reached before the
+        # venue's: 8% of the room, but never less than 50 cents on a tiny evaluation.
+        buffer = max(0.50, _r(room * 0.08))
+        limits["max_total_loss_usd"] = _r(max(room - buffer, room * 0.5))
+        how["max_total_loss_usd"] = (f"just under the ${_r(room)} the venue closes this account at, "
+                                     f"so this tool stops first")
+        limits["max_risk_per_trade_usd"] = _r(room / 20.0)
+        how["max_risk_per_trade_usd"] = "about a twentieth of the loss room, so one trade cannot spend it"
+        limits["max_daily_loss_usd"] = _r(room / 3.0)
+        how["max_daily_loss_usd"] = "about a third of the loss room, so a bad day stops before it bites"
+        limits["max_open_positions"] = 2
+        how["max_open_positions"] = "few enough on a small account that their risk cannot stack up"
+    elif isinstance(equity, (int, float)) and equity > 0:
+        basis = "balance"
+        limits["max_total_loss_usd"] = _r(equity * 0.10)
+        how["max_total_loss_usd"] = "10% of the balance: stop everything before a tenth is gone"
+        limits["max_risk_per_trade_usd"] = _r(equity * 0.005)
+        how["max_risk_per_trade_usd"] = "half a percent of the balance on any single trade"
+        limits["max_daily_loss_usd"] = _r(equity * 0.03)
+        how["max_daily_loss_usd"] = "3% of the balance: no new orders once a day loses that much"
+        limits["max_open_positions"] = 3
+        how["max_open_positions"] = "a steady few, so no one position has to carry the account"
+    else:
+        # Nothing to size from. Say so; the caller shows a message instead of a table.
+        return {"basis": "none", "limits": {}, "how": {}}
+
+    # Biggest single position: the venue's own per-position ceiling when it has one,
+    # otherwise half the account (the same ratio this ships with: $5,000 of $10,000).
+    if isinstance(per_pos, (int, float)) and per_pos > 0:
+        limits["max_notional_usd"] = _r(per_pos)
+        how["max_notional_usd"] = "the venue's own limit on how large one position may be"
+    elif isinstance(equity, (int, float)) and equity > 0:
+        limits["max_notional_usd"] = _r(equity * 0.5)
+        how["max_notional_usd"] = "half the account, so a single position is never the whole of it"
+
+    # A brake on runaway firing: a little headroom over the positions allowed, never silly.
+    limits["max_orders_per_hour"] = max(4, int(limits["max_open_positions"]) * 3)
+    how["max_orders_per_hour"] = "a brake: a few more than the open positions allowed, in case a strategy misfires"
+
+    return {"basis": basis, "limits": limits, "how": how}
 
 
 def check(order: Dict, ctx: Dict, cfg: Dict) -> List[str]:

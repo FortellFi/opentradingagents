@@ -88,6 +88,51 @@ class BaseAdapter:
         line, which is the normal case on a plain exchange account."""
         return None
 
+    def account_summary(self, symbol: Optional[str] = None) -> Optional[Dict]:
+        """A plain description of the account this connection trades, for the dashboard to
+        suggest limits from after a connection succeeds: how big it is, how much it may
+        still lose, any per-position ceiling the venue imposes, and how long it has left.
+
+        OPTIONAL. The generic default here reads only what every adapter already
+        exposes -- the balance and, if there is one, the loss room -- and leaves the rest
+        None. That is the "suggestion" building block other venues get. A venue that knows
+        more about its accounts (a prop evaluation with a drawdown rail and a per-position
+        cap) overrides this and fills those fields in.
+
+        Returns one dict, or None when even the balance cannot be read::
+
+            {"label": str,                 # what to call this account to the user
+             "equity_usd": float | None,   # what it is worth now
+             "capital_usd": float | None,  # its starting/headline size, if different
+             "loss_room_usd": float | None,# what the VENUE closes it at (None = no such line)
+             "max_notional_usd": float|None,# the venue's own per-position ceiling, if any
+             "days_left": float | None,    # days remaining, for a timed evaluation
+             "active": bool,
+             # optional, for an evaluation with a goal:
+             "profit_target_usd": float,   # profit that passes it
+             "to_target_usd": float,       # how much of that is still to make
+             "pass_rules": [str],          # the venue's own wording of every pass rule
+             "drawdown_mode": str,         # e.g. "trailing": the loss line follows the peak               # whether it can trade right now
+             "currency": str}
+        """
+        try:
+            equity = self.balance(symbol or "")
+        except Exception:  # noqa: BLE001 - a venue that cannot answer just gets no card
+            return None
+        if not isinstance(equity, (int, float)):
+            return None
+        return {"label": self.label, "equity_usd": float(equity), "capital_usd": None,
+                "loss_room_usd": self.loss_room(), "max_notional_usd": None,
+                "days_left": None, "active": True, "currency": "USD"}
+
+    def accounts(self, symbol: Optional[str] = None) -> List[Dict]:
+        """Every account reachable on this connection, the one to trade first. Most venues
+        expose exactly one, so the default wraps ``account_summary``. A venue whose API can
+        list several overrides this; the dashboard then asks which one to use. Never invent
+        an endpoint: a venue that cannot list several just returns its single active one."""
+        one = self.account_summary(symbol)
+        return [one] if one else []
+
     def exit_fills(self, symbol: str, side: str, since_ms: int) -> Optional[Dict]:
         """Actual fills that closed a ``side`` position since ``since_ms``:
         {"price": average, "qty": total, "fee": total fees in quote} or None if unknown."""

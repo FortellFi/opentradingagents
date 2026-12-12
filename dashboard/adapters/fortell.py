@@ -185,6 +185,54 @@ class Adapter(BaseAdapter):
         """Fortell closes the account at its drawdown rail: this is what is left of it."""
         return _num(self._account(), "lossRoomUsd")
 
+    def account_summary(self, symbol: Optional[str] = None) -> Optional[Dict]:
+        """The full account-aware card for a Fortell evaluation, read from the same account
+        block the rest of this adapter uses -- no extra endpoint. Fortell exposes the
+        account's size (``capitalUsd``), what it is worth now (``equityUsd``), the drawdown
+        room left before it is closed (``lossRoomUsd``) and its per-position margin ceiling
+        (``maxMarginPerPositionUsd``), which is the largest position the venue itself
+        allows. The evaluation's goal lives elsewhere, in ``/progress``: the profit target
+        (``criteria.profit.targetUsd``), how far is left (``levels.toTargetUsd``), when it
+        ends (``challenge.endsAt``) and the pass rules (``rules.pass``). That read is
+        best-effort: without it the card still shows the account, just not the goal."""
+        acct = self._account()
+        prog = self._progress()
+        crit, levels = prog.get("criteria") or {}, prog.get("levels") or {}
+        ends_at = _num(prog.get("challenge") or {}, "endsAt")
+        lim = acct.get("limits") or {}
+        equity = _num(acct, "equityUsd", "capitalUsd", default=0.0)
+        capital = _num(acct, "capitalUsd", "startingCapitalUsd")
+        per_pos = _num(lim, "maxMarginPerPositionUsd") or _num(acct, "maxMarginPerPositionUsd")
+        days_left = round(max(0.0, (ends_at - time.time()) / 86400), 1) if ends_at else None
+        rules = (prog.get("rules") or {}).get("pass")
+        name = acct.get("name") or acct.get("accountId")
+        label = f"{self.ledger} evaluation" if self.ledger == "challenge" else f"{self.ledger} account"
+        if name:
+            label = f"{label} ({name})"
+        return {"label": label,
+                "equity_usd": equity,
+                "capital_usd": capital,
+                "loss_room_usd": _num(acct, "lossRoomUsd"),
+                "max_notional_usd": per_pos,
+                "max_open_margin_usd": _num(lim, "maxOpenMarginUsd") or _num(acct, "maxOpenMarginUsd"),
+                "auto_close_at_margin_pct": _num(acct, "autoCloseAtMarginPct"),
+                "days_left": days_left,
+                "profit_target_usd": _num(crit.get("profit") or {}, "targetUsd"),
+                "to_target_usd": _num(levels, "toTargetUsd"),
+                "pass_rules": [str(r) for r in rules] if isinstance(rules, list) else None,
+                "drawdown_mode": (prog.get("maxLoss") or {}).get("mode"),
+                "active": True,
+                "currency": "USD"}
+
+    def _progress(self) -> Dict:
+        """The evaluation's goal and rules. Never fatal: an older key or a venue hiccup
+        just leaves the goal off the card."""
+        try:
+            res = self._call("GET", "/progress", {"ledger": self.ledger})
+        except Exception:  # noqa: BLE001
+            return {}
+        return res if isinstance(res, dict) else {}
+
     def price(self, symbol: str) -> float:
         m = self._market(symbol)
         if not m.get("tradable") or not m.get("fresh", True):

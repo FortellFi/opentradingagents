@@ -25,7 +25,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from . import (backtest, data, deployments, library, paper, signals, spec,
+from . import (backtest, data, deployments, library, paper, risk, signals, spec,
                state, trader)
 from .providers import hyperliquid
 from .wsclient import WebSocket
@@ -173,6 +173,113 @@ def reevaluate(rules: Dict) -> List[Dict]:
         out.append({"strategy": name, "run": latest["n"], "was": latest.get("verdict"),
                     **backtest.verdict(latest.get("metrics") or {}, rules)})
     return out
+
+
+def conn_source(conn: Optional[Dict]) -> Optional[str]:
+    """The price source of a connection itself (not of a strategy trading on it): the venue
+    whose candles a strategy would be judged on if it traded here."""
+    if not conn:
+        return None
+    return VENUE_SOURCE.get(conn.get("kind")) or VENUE_SOURCE.get(conn.get("exchange") or "")
+
+
+def strategies_on_source(source: Optional[str], rules: Dict) -> List[Dict]:
+    """Strategies whose latest backtest ON THIS VENUE'S PRICES clears the current pass
+    rules. Judged with ``backtest.verdict`` against ``rules`` right now, not the verdict
+    stored at the time, so moving a rule changes this list the same as it changes the Desk.
+    Empty when nothing has passed here yet -- the caller then offers the active strategies
+    instead."""
+    if not source:
+        return []
+    out = []
+    for name in sorted({r["strategy"] for r in state.read_runs()}):
+        # the latest run per market: a strategy that passed on ETH is still a candidate
+        # after a later run on SOL failed
+        latest: Dict[Tuple, Dict] = {}
+        for r in state.read_runs(name):
+            if r.get("data_source") != source:
+                continue
+            k = tuple(r.get("symbols") or [])
+            if k not in latest or r["n"] > latest[k]["n"]:
+                latest[k] = r
+        for syms, run in sorted(latest.items()):
+            metrics = run.get("metrics") or {}
+            if backtest.verdict(metrics, rules)["verdict"] != "pass":
+                continue
+            out.append({"strategy": name, "run": run["n"], "symbol": (syms[0] if syms else None),
+                        "symbols": list(syms),
+                        "metrics": {k: metrics.get(k) for k in ("sharpe", "profit_factor", "trades",
+                                                                "max_drawdown_pct")}})
+    return out
+
+
+def finish_setup(T: "trader.Trader", name: str, cfg: Dict) -> Dict:
+    """Everything the "Finish setup" step needs for one connection, in one read: the
+    account(s) behind it with a recommended set of limits for each, what the user could set
+    it to trade (strategies that passed here, else the ones already running), and the limits
+    as they stand now. The adapter call that reads the account is mocked in the tests; it is
+    a balance read, never an order."""
+    conns = T.connections()
+    conn = conns.get(name)
+    if not conn:
+        raise trader.TradeError(f"no connection called {name!r}")
+    source = conn_source(conn)
+    accounts: List[Dict] = []
+    account_error = None
+    try:
+        rows = T.adapter(name).accounts()
+        for a in rows:
+            if not a:
+                continue
+            accounts.append({**a, "recommended": risk.recommend_limits(a)})
+    except Exception as e:  # noqa: BLE001 - a venue that cannot answer leaves the card empty
+        account_error = str(e)
+    rules = cfg["rules"]
+    passed = strategies_on_source(source, rules)
+    active = [{"strategy": a["strategy"], "symbol": a["symbol"],
+               "mode": (a.get("trade") or {}).get("mode", "off"),
+               "connection": (a.get("trade") or {}).get("connection")} for a in watched()]
+    testnet = bool(conn.get("testnet"))
+    # What the user actually has at stake, which is NOT the same as testnet-or-not. A prop
+    # evaluation holds paper money but was paid for with real money and ends when its loss
+    # room is gone, so it has real stakes and must never read as "practice". Three kinds:
+    #   real       -- a direct account with the user's own capital
+    #   evaluation -- a paid evaluation: paper balance, real stakes
+    #   practice   -- a testnet / demo: fake money, nothing at risk
+    from .adapters import NATIVE_EXCHANGES
+    venue_meta = next((e for e in NATIVE_EXCHANGES if e.get("id") == conn.get("exchange")), None)
+    is_eval = (venue_meta or {}).get("practice") == "evaluation" or any(
+        isinstance((a or {}).get("loss_room_usd"), (int, float)) for a in accounts)
+    # An evaluation is decided by what the account IS, before the testnet flag: Fortell
+    # connections are saved with testnet off, and a paid evaluation is not "real money".
+    stakes = "evaluation" if is_eval else ("real" if not testnet else "practice")
+    return {"connection": name, "exchange": conn.get("exchange") or conn.get("adapter"),
+            "testnet": testnet, "real_money": not testnet, "stakes": stakes,
+            "leverage": conn.get("leverage"), "kind": conn.get("kind"),
+            "source": source,
+            "accounts": accounts, "account": accounts[0] if accounts else None,
+            "account_error": account_error,
+            "limits": state.load_config()["limits"], "limits_chosen_by_you": not state.limits_are_default(),
+            "strategies": {"passed": passed, "active": active}}
+
+
+def apply_limits(chosen: Dict, engine: Optional["Live"] = None) -> Dict:
+    """Write the limits the user kept, through the very path ``opentradingagents limits
+    --set`` uses, so the floor rules keep working and ``chosen_by_you`` becomes true. Only
+    the known hard limits may be set; anything else is a mistake worth naming."""
+    unknown = [k for k in chosen if k not in state.DEFAULT_CONFIG["limits"]]
+    if unknown:
+        raise ValueError(f"unknown limit {unknown[0]!r}. Known: {', '.join(state.DEFAULT_CONFIG['limits'])}")
+    cfg = state.load_config()
+    for k, v in chosen.items():
+        cfg = state.set_limit(k, v)
+    if engine is not None:
+        # The running engine sizes and checks every order from the config it loaded at
+        # start. Hand it the new limits now: a number saved on screen but enforced only
+        # after a restart is a limit the user believes in and does not have.
+        for c in {id(engine.cfg): engine.cfg, id(engine.trader.cfg): engine.trader.cfg}.values():
+            c["limits"] = dict(cfg["limits"])
+    return {"limits": cfg["limits"], "chosen_by_you": not state.limits_are_default()}
 
 
 def strategy_source(s: spec.Strategy, cfg: Dict, entry: Optional[Dict] = None) -> str:
@@ -806,6 +913,11 @@ class _Handler(BaseHTTPRequestHandler):
                              "rules_chosen_by_you": not state.rules_are_default()})
         elif u.path == "/api/exchanges":
             self._json(200, self.live.exchanges())
+        elif u.path == "/api/connections/setup":
+            try:
+                self._json(200, finish_setup(self.live.trader, q["name"], self.live.cfg))
+            except Exception as e:  # noqa: BLE001
+                self._json(400, {"error": str(e)})
         elif u.path == "/api/events":
             self._events()
         else:
@@ -836,6 +948,10 @@ class _Handler(BaseHTTPRequestHandler):
             elif u.path == "/api/connections/remove":
                 T.remove_connection(body["name"])
                 return self._json(200, {"ok": True})
+            elif u.path == "/api/connections/limits":
+                # The limits the user kept in "Finish setup", written the same way the CLI
+                # writes them so the floor rules and chosen_by_you stay correct.
+                return self._json(200, apply_limits(body.get("limits") or {}, self.live))
             elif u.path == "/api/ccxt/install":
                 threading.Thread(target=self.live.install_ccxt, daemon=True).start()
                 return self._json(202, {"ok": True})
