@@ -559,16 +559,22 @@ export function stepLive(){
       <button class="dbtn danger" data-act="kill">Stop everything</button></div>
     ${rows.map(d => {
       const on = d.trading_on || [];
-      return `<div class="liverow" data-row="${esc(d.strategy)}|${esc(d.symbol)}"><div><b>${esc(d.strategy)}</b>
-        <div class="dnote">${esc(d.symbol)}</div>
-        <div class="how">${on.length ? on.map(v => `<div><b>${esc(v)}</b> · trading real money</div>`).join("")
-          : "<div>Not trading real money. Switch on an exchange to start.</div>"}</div></div>
-        <div class="venues">${conns.length ? conns.map(c => {
+      // the row's own line carries the state once; the pills and switch colour carry the
+      // danger, so "trading real money" is not repeated against every exchange as well.
+      const onReal = on.some(v => { const c = conns.find(x => x.name === v); return c && c.testnet === false; });
+      const status = onReal ? `<span class="lvstat is-live">Trading real money</span>`
+        : on.length ? `<span class="lvstat is-practice">Trading · practice account</span>`
+        : `<span class="lvstat">Not trading real money</span>`;
+      return `<div class="liverow" data-row="${esc(d.strategy)}|${esc(d.symbol)}">
+        <div class="lvinfo"><div class="lvtop"><b>${esc(d.strategy)}</b><span class="dnote">${esc(d.symbol)}</span></div>
+          ${status}</div>
+        <div class="lvtogs">${conns.length ? conns.map(c => {
           const live = (d.live || []).find(x => x.venue === c.name);
           const isOn = !!(live && live.approval !== "off");
           const real = c.testnet === false;
-          return `<div class="venue ${isOn ? "on" : ""}"><div class="nm2">${esc(c.name)}
-            <small>${isOn ? (real ? "trading real money" : "trading, practice account") : real ? "real money, off" : "practice, off"}</small></div>
+          return `<div class="lvtog ${isOn ? "is-on" : ""} ${real ? "is-real" : "is-practice"}">
+            <span class="lvpill ${real ? "p-real" : "p-practice"}">${real ? "Real money" : "Practice"}</span>
+            <span class="lvlabel">${esc(c.name)} · <b>${isOn ? "On" : "Off"}</b></span>
             <button class="tog" role="switch" aria-checked="${isOn}" ${floorSet ? "" : "disabled"}
               data-venue="${esc(d.strategy)}|${esc(d.symbol)}|${esc(c.name)}"
               aria-label="${isOn ? "Stop" : "Start"} ${esc(d.strategy)} on ${esc(c.name)}"></button></div>`;

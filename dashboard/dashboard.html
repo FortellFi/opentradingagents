@@ -582,19 +582,28 @@ body.cx-open{overflow:hidden}
 .cmpkv .n.best{color:var(--up)}
 .cmpkv .lab small{display:block;color:var(--text-3);font-size:11px}
 /* step 4: one toggle per exchange, because that is the only thing that turns real money on */
-.liverow{padding:15px 18px;border-bottom:1px solid var(--line);display:grid;grid-template-columns:minmax(180px,1fr) minmax(250px,1.5fr);gap:16px;align-items:start}
+.liverow{padding:16px 18px;border-bottom:1px solid var(--line);display:grid;grid-template-columns:minmax(180px,1fr) auto;gap:16px 20px;align-items:center}
 .liverow:last-of-type{border-bottom:0}
-.liverow .how{font-size:12.5px;color:var(--text-2);display:grid;gap:3px;margin-top:6px}
-.liverow .how b{color:var(--text)}
-.venues{display:flex;gap:8px;flex-wrap:wrap}
-.venue{display:flex;align-items:center;gap:10px;padding:7px 11px;border:1px solid var(--line);border-radius:8px;background:var(--bg-sub);font-size:12.5px;min-width:190px}
-.venue.on{border-color:var(--down)}
-.venue .nm2{flex:1}
-.venue .nm2 small{display:block;color:var(--text-3);font-size:11.5px}
-.tog{position:relative;width:38px;height:20px;border-radius:10px;background:var(--bg-hover);border:1px solid var(--line-2);flex:none;cursor:pointer;padding:0}
+.lvinfo{min-width:0;display:flex;flex-direction:column;gap:5px}
+.lvtop{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.lvtop b{font-size:13.5px}
+.lvstat{font-size:12px;color:var(--text-2)}
+.lvstat.is-live{color:var(--down);font-weight:500}
+.lvstat.is-practice{color:var(--warn)}
+.lvtogs{display:flex;flex-direction:column;gap:8px;align-items:flex-end}
+.lvtog{display:flex;align-items:center;gap:10px}
+.lvpill{font-size:10.5px;font-weight:600;letter-spacing:.02em;padding:2px 8px;border-radius:999px;background:var(--bg-sel);color:var(--text-2)}
+.lvpill.p-real{background:var(--down-bg);color:var(--down)}
+.lvpill.p-practice{background:var(--warn-bg);color:var(--warn)}
+.lvlabel{font-size:12.5px;color:var(--text-2);white-space:nowrap}
+.lvlabel b{color:var(--text);font-weight:600}
+.lvtog.is-on .lvlabel b{color:var(--text)}
+.tog{position:relative;width:38px;height:20px;border-radius:10px;background:var(--bg-hover);border:1px solid var(--line-2);flex:none;cursor:pointer;padding:0;transition:background .12s,border-color .12s}
 .tog::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:var(--text-3);transition:left .12s}
-.tog[aria-checked=true]{background:var(--down);border-color:var(--down)}
+.tog[aria-checked=true]{background:var(--up);border-color:var(--up)}
 .tog[aria-checked=true]::after{left:20px;background:#fff}
+.lvtog.is-real .tog[aria-checked=true]{background:var(--down);border-color:var(--down)}
+.tog:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .tog[disabled]{opacity:.4;cursor:not-allowed}
 /* Not .safe: the Connections page had that first, with a warning border and a 680px cap. */
 .guard{display:flex;gap:10px;align-items:flex-start;padding:14px 16px;border-radius:12px;
@@ -693,6 +702,8 @@ body.cx-open{overflow:hidden}
   .det .kv dt{margin-top:6px}
   .det th.hidesm,.det td.hidesm{display:none}
   .liverow{grid-template-columns:1fr}
+  .lvtogs{align-items:stretch}
+  .lvtog{justify-content:space-between}
   .journey{flex-direction:column}
   .jstep{border-right:0;border-bottom:1px solid var(--line)}
   .jstep:last-child{border-bottom:0}
