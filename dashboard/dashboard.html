@@ -86,8 +86,10 @@ h1,h2,h3,p{margin:0}
 .alerts{position:relative;display:flex;align-items:center}
 .albell{position:relative}
 .albell[aria-expanded=true]{color:var(--ink);border-color:var(--line-strong);background:var(--bg-hover)}
-.albadge{position:absolute;top:-5px;right:-5px;min-width:16px;height:16px;padding:0 4px;border-radius:999px;
-  background:var(--down);color:#fff;font-size:10px;font-weight:700;line-height:16px;text-align:center;border:2px solid var(--bg)}
+.albadge{position:absolute;top:-6px;right:-6px;min-width:18px;height:18px;padding:0 5px;border-radius:999px;
+  background:var(--down);color:#fff;font-size:10.5px;font-weight:700;line-height:1;
+  display:flex;align-items:center;justify-content:center;border:2px solid var(--bg);box-sizing:border-box;
+  font-family:var(--num);font-variant-numeric:tabular-nums;pointer-events:none}
 .alpanel{position:absolute;top:40px;right:0;z-index:20;width:340px;max-width:calc(100vw - 24px);background:var(--bg);
   border:1px solid var(--line-2);border-radius:12px;box-shadow:var(--shadow);overflow:hidden;white-space:normal}
 .alhd{display:flex;align-items:center;gap:8px;padding:11px 14px;border-bottom:1px solid var(--line)}
