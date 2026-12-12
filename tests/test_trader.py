@@ -79,9 +79,40 @@ def test_skip_and_expiry(t):
 
 
 def test_risk_limits_reject(t):
-    t.cfg["limits"]["allowed_symbols"] = ["ETHUSDT"]
+    state.set_limit("allowed_symbols", ["ETHUSDT"])
     ev = t.handle_signal(sig(), {"connection": "test", "mode": "auto"}, RISK)
     assert ev["event"] == "rejected" and "allowed symbols" in ev["reasons"][0]
+
+
+def test_limit_change_reaches_running_engine(t):
+    """A limit lowered on disk (e.g. `opentradingagents limits --set max_risk_per_trade_usd=1`)
+    must size the very next order, not only after a restart. Fails without the fix: the
+    engine keeps the $100 it loaded at startup and sizes at 0.083 BTC."""
+    state.set_limit("max_risk_per_trade_usd", 1.0)
+    ev = t.handle_signal(sig(), {"connection": "test", "mode": "auto"}, RISK)
+    assert ev["event"] == "opened"
+    # $1 risk / $600 stop distance = 0.00166 BTC, rounded down to 0.001 -- far below the
+    # 0.083 the stale $100 limit would have sized.
+    assert ev["qty"] == 0.001
+    # the dashboard snapshot shows the fresh limit too
+    assert t.summary()["limits"]["max_risk_per_trade_usd"] == 1.0
+
+
+def test_config_read_error_keeps_last_good_limits(t, monkeypatch):
+    """A broken or half-written config must never crash the engine or loosen a limit: on a
+    read error the last good (tighter) value is kept, never the shipped $100 default."""
+    state.set_limit("max_risk_per_trade_usd", 1.0)
+    t._refresh_config()
+    assert t.cfg["limits"]["max_risk_per_trade_usd"] == 1.0  # last good value
+
+    def boom():
+        raise ValueError("broken config file")
+
+    monkeypatch.setattr(state, "load_config", boom)
+    t._refresh_config()  # must not raise and must not revert to the $100 default
+    assert t.cfg["limits"]["max_risk_per_trade_usd"] == 1.0
+    ev = t.handle_signal(sig(), {"connection": "test", "mode": "auto"}, RISK)
+    assert ev["event"] == "opened" and ev["qty"] == 0.001
 
 
 def test_failed_stop_means_no_position(t):
@@ -129,7 +160,7 @@ def test_connection_is_tested_before_saving_and_keys_not_in_files(t, no_keychain
 
 
 def test_trade_signal_rejected_when_below_min_size(t):
-    t.cfg["limits"]["max_risk_per_trade_usd"] = 0.01
+    state.set_limit("max_risk_per_trade_usd", 0.01)
     ev = t.handle_signal(sig(), {"connection": "test", "mode": "auto"}, RISK)
     assert ev["event"] == "rejected" and "minimum size" in " ".join(ev["reasons"])
 
@@ -173,16 +204,14 @@ def test_trading_cannot_be_switched_on_without_a_total_loss_limit(strat_home, bu
 
 
 def test_the_floor_stops_entries_once_the_account_is_down_that_much(t):
-    from dashboard import state as st
-    cfg = t.cfg
-    cfg["limits"]["max_total_loss_usd"] = 100.0
+    state.set_limit("max_total_loss_usd", 100.0)
     fake.reset(balance=9_850, prices={"BTCUSDT": 60_000.0})       # down 150 from the 10_000 baseline
     ev = t.handle_signal(sig(), {"connection": "test", "mode": "auto"}, RISK)
     assert ev["event"] == "rejected" and any("reached your limit" in r for r in ev["reasons"])
 
 
 def test_the_exchanges_own_floor_blocks_a_trade_that_risks_more(t, monkeypatch):
-    t.cfg["limits"]["max_total_loss_usd"] = 10_000.0              # ours is far away
+    state.set_limit("max_total_loss_usd", 10_000.0)              # ours is far away
     monkeypatch.setattr(type(t.adapter("test")), "loss_room", lambda self: 1.0, raising=False)
     ev = t.handle_signal(sig(), {"connection": "test", "mode": "auto"}, RISK)
     assert ev["event"] == "rejected" and any("the exchange closes this account" in r for r in ev["reasons"])
@@ -257,3 +286,27 @@ def test_the_venue_decides_how_much_of_free_margin_a_position_may_use(t, monkeyp
     exact_size = t._size(s, settings, risk)
     assert default["qty"] < exact_size["qty"] and exact_size["qty"] * 60_000 <= 600
     assert seen == {"free": 600, "leverage": 1.0, "slip": 0.2}
+@pytest.mark.parametrize("contents", ["", "# opentradingagents config. Hard limits here", "limits:\n"])
+def test_an_empty_or_cut_off_config_never_loosens_a_limit(t, contents):
+    """A file caught half-written parses without error but holds no limits, and loading it
+    fills in the shipped $100 default. The engine must keep what it was enforcing."""
+    state.set_limit("max_risk_per_trade_usd", 1.0)
+    t._refresh_config()
+    state.config_path().write_text(contents)
+    t._refresh_config()
+    assert t.cfg["limits"]["max_risk_per_trade_usd"] == 1.0
+
+
+def test_limits_are_written_whole_then_swapped_in(monkeypatch):
+    """set_limit never truncates config.yaml in place: a reader sees the old file or the new."""
+    from pathlib import Path
+    seen = []
+    real = Path.write_text
+
+    def spy(self, data, *a, **k):
+        seen.append(self.name)
+        return real(self, data, *a, **k)
+    monkeypatch.setattr(Path, "write_text", spy)
+    state.set_limit("max_risk_per_trade_usd", 2.0)
+    assert state.config_path().name not in seen
+    assert state.load_config()["limits"]["max_risk_per_trade_usd"] == 2.0

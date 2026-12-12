@@ -318,8 +318,12 @@ def set_config_path(path: str, value) -> Dict[str, Any]:
     for part in parts[:-1]:
         node = node.setdefault(part, {})
     node[parts[-1]] = value
-    p.write_text("# opentradingagents config. Hard limits here override every strategy.\n"
-                 + yaml.safe_dump(_deep_merge(DEFAULT_CONFIG, user), sort_keys=False))
+    # Written whole, then swapped in: a running engine re-reads this before every order, and
+    # a half-written file would read as "no limits" -- the shipped defaults.
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text("# opentradingagents config. Hard limits here override every strategy.\n"
+                   + yaml.safe_dump(_deep_merge(DEFAULT_CONFIG, user), sort_keys=False))
+    tmp.replace(p)
     return load_config()
 
 
