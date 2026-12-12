@@ -1,5 +1,6 @@
 /** Page state, the API doors, and the accessors over the last /api/state. */
 import {$, DASH, MINUS, cls, esc, fmtPct, isNum, sign} from "./util.js";
+import {paintAlerts} from "./alerts.js";
 import {paintDesk} from "./desk.js";
 import {applyFlash, paintClock, paintLive} from "./feed.js";
 import {paintLibrary} from "./library.js";
@@ -124,6 +125,7 @@ export function paint(){
   if (S.view === "connections") paintConnections();
   paintBar();
   paintSetup();
+  paintAlerts();
   paintLive(); paintClock(); applyFlash();
 }
 export function normalize(){

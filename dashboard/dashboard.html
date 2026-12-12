@@ -73,9 +73,9 @@ h1,h2,h3,p{margin:0}
 .nav button[aria-current=true]{color:var(--text)}
 .nav button[aria-current=true]::after{content:"";position:absolute;left:10px;right:10px;bottom:-1px;height:2px;background:var(--text)}
 .nav .n{color:var(--text-3);font-weight:400;margin-left:4px}
-.conn{margin-left:auto;display:flex;align-items:center;gap:8px;color:var(--text-2);font-size:12px;white-space:nowrap;min-width:0}
+.conn{display:flex;align-items:center;gap:8px;padding:5px 11px;border:1px solid var(--line);border-radius:999px;background:var(--bg-sub);color:var(--text-2);font-size:12px;white-space:nowrap;min-width:0}
 .conn .dot{width:7px;height:7px;border-radius:50%;background:var(--text-3);flex:none}
-.conn[data-s=live] .dot{background:var(--text);animation:pulse 2.4s ease-in-out infinite}
+.conn[data-s=live] .dot{background:var(--up);animation:pulse 2.4s ease-in-out infinite}
 .conn[data-s=wait] .dot{background:none;box-shadow:inset 0 0 0 1.5px var(--warn)}
 .conn[data-s=wait] #conn-text{color:var(--warn)}
 .conn .upd{color:var(--text-3)}
@@ -83,13 +83,38 @@ h1,h2,h3,p{margin:0}
 @keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
 
 /* ── alerts control ────────────────────── */
-.alerts{position:relative;display:flex;align-items:center;margin-left:-12px}
-.albtn{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 8px;border-radius:6px;color:var(--text-2);font-size:12px;font-weight:500;white-space:nowrap}
-.albtn:hover,.albtn[aria-expanded=true]{background:var(--bg-hover);color:var(--text)}
-.albtn .s{color:var(--text-3);font-weight:400}
-.albtn .s.blk{color:var(--warn)}
-.almenu{position:absolute;top:42px;right:0;z-index:10;width:304px;max-width:calc(100vw - 24px);background:var(--bg);border:1px solid var(--line-2);
-  border-radius:8px;box-shadow:var(--shadow);padding:4px 0;white-space:normal}
+.alerts{position:relative;display:flex;align-items:center}
+.albell{position:relative}
+.albell[aria-expanded=true]{color:var(--ink);border-color:var(--line-strong);background:var(--bg-hover)}
+.albadge{position:absolute;top:-5px;right:-5px;min-width:16px;height:16px;padding:0 4px;border-radius:999px;
+  background:var(--down);color:#fff;font-size:10px;font-weight:700;line-height:16px;text-align:center;border:2px solid var(--bg)}
+.alpanel{position:absolute;top:40px;right:0;z-index:20;width:340px;max-width:calc(100vw - 24px);background:var(--bg);
+  border:1px solid var(--line-2);border-radius:12px;box-shadow:var(--shadow);overflow:hidden;white-space:normal}
+.alhd{display:flex;align-items:center;gap:8px;padding:11px 14px;border-bottom:1px solid var(--line)}
+.alhd b{font-size:13.5px}
+.alnew{font-size:11px;font-weight:600;padding:1px 7px;border-radius:999px;background:var(--accent-bg);color:var(--accent)}
+.allink{margin-left:auto;font-size:12px;color:var(--text-2)}
+.allink:hover{color:var(--text)}
+.allink:disabled{opacity:.45;cursor:default}
+.allist{max-height:min(52vh,380px);overflow-y:auto}
+.alitem{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:3px 10px;align-items:start;width:100%;text-align:left;
+  padding:10px 14px;border-bottom:1px solid var(--line);cursor:pointer}
+.alitem:last-child{border-bottom:0}
+.alitem:hover{background:var(--bg-hover)}
+.alitem.is-new{background:var(--accent-bg)}
+.alitem.is-new:hover{background:var(--bg-hover)}
+.aldot{grid-row:1/3;width:7px;height:7px;margin-top:5px;border-radius:50%;background:var(--text-3)}
+.aldot.up{background:var(--up)}
+.aldot.down{background:var(--down)}
+.aldot.warn{background:var(--warn)}
+.alti{font-size:12.5px;color:var(--text);font-weight:500}
+.alsub{grid-column:2;font-size:11.5px;color:var(--text-3);display:block}
+.altm{grid-row:1/3;align-self:start;font-size:11px;color:var(--text-3);white-space:nowrap}
+.alempty{padding:28px 16px;text-align:center;display:flex;flex-direction:column;gap:5px}
+.alempty b{font-size:13px}
+.alempty span{font-size:12px;color:var(--text-3)}
+.alset{border-top:1px solid var(--line);background:var(--bg-sub)}
+.alsech{padding:9px 14px 2px;font-size:10.5px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--text-3)}
 .alrow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:center;padding:10px 12px}
 .alrow+.alrow{border-top:1px solid var(--line)}
 .alrow .t{font-weight:500}
@@ -446,14 +471,14 @@ body.cx-open{overflow:hidden}
   body{display:block}
   .top{position:sticky;top:0;z-index:5;height:48px;gap:12px}
   .conn .upd,.conn .sep{display:none}
-  .albtn .s{display:none}
+  .conn{padding:4px 9px}
   .topkill,#conn-text{display:none}
   .nav button{padding:0 7px}
   .appr{grid-template-columns:minmax(0,1fr)}
   .appr .do{grid-column:1;grid-row:auto;margin-top:6px}
   .form{grid-template-columns:minmax(0,1fr);gap:4px}
   .form>.lab{padding-top:10px}
-  .almenu{right:-8px}
+  .alpanel{right:-8px}
   .shell{display:block}
   .col{overflow:visible}
   .colhead{position:static}
@@ -797,7 +822,7 @@ body.cx-open{overflow:hidden}
 .topbar{display:flex;align-items:center;gap:12px;padding:0 24px;height:52px;border-bottom:1px solid var(--line);
       background:var(--bg);position:sticky;top:0;z-index:5}
 .topbar h1{font-size:15px;margin:0;font-weight:600;letter-spacing:-.01em}
-.topbar .right{margin-left:auto;display:flex;align-items:center;gap:8px}
+.topbar .right{margin-left:auto;display:flex;align-items:center;gap:12px}
 .iconbtn{width:30px;height:30px;border-radius:7px;border:1px solid var(--line);display:grid;place-items:center;
       color:var(--ink-2);background:var(--surface);cursor:pointer}
 .iconbtn:hover{color:var(--ink);border-color:var(--line-strong)}
