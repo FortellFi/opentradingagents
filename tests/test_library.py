@@ -121,3 +121,11 @@ def test_a_repo_can_be_searched_by_what_it_is_written_in():
     assert library.search(kind="repos", q="rust")["total"] >= 1
     assert library.search(kind="repos", q="freqtrade")["total"] == 1
     assert library.search(kind="repos", q="zzzznothing")["total"] == 0
+
+
+def test_repos_are_ordered_by_github_stars():
+    """Alphabetical put binance-skills-hub above ccxt. Stars are the repos' chartAdds."""
+    rows = library.search(kind="repos", limit=100)["items"]
+    stars = [r["stars"] for r in rows]
+    assert all(s and s > 0 for s in stars)
+    assert stars == sorted(stars, reverse=True)

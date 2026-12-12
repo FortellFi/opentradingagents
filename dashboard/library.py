@@ -59,6 +59,7 @@ def load(kind: str) -> List[Dict]:
         if kind == "repos":
             # Written by hand here, not scraped: a slug, a name and a URL so the rest of
             # the Library can treat a repository like anything else you can open.
+            # ``stars`` is a snapshot taken when a repo is added, not a live count.
             for r in rows:
                 r.setdefault("slug", f"{r['owner']}/{r['name']}".lower().replace("/", "--"))
                 r.setdefault("url", f"https://github.com/{r['owner']}/{r['name']}")
@@ -102,8 +103,9 @@ def search(kind: str = "indicators", q: str = "", family: Optional[str] = None,
         needle = q.lower().strip()
         rows = [r for r in rows if _matches(r, needle)]
     if kind == "repos":
-        rows = sorted(rows, key=lambda r: (list(REPO_TAGS).index(r.get("tag", "research")),
-                                           r["name"].lower()))
+        # Stars are the repos' chartAdds: the tag chips already group them, so inside a
+        # group the best-known project goes first rather than the alphabetically luckiest.
+        rows = sorted(rows, key=lambda r: (-(r.get("stars") or 0), r["name"].lower()))
         return {"kind": kind, "total": len(rows), "offset": offset,
                 "items": [_card(r) for r in rows[offset:offset + limit]]}
     if sort == "popular":
@@ -140,6 +142,7 @@ def _card(r: Dict) -> Dict:
         return {"slug": r["slug"], "name": r["name"], "owner": r["owner"],
                 "family": r.get("tag"), "family_name": REPO_TAGS.get(r.get("tag"), ""),
                 "says": r.get("says", ""), "why": r.get("why", ""),
+                "stars": r.get("stars"),
                 "language": r.get("language"), "licence": r.get("licence"),
                 "by": r["owner"], "url": r["url"], "image": None, "has_article": False}
     return {

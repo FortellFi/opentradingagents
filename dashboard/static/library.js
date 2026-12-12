@@ -64,6 +64,9 @@ const libDate = d => d
   ? new Date(d + "T00:00:00").toLocaleDateString("en-US", {month: "short", day: "numeric", year: "numeric"})
   : "";
 
+/** 126138 -> "126,138": the full count, because the gap between repos is the point. */
+const libStars = n => n.toLocaleString("en-US");
+
 /** A repository: code somebody else wrote, so the card is text - who, what, why, in what. */
 export function repoCard(i){
   const full = `${i.owner}/${i.name}`;
@@ -72,7 +75,7 @@ export function repoCard(i){
     <h3><span class="repoowner">${esc(i.owner)}/</span>${esc(i.name)}</h3>
     <p class="reposays">${esc(i.says || "")}</p>
     <p class="repowhy">${esc(i.why || "")}</p>
-    <div class="repometa"><span>${esc(i.language)}</span>·<span>${esc(i.licence)}</span></div>
+    <div class="repometa">${i.stars ? `<span>★ ${libStars(i.stars)}</span>·` : ""}<span>${esc(i.language)}</span>·<span>${esc(i.licence)}</span></div>
     <div class="repofoot">
       <a href="${esc(i.url)}" target="_blank" rel="noopener noreferrer">Open on github.com ${ARROW}</a>
       <button class="addbtn" data-libask="Look at ${esc(full)} and tell me what from it is worth porting into a strategy here."
@@ -212,9 +215,9 @@ export function paintLibrary(force){
         : `<div class="lgrid">${d.items.map(libCard).join("")}</div>
            ${total > shown ? `<div style="display:flex;justify-content:center">
              <button class="dbtn" data-libmore="1">Show more (${(total - shown).toLocaleString("en-US")} left)</button></div>` : ""}`}
-      <p class="dnote" style="text-align:center">Every item here is the work of
+      ${L.kind === "repos" ? "" : `<p class="dnote" style="text-align:center">Every item here is the work of
         <a href="https://www.luxalgo.com/library/" target="_blank" rel="noopener noreferrer">LuxAlgo</a>,
-        shown with attribution and linking back. See library/LICENSE.</p>`;
+        shown with attribution and linking back. See library/LICENSE.</p>`}`;
   }
   if (force) el._h = null;
   if (setHTML(el, html)){
