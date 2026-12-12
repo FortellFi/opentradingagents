@@ -152,9 +152,13 @@ class Adapter(BaseAdapter):
         lim = acct.get("limits") or {}
         room = _num(lim, "openMarginRoomUsd")
         per_pos = _num(lim, "maxMarginPerPositionUsd")
-        free = room if room is not None else _num(acct, "equityUsd", default=0.0) - _num(acct, "marginInUseUsd", default=0.0)
-        # a prop account caps margin per position too: whichever bites first
-        return min(free, per_pos) if per_pos is not None else free
+        # openMarginRoomUsd is a LIMIT on margin (the evaluation's size), not the cash behind it:
+        # after a loss it still says 100 while the account holds 99.84, and a position sized to
+        # the limit is refused ("margin_short"). Whatever is smallest bites first.
+        equity = _num(acct, "equityUsd")
+        cash = equity - _num(acct, "marginInUseUsd", default=0.0) if equity is not None else None
+        caps = [c for c in (room, cash, per_pos) if c is not None]
+        return max(min(caps), 0.0) if caps else 0.0
 
     #: Fortell's "family" in our vocabulary.
     KINDS = {"crypto": "perp", "equity": "stock", "commodity": "commodity", "fx": "fx"}

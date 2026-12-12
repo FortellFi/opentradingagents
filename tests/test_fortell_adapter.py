@@ -111,3 +111,19 @@ def test_no_position_after_the_call_is_a_nofill(monkeypatch):
     _opened(monkeypatch, a, {"ok": True}, None)
     with pytest.raises(fortell.NoFillError):
         a.open("BTCUSDT", "short", 0.0002, 46760.0, None, 1, "isolated")
+
+
+def test_free_margin_is_the_cash_not_the_margin_limit(monkeypatch):
+    """After a $0.16 loss Fortell still reported openMarginRoomUsd 100 while the account held
+    $99.84; every entry sized to 100 was refused with margin_short and nothing traded."""
+    a = fortell.Adapter({"ledger": "challenge"}, {"api_key": "fk_live_test"})
+    acct = {"equityUsd": 99.835555, "marginInUseUsd": 0,
+            "limits": {"openMarginRoomUsd": 100, "maxMarginPerPositionUsd": 100}}
+    monkeypatch.setattr(a, "_account", lambda: acct)
+    assert a.free_margin("CRVUSDT") == pytest.approx(99.835555)
+    # in profit, the evaluation's own limits bite first
+    acct.update(equityUsd=104.0)
+    assert a.free_margin("CRVUSDT") == 100
+    # margin already in use comes off the cash
+    acct.update(equityUsd=99.0, marginInUseUsd=40.0, limits={"openMarginRoomUsd": 60, "maxMarginPerPositionUsd": 100})
+    assert a.free_margin("CRVUSDT") == pytest.approx(59.0)
