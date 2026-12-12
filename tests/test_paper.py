@@ -1,4 +1,5 @@
 """The paper track: the permanent control group, and whether it is ready for real money."""
+import json
 import time
 
 import pytest
@@ -236,3 +237,47 @@ def test_the_detail_of_a_track_carries_its_trades_and_the_list_does_not(papered,
     assert {"side", "entry", "exit", "pnl", "r", "exit_reason"} <= set(one["closed"][0])
     assert one["readiness"]["days_need"] == 30   # and the gates the page draws
     assert one["also_live_on"] == []
+
+
+# ----------------------------------------------------- the dashboard's door to real money
+
+def _promote(post_body, monkeypatch, papered):
+    import threading
+    import urllib.error
+    import urllib.request
+    from http.server import ThreadingHTTPServer
+    from dashboard import dashboard, deployments
+    s = papered(days=3)
+    monkeypatch.setattr(paper, "track", lambda *a, **k: {"days": 3.0, "trades": 2})
+    went = []
+    monkeypatch.setattr(deployments, "go_live", lambda *a, **k: went.append(a) or {"mode": "live"})
+    live = dashboard.Live(state.load_config())
+    handler = type("H", (dashboard._Handler,), {"live": live, "token": "t", "port": 0})
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    handler.port = srv.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    body = {"strategy": s.name, "symbol": "BTCUSDT", "to": "live", "venue": "v", **post_body}
+    req = urllib.request.Request(f"http://127.0.0.1:{handler.port}/api/promote", method="POST",
+                                 data=json.dumps(body).encode(),
+                                 headers={"X-Opentradingagents-Token": "t"})
+    try:
+        try:
+            r = urllib.request.urlopen(req)
+            return r.status, json.loads(r.read()), went
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read()), went
+    finally:
+        srv.shutdown()
+
+
+def test_the_page_gets_a_structured_not_ready_answer(papered, monkeypatch):
+    status, body, went = _promote({}, monkeypatch, papered)
+    assert status == 409 and body["not_ready"] is True
+    assert body["missing"] == {"days": 27, "trades": 18}
+    assert "--anyway" not in body["error"] and "Not yet" in body["error"]
+    assert went == []                                   # nothing went live
+
+
+def test_the_page_goes_live_when_the_person_says_anyway(papered, monkeypatch):
+    status, body, went = _promote({"anyway": True}, monkeypatch, papered)
+    assert status == 200 and body["promoted"] == {"mode": "live"} and len(went) == 1

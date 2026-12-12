@@ -959,8 +959,16 @@ class _Handler(BaseHTTPRequestHandler):
                 # Step 3's Go live and step 2's Try it on paper are the same door. Going
                 # live adds a deployment; the paper one is left running underneath it.
                 if body.get("to") == "live":
-                    paper.check_ready(body["strategy"], body["symbol"], self.live.cfg,
-                                      bool(body.get("anyway")))
+                    try:
+                        paper.check_ready(body["strategy"], body["symbol"], self.live.cfg,
+                                          bool(body.get("anyway")))
+                    except paper.NotReady as e:
+                        # Not a failure: the page asks the person, and posts again with
+                        # anyway if they have read it. The CLI's --anyway is the same choice.
+                        return self._json(409, {"error": f"{body['strategy']} on {str(body['symbol']).upper()} "
+                                                         f"has not finished its practice run. {e.says}",
+                                                "not_ready": True, "says": e.says, "missing": e.missing,
+                                                "strategy": body["strategy"], "symbol": str(body["symbol"]).upper()})
                     res = deployments.go_live(body["strategy"], body["symbol"], body["venue"],
                                               body.get("account"), body.get("approval", "ask"))
                 else:

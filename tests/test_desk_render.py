@@ -1091,3 +1091,56 @@ def test_step_four_reports_only_what_real_money_did(payloads, tmp_path):
     assert "trading real money" in out["feed_live"]
     assert "watching on paper" not in out["feed_live"]
     assert "watching on paper" in out["feed"]    # and step 3's wording is untouched
+
+
+# ------------------------------------------------- a strategy that is not ready asks first
+
+NOT_READY_HARNESS = """
+const document = {querySelector: () => null};
+__UTILSRC__
+const log = [];
+let dialog = null, calls = [];
+const conns = () => [{name: "fortell-eval", testnet: false}];
+const askConfirm = d => { dialog = d; };
+const getJSON = async u => { log.push(["load", u]); return {stages: [], paper: [], deployments: []}; };
+const loadState = async () => {};
+const S = {data: null, offset: 0}; const scrollTo = () => {};
+let replies = [];
+const post = async (path, body) => {
+  calls.push(body);
+  const r = replies.shift();
+  if (r) { const e = new Error(r.error); e.data = r; throw e; }
+  return {promoted: {}};
+};
+__DESK__
+(async () => {
+  const notReady = {error: "x is not ready", not_ready: true, missing: {days: 30, trades: 18}};
+  replies = [notReady];
+  const asked = await tradeLive("x", "ETHUSDT", "fortell-eval", false);
+  const first = {asked, dialog, calls: calls.slice()};
+  dialog.onOk(); await new Promise(r => setTimeout(r, 10));
+  // a plain refusal is still an error, and never opens the dialog
+  dialog = null; replies = [{error: "no such venue"}];
+  let thrown = null;
+  try { await tradeLive("x", "ETHUSDT", "fortell-eval", false); } catch (e) { thrown = e.message; }
+  console.log(JSON.stringify({first, calls, thrown, dialogAfterPlain: dialog, log}));
+})();
+"""
+
+
+def test_not_ready_asks_in_plain_words_then_goes_anyway_on_yes(tmp_path):
+    src = (NOT_READY_HARNESS.replace("__UTILSRC__", module("util"))
+           .replace("__DESK__", desk_source()))
+    f = tmp_path / "notready.js"
+    f.write_text(src)
+    r = subprocess.run(["node", str(f)], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    out = json.loads(r.stdout)
+    assert out["first"]["asked"] is True and "anyway" not in out["first"]["calls"][0]
+    d = out["first"]["dialog"]
+    assert d["danger"] is True and d["ok"] == "Trade it anyway" and d["cancel"] == "Not yet"
+    assert "30 more days and 18 more trades" in d["body"]
+    assert "--anyway" not in d["body"] and ".py" not in d["body"]
+    assert out["calls"][1]["anyway"] is True        # only the yes sends it again
+    assert len(out["calls"]) == 3 and "anyway" not in out["calls"][2]   # asking alone sent nothing more
+    assert out["thrown"] == "no such venue" and out["dialogAfterPlain"] is None

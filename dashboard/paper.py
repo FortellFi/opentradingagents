@@ -144,6 +144,15 @@ def readiness(t: Dict, cfg: Dict) -> Dict:
     return {"ready": False, "says": "Not yet - needs " + " and ".join(missing) + ".", **have}
 
 
+class NotReady(ValueError):
+    """A strategy that has not finished its forward test. Still a ValueError with the same
+    words for the CLI; the dashboard reads ``missing`` to ask the person rather than refuse."""
+
+    def __init__(self, message: str, says: str, missing: Dict):
+        super().__init__(message)
+        self.says, self.missing = says, missing
+
+
 def check_ready(strategy: str, symbol: str, cfg: Dict, anyway: bool = False) -> Dict:
     """Refuse to take a strategy live before its forward test says anything.
 
@@ -154,8 +163,10 @@ def check_ready(strategy: str, symbol: str, cfg: Dict, anyway: bool = False) -> 
     t = track(strategy, symbol, cfg)
     r = readiness(t, cfg)
     if not r["ready"] and not anyway:
-        raise ValueError(f"{strategy} on {symbol.upper()} is not ready for real money. {r['says']} "
-                         f"Pass --anyway if you have read that and still want to.")
+        raise NotReady(f"{strategy} on {symbol.upper()} is not ready for real money. {r['says']} "
+                       f"Pass --anyway if you have read that and still want to.", r["says"],
+                       {"days": max(0, r["days_need"] - r["days"]),
+                        "trades": max(0, r["trades_need"] - r["trades"])})
     return {**r, "track": t}
 
 
