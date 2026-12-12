@@ -14,9 +14,13 @@ connect with Wallet address = your main wallet's public address and Trading key 
 wallet's secret key. What is left: the trading key can still place bad trades.
 
 How an order travels. Phoenix's API builds the instructions (``POST /v1/ix/...``). The adapter
-checks that the only signer they ask for is the trading key, puts them in a Solana
-transaction, signs it here and sends it to a Solana RPC, which simulates it before it is
-accepted. Phoenix has no relay for trades.
+decodes every one and checks it does exactly what was asked (``vet`` and ``check_args``: the
+programs, the market, your own trader accounts, the trading key as the only signer, side, size,
+price limit, reduce-only, stop and target prices; the market and Phoenix's perp asset map are
+confirmed on Solana through the connection's RPC; a new position may only go into an empty
+isolated subaccount), puts them in a Solana transaction, signs it
+here and sends it to a Solana RPC, which simulates it before it is accepted. Anything else is
+refused unsigned. Phoenix has no relay for trades.
 
 Margin. The API builds market orders for ISOLATED positions only (one subaccount per position,
 funded from your cross account), so every position opened here is isolated.
@@ -39,6 +43,7 @@ import urllib.request
 from collections import OrderedDict
 from datetime import datetime, timezone
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
+from functools import lru_cache
 from typing import Dict, List, Optional, Tuple
 
 from dashboard.adapters import AdapterError, BaseAdapter, NoFillError, ProtectionError
@@ -230,8 +235,10 @@ MAX_CU_PRICE = 1_000_000           # micro-lamports per unit: at most 0.0014 SOL
 #: realloc, sync, transfer, place_market_order and the two sweeps back.
 _ORDER = {"realloc_trader", "register_trader", "sync_parent_to_child", "transfer_collateral",
           "place_market_order", "transfer_collateral_child_to_parent",
-          "transfer_native_sol_from_child_to_parent", "transfer_spot_from_child_to_parent",
+          "transfer_native_sol_from_child_to_parent",
           "create_conditional_orders_account", "place_stop_loss", "place_position_conditional_order"}
+# transfer_spot_from_child_to_parent is not allowed: this adapter never moves spot collateral
+# into a child account, so no order of its needs one back, and refusing it is one less to check.
 _STOP = {"realloc_trader", "create_conditional_orders_account", "place_stop_loss",
          "place_position_conditional_order"}
 ACTIONS = {  # action: (allowed, required one of, most instructions incl. compute budget)
@@ -254,7 +261,7 @@ def discriminator(name: str) -> bytes:
 _NEVER = {"withdraw_funds", "withdraw_funds_with_fee", "withdraw_native_sol", "withdraw_spot",
           "withdraw_spot_with_fee", "withdraw_to_target_leverage", "deposit_funds", "delegate_trader",
           "transfer_native_sol", "transfer_spot", "create_escrow_request", "upsert_escrow_request",
-          "close_trader_account", "place_market_order_delegated"}
+          "close_trader_account", "place_market_order_delegated", "transfer_spot_from_child_to_parent"}
 _NAMES = {discriminator(n): n for n in _NEVER.union(*(a | r for a, r, _ in ACTIONS.values()))}
 
 
@@ -286,6 +293,488 @@ def vet(instructions: List[Dict], action: str) -> None:
     if not seen & required:
         raise AdapterError(f"refused to sign the {action}: it does not contain "
                            f"{' or '.join(sorted(required))}. Nothing was sent")
+
+
+# ---------------------------------------------------------------------- what each instruction does
+#
+# vet() checks WHICH instructions a transaction holds; check_args() checks WHAT each one does.
+# Every account and every argument must be this call's own: the market resolved for the symbol,
+# the user's trader accounts (derived here from the wallet, never taken from the API), the
+# trading key as the only signer, and the side, size and price limit this adapter computed.
+# Anything else, including bytes left over, is refused before signing: never "best effort".
+#
+# Layouts: Phoenix's Rise SDK, github.com/Ellipsis-Labs/rise-public, rust/ix/src (market_order.rs,
+# order_packet.rs, place_stop_loss.rs, cancel_stop_loss.rs, conditional_order.rs,
+# transfer_collateral.rs, sync_parent_to_child.rs, register_trader.rs, native_sol.rs, types.rs)
+# and rust/accounts/src/pda.rs. The tests decode the SDK's own byte fixtures (instructions.json).
+
+#: Rise SDK rust/ix/src/constants.rs (PROD_PHOENIX_LOG_AUTHORITY, PROD_PHOENIX_GLOBAL_CONFIGURATION).
+LOG_AUTHORITY = "GdxfTLSsdSY37G6fZoYtdGDSfgFnbT2EmRpuePZxWShS"
+GLOBAL_CONFIG = "2zskx2iyCvb6Stg7RBZkt1f6MrF4dpYtMG3yMvKwqtUZ"
+SYSTEM_PROGRAM = "11111111111111111111111111111111"
+MAX_SUBACCOUNT = 100               # isolated subaccounts are 1-100 (register_trader.rs)
+STOP_FILL_BAND_PCT = Decimal(10)   # Phoenix's default stop-loss slippage (docs: take-profit-stop-loss)
+MAX_CONDITIONAL_CAPACITY = 64      # slots in a conditional-orders account; the SDK uses 8 or 32
+REDUCE_ONLY = 128                  # OrderFlags::ReduceOnly
+BID, ASK = 0, 1                    # Side
+GREATER, LESS = 0, 1               # Direction (trigger when price is above / below)
+
+_P = 2 ** 255 - 19
+_D = -121665 * pow(121666, _P - 2, _P) % _P
+
+
+def _on_curve(raw: bytes) -> bool:
+    """Is ``raw`` an ed25519 point? A program address must not be (Solana's
+    ``bytes_are_curve_point``: the y coordinate decompresses iff (y²-1)/(dy²+1) is a square)."""
+    y = (int.from_bytes(raw, "little") & ((1 << 255) - 1)) % _P
+    w = (y * y - 1) * pow(_D * y * y + 1, _P - 2, _P) % _P
+    return w == 0 or pow(w, (_P - 1) // 2, _P) == 1
+
+
+def create_program_address(seeds, program: str) -> Optional[str]:
+    import hashlib
+    h = hashlib.sha256(b"".join(seeds) + b58decode(program) + b"ProgramDerivedAddress").digest()
+    return None if _on_curve(h) else b58encode(h)
+
+
+@lru_cache(maxsize=4096)
+def pda(seeds: Tuple[bytes, ...], program: str = PHOENIX_PROGRAM) -> str:
+    """Solana's find_program_address: the first bump from 255 down that is off the curve."""
+    for bump in range(255, -1, -1):
+        found = create_program_address(list(seeds) + [bytes([bump])], program)
+        if found:
+            return found
+    raise AdapterError("no program address for these seeds")   # never happens in practice
+
+
+def trader_pda(authority: str, sub: int, pda_index: int = 0) -> str:
+    return pda((b"trader", b58decode(authority), bytes([pda_index, sub])))
+
+
+def stop_loss_pda(trader_account: str, asset_id: int) -> str:
+    return pda((b"stoploss", b58decode(trader_account), int(asset_id).to_bytes(8, "little")))
+
+
+def conditional_orders_pda(trader_account: str) -> str:
+    return pda((b"conditional_orders", b58decode(trader_account)))
+
+
+def spline_pda(market: str) -> str:
+    return pda((b"spline", b58decode(market)))
+
+
+@lru_cache(maxsize=64)
+def _children(authority: str) -> Dict[str, int]:
+    """Isolated trader account -> its subaccount index, for this wallet."""
+    return {trader_pda(authority, k): k for k in range(1, MAX_SUBACCOUNT + 1)}
+
+
+class _Bad(Exception):
+    """One instruction does not do what this call asked for."""
+
+
+MAX_ARENAS = 64   # arena accounts checked per kind; Phoenix's metadata lists a handful
+
+
+@lru_cache(maxsize=2)
+def _arenas(kind: str) -> Dict[str, int]:
+    """Phoenix's trader-index arena accounts (Rise SDK pda.rs): index -> address."""
+    seed = b"global_trader_index" if kind == "index" else b"active_trader_buffer"
+    return {pda((seed, i.to_bytes(2, "little"))): i for i in range(MAX_ARENAS)}
+
+
+def _arena_run(keys: List[str], kinds: str) -> None:
+    """``keys`` must be global trader index accounts, then (``kinds`` == "both") active trader
+    buffer accounts: at least one of each, none repeated, nothing else."""
+    index, buffer = _arenas("index"), _arenas("buffer")
+    n = 0
+    while n < len(keys) and keys[n] in index:
+        n += 1
+    rest = keys[n:]
+    ok = n >= 1 and (not rest if kinds == "index" else rest and all(k in buffer for k in rest))
+    if not ok or len(set(keys)) != len(keys):
+        odd = next((k for k in keys if k not in index and k not in buffer), None)
+        raise _Bad(f"names {short(odd)} among Phoenix's trader-index accounts, where it does not belong"
+                   if odd else "lists Phoenix's trader-index accounts out of their layout")
+
+
+class _Bytes:
+    """Borsh, read strictly: past the 8-byte discriminator, every byte must be accounted for."""
+
+    def __init__(self, data: bytes):
+        self.d, self.i = data, 8
+
+    def take(self, n: int) -> bytes:
+        if self.i + n > len(self.d):
+            raise _Bad("has fewer data bytes than its layout")
+        out, self.i = self.d[self.i:self.i + n], self.i + n
+        return out
+
+    def u8(self) -> int:
+        return self.take(1)[0]
+
+    def u32(self) -> int:
+        return int.from_bytes(self.take(4), "little")
+
+    def u64(self) -> int:
+        return int.from_bytes(self.take(8), "little")
+
+    def flag(self) -> bool:
+        v = self.u8()
+        if v > 1:
+            raise _Bad("has a malformed true/false or optional field")
+        return bool(v)
+
+    def opt(self, read):
+        return read() if self.flag() else None
+
+    def done(self):
+        if self.i != len(self.d):
+            raise _Bad(f"carries {len(self.d) - self.i} data bytes more than its layout")
+
+
+def _ioc(r: _Bytes) -> Dict:
+    if r.u8() != 2:
+        raise _Bad("is not an immediate-or-cancel order")
+    return {"side": r.u8(), "price": r.opt(r.u64), "lots": r.u64(), "quote_lots": r.opt(r.u64),
+            "min_base_lots": r.u64(), "min_quote_lots": r.u64(), "self_trade": r.u8(),
+            "match_limit": r.opt(r.u64), "client_order_id": r.take(16), "last_valid_slot": r.opt(r.u64),
+            "flags": r.u8(), "cancel_existing": r.flag()}
+
+
+def _trigger(r: _Bytes) -> Dict:
+    return {"direction": r.u8(), "side": r.u8(), "kind": r.u8(), "trigger": r.u64(), "execution": r.u64()}
+
+
+#: The arguments of every instruction this adapter may sign, in Borsh order (Rise SDK).
+_LAYOUTS = {
+    "realloc_trader": lambda r: {},
+    "register_trader": lambda r: {"max_positions": r.u32(), "preferences": r.u32(), "pda_index": r.u8(),
+                                  "subaccount": r.u8()},
+    "sync_parent_to_child": lambda r: {},
+    "transfer_collateral": lambda r: {"amount": r.u64()},
+    "transfer_collateral_child_to_parent": lambda r: {},
+    "transfer_native_sol_from_child_to_parent": lambda r: {},
+    "place_market_order": _ioc,
+    "place_stop_loss": lambda r: {"trigger": r.u64(), "execution": r.u64(), "size": r.u64(), "side": r.u8(),
+                                  "direction": r.u8(), "kind": r.u8()},
+    "place_position_conditional_order": lambda r: {
+        "asset": r.u32(), "greater": r.opt(lambda: _trigger(r)), "less": r.opt(lambda: _trigger(r)),
+        "lots": r.opt(r.u64), "percent": r.opt(r.u8)},
+    "create_conditional_orders_account": lambda r: {"capacity": r.u8()},
+    "cancel_stop_loss": lambda r: {"direction": r.u8()},
+    "cancel_conditional_order": lambda r: {"index": r.u8(), "first": r.flag(), "second": r.flag()},
+}
+
+
+def decode(data: bytes) -> Tuple[str, Dict]:
+    """(name, arguments) of a Phoenix instruction this adapter may sign; _Bad for anything
+    else, for data shorter than the layout and for bytes left over."""
+    name = _NAMES.get(bytes(data[:8]))
+    if name not in _LAYOUTS:
+        raise _Bad(f"({name or bytes(data[:8]).hex()}) has no layout this adapter checks")
+    r = _Bytes(bytes(data))
+    out = _LAYOUTS[name](r)
+    r.done()
+    return name, out
+
+
+def account_discriminator(name: str) -> bytes:
+    """A Phoenix account's first 8 bytes: sha256("account:<name>")[:8] (Rise SDK
+    rust/accounts/src/discriminants.rs, ``sha2_const``)."""
+    import hashlib
+    return hashlib.sha256(f"account:{name}".encode()).digest()[:8]
+
+
+#: GlobalConfigPrefixRaw (Rise SDK rust/accounts/src/global_config.rs, repr(C)): discriminant 8,
+#: account key 32, authorities 256, mint 32, vault 32, then the perp asset map key at 360.
+GLOBAL_CONFIG_PERP_MAP = slice(360, 392)
+#: OrderbookHeader (rust/accounts/src/orderbook/header.rs, repr(C)): discriminant 0-8, status 8,
+#: base lots decimals 9 (i8), padding, sequence number 16-32, asset id 32-36 (u32), padding,
+#: asset symbol 40-56 (ASCII, NUL-padded).
+ORDERBOOK_HEADER_LEN = 56
+
+
+def market_keys(m: Dict, symbol: str) -> Tuple[str, str, int]:
+    """(orderbook account, spline account, asset id) of a market, checked for consistency."""
+    try:
+        market = address(str(m["marketPubkey"]))
+        spline = address(str(m["splinePubkey"]))
+        asset = int(m["assetId"])
+    except (KeyError, TypeError, ValueError, AdapterError):
+        raise AdapterError(f"Phoenix did not say which accounts are the {symbol} market, so "
+                           f"its orders cannot be checked; nothing was signed") from None
+    if spline != spline_pda(market):
+        raise AdapterError(f"Phoenix's {symbol} market details do not agree with each other "
+                           f"(spline account); nothing was signed")
+    return market, spline, asset
+
+
+class _Check:
+    """Checks one transaction's Phoenix instructions against ``want``, what this call asked for:
+
+    ``market``: the market dict; ``sub``: the trader subaccount index, or None for "any isolated
+    one, the same in every instruction" (a new entry); ``side``/``lots``/``ticks``/
+    ``reduce_only``: the market order; ``transfer``: most quote lots the entry may fund the
+    child with; ``long``: the position's side; ``sl``/``tp``: stop and target prices that may
+    be placed; ``position_lots``: the size a stop leg may name; ``cancel_direction`` or
+    ``cancel_index``: the one leg a cancel removes; ``perp_map``: Phoenix's perp asset map as
+    Solana names it; ``busy``/``existing``: for an entry, the subaccounts trader state shows in
+    use / registered (a missing ``busy`` refuses every subaccount)."""
+
+    def __init__(self, want: Dict, authority: str, signer: str, symbol: str):
+        self.w, self.authority, self.signer, self.symbol = want, authority, signer, symbol
+        self.market, self.spline, self.asset = market_keys(want["market"], symbol)
+        self.parent = trader_pda(authority, 0)
+        self.sub: Optional[int] = want.get("sub")
+        self.counts: Dict[str, int] = {}
+        self.legs: set = set()
+        self.transferred = 0
+
+    # ------------------------------------------------ accounts
+    def slots(self, ix: Dict, front: int, back: int = 0, arenas: Optional[str] = None,
+              signers=(), maybe=()) -> List[str]:
+        """The instruction's accounts, laid out exactly as the SDK does: ``front`` fixed accounts,
+        then (``arenas``) Phoenix's trader-index arenas, then ``back`` fixed accounts. The only
+        part whose length varies is the arena run, and every key in it must be one of Phoenix's
+        derived arena accounts, so no account the layout does not name can slip in."""
+        keys = ix.get("keys") or []
+        if arenas is None and len(keys) != front + back:
+            raise _Bad(f"has {len(keys)} accounts, not the {front + back} its layout has")
+        if arenas is not None:
+            if len(keys) < front + back + (1 if arenas == "index" else 2):
+                raise _Bad(f"has {len(keys)} accounts, fewer than its layout has")
+            _arena_run([str(k.get("pubkey")) for k in keys[front:len(keys) - back]], arenas)
+        want_signer = {i % len(keys) for i in signers}
+        out = []
+        for i, k in enumerate(keys):
+            key, signs = str(k.get("pubkey")), bool(k.get("isSigner"))
+            if i in want_signer and not (signs and key == self.signer):
+                raise _Bad(f"is not signed by the trading key in the place where it must be (account {i})")
+            if signs and i not in want_signer and i not in maybe:
+                raise _Bad(f"asks for a signature in a place that needs none (account {i})")
+            if signs and key != self.signer:
+                raise _Bad(f"asks {short(key)} to sign, which is not the trading key")
+            out.append(key)
+        for i, (key, what) in enumerate(((PHOENIX_PROGRAM, "Phoenix program"),
+                                         (LOG_AUTHORITY, "Phoenix log authority"),
+                                         (GLOBAL_CONFIG, "Phoenix configuration"))):
+            if out[i] != key:
+                raise _Bad(f"names {short(out[i])} where the {what} belongs")
+        return out
+
+    @staticmethod
+    def is_(key: str, expect: str, what: str):
+        if key != expect:
+            raise _Bad(f"names {short(key)} as the {what}, not {short(expect)}")
+
+    def perp_map(self, key: str):
+        self.is_(key, self.w["perp_map"], "Phoenix perp asset map")
+
+    def own_wallet(self, key: str):
+        if key not in (self.authority, self.signer):
+            raise _Bad(f"names {short(key)} as the trader wallet, which is not yours")
+
+    def child(self, key: str) -> int:
+        """The user's trader account this instruction acts on; the same one throughout."""
+        if self.sub is not None:
+            if key != trader_pda(self.authority, self.sub):
+                raise _Bad(f"acts on trader account {short(key)}, not your subaccount {self.sub}")
+            return self.sub
+        k = _children(self.authority).get(key)
+        if k is None:
+            raise _Bad(f"acts on trader account {short(key)}, which is not one of your isolated subaccounts")
+        if k in self.w.get("busy", range(MAX_SUBACCOUNT + 1)):   # unknown: every one is refused
+            raise _Bad(f"puts the new position in your subaccount {k}, which already holds a position "
+                       f"or open orders")
+        self.sub = k
+        return k
+
+    # ------------------------------------------------ instructions (f: the decoded arguments)
+    def realloc_trader(self, ix, f):
+        k = self.slots(ix, 7, signers=(3,))
+        self.own_wallet(k[4])
+        self.child(k[5])
+        self.is_(k[6], SYSTEM_PROGRAM, "system program")
+
+    def register_trader(self, ix, f):
+        k = self.slots(ix, 7, signers=(3,))
+        self.is_(k[4], self.authority, "trader wallet")
+        sub = self.child(k[5])
+        self.is_(k[6], SYSTEM_PROGRAM, "system program")
+        if (f["max_positions"], f["preferences"], f["pda_index"], f["subaccount"]) != (1, 0, 0, sub):
+            raise _Bad("registers a subaccount with settings an isolated position never needs")
+        if sub in self.w.get("existing", ()):
+            raise _Bad(f"registers your subaccount {sub} again, which already exists")
+
+    def sync_parent_to_child(self, ix, f):
+        k = self.slots(ix, 6, arenas="index", signers=(3,))
+        self.is_(k[4], self.parent, "parent trader account")
+        self.child(k[5])
+
+    def transfer_collateral(self, ix, f):
+        k = self.slots(ix, 7, arenas="both", signers=(3,))     # no permission account: no delegation
+        self.is_(k[4], self.parent, "account the collateral comes from")
+        self.child(k[5])
+        self.perp_map(k[6])
+        most = int(self.w.get("transfer") or 0)
+        self.transferred += f["amount"]
+        if f["amount"] <= 0 or self.transferred > most:
+            raise _Bad(f"moves {f['amount']} quote lots of collateral; this call asked for at most {most}")
+
+    def transfer_collateral_child_to_parent(self, ix, f):
+        k = self.slots(ix, 7, arenas="both", signers=(3,))
+        self.child(k[4])
+        self.is_(k[5], self.parent, "parent trader account")
+        self.perp_map(k[6])
+
+    def transfer_native_sol_from_child_to_parent(self, ix, f):
+        k = self.slots(ix, 7, arenas="both", maybe=(3,))
+        self.own_wallet(k[3])
+        self.child(k[4])
+        self.is_(k[5], self.parent, "parent trader account")
+        self.perp_map(k[6])
+
+    def place_market_order(self, ix, f):
+        k = self.slots(ix, 6, 2, arenas="both", signers=(3,))
+        self.child(k[4])
+        self.perp_map(k[5])
+        self.is_(k[-2], self.market, f"{self.symbol} market")
+        self.is_(k[-1], self.spline, f"{self.symbol} spline")
+        w = self.w
+        if f["side"] != w["side"]:
+            raise _Bad(f"{'buys' if f['side'] == BID else 'sells'}, the opposite of what this call asked for")
+        if f["lots"] != w["lots"] or f["quote_lots"] is not None or f["min_base_lots"] > f["lots"]:
+            raise _Bad(f"is for {f['lots']} lots, not the {w['lots']} asked for")
+        if f["price"] != w["ticks"]:
+            raise _Bad(f"has price limit {f['price']} ticks, not the {w['ticks']} computed (the slippage bound)")
+        if f["flags"] != (REDUCE_ONLY if w.get("reduce_only") else 0):
+            raise _Bad("is not reduce-only" if w.get("reduce_only") else
+                       "is reduce-only or has unknown order flags")
+        if f["self_trade"] > 2 or f["cancel_existing"]:
+            raise _Bad("would cancel your other orders or has an unknown self-trade setting")
+
+    def _leg(self, t: Dict, what: str):
+        long, m = self.w["long"], self.w["market"]
+        if t["side"] != (ASK if long else BID):
+            raise _Bad(f"{what} would {'buy' if t['side'] == BID else 'sell'}, adding to the position "
+                       f"instead of closing it")
+        if t["kind"] not in (0, 1) or t["direction"] not in (GREATER, LESS):
+            raise _Bad(f"{what} has an unknown order kind or trigger direction")
+        which = "sl" if (t["direction"] == LESS) == long else "tp"
+        name = "stop-loss" if which == "sl" else "take-profit"
+        price = self.w.get(which)
+        if price is None:
+            raise _Bad(f"{what} places a {name} this call did not ask for")
+        if which in self.legs:
+            raise _Bad(f"{what} places a second {name}")
+        trigger, execution = t["trigger"], t["execution"]
+        if not to_ticks(price, m) <= trigger <= to_ticks(price, m, up=True):
+            raise _Bad(f"{what} triggers at {from_ticks(trigger, m):g}, not the {name} of {price:g} asked for")
+        at, band = _dec(from_ticks(trigger, m)), STOP_FILL_BAND_PCT / 100
+        ok = (to_ticks(at * (1 - band), m) <= execution <= trigger) if t["side"] == ASK \
+            else (trigger <= execution <= to_ticks(at * (1 + band), m, up=True))
+        if not ok:
+            raise _Bad(f"{what} would execute at {from_ticks(execution, m):g}, not within "
+                       f"{STOP_FILL_BAND_PCT}% of its trigger on the side that fills")
+        self.legs.add(which)
+
+    def _protects(self, ix) -> List[str]:
+        """The accounts shared by the two stop instructions: the user's own trader account and
+        the resolved market, signed by the trading key as payer and as position authority."""
+        k = self.slots(ix, 6, 5, arenas="both", signers=(3, -3))
+        self.child(k[4])
+        self.perp_map(k[5])
+        self.is_(k[-5], self.market, f"{self.symbol} market")
+        self.is_(k[-4], self.spline, f"{self.symbol} spline")
+        self.is_(k[-1], SYSTEM_PROGRAM, "system program")
+        return k
+
+    def place_stop_loss(self, ix, f):
+        k = self._protects(ix)
+        self.is_(k[-2], stop_loss_pda(k[4], self.asset), "stop-loss account")
+        if f["size"] not in (0, self.w.get("position_lots")):
+            raise _Bad(f"covers {f['size']} lots, not the whole position")
+        self._leg(f, "the stop instruction")
+
+    def place_position_conditional_order(self, ix, f):
+        k = self._protects(ix)
+        self.is_(k[-2], conditional_orders_pda(k[4]), "conditional-orders account")
+        if f["asset"] != self.asset:
+            raise _Bad(f"is for asset {f['asset']}, not {self.symbol} ({self.asset})")
+        lots, pct = f["lots"], f["percent"]
+        if (lots is None) == (pct is None) or (pct is not None and pct != 100) \
+                or (lots is not None and lots != self.w.get("position_lots")):
+            raise _Bad("does not cover the whole position")
+        if f["greater"] is None and f["less"] is None:
+            raise _Bad("has no trigger")
+        for leg, direction in ((f["greater"], GREATER), (f["less"], LESS)):
+            if leg is not None:
+                if leg["direction"] != direction:
+                    raise _Bad("has a trigger filed under the wrong direction")
+                self._leg(leg, "the conditional order")
+
+    def create_conditional_orders_account(self, ix, f):
+        k = self.slots(ix, 8, signers=(3,))
+        self.own_wallet(k[4])
+        self.child(k[5])
+        self.is_(k[6], conditional_orders_pda(k[5]), "conditional-orders account")
+        self.is_(k[7], SYSTEM_PROGRAM, "system program")
+        if not 1 <= f["capacity"] <= MAX_CONDITIONAL_CAPACITY:
+            raise _Bad(f"makes room for {f['capacity']} conditional orders, more than needed")
+
+    def cancel_stop_loss(self, ix, f):
+        k = self.slots(ix, 8, signers=(5,))
+        self.own_wallet(k[3])                              # the funder, refunded the account's rent
+        self.child(k[4])
+        self.is_(k[6], stop_loss_pda(k[4], self.asset), f"{self.symbol} stop-loss account")
+        self.is_(k[7], SYSTEM_PROGRAM, "system program")
+        if f["direction"] != self.w.get("cancel_direction"):
+            raise _Bad("cancels another leg than the one asked for")
+
+    def cancel_conditional_order(self, ix, f):
+        k = self.slots(ix, 7, signers=(4,))
+        self.child(k[3])
+        self.is_(k[5], self.market, f"{self.symbol} market")
+        self.is_(k[6], conditional_orders_pda(k[3]), "conditional-orders account")
+        if f["index"] != self.w.get("cancel_index"):
+            raise _Bad(f"cancels conditional order {f['index']}, not {self.w.get('cancel_index')}")
+        # which flag is which direction is not documented: only "one leg of this order" is checked
+        if f["first"] == f["second"]:
+            raise _Bad("cancels both legs or none, not the one leg asked for")
+
+    #: at most this many of an instruction in one transaction (default 1)
+    _MOST = {"place_stop_loss": 2, "place_position_conditional_order": 2}
+
+    def run(self, ixs: List[Dict], action: str):
+        for ix in ixs:
+            if ix.get("programId") == COMPUTE_BUDGET:
+                continue
+            data = bytes(ix.get("data") or [])
+            name = _NAMES[data[:8]]
+            try:
+                self.counts[name] = self.counts.get(name, 0) + 1
+                if self.counts[name] > self._MOST.get(name, 1):
+                    raise _Bad("appears more times than this action ever needs")
+                getattr(self, name)(ix, decode(data)[1])
+            except _Bad as e:
+                raise AdapterError(f"refused to sign the {action}: its {name} instruction {e}. "
+                                   f"Nothing was sent") from None
+        if action == "stop-loss" and "sl" not in self.legs:
+            raise AdapterError(f"refused to sign the {action}: it places no stop-loss. Nothing was sent")
+        if action == "cancel" and sum(self.counts.values()) != 1:
+            raise AdapterError(f"refused to sign the {action}: it does not cancel exactly one leg. "
+                               f"Nothing was sent")
+
+_ALLOWED = set().union(*(a for a, _, _ in ACTIONS.values()))
+if not all(callable(getattr(_Check, n, None)) and n in _LAYOUTS for n in _ALLOWED):   # never allow what is not checked
+    raise ImportError("phoenix: an allowed instruction has no argument check")
+
+
+def check_args(ixs: List[Dict], action: str, want: Dict, authority: str, signer: str, symbol: str) -> None:
+    """Refuse, before anything is signed, an instruction that does not do exactly what
+    this call asked for (see ``_Check``). Run after ``vet``."""
+    _Check(want, authority, signer, symbol).run(ixs, action)
 
 
 # ---------------------------------------------------------------------- units
@@ -347,6 +836,25 @@ def _direction(kind: str, close_side: str) -> str:
 
 
 _DONE = {"cancelled", "canceled", "triggered", "filled", "expired", "executed", "inactive"}
+_TRIGGER_FIELDS = ("stopLossTriggers", "takeProfitTriggers", "conditionalStopLossTriggers",
+                   "conditionalTakeProfitTriggers")
+
+
+def _busy(sub: Dict) -> bool:
+    """Does this subaccount hold a position, a live stop or target, or orders, in any market?
+    A new isolated position must never land in one that does.
+
+    LIMIT: this reads Phoenix's API (trader state), not Solana, so it catches a buggy builder but
+    NOT a compromised API, which could report a used subaccount as empty. It is not read from
+    the chain because the trader account's position map and its stop-loss and conditional-order
+    accounts are not documented well enough here to decide "empty" with confidence."""
+    rows = list(sub.get("positions") or []) + list(sub.get("triggers") or [])
+    if any(float(r.get("basePositionLots") or 0) != 0 for r in sub.get("positions") or []):
+        return True
+    if any(str(t.get("status") or "active").lower() not in _DONE
+           for r in rows for field in _TRIGGER_FIELDS for t in r.get(field) or []):
+        return True
+    return bool(sub.get("orders") or sub.get("openOrders") or sub.get("limitOrders"))
 
 
 class Adapter(BaseAdapter):
@@ -370,6 +878,8 @@ class Adapter(BaseAdapter):
             raise AdapterError("the Solana RPC address must start with https://")
         self.secret = {"api_key": self.authority}   # the key lives in the signer, nowhere else
         self._markets: Dict[str, Tuple[float, Dict]] = {}
+        self._perp_map: Optional[str] = None
+        self._chain_markets: Dict[str, Tuple[str, int, int]] = {}   # market -> (symbol, asset id, lot decimals)
         self._sleep = time.sleep
 
     # ------------------------------------------------------------------ transport
@@ -410,8 +920,9 @@ class Adapter(BaseAdapter):
             raise AdapterError(f"Solana RPC {method}: {(err or {}).get('message', err)}")
         return out.get("result")
 
-    def _send(self, path: str, body: Dict, what: str) -> Tuple[str, bool]:
-        """Build with Phoenix, sign here, send through the RPC. Returns (signature, landed).
+    def _send(self, path: str, body: Dict, what: str, symbol: str, want: Dict) -> Tuple[str, bool]:
+        """Build with Phoenix, check, sign here, send through the RPC. Returns (signature, landed).
+        ``want`` is what this call asked for; every instruction is checked against it.
 
         ``landed`` False is certain: the transaction's blockhash expired without it, so it can
         never execute. When neither is known in time this raises instead of guessing."""
@@ -424,7 +935,10 @@ class Adapter(BaseAdapter):
                                f"not just the trading key, so it was not sent. Check that the trading "
                                f"wallet is this account's position authority")
         vet(ixs, what)
-        bh =self._rpc("getLatestBlockhash", [{"commitment": "confirmed"}])["value"]
+        self._market_on_chain(want["market"], symbol)
+        want = {**want, "perp_map": self._perp_asset_map()}
+        check_args(ixs, what, want, self.authority, self.trader, phoenix_symbol(symbol))
+        bh = self._rpc("getLatestBlockhash", [{"commitment": "confirmed"}])["value"]
         msg = compile_message(self.trader, ixs, bh["blockhash"])
         sig = self._signer.sign(msg)
         tx = compact_u16(1) + sig + msg
@@ -439,6 +953,48 @@ class Adapter(BaseAdapter):
         except AdapterError:
             pass   # a lost reply is not a lost transaction: the RPC may have forwarded it
         return txid, self._confirm(txid, int(bh["lastValidBlockHeight"]))
+
+    def _phoenix_account(self, addr: str, length: int, kind: str) -> bytes:
+        """The first ``length`` bytes of a Phoenix-owned account of ``kind``, read from Solana
+        through the connection's own RPC rather than from Phoenix's API."""
+        res = self._rpc("getAccountInfo", [addr, {"encoding": "base64", "commitment": "confirmed",
+                                                  "dataSlice": {"offset": 0, "length": length}}]) or {}
+        v = res.get("value") or {}
+        try:
+            data = base64.b64decode((v.get("data") or [""])[0])
+        except (ValueError, TypeError):
+            data = b""
+        if v.get("owner") != PHOENIX_PROGRAM or len(data) < length or data[:8] != account_discriminator(kind):
+            raise AdapterError(f"Solana does not show {short(addr)} as a Phoenix {kind.replace('_', ' ')} "
+                               f"account, so nothing was signed")
+        return data
+
+    def _perp_asset_map(self) -> str:
+        """Phoenix's perp asset map, as its global configuration on Solana names it."""
+        if self._perp_map is None:
+            data = self._phoenix_account(GLOBAL_CONFIG, GLOBAL_CONFIG_PERP_MAP.stop, "global_configuration")
+            self._perp_map = b58encode(data[GLOBAL_CONFIG_PERP_MAP])
+        return self._perp_map
+
+    def _market_on_chain(self, m: Dict, symbol: str) -> None:
+        """The market account the API names must be, on Solana, Phoenix's orderbook for this
+        symbol with the asset id and lot size the API gave: a compromised API cannot point an
+        order at another market."""
+        market, _, asset = market_keys(m, symbol)
+        name = phoenix_symbol(symbol)
+        on_chain = self._chain_markets.get(market)       # what Solana said: read once, compared every call
+        if on_chain is None:
+            data = self._phoenix_account(market, ORDERBOOK_HEADER_LEN, "orderbook")
+            on_chain = (data[40:56].split(b"\0")[0].decode("ascii", "replace"),
+                        int.from_bytes(data[32:36], "little"), int.from_bytes(data[9:10], "little", signed=True))
+            self._chain_markets[market] = on_chain
+        try:
+            said = (name, asset, int(m.get("baseLotsDecimals")))
+        except (TypeError, ValueError):
+            said = None
+        if on_chain != said or str(m.get("symbol", name)) != name:
+            raise AdapterError(f"Phoenix's API and Solana disagree about the {name} market "
+                               f"(symbol, asset id or lot size), so nothing was signed")
 
     def _confirm(self, txid: str, last_valid: int) -> bool:
         for _ in range(CONFIRM_POLLS):
@@ -626,9 +1182,12 @@ class Adapter(BaseAdapter):
         m = self._market(symbol)
         if m.get("marketStatus", "active") != "active":
             raise AdapterError(f"{symbol} is not trading on Phoenix right now ({m.get('marketStatus')})")
-        if self._find(symbol) is not None:
+        subs = self._state()        # raises if the account cannot be read: nothing is built then
+        if self._find(symbol, subs) is not None:
             raise AdapterError(f"there is already a Phoenix position in {phoenix_symbol(symbol)}; "
                                f"close it first so this one is not added to it")
+        existing = {int(sub.get("subaccountIndex") or 0) for sub in subs}
+        busy = {int(sub.get("subaccountIndex") or 0) for sub in subs if _busy(sub)}
         lots = to_lots(qty, m)
         if lots < 1:
             raise NoFillError(f"{qty} is less than one Phoenix lot of {phoenix_symbol(symbol)}")
@@ -646,11 +1205,15 @@ class Adapter(BaseAdapter):
         body = {**self._who(), "symbol": phoenix_symbol(symbol), "side": "bid" if long else "ask",
                 "numBaseLots": lots, "maxPriceInTicks": to_ticks(worst, m, up=not long),
                 "transferAmount": transfer, "tpSl": tpsl}
+        want = {"market": m, "sub": None, "side": BID if long else ASK, "lots": lots,
+                "ticks": body["maxPriceInTicks"], "reduce_only": False, "transfer": transfer,
+                "long": long, "sl": stop, "tp": target, "position_lots": lots,
+                "busy": busy, "existing": existing}
         # no targetLeverage: it adds WithdrawToTargetLeverage, which vet() does not let through;
         # the 10% headroom comes back to the cross account when the position closes
         txid, landed, why = None, False, ""
         try:
-            txid, landed = self._send("/v1/ix/place-isolated-market-order", body, "entry")
+            txid, landed = self._send("/v1/ix/place-isolated-market-order", body, "entry", symbol, want)
         except Refused as e:
             why = f": {e}"
         # The account is what counts, never the reply: a slow account view must not turn a
@@ -686,10 +1249,12 @@ class Adapter(BaseAdapter):
         alone; if that fails too, close the position: it must never stay open unprotected."""
         err = None
         try:
+            want = {"market": self._market(symbol), "sub": f["sub"], "long": long, "sl": stop,
+                    "position_lots": int(abs(float(f["row"]["basePositionLots"])))}
             self._send("/v1/ix/place-stop-loss-order", {
                 **self._who(), "symbol": phoenix_symbol(symbol), "side": "bid" if long else "ask",
                 "traderPdaIndex": 0, "traderSubaccountIndex": f["sub"], "isIsolated": f["sub"] > 0,
-                "stopLossTriggerPrice": stop}, "stop-loss")
+                "stopLossTriggerPrice": stop}, "stop-loss", symbol, want)
         except AdapterError as e:
             err = e
         for i in range(1 if err else STATE_POLLS):
@@ -727,7 +1292,8 @@ class Adapter(BaseAdapter):
                                            f"{phoenix_symbol(symbol)}: no numeric index") from None
                     self._send("/v1/ix/cancel-conditional-order", {
                         **where, "executionDirection": leg["direction"] or "less_than",
-                        "conditionalOrderIndex": index}, "cancel")
+                        "conditionalOrderIndex": index}, "cancel", symbol,
+                        {"market": self._market(symbol), "sub": idx, "cancel_index": index})
                     n += 1
                     continue
                 # one stop-loss leg per direction; a leg that does not say its side gets both
@@ -735,7 +1301,9 @@ class Adapter(BaseAdapter):
                     if d in done:
                         continue
                     try:
-                        self._send("/v1/ix/cancel-stop-loss-order", {**where, "executionDirection": d}, "cancel")
+                        self._send("/v1/ix/cancel-stop-loss-order", {**where, "executionDirection": d}, "cancel",
+                                   symbol, {"market": self._market(symbol), "sub": idx,
+                                            "cancel_direction": LESS if d == "less_than" else GREATER})
                     except Refused:
                         if leg["direction"]:
                             raise
@@ -757,7 +1325,9 @@ class Adapter(BaseAdapter):
         body = {**self._who(), "symbol": phoenix_symbol(symbol), "side": "ask" if long else "bid",
                 "numBaseLots": lots, "maxPriceInTicks": to_ticks(worst, m, up=long),
                 "isReduceOnly": True}
-        txid, landed = self._send("/v1/ix/place-isolated-market-order", body, "close")
+        want = {"market": m, "sub": f["sub"], "side": ASK if long else BID, "lots": lots,
+                "ticks": body["maxPriceInTicks"], "reduce_only": True, "long": long}
+        txid, landed = self._send("/v1/ix/place-isolated-market-order", body, "close", symbol, want)
         if not landed:
             raise AdapterError(f"the close of {phoenix_symbol(symbol)} expired before it reached Solana; "
                                f"the position is still open")
