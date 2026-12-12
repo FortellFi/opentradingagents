@@ -60,6 +60,13 @@ export const famWord = f => String(f || "").replace(/-/g, " ").replace(/\b\w/g, 
 
 export const ARROW = `<svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>`;
 const PLUS = `<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>`;
+// The GitHub mark, drawn filled (no external request). A host that is not GitHub falls back
+// to a generic code glyph, stroked, so the header still reads as "a repository, somewhere".
+const GH_MARK = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 .5C5.37.5 0 5.87 0 12.5c0 5.3 3.44 9.8 8.21 11.39.6.11.82-.26.82-.58 0-.29-.01-1.05-.02-2.06-3.34.73-4.04-1.61-4.04-1.61-.55-1.39-1.34-1.76-1.34-1.76-1.09-.75.08-.73.08-.73 1.2.08 1.84 1.24 1.84 1.24 1.07 1.84 2.81 1.31 3.5 1 .11-.78.42-1.31.76-1.61-2.67-.3-5.47-1.33-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.12-.3-.54-1.52.12-3.17 0 0 1.01-.32 3.3 1.23a11.5 11.5 0 0 1 6 0c2.29-1.55 3.3-1.23 3.3-1.23.66 1.65.24 2.87.12 3.17.77.84 1.24 1.91 1.24 3.22 0 4.61-2.81 5.62-5.49 5.92.43.37.81 1.1.81 2.22 0 1.6-.01 2.9-.01 3.29 0 .32.22.7.83.58A12.01 12.01 0 0 0 24 12.5C24 5.87 18.63.5 12 .5z"/></svg>`;
+const CODE_MARK = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6l-6 6 6 6M16 6l6 6-6 6"/></svg>`;
+export function repoHost(url){
+  try { return new URL(url).hostname.replace(/^www\./, ""); } catch (e){ return "github.com"; }
+}
 const libDate = d => d
   ? new Date(d + "T00:00:00").toLocaleDateString("en-US", {month: "short", day: "numeric", year: "numeric"})
   : "";
@@ -70,14 +77,16 @@ const libStars = n => n.toLocaleString("en-US");
 /** A repository: code somebody else wrote, so the card is text - who, what, why, in what. */
 export function repoCard(i){
   const full = `${i.owner}/${i.name}`;
+  const host = repoHost(i.url);
+  const isGH = /(^|\.)github\.com$/.test(host);
   return `<article class="repocard">
-    <span class="eyebrow">GitHub</span>
-    <h3><span class="repoowner">${esc(i.owner)}/</span>${esc(i.name)}</h3>
+    <div class="repohd"><span class="repomk${isGH ? "" : " repomk-line"}">${isGH ? GH_MARK : CODE_MARK}</span>
+      <h3><span class="repoowner">${esc(i.owner)}/</span>${esc(i.name)}</h3></div>
     <p class="reposays">${esc(i.says || "")}</p>
-    <p class="repowhy">${esc(i.why || "")}</p>
+    <blockquote class="repowhy">${esc(i.why || "")}</blockquote>
     <div class="repometa">${i.stars ? `<span>★ ${libStars(i.stars)}</span>·` : ""}<span>${esc(i.language)}</span>·<span>${esc(i.licence)}</span></div>
     <div class="repofoot">
-      <a href="${esc(i.url)}" target="_blank" rel="noopener noreferrer">Open on github.com ${ARROW}</a>
+      <a href="${esc(i.url)}" target="_blank" rel="noopener noreferrer">Open on ${esc(host)} ${ARROW}</a>
       <button class="addbtn" data-libask="Look at ${esc(full)} and tell me what from it is worth porting into a strategy here."
         title="Hand it to Claude" aria-label="Hand ${esc(full)} to Claude">${PLUS}</button>
     </div></article>`;
@@ -95,10 +104,10 @@ export function libCard(i){
       <h3>${esc(i.name)}</h3><p>${esc(i.says || "")}</p>
       <div class="cardfoot"><span>${esc(foot)}</span>${ARROW}</div></article>`;
   }
-  return `<article class="indcard">
+  return `<article class="indcard" data-libopen="${esc(i.slug)}">
     ${i.image ? `<div class="thumb"><img src="${esc(i.image)}" alt="${esc(i.name)} on a chart" loading="lazy"></div>` : ""}
     <div class="cardin">
-      <div class="meta"><span class="lux"><i></i>${esc(i.by || "LuxAlgo")}</span>·<span>${esc(libDate(i.date))}</span></div>
+      <div class="meta"><span class="lux">${esc(i.by || "LuxAlgo")}</span>·<span>${esc(libDate(i.date))}</span></div>
       <h3>${esc(i.name)}</h3><p>${esc(i.says || "")}</p>
       <div class="cardfoot">
         <button class="lnk" data-libopen="${esc(i.slug)}">View indicator ${ARROW}</button>

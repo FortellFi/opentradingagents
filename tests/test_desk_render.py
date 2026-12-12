@@ -899,7 +899,7 @@ def test_an_indicator_card_credits_and_dates_it(lib_payloads, tmp_path):
     is already a filter above the grid."""
     grid = render_library(lib_payloads["state"], lib_payloads["item"], tmp_path)["grid"]
     assert 'class="indcard"' in grid
-    assert '<span class="lux"><i></i>LuxAlgo</span>' in grid
+    assert '<span class="lux">LuxAlgo</span>' in grid
     assert re.search(r"<span>[A-Z][a-z]{2} \d{1,2}, \d{4}</span>", grid), "no date on the card"
     assert "View indicator" in grid
     assert 'class="addbtn"' in grid           # the one action: hand it to Claude

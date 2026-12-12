@@ -885,7 +885,6 @@ body.cx-open{overflow:hidden}
 .indcard .meta{display:flex;align-items:center;gap:7px;font-size:10.5px;font-weight:600;letter-spacing:.07em;
       text-transform:uppercase;color:var(--ink-3)}
 .indcard .meta .lux{display:inline-flex;align-items:center;gap:5px;color:var(--ink-2)}
-.indcard .meta .lux i{width:13px;height:13px;border-radius:50%;background:var(--claude);display:inline-block;flex:none}
 .indcard h3{font-size:14.5px;margin:0;font-weight:600;letter-spacing:-.01em}
 .indcard p{font-size:12.5px;color:var(--ink-2);line-height:1.45;flex:1;margin:0;
       display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
@@ -907,18 +906,23 @@ body.cx-open{overflow:hidden}
       border-top:1px solid var(--line);font-size:12px;color:var(--ink-3)}
 /* A repo is code someone else wrote, so the card is text: who, what, why, and in what. */
 .repocard{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:16px;
-      display:flex;flex-direction:column;gap:9px;transition:border-color .15s;text-align:left;
+      display:flex;flex-direction:column;gap:10px;transition:border-color .15s;text-align:left;
       font:inherit;color:inherit}
 .repocard:hover{border-color:var(--line-strong)}
-.repocard h3{font-size:16px;letter-spacing:-.015em;margin:0;font-weight:600;overflow-wrap:anywhere}
+.repocard .repohd{display:flex;align-items:center;gap:9px;min-width:0}
+.repocard .repomk{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;
+      flex:none;color:var(--ink-2)}
+.repocard .repomk svg{width:18px;height:18px;flex:none;fill:currentColor;stroke:none}
+.repocard .repomk.repomk-line svg{fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.repocard h3{font-size:15.5px;letter-spacing:-.015em;margin:0;font-weight:600;overflow-wrap:anywhere;min-width:0}
 .repocard h3 .repoowner{font-weight:400;color:var(--ink-3)}
 .repocard .reposays{font-size:12.5px;color:var(--ink-2);line-height:1.5;margin:0;
       display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
-.repocard .repowhy{font-size:12.5px;color:var(--ink);line-height:1.5;margin:0;flex:1;
-      padding-left:10px;border-left:2px solid var(--line-strong)}
-.repocard .repometa{display:flex;align-items:center;gap:7px;font-size:10.5px;font-weight:600;
+.repocard .repowhy{font-size:12.5px;color:var(--ink-2);line-height:1.5;margin:0;flex:1;
+      padding:2px 0 2px 11px;border-left:2px solid var(--accent)}
+.repocard .repometa{display:flex;align-items:center;gap:7px;font-size:10px;font-weight:600;
       letter-spacing:.07em;text-transform:uppercase;color:var(--ink-3);font-family:var(--num)}
-.repocard .repofoot{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:10px;
+.repocard .repofoot{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:12px;
       border-top:1px solid var(--line)}
 .repocard .repofoot a{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:500;
       color:var(--ink);text-decoration:none}
