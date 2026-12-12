@@ -308,8 +308,7 @@ class Adapter(BaseAdapter):
         }
         if target is not None:
             body["takeProfit"] = target
-        if self.ledger != "challenge":
-            body["ledger"] = self.ledger
+        body["ledger"] = self.ledger   # Fortell requires it on every order and never picks one
         res = self._call("POST", "/perps/open", body=body)
 
         # Never decide "nothing filled" from a field name we guessed. Fortell refuses with
@@ -355,7 +354,8 @@ class Adapter(BaseAdapter):
             if o.get("marketId") != mid:
                 continue
             self._call("POST", "/perps/protection", body={
-                "action": "cancel", "kind": o.get("kind"), "marketId": mid, "orderId": o.get("orderId")})
+                "action": "cancel", "kind": o.get("kind"), "marketId": mid, "orderId": o.get("orderId"),
+                "ledger": self.ledger})
             n += 1
         return n
 
@@ -364,7 +364,7 @@ class Adapter(BaseAdapter):
             self.cleanup(symbol)
             return {}
         res = self._call("POST", "/perps/close", body={
-            "marketId": market_id(symbol), "fraction": 1,
+            "marketId": market_id(symbol), "fraction": 1, "ledger": self.ledger,
             "slippageBps": 500, "clientOrderId": _client_id(symbol, "close", time.time() // 60, 0)})
         self.cleanup(symbol)
         return {"order_id": res.get("orderId") or res.get("tradeId"),
