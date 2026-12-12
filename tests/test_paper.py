@@ -52,6 +52,37 @@ def test_readiness_says_exactly_what_is_missing(days, trades, says):
     assert r["ready"] is (days >= 30 and trades >= 20)
 
 
+def test_a_losing_forward_test_is_not_ready_however_long_it_ran():
+    """Enough days and enough trades, but it lost money the whole time -- the one thing this
+    gate exists to stop. "Ready for real money." over a loss is exactly the wrong claim."""
+    r = paper.readiness({"days": 60.0, "trades": 40, "metrics": {"return_pct": -3.2}},
+                        state.DEFAULT_CONFIG)
+    assert r["ready"] is False
+    assert r["says"] == "Not yet - lost 3.2% on paper."
+    assert r["return_pct"] == -3.2 and r["profit_need"] == 0.0
+
+
+def test_a_winning_forward_test_that_cleared_the_other_gates_is_ready():
+    r = paper.readiness({"days": 60.0, "trades": 40, "metrics": {"return_pct": 6.4}},
+                        state.DEFAULT_CONFIG)
+    assert r["ready"] is True and r["says"] == "Ready for real money."
+
+
+def test_break_even_is_not_a_loss_so_it_still_passes():
+    """0.0 means "must not have lost money", not "must have made money": break-even passes."""
+    r = paper.readiness({"days": 60.0, "trades": 40, "metrics": {"return_pct": 0.0}},
+                        state.DEFAULT_CONFIG)
+    assert r["ready"] is True
+
+
+def test_a_loss_and_a_shortfall_are_both_named():
+    r = paper.readiness({"days": 10.0, "trades": 5, "metrics": {"return_pct": -1.5}},
+                        state.DEFAULT_CONFIG)
+    assert r["ready"] is False
+    assert r["says"] == ("Not yet - needs 20 more days and 15 more trades, "
+                         "and lost 1.5% on paper.")
+
+
 # ----------------------------------------------------------------- the track itself
 
 def test_paper_measures_only_what_happened_since_it_started(papered):
