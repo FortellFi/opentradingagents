@@ -68,8 +68,12 @@ DEFAULT_CONFIG = {
         # If nothing fills within max_slippage_pct, try again this many more times with a fresh
         # price (re-checking the setup is still valid each time) before giving up.
         "nofill_retries": 2,
-        "fee_bps": 0.0,  # set e.g. 10 (0.1%) to include exchange fees
-        "slippage_bps": 0.0,  # set e.g. 5 (0.05%) to include slippage
+        # Fee and slippage, per side, in basis points. 0 or unset means the forward (paper)
+        # test charges a realistic default for the venue its prices come from (Fortell ~3.5,
+        # Binance ~10, else 10 bps fee + 5 bps slippage), so a paper return is never the
+        # costless best case. Set a positive number here to pin your own for every run.
+        "fee_bps": 0.0,
+        "slippage_bps": 0.0,
         "intent_ttl_minutes": 15,
         # Seconds between checks that each open position is still open at the exchange (its
         # stop or target may have fired there). Unset = the venue's own pace: 15 s, or 60 s on

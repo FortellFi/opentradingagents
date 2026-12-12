@@ -27,7 +27,7 @@ the available history.
 import time
 from typing import Dict, List, Optional
 
-from . import backtest, deployments, spec, state
+from . import backtest, data, deployments, spec, state
 
 DAY = 86_400.0
 #: A backtest needs a minimum of bars before its numbers mean anything.
@@ -40,8 +40,16 @@ def _candles_for(s: spec.Strategy, strategy: str, symbol: str, cfg: Dict) -> Lis
     stock or a venue-only market to Binance, which answered 400 for every paper row of it.
     Comes from the dashboard's shared candle cache, so a page that polls paper rows does not
     fetch the same history again from a rate-limited venue."""
-    from .dashboard import _entry_for, _load_candles, strategy_source  # lazy: dashboard imports paper
-    return _load_candles(strategy_source(s, cfg, _entry_for(strategy, symbol)), symbol, s.timeframe)
+    from .dashboard import _load_candles  # lazy: dashboard imports paper
+    return _load_candles(_source_for(s, strategy, symbol, cfg), symbol, s.timeframe)
+
+
+def _source_for(s: spec.Strategy, strategy: str, symbol: str, cfg: Dict) -> str:
+    """Where this strategy's paper prices come from -- the same source the live card reads
+    (an explicit ``data:``, else the venue it trades on, else the config default). It also
+    decides which venue's costs the forward test is charged."""
+    from .dashboard import _entry_for, strategy_source  # lazy: dashboard imports paper
+    return strategy_source(s, cfg, _entry_for(strategy, symbol))
 
 
 def track(strategy: str, symbol: str, cfg: Dict, candles: Optional[List[dict]] = None,
@@ -52,6 +60,10 @@ def track(strategy: str, symbol: str, cfg: Dict, candles: Optional[List[dict]] =
         raise ValueError(f"{strategy} is not running on paper on {symbol.upper()}")
     s = spec.get(strategy)
     ex = cfg["execution"]
+    # Forward tests are never costless: charge the user's pinned fee/slippage when they set one,
+    # otherwise a realistic default for the venue these prices come from. A paper return with no
+    # costs flatters the result (one BTC strategy: +14.9% costless vs -66.6% with real costs).
+    costs = data.resolve_costs(ex, _source_for(s, strategy, symbol, cfg))
     since = d["since"]
     days = (time.time() - since) / DAY
     if candles is None:
@@ -66,10 +78,13 @@ def track(strategy: str, symbol: str, cfg: Dict, candles: Optional[List[dict]] =
     window, warm = candles[start:], candles[max(0, start - s.lookback):start]
     base = {"strategy": strategy, "symbol": symbol.upper(), "since": since,
             "days": round(days, 1), "timeframe": s.timeframe, "complete": complete,
-            "from_ts": window[0]["ts"] if window else None, "warmup_bars": len(warm)}
+            "from_ts": window[0]["ts"] if window else None, "warmup_bars": len(warm),
+            # What the numbers below are after, so the dashboard and user can see the return is
+            # net of costs rather than the best case.
+            "fee_bps": costs["fee_bps"], "slippage_bps": costs["slippage_bps"]}
     res = None
     if window and len(warm) + len(window) >= MIN_BARS:
-        res = backtest.run(s, warm + window, fee_bps=ex["fee_bps"], slippage_bps=ex["slippage_bps"],
+        res = backtest.run(s, warm + window, fee_bps=costs["fee_bps"], slippage_bps=costs["slippage_bps"],
                            oos_fraction=0.0, trade_from_ts=window[0]["ts"])
     # What paper holds right now: its own run's last trade, if the run ended inside it. Not the
     # full-history backtest's open trade, which can have been entered before this started.
