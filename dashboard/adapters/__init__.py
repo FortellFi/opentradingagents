@@ -98,7 +98,12 @@ class BaseAdapter:
              "loss_room_usd": float | None,# what the VENUE closes it at (None = no such line)
              "max_notional_usd": float|None,# the venue's own per-position ceiling, if any
              "days_left": float | None,    # days remaining, for a timed evaluation
-             "active": bool,               # whether it can trade right now
+             "active": bool,
+             # optional, for an evaluation with a goal:
+             "profit_target_usd": float,   # profit that passes it
+             "to_target_usd": float,       # how much of that is still to make
+             "pass_rules": [str],          # the venue's own wording of every pass rule
+             "drawdown_mode": str,         # e.g. "trailing": the loss line follows the peak               # whether it can trade right now
              "currency": str}
         """
         try:

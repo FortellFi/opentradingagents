@@ -605,7 +605,10 @@ function acctCardHTML(a, d){
     ? `You're on the ${isNum(size) ? fmtUsd(size) : esc(a.label || "account")} ${isEval ? "evaluation" : "account"}, with <b>${fmtUsd(room)}</b> of loss room left${isNum(days) ? ` · ${Math.round(days)} day${Math.round(days) === 1 ? "" : "s"} left` : ""}.`.replace(/\s+/g, " ")
     : `This account holds about <b>${isNum(a.equity_usd) ? fmtUsd(a.equity_usd) : "—"}</b>.`;
   const stake = isNum(room) ? `<p class="cxsay${isEval ? " warn" : ""}" style="margin:0 0 11px">${isEval ? "Lose that loss room and the run you paid for ends — real stakes, even though the balance is paper." : "The venue closes this account once that loss room is gone."}</p>` : "";
-  return `<p class="help" style="margin-bottom:${stake ? "6px" : "11px"}">${head}</p>${stake}${leverageNoteHTML(d)}`;
+  const goal = isNum(a.profit_target_usd)
+    ? `<p class="help" style="margin:0 0 11px">Passes at <b>${fmtUsd(a.profit_target_usd)}</b> profit${isNum(a.to_target_usd) ? ` · ${fmtUsd(a.to_target_usd)} still to make` : ""}${a.drawdown_mode === "trailing" ? " · the loss line follows your best balance up" : ""}.${Array.isArray(a.pass_rules) && a.pass_rules.length ? ` Rules: ${a.pass_rules.map(esc).join(" · ")}.` : ""}</p>`
+    : "";
+  return `<p class="help" style="margin-bottom:${stake || goal ? "6px" : "11px"}">${head}</p>${stake}${goal}${leverageNoteHTML(d)}`;
 }
 /* Leverage lives on the connection, not in the hard limits, but it decides how much of the
    chosen per-trade risk a tight stop can actually use (size is capped at free margin ×

@@ -1,3 +1,4 @@
+import time
 """The "Finish setup" step: the limit recommendation, the account hook and the endpoints.
 
 No network: the Fortell account is read from a mocked account block and the generic path
@@ -63,16 +64,38 @@ def test_fortell_account_summary_reads_the_account_block(monkeypatch):
     a = fortell.Adapter({"ledger": "challenge"}, {"api_key": "fk_live_test"})
     monkeypatch.setattr(a, "_account", lambda: {
         "capitalUsd": 100.0, "equityUsd": 94.0, "lossRoomUsd": 6.0,
-        "autoCloseAtMarginPct": 50.0, "daysLeft": 21,
+        "autoCloseAtMarginPct": 50.0,
         "limits": {"maxMarginPerPositionUsd": 100.0, "maxOpenMarginUsd": 200.0}})
+    monkeypatch.setattr(a, "_call", lambda m, path, params=None, body=None: {
+        "challenge": {"endsAt": time.time() + 21 * 86400 + 60},
+        "criteria": {"profit": {"haveUsd": -6.0, "targetUsd": 10}},
+        "levels": {"toTargetUsd": 16.0}, "maxLoss": {"mode": "trailing"},
+        "rules": {"pass": ["Profit target $10", "No single day above 50% of your profit", "14-day window"]},
+    } if path == "/progress" else {})
     s = a.account_summary()
     assert s["capital_usd"] == 100.0 and s["equity_usd"] == 94.0
     assert s["loss_room_usd"] == 6.0
     assert s["max_notional_usd"] == 100.0      # the per-position ceiling the venue imposes
-    assert s["days_left"] == 21
+    assert s["days_left"] == 21                # from challenge.endsAt in /progress
+    assert s["profit_target_usd"] == 10 and s["to_target_usd"] == 16.0
+    assert s["drawdown_mode"] == "trailing" and len(s["pass_rules"]) == 3
     # fed to the recommender it reproduces the worked example
     L = risk.recommend_limits(s)["limits"]
     assert L["max_total_loss_usd"] == pytest.approx(5.5) and L["max_notional_usd"] == 100.0
+
+
+def test_fortell_account_summary_survives_without_progress(monkeypatch):
+    """The goal is a nice-to-have: a failing /progress must not lose the account card."""
+    a = fortell.Adapter({"ledger": "challenge"}, {"api_key": "fk_live_test"})
+    monkeypatch.setattr(a, "_account", lambda: {"capitalUsd": 100.0, "equityUsd": 99.0, "lossRoomUsd": 5.0})
+
+    def boom(*a, **k):
+        raise fortell.AdapterError("Fortell said no (404)")
+
+    monkeypatch.setattr(a, "_call", boom)
+    s = a.account_summary()
+    assert s["equity_usd"] == 99.0 and s["loss_room_usd"] == 5.0
+    assert s["days_left"] is None and s["profit_target_usd"] is None and s["pass_rules"] is None
 
 
 # --------------------------------------------------------------- strategy suggestions
