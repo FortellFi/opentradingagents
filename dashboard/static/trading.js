@@ -246,6 +246,8 @@ export const VENUES = [
    say: "Real money, your own account on Solana. Trades with a key that cannot withdraw."},
   {k: "pacifica", mark: "PF", name: "Pacifica", kind: "pacifica", exchange: "pacifica", testnet: false,
    say: "Real money, your own account on Solana. Trades with an API Agent Key. A Pacifica agent key can also withdraw, so turn on withdrawal 2FA and keep only trading funds in the account."},
+  {k: "imperial", mark: "IM", name: "Imperial", kind: "imperial", exchange: "imperial", testnet: false,
+   say: "Real money, your own Imperial perps account on Solana. Trades with a signer-delegate key that cannot withdraw."},
 ];
 /* A ccxt connection is one of several on an exchange, told apart by exchange, testnet and dex.
    A non-ccxt venue (Fortell, Phoenix) is the only one of its kind, and is saved without an
@@ -266,12 +268,14 @@ export function formHTML(){
   const wallet = !!(v && v.wallet);   // signs with a wallet key: an address plus an API wallet's private key
   const px = v && v.kind === "phoenix";
   const pf = v && v.kind === "pacifica";
+  const imp = v && v.kind === "imperial";
   const keyHelp = v && v.kind === "fortell"
     ? `Fortell gives you one key. <a class="link" href="https://fortell.finance/developers/authentication" target="_blank" rel="noopener">Create it here</a>.`
     : wallet
     ? `Use an <b>API wallet</b>: it can trade but cannot withdraw. <a class="link" href="https://app.hyperliquid${v.testnet ? "-testnet" : ""}.xyz/API" target="_blank" rel="noopener">Create one here</a>, then paste its private key. Never your wallet's own key.`
     : px ? `Never your main wallet's key: it can withdraw, and is refused. Make a separate trading wallet, set it as your account's <a class="link" href="https://docs.phoenix.trade/sdk/accounts#set-position-authority" target="_blank" rel="noopener">position authority</a> (it can trade but not withdraw), and send it a little SOL for fees.`
     : pf ? `Create an <b>API Agent Key</b> at <a class="link" href="https://app.pacifica.fi/apikey" target="_blank" rel="noopener">pacifica.fi</a> and paste its private key; your main wallet's key is refused. Note: a Pacifica agent key can still withdraw, so turn on withdrawal 2FA and keep only trading funds in the account.`
+    : imp ? `Never your main wallet's key: it can withdraw, and is refused. Register a separate <a class="link" href="https://docs.imperial.trade" target="_blank" rel="noopener">signer delegate</a> on your Imperial account (it can trade but not withdraw) and paste its key.`
     : `Make a <b>trade-only</b> key with withdrawals disabled. Type it here, never into the chat.`;
   const row = (id, ff, label, type, auto, ph) => `<div class="cxrow"><label for="${id}">${label}</label><input class="in" id="${id}" data-ff="${ff}" type="${type}"${ph ? ` placeholder="${ph}"` : ""} autocomplete="${auto}" spellcheck="false"></div>`;
   const keys = q("Its keys", keyHelp,
@@ -281,6 +285,7 @@ export function formHTML(){
     : px ? row("ff-key", "api_key", "Wallet address", "text", "off") + row("ff-sec", "secret", "Trading key", "password", "new-password")
       + row("ff-rpc", "password", "Solana RPC (optional)", "password", "off")
     : pf ? row("ff-key", "api_key", "Wallet address", "text", "off") + row("ff-sec", "secret", "Agent key", "password", "new-password")
+    : imp ? row("ff-key", "api_key", "Wallet address", "text", "off") + row("ff-sec", "secret", "Delegate trading key", "password", "new-password")
     : row("ff-key", "api_key", "API key", "password", "off") +
     (v && v.kind === "fortell" ? "" : row("ff-sec", "secret", "Secret", "password", "new-password")),
     say(`Stored in ${esc(tr.keys_stored_in || "a private store")} on this computer. Claude never sees them.`));
@@ -505,7 +510,8 @@ export async function submitConnection(){
     : f.kind === "ccxt" && !wallet && !(x && x.no_secret) && !f.secret.trim() ? "Enter both the API key and the API secret."
     : f.kind === "ccxt" && x && x.needs_password && !f.password ? `${x.name} also needs the passphrase you set for this key.`
     : f.kind === "phoenix" && !(f.api_key.trim() && f.secret.trim()) ? "Enter your wallet address and the trading key."
-    : f.kind === "pacifica" && !(f.api_key.trim() && f.secret.trim()) ? "Enter your wallet address and the API Agent Key." : "";
+    : f.kind === "pacifica" && !(f.api_key.trim() && f.secret.trim()) ? "Enter your wallet address and the API Agent Key."
+    : f.kind === "imperial" && !(f.api_key.trim() && f.secret.trim()) ? "Enter your wallet address and the delegate trading key." : "";
   if (bad){ T.formMsg = {ok: false, text: bad}; paint(); return; }
   const body = {name, max_total_loss_usd: Number(f.floor),
     kind: (x && x.kind) || f.kind, testnet: f.kind === "ccxt" ? !!f.testnet : false, leverage: lev, margin_mode: f.margin_mode, api_key: f.api_key.trim(), secret: f.secret.trim()};

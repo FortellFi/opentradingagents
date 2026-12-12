@@ -38,6 +38,13 @@ NATIVE_EXCHANGES = [{
     "note": "Real money, your own Pacifica account on Solana. Trades with an API Agent Key. "
             "Unlike Phoenix, a Pacifica agent key can also withdraw, so turn on withdrawal 2FA "
             "and keep only trading funds in the account.",
+}, {
+    "id": "imperial", "kind": "imperial", "name": "Imperial",
+    "testnet": False, "fixed_testnet": True, "no_secret": False,
+    "practice": None, "practice_name": None,
+    "stop_orders": True, "needs_password": False,
+    "note": "Real money, your own Imperial perps account on Solana. Trades with a signer-delegate "
+            "key, registered on your account, which can trade but cannot withdraw.",
 }]
 
 
@@ -219,6 +226,9 @@ def build(connection: Dict, secret: Dict[str, str]) -> BaseAdapter:
     if kind == "pacifica":
         from .pacifica import Adapter as PacificaAdapter
         return PacificaAdapter(connection, secret)
+    if kind == "imperial":
+        from .imperial import Adapter as ImperialAdapter
+        return ImperialAdapter(connection, secret)
     if kind == "fake":  # used by the tests only
         from .fake import FakeAdapter
         return FakeAdapter(connection, secret)
