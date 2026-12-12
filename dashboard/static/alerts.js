@@ -85,8 +85,8 @@ export function paintAlerts(){
       const fresh = (it.ts || 0) > AL.shownAgainst;
       return `<button class="alitem${fresh ? " is-new" : ""}" data-al="go" data-goid="${esc(it.id || "")}">
         <span class="aldot ${esc(it.tone || "")}"></span>
-        <span class="albd"><span class="alti">${esc(it.title)}</span>${it.sub ? `<span class="alsub">${esc(it.sub)}</span>` : ""}</span>
-        <span class="altm">${esc(fmtFeedTime(it.ts))}</span></button>`;
+        <span class="altm">${esc(fmtFeedTime(it.ts))}</span>
+        <span class="albd"><span class="alti">${esc(it.title)}</span>${it.sub ? `<span class="alsub">${esc(it.sub)}</span>` : ""}</span></button>`;
     }).join("") : `<div class="alempty"><b>No alerts yet.</b><span>Signals and trades from your active strategies show up here.</span></div>`;
     panel = `<div class="alpanel" role="dialog" aria-label="Alerts">
       <div class="alhd"><b>Alerts</b>${unread ? `<span class="alnew">${unread} new</span>` : ""}

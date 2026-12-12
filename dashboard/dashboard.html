@@ -99,19 +99,21 @@ h1,h2,h3,p{margin:0}
 .allink:hover{color:var(--text)}
 .allink:disabled{opacity:.45;cursor:default}
 .allist{max-height:min(52vh,380px);overflow-y:auto}
-.alitem{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:3px 10px;align-items:start;width:100%;text-align:left;
+.alitem{display:grid;grid-template-columns:auto auto minmax(0,1fr);column-gap:10px;align-items:start;width:100%;text-align:left;
   padding:10px 14px;border-bottom:1px solid var(--line);cursor:pointer}
 .alitem:last-child{border-bottom:0}
 .alitem:hover{background:var(--bg-hover)}
 .alitem.is-new{background:var(--accent-bg)}
 .alitem.is-new:hover{background:var(--bg-hover)}
-.aldot{grid-row:1/3;width:7px;height:7px;margin-top:5px;border-radius:50%;background:var(--text-3)}
+.aldot{width:7px;height:7px;margin-top:6px;border-radius:50%;background:var(--text-3);flex:none}
 .aldot.up{background:var(--up)}
 .aldot.down{background:var(--down)}
 .aldot.warn{background:var(--warn)}
+.altm{min-width:44px;margin-top:1px;font-size:11px;color:var(--text-3);white-space:nowrap;
+  font-family:var(--num);font-variant-numeric:tabular-nums}
+.albd{display:flex;flex-direction:column;gap:2px;min-width:0}
 .alti{font-size:12.5px;color:var(--text);font-weight:500}
-.alsub{grid-column:2;font-size:11.5px;color:var(--text-3);display:block}
-.altm{grid-row:1/3;align-self:start;font-size:11px;color:var(--text-3);white-space:nowrap}
+.alsub{font-size:11.5px;color:var(--text-3)}
 .alempty{padding:28px 16px;text-align:center;display:flex;flex-direction:column;gap:5px}
 .alempty b{font-size:13px}
 .alempty span{font-size:12px;color:var(--text-3)}
