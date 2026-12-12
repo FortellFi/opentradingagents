@@ -190,10 +190,13 @@ export function stepDescribe(){
           : `<p class="dnote">Loading the library…</p>`}
       </div>
     </div>
-    <div class="dcard">
+    <div class="dcard claudecard">
       <div class="dhead"><h2>Claude</h2><span class="dtag">in the chat</span></div>
-      <div class="dbody"><p class="dnote">Waiting for you in the chat. Anything you change
-        here, Claude sees on its next turn - the rules, your profile, what is running.</p></div>
+      <div class="dbody cwait">
+        <span class="cwait-orb" aria-hidden="true"></span>
+        <p class="dnote">Waiting for you in the chat. Anything you change
+          here, Claude sees on its next turn - the rules, your profile, what is running.</p>
+      </div>
     </div>
   </div>`;
 }
