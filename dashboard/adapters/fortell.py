@@ -270,25 +270,48 @@ class Adapter(BaseAdapter):
                 "unrealized_pnl": _num(row, "unrealizedPnlUsd", "pnlUsd", default=0.0)}
 
     def exit_fills(self, symbol: str, side: str, since_ms: int) -> Optional[Dict]:
+        """Fortell's own record of the deals that closed ``side`` since ``since_ms``.
+
+        The reply is ``{"trades": [...]}``, one row per deal (a partial close is its own
+        row). ``exitUsd`` already includes spread and slippage, so the only cost on top of
+        the price move is ``feeUsd`` plus ``fundingUsd``; ``netPnlUsd`` is after both and is
+        what the evaluation counts, so it is passed through as ``pnl``."""
         mid = market_id(symbol)
+        since = int(since_ms / 1000)
         res = self._call("GET", "/perps/positions", {
-            "ledger": self.ledger, "closed": json.dumps({"market": mid, "from": int(since_ms / 1000), "limit": 20})})
-        acct = res.get(self.ledger) or res.get("challenge") or {}
-        rows = [r for r in acct.get("closed") or []
-                if r.get("marketId") == mid and str(r.get("side", side)).lower() == side]
-        if not rows:
+            "ledger": self.ledger, "closed": json.dumps({"market": mid, "from": since, "limit": 20})})
+        rows = res.get("trades")
+        if rows is None:  # older shape: keyed by ledger
+            acct = res.get(self.ledger) or res.get("challenge") or {}
+            rows = acct.get("closed") or []
+        rows = [r for r in rows
+                if r.get("marketId") == mid and str(r.get("side", "")).lower() == side
+                and r.get("state", "closed") == "closed"
+                and (_num(r, "closedAt", default=since) or since) >= since]
+        qty = notional = fee = net = 0.0
+        has_net = bool(rows)
+        for r in rows:
+            px = _num(r, "exitUsd", "exitPriceUsd", "exit")
+            if not px:
+                return None  # a deal without a price: do not invent one
+            q = _num(r, "size", "baseQty", "qty")
+            if q is None:
+                q = _num(r, "lots", default=0.0) * float(self._market(symbol)["lotUsd"]) / px
+            q = abs(q)
+            qty += q
+            notional += q * px
+            fee -= _num(r, "feeUsd", default=0.0) + _num(r, "fundingUsd", default=0.0)
+            n = _num(r, "netPnlUsd")
+            if n is None:
+                has_net = False
+            else:
+                net += n
+        if qty <= 0:
             return None
-        r = rows[0]
-        costs = r.get("costs") or {}
-        fee = -sum(_num(costs, k, default=0.0) for k in ("feeUsd", "spreadUsd", "slippageUsd"))
-        exit_px = _num(r, "exitUsd", "exitPriceUsd", "exit")
-        if exit_px is None:
-            return None
-        qty = _num(r, "baseQty", "qty")
-        if qty is None:
-            lots = _num(r, "lots", default=0.0)
-            qty = lots * float(self._market(symbol)["lotUsd"]) / exit_px if exit_px else 0.0
-        return {"price": exit_px, "qty": abs(qty), "fee": round(fee, 6)}
+        out = {"price": notional / qty, "qty": qty, "fee": round(fee, 6)}
+        if has_net:
+            out["pnl"] = round(net, 6)
+        return out
 
     # ------------------------------------------------------------------ orders
 

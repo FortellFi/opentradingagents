@@ -492,8 +492,10 @@ class Trader:
                                                                        int(pos["opened_at"]) * 1000)
                 except Exception:  # noqa: BLE001
                     fills = None
+                venue_pnl = None
                 if fills:
                     exit_px, fee, estimated = fills["price"], fills.get("fee") or 0.0, False
+                    venue_pnl = fills.get("pnl")  # the venue's own net result, when it reports one
                 else:  # exchange cannot tell us: estimate from the current price
                     try:
                         exit_px = self.adapter(pos["connection"]).price(pos["symbol"])
@@ -506,6 +508,8 @@ class Trader:
                     to_target = abs(exit_px - pos["target"]) if pos.get("target") else float("inf")
                     why = "stop-loss hit at the exchange" if to_stop <= to_target else "target hit at the exchange"
                 pnl = round((exit_px - pos["entry"]) * pos["qty"] * d - fee, 4) if exit_px else None
+                if venue_pnl is not None:
+                    pnl = round(float(venue_pnl), 4)
                 ev = _journal("closed", connection=pos["connection"], strategy=pos["strategy"], symbol=pos["symbol"],
                               side=pos["side"], qty=pos["qty"], entry=pos["entry"], exit=exit_px, pnl=pnl, fee=fee,
                               reason=why, estimated=estimated)

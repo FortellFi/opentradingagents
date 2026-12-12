@@ -169,3 +169,51 @@ def test_every_order_names_its_ledger(monkeypatch):
     paths = [p for p, _ in sent]
     assert "/perps/open" in paths and "/perps/close" in paths and "/perps/protection" in paths
     assert all(b.get("ledger") == "challenge" for _, b in sent)
+def _closed_row(**kw):
+    """The shape /perps/positions?closed= really returns (one deal per row)."""
+    row = {"marketId": "PHOENIX-PERP-ETH", "side": "short", "state": "closed", "final": True,
+           "openedAt": 1000, "closedAt": 1300, "entryUsd": 1454, "exitUsd": 1455.4,
+           "size": 0.068, "lots": "68", "feeUsd": -0.069245, "fundingUsd": 0,
+           "spreadUsd": -0.0272, "netPnlUsd": -0.164445, "closedBy": "stop loss"}
+    row.update(kw)
+    return row
+
+
+def test_exit_fills_reads_the_trades_list_fortell_returns(monkeypatch):
+    """The adapter looked for {ledger: {closed: [...]}}, found nothing in {"trades": [...]}
+    and the engine fell back to an estimate with no fees: -$0.08 for a -$0.16 trade."""
+    a = fortell.Adapter({"ledger": "challenge"}, {"api_key": "fk_live_test"})
+    seen = {}
+
+    def fake_call(method, path, params=None, body=None):
+        seen.update(params or {})
+        return {"trades": [_closed_row()], "more": False, "total": 1}
+
+    monkeypatch.setattr(a, "_call", fake_call)
+    got = a.exit_fills("ETHUSDT", "short", 1000 * 1000)
+    assert seen["ledger"] == "challenge"
+    assert got["price"] == pytest.approx(1455.4) and got["qty"] == pytest.approx(0.068)
+    # spread is already in the exit price; only the fee (and funding) comes on top
+    assert got["fee"] == pytest.approx(0.069245)
+    assert got["pnl"] == pytest.approx(-0.164445)
+    assert a.exit_fills("ETHUSDT", "long", 1000 * 1000) is None
+
+
+def test_exit_fills_add_up_partial_closes_and_skip_older_deals(monkeypatch):
+    a = fortell.Adapter({"ledger": "challenge"}, {"api_key": "fk_live_test"})
+    rows = [_closed_row(size=0.04, exitUsd=1455.0, feeUsd=-0.04, netPnlUsd=-0.08),
+            _closed_row(size=0.028, exitUsd=1456.0, feeUsd=-0.03, fundingUsd=-0.01, netPnlUsd=-0.096),
+            _closed_row(closedAt=500, netPnlUsd=-9.0),            # an earlier trade
+            _closed_row(state="open", netPnlUsd=0.0)]             # the open-at-end row
+    monkeypatch.setattr(a, "_call", lambda *x, **k: {"trades": rows})
+    got = a.exit_fills("ETHUSDT", "short", 1000 * 1000)
+    assert got["qty"] == pytest.approx(0.068)
+    assert got["price"] == pytest.approx((0.04 * 1455.0 + 0.028 * 1456.0) / 0.068)
+    assert got["fee"] == pytest.approx(0.08)
+    assert got["pnl"] == pytest.approx(-0.176)
+
+
+def test_exit_fills_never_invents_a_price(monkeypatch):
+    a = fortell.Adapter({"ledger": "challenge"}, {"api_key": "fk_live_test"})
+    monkeypatch.setattr(a, "_call", lambda *x, **k: {"trades": [_closed_row(exitUsd=None, priceUnavailable=True)]})
+    assert a.exit_fills("ETHUSDT", "short", 1000 * 1000) is None
