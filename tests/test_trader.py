@@ -520,3 +520,28 @@ def test_a_stop_hit_without_a_venue_result_subtracts_the_fee(t):
     t.reconcile()
     closed = [e for e in trader.journal() if e["event"] == "closed"][0]
     assert closed["pnl"] == pytest.approx(-600 * 0.083 - 2.0)
+
+
+def test_reconcile_reads_a_venue_no_faster_than_its_pace(t, monkeypatch):
+    """Every check is a call the venue may meter: a position is re-read only once its
+    connection's pace has passed, and in between the last read is shown."""
+    t.handle_signal(sig(), {"connection": "test", "mode": "auto"}, RISK)
+    reads = {"n": 0}
+    ad = t.adapter("test")
+    real = ad.position
+    monkeypatch.setattr(ad, "position", lambda s: (reads.__setitem__("n", reads["n"] + 1), real(s))[1])
+    monkeypatch.setattr(type(ad), "reconcile_every", 60.0, raising=False)
+    first = t.reconcile()
+    second = t.reconcile()
+    assert reads["n"] == 1
+    assert second[0]["live"] == first[0]["live"] and second[0]["live"] is not None
+    t._checked_at["test"] -= 61          # a minute later it is due again
+    t.reconcile()
+    assert reads["n"] == 2
+
+
+def test_the_users_reconcile_pace_overrides_the_venues(t, monkeypatch):
+    monkeypatch.setattr(type(t.adapter("test")), "reconcile_every", 60.0, raising=False)
+    assert t._reconcile_every("test") == 60.0
+    t.cfg["execution"]["reconcile_seconds"] = 20
+    assert t._reconcile_every("test") == 20.0

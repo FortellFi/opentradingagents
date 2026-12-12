@@ -48,6 +48,10 @@ class ProtectionError(AdapterError):
 class BaseAdapter:
     #: shown in the dashboard
     label = "adapter"
+    #: seconds between checks that an open position is still open (its stop or target may
+    #: have fired). A venue that runs stops on its own server and counts every call against
+    #: a budget can ask for less often; the user's ``execution.reconcile_seconds`` overrides.
+    reconcile_every = 15.0
 
     def __init__(self, connection: Dict, secret: Dict[str, str]):
         self.connection = connection

@@ -58,6 +58,11 @@ def _num(row: Dict, *keys, default=None):
 
 class Adapter(BaseAdapter):
     label = "Fortell"
+    # Stops, targets and the auto-close run on Fortell's server, so a position needs no
+    # 15-second watch from here; every read counts against the key's daily budget (6,000
+    # calls a day on evaluations), and a 15-second check alone would spend ~5,800 of it.
+    reconcile_every = 60.0
+    ACCOUNT_TTL = 5.0  # one /perps/positions read serves every position checked in a round
 
     def __init__(self, connection: Dict, secret: Dict[str, str]):
         super().__init__(connection, secret)
@@ -72,6 +77,8 @@ class Adapter(BaseAdapter):
                                "wallet, so they cannot be traded automatically. Use the evaluation.")
         self._markets: Dict[str, Dict] = {}
         self._markets_at = 0.0
+        self._account_cache: Optional[Dict] = None
+        self._account_at = 0.0
 
     # ------------------------------------------------------------------ transport
 
@@ -84,6 +91,8 @@ class Adapter(BaseAdapter):
         if until:
             raise AdapterError(f"Fortell has rate-limited this key until {ratelimit.until_text(until)}; "
                                f"not calling it until then")
+        if method != "GET":  # an order moved the account: the next read must be fresh
+            self._account_cache = None
         url = f"{BASE}{path}"
         if params:
             url += "?" + urllib.parse.urlencode({k: v for k, v in params.items() if v is not None}, doseq=True)
@@ -143,10 +152,13 @@ class Adapter(BaseAdapter):
 
     def _account(self) -> Dict:
         """The ledger's account block from /perps/positions (equity, margin room, open positions)."""
+        if self._account_cache is not None and time.time() - self._account_at <= self.ACCOUNT_TTL:
+            return self._account_cache
         res = self._call("GET", "/perps/positions", {"ledger": self.ledger})
         acct = res.get(self.ledger) or res.get("challenge") or res.get("funded") or {}
         if not acct:
             raise AdapterError(f"no Fortell {self.ledger} account on this key")
+        self._account_cache, self._account_at = acct, time.time()
         return acct
 
     # ------------------------------------------------------------------ account
