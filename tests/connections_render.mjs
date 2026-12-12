@@ -39,7 +39,8 @@ const tradesHere = () => false;
 
 const VENUES = JSON.parse(/VENUES = (\[[\s\S]*?\n\];)/.exec(src)[1].slice(0, -1)
   .replace(/(\w+):/g, '"$1":').replace(/,(\s*[\]}])/g, "$1"));
-const venueOf = c => VENUES.find(v => v.exchange === (c.exchange || c.adapter) && v.testnet === !!c.testnet && (v.dex || "") === (c.dex || ""));
+// lifted from the source so the test and the app can never drift on how a connection is matched to a venue
+const venueOf = new Function("VENUES", "return " + /venueOf = (c => .*);/.exec(src)[1])(VENUES);
 const evalSrc = /const isEvaluation[^\n]*\nconst EVAL_TAG = `[^`]*`;/.exec(src)[0];
 const {connRowHTML, connectionsHTML, canDoHTML, brokerRowHTML} = new Function(
   "esc", "isNum", "fmtUsd", "fmtDay", "tsMs", "exName", "isLive", "T", "venueOf", "VENUES", "tradesHere",
@@ -85,6 +86,24 @@ for (const c of [paper, evalSaved]){
 ok(brokerRowHTML(VENUES.find(v => v.k === "fortell-eval"), [], tr).includes("Evaluation"),
    "the Fortell row in the list says Evaluation before it is connected");
 ok(connCardHTML(local, tr).includes("LIVE"), "a local adapter counts as real money");
+
+/* A non-ccxt venue is saved without an exchange, so it must still be matched to its own row
+   by kind, not left to show Connect while also appearing as a stray "Connected" line. */
+const pxSaved = {name: "phoenix", exchange: null, kind: "phoenix", testnet: false, leverage: 1};
+ok(venueOf(evalSaved) === VENUES.find(v => v.k === "fortell-eval"),
+   "a saved Fortell connection (no exchange) still maps to the Fortell row");
+ok(venueOf(pxSaved) === VENUES.find(v => v.k === "phoenix"),
+   "a saved Phoenix connection (no exchange) still maps to the Phoenix row");
+for (const [saved, k, label] of [[evalSaved, "fortell-eval", "Fortell"], [pxSaved, "phoenix", "Phoenix"]]){
+  const vrow = VENUES.find(v => v.k === k);
+  ok(!brokerRowHTML(vrow, [saved], tr).includes("connect-venue"),
+     `${label}, once connected, stops offering Connect even with no exchange saved`);
+  const page = connectionsHTML([saved], tr);
+  ok((page.match(/data-tr="connect-venue"/g) || []).length === VENUES.length - 1,
+     `a connected ${label} removes exactly its own Connect and no other`);
+  ok((page.match(new RegExp(`<b>${saved.name}</b>`, "g")) || []).length === 1,
+     `a connected ${label} shows as one row, not duplicated at the bottom`);
+}
 
 /* the floor is the one limit nobody should leave unset, so its absence has to show */
 ok(connCardHTML(real, tr).includes("$50"), "the loss floor is on the row");
