@@ -111,3 +111,26 @@ def test_no_position_after_the_call_is_a_nofill(monkeypatch):
     _opened(monkeypatch, a, {"ok": True}, None)
     with pytest.raises(fortell.NoFillError):
         a.open("BTCUSDT", "short", 0.0002, 46760.0, None, 1, "isolated")
+
+
+def test_every_order_names_its_ledger(monkeypatch):
+    """Fortell refuses an order without `ledger` ("An order never picks the account for you"),
+    including on the Evaluation. Open, close and the protection cancels all name it."""
+    a = fortell.Adapter({"ledger": "challenge"}, {"api_key": "fk_live_test"})
+    sent = []
+
+    def fake_call(method, path, params=None, body=None):
+        if method == "POST":
+            sent.append((path, dict(body or {})))
+        if path == "/perps/positions":
+            return {"challenge": {"stopAndTakeOrders": [
+                {"marketId": "PHOENIX-PERP-BTC", "kind": "stop_loss", "orderId": "s1", "status": "active"}]}}
+        return {"ok": True}
+    _opened(monkeypatch, a, {"ok": True},
+            {"side": "short", "qty": 0.0002, "entry": 46668.0, "liquidation": None, "unrealized_pnl": 0.0})
+    monkeypatch.setattr(a, "_call", fake_call)
+    a.open("BTCUSDT", "short", 0.0002, 46760.0, None, 1, "isolated")
+    a.close("BTCUSDT")
+    paths = [p for p, _ in sent]
+    assert "/perps/open" in paths and "/perps/close" in paths and "/perps/protection" in paths
+    assert all(b.get("ledger") == "challenge" for _, b in sent)
