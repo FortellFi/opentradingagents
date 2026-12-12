@@ -53,9 +53,18 @@ DEFAULT_CONFIG = {
         # Entries are limit orders that only fill within this % of the current price (the rest is
         # cancelled), so a thin or jumpy order book can never give a terrible fill.
         "max_slippage_pct": 0.2,
-        # Skip an entry if, by the time it is placed (e.g. after your approval), price has
-        # moved more than this fraction of the stop distance away from the signal price.
-        "max_signal_drift": 0.5,
+        # Polled venues (Fortell etc.) deliver 1m signals late, so by the time an entry is placed
+        # (e.g. after your approval) price has moved. We do NOT drop the trade: we re-size at the
+        # current price so the risk stays within your per-trade limit, then place it. The size is
+        # never raised above what was sized / approved (an adverse move may only shrink it).
+        # Two bounds, measured in fractions of the original stop distance, decide when to refuse:
+        # how far price may move TOWARD the stop (adverse) before the setup is too far gone to enter,
+        "max_adverse_drift": 0.5,
+        # and how far it may run OUR WAY (favourable) before entering now would be chasing.
+        "max_favourable_drift": 1.0,
+        # If nothing fills within max_slippage_pct, try again this many more times with a fresh
+        # price (re-checking the setup is still valid each time) before giving up.
+        "nofill_retries": 2,
         "fee_bps": 0.0,  # set e.g. 10 (0.1%) to include exchange fees
         "slippage_bps": 0.0,  # set e.g. 5 (0.05%) to include slippage
         "intent_ttl_minutes": 15,
