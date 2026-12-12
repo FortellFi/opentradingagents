@@ -170,7 +170,7 @@ export function alertOnce(key, title, body, tag, id){
 export function testAlert(){
   const ds = desktopState();
   let sent = false;
-  if (ds === "on") sent = showNote("Test alert · opentradingagents", "Desktop alerts are working.\nA real one looks like: LONG · BTCUSDT", "opentradingagents:test", null);
+  if (ds === "on") sent = showNote("Test alert · Open Trading Agents", "Desktop alerts are working.\nA real one looks like: LONG · BTCUSDT", "opentradingagents:test", null);
   if (AL.sound) chime();
   AL.msg = ds === "on" ? (sent ? "Sent. Nothing appeared? Check your system's notification settings and Do Not Disturb." : "Your browser refused to show the notification.")
     : AL.sound ? "Chime played. Desktop alerts are not on."
