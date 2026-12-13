@@ -953,6 +953,40 @@ def test_describe_is_the_two_column_layout_the_design_has(payloads, tmp_path):
     assert "Waiting for you in the chat" in d
 
 
+def test_the_claude_panel_shows_what_claude_did_recently(payloads, tmp_path):
+    """Step 1's Claude panel is a feed of what Claude actually did, read from the trade
+    journal (source "claude"), newest first and in plain words - not a static placeholder
+    with a decorative orb."""
+    now = int(time.time())
+    payloads["state"]["trading"]["journal"] = [
+        {"at": now - 120, "event": "trade_settings", "source": "claude", "mode": "auto",
+         "strategy": "gap-fade", "symbol": "WLD"},
+        {"at": now - 600, "event": "trade_settings", "source": "claude", "mode": "off",
+         "strategy": "gap-fade", "symbol": "CRV"},
+        {"at": now - 900, "event": "limits_set", "source": "claude",
+         "changed": {"max_total_loss_usd": 6}},
+        {"at": now - 1200, "event": "kill_switch", "source": "claude", "on": True},
+        {"at": now - 1500, "event": "trade_settings", "source": "dashboard", "mode": "auto",
+         "symbol": "ZRXUSDT"},     # the user did this one in the dashboard, not Claude
+    ]
+    d = render(**payloads, tmp_path=tmp_path)["describe"]
+    assert "Switched WLD to auto" in d
+    assert "Stopped watching CRV" in d
+    assert "Set the loss floor to $6" in d
+    assert "Turned the kill switch on" in d
+    assert "cwait-orb" not in d                 # the decorative orb is gone
+    assert "ZRXUSDT" not in d                   # a dashboard action is not Claude's
+
+
+def test_the_claude_panel_waits_quietly_when_claude_has_done_nothing(payloads, tmp_path):
+    payloads["state"]["trading"]["journal"] = []
+    d = render(**payloads, tmp_path=tmp_path)["describe"]
+    assert "Waiting for you in the chat" in d
+    assert "what it changes shows up here" in d
+    assert "sees on its next" in d               # the kept point: Claude reads the page's state
+    assert "cwait-orb" not in d
+
+
 def test_describe_opens_with_the_three_cards_then_the_grid(payloads, tmp_path):
     d = render(**payloads, tmp_path=tmp_path)["describe"]
     assert d.index("steps3") < d.index('class="g2"')

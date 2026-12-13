@@ -162,6 +162,55 @@ export function heroHTML(){
     <div class="prompts">${PROMPTS.map(t => `<button class="prompt" data-libask="${esc(t)}">${esc(t)}</button>`).join("")}</div>
   </div>`;
 }
+/* ── step 1's Claude panel: what Claude actually did recently ──
+   Read from the trade journal (trades.jsonl) in the trading snapshot the page already holds,
+   filtered to the entries Claude made (source "claude"). No new polling and no venue calls:
+   it redraws from the same snapshot, so an action Claude takes shows up on the next state
+   push. Only events that record who made them appear here; today that is trade_settings
+   (activate / ask-first / off), the kill switch, and limit changes. */
+export const CLAUDE_ACTIONS = 7;
+const LIMIT_WORDS = {max_total_loss_usd: "loss floor", max_position_usd: "position cap",
+                     max_leverage: "max leverage", max_open_positions: "open-position cap",
+                     max_daily_loss_usd: "daily loss floor"};
+function limitPhrase(k, v){
+  const w = LIMIT_WORDS[k] || String(k).replace(/_usd$/, "").replace(/_/g, " ");
+  const val = /_usd$/.test(k) && isNum(v) ? fmtUsd(v, Number.isInteger(v) ? 0 : 2) : esc(String(v));
+  return `Set the ${w} to ${val}`;
+}
+/** One plain-words line for a journal entry Claude made. The strategy, where there is one,
+    rides along as a quiet tag; the symbol is in the sentence itself. */
+export function claudeLine(e){
+  const sym = e.symbol ? ` ${esc(e.symbol)}` : "";
+  const strat = e.strategy ? ` <span class="ca-s">${esc(e.strategy)}</span>` : "";
+  if (e.event === "trade_settings"){
+    const verb = e.mode === "auto" ? `Switched${sym} to auto`
+      : e.mode === "ask" ? `Set${sym} to ask-first`
+      : `Stopped watching${sym}`;
+    return verb + strat;
+  }
+  if (e.event === "kill_switch")
+    return e.on ? "Turned the kill switch on - stopped everything" : "Turned the kill switch off";
+  if (e.event === "limits_set"){
+    const parts = Object.entries(e.changed || {}).map(([k, v]) => limitPhrase(k, v));
+    return parts.length ? parts.join("; ") : "Set the hard limits";
+  }
+  return esc(String(e.event || "Made a change").replace(/_/g, " ")) + sym + strat;
+}
+export function claudePanel(){
+  const journal = (S.data && S.data.trading && S.data.trading.journal) || [];
+  const acts = journal.filter(e => e && e.source === "claude").slice(0, CLAUDE_ACTIONS);
+  // kept from before: the point that Claude reads the page's state on its next turn
+  const note = `<p class="dnote ca-note">Anything you change here, Claude sees on its next
+    turn - the rules, your profile, what is running.</p>`;
+  if (!acts.length)
+    return `<div class="dbody cwait">
+      <p class="dnote">Waiting for you in the chat. Nothing yet - ask Claude to set something
+        up, and what it changes shows up here.</p>${note}</div>`;
+  const rows = acts.map(e => `<li class="ca-row">
+    <span class="ca-when">${esc(ago((e.at || 0) * 1000))}</span>
+    <span class="ca-what">${claudeLine(e)}</span></li>`).join("");
+  return `<div class="dbody ca-body"><ul class="ca-list">${rows}</ul>${note}</div>`;
+}
 export function stepDescribe(){
   const teaser = (D.teaser || []).slice(0, 3);
   const empty = deskEmpty();
@@ -191,12 +240,8 @@ export function stepDescribe(){
       </div>
     </div>
     <div class="dcard claudecard">
-      <div class="dhead"><h2>Claude</h2><span class="dtag">in the chat</span></div>
-      <div class="dbody cwait">
-        <span class="cwait-orb" aria-hidden="true"></span>
-        <p class="dnote">Waiting for you in the chat. Anything you change
-          here, Claude sees on its next turn - the rules, your profile, what is running.</p>
-      </div>
+      <div class="dhead"><h2>Claude</h2><span class="dtag">recent actions</span></div>
+      ${claudePanel()}
     </div>
   </div>`;
 }
