@@ -23,12 +23,10 @@ export const D = {step: 0, stages: null, runs: null, paper: null, deps: null, fl
 /* "Open <strategy>" from the feed, a position or an alert. There is no page per strategy any
    more, so it lands on the step that strategy is on, with its row scrolled to and marked:
    live if it trades real money anywhere, paper if it runs there, otherwise its backtest. */
-/* A strategy's own page: its paper track if it has one (the forward test with every trade),
-   else its latest backtest. Both are real places (#desk/...), so back returns to step 4. */
-function stratHref(strategy, symbol){
-  const paper = (D.paper || []).some(t => t.strategy === strategy && t.symbol === symbol);
-  return paper ? `#desk/2/paper/${encodeURIComponent(strategy)}/${encodeURIComponent(symbol)}`
-               : `#desk/1/bt/${encodeURIComponent(strategy)}`;
+/* A strategy's name always opens the strategy's own page - its rules and backtest - in
+   every step; a row opens that step's own screen (e.g. the paper track). */
+function stratHref(strategy){
+  return `#desk/1/bt/${encodeURIComponent(strategy)}`;
 }
 export function openStrategy(id){
   const at = String(id || "").lastIndexOf(":");
@@ -576,7 +574,8 @@ export function stepPaper(){
     const live = t.also_live_on || [], ready = t.readiness && t.readiness.ready;
     const door = `paper|${esc(t.strategy)}|${esc(t.symbol)}`;
     return `<div class="row2 open" data-row="${esc(t.strategy)}|${esc(t.symbol)}" data-detopen="${door}">
-      <div class="nm"><div class="nmtop"><button class="rowopen" data-detopen="${door}">${esc(t.strategy)}</button>
+      <div class="nm"><div class="nmtop"><button class="rowopen stratlink" data-detopen="bt|${esc(t.strategy)}"
+          title="Open the ${esc(t.strategy)} strategy page">${esc(t.strategy)}<span class="mxgo" aria-hidden="true">→</span></button>
         ${ready ? `<span class="dtag good">ready</span>` : ""}</div>
         <div class="dnote">${esc(t.symbol)} · ${esc(t.timeframe || "")} ·
         ${t.days} day${t.days === 1 ? "" : "s"}${live.length ? ` · also live on ${esc(live.join(", "))}` : ""}${afterCosts(t)}</div>
@@ -645,7 +644,7 @@ export function stepLive(){
       const onNames = new Set(live.map(l => l.venue));
       const avail = cs.filter(c => !onNames.has(c.name));
       return `<div class="mxblock">
-        <div class="mxhead"><a class="mxopen" href="${stratHref(d.strategy, d.symbol)}"
+        <div class="mxhead"><a class="mxopen" href="${stratHref(d.strategy)}"
             title="Open ${esc(d.strategy)} on ${esc(d.symbol)}"><b>${esc(d.strategy)}</b><span class="sym">${esc(d.symbol)}</span><span class="mxgo" aria-hidden="true">→</span></a>
           <span class="mxsum"><em>On ${on}</em> of ${live.length} exchange${live.length === 1 ? "" : "s"}</span></div>
         ${live.map(l => exchangeRow(d, l, cs.find(c => c.name === l.venue), floorSet)).join("")}

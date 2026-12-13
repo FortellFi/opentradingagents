@@ -1190,6 +1190,8 @@ def test_a_row_is_a_door_to_its_detail_page(payloads, tmp_path):
     assert 'data-detopen="bt|a-real-one"' in out["backtest"]
     assert 'data-detopen="paper|a-real-one|BTCUSDT"' in out["paper"]
     assert "rowopen" in out["backtest"] and "rowopen" in out["paper"]
+    # in step 3 the row opens the paper track but the name opens the strategy's own page
+    assert 'class="rowopen stratlink" data-detopen="bt|a-real-one"' in out["paper"]
 
 
 def test_the_backtest_detail_shows_what_the_row_cannot(payloads, details, tmp_path):
