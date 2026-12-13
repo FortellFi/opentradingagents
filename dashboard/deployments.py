@@ -34,6 +34,7 @@ Three different things a user means by "stop", kept distinct because they are:
   stop-loss at the exchange, because nothing is deciding for it any more.
 * **the kill switch** -- close every position now. An emergency stop, not a pause.
 """
+import threading
 import time
 from typing import Dict, List, Optional
 
@@ -250,22 +251,38 @@ def watched() -> List[Dict]:
     return out
 
 
+#: Removing a connection is a read-modify-write across two files (positions, approvals,
+#: deployments). Hold this for the whole of it so a concurrent approve in the same process
+#: cannot slip a freshly placed position in between the held-position check and the save.
+_edit_lock = threading.RLock()
+
+
 def remove_from_entry(strategy: str, symbol: str, venue: str) -> List[Dict]:
     """Take one connection off a strategy's entry. Refused while that connection holds a
     position on this market -- a listed-but-off connection is what keeps a held position's
-    exit reaching the exchange, so it may only be dropped once nothing is open there."""
+    exit reaching the exchange, so it may only be dropped once nothing is open there.
+
+    The held-position check, cancelling any approval still waiting for this connection, and the
+    save are one critical section. Without that, a request approved in the gap would open a
+    position on a connection the entry no longer lists, and its exits would never reach it."""
     from . import trader
     symbol = symbol.upper()
-    held = [p for p in trader.Trader.__new__(trader.Trader).positions().values()
-            if p.get("connection") == venue and p.get("symbol") == symbol]
-    if held:
-        raise ValueError(f"{venue} still holds a position on {symbol}; close it first "
-                         f"(or use the kill switch) before removing the connection")
-    items = load()
-    gone = [d for d in items if d["strategy"] == strategy and d["symbol"] == symbol
-            and d["mode"] == "live" and d["venue"] == venue]
-    if not gone:
-        raise ValueError(f"{strategy} on {symbol} is not set up to trade on {venue}")
-    _save([d for d in items if d not in gone])
-    state.journal("deployment", event_kind="removed", strategy=strategy, symbol=symbol, venue=venue)
+    with _edit_lock:
+        held = [p for p in trader.Trader.__new__(trader.Trader).positions().values()
+                if p.get("connection") == venue and p.get("symbol") == symbol]
+        if held:
+            raise ValueError(f"{venue} still holds a position on {symbol}; close it first "
+                             f"(or use the kill switch) before removing the connection")
+        items = load()
+        gone = [d for d in items if d["strategy"] == strategy and d["symbol"] == symbol
+                and d["mode"] == "live" and d["venue"] == venue]
+        if not gone:
+            raise ValueError(f"{strategy} on {symbol} is not set up to trade on {venue}")
+        # A request still waiting on this exact connection is cancelled as the connection goes,
+        # so approving it afterwards can never open an orphan position.
+        cancelled = trader.expire_pending_for(strategy, symbol, venue,
+                                              reason="the connection was removed before you answered")
+        _save([d for d in items if d not in gone])
+    state.journal("deployment", event_kind="removed", strategy=strategy, symbol=symbol,
+                  venue=venue, cancelled_approvals=cancelled)
     return gone

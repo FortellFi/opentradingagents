@@ -147,6 +147,57 @@ def test_ask_on_two_connections_makes_two_separate_approvals():
     assert {x["id"] for x in t.approvals()} == {aA["id"], aB["id"]}
 
 
+# ----------------------------------- the orphaned-position guard (remove / off vs approve)
+
+def _ask_with_deployment():
+    """A trader with one fake connection and a live ask-mode deployment for it, and a pending
+    approval raised through that deployment (so the approval is deployment-managed)."""
+    fake.reset(balance=10_000, prices={"BTCUSDT": 60_000.0})
+    deployments._save([
+        {"strategy": "s1", "symbol": "BTCUSDT", "mode": "live", "venue": "test",
+         "approval": "ask", "account": None, "since": 1},
+    ])
+    t = trader.Trader(state.load_config())
+    t.add_connection("test", {"kind": "fake", "testnet": True}, {"api_key": "k"})
+    a = t.handle_signal(sig(), {"connection": "test", "mode": "ask"}, RISK)
+    assert a["status"] == "pending" and a.get("managed")
+    return t, a
+
+
+def test_removing_a_connection_cancels_a_pending_approval_for_it():
+    """A request waiting on a connection is cancelled as the connection is removed, so it can
+    never be approved onto a connection the entry no longer lists."""
+    t, a = _ask_with_deployment()
+    gone = deployments.remove_from_entry("s1", "BTCUSDT", "test")
+    assert gone and gone[0]["venue"] == "test"
+    after = {x["id"]: x for x in t.approvals(pending_only=False)}[a["id"]]
+    assert after["status"] == "expired"               # cancelled, not left pending
+    assert t.approvals() == [] and fake.BOOK["orders"] == []
+
+
+def test_approving_after_the_connection_is_removed_places_nothing():
+    """Approve a request after its connection was removed, and nothing is opened -- there is no
+    connection left for the position's exits to reach."""
+    t, a = _ask_with_deployment()
+    deployments.remove_from_entry("s1", "BTCUSDT", "test")
+    with pytest.raises(trader.TradeError):
+        t.decide(a["id"], True)                       # the request is gone with the connection
+    assert fake.BOOK["orders"] == [] and t.positions() == {}
+
+
+def test_approving_after_the_connection_is_switched_off_places_nothing():
+    """Switching the connection off (not removing it) between request and approval also places
+    nothing: decide re-checks the entry still trades there on ask/auto and refuses otherwise."""
+    t, a = _ask_with_deployment()
+    deployments._save([
+        {"strategy": "s1", "symbol": "BTCUSDT", "mode": "live", "venue": "test",
+         "approval": "off", "account": None, "since": 1},
+    ])
+    ev = t.decide(a["id"], True)
+    assert ev["status"] == "skipped"
+    assert fake.BOOK["orders"] == [] and t.positions() == {}
+
+
 # ----------------------------------------------------------------- CLI
 
 def _run_cli(argv, capsys):
