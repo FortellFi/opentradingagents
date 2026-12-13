@@ -222,23 +222,50 @@ def summary() -> List[Dict]:
 def watched() -> List[Dict]:
     """What the live loop watches, projected from the deployments.
 
-    Every paper deployment is one watched pair. A live deployment on the same pair supplies
-    where and how it trades. This is the shape the loop has always read, so collapsing the
-    active set into deployments changed nothing downstream of here.
+    Every paper deployment is one watched pair. Each live deployment on that pair is one
+    connection the strategy trades on, in its own mode: an entry may trade on several at once,
+    at most one per connection. ``trades`` is the full list (connections switched off are kept
+    on record so a held position's exit still reaches them); ``trade`` is the primary one, kept
+    for older readers -- the first connection still trading, else the first on record.
 
-    ponytail: one venue per pair. Step 4 shows a toggle per exchange and the engine holds one
-    position per pair, so trading one strategy on two venues at once needs the engine to key
-    positions by venue first. The first venue still switched on wins; the rest stay on record.
+    The engine keys positions by ``connection:symbol`` and sizes, checks and approves each
+    connection independently, so one strategy runs on two venues without their trades touching.
     """
     out = []
     for row in summary():
         if not row["paper"]:
             continue
-        live = ([d for d in row["live"] if d.get("approval") != "off"] or row["live"] or [None])[0]
+        trades = [{"connection": d["venue"], "mode": d.get("approval", "off"),
+                   **({"account": d["account"]} if d.get("account") else {}),
+                   **({"ai_filter": d["ai_filter"]} if d.get("ai_filter") else {})}
+                  for d in row["live"] if d.get("venue")]
+        trading = [t for t in trades if t["mode"] != "off"]
+        primary = (trading or trades or [{"connection": None, "mode": "off"}])[0]
         out.append({
             "strategy": row["strategy"], "symbol": row["symbol"],
             "activated_at": row["paper"]["since"],
-            "trade": {"connection": live["venue"] if live else None,
-                      "mode": live.get("approval", "off") if live else "off"},
+            "trade": {"connection": primary.get("connection"), "mode": primary.get("mode", "off")},
+            "trades": trades,
         })
     return out
+
+
+def remove_from_entry(strategy: str, symbol: str, venue: str) -> List[Dict]:
+    """Take one connection off a strategy's entry. Refused while that connection holds a
+    position on this market -- a listed-but-off connection is what keeps a held position's
+    exit reaching the exchange, so it may only be dropped once nothing is open there."""
+    from . import trader
+    symbol = symbol.upper()
+    held = [p for p in trader.Trader.__new__(trader.Trader).positions().values()
+            if p.get("connection") == venue and p.get("symbol") == symbol]
+    if held:
+        raise ValueError(f"{venue} still holds a position on {symbol}; close it first "
+                         f"(or use the kill switch) before removing the connection")
+    items = load()
+    gone = [d for d in items if d["strategy"] == strategy and d["symbol"] == symbol
+            and d["mode"] == "live" and d["venue"] == venue]
+    if not gone:
+        raise ValueError(f"{strategy} on {symbol} is not set up to trade on {venue}")
+    _save([d for d in items if d not in gone])
+    state.journal("deployment", event_kind="removed", strategy=strategy, symbol=symbol, venue=venue)
+    return gone

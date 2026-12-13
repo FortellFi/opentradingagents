@@ -91,10 +91,14 @@ def set_trade_settings(strategy: str, symbol: str, connection: Optional[str], mo
     if not deployments.for_strategy(strategy, symbol):
         raise ValueError(f"{strategy} on {symbol} is not running. Send it to paper first.")
     if mode == "off":
+        # Off for one named connection stops only that one (the rest keep trading); off with
+        # no connection stops every live venue, as before. Either way the venue stays on
+        # record, which is what lets a held position's exit still reach the exchange.
         live = [d for d in deployments.for_strategy(strategy, symbol)
-                if d["mode"] == "live" and d.get("approval") != "off"]
+                if d["mode"] == "live" and d.get("approval") != "off"
+                and (connection is None or d["venue"] == connection)]
         if live:
-            deployments.stop_live(strategy, symbol)
+            deployments.stop_live(strategy, symbol, venue=connection)
     else:
         conns = trader.Trader.__new__(trader.Trader).connections()
         if connection is None:   # keep the venue it already had, or the only one there is
@@ -112,7 +116,8 @@ def set_trade_settings(strategy: str, symbol: str, connection: Optional[str], mo
     trader._journal("trade_settings", strategy=strategy, symbol=symbol, connection=t.get("connection"),
                     mode=t.get("mode"), source=source, testnet=conn.get("testnet"))
     return {"ok": True, "strategy": strategy, "symbol": symbol, "connection": t.get("connection"),
-            "mode": t.get("mode"), "exchange": conn.get("exchange"), "real_money": (not conn.get("testnet")) if conn else None}
+            "mode": t.get("mode"), "trades": (w or {}).get("trades", []),
+            "exchange": conn.get("exchange"), "real_money": (not conn.get("testnet")) if conn else None}
 
 
 # ----------------------------------------------------------------- signal log
@@ -151,17 +156,54 @@ VENUE_SOURCE = {"fortell": "fortell", "binance": "binance", "binanceusdm": "bina
                 "hyperliquid": "hyperliquid", "phoenix": "phoenix"}
 
 
-def venue_source(entry: Optional[Dict]) -> Optional[str]:
-    """The data source of the exchange this strategy is set to trade on, if it has one."""
-    settings = (entry or {}).get("trade") or {}
-    if settings.get("mode", "off") == "off" or not settings.get("connection"):
-        return None
-    conn = state.read_json(trader.CONNECTIONS, {}).get(settings["connection"])
+def _conn_price_source(conn: Optional[Dict]) -> Optional[str]:
+    """The candle source of a connection (dex-aware), or None if the venue has none."""
     if not conn:
         return None
     if conn.get("dex"):   # a Hyperliquid connection that trades one HIP-3 dex, e.g. xyz = tradexyz
         return next((src for src, dex in hyperliquid.DEXES.items() if dex == conn["dex"]), None)
     return VENUE_SOURCE.get(conn.get("kind")) or VENUE_SOURCE.get(conn.get("exchange") or "")
+
+
+def venue_source(entry: Optional[Dict]) -> Optional[str]:
+    """The data source of the primary exchange this strategy is set to trade on, if any. Used
+    for the single-source view (the strategy card, the mismatch warning); routing uses the
+    per-connection ``source_for_conn`` below so each venue trades on its own candles."""
+    settings = (entry or {}).get("trade") or {}
+    if settings.get("mode", "off") == "off" or not settings.get("connection"):
+        return None
+    return _conn_price_source(state.read_json(trader.CONNECTIONS, {}).get(settings["connection"]))
+
+
+def entry_trades(entry: Optional[Dict]) -> List[Dict]:
+    """The connections this entry trades on, as a list, whatever shape it was stored in.
+
+    New entries carry ``trades: [{connection, mode, ...}, ...]``; an older entry carries a
+    single ``trade``, read here as a one-element list so both keep working unchanged."""
+    entry = entry or {}
+    if entry.get("trades") is not None:
+        return [t for t in entry["trades"] if t and t.get("connection")]
+    t = entry.get("trade") or {}
+    return [t] if t.get("connection") else []
+
+
+def source_for_conn(s: "spec.Strategy", name: Optional[str], cfg: Dict) -> str:
+    """Where a connection's candles come from. A strategy that pins ``data:`` keeps that for
+    every connection (the author chose it); otherwise the connection's own venue supplies the
+    prices, falling back to the config default when the venue publishes none."""
+    if s.data:
+        return s.data
+    conn = state.read_json(trader.CONNECTIONS, {}).get(name) if name else None
+    return _conn_price_source(conn) or cfg["data"]["source"]
+
+
+def entry_sources(s: "spec.Strategy", cfg: Dict, entry: Optional[Dict]) -> set:
+    """Every distinct candle source this entry needs watched: one per venue among its
+    connections, or the single default source when nothing is traded yet (pure paper)."""
+    srcs = {source_for_conn(s, t["connection"], cfg) for t in entry_trades(entry)}
+    if not srcs:
+        srcs.add(strategy_source(s, cfg, entry))
+    return srcs
 
 
 def reevaluate(rules: Dict) -> List[Dict]:
@@ -433,6 +475,10 @@ class Live:
         self._poll: Dict[Tuple[str, str, str], Dict] = {}   # pairs whose source has no stream
         self._active_mtime = 0.0
         self._last_tick: Dict[str, float] = {}
+        # Which (connection, strategy, symbol, action) was last dispatched, and on which bar,
+        # so a signal reaches each connection once per bar without depending on the display
+        # signal log (which dedups per market, not per venue).
+        self._dispatched: Dict[Tuple[str, str, str, str], int] = {}
         self.trader = trader.Trader(cfg, publish=self.publish)
         self.live_positions: List[Dict] = []
         self.ccxt_status = {"installing": False, "error": None}
@@ -461,7 +507,10 @@ class Live:
                             "signal": None, "open_trade": None, "pending": None, "last_exit": None}
                 live = {k: v for k, v in item.items() if k not in BACKTEST_FIELDS}  # backtest lives in the Library
                 trade = {"connection": None, "mode": "off", **(a.get("trade") or {})}
-                active.append({**live, "activated_at": a.get("activated_at"), "trade": trade})
+                # The per-connection list is named ``connections`` here, not ``trades``: the
+                # snapshot item strips the backtest ``trades`` field, and the two must not clash.
+                active.append({**live, "activated_at": a.get("activated_at"), "trade": trade,
+                               "connections": a.get("trades") or entry_trades(a)})
             ws = dict(self.ws)
         return {"server_time": int(time.time()), "ws": ws, "active": active,
                 "deployments": deployments.summary(),
@@ -487,7 +536,7 @@ class Live:
                 s = spec.get(a["strategy"])
             except spec.SpecError:
                 continue
-            if s.timeframe != timeframe or strategy_source(s, self.cfg, a) != source:
+            if s.timeframe != timeframe or source not in entry_sources(s, self.cfg, a):
                 continue
             try:
                 item, new_sig = evaluate(s, symbol, candles, self.cfg, source=source)
@@ -503,15 +552,50 @@ class Live:
                 self.items[item["id"]] = item
             if new_sig:
                 self.publish("signal", new_sig)
-                self._dispatch(s, a, new_sig)
+            self._maybe_dispatch(s, a, item, candles, source)
 
     # ---- trading
-    def _dispatch(self, s: spec.Strategy, active_entry: Dict, sig: Dict) -> None:
-        settings = active_entry.get("trade") or {}
-        if settings.get("mode", "off") == "off":
+    def _maybe_dispatch(self, s: spec.Strategy, entry: Dict, item: Dict,
+                        candles: List[dict], source: str) -> None:
+        """A fresh signal computed on ``source``'s candles, routed to the connections that
+        trade on ``source`` -- and only those, so a stop computed on one venue's prices is
+        never placed on another's. Built from the item's own signal (not the shared log) so
+        two venues sharing a candle time each still get it."""
+        if not item.get("fresh_signal") or not candles:
             return
-        v1 = signals.make(s.name, s.version, sig["symbol"], data.timeframe_ms(s.timeframe), s.timeframe,
-                          sig["bar_ts"], sig["action"], sig["price"], sig["stop"], sig["target"], sig["reason"])
+        sd = item.get("signal") or {}
+        if sd.get("action") not in ("long", "short", "flat"):
+            return
+        last = candles[-1]
+        sig = {"strategy": s.name, "symbol": item["symbol"], "bar_ts": last["ts"],
+               "action": sd["action"], "price": last["close"], "stop": sd.get("stop"),
+               "target": sd.get("target"), "reason": sd.get("reason")}
+        self._dispatch(s, entry, sig, source)
+
+    def _dispatch(self, s: spec.Strategy, entry: Dict, sig: Dict, source: str) -> None:
+        """Send one signal to every connection on ``source``, each in its own mode. Each is
+        sized, checked (same hard limits, counted across all connections) and approved by the
+        trader on its own; an exit reaches a connection whatever its mode, including off."""
+        for t in entry_trades(entry):
+            conn = t["connection"]
+            if source_for_conn(s, conn, self.cfg) != source:
+                continue
+            mode = t.get("mode", "off")
+            dk = (conn, s.name, sig["symbol"], sig["action"])
+            with self.lock:
+                if self._dispatched.get(dk) == sig["bar_ts"]:
+                    continue
+                self._dispatched[dk] = sig["bar_ts"]
+            self._run_signal(s, conn, mode, sig)
+
+    def _run_signal(self, s: spec.Strategy, connection: str, mode: str, sig: Dict) -> None:
+        try:
+            v1 = signals.make(s.name, s.version, sig["symbol"], data.timeframe_ms(s.timeframe),
+                              s.timeframe, sig["bar_ts"], sig["action"], sig["price"],
+                              sig["stop"], sig["target"], sig["reason"])
+        except ValueError:
+            return  # not a tradable action
+        settings = {"connection": connection, "mode": mode}
 
         def run():
             try:
@@ -585,7 +669,8 @@ class Live:
                 s = spec.get(a["strategy"])
             except spec.SpecError:
                 continue
-            pairs.add((strategy_source(s, self.cfg, a), a["symbol"], s.timeframe))
+            for src in entry_sources(s, self.cfg, a):
+                pairs.add((src, a["symbol"], s.timeframe))
         ids = {f"{a['strategy']}:{a['symbol']}" for a in act}
         with self.lock:
             for k in list(self.items):
@@ -621,7 +706,8 @@ class Live:
             if it.get("symbol") != symbol or it.get("timeframe") != timeframe:
                 continue
             try:
-                if strategy_source(spec.get(it["strategy"]), self.cfg, _entry_for(it["strategy"], symbol)) == source:
+                if source in entry_sources(spec.get(it["strategy"]), self.cfg,
+                                           _entry_for(it["strategy"], symbol)):
                     out.append(i)
             except spec.SpecError:
                 pass
