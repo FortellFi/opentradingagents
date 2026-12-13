@@ -1148,6 +1148,10 @@ body.fr-open{overflow:hidden}
   text-underline-offset:4px;text-decoration-color:var(--line-2)}
 .tipterm:hover,.tipterm:focus-visible{color:var(--text-2);text-decoration-color:currentColor}
 @media (max-width:900px){.tipterm{position:static;transform:none}}
+.mxopen{display:inline-flex;align-items:baseline;gap:10px;color:inherit;text-decoration:none;border-radius:6px}
+.mxopen .mxgo{opacity:0;transform:translateX(-3px);transition:opacity .15s,transform .15s;color:var(--text-3)}
+.mxopen:hover b,.mxopen:focus-visible b{text-decoration:underline;text-underline-offset:4px;text-decoration-color:var(--line-2)}
+.mxopen:hover .mxgo,.mxopen:focus-visible .mxgo{opacity:1;transform:none}
 </style>
 </head>
 <body data-pane="list">

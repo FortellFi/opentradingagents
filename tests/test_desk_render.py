@@ -551,6 +551,8 @@ def test_step4_shows_one_block_per_strategy_with_a_row_per_exchange(payloads, tm
     # a connection not yet on the entry can be added
     assert "+ Trade it on another exchange" in live
     assert "Binance demo" in live
+    # each strategy's name opens its own page (paper track, else its backtest)
+    assert 'class="mxopen" href="#desk/' in live
 
 
 def test_live_says_the_stop_is_at_the_exchange(payloads, tmp_path):

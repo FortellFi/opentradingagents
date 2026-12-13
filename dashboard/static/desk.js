@@ -23,6 +23,13 @@ export const D = {step: 0, stages: null, runs: null, paper: null, deps: null, fl
 /* "Open <strategy>" from the feed, a position or an alert. There is no page per strategy any
    more, so it lands on the step that strategy is on, with its row scrolled to and marked:
    live if it trades real money anywhere, paper if it runs there, otherwise its backtest. */
+/* A strategy's own page: its paper track if it has one (the forward test with every trade),
+   else its latest backtest. Both are real places (#desk/...), so back returns to step 4. */
+function stratHref(strategy, symbol){
+  const paper = (D.paper || []).some(t => t.strategy === strategy && t.symbol === symbol);
+  return paper ? `#desk/2/paper/${encodeURIComponent(strategy)}/${encodeURIComponent(symbol)}`
+               : `#desk/1/bt/${encodeURIComponent(strategy)}`;
+}
 export function openStrategy(id){
   const at = String(id || "").lastIndexOf(":");
   const strategy = at > 0 ? id.slice(0, at) : String(id || ""), symbol = at > 0 ? id.slice(at + 1) : "";
@@ -638,7 +645,8 @@ export function stepLive(){
       const onNames = new Set(live.map(l => l.venue));
       const avail = cs.filter(c => !onNames.has(c.name));
       return `<div class="mxblock">
-        <div class="mxhead"><b>${esc(d.strategy)}</b><span class="sym">${esc(d.symbol)}</span>
+        <div class="mxhead"><a class="mxopen" href="${stratHref(d.strategy, d.symbol)}"
+            title="Open ${esc(d.strategy)} on ${esc(d.symbol)}"><b>${esc(d.strategy)}</b><span class="sym">${esc(d.symbol)}</span><span class="mxgo" aria-hidden="true">→</span></a>
           <span class="mxsum"><em>On ${on}</em> of ${live.length} exchange${live.length === 1 ? "" : "s"}</span></div>
         ${live.map(l => exchangeRow(d, l, cs.find(c => c.name === l.venue), floorSet)).join("")}
         ${avail.length ? `<details class="mxadd"><summary>+ Trade it on another exchange</summary>
@@ -695,7 +703,7 @@ export function paintDesk(force){
   const live = (D.deps || []).filter(x => (x.trading_on || []).length).length;
   const head = n ? `<div class="hero mini"><div style="flex:1">
       <h1>Your strategies</h1>
-      <p>${n} idea${n === 1 ? "" : "s"} so far · ${live} trading real money</p></div>
+      <p>${n} idea${n === 1 ? "" : "s"} so far · ${live} trading live</p></div>
       <span class="dnote">New idea? Tell Claude in the chat.</span></div>` : "";
   const failed = deskErrorHTML();
   if (failed) return setHTML(el, banner + failed);
