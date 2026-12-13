@@ -105,6 +105,10 @@ MAX_CU_LIMIT = 1_400_000
 MAX_CU_PRICE = 2_000_000           # micro-lamports per unit
 LOOKUP_TABLE_META = 56             # address-lookup-table addresses start here
 CLOSE_SLIPPAGE_BPS = 500           # getting out matters more than the price
+#: How far the order's price limit may sit from an INDEPENDENT mark, on top of the order's own
+#: slippage, to allow for the two price feeds differing. Keeps the price-limit check meaningful
+#: (a limit far from the true market is refused) without refusing honest orders on feed drift.
+MARK_TOLERANCE_BPS = 150
 CONFIRM_POLLS = 120                # 1 s apart
 FILL_POLLS = 45                    # how long to wait for the keeper to fill a request
 STATE_POLLS = 8
@@ -471,7 +475,10 @@ class Adapter(BaseAdapter):
         # counter in its data), so that any associated-token account created for a request's own
         # collateral account is recognised as one this adapter derived, not a foreign owner.
         req_owners = self._request_owners(tx, keys, want)
-        perp_seen = 0
+        mark = self._independent_mark(want["asset"])      # NOT from the API that built this tx
+        counts = {"increase": 0, "decrease": 0}
+        legs_seen: set = set()
+        collateral_total = size_total = 0
         for ix in tx.ix:
             prog = keys[ix["prog"]]
             accts = [(keys[i], signer[i], writable[i]) for i in ix["accts"]]
@@ -485,14 +492,68 @@ class Adapter(BaseAdapter):
             elif prog == ATA_PROGRAM:
                 self._vet_ata(data, accts, req_owners, action)
             elif prog == PERP_PROGRAM:
-                self._vet_perp(data, accts, action, want)
-                perp_seen += 1
+                r = self._vet_perp(data, accts, action, want, mark)
+                if r["name"] == "increase":
+                    counts["increase"] += 1
+                    collateral_total += r["collateral"]
+                    size_total += r["size"]
+                elif r["name"] == "decrease":
+                    counts["decrease"] += 1
+                elif r["name"] == "trigger":
+                    if r["leg"] in legs_seen:
+                        raise AdapterError(f"refused to sign the {action}: it places two {r['leg']} "
+                                           f"triggers. Nothing was sent")
+                    legs_seen.add(r["leg"])
             else:
                 raise AdapterError(f"refused to sign the {action}: it calls program {short(prog)}, "
                                    f"which is not one this adapter allows. Nothing was sent")
-        if perp_seen < 1:
+        # Totals across ALL instructions, so no second order can slip through alongside the first.
+        if action == "entry":
+            if collateral_total > want["collateral_max"]:
+                raise AdapterError(f"refused to sign the entry: its instructions move {collateral_total} "
+                                   f"collateral units in total, more than the {want['collateral_max']} this "
+                                   f"order deposits. Nothing was sent")
+            if size_total > want["size_usd_max"]:
+                raise AdapterError(f"refused to sign the entry: its instructions open "
+                                   f"{from_usd(size_total):g} USD in total, more than the "
+                                   f"{from_usd(want['size_usd_max']):g} this order asked for. Nothing was sent")
+            if counts["increase"] != 1:
+                raise AdapterError(f"refused to sign the entry: it must contain exactly one increase, "
+                                   f"not {counts['increase']}. Nothing was sent")
+        elif action == "close":
+            if counts["decrease"] != 1:
+                raise AdapterError(f"refused to sign the close: it must contain exactly one close, "
+                                   f"not {counts['decrease']}. Nothing was sent")
+        elif action == "stop":
+            if legs_seen != set(want.get("legs") or {}):
+                raise AdapterError(f"refused to sign the stop: it places {sorted(legs_seen) or 'no'} "
+                                   f"triggers, not the {sorted(set(want.get('legs') or {}))} asked for. "
+                                   f"Nothing was sent")
+        if counts["increase"] + counts["decrease"] + len(legs_seen) < 1:
             raise AdapterError(f"refused to sign the {action}: it contains no Jupiter perps "
                                f"instruction. Nothing was sent")
+
+    def _independent_mark(self, asset: str) -> float:
+        """A mark price from a feed that did NOT build this transaction (Jupiter's public chart
+        service), to check the order's price limit against. Fail safe: refuse if it cannot be read."""
+        try:
+            px = float(provider.mark(asset))
+        except Exception:  # noqa: BLE001 - any read failure must fail safe, not pass unchecked
+            px = 0.0
+        if not px > 0:
+            raise AdapterError(f"could not read an independent {asset} price to check the order's "
+                               f"price limit, so nothing was signed")
+        return px
+
+    @staticmethod
+    def _price_in_band(limit_raw: int, ref_price: float, bps: int, buy: bool) -> bool:
+        """Is the order's price limit on the safe side of ``ref_price``? A buy may not pay more
+        than ref+(slippage+tolerance); a sell may not take less than ref-(slippage+tolerance)."""
+        if limit_raw <= 0 or ref_price <= 0:
+            return False
+        frac = (int(bps) + MARK_TOLERANCE_BPS) / 10_000.0
+        limit = from_usd(limit_raw)
+        return limit <= ref_price * (1 + frac) if buy else limit >= ref_price * (1 - frac)
 
     def _vet_compute(self, data: bytes, action: str) -> None:
         if data[:1] == b"\x02" and len(data) == 5 and int.from_bytes(data[1:], "little") <= MAX_CU_LIMIT:
@@ -555,7 +616,7 @@ class Adapter(BaseAdapter):
             raise AdapterError(f"refused to sign the {action}: a token account is created for an "
                                f"account that is not the wallet or this order's position request")
 
-    def _vet_perp(self, data: bytes, accts, action: str, want: Dict) -> None:
+    def _vet_perp(self, data: bytes, accts, action: str, want: Dict, mark: float) -> Dict:
         name = _PERP_IX.get(bytes(data[:8]))
         if name is None:
             raise AdapterError(f"refused to sign the {action}: a Jupiter perps instruction "
@@ -607,12 +668,20 @@ class Adapter(BaseAdapter):
                 raise _bad("is for the wrong side")
             if f["min_out"] is not None:
                 raise _bad("carries an internal swap (jupiterMinimumOut), which this adapter does not allow")
-            if f["collateral"] <= 0 or f["collateral"] > want["collateral_max"]:
+            if f["collateral"] <= 0:
+                raise _bad("moves no collateral")
+            if f["size_usd"] <= 0:
+                raise _bad("opens a position of no size")
+            if f["collateral"] > want["collateral_max"]:
                 raise _bad(f"moves {f['collateral']} collateral units, more than the {want['collateral_max']} "
                            f"this order deposits")
-            if f["size_usd"] <= 0 or f["size_usd"] > want["size_usd_max"]:
+            if f["size_usd"] > want["size_usd_max"]:
                 raise _bad(f"opens a position of {from_usd(f['size_usd']):g} USD, more than the "
                            f"{from_usd(want['size_usd_max']):g} this order asked for")
+            if not self._price_in_band(f["slippage"], mark, want.get("slippage_bps", 0), buy=(side == LONG)):
+                raise _bad(f"has a fill price limit of {from_usd(f['slippage']):g} USD, outside the slippage "
+                           f"band around the {mark:g} USD market price")
+            return {"name": "increase", "collateral": f["collateral"], "size": f["size_usd"]}
         else:
             f = _decode_trigger(data) if name == "trigger" else _decode_decrease(data)
             n = 18 if name == "trigger" else 16
@@ -631,7 +700,8 @@ class Adapter(BaseAdapter):
             pin(5, preq, "position request", must_write=True)
             pin(6, ata(preq, recv_mint), "position-request token account", must_write=True)
             pin(7, cust, f"{asset} custody")
-            tail = 8
+            # The close side is a sell for a long position and a buy for a short position.
+            buy = (side == SHORT)
             if name == "trigger":
                 self._pin_readonly(accts, 8, "doves price account", _bad)
                 self._pin_readonly(accts, 9, "pythnet price account", _bad)
@@ -640,18 +710,29 @@ class Adapter(BaseAdapter):
                 tail = 13
                 if f["request_type"] != TRIGGER:
                     raise _bad("is not a trigger (stop/target) request")
-                self._check_trigger(f, want, side, _bad)
-            else:
-                pin(8, coll_cust, "collateral custody")
-                pin(9, recv_mint, "desired mint")
-                tail = 11
-                if f["entire"] is not True:
-                    raise _bad("does not close the whole position")
+                leg = self._check_trigger(f, want, side, _bad)
+                if f["slippage"] is not None and not self._price_in_band(
+                        f["slippage"], from_usd(f["trigger"]), want.get("slippage_bps", 0), buy=buy):
+                    raise _bad(f"has a fill price limit of {from_usd(f['slippage']):g} USD, outside the "
+                               f"slippage band around its {from_usd(f['trigger']):g} USD trigger")
+                self._pin_tail(accts, tail, _bad)
+                if f["min_out"] is not None:
+                    raise _bad("carries an internal swap (jupiterMinimumOut), which this adapter does not allow")
+                return {"name": "trigger", "leg": leg}
+            pin(8, coll_cust, "collateral custody")
+            pin(9, recv_mint, "desired mint")
+            tail = 11
+            if f["entire"] is not True:
+                raise _bad("does not close the whole position")
+            if not self._price_in_band(f["slippage"], mark, want.get("slippage_bps", 0), buy=buy):
+                raise _bad(f"has a fill price limit of {from_usd(f['slippage']):g} USD, outside the slippage "
+                           f"band around the {mark:g} USD market price")
             self._pin_tail(accts, tail, _bad)
             if f["min_out"] is not None:
                 raise _bad("carries an internal swap (jupiterMinimumOut), which this adapter does not allow")
+            return {"name": "decrease"}
 
-    def _check_trigger(self, f: Dict, want: Dict, side: int, _bad) -> None:
+    def _check_trigger(self, f: Dict, want: Dict, side: int, _bad) -> str:
         if f["entire"] is not True:
             raise _bad("does not cover the whole position")
         trig = f["trigger"]
@@ -667,6 +748,7 @@ class Adapter(BaseAdapter):
                 break
         if matched is None:
             raise _bad(f"triggers at {from_usd(trig):g} USD, not a stop or target this order asked for")
+        return matched
 
     def _pin_tail(self, accts, start: int, _bad) -> None:
         """The fixed program accounts every request instruction ends with. ``start`` is the index
@@ -879,12 +961,13 @@ class Adapter(BaseAdapter):
         legs = {"sl": stop}
         if target is not None:
             legs["tp"] = target
-        want = {"asset": name, "side": side_i, "legs": legs,
+        slip_bps = max(1, round(max_slippage_pct * 100))
+        want = {"asset": name, "side": side_i, "legs": legs, "slippage_bps": slip_bps,
                 "collateral_max": input_amount,
                 "size_usd_max": int((notional_usd * USD * Decimal("1.02")).to_integral_value(ROUND_DOWN))}
         body = {"asset": name, "inputToken": name if long else "USDC",
                 "inputTokenAmount": str(input_amount), "side": side,
-                "leverage": f"{lev:g}", "maxSlippageBps": str(max(1, round(max_slippage_pct * 100))),
+                "leverage": f"{lev:g}", "maxSlippageBps": str(slip_bps),
                 "walletAddress": self.wallet,
                 "tpsl": [{"receiveToken": name if long else "USDC",
                           "triggerPrice": f"{p:g}", "requestType": k}
@@ -942,7 +1025,7 @@ class Adapter(BaseAdapter):
         p = self._find(symbol)
         err = None
         if p is not None:
-            want = {"asset": name, "side": side_i, "legs": {"sl": stop}}
+            want = {"asset": name, "side": side_i, "legs": {"sl": stop}, "slippage_bps": CLOSE_SLIPPAGE_BPS}
             body = {"walletAddress": self.wallet, "positionPubkey": p.get("positionPubkey"),
                     "tpsl": [{"receiveToken": name if side_i == LONG else "USDC",
                               "triggerPrice": f"{stop:g}", "requestType": "sl", "entirePosition": True}]}
@@ -992,7 +1075,7 @@ class Adapter(BaseAdapter):
             if resp.get("requireKeeperSignature") or not resp.get("serializedTxBase64"):
                 continue                                  # cannot cancel without a keeper; leave it
             side_i = LONG if str(leg.get("side", "")).lower() == "long" else SHORT
-            want = {"asset": name, "side": side_i, "legs": {}}
+            want = {"asset": name, "side": side_i, "legs": {}, "slippage_bps": CLOSE_SLIPPAGE_BPS}
             try:
                 self._send("stop", resp["serializedTxBase64"], want)
                 n += 1
@@ -1010,7 +1093,7 @@ class Adapter(BaseAdapter):
         long = str(p.get("side", "")).lower() == "long"
         side_i = LONG if long else SHORT
         recv = name if long else "USDC"
-        want = {"asset": name, "side": side_i, "legs": {}}
+        want = {"asset": name, "side": side_i, "legs": {}, "slippage_bps": CLOSE_SLIPPAGE_BPS}
         body = {"positionPubkey": p.get("positionPubkey"), "receiveToken": recv,
                 "entirePosition": True, "maxSlippageBps": str(CLOSE_SLIPPAGE_BPS)}
         resp = self._api("POST", "positions/decrease", body=body)

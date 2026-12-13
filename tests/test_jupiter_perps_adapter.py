@@ -23,6 +23,7 @@ KEY_TEXT = px.b58encode(SEED + PUB)
 STRANGER = px.b58encode(b"\x55" * 32)
 BLOCKHASH = px.b58encode(b"\x09" * 32)
 COUNTER = 777
+MARK = 58.0                                      # the mocked independent SOL mark
 
 SOL_CUST, SOL_MINT, _ = J.ASSETS["SOL"]
 
@@ -38,6 +39,8 @@ class FakeSigner:
 @pytest.fixture(autouse=True)
 def _no_crypto(monkeypatch):
     monkeypatch.setattr(J, "Signer", FakeSigner)
+    monkeypatch.setattr(J.provider, "mark",
+                        lambda sym: {"SOL": MARK, "ETH": 1473.0, "BTC": 48000.0}[J.market_symbol(sym)])
 
 
 def make(secret=None):
@@ -59,18 +62,24 @@ def _optb(val):
     return [0] if val is None else [1, 1 if val else 0]
 
 
-def increase_data(size, coll, side, counter=COUNTER, slip=100, min_out=None):
-    return (list(J.IX_INCREASE) + _u64(size) + _u64(coll) + [side] + _u64(slip)
+def increase_data(size, coll, side, counter=COUNTER, limit=None, min_out=None):
+    if limit is None:                            # a price limit within the slippage band
+        limit = MARK * 1.005 if side == J.LONG else MARK * 0.995
+    return (list(J.IX_INCREASE) + _u64(size) + _u64(coll) + [side] + _u64(J.to_usd(limit))
             + _opt(min_out) + _u64(counter))
 
 
-def decrease_data(size, counter=COUNTER, entire=True, min_out=None):
-    return (list(J.IX_DECREASE) + _u64(0) + _u64(size) + _u64(100)
+def decrease_data(size, side, counter=COUNTER, entire=True, limit=None, min_out=None):
+    if limit is None:                            # close a long = sell (low), close a short = buy (high)
+        limit = MARK * 0.995 if side == J.LONG else MARK * 1.005
+    return (list(J.IX_DECREASE) + _u64(0) + _u64(size) + _u64(J.to_usd(limit))
             + _opt(min_out) + _optb(entire) + _u64(counter))
 
 
-def trigger_data(trigger_usd, above, side_entire=True, counter=COUNTER, rtype=J.TRIGGER, min_out=None):
-    return (list(J.IX_DECREASE2) + _u64(0) + _u64(0) + [rtype] + _opt(None) + _opt(min_out)
+def trigger_data(trigger_usd, above, side_entire=True, counter=COUNTER, rtype=J.TRIGGER,
+                 slip=None, min_out=None):
+    slip_raw = None if slip is None else J.to_usd(slip)
+    return (list(J.IX_DECREASE2) + _u64(0) + _u64(0) + [rtype] + _opt(slip_raw) + _opt(min_out)
             + _opt(trigger_usd) + _optb(above) + _optb(side_entire) + _u64(counter))
 
 
@@ -113,9 +122,9 @@ def increase_ix(side=J.LONG, counter=COUNTER, data=None, pos=None,
     return ix(J.PERP_PROGRAM, keys, data or increase_data(size, 100_000_000, side, counter))
 
 
-def want_entry(side=J.LONG, coll_max=100_000_000, legs=None):
-    return {"asset": "SOL", "side": side, "legs": legs or {"sl": 40.0},
-            "collateral_max": coll_max, "size_usd_max": J.to_usd(20)}
+def want_entry(side=J.LONG, coll_max=100_000_000, legs=None, size_max=20):
+    return {"asset": "SOL", "side": side, "legs": legs or {"sl": 40.0}, "slippage_bps": 100,
+            "collateral_max": coll_max, "size_usd_max": J.to_usd(size_max)}
 
 
 def ata_create(owner, mint):
@@ -149,7 +158,7 @@ def test_close_passes():
     a = make()
     instr = [cu_price(), decrease_ix(J.LONG)]
     a._vet(J.Tx(tx_bytes(WALLET, instr)), "close",
-           {"asset": "SOL", "side": J.LONG, "legs": {}})
+           {"asset": "SOL", "side": J.LONG, "legs": {}, "slippage_bps": J.CLOSE_SLIPPAGE_BPS})
 
 
 # ---- the trigger / decrease instruction builders ---------------------------
@@ -186,7 +195,7 @@ def decrease_ix(side, counter=COUNTER, data=None, tamper=None):
         key(J.EVENT_AUTHORITY), key(J.PERP_PROGRAM)]
     if tamper:
         tamper(keys)
-    return ix(J.PERP_PROGRAM, keys, data or decrease_data(J.to_usd(10), counter=counter))
+    return ix(J.PERP_PROGRAM, keys, data or decrease_data(J.to_usd(10), side, counter=counter))
 
 
 # ---- refusals --------------------------------------------------------------
@@ -283,6 +292,70 @@ def test_refuses_trigger_at_wrong_price():
     bad = trigger_ix("sl", J.LONG, data=trigger_data(J.to_usd(999.0), False))
     with pytest.raises(AdapterError, match="stop or target"):
         vet_entry([increase_ix(), bad])
+
+
+# ---- gap 1: caps and counts across the whole transaction -------------------
+
+def test_refuses_two_increases():
+    instr = [increase_ix(counter=1), increase_ix(counter=2)]
+    with pytest.raises(AdapterError, match="exactly one increase"):
+        vet_entry(instr, want_entry(coll_max=300_000_000, size_max=100))
+
+
+def test_refuses_two_stops():
+    instr = [increase_ix(), trigger_ix("sl", J.LONG, counter=1), trigger_ix("sl", J.LONG, counter=2)]
+    with pytest.raises(AdapterError, match="two sl"):
+        vet_entry(instr)
+
+
+def test_refuses_summed_collateral_over_cap():
+    instr = [increase_ix(counter=1, data=increase_data(J.to_usd(5), 60_000_000, J.LONG, counter=1)),
+             increase_ix(counter=2, data=increase_data(J.to_usd(5), 60_000_000, J.LONG, counter=2))]
+    with pytest.raises(AdapterError, match="in total, more than"):
+        vet_entry(instr, want_entry(coll_max=100_000_000, size_max=100))
+
+
+def test_refuses_two_closes():
+    instr = [decrease_ix(J.LONG, counter=1), decrease_ix(J.LONG, counter=2)]
+    with pytest.raises(AdapterError, match="exactly one close"):
+        make()._vet(J.Tx(tx_bytes(WALLET, instr)), "close",
+                    {"asset": "SOL", "side": J.LONG, "legs": {}, "slippage_bps": J.CLOSE_SLIPPAGE_BPS})
+
+
+# ---- gap 2: the price limit, checked against an independent mark ------------
+
+def test_refuses_long_increase_limit_above_band():
+    data = increase_data(J.to_usd(10), 100_000_000, J.LONG, limit=MARK * 1.10)
+    with pytest.raises(AdapterError, match="price limit"):
+        vet_entry([increase_ix(data=data)])
+
+
+def test_refuses_short_increase_limit_below_band():
+    data = increase_data(J.to_usd(10), 100_000_000, J.SHORT, limit=MARK * 0.90)
+    with pytest.raises(AdapterError, match="price limit"):
+        vet_entry([increase_ix(side=J.SHORT, data=data)], want_entry(side=J.SHORT))
+
+
+def test_refuses_close_long_limit_below_band():
+    data = decrease_data(J.to_usd(10), J.LONG, limit=MARK * 0.80)
+    with pytest.raises(AdapterError, match="price limit"):
+        make()._vet(J.Tx(tx_bytes(WALLET, [decrease_ix(J.LONG, data=data)])), "close",
+                    {"asset": "SOL", "side": J.LONG, "legs": {}, "slippage_bps": J.CLOSE_SLIPPAGE_BPS})
+
+
+def test_refuses_trigger_limit_outside_band():
+    # a long-position stop at 40 is a sell; a fill limit of 20 is far below the band
+    bad = trigger_ix("sl", J.LONG, data=trigger_data(J.to_usd(40.0), False, slip=20.0))
+    with pytest.raises(AdapterError, match="price limit"):
+        vet_entry([increase_ix(), bad])
+
+
+def test_refuses_when_mark_unavailable(monkeypatch):
+    def boom(_sym):
+        raise ValueError("feed down")
+    monkeypatch.setattr(J.provider, "mark", boom)
+    with pytest.raises(AdapterError, match="independent"):
+        vet_entry([increase_ix()])
 
 
 # ---- __init__ and plain helpers -------------------------------------------
