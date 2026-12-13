@@ -42,6 +42,10 @@ FAMILY_NAMES = {
     "meta-composition": "Meta",
 }
 _cache: Dict[str, List[Dict]] = {}
+#: slug -> row, built once per kind, so resolving a page's relationships (a concept's
+#: implementing indicators, an indicator's related list) is a dict lookup rather than a
+#: linear scan of 856 rows per neighbour.
+_index: Dict[str, Dict[str, Dict]] = {}
 
 
 def available() -> bool:
@@ -165,18 +169,52 @@ def _kind_of(r: Dict) -> str:
     return "concepts" if "definition" in r or "cluster" in r else "indicators"
 
 
+def _by_slug(kind: str) -> Dict[str, Dict]:
+    if kind not in _index:
+        _index[kind] = {r["slug"]: r for r in load(kind)}
+    return _index[kind]
+
+
+def _node(kind: str, slug: str) -> Dict:
+    """A light reference to another item: enough for the detail page to draw a clickable
+    node and, for an indicator, a thumbnail -- a name, its popularity and its image path, no
+    article text. A slug that no longer resolves keeps its slug as the name, so a stale
+    cross-link still renders rather than vanishing."""
+    r = _by_slug(kind).get(slug)
+    if r is None:
+        return {"slug": slug, "name": slug.replace("-", " "), "kind": kind,
+                "chart_adds": None, "family": None, "image": None}
+    return {"slug": slug, "name": r.get("name") or slug, "kind": kind,
+            "chart_adds": r.get("chartAdds"), "family": r.get("family"),
+            "image": f"/api/library/image?kind={kind}&slug={slug}" if r.get("imageUrl") else None}
+
+
 def get(kind: str, slug: str) -> Dict:
     """One item in full: its card, its article, and its code if there is any.
 
     ``code`` is the Pine source as LuxAlgo published it, licence header included. Claude
     writes a strategy from the *technique* an article describes, which is public method; it
-    does not copy from here, and the header on each file says why."""
+    does not copy from here, and the header on each file says why.
+
+    The detail page is drawn from the data, so ``get`` also resolves an item's relationships
+    into light nodes the page can turn into a clickable map: for an indicator, the concepts
+    it implements and its related indicators; for a concept, the indicators that implement it
+    (with their popularity, so the page can order or size them) and its related concepts."""
     r = next((x for x in load(kind) if x["slug"] == slug), None)
     if r is None:
         raise ValueError(f"no {kind[:-1]} called {slug!r} in the library")
     if kind == "repos":
         return {**_card(r), "related": []}
     out = {**_card(r), "related": r.get("related") or []}
+    if kind == "indicators":
+        # the concepts carry a ``primary`` flag and their own slug, so a node can open them
+        out["concepts"] = [c for c in (r.get("concepts") or []) if isinstance(c, dict)]
+        out["related_items"] = [_node("indicators", s) for s in out["related"]]
+    elif kind == "concepts":
+        out["cluster"] = r.get("cluster")
+        out["tier"] = r.get("tier")
+        out["implemented_by"] = [_node("indicators", s) for s in (r.get("indicators") or [])]
+        out["related_items"] = [_node("concepts", s) for s in out["related"]]
     article = DIR / kind / f"{slug}.md"
     if article.exists():
         out["article"] = article.read_text()

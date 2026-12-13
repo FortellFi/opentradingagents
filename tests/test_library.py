@@ -72,6 +72,40 @@ def test_pine_source_carries_its_licence_so_nobody_copies_it_blind():
     assert share["by"] == "LuxAlgo"
 
 
+def test_an_indicator_resolves_its_concepts_and_related_for_the_map():
+    """The detail page draws a relationship map from the data, so opening an indicator has to
+    carry the concepts it implements (with their slug and the primary flag) and its related
+    indicators resolved to names, not bare slugs a user cannot read."""
+    item = library.get("indicators", "1-2-3-reversal")
+    assert any(c["slug"] == "1-2-3-reversal" and c.get("primary") for c in item["concepts"])
+    assert item["related_items"], "related indicators were not resolved"
+    for n in item["related_items"]:
+        assert n["slug"] and n["name"] and n["name"] != n["slug"]   # a readable name, not the slug
+        assert n["kind"] == "indicators"
+
+
+def test_a_concept_resolves_the_indicators_that_implement_it():
+    """The reverse list: a concept page shows the tools that use it, ordered or sized by how
+    many people use each, so the node needs the name, popularity and the image path."""
+    item = library.get("concepts", "value-area")
+    assert item["cluster"]                      # family -> cluster -> tier breadcrumb
+    assert "tier" in item                       # some concepts have no tier; the key is still there
+    assert item["implemented_by"], "no implementing indicators resolved"
+    first = item["implemented_by"][0]
+    assert first["name"] and first["kind"] == "indicators"
+    assert "chart_adds" in first and "image" in first
+    for n in item["related_items"]:
+        assert n["kind"] == "concepts" and n["name"]
+
+
+def test_a_stale_cross_link_still_renders_rather_than_vanishing():
+    """A related slug that no longer resolves keeps its slug as a readable name instead of
+    dropping the node, so the map never silently loses an edge."""
+    n = library._node("indicators", "no-such-indicator-xyz")
+    assert n["slug"] == "no-such-indicator-xyz"
+    assert n["name"] == "no such indicator xyz" and n["image"] is None
+
+
 def test_images_are_not_in_the_repository():
     """856 screenshots are 50MB that no strategy is ever written from. The card points at a
     fetch-on-view endpoint instead."""
