@@ -551,8 +551,8 @@ def test_step4_shows_one_block_per_strategy_with_a_row_per_exchange(payloads, tm
     # a connection not yet on the entry can be added
     assert "+ Trade it on another exchange" in live
     assert "Binance demo" in live
-    # each strategy's name opens its own page (paper track, else its backtest)
-    assert 'class="mxopen" href="#desk/' in live
+    # each strategy's name opens its own strategy page, the market carried along
+    assert ('class="mxopen" href="#strategy/' + d["strategy"] + "/" + d["symbol"]) in live
 
 
 def test_live_says_the_stop_is_at_the_exchange(payloads, tmp_path):
@@ -1190,8 +1190,9 @@ def test_a_row_is_a_door_to_its_detail_page(payloads, tmp_path):
     assert 'data-detopen="bt|a-real-one"' in out["backtest"]
     assert 'data-detopen="paper|a-real-one|BTCUSDT"' in out["paper"]
     assert "rowopen" in out["backtest"] and "rowopen" in out["paper"]
-    # in step 3 the row opens the paper track but the name opens the strategy's own page
-    assert 'class="rowopen stratlink" data-detopen="bt|a-real-one"' in out["paper"]
+    # in step 3 the row opens the paper track but the name opens the strategy's own page,
+    # carrying the market; the whole row still opens the paper screen
+    assert 'class="rowopen stratlink" href="#strategy/a-real-one/BTCUSDT"' in out["paper"]
 
 
 def test_the_backtest_detail_shows_what_the_row_cannot(payloads, details, tmp_path):
@@ -1330,3 +1331,154 @@ def test_not_ready_asks_in_plain_words_then_goes_anyway_on_yes(tmp_path):
     assert out["calls"][1]["anyway"] is True        # only the yes sends it again
     assert len(out["calls"]) == 3 and "anyway" not in out["calls"][2]   # asking alone sent nothing more
     assert out["thrown"] == "no such venue" and out["dialogAfterPlain"] is None
+
+
+# ── the strategy page ─────────────────────────────────────────────────────────
+# The page is rendered in node against the real /api/strategy payload, the way the Desk's
+# own steps are, so a renamed field breaks the test rather than blanking the panel. It reuses
+# the Library's schematic and glance helpers, so those are inlined too (its private `sico` is
+# renamed to dodge the one name it shares with the strategy module -- separate modules in the
+# browser, one scope in this harness).
+
+STRAT_HARNESS = """
+const document = {querySelector: () => null, addEventListener: () => {}};
+__UTILSRC__
+const scrollTo = () => {};
+const history = {length: 1, back: () => {}};
+const location = {hash: ""};
+const S = {data: __PAGE__, offset: 0};
+__FMTSRC__
+const feedHTML = () => "";
+const askConfirm = () => {};
+const trading = () => (S.data && S.data.trading) || {};
+const conns = () => (S.data && S.data.trading && S.data.trading.connections) || [];
+const positions = () => (S.data && S.data.trading && S.data.trading.positions) || [];
+const getJSON = async () => ({});
+const post = async () => ({});
+const writeHash = () => {};
+const paint = () => {};
+const loadState = async () => {};
+const qs = {get: () => null};
+__TRADING__
+__LIBRARY__
+__DESK__
+__STRATEGY__
+Object.assign(D, __DESK_STATE__);
+Object.assign(STRAT, __STRAT_STATE__);
+const out = {};
+try { out.html = strategyHTML(__STRAT_DATA__); }
+catch (e){ out.html = "THREW: " + e.message; }
+console.log(JSON.stringify(out));
+"""
+
+
+def strat_library_source() -> str:
+    """The Library's pure helpers, without its document listeners. Its private ``sico`` is
+    renamed: it is the one identifier it shares with the strategy module, and in this one
+    script scope two ``const``s of a name collide (the browser keeps the modules apart)."""
+    src = module("library")
+    src = src[:src.index("document.addEventListener")]
+    return src.replace("const sico =", "const _unused_lib_sico =", 1)
+
+
+def strategy_source() -> str:
+    """The strategy page, without the listener that needs a document."""
+    src = module("strategy")
+    return src[:src.index("document.addEventListener")]
+
+
+def render_strategy(strat, deps, paper, state, tmp_path, name="a-real-one", symbol="") -> str:
+    src = (STRAT_HARNESS
+           .replace("__UTILSRC__", module("util"))
+           .replace("__FMTSRC__", fmt_source())
+           .replace("__TRADING__", trading_source())
+           .replace("__LIBRARY__", strat_library_source())
+           .replace("__DESK__", desk_source())
+           .replace("__STRATEGY__", strategy_source())
+           .replace("__PAGE__", json.dumps(state))
+           .replace("__DESK_STATE__", json.dumps({"paper": paper, "deps": deps, "stages": []}))
+           .replace("__STRAT_STATE__", json.dumps({"name": name, "symbol": symbol}))
+           .replace("__STRAT_DATA__", json.dumps(strat)))
+    f = tmp_path / "strat.js"
+    f.write_text(src)
+    r = subprocess.run(["node", str(f)], capture_output=True, text=True)
+    assert r.returncode == 0, f"the strategy page's render crashed:\n{r.stderr}"
+    html = json.loads(r.stdout)["html"]
+    assert not html.startswith("THREW:"), html
+    return html
+
+
+@pytest.fixture
+def strat_info(seeded):
+    """The real /api/strategy payload for the seeded strategy, built the way the endpoint
+    builds it -- a strategy with two recorded runs and a paper deployment."""
+    from dashboard import strategy_page
+    return strategy_page.info("a-real-one")
+
+
+def test_the_strategy_page_renders_with_a_backtest(payloads, strat_info, tmp_path):
+    html = render_strategy(strat_info, payloads["deps"], payloads["paper"],
+                           payloads["state"], tmp_path)
+    assert "a-real-one" in html                              # the hero names it
+    assert "Where it runs" in html
+    assert 'href="#desk/2/paper/a-real-one/BTCUSDT"' in html  # the paper line opens the paper screen
+    assert "Backtest" in html
+    assert 'href="#desk/1/bt/a-real-one/2"' in html          # the latest recorded run, linked
+    assert "passed" in html
+    assert "How it trades" in html
+    assert "Recent activity" in html
+    assert "For agents" in html
+    assert "No backtest saved" not in html                   # it has one
+
+
+def test_the_strategy_page_renders_without_a_backtest(payloads, strategy_factory, tmp_path):
+    """A strategy backtested in bulk outside the dashboard has no recorded run. The page says
+    so plainly and never shows an error."""
+    from dashboard import strategy_page
+    strategy_factory(name="bulk-tested", lookback=50,
+                     body="return {'action': 'hold'}", extra_front="tags: [breakout]\n")
+    info = strategy_page.info("bulk-tested")
+    html = render_strategy(info, [], [], payloads["state"], tmp_path)
+    assert "Could not read it" not in html and "THREW" not in html
+    assert "No backtest saved in the dashboard yet" in html
+    assert "Ask Claude to backtest it" in html
+    assert "Breakout" in html                                # the kind, from its tags
+
+
+def test_the_strategy_page_shows_live_status_per_connection(strat_info, tmp_path):
+    """Where it runs lists each exchange the strategy trades on, with its mode, account label
+    and whether it is in a trade -- the same facts step 4 shows, read-only here. The live
+    venues come from the endpoint's deployments; the live position from the page's state."""
+    strat_info = {**strat_info, "deployments": [
+        {"strategy": "a-real-one", "symbol": "BTCUSDT", "paper": {"since": 0},
+         "live": [{"venue": "Eval 100", "approval": "auto"}], "trading_on": ["Eval 100"],
+         "stage": "live"}]}
+    paper = [{"strategy": "a-real-one", "symbol": "BTCUSDT", "days": 60, "trades": 41,
+              "metrics": {"net_pnl": 640.0, "return_pct": 6.4}}]
+    state = {"trading": {"connections": [
+        {"name": "Eval 100", "kind": "fortell", "exchange": None, "testnet": False,
+         "capital_usd": 100, "account_id": "9XYV", "baseline_equity": 100}],
+        "positions": [{"connection": "Eval 100", "symbol": "BTCUSDT",
+                       "strategy": "a-real-one", "side": "long"}]}}
+    html = render_strategy(strat_info, [], paper, state, tmp_path)
+    assert "Auto" in html and "Evaluation" in html
+    assert "Eval $100 · #9XYV" in html
+    assert "In a trade · long" in html
+    assert "60 days · 41 trades" in html                     # the paper line, after costs
+
+
+def test_a_highlighted_market_is_marked(strat_info, payloads, tmp_path):
+    """#strategy/<name>/<symbol> highlights that one market in Where it runs, and nothing else."""
+    html = render_strategy(strat_info, payloads["deps"], payloads["paper"],
+                           payloads["state"], tmp_path, symbol="BTCUSDT")
+    assert '<div class="wrunrow hl">' in html                 # the named market is marked
+    assert html.count('class="wrunrow hl"') == 1              # only that one
+
+
+def test_every_step_and_detail_title_links_to_the_strategy_page(payloads, details, tmp_path):
+    """The whole point: a strategy's name opens its own page everywhere it appears."""
+    out = render(**payloads, **details, tmp_path=tmp_path)
+    assert 'class="rowopen stratlink" href="#strategy/a-real-one"' in out["backtest"]   # step 2
+    assert 'href="#strategy/a-real-one/BTCUSDT"' in out["paper"]                         # step 3
+    assert 'href="#strategy/a-real-one' in out["bt_detail"]                              # run page title
+    assert 'href="#strategy/a-real-one/BTCUSDT"' in out["paper_detail"]                  # paper title

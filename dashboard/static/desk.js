@@ -23,10 +23,12 @@ export const D = {step: 0, stages: null, runs: null, paper: null, deps: null, fl
 /* "Open <strategy>" from the feed, a position or an alert. There is no page per strategy any
    more, so it lands on the step that strategy is on, with its row scrolled to and marked:
    live if it trades real money anywhere, paper if it runs there, otherwise its backtest. */
-/* A strategy's name always opens the strategy's own page - its rules and backtest - in
-   every step; a row opens that step's own screen (e.g. the paper track). */
-function stratHref(strategy){
-  return `#desk/1/bt/${encodeURIComponent(strategy)}`;
+/* A strategy's name always opens the strategy's own page - its rules, illustration, where it
+   runs, backtest and the full text - in every step; a row opens that step's own screen (e.g.
+   the paper track). The optional symbol highlights one market on that page. */
+export function stratHref(strategy, symbol){
+  return `#strategy/${encodeURIComponent(strategy)}`
+    + (symbol ? `/${encodeURIComponent(symbol)}` : "");
 }
 export function openStrategy(id){
   const at = String(id || "").lastIndexOf(":");
@@ -356,7 +358,8 @@ export function stepBacktest(){
       : pass ? `<button class="dbtn primary" data-topaper="${esc(s.strategy)}">Try it on paper</button>`
       : `<button class="dbtn" disabled>Try it on paper</button>`;
     return `<div class="row2 open" data-row="${esc(s.strategy)}" data-detopen="bt|${esc(s.strategy)}">
-      <div class="nm"><div class="nmtop"><button class="rowopen" data-detopen="bt|${esc(s.strategy)}">${esc(s.strategy)}</button>${tag}</div>
+      <div class="nm"><div class="nmtop"><a class="rowopen stratlink" href="${stratHref(s.strategy)}"
+          title="Open the ${esc(s.strategy)} strategy page">${esc(s.strategy)}<span class="mxgo" aria-hidden="true">→</span></a>${tag}</div>
         <div class="dnote">${testedOn(s)}</div></div>
       <div class="say">${btStats(s)}</div><div class="act">${btn}</div></div>`;
   }).join("");
@@ -574,8 +577,8 @@ export function stepPaper(){
     const live = t.also_live_on || [], ready = t.readiness && t.readiness.ready;
     const door = `paper|${esc(t.strategy)}|${esc(t.symbol)}`;
     return `<div class="row2 open" data-row="${esc(t.strategy)}|${esc(t.symbol)}" data-detopen="${door}">
-      <div class="nm"><div class="nmtop"><button class="rowopen stratlink" data-detopen="bt|${esc(t.strategy)}"
-          title="Open the ${esc(t.strategy)} strategy page">${esc(t.strategy)}<span class="mxgo" aria-hidden="true">→</span></button>
+      <div class="nm"><div class="nmtop"><a class="rowopen stratlink" href="${stratHref(t.strategy, t.symbol)}"
+          title="Open the ${esc(t.strategy)} strategy page">${esc(t.strategy)}<span class="mxgo" aria-hidden="true">→</span></a>
         ${ready ? `<span class="dtag good">ready</span>` : ""}</div>
         <div class="dnote">${esc(t.symbol)} · ${esc(t.timeframe || "")} ·
         ${t.days} day${t.days === 1 ? "" : "s"}${live.length ? ` · also live on ${esc(live.join(", "))}` : ""}${afterCosts(t)}</div>
@@ -644,8 +647,8 @@ export function stepLive(){
       const onNames = new Set(live.map(l => l.venue));
       const avail = cs.filter(c => !onNames.has(c.name));
       return `<div class="mxblock">
-        <div class="mxhead"><a class="mxopen" href="${stratHref(d.strategy)}"
-            title="Open ${esc(d.strategy)} on ${esc(d.symbol)}"><b>${esc(d.strategy)}</b><span class="sym">${esc(d.symbol)}</span><span class="mxgo" aria-hidden="true">→</span></a>
+        <div class="mxhead"><a class="mxopen" href="${stratHref(d.strategy, d.symbol)}"
+            title="Open the ${esc(d.strategy)} strategy page"><b>${esc(d.strategy)}</b><span class="sym">${esc(d.symbol)}</span><span class="mxgo" aria-hidden="true">→</span></a>
           <span class="mxsum"><em>On ${on}</em> of ${live.length} exchange${live.length === 1 ? "" : "s"}</span></div>
         ${live.map(l => exchangeRow(d, l, cs.find(c => c.name === l.venue), floorSet)).join("")}
         ${avail.length ? `<details class="mxadd"><summary>+ Trade it on another exchange</summary>
@@ -731,6 +734,9 @@ export function goStep(step){
 
 /* ── actions ── one door each, and they all go through the same endpoints the CLI uses ── */
 document.addEventListener("click", async e => {
+  // a strategy name is an anchor to #strategy/<name>: let the browser navigate (which pushes
+  // a history entry, so Back returns here) rather than opening the row's own screen under it
+  if (e.target.closest("a[href^='#strategy']")) return;
   const t = e.target.closest("[data-step],[data-topaper],[data-golive],[data-venue],[data-mx],[data-mxadd],[data-deskmsg]"
     + ",[data-detopen],[data-detback],[data-detbt],[data-detfilter]");
   if (!t) return;

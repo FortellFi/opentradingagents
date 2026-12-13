@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from . import (backtest, data, deployments, library, paper, risk, signals, spec,
-               state, trader)
+               state, strategy_page, trader)
 from .providers import hyperliquid
 from .wsclient import WebSocket
 
@@ -1028,6 +1028,15 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(200, {"paper": paper.tracks(self.live.cfg)})
         elif u.path == "/api/paper/detail":
             self._json(200, paper.detail(q["strategy"], q["symbol"], self.live.cfg))
+        elif u.path == "/api/strategy":
+            # The strategy's own page: local files only, never a venue. An unknown name (or a
+            # path-traversal attempt, which is never a discovered strategy) is a 404.
+            try:
+                self._json(200, strategy_page.info(q.get("name", "")))
+            except spec.SpecError as e:
+                self._json(404, {"error": str(e)})
+            except Exception as e:  # noqa: BLE001
+                self._json(400, {"error": str(e)})
         elif u.path == "/api/stages":
             self._json(200, {"stages": deployments.stages(), "steps": list(deployments.STAGES)})
         elif u.path == "/api/runs":

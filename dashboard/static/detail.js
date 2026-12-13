@@ -8,7 +8,7 @@
  */
 import {DASH, esc, fmtPct, isNum, pct1} from "./util.js";
 import {getJSON} from "./app.js";
-import {BT_STATS, D, PAPER_STATS, PRACTICE_USD, RULE_ROWS, afterCosts, statStrip, testedOn} from "./desk.js";
+import {BT_STATS, D, PAPER_STATS, PRACTICE_USD, RULE_ROWS, afterCosts, statStrip, stratHref, testedOn} from "./desk.js";
 import {S, ago, fmtDay, fmtDT, fmtUsd, fmtUsdS} from "./state.js";
 
 /* What is open, and what the server said about it. Kept beside D rather than in it so a
@@ -313,7 +313,8 @@ export function btDetail(r, runs){
   const oosFrom = (r.out_of_sample || {}).from_ts;
   return `${crumb(1, "Step 2 · Backtest")}
   <div class="dethead">
-    <div class="who"><div class="nmtop"><h1>${esc(r.strategy)}</h1>
+    <div class="who"><div class="nmtop"><h1><a class="stratlink" href="${stratHref(r.strategy)}"
+        title="Open the ${esc(r.strategy)} strategy page">${esc(r.strategy)}<span class="mxgo" aria-hidden="true">→</span></a></h1>
       ${pass ? `<span class="dtag good">passed</span>` : `<span class="dtag bad">failed</span>`}
       ${tries > 1 ? `<select class="trypick" data-dettry aria-label="Which try">
           ${runs.slice().sort((a, b) => b.n - a.n).map(x => `<option value="${x.n}" ${x.n === r.n ? "selected" : ""}>try #${x.n} of ${tries} · ${x.verdict === "pass" ? "passed" : "failed"}</option>`).join("")}
@@ -513,7 +514,8 @@ export function paperDetail(t, run){
   const partial = t.complete === false && isNum(t.from_ts);
   return `${crumb(2, "Step 3 · Paper")}
   <div class="dethead">
-    <div class="who"><div class="nmtop"><h1>${esc(t.strategy)}</h1>
+    <div class="who"><div class="nmtop"><h1><a class="stratlink" href="${stratHref(t.strategy, t.symbol)}"
+        title="Open the ${esc(t.strategy)} strategy page">${esc(t.strategy)}<span class="mxgo" aria-hidden="true">→</span></a></h1>
       ${r.ready ? `<span class="dtag good">ready</span>` : ""}
       ${live.length ? `<span class="dtag live">live on ${esc(live.join(", "))}</span>` : ""}
       <span class="dtag paper">on paper · ${esc(String(t.days))} day${t.days === 1 ? "" : "s"}</span></div>

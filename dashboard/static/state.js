@@ -5,6 +5,7 @@ import {paintDesk} from "./desk.js";
 import {applyFlash, paintClock, paintLive} from "./feed.js";
 import {paintLibrary} from "./library.js";
 import {paintProfile} from "./profile.js";
+import {STRAT, paintStrategy} from "./strategy.js";
 import {paintBar, paintConnections, paintSetup, paintTrading, trading} from "./trading.js";
 
 export const qs = new URLSearchParams(location.search);
@@ -111,10 +112,12 @@ export function paint(){
   const TITLES = {desk: "Desk", library: "Library", trading: "Trading",
                   connections: "Connections", profile: "Your profile"};
   const title = $("#pageTitle");
-  if (title) title.textContent = TITLES[S.view] || "Desk";
+  if (title) title.textContent = S.view === "strategy" ? (STRAT.name || "Strategy") : (TITLES[S.view] || "Desk");
   $("#n-library").textContent = "";
   $("#v-desk").hidden = S.view !== "desk";
   if (S.view === "desk") paintDesk();
+  $("#v-strategy").hidden = S.view !== "strategy";
+  if (S.view === "strategy") paintStrategy();
   $("#v-profile").hidden = S.view !== "profile";
   if (S.view === "profile") paintProfile();
   $("#v-library").hidden = S.view !== "library";

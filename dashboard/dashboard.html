@@ -1158,7 +1158,7 @@ body.fr-open{overflow:hidden}
 .mxopen:hover .mxgo,.mxopen:focus-visible .mxgo{opacity:1;transform:none}
 @media (prefers-reduced-motion:reduce){.lc,.indcard,.concard,.libthumb,.lc .th img,.indcard .thumb img,.libthumb .th img{transition:none}
   .lc:hover,.indcard:hover,.concard:hover,.libthumb:hover{transform:none}.lc:hover .th img,.indcard:hover .thumb img,.libthumb:hover .th img{transform:none}}
-.stratlink{display:inline-flex;align-items:baseline;gap:8px}
+.stratlink{display:inline-flex;align-items:baseline;gap:8px;color:inherit;text-decoration:none}
 .stratlink:hover,.stratlink:focus-visible{text-decoration:underline;text-underline-offset:4px;text-decoration-color:var(--line-2)}
 .stratlink .mxgo{opacity:0;transform:translateX(-3px);transition:opacity .15s,transform .15s;color:var(--text-3)}
 .stratlink:hover .mxgo,.stratlink:focus-visible .mxgo{opacity:1;transform:none}
@@ -1176,6 +1176,23 @@ body.fr-open{overflow:hidden}
 @media (prefers-reduced-motion:reduce){.toast{animation:none}}
 .addbtn.copied{color:var(--up);border-color:var(--up)}
 .addbtn.copied svg{stroke:currentColor;fill:none;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+/* The strategy page's "Where it runs" rows: a market, its paper track and each live venue. */
+.wrun{display:flex;flex-direction:column}
+.wrunrow{display:flex;gap:14px;padding:12px 18px;border-top:1px solid var(--line)}
+.wrunrow:first-child{border-top:0}
+.wrunrow.hl{background:var(--accent-bg)}
+.wsym{font-family:var(--num);font-weight:650;font-size:13px;color:var(--ink);min-width:84px;padding-top:2px}
+.wbody{flex:1;display:flex;flex-direction:column;gap:7px;min-width:0}
+.wline{display:flex;align-items:center;gap:10px;color:inherit;text-decoration:none;flex-wrap:wrap}
+a.wline:hover .wsay,a.wline:focus-visible .wsay{text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--line-2)}
+a.wline .mxgo{opacity:0;transform:translateX(-3px);transition:opacity .15s,transform .15s;color:var(--text-3)}
+a.wline:hover .mxgo,a.wline:focus-visible .mxgo{opacity:1;transform:none}
+.wtag{font-size:10px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;padding:2px 8px;border-radius:999px;border:1px solid var(--line);color:var(--ink-3);white-space:nowrap}
+.wtag.paper{color:var(--accent);border-color:var(--accent)}
+.wtag.mode-auto{color:var(--up);border-color:var(--up)}
+.wtag.mode-ask{color:var(--ink-2)}
+.wtag.off,.wtag.mode-off{color:var(--ink-3)}
+.wsay{font-size:12.5px;color:var(--ink-2);display:inline-flex;align-items:center;gap:7px;flex-wrap:wrap}
 </style>
 </head>
 <body data-pane="list">
@@ -1229,6 +1246,10 @@ body.fr-open{overflow:hidden}
 
 <main class="shell" id="v-desk">
   <section class="col" id="desk" aria-label="Your strategies"></section>
+</main>
+
+<main class="shell" id="v-strategy" hidden>
+  <section class="col" id="strategy" aria-label="Strategy"></section>
 </main>
 
 <main class="shell" id="v-profile" hidden>
