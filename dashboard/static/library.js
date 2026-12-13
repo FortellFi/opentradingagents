@@ -136,6 +136,14 @@ const firstSentences = (t, n) => {
   const m = clean.match(/[^.!?]+[.!?]+/g);
   return m ? m.slice(0, n).join(" ").trim() : clean;
 };
+/* A snippet for the "How it reads" cards: the article's words without its link plumbing,
+   which is noise at a glance. The full text, links intact, stays in the For-agents section. */
+const plainClean = t => String(t || "")
+  .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")             // [text](url) -> text
+  .replace(/\s*\((?:https?:)?\/\/[^)]*\)/g, "")        // bare (url) parenthetical -> gone
+  .replace(/https?:\/\/\S+/g, "")                      // any stray bare url -> gone
+  .replace(/```+/g, "")                                // a code-fence marker caught in a snippet
+  .replace(/\s{2,}/g, " ").trim();
 
 /* Which icon a section earns, from its own heading only. The icon is a hint; the words
    stay LuxAlgo's, so nothing is invented. */
@@ -178,8 +186,8 @@ function howItReads(art){
   if (!secs.length) return "";
   const cards = secs.map(s => {
     const body = s.bullets.length
-      ? `<ul>${s.bullets.slice(0, 5).map(b => `<li>${inline(esc(b))}</li>`).join("")}</ul>`
-      : `<p>${inline(esc(firstSentences(s.text, 2)))}</p>`;
+      ? `<ul>${s.bullets.slice(0, 5).map(b => `<li>${inline(esc(plainClean(b)))}</li>`).join("")}</ul>`
+      : `<p>${inline(esc(firstSentences(plainClean(s.text), 2)))}</p>`;
     return `<div class="iccard"><div class="ichd">${sico(sectionIcon(s.title))}
       <h4>${esc(s.title)}</h4></div>${body}</div>`;
   }).join("");
