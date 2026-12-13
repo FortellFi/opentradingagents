@@ -493,6 +493,24 @@ function termHTML(){
   return `<button type="button" class="tipterm" data-tip="${esc(text)}" aria-label="${esc(label + " " + text)}">${esc(label)}</button>`;
 }
 
+/* Copy feedback that fits the button it lands on: the round "+" on a card shows a check
+   (writing "Copied" into a 28px circle overflowed it), a text button says "Copied". Either
+   way the original is restored, and repeat clicks never lose it. */
+const CHECK = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>`;
+function copiedFeedback(btn){
+  if (btn.dataset.orig == null){ btn.dataset.orig = btn.innerHTML; btn.dataset.origLabel = btn.getAttribute("aria-label") || ""; }
+  const icon = !btn.textContent.trim();
+  btn.innerHTML = icon ? CHECK : "Copied";
+  btn.classList.add("copied");
+  btn.setAttribute("aria-label", "Copied - paste it into the Claude chat");
+  clearTimeout(btn._ct);
+  btn._ct = setTimeout(() => {
+    btn.innerHTML = btn.dataset.orig; btn.classList.remove("copied");
+    if (btn.dataset.origLabel) btn.setAttribute("aria-label", btn.dataset.origLabel); else btn.removeAttribute("aria-label");
+    delete btn.dataset.orig; delete btn.dataset.origLabel;
+  }, 1400);
+}
+
 export function paintLibrary(force){
   const el = $("#library");
   if (!el) return;
@@ -552,7 +570,7 @@ document.addEventListener("click", e => {
   const d = t.dataset;
   if (d.libask !== undefined){
     navigator.clipboard && navigator.clipboard.writeText(d.libask);
-    t.textContent = "Copied"; setTimeout(() => { t.textContent = "Copy"; }, 1400);
+    copiedFeedback(t);
     return;
   }
   if (d.libteaser !== undefined){ S.view = "library"; L.kind = "indicators"; paint(); libOpen(d.libteaser); writeHash(); return; }
