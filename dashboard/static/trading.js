@@ -107,8 +107,13 @@ export function paintBar(){
   setHTML($("#bar"),
     (kill ? `<div class="banner kill" role="alert"><div class="grow"><b>All trading is stopped.</b> The kill switch is on: no orders are placed and new approval requests are skipped. Your strategies keep showing signals.</div>
       <button class="btn" data-tr="resume" ${T.killBusy ? "disabled" : ""}>${T.killBusy ? "Resuming…" : "Resume trading"}</button></div>` : "") +
-    T.notices.map(n => `<div class="banner ${n.kind}" role="status"><div class="grow">${n.text}</div><button class="link" data-tr="notice-x" data-k="${n.id}">Dismiss</button></div>`).join("") +
     pendingApprovals().map(approvalHTML).join(""));
+  // passing notices are toasts at the bottom right; the kill banner and approvals stay on top,
+  // because they ask for something and must not slide away
+  const tz = $("#toasts");
+  if (tz) setHTML(tz, T.notices.map(n => `<div class="toast ${n.kind}" role="${n.kind === "bad" ? "alert" : "status"}">
+      <div class="tmsg">${n.text}</div>
+      <button class="tx" data-tr="notice-x" data-k="${n.id}" aria-label="Dismiss"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>`).join(""));
   setHTML($("#topkill"), conns().length && !kill ? `<button class="topstop" data-tr="kill" title="Emergency stop: closes the positions Open Trading Agents opened and stops placing orders."><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1.5"/></svg>Stop all trading</button>` : "");
   const np = positions().length, nt = $("#n-trading");   // Trading has no rail seat at the moment
   if (nt) nt.textContent = np ? np : "";
