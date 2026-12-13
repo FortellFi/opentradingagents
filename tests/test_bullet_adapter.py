@@ -19,14 +19,16 @@ FIXED_TIME = 1_700_000_000.0
 NONCE = int(FIXED_TIME * 1000)
 SIG = b"\x07" * 64
 
+def _mkt(market_id, sym, base):
+    return {"marketId": market_id, "symbol": sym, "baseAsset": base, "status": "TRADING",
+            "maxLeverage": 50,
+            "filters": [{"filterType": "PRICE_FILTER", "tickSize": "1"},
+                        {"filterType": "LOT_SIZE", "stepSize": "0.0001", "minQty": "0.0001"}]}
+
+
 EXCHANGE_INFO = {
     "chainHash": "0x" + "11" * 32,
-    "symbols": [{
-        "marketId": 1, "symbol": "BTC-USD", "baseAsset": "BTC", "status": "TRADING",
-        "maxLeverage": 50,
-        "filters": [{"filterType": "PRICE_FILTER", "tickSize": "1"},
-                    {"filterType": "LOT_SIZE", "stepSize": "0.0001", "minQty": "0.0001"}],
-    }],
+    "symbols": [_mkt(1, "BTC-USD", "BTC"), _mkt(2, "ETH-USD", "ETH")],
 }
 
 
@@ -45,20 +47,25 @@ class Net:
         self.gets = []
         self.posts = []
         self.open_pos = False
+        self.orders = None   # None = default (one BTC-USD stop with an id); else {symbol: [orders]}
 
     def get(self, path, params=None):
         self.gets.append((path, params))
         if path == "/fapi/v1/exchangeInfo":
             return EXCHANGE_INFO
         if path == "/fapi/v1/ticker/price":
-            return {"symbol": "BTC-USD", "price": "50000"}
+            return {"symbol": (params or {}).get("symbol"), "price": "50000"}
         if path == "/fapi/v3/account":
             return {"totalMarginBalance": "1000", "availableBalance": "900"}
         if path == "/fapi/v2/positionRisk":
-            return [{"symbol": "BTC-USD", "positionAmt": "0.01", "entryPrice": "50000",
+            sym = (params or {}).get("symbol", "BTC-USD")
+            return [{"symbol": sym, "positionAmt": "0.01", "entryPrice": "50000",
                      "liquidationPrice": "45000", "unRealizedProfit": "1"}] if self.open_pos else []
         if path == "/fapi/v1/openOrders":
-            return [{"symbol": "BTC-USD", "type": "STOP_MARKET", "reduceOnly": True}]
+            sym = (params or {}).get("symbol")
+            if self.orders is not None:
+                return self.orders.get(sym, [])
+            return [{"symbol": sym, "orderId": 999, "type": "STOP_MARKET", "reduceOnly": True}]
         return {}
 
     def post(self, path, body):
@@ -172,6 +179,40 @@ def test_close_submits_a_reduce_only_opposite_order(adapter):
     assert side == btx.SIDE_ASK and reduce_only == 1     # closing a long sells, reduce-only
 
 
+# ---------------------------------------------------------------- cleanup is market-scoped
+
+def test_cleanup_cancels_only_this_markets_orders(adapter):
+    a, net = adapter
+    # a stop rests on BTC-USD (market 1) and another on ETH-USD (market 2)
+    net.orders = {
+        "BTC-USD": [{"symbol": "BTC-USD", "orderId": 111, "type": "STOP_MARKET", "reduceOnly": True}],
+        "ETH-USD": [{"symbol": "ETH-USD", "orderId": 222, "type": "STOP_MARKET", "reduceOnly": True}],
+    }
+    n = a.cleanup("BTCUSDT")
+    assert n == 1
+    # exactly one transaction, a per-market CancelOrders for BTC-USD only
+    assert len(net.posts) == 1 and net.posts[0][0] == "/tx/submit"
+    wire = base64.b64decode(net.posts[0][1]["body"])
+    payload = btx.cancel_orders_payload(
+        CHAIN, market_id=1, cancels=[btx.cancel_order_arg(order_id=111)],
+        sub_account_index=None, window_nonce=NONCE, max_fee=bullet.DEFAULT_MAX_FEE,
+        address_override=_owner_bytes())
+    assert wire == btx.wire_from_payload(payload, DELEGATE_RAW, SIG)
+    # it is a CancelOrders (22) call, and B's order id never appears in the signed bytes
+    assert wire[1 + 64 + 32 + 2] == btx.USER_CANCEL_ORDERS
+    assert (111).to_bytes(8, "little") in wire
+    assert (222).to_bytes(8, "little") not in wire
+    # the ETH market was never queried or cancelled
+    assert all(p[1].get("symbol") != "ETH-USD" for p in net.gets if p[0] == "/fapi/v1/openOrders")
+
+
+def test_cleanup_with_no_orders_submits_nothing(adapter):
+    a, net = adapter
+    net.orders = {"BTC-USD": []}
+    assert a.cleanup("BTCUSDT") == 0
+    assert net.posts == []
+
+
 # ---------------------------------------------------------------- money-safety guarantee
 
 def test_every_signed_transaction_is_only_place_or_cancel(adapter):
@@ -180,14 +221,17 @@ def test_every_signed_transaction_is_only_place_or_cancel(adapter):
     a.open("BTCUSDT", "long", 0.01, 45000.0, 55000.0, 5, "isolated")
     a.close("BTCUSDT")
     a.cleanup("BTCUSDT")
-    allowed = {btx.USER_PLACE_ORDERS, btx.USER_CANCEL_ORDERS, btx.USER_CANCEL_ALL_ORDERS}
+    # only per-market place and cancel; NEVER the account-wide cancel-all (it would wipe other
+    # positions' stops)
+    allowed = {btx.USER_PLACE_ORDERS, btx.USER_CANCEL_ORDERS}
     for path, body in net.posts:
         assert path == "/tx/submit"
         wire = base64.b64decode(body["body"])
         assert wire[0] == 0 and wire[1 + 64 + 32] == btx.RUNTIME_EXCHANGE
         assert wire[1 + 64 + 32 + 1] == btx.CALL_USER
         action = wire[1 + 64 + 32 + 2]
-        assert action in allowed, f"signed a {action} call, which is not place/cancel"
+        assert action in allowed, f"signed a {action} call, which is not per-market place/cancel"
+        assert action != btx.USER_CANCEL_ALL_ORDERS
     # and no fund-moving endpoint was ever read or posted
     forbidden = ("deposit", "withdraw", "delegate", "transfer")
     for path, _ in net.gets + net.posts:

@@ -332,15 +332,29 @@ class Adapter(BaseAdapter):
         return pos
 
     def cleanup(self, symbol: str) -> int:
+        """Cancel every open order for THIS market only, by id, so the stops and targets of other
+        open positions on the same sub-account are never touched. Never an account-wide cancel."""
         name = bullet_symbol(symbol)
+        m = self._market(symbol)
         res = self._get("/fapi/v1/openOrders", {"address": self.wallet, "symbol": name})
         rows = res if isinstance(res, list) else (res or {}).get("orders") or []
-        n = len(rows)
-        payload = btx.cancel_all_payload(self._chain(), sub_account_index=self.sub_account,
-                                         window_nonce=int(time.time() * 1000), max_fee=self.max_fee,
-                                         address_override=self._owner_bytes)
+        cancels = []
+        for o in rows:
+            if o.get("symbol") not in (None, name):   # defend against an unfiltered reply
+                continue
+            oid, coid = o.get("orderId"), o.get("clientOrderId")
+            if oid is not None:
+                cancels.append(btx.cancel_order_arg(order_id=int(oid)))
+            elif coid is not None:
+                cancels.append(btx.cancel_order_arg(coid=int(coid)))
+        if not cancels:
+            return 0
+        payload = btx.cancel_orders_payload(
+            self._chain(), market_id=int(m["marketId"]), cancels=cancels,
+            sub_account_index=self.sub_account, window_nonce=int(time.time() * 1000),
+            max_fee=self.max_fee, address_override=self._owner_bytes)
         self._submit(payload, "cancel")
-        return n
+        return len(cancels)
 
     def close(self, symbol: str) -> Dict:
         pos = self.position(symbol)
