@@ -522,14 +522,14 @@ def test_step4_shows_one_block_per_strategy_with_a_row_per_exchange(payloads, tm
     d = payloads["deps"][0]
     d["live"] = [{"venue": "Eval 100", "approval": "auto"},
                  {"venue": "HL test", "approval": "ask"},
-                 {"venue": "Pacifica", "approval": "off"}]
+                 {"venue": "Phoenix", "approval": "off"}]
     d["trading_on"] = ["Eval 100", "HL test"]            # 2 of 3 switched on
     tr = payloads["state"]["trading"]
     tr["connections"] = [
         {"name": "Eval 100", "kind": "fortell", "exchange": None, "testnet": False,
          "capital_usd": 100, "account_id": "9XYV", "baseline_equity": 100, "leverage": 1},
         {"name": "HL test", "kind": "ccxt", "exchange": "hyperliquid", "testnet": True, "leverage": 1},
-        {"name": "Pacifica", "kind": "pacifica", "exchange": "pacifica", "testnet": False, "leverage": 1},
+        {"name": "Phoenix", "kind": "phoenix", "exchange": "phoenix", "testnet": False, "leverage": 1},
         {"name": "Binance demo", "kind": "ccxt", "exchange": "binanceusdm", "testnet": True, "leverage": 1},
     ]
     tr["positions"] = [{"connection": "Eval 100", "symbol": d["symbol"],
@@ -542,7 +542,7 @@ def test_step4_shows_one_block_per_strategy_with_a_row_per_exchange(payloads, tm
     # the price feed each row reads
     assert "prices from Fortell" in live
     assert "prices from Hyperliquid" in live
-    assert "prices from Pacifica" in live
+    assert "prices from Phoenix" in live
     # the account label built from saved fields, no venue call
     assert "Eval $100 · #9XYV" in live
     # live state and the selected mode per row
