@@ -145,6 +145,102 @@ const plainClean = t => String(t || "")
   .replace(/```+/g, "")                                // a code-fence marker caught in a snippet
   .replace(/\s{2,}/g, " ").trim();
 
+/* ── glance extraction: a one-line takeaway and a few chips, from the article only ──
+   Never invents: the takeaway is the section's first sentence trimmed, and the chips are
+   lifted from its bold terms, defaults, numbers and short list items. The full prose lives
+   in the For-agents section. */
+export function sectionTakeaway(section){
+  // drop bullet markers first, so a list-led section reads as a sentence, not "- ..."
+  const text = plainClean(String(section.text || "").replace(/^[ \t]*[-*]\s+/gm, ""));
+  const one = firstSentences(text, 1);
+  if (one) return trim(one, 120);
+  const b = (section.bullets || [])[0];
+  return b ? trim(plainClean(b), 90) : "";
+}
+const CHIP_STOP = new Set(["and", "or", "the", "of", "to", "with", "until", "by", "a", "an",
+  "for", "in", "on", "at", "is", "are", "as", "per", "than", "that", "this", "it", "its"]);
+export function sectionChips(section){
+  const chips = [];
+  const push = c => {
+    c = String(c).replace(/[*_`]/g, "").replace(/\s+/g, " ").trim().replace(/[.,;:]+$/, "");
+    if (c && c.split(" ").length <= 8 && !chips.some(x => x.toLowerCase() === c.toLowerCase()))
+      chips.push(c);
+  };
+  const raw = section.text || "";
+  // 1. a bold term, with its (default …) value folded in when there is one
+  let m; const bold = /\*\*([^*]+)\*\*(?:\s*\((?:default\s+)?([^)]{1,22})\))?/g;
+  while ((m = bold.exec(raw)) && chips.length < 5)
+    push(m[1] + (m[2] ? " " + m[2] : ""));
+  // 2. a number or percentage with a word of context (e.g. "70% of volume", "5 bars")
+  const txt = plainClean(raw); const num = /(\d+(?:\.\d+)?)\s*(%|[a-z][a-z-]{2,})?(?:\s+(?:of\s+)?([a-z][a-z-]{2,}))?/gi;
+  while ((m = num.exec(txt)) && chips.length < 6){
+    const pct = m[2] === "%";
+    const ctx = [pct ? "" : m[2], m[3]].filter(w => w && !CHIP_STOP.has(w.toLowerCase()));
+    if (!pct && !ctx.length) continue;            // a bare number, or one with only a stop-word, is noise
+    push([m[1] + (pct ? "%" : ""), ...ctx].join(" "));
+  }
+  return chips.slice(0, 3);
+}
+
+/* ── schematic illustrations: ~10 generic diagrams chosen by family/cluster ──
+   Labelled "Illustration" and marked up as images with a title and description, so no one
+   reads them as this item's real data. One sensible default for families without a type. */
+export const SCHEM_LABELS = {profile: "volume profile", oscillator: "oscillator",
+  bands: "volatility band", trend: "trend / moving average", structure: "market structure",
+  flow: "order flow", time: "sessions", ml: "statistical", wave: "wave", glyph: "price"};
+export function schematicKey(it){
+  const hay = `${it.family || ""} ${it.cluster || ""} ${it.name || ""}`.toLowerCase();
+  if (/level|value area|value-area|volume profile|volume-profile|\bpoc\b|support|resist/.test(hay)) return "profile";
+  if (/momentum|oscillat|\brsi\b|stoch|overbought|oversold|\bcci\b|\bmacd\b/.test(hay)) return "oscillator";
+  if (/volatil|\bband\b|envelope|\batr\b|keltner|bollinger|squeeze/.test(hay)) return "bands";
+  if (/\btrend\b|moving average|\bma\b|\bema\b|\bsma\b|crossover|supertrend/.test(hay)) return "trend";
+  if (/structure|reversal|\bsmc\b|\bict\b|pivot|\bbreak\b|pattern|harmonic|elliott|wyckoff/.test(hay)) return "structure";
+  if (/volume|flow|order|delta|breadth|sentiment|liquidit/.test(hay)) return "flow";
+  if (/time|season|session/.test(hay)) return "time";
+  if (/machine|learning|statistic|probab|regression|cluster|meta/.test(hay)) return "ml";
+  if (/wave|cycle/.test(hay)) return "wave";
+  return "glyph";
+}
+const SCHEM_BODY = {
+  profile: `<path class="hi" d="M78 12V78" stroke-dasharray="3 3"/><path d="M40 26H150M40 64H150" stroke-dasharray="3 3"/>
+    <g class="fill"><rect x="22" y="22" width="20" height="8"/><rect x="22" y="33" width="34" height="8"/><rect x="22" y="44" width="52" height="8" class="acc"/><rect x="22" y="55" width="30" height="8"/><rect x="22" y="66" width="16" height="8"/></g>
+    <text x="118" y="22" class="lab">VAH</text><text x="118" y="50" class="lab acc">POC</text><text x="118" y="76" class="lab">VAL</text>`,
+  oscillator: `<path d="M12 26H150M12 64H150" stroke-dasharray="3 3"/>
+    <path class="hi" d="M12 60C28 20 44 20 60 45S92 78 108 45 140 22 150 30"/>
+    <text x="14" y="22" class="lab">OB</text><text x="14" y="76" class="lab">OS</text>`,
+  bands: `<path d="M14 26C50 18 110 18 150 26" stroke-dasharray="3 3"/><path d="M14 64C50 72 110 72 150 64" stroke-dasharray="3 3"/>
+    <path class="hi" d="M14 46C40 30 56 60 80 44S120 34 150 46"/>`,
+  trend: `<path d="M14 66L150 30"/><path class="hi" d="M14 72L46 54 70 60 96 36 120 44 150 20"/>
+    <circle class="acc dot" cx="83" cy="45" r="4"/>`,
+  structure: `<path class="hi" d="M16 70L46 34 74 56 104 22 134 48"/>
+    <circle class="acc dot" cx="46" cy="34" r="3.5"/><circle class="acc dot" cx="74" cy="56" r="3.5"/><circle class="acc dot" cx="104" cy="22" r="3.5"/>
+    <text x="42" y="26" class="lab">1</text><text x="70" y="70" class="lab">2</text><text x="100" y="15" class="lab">3</text>
+    <path d="M30 56H150" stroke-dasharray="4 3"/>`,
+  flow: `<path d="M14 45H150" stroke-dasharray="3 3"/>
+    <g class="fill"><rect x="24" y="30" width="10" height="15" class="acc"/><rect x="42" y="45" width="10" height="12"/><rect x="60" y="22" width="10" height="23" class="acc"/><rect x="78" y="45" width="10" height="18"/><rect x="96" y="34" width="10" height="11" class="acc"/><rect x="114" y="45" width="10" height="9"/><rect x="132" y="38" width="10" height="7" class="acc"/></g>`,
+  time: `<g class="fill2"><rect x="16" y="24" width="34" height="42" rx="3"/><rect x="63" y="24" width="34" height="42" rx="3" class="acc"/><rect x="110" y="24" width="34" height="42" rx="3"/></g>
+    <path class="hi" d="M16 52L50 40 97 56 144 34"/>`,
+  ml: `<path d="M18 72H150M18 72V18" /><g class="fill"><circle cx="40" cy="58" r="3"/><circle cx="54" cy="50" r="3" class="acc"/><circle cx="68" cy="54" r="3"/><circle cx="82" cy="40" r="3" class="acc"/><circle cx="98" cy="44" r="3"/><circle cx="112" cy="32" r="3" class="acc"/><circle cx="130" cy="30" r="3"/></g><path class="hi" d="M34 64L138 26" stroke-dasharray="4 3"/>`,
+  wave: `<path class="hi" d="M16 64L44 30 64 50 96 20 118 46 146 24"/>
+    <text x="40" y="24" class="lab">A</text><text x="60" y="64" class="lab">B</text><text x="92" y="14" class="lab">C</text>`,
+  glyph: `<path d="M20 48H148" stroke-dasharray="3 3"/>
+    <g class="fill"><rect x="34" y="34" width="8" height="24"/><rect x="36" y="28" width="4" height="36"/><rect x="62" y="40" width="8" height="18" class="acc"/><rect x="64" y="32" width="4" height="34"/><rect x="90" y="30" width="8" height="22"/><rect x="92" y="24" width="4" height="34"/><rect x="118" y="42" width="8" height="14" class="acc"/><rect x="120" y="36" width="4" height="26"/></g>`,
+};
+export function schematic(key){
+  const k = SCHEM_BODY[key] ? key : "glyph";
+  const label = SCHEM_LABELS[k];
+  return `<svg class="schematic" viewBox="0 0 164 90" role="img"
+    aria-label="Illustration: a generic ${label} schematic, not real data">
+    <title>Illustration: generic ${label} schematic</title>
+    <desc>A simplified diagram of the idea, not this item's real market data.</desc>
+    ${SCHEM_BODY[k]}</svg>`;
+}
+function illo(it, cls){
+  const k = schematicKey(it);
+  return `<figure class="${cls}">${schematic(k)}
+    <figcaption>Illustration · generic ${esc(SCHEM_LABELS[k])} schematic, not real data</figcaption></figure>`;
+}
+
 /* Which icon a section earns, from its own heading only. The icon is a hint; the words
    stay LuxAlgo's, so nothing is invented. */
 function sectionIcon(title){
@@ -180,20 +276,25 @@ export function artSections(md){
   return out;
 }
 
-/* "How it reads": one icon card per section the article actually has. */
-function howItReads(art){
+/* "How it reads": one glance card per section - a one-line takeaway and up to three chips,
+   both lifted from the article's own words. The full prose is in For agents. */
+function howItReads(art, schemFig){
   const secs = art.sections.filter(s => s.bullets.length || s.text).slice(0, 6);
-  if (!secs.length) return "";
+  if (!secs.length && !schemFig) return "";
   const cards = secs.map(s => {
-    const body = s.bullets.length
-      ? `<ul>${s.bullets.slice(0, 5).map(b => `<li>${inline(esc(plainClean(b)))}</li>`).join("")}</ul>`
-      : `<p>${inline(esc(firstSentences(plainClean(s.text), 2)))}</p>`;
+    const take = sectionTakeaway(s);
+    const chips = sectionChips(s);
+    if (!take && !chips.length) return "";
     return `<div class="iccard"><div class="ichd">${sico(sectionIcon(s.title))}
-      <h4>${esc(s.title)}</h4></div>${body}</div>`;
-  }).join("");
+      <h4>${esc(s.title)}</h4></div>
+      ${take ? `<p class="ictake">${inline(esc(take))}</p>` : ""}
+      ${chips.length ? `<div class="icchips">${chips.map(c =>
+        `<span class="icchip">${esc(c)}</span>`).join("")}</div>` : ""}</div>`;
+  }).filter(Boolean).join("");
   return `<section class="dcard"><div class="dbody">
     <div class="eyebrow">How it reads</div>
-    <div class="icgrid">${cards}</div></div></section>`;
+    ${schemFig || ""}
+    ${cards ? `<div class="icgrid">${cards}</div>` : ""}</div></section>`;
 }
 
 function statTile(label, value){
@@ -224,10 +325,12 @@ function relMap(center, nb){
   const wires = place.map(p =>
     `<line x1="50%" y1="50%" x2="${p.px.toFixed(1)}%" y2="${p.py.toFixed(1)}%"/>`).join("");
   const word = k => k === "concepts" ? "concept" : "indicator";
+  // the visible label may be kind-prefixed to tell a same-named twin from the centre; the
+  // full name rides on title and aria-label, and the label wraps to two lines in CSS
   const dots = place.map(p => `<button class="relnode ${p.cls}${p.primary ? " primary" : ""}"
     data-libopen="${esc(p.slug)}" data-openkind="${p.kind === "concepts" ? "concepts" : "indicators"}"
-    style="left:${p.px.toFixed(1)}%;top:${p.py.toFixed(1)}%"
-    aria-label="Open ${word(p.kind)} ${esc(p.name)}"><span>${esc(trim(p.name, 20))}</span></button>`).join("");
+    style="left:${p.px.toFixed(1)}%;top:${p.py.toFixed(1)}%" title="${esc(p.name)}"
+    aria-label="Open ${word(p.kind)} ${esc(p.name)}"><span>${esc(trim(p.label || p.name, 36))}</span></button>`).join("");
   return `<figure class="relmap">
     <figcaption class="sr-only">Relationship map for ${esc(center.name)}</figcaption>
     <svg class="relwire" aria-hidden="true"><title>Relationship map</title>${wires}</svg>
@@ -269,12 +372,26 @@ function libDetail(){
       .concat((it.related_items || []).slice().sort((a, b) => (b.chart_adds || 0) - (a.chart_adds || 0))
             .map(x => ({...x, cls: "n-ind"})));
   }
+  // dedupe the map: drop the item itself and repeated slugs, and when a neighbour shares the
+  // centre's name (an indicator and its same-named concept), prefix its kind so the two
+  // labels are not identical rather than showing the name twice
+  const centreName = String(it.name || "").toLowerCase();
+  const seen = new Set();
+  nb = nb.filter(x => {
+    if (x.slug === it.slug && x.kind === it.kind) return false;
+    const key = x.kind + ":" + x.slug;
+    if (seen.has(key)) return false; seen.add(key); return true;
+  }).map(x => ({...x, label: String(x.name || "").toLowerCase() === centreName
+    ? (x.kind === "concepts" ? "Concept: " : "Indicator: ") + x.name : x.name}));
   const shown = nb.slice(0, 9);
   const moreN = nb.length - shown.length;
 
+  // the hero is always visual: the indicator's real chart where there is one, otherwise a
+  // generic family schematic (which is also the concept hero, since concepts have no image)
   const media = (!isConcept && it.image)
     ? `<figure class="lheromedia"><img src="${esc(it.image)}" alt="${esc(it.name)} shown on a chart"
-         loading="lazy"><figcaption>Chart by ${esc(it.by || "LuxAlgo")}</figcaption></figure>` : "";
+         loading="lazy"><figcaption>Chart by ${esc(it.by || "LuxAlgo")}</figcaption></figure>`
+    : illo(it, "lheromedia schem");
   const topRow = isConcept ? breadcrumb(it) : `<span class="dtag">${esc(famWord(it.family))}</span>`;
   const openLink = it.url ? `<a class="dbtn ghost" href="${esc(it.url)}" target="_blank"
       rel="noopener noreferrer">Open on luxalgo.com ↗</a>` : "";
@@ -317,7 +434,7 @@ function libDetail(){
 
   return `<div class="ldetail">
     <div><button class="dbtn" data-libback="1">← Back to the library</button></div>
-    <section class="dcard lhero${isConcept ? " concept" : ""}">
+    <section class="dcard lhero">
       ${media}
       <div class="lherobody">
         <div class="lherotop">${topRow}${openLink}</div>
@@ -327,7 +444,7 @@ function libDetail(){
         ${guard}
       </div>
     </section>
-    ${howItReads(art)}
+    ${howItReads(art, (!isConcept && it.image) ? illo(it, "howschem") : "")}
     ${relSection}
     ${forAgents}</div>`;
 }

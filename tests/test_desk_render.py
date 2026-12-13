@@ -597,6 +597,20 @@ const out = {grid: null, detail: null};
 try { out.grid = paintLibraryHTML(); } catch (e){ out.grid = "THREW: " + e.message; }
 L.item = __ITEM__;
 try { out.detail = libDetail(); } catch (e){ out.detail = "THREW: " + e.message; }
+// the pure extractors and the schematic chooser, exercised directly
+try {
+  out.fn = {schem: {
+      profile: schematicKey({family: "volume-orderflow", cluster: "Volume profile", name: "Value Area"}),
+      oscillator: schematicKey({family: "momentum", name: "RSI"}),
+      bands: schematicKey({family: "volatility", name: "Bollinger Bands"}),
+      trend: schematicKey({family: "trend", name: "EMA Crossover"}),
+      structure: schematicKey({family: "market-structure", name: "1-2-3 Reversal"}),
+      glyph: schematicKey({family: "zzz-nope", name: "mystery"})}};
+  const sec = {text: "The **Swing Length** (default 5) pins the pivot. The band holds 70% of volume with a close-based break.", bullets: []};
+  out.fn.chips = sectionChips(sec);
+  out.fn.take = sectionTakeaway(sec);
+  out.fn.schemHasTitle = schematic("profile").indexOf("<title>") >= 0 && schematic("profile").indexOf("<desc>") >= 0;
+} catch (e){ out.fn = "THREW: " + e.message; }
 console.log(JSON.stringify(out));
 """
 
@@ -694,6 +708,52 @@ def test_an_items_licence_travels_with_it(lib_payloads, tmp_path):
     out = render_library({**lib_payloads["state"], "kind": "indicators"}, item, tmp_path)
     assert "CC BY-NC-SA 4.0" in out["detail"]
     assert "not from the code" in out["detail"]
+
+
+def test_the_glance_extractors_only_use_the_articles_own_words(lib_payloads, tmp_path):
+    """"How it reads" is a takeaway plus chips, both lifted from the article - the chips from
+    its bold terms, defaults and numbers, never invented, and each short."""
+    out = render_library(lib_payloads["state"], lib_payloads["item"], tmp_path)
+    fn = out["fn"]
+    assert not isinstance(fn, str), fn       # the extractors did not throw
+    chips = fn["chips"]
+    assert 1 <= len(chips) <= 3
+    assert all(len(c.split(" ")) <= 8 for c in chips)
+    assert any("Swing Length" in c and "5" in c for c in chips)   # bold term + its default
+    assert any("70%" in c for c in chips)                         # a number with context
+    joined = " ".join(chips).lower()
+    for token in joined.replace("%", " ").split():
+        assert token in "the swing length default 5 pins the pivot the band holds 70 of volume with a close-based break"
+    assert fn["take"] and fn["take"].endswith(".") and len(fn["take"]) <= 121
+
+
+def test_the_schematic_is_chosen_by_family_and_is_marked_as_an_illustration(lib_payloads, tmp_path):
+    out = render_library(lib_payloads["state"], lib_payloads["item"], tmp_path)
+    schem = out["fn"]["schem"]
+    assert schem["profile"] == "profile"        # value area -> a volume-profile diagram
+    assert schem["oscillator"] == "oscillator"
+    assert schem["bands"] == "bands"
+    assert schem["trend"] == "trend"
+    assert schem["structure"] == "structure"
+    assert schem["glyph"] == "glyph"            # a family with no schematic gets the default
+    assert out["fn"]["schemHasTitle"]           # title + desc, so it is not read as real data
+    # a concept has no image, so its hero is the schematic illustration
+    assert 'class="lheromedia schem"' in out["detail"]
+    assert "Illustration" in out["detail"]
+
+
+def test_the_map_does_not_show_a_node_identical_to_the_centre(lib_payloads, tmp_path):
+    """The 1-2-3 Reversal indicator implements the 1-2-3 Reversal concept: the two must not
+    appear as two identical labels; the twin is prefixed with its kind."""
+    from dashboard import library
+    item = {"kind": "indicators", **library.get("indicators", "1-2-3-reversal")}
+    out = render_library({**lib_payloads["state"], "kind": "indicators"}, item, tmp_path)
+    d = out["detail"]
+    assert "Concept: 1-2-3 Reversal" in d                         # the twin, kind-prefixed
+    # no map node (a button) repeats the centre's bare name
+    assert "<span>1-2-3 Reversal</span></button>" not in d
+    assert 'title="1-2-3 Reversal"' in d                          # the twin still shows its full name
+    assert 'title="Smart Money Concepts (SMC)"' in d              # a long label keeps its full name on hover
 
 
 def test_an_empty_search_teaches_instead_of_going_blank(lib_payloads, tmp_path):

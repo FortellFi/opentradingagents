@@ -1046,12 +1046,37 @@ body.cx-open{overflow:hidden}
 .iccard p,.iccard li{font-size:12px;line-height:1.5;color:var(--ink-2);margin:0}
 .iccard ul{margin:0;padding-left:16px;display:flex;flex-direction:column;gap:4px}
 .iccard code{font-family:ui-monospace,Menlo,monospace;font-size:11px}
+/* glance cards: a one-line takeaway and a few chips, both from the article */
+.ictake{font-size:12.5px;line-height:1.45;color:var(--ink);margin:0}
+.icchips{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px}
+.icchip{font-size:11px;font-weight:600;color:var(--ink-2);padding:3px 9px;border-radius:999px;
+  background:var(--surface);border:1px solid var(--line-2);line-height:1.2}
+/* schematic illustrations: generic diagrams, never read as real data */
+.schematic{width:100%;height:auto;display:block;stroke:var(--ink-3);fill:none;stroke-width:1.6;
+  stroke-linecap:round;stroke-linejoin:round}
+.schematic .hi{stroke:var(--ink);stroke-width:2}
+.schematic .acc{stroke:var(--accent)}
+.schematic .fill rect,.schematic .fill circle{fill:var(--ink-3);stroke:none}
+.schematic .fill .acc{fill:var(--accent);stroke:none}
+.schematic .fill2 rect{fill:var(--line);stroke:none}
+.schematic .fill2 .acc{fill:var(--claude-soft);stroke:none}
+.schematic .dot{fill:var(--accent);stroke:none}
+.schematic text.lab{font-size:8px;font-weight:700;fill:var(--ink-3);stroke:none;letter-spacing:.04em}
+.schematic text.lab.acc{fill:var(--accent)}
+.lheromedia.schem{background:var(--bg-sub);align-items:center;justify-content:center;padding:20px 18px;gap:10px}
+.lheromedia.schem .schematic{max-width:300px}
+.lheromedia.schem figcaption{background:none;border-top:0;padding:0;text-align:center;align-self:center}
+.howschem{margin:10px 0 2px;padding:14px;border:1px solid var(--line);border-radius:12px;background:var(--bg-sub);
+  display:flex;flex-direction:column;align-items:center;gap:8px}
+.howschem .schematic{max-width:260px}
+.howschem figcaption{font-size:10.5px;color:var(--ink-3)}
 /* relationship map: the item at the centre, its neighbours around it, each a button */
 .relmap{position:relative;margin:12px auto 4px;width:100%;max-width:520px;aspect-ratio:1.5/1}
 .relwire{position:absolute;inset:0;width:100%;height:100%;stroke:var(--line-2);stroke-width:1}
-.relnode{position:absolute;transform:translate(-50%,-50%);max-width:130px;padding:5px 10px;border-radius:999px;
+.relnode{position:absolute;transform:translate(-50%,-50%);max-width:120px;padding:5px 11px;border-radius:13px;
   font:inherit;font-size:11px;font-weight:600;line-height:1.2;text-align:center;cursor:pointer;
-  border:1px solid var(--line-2);background:var(--surface);color:var(--ink-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  border:1px solid var(--line-2);background:var(--surface);color:var(--ink-2)}
+.relnode>span{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
 .relnode:hover{border-color:var(--line-strong);color:var(--ink)}
 .relnode.relcenter{background:var(--ink);color:var(--bg);border-color:var(--ink);left:50%;top:50%;font-weight:700;cursor:default;z-index:2;max-width:150px}
 .relnode.n-con{background:var(--claude-soft);border-color:transparent;color:var(--claude)}
