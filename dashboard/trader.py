@@ -100,6 +100,9 @@ class Trader:
         if isinstance(result.get("balance"), (int, float)):
             conn["baseline_equity"] = float(result["balance"])   # the floor is measured from here
             conn["baseline_at"] = int(time.time())
+        # What the connect check already read about the account, saved so the Connections tree
+        # and step 4 can label it ("Eval $100 · #9XYV") without ever calling the venue again.
+        self._store_account_label(conn, result)
         secrets.save(name, secret)
         all_ = self.connections()
         all_[name] = conn
@@ -130,8 +133,27 @@ class Trader:
             self._adapters[name] = adapters.build(conn, secret)
         return self._adapters[name]
 
+    @staticmethod
+    def _store_account_label(conn: Dict, result: Dict) -> None:
+        """Copy the account label fields a ``check()`` reported onto the saved connection.
+        Only the label, size and id -- never the floor baseline, which is set once at connect
+        time so a later Test cannot quietly re-measure it and mask a loss."""
+        for k in ("account_label", "capital_usd", "account_id"):
+            if result.get(k) is not None:
+                conn[k] = result[k]
+
     def test_connection(self, name: str) -> Dict:
-        return self.adapter(name).check()
+        """Re-check the keys and refresh the stored account label (size, id, label) from what
+        the check read. A user-initiated single call; it never touches the floor baseline."""
+        res = self.adapter(name).check()
+        all_ = self.connections()
+        conn = all_.get(name)
+        if conn is not None:
+            before = {k: conn.get(k) for k in ("account_label", "capital_usd", "account_id")}
+            self._store_account_label(conn, res)
+            if {k: conn.get(k) for k in before} != before:
+                state.write_json(CONNECTIONS, all_)
+        return res
 
     # ------------------------------------------------------------ state
     def positions(self) -> Dict[str, Dict]:
@@ -356,7 +378,10 @@ class Trader:
 
     def _ask(self, sig, settings, order, strategy_risk=None) -> Dict:
         all_ = state.read_json(APPROVALS, {})
-        a = {"id": sig["id"], "signal": sig, "connection": settings["connection"], "order": order,
+        # The id carries the connection: the same signal on two connections is two separate
+        # approvals, each decided on its own, not one overwriting the other.
+        a = {"id": f"{sig['id']}@{settings['connection']}", "signal": sig,
+             "connection": settings["connection"], "order": order,
              "strategy_risk": strategy_risk or {},
              "status": "pending", "created_at": int(time.time()), "expires_at": sig["expires_at"]}
         all_[a["id"]] = a
