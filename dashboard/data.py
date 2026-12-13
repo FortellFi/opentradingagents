@@ -11,6 +11,8 @@ Built in:
   commodities and FX. Public, no key; history from each market's listing. Polled.
 * ``pacifica`` - Pacifica perps on Solana. Public, no key; klines and live mark price.
   Polled; the live price of every pair comes from one shared read.
+* ``jupiter-perps`` - Jupiter Perps markets (SOL, ETH, BTC) from Jupiter's own public
+  chart data on Solana. Public, no key. Polled.
 * ``hyperliquid`` - Hyperliquid perps. Public, no key; the most recent 5000 candles of a
   timeframe. Polled.
 * ``tradexyz`` - trade.xyz, the HIP-3 markets on Hyperliquid under ``xyz:``: US stocks,
@@ -35,7 +37,7 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 from . import state
-from .providers import fortell, hyperliquid, pacifica, phoenix
+from .providers import fortell, hyperliquid, jupiter_perps, pacifica, phoenix
 
 BINANCE_URL = "https://data-api.binance.vision/api/v3/klines"
 _UNIT_MS = {"m": 60_000, "h": 3_600_000, "d": 86_400_000, "w": 604_800_000}
@@ -45,7 +47,7 @@ def timeframe_ms(tf: str) -> int:
     return int(tf[:-1]) * _UNIT_MS[tf[-1]]
 
 
-BUILTIN = ("binance", "fortell", "phoenix", "pacifica") + tuple(hyperliquid.DEXES)
+BUILTIN = ("binance", "fortell", "phoenix", "pacifica", "jupiter-perps") + tuple(hyperliquid.DEXES)
 
 #: Realistic trading cost, per side, in basis points, for each candle source. Used when the
 #: user has NOT pinned ``execution.fee_bps`` / ``slippage_bps`` in their config, so a forward
@@ -64,6 +66,7 @@ VENUE_COSTS: Dict[str, Dict[str, float]] = {
     "binance": {"fee_bps": 10.0, "slippage_bps": 5.0},
     "hyperliquid": {"fee_bps": 4.5, "slippage_bps": 3.0},
     "tradexyz": {"fee_bps": 4.5, "slippage_bps": 3.0},
+    "jupiter-perps": {"fee_bps": 6.0, "slippage_bps": 3.0},   # 0.06% open/close fee
 }
 
 
@@ -120,6 +123,8 @@ def forming(source: str, symbol: str, timeframe: str) -> Optional[dict]:
         return phoenix.forming(symbol, timeframe)
     if source == "pacifica":
         return pacifica.forming(symbol, timeframe)
+    if source == "jupiter-perps":
+        return jupiter_perps.forming(symbol, timeframe)
     if source in hyperliquid.DEXES:
         return hyperliquid.forming(symbol, timeframe, hyperliquid.DEXES[source])
     mod = _local(source)
@@ -142,6 +147,8 @@ def load(source: str, symbol: str, timeframe: str, bars: int, closed_only: bool 
         candles = phoenix.candles(symbol, timeframe, bars)
     elif source == "pacifica":
         candles = pacifica.candles(symbol, timeframe, bars)
+    elif source == "jupiter-perps":
+        candles = jupiter_perps.candles(symbol, timeframe, bars)
     elif source in hyperliquid.DEXES:
         candles = hyperliquid.candles(symbol, timeframe, bars, hyperliquid.DEXES[source])
     else:

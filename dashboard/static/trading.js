@@ -10,7 +10,7 @@ import {S, active, byId, fmtClock, fmtDT, fmtDay, fmtP, fmtUsd, fmtUsdS, human, 
 /* ── trading ────────────────────────────── */
 export const T = {
   ex: null, exBusy: false, exAt: 0,
-  form: {kind: "ccxt", name: "", nameAuto: true, exchange: "", q: "", testnet: true, leverage: "1", margin_mode: "isolated", adapter: "", dex: "", api_key: "", secret: "", password: "", wallet_address: "", private_key: "", floor: "", adv: false},
+  form: {kind: "ccxt", name: "", nameAuto: true, exchange: "", q: "", testnet: true, leverage: "1", margin_mode: "isolated", adapter: "", dex: "", api_key: "", secret: "", password: "", wallet_address: "", private_key: "", floor: "", confirm: false, adv: false},
   formBusy: false, formMsg: null, installReq: false, installErr: "",
   connBusy: {}, connMsg: {}, setBusy: null, setErr: {}, apprBusy: {}, decided: new Set(), killBusy: false,
   dialog: null, notices: [], nid: 0, sub: "overview", formOpen: null, actFilter: "all", actShow: 50,
@@ -250,6 +250,8 @@ export const VENUES = [
    say: "Real money, your own Imperial perps account on Solana. Trades with a signer-delegate key that cannot withdraw."},
   {k: "bullet", mark: "BU", name: "Bullet", kind: "bullet", exchange: "bullet", testnet: false,
    say: "Real money, your own Bullet account on Solana (gated mainnet, needs an access code). Trades with a delegate key that cannot withdraw."},
+  {k: "jupiter-perps", mark: "JUP", name: "Jupiter Perps", kind: "jupiter_perps", exchange: "jupiter-perps", testnet: false,
+   say: "Real money, a dedicated wallet on Solana (SOL, ETH, BTC). Jupiter has no withdraw-proof key, so fund this wallet with only what you will trade. Stops are keeper-run and best-effort."},
 ];
 /* A ccxt connection is one of several on an exchange, told apart by exchange, testnet and dex.
    A non-ccxt venue (Fortell, Phoenix) is the only one of its kind, and is saved without an
@@ -272,6 +274,8 @@ export function formHTML(){
   const pf = v && v.kind === "pacifica";
   const imp = v && v.kind === "imperial";
   const bul = v && v.kind === "bullet";
+  const jup = v && v.kind === "jupiter_perps";
+  const solKeys = px || jup;          // a Solana wallet address + its key + an optional RPC
   const keyHelp = v && v.kind === "fortell"
     ? `Fortell gives you one key. <a class="link" href="https://fortell.finance/developers/authentication" target="_blank" rel="noopener">Create it here</a>.`
     : wallet
@@ -280,14 +284,18 @@ export function formHTML(){
     : pf ? `Create an <b>API Agent Key</b> at <a class="link" href="https://app.pacifica.fi/apikey" target="_blank" rel="noopener">pacifica.fi</a> and paste its private key; your main wallet's key is refused. Note: a Pacifica agent key can still withdraw, so turn on withdrawal 2FA and keep only trading funds in the account.`
     : imp ? `Never your main wallet's key: it can withdraw, and is refused. Register a separate <a class="link" href="https://docs.imperial.trade" target="_blank" rel="noopener">signer delegate</a> on your Imperial account (it can trade but not withdraw) and paste its key.`
     : bul ? `Never your main wallet's key: it can withdraw, and is refused. Register a separate <a class="link" href="https://tradingapi.bullet.xyz/docs/delegate-accounts.html" target="_blank" rel="noopener">delegate</a> on your ${v.name} account (it can trade but not withdraw) and paste its key.`
+    : jup ? `Jupiter has no withdraw-proof key: the key that trades can also move funds. So make a <b>dedicated wallet</b> (e.g. <code>solana-keygen new</code>), fund it with only the money you will trade here (USDC for shorts, the asset for longs) plus a little SOL for fees, and paste that wallet's key. Never your main wallet.`
     : `Make a <b>trade-only</b> key with withdrawals disabled. Type it here, never into the chat.`;
   const row = (id, ff, label, type, auto, ph) => `<div class="cxrow"><label for="${id}">${label}</label><input class="in" id="${id}" data-ff="${ff}" type="${type}"${ph ? ` placeholder="${ph}"` : ""} autocomplete="${auto}" spellcheck="false"></div>`;
+  const check = (id, ff, label) => `<div class="cxrow"><label for="${id}" style="order:2"><input id="${id}" data-ff="${ff}" type="checkbox"${T.form[ff] ? " checked" : ""} style="width:auto;margin-right:.5em"> ${label}</label></div>`;
   const keys = q("Its keys", keyHelp,
     wallet
     ? row("ff-wal", "wallet_address", "Wallet address", "text", "off", "0x…")
       + row("ff-pk", "private_key", "API wallet private key", "password", "new-password")
-    : px ? row("ff-key", "api_key", "Wallet address", "text", "off") + row("ff-sec", "secret", "Trading key", "password", "new-password")
+    : solKeys ? row("ff-key", "api_key", jup ? "Dedicated wallet address" : "Wallet address", "text", "off")
+      + row("ff-sec", "secret", "Trading key", "password", "new-password")
       + row("ff-rpc", "password", "Solana RPC (optional)", "password", "off")
+      + (jup ? check("ff-confirm", "confirm", "This wallet holds only money I'm willing to trade here.") : "")
     : pf ? row("ff-key", "api_key", "Wallet address", "text", "off") + row("ff-sec", "secret", "Agent key", "password", "new-password")
     : (imp || bul) ? row("ff-key", "api_key", "Wallet address", "text", "off") + row("ff-sec", "secret", "Delegate trading key", "password", "new-password")
     : row("ff-key", "api_key", "API key", "password", "off") +
@@ -516,7 +524,9 @@ export async function submitConnection(){
     : f.kind === "phoenix" && !(f.api_key.trim() && f.secret.trim()) ? "Enter your wallet address and the trading key."
     : f.kind === "pacifica" && !(f.api_key.trim() && f.secret.trim()) ? "Enter your wallet address and the API Agent Key."
     : f.kind === "imperial" && !(f.api_key.trim() && f.secret.trim()) ? "Enter your wallet address and the delegate trading key."
-    : f.kind === "bullet" && !(f.api_key.trim() && f.secret.trim()) ? "Enter your wallet address and the delegate trading key." : "";
+    : f.kind === "bullet" && !(f.api_key.trim() && f.secret.trim()) ? "Enter your wallet address and the delegate trading key."
+    : f.kind === "jupiter_perps" && !(f.api_key.trim() && f.secret.trim()) ? "Enter the dedicated wallet address and its trading key."
+    : f.kind === "jupiter_perps" && !f.confirm ? "Confirm that this wallet holds only money you are willing to trade here." : "";
   if (bad){ T.formMsg = {ok: false, text: bad}; paint(); return; }
   const body = {name, max_total_loss_usd: Number(f.floor),
     kind: (x && x.kind) || f.kind, testnet: f.kind === "ccxt" ? !!f.testnet : false, leverage: lev, margin_mode: f.margin_mode, api_key: f.api_key.trim(), secret: f.secret.trim()};
@@ -524,12 +534,12 @@ export async function submitConnection(){
   if (f.dex) body.dex = f.dex;
   if (wallet) Object.assign(body, {api_key: "", secret: "", wallet_address: f.wallet_address.trim(), private_key: f.private_key.trim()});
   if (x && x.needs_password) body.password = f.password;
-  else if (f.kind === "phoenix" && f.password.trim()) body.password = f.password.trim();   // an RPC of your own
+  else if ((f.kind === "phoenix" || f.kind === "jupiter_perps") && f.password.trim()) body.password = f.password.trim();   // an RPC of your own
   T.formBusy = true; T.formMsg = null; paint();
   try {
     const j = await post("/api/connections/add", body);
     T.formMsg = {ok: true, text: `Connected to ${j.exchange || name}${j.testnet ? " testnet" : ""}.${isNum(j.balance) ? ` Balance: ${j.balance.toLocaleString("en-US", {maximumFractionDigits: 2})} ${j.currency || ""}.` : ""}`};
-    Object.assign(f, {name: "", nameAuto: true, exchange: "", q: "", testnet: true, leverage: "1", margin_mode: "isolated", adapter: "", dex: "", api_key: "", secret: "", password: "", wallet_address: "", private_key: "", floor: ""});
+    Object.assign(f, {name: "", nameAuto: true, exchange: "", q: "", testnet: true, leverage: "1", margin_mode: "isolated", adapter: "", dex: "", api_key: "", secret: "", password: "", wallet_address: "", private_key: "", floor: "", confirm: false});
     T.formOpen = false;
     openSetup(name);   // straight into choosing the account's limits, what to trade, and how
   } catch (e){ T.formMsg = {ok: false, text: `Not connected. ${e.message}`}; }
@@ -788,13 +798,13 @@ document.addEventListener("click", e => {
   if (a === "ex-reload") return void loadExchanges(true);
   if (a === "connect-venue"){
     const v = VENUES.find(x => x.k === t.dataset.v);
-    if (v){ Object.assign(f, {kind: v.kind, exchange: v.exchange, dex: v.dex || "", testnet: v.testnet, adapter: "", q: "", adv: false}); autoName(); }
+    if (v){ Object.assign(f, {kind: v.kind, exchange: v.exchange, dex: v.dex || "", testnet: v.testnet, adapter: "", q: "", confirm: false, adv: false}); autoName(); }
     T.formMsg = null; T.formOpen = true; paint(); return;
   }
   if (a === "cx-bg"){ if (e.target !== t) return; T.formOpen = false; T.formMsg = null; paint(); return; }
   if (a === "adv"){ return; }   // <details> keeps its own state; the next paint reads it
   if (a === "lev"){ f.leverage = t.dataset.v; }
-  else if (a === "venue"){ const v = VENUES.find(x => x.k === t.dataset.v); if (v){ Object.assign(f, {kind: v.kind, exchange: v.exchange, dex: v.dex || "", testnet: v.testnet, adapter: "", q: ""}); T.formMsg = null; autoName(); } }
+  else if (a === "venue"){ const v = VENUES.find(x => x.k === t.dataset.v); if (v){ Object.assign(f, {kind: v.kind, exchange: v.exchange, dex: v.dex || "", testnet: v.testnet, adapter: "", q: "", confirm: false}); T.formMsg = null; autoName(); } }
   else if (a === "kind"){ f.kind = t.dataset.v; T.formMsg = null; autoName(); }
   else if (a === "adapter"){ f.kind = "local"; f.adapter = t.dataset.v; autoName(); }
   else if (a === "ex"){ const x = exList().find(v => v.id === t.dataset.k); f.exchange = t.dataset.k; f.dex = ""; f.q = ""; f.testnet = !!(x && x.testnet); T.formMsg = null; autoName(); }
@@ -815,8 +825,9 @@ document.addEventListener("input", e => {
   const sf = e.target.dataset && e.target.dataset.sf;
   if (sf && T.setup){ T.setup.edits[sf] = e.target.value; if (T.setup.limitsDone){ T.setup.limitsDone = false; paintSetup(); } return; }
   const k = e.target.dataset && e.target.dataset.ff; if (!k) return;
-  T.form[k] = e.target.value;
+  T.form[k] = e.target.type === "checkbox" ? e.target.checked : e.target.value;
   if (k === "name") T.form.nameAuto = false;
+  if (k === "confirm") paint();
   if (k === "q" || k === "leverage") paint();
 });
 document.addEventListener("change", e => {

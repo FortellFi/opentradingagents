@@ -53,6 +53,14 @@ NATIVE_EXCHANGES = [{
     "note": "Real money, your own Bullet account on Solana (gated mainnet: needs an access code). "
             "Trades with a delegate key, registered on your account, which can trade but cannot "
             "withdraw.",
+}, {
+    "id": "jupiter-perps", "kind": "jupiter_perps", "name": "Jupiter Perps",
+    "testnet": False, "fixed_testnet": True, "no_secret": False,
+    "practice": None, "practice_name": None,
+    "stop_orders": True, "needs_password": False,
+    "note": "Real money, a dedicated trading wallet on Solana (SOL, ETH, BTC perps). Jupiter has "
+            "no withdraw-proof key, so this wallet should hold only money you will trade here. "
+            "Stops are keeper-run and best-effort, not guaranteed.",
 }]
 
 
@@ -240,6 +248,9 @@ def build(connection: Dict, secret: Dict[str, str]) -> BaseAdapter:
     if kind == "bullet":
         from .bullet import Adapter as BulletAdapter
         return BulletAdapter(connection, secret)
+    if kind == "jupiter_perps":
+        from .jupiter_perps import Adapter as JupiterPerpsAdapter
+        return JupiterPerpsAdapter(connection, secret)
     if kind == "fake":  # used by the tests only
         from .fake import FakeAdapter
         return FakeAdapter(connection, secret)
