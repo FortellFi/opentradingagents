@@ -229,7 +229,7 @@ export function stepDescribe(){
       <div class="dbody">
         ${teaser.length ? `<div class="libteaser">${teaser.map(t => `
           <button class="lc" data-libteaser="${esc(t.slug)}">
-            ${t.image ? `<div class="th"><img src="${esc(t.image)}" alt="" loading="lazy"></div>` : ""}
+            ${t.image ? `<div class="th"><img src="${esc(t.image)}" alt="" loading="lazy" onerror="this.closest('.thumb,.th,.lheromedia')?.classList.add('imgfail');this.remove()"></div>` : ""}
             <div class="cardin"><div class="m">${esc(famWord(t.family))}</div><h4>${esc(t.name)}</h4></div>
           </button>`).join("")}</div>
           <p class="dnote" style="margin-top:12px">Click one to see what it does and the

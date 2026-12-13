@@ -72,6 +72,8 @@ const libDate = d => d
   : "";
 
 /** 126138 -> "126,138": the full count, because the gap between repos is the point. */
+/** GitHub's star outline, sized with the text: the "★" glyph renders tiny in the mono face. */
+const STAR = `<svg class="starico" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M8 .25a.75.75 0 0 1 .673.418l1.882 3.815 4.21.612a.75.75 0 0 1 .416 1.279l-3.046 2.97.719 4.192a.751.751 0 0 1-1.088.791L8 12.347l-3.766 1.98a.75.75 0 0 1-1.088-.79l.72-4.194L.818 6.374a.75.75 0 0 1 .416-1.28l4.21-.611L7.327.668A.75.75 0 0 1 8 .25Z"/></svg>`;
 const libStars = n => n.toLocaleString("en-US");
 
 /** A repository: code somebody else wrote, so the card is text - who, what, why, in what. */
@@ -84,7 +86,7 @@ export function repoCard(i){
       <h3><span class="repoowner">${esc(i.owner)}/</span>${esc(i.name)}</h3></div>
     <p class="reposays">${esc(i.says || "")}</p>
     <blockquote class="repowhy">${esc(i.why || "")}</blockquote>
-    <div class="repometa">${i.stars ? `<span>★ ${libStars(i.stars)}</span>·` : ""}<span>${esc(i.language)}</span>·<span>${esc(i.licence)}</span></div>
+    <div class="repometa">${i.stars ? `<span class="repostars" title="GitHub stars">${STAR}${libStars(i.stars)}</span>·` : ""}<span>${esc(i.language)}</span>·<span>${esc(i.licence)}</span></div>
     <div class="repofoot">
       <a href="${esc(i.url)}" target="_blank" rel="noopener noreferrer">Open on ${esc(host)} ${ARROW}</a>
       <button class="addbtn" data-libask="Look at ${esc(full)} and tell me what from it is worth porting into a strategy here."
@@ -105,7 +107,7 @@ export function libCard(i){
       <div class="cardfoot"><span>${esc(foot)}</span>${ARROW}</div></article>`;
   }
   return `<article class="indcard" data-libopen="${esc(i.slug)}">
-    ${i.image ? `<div class="thumb"><img src="${esc(i.image)}" alt="${esc(i.name)} on a chart" loading="lazy"></div>` : ""}
+    ${i.image ? `<div class="thumb"><img src="${esc(i.image)}" alt="${esc(i.name)} on a chart" loading="lazy" onerror="this.closest('.thumb,.th,.lheromedia')?.classList.add('imgfail');this.remove()"></div>` : ""}
     <div class="cardin">
       <div class="meta"><span class="lux">${esc(i.by || "LuxAlgo")}</span>·<span>${esc(libDate(i.date))}</span></div>
       <h3>${esc(i.name)}</h3><p>${esc(i.says || "")}</p>
@@ -343,7 +345,7 @@ function conceptThumbs(list){
   if (!list.length) return "";
   const cards = list.slice(0, 12).map(n => `<button class="libthumb" data-libopen="${esc(n.slug)}"
       data-openkind="indicators" aria-label="Open indicator ${esc(n.name)}">
-      ${n.image ? `<span class="th"><img src="${esc(n.image)}" alt="" loading="lazy"></span>`
+      ${n.image ? `<span class="th"><img src="${esc(n.image)}" alt="" loading="lazy" onerror="this.closest('.thumb,.th,.lheromedia')?.classList.add('imgfail');this.remove()"></span>`
         : `<span class="th noimg" aria-hidden="true">${sico("signal")}</span>`}
       <span class="tn">${esc(trim(n.name, 30))}</span></button>`).join("");
   const more = list.length > 12 ? `<p class="dnote centre">+${list.length - 12} more implementations.</p>` : "";
@@ -390,7 +392,7 @@ function libDetail(){
   // generic family schematic (which is also the concept hero, since concepts have no image)
   const media = (!isConcept && it.image)
     ? `<figure class="lheromedia"><img src="${esc(it.image)}" alt="${esc(it.name)} shown on a chart"
-         loading="lazy"><figcaption>Chart by ${esc(it.by || "LuxAlgo")}</figcaption></figure>`
+         loading="lazy" onerror="this.closest('.thumb,.th,.lheromedia')?.classList.add('imgfail');this.remove()"><figcaption>Chart by ${esc(it.by || "LuxAlgo")}</figcaption></figure>`
     : illo(it, "lheromedia schem");
   const topRow = isConcept ? breadcrumb(it) : `<span class="dtag">${esc(famWord(it.family))}</span>`;
   const openLink = it.url ? `<a class="dbtn ghost" href="${esc(it.url)}" target="_blank"

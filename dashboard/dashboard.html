@@ -1136,6 +1136,13 @@ body.fr-open{overflow:hidden}
   border-bottom:1px solid var(--line-2);background:none;padding:6px 0;outline:0;font-family:var(--num);color:var(--text)}
 .onb .cap input:focus{border-color:var(--accent)}
 @media (max-width:620px){.fr-title{font-size:21px}.firstrun{padding:24px 16px;align-items:flex-start}}
+/* an image that failed to load leaves a calm placeholder, never a broken-image icon */
+.imgfail{display:flex;align-items:center;justify-content:center;min-height:96px;
+  background:repeating-linear-gradient(135deg,transparent 0 10px,rgba(127,127,127,.06) 10px 20px);}
+.imgfail::after{content:"Chart image unavailable";font-size:12px;color:var(--text-3);}
+.th.imgfail{min-height:0}.th.imgfail::after{content:"";}
+.repostars{display:inline-flex;align-items:center;gap:5px}
+.repostars .starico{width:14px;height:14px;color:#e3b341;flex:none;transform:translateY(-.5px)}
 </style>
 </head>
 <body data-pane="list">
