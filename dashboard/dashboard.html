@@ -945,7 +945,7 @@ body.cx-open{overflow:hidden}
       background:var(--surface);display:flex;align-items:center;gap:9px}
 .lsearch:focus-within{border-color:var(--line-strong)}
 .lsearch svg{width:15px;height:15px;stroke:var(--ink-3);fill:none;stroke-width:1.8;stroke-linecap:round;flex:none}
-.libfilters{display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:center}
+.libfilters{display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:center;position:relative}
 .implrow{display:flex;align-items:center;gap:10px;justify-content:center}
 .countbar{display:flex;align-items:center;gap:14px;margin-top:2px}
 .countbar i{flex:1;height:1px;background:var(--line)}
@@ -1143,6 +1143,11 @@ body.fr-open{overflow:hidden}
 .th.imgfail{min-height:0}.th.imgfail::after{content:"";}
 .repostars{display:inline-flex;align-items:center;gap:5px}
 .repostars .starico{width:14px;height:14px;color:#e3b341;flex:none;transform:translateY(-.5px)}
+.tipterm{position:absolute;right:0;top:50%;transform:translateY(-50%);background:none;border:0;padding:2px 0;
+  font:inherit;font-size:12.5px;color:var(--text-3);cursor:help;text-decoration:underline dotted;
+  text-underline-offset:4px;text-decoration-color:var(--line-2)}
+.tipterm:hover,.tipterm:focus-visible{color:var(--text-2);text-decoration-color:currentColor}
+@media (max-width:900px){.tipterm{position:static;transform:none}}
 </style>
 </head>
 <body data-pane="list">

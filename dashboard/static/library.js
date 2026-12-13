@@ -481,6 +481,18 @@ export function inline(t){
           .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>");
 }
 
+/* What the active tab holds, as a quiet underlined term: hover or focus shows the meaning.
+   The old intro paragraph said all three at once, above the search, every visit. */
+const TERMS = {
+  indicators: ["What is an indicator?", "Indicators are ready-made tools Claude can wire into a strategy. None is tradeable on its own - open one and ask Claude for a strategy that uses it."],
+  concepts: ["What is a concept?", "Concepts explain the ideas behind indicators in plain English - what a value area or a liquidity sweep is. Open one and ask Claude for a strategy built on it."],
+  repos: ["What are repos?", "Open-source trading projects worth reading. Code somebody else wrote: hand one to Claude and it says what is worth porting into a strategy here."],
+};
+function termHTML(){
+  const [label, text] = TERMS[L.kind] || TERMS.indicators;
+  return `<button type="button" class="tipterm" data-tip="${esc(text)}" aria-label="${esc(label + " " + text)}">${esc(label)}</button>`;
+}
+
 export function paintLibrary(force){
   const el = $("#library");
   if (!el) return;
@@ -491,20 +503,14 @@ export function paintLibrary(force){
   } else {
     const d = L.data, total = d ? d.total : 0;
     const shown = d ? d.items.length : 0;
-    html = `<header class="libintro">
-        <p class="llead">Indicators are ready-made tools Claude can wire into a strategy.
-          Concepts explain the ideas behind them in plain English. Repos are the open-source
-          projects worth reading.</p>
-        <p class="lnote"><b>None of them is tradeable on its own</b> - open one and ask Claude
-          for a strategy that uses it.</p>
-      </header>
-      <div class="libhead"><label class="lsearch">
+    html = `<div class="libhead"><label class="lsearch">
         <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
         <input id="libq" type="search" value="${esc(L.q)}" autocomplete="off"
           placeholder="Search the library - SMC, liquidity, RSI divergence, supertrend…"></label></div>
       <div class="libfilters">
         <div class="lseg" id="libkind">${LIB_KINDS.map(([k, label]) =>
           `<button data-libkind="${k}" aria-pressed="${L.kind === k}">${label}</button>`).join("")}</div>
+        ${termHTML()}
       </div>
       ${libFamilies()}
       ${L.kind === "concepts" ? `<div class="implrow">

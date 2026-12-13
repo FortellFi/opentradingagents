@@ -675,8 +675,9 @@ def test_the_library_never_calls_these_strategies(lib_payloads, tmp_path):
     """You cannot trade VWAP. Calling the Library strategies would fill step 2 with rows
     that cannot be backtested."""
     out = render_library(lib_payloads["state"], lib_payloads["item"], tmp_path)
-    assert "None of them is tradeable on its own" in out["grid"]
+    assert "None is tradeable on its own" in out["grid"]      # in the tab's hover term
     assert "ready-made tools Claude can wire into a strategy" in out["grid"]
+    assert 'class="tipterm"' in out["grid"] and "libintro" not in out["grid"]
 
 
 def test_every_row_credits_luxalgo_and_the_page_links_back(lib_payloads, tmp_path):

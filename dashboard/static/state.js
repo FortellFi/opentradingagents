@@ -73,7 +73,7 @@ export function hideTip(force){
   TIP.el = null; TIP.pinned = false; $("#tipbox").hidden = true;
 }
 // .jar carries data-tip too; matching only .itip left every one of those tips unreachable
-export const tipOf = e => e.target && e.target.closest ? e.target.closest(".itip,.jar") : null;
+export const tipOf = e => e.target && e.target.closest ? e.target.closest(".itip,.jar,.tipterm") : null;
 document.addEventListener("mouseover", e => { const t = tipOf(e); if (t && !TIP.pinned) showTip(t, false); });
 document.addEventListener("mouseout", e => { if (tipOf(e)) hideTip(false); });
 document.addEventListener("focusin", e => { const t = tipOf(e); if (t && !(TIP.pinned && TIP.el === t)) showTip(t, false); });
