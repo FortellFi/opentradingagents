@@ -45,6 +45,14 @@ NATIVE_EXCHANGES = [{
     "stop_orders": True, "needs_password": False,
     "note": "Real money, your own Imperial perps account on Solana. Trades with a signer-delegate "
             "key, registered on your account, which can trade but cannot withdraw.",
+}, {
+    "id": "bullet", "kind": "bullet", "name": "Bullet",
+    "testnet": False, "fixed_testnet": True, "no_secret": False,
+    "practice": None, "practice_name": None,
+    "stop_orders": True, "needs_password": False,
+    "note": "Real money, your own Bullet account on Solana (gated mainnet: needs an access code). "
+            "Trades with a delegate key, registered on your account, which can trade but cannot "
+            "withdraw.",
 }]
 
 
@@ -229,6 +237,9 @@ def build(connection: Dict, secret: Dict[str, str]) -> BaseAdapter:
     if kind == "imperial":
         from .imperial import Adapter as ImperialAdapter
         return ImperialAdapter(connection, secret)
+    if kind == "bullet":
+        from .bullet import Adapter as BulletAdapter
+        return BulletAdapter(connection, secret)
     if kind == "fake":  # used by the tests only
         from .fake import FakeAdapter
         return FakeAdapter(connection, secret)
