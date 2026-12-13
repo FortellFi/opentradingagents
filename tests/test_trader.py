@@ -153,6 +153,26 @@ def test_kill_switch_closes_everything_and_blocks_entries(t):
     assert ev["event"] == "rejected" and "kill switch" in ev["reasons"][0]
 
 
+def test_the_journal_records_who_flipped_the_kill_switch(t):
+    """The Desk's recent-actions panel tells Claude's kill from the user's own, so the switch
+    records its source. This never changes what the switch does."""
+    t.kill(True, source="claude")
+    t.kill(False)                        # default: the user at the keyboard
+    evs = [e for e in trader.journal() if e["event"] == "kill_switch"]
+    assert evs[0]["source"] == "user" and evs[0]["on"] is False      # newest first
+    assert evs[1]["source"] == "claude" and evs[1]["on"] is True
+
+
+def test_setting_limits_is_journalled_with_its_source(t):
+    """Claude setting a limit from the CLI and the user setting one in the dashboard both
+    leave a journal entry, each tagged with who did it, so the panel can say "Set the loss
+    floor to $6"."""
+    from dashboard import dashboard as dash
+    dash.apply_limits({"max_total_loss_usd": 6}, source="claude")
+    ev = [e for e in trader.journal() if e["event"] == "limits_set"][0]
+    assert ev["source"] == "claude" and ev["changed"]["max_total_loss_usd"] == 6
+
+
 def test_connection_is_tested_before_saving_and_keys_not_in_files(t, no_keychain):
     import json
     conns = json.dumps(state.read_json(trader.CONNECTIONS, {}))

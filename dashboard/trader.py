@@ -520,9 +520,11 @@ class Trader:
             self._save_positions(p)
         return out
 
-    def kill(self, on: bool) -> Dict:
+    def kill(self, on: bool, source: str = "user") -> Dict:
         state.write_json("kill.json", {"on": on, "at": int(time.time())})
-        _journal("kill_switch", on=on)
+        # who flipped it is recorded so the Desk can show "Claude turned the kill switch on"
+        # apart from the user doing it themselves; it never changes what the switch does
+        _journal("kill_switch", on=on, source=source)
         closed = []
         if on:
             with self.lock:

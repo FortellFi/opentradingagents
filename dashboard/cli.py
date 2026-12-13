@@ -297,6 +297,7 @@ def cmd_profile(args) -> None:
 def cmd_limits(args) -> None:
     """Show the hard limits, or change them to what the user actually chose."""
     cfg = state.load_config()
+    changed = {}
     for pair in args.set or []:
         k, _, v = pair.partition("=")
         if k not in state.DEFAULT_CONFIG["limits"]:
@@ -306,6 +307,10 @@ def cmd_limits(args) -> None:
         except json.JSONDecodeError:
             value = v
         cfg = state.set_limit(k, value)
+        changed[k] = value
+    if changed:
+        # record that Claude set these, so the Desk's recent-actions panel can say so
+        trader._journal("limits_set", source="claude", changed=changed)
     _print({"limits": cfg["limits"], "chosen_by_you": not state.limits_are_default(),
             "config": str(state.config_path())})
 
@@ -339,11 +344,11 @@ def cmd_trade(args) -> None:
 
 
 def cmd_kill(args) -> None:
-    _print(trader.Trader(state.load_config()).kill(True))
+    _print(trader.Trader(state.load_config()).kill(True, source="claude"))
 
 
 def cmd_unkill(args) -> None:
-    _print(trader.Trader(state.load_config()).kill(False))
+    _print(trader.Trader(state.load_config()).kill(False, source="claude"))
 
 
 def cmd_scan(args) -> None:
