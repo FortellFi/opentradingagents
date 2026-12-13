@@ -680,6 +680,35 @@ body.cx-open{overflow:hidden}
 .lvtog.is-real .tog[aria-checked=true]{background:var(--down);border-color:var(--down)}
 .tog:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .tog[disabled]{opacity:.4;cursor:not-allowed}
+/* ── step 4 · one block per strategy×market, a child row per exchange ── */
+.mxblock{padding:14px 18px 10px;border-bottom:1px solid var(--line)}
+.mxblock:last-of-type{border-bottom:0}
+.mxhead{display:flex;align-items:baseline;gap:10px}
+.mxhead b{font-size:14px}
+.mxhead .sym{color:var(--text-2);font-size:12.5px;letter-spacing:.02em}
+.mxsum{margin-left:auto;font-size:12px;color:var(--text-3)}
+.mxsum em{color:var(--text);font-style:normal;font-weight:600}
+.mxrow{display:flex;align-items:center;gap:12px;margin:8px 0 0 4px;padding:9px 12px;
+  border-left:2px solid var(--line);border-radius:0 10px 10px 0}
+.mxrow:hover{background:var(--bg-hover)}
+.mxnm{min-width:200px}.mxnm .a{font-weight:500;font-size:13px}
+.mxnm .p{font-size:11.5px;color:var(--text-3)}
+.mxtag{flex:none}
+.mxstate{margin-left:auto;font-size:12.5px;color:var(--text-3);min-width:140px;text-align:right}
+.mxstate.on{color:var(--text-2)}
+.mxseg{display:flex;border:1px solid var(--line-2);border-radius:9px;overflow:hidden;font-size:12px;flex:none}
+.segb{padding:5px 11px;color:var(--text-2);background:none;border:0;border-left:1px solid var(--line-2);cursor:pointer}
+.segb:first-child{border-left:0}
+.segb.sel{background:var(--bg-sel);color:var(--text);font-weight:600}
+.segb.sel.auto{background:var(--down-bg);color:var(--down)}
+.segb[disabled]{opacity:.4;cursor:not-allowed}
+.segb:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.mxadd{margin:6px 0 4px 4px}
+.mxadd summary{display:inline-block;padding:6px 12px;color:var(--text-3);font-size:12.5px;
+  border:1px dashed var(--line-2);border-radius:9px;cursor:pointer;list-style:none}
+.mxadd summary::-webkit-details-marker{display:none}
+.mxadd[open] summary{color:var(--text-2)}
+.mxaddlist{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 2px 4px}
 /* Not .safe: the Connections page had that first, with a warning border and a 680px cap. */
 .guard{display:flex;gap:10px;align-items:flex-start;padding:14px 16px;border-radius:12px;
        background:var(--surface);border:1px solid var(--line);font-size:12.5px;color:var(--ink-2)}

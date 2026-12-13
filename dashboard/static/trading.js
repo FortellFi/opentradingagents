@@ -288,8 +288,31 @@ export function markHTML(key, text){
   }<span class="cmark-txt">${esc(text)}</span></span>`;
 }
 /* An evaluation is paper money bought with real money: neither "Paper" nor "real money". */
-const isEvaluation = (c, v) => (v && v.stakes === "evaluation") || (!!c && c.kind === "fortell");
+export const isEvaluation = (c, v) => (v && v.stakes === "evaluation") || (!!c && c.kind === "fortell");
 const EVAL_TAG = `<span class="dtag warn" title="A paper balance, but real stakes: losing the loss room ends the run you paid for.">Evaluation</span>`;
+/* One shared read of what a connection has at stake, used by the Connections tree and by the
+   Desk's step 4 so the two can never disagree. An evaluation is amber and never reads as "Real
+   money"; real money is red; a testnet / demo is green "Paper". */
+export function stakesTag(c){
+  const v = venueOf(c);
+  if (isEvaluation(c, v)) return {word: "Evaluation", cls: "t-eval"};
+  if (isLive(c)) return {word: "Real money", cls: "t-real"};
+  return {word: "Paper", cls: "t-paper"};
+}
+/* The account's own label, from only what the page already holds (saved at connect / Test
+   time): "Eval $100 · #9XYV", or the name and connect-time balance when the venue reported no
+   size. No call is ever made to the venue. */
+export function accountLabel(c){
+  if (!c) return "";
+  const isEval = isEvaluation(c, venueOf(c));
+  const size = isNum(c.capital_usd) ? c.capital_usd : (isNum(c.baseline_equity) ? c.baseline_equity : null);
+  const id = c.account_id ? ` · #${String(c.account_id)}` : "";
+  if (isNum(size)) return `${isEval ? "Eval" : "Acct"} ${fmtUsd(size, 0)}${id}`;
+  return `${c.name || ""}${id}`;
+}
+/* Which venue's candles a connection trades on, for the "prices from <venue>" line. The brand
+   name, since the engine routes each connection's orders to signals from its own venue. */
+export const priceFeed = c => { const v = venueOf(c); return (v && v.brandName) || exName(c); };
 /* Plain words lead and the jargon follows quietly, so each block asks one thing and says
    what it costs. Leverage, margin and the label have safe defaults and live behind "more". */
 export function formHTML(){
@@ -468,9 +491,14 @@ export const tradesHere = name => active().some(a => (a.trade || {}).connection 
    that balance is missing the name alone stands in; no call is ever made to the venue. */
 export function connRowHTML(c, tr){
   const busy = T.connBusy[c.name], m = T.connMsg[c.name], v = venueOf(c), floor = (tr.limits || {}).max_total_loss_usd;
-  const lev = Number(c.leverage), size = Number(c.baseline_equity), isEval = isEvaluation(c, v);
-  const kind = isEval ? "Evaluation" : isLive(c) ? "Live" : "Paper";
-  const where = [isEval && isNum(size) && size > 0 ? `${kind} · ${fmtUsd(size)}` : kind,
+  const lev = Number(c.leverage), isEval = isEvaluation(c, v);
+  // The name stays the user's own label (how they tell two evaluations apart); the account's
+  // size and id -- saved at connect / Test time, never a call to the venue -- follow it, so the
+  // line reads "Evaluation · $100 · #9XYV".
+  const size = isNum(c.capital_usd) ? c.capital_usd : Number(c.baseline_equity);
+  const kind = isEval ? "Evaluation" : isLive(c) ? "Real money" : "Paper";
+  const id = c.account_id ? ` · #${esc(String(c.account_id))}` : "";
+  const where = [isNum(size) && size > 0 ? `${kind} · ${fmtUsd(size)}${id}` : kind + id,
     isNum(lev) && lev > 1 ? `${lev}× leverage` : "no borrowing",
     isNum(floor) ? `stops after losing ${fmtUsd(floor)}` : "no loss floor"].join(" · ");
   return `<div class="brow child">

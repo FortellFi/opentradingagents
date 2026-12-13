@@ -5,7 +5,7 @@ import {feedHTML} from "./feed.js";
 import {L, famWord} from "./library.js";
 import {loadState} from "./live.js";
 import {S, ago, fmtClock, fmtP, fmtUsd, fmtUsdS} from "./state.js";
-import {askConfirm, conns, trading} from "./trading.js";
+import {accountLabel, askConfirm, conns, exName, markHTML, positions, priceFeed, stakesTag, trading, venueOf} from "./trading.js";
 import {DET, closeDetail, detailHTML, detailLoad, openDetail} from "./detail.js";
 
 /* ── the Desk ───────────────────────────────────────────────────────────────
@@ -544,53 +544,70 @@ export function stepPaper(){
 }
 
 /* ── step 4 ── only the person at the keyboard can switch this on ── */
+/* One exchange under a strategy: its logo, the account label, the price feed it reads, what
+   it has at stake, the live state, and an Off / Ask / Auto switch. Each exchange is its own
+   trade -- own size, own stop, own price feed -- so switching one never touches the others. */
+function exchangeRow(d, live, c, floorSet){
+  const mode = (live && live.approval) || "off";
+  const v = c && venueOf(c);
+  const tag = c ? stakesTag(c) : {word: "Real money", cls: "t-real"};
+  const feed = c ? priceFeed(c) : (live && live.venue) || "";
+  const pos = positions().find(p => p.connection === (live && live.venue)
+    && p.symbol === d.symbol && p.strategy === d.strategy);
+  const state = pos ? `In a trade · ${esc(pos.side)}`
+    : mode === "off" ? "Off" : "Waiting for a signal";
+  const label = c ? accountLabel(c) : esc((live && live.venue) || "");
+  const seg = ["off", "ask", "auto"].map(m => {
+    const on = m === mode, word = m === "off" ? "Off" : m === "ask" ? "Ask" : "Auto";
+    return `<button class="segb${on ? " sel" : ""}${on && m === "auto" ? " auto" : ""}"
+      role="radio" aria-checked="${on}" ${floorSet ? "" : "disabled"}
+      data-mx="${esc(d.strategy)}|${esc(d.symbol)}|${esc((live && live.venue) || "")}" data-mxmode="${m}"
+      aria-label="${word} · ${esc(d.strategy)} on ${esc((live && live.venue) || "")}">${word}</button>`;
+  }).join("");
+  return `<div class="mxrow">
+    ${markHTML(v && v.k, (v && v.mark) || (c ? exName(c) : "·").slice(0, 2).toUpperCase())}
+    <span class="mxnm"><div class="a">${esc(label)}</div><div class="p">prices from ${esc(feed)}</div></span>
+    <span class="dtag ${tag.cls === "t-eval" ? "warn" : tag.cls === "t-real" ? "bad" : "good"} mxtag">${esc(tag.word)}</span>
+    <span class="mxstate${mode === "off" && !pos ? "" : " on"}">${state}</span>
+    <span class="mxseg" role="radiogroup" aria-label="Trading mode">${seg}</span></div>`;
+}
 export function stepLive(){
-  const conns = ((S.data && S.data.trading && S.data.trading.connections) || []);
+  const cs = conns();
   // only what you took live: a paper deployment is step 3's business, and listing it here
   // made step 4 look like three strategies were one switch away from real money
   const rows = (D.deps || []).filter(d => (d.live || []).length);
   const floorSet = S.data && S.data.trading && S.data.trading.limits
     && S.data.trading.limits.max_total_loss_usd != null;
-  return `<p class="lead"><b>Step 4 · Live.</b> Trading real money on the exchanges you choose.
-    <b>Only you can switch these on</b> - Claude can watch and can stop everything, but it
-    cannot start anything.</p>
+  const nOn = rows.reduce((a, d) => a + (d.trading_on || []).length, 0);
+  return `<p class="lead"><b>Step 4 · Live.</b> Trading on the exchanges you choose - Real money,
+    an Evaluation, or practice, each its own trade. <b>Only you can switch these on</b> - Claude
+    can watch and can stop everything, but it cannot start anything.</p>
   ${floorSet ? "" : `<div class="guard"><div><b>Trading is switched off until you set a floor.</b>
     Decide how much you are willing to lose in total, and everything stops and closes once it
     is reached. Set it on <button class="dbtn" data-view="connections" style="padding:2px 7px">Connections</button>.</div></div>`}
   ${rows.length ? `<div class="dcard">
-    <div class="dhead"><h2>Real money</h2><span class="dnote">${conns.length} exchange${conns.length === 1 ? "" : "s"} connected</span>
+    <div class="dhead"><h2>Live trading</h2><span class="dnote">${cs.length} exchange${cs.length === 1 ? "" : "s"} connected · ${nOn} switched on</span>
       <button class="dbtn danger" data-act="kill">Stop everything</button></div>
     ${rows.map(d => {
-      const on = d.trading_on || [];
-      // the row's own line carries the state once; the pills and switch colour carry the
-      // danger, so "trading real money" is not repeated against every exchange as well.
-      const onReal = on.some(v => { const c = conns.find(x => x.name === v); return c && c.testnet === false; });
-      const status = onReal ? `<span class="lvstat is-live">Trading real money</span>`
-        : on.length ? `<span class="lvstat is-practice">Trading · practice account</span>`
-        : `<span class="lvstat">Not trading real money</span>`;
-      return `<div class="liverow" data-row="${esc(d.strategy)}|${esc(d.symbol)}">
-        <div class="lvinfo"><div class="lvtop"><b>${esc(d.strategy)}</b><span class="dnote">${esc(d.symbol)}</span></div>
-          ${status}</div>
-        <div class="lvtogs">${conns.length ? conns.map(c => {
-          const live = (d.live || []).find(x => x.venue === c.name);
-          const isOn = !!(live && live.approval !== "off");
-          const real = c.testnet === false;
-          return `<div class="lvtog ${isOn ? "is-on" : ""} ${real ? "is-real" : "is-practice"}">
-            <span class="lvpill ${real ? "p-real" : "p-practice"}">${real ? "Real money" : "Practice"}</span>
-            <span class="lvlabel">${esc(c.name)} · <b>${isOn ? "On" : "Off"}</b></span>
-            <button class="tog" role="switch" aria-checked="${isOn}" ${floorSet ? "" : "disabled"}
-              data-venue="${esc(d.strategy)}|${esc(d.symbol)}|${esc(c.name)}"
-              aria-label="${isOn ? "Stop" : "Start"} ${esc(d.strategy)} on ${esc(c.name)}"></button></div>`;
-        }).join("") : `<p class="dnote">No exchange is connected, so there is nothing to switch
-          on. Connect one on <button class="dbtn" data-view="connections" style="padding:2px 7px">Connections</button> -
-          your key goes into this page and never into the chat.</p>`}</div></div>`;
+      const live = d.live || [], on = (d.trading_on || []).length;
+      const onNames = new Set(live.map(l => l.venue));
+      const avail = cs.filter(c => !onNames.has(c.name));
+      return `<div class="mxblock">
+        <div class="mxhead"><b>${esc(d.strategy)}</b><span class="sym">${esc(d.symbol)}</span>
+          <span class="mxsum"><em>On ${on}</em> of ${live.length} exchange${live.length === 1 ? "" : "s"}</span></div>
+        ${live.map(l => exchangeRow(d, l, cs.find(c => c.name === l.venue), floorSet)).join("")}
+        ${avail.length ? `<details class="mxadd"><summary>+ Trade it on another exchange</summary>
+          <div class="mxaddlist">${avail.map(c => `<button class="dbtn ghost"
+            data-mxadd="${esc(d.strategy)}|${esc(d.symbol)}|${esc(c.name)}" ${floorSet ? "" : "disabled"}>
+            ${esc(accountLabel(c))}</button>`).join("")}</div></details>` : ""}</div>`;
     }).join("")}
     <div class="dbody" style="border-top:1px solid var(--line)"><p class="dnote">
-      <b>Your stop sits at the exchange</b>, so a position stays protected even if this software
-      stops running. "Stop everything" closes every position at once, on every exchange - it is
-      an emergency stop, not a pause. Switching one exchange off leaves the strategy watching
-      and still closes a trade it already opened.</p></div></div>`
-    : `<div class="dcard"><div class="dempty">Nothing is trading real money.<br>Watch a strategy
+      <b>Each exchange is its own trade</b> with its own size, stop and price feed; switching one
+      off never touches the others. Your stop sits at the exchange, so a position stays protected
+      even if this software stops running, and an exchange switched off still closes a trade it
+      already opened. "Stop everything" closes every position at once, on every exchange - an
+      emergency stop, not a pause.</p></div></div>`
+    : `<div class="dcard"><div class="dempty">Nothing is trading yet.<br>Watch a strategy
        on paper in step 3, and when you are satisfied with what it does, take it live from
        there. Nothing arrives here on its own.</div></div>`}`;
 }
@@ -662,7 +679,7 @@ export function goStep(step){
 
 /* ── actions ── one door each, and they all go through the same endpoints the CLI uses ── */
 document.addEventListener("click", async e => {
-  const t = e.target.closest("[data-step],[data-topaper],[data-golive],[data-venue],[data-deskmsg]"
+  const t = e.target.closest("[data-step],[data-topaper],[data-golive],[data-venue],[data-mx],[data-mxadd],[data-deskmsg]"
     + ",[data-detopen],[data-detback],[data-detbt],[data-detfilter]");
   if (!t) return;
   if (t.dataset.deskmsg !== undefined){ deskSay(null); return; }
@@ -699,6 +716,35 @@ document.addEventListener("click", async e => {
                        + `Claude will ask you before each order.`))
         { if (await tradeLive(strategy, symbol, venue, false)) return; }
       else return;
+    } else if (t.dataset.mx){
+      // one segment of an exchange's Off / Ask / Auto switch. Auto takes the same explicit
+      // confirm the page asks for today, through the in-page dialog, never window.confirm.
+      const [strategy, symbol, connection] = t.dataset.mx.split("|");
+      const mode = t.dataset.mxmode;
+      if (t.getAttribute("aria-checked") === "true") return;   // already on this mode
+      if (mode === "auto"){
+        const c = conns().find(x => x.name === connection), stake = c ? stakesTag(c) : {word: "Real money"};
+        const line = stake.word === "Real money" ? `<p><b>This connection uses real money. You can lose it.</b></p>`
+          : stake.word === "Evaluation" ? `<p><b>This is an evaluation: a paper balance, but real stakes.</b> Losing its loss room ends the run you paid for.</p>`
+          : `<p>This is practice money, so nothing real is at stake.</p>`;
+        askConfirm({title: "Place orders automatically?", ok: "Turn on Auto", danger: stake.word !== "Paper",
+          body: `<p>Orders will be placed on <b>${esc(connection)}</b> without asking, every time
+            ${esc(strategy)} signals on ${esc(symbol)}.</p>${line}
+            <p>It still stops at your limits, and you can switch back to Ask or Off at any time,
+            or press Stop everything.</p>`,
+          onOk: async () => {
+            try { await post("/api/trade-settings", {strategy, symbol, connection, mode: "auto"});
+              await deskLoad(); await loadState(); }
+            catch (err){ deskSay(err.message, true); }
+          }});
+        return;
+      }
+      await post("/api/trade-settings", {strategy, symbol, connection, mode});
+    } else if (t.dataset.mxadd){
+      // adding a connection puts it on in Ask (approve each order) -- the safe default; the
+      // user can switch it to Auto or Off from its row.
+      const [strategy, symbol, connection] = t.dataset.mxadd.split("|");
+      await post("/api/trade-settings", {strategy, symbol, connection, mode: "ask"});
     }
     await deskLoad();
     await loadState();
