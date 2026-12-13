@@ -820,9 +820,9 @@ function tradeStepHTML(su){
 function modeStepHTML(su){
   const picked = su.pick, L = (su.data || {}).limits || {}, cur = su.mode;
   if (!picked) return `<p class="cxsay">Pick what to trade first, then choose how orders go in.</p>`;
-  const opt = (k, title, note) => `<button class="dbtn ${cur === k ? "primary" : ""}" data-tr="setup-mode" data-v="${k}" ${su.modeBusy ? "disabled" : ""} style="flex-direction:column;align-items:flex-start;gap:2px;flex:1;text-align:left"><b>${title}</b><small class="${cur === k ? "" : "faint"}" style="font-weight:400">${note}</small></button>`;
+  const opt = (k, title, note) => `<button class="dbtn optcard ${cur === k ? "primary" : ""}" data-tr="setup-mode" data-v="${k}" ${su.modeBusy ? "disabled" : ""}><b>${title}</b><small class="${cur === k ? "" : "faint"}">${note}</small></button>`;
   return `<p class="help">Every time <b>${esc(picked.strategy)}</b> signals on ${esc(picked.symbol)}:</p>
-    <div style="display:flex;gap:8px;margin-top:4px">
+    <div class="modeopts">
       ${opt("ask", "Ask me", "Nothing is placed until you approve it.")}
       ${opt("auto", "Auto", `Orders go in without asking${isNum(L.max_total_loss_usd) ? `, stopping at ${fmtUsd(L.max_total_loss_usd)} lost` : ""}.`)}
     </div>

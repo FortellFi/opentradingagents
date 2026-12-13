@@ -630,6 +630,15 @@ body.cx-open{overflow:hidden}
 .dbtn.danger{color:var(--down);border-color:var(--down)}
 .dbtn.done{color:var(--text-3);border-style:dashed;cursor:default}
 .dbtn[disabled]{opacity:.45;cursor:not-allowed}
+/* The "Ask me / Auto" choice cards: content-sized (not the 38px button height), both the
+   same height, text stacked at the top and free to wrap. The selected card only changes
+   colour (.dbtn.primary), never the layout. */
+.modeopts{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:4px;align-items:stretch}
+.optcard{height:auto;min-height:56px;padding:12px 14px;flex-direction:column;align-items:flex-start;
+  justify-content:flex-start;gap:4px;text-align:left;white-space:normal}
+.optcard>b{font-weight:600;line-height:1.3}
+.optcard>small{font-weight:400;line-height:1.35;white-space:normal}
+@media (max-width:460px){.modeopts{grid-template-columns:1fr}}
 .dtag{display:inline-flex;align-items:center;gap:5px;padding:3px 10px;border-radius:999px;font-size:11px;font-weight:700;border:0;color:var(--text-2);background:var(--surface-3);white-space:nowrap}
 .dtag.good{color:var(--up);background:var(--up-bg)}
 .dtag.bad{color:var(--down);background:var(--down-bg)}
