@@ -972,7 +972,7 @@ class _Handler(BaseHTTPRequestHandler):
             # lets a browser install this as a desktop app: its own window, its own icon in
             # the Dock, and the desktop alerts it already sends stop depending on a tab
             self._bytes(200, json.dumps({
-                "name": "opentradingagents", "short_name": "trading",
+                "name": "Open Trading Agents", "short_name": "Open Trading Agents",
                 "start_url": "/", "scope": "/", "display": "standalone",
                 "background_color": "#0b0b0c", "theme_color": "#0b0b0c",
                 "description": "Live trading signals from strategies watched on your own machine.",
