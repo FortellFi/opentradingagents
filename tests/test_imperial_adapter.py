@@ -233,6 +233,14 @@ def test_no_position_returns_none(adapter):
 
 # ----------------------------------------------------------------- the money-safety guarantee
 
+def test_imperial_connection_defaults_its_prices_to_phoenix():
+    # Imperial has no public candles; its markets ARE Phoenix markets, so a strategy trading on
+    # Imperial is judged on Phoenix prices.
+    from dashboard import dashboard
+    assert dashboard.VENUE_SOURCE["imperial"] == "phoenix"
+    assert dashboard.conn_source({"kind": "imperial"}) == "phoenix"
+
+
 def test_the_adapter_never_touches_a_deposit_withdraw_or_delegate_endpoint(adapter):
     a, rec = adapter
     a.check()

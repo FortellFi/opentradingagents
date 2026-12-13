@@ -157,7 +157,12 @@ _candle_cache: Dict[Tuple[str, str], Tuple[float, List[dict]]] = {}
 #: another venue's: a stop is an absolute price, and the venue you trade on is the one that
 #: has to fill it.
 VENUE_SOURCE = {"fortell": "fortell", "binance": "binance", "binanceusdm": "binance",
-                "hyperliquid": "hyperliquid", "phoenix": "phoenix", "pacifica": "pacifica"}
+                "hyperliquid": "hyperliquid", "phoenix": "phoenix", "pacifica": "pacifica",
+                # Imperial has no public candles of its own, and its markets ARE Phoenix markets
+                # (same symbols -- BTC, AAPL, XAU, EURUSD, ... -- and "phoenix" is one of its own
+                # hedge venues), so a strategy trading on Imperial reads Phoenix candles. For a
+                # market not listed on Phoenix the author can still pin ``data: hyperliquid``.
+                "imperial": "phoenix"}
 
 
 def _conn_price_source(conn: Optional[Dict]) -> Optional[str]:
