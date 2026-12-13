@@ -19,6 +19,7 @@ See ``library/LICENSE`` -- that directory is LuxAlgo's work under different term
 rest of this repository.
 """
 import json
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -246,9 +247,23 @@ def image_path(kind: str, slug: str) -> Path:
     cache.mkdir(parents=True, exist_ok=True)
     local = cache / f"{kind}-{slug}.png"
     if not local.exists():
-        with urllib.request.urlopen(r["imageUrl"], timeout=20) as resp:
-            local.write_bytes(resp.read())
+        with urllib.request.urlopen(safe_url(r["imageUrl"]), timeout=20) as resp:
+            body = resp.read()
+        if not body:
+            raise ValueError(f"empty image for {slug!r}")
+        tmp = local.with_suffix(".part")
+        tmp.write_bytes(body)
+        tmp.replace(local)          # never leave a half-written file that reads as cached
     return local
+
+
+def safe_url(url: str) -> str:
+    """The same address with its path percent-encoded. 84 of the library's image URLs are
+    S3 keys with spaces ("Screenshot 2026-07-03 at 10.31.03 AM.png"); sent raw they fail
+    and the card shows a broken image. Already-encoded sequences are left alone."""
+    u = urllib.parse.urlsplit(url)
+    return urllib.parse.urlunsplit((u.scheme, u.netloc, urllib.parse.quote(u.path, safe="/%"),
+                                    u.query, u.fragment))
 
 
 def summary() -> Dict:

@@ -163,3 +163,14 @@ def test_repos_are_ordered_by_github_stars():
     stars = [r["stars"] for r in rows]
     assert all(s and s > 0 for s in stars)
     assert stars == sorted(stars, reverse=True)
+
+
+def test_image_urls_with_spaces_are_encoded_before_fetching():
+    """84 library images live at S3 keys with spaces; fetched raw they fail and the card
+    shows a broken image."""
+    from dashboard import library
+    u = "https://luxalgo-images-production.s3.us-east-1.amazonaws.com/Screenshot 2026-07-03 at 10.31.03 AM.png"
+    assert library.safe_url(u) == ("https://luxalgo-images-production.s3.us-east-1.amazonaws.com/"
+                                   "Screenshot%202026-07-03%20at%2010.31.03%20AM.png")
+    already = "https://x.s3.amazonaws.com/a%20b.png?v=1"
+    assert library.safe_url(already) == already
