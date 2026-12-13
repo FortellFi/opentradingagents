@@ -43,6 +43,13 @@ __FMTSRC__                              // the real price/clock/ago formatters, 
 // stub runs it against the seeded strategy rather than ignoring it.
 const feedHTML = (n, keep) => keep && !keep({strategy: "a-real-one", symbol: "BTCUSDT"}) ? "" : __FEED__;
 const famWord = f => String(f || "").replace(/-/g, " · ");   // lives with the Library code
+// the real connection helpers from trading.js (logos, stakes tag, account label, price feed),
+// lifted so step 4's blocks cannot drift from what the Connections page uses for the same data
+__TRADING__
+const conns = () => (S.data && S.data.trading && S.data.trading.connections) || [];
+const trading = () => (S.data && S.data.trading) || {};
+const positions = () => (S.data && S.data.trading && S.data.trading.positions) || [];
+const askConfirm = () => {};
 __DESK__
 __DETAIL__
 Object.assign(D, __STATE__);
@@ -84,6 +91,43 @@ def desk_source() -> str:
     """The Desk, without the listeners that need a document."""
     src = module("desk")
     return src[:src.index("document.addEventListener")]
+
+
+def trading_source() -> str:
+    """The connection helpers step 4 calls, lifted from trading.js by name so the test runs the
+    real ones (not a copy that can drift). `export` is stripped; esc/isNum/fmtUsd come from the
+    util and state formatters the harness already defines."""
+    src = (STATIC / "trading.js").read_text()
+
+    def balanced(start: int, opener: str, closer: str) -> str:
+        i = src.index(opener, start)
+        depth = 0
+        for j in range(i, len(src)):
+            if src[j] == opener:
+                depth += 1
+            elif src[j] == closer:
+                depth -= 1
+                if depth == 0:
+                    return src[start:j + 1]
+        raise AssertionError("unbalanced")
+
+    out = []
+    for name, pair in (("VENUES", ("[", "]")), ("VENUE_LOGOS", ("{", "}"))):
+        m = re.search(r"export const %s = " % name, src)
+        assert m, f"trading.js no longer exports {name}"
+        decl = balanced(m.start(), *pair)          # "export const NAME = [ ... ]" / "{ ... }"
+        out.append(decl.replace("export ", "", 1) + ";")
+    # single-line consts (arrow or template literal), taken whole up to their terminating ;
+    for name in ("isEvaluation", "EVAL_TAG", "isLive", "venueOf", "priceFeed"):
+        m = re.search(r"^((?:export )?const %s = .*?;)\s*$" % re.escape(name), src, re.M)
+        assert m, f"trading.js no longer exports {name}"
+        out.append(m.group(1).replace("export ", "", 1))
+    # brace-balanced functions
+    for name in ("exName", "markHTML", "stakesTag", "accountLabel"):
+        m = re.search(r"export function %s\(" % re.escape(name), src)
+        assert m, f"trading.js no longer exports {name}"
+        out.append(balanced(m.start(), "{", "}").replace("export ", "", 1))
+    return "\n".join(out)
 
 
 def fmt_source() -> str:
@@ -132,6 +176,7 @@ def render(stages, runs, paper, deps, state, tmp_path, feed="", teaser=None, err
            .replace("__PAGE__", json.dumps(state))
            .replace("__FEED__", json.dumps(feed))
            .replace("__UTILSRC__", module("util"))
+           .replace("__TRADING__", trading_source())
            .replace("__FMTSRC__", fmt_source()))
     f = tmp_path / "desk.js"
     f.write_text(src)
@@ -255,7 +300,7 @@ def test_each_step_says_up_front_whether_money_is_involved(payloads, tmp_path):
     assert "No money is involved" in out["describe"]
     assert "no money is involved" in out["backtest"]
     assert "pretend money" in out["paper"]
-    assert "Trading real money" in out["live"]
+    assert "Real money" in out["live"]
 
 
 def test_the_verdict_and_its_reason_reach_the_row(payloads, tmp_path):
@@ -449,7 +494,7 @@ def test_live_is_empty_until_you_take_something_live(payloads, tmp_path):
     "Switch on an exchange to start" - three strategies looking one click from real money
     when the user had only ever pressed "Try it on paper"."""
     live = render(**payloads, tmp_path=tmp_path)["live"]
-    assert "Nothing is trading real money" in live
+    assert "Nothing is trading yet" in live
     assert payloads["deps"][0]["strategy"] not in live
     assert "Stop everything" not in live
 
@@ -459,11 +504,53 @@ def test_live_lists_a_strategy_once_it_is_taken_live(payloads, tmp_path):
     assert payloads["deps"][0]["strategy"] in live
 
 
-def test_live_has_one_toggle_per_connected_exchange(payloads, tmp_path):
+def test_live_has_one_switch_per_connected_exchange(payloads, tmp_path):
+    """Step 4 is one block per strategy×market, a child row per exchange, each with its own
+    Off / Ask / Auto segmented switch and the price feed it reads."""
     live = render(**taken_live(payloads), tmp_path=tmp_path)["live"]
-    assert 'role="switch"' in live
+    assert 'role="radiogroup"' in live and live.count("segb") >= 3   # Off / Ask / Auto
     assert "demo" in live
+    assert "prices from" in live
+    assert "of 1 exchange" in live                                   # the "On N of M" summary
     assert "Stop everything" in live
+
+
+def test_step4_shows_one_block_per_strategy_with_a_row_per_exchange(payloads, tmp_path):
+    """The multi-exchange step 4: one block per strategy×market, a child row per connection,
+    each with its own stakes, price feed, live state and Off/Ask/Auto switch, and a summary
+    of how many of the entry's exchanges are switched on."""
+    d = payloads["deps"][0]
+    d["live"] = [{"venue": "Eval 100", "approval": "auto"},
+                 {"venue": "HL test", "approval": "ask"},
+                 {"venue": "Pacifica", "approval": "off"}]
+    d["trading_on"] = ["Eval 100", "HL test"]            # 2 of 3 switched on
+    tr = payloads["state"]["trading"]
+    tr["connections"] = [
+        {"name": "Eval 100", "kind": "fortell", "exchange": None, "testnet": False,
+         "capital_usd": 100, "account_id": "9XYV", "baseline_equity": 100, "leverage": 1},
+        {"name": "HL test", "kind": "ccxt", "exchange": "hyperliquid", "testnet": True, "leverage": 1},
+        {"name": "Pacifica", "kind": "pacifica", "exchange": "pacifica", "testnet": False, "leverage": 1},
+        {"name": "Binance demo", "kind": "ccxt", "exchange": "binanceusdm", "testnet": True, "leverage": 1},
+    ]
+    tr["positions"] = [{"connection": "Eval 100", "symbol": d["symbol"],
+                        "strategy": d["strategy"], "side": "long"}]
+    live = render(**payloads, tmp_path=tmp_path)["live"]
+    # the summary and one block
+    assert "On 2" in live and "of 3 exchange" in live
+    # the three stakes, each from the shared helper and never "Real money" for the evaluation
+    assert "Evaluation" in live and "Paper" in live and "Real money" in live
+    # the price feed each row reads
+    assert "prices from Fortell" in live
+    assert "prices from Hyperliquid" in live
+    assert "prices from Pacifica" in live
+    # the account label built from saved fields, no venue call
+    assert "Eval $100 · #9XYV" in live
+    # live state and the selected mode per row
+    assert "In a trade · long" in live
+    assert "segb sel auto" in live                       # the evaluation is on Auto
+    # a connection not yet on the entry can be added
+    assert "+ Trade it on another exchange" in live
+    assert "Binance demo" in live
 
 
 def test_live_says_the_stop_is_at_the_exchange(payloads, tmp_path):
@@ -494,7 +581,7 @@ def test_empty_steps_teach_instead_of_going_blank(payloads, tmp_path):
     out = render(**payloads, tmp_path=tmp_path)
     assert "Describe an idea in step 1" in out["backtest"]
     assert 'press "Try it on paper"' in out["paper"]
-    assert "Nothing is trading real money" in out["live"]
+    assert "Nothing is trading yet" in out["live"]
 
 
 # ----------------------------------------------------------------- the Library
