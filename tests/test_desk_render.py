@@ -1175,7 +1175,7 @@ def test_step_four_shows_no_feed_while_nothing_trades_real_money(payloads, tmp_p
 
 def test_step_four_reports_only_what_real_money_did(payloads, tmp_path):
     out = render(**taken_live(payloads), tmp_path=tmp_path, feed='<div class="frow">LONG</div>')
-    assert "trading real money" in out["feed_live"]
+    assert "trading live" in out["feed_live"]
     assert "watching on paper" not in out["feed_live"]
     assert "watching on paper" in out["feed"]    # and step 3's wording is untouched
 

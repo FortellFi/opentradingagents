@@ -629,10 +629,10 @@ export function deskFeed(){
   if (!feed && !running) return "";
   return `<div class="dcard" id="deskfeed"><div class="dhead"><h2>What just happened</h2>
       ${running ? `<span class="dnote">${running} strateg${running === 1 ? "y" : "ies"} ${
-        onLive ? "trading real money" : "watching on paper"}</span>` : ""}</div>
+        onLive ? "trading live" : "watching on paper"}</span>` : ""}</div>
     ${feed || `<div class="dempty">${onLive
       ? `Nothing yet. A line appears here when a strategy you took live opens or closes a
-         trade with real money. What it does on paper stays in step 3.`
+         trade on an exchange. What it does on paper stays in step 3.`
       : `Nothing yet. A line appears when a strategy changes its mind - it opens a trade or
          closes one. A candle where nothing changes is not news, so a quiet stretch here means
          the strategies are watching and waiting, not that something is wrong.`}</div>`}
