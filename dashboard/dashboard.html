@@ -375,6 +375,26 @@ select.in{width:auto;max-width:280px;font-size:12.5px}
 .brow .nm small{display:block;color:var(--text-3);font-size:12px;margin-top:2px;max-width:60ch}
 .brow .acts{display:flex;align-items:center;gap:6px}
 .brow .msg{grid-column:2/-1;font-size:12px}
+/* Brokers as a calm tree: one brand per group, its logo and one line up top, its environments
+   and your accounts nested under a faint guide line. The nested rows keep the .brow grid so
+   tags and actions still line up; only the first column changes, from a logo to a short twig
+   off the spine. */
+.bgroup{border-bottom:1px solid var(--line)}
+.bgroup:last-child{border-bottom:0}
+.bghead{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:14px;align-items:center;padding:16px 18px 10px}
+.bghead .nm b{display:block;font-size:14px;letter-spacing:-.005em}
+.bghead .nm small{display:block;color:var(--text-3);font-size:12px;margin-top:3px;max-width:72ch;line-height:1.45}
+.bghead .dnote{align-self:center}
+.bgkids{margin:0 18px 12px 32px;border-left:1px solid var(--line-2)}
+.bgkids .brow{grid-template-columns:16px minmax(0,1fr) auto auto;gap:10px;padding:9px 2px 9px 6px;border-bottom:0;align-items:center}
+.bgkids .brow+.brow{border-top:1px solid var(--line)}
+.bgkids .brow .nm b{font-size:13px}
+.bgkids .brow .nm small{font-size:11.5px;margin-top:1px}
+.bgkids .twig{position:relative;height:1px;align-self:center}
+.bgkids .twig::before{content:"";position:absolute;left:-1px;top:0;width:11px;height:1px;background:var(--line-2)}
+.badd{padding:7px 2px 9px 10px}
+.badd .dbtn.ghost{height:30px;padding:0 11px;border-style:dashed;border-color:var(--line-2);background:transparent;color:var(--text-2);font-size:12.5px;font-weight:500}
+.badd .dbtn.ghost:hover{color:var(--text);background:var(--bg-hover);border-color:var(--line-strong)}
 .can{display:grid;gap:7px;font-size:12.5px}
 .can div{display:grid;grid-template-columns:16px minmax(0,1fr);gap:8px;align-items:start;color:var(--text-2)}
 .can .y{color:var(--up);font-weight:700}

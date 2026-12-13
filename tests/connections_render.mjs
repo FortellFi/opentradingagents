@@ -44,9 +44,9 @@ const venueOf = new Function("VENUES", "return " + /venueOf = (c => .*);/.exec(s
 const VENUE_LOGOS = JSON.parse(/VENUE_LOGOS = (\{[\s\S]*?\n\};)/.exec(src)[1].slice(0, -1)
   .replace(/,(\s*[\]}])/g, "$1"));
 const evalSrc = /const isEvaluation[^\n]*\nconst EVAL_TAG = `[^`]*`;/.exec(src)[0];
-const {connRowHTML, connectionsHTML, canDoHTML, brokerRowHTML, markHTML} = new Function(
+const {connRowHTML, connectionsHTML, canDoHTML, brokerRowHTML, brandGroupHTML, brandsOf, markHTML} = new Function(
   "esc", "isNum", "fmtUsd", "fmtDay", "tsMs", "exName", "isLive", "T", "venueOf", "VENUES", "VENUE_LOGOS", "tradesHere",
-  `${evalSrc}\n${lift("markHTML")}\n${lift("connRowHTML")}\n${lift("canDoHTML")}\n${lift("brokerRowHTML")}\n${lift("connectionsHTML")}\nreturn {connRowHTML, connectionsHTML, canDoHTML, brokerRowHTML, markHTML};`
+  `${evalSrc}\n${lift("markHTML")}\n${lift("connRowHTML")}\n${lift("canDoHTML")}\n${lift("brandsOf")}\n${lift("brokerRowHTML")}\n${lift("brandGroupHTML")}\n${lift("connectionsHTML")}\nreturn {connRowHTML, connectionsHTML, canDoHTML, brokerRowHTML, brandGroupHTML, brandsOf, markHTML};`
 )(esc, isNum, fmtUsd, fmtDay, tsMs, exName, isLive, T, venueOf, VENUES, VENUE_LOGOS, tradesHere);
 const connCardHTML = connRowHTML;
 
@@ -89,8 +89,42 @@ ok(brokerRowHTML(VENUES.find(v => v.k === "fortell-eval"), [], tr).includes("Eva
    "the Fortell row in the list says Evaluation before it is connected");
 ok(connCardHTML(local, tr).includes("LIVE"), "a local adapter counts as real money");
 
-/* A non-ccxt venue is saved without an exchange, so it must still be matched to its own row
-   by kind, not left to show Connect while also appearing as a stray "Connected" line. */
+/* ---- the brand tree: one group per brand, environments and accounts nested under it ---- */
+const brands = brandsOf(VENUES);
+ok(brands.length === 5, "the eight venues group into five brands");
+ok(brands.map(b => b.name).join(",") === "Fortell,Binance,Hyperliquid,trade.xyz,Phoenix",
+   "the brands are named and kept in VENUES order");
+const brandBy = k => brands.find(b => b.key === k);
+ok(brandGroupHTML(brandBy("fortell"), [], tr).includes('src="/static/venues/fortell.svg"'),
+   "a brand group header carries the brand logo");
+ok(brandGroupHTML(brandBy("binance"), [], tr).includes("<b>demo</b>") &&
+   brandGroupHTML(brandBy("binance"), [], tr).includes("<b>live</b>"),
+   "a brand's environments read as short child labels (demo, live) under the brand");
+
+/* an account built only from page data: the name you typed and the connect-time balance */
+const evalXyz = {name: "eval-xyz", exchange: null, kind: "fortell", testnet: true, leverage: 1, baseline_equity: 100};
+ok(connCardHTML(evalXyz, tr).includes("Evaluation") && connCardHTML(evalXyz, tr).includes("$100"),
+   "an evaluation's label shows its kind and its connect-time size ($100) from page data alone");
+
+/* a connected Fortell account appears once under Fortell, with no duplicate catalogue row,
+   and the brand still offers Connect another */
+const fg = brandGroupHTML(brandBy("fortell"), [evalXyz], tr);
+ok((fg.match(/<b>eval-xyz<\/b>/g) || []).length === 1, "a connected Fortell account appears under Fortell");
+ok(fg.includes("Connect another evaluation") && fg.includes('data-tr="connect-venue"'),
+   "and Connect another is offered under the brand");
+const fpage = connectionsHTML([evalXyz], tr);
+ok((fpage.match(/<b>eval-xyz<\/b>/g) || []).length === 1,
+   "the page shows the connected Fortell account once, not duplicated at the bottom");
+
+/* several accounts on the same venue must all show, each with its own size */
+const e1 = {...evalXyz, name: "eval-abc", baseline_equity: 100};
+const e2 = {...evalXyz, name: "eval-123", baseline_equity: 500};
+const fg2 = brandGroupHTML(brandBy("fortell"), [e1, e2], tr);
+ok(fg2.includes("<b>eval-abc</b>") && fg2.includes("<b>eval-123</b>"), "two accounts on the same venue both appear");
+ok(fg2.includes("$500"), "and each shows its own connect-time size");
+
+/* a non-ccxt venue is saved without an exchange, so it must still be matched to its own row
+   by kind, not left to show Connect while also appearing as a stray "Connected" line */
 const pxSaved = {name: "phoenix", exchange: null, kind: "phoenix", testnet: false, leverage: 1};
 ok(venueOf(evalSaved) === VENUES.find(v => v.k === "fortell-eval"),
    "a saved Fortell connection (no exchange) still maps to the Fortell row");
@@ -98,11 +132,11 @@ ok(venueOf(pxSaved) === VENUES.find(v => v.k === "phoenix"),
    "a saved Phoenix connection (no exchange) still maps to the Phoenix row");
 for (const [saved, k, label] of [[evalSaved, "fortell-eval", "Fortell"], [pxSaved, "phoenix", "Phoenix"]]){
   const vrow = VENUES.find(v => v.k === k);
-  ok(!brokerRowHTML(vrow, [saved], tr).includes("connect-venue"),
-     `${label}, once connected, stops offering Connect even with no exchange saved`);
+  const row = brokerRowHTML(vrow, [saved], tr);
+  ok(row.includes(`<b>${saved.name}</b>`) && !/>Connect<\/button>/.test(row),
+     `${label}, once connected, shows the account and no bare Connect, even with no exchange saved`);
+  ok(row.includes("Connect another"), `${label} offers Connect another once connected`);
   const page = connectionsHTML([saved], tr);
-  ok((page.match(/data-tr="connect-venue"/g) || []).length === VENUES.length - 1,
-     `a connected ${label} removes exactly its own Connect and no other`);
   ok((page.match(new RegExp(`<b>${saved.name}</b>`, "g")) || []).length === 1,
      `a connected ${label} shows as one row, not duplicated at the bottom`);
 }
@@ -122,10 +156,15 @@ ok((connectionsHTML([], tr).match(/data-tr="connect-venue"/g) || []).length === 
 ok(connectionsHTML([real], tr).includes('data-tr="conn-remove"'), "a row offers Remove");
 ok(connCardHTML(real, tr).includes('data-tr="conn-setup"') && connCardHTML(real, tr).includes("Finish setup"),
    "a row offers to finish its setup");
-ok(!brokerRowHTML(VENUES.find(v => v.k === "binance-live"), [real], tr).includes("connect-venue"),
-   "a broker you have connected stops offering Connect");
-ok(brokerRowHTML(VENUES.find(v => v.k === "binance-demo"), [real], tr).includes("connect-venue"),
-   "but the ones you have not still do");
+/* a connected venue no longer loses its Connect -- it offers Connect another instead, so the
+   total number of connect actions holds even once an account is on the venue */
+ok(brokerRowHTML(VENUES.find(v => v.k === "binance-live"), [real], tr).includes("Connect another") &&
+   !/>Connect<\/button>/.test(brokerRowHTML(VENUES.find(v => v.k === "binance-live"), [real], tr)),
+   "a venue you have connected offers Connect another, not a bare Connect");
+ok(/>Connect<\/button>/.test(brokerRowHTML(VENUES.find(v => v.k === "binance-demo"), [real], tr)),
+   "and a venue you have not keeps a plain Connect");
+ok((connectionsHTML([real], tr).match(/data-tr="connect-venue"/g) || []).length === VENUES.length,
+   "the count of connect actions holds: Connect another replaces the bare Connect on a used venue");
 ok(connectionsHTML([real], tr).includes("the macOS keychain"), "the page says where keys are kept");
 
 T.connMsg = {"binance-live": {ok: false, text: "Invalid API key"}};
@@ -144,8 +183,8 @@ ok(bnMark.includes("onerror"), "the logo drops back to the text mark if it fails
 const unknownMark = markHTML(null, "AB");
 ok(!unknownMark.includes("cmark-logo") && unknownMark.includes("AB"),
    "an unknown venue shows only the two-letter text mark, no image");
-ok(brokerRowHTML(VENUES.find(v => v.k === "phoenix"), [], tr).includes('src="/static/venues/phoenix.svg"'),
-   "the Phoenix broker row renders its logo");
+ok(brandGroupHTML(brandBy("phoenix"), [], tr).includes('src="/static/venues/phoenix.svg"'),
+   "the Phoenix brand group header renders its logo");
 ok(!connCardHTML(local, tr).includes("cmark-logo"),
    "a local adapter with no known venue shows its text mark, not a logo");
 ok(balanced(connectionsHTML([real, paper], tr)),
@@ -196,9 +235,9 @@ ok(venueOf(xyzLive).k === "tradexyz-live" && venueOf(hlPaper).k === "hyperliquid
    "a trade.xyz connection is never mistaken for a plain Hyperliquid one");
 ok(connCardHTML(xyzLive, tr).includes("LIVE") && connCardHTML(hlPaper, tr).includes("Paper"),
    "and its row says whether it spends real money");
-ok(!brokerRowHTML(VENUES.find(v => v.k === "tradexyz-live"), [xyzLive], tr).includes("connect-venue") &&
-   brokerRowHTML(VENUES.find(v => v.k === "hyperliquid-live"), [xyzLive], tr).includes("connect-venue"),
-   "connecting trade.xyz leaves Hyperliquid's own perps still on offer");
+ok(!/>Connect<\/button>/.test(brokerRowHTML(VENUES.find(v => v.k === "tradexyz-live"), [xyzLive], tr)) &&
+   />Connect<\/button>/.test(brokerRowHTML(VENUES.find(v => v.k === "hyperliquid-live"), [xyzLive], tr)),
+   "connecting trade.xyz leaves Hyperliquid's own perps still on offer with a plain Connect");
 
 T.form = {...T.form, kind: "phoenix", exchange: "phoenix", dex: "", testnet: false};
 const px = formHTML();
@@ -211,7 +250,8 @@ const pxv = VENUES.find(v => v.k === "phoenix");
 ok(pxv && !pxv.testnet && /real money/i.test(pxv.say), "the Phoenix row says it spends real money");
 const pxConn = {name: "phoenix", exchange: "phoenix", kind: "phoenix", testnet: false, leverage: 1, margin_mode: "isolated", added_at: 1765500000};
 ok(connCardHTML(pxConn, tr).includes("LIVE"), "a Phoenix connection is LIVE");
-ok(!brokerRowHTML(pxv, [pxConn], tr).includes("connect-venue"), "and, once connected, stops offering Connect");
+ok(!/>Connect<\/button>/.test(brokerRowHTML(pxv, [pxConn], tr)) && brokerRowHTML(pxv, [pxConn], tr).includes("Connect another"),
+   "and, once connected, it offers Connect another in place of a bare Connect");
 
 T.form = {...T.form, kind: "jupiter_perps", exchange: "jupiter-perps", dex: "", testnet: false, confirm: false};
 const jup = formHTML();
