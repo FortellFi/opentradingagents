@@ -1007,6 +1007,66 @@ body.cx-open{overflow:hidden}
 .repocard svg{width:14px;height:14px;flex:none;stroke:currentColor;fill:none;
       stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 @media (max-width:620px){.libfilters,.libchips{justify-content:flex-start}.countbar i{display:none}}
+/* ── the Library header: a centred lead that reads as the page's intro ── */
+.libintro{max-width:62ch;margin:2px auto;text-align:center;display:flex;flex-direction:column;gap:7px}
+.libintro .llead{font-size:14px;line-height:1.55;color:var(--text-2);margin:0}
+.libintro .lnote{font-size:12.5px;color:var(--text-3);margin:0}
+.libintro .lnote b{color:var(--text-2);font-weight:600}
+/* ── the detail page: visual for humans, text folded away for agents ── */
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);border:0}
+.ldetail .centre{text-align:center}
+.lhero{display:grid;grid-template-columns:minmax(0,340px) 1fr;overflow:hidden}
+.lhero.concept{grid-template-columns:1fr}
+.lheromedia{margin:0;background:#000;display:flex;flex-direction:column;border-right:1px solid var(--line)}
+.lheromedia img{width:100%;height:100%;object-fit:cover;display:block;min-height:210px;max-height:360px}
+.lheromedia figcaption{font-size:10.5px;color:var(--ink-3);padding:6px 12px;background:var(--surface);border-top:1px solid var(--line)}
+.lherobody{padding:20px 22px;display:flex;flex-direction:column;gap:12px;min-width:0}
+.lherotop{display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:space-between}
+.lherobody h2{font-size:22px;line-height:1.15;letter-spacing:-.02em;font-weight:650;margin:0}
+.lherobody .llead{font-size:13.5px;line-height:1.6;color:var(--text-2);margin:0;max-width:66ch}
+.lcrumb{display:flex;align-items:center;gap:7px;flex-wrap:wrap;font-size:11px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--ink-2)}
+.lcrumb .sep{color:var(--ink-3)}
+.statrow{display:flex;flex-wrap:wrap;gap:10px;margin-top:2px}
+.statile{display:flex;flex-direction:column;gap:2px;padding:9px 13px;border:1px solid var(--line);border-radius:10px;background:var(--bg-sub);min-width:70px}
+.statile .sv{font-family:var(--num);font-size:16px;font-weight:650;color:var(--ink)}
+.statile .sl{font-size:10px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3)}
+.dbtn.ghost{height:32px;font-size:12px}
+/* how it reads: one icon card per section the article actually has */
+.icgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px;margin-top:10px}
+.iccard{border:1px solid var(--line);border-radius:12px;padding:13px 14px;background:var(--bg-sub)}
+.ichd{display:flex;align-items:center;gap:8px;margin-bottom:7px}
+.ichd h4{font-size:13px;margin:0;font-weight:650;letter-spacing:-.01em;color:var(--ink)}
+.sico{width:16px;height:16px;flex:none;stroke:var(--accent);fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.iccard p,.iccard li{font-size:12px;line-height:1.5;color:var(--ink-2);margin:0}
+.iccard ul{margin:0;padding-left:16px;display:flex;flex-direction:column;gap:4px}
+.iccard code{font-family:ui-monospace,Menlo,monospace;font-size:11px}
+/* relationship map: the item at the centre, its neighbours around it, each a button */
+.relmap{position:relative;margin:12px auto 4px;width:100%;max-width:520px;aspect-ratio:1.5/1}
+.relwire{position:absolute;inset:0;width:100%;height:100%;stroke:var(--line-2);stroke-width:1}
+.relnode{position:absolute;transform:translate(-50%,-50%);max-width:130px;padding:5px 10px;border-radius:999px;
+  font:inherit;font-size:11px;font-weight:600;line-height:1.2;text-align:center;cursor:pointer;
+  border:1px solid var(--line-2);background:var(--surface);color:var(--ink-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.relnode:hover{border-color:var(--line-strong);color:var(--ink)}
+.relnode.relcenter{background:var(--ink);color:var(--bg);border-color:var(--ink);left:50%;top:50%;font-weight:700;cursor:default;z-index:2;max-width:150px}
+.relnode.n-con{background:var(--claude-soft);border-color:transparent;color:var(--claude)}
+.relnode.n-con.primary{box-shadow:0 0 0 1px var(--claude)}
+/* implementing indicators as thumbnails */
+.thumbwrap{margin-top:16px}
+.thumbgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px;margin-top:9px}
+.libthumb{display:flex;flex-direction:column;gap:7px;padding:0;border:1px solid var(--line);border-radius:10px;background:var(--surface);cursor:pointer;overflow:hidden;text-align:left;font:inherit}
+.libthumb:hover{border-color:var(--line-strong)}
+.libthumb .th{aspect-ratio:16/10;background:#000;display:block;overflow:hidden}
+.libthumb .th img{width:100%;height:100%;object-fit:cover;display:block}
+.libthumb .th.noimg{display:grid;place-items:center;background:var(--bg-sub)}
+.libthumb .th.noimg .sico{width:22px;height:22px;stroke:var(--ink-3)}
+.libthumb .tn{font-size:12px;font-weight:600;color:var(--ink);padding:0 10px 10px;line-height:1.3}
+/* For agents: present but quiet, folded away by default */
+details.agents>summary{list-style:none;cursor:pointer;padding:14px 18px;display:flex;flex-direction:column;gap:3px;position:relative}
+details.agents>summary::-webkit-details-marker{display:none}
+details.agents>summary::after{content:"Show ▸";position:absolute;right:18px;top:14px;font-size:11px;font-weight:600;color:var(--ink-3)}
+details.agents[open]>summary::after{content:"Hide ▾"}
+details.agents[open]>summary{border-bottom:1px solid var(--line)}
+@media (max-width:620px){.lhero{grid-template-columns:1fr}.lheromedia{border-right:0;border-bottom:1px solid var(--line)}}
 
 /* ── first run: the same six questions, one at a time, before anything else ──
    The profile page is the place to change one answer; this is the place to give

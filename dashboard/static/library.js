@@ -1,5 +1,5 @@
 /** The Library: indicators, concepts, and the repositories worth reading. */
-import {$, esc, setHTML} from "./util.js";
+import {$, esc, setHTML, trim} from "./util.js";
 import {getJSON, writeHash} from "./app.js";
 import {S, paint, qs} from "./state.js";
 
@@ -116,37 +116,212 @@ export function libCard(i){
       </div></div></article>`;
 }
 
+/* ── the detail page ──────────────────────────────────────────────────────────────────
+   Human-friendly and visual at the top, the full text folded into a "For agents" section
+   below. Everything is built generically from what the API returns, so one renderer serves
+   all 856 indicators and 801 concepts with no per-item work. */
+
+const SICONS = {
+  info:    `<circle cx="12" cy="12" r="9"/><path d="M12 8h.01M11 12h1v4h1"/>`,
+  signal:  `<path d="M3 12h4l3-8 4 16 3-8h4"/>`,
+  settings:`<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l1.6 1.6M17.4 17.4L19 19M19 5l-1.6 1.6M6.6 17.4L5 19"/>`,
+  question:`<circle cx="12" cy="12" r="9"/><path d="M9.5 9.2a2.5 2.5 0 0 1 4.5 1.4c0 1.6-2 2-2 3.4M12 17h.01"/>`,
+  warn:    `<path d="M12 3l9 16H3z"/><path d="M12 9v4M12 16h.01"/>`,
+  map:     `<circle cx="12" cy="12" r="2.4"/><circle cx="5" cy="6" r="1.5"/><circle cx="19" cy="7" r="1.5"/><circle cx="18" cy="18" r="1.5"/><circle cx="6" cy="18" r="1.5"/><path d="M10 11L6.4 7M14 11l3.6-4M14 13l3 4M10 13l-3.4 4"/>`,
+};
+const sico = k => `<svg viewBox="0 0 24 24" aria-hidden="true" class="sico">${SICONS[k] || SICONS.info}</svg>`;
+const capWords = s => String(s || "").replace(/\b\w/g, c => c.toUpperCase());
+const firstSentences = (t, n) => {
+  const clean = String(t || "").replace(/\s+/g, " ").trim();
+  const m = clean.match(/[^.!?]+[.!?]+/g);
+  return m ? m.slice(0, n).join(" ").trim() : clean;
+};
+
+/* Which icon a section earns, from its own heading only. The icon is a hint; the words
+   stay LuxAlgo's, so nothing is invented. */
+function sectionIcon(title){
+  const t = String(title).toLowerCase();
+  if (/setting|parameter|input|config/.test(t)) return "settings";
+  if (/question|faq|q&a/.test(t)) return "question";
+  if (/watch|caveat|limit|repaint|risk|pitfall|mistake/.test(t)) return "warn";
+  if (/trade|signal|entry|exit|how to|how do|use|read|strateg/.test(t)) return "signal";
+  return "info";
+}
+
+/* Split an article into its lead (the text before the first heading, the H1 title dropped
+   because the hero already carries the name) and its ## / ### sections with their bullets. */
+export function artSections(md){
+  const out = {lead: "", sections: []};
+  let cur = null, buf = [];
+  const flush = () => {
+    const text = buf.join("\n").trim();
+    if (cur){ cur.text = text; out.sections.push(cur); }
+    else if (!out.lead) out.lead = text;
+    buf = [];
+  };
+  for (const ln of String(md || "").split("\n")){
+    const h = /^(#{1,3})\s+(.*)$/.exec(ln);
+    if (h && h[1].length === 1){ flush(); continue; }   // the article's H1: the hero names it
+    if (h){ flush(); cur = {title: h[2].trim(), bullets: [], text: ""}; continue; }
+    buf.push(ln);
+  }
+  flush();
+  for (const s of out.sections)
+    s.bullets = s.text.split("\n").map(l => l.trim())
+      .filter(l => /^[-*]\s+/.test(l)).map(l => l.replace(/^[-*]\s+/, ""));
+  return out;
+}
+
+/* "How it reads": one icon card per section the article actually has. */
+function howItReads(art){
+  const secs = art.sections.filter(s => s.bullets.length || s.text).slice(0, 6);
+  if (!secs.length) return "";
+  const cards = secs.map(s => {
+    const body = s.bullets.length
+      ? `<ul>${s.bullets.slice(0, 5).map(b => `<li>${inline(esc(b))}</li>`).join("")}</ul>`
+      : `<p>${inline(esc(firstSentences(s.text, 2)))}</p>`;
+    return `<div class="iccard"><div class="ichd">${sico(sectionIcon(s.title))}
+      <h4>${esc(s.title)}</h4></div>${body}</div>`;
+  }).join("");
+  return `<section class="dcard"><div class="dbody">
+    <div class="eyebrow">How it reads</div>
+    <div class="icgrid">${cards}</div></div></section>`;
+}
+
+function statTile(label, value){
+  if (value == null || value === "" || value === 0) return "";
+  return `<div class="statile"><span class="sv">${esc(String(value))}</span>
+    <span class="sl">${esc(label)}</span></div>`;
+}
+
+/* family › cluster › tier: where a concept sits. Only the parts it actually has. */
+function breadcrumb(it){
+  const parts = [famWord(it.family), it.cluster, it.tier].filter(Boolean).map(capWords);
+  if (!parts.length) return `<span class="dtag">${esc(famWord(it.family))}</span>`;
+  return `<nav class="lcrumb" aria-label="Where this concept sits">${parts.map((p, i) =>
+    `${i ? `<span class="sep" aria-hidden="true">›</span>` : ""}<span>${esc(p)}</span>`).join("")}</nav>`;
+}
+
+/* A small radial graph: the item at the centre, its neighbours around it. Each neighbour is
+   a real button, so it opens on click and on Enter/Space, with a readable label. The spokes
+   are decorative and hidden from assistive tech. */
+function relMap(center, nb){
+  const n = nb.length;
+  if (!n) return "";
+  const R = n <= 4 ? 33 : 39;
+  const place = nb.map((x, i) => {
+    const a = (-90 + i * 360 / n) * Math.PI / 180;
+    return {...x, px: 50 + R * Math.cos(a), py: 50 + R * Math.sin(a)};
+  });
+  const wires = place.map(p =>
+    `<line x1="50%" y1="50%" x2="${p.px.toFixed(1)}%" y2="${p.py.toFixed(1)}%"/>`).join("");
+  const word = k => k === "concepts" ? "concept" : "indicator";
+  const dots = place.map(p => `<button class="relnode ${p.cls}${p.primary ? " primary" : ""}"
+    data-libopen="${esc(p.slug)}" data-openkind="${p.kind === "concepts" ? "concepts" : "indicators"}"
+    style="left:${p.px.toFixed(1)}%;top:${p.py.toFixed(1)}%"
+    aria-label="Open ${word(p.kind)} ${esc(p.name)}"><span>${esc(trim(p.name, 20))}</span></button>`).join("");
+  return `<figure class="relmap">
+    <figcaption class="sr-only">Relationship map for ${esc(center.name)}</figcaption>
+    <svg class="relwire" aria-hidden="true"><title>Relationship map</title>${wires}</svg>
+    <span class="relnode relcenter" aria-hidden="true"><span>${esc(trim(center.name, 20))}</span></span>
+    ${dots}</figure>`;
+}
+
+/* The indicators that implement a concept, as a thumbnail grid. */
+function conceptThumbs(list){
+  if (!list.length) return "";
+  const cards = list.slice(0, 12).map(n => `<button class="libthumb" data-libopen="${esc(n.slug)}"
+      data-openkind="indicators" aria-label="Open indicator ${esc(n.name)}">
+      ${n.image ? `<span class="th"><img src="${esc(n.image)}" alt="" loading="lazy"></span>`
+        : `<span class="th noimg" aria-hidden="true">${sico("signal")}</span>`}
+      <span class="tn">${esc(trim(n.name, 30))}</span></button>`).join("");
+  const more = list.length > 12 ? `<p class="dnote centre">+${list.length - 12} more implementations.</p>` : "";
+  return `<div class="thumbwrap"><div class="eyebrow">Indicators that implement it</div>
+    <div class="thumbgrid">${cards}</div>${more}</div>`;
+}
+
 function libDetail(){
   const it = L.item;
   if (it.loading) return `<div class="dcard"><div class="dempty">Opening…</div></div>`;
   if (it.error) return `<div class="dcard"><div class="dempty">${esc(it.error)}</div></div>`;
-  const ask = it.kind === "concepts" ? `Build me a strategy that uses ${it.name}.`
+  const isConcept = it.kind === "concepts";
+  const ask = isConcept ? `Build me a strategy that uses ${it.name}.`
     : `Build me a strategy around ${it.name}.`;
+  const art = artSections(it.article || "");
+
+  // the neighbours that become spokes on the map
+  let nb;
+  if (isConcept){
+    nb = (it.implemented_by || []).slice().sort((a, b) => (b.chart_adds || 0) - (a.chart_adds || 0))
+          .map(x => ({...x, cls: "n-ind"}))
+      .concat((it.related_items || []).map(x => ({...x, cls: "n-con"})));
+  } else {
+    nb = (it.concepts || []).map(c => ({slug: c.slug, name: c.name, kind: "concepts",
+            primary: !!c.primary, cls: "n-con"})).sort((a, b) => (b.primary ? 1 : 0) - (a.primary ? 1 : 0))
+      .concat((it.related_items || []).slice().sort((a, b) => (b.chart_adds || 0) - (a.chart_adds || 0))
+            .map(x => ({...x, cls: "n-ind"})));
+  }
+  const shown = nb.slice(0, 9);
+  const moreN = nb.length - shown.length;
+
+  const media = (!isConcept && it.image)
+    ? `<figure class="lheromedia"><img src="${esc(it.image)}" alt="${esc(it.name)} shown on a chart"
+         loading="lazy"><figcaption>Chart by ${esc(it.by || "LuxAlgo")}</figcaption></figure>` : "";
+  const topRow = isConcept ? breadcrumb(it) : `<span class="dtag">${esc(famWord(it.family))}</span>`;
+  const openLink = it.url ? `<a class="dbtn ghost" href="${esc(it.url)}" target="_blank"
+      rel="noopener noreferrer">Open on luxalgo.com ↗</a>` : "";
+  const tiles = (isConcept
+    ? [statTile("Implementations", (it.implemented_by || []).length || it.used_by),
+       statTile("Related ideas", (it.related_items || []).length),
+       statTile("Cluster", it.cluster)]
+    : [statTile("Chart adds", it.chart_adds != null ? libStars(it.chart_adds) : null),
+       statTile("Added", libDate(it.date)),
+       statTile("Concepts", (it.concepts || []).length),
+       statTile("Related", (it.related_items || []).length)]).join("");
+  const guard = `<div class="guard"><div>
+    <b>Ask Claude for it in the chat.</b> Say: "${esc(ask)}" - it writes the rules, tests
+    them, and the result lands in step 2 of the Desk.
+    ${it.code ? `<br><span class="dnote">Claude writes from the method, not from the code:
+      that is ${esc(it.code_licence)}, by ${esc(it.by)}.</span>` : ""}
+    </div><button class="dbtn primary" data-libask="${esc(ask)}">Copy</button></div>`;
+
+  const relHTML = relMap(it, shown);
+  const thumbs = isConcept ? conceptThumbs(it.implemented_by || []) : "";
+  const relSection = (relHTML || thumbs) ? `<section class="dcard"><div class="dbody">
+      <div class="eyebrow">${isConcept ? "Where it is used" : "How it connects"}</div>
+      ${relHTML}
+      ${moreN > 0 ? `<p class="dnote centre">+${moreN} more in the list below.</p>` : ""}
+      ${thumbs}</div></section>` : "";
+
+  const forAgents = `<details class="dcard agents">
+    <summary><span class="eyebrow">For agents</span>
+      <span class="dnote">The full text Claude reads - article, definition${it.code ? ", code reference" : ""} and links.</span></summary>
+    <div class="dbody">
+      ${isConcept && it.says ? `<p class="dnote"><b>Definition.</b> ${esc(it.says)}</p>` : ""}
+      ${it.article ? `<div class="art">${mdHTML(it.article)}</div>`
+        : `<p class="dnote">No article ships for this item.</p>`}
+      ${it.code ? `<p class="dnote">Pine source on file: <code>library/code/${esc(it.slug)}.pine</code>,
+        ${esc(it.code_licence)}, by ${esc(it.by)}. Claude writes from the method, not from this code.</p>` : ""}
+      <p class="dnote">${esc(it.name)} and the text above are the work of ${esc(it.by || "LuxAlgo")},
+        shown with attribution.${it.url ? ` <a href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">LuxAlgo library page ↗</a>.` : ""}
+        See library/LICENSE - that part of the repository is not under its Apache licence.</p>
+    </div></details>`;
+
   return `<div class="ldetail">
     <div><button class="dbtn" data-libback="1">← Back to the library</button></div>
-    <div class="dcard">
-      <div class="dhead"><h2>${esc(it.name)}</h2>
-        <span class="dtag">${esc(famWord(it.family))}</span>
-        ${it.url ? `<a class="dbtn" href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">Open on luxalgo.com ↗</a>`
-          : `<span class="dtag">${it.built ? "ready to run" : "Claude writes it on request"}</span>`}</div>
-      <div class="dbody">
-        <p class="lsay">${esc(it.says || "")}</p>
-        ${(it.uses || []).length ? `<p class="dnote" style="margin-top:9px">Built on
-          ${it.uses.map(u => esc(u)).join(", ")}.</p>` : ""}
-        <div class="guard" style="margin-top:13px"><div>
-          <b>Ask Claude for it in the chat.</b> Say: "${esc(ask)}" - it writes the rules,
-          tests them, and the result lands in step 2 of the Desk.
-          ${it.code ? `<br><span class="dnote">Claude writes from the method described below,
-            not from the code: that is ${esc(it.code_licence)}, by ${esc(it.by)}.</span>` : ""}
-        </div><button class="dbtn" data-libask="${esc(ask)}">Copy</button></div>
+    <section class="dcard lhero${isConcept ? " concept" : ""}">
+      ${media}
+      <div class="lherobody">
+        <div class="lherotop">${topRow}${openLink}</div>
+        <h2>${esc(it.name)}</h2>
+        ${it.says ? `<p class="llead">${esc(it.says)}</p>` : ""}
+        ${tiles ? `<div class="statrow">${tiles}</div>` : ""}
+        ${guard}
       </div>
-      ${it.article ? `<div class="dbody" style="border-top:1px solid var(--line)">
-        <div class="art">${mdHTML(it.article)}</div></div>` : ""}
-      ${it.url ? `<div class="dbody" style="border-top:1px solid var(--line)"><p class="dnote">
-        ${esc(it.name)} and the text above are the work of ${esc(it.by)}, shown here with
-        attribution. ${it.code ? `The code is ${esc(it.code_licence)}.` : ""}
-        See library/LICENSE - that part of the repository is not under its Apache licence.</p></div>` : ""}
-    </div></div>`;
+    </section>
+    ${howItReads(art)}
+    ${relSection}
+    ${forAgents}</div>`;
 }
 
 /* just enough markdown for an article: headings, code, lists, links, emphasis */
@@ -189,10 +364,13 @@ export function paintLibrary(force){
   } else {
     const d = L.data, total = d ? d.total : 0;
     const shown = d ? d.items.length : 0;
-    html = `<p class="lsay">Indicators are ready-made tools Claude can wire into a strategy.
-        Concepts explain the ideas behind them in plain English. Repos are the
-        open-source projects worth reading. <b>None of them is tradeable on its own</b> -
-        open one and ask Claude for a strategy that uses it.</p>
+    html = `<header class="libintro">
+        <p class="llead">Indicators are ready-made tools Claude can wire into a strategy.
+          Concepts explain the ideas behind them in plain English. Repos are the open-source
+          projects worth reading.</p>
+        <p class="lnote"><b>None of them is tradeable on its own</b> - open one and ask Claude
+          for a strategy that uses it.</p>
+      </header>
       <div class="libhead"><label class="lsearch">
         <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
         <input id="libq" type="search" value="${esc(L.q)}" autocomplete="off"
@@ -245,7 +423,12 @@ document.addEventListener("click", e => {
     return;
   }
   if (d.libteaser !== undefined){ S.view = "library"; L.kind = "indicators"; paint(); libOpen(d.libteaser); writeHash(); return; }
-  if (d.libopen !== undefined){ libOpen(d.libopen); return; }
+  if (d.libopen !== undefined){
+    // a node on a detail page can point at the other kind (a concept from an indicator, an
+    // indicator from a concept): switch kind first so the grid behind it is right too
+    if (d.openkind && d.openkind !== L.kind){ L.kind = d.openkind; L.family = null; L.minImpl = 0; L.data = null; }
+    libOpen(d.libopen); writeHash(); return;
+  }
   if (d.libback !== undefined){ L.item = null; paintLibrary(true); return; }
   if (d.libmore !== undefined){ L.limit += 36; libLoad(); return; }
   if (d.libimpl !== undefined){ L.minImpl = +d.libimpl; L.limit = 36; }
@@ -259,4 +442,13 @@ document.addEventListener("input", e => {
   L.q = e.target.value; L.limit = 36; L.focusQ = true;
   clearTimeout(L.qTimer);
   L.qTimer = setTimeout(libLoad, 220);   // one request per pause, not per keystroke
+});
+// Enter/Space opens a focused card or relationship node that is not itself a native control,
+// so the concept cards and the map are reachable without a mouse.
+document.addEventListener("keydown", e => {
+  if (e.key !== "Enter" && e.key !== " ") return;
+  const t = e.target.closest && e.target.closest("[data-libopen],[data-libteaser]");
+  if (!t || t.tagName === "BUTTON" || t.tagName === "A") return;   // those fire on their own
+  e.preventDefault();
+  if (t.click) t.click();
 });
