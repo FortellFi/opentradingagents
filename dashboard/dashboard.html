@@ -959,11 +959,12 @@ body.cx-open{overflow:hidden}
 .addbtn:hover{color:var(--ink);border-color:var(--line-strong)}
 .addbtn svg{width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round}
 .indcard{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);overflow:hidden;
-      display:flex;flex-direction:column;transition:border-color .15s;text-align:left;padding:0;
+      display:flex;flex-direction:column;transition:border-color .15s,transform .15s,box-shadow .15s;text-align:left;padding:0;
       font:inherit;color:inherit;cursor:pointer}
-.indcard:hover{border-color:var(--line-strong)}
+.indcard:hover{border-color:var(--line-strong);transform:translateY(-2px);box-shadow:var(--shadow)}
+.indcard:hover .thumb img{transform:scale(1.03)}
 .indcard .thumb{aspect-ratio:16/10;background:#000;border-bottom:1px solid var(--line);overflow:hidden}
-.indcard .thumb img{width:100%;height:100%;object-fit:cover;display:block}
+.indcard .thumb img{width:100%;height:100%;object-fit:cover;display:block;transition:transform .2s ease}
 .indcard .cardin{padding:13px 15px 14px;display:flex;flex-direction:column;gap:7px;flex:1}
 .indcard .meta{display:flex;align-items:center;gap:7px;font-size:10.5px;font-weight:600;letter-spacing:.07em;
       text-transform:uppercase;color:var(--ink-3)}
@@ -979,9 +980,9 @@ body.cx-open{overflow:hidden}
 .indcard svg,.concard svg{width:14px;height:14px;flex:none;stroke:currentColor;fill:none;
       stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .concard{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:16px;
-      display:flex;flex-direction:column;gap:9px;cursor:pointer;transition:border-color .15s;
+      display:flex;flex-direction:column;gap:9px;cursor:pointer;transition:border-color .15s,transform .15s,box-shadow .15s;
       text-align:left;font:inherit;color:inherit}
-.concard:hover{border-color:var(--line-strong)}
+.concard:hover{border-color:var(--line-strong);transform:translateY(-2px);box-shadow:var(--shadow)}
 .concard h3{font-size:16px;letter-spacing:-.015em;margin:0;font-weight:600}
 .concard p{font-size:12.5px;color:var(--ink-2);line-height:1.5;flex:1;margin:0;
       display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
@@ -1084,10 +1085,11 @@ body.cx-open{overflow:hidden}
 /* implementing indicators as thumbnails */
 .thumbwrap{margin-top:16px}
 .thumbgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px;margin-top:9px}
-.libthumb{display:flex;flex-direction:column;gap:7px;padding:0;border:1px solid var(--line);border-radius:10px;background:var(--surface);cursor:pointer;overflow:hidden;text-align:left;font:inherit}
-.libthumb:hover{border-color:var(--line-strong)}
+.libthumb{display:flex;flex-direction:column;gap:7px;padding:0;border:1px solid var(--line);border-radius:10px;background:var(--surface);cursor:pointer;overflow:hidden;text-align:left;font:inherit;transition:border-color .15s,transform .15s,box-shadow .15s}
+.libthumb:hover{border-color:var(--line-strong);transform:translateY(-2px);box-shadow:var(--shadow)}
+.libthumb:hover .th img{transform:scale(1.03)}
 .libthumb .th{aspect-ratio:16/10;background:#000;display:block;overflow:hidden}
-.libthumb .th img{width:100%;height:100%;object-fit:cover;display:block}
+.libthumb .th img{width:100%;height:100%;object-fit:cover;display:block;transition:transform .2s ease}
 .libthumb .th.noimg{display:grid;place-items:center;background:var(--bg-sub)}
 .libthumb .th.noimg .sico{width:22px;height:22px;stroke:var(--ink-3)}
 .libthumb .tn{font-size:12px;font-weight:600;color:var(--ink);padding:0 10px 10px;line-height:1.3}
@@ -1152,6 +1154,8 @@ body.fr-open{overflow:hidden}
 .mxopen .mxgo{opacity:0;transform:translateX(-3px);transition:opacity .15s,transform .15s;color:var(--text-3)}
 .mxopen:hover b,.mxopen:focus-visible b{text-decoration:underline;text-underline-offset:4px;text-decoration-color:var(--line-2)}
 .mxopen:hover .mxgo,.mxopen:focus-visible .mxgo{opacity:1;transform:none}
+@media (prefers-reduced-motion:reduce){.lc,.indcard,.concard,.libthumb,.lc .th img,.indcard .thumb img,.libthumb .th img{transition:none}
+  .lc:hover,.indcard:hover,.concard:hover,.libthumb:hover{transform:none}.lc:hover .th img,.indcard:hover .thumb img,.libthumb:hover .th img{transform:none}}
 </style>
 </head>
 <body data-pane="list">
