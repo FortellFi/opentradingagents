@@ -501,6 +501,14 @@ export function readyBars(r){
     ${r.says ? `<div class="dnote">${esc(r.says)}</div>` : ""}`;
 }
 
+/* A paper return is always net of trading costs, so the row says so: the numbers beside it
+   are after the venue's fee and slippage, not the costless best case. */
+export function afterCosts(t){
+  const fee = +t.fee_bps || 0, slip = +t.slippage_bps || 0;
+  if (!fee && !slip) return "";
+  return ` · <span class="jar" data-tip="The return, steadiness and worst drop beside this are after ${fee} bps fee and ${slip} bps slippage a side - the realistic cost on this venue, not a costless best case. Pin execution.fee_bps / slippage_bps in config to change it.">after costs</span>`;
+}
+
 export function stepPaper(){
   const rows = D.paper || [];
   return `<p class="lead"><b>Step 3 · Paper.</b> Running on today's real prices with pretend money -
@@ -516,7 +524,7 @@ export function stepPaper(){
       <div class="nm"><div class="nmtop"><button class="rowopen" data-detopen="${door}">${esc(t.strategy)}</button>
         ${ready ? `<span class="dtag good">ready</span>` : ""}</div>
         <div class="dnote">${esc(t.symbol)} · ${esc(t.timeframe || "")} ·
-        ${t.days} day${t.days === 1 ? "" : "s"}${live.length ? ` · also live on ${esc(live.join(", "))}` : ""}</div>
+        ${t.days} day${t.days === 1 ? "" : "s"}${live.length ? ` · also live on ${esc(live.join(", "))}` : ""}${afterCosts(t)}</div>
         ${t.complete === false ? `<div class="dnote"><span class="jar" data-tip="Paper has been running longer than the price history on hand, so these figures start later than the day it began.">measured from part of the run</span></div>` : ""}</div>
       <div class="say">${statStrip(PAPER_STATS, t, [], [])}</div>
       <div class="act">${live.length

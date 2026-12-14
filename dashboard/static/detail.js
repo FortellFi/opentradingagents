@@ -8,7 +8,7 @@
  */
 import {DASH, esc, fmtPct, isNum, pct1} from "./util.js";
 import {getJSON} from "./app.js";
-import {BT_STATS, D, PAPER_STATS, PRACTICE_USD, RULE_ROWS, statStrip, testedOn} from "./desk.js";
+import {BT_STATS, D, PAPER_STATS, PRACTICE_USD, RULE_ROWS, afterCosts, statStrip, testedOn} from "./desk.js";
 import {S, ago, fmtDay, fmtDT, fmtUsd, fmtUsdS} from "./state.js";
 
 /* What is open, and what the server said about it. Kept beside D rather than in it so a
@@ -518,7 +518,7 @@ export function paperDetail(t, run){
       ${live.length ? `<span class="dtag live">live on ${esc(live.join(", "))}</span>` : ""}
       <span class="dtag paper">on paper · ${esc(String(t.days))} day${t.days === 1 ? "" : "s"}</span></div>
       <div class="sub"><b>${esc(t.symbol)}</b> · <b>${esc(t.timeframe || "")} candles</b> ·
-        on paper since ${esc(fmtDay(t.since * 1000, true))}
+        on paper since ${esc(fmtDay(t.since * 1000, true))}${afterCosts(t)}
         ${partial ? ` · <span class="jar" data-tip="Paper has been running longer than the price history on hand, so these figures start later than the day it began.">measured from ${esc(fmtDay(t.from_ts))} - part of the run</span>` : ""}</div></div>
     <div class="act">
       ${live.length ? `<button class="dbtn done">Live · paper continues</button>`

@@ -100,14 +100,17 @@ def test_paper_measures_only_what_happened_since_it_started(papered):
 
 def test_paper_and_the_backtest_use_the_same_engine(papered):
     """Comparing the two is the product. Two different simulators would make the comparison
-    meaningless, so paper is the backtester run over a later window, not a second one."""
-    from dashboard import backtest
+    meaningless, so paper is the backtester run over a later window, not a second one. Paper
+    charges the venue's default costs, so the comparison run must charge the same ones."""
+    from dashboard import backtest, data
+    cfg = state.load_config()
     s = papered(days=60)
     candles = daily(400)
-    t = paper.track(s.name, "BTCUSDT", state.load_config(), candles=candles)
+    t = paper.track(s.name, "BTCUSDT", cfg, candles=candles)
+    costs = data.resolve_costs(cfg["execution"], cfg["data"]["source"])
     start = next(i for i, c in enumerate(candles) if c["ts"] >= t["since"] * 1000)
     same = backtest.run(s, candles[start - s.lookback:], oos_fraction=0.0,
-                        trade_from_ts=candles[start]["ts"])
+                        trade_from_ts=candles[start]["ts"], **costs)
     assert t["metrics"] == same["all"]
 
 
@@ -171,6 +174,54 @@ def test_paper_running_longer_than_the_candles_says_it_is_incomplete(papered):
     t = paper.track(s.name, "BTCUSDT", state.load_config(), candles=daily(90))
     assert t["complete"] is False
     assert t["days"] >= 399
+
+
+def test_paper_charges_the_venue_cost_by_default(papered):
+    """A forward test on the default config is never costless: the same candles, run with the
+    venue's default fee and slippage, come out lower than with no costs at all. A paper BTC
+    strategy that looked like +14.9% costless was -66.6% once real costs were charged."""
+    from dashboard import backtest, data
+    cfg = state.load_config()                   # default execution: fee_bps/slippage_bps 0
+    s = papered(days=60)
+    candles = daily(400)
+    t = paper.track(s.name, "BTCUSDT", cfg, candles=candles)
+
+    costs = data.resolve_costs(cfg["execution"], cfg["data"]["source"])
+    assert costs["fee_bps"] > 0 and costs["slippage_bps"] > 0
+    assert t["fee_bps"] == costs["fee_bps"] and t["slippage_bps"] == costs["slippage_bps"]
+
+    start = next(i for i, c in enumerate(candles) if c["ts"] >= t["since"] * 1000)
+    free = backtest.run(s, candles[start - s.lookback:], oos_fraction=0.0,
+                        trade_from_ts=candles[start]["ts"])          # fee/slippage default to 0
+    assert t["metrics"]["trades"] == free["all"]["trades"]           # same trades, just costed
+    assert t["metrics"]["return_pct"] < free["all"]["return_pct"]    # costs drag the result down
+
+
+def test_an_explicit_fee_wins_over_the_venue_default(papered):
+    """A user who pins a positive fee in config gets exactly that, not the venue default."""
+    from dashboard import data
+    cfg = state.load_config()
+    cfg["execution"]["fee_bps"] = 25.0
+    cfg["execution"]["slippage_bps"] = 7.0
+    s = papered(days=60)
+    t = paper.track(s.name, "BTCUSDT", cfg, candles=daily(400))
+    assert t["fee_bps"] == 25.0 and t["slippage_bps"] == 7.0
+    assert data.resolve_costs(cfg["execution"], "binance") == {"fee_bps": 25.0, "slippage_bps": 7.0}
+
+
+def test_resolve_costs_falls_back_but_never_to_free():
+    """The resolver: a positive config value wins; 0, null or unset take the venue default;
+    an unknown source (a CSV, stdin, a user's own) still gets a non-zero fallback."""
+    from dashboard import data
+    assert data.resolve_costs({"fee_bps": 3.0, "slippage_bps": 1.0}, "binance") \
+        == {"fee_bps": 3.0, "slippage_bps": 1.0}
+    assert data.resolve_costs({"fee_bps": 0.0, "slippage_bps": 0.0}, "fortell") \
+        == data.VENUE_COSTS["fortell"]
+    assert data.resolve_costs({}, "binance") == data.VENUE_COSTS["binance"]
+    fallback = data.resolve_costs({"fee_bps": None, "slippage_bps": None}, "csv:/tmp/x.csv")
+    assert fallback == data.DEFAULT_COSTS
+    assert fallback["fee_bps"] > 0 and fallback["slippage_bps"] > 0
+    assert data.resolve_costs({}, "a-source-nobody-has") == data.DEFAULT_COSTS
 
 
 def test_a_strategy_not_on_paper_has_no_track(built):
