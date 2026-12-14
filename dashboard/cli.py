@@ -327,6 +327,15 @@ def cmd_trading(args) -> None:
 
 def cmd_trade(args) -> None:
     """Set how a running strategy trades. Keys and connections are dashboard-only."""
+    if args.remove:
+        if not args.connection:
+            _print({"error": "--remove needs --connection: say which connection to take off the strategy"})
+            sys.exit(2)
+        _print({"removed": deployments.remove_from_entry(args.name, args.symbol, args.connection)})
+        return
+    if not args.mode:
+        _print({"error": "give --mode off|ask|auto, or --remove --connection <name>"})
+        sys.exit(2)
     if args.mode == "auto" and not args.confirm_auto:
         conns = trader.Trader(state.load_config()).connections()
         c = conns.get(args.connection) if args.connection else (next(iter(conns.values())) if len(conns) == 1 else {})
@@ -421,8 +430,11 @@ def build_parser() -> argparse.ArgumentParser:
     sp = add("trade", cmd_trade, "set trading for an active strategy: off | ask | auto (keys only in the dashboard)")
     sp.add_argument("name")
     sp.add_argument("--symbol", required=True)
-    sp.add_argument("--mode", required=True, choices=["off", "ask", "auto"])
+    sp.add_argument("--mode", choices=["off", "ask", "auto"],
+                    help="off | ask | auto for this connection (adds it if new)")
     sp.add_argument("--connection", help="connection name (defaults to the current or only one)")
+    sp.add_argument("--remove", action="store_true",
+                    help="take --connection off the strategy (refused while it holds a position)")
     sp.add_argument("--confirm-auto", action="store_true", help="required for auto, after the user confirmed")
 
     sp = add("profile", cmd_profile, "what onboarding learned about this user; --set to record it")

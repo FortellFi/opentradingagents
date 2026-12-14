@@ -39,6 +39,29 @@ def journal(limit: int = 100) -> List[Dict]:
     return [json.loads(l) for l in p.read_text().splitlines() if l.strip()][-limit:][::-1]
 
 
+def expire_pending_for(strategy: str, symbol: str, connection: str, reason: str) -> int:
+    """Cancel every still-pending approval for this exact strategy, symbol and connection, so a
+    connection being removed from an entry cannot have a request approved onto it afterwards.
+    Returns how many were cancelled. ``Trader.decide`` re-checks the same thing at the moment of
+    placing, so this is the tidy, user-visible half of the guard, not its only line of defence."""
+    symbol = (symbol or "").upper()
+    all_ = state.read_json(APPROVALS, {})
+    cancelled = 0
+    for a in all_.values():
+        sig = a.get("signal") or {}
+        if (a.get("status") == "pending" and a.get("connection") == connection
+                and sig.get("strategy") == strategy and (sig.get("symbol") or "").upper() == symbol):
+            a["status"] = "expired"
+            a["decided_at"] = int(time.time())
+            a["reason"] = reason
+            cancelled += 1
+    if cancelled:
+        state.write_json(APPROVALS, all_)
+        _journal("approvals_cancelled", strategy=strategy, symbol=symbol, connection=connection,
+                 count=cancelled, reason=reason)
+    return cancelled
+
+
 class Trader:
     def __init__(self, cfg: Dict, publish: Callable[[str, Dict], None] = lambda e, p: None):
         self.cfg = cfg
@@ -100,6 +123,9 @@ class Trader:
         if isinstance(result.get("balance"), (int, float)):
             conn["baseline_equity"] = float(result["balance"])   # the floor is measured from here
             conn["baseline_at"] = int(time.time())
+        # What the connect check already read about the account, saved so the Connections tree
+        # and step 4 can label it ("Eval $100 · #9XYV") without ever calling the venue again.
+        self._store_account_label(conn, result)
         secrets.save(name, secret)
         all_ = self.connections()
         all_[name] = conn
@@ -130,8 +156,27 @@ class Trader:
             self._adapters[name] = adapters.build(conn, secret)
         return self._adapters[name]
 
+    @staticmethod
+    def _store_account_label(conn: Dict, result: Dict) -> None:
+        """Copy the account label fields a ``check()`` reported onto the saved connection.
+        Only the label, size and id -- never the floor baseline, which is set once at connect
+        time so a later Test cannot quietly re-measure it and mask a loss."""
+        for k in ("account_label", "capital_usd", "account_id"):
+            if result.get(k) is not None:
+                conn[k] = result[k]
+
     def test_connection(self, name: str) -> Dict:
-        return self.adapter(name).check()
+        """Re-check the keys and refresh the stored account label (size, id, label) from what
+        the check read. A user-initiated single call; it never touches the floor baseline."""
+        res = self.adapter(name).check()
+        all_ = self.connections()
+        conn = all_.get(name)
+        if conn is not None:
+            before = {k: conn.get(k) for k in ("account_label", "capital_usd", "account_id")}
+            self._store_account_label(conn, res)
+            if {k: conn.get(k) for k in before} != before:
+                state.write_json(CONNECTIONS, all_)
+        return res
 
     # ------------------------------------------------------------ state
     def positions(self) -> Dict[str, Dict]:
@@ -356,14 +401,35 @@ class Trader:
 
     def _ask(self, sig, settings, order, strategy_risk=None) -> Dict:
         all_ = state.read_json(APPROVALS, {})
-        a = {"id": sig["id"], "signal": sig, "connection": settings["connection"], "order": order,
-             "strategy_risk": strategy_risk or {},
+        # The id carries the connection: the same signal on two connections is two separate
+        # approvals, each decided on its own, not one overwriting the other.
+        # Record whether this request is backed by a live deployment on this connection. When it
+        # is, approving it must re-confirm the connection still trades the entry (ask/auto) before
+        # placing, so a connection removed or switched off while the request waited never gets an
+        # orphan position. A request raised with no deployment (the trader driven directly, as in
+        # unit tests) is not deployment-managed and is approved as before.
+        managed = self._connection_still_trades(sig["strategy"], sig["symbol"], settings["connection"])
+        a = {"id": f"{sig['id']}@{settings['connection']}", "signal": sig,
+             "connection": settings["connection"], "order": order,
+             "strategy_risk": strategy_risk or {}, "managed": managed,
              "status": "pending", "created_at": int(time.time()), "expires_at": sig["expires_at"]}
         all_[a["id"]] = a
         state.write_json(APPROVALS, all_)
         _journal("approval_requested", signal=sig["id"], connection=settings["connection"], order=order)
         self.publish("approval", a)
         return a
+
+    @staticmethod
+    def _connection_still_trades(strategy: str, symbol: str, connection: str) -> bool:
+        """Whether a live deployment for this strategy, symbol and connection still exists and is
+        set to open (ask or auto). Read fresh from the one record of what is being traded, so a
+        connection removed or switched off since the request was raised reads as no longer trading."""
+        from . import deployments
+        symbol = (symbol or "").upper()
+        return any(d["strategy"] == strategy and (d["symbol"] or "").upper() == symbol
+                   and d["mode"] == "live" and d["venue"] == connection
+                   and d.get("approval") in ("ask", "auto")
+                   for d in deployments.load())
 
     def decide(self, approval_id: str, approve: bool) -> Dict:
         self._refresh_config()  # the approval re-sizes and re-checks: use the limits on disk now
@@ -376,6 +442,22 @@ class Trader:
                 a["status"] = "expired"
                 state.write_json(APPROVALS, all_)
                 raise TradeError("this request expired: the signal is too old to trade")
+            sig = a["signal"]
+            if approve and a.get("managed") and not self._connection_still_trades(
+                    sig["strategy"], sig["symbol"], a["connection"]):
+                # The connection was switched off or removed from this entry while the request
+                # waited. Placing now would open a position on a connection the entry no longer
+                # lists on ask/auto, and its later exit signals would never reach it. Refuse, and
+                # leave nothing open. The authoritative check is here, at the moment of placing,
+                # so it holds even against a remove in another thread or the CLI.
+                a["status"] = "skipped"
+                a["decided_at"] = int(time.time())
+                a["reason"] = "the connection was switched off or removed before you approved"
+                state.write_json(APPROVALS, all_)
+                e = _journal("skipped", signal=a["id"], connection=a["connection"],
+                             strategy=sig["strategy"], symbol=sig["symbol"], reason=a["reason"])
+                self.publish("trade", e)
+                return a
             a["status"] = "approved" if approve else "skipped"
             a["decided_at"] = int(time.time())
             state.write_json(APPROVALS, all_)

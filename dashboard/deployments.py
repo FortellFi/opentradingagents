@@ -34,6 +34,7 @@ Three different things a user means by "stop", kept distinct because they are:
   stop-loss at the exchange, because nothing is deciding for it any more.
 * **the kill switch** -- close every position now. An emergency stop, not a pause.
 """
+import threading
 import time
 from typing import Dict, List, Optional
 
@@ -222,23 +223,66 @@ def summary() -> List[Dict]:
 def watched() -> List[Dict]:
     """What the live loop watches, projected from the deployments.
 
-    Every paper deployment is one watched pair. A live deployment on the same pair supplies
-    where and how it trades. This is the shape the loop has always read, so collapsing the
-    active set into deployments changed nothing downstream of here.
+    Every paper deployment is one watched pair. Each live deployment on that pair is one
+    connection the strategy trades on, in its own mode: an entry may trade on several at once,
+    at most one per connection. ``trades`` is the full list (connections switched off are kept
+    on record so a held position's exit still reaches them); ``trade`` is the primary one, kept
+    for older readers -- the first connection still trading, else the first on record.
 
-    ponytail: one venue per pair. Step 4 shows a toggle per exchange and the engine holds one
-    position per pair, so trading one strategy on two venues at once needs the engine to key
-    positions by venue first. The first venue still switched on wins; the rest stay on record.
+    The engine keys positions by ``connection:symbol`` and sizes, checks and approves each
+    connection independently, so one strategy runs on two venues without their trades touching.
     """
     out = []
     for row in summary():
         if not row["paper"]:
             continue
-        live = ([d for d in row["live"] if d.get("approval") != "off"] or row["live"] or [None])[0]
+        trades = [{"connection": d["venue"], "mode": d.get("approval", "off"),
+                   **({"account": d["account"]} if d.get("account") else {}),
+                   **({"ai_filter": d["ai_filter"]} if d.get("ai_filter") else {})}
+                  for d in row["live"] if d.get("venue")]
+        trading = [t for t in trades if t["mode"] != "off"]
+        primary = (trading or trades or [{"connection": None, "mode": "off"}])[0]
         out.append({
             "strategy": row["strategy"], "symbol": row["symbol"],
             "activated_at": row["paper"]["since"],
-            "trade": {"connection": live["venue"] if live else None,
-                      "mode": live.get("approval", "off") if live else "off"},
+            "trade": {"connection": primary.get("connection"), "mode": primary.get("mode", "off")},
+            "trades": trades,
         })
     return out
+
+
+#: Removing a connection is a read-modify-write across two files (positions, approvals,
+#: deployments). Hold this for the whole of it so a concurrent approve in the same process
+#: cannot slip a freshly placed position in between the held-position check and the save.
+_edit_lock = threading.RLock()
+
+
+def remove_from_entry(strategy: str, symbol: str, venue: str) -> List[Dict]:
+    """Take one connection off a strategy's entry. Refused while that connection holds a
+    position on this market -- a listed-but-off connection is what keeps a held position's
+    exit reaching the exchange, so it may only be dropped once nothing is open there.
+
+    The held-position check, cancelling any approval still waiting for this connection, and the
+    save are one critical section. Without that, a request approved in the gap would open a
+    position on a connection the entry no longer lists, and its exits would never reach it."""
+    from . import trader
+    symbol = symbol.upper()
+    with _edit_lock:
+        held = [p for p in trader.Trader.__new__(trader.Trader).positions().values()
+                if p.get("connection") == venue and p.get("symbol") == symbol]
+        if held:
+            raise ValueError(f"{venue} still holds a position on {symbol}; close it first "
+                             f"(or use the kill switch) before removing the connection")
+        items = load()
+        gone = [d for d in items if d["strategy"] == strategy and d["symbol"] == symbol
+                and d["mode"] == "live" and d["venue"] == venue]
+        if not gone:
+            raise ValueError(f"{strategy} on {symbol} is not set up to trade on {venue}")
+        # A request still waiting on this exact connection is cancelled as the connection goes,
+        # so approving it afterwards can never open an orphan position.
+        cancelled = trader.expire_pending_for(strategy, symbol, venue,
+                                              reason="the connection was removed before you answered")
+        _save([d for d in items if d not in gone])
+    state.journal("deployment", event_kind="removed", strategy=strategy, symbol=symbol,
+                  venue=venue, cancelled_approvals=cancelled)
+    return gone

@@ -159,8 +159,14 @@ class Adapter(BaseAdapter):
                                f"scope to place orders (this key has: {', '.join(scopes) or 'read'}).")
         acct = self._account()
         equity = _num(acct, "equityUsd", "capitalUsd", default=0.0)
+        # The account label, size and id come straight out of the account block this check
+        # already read -- no extra endpoint -- so the dashboard can show "Eval $100 · #9XYV".
+        label = "Evaluation" if self.ledger == "challenge" else f"{self.ledger} account".title()
         return {"ok": True, "balance": equity, "currency": "USD",
                 "account": f"{self.ledger} · {who.get('name') or who.get('keyId') or 'key'}",
+                "account_label": label,
+                "capital_usd": _num(acct, "capitalUsd", "startingCapitalUsd"),
+                "account_id": acct.get("accountId") or acct.get("name"),
                 "scopes": who.get("scopes")}
 
     def balance(self, symbol: str) -> float:
