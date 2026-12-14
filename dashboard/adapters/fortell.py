@@ -56,6 +56,13 @@ def _num(row: Dict, *keys, default=None):
     return default
 
 
+#: Fortell's ceiling for slippageBps on /perps/open and /perps/close. It refuses anything above
+#: with 400 invalid_arguments ("Number must be less than or equal to 300 at slippageBps") -- and a
+#: refused close leaves the position open, including the kill switch's closes. Getting out at the
+#: widest allowed band is still the point of a close.
+MAX_SLIPPAGE_BPS = 300
+
+
 class Adapter(BaseAdapter):
     label = "Fortell"
     # Stops, targets and the auto-close run on Fortell's server, so a position needs no
@@ -366,7 +373,7 @@ class Adapter(BaseAdapter):
             "baseQty": qty,
             "leverage": lev,
             "stopLoss": stop,                      # placed WITH the entry, server-side
-            "slippageBps": max(5, min(500, int(round(max_slippage_pct * 100)))),
+            "slippageBps": max(5, min(MAX_SLIPPAGE_BPS, int(round(max_slippage_pct * 100)))),
             "clientOrderId": _client_id(symbol, side, qty, stop),
             "tag": "opentradingagents",
         }
@@ -429,7 +436,7 @@ class Adapter(BaseAdapter):
             return {}
         res = self._call("POST", "/perps/close", body={
             "marketId": market_id(symbol), "fraction": 1, "ledger": self.ledger,
-            "slippageBps": 500, "clientOrderId": _client_id(symbol, "close", time.time() // 60, 0)})
+            "slippageBps": MAX_SLIPPAGE_BPS, "clientOrderId": _client_id(symbol, "close", time.time() // 60, 0)})
         self.cleanup(symbol)
         return {"order_id": res.get("orderId") or res.get("tradeId"),
                 "price": _num(res, "exitUsd", "exitPriceUsd", "price"),
