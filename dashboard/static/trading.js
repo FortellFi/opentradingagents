@@ -245,7 +245,10 @@ export const VENUES = [
   {k: "phoenix", mark: "PX", name: "Phoenix", kind: "phoenix", exchange: "phoenix", testnet: false,
    say: "Real money, your own account on Solana. Trades with a key that cannot withdraw."},
 ];
-export const venueOf = c => VENUES.find(v => v.exchange === (c.exchange || c.adapter) && v.testnet === !!c.testnet && (v.dex || "") === (c.dex || ""));
+/* A ccxt connection is one of several on an exchange, told apart by exchange, testnet and dex.
+   A non-ccxt venue (Fortell, Phoenix) is the only one of its kind, and is saved without an
+   exchange (e.g. {kind: "fortell", exchange: null, testnet: false}), so match it on kind. */
+export const venueOf = c => VENUES.find(v => v.kind === "ccxt" ? (v.exchange === (c.exchange || c.adapter) && v.testnet === !!c.testnet && (v.dex || "") === (c.dex || "")) : v.kind === c.kind);
 /* An evaluation is paper money bought with real money: neither "Paper" nor "real money". */
 const isEvaluation = (c, v) => (v && v.stakes === "evaluation") || (!!c && c.kind === "fortell");
 const EVAL_TAG = `<span class="dtag warn" title="A paper balance, but real stakes: losing the loss room ends the run you paid for.">Evaluation</span>`;
