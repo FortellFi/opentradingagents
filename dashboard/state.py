@@ -71,6 +71,10 @@ DEFAULT_CONFIG = {
         "fee_bps": 0.0,  # set e.g. 10 (0.1%) to include exchange fees
         "slippage_bps": 0.0,  # set e.g. 5 (0.05%) to include slippage
         "intent_ttl_minutes": 15,
+        # Seconds between checks that each open position is still open at the exchange (its
+        # stop or target may have fired there). Unset = the venue's own pace: 15 s, or 60 s on
+        # venues that run stops on their own server and meter every call (Fortell).
+        "reconcile_seconds": None,
     },
 }
 

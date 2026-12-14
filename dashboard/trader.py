@@ -68,6 +68,8 @@ class Trader:
         self.publish = publish
         self.lock = threading.RLock()
         self._adapters: Dict[str, adapters.BaseAdapter] = {}
+        self._checked_at: Dict[str, float] = {}   # connection -> when reconcile last read it
+        self._live: Dict[str, Optional[Dict]] = {}  # position key -> what that read said
 
     def _refresh_config(self) -> None:
         """Re-read the hard limits (and execution) from config.yaml so a change the user just
@@ -553,14 +555,24 @@ class Trader:
     def reconcile(self) -> List[Dict]:
         """Detect positions the exchange closed (stop or target hit). Returns live position details."""
         out, p, changed = [], self.positions(), False
+        now = time.time()
+        due = {c for c in {pos["connection"] for pos in p.values()}
+               if now - self._checked_at.get(c, 0.0) >= self._reconcile_every(c)}
+        for c in due:
+            self._checked_at[c] = now
         for key, pos in list(p.items()):
+            if pos["connection"] not in due:  # read recently: show what that read said
+                out.append({**pos, "live": self._live.get(key)})
+                continue
             try:
                 live = self.adapter(pos["connection"]).position(pos["symbol"])
             except Exception as e:  # noqa: BLE001 - network: try again next round
                 out.append({**pos, "live": None, "error": str(e)})
                 continue
+            self._live[key] = live
             if live is None:
                 p.pop(key)
+                self._live.pop(key, None)
                 changed = True
                 try:  # the other protective order (target after a stop, or stop after a target) is still live
                     self.adapter(pos["connection"]).cleanup(pos["symbol"])
@@ -601,6 +613,18 @@ class Trader:
         if changed:
             self._save_positions(p)
         return out
+
+    def _reconcile_every(self, connection: str) -> float:
+        """Seconds between checks that this connection's positions are still open. The user's
+        ``execution.reconcile_seconds`` wins; otherwise the venue's own pace, since a venue that
+        holds the stop on its own server and meters every call can be read less often."""
+        mine = self.cfg.get("execution", {}).get("reconcile_seconds")
+        if isinstance(mine, (int, float)) and mine > 0:
+            return float(mine)
+        try:
+            return float(getattr(self.adapter(connection), "reconcile_every", 15.0))
+        except Exception:  # noqa: BLE001 - a connection that cannot be built: the default pace
+            return 15.0
 
     def kill(self, on: bool, source: str = "user") -> Dict:
         state.write_json("kill.json", {"on": on, "at": int(time.time())})

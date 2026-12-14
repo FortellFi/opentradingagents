@@ -231,3 +231,27 @@ def test_free_margin_is_the_cash_not_the_margin_limit(monkeypatch):
     # margin already in use comes off the cash
     acct.update(equityUsd=99.0, marginInUseUsd=40.0, limits={"openMarginRoomUsd": 60, "maxMarginPerPositionUsd": 100})
     assert a.free_margin("CRVUSDT") == pytest.approx(59.0)
+
+
+def test_one_positions_read_serves_every_position_in_a_round(monkeypatch):
+    """Fortell meters every call (6,000 a day on an evaluation): checking three open
+    positions must not cost three reads, and an order must make the next read fresh."""
+    import io
+    import json as _json
+    calls = []
+
+    def urlopen(req, timeout=None):
+        calls.append((req.get_method(), req.full_url.split("?")[0].rsplit("/", 2)[-2:]))
+        body = {"challenge": {"equityUsd": 100.0, "positions": [
+            {"marketId": "PHOENIX-PERP-BTC", "side": "long", "entryUsd": 50000.0, "sizeUsd": 50.0}]}}
+        return io.BytesIO(_json.dumps(body).encode())
+
+    monkeypatch.setattr("urllib.request.urlopen", urlopen)
+    a = fortell.Adapter({"ledger": "challenge"}, {"api_key": "fk_live_test"})
+    assert a.reconcile_every == 60.0
+    assert a.position("BTCUSDT")["side"] == "long"
+    assert a.position("ETHUSDT") is None
+    assert len(calls) == 1
+    a._call("POST", "/perps/close", body={})
+    a.position("BTCUSDT")
+    assert [m for m, _ in calls] == ["GET", "POST", "GET"]
