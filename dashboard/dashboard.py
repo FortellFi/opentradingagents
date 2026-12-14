@@ -309,7 +309,7 @@ def finish_setup(T: "trader.Trader", name: str, cfg: Dict) -> Dict:
             "strategies": {"passed": passed, "active": active}}
 
 
-def apply_limits(chosen: Dict, engine: Optional["Live"] = None) -> Dict:
+def apply_limits(chosen: Dict, engine: Optional["Live"] = None, source: str = "dashboard") -> Dict:
     """Write the limits the user kept, through the very path ``opentradingagents limits
     --set`` uses, so the floor rules keep working and ``chosen_by_you`` becomes true. Only
     the known hard limits may be set; anything else is a mistake worth naming."""
@@ -319,6 +319,8 @@ def apply_limits(chosen: Dict, engine: Optional["Live"] = None) -> Dict:
     cfg = state.load_config()
     for k, v in chosen.items():
         cfg = state.set_limit(k, v)
+    if chosen:
+        trader._journal("limits_set", source=source, changed=dict(chosen))
     if engine is not None:
         # The running engine sizes and checks every order from the config it loaded at
         # start. Hand it the new limits now: a number saved on screen but enforced only
@@ -1132,7 +1134,7 @@ class _Handler(BaseHTTPRequestHandler):
                 self.live.publish("state", self.live.snapshot())
                 return self._json(200, res)
             elif u.path == "/api/kill":
-                res = T.kill(bool(body.get("on")))
+                res = T.kill(bool(body.get("on")), source="dashboard")
                 self.live.publish("state", self.live.snapshot())
                 return self._json(200, res)
             else:
