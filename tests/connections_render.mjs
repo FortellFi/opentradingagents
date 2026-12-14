@@ -108,8 +108,8 @@ for (const [saved, k, label] of [[evalSaved, "fortell-eval", "Fortell"], [pxSave
 /* the floor is the one limit nobody should leave unset, so its absence has to show */
 ok(connCardHTML(real, tr).includes("$50"), "the loss floor is on the row");
 ok(/no loss floor/.test(connCardHTML(real, {limits: {}})), "an unset floor is called out");
-ok(VENUES.length === 11 && VENUES.every(v => /^(fortell|binanceusdm|hyperliquid|phoenix|pacifica|imperial|bullet)$/.test(v.exchange)),
-   "only Fortell, Binance, Hyperliquid (with trade.xyz), Phoenix, Pacifica, Imperial and Bullet can be connected");
+ok(VENUES.length === 12 && VENUES.every(v => /^(fortell|binanceusdm|hyperliquid|phoenix|pacifica|imperial|bullet|jupiter-perps)$/.test(v.exchange)),
+   "only Fortell, Binance, Hyperliquid (with trade.xyz), Phoenix, Pacifica, Imperial, Bullet and Jupiter Perps can be connected");
 ok(canDoHTML().includes("Connect a broker"), "the page says Claude cannot connect a broker");
 
 /* the empty state is the only thing that explains the page when nothing is connected */
@@ -191,6 +191,19 @@ ok(pxv && !pxv.testnet && /real money/i.test(pxv.say), "the Phoenix row says it 
 const pxConn = {name: "phoenix", exchange: "phoenix", kind: "phoenix", testnet: false, leverage: 1, margin_mode: "isolated", added_at: 1765500000};
 ok(connCardHTML(pxConn, tr).includes("LIVE"), "a Phoenix connection is LIVE");
 ok(!brokerRowHTML(pxv, [pxConn], tr).includes("connect-venue"), "and, once connected, stops offering Connect");
+
+T.form = {...T.form, kind: "jupiter_perps", exchange: "jupiter-perps", dex: "", testnet: false, confirm: false};
+const jup = formHTML();
+ok(balanced(jup), "the Jupiter Perps form's tags balance");
+ok(/Dedicated wallet address/.test(jup) && /Trading key/.test(jup),
+   "Jupiter Perps asks for the dedicated wallet address and its trading key");
+ok(/dedicated wallet/i.test(jup) && /never your main wallet/i.test(jup),
+   "and tells the user to use a dedicated wallet, never their main one");
+ok(/data-ff="confirm"/.test(jup) && /only money/i.test(jup),
+   "and makes the user confirm the wallet holds only trading money");
+const jupv = VENUES.find(v => v.k === "jupiter-perps");
+ok(jupv && !jupv.testnet && /real money/i.test(jupv.say), "the Jupiter Perps row says it spends real money");
+ok(/best-effort/i.test(jupv.say), "and warns that its stops are best-effort");
 
 T.form = {...T.form, kind: "ccxt", exchange: "binanceusdm", dex: "", testnet: true, floor: "", leverage: "25"};
 ok(/wipes out the whole position/.test(formHTML()), "25x leverage spells out what it costs");
