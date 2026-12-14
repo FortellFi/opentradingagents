@@ -754,7 +754,7 @@ class Adapter(BaseAdapter):
         """The fixed program accounts every request instruction ends with. ``start`` is the index
         of the token program (the referral slot just before it is read-only and not pinned, since a
         read-only, non-signing account cannot move money or authorise anything)."""
-        self._pin_readonly(accts, start - 1, "referral", _bad, pin_value=False)
+        self._pin_readonly(accts, start - 1, "referral", _bad)
         for off, (expect, what) in enumerate(((TOKEN_PROGRAM, "token program"),
                                               (ATA_PROGRAM, "associated-token program"),
                                               (SYSTEM_PROGRAM, "system program"),
@@ -767,12 +767,18 @@ class Adapter(BaseAdapter):
                 raise _bad(f"makes the {what} a signer")
 
     @staticmethod
-    def _pin_readonly(accts, i: int, what: str, _bad, pin_value: bool = True) -> None:
+    def _pin_readonly(accts, i: int, what: str, _bad) -> None:
+        """An account the order only READS (an oracle price feed, the optional referral): it
+        must be neither a signer nor writable. Its address is not pinned here - the oracle
+        addresses live in the custody account on chain - but a read-only, non-signing account
+        cannot be changed by this transaction, whatever it is."""
         if i < 0 or i >= len(accts):
             raise _bad(f"has no {what} where its layout has one")
         _, signs, writes = accts[i]
         if signs:
             raise _bad(f"makes the {what} a signer")
+        if writes:
+            raise _bad(f"marks the {what} writable")
 
     def _send(self, action: str, serialized_b64: str, want: Dict) -> Tuple[str, bool]:
         """Decode, vet, sign here, send through the RPC. Returns (signature, landed)."""

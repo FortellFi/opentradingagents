@@ -261,7 +261,10 @@ def test_refuses_leftover_bytes():
 
 
 def test_refuses_foreign_sol_transfer():
-    evil = ix(J.SYSTEM_PROGRAM, [key(WALLET, True, True), key(STRANGER, False, True)],
+    # its own destination: an account is writable for the whole transaction, so reusing the
+    # referral's STRANGER would trip the read-only referral check before this one
+    elsewhere = px.b58encode(b"\x77" * 32)
+    evil = ix(J.SYSTEM_PROGRAM, [key(WALLET, True, True), key(elsewhere, False, True)],
               list((2).to_bytes(4, "little")) + _u64(1))
     with pytest.raises(AdapterError, match="trading wallet's own account"):
         vet_entry([increase_ix(side=J.SHORT), evil], want_entry(side=J.SHORT))
@@ -409,3 +412,23 @@ def test_v0_lookup_table_resolution():
     assert keys == [WALLET, prog, extra_w, extra_r]
     assert signer == [True, False, False, False]
     assert writable == [True, False, True, False]
+
+
+def test_refuses_writable_oracle_account():
+    """The doves and pythnet price accounts are only read: a transaction marking either
+    writable is refused, as the check's name says."""
+    for idx in (8, 9):
+        bad = trigger_ix("sl", J.LONG)
+        k = list(bad["keys"])
+        k[idx] = key(STRANGER, False, True)
+        bad["keys"] = k
+        with pytest.raises(AdapterError, match="writable"):
+            vet_entry([increase_ix(), bad])
+
+
+def test_refuses_writable_referral_account():
+    def make_referral_writable(keys):
+        keys[10] = key(STRANGER, False, True)
+    with pytest.raises(AdapterError, match="writable"):
+        make()._vet(J.Tx(tx_bytes(WALLET, [cu_price(), decrease_ix(J.LONG, tamper=make_referral_writable)])), "close",
+                    {"asset": "SOL", "side": J.LONG, "legs": {}, "slippage_bps": J.CLOSE_SLIPPAGE_BPS})
