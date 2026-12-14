@@ -9,6 +9,8 @@ Built in:
   the key from the Fortell connection added in the dashboard. No stream, so it is polled.
 * ``phoenix`` - Phoenix perps on Solana, read directly: crypto, US stocks, ETFs,
   commodities and FX. Public, no key; history from each market's listing. Polled.
+* ``pacifica`` - Pacifica perps on Solana. Public, no key; klines and live mark price.
+  Polled; the live price of every pair comes from one shared read.
 * ``hyperliquid`` - Hyperliquid perps. Public, no key; the most recent 5000 candles of a
   timeframe. Polled.
 * ``tradexyz`` - trade.xyz, the HIP-3 markets on Hyperliquid under ``xyz:``: US stocks,
@@ -33,7 +35,7 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 from . import state
-from .providers import fortell, hyperliquid, phoenix
+from .providers import fortell, hyperliquid, pacifica, phoenix
 
 BINANCE_URL = "https://data-api.binance.vision/api/v3/klines"
 _UNIT_MS = {"m": 60_000, "h": 3_600_000, "d": 86_400_000, "w": 604_800_000}
@@ -43,7 +45,7 @@ def timeframe_ms(tf: str) -> int:
     return int(tf[:-1]) * _UNIT_MS[tf[-1]]
 
 
-BUILTIN = ("binance", "fortell", "phoenix") + tuple(hyperliquid.DEXES)
+BUILTIN = ("binance", "fortell", "phoenix", "pacifica") + tuple(hyperliquid.DEXES)
 
 #: Realistic trading cost, per side, in basis points, for each candle source. Used when the
 #: user has NOT pinned ``execution.fee_bps`` / ``slippage_bps`` in their config, so a forward
@@ -116,6 +118,8 @@ def forming(source: str, symbol: str, timeframe: str) -> Optional[dict]:
         return fortell.forming(symbol, timeframe)
     if source == "phoenix":
         return phoenix.forming(symbol, timeframe)
+    if source == "pacifica":
+        return pacifica.forming(symbol, timeframe)
     if source in hyperliquid.DEXES:
         return hyperliquid.forming(symbol, timeframe, hyperliquid.DEXES[source])
     mod = _local(source)
@@ -136,6 +140,8 @@ def load(source: str, symbol: str, timeframe: str, bars: int, closed_only: bool 
         candles = fortell.candles(symbol, timeframe, bars)
     elif source == "phoenix":
         candles = phoenix.candles(symbol, timeframe, bars)
+    elif source == "pacifica":
+        candles = pacifica.candles(symbol, timeframe, bars)
     elif source in hyperliquid.DEXES:
         candles = hyperliquid.candles(symbol, timeframe, bars, hyperliquid.DEXES[source])
     else:
