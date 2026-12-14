@@ -108,8 +108,8 @@ for (const [saved, k, label] of [[evalSaved, "fortell-eval", "Fortell"], [pxSave
 /* the floor is the one limit nobody should leave unset, so its absence has to show */
 ok(connCardHTML(real, tr).includes("$50"), "the loss floor is on the row");
 ok(/no loss floor/.test(connCardHTML(real, {limits: {}})), "an unset floor is called out");
-ok(VENUES.length === 9 && VENUES.every(v => /^(fortell|binanceusdm|hyperliquid|phoenix|pacifica)$/.test(v.exchange)),
-   "only Fortell, Binance, Hyperliquid (with trade.xyz), Phoenix and Pacifica can be connected");
+ok(VENUES.length === 10 && VENUES.every(v => /^(fortell|binanceusdm|hyperliquid|phoenix|pacifica|imperial)$/.test(v.exchange)),
+   "only Fortell, Binance, Hyperliquid (with trade.xyz), Phoenix, Pacifica and Imperial can be connected");
 ok(canDoHTML().includes("Connect a broker"), "the page says Claude cannot connect a broker");
 
 /* the empty state is the only thing that explains the page when nothing is connected */
