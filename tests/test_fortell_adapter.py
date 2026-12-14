@@ -255,3 +255,22 @@ def test_one_positions_read_serves_every_position_in_a_round(monkeypatch):
     a._call("POST", "/perps/close", body={})
     a.position("BTCUSDT")
     assert [m for m, _ in calls] == ["GET", "POST", "GET"]
+
+
+def test_close_and_open_never_ask_for_more_slippage_than_fortell_allows(monkeypatch):
+    """Fortell refuses slippageBps above 300 with 400 invalid_arguments; a refused close left a
+    position open (and the kill switch's closes would fail the same way)."""
+    from dashboard.adapters import fortell as F
+    a = F.Adapter({"ledger": "challenge"}, {"api_key": "fk_live_test"})
+    sent = []
+    def fake_call(method, path, params=None, body=None):
+        sent.append((path, body))
+        if path == "/perps/positions":
+            return {"challenge": {"positions": [{"marketId": "PHOENIX-PERP-ETH", "side": "short",
+                                                  "entryUsd": 1473.0, "sizeUsd": 25.0}]}}
+        return {"ok": True}
+    monkeypatch.setattr(a, "_call", fake_call)
+    monkeypatch.setattr(a, "_account", lambda: fake_call("GET", "/perps/positions")["challenge"])
+    a.close("ETHUSDT")
+    closes = [b for p, b in sent if p == "/perps/close"]
+    assert closes and all(b["slippageBps"] <= F.MAX_SLIPPAGE_BPS == 300 for b in closes)
