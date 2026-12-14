@@ -18,12 +18,21 @@ import urllib.parse
 import urllib.request
 from typing import Dict, List, Optional
 
+from .. import ratelimit, state
+
+VENUE = "phoenix"       # key under which a 429 back-off is recorded (persisted, fail-fast)
 API = "https://perp-api.phoenix.trade"
 URL = API + "/v1/candles/"
 PAGE = 2500
 INTERVALS = ("1m", "5m", "15m", "1h", "4h", "1d")
 _MS = {"1m": 60_000, "5m": 300_000, "15m": 900_000, "1h": 3_600_000, "4h": 14_400_000,
        "1d": 86_400_000}
+CACHE_KEEP = 5000       # most closed candles kept on disk per market+timeframe
+#: Phoenix sends a standard ``Retry-After`` header on 429 (exposed via CORS); its JSON body
+#: ("rate_limited") carries no wait, so without the header an escalating default is used.
+RETRY_AFTER_FIELDS = ("retryAfterSeconds", "retryAfter")
+_DEFAULT_BACKOFF = (60.0, 120.0, 300.0)   # 60s -> 2m -> 5m while 429s keep coming, no header
+_backoff_step = 0        # advances on each default back-off, reset to 0 on any success
 
 
 def market(symbol: str) -> str:
@@ -35,13 +44,38 @@ def market(symbol: str) -> str:
     return s
 
 
+def _blocked_msg(until: float) -> str:
+    return (f"Phoenix has rate-limited us until {ratelimit.until_text(until)}; "
+            f"not calling it until then")
+
+
 def _fetch(url: str):
+    """One GET against Phoenix's public API.
+
+    Before touching the network it honours any back-off already recorded for the venue and
+    fails fast. On a 429 it records a block (from the ``Retry-After`` header, else a short
+    escalating default) and raises the same clear message, so every pair stops calling
+    Phoenix until the limit recovers instead of each retrying every minute and holding the
+    quota down. The block lives on disk under ``state.home()`` so a restart honours it too."""
+    global _backoff_step
+    until = ratelimit.blocked_until(VENUE)
+    if until:
+        raise ValueError(_blocked_msg(until))
     req = urllib.request.Request(url, headers={"User-Agent": "opentradingagents/0.1"})
     try:
         with urllib.request.urlopen(req, timeout=30) as r:
-            return json.loads(r.read() or b"null")
+            data = json.loads(r.read() or b"null")
+        _backoff_step = 0       # a good call means the limit has recovered
+        return data
     except urllib.error.HTTPError as e:
-        raise ValueError(f"Phoenix failed ({e.code}): {(e.read() or b'').decode()[:200]}") from e
+        body = e.read() or b""
+        if e.code == 429:
+            secs = ratelimit.retry_after_seconds(body, getattr(e, "headers", None), RETRY_AFTER_FIELDS)
+            if not secs:
+                secs = _DEFAULT_BACKOFF[min(_backoff_step, len(_DEFAULT_BACKOFF) - 1)]
+                _backoff_step += 1
+            raise ValueError(_blocked_msg(ratelimit.record(VENUE, secs))) from e
+        raise ValueError(f"Phoenix failed ({e.code}): {body.decode()[:200]}") from e
     except (urllib.error.URLError, OSError, json.JSONDecodeError) as e:
         raise ValueError(f"Phoenix failed: {e}") from e
 
@@ -56,10 +90,39 @@ def _get(symbol: str, params: Dict) -> List[dict]:
 
 
 def candles(symbol: str, timeframe: str, bars: int) -> List[dict]:
-    """The most recent ``bars`` candles, paging backwards. The forming one is dropped by
-    ``data.load``'s closed-only filter."""
+    """The most recent ``bars`` candles. The forming one is dropped by ``data.load``'s
+    closed-only filter.
+
+    Closed candles are cached on disk per market+timeframe under ``state.home()/cache`` so a
+    dashboard restart fetches only the handful of candles that closed while it was down, not
+    the full history again for every pair at once. Anything uncertain -- no cache, a gap, too
+    short, or a corrupt file -- falls back to the proven full backward page, which is
+    authoritative."""
+    until = ratelimit.blocked_until(VENUE)
+    if until:
+        raise ValueError(_blocked_msg(until))
     if timeframe not in INTERVALS:
         raise ValueError(f"Phoenix has no {timeframe} candles (it has {', '.join(INTERVALS)})")
+    tf_ms = _MS[timeframe]
+    cache = _cache_path(symbol, timeframe)
+    have = _read_cache(cache)
+    if have:
+        newest = have[-1]["ts"]
+        recent = _page_forward(symbol, timeframe, newest)
+        merged = _merge(have, recent)
+        tail = merged[-bars:]
+        contiguous = recent and recent[0]["ts"] <= newest + tf_ms and _contiguous(tail, tf_ms)
+        if contiguous and len(merged) >= bars:
+            _write_cache(cache, merged, tf_ms)
+            return tail
+    full = _page_back(symbol, timeframe, bars)
+    merged = _merge(have, full)
+    _write_cache(cache, merged, tf_ms)
+    return merged[-bars:]
+
+
+def _page_back(symbol: str, timeframe: str, bars: int) -> List[dict]:
+    """The most recent ``bars`` closed candles, paging backwards to the listing."""
     out: List[dict] = []
     end: Optional[int] = None
     while len(out) < bars:
@@ -74,6 +137,50 @@ def candles(symbol: str, timeframe: str, bars: int) -> List[dict]:
             break                                   # reached the listing
         end = page[0]["ts"] - 1
     return out[-bars:]
+
+
+def _page_forward(symbol: str, timeframe: str, newest: int) -> List[dict]:
+    """The candles that closed since ``newest`` (one page: an incremental restart is small)."""
+    return [c for c in _get(symbol, {"timeframe": timeframe, "startTime": newest, "limit": PAGE})
+            if c["ts"] >= newest]
+
+
+# ------------------------------------------------------------------ disk cache (closed candles)
+
+def _cache_path(symbol: str, timeframe: str):
+    return state.home() / "cache" / f"phoenix-{market(symbol)}-{timeframe}.csv"
+
+
+def _read_cache(path) -> List[dict]:
+    if not path.exists():
+        return []
+    try:
+        from .. import data
+        rows = data.read_csv(path)
+    except (OSError, ValueError, KeyError, TypeError):
+        return []  # corrupt cache: a full load rebuilds it
+    rows.sort(key=lambda c: c["ts"])
+    return rows
+
+
+def _write_cache(path, candles_: List[dict], tf_ms: int) -> None:
+    """Keep only genuinely closed candles, bounded to the most recent ``CACHE_KEEP``."""
+    now_ms = int(time.time() * 1000)
+    closed = [c for c in candles_ if c["ts"] + tf_ms <= now_ms]
+    if not closed:
+        return
+    from .. import data
+    data.write_csv(path, closed[-CACHE_KEEP:])
+
+
+def _merge(a: List[dict], b: List[dict]) -> List[dict]:
+    by_ts = {c["ts"]: c for c in a}
+    by_ts.update({c["ts"]: c for c in b})
+    return [by_ts[k] for k in sorted(by_ts)]
+
+
+def _contiguous(seq: List[dict], tf_ms: int) -> bool:
+    return all(seq[i]["ts"] - seq[i - 1]["ts"] == tf_ms for i in range(1, len(seq)))
 
 
 def mark(symbol: str) -> float:

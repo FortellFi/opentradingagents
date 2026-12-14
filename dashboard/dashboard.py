@@ -12,6 +12,7 @@ signal is computed immediately and new signals are logged and pushed to the page
 """
 import ipaddress
 import json
+import random
 import re
 import queue
 import socket
@@ -53,6 +54,9 @@ ICON = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
 SIGNALS = "signals.jsonl"
 BACKTEST_FIELDS = ("metrics", "out_of_sample", "equity_curve", "trades", "bars", "from_ts", "to_ts")
 BARS = 1500
+POLL_BACKOFF_BASE = 60.0        # first retry wait for a failing polled pair, seconds
+POLL_BACKOFF_MAX = 1800.0       # capped at 30 min, so a down source keeps a slow heartbeat
+POLL_START_JITTER = 30.0        # spread new pairs' first poll so a restart is not a burst
 WS_BASE = "wss://data-stream.binance.vision/stream?streams="
 _fetch_lock = threading.Lock()
 
@@ -403,6 +407,13 @@ def _mark(item: Dict, price: float) -> None:
         ot["unrealized_pct"] = round((price - ot["entry"]) / ot["entry"] * 100 * d, 2)
 
 
+def _staggered(now: float) -> Dict:
+    """Fresh poll state whose first price/candle fetch is spread over a short window, so a
+    restart that re-adds many pairs does not fetch them all in the same instant."""
+    jitter = random.uniform(0.0, POLL_START_JITTER)
+    return {"next_price": now + jitter, "next_close": now + jitter, "fail": 0}
+
+
 def scan_active(cfg: Dict) -> Dict:
     """One-off evaluation of every active pair (used by `opentradingagents scan`)."""
     rows, errors = [], []
@@ -600,8 +611,11 @@ class Live:
                 traceback.print_exc()
 
         streamed = {p for p in pairs if p[0] == "binance"}
+        now = time.time()
         with self.lock:
-            self._poll = {p: self._poll.get(p, {}) for p in pairs - streamed}
+            # New pairs get a small random first-poll time so a restart does not fire every
+            # pair's price and candle fetch in one burst against the same source.
+            self._poll = {p: self._poll.get(p) or _staggered(now) for p in pairs - streamed}
             self.ws["sources"] = sorted({p[0] for p in pairs})
             self.ws["polled"] = sorted(f"{sym} {tf} ({src})" for src, sym, tf in pairs - streamed)
         streams = sorted(f"{sym.lower()}@kline_{tf}" for _, sym, tf in streamed)
@@ -666,36 +680,51 @@ class Live:
                 pairs = list(self._poll.items())
             now = time.time()
             for pair, st in pairs:
-                source, symbol, tf = pair
-                tf_s = data.timeframe_ms(tf) / 1000
-                try:
-                    if now >= st.get("next_close", 0):
-                        self._refresh_pair(source, symbol, tf)
-                        with self.lock:
-                            buf = self.candles.get(pair) or []
-                        last = buf[-1]["ts"] / 1000 if buf else now
-                        st["next_close"] = last + 2 * tf_s + 2   # the bar after the last closed one
-                        self.publish("state", self.snapshot())
-                    if now >= st.get("next_price", 0):
-                        st["next_price"] = now + max(15.0, min(tf_s / 20, 60.0))
-                        c = data.forming(source, symbol, tf)
-                        with self.lock:
-                            self.ws["polled_ok"] = True
-                        if c:
-                            self._price_tick(source, symbol, tf,
-                                             {"open_ts": c["ts"], "close_ts": c["ts"] + data.timeframe_ms(tf),
-                                              "open": c["open"], "high": c["high"], "low": c["low"],
-                                              "close": c["close"], "price_ts": int(now * 1000)})
-                    with self.lock:
-                        if pair in self._poll:
-                            self._poll[pair] = st
-                except Exception:  # noqa: BLE001 - one bad source must not stop the others
-                    st["next_price"] = now + 60
-                    st["next_close"] = now + 60
-                    with self.lock:
-                        self.ws["polled_ok"] = False
-                    traceback.print_exc()
+                st = self._poll_pair(pair, st, now)
+                with self.lock:
+                    if pair in self._poll:
+                        self._poll[pair] = st
             time.sleep(2)
+
+    def _poll_pair(self, pair, st: Dict, now: float) -> Dict:
+        """Poll one pair once, returning its next schedule. A clean poll resets the failure
+        count to the normal cadence; a failure backs it off exponentially (capped) rather
+        than retrying every 60s, so one rate-limited source cannot hold its own limit down."""
+        source, symbol, tf = pair
+        tf_s = data.timeframe_ms(tf) / 1000
+        try:
+            did_work = False
+            if now >= st.get("next_close", 0):
+                did_work = True
+                self._refresh_pair(source, symbol, tf)
+                with self.lock:
+                    buf = self.candles.get(pair) or []
+                last = buf[-1]["ts"] / 1000 if buf else now
+                st["next_close"] = last + 2 * tf_s + 2   # the bar after the last closed one
+                self.publish("state", self.snapshot())
+            if now >= st.get("next_price", 0):
+                did_work = True
+                st["next_price"] = now + max(15.0, min(tf_s / 20, 60.0))
+                c = data.forming(source, symbol, tf)
+                with self.lock:
+                    self.ws["polled_ok"] = True
+                if c:
+                    self._price_tick(source, symbol, tf,
+                                     {"open_ts": c["ts"], "close_ts": c["ts"] + data.timeframe_ms(tf),
+                                      "open": c["open"], "high": c["high"], "low": c["low"],
+                                      "close": c["close"], "price_ts": int(now * 1000)})
+            if did_work:                        # an actual poll succeeded: back to the normal cadence
+                st["fail"] = 0
+        except Exception:  # noqa: BLE001 - one bad source must not stop the others
+            fails = st.get("fail", 0) + 1
+            st["fail"] = fails
+            delay = min(POLL_BACKOFF_BASE * 2 ** (fails - 1), POLL_BACKOFF_MAX)
+            st["next_price"] = now + delay
+            st["next_close"] = now + delay
+            with self.lock:
+                self.ws["polled_ok"] = False
+            traceback.print_exc()
+        return st
 
     def watch_active_file(self) -> None:
         path = state.home() / deployments.FILE
