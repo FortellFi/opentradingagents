@@ -44,9 +44,10 @@ const venueOf = new Function("VENUES", "return " + /venueOf = (c => .*);/.exec(s
 const VENUE_LOGOS = JSON.parse(/VENUE_LOGOS = (\{[\s\S]*?\n\};)/.exec(src)[1].slice(0, -1)
   .replace(/,(\s*[\]}])/g, "$1"));
 const evalSrc = /const isEvaluation[^\n]*\nconst EVAL_TAG = `[^`]*`;/.exec(src)[0];
+const expSrc = /const EXP_TAG = `[^`]*`;/.exec(src)[0];   // lifted so the tree helpers see the Experimental tag
 const {connRowHTML, connectionsHTML, canDoHTML, brokerRowHTML, brandGroupHTML, brandsOf, markHTML} = new Function(
   "esc", "isNum", "fmtUsd", "fmtDay", "tsMs", "exName", "isLive", "T", "venueOf", "VENUES", "VENUE_LOGOS", "tradesHere",
-  `${evalSrc}\n${lift("markHTML")}\n${lift("connRowHTML")}\n${lift("canDoHTML")}\n${lift("brandsOf")}\n${lift("brokerRowHTML")}\n${lift("brandGroupHTML")}\n${lift("connectionsHTML")}\nreturn {connRowHTML, connectionsHTML, canDoHTML, brokerRowHTML, brandGroupHTML, brandsOf, markHTML};`
+  `${evalSrc}\n${expSrc}\n${lift("markHTML")}\n${lift("connRowHTML")}\n${lift("canDoHTML")}\n${lift("brandsOf")}\n${lift("brokerRowHTML")}\n${lift("brandGroupHTML")}\n${lift("connectionsHTML")}\nreturn {connRowHTML, connectionsHTML, canDoHTML, brokerRowHTML, brandGroupHTML, brandsOf, markHTML};`
 )(esc, isNum, fmtUsd, fmtDay, tsMs, exName, isLive, T, venueOf, VENUES, VENUE_LOGOS, tradesHere);
 const connCardHTML = connRowHTML;
 
@@ -91,10 +92,22 @@ ok(connCardHTML(local, tr).includes("LIVE"), "a local adapter counts as real mon
 
 /* ---- the brand tree: one group per brand, environments and accounts nested under it ---- */
 const brands = brandsOf(VENUES);
-ok(brands.length === 5, "the eight venues group into five brands");
-ok(brands.map(b => b.name).join(",") === "Fortell,Binance,Hyperliquid,trade.xyz,Phoenix",
+ok(brands.length === 9, "the twelve venues group into nine brands");
+ok(brands.map(b => b.name).join(",") === "Fortell,Binance,Hyperliquid,trade.xyz,Phoenix,Pacifica,Imperial,Bullet,Jupiter Perps",
    "the brands are named and kept in VENUES order");
 const brandBy = k => brands.find(b => b.key === k);
+/* the four newest venues carry a visible Experimental tag in the tree; the established ones do not */
+for (const k of ["pacifica", "imperial", "bullet", "jupiter-perps"]){
+  ok(brandGroupHTML(brandBy(k), [], tr).includes("Experimental"),
+     `the ${k} group shows the Experimental tag`);
+}
+ok(!brandGroupHTML(brandBy("binance"), [], tr).includes("Experimental"),
+   "an established brand carries no Experimental tag");
+/* the Pacifica withdraw/2FA warning and Jupiter dedicated-wallet warning stay visible in the group */
+ok(/2FA/.test(brandGroupHTML(brandBy("pacifica"), [], tr)),
+   "the Pacifica group keeps its withdrawal 2FA warning");
+ok(/dedicated wallet/.test(brandGroupHTML(brandBy("jupiter-perps"), [], tr)),
+   "the Jupiter Perps group keeps its dedicated-wallet warning");
 ok(brandGroupHTML(brandBy("fortell"), [], tr).includes('src="/static/venues/fortell.svg"'),
    "a brand group header carries the brand logo");
 ok(brandGroupHTML(brandBy("binance"), [], tr).includes("<b>demo</b>") &&

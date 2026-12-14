@@ -252,13 +252,13 @@ export const VENUES = [
    say: "Real money. Stocks, indices and commodities on Hyperliquid, with margin kept apart from its other perps."},
   {k: "phoenix", mark: "PX", name: "Phoenix", brand: "phoenix", brandName: "Phoenix", env: "account", kind: "phoenix", exchange: "phoenix", testnet: false,
    say: "Real money, your own account on Solana. Trades with a key that cannot withdraw."},
-  {k: "pacifica", mark: "PF", name: "Pacifica", kind: "pacifica", exchange: "pacifica", testnet: false,
+  {k: "pacifica", mark: "PF", name: "Pacifica", brand: "pacifica", brandName: "Pacifica", env: "account", experimental: true, kind: "pacifica", exchange: "pacifica", testnet: false,
    say: "Real money, your own account on Solana. Trades with an API Agent Key. A Pacifica agent key can also withdraw, so turn on withdrawal 2FA and keep only trading funds in the account."},
-  {k: "imperial", mark: "IM", name: "Imperial", kind: "imperial", exchange: "imperial", testnet: false,
+  {k: "imperial", mark: "IM", name: "Imperial", brand: "imperial", brandName: "Imperial", env: "account", experimental: true, kind: "imperial", exchange: "imperial", testnet: false,
    say: "Real money, your own Imperial perps account on Solana. Trades with a signer-delegate key that cannot withdraw."},
-  {k: "bullet", mark: "BU", name: "Bullet", kind: "bullet", exchange: "bullet", testnet: false,
+  {k: "bullet", mark: "BU", name: "Bullet", brand: "bullet", brandName: "Bullet", env: "account", experimental: true, kind: "bullet", exchange: "bullet", testnet: false,
    say: "Real money, your own Bullet account on Solana (gated mainnet, needs an access code). Trades with a delegate key that cannot withdraw."},
-  {k: "jupiter-perps", mark: "JUP", name: "Jupiter Perps", kind: "jupiter_perps", exchange: "jupiter-perps", testnet: false,
+  {k: "jupiter-perps", mark: "JUP", name: "Jupiter Perps", brand: "jupiter-perps", brandName: "Jupiter Perps", env: "wallet", experimental: true, kind: "jupiter_perps", exchange: "jupiter-perps", testnet: false,
    say: "Real money, a dedicated wallet on Solana (SOL, ETH, BTC). Jupiter has no withdraw-proof key, so fund this wallet with only what you will trade. Stops are keeper-run and best-effort."},
 ];
 /* A ccxt connection is one of several on an exchange, told apart by exchange, testnet and dex.
@@ -295,6 +295,9 @@ export function markHTML(key, text){
 /* An evaluation is paper money bought with real money: neither "Paper" nor "real money". */
 export const isEvaluation = (c, v) => (v && v.stakes === "evaluation") || (!!c && c.kind === "fortell");
 const EVAL_TAG = `<span class="dtag warn" title="A paper balance, but real stakes: losing the loss room ends the run you paid for.">Evaluation</span>`;
+/* The four newest venues are built and tested offline but not yet run against a live order.
+   Driven by `experimental: true` on the VENUES entry, so the tag is one line to remove later. */
+export const EXP_TAG = `<span class="dtag warn" title="Built and tested offline; not yet verified with a live order.">Experimental</span>`;
 /* One shared read of what a connection has at stake, used by the Connections tree and by the
    Desk's step 4 so the two can never disagree. An evaluation is amber and never reads as "Real
    money"; real money is red; a testnet / demo is green "Paper". */
@@ -395,7 +398,7 @@ export function connectModalHTML(){
     : `<p class="dnote">${esc(v ? v.say : "Nothing can trade until a broker is connected.")}</p>`;
   return `<div class="cxwrap" data-tr="cx-bg"><div class="cx" role="dialog" aria-modal="true" aria-labelledby="cx-t">
     <form data-tr-form="conn" autocomplete="off">
-      <div class="cxhead"><h3 id="cx-t">${title}</h3>
+      <div class="cxhead"><h3 id="cx-t">${title}</h3>${v && v.experimental ? " " + EXP_TAG : ""}
         <button type="button" class="iconbtn" data-tr="form-close" aria-label="Close">✕</button>
         ${sub}</div>
       ${body}
@@ -511,6 +514,7 @@ export function connRowHTML(c, tr){
     <span class="nm"><b>${esc(c.name)}</b><small>Connected · ${where}</small></span>
     ${isEval ? EVAL_TAG : isLive(c) ? `<span class="dtag bad" title="Orders on this connection use your actual funds.">LIVE · real money</span>`
       : `<span class="dtag good" title="Practice money.">Paper</span>`}
+    ${v && v.experimental ? EXP_TAG : ""}
     <span class="acts"><button class="dbtn" data-tr="conn-setup" data-name="${esc(c.name)}">${tradesHere(c.name) ? "Review limits" : "Finish setup"}</button><button class="dbtn" data-tr="conn-test" data-name="${esc(c.name)}" ${busy ? "disabled" : ""}>${busy === "test" ? "Testing…" : "Test"}</button><button class="dbtn danger" data-tr="conn-remove" data-name="${esc(c.name)}" ${busy ? "disabled" : ""}>${busy === "remove" ? "Removing…" : "Remove"}</button></span>
     ${m ? `<span class="msg ${m.ok ? "up" : "down"}" role="status">${esc(m.text)}</span>` : ""}</div>`;
 }
@@ -552,7 +556,7 @@ export function brokerRowHTML(v, cs, tr){
   return `<div class="brow child">
     <span class="twig" aria-hidden="true"></span>
     <span class="nm"><b>${esc(v.env || v.name)}</b></span>
-    ${tag}
+    ${tag}${v.experimental ? EXP_TAG : ""}
     <span class="acts"><button class="dbtn" data-tr="connect-venue" data-v="${v.k}">Connect</button></span></div>`;
 }
 /* A brand and everything under it: the logo and one calm line up top (for Pacifica that line
@@ -564,6 +568,7 @@ export function brandGroupHTML(brand, cs, tr){
     <div class="bghead">
       ${markHTML(brand.logo, brand.mark)}
       <span class="nm"><b id="${id}">${esc(brand.name)}</b><small>${esc(brand.say)}</small></span>
+      ${brand.venues.every(v => v.experimental) ? EXP_TAG : ""}
       ${n ? `<span class="dnote">${n} connected</span>` : ""}
     </div>
     <div class="bgkids">${brand.venues.map(v => brokerRowHTML(v, cs, tr)).join("")}</div>

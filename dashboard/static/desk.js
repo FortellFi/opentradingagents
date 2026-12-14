@@ -5,7 +5,7 @@ import {feedHTML} from "./feed.js";
 import {L, famWord} from "./library.js";
 import {loadState} from "./live.js";
 import {S, ago, fmtClock, fmtP, fmtUsd, fmtUsdS} from "./state.js";
-import {accountLabel, askConfirm, conns, exName, markHTML, positions, priceFeed, stakesTag, trading, venueOf} from "./trading.js";
+import {EXP_TAG, accountLabel, askConfirm, conns, exName, markHTML, positions, priceFeed, stakesTag, trading, venueOf} from "./trading.js";
 import {DET, closeDetail, detailHTML, detailLoad, openDetail} from "./detail.js";
 
 /* ── the Desk ───────────────────────────────────────────────────────────────
@@ -621,7 +621,7 @@ function exchangeRow(d, live, c, floorSet){
   return `<div class="mxrow">
     ${markHTML(v && v.k, (v && v.mark) || (c ? exName(c) : "·").slice(0, 2).toUpperCase())}
     <span class="mxnm"><div class="a">${esc(label)}</div><div class="p">prices from ${esc(feed)}</div></span>
-    <span class="dtag ${tag.cls === "t-eval" ? "warn" : tag.cls === "t-real" ? "bad" : "good"} mxtag">${esc(tag.word)}</span>
+    <span class="dtag ${tag.cls === "t-eval" ? "warn" : tag.cls === "t-real" ? "bad" : "good"} mxtag">${esc(tag.word)}</span>${v && v.experimental ? EXP_TAG : ""}
     <span class="mxstate${mode === "off" && !pos ? "" : " on"}">${state}</span>
     <span class="mxseg" role="radiogroup" aria-label="Trading mode">${seg}</span></div>`;
 }
