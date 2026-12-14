@@ -19,6 +19,7 @@ See ``library/LICENSE`` -- that directory is LuxAlgo's work under different term
 rest of this repository.
 """
 import json
+import sys
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -26,8 +27,24 @@ from typing import Dict, List, Optional
 
 from . import state
 
+try:
+    import yaml  # type: ignore
+except ImportError:  # pragma: no cover - only without PyYAML (macOS system python)
+    from . import miniyaml as yaml  # type: ignore
+
 DIR = Path(__file__).resolve().parents[1] / "library"
+#: Community-contributed indicators, concepts and repos live here, separate from LuxAlgo's
+#: bundled set and under the contributors' own licence (never LuxAlgo's). Indicators and
+#: concepts are markdown-with-frontmatter under ``indicators/`` and ``concepts/``; repos are
+#: rows in ``repos.json``. They load tagged ``source: community``. See ``community/README``.
+#: The repository ships this folder empty of items (only READMEs and the schema); real
+#: submissions arrive by PR. The example of each type that CI validates lives under
+#: ``tests/fixtures/community`` instead, so nothing example-shaped reaches a user's Library.
+COMMUNITY_DIR = Path(__file__).resolve().parents[1] / "community" / "library"
 KINDS = ("indicators", "concepts", "repos")
+#: Malformed community files are not silently skipped: each parse failure is recorded here
+#: (and warned to stderr) so ``summary`` and ``check_community.py`` see the same problems.
+_community_errors: List[str] = []
 #: What a listed repository is for. Four groups, because "useful" on its own is not a
 #: reason to click: a user is looking for an engine, or data, or a method, or an agent.
 REPO_TAGS = {"agents": "Agents", "engines": "Engines", "data": "Data", "research": "Research"}
@@ -64,13 +81,92 @@ def load(kind: str) -> List[Dict]:
         if kind == "repos":
             # Written by hand here, not scraped: a slug, a name and a URL so the rest of
             # the Library can treat a repository like anything else you can open.
-            # ``stars`` is a snapshot taken when a repo is added, not a live count.
+            # ``stars`` is a snapshot taken when a repo is added, not a live count. The
+            # bundled rows are LuxAlgo's curated list (``source: luxalgo``); community repos
+            # come from their own file (``community/library/repos.json``) so nobody else's
+            # content is written into LuxAlgo-licensed ``library/repos.json``.
+            for r in rows:
+                r.setdefault("source", "luxalgo")
+            rows = rows + _load_community_repos()
             for r in rows:
                 r.setdefault("slug", f"{r['owner']}/{r['name']}".lower().replace("/", "--"))
                 r.setdefault("url", f"https://github.com/{r['owner']}/{r['name']}")
                 r.setdefault("family", r.get("tag"))
+        else:
+            for r in rows:
+                r.setdefault("source", "luxalgo")
+            rows = rows + _load_community(kind)
         _cache[kind] = rows
     return _cache[kind]
+
+
+def _record_community_error(msg: str) -> None:
+    if msg not in _community_errors:
+        _community_errors.append(msg)
+        print(f"opentradingagents: community library: {msg}", file=sys.stderr)
+
+
+def community_errors() -> List[str]:
+    """Parse failures seen while loading community content. ``load`` fills it lazily, so read
+    it after the kinds you care about have been loaded (``summary`` loads all three)."""
+    return list(_community_errors)
+
+
+def _load_community(kind: str) -> List[Dict]:
+    """Community indicators/concepts: a markdown file per item with YAML frontmatter
+    (name, author, family, description, licence; optional ``verified``). The body is the
+    article, read on demand by ``get`` like a bundled item's. Each is tagged
+    ``source: community`` so the Source filter and the card badge can mark it.
+
+    A malformed file is not silently dropped: the parse failure is recorded (and warned to
+    stderr) so the loader and ``check_community.py`` agree on what is broken."""
+    folder = COMMUNITY_DIR / kind
+    if not folder.exists():
+        return []
+    out: List[Dict] = []
+    for md in sorted(folder.glob("*.md")):
+        text = md.read_text()
+        if not text.startswith("---") or len(text.split("---", 2)) < 3:
+            _record_community_error(f"{md}: missing or unclosed --- frontmatter block")
+            continue
+        try:
+            meta = yaml.safe_load(text.split("---", 2)[1]) or {}
+        except Exception as e:  # noqa: BLE001 - a malformed submission must not break the Library
+            _record_community_error(f"{md}: invalid frontmatter: {e}")
+            continue
+        out.append({
+            "slug": md.stem,
+            "name": meta.get("name") or md.stem,
+            "family": meta.get("family"),
+            "description": meta.get("description", ""),
+            "author": meta.get("author"),
+            "licence": meta.get("licence"),
+            "verified": bool(meta.get("verified")),
+            "source": "community",
+            "article": True,
+        })
+    return out
+
+
+def _load_community_repos() -> List[Dict]:
+    """Community-contributed repos, from ``community/library/repos.json`` -- their own file,
+    under the contributors' licence, never mixed into LuxAlgo's ``library/repos.json``. Each
+    row uses the same fields as a bundled repo (owner, name, tag, says, why, language,
+    licence, stars) plus ``author``; all are tagged ``source: community``."""
+    p = COMMUNITY_DIR / "repos.json"
+    if not p.exists():
+        return []
+    try:
+        rows = json.loads(p.read_text())
+    except Exception as e:  # noqa: BLE001
+        _record_community_error(f"{p}: invalid JSON: {e}")
+        return []
+    if not isinstance(rows, list):
+        _record_community_error(f"{p}: must be a JSON array of repo rows")
+        return []
+    for r in rows:
+        r["source"] = "community"
+    return rows
 
 
 def repo_tags() -> List[Dict]:
@@ -96,9 +192,14 @@ def families(kind: str = "indicators") -> List[Dict]:
 
 def search(kind: str = "indicators", q: str = "", family: Optional[str] = None,
            sort: str = "popular", limit: int = 50, offset: int = 0,
-           min_implementations: int = 0) -> Dict:
-    """Find items. Default order is by how many people actually use the indicator."""
+           min_implementations: int = 0, source: Optional[str] = None) -> Dict:
+    """Find items. Default order is by how many people actually use the indicator.
+
+    ``source`` filters by origin -- ``luxalgo`` (the bundled set) or ``community`` (contributed
+    content) -- so the Library UI's Source filter is one query parameter."""
     rows = load(kind)
+    if source:
+        rows = [r for r in rows if r.get("source", "luxalgo") == source]
     if family:
         rows = [r for r in rows if r.get("family") == family]
     if min_implementations:
@@ -143,13 +244,16 @@ def _matches(r: Dict, needle: str) -> bool:
 def _card(r: Dict) -> Dict:
     """What a listed row carries. The credit and the link are not decoration: every item is
     somebody else's work, shown here on that basis."""
+    src = r.get("source", "luxalgo")
     if "owner" in r:
         return {"slug": r["slug"], "name": r["name"], "owner": r["owner"],
                 "family": r.get("tag"), "family_name": REPO_TAGS.get(r.get("tag"), ""),
                 "says": r.get("says", ""), "why": r.get("why", ""),
                 "stars": r.get("stars"),
                 "language": r.get("language"), "licence": r.get("licence"),
-                "by": r["owner"], "url": r["url"], "image": None, "has_article": False}
+                "by": r.get("author") or r["owner"], "url": r["url"], "image": None,
+                "has_article": False, "source": src, "author": r.get("author"),
+                "status": _status(r)}
     return {
         "slug": r["slug"], "name": r["name"], "family": r.get("family"),
         "says": r.get("description") or r.get("definition") or "",
@@ -161,7 +265,17 @@ def _card(r: Dict) -> Dict:
         "by": r.get("author") or "LuxAlgo", "url": r.get("url"),
         "image": f"/api/library/image?kind={_kind_of(r)}&slug={r['slug']}" if r.get("imageUrl") else None,
         "has_article": bool(r.get("article")),
+        "source": src, "author": r.get("author"),
+        "licence": r.get("licence"), "status": _status(r),
     }
+
+
+def _status(r: Dict) -> Optional[str]:
+    """A community item is ``experimental`` until a maintainer sets ``verified: true`` in its
+    frontmatter, then ``verified``. Bundled LuxAlgo items carry no status badge."""
+    if r.get("source") != "community":
+        return None
+    return "verified" if r.get("verified") else "experimental"
 
 
 def _kind_of(r: Dict) -> str:
@@ -216,6 +330,13 @@ def get(kind: str, slug: str) -> Dict:
         out["tier"] = r.get("tier")
         out["implemented_by"] = [_node("indicators", s) for s in (r.get("indicators") or [])]
         out["related_items"] = [_node("concepts", s) for s in out["related"]]
+    if r.get("source") == "community":
+        # A community item's article is the body of its markdown file, below the frontmatter.
+        md = COMMUNITY_DIR / kind / f"{slug}.md"
+        if md.exists():
+            text = md.read_text()
+            out["article"] = text.split("---", 2)[2].strip() if text.startswith("---") else text
+        return out
     article = DIR / kind / f"{slug}.md"
     if article.exists():
         out["article"] = article.read_text()
@@ -273,5 +394,20 @@ def summary() -> Dict:
             "repos": len(load("repos")),
             "families": families("indicators"), "concept_families": families("concepts"),
             "repo_tags": repo_tags(),
+            "sources": source_counts(),
+            "community_errors": community_errors(),
             "by": "LuxAlgo", "source": "https://www.luxalgo.com/library/",
             "licence": "see library/LICENSE - not this repository's Apache licence"}
+
+
+def source_counts() -> Dict[str, Dict[str, int]]:
+    """How many items each kind has from each source, so the UI's Source filter can show a
+    count and hide itself when nothing community has been contributed yet."""
+    out: Dict[str, Dict[str, int]] = {}
+    for kind in KINDS:
+        counts = {"luxalgo": 0, "community": 0}
+        for r in load(kind):
+            s = r.get("source", "luxalgo")
+            counts[s] = counts.get(s, 0) + 1
+        out[kind] = counts
+    return out
