@@ -6,6 +6,7 @@ import {D, openStrategy, paintDesk} from "./desk.js";
 import {DET, closeDetail, openDetail} from "./detail.js";
 import {paintClock} from "./feed.js";
 import {L, libOpen, LIB_KINDS} from "./library.js";
+import {STRAT, stratOpen} from "./strategy.js";
 import {connect, loadState} from "./live.js";
 import {S, active, idOf, paint, render} from "./state.js";
 import {T, askStopWatching} from "./trading.js";
@@ -21,6 +22,7 @@ export function writeHash(){
       + (DET.kind === "paper" ? `/${encodeURIComponent(DET.symbol)}` : DET.n ? `/${DET.n}` : "")
     : "";
   const h = S.view === "desk" ? `#desk${D.step || det ? "/" + D.step : ""}${det}`
+          : S.view === "strategy" ? `#strategy/${encodeURIComponent(STRAT.name)}${STRAT.symbol ? "/" + encodeURIComponent(STRAT.symbol) : ""}`
           : S.view === "library" ? `#library/${L.kind}${L.item && L.item.slug ? "/" + encodeURIComponent(L.item.slug) : ""}`
           : S.view === "profile" ? "#profile"
           : S.view === "connections" ? "#connections"
@@ -37,6 +39,12 @@ export function readHash(){
     // place, so it survives a reload and the back button leaves it.
     if (parts[2] === "bt" || parts[2] === "paper") openDetail(parts[2] === "paper" ? "paper" : "bt", parts[3] || "", parts[4]);
     else if (DET.kind) closeDetail();
+  }
+  else if (parts[0] === "strategy"){
+    // #strategy/<name>/<symbol>: a strategy's own page. A place, so it survives reload and
+    // Back leaves it. The optional symbol highlights one market.
+    S.view = "strategy";
+    if (parts[1]) stratOpen(parts[1], parts[2] || "");
   }
   else if (parts[0] === "profile"){ S.view = "profile"; }
   else if (parts[0] === "library"){ S.view = "library"; if (parts[1]){ L.kind = LIB_KINDS.some(([k]) => k === parts[1]) ? parts[1] : "indicators"; if (parts[2]) libOpen(parts[2]); } }

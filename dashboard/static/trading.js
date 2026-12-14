@@ -107,9 +107,14 @@ export function paintBar(){
   setHTML($("#bar"),
     (kill ? `<div class="banner kill" role="alert"><div class="grow"><b>All trading is stopped.</b> The kill switch is on: no orders are placed and new approval requests are skipped. Your strategies keep showing signals.</div>
       <button class="btn" data-tr="resume" ${T.killBusy ? "disabled" : ""}>${T.killBusy ? "Resuming…" : "Resume trading"}</button></div>` : "") +
-    T.notices.map(n => `<div class="banner ${n.kind}" role="status"><div class="grow">${n.text}</div><button class="link" data-tr="notice-x" data-k="${n.id}">Dismiss</button></div>`).join("") +
     pendingApprovals().map(approvalHTML).join(""));
-  setHTML($("#topkill"), conns().length && !kill ? `<button class="albtn" data-tr="kill" title="Emergency stop: closes the positions opentradingagents opened and stops placing orders.">Stop all trading</button>` : "");
+  // passing notices are toasts at the bottom right; the kill banner and approvals stay on top,
+  // because they ask for something and must not slide away
+  const tz = $("#toasts");
+  if (tz) setHTML(tz, T.notices.map(n => `<div class="toast ${n.kind}" role="${n.kind === "bad" ? "alert" : "status"}">
+      <div class="tmsg">${n.text}</div>
+      <button class="tx" data-tr="notice-x" data-k="${n.id}" aria-label="Dismiss"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>`).join(""));
+  setHTML($("#topkill"), conns().length && !kill ? `<button class="topstop" data-tr="kill" title="Emergency stop: closes the positions Open Trading Agents opened and stops placing orders."><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1.5"/></svg>Stop all trading</button>` : "");
   const np = positions().length, nt = $("#n-trading");   // Trading has no rail seat at the moment
   if (nt) nt.textContent = np ? np : "";
   $("#n-connections").textContent = conns().length ? conns().length : "";
@@ -160,7 +165,7 @@ export async function setKill(on){
 export function confirmKill(){
   const n = positions().length;
   askConfirm({title: "Stop all trading?", danger: true, ok: "Stop all trading",
-    body: `<p>opentradingagents will <b>close every position it opened</b>${n ? ` (${n} open now)` : ""}, skip pending approval requests, and place no new orders until you press Resume.</p><p>Positions you opened yourself on the exchange are not touched.</p>`,
+    body: `<p>Open Trading Agents will <b>close every position it opened</b>${n ? ` (${n} open now)` : ""}, skip pending approval requests, and place no new orders until you press Resume.</p><p>Positions you opened yourself on the exchange are not touched.</p>`,
     onOk: () => setKill(true)});
 }
 
@@ -228,38 +233,94 @@ export function journalHTML(e, timeOnly){
 /* The picker used to be a search over 57 exchanges, which asked the user to have an opinion
    before they had any reason to. Three, each explained in a line. */
 export const VENUES = [
-  {k: "fortell-eval", mark: "FT", name: "Fortell evaluation", kind: "fortell", exchange: "fortell", testnet: true,
+  {k: "fortell-eval", mark: "FT", name: "Fortell evaluation", brand: "fortell", brandName: "Fortell", env: "Evaluation", kind: "fortell", exchange: "fortell", testnet: true,
    stakes: "evaluation", say: "A paper balance with real Phoenix fills and real stakes, since losing the loss room ends the run. Nothing to install."},
-  {k: "binance-demo", mark: "BN", name: "Binance demo", kind: "ccxt", exchange: "binanceusdm", testnet: true,
+  {k: "binance-demo", mark: "BN", name: "Binance demo", brand: "binance", brandName: "Binance", env: "demo", kind: "ccxt", exchange: "binanceusdm", testnet: true,
+   brandSay: "Binance's own futures. A demo account on fake money, or live on your real funds.",
    say: "Binance's own practice account. Fake money, real prices."},
-  {k: "binance-live", mark: "BN", name: "Binance live", kind: "ccxt", exchange: "binanceusdm", testnet: false,
+  {k: "binance-live", mark: "BN", name: "Binance live", brand: "binance", brandName: "Binance", env: "live", kind: "ccxt", exchange: "binanceusdm", testnet: false,
    say: "Real money. Orders spend your actual funds."},
-  {k: "hyperliquid-testnet", mark: "HL", name: "Hyperliquid testnet", kind: "ccxt", exchange: "hyperliquid", wallet: true, testnet: true,
+  {k: "hyperliquid-testnet", mark: "HL", name: "Hyperliquid testnet", brand: "hyperliquid", brandName: "Hyperliquid", env: "testnet", kind: "ccxt", exchange: "hyperliquid", wallet: true, testnet: true,
+   brandSay: "Hyperliquid perps. A practice network on fake money, or live on your real funds.",
    say: "Hyperliquid's practice network. Fake money, real order books."},
-  {k: "hyperliquid-live", mark: "HL", name: "Hyperliquid live", kind: "ccxt", exchange: "hyperliquid", wallet: true, testnet: false,
+  {k: "hyperliquid-live", mark: "HL", name: "Hyperliquid live", brand: "hyperliquid", brandName: "Hyperliquid", env: "live", kind: "ccxt", exchange: "hyperliquid", wallet: true, testnet: false,
    say: "Real money. Orders spend your actual funds."},
-  {k: "tradexyz-testnet", mark: "XYZ", name: "trade.xyz testnet", kind: "ccxt", exchange: "hyperliquid", dex: "xyz", wallet: true, testnet: true,
+  {k: "tradexyz-testnet", mark: "XYZ", name: "trade.xyz testnet", brand: "tradexyz", brandName: "trade.xyz", env: "testnet", kind: "ccxt", exchange: "hyperliquid", dex: "xyz", wallet: true, testnet: true,
+   brandSay: "Stocks, indices and commodities on Hyperliquid, margin kept apart from its other perps.",
    say: "Stocks, indices and commodities on Hyperliquid's practice network. Fake money."},
-  {k: "tradexyz-live", mark: "XYZ", name: "trade.xyz live", kind: "ccxt", exchange: "hyperliquid", dex: "xyz", wallet: true, testnet: false,
+  {k: "tradexyz-live", mark: "XYZ", name: "trade.xyz live", brand: "tradexyz", brandName: "trade.xyz", env: "live", kind: "ccxt", exchange: "hyperliquid", dex: "xyz", wallet: true, testnet: false,
    say: "Real money. Stocks, indices and commodities on Hyperliquid, with margin kept apart from its other perps."},
-  {k: "phoenix", mark: "PX", name: "Phoenix", kind: "phoenix", exchange: "phoenix", testnet: false,
+  {k: "phoenix", mark: "PX", name: "Phoenix", brand: "phoenix", brandName: "Phoenix", env: "account", kind: "phoenix", exchange: "phoenix", testnet: false,
    say: "Real money, your own account on Solana. Trades with a key that cannot withdraw."},
-  {k: "pacifica", mark: "PF", name: "Pacifica", kind: "pacifica", exchange: "pacifica", testnet: false,
+  {k: "pacifica", mark: "PF", name: "Pacifica", brand: "pacifica", brandName: "Pacifica", env: "account", experimental: true, kind: "pacifica", exchange: "pacifica", testnet: false,
    say: "Real money, your own account on Solana. Trades with an API Agent Key. A Pacifica agent key can also withdraw, so turn on withdrawal 2FA and keep only trading funds in the account."},
-  {k: "imperial", mark: "IM", name: "Imperial", kind: "imperial", exchange: "imperial", testnet: false,
+  {k: "imperial", mark: "IM", name: "Imperial", brand: "imperial", brandName: "Imperial", env: "account", experimental: true, kind: "imperial", exchange: "imperial", testnet: false,
    say: "Real money, your own Imperial perps account on Solana. Trades with a signer-delegate key that cannot withdraw."},
-  {k: "bullet", mark: "BU", name: "Bullet", kind: "bullet", exchange: "bullet", testnet: false,
+  {k: "bullet", mark: "BU", name: "Bullet", brand: "bullet", brandName: "Bullet", env: "account", experimental: true, kind: "bullet", exchange: "bullet", testnet: false,
    say: "Real money, your own Bullet account on Solana (gated mainnet, needs an access code). Trades with a delegate key that cannot withdraw."},
-  {k: "jupiter-perps", mark: "JUP", name: "Jupiter Perps", kind: "jupiter_perps", exchange: "jupiter-perps", testnet: false,
+  {k: "jupiter-perps", mark: "JUP", name: "Jupiter Perps", brand: "jupiter-perps", brandName: "Jupiter Perps", env: "wallet", experimental: true, kind: "jupiter_perps", exchange: "jupiter-perps", testnet: false,
    say: "Real money, a dedicated wallet on Solana (SOL, ETH, BTC). Jupiter has no withdraw-proof key, so fund this wallet with only what you will trade. Stops are keeper-run and best-effort."},
 ];
 /* A ccxt connection is one of several on an exchange, told apart by exchange, testnet and dex.
    A non-ccxt venue (Fortell, Phoenix) is the only one of its kind, and is saved without an
    exchange (e.g. {kind: "fortell", exchange: null, testnet: false}), so match it on kind. */
 export const venueOf = c => VENUES.find(v => v.kind === "ccxt" ? (v.exchange === (c.exchange || c.adapter) && v.testnet === !!c.testnet && (v.dex || "") === (c.dex || "")) : v.kind === c.kind);
+/* Each venue's own logo, keyed by venue k, served from /static/venues. The two-letter text
+   mark stays the fallback when a logo is missing or fails to load. The new venues other agents
+   are adding on their own branches (pacifica, gmtrade, jupiter-perps, velocity, bullet,
+   imperial) are listed here too, so their logo shows the moment their VENUES entry merges in. */
+export const VENUE_LOGOS = {
+  "fortell-eval": "fortell.svg",
+  "binance-demo": "binance.png", "binance-live": "binance.png",
+  "hyperliquid-testnet": "hyperliquid.png", "hyperliquid-live": "hyperliquid.png",
+  "tradexyz-testnet": "tradexyz.png", "tradexyz-live": "tradexyz.png",
+  "phoenix": "phoenix.svg",
+  "pacifica": "pacifica.svg",
+  "gmtrade": "gmtrade.svg",
+  "jupiter-perps": "jupiter.svg",
+  "velocity": "drift.svg",
+  "bullet": "bullet.png",
+  "imperial": "imperial.png"
+};
+/* The mark box: the venue's logo laid over its two-letter fallback. If the logo is unknown or
+   fails to load the <img> drops out and the text shows through. An <img>, never inline SVG, so
+   a logo file can never run script. The venue's name sits right beside it, so the box is
+   aria-hidden. */
+export function markHTML(key, text){
+  const logo = key && VENUE_LOGOS[key];
+  return `<span class="cmark" aria-hidden="true">${logo
+    ? `<img class="cmark-logo" src="/static/venues/${logo}" alt="" aria-hidden="true" loading="lazy" onerror="this.remove()">` : ""
+  }<span class="cmark-txt">${esc(text)}</span></span>`;
+}
 /* An evaluation is paper money bought with real money: neither "Paper" nor "real money". */
-const isEvaluation = (c, v) => (v && v.stakes === "evaluation") || (!!c && c.kind === "fortell");
+export const isEvaluation = (c, v) => (v && v.stakes === "evaluation") || (!!c && c.kind === "fortell");
 const EVAL_TAG = `<span class="dtag warn" title="A paper balance, but real stakes: losing the loss room ends the run you paid for.">Evaluation</span>`;
+/* The four newest venues are built and tested offline but not yet run against a live order.
+   Driven by `experimental: true` on the VENUES entry, so the tag is one line to remove later. */
+export const EXP_TAG = `<span class="dtag warn" title="Built and tested offline; not yet verified with a live order.">Experimental</span>`;
+/* One shared read of what a connection has at stake, used by the Connections tree and by the
+   Desk's step 4 so the two can never disagree. An evaluation is amber and never reads as "Real
+   money"; real money is red; a testnet / demo is green "Paper". */
+export function stakesTag(c){
+  const v = venueOf(c);
+  if (isEvaluation(c, v)) return {word: "Evaluation", cls: "t-eval"};
+  if (isLive(c)) return {word: "Real money", cls: "t-real"};
+  return {word: "Paper", cls: "t-paper"};
+}
+/* The account's own label, from only what the page already holds (saved at connect / Test
+   time): "Eval $100 · #9XYV", or the name and connect-time balance when the venue reported no
+   size. No call is ever made to the venue. */
+export function accountLabel(c){
+  if (!c) return "";
+  const isEval = isEvaluation(c, venueOf(c));
+  const size = isNum(c.capital_usd) ? c.capital_usd : (isNum(c.baseline_equity) ? c.baseline_equity : null);
+  const id = c.account_id ? ` · #${String(c.account_id)}` : "";
+  if (isNum(size)) return `${isEval ? "Eval" : "Acct"} ${fmtUsd(size, 0)}${id}`;
+  return `${c.name || ""}${id}`;
+}
+/* Which venue's candles a connection trades on, for the "prices from <venue>" line. The brand
+   name, since the engine routes each connection's orders to signals from its own venue. */
+export const priceFeed = c => { const v = venueOf(c); return (v && v.brandName) || exName(c); };
 /* Plain words lead and the jargon follows quietly, so each block asks one thing and says
    what it costs. Leverage, margin and the label have safe defaults and live behind "more". */
 export function formHTML(){
@@ -337,7 +398,7 @@ export function connectModalHTML(){
     : `<p class="dnote">${esc(v ? v.say : "Nothing can trade until a broker is connected.")}</p>`;
   return `<div class="cxwrap" data-tr="cx-bg"><div class="cx" role="dialog" aria-modal="true" aria-labelledby="cx-t">
     <form data-tr-form="conn" autocomplete="off">
-      <div class="cxhead"><h3 id="cx-t">${title}</h3>
+      <div class="cxhead"><h3 id="cx-t">${title}</h3>${v && v.experimental ? " " + EXP_TAG : ""}
         <button type="button" class="iconbtn" data-tr="form-close" aria-label="Close">✕</button>
         ${sub}</div>
       ${body}
@@ -376,7 +437,7 @@ export function overviewHTML(){
       ${status}
       ${cell("Connections", cs.length, cs.length ? `${cs.length - live} testnet · ${live ? `<span style="color:var(--warn)">${live} LIVE</span>` : "0 live"}` : `<a class="link" href="#connections">Connect a broker</a>`)}
       ${cell("Open positions", ps.length, ps.length ? esc([...new Set(ps.map(p => p.symbol))].join(", ")) : "none")}
-      ${cell("Today's profit / loss" + itip("Profit and loss of the trades opentradingagents closed today, added up. Open positions are not included."), closed.length ? `<span class="${cls(pnl)}">${fmtUsdS(pnl)}</span>` : `<span class="mut">${fmtUsd(0)}</span>`, `${closed.length} closed`)}
+      ${cell("Today's profit / loss" + itip("Profit and loss of the trades Open Trading Agents closed today, added up. Open positions are not included."), closed.length ? `<span class="${cls(pnl)}">${fmtUsdS(pnl)}</span>` : `<span class="mut">${fmtUsd(0)}</span>`, `${closed.length} closed`)}
       ${cell("Pending approvals" + itip("Orders that a strategy set to Ask me wants to place. Each one expires if you do not answer in time."), ap.length, "")}
     </div>
     ${!cs.length ? `<p class="note">Nothing is traded until you <a class="link" href="#connections">connect a broker</a>.</p>` : ""}
@@ -384,11 +445,11 @@ export function overviewHTML(){
       const sg = a.signal || {}, o = a.order || {}, c = connBy(a.connection), side = sideOf(sg.action || o.side);
       return `<div class="jrow"><span class="t" data-exp="${tsMs(a.expires_at) || ""}"></span><span><span class="${side === "short" ? "down" : "up"}">${side === "short" ? "SHORT" : "LONG"}</span> ${esc(sg.symbol || o.symbol || "")} · ${fmtQty(o.qty)} at about ${fmtP(isNum(o.price) ? o.price : sg.ref_price)} on ${esc(a.connection || "")} ${netTag(c)} <button class="link" data-tr="goto-appr" data-k="${esc(a.id)}" style="margin-left:8px">Review</button></span>
         <span class="x">${esc(sg.strategy || "")}</span></div>`; }).join("")}</div>` : ""}
-    <div class="sec"><h3>Open positions${itip("Positions opentradingagents opened for you. Profit, loss and the liquidation price come from the exchange and refresh about every 15 seconds.")}</h3></div>
+    <div class="sec"><h3>Open positions${itip("Positions Open Trading Agents opened for you. Profit, loss and the liquidation price come from the exchange and refresh about every 15 seconds.")}</h3></div>
     ${ps.length ? positionsTableHTML(ps) : `<p class="note" style="padding-top:0">No open positions.</p>`}
     <div class="sec"><h3>Recent activity</h3><span class="aux">${log.length ? `<a class="link" href="#trading/activity">View all activity →</a>` : ""}</span></div>
     ${log.length ? `<div class="jlist">${log.slice(0, 5).map(e => journalHTML(e)).join("")}</div>` : `<p class="note" style="padding-top:0">Nothing yet.</p>`}
-    ${cs.length || kill ? `<div class="sec"><h3>Emergency stop${itip("Stops everything at once: closes the positions opentradingagents opened, skips pending approval requests, and places no new orders until you resume.")}</h3></div><div class="trow">
+    ${cs.length || kill ? `<div class="sec"><h3>Emergency stop${itip("Stops everything at once: closes the positions Open Trading Agents opened, skips pending approval requests, and places no new orders until you resume.")}</h3></div><div class="trow">
       ${kill ? `<button class="btn primary" data-tr="resume" ${T.killBusy ? "disabled" : ""}>Resume trading</button>` : `<button class="btn stop" data-tr="kill" ${T.killBusy ? "disabled" : ""}>Stop all trading</button>`}</div>` : ""}`;
 }
 export function activityHTML(){
@@ -429,16 +490,31 @@ export function limitsHTML(){
 /* Whether any strategy is already set to trade on this connection: decides whether its card
    invites you to finish setup or to review the limits you chose. */
 export const tradesHere = name => active().some(a => (a.trade || {}).connection === name && (a.trade || {}).mode && (a.trade || {}).mode !== "off");
+/* One connected account, nested under its brand. The brand header carries the logo and name,
+   so the child row stays short: a twig off the guide line, the account's own label, its
+   stakes tag, and every action it had before (Finish setup / Review limits, Test, Remove).
+   The label is built ONLY from what the page already holds -- the name you typed (which is
+   how the three evaluations tell themselves apart, your "#xyz") and the balance recorded at
+   connect time. The evaluation's bought size and account id never reach the page, so when
+   that balance is missing the name alone stands in; no call is ever made to the venue. */
 export function connRowHTML(c, tr){
   const busy = T.connBusy[c.name], m = T.connMsg[c.name], v = venueOf(c), floor = (tr.limits || {}).max_total_loss_usd;
-  const lev = Number(c.leverage);
-  const where = [v ? esc(v.name) : esc(exName(c)), isNum(lev) && lev > 1 ? `${lev}× leverage` : "no borrowing",
-    isNum(floor) ? `stops after losing ${fmtUsd(floor)}` : "no loss floor"].filter(Boolean).join(" · ");
-  return `<div class="brow">
-    <span class="cmark" aria-hidden="true">${esc((v ? v.mark : String(c.exchange || c.name || "?").slice(0, 2)).toUpperCase())}</span>
+  const lev = Number(c.leverage), isEval = isEvaluation(c, v);
+  // The name stays the user's own label (how they tell two evaluations apart); the account's
+  // size and id -- saved at connect / Test time, never a call to the venue -- follow it, so the
+  // line reads "Evaluation · $100 · #9XYV".
+  const size = isNum(c.capital_usd) ? c.capital_usd : Number(c.baseline_equity);
+  const kind = isEval ? "Evaluation" : isLive(c) ? "Real money" : "Paper";
+  const id = c.account_id ? ` · #${esc(String(c.account_id))}` : "";
+  const where = [isNum(size) && size > 0 ? `${kind} · ${fmtUsd(size)}${id}` : kind + id,
+    isNum(lev) && lev > 1 ? `${lev}× leverage` : "no borrowing",
+    isNum(floor) ? `stops after losing ${fmtUsd(floor)}` : "no loss floor"].join(" · ");
+  return `<div class="brow child">
+    <span class="twig" aria-hidden="true"></span>
     <span class="nm"><b>${esc(c.name)}</b><small>Connected · ${where}</small></span>
-    ${isEvaluation(c, v) ? EVAL_TAG : isLive(c) ? `<span class="dtag bad" title="Orders on this connection use your actual funds.">LIVE · real money</span>`
+    ${isEval ? EVAL_TAG : isLive(c) ? `<span class="dtag bad" title="Orders on this connection use your actual funds.">LIVE · real money</span>`
       : `<span class="dtag good" title="Practice money.">Paper</span>`}
+    ${v && v.experimental ? EXP_TAG : ""}
     <span class="acts"><button class="dbtn" data-tr="conn-setup" data-name="${esc(c.name)}">${tradesHere(c.name) ? "Review limits" : "Finish setup"}</button><button class="dbtn" data-tr="conn-test" data-name="${esc(c.name)}" ${busy ? "disabled" : ""}>${busy === "test" ? "Testing…" : "Test"}</button><button class="dbtn danger" data-tr="conn-remove" data-name="${esc(c.name)}" ${busy ? "disabled" : ""}>${busy === "remove" ? "Removing…" : "Remove"}</button></span>
     ${m ? `<span class="msg ${m.ok ? "up" : "down"}" role="status">${esc(m.text)}</span>` : ""}</div>`;
 }
@@ -452,27 +528,63 @@ export function canDoHTML(){
   return `<div class="can">${yes.map(t => `<div><span class="y">✓</span><span>${t}</span></div>`).join("")
     }${no.map(t => `<div><span class="n">✗</span><span>${t}</span></div>`).join("")}</div>`;
 }
-/* A broker you could connect and one you have are the same row, a step apart: the list is
-   what we support, and your account is what that row became. */
+/* Brands group the venues: Binance's demo and live are two environments of one brand, and
+   Fortell is one brand you may hold several evaluations on. Derived from VENUES in order, so
+   a venue added on another branch joins its brand (or starts a new one) the moment its entry
+   lands -- no second list to keep in step. */
+export function brandsOf(venues = VENUES){
+  const order = [], by = {};
+  for (const v of venues){
+    const key = v.brand || v.k;
+    if (!by[key]){ by[key] = {key, name: v.brandName || v.name, logo: v.k, mark: v.mark, say: v.brandSay || v.say, venues: []}; order.push(key); }
+    by[key].venues.push(v);
+  }
+  return order.map(k => by[k]);
+}
+/* One environment of a brand. The accounts you hold on it -- each a child row -- followed by
+   a quiet "Connect another", so a second account on the same venue (three Fortell evaluations,
+   say) is always one click away; or, when you hold none, the single line that offers Connect.
+   A connected environment no longer loses its Connect: that is the bug this fixes. */
 export function brokerRowHTML(v, cs, tr){
   const mine = cs.filter(c => venueOf(c) === v);
-  if (mine.length) return mine.map(c => connRowHTML(c, tr)).join("");
-  return `<div class="brow">
-    <span class="cmark" aria-hidden="true">${esc(v.mark)}</span>
-    <span class="nm"><b>${esc(v.name)}</b><small>${esc(v.say)}</small></span>
-    ${isEvaluation(null, v) ? EVAL_TAG : v.testnet ? `<span class="dtag good">Paper</span>` : `<span class="dtag bad" title="Orders here spend your actual funds.">Real money</span>`}
+  const word = isEvaluation(null, v) ? "evaluation" : "account";
+  const another = `<div class="badd"><button class="dbtn ghost" data-tr="connect-venue" data-v="${v.k}">+ Connect another ${esc(word)}</button></div>`;
+  if (mine.length) return mine.map(c => connRowHTML(c, tr)).join("") + another;
+  const tag = isEvaluation(null, v) ? EVAL_TAG
+    : v.testnet ? `<span class="dtag good">Paper</span>`
+    : `<span class="dtag bad" title="Orders here spend your actual funds.">Real money</span>`;
+  return `<div class="brow child">
+    <span class="twig" aria-hidden="true"></span>
+    <span class="nm"><b>${esc(v.env || v.name)}</b></span>
+    ${tag}${v.experimental ? EXP_TAG : ""}
     <span class="acts"><button class="dbtn" data-tr="connect-venue" data-v="${v.k}">Connect</button></span></div>`;
+}
+/* A brand and everything under it: the logo and one calm line up top (for Pacifica that line
+   is the withdraw/2FA warning, kept in view right above its Connect), its environments and
+   your accounts nested below along a faint guide line. */
+export function brandGroupHTML(brand, cs, tr){
+  const n = cs.filter(c => brand.venues.includes(venueOf(c))).length, id = `bg-${brand.key}`;
+  return `<div class="bgroup" role="group" aria-labelledby="${id}">
+    <div class="bghead">
+      ${markHTML(brand.logo, brand.mark)}
+      <span class="nm"><b id="${id}">${esc(brand.name)}</b><small>${esc(brand.say)}</small></span>
+      ${brand.venues.every(v => v.experimental) ? EXP_TAG : ""}
+      ${n ? `<span class="dnote">${n} connected</span>` : ""}
+    </div>
+    <div class="bgkids">${brand.venues.map(v => brokerRowHTML(v, cs, tr)).join("")}</div>
+  </div>`;
 }
 export function connectionsHTML(cs, tr){
   const card = (title, body, aside) => `<div class="dcard"><div class="dhead"><h2>${title}</h2>${aside || ""}</div>${body}</div>`;
   const known = new Set(VENUES);
   const rest = cs.filter(c => !known.has(venueOf(c)));   // a local adapter, or a venue we no longer offer
-  const rows = VENUES.map(v => brokerRowHTML(v, cs, tr)).join("") + rest.map(c => connRowHTML(c, tr)).join("");
+  const groups = brandsOf().map(b => brandGroupHTML(b, cs, tr)).join("")
+    + (rest.length ? `<div class="bgroup" role="group" aria-label="Other connections"><div class="bghead"><span class="cmark" aria-hidden="true"><span class="cmark-txt">··</span></span><span class="nm"><b>Other connections</b><small>Local adapters and venues no longer offered.</small></span></div><div class="bgkids">${rest.map(c => connRowHTML(c, tr)).join("")}</div></div>` : "");
   const n = cs.length;
   return `<div class="cwrap">
     <div class="guard" role="note"><div><b>Your keys stay on this computer.</b> Type them only on this page, never into the Claude chat. They are stored in ${esc(tr.keys_stored_in || "a private store")}, and Claude only ever sees "connected" or "not connected".</div></div>
     ${T.formMsg && T.formMsg.ok ? `<div class="guard" role="status" style="border-color:var(--up)"><div><b>${esc(T.formMsg.text)}</b> Next: set a strategy's trading mode under Trading.</div></div>` : ""}
-    ${card("Brokers &amp; exchanges", rows, `<span class="dnote">${n ? `${n} connected` : "Nothing connected, so nothing can trade"}</span>`)}
+    ${card("Brokers &amp; exchanges", groups, `<span class="dnote">${n ? `${n} connected` : "Nothing connected, so nothing can trade"}</span>`)}
     ${card("What Claude can and cannot do", `<div class="dbody">${canDoHTML()}</div>`)}
   </div>`;
 }
@@ -508,7 +620,14 @@ export function autoName(){
   if (!f.nameAuto) return;
   const suffix = f.testnet && !(xa && xa.fixed_testnet) ? "-testnet" : "";   // a venue with one account kind needs no suffix
   const v = VENUES.find(x => x.kind === f.kind && x.exchange === f.exchange && x.testnet === !!f.testnet && (x.dex || "") === (f.dex || ""));
-  f.name = f.kind === "local" ? f.adapter : v ? v.k : f.exchange ? `${f.exchange}${suffix}` : "";
+  const base = f.kind === "local" ? f.adapter : v ? v.k : f.exchange ? `${f.exchange}${suffix}` : "";
+  // A brand can hold several accounts (e.g. three Fortell evaluations), but the store keys on
+  // the name, so a repeat of the default would overwrite the first. When "Connect another" is
+  // used, suggest the next free name instead of silently colliding.
+  const taken = new Set(conns().map(c => c.name));
+  let name = base;
+  for (let i = 2; base && taken.has(name); i++) name = `${base}-${i}`;
+  f.name = name;
 }
 export async function submitConnection(){
   const f = T.form, x = exList().find(e => e.id === f.exchange), name = f.name.trim(), lev = Number(f.leverage);
@@ -711,9 +830,9 @@ function tradeStepHTML(su){
 function modeStepHTML(su){
   const picked = su.pick, L = (su.data || {}).limits || {}, cur = su.mode;
   if (!picked) return `<p class="cxsay">Pick what to trade first, then choose how orders go in.</p>`;
-  const opt = (k, title, note) => `<button class="dbtn ${cur === k ? "primary" : ""}" data-tr="setup-mode" data-v="${k}" ${su.modeBusy ? "disabled" : ""} style="flex-direction:column;align-items:flex-start;gap:2px;flex:1;text-align:left"><b>${title}</b><small class="${cur === k ? "" : "faint"}" style="font-weight:400">${note}</small></button>`;
+  const opt = (k, title, note) => `<button class="dbtn optcard ${cur === k ? "primary" : ""}" data-tr="setup-mode" data-v="${k}" ${su.modeBusy ? "disabled" : ""}><b>${title}</b><small class="${cur === k ? "" : "faint"}">${note}</small></button>`;
   return `<p class="help">Every time <b>${esc(picked.strategy)}</b> signals on ${esc(picked.symbol)}:</p>
-    <div style="display:flex;gap:8px;margin-top:4px">
+    <div class="modeopts">
       ${opt("ask", "Ask me", "Nothing is placed until you approve it.")}
       ${opt("auto", "Auto", `Orders go in without asking${isNum(L.max_total_loss_usd) ? `, stopping at ${fmtUsd(L.max_total_loss_usd)} lost` : ""}.`)}
     </div>
@@ -792,7 +911,7 @@ document.addEventListener("click", e => {
   if (a === "conn-remove"){
     const c = connBy(t.dataset.name), name = t.dataset.name;
     return askConfirm({title: `Remove ${name}?`, ok: "Remove connection", danger: true,
-      body: `<p>opentradingagents forgets the API keys for <b>${esc(name)}</b>${c ? ` (${esc(exName(c))})` : ""}. Strategies trading on it go back to signals only. To be fully safe, also delete the key on the exchange's website.</p>`,
+      body: `<p>Open Trading Agents forgets the API keys for <b>${esc(name)}</b>${c ? ` (${esc(exName(c))})` : ""}. Strategies trading on it go back to signals only. To be fully safe, also delete the key on the exchange's website.</p>`,
       onOk: () => connAction(name, "remove")});
   }
   if (a === "ex-reload") return void loadExchanges(true);

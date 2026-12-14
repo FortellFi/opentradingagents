@@ -1,9 +1,11 @@
 /** Page state, the API doors, and the accessors over the last /api/state. */
 import {$, DASH, MINUS, cls, esc, fmtPct, isNum, sign} from "./util.js";
+import {paintAlerts} from "./alerts.js";
 import {paintDesk} from "./desk.js";
 import {applyFlash, paintClock, paintLive} from "./feed.js";
 import {paintLibrary} from "./library.js";
 import {paintProfile} from "./profile.js";
+import {STRAT, paintStrategy} from "./strategy.js";
 import {paintBar, paintConnections, paintSetup, paintTrading, trading} from "./trading.js";
 
 export const qs = new URLSearchParams(location.search);
@@ -72,7 +74,7 @@ export function hideTip(force){
   TIP.el = null; TIP.pinned = false; $("#tipbox").hidden = true;
 }
 // .jar carries data-tip too; matching only .itip left every one of those tips unreachable
-export const tipOf = e => e.target && e.target.closest ? e.target.closest(".itip,.jar") : null;
+export const tipOf = e => e.target && e.target.closest ? e.target.closest(".itip,.jar,.tipterm") : null;
 document.addEventListener("mouseover", e => { const t = tipOf(e); if (t && !TIP.pinned) showTip(t, false); });
 document.addEventListener("mouseout", e => { if (tipOf(e)) hideTip(false); });
 document.addEventListener("focusin", e => { const t = tipOf(e); if (t && !(TIP.pinned && TIP.el === t)) showTip(t, false); });
@@ -110,10 +112,12 @@ export function paint(){
   const TITLES = {desk: "Desk", library: "Library", trading: "Trading",
                   connections: "Connections", profile: "Your profile"};
   const title = $("#pageTitle");
-  if (title) title.textContent = TITLES[S.view] || "Desk";
+  if (title) title.textContent = S.view === "strategy" ? (STRAT.name || "Strategy") : (TITLES[S.view] || "Desk");
   $("#n-library").textContent = "";
   $("#v-desk").hidden = S.view !== "desk";
   if (S.view === "desk") paintDesk();
+  $("#v-strategy").hidden = S.view !== "strategy";
+  if (S.view === "strategy") paintStrategy();
   $("#v-profile").hidden = S.view !== "profile";
   if (S.view === "profile") paintProfile();
   $("#v-library").hidden = S.view !== "library";
@@ -124,6 +128,7 @@ export function paint(){
   if (S.view === "connections") paintConnections();
   paintBar();
   paintSetup();
+  paintAlerts();
   paintLive(); paintClock(); applyFlash();
 }
 export function normalize(){

@@ -2,6 +2,7 @@
 import {$, DASH, cls, esc, fmtPct, isNum} from "./util.js";
 import {S, actCls, actWord, active, byId, fmtClock, fmtDT, fmtFeedTime, fmtP, idOf, now, p2, sigKey, sigLog, upnl} from "./state.js";
 import {paintExpiry} from "./trading.js";
+import {stratHref} from "./desk.js";
 
 /* ── active: watchlist ──────────────────── */
 
@@ -26,7 +27,7 @@ export function feedHTML(limit, keep){
         ${s.reason ? `<div class="why">${esc(s.reason)}</div>` : ""}
         ${levels ? `<div class="lv">${levels}</div>` : ""}
         <div class="lv">${fmtDT(ts)}</div>
-        ${byId(id) ? `<button class="link" data-id="${esc(id)}">Open ${esc(s.strategy)} →</button>` : ""}
+        <a class="link" href="${stratHref(s.strategy, s.symbol)}">Open ${esc(s.strategy)} →</a>
       </div>` : "";
     return `<div class="frow ${open ? "is-open" : ""}" data-sig="${esc(key)}">
       <button class="fline" data-sigopen="${esc(key)}" aria-expanded="${open}">

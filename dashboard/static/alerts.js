@@ -2,15 +2,65 @@
 import {$, esc, isNum, setHTML} from "./util.js";
 import {setPane, writeHash} from "./app.js";
 import {openStrategy} from "./desk.js";
-import {S, actWord, byId, fmtP, idOf, itip, paint, sigKey} from "./state.js";
+import {S, actCls, actWord, byId, fmtFeedTime, fmtP, idOf, itip, now, paint, sigKey, sigLog} from "./state.js";
+import {connBy, exName, journal, pendingApprovals, sideOf, tsMs} from "./trading.js";
 
 /* ── alerts ─────────────────────────────── */
-export const AL = {desktop: false, sound: false, open: false, msg: "", unread: 0, seen: [], ctx: null};
-export const TITLE = document.title, PREF_KEY = "opentradingagents.alerts", SEEN_KEY = "opentradingagents.alerted";
+// readTs is the "last opened" boundary: anything newer than it is unread. shownAgainst keeps
+// the boundary from before this opening, so the panel can still mark what is new while open.
+export const AL = {desktop: false, sound: false, open: false, msg: "", unread: 0, seen: [], ctx: null, readTs: 0, shownAgainst: 0};
+export const TITLE = document.title, PREF_KEY = "opentradingagents.alerts", SEEN_KEY = "opentradingagents.alerted", READ_KEY = "opentradingagents.alertsRead";
 export const hasNotif = typeof window.Notification === "function";
 try { const p = JSON.parse(localStorage.getItem(PREF_KEY) || "{}") || {}; AL.desktop = p.desktop === true; AL.sound = p.sound === true; } catch (e){ /* storage unavailable: defaults */ }
 try { const a = JSON.parse(sessionStorage.getItem(SEEN_KEY) || "[]"); if (Array.isArray(a)) AL.seen = a.map(String); } catch (e){ /* storage unavailable */ }
+try { AL.readTs = +localStorage.getItem(READ_KEY) || 0; } catch (e){ /* storage unavailable */ }
+AL.shownAgainst = AL.readTs;
 export function savePrefs(){ try { localStorage.setItem(PREF_KEY, JSON.stringify({desktop: AL.desktop, sound: AL.sound})); } catch (e){ /* not persisted */ } }
+export function saveRead(){ try { localStorage.setItem(READ_KEY, String(AL.readTs)); } catch (e){ /* not persisted */ } }
+/* The panel's list is built from data the page already holds: the approvals waiting now, the
+   trade journal, and the signal log. Nothing new is stored and no endpoint is added. */
+const ALERTED = new Set(["opened", "closed", "approval_requested", "rejected", "failed", "nofill", "skipped", "kill_switch"]);
+function tradeTitle(e){
+  const side = e.side ? (sideOf(e.side) === "short" ? "SHORT" : "LONG") : "";
+  const sideSym = [side, e.symbol || ""].filter(Boolean).join(" · ");
+  switch (e.event){
+    case "opened": return `Opened ${sideSym} at the exchange`;
+    case "closed": return `Closed ${sideSym} at the exchange`;
+    case "approval_requested": return `Approval asked · ${sideSym}`;
+    case "rejected": return `Order rejected · ${sideSym}`;
+    case "failed": return `Order failed · ${sideSym}`;
+    case "nofill": return `No fill · ${sideSym}`;
+    case "skipped": return `Skipped · ${sideSym}`;
+    case "kill_switch": return e.on === false ? "Trading resumed" : "All trading stopped";
+    default: return sideSym || String(e.event || "");
+  }
+}
+export function recentAlerts(){
+  const out = [];
+  for (const a of pendingApprovals()){
+    const sg = a.signal || {}, o = a.order || {}, c = connBy(a.connection);
+    const side = sideOf(sg.action || o.side) === "short" ? "SHORT" : "LONG";
+    const sym = sg.symbol || o.symbol || "";
+    out.push({ts: tsMs(a.created_at) || tsMs(a.requested_at) || now(), title: `Waiting for you · ${side} · ${sym}`,
+      sub: [sg.strategy, c ? exName(c) : a.connection].filter(Boolean).join(" · "), tone: "warn", id: idOf(sg.strategy, sym)});
+  }
+  for (const e of journal()){
+    if (!ALERTED.has(e.event)) continue;
+    const tone = e.event === "closed" && isNum(e.pnl) ? (e.pnl >= 0 ? "up" : "down")
+      : e.event === "rejected" || e.event === "failed" || e.event === "nofill" ? "down"
+      : e.event === "opened" ? "up" : "";
+    out.push({ts: tsMs(e.at) || 0, title: tradeTitle(e), sub: [e.strategy, e.connection].filter(Boolean).join(" · "),
+      tone, id: e.strategy && e.symbol ? idOf(e.strategy, e.symbol) : ""});
+  }
+  for (const s of sigLog()){
+    out.push({ts: s.logged_at ? s.logged_at * 1000 : s.bar_ts, title: `${actWord(s.action) || "SIGNAL"} · ${s.symbol}`,
+      sub: [s.strategy, s.timeframe].filter(Boolean).join(" · "), tone: actCls(s.action), id: idOf(s.strategy, s.symbol)});
+  }
+  return out.sort((a, b) => (b.ts || 0) - (a.ts || 0)).slice(0, 40);
+}
+export function newestTs(items){ return (items || []).reduce((m, it) => Math.max(m, it.ts || 0), 0); }
+export function unreadCount(items){ return (items || []).filter(it => (it.ts || 0) > AL.readTs).length; }
+export function markRead(){ AL.readTs = newestTs(recentAlerts()); AL.shownAgainst = AL.readTs; saveRead(); }
 export function notifPerm(){ try { return hasNotif ? Notification.permission : "unsupported"; } catch (e){ return "unsupported"; } }
 // none (API missing) | blocked (permission denied) | on | off
 export function desktopState(){
@@ -18,9 +68,9 @@ export function desktopState(){
   return p === "unsupported" ? "none" : p === "denied" ? "blocked" : p === "granted" && AL.desktop ? "on" : "off";
 }
 export function paintAlerts(){
-  const el = $("#alerts"), ds = desktopState();
-  const sum = ds === "on" ? "On" : AL.sound ? "Sound only" : ds === "blocked" ? "Blocked" : "Off";
-  let menu = "";
+  const el = $("#alerts"); if (!el) return;
+  const ds = desktopState(), items = recentAlerts(), unread = unreadCount(items);
+  let panel = "";
   if (AL.open){
     const blockedWhy = window.isSecureContext === false
       ? "Desktop alerts need this page to be opened on localhost or over HTTPS."
@@ -31,16 +81,28 @@ export function paintAlerts(){
           : `<span class="stt ${ds === "on" ? "on" : ""}">${ds === "on" ? "On" : "Off"}</span><button class="sw" role="switch" data-al="desktop" aria-checked="${ds === "on"}" aria-labelledby="al-dl"></button>`}</span>
         ${ds === "blocked" ? `<span class="d">${blockedWhy}</span>` : ""}
       </div>`;
-    menu = `<div class="almenu" role="group" aria-label="Alert settings">${desk}
-      <div class="alrow">
-        <span class="t" id="al-sl">Sound${itip("A short chime with each signal. Browsers only play sound after you have clicked on the page once.")}</span>
-        <span class="c"><span class="stt ${AL.sound ? "on" : ""}">${AL.sound ? "On" : "Off"}</span><button class="sw" role="switch" data-al="sound" aria-checked="${AL.sound}" aria-labelledby="al-sl"></button></span>
-      </div>
-      <div class="alfoot"><button class="btn" data-al="test">Send test alert</button>${AL.msg ? `<span class="msg" role="status">${esc(AL.msg)}</span>` : ""}</div>
-    </div>`;
+    const list = items.length ? items.map(it => {
+      const fresh = (it.ts || 0) > AL.shownAgainst;
+      return `<button class="alitem${fresh ? " is-new" : ""}" data-al="go" data-goid="${esc(it.id || "")}">
+        <span class="aldot ${esc(it.tone || "")}"></span>
+        <span class="altm">${esc(fmtFeedTime(it.ts))}</span>
+        <span class="albd"><span class="alti">${esc(it.title)}</span>${it.sub ? `<span class="alsub">${esc(it.sub)}</span>` : ""}</span></button>`;
+    }).join("") : `<div class="alempty"><b>No alerts yet.</b><span>Signals and trades from your active strategies show up here.</span></div>`;
+    panel = `<div class="alpanel" role="dialog" aria-label="Alerts">
+      <div class="alhd"><b>Alerts</b>${unread ? `<span class="alnew">${unread} new</span>` : ""}
+        <button class="allink" data-al="read"${items.length ? "" : " disabled"}>Mark all read</button></div>
+      <div class="allist">${list}</div>
+      <div class="alset"><div class="alsech">Alert settings</div>${desk}
+        <div class="alrow"><span class="t" id="al-sl">Sound${itip("A short chime with each signal. Browsers only play sound after you have clicked on the page once.")}</span>
+          <span class="c"><span class="stt ${AL.sound ? "on" : ""}">${AL.sound ? "On" : "Off"}</span><button class="sw" role="switch" data-al="sound" aria-checked="${AL.sound}" aria-labelledby="al-sl"></button></span></div>
+        <div class="alfoot"><button class="btn" data-al="test">Send test alert</button>${AL.msg ? `<span class="msg" role="status">${esc(AL.msg)}</span>` : ""}</div>
+      </div></div>`;
   }
   const focus = document.activeElement && el.contains(document.activeElement) ? document.activeElement.dataset.al : null;
-  if (setHTML(el, `<button class="albtn" data-al="toggle" aria-haspopup="true" aria-expanded="${AL.open}" title="Get told when a strategy signals">Alerts<span class="s ${ds === "blocked" && !AL.sound ? "blk" : ""}">${sum}</span></button>${menu}`) && focus){
+  const bell = `<button class="iconbtn albell" data-al="toggle" aria-haspopup="true" aria-expanded="${AL.open}" aria-label="Alerts${unread ? `, ${unread} unread` : ""}" title="Alerts">
+      <svg viewBox="0 0 24 24"><path d="M6 8a6 6 0 0112 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M9.5 21a2.5 2.5 0 005 0"/></svg>
+      ${unread ? `<span class="albadge">${unread > 9 ? "9+" : unread}</span>` : ""}</button>`;
+  if (setHTML(el, bell + panel) && focus){
     const n = el.querySelector(`[data-al="${focus}"]`) || el.querySelector("[data-al=toggle]"); if (n) n.focus();
   }
 }
@@ -108,7 +170,7 @@ export function alertOnce(key, title, body, tag, id){
 export function testAlert(){
   const ds = desktopState();
   let sent = false;
-  if (ds === "on") sent = showNote("Test alert · opentradingagents", "Desktop alerts are working.\nA real one looks like: LONG · BTCUSDT", "opentradingagents:test", null);
+  if (ds === "on") sent = showNote("Test alert · Open Trading Agents", "Desktop alerts are working.\nA real one looks like: LONG · BTCUSDT", "opentradingagents:test", null);
   if (AL.sound) chime();
   AL.msg = ds === "on" ? (sent ? "Sent. Nothing appeared? Check your system's notification settings and Do Not Disturb." : "Your browser refused to show the notification.")
     : AL.sound ? "Chime played. Desktop alerts are not on."
@@ -120,7 +182,19 @@ document.addEventListener("click", e => {
   const t = e.target.closest && e.target.closest("[data-al]");
   if (!t){ if (AL.open && !(e.target.closest && e.target.closest("#alerts"))){ AL.open = false; paintAlerts(); } return; }
   const a = t.dataset.al;
-  if (a === "toggle"){ AL.open = !AL.open; AL.msg = ""; paintAlerts(); }
+  if (a === "toggle"){
+    AL.open = !AL.open; AL.msg = "";
+    // opening marks everything read, but keeps the previous boundary so the just-arrived
+    // lines are still flagged "new" in this view
+    if (AL.open){ AL.shownAgainst = AL.readTs; AL.readTs = Math.max(AL.readTs, newestTs(recentAlerts())); saveRead(); }
+    paintAlerts();
+  }
+  else if (a === "read"){ markRead(); paintAlerts(); }
+  else if (a === "go"){
+    const id = t.dataset.goid; AL.open = false;
+    if (id && byId(id)){ S.sel = id; openStrategy(id); setPane("list"); }
+    paintAlerts(); paint(); writeHash();
+  }
   else if (a === "desktop") toggleDesktop();
   else if (a === "sound"){ AL.sound = !AL.sound; AL.msg = ""; savePrefs(); if (AL.sound) chime(); paintAlerts(); }
   else if (a === "test") testAlert();

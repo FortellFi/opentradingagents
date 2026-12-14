@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from . import (backtest, data, deployments, library, paper, risk, signals, spec,
-               state, trader)
+               state, strategy_page, trader)
 from .providers import hyperliquid
 from .wsclient import WebSocket
 
@@ -972,7 +972,7 @@ class _Handler(BaseHTTPRequestHandler):
             # lets a browser install this as a desktop app: its own window, its own icon in
             # the Dock, and the desktop alerts it already sends stop depending on a tab
             self._bytes(200, json.dumps({
-                "name": "opentradingagents", "short_name": "trading",
+                "name": "Open Trading Agents", "short_name": "Open Trading Agents",
                 "start_url": "/", "scope": "/", "display": "standalone",
                 "background_color": "#0b0b0c", "theme_color": "#0b0b0c",
                 "description": "Live trading signals from strategies watched on your own machine.",
@@ -985,9 +985,12 @@ class _Handler(BaseHTTPRequestHandler):
             # console instead of a dead frame.
             name = u.path[len("/static/"):]
             f = STATIC / name
-            if not name or "/" in name or ".." in name or not f.is_file():
+            # top-level files, plus the venues/ logo subfolder (venue brand marks).
+            ok_name = bool(re.fullmatch(r"[\w.-]+", name) or re.fullmatch(r"venues/[\w.-]+", name))
+            if not name or ".." in name or not ok_name or not f.is_file():
                 return self._json(404, {"error": "not found"})
-            types = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8"}
+            types = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
+                     ".svg": "image/svg+xml", ".png": "image/png"}
             body = f.read_bytes()
             if f.suffix == ".js":
                 # Every relative import carries the newest file's stamp, so one edited module
@@ -1025,6 +1028,15 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(200, {"paper": paper.tracks(self.live.cfg)})
         elif u.path == "/api/paper/detail":
             self._json(200, paper.detail(q["strategy"], q["symbol"], self.live.cfg))
+        elif u.path == "/api/strategy":
+            # The strategy's own page: local files only, never a venue. An unknown name (or a
+            # path-traversal attempt, which is never a discovered strategy) is a 404.
+            try:
+                self._json(200, strategy_page.info(q.get("name", "")))
+            except spec.SpecError as e:
+                self._json(404, {"error": str(e)})
+            except Exception as e:  # noqa: BLE001
+                self._json(400, {"error": str(e)})
         elif u.path == "/api/stages":
             self._json(200, {"stages": deployments.stages(), "steps": list(deployments.STAGES)})
         elif u.path == "/api/runs":

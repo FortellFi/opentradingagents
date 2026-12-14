@@ -43,6 +43,13 @@ __FMTSRC__                              // the real price/clock/ago formatters, 
 // stub runs it against the seeded strategy rather than ignoring it.
 const feedHTML = (n, keep) => keep && !keep({strategy: "a-real-one", symbol: "BTCUSDT"}) ? "" : __FEED__;
 const famWord = f => String(f || "").replace(/-/g, " · ");   // lives with the Library code
+// the real connection helpers from trading.js (logos, stakes tag, account label, price feed),
+// lifted so step 4's blocks cannot drift from what the Connections page uses for the same data
+__TRADING__
+const conns = () => (S.data && S.data.trading && S.data.trading.connections) || [];
+const trading = () => (S.data && S.data.trading) || {};
+const positions = () => (S.data && S.data.trading && S.data.trading.positions) || [];
+const askConfirm = () => {};
 __DESK__
 __DETAIL__
 Object.assign(D, __STATE__);
@@ -84,6 +91,43 @@ def desk_source() -> str:
     """The Desk, without the listeners that need a document."""
     src = module("desk")
     return src[:src.index("document.addEventListener")]
+
+
+def trading_source() -> str:
+    """The connection helpers step 4 calls, lifted from trading.js by name so the test runs the
+    real ones (not a copy that can drift). `export` is stripped; esc/isNum/fmtUsd come from the
+    util and state formatters the harness already defines."""
+    src = (STATIC / "trading.js").read_text()
+
+    def balanced(start: int, opener: str, closer: str) -> str:
+        i = src.index(opener, start)
+        depth = 0
+        for j in range(i, len(src)):
+            if src[j] == opener:
+                depth += 1
+            elif src[j] == closer:
+                depth -= 1
+                if depth == 0:
+                    return src[start:j + 1]
+        raise AssertionError("unbalanced")
+
+    out = []
+    for name, pair in (("VENUES", ("[", "]")), ("VENUE_LOGOS", ("{", "}"))):
+        m = re.search(r"export const %s = " % name, src)
+        assert m, f"trading.js no longer exports {name}"
+        decl = balanced(m.start(), *pair)          # "export const NAME = [ ... ]" / "{ ... }"
+        out.append(decl.replace("export ", "", 1) + ";")
+    # single-line consts (arrow or template literal), taken whole up to their terminating ;
+    for name in ("isEvaluation", "EVAL_TAG", "isLive", "venueOf", "priceFeed"):
+        m = re.search(r"^((?:export )?const %s = .*?;)\s*$" % re.escape(name), src, re.M)
+        assert m, f"trading.js no longer exports {name}"
+        out.append(m.group(1).replace("export ", "", 1))
+    # brace-balanced functions
+    for name in ("exName", "markHTML", "stakesTag", "accountLabel"):
+        m = re.search(r"export function %s\(" % re.escape(name), src)
+        assert m, f"trading.js no longer exports {name}"
+        out.append(balanced(m.start(), "{", "}").replace("export ", "", 1))
+    return "\n".join(out)
 
 
 def fmt_source() -> str:
@@ -132,6 +176,7 @@ def render(stages, runs, paper, deps, state, tmp_path, feed="", teaser=None, err
            .replace("__PAGE__", json.dumps(state))
            .replace("__FEED__", json.dumps(feed))
            .replace("__UTILSRC__", module("util"))
+           .replace("__TRADING__", trading_source())
            .replace("__FMTSRC__", fmt_source()))
     f = tmp_path / "desk.js"
     f.write_text(src)
@@ -255,7 +300,7 @@ def test_each_step_says_up_front_whether_money_is_involved(payloads, tmp_path):
     assert "No money is involved" in out["describe"]
     assert "no money is involved" in out["backtest"]
     assert "pretend money" in out["paper"]
-    assert "Trading real money" in out["live"]
+    assert "Real money" in out["live"]
 
 
 def test_the_verdict_and_its_reason_reach_the_row(payloads, tmp_path):
@@ -449,7 +494,7 @@ def test_live_is_empty_until_you_take_something_live(payloads, tmp_path):
     "Switch on an exchange to start" - three strategies looking one click from real money
     when the user had only ever pressed "Try it on paper"."""
     live = render(**payloads, tmp_path=tmp_path)["live"]
-    assert "Nothing is trading real money" in live
+    assert "Nothing is trading yet" in live
     assert payloads["deps"][0]["strategy"] not in live
     assert "Stop everything" not in live
 
@@ -459,11 +504,55 @@ def test_live_lists_a_strategy_once_it_is_taken_live(payloads, tmp_path):
     assert payloads["deps"][0]["strategy"] in live
 
 
-def test_live_has_one_toggle_per_connected_exchange(payloads, tmp_path):
+def test_live_has_one_switch_per_connected_exchange(payloads, tmp_path):
+    """Step 4 is one block per strategy×market, a child row per exchange, each with its own
+    Off / Ask / Auto segmented switch and the price feed it reads."""
     live = render(**taken_live(payloads), tmp_path=tmp_path)["live"]
-    assert 'role="switch"' in live
+    assert 'role="radiogroup"' in live and live.count("segb") >= 3   # Off / Ask / Auto
     assert "demo" in live
+    assert "prices from" in live
+    assert "of 1 exchange" in live                                   # the "On N of M" summary
     assert "Stop everything" in live
+
+
+def test_step4_shows_one_block_per_strategy_with_a_row_per_exchange(payloads, tmp_path):
+    """The multi-exchange step 4: one block per strategy×market, a child row per connection,
+    each with its own stakes, price feed, live state and Off/Ask/Auto switch, and a summary
+    of how many of the entry's exchanges are switched on."""
+    d = payloads["deps"][0]
+    d["live"] = [{"venue": "Eval 100", "approval": "auto"},
+                 {"venue": "HL test", "approval": "ask"},
+                 {"venue": "Phoenix", "approval": "off"}]
+    d["trading_on"] = ["Eval 100", "HL test"]            # 2 of 3 switched on
+    tr = payloads["state"]["trading"]
+    tr["connections"] = [
+        {"name": "Eval 100", "kind": "fortell", "exchange": None, "testnet": False,
+         "capital_usd": 100, "account_id": "9XYV", "baseline_equity": 100, "leverage": 1},
+        {"name": "HL test", "kind": "ccxt", "exchange": "hyperliquid", "testnet": True, "leverage": 1},
+        {"name": "Phoenix", "kind": "phoenix", "exchange": "phoenix", "testnet": False, "leverage": 1},
+        {"name": "Binance demo", "kind": "ccxt", "exchange": "binanceusdm", "testnet": True, "leverage": 1},
+    ]
+    tr["positions"] = [{"connection": "Eval 100", "symbol": d["symbol"],
+                        "strategy": d["strategy"], "side": "long"}]
+    live = render(**payloads, tmp_path=tmp_path)["live"]
+    # the summary and one block
+    assert "On 2" in live and "of 3 exchange" in live
+    # the three stakes, each from the shared helper and never "Real money" for the evaluation
+    assert "Evaluation" in live and "Paper" in live and "Real money" in live
+    # the price feed each row reads
+    assert "prices from Fortell" in live
+    assert "prices from Hyperliquid" in live
+    assert "prices from Phoenix" in live
+    # the account label built from saved fields, no venue call
+    assert "Eval $100 · #9XYV" in live
+    # live state and the selected mode per row
+    assert "In a trade · long" in live
+    assert "segb sel auto" in live                       # the evaluation is on Auto
+    # a connection not yet on the entry can be added
+    assert "+ Trade it on another exchange" in live
+    assert "Binance demo" in live
+    # each strategy's name opens its own strategy page, the market carried along
+    assert ('class="mxopen" href="#strategy/' + d["strategy"] + "/" + d["symbol"]) in live
 
 
 def test_live_says_the_stop_is_at_the_exchange(payloads, tmp_path):
@@ -494,7 +583,7 @@ def test_empty_steps_teach_instead_of_going_blank(payloads, tmp_path):
     out = render(**payloads, tmp_path=tmp_path)
     assert "Describe an idea in step 1" in out["backtest"]
     assert 'press "Try it on paper"' in out["paper"]
-    assert "Nothing is trading real money" in out["live"]
+    assert "Nothing is trading yet" in out["live"]
 
 
 # ----------------------------------------------------------------- the Library
@@ -510,6 +599,20 @@ const out = {grid: null, detail: null};
 try { out.grid = paintLibraryHTML(); } catch (e){ out.grid = "THREW: " + e.message; }
 L.item = __ITEM__;
 try { out.detail = libDetail(); } catch (e){ out.detail = "THREW: " + e.message; }
+// the pure extractors and the schematic chooser, exercised directly
+try {
+  out.fn = {schem: {
+      profile: schematicKey({family: "volume-orderflow", cluster: "Volume profile", name: "Value Area"}),
+      oscillator: schematicKey({family: "momentum", name: "RSI"}),
+      bands: schematicKey({family: "volatility", name: "Bollinger Bands"}),
+      trend: schematicKey({family: "trend", name: "EMA Crossover"}),
+      structure: schematicKey({family: "market-structure", name: "1-2-3 Reversal"}),
+      glyph: schematicKey({family: "zzz-nope", name: "mystery"})}};
+  const sec = {text: "The **Swing Length** (default 5) pins the pivot. The band holds 70% of volume with a close-based break.", bullets: []};
+  out.fn.chips = sectionChips(sec);
+  out.fn.take = sectionTakeaway(sec);
+  out.fn.schemHasTitle = schematic("profile").indexOf("<title>") >= 0 && schematic("profile").indexOf("<desc>") >= 0;
+} catch (e){ out.fn = "THREW: " + e.message; }
 console.log(JSON.stringify(out));
 """
 
@@ -574,8 +677,9 @@ def test_the_library_never_calls_these_strategies(lib_payloads, tmp_path):
     """You cannot trade VWAP. Calling the Library strategies would fill step 2 with rows
     that cannot be backtested."""
     out = render_library(lib_payloads["state"], lib_payloads["item"], tmp_path)
-    assert "None of them is tradeable on its own" in out["grid"]
+    assert "None is tradeable on its own" in out["grid"]      # in the tab's hover term
     assert "ready-made tools Claude can wire into a strategy" in out["grid"]
+    assert 'class="tipterm"' in out["grid"] and "libintro" not in out["grid"]
 
 
 def test_every_row_credits_luxalgo_and_the_page_links_back(lib_payloads, tmp_path):
@@ -607,6 +711,52 @@ def test_an_items_licence_travels_with_it(lib_payloads, tmp_path):
     out = render_library({**lib_payloads["state"], "kind": "indicators"}, item, tmp_path)
     assert "CC BY-NC-SA 4.0" in out["detail"]
     assert "not from the code" in out["detail"]
+
+
+def test_the_glance_extractors_only_use_the_articles_own_words(lib_payloads, tmp_path):
+    """"How it reads" is a takeaway plus chips, both lifted from the article - the chips from
+    its bold terms, defaults and numbers, never invented, and each short."""
+    out = render_library(lib_payloads["state"], lib_payloads["item"], tmp_path)
+    fn = out["fn"]
+    assert not isinstance(fn, str), fn       # the extractors did not throw
+    chips = fn["chips"]
+    assert 1 <= len(chips) <= 3
+    assert all(len(c.split(" ")) <= 8 for c in chips)
+    assert any("Swing Length" in c and "5" in c for c in chips)   # bold term + its default
+    assert any("70%" in c for c in chips)                         # a number with context
+    joined = " ".join(chips).lower()
+    for token in joined.replace("%", " ").split():
+        assert token in "the swing length default 5 pins the pivot the band holds 70 of volume with a close-based break"
+    assert fn["take"] and fn["take"].endswith(".") and len(fn["take"]) <= 121
+
+
+def test_the_schematic_is_chosen_by_family_and_is_marked_as_an_illustration(lib_payloads, tmp_path):
+    out = render_library(lib_payloads["state"], lib_payloads["item"], tmp_path)
+    schem = out["fn"]["schem"]
+    assert schem["profile"] == "profile"        # value area -> a volume-profile diagram
+    assert schem["oscillator"] == "oscillator"
+    assert schem["bands"] == "bands"
+    assert schem["trend"] == "trend"
+    assert schem["structure"] == "structure"
+    assert schem["glyph"] == "glyph"            # a family with no schematic gets the default
+    assert out["fn"]["schemHasTitle"]           # title + desc, so it is not read as real data
+    # a concept has no image, so its hero is the schematic illustration
+    assert 'class="lheromedia schem"' in out["detail"]
+    assert "Illustration" in out["detail"]
+
+
+def test_the_map_does_not_show_a_node_identical_to_the_centre(lib_payloads, tmp_path):
+    """The 1-2-3 Reversal indicator implements the 1-2-3 Reversal concept: the two must not
+    appear as two identical labels; the twin is prefixed with its kind."""
+    from dashboard import library
+    item = {"kind": "indicators", **library.get("indicators", "1-2-3-reversal")}
+    out = render_library({**lib_payloads["state"], "kind": "indicators"}, item, tmp_path)
+    d = out["detail"]
+    assert "Concept: 1-2-3 Reversal" in d                         # the twin, kind-prefixed
+    # no map node (a button) repeats the centre's bare name
+    assert "<span>1-2-3 Reversal</span></button>" not in d
+    assert 'title="1-2-3 Reversal"' in d                          # the twin still shows its full name
+    assert 'title="Smart Money Concepts (SMC)"' in d              # a long label keeps its full name on hover
 
 
 def test_an_empty_search_teaches_instead_of_going_blank(lib_payloads, tmp_path):
@@ -866,6 +1016,40 @@ def test_describe_is_the_two_column_layout_the_design_has(payloads, tmp_path):
     assert "Waiting for you in the chat" in d
 
 
+def test_the_claude_panel_shows_what_claude_did_recently(payloads, tmp_path):
+    """Step 1's Claude panel is a feed of what Claude actually did, read from the trade
+    journal (source "claude"), newest first and in plain words - not a static placeholder
+    with a decorative orb."""
+    now = int(time.time())
+    payloads["state"]["trading"]["journal"] = [
+        {"at": now - 120, "event": "trade_settings", "source": "claude", "mode": "auto",
+         "strategy": "gap-fade", "symbol": "WLD"},
+        {"at": now - 600, "event": "trade_settings", "source": "claude", "mode": "off",
+         "strategy": "gap-fade", "symbol": "CRV"},
+        {"at": now - 900, "event": "limits_set", "source": "claude",
+         "changed": {"max_total_loss_usd": 6}},
+        {"at": now - 1200, "event": "kill_switch", "source": "claude", "on": True},
+        {"at": now - 1500, "event": "trade_settings", "source": "dashboard", "mode": "auto",
+         "symbol": "ZRXUSDT"},     # the user did this one in the dashboard, not Claude
+    ]
+    d = render(**payloads, tmp_path=tmp_path)["describe"]
+    assert "Switched WLD to auto" in d
+    assert "Stopped watching CRV" in d
+    assert "Set the loss floor to $6" in d
+    assert "Turned the kill switch on" in d
+    assert "cwait-orb" not in d                 # the decorative orb is gone
+    assert "ZRXUSDT" not in d                   # a dashboard action is not Claude's
+
+
+def test_the_claude_panel_waits_quietly_when_claude_has_done_nothing(payloads, tmp_path):
+    payloads["state"]["trading"]["journal"] = []
+    d = render(**payloads, tmp_path=tmp_path)["describe"]
+    assert "Waiting for you in the chat" in d
+    assert "what it changes shows up here" in d
+    assert "sees on its next" in d               # the kept point: Claude reads the page's state
+    assert "cwait-orb" not in d
+
+
 def test_describe_opens_with_the_three_cards_then_the_grid(payloads, tmp_path):
     d = render(**payloads, tmp_path=tmp_path)["describe"]
     assert d.index("steps3") < d.index('class="g2"')
@@ -899,7 +1083,7 @@ def test_an_indicator_card_credits_and_dates_it(lib_payloads, tmp_path):
     is already a filter above the grid."""
     grid = render_library(lib_payloads["state"], lib_payloads["item"], tmp_path)["grid"]
     assert 'class="indcard"' in grid
-    assert '<span class="lux"><i></i>LuxAlgo</span>' in grid
+    assert '<span class="lux">LuxAlgo</span>' in grid
     assert re.search(r"<span>[A-Z][a-z]{2} \d{1,2}, \d{4}</span>", grid), "no date on the card"
     assert "View indicator" in grid
     assert 'class="addbtn"' in grid           # the one action: hand it to Claude
@@ -1006,6 +1190,9 @@ def test_a_row_is_a_door_to_its_detail_page(payloads, tmp_path):
     assert 'data-detopen="bt|a-real-one"' in out["backtest"]
     assert 'data-detopen="paper|a-real-one|BTCUSDT"' in out["paper"]
     assert "rowopen" in out["backtest"] and "rowopen" in out["paper"]
+    # in step 3 the row opens the paper track but the name opens the strategy's own page,
+    # carrying the market; the whole row still opens the paper screen
+    assert 'class="rowopen stratlink" href="#strategy/a-real-one/BTCUSDT"' in out["paper"]
 
 
 def test_the_backtest_detail_shows_what_the_row_cannot(payloads, details, tmp_path):
@@ -1088,7 +1275,7 @@ def test_step_four_shows_no_feed_while_nothing_trades_real_money(payloads, tmp_p
 
 def test_step_four_reports_only_what_real_money_did(payloads, tmp_path):
     out = render(**taken_live(payloads), tmp_path=tmp_path, feed='<div class="frow">LONG</div>')
-    assert "trading real money" in out["feed_live"]
+    assert "trading live" in out["feed_live"]
     assert "watching on paper" not in out["feed_live"]
     assert "watching on paper" in out["feed"]    # and step 3's wording is untouched
 
@@ -1144,3 +1331,154 @@ def test_not_ready_asks_in_plain_words_then_goes_anyway_on_yes(tmp_path):
     assert out["calls"][1]["anyway"] is True        # only the yes sends it again
     assert len(out["calls"]) == 3 and "anyway" not in out["calls"][2]   # asking alone sent nothing more
     assert out["thrown"] == "no such venue" and out["dialogAfterPlain"] is None
+
+
+# ── the strategy page ─────────────────────────────────────────────────────────
+# The page is rendered in node against the real /api/strategy payload, the way the Desk's
+# own steps are, so a renamed field breaks the test rather than blanking the panel. It reuses
+# the Library's schematic and glance helpers, so those are inlined too (its private `sico` is
+# renamed to dodge the one name it shares with the strategy module -- separate modules in the
+# browser, one scope in this harness).
+
+STRAT_HARNESS = """
+const document = {querySelector: () => null, addEventListener: () => {}};
+__UTILSRC__
+const scrollTo = () => {};
+const history = {length: 1, back: () => {}};
+const location = {hash: ""};
+const S = {data: __PAGE__, offset: 0};
+__FMTSRC__
+const feedHTML = () => "";
+const askConfirm = () => {};
+const trading = () => (S.data && S.data.trading) || {};
+const conns = () => (S.data && S.data.trading && S.data.trading.connections) || [];
+const positions = () => (S.data && S.data.trading && S.data.trading.positions) || [];
+const getJSON = async () => ({});
+const post = async () => ({});
+const writeHash = () => {};
+const paint = () => {};
+const loadState = async () => {};
+const qs = {get: () => null};
+__TRADING__
+__LIBRARY__
+__DESK__
+__STRATEGY__
+Object.assign(D, __DESK_STATE__);
+Object.assign(STRAT, __STRAT_STATE__);
+const out = {};
+try { out.html = strategyHTML(__STRAT_DATA__); }
+catch (e){ out.html = "THREW: " + e.message; }
+console.log(JSON.stringify(out));
+"""
+
+
+def strat_library_source() -> str:
+    """The Library's pure helpers, without its document listeners. Its private ``sico`` is
+    renamed: it is the one identifier it shares with the strategy module, and in this one
+    script scope two ``const``s of a name collide (the browser keeps the modules apart)."""
+    src = module("library")
+    src = src[:src.index("document.addEventListener")]
+    return src.replace("const sico =", "const _unused_lib_sico =", 1)
+
+
+def strategy_source() -> str:
+    """The strategy page, without the listener that needs a document."""
+    src = module("strategy")
+    return src[:src.index("document.addEventListener")]
+
+
+def render_strategy(strat, deps, paper, state, tmp_path, name="a-real-one", symbol="") -> str:
+    src = (STRAT_HARNESS
+           .replace("__UTILSRC__", module("util"))
+           .replace("__FMTSRC__", fmt_source())
+           .replace("__TRADING__", trading_source())
+           .replace("__LIBRARY__", strat_library_source())
+           .replace("__DESK__", desk_source())
+           .replace("__STRATEGY__", strategy_source())
+           .replace("__PAGE__", json.dumps(state))
+           .replace("__DESK_STATE__", json.dumps({"paper": paper, "deps": deps, "stages": []}))
+           .replace("__STRAT_STATE__", json.dumps({"name": name, "symbol": symbol}))
+           .replace("__STRAT_DATA__", json.dumps(strat)))
+    f = tmp_path / "strat.js"
+    f.write_text(src)
+    r = subprocess.run(["node", str(f)], capture_output=True, text=True)
+    assert r.returncode == 0, f"the strategy page's render crashed:\n{r.stderr}"
+    html = json.loads(r.stdout)["html"]
+    assert not html.startswith("THREW:"), html
+    return html
+
+
+@pytest.fixture
+def strat_info(seeded):
+    """The real /api/strategy payload for the seeded strategy, built the way the endpoint
+    builds it -- a strategy with two recorded runs and a paper deployment."""
+    from dashboard import strategy_page
+    return strategy_page.info("a-real-one")
+
+
+def test_the_strategy_page_renders_with_a_backtest(payloads, strat_info, tmp_path):
+    html = render_strategy(strat_info, payloads["deps"], payloads["paper"],
+                           payloads["state"], tmp_path)
+    assert "a-real-one" in html                              # the hero names it
+    assert "Where it runs" in html
+    assert 'href="#desk/2/paper/a-real-one/BTCUSDT"' in html  # the paper line opens the paper screen
+    assert "Backtest" in html
+    assert 'href="#desk/1/bt/a-real-one/2"' in html          # the latest recorded run, linked
+    assert "passed" in html
+    assert "How it trades" in html
+    assert "Recent activity" in html
+    assert "For agents" in html
+    assert "No backtest saved" not in html                   # it has one
+
+
+def test_the_strategy_page_renders_without_a_backtest(payloads, strategy_factory, tmp_path):
+    """A strategy backtested in bulk outside the dashboard has no recorded run. The page says
+    so plainly and never shows an error."""
+    from dashboard import strategy_page
+    strategy_factory(name="bulk-tested", lookback=50,
+                     body="return {'action': 'hold'}", extra_front="tags: [breakout]\n")
+    info = strategy_page.info("bulk-tested")
+    html = render_strategy(info, [], [], payloads["state"], tmp_path)
+    assert "Could not read it" not in html and "THREW" not in html
+    assert "No backtest saved in the dashboard yet" in html
+    assert "Ask Claude to backtest it" in html
+    assert "Breakout" in html                                # the kind, from its tags
+
+
+def test_the_strategy_page_shows_live_status_per_connection(strat_info, tmp_path):
+    """Where it runs lists each exchange the strategy trades on, with its mode, account label
+    and whether it is in a trade -- the same facts step 4 shows, read-only here. The live
+    venues come from the endpoint's deployments; the live position from the page's state."""
+    strat_info = {**strat_info, "deployments": [
+        {"strategy": "a-real-one", "symbol": "BTCUSDT", "paper": {"since": 0},
+         "live": [{"venue": "Eval 100", "approval": "auto"}], "trading_on": ["Eval 100"],
+         "stage": "live"}]}
+    paper = [{"strategy": "a-real-one", "symbol": "BTCUSDT", "days": 60, "trades": 41,
+              "metrics": {"net_pnl": 640.0, "return_pct": 6.4}}]
+    state = {"trading": {"connections": [
+        {"name": "Eval 100", "kind": "fortell", "exchange": None, "testnet": False,
+         "capital_usd": 100, "account_id": "9XYV", "baseline_equity": 100}],
+        "positions": [{"connection": "Eval 100", "symbol": "BTCUSDT",
+                       "strategy": "a-real-one", "side": "long"}]}}
+    html = render_strategy(strat_info, [], paper, state, tmp_path)
+    assert "Auto" in html and "Evaluation" in html
+    assert "Eval $100 · #9XYV" in html
+    assert "In a trade · long" in html
+    assert "60 days · 41 trades" in html                     # the paper line, after costs
+
+
+def test_a_highlighted_market_is_marked(strat_info, payloads, tmp_path):
+    """#strategy/<name>/<symbol> highlights that one market in Where it runs, and nothing else."""
+    html = render_strategy(strat_info, payloads["deps"], payloads["paper"],
+                           payloads["state"], tmp_path, symbol="BTCUSDT")
+    assert '<div class="wrunrow hl">' in html                 # the named market is marked
+    assert html.count('class="wrunrow hl"') == 1              # only that one
+
+
+def test_every_step_and_detail_title_links_to_the_strategy_page(payloads, details, tmp_path):
+    """The whole point: a strategy's name opens its own page everywhere it appears."""
+    out = render(**payloads, **details, tmp_path=tmp_path)
+    assert 'class="rowopen stratlink" href="#strategy/a-real-one"' in out["backtest"]   # step 2
+    assert 'href="#strategy/a-real-one/BTCUSDT"' in out["paper"]                         # step 3
+    assert 'href="#strategy/a-real-one' in out["bt_detail"]                              # run page title
+    assert 'href="#strategy/a-real-one/BTCUSDT"' in out["paper_detail"]                  # paper title

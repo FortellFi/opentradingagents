@@ -1,0 +1,324 @@
+/** A strategy's own page: its rules, an illustration, where it runs, its backtest, how it
+ *  trades and the full text Claude reads. Reached from every strategy name on the Desk, so
+ *  it always works -- a strategy with no dashboard backtest says so plainly, it never shows
+ *  an error page. Everything here is read from /api/strategy, which reads local files only;
+ *  "where it runs" reuses the paper and deployment data the Desk already loaded and the live
+ *  state the page already holds, so this page never calls a venue either. */
+import {$, DASH, esc, isNum, pct1, setHTML} from "./util.js";
+import {getJSON} from "./app.js";
+import {SCHEM_LABELS, artSections, inline, mdHTML, schematic, schematicKey, sectionChips, sectionTakeaway} from "./library.js";
+import {BT_STATS, D, PRACTICE_USD, deskLoad, statStrip} from "./desk.js";
+import {ago, fmtDay, fmtUsdS} from "./state.js";
+import {accountLabel, conns, positions, stakesTag} from "./trading.js";
+
+/* What page is open and what the server said about it. The symbol, when the route carries
+   one, highlights that market in "Where it runs" and nothing else. */
+export const STRAT = {name: "", symbol: "", data: null, err: null, busy: false};
+
+/** Open the page for a strategy (optionally highlighting one market). Called from the hash
+    router; the hash is the source of truth, so this only sets state and paints. */
+export function stratOpen(name, symbol){
+  symbol = String(symbol || "").toUpperCase();
+  if (STRAT.name !== name || STRAT.symbol !== symbol){
+    STRAT.name = name; STRAT.symbol = symbol; STRAT.data = null; STRAT.err = null;
+  }
+}
+
+export async function stratLoad(){
+  if (STRAT.busy || !STRAT.name) return;
+  STRAT.busy = true; STRAT.err = null;
+  const name = STRAT.name;
+  try {
+    const [data] = await Promise.all([
+      getJSON(`/api/strategy?name=${encodeURIComponent(name)}`),
+      // the Desk's paper tracks and deployments feed "Where it runs"; load them once if a
+      // reload landed straight on this page before the Desk was ever opened
+      D.stages === null ? deskLoad() : Promise.resolve(),
+    ]);
+    if (STRAT.name === name) STRAT.data = data;      // ignore a stale response after navigation
+  } catch (e){ if (STRAT.name === name) STRAT.err = e.message; }
+  STRAT.busy = false; paintStrategy(true);
+}
+
+/* ── small icons, the Library's set, for the glance cards ── */
+const SIC = {
+  info:    `<circle cx="12" cy="12" r="9"/><path d="M12 8h.01M11 12h1v4h1"/>`,
+  signal:  `<path d="M3 12h4l3-8 4 16 3-8h4"/>`,
+  settings:`<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l1.6 1.6M17.4 17.4L19 19M19 5l-1.6 1.6M6.6 17.4L5 19"/>`,
+  warn:    `<path d="M12 3l9 16H3z"/><path d="M12 9v4M12 16h.01"/>`,
+};
+const sico = k => `<svg viewBox="0 0 24 24" aria-hidden="true" class="sico">${SIC[k] || SIC.info}</svg>`;
+function howIcon(title){
+  const t = String(title).toLowerCase();
+  if (/setting|param/.test(t)) return "settings";
+  if (/fail|break|caveat|watch|pitfall|risk|mistake/.test(t)) return "warn";
+  if (/work|entry|enter|exit|stop|signal|trade|idea|rule|how/.test(t)) return "signal";
+  return "info";
+}
+
+/* ── the illustration: chosen exactly like the Library's, from the name and kind tags ── */
+function illo(it){
+  const key = schematicKey({name: it.name, family: (it.tags || []).join(" ")});
+  const label = SCHEM_LABELS[key] || SCHEM_LABELS.glyph;
+  return `<figure class="lheromedia schem">${schematic(key)}
+    <figcaption>Illustration · generic ${esc(label)} schematic, not real data</figcaption></figure>`;
+}
+
+/* ── the hero ── name, kind, timeframe, data source, markets, illustration ── */
+function hero(it){
+  const bits = [];
+  if (it.kind) bits.push(`<span class="dtag">${esc(it.kind)}</span>`);
+  bits.push(`<span class="dtag">${esc(it.timeframe || "")} candles</span>`);
+  if (it.source) bits.push(`<span class="dtag${it.data_pinned ? " warn" : ""}" ${it.data_pinned
+    ? `title="The author pinned this price source in strategy.md with data:, so every market reads it."` : ""}>prices from ${esc(it.source)}${it.data_pinned ? " · pinned" : ""}</span>`);
+  const tiles = [
+    it.markets && it.markets.length ? statTile("Markets", it.markets.join(", ")) : "",
+    statTile("Timeframe", it.timeframe),
+    it.universe && it.universe !== "single" ? statTile("Universe", it.universe) : "",
+    isNum(it.runs_count) && it.runs_count ? statTile("Backtests saved", String(it.runs_count)) : "",
+  ].join("");
+  return `<section class="dcard lhero">
+    ${illo(it)}
+    <div class="lherobody">
+      <div class="lherotop">${bits.join("")}</div>
+      <h1>${esc(it.name)}</h1>
+      ${it.description ? `<p class="llead">${esc(it.description)}</p>` : ""}
+      ${tiles ? `<div class="statrow">${tiles}</div>` : ""}
+      ${it.built ? "" : `<p class="dnote">An idea with no signal.py yet - ask Claude to write it.</p>`}
+    </div></section>`;
+}
+function statTile(label, value){
+  if (value == null || value === "") return "";
+  return `<div class="statile"><span class="sv">${esc(String(value))}</span>
+    <span class="sl">${esc(label)}</span></div>`;
+}
+
+/* ── where it runs: one row per market, paper status and live status per connection ──
+   Read from the Desk's paper tracks and deployments and the page's live state, all of which
+   are already loaded; no venue is called. Each line links to the step it belongs to. */
+function whereItRuns(it){
+  const deps = it.deployments || [];
+  const paper = D.paper || [];
+  const markets = [...new Set([...(it.markets || []), ...deps.map(d => d.symbol)])];
+  if (!markets.length) return "";
+  const rows = markets.map(sym => marketRow(it.name, sym, deps.find(d => d.symbol === sym), paper)).join("");
+  return `<section class="dcard"><div class="dhead"><h2>Where it runs</h2>
+      <span class="dnote">paper and live, per market</span></div>
+    <div class="wrun">${rows}</div>
+    <div class="dbody" style="border-top:1px solid var(--line)"><p class="dnote">A market it is
+      watched on shows its paper track and, under it, every exchange it trades on. Each line
+      opens the step it lives on.</p></div></section>`;
+}
+function marketRow(name, sym, dep, paper){
+  const track = paper.find(t => t.strategy === name && t.symbol === sym);
+  const hl = STRAT.symbol && STRAT.symbol === sym ? " hl" : "";
+  let paperHTML;
+  if (track && !track.error && track.metrics){
+    const m = track.metrics;
+    const made = isNum(m.net_pnl) ? fmtUsdS(m.net_pnl, 0)
+      : isNum(m.return_pct) ? fmtUsdS(PRACTICE_USD * m.return_pct / 100, 0) : DASH;
+    paperHTML = `<a class="wline stratlink" href="#desk/2/paper/${encodeURIComponent(name)}/${encodeURIComponent(sym)}"
+        title="Open the paper screen for ${esc(sym)}">
+        <span class="wtag paper">On paper</span>
+        <span class="wsay">${track.days} day${track.days === 1 ? "" : "s"} · ${isNum(track.trades) ? track.trades : DASH} trades · ${made} after costs</span>
+        <span class="mxgo" aria-hidden="true">→</span></a>`;
+  } else if (track && track.error){
+    paperHTML = `<div class="wline"><span class="wtag paper">On paper</span><span class="wsay dnote">no prices right now</span></div>`;
+  } else if (track){
+    paperHTML = `<a class="wline stratlink" href="#desk/2/paper/${encodeURIComponent(name)}/${encodeURIComponent(sym)}">
+      <span class="wtag paper">On paper</span><span class="wsay dnote">too early to say</span>
+      <span class="mxgo" aria-hidden="true">→</span></a>`;
+  } else {
+    paperHTML = `<div class="wline"><span class="wtag off">Not on paper</span>
+      <span class="wsay dnote">a market it watches, not yet running here</span></div>`;
+  }
+  const live = (dep && dep.live) || [];
+  const liveHTML = live.map(l => liveLine(name, sym, l)).join("");
+  return `<div class="wrunrow${hl}"><div class="wsym">${esc(sym)}</div>
+    <div class="wbody">${paperHTML}${liveHTML}</div></div>`;
+}
+function liveLine(name, sym, l){
+  const c = conns().find(x => x.name === l.venue);
+  const mode = l.approval || "off";
+  const word = mode === "off" ? "Off" : mode === "ask" ? "Ask" : "Auto";
+  const pos = positions().find(p => p.connection === l.venue && p.symbol === sym && p.strategy === name);
+  const state = pos ? `In a trade · ${esc(pos.side)}` : word === "Off" ? "not opening new trades" : "watching for a signal";
+  const tag = c ? stakesTag(c) : {word: "Real money", cls: "t-real"};
+  const label = c ? esc(accountLabel(c)) : esc(l.venue || "");
+  return `<a class="wline live stratlink" href="#desk/3" title="Open step 4 · Live">
+    <span class="wtag mode-${esc(mode)}">${word}</span>
+    <span class="wsay">${label}<span class="dtag ${tag.cls === "t-eval" ? "warn" : tag.cls === "t-real" ? "bad" : "good"}">${esc(tag.word)}</span> · ${state}</span>
+    <span class="mxgo" aria-hidden="true">→</span></a>`;
+}
+
+/* ── backtest: a recorded run if there is one, a kept backtest.json if there is one, and a
+   plain "none yet" otherwise -- never an error page ── */
+function backtestCard(it){
+  const run = it.run;
+  const recorded = run ? `<div class="dbody">
+      <div class="dnote" style="margin-bottom:10px">Try #${run.n}${isNum(run.started_at) ? ` · tested ${esc(fmtDay(run.started_at * 1000, true))}` : ""}
+        ${(run.symbols || []).filter(Boolean).length ? ` · ${esc(run.symbols.filter(Boolean).join(", "))}` : ""} · ${esc(run.timeframe || it.timeframe || "")}</div>
+      ${statStrip(BT_STATS, run.metrics || {}, run.missed, run.says)}
+      <p class="dnote" style="margin-top:12px"><a class="dbtn" style="padding:2px 8px"
+        href="#desk/1/bt/${encodeURIComponent(it.name)}/${run.n}">See the full backtest →</a></p></div>`
+    : `<div class="dempty">No backtest saved in the dashboard yet.<br>
+        <span class="dnote">Ask Claude to backtest it, and its numbers appear here with a link to the run.</span></div>`;
+  const bj = it.backtest_json;
+  let kept = "";
+  if (bj && bj.metrics){
+    const m = bj.metrics;
+    const made = isNum(m.net_pnl) ? fmtUsdS(m.net_pnl, 0)
+      : isNum(m.return_pct) ? fmtUsdS(PRACTICE_USD * m.return_pct / 100, 0) : DASH;
+    const costs = (isNum(bj.fee_bps) && (bj.fee_bps || bj.slippage_bps))
+      ? `fees ${bj.fee_bps} bps + slippage ${bj.slippage_bps || 0} bps` : "no fees or slippage recorded";
+    const tiles = [
+      statTile("Return", made),
+      isNum(m.sharpe) ? statTile("Steadiness", m.sharpe.toFixed(2)) : "",
+      isNum(m.max_drawdown_pct) ? statTile("Worst drop", pct1(m.max_drawdown_pct)) : "",
+      isNum(m.trades) ? statTile("Trades", String(m.trades)) : "",
+      isNum(m.profit_factor) ? statTile("Win / loss", m.profit_factor.toFixed(2) + "x") : "",
+    ].join("");
+    kept = `<div class="dbody" style="border-top:1px solid var(--line)">
+      <div class="eyebrow">A backtest.json kept in the strategy folder</div>
+      ${tiles ? `<div class="statrow">${tiles}</div>` : ""}
+      <p class="dnote" style="margin-top:10px">On ${esc((bj.symbols || []).filter(Boolean).join(", ") || "its markets")} ·
+        ${esc(bj.timeframe || it.timeframe || "")} · prices from ${esc(bj.data_source || it.source || "the pinned source")} · ${esc(costs)}.
+        This file is the author's own record, not a dashboard run.</p></div>`;
+  }
+  return `<section class="dcard"><div class="dhead"><h2>Backtest</h2>
+      ${run ? `<span class="dtag ${run.verdict === "pass" ? "good" : "bad"}">${run.verdict === "pass" ? "passed" : "failed"}</span>` : ""}</div>
+    ${recorded}${kept}</section>`;
+}
+
+/* ── how it trades: glance cards from strategy.md's own sections, plus the settings ──
+   One card per section the author wrote (entry, exit, stop, when it works, when it fails,
+   the idea), each a one-line takeaway and chips lifted from its own words with the Library's
+   helpers. A last card lists the params and risk defaults as chips. Nothing invented. */
+function splitBold(text){
+  const out = [];
+  let introDone = false;
+  for (const p of String(text || "").split(/\n{2,}/)){
+    const t = p.trim();
+    if (!t) continue;
+    const m = /^\*\*([^*]+?):?\*\*\s*([\s\S]*)$/.exec(t);
+    if (m){ out.push({title: m[1].trim(), text: m[2].trim(), bullets: []}); }
+    else if (!introDone){ out.push({title: "The idea", text: t, bullets: []}); introDone = true; }
+  }
+  return out;
+}
+function howItTrades(it){
+  const art = artSections(it.article || "");
+  const secs = [...splitBold(art.lead),
+                ...art.sections.map(s => ({title: s.title, text: s.text, bullets: s.bullets}))];
+  const cards = secs.map(s => {
+    const take = sectionTakeaway(s), chips = sectionChips(s);
+    if (!take && !chips.length) return "";
+    return `<div class="iccard"><div class="ichd">${sico(howIcon(s.title))}<h4>${esc(s.title)}</h4></div>
+      ${take ? `<p class="ictake">${inline(esc(take))}</p>` : ""}
+      ${chips.length ? `<div class="icchips">${chips.map(c => `<span class="icchip">${esc(c)}</span>`).join("")}</div>` : ""}</div>`;
+  }).filter(Boolean);
+  const settingsChips = settingsAsChips(it);
+  if (settingsChips)
+    cards.push(`<div class="iccard"><div class="ichd">${sico("settings")}<h4>Settings</h4></div>
+      <p class="ictake">The numbers the rules use, as written in strategy.md.</p>
+      <div class="icchips">${settingsChips}</div></div>`);
+  if (!cards.length) return "";
+  return `<section class="dcard"><div class="dbody">
+    <div class="eyebrow">How it trades</div>
+    <div class="icgrid">${cards.join("")}</div>
+    <p class="dnote" style="margin-top:4px">Lifted from the strategy's own words in strategy.md.</p></div></section>`;
+}
+function settingsAsChips(it){
+  const chips = [];
+  for (const [k, v] of Object.entries(it.params || {}))
+    chips.push(`<span class="icchip">${esc(k)} ${esc(String(v))}</span>`);
+  const r = it.risk || {};
+  if (isNum(r.risk_per_trade_pct)) chips.push(`<span class="icchip">risk ${esc(String(r.risk_per_trade_pct))}% a trade</span>`);
+  if (isNum(r.max_leverage)) chips.push(`<span class="icchip">max leverage ${esc(String(r.max_leverage))}x</span>`);
+  if (r.allow_short === false) chips.push(`<span class="icchip">long only</span>`);
+  return chips.join("");
+}
+
+/* ── recent activity: the last few journal events, in plain words. No venue call. ── */
+const ACT_REASON = {stop: "stop hit", target: "target hit", signal: "rules said exit",
+                    end: "still open"};
+function activityLine(e){
+  const sym = e.symbol ? ` on ${esc(e.symbol)}` : "";
+  const side = e.side ? `${esc(e.side)} ` : "";
+  if (e.event === "opened") return `Opened a ${side}trade${sym}`;
+  if (e.event === "closed"){
+    const pnl = isNum(e.pnl) ? ` · ${fmtUsdS(e.pnl, 2)}` : "";
+    const why = e.reason ? ` (${esc(ACT_REASON[e.reason] || e.reason)})` : "";
+    return `Closed a ${side}trade${sym}${pnl}${why}`;
+  }
+  if (e.event === "rejected") return `An order${sym} was turned down by the limits${e.reason ? ` · ${esc(e.reason)}` : ""}`;
+  if (e.event === "failed") return `An order${sym} did not go through${e.error ? ` · ${esc(e.error)}` : ""}`;
+  if (e.event === "skipped") return `Skipped a signal${sym}${e.reason ? ` · ${esc(e.reason)}` : ""}`;
+  return `${esc(String(e.event || "").replace(/_/g, " "))}${sym}`;
+}
+function activityCard(it){
+  const acts = it.activity || [];
+  if (!acts.length) return `<section class="dcard"><div class="dhead"><h2>Recent activity</h2></div>
+    <div class="dempty">Nothing yet.<br><span class="dnote">When this strategy opens or closes a
+    trade on an exchange, or an order is turned down, it shows here.</span></div></section>`;
+  const rows = acts.map(e => `<li class="ca-row">
+    <span class="ca-when">${esc(ago((e.at || 0) * 1000))}</span>
+    <span class="ca-what">${activityLine(e)}</span></li>`).join("");
+  return `<section class="dcard"><div class="dhead"><h2>Recent activity</h2>
+      <span class="dnote">from the trade journal</span></div>
+    <div class="dbody ca-body"><ul class="ca-list">${rows}</ul></div></section>`;
+}
+
+/* ── for agents: the full strategy.md prose, the params, and signal.py's path ── */
+function forAgents(it){
+  const params = Object.keys(it.params || {}).length
+    ? `<code>${esc(Object.entries(it.params).map(([k, v]) => `${k} ${v}`).join(" · "))}</code>` : DASH;
+  const risk = it.risk || {};
+  const kv = [
+    ["Timeframe", esc(it.timeframe || DASH)],
+    ["Markets", esc((it.markets || []).join(", ") || DASH)],
+    ["Price source", esc(it.source || DASH) + (it.data_pinned ? " (pinned in strategy.md)" : "")],
+    ["Params", params],
+    ["Risk", `<code>${esc(`risk_per_trade_pct ${risk.risk_per_trade_pct} · max_leverage ${risk.max_leverage} · allow_short ${risk.allow_short}`)}</code>`],
+    ["Signal", `<code>${esc(it.signal_path || "")}</code>${it.built ? "" : " <span class=\"dnote\">(not written yet)</span>"}`],
+  ];
+  return `<details class="dcard agents"><summary><span class="eyebrow">For agents</span>
+      <span class="dnote">The full strategy.md Claude reads, its settings, and where its code lives.</span></summary>
+    <div class="dbody">
+      <dl class="kv">${kv.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join("")}</dl>
+      ${it.article ? `<div class="art">${mdHTML(it.article)}</div>` : `<p class="dnote">No prose in strategy.md.</p>`}
+    </div></details>`;
+}
+
+export function strategyHTML(it){
+  return `<div class="ldetail det">
+    <div><button class="dbtn" data-stratback="1">← Back</button></div>
+    ${hero(it)}
+    ${whereItRuns(it)}
+    ${backtestCard(it)}
+    ${howItTrades(it)}
+    ${activityCard(it)}
+    ${forAgents(it)}</div>`;
+}
+
+export function paintStrategy(force){
+  const el = $("#strategy");
+  if (!el) return;
+  if (!STRAT.data && !STRAT.err && !STRAT.busy) stratLoad();
+  const html = STRAT.err
+    ? `<div class="ldetail det"><div><button class="dbtn" data-stratback="1">← Back</button></div>
+        <div class="dcard"><div class="dempty">Could not read it: ${esc(STRAT.err)}<br>
+        <span class="dnote">The dashboard is still running; this is the server not answering.
+        Nothing has been changed.</span></div></div></div>`
+    : !STRAT.data ? `<div class="ldetail det"><div class="dcard"><div class="dempty">Opening…</div></div></div>`
+    : strategyHTML(STRAT.data);
+  if (force) el._h = null;
+  setHTML(el, html);
+}
+
+document.addEventListener("click", e => {
+  const t = e.target.closest("[data-stratback]");
+  if (!t) return;
+  if (history.length > 1) history.back();
+  else location.hash = "#desk/1";
+});
