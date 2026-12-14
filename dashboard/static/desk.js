@@ -494,8 +494,11 @@ export function readyBars(r){
     return `<div class="gate"><span>${have} / ${need} ${label}</span>
       <i><b style="width:${pct.toFixed(1)}%"></b></i></div>`;
   };
+  // The bars only count days and trades, so a run that has both but lost money would show
+  // two full bars and no reason. The note carries that reason (and any other) in words.
   return `<div class="gates">${bar(r.trades, r.trades_need, "trades")}
-    ${bar(r.days, r.days_need, r.days_need === 1 ? "day" : "days")}</div>`;
+    ${bar(r.days, r.days_need, r.days_need === 1 ? "day" : "days")}</div>
+    ${r.says ? `<div class="dnote">${esc(r.says)}</div>` : ""}`;
 }
 
 export function stepPaper(){

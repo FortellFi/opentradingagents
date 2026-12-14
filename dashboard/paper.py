@@ -131,26 +131,44 @@ def detail(strategy: str, symbol: str, cfg: Dict) -> Dict:
 
 
 def readiness(t: Dict, cfg: Dict) -> Dict:
-    """Is this paper track long enough and busy enough to risk real money on?
+    """Is this paper track long enough, busy enough, and *profitable* enough to risk real
+    money on?
 
-    Two plain conditions -- enough days, enough trades -- because the question a user is
-    really asking is "has this been tested on anything other than luck". The pass rules did
-    that job for the backtest; this does it for the forward test.
+    Two plain conditions used to stand here -- enough days, enough trades -- because the
+    question a user is really asking is "has this been tested on anything other than luck".
+    But a run can clear both and still have lost money the whole time, and "Ready for real
+    money." over a losing forward test is exactly the claim this gate exists to stop. So a
+    third plain condition: the net result after costs must not be a loss (``paper_profit_min_pct``,
+    0.0 by default). The pass rules did the skill-from-luck job for the backtest; these three
+    do it for the forward test.
     """
     need = cfg["promotion"]
     trades = t["trades"] or 0          # None means not counted yet, which is not yet enough
+    # The net return after fees and slippage, from the same engine as the backtest. None until
+    # enough bars have run to score the track at all -- in which case the days/trades gate is
+    # already short, so the profit test adds nothing and cannot wrongly pass a loser.
+    ret = (t.get("metrics") or {}).get("return_pct")
+    profit_min = need.get("paper_profit_min_pct", 0.0)
     days_short = max(0, need["paper_days_min"] - int(t["days"]))
     trades_short = max(0, need["paper_trades_min"] - trades)
+    unprofitable = ret is not None and ret < profit_min
     have = {"days": int(t["days"]), "days_need": need["paper_days_min"],
-            "trades": trades, "trades_need": need["paper_trades_min"]}
-    if not days_short and not trades_short:
+            "trades": trades, "trades_need": need["paper_trades_min"],
+            "return_pct": ret, "profit_need": profit_min}
+    if not days_short and not trades_short and not unprofitable:
         return {"ready": True, "says": "Ready for real money.", **have}
     missing = []
     if days_short:
         missing.append(f"{days_short} more day" + ("s" if days_short != 1 else ""))
     if trades_short:
         missing.append(f"{trades_short} more trade" + ("s" if trades_short != 1 else ""))
-    return {"ready": False, "says": "Not yet - needs " + " and ".join(missing) + ".", **have}
+    parts = []
+    if missing:
+        parts.append("needs " + " and ".join(missing))
+    if unprofitable:
+        parts.append(f"lost {abs(ret)}% on paper" if ret < 0
+                     else f"only made {ret}% on paper, under the {profit_min}% needed")
+    return {"ready": False, "says": "Not yet - " + ", and ".join(parts) + ".", **have}
 
 
 class NotReady(ValueError):

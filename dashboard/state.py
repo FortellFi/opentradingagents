@@ -48,6 +48,9 @@ DEFAULT_CONFIG = {
     "promotion": {
         "paper_days_min": 30,
         "paper_trades_min": 20,
+        # A forward test that lost money is not ready however long it ran: net result after
+        # costs must clear this %. 0.0 means "must not have lost money" -- break-even passes.
+        "paper_profit_min_pct": 0.0,
     },
     "execution": {
         # Entries are limit orders that only fill within this % of the current price (the rest is
