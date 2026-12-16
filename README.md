@@ -10,11 +10,15 @@ live dashboard where you can watch it decide.
 
 ## Start
 
-Ask Claude:
+Install it for your agent and operating system — exact steps are in
+**[INSTALL.md](INSTALL.md)**:
 
-> **"Install the opentradingagents plugin from github.com/FortellFi/opentradingagents"**
+- **Claude Code** (terminal, desktop app, VS Code / JetBrains) — [install as a plugin](INSTALL.md#claude-code)
+- **macOS** · **Windows** · **Linux** — the same guide covers all three
+- **Codex, Cursor, Gemini CLI, GitHub Copilot, Windsurf, or any other agent** — [point it at this repo](INSTALL.md#pick-your-agent-and-operating-system)
 
-Start a new conversation, then say:
+For Claude Code, an install is done only when the skills load in a **new** conversation (they
+load at conversation start). Start a new conversation, then say:
 
 > **"I just installed this. What can I do?"**
 

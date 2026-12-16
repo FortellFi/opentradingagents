@@ -1,0 +1,457 @@
+# Installing opentradingagents
+
+opentradingagents is a library of trading indicators and techniques, a CLI, and a live
+dashboard. It runs in two ways:
+
+- **As a Claude Code plugin** — Claude Code downloads the marketplace and loads the skills
+  automatically. This is the richest path and the one the README points at.
+- **As a repository any coding agent reads** — the repo ships an [`AGENTS.md`](AGENTS.md)
+  that tells Codex, Cursor, Gemini CLI, GitHub Copilot, Windsurf and others what the project
+  is and which skills to read. You clone the repo, point the agent at it, and run the CLI
+  with `python3 bin/opentradingagents …` (no install step).
+
+Everything here writes only inside your own home directory or the cloned folder. **No admin
+rights are needed, on any platform.**
+
+The two names this document uses everywhere come straight from the manifests and must match
+exactly:
+
+- marketplace name: **`opentradingagents`** (`.claude-plugin/marketplace.json`)
+- plugin id: **`opentradingagents@opentradingagents`** (plugin `opentradingagents` from the
+  `opentradingagents` marketplace)
+
+---
+
+## Pick your agent and operating system
+
+| Agent | macOS | Windows | Linux |
+|-------|-------|---------|-------|
+| **Claude Code** (terminal, desktop app, VS Code / JetBrains) | [Claude Code](#claude-code) | [Claude Code](#claude-code) | [Claude Code](#claude-code) |
+| **OpenAI Codex** (CLI + IDE extension) | [OpenAI Codex](#openai-codex) | [OpenAI Codex](#openai-codex) | [OpenAI Codex](#openai-codex) |
+| **Cursor** | [Cursor](#cursor) | [Cursor](#cursor) | [Cursor](#cursor) |
+| **Gemini CLI** | [Gemini CLI](#gemini-cli) | [Gemini CLI](#gemini-cli) | [Gemini CLI](#gemini-cli) |
+| **GitHub Copilot** (VS Code) | [GitHub Copilot](#github-copilot-vs-code) | [GitHub Copilot](#github-copilot-vs-code) | [GitHub Copilot](#github-copilot-vs-code) |
+| **Windsurf** | [Windsurf](#windsurf) | [Windsurf](#windsurf) | [Windsurf](#windsurf) |
+| **Any other agent or LLM** | [Any other agent](#any-other-agent-or-llm) | [Any other agent](#any-other-agent-or-llm) | [Any other agent](#any-other-agent-or-llm) |
+
+Claude Code is the only agent whose steps change a lot between operating systems (settings
+file and cache paths). For every other agent the project file is the same on all three; the
+only per-OS difference is how you run Python and clone the repo — see
+[Requirements](#requirements).
+
+---
+
+## Requirements
+
+- **Python 3.9 or newer** for the CLI and dashboard. The Claude Code plugin loads its skills
+  without Python, but running a backtest or the dashboard needs it.
+- **Git** to clone the repo for the non-plugin paths.
+
+### Check your Python
+
+- **macOS / Linux** — in a terminal:
+  ```bash
+  python3 --version
+  ```
+- **Windows** — in PowerShell or Command Prompt, `python3` is usually installed as `py`:
+  ```powershell
+  py --version
+  ```
+  If `py` is missing, try `python --version`. Install Python from
+  <https://www.python.org/downloads/> (tick "Add python.exe to PATH"); no admin rights
+  required if you choose "Install for me only".
+
+Throughout this document, where macOS/Linux use `python3`, **Windows users substitute `py`**
+(or `python`). Nothing here needs `sudo` or an administrator account.
+
+---
+
+## Claude Code
+
+Claude Code can install opentradingagents as a plugin. The slash commands and the
+`claude plugin …` CLI do the same thing; use whichever your surface offers. If your machine
+has no `claude` binary and no in-app plugins UI (for example the desktop app on some
+setups), use the [hand-edited settings](#claude-code-by-hand-editing-settingsjson) route.
+
+> **An install is not "done" when the command returns.** Plugins load only when a
+> conversation **starts**, so the plugin's files and skills appear in the *next* conversation,
+> not the one you ran the command in. See [Is it installed?](#claude-code-is-it-installed)
+> before you believe it worked.
+
+### Claude Code in a terminal
+
+**Slash commands (inside a Claude Code session):**
+
+```
+/plugin marketplace add FortellFi/opentradingagents
+/plugin install opentradingagents@opentradingagents
+```
+
+Then either run `/reload-plugins` or start a new conversation, and run the
+[check](#claude-code-is-it-installed).
+
+**`claude` CLI (from your shell, for scripts or `claude -p` where `/plugin` is unavailable):**
+
+```bash
+claude plugin marketplace add FortellFi/opentradingagents
+claude plugin install opentradingagents@opentradingagents
+```
+
+`claude plugin install` defaults to **user scope**. Add `--scope project` to enable it only
+for the current project instead.
+
+### Claude Code in the desktop app
+
+The desktop app has no `claude` binary. Use the in-app plugins UI, or the
+[hand-edited settings](#claude-code-by-hand-editing-settingsjson) route below.
+
+1. In a Code session, click the **`+`** button next to the prompt box, then **Add plugins**
+   (also reachable as **Plugins → Browse plugins** / **Manage plugins**).
+2. Add the marketplace `FortellFi/opentradingagents`, then install the
+   `opentradingagents` plugin and choose a scope.
+3. Start a new conversation and run the [check](#claude-code-is-it-installed).
+
+### Claude Code in an IDE extension
+
+- **VS Code** — type `/plugins` (plural) in the prompt box to open **Manage plugins**, then
+  use the **Marketplaces** and **Plugins** tabs to add `FortellFi/opentradingagents` and
+  install `opentradingagents`.
+- **JetBrains** — the extension runs Claude Code in the IDE's integrated terminal, so use the
+  [terminal slash commands](#claude-code-in-a-terminal) there.
+
+The terminal, the desktop app's local sessions, and the VS Code extension share the same
+settings files and plugin cache, so a user-scope install in one is available in the others.
+(Cloud sessions on claude.ai/code do **not** load plugins installed on your computer.)
+
+### Claude Code by hand-editing settings.json
+
+Use this when there is no `claude` binary and no plugins UI. You edit two keys in your user
+`settings.json`.
+
+**The file to edit, per OS:**
+
+| OS | User settings.json |
+|----|--------------------|
+| macOS | `~/.claude/settings.json` |
+| Linux | `~/.claude/settings.json` |
+| Windows | `%USERPROFILE%\.claude\settings.json` |
+
+**Back up the file first.** If it does not exist yet, create it with the content below.
+
+- macOS / Linux: `cp ~/.claude/settings.json ~/.claude/settings.json.bak`
+- Windows (PowerShell): `Copy-Item $env:USERPROFILE\.claude\settings.json $env:USERPROFILE\.claude\settings.json.bak`
+
+Add these two keys. The `extraKnownMarketplaces` shape below is the documented **git source**
+form, with this repository's URL filled in:
+
+```json
+{
+  "extraKnownMarketplaces": {
+    "opentradingagents": {
+      "source": {
+        "source": "git",
+        "url": "https://github.com/FortellFi/opentradingagents.git",
+        "ref": "main"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "opentradingagents@opentradingagents": true
+  }
+}
+```
+
+**If `settings.json` already has other settings**, do not replace the file. Merge: add the
+`opentradingagents` entry inside any existing `extraKnownMarketplaces` object, and add the
+`"opentradingagents@opentradingagents": true` line inside any existing `enabledPlugins`
+object, leaving every other marketplace and plugin untouched. Keep the JSON valid (commas
+between entries, no trailing comma). Start a new conversation and run the
+[check](#claude-code-is-it-installed).
+
+### Claude Code: already installed, or updating
+
+An install is keyed by the plugin's version in its manifest, so bumping your copy to the
+latest `main` is an **update**, not a reinstall.
+
+- **Slash commands:** `/plugin marketplace update opentradingagents` (refreshes the
+  marketplace and the plugin), then `/reload-plugins` or a new conversation. You can also use
+  the **Installed** tab's **Update now** in the `/plugin` panel.
+- **CLI:** `claude plugin update opentradingagents@opentradingagents`
+
+The current version number is shown from **0.2.0** onward by `opentradingagents --version`
+(run it with `python3 bin/opentradingagents --version` from a clone, or `opentradingagents
+--version` after `pip install -e .`). The plugin cache folder is named by version
+(see below), so you can read the installed version from its path too.
+
+### Claude Code: uninstall (clean undo)
+
+Two things to remove: the **settings entries** and the **cached files**.
+
+1. **Settings entries.**
+   - Slash command: `/plugin uninstall` (opens the panel; disable/remove the plugin there),
+     and `/plugin marketplace remove opentradingagents` to drop the marketplace.
+   - CLI: `claude plugin uninstall opentradingagents@opentradingagents` then
+     `claude plugin marketplace remove opentradingagents`.
+   - By hand: delete the `"opentradingagents@opentradingagents"` line from `enabledPlugins`
+     and the `"opentradingagents"` entry from `extraKnownMarketplaces` in your
+     `settings.json` (restore your `.bak` if you prefer). Removing a marketplace can also
+     uninstall the plugins you installed from it.
+2. **Cache.** Delete the plugin's cache folder:
+   - macOS / Linux: `rm -rf ~/.claude/plugins/cache/opentradingagents`
+   - Windows (PowerShell): `Remove-Item -Recurse -Force $env:USERPROFILE\.claude\plugins\cache\opentradingagents`
+
+The plugin cache root is `~/.claude/plugins` (installed versions live under
+`cache/<marketplace>/<plugin>/<version>/`, i.e.
+`~/.claude/plugins/cache/opentradingagents/opentradingagents/<version>/`). The
+`%USERPROFILE%\.claude\plugins` path on Windows follows the documented rule that `~/.claude`
+means `%USERPROFILE%\.claude` on Windows; an explicit Windows cache path is not spelled out
+in the docs.
+
+### Claude Code: Is it installed?
+
+Plugins load **only when a conversation starts**, so a freshly installed plugin shows up in
+the **next** conversation, not the one you ran the command in. A missing plugin folder right
+after install is expected, not a failure.
+
+1. **Start a brand-new conversation.**
+2. Ask: **"what can opentradingagents do?"**
+3. You should see it describe its skills — watching and backtesting strategies, the
+   dashboard, writing and porting strategies, and trading on an exchange. If it does, the
+   install is done.
+4. From **0.2.0** onward you can also confirm the version: ask it to run
+   `opentradingagents --version` (or run `python3 bin/opentradingagents --version` yourself
+   from a clone).
+
+**If the skills do not appear**, check, in order:
+- `settings.json` has **both** entries — `opentradingagents` under `extraKnownMarketplaces`
+  **and** `"opentradingagents@opentradingagents": true` under `enabledPlugins`;
+- the cache folder exists:
+  `~/.claude/plugins/cache/opentradingagents/opentradingagents/`
+  (`%USERPROFILE%\.claude\plugins\cache\...` on Windows).
+
+### Claude Code: troubleshooting
+
+- **The plugin folder is missing right after install.** Expected. The files arrive when a
+  new conversation starts. Start one, then check the cache folder.
+- **The skills still don't appear in a new conversation.** Confirm both settings entries
+  exist (above), run `/reload-plugins`, and start another new conversation. Check the cache
+  folder is present and non-empty.
+- **An old version seems cached.** Update (above), then delete any stale version folder under
+  `~/.claude/plugins/cache/opentradingagents/opentradingagents/` and start a new conversation
+  so the current version is fetched. Confirm with `opentradingagents --version` (0.2.0+).
+
+---
+
+## OpenAI Codex
+
+Codex reads [`AGENTS.md`](AGENTS.md) from the repository automatically, so **no extra file is
+needed** — this repo already ships one at its root. There is no plugin to install.
+
+1. **Clone and open the repo:**
+   ```bash
+   git clone https://github.com/FortellFi/opentradingagents.git
+   cd opentradingagents
+   codex
+   ```
+   (Install Codex with `npm install -g @openai/codex` or `brew install --cask codex`; Windows
+   has its own installer. In the VS Code / Cursor / Windsurf Codex extension, open the Codex
+   sidebar in the cloned folder instead of running `codex`.)
+2. **Run the CLI** when Codex needs it: `python3 bin/opentradingagents list` (Windows:
+   `py bin\opentradingagents list`). No install required.
+3. **Is it working?** Ask Codex **"read AGENTS.md and tell me what opentradingagents can
+   do"**. Codex reads `AGENTS.md` files before doing any work; a correct answer naming the
+   skills and the CLI means it picked the file up. Codex has no dedicated "show my
+   instructions" command as of 2026-12-16, so confirm by its answer.
+4. **Remove it:** delete the cloned folder. (Codex has no global entry to clean up unless you
+   created `~/.codex/AGENTS.md` yourself.)
+
+Codex discovers `AGENTS.md` at the project root and in directories on the path to the file it
+is working on, and also reads a global `~/.codex/AGENTS.md` if you have one. Per-OS, only the
+Python command differs (`python3` vs `py`).
+
+---
+
+## Cursor
+
+Cursor reads an `AGENTS.md` at the project root automatically ("Create an AGENTS.md file in
+your project root. … Cursor picks it up automatically"), and it reads `CLAUDE.md` the same
+way. This repo ships both, so **no extra file is needed**.
+
+1. **Clone and open the folder in Cursor:**
+   ```bash
+   git clone https://github.com/FortellFi/opentradingagents.git
+   ```
+   Then **File → Open Folder** on the cloned `opentradingagents` directory.
+2. **Run the CLI** from Cursor's integrated terminal: `python3 bin/opentradingagents list`
+   (Windows: `py bin\opentradingagents list`).
+3. **Is it working?** In Agent/Chat, ask **"what can opentradingagents do?"**. Rules and
+   `AGENTS.md` apply to Agent (Chat) only — not Tab completion or Inline Edit — so check
+   there. A reply that names the skills and CLI means it was read.
+4. **Remove it:** delete the cloned folder. If you later add project rules under
+   `.cursor/rules/*.mdc`, remove those too.
+
+Per-OS, only the Python command differs. (Cursor's docs at `cursor.com/docs/context/rules`
+currently redirect to a Grok-branded docs mirror; the AGENTS.md wording above is quoted from
+the official Cursor docs as surfaced on 2026-12-16.)
+
+---
+
+## Gemini CLI
+
+Gemini CLI loads a **`GEMINI.md`** context file by default; it does **not** read `AGENTS.md`
+unless you configure it to. This repo ships a short `GEMINI.md` at the root that points the
+CLI to [`AGENTS.md`](AGENTS.md), so it works out of the box.
+
+1. **Clone and start:**
+   ```bash
+   git clone https://github.com/FortellFi/opentradingagents.git
+   cd opentradingagents
+   gemini
+   ```
+   (Install with `npm install -g @google/gemini-cli`, `npx @google/gemini-cli`, or
+   `brew install gemini-cli`.)
+2. **Run the CLI:** `python3 bin/opentradingagents list` (Windows: `py bin\opentradingagents
+   list`).
+3. **Is it working?** Run **`/memory show`** inside Gemini CLI to see the concatenated context
+   it loaded (and `/memory list` for the file paths); the CLI footer also shows the number of
+   loaded context files. The `GEMINI.md` content, which points at `AGENTS.md`, should be
+   there.
+4. **Remove it:** delete the cloned folder, or delete `GEMINI.md` and run `/memory refresh`
+   (some builds name it `/memory reload`).
+
+Instead of the `GEMINI.md` pointer you can set `context.fileName` in your Gemini settings to
+include `AGENTS.md` (e.g. `{ "context": { "fileName": ["AGENTS.md", "GEMINI.md"] } }`).
+
+> **Note (checked 2026-12-16):** Gemini CLI's own README states it moved to "Enterprise Code
+> Assist only", and that free and Google AI Pro/Ultra access moved to **Antigravity CLI**
+> (`agy`) on 2026-06-18. If you are on a free or Pro account, use Antigravity CLI; it reads
+> the same repository the same way.
+
+---
+
+## GitHub Copilot (VS Code)
+
+GitHub Copilot's documented repository-instructions file is
+**`.github/copilot-instructions.md`**. This repo ships a short one that points Copilot to
+[`AGENTS.md`](AGENTS.md), so Copilot Chat picks the project up with no setup. (Copilot can
+also read an `AGENTS.md` at the workspace root directly; the pointer avoids depending on that
+newer, setting-gated behaviour.)
+
+1. **Clone and open the folder in VS Code:**
+   ```bash
+   git clone https://github.com/FortellFi/opentradingagents.git
+   ```
+   **File → Open Folder** on the cloned directory.
+2. **Run the CLI** from the VS Code terminal: `python3 bin/opentradingagents list` (Windows:
+   `py bin\opentradingagents list`).
+3. **Is it working?** Ask a question in Copilot Chat, then open the response's **References**
+   list — the `.github/copilot-instructions.md` file is listed there when it was used.
+   (Custom instructions are not shown in the chat body; the References list is the check.)
+4. **Remove it:** delete the cloned folder, or turn custom instructions off in VS Code
+   **Settings** (search "instruction file", clear **Code Generation: Use Instruction Files**).
+   A per-user file at `~/.copilot/copilot-instructions.md` applies across projects if you ever
+   add one.
+
+Per-OS, only the Python command differs; the instruction file path is the same on all three.
+
+---
+
+## Windsurf
+
+Windsurf reads an `AGENTS.md` at the project root as an always-on rule, and still imports the
+legacy `.windsurf/rules/*.md` files. This repo ships `AGENTS.md`, so **no extra file is
+needed**.
+
+1. **Clone and open the folder in Windsurf** (File → Open Folder):
+   ```bash
+   git clone https://github.com/FortellFi/opentradingagents.git
+   ```
+2. **Run the CLI** from Windsurf's terminal: `python3 bin/opentradingagents list` (Windows:
+   `py bin\opentradingagents list`).
+3. **Is it working?** Ask Cascade **"what can opentradingagents do?"**. Open the agent's
+   **Customize → Rules** tab, which lists what the agent has loaded; `AGENTS.md` should be
+   there. A reply naming the skills and CLI confirms it.
+4. **Remove it:** delete the cloned folder.
+
+> **Note (checked 2026-12-16):** `docs.windsurf.com` currently redirects to `docs.devin.ai`
+> (the successor Devin Desktop docs), where the project-rules directory is named
+> `.devin/rules/*.md`; the legacy `.windsurf/rules/*.md`, `.windsurf/global_rules.md`,
+> `.windsurfrules` and `AGENTS.md` files are stated to still load. A dedicated
+> disable/remove toggle for rules is not documented on that page.
+
+---
+
+## Any other agent or LLM
+
+Anything that can read files in a repo and run a shell command can use opentradingagents.
+
+1. **Clone the repo:**
+   ```bash
+   git clone https://github.com/FortellFi/opentradingagents.git
+   cd opentradingagents
+   ```
+2. **Point the agent at the guide:** tell it to read [`AGENTS.md`](AGENTS.md) (it names the
+   skills in `skills/` to read before acting) and the matching `skills/*/SKILL.md`.
+3. **Run the CLI with no install:**
+   ```bash
+   python3 bin/opentradingagents list      # macOS / Linux
+   py bin\opentradingagents list           # Windows
+   ```
+   The dashboard runs with `python3 bin/opentradingagents dashboard`. No `pip install` is
+   required; Python 3.9+ and the standard library (plus PyYAML in the core) are enough.
+4. **Is it working?** The agent can answer "what can opentradingagents do?" from `AGENTS.md`,
+   and `python3 bin/opentradingagents list` runs without error.
+5. **Remove it:** delete the cloned folder.
+
+---
+
+## Documentation sources
+
+Checked 2026-12-16.
+
+**Claude Code (plugins, marketplaces, settings):**
+- <https://code.claude.com/docs/en/plugins>
+- <https://code.claude.com/docs/en/plugin-marketplaces>
+- <https://code.claude.com/docs/en/plugins/install.md>
+- <https://code.claude.com/docs/en/plugins/loading.md>
+- <https://code.claude.com/docs/en/plugins/marketplace-reference.md>
+- <https://code.claude.com/docs/en/settings>
+
+**OpenAI Codex:**
+- <https://learn.chatgpt.com/codex/agent-configuration/agents-md> (AGENTS.md discovery)
+- <https://learn.chatgpt.com/docs/codex/cli> (running Codex, `/init`)
+- <https://learn.chatgpt.com/docs/codex/ide> (IDE extension)
+- <https://github.com/openai/codex> (install)
+
+**Cursor:**
+- <https://cursor.com/docs/context/rules> (AGENTS.md at project root; `.cursor/rules/*.mdc`)
+
+**Gemini CLI:**
+- <https://geminicli.com/docs/cli/gemini-md> (GEMINI.md, `context.fileName`)
+- <https://geminicli.com/docs/reference/commands/> (`/memory` commands)
+- <https://github.com/google-gemini/gemini-cli> (install; Antigravity CLI note)
+
+**GitHub Copilot (VS Code):**
+- <https://docs.github.com/en/copilot/how-tos/copilot-in-your-ide/customize-copilot/configure-custom-instructions/add-repository-instructions-in-your-ide> (`.github/copilot-instructions.md`, References check)
+- <https://code.visualstudio.com/docs/agent-customization/custom-instructions> (AGENTS.md / instruction files)
+
+**Windsurf:**
+- <https://docs.windsurf.com/windsurf/cascade/memories> (redirects to `docs.devin.ai`; AGENTS.md + legacy `.windsurf/rules` as always-on rules)
+
+### Not documented (as of 2026-12-16)
+
+- An explicit **Windows path for the Claude Code plugin cache**. The docs give the cache root
+  as `~/.claude/plugins` and state that `~/.claude` means `%USERPROFILE%\.claude` on Windows;
+  the Windows cache path here follows from that, not from a literal example.
+- A verbatim `extraKnownMarketplaces` example using a **`github`** source. The only verbatim
+  settings example is the **`git`** source form used above; it is documented and works for a
+  GitHub repo via its `.git` URL.
+- Whether the **Codex IDE extension** reads the same `AGENTS.md` as the Codex CLI, and any
+  Codex command that lists active instruction files.
+- Whether `AGENTS.md` is read in specific **Copilot chat modes**, and the exact VS Code
+  setting key that governs native `AGENTS.md` discovery (the documented, setting-free path is
+  `.github/copilot-instructions.md`).
+- A documented **disable/remove toggle for Windsurf rules** (remove the file instead).
+- **Cursor** docs host: `cursor.com/docs/context/rules` currently 308-redirects to a
+  Grok-branded docs mirror; the quoted wording is the official Cursor content as surfaced on
+  this date.
