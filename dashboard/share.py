@@ -1,0 +1,369 @@
+"""Turn a backtest run or a paper track into a short, shareable Markdown report.
+
+The point of ``opentradingagents share`` is that a result -- above all a *failed* one -- is
+worth more to the next trader than it is sitting on one machine. This module builds the
+report and a pre-filled GitHub "new issue" URL for it. It never submits anything: the whole
+report is printed for the person to read, and opening the URL is their decision.
+
+**What a report never carries.** API keys, connection names, venue account ids, wallet
+addresses, balances, account sizes, dollar profit or loss, and any file path inside the
+user's home. The structured fields are built only from numbers (returns, drawdown, trade
+counts) that carry none of that, and every piece of free text -- the trader's note and the
+"what was tried" lines -- is passed through :func:`redact` before it reaches the report or
+the URL. :func:`redact` also takes a list of the user's own connection names and account
+ids and scrubs them literally, so a note that happens to mention one is still clean.
+
+**The offer memory.** The agent offers to share once at the right moment; a "no" is
+remembered per result in ``~/.opentradingagents/share.json`` (see :mod:`dashboard.state`),
+and the whole offer can be switched off. ``share_key`` names a result so a decline sticks to
+exactly that run or track.
+"""
+import re
+import time
+import urllib.parse
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Dict, Iterable, List, Optional
+
+from . import backtest, paper, spec, state
+
+#: The upstream repository reports are shared to.
+REPO = "FortellFi/opentradingagents"
+LABEL = "strategy-result"
+#: GitHub truncates very long issue URLs and some browsers refuse them. Past this many
+#: characters we put a short body in the URL and keep the full report for --copy / --out.
+MAX_URL = 8000
+
+_HOME = str(Path.home())
+
+
+# ---------------------------------------------------------------- redaction
+
+def redact(text: Optional[str], secrets: Iterable[str] = ()) -> str:
+    """Strip anything a shared report must never carry from a piece of free text.
+
+    ``secrets`` are literal strings -- the user's own connection names and account ids -- to
+    remove by exact match, because those are arbitrary and no pattern can catch them. The
+    regex passes then take out file paths inside the home directory, e-mail addresses, EVM
+    and base58 wallet addresses, API-key-like tokens, long account-number-like digit runs
+    and dollar amounts (balances, account sizes, P/L)."""
+    if not text:
+        return ""
+    out = str(text)
+    for s in secrets:
+        s = str(s).strip()
+        if len(s) >= 3:
+            out = re.sub(re.escape(s), "<redacted>", out, flags=re.IGNORECASE)
+    # file paths inside the user's home
+    out = out.replace(_HOME, "~")
+    out = re.sub(r"/(?:Users|home)/[^/\s]+", "~", out)
+    out = re.sub(r"~?/?\.opentradingagents[^\s)]*", "<redacted path>", out)
+    # e-mail, then wallet addresses, then key-like tokens
+    out = re.sub(r"\b[\w.+-]+@[\w-]+\.[\w.]+\b", "<redacted email>", out)
+    out = re.sub(r"\b0x[a-fA-F0-9]{40}\b", "<redacted address>", out)
+    out = re.sub(r"\b[1-9A-HJ-NP-Za-km-z]{32,44}\b", "<redacted address>", out)
+    # a 20+ char run with both a letter and a digit is a key/secret, not prose
+    out = re.sub(r"\b(?=[A-Za-z0-9_\-]*\d)(?=[A-Za-z0-9_\-]*[A-Za-z])[A-Za-z0-9_\-]{20,}\b",
+                 "<redacted secret>", out)
+    # account-number-like digit runs, then dollar amounts
+    out = re.sub(r"\b\d{9,}\b", "<redacted>", out)
+    out = re.sub(r"\$\s?-?\d[\d,]*(?:\.\d+)?", "$<redacted>", out)
+    return out
+
+
+#: The identity fields a connection stores that must never reach a shared report: the
+#: connection's own name, the account label/size/id the connect check saved, the floor
+#: baseline, the chosen dex, and any wallet address an adapter keeps. The venue/exchange
+#: name is deliberately NOT here -- that is the "data source" the report is meant to show.
+_SECRET_KEYS = ("account_label", "capital_usd", "account_id", "baseline_equity", "dex",
+                "wallet", "wallet_address", "address", "venue_account_id", "subaccount",
+                "login", "account", "label")
+
+
+def _secrets_from_env(cfg: Dict) -> List[str]:
+    """Every string a shared report must scrub by exact match: the user's connection names
+    and the identity fields saved on each connection (account label, size, id, baseline,
+    dex, wallet). Labels like ``"Eval $100 · #9XYV"`` are also split into their id-like
+    tokens, so ``#9XYV`` is caught on its own even when the whole label is not quoted.
+
+    Defensive: a venue that cannot be read must never stop a report, so any failure here
+    just yields what was gathered so far."""
+    found: List[str] = []
+    try:
+        from . import trader
+        conns = trader.Trader(cfg).connections()
+        for name, c in (conns or {}).items():
+            found.append(name)                       # the connection name itself is private
+            for k in _SECRET_KEYS:
+                v = (c or {}).get(k)
+                if v not in (None, ""):
+                    found.append(str(v))
+    except Exception:  # noqa: BLE001 - redaction is a safety net, never a dependency
+        pass
+    return _expand_secret_tokens(found)
+
+
+def _expand_secret_tokens(found: Iterable[str]) -> List[str]:
+    """Keep each whole value, and add the id-like tokens inside it: a piece is id-like when
+    it carries a digit (``$100``, ``#9XYV``, ``9XYV``), so a plain word in a label (``Eval``)
+    is not redacted everywhere it happens to appear. De-duplicated, case-insensitively, and
+    only strings of 3+ characters, which is the shortest :func:`redact` will act on."""
+    out: List[str] = []
+    seen = set()
+
+    def add(s: str) -> None:
+        s = str(s).strip()
+        if len(s) >= 3 and s.lower() not in seen:
+            seen.add(s.lower())
+            out.append(s)
+
+    for value in found:
+        value = str(value).strip()
+        if not value:
+            continue
+        add(value)
+        for tok in re.split(r"[\s·•|,/]+", value):
+            tok = tok.strip()
+            if tok and any(ch.isdigit() for ch in tok):
+                add(tok)
+                stripped = tok.strip("#$*-•·")      # the id without its marker
+                if stripped != tok:
+                    add(stripped)
+    return out
+
+
+# ---------------------------------------------------------------- offer memory
+
+def share_key(strategy: str, symbol: Optional[str], run: Optional[int], is_paper: bool) -> str:
+    """A stable name for one result, so a remembered "no" sticks to exactly it."""
+    sym = (symbol or "").upper()
+    what = "paper" if is_paper else (f"run{run}" if run else "backtest")
+    return f"{strategy}:{sym}:{what}"
+
+
+# ---------------------------------------------------------------- field gathering
+
+def _dt(ms: Optional[int]) -> str:
+    if not ms:
+        return "?"
+    return datetime.fromtimestamp(ms / 1000, tz=timezone.utc).strftime("%Y-%m-%d")
+
+
+def _run_fields(s: spec.Strategy, run: dict, cfg: Dict, secrets: List[str]) -> Dict:
+    m = run.get("metrics") or {}
+    oos = run.get("out_of_sample") or {}
+    verdict = run.get("verdict")
+    says = run.get("says") or []
+    if verdict == "pass":
+        result = "Passed - cleared every pass rule."
+    elif verdict == "fail":
+        result = "Failed - " + " ".join(says)
+    else:
+        result = "Not scored against pass rules."
+    tried = _tried(s.name, upto=run.get("n"), secrets=secrets)
+    return {
+        "result": result,
+        "stage": "Backtest",
+        "built_from": s.built_from,
+        "market": ", ".join(run.get("symbols") or []),
+        "timeframe": run.get("timeframe") or s.timeframe,
+        "data_source": run.get("data_source") or "?",
+        "params": run.get("params") or {},
+        "period": f"{_dt(run.get('from_ts'))} to {_dt(run.get('to_ts'))}",
+        "trades": m.get("trades"),
+        "costs": run.get("costs") or {},
+        "performance": {
+            "return_pct": m.get("return_pct"), "max_drawdown_pct": m.get("max_drawdown_pct"),
+            "sharpe": m.get("sharpe"), "profit_factor": m.get("profit_factor"),
+            "win_rate": m.get("win_rate"),
+        },
+        "recent": {"return_pct": oos.get("return_pct"), "trades": oos.get("trades")},
+        "tried": tried,
+        "version": s.version,
+    }
+
+
+def _paper_fields(s: spec.Strategy, t: dict, cfg: Dict, secrets: List[str]) -> Dict:
+    m = t.get("metrics") or {}
+    r = paper.readiness(t, cfg)
+    return {
+        "result": r.get("says", ""),
+        "stage": "Paper",
+        "built_from": s.built_from,
+        "market": t.get("symbol") or "",
+        "timeframe": t.get("timeframe") or s.timeframe,
+        "data_source": s.data or cfg["data"]["source"],
+        "params": s.params,
+        "period": f"{_dt(t.get('from_ts'))} to {_dt(int(time.time() * 1000))}",
+        "trades": t.get("trades"),
+        "costs": {"fee_bps": t.get("fee_bps"), "slippage_bps": t.get("slippage_bps")},
+        "performance": {
+            "return_pct": m.get("return_pct"), "max_drawdown_pct": m.get("max_drawdown_pct"),
+            "sharpe": m.get("sharpe"), "profit_factor": m.get("profit_factor"),
+            "win_rate": m.get("win_rate"),
+        },
+        # A paper track is scored over its whole run (no held-out tail), so there is no
+        # separate untuned period to report.
+        "recent": None,
+        "tried": _tried(s.name, upto=None, secrets=secrets),
+        "version": s.version,
+    }
+
+
+def _tried(strategy: str, upto: Optional[int], secrets: Iterable[str]) -> List[Dict]:
+    """What earlier runs changed and how they came out -- the lead another trader actually
+    wants. Free-text ``changed`` lines are redacted."""
+    out = []
+    for r in state.read_runs(strategy):
+        if upto is not None and r.get("n", 0) >= upto:
+            continue
+        changed = [redact(c, secrets) for c in (r.get("changed_from_previous") or [])]
+        if not changed and not r.get("verdict"):
+            continue
+        out.append({"n": r.get("n"), "changed": changed, "verdict": r.get("verdict"),
+                    "says": [redact(x, secrets) for x in (r.get("says") or [])]})
+    return out
+
+
+# ---------------------------------------------------------------- rendering
+
+def _fmt_pct(v) -> str:
+    return "n/a" if v is None else f"{v}%"
+
+
+def _fmt_num(v) -> str:
+    return "n/a" if v is None else f"{v}"
+
+
+def _fmt_rate(v) -> str:
+    return "n/a" if v is None else f"{round(v * 100, 1)}%"
+
+
+def render(f: Dict, strategy: str, note: str, version: str, secrets: Iterable[str] = ()) -> str:
+    def red(x):
+        return redact(x, secrets)
+
+    perf = f["performance"]
+    costs = f["costs"]
+    params = ", ".join(f"{k}: {v}" for k, v in (f["params"] or {}).items()) or "(defaults)"
+    built = ", ".join(red(b) for b in f["built_from"]) if f.get("built_from") else "(not stated)"
+    lines = [
+        f"## Strategy result: {red(strategy)}",
+        "",
+        f"- **Result:** {red(f['result'])}",
+        f"- **Stage:** {f['stage']}",
+        f"- **Built from:** {built}",
+        f"- **Market / timeframe / data source:** {red(f['market']) or '?'} / "
+        f"{red(f['timeframe'])} / {red(f['data_source'])}",
+        f"- **Settings:** {red(params)}",
+        f"- **Period and trades:** {f['period']}, {_fmt_num(f['trades'])} trades",
+        f"- **Costs (per side):** fee {_fmt_num(costs.get('fee_bps'))} bps, "
+        f"slippage {_fmt_num(costs.get('slippage_bps'))} bps",
+        "",
+        "**Performance**",
+        "",
+        f"| Return | Worst drawdown | Sharpe | Profit factor | Win rate |",
+        f"|---|---|---|---|---|",
+        f"| {_fmt_pct(perf['return_pct'])} | {_fmt_pct(perf['max_drawdown_pct'])} | "
+        f"{_fmt_num(perf['sharpe'])} | {_fmt_num(perf['profit_factor'])} | "
+        f"{_fmt_rate(perf['win_rate'])} |",
+        "",
+    ]
+    if f.get("recent"):
+        rc = f["recent"]
+        lines += [f"**Most recent 30% (untuned period):** {_fmt_pct(rc['return_pct'])} over "
+                  f"{_fmt_num(rc['trades'])} trades", ""]
+    else:
+        lines += ["**Most recent 30% (untuned period):** n/a for a paper track", ""]
+    lines.append("**What was tried**")
+    lines.append("")
+    if f["tried"]:
+        for t in f["tried"]:
+            change = "; ".join(t["changed"]) if t["changed"] else "first run"
+            verdict = (t.get("verdict") or "").upper()
+            tail = f" -> {verdict}" if verdict else ""
+            lines.append(f"- Run {t['n']}: {change}{tail}")
+    else:
+        lines.append("- (nothing earlier on record)")
+    lines += [
+        "",
+        "**Why it failed / passed, in the trader's view**",
+        "",
+        red(note) if note else "_(not filled in)_",
+        "",
+        f"_Plugin version {version}. Shared with `opentradingagents share`; numbers are "
+        f"hypothetical backtest/paper results, not a promise._",
+    ]
+    return "\n".join(lines)
+
+
+def _short_result(f: Dict) -> str:
+    r = f["result"]
+    if r.lower().startswith("passed"):
+        return "Passed"
+    if r.lower().startswith("failed"):
+        return "Failed"
+    return f["stage"]
+
+
+def issue_url(title: str, body: str) -> str:
+    """A pre-filled GitHub new-issue URL carrying the report in ``body`` and the
+    ``strategy-result`` label. Percent-encoded; never opened or submitted here."""
+    params = [("title", title), ("labels", LABEL), ("body", body)]
+    return (f"https://github.com/{REPO}/issues/new?"
+            + urllib.parse.urlencode(params, quote_via=urllib.parse.quote))
+
+
+# ---------------------------------------------------------------- top level
+
+def build(strategy: str, cfg: Dict, symbol: Optional[str] = None, run: Optional[int] = None,
+          is_paper: bool = False, note: str = "", version: Optional[str] = None) -> Dict:
+    """Assemble the whole thing: the report, its title, the (possibly truncated) URL and the
+    gathered fields. Raises ValueError with a plain message when the result does not exist."""
+    s = spec.get(strategy)
+    version = version or s.version
+    from . import __version__ as plugin_version
+    # Gathered once and threaded through every field and the URL, so no free-text or
+    # user-derived value reaches the report without passing the same scrub.
+    secrets = _secrets_from_env(cfg)
+    if is_paper:
+        sym = symbol or (s.markets[0] if s.markets else None)
+        if not sym:
+            raise ValueError(f"{strategy} lists no market; pass --symbol")
+        t = paper.track(strategy, sym, cfg)
+        f = _paper_fields(s, t, cfg, secrets)
+        key = share_key(strategy, sym, None, True)
+    else:
+        runs = state.read_runs(strategy)
+        if not runs:
+            raise ValueError(f"no backtest on record for {strategy}. Run `backtest {strategy}` first, "
+                             f"or pass --paper to share a forward test.")
+        if run is not None:
+            chosen = next((r for r in runs if r.get("n") == run), None)
+            if chosen is None:
+                raise ValueError(f"{strategy} has no run {run}. It has runs "
+                                 f"{', '.join(str(r.get('n')) for r in runs)}.")
+        else:
+            chosen = max(runs, key=lambda r: r.get("n", 0))
+        if symbol:
+            syms = [x.upper() for x in (chosen.get("symbols") or [])]
+            if syms and symbol.upper() not in syms:
+                raise ValueError(f"run {chosen.get('n')} of {strategy} was on {', '.join(syms)}, "
+                                 f"not {symbol.upper()}.")
+        f = _run_fields(s, chosen, cfg, secrets)
+        key = share_key(strategy, symbol or (f["market"].split(", ")[0] if f["market"] else None),
+                        chosen.get("n"), False)
+    report = render(f, strategy, note, plugin_version, secrets)
+    title = redact(f"Strategy result: {strategy} ({f['market'] or '?'} {f['timeframe']}) "
+                   f"- {_short_result(f)}", secrets)
+    url = issue_url(title, report)
+    truncated = False
+    if len(url) > MAX_URL:
+        truncated = True
+        short = ("\n".join(report.splitlines()[:12])
+                 + "\n\n_...report truncated for the URL. The whole report is printed above; "
+                   "use --copy or --out to keep all of it._")
+        url = issue_url(title, short)
+    return {"strategy": strategy, "key": key, "title": title, "label": LABEL,
+            "report": report, "url": url, "url_truncated": truncated, "fields": f,
+            "warnings": s.warnings}

@@ -364,6 +364,51 @@ Fees and slippage are off unless `--fee-bps` / `--slippage-bps` (or `execution` 
 set them; the result's `costs` says which, and with them off real results would be lower.
 Never present them as a promise.
 
+## Share a result — including the ones that failed
+
+A failed result is worth more to the next trader than it is sitting on one machine. `$CLI
+share` turns a backtest run or a paper track into a short report and a pre-filled GitHub
+issue link.
+
+```
+$CLI share <strategy> --symbol BTCUSDT                 # the latest backtest run
+$CLI share <strategy> --symbol BTCUSDT --run 2         # a specific run
+$CLI share <strategy> --symbol BTCUSDT --paper         # the forward test instead
+$CLI share <strategy> --symbol BTCUSDT --note "why, in your words"
+```
+
+It prints the **whole report** first. Show the user all of it, then give them the link and
+tell them they press Submit — **nothing is sent automatically, ever.** The report never
+carries keys, connection names, account or wallet details, balances, or dollar profit and
+loss; free text is stripped of them for you. If the user wants it opened, pass `--open`
+(opens the pre-filled page; they still submit). `--copy` copies the report, `--out <file>`
+writes it.
+
+### Offer once, remember a no
+
+Offer to share **once, in one sentence**, at exactly these moments — not any other time:
+
+- a backtest just passed or failed the user's rules,
+- a paper run finally has enough days and trades to judge,
+- the user discards a strategy.
+
+> "This one failed on profit factor. Want to share the result so others can learn from it?"
+
+**Check before you offer**, so you never ask twice:
+
+```
+$CLI share <strategy> --symbol BTCUSDT --should-offer   # prints offer: true/false
+```
+
+If they say no, remember it and move on:
+
+```
+$CLI share <strategy> --symbol BTCUSDT --decline        # remembers a no for this result
+$CLI share --never-ask                                   # turn the offer off everywhere
+```
+
+A "no" sticks to that one result. Do not offer again for it, and never nag.
+
 ## Trading the signals
 
 Signals are information only until the user connects a broker. If they want to trade,
