@@ -83,7 +83,10 @@ def test_secret_scan_lets_benign_hashes_and_public_keys_through(tmp_path):
     assert errors == [], errors
     # a labelled high-entropy value, on the other hand, must fail
     bad = tmp_path / "bad.py"
-    bad.write_text('api_secret = "4c1f8a2b9d3e7f0a1b2c3d4e5f60718293a4b5c6d7e8f9a0b1c2d3e4f5061728"\n')
+    # built at run time so no secret-shaped literal ever sits in the repository (secret scanners
+    # such as GitGuardian flag a literal even when it is an obvious test value)
+    fake = "".join("0123456789abcdef"[(i * 7 + 3) % 16] for i in range(64))
+    bad.write_text(f'api_secret = "{fake}"\n')
     errors = []
     cc.scan_secrets(errors, tmp_path)
     assert any("possible secret" in e for e in errors), errors
