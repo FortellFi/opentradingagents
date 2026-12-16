@@ -232,6 +232,60 @@ def test_a_private_connection_name_is_redacted_only_as_a_whole_word():
     assert share.redact("alpha alphabet", ["alpha"]) == "<redacted> alphabet"
 
 
+def test_a_numeric_account_id_is_redacted_alone_but_not_inside_other_numbers():
+    # an id field keeps its number as a literal; the size field next to it does not
+    _plant_named_connections(
+        main={"kind": "fortell", "exchange": "fortell", "account_id": "48213",
+              "capital_usd": 100.0},
+        side={"kind": "fortell", "exchange": "fortell", "account_id": "#77120"},
+    )
+    secrets = share._secrets_from_env(state.load_config())
+    assert "48213" in secrets
+    assert "#77120" in secrets and "77120" in secrets   # a one-piece id, with or without its mark
+    assert "100.0" not in secrets and "100" not in secrets
+    out = share.redact("account 48213, then (48213). id=48213 and acct_48213 77120", secrets)
+    assert "48213" not in out and "77120" not in out
+    assert out.count("<redacted>") == 5
+    # never a piece of a longer number, a decimal or a percentage
+    untouched = "dd 148213, r 48213.4%, f 0.48213, n 482130, s 1,48213, 1003, 100.4%"
+    assert share.redact(untouched, secrets) == untouched
+
+
+def test_underscores_and_hyphens_separate_a_short_secret():
+    secrets = ["acct"]
+    for text in ("acct_main", "main_acct", "main-acct", "acct"):
+        assert "acct" not in share.redact(text, secrets), text
+    # but it is still not found inside a longer word
+    assert share.redact("account acctx xacct", secrets) == "account acctx xacct"
+
+
+def _fake_id(n=10):
+    """An 8+ character letters-and-digits id, built at run time (no id literal in source)."""
+    import random
+    import string
+    rng = random.Random(99)
+    body = "".join(rng.choice(string.ascii_uppercase + string.digits) for _ in range(n - 2))
+    return "Q" + body + "7"
+
+
+def test_a_long_letters_and_digits_id_is_redacted_even_inside_another_token():
+    ident = _fake_id()
+    _plant_named_connections(acct={"kind": "fortell", "exchange": "fortell",
+                                   "account_id": ident})
+    secrets = share._secrets_from_env(state.load_config())
+    for text in (f"x{ident}y", f"sub_{ident.lower()}_2", f"{ident}"):
+        out = share.redact(text, secrets)
+        assert ident.lower() not in out.lower(), text
+        assert "<redacted>" in out
+
+
+def test_euro_and_pound_amounts_are_redacted_like_dollars():
+    out = share.redact("sizes €2,500.00, £1,000 and $50; return 100.4%", [])
+    assert "2,500" not in out and "1,000" not in out and "50;" not in out
+    assert "€<redacted>" in out and "£<redacted>" in out and "$<redacted>" in out
+    assert "return 100.4%" in out   # a bare percentage is not money
+
+
 def test_issue_url_is_well_formed_and_percent_encoded(strategy_factory):
     _strategy_with_run(strategy_factory)
     res = share.build("mean-revert-btc", state.load_config(), symbol="BTCUSDT")

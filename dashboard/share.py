@@ -12,10 +12,12 @@ counts) that carry none of that, and every piece of free text -- the trader's no
 "what was tried" lines -- is passed through :func:`redact` before it reaches the report or
 the URL. :func:`redact` also takes a list of the user's own connection names and account
 ids and scrubs them literally, so a note that happens to mention one is still clean. Those
-literals are matched only as whole words, and two kinds are never used as literals at all:
-bare numbers (an account size of ``100`` must not blank ``100`` out of a return, a profit
-factor or a setting) and venue names (a connection called ``binance`` must not blank the
-venue out of the data source the report exists to show).
+literals are matched only where they stand on their own (see :func:`_literal_patterns`),
+and two kinds are never used as literals at all: bare numbers that are amounts (an account
+size of ``100`` must not blank ``100`` out of a return, a profit factor or a setting; money
+amounts have their own pattern) and venue names (a connection called ``binance`` must not
+blank the venue out of the data source the report exists to show). A number that is an
+identifier -- an account id ``48213`` -- is still a literal.
 
 **The offer memory.** The agent offers to share once at the right moment; a "no" is
 remembered per result in ``~/.opentradingagents/share.json`` (see :mod:`dashboard.state`),
@@ -50,11 +52,11 @@ def redact(text: Optional[str], secrets: Iterable[str] = ()) -> str:
 
     ``secrets`` are literal strings -- the user's own connection names and account ids -- to
     remove by exact match, because those are arbitrary and no pattern can catch them. Each is
-    matched case-insensitively and only as a whole word; bare numbers and venue names are
-    skipped (see :func:`_literal_patterns`). The
-    regex passes then take out file paths inside the home directory, e-mail addresses, EVM
-    and base58 wallet addresses, API-key-like tokens, long account-number-like digit runs
-    and dollar amounts (balances, account sizes, P/L)."""
+    matched case-insensitively where it stands on its own, and venue names are skipped (see
+    :func:`_literal_patterns`). The regex passes then take out file paths inside the home
+    directory, e-mail addresses, EVM and base58 wallet addresses, API-key-like tokens, long
+    account-number-like digit runs and $ / EUR / GBP money amounts (balances, account sizes,
+    P/L)."""
     if not text:
         return ""
     out = str(text)
@@ -71,9 +73,9 @@ def redact(text: Optional[str], secrets: Iterable[str] = ()) -> str:
     # a 20+ char run with both a letter and a digit is a key/secret, not prose
     out = re.sub(r"\b(?=[A-Za-z0-9_\-]*\d)(?=[A-Za-z0-9_\-]*[A-Za-z])[A-Za-z0-9_\-]{20,}\b",
                  "<redacted secret>", out)
-    # account-number-like digit runs, then dollar amounts
+    # account-number-like digit runs, then money amounts ($, EUR and GBP signs)
     out = re.sub(r"\b\d{9,}\b", "<redacted>", out)
-    out = re.sub(r"\$\s?-?\d[\d,]*(?:\.\d+)?", "$<redacted>", out)
+    out = re.sub(r"([$\u20ac\u00a3])\s?-?\d[\d,]*(?:\.\d+)?", r"\1<redacted>", out)
     return out
 
 
@@ -84,9 +86,11 @@ _NUMERIC = re.compile(r"[$\u20ac\u00a3]?\s?[+-]?(?:\d[\d,]*)?\.?\d+%?")
 
 
 def _is_numeric(s: str) -> bool:
-    """True for a token that is only a number. Such a token is never redacted literally: the
-    account size ``100`` would otherwise blank every ``100`` in returns, drawdowns, profit
-    factors and settings. Dollar amounts are still caught by :func:`redact`'s own pattern."""
+    """True for a token that is only a number. A number that is an amount (an account size,
+    a baseline, a ``$100`` piece of a label) is never redacted literally: ``100`` would
+    otherwise blank every ``100`` in returns, drawdowns, profit factors and settings. Money
+    amounts are still caught by :func:`redact`'s own pattern. A number that is an identifier
+    is kept, and matched with :data:`_NUM_BEFORE` / :data:`_NUM_AFTER`."""
     return bool(_NUMERIC.fullmatch(str(s).strip()))
 
 
@@ -137,34 +141,76 @@ def _is_venue(s: str, extra: Iterable[str] = ()) -> bool:
     return key in _known_venues() or key in {_venue_key(e) for e in extra if e}
 
 
-def _usable_literal(s: str, venues: Iterable[str] = ()) -> bool:
-    """Whether ``s`` may be redacted literally: 3+ characters, not a bare number, not a
-    venue name."""
+def _usable_literal(s: str, venues: Iterable[str] = (), numeric_ok: bool = True) -> bool:
+    """Whether ``s`` may be redacted literally: 3+ characters and not a venue name. With
+    ``numeric_ok=False`` (an amount, or a piece split out of a label) a bare number is
+    refused too."""
     s = str(s).strip()
-    return len(s) >= 3 and not _is_numeric(s) and not _is_venue(s, venues)
+    if len(s) < 3 or _is_venue(s, venues):
+        return False
+    return numeric_ok or not _is_numeric(s)
+
+
+#: Separators for a literal: anything but a letter or digit, so ``_`` and ``-`` separate
+#: (``acct`` is found in ``acct_main`` and ``main-acct``, not in ``account``).
+_BEFORE = r"(?<![A-Za-z0-9])"
+_AFTER = r"(?![A-Za-z0-9])"
+#: A numeric literal also must not be part of a longer number: not after a digit, ``.`` or
+#: ``,``, and not before a digit, a ``%`` or a decimal/thousands part. So an account id
+#: ``48213`` is taken out of "account 48213." but not out of "148213", "48213.4%" or "0.48213".
+_NUM_BEFORE = r"(?<![A-Za-z0-9.,])"
+_NUM_AFTER = r"(?![A-Za-z0-9%])(?![.,]\d)"
+
+
+def _is_id_like(s: str) -> bool:
+    """8+ characters with both a letter and a digit: an id no venue name or metric can look
+    like, and one that may sit inside a longer token, so it is matched as a plain substring."""
+    return (len(s) >= 8 and any(ch.isdigit() for ch in s)
+            and any(ch.isalpha() for ch in s))
 
 
 def _literal_patterns(secrets: Iterable[str]) -> List["re.Pattern"]:
-    """One compiled pattern per usable secret, longest first so a whole label is replaced
-    before a token inside it. Each is anchored on word boundaries with lookarounds rather
-    than ``\\b``, so a literal that starts or ends with a non-word character (``#9XYV``)
-    still anchors, and ``my-main-acct`` is not blanked inside ``my-main-acctx``."""
+    """One compiled, case-insensitive pattern per usable secret, longest first so a whole
+    label is replaced before a token inside it. Venue names are never used. Then:
+
+    - an id-like literal (:func:`_is_id_like`) matches anywhere, as a plain substring;
+    - a bare number (an identifier; amounts never get here) matches only when it is not
+      part of a longer number, a decimal or a percentage;
+    - anything else matches only between non-alphanumerics, with lookarounds rather than
+      ``\\b`` so a literal that starts with a mark (``#9XYV``) still anchors and ``_``
+      counts as a separator."""
     uniq = {}
     for s in secrets:
         s = str(s).strip()
         if _usable_literal(s) and s.lower() not in uniq:
             uniq[s.lower()] = s
-    ordered = sorted(uniq.values(), key=len, reverse=True)
-    return [re.compile(r"(?<!\w)" + re.escape(s) + r"(?!\w)", re.IGNORECASE) for s in ordered]
+    out = []
+    for s in sorted(uniq.values(), key=len, reverse=True):
+        lit = re.escape(s)
+        if _is_id_like(s):
+            pat = lit
+        elif _is_numeric(s):
+            pat = _NUM_BEFORE + lit + _NUM_AFTER
+        else:
+            pat = _BEFORE + lit + _AFTER
+        out.append(re.compile(pat, re.IGNORECASE))
+    return out
 
 
 #: The identity fields a connection stores that must never reach a shared report: the
 #: connection's own name, the account label/size/id the connect check saved, the floor
 #: baseline, the chosen dex, and any wallet address an adapter keeps. The venue/exchange
 #: name is deliberately NOT here -- that is the "data source" the report is meant to show.
-_SECRET_KEYS = ("account_label", "capital_usd", "account_id", "baseline_equity", "dex",
+_SECRET_KEYS = ("account_id", "dex",
                 "wallet", "wallet_address", "address", "venue_account_id", "subaccount",
-                "login", "account", "label")
+                "login", "account")
+#: Free-text labels (``"Eval $100 · #9XYV"``): private as a whole and for their id-like
+#: pieces, but a number inside one is usually the account size, so it is not a literal.
+_LABEL_KEYS = ("account_label", "label")
+#: Amount fields: private too, but a bare number here is a quantity, not an id, so it is not
+#: used as a literal (the money pattern and the report's own field choice cover it).
+_SIZE_KEYS = ("capital_usd", "baseline_equity", "balance", "equity", "capital",
+              "account_size")
 
 
 def _secrets_from_env(cfg: Dict) -> List[str]:
@@ -172,12 +218,15 @@ def _secrets_from_env(cfg: Dict) -> List[str]:
     and the identity fields saved on each connection (account label, size, id, baseline,
     dex, wallet). Labels like ``"Eval $100 · #9XYV"`` are also split into their id-like
     tokens, so ``#9XYV`` is caught on its own even when the whole label is not quoted. Bare
-    numbers (the account size, the baseline) and venue names (a connection called
-    ``binance``, or the CCXT exchange a connection trades on) are left out.
+    numbers that are amounts (the account size, the baseline, ``100`` out of a label) and
+    venue names (a connection called ``binance``, or the CCXT exchange a connection trades
+    on) are left out. A bare number in an identifier field (an account id) is kept.
 
     Defensive: a venue that cannot be read must never stop a report, so any failure here
     just yields what was gathered so far."""
     found: List[str] = []
+    labels: List[str] = []
+    sizes: List[str] = []
     venues: List[str] = []
     try:
         from . import trader
@@ -187,45 +236,57 @@ def _secrets_from_env(cfg: Dict) -> List[str]:
             c = c or {}
             if c.get("kind") != "local" and c.get("exchange"):
                 venues.append(str(c["exchange"]))    # e.g. a CCXT id: the venue, not a secret
-            for k in _SECRET_KEYS:
-                v = c.get(k)
-                if v not in (None, ""):
-                    found.append(str(v))
+            for keys, into in ((_SECRET_KEYS, found), (_LABEL_KEYS, labels),
+                               (_SIZE_KEYS, sizes)):
+                for k in keys:
+                    v = c.get(k)
+                    if v not in (None, ""):
+                        into.append(str(v))
     except Exception:  # noqa: BLE001 - redaction is a safety net, never a dependency
         pass
-    return _expand_secret_tokens(found, venues)
+    return _expand_secret_tokens(found, venues, sizes, labels)
 
 
-def _expand_secret_tokens(found: Iterable[str], venues: Iterable[str] = ()) -> List[str]:
+def _expand_secret_tokens(found: Iterable[str], venues: Iterable[str] = (),
+                          sizes: Iterable[str] = (), labels: Iterable[str] = ()) -> List[str]:
     """Keep each whole value, and add the id-like tokens inside it: a piece is id-like when
     it carries a digit (``#9XYV``, ``9XYV``), so a plain word in a label (``Eval``) is not
-    redacted everywhere it happens to appear. A piece that is only a number (``$100``,
-    ``100``) is not kept: as a literal it would blank that number out of every return,
-    drawdown and setting. Venue names (the registry plus ``venues``) are not kept either.
+    redacted everywhere it happens to appear.
+
+    ``found`` holds identifiers (connection names, account ids, wallets): a value is kept
+    even when it is a bare number, because an account id ``48213`` is private, and so is a
+    one-piece id without its marker (``#48213`` -> ``48213``). ``labels`` and ``sizes`` are
+    free text and amounts: a bare number there is dropped. A piece split out of a longer
+    value that is only a number (``$100``, ``100``) is dropped too: as a literal it would
+    blank that number out of every return, drawdown and setting. Venue names (the registry
+    plus ``venues``) are never kept.
     De-duplicated, case-insensitively, and only strings of 3+ characters, which is the
     shortest :func:`redact` will act on."""
     out: List[str] = []
     seen = set()
     venues = list(venues)
 
-    def add(s: str) -> None:
+    def add(s: str, numeric_ok: bool) -> None:
         s = str(s).strip()
-        if _usable_literal(s, venues) and s.lower() not in seen:
+        if _usable_literal(s, venues, numeric_ok) and s.lower() not in seen:
             seen.add(s.lower())
             out.append(s)
 
-    for value in found:
+    tagged = ([(v, True) for v in found] + [(v, False) for v in labels]
+              + [(v, False) for v in sizes])
+    for value, is_id in tagged:
         value = str(value).strip()
         if not value:
             continue
-        add(value)
-        for tok in re.split(r"[\s·•|,/]+", value):
-            tok = tok.strip()
-            if tok and any(ch.isdigit() for ch in tok):
-                add(tok)
+        add(value, numeric_ok=is_id)
+        toks = [t.strip() for t in re.split(r"[\s·•|,/]+", value) if t.strip()]
+        one_piece_id = is_id and len(toks) == 1
+        for tok in toks:
+            if any(ch.isdigit() for ch in tok):
+                add(tok, numeric_ok=one_piece_id)
                 stripped = tok.strip("#$*-•·")      # the id without its marker
                 if stripped != tok:
-                    add(stripped)
+                    add(stripped, numeric_ok=one_piece_id)
     return out
 
 
