@@ -46,3 +46,20 @@ def test_cli_version_flag_prints_the_version():
                          capture_output=True, text=True)
     assert out.returncode == 0, out.stderr
     assert dashboard.__version__ in out.stdout
+
+
+def test_readme_version_matches_the_code():
+    # The README states the version for readers; pin it so it cannot drift either.
+    readme = (ROOT / "README.md").read_text()
+    stated = re.findall(r"Version (\d+\.\d+\.\d+)", readme)
+    assert stated == [dashboard.__version__], (
+        f"README states version {stated}, code is {dashboard.__version__}"
+    )
+
+
+def test_changelog_latest_release_matches_the_code():
+    changelog = (ROOT / "CHANGELOG.md").read_text()
+    released = re.findall(r"(?m)^## \[(\d+\.\d+\.\d+)\]", changelog)
+    assert released and released[0] == dashboard.__version__, (
+        f"newest CHANGELOG entry is {released[:1]}, code is {dashboard.__version__}"
+    )
