@@ -7,6 +7,10 @@ on:
   pull_request:
     paths: ["community/**", "tests/fixtures/community/**", "tools/check_community.py", "library/repos.json", ".github/workflows/community.yml"]
   workflow_dispatch:
+# This workflow runs contributor strategy code, so its token gets read-only access. Without
+# this, the default token on the `push` trigger can carry write scopes.
+permissions:
+  contents: read
 jobs:
   check:
     runs-on: ubuntu-latest
