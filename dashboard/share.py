@@ -11,7 +11,11 @@ user's home. The structured fields are built only from numbers (returns, drawdow
 counts) that carry none of that, and every piece of free text -- the trader's note and the
 "what was tried" lines -- is passed through :func:`redact` before it reaches the report or
 the URL. :func:`redact` also takes a list of the user's own connection names and account
-ids and scrubs them literally, so a note that happens to mention one is still clean.
+ids and scrubs them literally, so a note that happens to mention one is still clean. Those
+literals are matched only as whole words, and two kinds are never used as literals at all:
+bare numbers (an account size of ``100`` must not blank ``100`` out of a return, a profit
+factor or a setting) and venue names (a connection called ``binance`` must not blank the
+venue out of the data source the report exists to show).
 
 **The offer memory.** The agent offers to share once at the right moment; a "no" is
 remembered per result in ``~/.opentradingagents/share.json`` (see :mod:`dashboard.state`),
@@ -19,11 +23,13 @@ and the whole offer can be switched off. ``share_key`` names a result so a decli
 exactly that run or track.
 """
 import re
+import sys
 import time
+from functools import lru_cache
 import urllib.parse
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional
+from typing import Dict, FrozenSet, Iterable, List, Optional
 
 from . import backtest, paper, spec, state
 
@@ -43,17 +49,17 @@ def redact(text: Optional[str], secrets: Iterable[str] = ()) -> str:
     """Strip anything a shared report must never carry from a piece of free text.
 
     ``secrets`` are literal strings -- the user's own connection names and account ids -- to
-    remove by exact match, because those are arbitrary and no pattern can catch them. The
+    remove by exact match, because those are arbitrary and no pattern can catch them. Each is
+    matched case-insensitively and only as a whole word; bare numbers and venue names are
+    skipped (see :func:`_literal_patterns`). The
     regex passes then take out file paths inside the home directory, e-mail addresses, EVM
     and base58 wallet addresses, API-key-like tokens, long account-number-like digit runs
     and dollar amounts (balances, account sizes, P/L)."""
     if not text:
         return ""
     out = str(text)
-    for s in secrets:
-        s = str(s).strip()
-        if len(s) >= 3:
-            out = re.sub(re.escape(s), "<redacted>", out, flags=re.IGNORECASE)
+    for pat in _literal_patterns(secrets):
+        out = pat.sub("<redacted>", out)
     # file paths inside the user's home
     out = out.replace(_HOME, "~")
     out = re.sub(r"/(?:Users|home)/[^/\s]+", "~", out)
@@ -71,6 +77,87 @@ def redact(text: Optional[str], secrets: Iterable[str] = ()) -> str:
     return out
 
 
+#: A bare quantity: optional currency sign, optional +/-, digits with thousands separators,
+#: an optional decimal part and an optional percent sign (``100``, ``100.0``, ``$100``,
+#: ``1,000``, ``-5%``). An id with a marker such as ``#9XYV`` or ``#123`` is not a quantity.
+_NUMERIC = re.compile(r"[$\u20ac\u00a3]?\s?[+-]?(?:\d[\d,]*)?\.?\d+%?")
+
+
+def _is_numeric(s: str) -> bool:
+    """True for a token that is only a number. Such a token is never redacted literally: the
+    account size ``100`` would otherwise blank every ``100`` in returns, drawdowns, profit
+    factors and settings. Dollar amounts are still caught by :func:`redact`'s own pattern."""
+    return bool(_NUMERIC.fullmatch(str(s).strip()))
+
+
+def _venue_key(s: str) -> str:
+    """One spelling per venue name: ``Jupiter Perps``, ``jupiter_perps`` and ``jupiter-perps``
+    are the same venue."""
+    return re.sub(r"[\s_\-]+", "-", str(s).strip().lower())
+
+
+@lru_cache(maxsize=1)
+def _known_venues() -> FrozenSet[str]:
+    """Every venue / exchange / candle-source name this codebase knows, from its own
+    registries: the built-in candle sources and their cost table, the natively supported
+    venues (id, kind and display name) and their adapters, and the CCXT exchange ids --
+    those only when CCXT is already installed, because it is never a hard dependency.
+
+    A secret equal to one of these is not redacted: it is the venue, which the report is
+    meant to show, and a connection is very often named after its venue."""
+    names = set()
+    try:
+        from . import data
+        names.update(data.BUILTIN)
+        names.update(data.VENUE_COSTS)
+    except Exception:  # noqa: BLE001 - a missing registry only makes redaction stricter
+        pass
+    try:
+        from . import adapters
+        for ex in adapters.NATIVE_EXCHANGES:
+            # the kind is also the adapter's module name (fortell, phoenix, jupiter_perps, ...)
+            names.update(str(ex.get(k)) for k in ("id", "kind", "name") if ex.get(k))
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        from .adapters import ccxt_connector
+        names.update(ccxt_connector.DEMO_TRADING)
+        names.update(ccxt_connector.PRACTICE_KEYS_URL)
+        ccxt = sys.modules.get("ccxt")
+        if ccxt is None:
+            ccxt = ccxt_connector._import_ccxt()   # ImportError when it is not installed
+        names.update(getattr(ccxt, "exchanges", []) or [])
+    except Exception:  # noqa: BLE001 - CCXT is optional
+        pass
+    return frozenset(_venue_key(n) for n in names if n)
+
+
+def _is_venue(s: str, extra: Iterable[str] = ()) -> bool:
+    key = _venue_key(s)
+    return key in _known_venues() or key in {_venue_key(e) for e in extra if e}
+
+
+def _usable_literal(s: str, venues: Iterable[str] = ()) -> bool:
+    """Whether ``s`` may be redacted literally: 3+ characters, not a bare number, not a
+    venue name."""
+    s = str(s).strip()
+    return len(s) >= 3 and not _is_numeric(s) and not _is_venue(s, venues)
+
+
+def _literal_patterns(secrets: Iterable[str]) -> List["re.Pattern"]:
+    """One compiled pattern per usable secret, longest first so a whole label is replaced
+    before a token inside it. Each is anchored on word boundaries with lookarounds rather
+    than ``\\b``, so a literal that starts or ends with a non-word character (``#9XYV``)
+    still anchors, and ``my-main-acct`` is not blanked inside ``my-main-acctx``."""
+    uniq = {}
+    for s in secrets:
+        s = str(s).strip()
+        if _usable_literal(s) and s.lower() not in uniq:
+            uniq[s.lower()] = s
+    ordered = sorted(uniq.values(), key=len, reverse=True)
+    return [re.compile(r"(?<!\w)" + re.escape(s) + r"(?!\w)", re.IGNORECASE) for s in ordered]
+
+
 #: The identity fields a connection stores that must never reach a shared report: the
 #: connection's own name, the account label/size/id the connect check saved, the floor
 #: baseline, the chosen dex, and any wallet address an adapter keeps. The venue/exchange
@@ -84,36 +171,46 @@ def _secrets_from_env(cfg: Dict) -> List[str]:
     """Every string a shared report must scrub by exact match: the user's connection names
     and the identity fields saved on each connection (account label, size, id, baseline,
     dex, wallet). Labels like ``"Eval $100 · #9XYV"`` are also split into their id-like
-    tokens, so ``#9XYV`` is caught on its own even when the whole label is not quoted.
+    tokens, so ``#9XYV`` is caught on its own even when the whole label is not quoted. Bare
+    numbers (the account size, the baseline) and venue names (a connection called
+    ``binance``, or the CCXT exchange a connection trades on) are left out.
 
     Defensive: a venue that cannot be read must never stop a report, so any failure here
     just yields what was gathered so far."""
     found: List[str] = []
+    venues: List[str] = []
     try:
         from . import trader
         conns = trader.Trader(cfg).connections()
         for name, c in (conns or {}).items():
             found.append(name)                       # the connection name itself is private
+            c = c or {}
+            if c.get("kind") != "local" and c.get("exchange"):
+                venues.append(str(c["exchange"]))    # e.g. a CCXT id: the venue, not a secret
             for k in _SECRET_KEYS:
-                v = (c or {}).get(k)
+                v = c.get(k)
                 if v not in (None, ""):
                     found.append(str(v))
     except Exception:  # noqa: BLE001 - redaction is a safety net, never a dependency
         pass
-    return _expand_secret_tokens(found)
+    return _expand_secret_tokens(found, venues)
 
 
-def _expand_secret_tokens(found: Iterable[str]) -> List[str]:
+def _expand_secret_tokens(found: Iterable[str], venues: Iterable[str] = ()) -> List[str]:
     """Keep each whole value, and add the id-like tokens inside it: a piece is id-like when
-    it carries a digit (``$100``, ``#9XYV``, ``9XYV``), so a plain word in a label (``Eval``)
-    is not redacted everywhere it happens to appear. De-duplicated, case-insensitively, and
-    only strings of 3+ characters, which is the shortest :func:`redact` will act on."""
+    it carries a digit (``#9XYV``, ``9XYV``), so a plain word in a label (``Eval``) is not
+    redacted everywhere it happens to appear. A piece that is only a number (``$100``,
+    ``100``) is not kept: as a literal it would blank that number out of every return,
+    drawdown and setting. Venue names (the registry plus ``venues``) are not kept either.
+    De-duplicated, case-insensitively, and only strings of 3+ characters, which is the
+    shortest :func:`redact` will act on."""
     out: List[str] = []
     seen = set()
+    venues = list(venues)
 
     def add(s: str) -> None:
         s = str(s).strip()
-        if len(s) >= 3 and s.lower() not in seen:
+        if _usable_literal(s, venues) and s.lower() not in seen:
             seen.add(s.lower())
             out.append(s)
 

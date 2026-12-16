@@ -7,11 +7,6 @@ import pytest
 
 from dashboard import share, spec, state
 
-try:
-    import yaml
-except ImportError:  # pragma: no cover
-    from dashboard import miniyaml as yaml  # type: ignore
-
 TEMPLATE = Path(__file__).resolve().parents[1] / ".github" / "ISSUE_TEMPLATE" / "strategy_result.yml"
 
 # A failed backtest run, as `backtest` would have recorded it. Numbers are invented.
@@ -165,16 +160,76 @@ def test_secret_registry_collects_connection_identity_fields():
     assert "my-prop-eval" in secrets
     assert "#9XYV" in secrets
     assert "Eval $100 · #9XYV" in secrets
-    assert "100.0" in secrets
-    # but the venue name is the data source, and must NOT be scrubbed
+    # the size is a bare number: as a literal it would blank every 100 in the report, so it
+    # is left to the dollar-amount pattern instead
+    assert "100.0" not in secrets and "100" not in secrets and "$100" not in secrets
+    # and the venue name is the data source, and must NOT be scrubbed
     assert "fortell" not in secrets
 
 
 def test_labels_are_split_into_id_like_tokens_but_not_plain_words():
     toks = share._expand_secret_tokens(["Eval $100 · #9XYV"])
     assert "#9XYV" in toks and "9XYV" in toks     # the id, with and without its marker
-    assert "$100" in toks and "100" in toks       # the size
+    assert "$100" not in toks and "100" not in toks  # a bare number is never a literal
     assert "Eval" not in toks                     # a plain word is not redacted everywhere
+
+
+def _plant_named_connections(**conns):
+    from dashboard import trader
+    state.write_json(trader.CONNECTIONS, conns)
+
+
+@pytest.mark.parametrize("name,venue", [("binance", "binance"), ("Phoenix", "phoenix")])
+def test_a_connection_named_after_its_venue_leaves_the_venue_in_the_report(strategy_factory,
+                                                                            name, venue):
+    _plant_named_connections(**{name: {"kind": "ccxt" if venue == "binance" else venue,
+                                       "exchange": venue, "testnet": True}})
+    secrets = share._secrets_from_env(state.load_config())
+    assert all(s.lower() != venue for s in secrets)
+    run = dict(RUN)
+    run["data_source"] = venue
+    strategy_factory(name="venue-named")
+    state.record_run("venue-named", **run)
+    res = share.build("venue-named", state.load_config(), note=f"traded it on {venue}")
+    assert f"BTCUSDT / 1h / {venue}" in res["report"]   # market / timeframe / data source
+    assert f"traded it on {venue}" in res["report"]
+    # and redact() itself never blanks a known venue, even when handed one as a secret
+    assert share.redact(f"data from {name}", secrets=[name]) == f"data from {name}"
+
+
+def test_an_account_size_never_blanks_numbers_in_the_report(strategy_factory):
+    _plant_connection()   # label "Eval $100 · #9XYV", capital 100.0, baseline 100.0
+    secrets = share._secrets_from_env(state.load_config())
+    text = "Eval $100 · #9XYV made return 100.4%, PF 1.100, params: length=100, dd 1003"
+    out = share.redact(text, secrets)
+    assert "#9XYV" not in out and "9XYV" not in out
+    assert "return 100.4%" in out
+    assert "PF 1.100" in out
+    assert "params: length=100" in out
+    assert "dd 1003" in out
+    # the id alone is still caught, wherever it appears on its own
+    assert "9XYV" not in share.redact("acct #9XYV and 9XYV", secrets)
+    # and the same holds through the whole report: settings and performance survive
+    run = dict(RUN)
+    run["params"] = {"length": 100}
+    run["metrics"] = dict(RUN["metrics"], return_pct=100.4, profit_factor=1.1, trades=100)
+    strategy_factory(name="sized")
+    state.record_run("sized", **run)
+    r = share.build("sized", state.load_config(), note="the $100 account was #9XYV")["report"]
+    assert "length: 100" in r and "100.4%" in r and "100 trades" in r
+    assert "#9XYV" not in r and "$100" not in r
+
+
+def test_a_private_connection_name_is_redacted_only_as_a_whole_word():
+    secrets = ["my-main-acct"]
+    out = share.redact("ran on my-main-acct today; MY-MAIN-ACCT again", secrets)
+    assert "my-main-acct" not in out.lower()
+    assert out.count("<redacted>") == 2
+    # not inside a longer word
+    assert share.redact("see my-main-acctx and xmy-main-acct", secrets) == \
+        "see my-main-acctx and xmy-main-acct"
+    # a short non-venue name does not eat the middle of other words either
+    assert share.redact("alpha alphabet", ["alpha"]) == "<redacted> alphabet"
 
 
 def test_issue_url_is_well_formed_and_percent_encoded(strategy_factory):
@@ -229,6 +284,9 @@ def test_never_ask_preference_is_respected():
 
 
 def test_issue_template_yaml_is_sane():
+    # A GitHub issue form needs a real YAML parser. dashboard.miniyaml is for strategy
+    # metadata and cannot read one, so without PyYAML this check is skipped, not faked.
+    yaml = pytest.importorskip("yaml")
     doc = yaml.safe_load(TEMPLATE.read_text())
     assert doc["name"] == "Strategy result"
     assert "strategy-result" in doc["labels"]
