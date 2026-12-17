@@ -8,8 +8,8 @@ import {$, DASH, esc, isNum, pct1, setHTML} from "./util.js";
 import {getJSON} from "./app.js";
 import {SCHEM_LABELS, artSections, inline, mdHTML, schematic, schematicKey, sectionChips, sectionTakeaway} from "./library.js";
 import {BT_STATS, D, PRACTICE_USD, deskLoad, statStrip} from "./desk.js";
-import {ago, fmtDay, fmtUsdS} from "./state.js";
-import {accountLabel, conns, positions, stakesTag} from "./trading.js";
+import {S, ago, fmtDay, fmtUsdS} from "./state.js";
+import {accountLabel, conns, liveStateWord, positions, stakesTag} from "./trading.js";
 
 /* What page is open and what the server said about it. The symbol, when the route carries
    one, highlights that market in "Where it runs" and nothing else. */
@@ -142,7 +142,9 @@ function liveLine(name, sym, l){
   const mode = l.approval || "off";
   const word = mode === "off" ? "Off" : mode === "ask" ? "Ask" : "Auto";
   const pos = positions().find(p => p.connection === l.venue && p.symbol === sym && p.strategy === name);
-  const state = pos ? `In a trade · ${esc(pos.side)}` : word === "Off" ? "not opening new trades" : "watching for a signal";
+  const row = ((S.data && S.data.active) || []).find(x => x.strategy === name && x.symbol === sym);
+  const state = mode === "off" ? (pos ? `In a trade · ${esc(pos.side)}` : "not opening new trades")
+    : liveStateWord(name, sym, l.venue, row && row.open_trade && row.open_trade.side, pos, "watching for a signal");
   const tag = c ? stakesTag(c) : {word: "Real money", cls: "t-real"};
   const label = c ? esc(accountLabel(c)) : esc(l.venue || "");
   return `<a class="wline live stratlink" href="#desk/3" title="Open step 4 · Live">

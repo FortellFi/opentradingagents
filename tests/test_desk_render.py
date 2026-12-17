@@ -118,13 +118,14 @@ def trading_source() -> str:
         decl = balanced(m.start(), *pair)          # "export const NAME = [ ... ]" / "{ ... }"
         out.append(decl.replace("export ", "", 1) + ";")
     # single-line consts (arrow or template literal), taken whole up to their terminating ;
-    for name in ("isEvaluation", "EVAL_TAG", "isLive", "venueOf", "priceFeed"):
+    for name in ("isEvaluation", "EVAL_TAG", "isLive", "venueOf", "priceFeed", "connBy", "sideOf", "tsMs", "when"):
         m = re.search(r"^((?:export )?const %s = .*?;)\s*$" % re.escape(name), src, re.M)
         assert m, f"trading.js no longer exports {name}"
         out.append(m.group(1).replace("export ", "", 1))
     # brace-balanced functions
-    for name in ("exName", "markHTML", "stakesTag", "accountLabel"):
-        m = re.search(r"export function %s\(" % re.escape(name), src)
+    for name in ("exName", "markHTML", "stakesTag", "accountLabel", "paperVsLive", "lastMiss",
+                 "liveStateWord"):
+        m = re.search(r"(?:export )?function %s\(" % re.escape(name), src)
         assert m, f"trading.js no longer exports {name}"
         out.append(balanced(m.start(), "{", "}").replace("export ", "", 1))
     return "\n".join(out)
@@ -1482,3 +1483,107 @@ def test_every_step_and_detail_title_links_to_the_strategy_page(payloads, detail
     assert 'href="#strategy/a-real-one/BTCUSDT"' in out["paper"]                         # step 3
     assert 'href="#strategy/a-real-one' in out["bt_detail"]                              # run page title
     assert 'href="#strategy/a-real-one/BTCUSDT"' in out["paper_detail"]                  # paper title
+
+
+# ---- paper and the exchange, said apart when they disagree (issue #55) ----
+
+def _paper_long_live_nothing(payloads, journal):
+    """Paper took a long; on the Fortell evaluation (Auto) nothing is open."""
+    d = payloads["deps"][0]
+    d["live"] = [{"venue": "Eval 100", "approval": "auto"}]
+    d["trading_on"] = ["Eval 100"]
+    tr = payloads["state"]["trading"]
+    tr["connections"] = [{"name": "Eval 100", "kind": "fortell", "exchange": None, "testnet": False,
+                          "capital_usd": 100, "account_id": "9XYV", "baseline_equity": 100, "leverage": 1}]
+    tr["positions"] = []
+    tr["journal"] = journal
+    payloads["state"]["active"] = [{
+        "strategy": d["strategy"], "symbol": d["symbol"], "state": "In LONG", "price": 101.0,
+        "open_trade": {"side": "long", "entry": 100.0, "entry_ts": int(time.time() - 3600) * 1000},
+        "connections": [{"connection": "Eval 100", "mode": "auto"}]}]
+    return d
+
+
+def _today_at(h, m):
+    t = time.localtime()
+    return int(time.mktime((t.tm_year, t.tm_mon, t.tm_mday, h, m, 0, 0, 0, -1)))
+
+
+def test_a_failed_live_entry_is_not_shown_as_in_a_long(payloads, tmp_path):
+    """Issue #55 (5): the live entry failed (Fortell did not answer in time), the paper run took
+    the trade, and the card still read "In LONG" as if Fortell held it."""
+    d = _paper_long_live_nothing(payloads, [])
+    payloads["state"]["trading"]["journal"] = [
+        {"at": _today_at(14, 0), "event": "failed", "strategy": "another", "symbol": "ETHUSDT",
+         "connection": "Eval 100", "error": "another market's failure says nothing about this one"},
+        {"at": _today_at(13, 0), "event": "failed", "strategy": d["strategy"], "symbol": d["symbol"],
+         "connection": "Eval 100", "error": "Fortell POST /perps/open failed: timed out"}]
+    out = render(**payloads, tmp_path=tmp_path)
+    said = "Paper: in a long · Fortell: nothing open (entry failed 13:00)"
+    assert said in out["live"]                     # step 4, the exchange's own row
+    assert said in out["paper"]                    # step 3, under the paper row
+    assert "In a trade" not in out["live"]
+
+
+def test_a_refused_or_skipped_entry_says_which(payloads, tmp_path):
+    d = _paper_long_live_nothing(payloads, [])
+    payloads["state"]["trading"]["journal"] = [
+        {"at": _today_at(9, 5), "event": "rejected", "strategy": d["strategy"], "symbol": d["symbol"],
+         "connection": "Eval 100", "reasons": ["over the daily loss limit"]}]
+    assert "Fortell: nothing open (entry refused by your limits 09:05)" in render(**payloads, tmp_path=tmp_path)["live"]
+
+
+def test_a_close_after_the_miss_is_what_the_row_reports(payloads, tmp_path):
+    """The newest word wins: an exchange close after the failure explains the empty row."""
+    d = _paper_long_live_nothing(payloads, [])
+    payloads["state"]["trading"]["journal"] = [
+        {"at": _today_at(20, 29), "event": "closed", "strategy": d["strategy"], "symbol": d["symbol"],
+         "connection": "Eval 100", "reason": "stop-loss hit at the exchange"},
+        {"at": _today_at(13, 0), "event": "failed", "strategy": d["strategy"], "symbol": d["symbol"],
+         "connection": "Eval 100", "error": "timed out"}]
+    assert "Fortell: nothing open (closed 20:29)" in render(**payloads, tmp_path=tmp_path)["live"]
+
+
+def test_when_paper_and_the_exchange_agree_nothing_extra_is_said(payloads, tmp_path):
+    d = _paper_long_live_nothing(payloads, [])
+    payloads["state"]["trading"]["positions"] = [{"connection": "Eval 100", "symbol": d["symbol"],
+                                                  "strategy": d["strategy"], "side": "long"}]
+    out = render(**payloads, tmp_path=tmp_path)
+    assert "In a trade · long" in out["live"]
+    assert "Paper:" not in out["live"] and "Paper:" not in out["paper"]
+
+
+def test_an_exchange_holding_what_paper_closed_says_both(payloads, tmp_path):
+    d = _paper_long_live_nothing(payloads, [])
+    payloads["state"]["active"][0]["open_trade"] = None
+    payloads["state"]["trading"]["positions"] = [{"connection": "Eval 100", "symbol": d["symbol"],
+                                                  "strategy": d["strategy"], "side": "long"}]
+    out = render(**payloads, tmp_path=tmp_path)
+    assert "In a trade · long · paper has nothing open" in out["live"]
+    assert "Paper: nothing open · Fortell: in a long" in out["paper"]
+
+
+def test_an_exchange_switched_off_is_not_compared_with_paper(payloads, tmp_path):
+    _paper_long_live_nothing(payloads, [])
+    payloads["deps"][0]["live"] = [{"venue": "Eval 100", "approval": "off"}]
+    payloads["state"]["active"][0]["connections"] = [{"connection": "Eval 100", "mode": "off"}]
+    out = render(**payloads, tmp_path=tmp_path)
+    assert "Paper:" not in out["live"] and "Paper:" not in out["paper"]
+
+
+def test_the_strategy_page_says_paper_and_live_apart(strat_info, tmp_path):
+    strat_info = {**strat_info, "deployments": [
+        {"strategy": "a-real-one", "symbol": "BTCUSDT", "paper": {"since": 0},
+         "live": [{"venue": "Eval 100", "approval": "auto"}], "trading_on": ["Eval 100"], "stage": "live"}]}
+    paper = [{"strategy": "a-real-one", "symbol": "BTCUSDT", "days": 60, "trades": 41,
+              "metrics": {"net_pnl": 640.0, "return_pct": 6.4}}]
+    state = {"active": [{"strategy": "a-real-one", "symbol": "BTCUSDT",
+                         "open_trade": {"side": "long", "entry": 100.0, "entry_ts": 0}}],
+             "trading": {"connections": [
+                 {"name": "Eval 100", "kind": "fortell", "exchange": None, "testnet": False,
+                  "capital_usd": 100, "account_id": "9XYV", "baseline_equity": 100}],
+                 "positions": [],
+                 "journal": [{"at": _today_at(13, 0), "event": "failed", "strategy": "a-real-one",
+                              "symbol": "BTCUSDT", "connection": "Eval 100", "error": "timed out"}]}}
+    html = render_strategy(strat_info, [], paper, state, tmp_path)
+    assert "Paper: in a long · Fortell: nothing open (entry failed 13:00)" in html

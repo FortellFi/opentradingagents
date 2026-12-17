@@ -5,7 +5,7 @@ import {feedHTML} from "./feed.js";
 import {L, famWord} from "./library.js";
 import {loadState} from "./live.js";
 import {S, ago, fmtClock, fmtP, fmtUsd, fmtUsdS} from "./state.js";
-import {EXP_TAG, accountLabel, askConfirm, conns, exName, markHTML, positions, priceFeed, stakesTag, trading, venueOf} from "./trading.js";
+import {EXP_TAG, accountLabel, askConfirm, conns, exName, liveStateWord, markHTML, paperVsLive, positions, priceFeed, stakesTag, trading, venueOf} from "./trading.js";
 import {DET, closeDetail, detailHTML, detailLoad, openDetail} from "./detail.js";
 
 /* ── the Desk ───────────────────────────────────────────────────────────────
@@ -514,8 +514,21 @@ export const PAPER_STATS = [
 export function posSmall(t){
   const r = liveRow(t), o = r && r.open_trade;
   if (!r) return "";
+  const split = liveSplit(r);
+  if (split) return split;
   if (!o) return "watching";
   return isNum(o.unrealized_pct) ? `${fmtPct(o.unrealized_pct, 2)} so far, not yet counted` : "open now";
+}
+
+/* HOLDING is the paper run's position. When an exchange this trades on (Ask or Auto) holds
+   something else -- the live entry failed, say -- the line under it says both apart. */
+function liveSplit(r){
+  for (const c of r.connections || []){
+    if (!c || !c.connection || (c.mode || "off") === "off") continue;
+    const s = paperVsLive(r.strategy, r.symbol, c.connection, r.open_trade && r.open_trade.side);
+    if (s) return s;
+  }
+  return "";
 }
 
 function liveRow(t){
@@ -535,9 +548,10 @@ export function posTip(t){
   const r = liveRow(t);
   if (!r) return "Nothing is reporting on this one right now.";
   const o = r.open_trade;
-  if (!o) return `Not in a trade. ${r.state}, last price ${fmtP(r.price)}.`;
-  return `In a ${o.side} opened at ${fmtClock(o.entry_ts)} from ${fmtP(o.entry)}.${
-    isNum(o.unrealized_pct) ? ` ${fmtPct(o.unrealized_pct, 2)} so far, which is not counted in the numbers beside this until it closes.` : ""}`;
+  const split = liveSplit(r), live = split ? ` Live is not the same: ${split}.` : "";
+  if (!o) return `Not in a trade on paper. ${r.state}, last price ${fmtP(r.price)}.${live}`;
+  return `On paper, in a ${o.side} opened at ${fmtClock(o.entry_ts)} from ${fmtP(o.entry)}.${
+    isNum(o.unrealized_pct) ? ` ${fmtPct(o.unrealized_pct, 2)} so far, which is not counted in the numbers beside this until it closes.` : ""}${live}`;
 }
 
 /* The two gates to step 4, as the numbers they are. "Needs 30 more days and 20 more trades"
@@ -576,12 +590,14 @@ export function stepPaper(){
       <div class="say">${esc(t.error)}</div><div class="act"></div></div>`;
     const live = t.also_live_on || [], ready = t.readiness && t.readiness.ready;
     const door = `paper|${esc(t.strategy)}|${esc(t.symbol)}`;
+    const lr = liveRow(t), split = lr ? liveSplit(lr) : "";   // paper and the exchange disagree
     return `<div class="row2 open" data-row="${esc(t.strategy)}|${esc(t.symbol)}" data-detopen="${door}">
       <div class="nm"><div class="nmtop"><a class="rowopen stratlink" href="${stratHref(t.strategy, t.symbol)}"
           title="Open the ${esc(t.strategy)} strategy page">${esc(t.strategy)}<span class="mxgo" aria-hidden="true">→</span></a>
         ${ready ? `<span class="dtag good">ready</span>` : ""}</div>
         <div class="dnote">${esc(t.symbol)} · ${esc(t.timeframe || "")} ·
         ${t.days} day${t.days === 1 ? "" : "s"}${live.length ? ` · also live on ${esc(live.join(", "))}` : ""}${afterCosts(t)}</div>
+        ${split ? `<div class="dnote split" role="status">${esc(split)}</div>` : ""}
         ${t.complete === false ? `<div class="dnote"><span class="jar" data-tip="Paper has been running longer than the price history on hand, so these figures start later than the day it began.">measured from part of the run</span></div>` : ""}</div>
       <div class="say">${statStrip(PAPER_STATS, t, [], [])}</div>
       <div class="act">${live.length
@@ -608,8 +624,10 @@ function exchangeRow(d, live, c, floorSet){
   const feed = c ? priceFeed(c) : (live && live.venue) || "";
   const pos = positions().find(p => p.connection === (live && live.venue)
     && p.symbol === d.symbol && p.strategy === d.strategy);
-  const state = pos ? `In a trade · ${esc(pos.side)}`
-    : mode === "off" ? "Off" : "Waiting for a signal";
+  const row = liveRow(d), paperSide = row && row.open_trade && row.open_trade.side;
+  const split = mode !== "off" && !!paperVsLive(d.strategy, d.symbol, live && live.venue, paperSide);
+  const state = mode === "off" ? (pos ? `In a trade · ${esc(pos.side)}` : "Off")
+    : liveStateWord(d.strategy, d.symbol, live && live.venue, paperSide, pos, "Waiting for a signal");
   const label = c ? accountLabel(c) : esc((live && live.venue) || "");
   const seg = ["off", "ask", "auto"].map(m => {
     const on = m === mode, word = m === "off" ? "Off" : m === "ask" ? "Ask" : "Auto";
@@ -622,7 +640,7 @@ function exchangeRow(d, live, c, floorSet){
     ${markHTML(v && v.k, (v && v.mark) || (c ? exName(c) : "·").slice(0, 2).toUpperCase())}
     <span class="mxnm"><div class="a">${esc(label)}</div><div class="p">prices from ${esc(feed)}</div></span>
     <span class="dtag ${tag.cls === "t-eval" ? "warn" : tag.cls === "t-real" ? "bad" : "good"} mxtag">${esc(tag.word)}</span>${v && v.experimental ? EXP_TAG : ""}
-    <span class="mxstate${mode === "off" && !pos ? "" : " on"}">${state}</span>
+    <span class="mxstate${mode === "off" && !pos ? "" : " on"}${split ? " split" : ""}">${state}</span>
     <span class="mxseg" role="radiogroup" aria-label="Trading mode">${seg}</span></div>`;
 }
 export function stepLive(){
