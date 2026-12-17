@@ -56,6 +56,42 @@ def market_id(symbol: str) -> str:
     return f"PHOENIX-PERP-{s}"
 
 
+def close_account(row: Dict):
+    """Fortell's record of one closing deal in the engine's words: (close_reason, closed_by_app,
+    closed_by). See ``adapters.CLOSE_REASONS``. (None, None, None) when it cannot tell.
+
+    ``closedByActor`` says what closed it: ``protection`` (a stop or take on Fortell),
+    ``system`` (auto-close or the max-loss rail), ``agent`` (an API key: ours or another
+    agent's) or ``trader`` (a person in the Fortell app). A close is ours when its
+    clientOrderId is one of ours ("mcp:ota-...") or it carries our ``closeTag``; a stop or take
+    is ours when it carries our tag (the stop placed with our entry does), and someone else's
+    when it carries another label (a trailing stop another agent moved: "ladder_trail")."""
+    actor = str(row.get("closedByActor") or "").lower()
+    reason = str(row.get("reason") or "").lower()
+    said = str(row.get("closedBy") or "")
+    tag = row.get("closeTag")
+    words = f"{reason} {said.lower()} {str(tag or '').lower()}"
+    if actor == "protection" or (not actor and reason in ("stop", "take", "take_profit", "trail")):
+        if "trail" in words:
+            kind = "trailing_stop"
+        elif "take" in words or "target" in words or "profit" in words:
+            kind = "take_profit"
+        else:
+            kind = "stop_loss"
+        mine = None if not tag else tag == TAG
+        who = None if mine is not False else f"{said or kind.replace('_', ' ')} set by {tag}"
+        return kind, mine, who
+    if actor == "system" or any(w in reason for w in ("liquid", "auto", "max_loss", "maxloss")):
+        return "system", False, said or "auto-close"
+    if actor in ("agent", "trader") or reason == "trader":
+        if ours(row.get("clientOrderId")) or tag == TAG:
+            return "app", True, None
+        if tag:
+            return "elsewhere", False, str(tag)
+        return "elsewhere", False, "another agent" if actor == "agent" else "by hand in the Fortell app"
+    return None, None, None
+
+
 def _num(row: Dict, *keys, default=None):
     """First present numeric field: Fortell suffixes prices/amounts with Usd."""
     for k in keys:
@@ -420,7 +456,8 @@ class Adapter(BaseAdapter):
         ("stop", "trader", ...), ``closed_by_venue`` ("stop loss", "you", ...), ``closed_by_actor``
         (trader = the Fortell app, agent = an API key, protection = a stop or take, system =
         auto-close or max loss), ``close_tag`` and ``client_order_id`` of the closing order,
-        and ``opened_by_us`` (None when the rows carry no ``openTag`` at all)."""
+        and ``opened_by_us`` (None when the rows carry no ``openTag`` at all). From these come
+        the engine's ``close_reason``, ``closed_by_app`` and ``closed_by`` (``close_account``)."""
         mid = market_id(symbol)
         since = int(since_ms / 1000)
         rows = self._trades({"market": mid, "from": since, "limit": 20})
@@ -457,6 +494,11 @@ class Adapter(BaseAdapter):
                     "closed_by_actor": last.get("closedByActor"), "close_tag": last.get("closeTag"),
                     "client_order_id": last.get("clientOrderId"),
                     "opened_by_us": (last.get("openTag") == TAG) if "openTag" in last else None})
+        kind, by_app, who = close_account(last)
+        if kind:
+            out.update({"close_reason": kind, "closed_by_app": by_app})
+            if who:
+                out["closed_by"] = who
         return out
 
     # ------------------------------------------------------------------ orders
