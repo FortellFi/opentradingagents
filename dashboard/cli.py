@@ -2,9 +2,11 @@
 import argparse
 import json
 import sys
+from pathlib import Path
 from typing import List, Optional
 
-from . import backtest, dashboard, data, deployments, exits, library, markets, paper, spec, state, trader
+from . import (backtest, dashboard, data, deployments, exits, library, markets, paper, share,
+               spec, state, trader)
 
 
 def _print(obj) -> None:
@@ -68,11 +70,14 @@ def cmd_list(args) -> None:
 
 def cmd_show(args) -> None:
     s = spec.get(args.name)
-    _print({"name": s.name, "version": s.version, "author": s.author, "license": s.license, "mode": s.mode,
-            "markets": s.markets, "timeframe": s.timeframe, "lookback": s.lookback, "params": s.params,
-            "risk": s.risk, "tags": s.tags, "data": s.data, "path": str(s.path),
-            "exits": exits.describe(exits.effective(s, state.load_config()), s.timeframe),
-            "description": s.description})
+    out = {"name": s.name, "version": s.version, "author": s.author, "license": s.license, "mode": s.mode,
+           "markets": s.markets, "timeframe": s.timeframe, "lookback": s.lookback, "params": s.params,
+           "risk": s.risk, "tags": s.tags, "data": s.data, "path": str(s.path),
+           "exits": exits.describe(exits.effective(s, state.load_config()), s.timeframe),
+           "built_from": s.built_from, "description": s.description}
+    if s.warnings:
+        out["warnings"] = s.warnings
+    _print(out)
 
 
 def cmd_validate(args) -> None:
@@ -89,9 +94,10 @@ def cmd_validate(args) -> None:
     for n in names:
         try:
             s = spec.load_strategy(found[n]) if n in found else spec.get(n)
+            warns = {"warnings": s.warnings} if s.warnings else {}
             if not s.built:
                 report.append({"name": n, "ok": True, "built": False,
-                               "note": "an idea with no signal.py yet"})
+                               "note": "an idea with no signal.py yet", **warns})
                 continue
             # smoke test: the signal function must run on synthetic candles without error
             candles = [{"ts": i * 3_600_000, "open": 100 + i % 7, "high": 102 + i % 7, "low": 98 + i % 7,
@@ -99,11 +105,11 @@ def cmd_validate(args) -> None:
             if s.is_universe:
                 # two symbols is the smallest thing that can be ranked against itself
                 s.generate_universe({"AAAUSDT": candles, "BBBUSDT": candles})
-                report.append({"name": n, "ok": True, "universe": s.universe.get("kind")})
+                report.append({"name": n, "ok": True, "universe": s.universe.get("kind"), **warns})
                 continue
             for pos in ("flat", "long", "short"):
                 s.generate(candles, pos)
-            report.append({"name": n, "ok": True})
+            report.append({"name": n, "ok": True, **warns})
         except Exception as e:  # noqa: BLE001 - report every failure
             ok = False
             report.append({"name": n, "ok": False, "error": str(e)})
@@ -282,6 +288,69 @@ def cmd_runs(args) -> None:
         | {"metrics": {k: (r.get("metrics") or {}).get(k)
                        for k in ("return_pct", "sharpe", "max_drawdown_pct", "trades", "profit_factor")}}
         for r in runs])
+
+
+def cmd_share(args) -> None:
+    """Turn a saved backtest run or a paper track into a short Markdown report and a
+    pre-filled GitHub issue URL. Prints the whole report; never submits anything.
+
+    Also the home of the share-offer memory: --never-ask turns the offer off, --decline
+    remembers a "no" for one result, and --should-offer tells the agent whether to offer."""
+    # offer memory, none of which needs a strategy except --decline / --should-offer
+    if args.never_ask:
+        _print({"share": state.set_never_ask(True),
+                "says": "The agent will not offer to share results again. "
+                        "Run `share <strategy>` yourself whenever you want to."})
+        return
+    if args.should_offer:
+        if not args.name:
+            raise SystemExit("--should-offer needs a strategy name")
+        key = share.share_key(args.name, args.symbol, args.run, args.paper)
+        _print({"key": key, "offer": state.should_offer_share(key), **state.share_prefs()})
+        return
+    if args.decline:
+        if not args.name:
+            raise SystemExit("--decline needs a strategy name")
+        key = share.share_key(args.name, args.symbol, args.run, args.paper)
+        _print({"declined": key, "share": state.remember_share_decline(key)})
+        return
+    if not args.name:
+        raise SystemExit("share needs a strategy name, or --never-ask")
+    cfg = state.load_config()
+    res = share.build(args.name, cfg, symbol=args.symbol, run=args.run, is_paper=args.paper,
+                      note=args.note or "")
+    out = {"report": res["report"], "url": res["url"], "title": res["title"],
+           "label": res["label"], "url_truncated": res["url_truncated"],
+           "nothing_submitted": True}
+    if res["warnings"]:
+        out["warnings"] = res["warnings"]
+    if args.out:
+        Path(args.out).write_text(res["report"] + "\n")
+        out["written_to"] = args.out
+    if args.copy:
+        out["copied"] = _to_clipboard(res["report"])
+    if args.open:
+        # Opens the pre-filled new-issue page in the browser. The user still presses Submit;
+        # nothing is sent from here.
+        import webbrowser
+        webbrowser.open(res["url"])
+        out["opened"] = True
+    _print(out)
+
+
+def _to_clipboard(text: str) -> bool:
+    """Copy the report to the clipboard where a tool for it exists (pbcopy on macOS, xclip
+    or wl-copy on Linux). Returns whether it worked, so the caller can fall back to --out."""
+    import shutil
+    import subprocess
+    for cmd in (["pbcopy"], ["xclip", "-selection", "clipboard"], ["wl-copy"]):
+        if shutil.which(cmd[0]):
+            try:
+                subprocess.run(cmd, input=text.encode(), check=True)
+                return True
+            except Exception:  # noqa: BLE001
+                return False
+    return False
 
 
 def cmd_signal(args) -> None:
@@ -523,6 +592,21 @@ def build_parser() -> argparse.ArgumentParser:
     sp = add("runs", cmd_runs, "the backtests on record for a strategy: what changed, what it did")
     sp.add_argument("name", nargs="?")
     sp.add_argument("--full", action="store_true", help="every field, not just the summary")
+
+    sp = add("share", cmd_share, "turn a backtest run or paper track into a shareable report + issue URL")
+    sp.add_argument("name", nargs="?", help="the strategy whose result to share")
+    sp.add_argument("--symbol", help="which market's result (defaults to the run's or the first market)")
+    sp.add_argument("--run", type=int, help="a specific backtest run number (default: the latest)")
+    sp.add_argument("--paper", action="store_true", help="share the paper (forward test) track instead")
+    sp.add_argument("--note", help="the trader's own words on why it failed or passed")
+    sp.add_argument("--open", action="store_true", help="open the pre-filled issue page (you still press Submit)")
+    sp.add_argument("--copy", action="store_true", help="copy the full report to the clipboard")
+    sp.add_argument("--out", metavar="PATH", help="write the full report to a file")
+    sp.add_argument("--never-ask", dest="never_ask", action="store_true",
+                    help="turn off the agent's offer to share results, everywhere")
+    sp.add_argument("--decline", action="store_true", help="remember a 'no' for this one result")
+    sp.add_argument("--should-offer", dest="should_offer", action="store_true",
+                    help="print whether the agent may offer to share this result")
 
     sp = add("market", cmd_market, "what a symbol is: base, quote, kind, tick size, minimum order")
     sp.add_argument("symbol")

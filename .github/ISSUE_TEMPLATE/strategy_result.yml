@@ -1,0 +1,121 @@
+name: Strategy result
+description: Share how a strategy did in a backtest or on paper — the ones that failed are the most useful.
+title: "Strategy result: <idea> (<market> <timeframe>) - Failed/Passed"
+labels: ["strategy-result"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for sharing a result. Failed results are the most common and the least
+        shared, and together they show which ideas, settings, markets and timeframes don't
+        hold up — so the next trader doesn't lose the same time.
+
+        **Please don't include** API keys, connection names, account or wallet details,
+        balances, position sizes, or dollar profit and loss. Share the technique and the
+        shape of the result, not your account. `opentradingagents share <strategy>` fills
+        all of this in for you and strips those out automatically.
+  - type: dropdown
+    id: result
+    attributes:
+      label: Result
+      description: Did it clear your pass rules?
+      options:
+        - "Failed"
+        - "Passed"
+        - "Discarded (gave up on the idea)"
+    validations:
+      required: true
+  - type: input
+    id: rule
+    attributes:
+      label: The rule it failed or passed on
+      description: e.g. "profit factor 1.1, needed 1.2" or "cleared all four".
+    validations:
+      required: true
+  - type: dropdown
+    id: stage
+    attributes:
+      label: Stage
+      options:
+        - Backtest
+        - Paper
+        - Live
+    validations:
+      required: true
+  - type: input
+    id: built_from
+    attributes:
+      label: Built from
+      description: Library slugs the idea used, comma-separated (indicators or concepts). Leave blank if none.
+      placeholder: "vwap, value-area"
+  - type: input
+    id: market
+    attributes:
+      label: Market, timeframe, data source
+      placeholder: "BTC, 1h, Phoenix"
+    validations:
+      required: true
+  - type: textarea
+    id: settings
+    attributes:
+      label: Settings
+      description: The params you ran with.
+      placeholder: "stop_atr: 1.5, target_r: 3.0"
+  - type: input
+    id: period
+    attributes:
+      label: Period and number of trades
+      placeholder: "2024-01-01 to 2024-12-31, 120 trades"
+    validations:
+      required: true
+  - type: input
+    id: costs
+    attributes:
+      label: Costs (per side)
+      placeholder: "fee 3.5 bps, slippage 1 bps"
+  - type: textarea
+    id: performance
+    attributes:
+      label: Performance
+      description: Return, worst drawdown, Sharpe, profit factor, win rate.
+      placeholder: |
+        Return: -4.2%
+        Worst drawdown: 11.0%
+        Sharpe: 0.3
+        Profit factor: 1.1
+        Win rate: 41%
+    validations:
+      required: true
+  - type: input
+    id: recent
+    attributes:
+      label: Most recent 30% (untuned period)
+      description: Return and trades on the latest, held-out data.
+      placeholder: "-2.1% over 30 trades"
+  - type: textarea
+    id: tried
+    attributes:
+      label: What was tried
+      description: Settings you changed across runs, and what happened.
+      placeholder: |
+        Run 1: first run -> FAIL
+        Run 2: widened the stop -> FAIL (fewer but bigger losses)
+  - type: textarea
+    id: why
+    attributes:
+      label: Why it failed or passed, in your view
+      description: Plain words. This and the title are shown to you for review before you submit, because they can contain personal details.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Plugin version
+      placeholder: "0.1.0"
+  - type: checkboxes
+    id: clean
+    attributes:
+      label: Before you submit
+      options:
+        - label: This report has no keys, connection names, account or wallet details, balances or dollar P&L.
+          required: true

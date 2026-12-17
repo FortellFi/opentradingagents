@@ -86,6 +86,7 @@ risk:
 exits:                     # optional; off unless set
   time_limit: 48           # close after 48 bars in the trade (or "2d", "36h") if neither stop nor target hit
 tags: [trend]
+built_from: [vwap, value-area]   # optional: the Library slugs the idea uses (see below)
 # for a strategy you intend to share:
 version: 0.1.0
 author: <github handle>
@@ -104,6 +105,17 @@ library, so write it for someone who has never traded.
 
 **Decisions made while writing this:** anything you chose because the user did not say.
 ```
+
+### `built_from`: the Library ideas behind it
+
+Optional. A list of the Library slugs (indicators or concepts) the idea was composed from,
+e.g. `built_from: [vwap, value-area]`. Strategies are written per user, so their names can
+never be compared across machines, but the ideas behind them can -- `built_from` is what
+lets a shared result say "this was a VWAP + value-area idea" so the next trader can search
+for others who tried the same thing. Use the exact slugs `opentradingagents library` shows
+(the `--slug` you would open). An unknown slug is a warning, not an error: the strategy
+still runs and backtests. Leave it out if the idea is your own and uses nothing from the
+Library.
 
 ### Which data source
 

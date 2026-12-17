@@ -87,6 +87,13 @@ class Strategy:
     #: The ``exits:`` block as written (see ``dashboard/exits.py``). Empty = no extra exits
     #: of its own; config.yaml's ``execution.exits`` may still supply a default.
     exits: Dict[str, Any] = field(default_factory=dict)
+    #: Optional: the Library slugs (indicators and concepts) the strategy was built from.
+    #: Ideas, not names: strategies are written per user, so names cannot be compared, but
+    #: the techniques behind them can. Unknown slugs are a warning, never an error.
+    built_from: List[str] = field(default_factory=list)
+    #: Non-fatal problems found while loading, e.g. a built_from slug the Library does not
+    #: know. Kept rather than raised so a typo never stops a strategy from running.
+    warnings: List[str] = field(default_factory=list)
     _generate: Optional[Callable] = field(default=None, repr=False)
     _generate_universe: Optional[Callable] = field(default=None, repr=False)
 
@@ -238,6 +245,7 @@ def load_strategy(folder: Path) -> Strategy:
         raise SpecError(f"{folder.name}: " + "; ".join(errors))
     risk = dict(DEFAULT_RISK)
     risk.update(meta.get("risk") or {})
+    built_from = list(meta.get("built_from") or [])
     return Strategy(
         name=meta["name"],
         path=folder,
@@ -256,7 +264,39 @@ def load_strategy(folder: Path) -> Strategy:
         tags=list(meta.get("tags") or []),
         source_url=meta.get("source_url"),
         exits=exits_mod.own(meta.get("exits")),
+        built_from=built_from,
+        warnings=built_from_warnings(built_from),
     )
+
+
+def known_library_slugs() -> set:
+    """Every Library slug a ``built_from:`` entry may name. Empty when the Library is not
+    installed, so validation of a strategy never depends on it being present."""
+    from . import library
+    if not library.available():
+        return set()
+    slugs: set = set()
+    for kind in ("indicators", "concepts"):
+        try:
+            slugs |= {r["slug"] for r in library.load(kind)}
+        except Exception:  # noqa: BLE001 - a missing Library file is not a strategy error
+            pass
+    return slugs
+
+
+def built_from_warnings(built_from: List[str]) -> List[str]:
+    """Unknown ``built_from:`` slugs, as warnings. Not errors: a strategy with a mistyped
+    Library reference still runs and still backtests; the slug is a lead for other traders,
+    not a dependency."""
+    if not built_from:
+        return []
+    known = known_library_slugs()
+    if not known:
+        return []
+    unknown = [s for s in built_from if s not in known]
+    if unknown:
+        return [f"built_from: the Library has no item called {', '.join(repr(u) for u in unknown)}"]
+    return []
 
 
 def validate_meta(meta: dict, folder: Path) -> List[str]:
@@ -288,6 +328,9 @@ def validate_meta(meta: dict, folder: Path) -> List[str]:
         rpt = risk.get("risk_per_trade_pct", 1.0)
         if not isinstance(rpt, (int, float)) or not 0 < rpt <= 5:
             errors.append("risk.risk_per_trade_pct must be in (0, 5]")
+    bf = meta.get("built_from")
+    if bf is not None and (not isinstance(bf, list) or any(not isinstance(x, str) for x in bf)):
+        errors.append("built_from must be a list of Library slugs")
     errors.extend(_validate_universe(meta.get("universe")))
     errors.extend(exits_mod.validate(meta.get("exits")))
     u = meta.get("universe")
