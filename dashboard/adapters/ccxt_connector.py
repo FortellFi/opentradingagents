@@ -322,6 +322,35 @@ class CCXTAdapter(BaseAdapter):
 
     CLOSE_SETTLE_POLLS = 3     # position reads after a close, to confirm it is flat
     CLOSE_SETTLE_WAIT = 0.5    # seconds between them
+    def move_stop(self, symbol: str, side: str, price: float,
+                  stop_order_id: Optional[str] = None) -> Dict:
+        """Move the stop-loss for a trailing stop: place the new reduce-only stop FIRST, then
+        cancel the old one, so the position is never without a stop. If the new stop is
+        refused nothing changed and the old one stands. If the old one cannot be cancelled it is
+        left as a looser, reduce-only stop (it cannot open a position) and cancelled with the
+        rest when the position closes; a warning says so."""
+        m = self._market(symbol)
+        u = m["symbol"]
+        pos = self.position(symbol)
+        if not pos:
+            raise AdapterError(f"{self.label}: no open {symbol} position to move the stop of")
+        amount = float(self.ex.amount_to_precision(u, self._contracts(m, pos["qty"])))
+        exit_side = "sell" if side == "long" else "buy"
+        new = self._call("placing the moved stop-loss", self.ex.create_order, u, "market", exit_side, amount,
+                         self._px(price), {"stopLossPrice": self.ex.price_to_precision(u, price),
+                                           "reduceOnly": True})
+        warnings = []
+        if stop_order_id:
+            for params in self.CLEANUP_PASSES:   # a stop is a conditional order on some venues
+                try:
+                    self.ex.cancel_order(stop_order_id, u, params)
+                    break
+                except Exception as e:  # noqa: BLE001 - try the next kind, then warn
+                    last = e
+            else:
+                warnings.append(f"the old stop {stop_order_id} could not be cancelled ({last}); it is looser, "
+                                f"reduce-only, and is cancelled when the position closes")
+        return {"stop_order_id": new.get("id"), "warnings": warnings}
 
     def close(self, symbol: str) -> Dict:
         """Close first, confirm the position is gone, only then cancel the stop and target. A

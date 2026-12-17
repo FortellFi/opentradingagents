@@ -104,9 +104,13 @@ def go_live(strategy: str, symbol: str, venue: str, account: Optional[str] = Non
     if venue not in conns:
         raise ValueError(f"{venue!r} is not connected. Connect it in the dashboard first"
                          + (f" (connected: {', '.join(conns)})" if conns else ""))
-    if state.load_config()["limits"].get("max_total_loss_usd") is None:
+    cfg = state.load_config()
+    if cfg["limits"].get("max_total_loss_usd") is None:
         raise ValueError("decide how much you are willing to lose on this account in total before "
                          "trading. Everything stops and positions close once it is reached.")
+    refused = _cannot_trail(strategy, venue, conns[venue], cfg)
+    if refused:
+        raise ValueError(refused)
     want = {"strategy": strategy, "symbol": symbol, "mode": "live", "venue": venue,
             "account": account}
     items = load()
@@ -121,6 +125,30 @@ def go_live(strategy: str, symbol: str, venue: str, account: Optional[str] = Non
                   venue=venue, account=account, approval=approval,
                   testnet=conns[venue].get("testnet"))
     return found
+
+
+def _cannot_trail(strategy: str, venue: str, conn: Dict, cfg: Dict) -> Optional[str]:
+    """Why this strategy cannot trade on this venue because of its trailing stop, or None.
+
+    A trailing stop has to move AT THE VENUE: a stop only the engine knew about would not be
+    there when the engine is not. So a strategy that trails is refused, with the reason, on a
+    venue whose adapter cannot move a stop, rather than run there with a fixed stop and quietly
+    behave unlike its backtest and paper track."""
+    from . import adapters, exits, spec
+    try:
+        s = spec.get(strategy)
+    except spec.SpecError:
+        return None   # the other doors say what is wrong with the strategy itself
+    if not exits.trailing(exits.effective(s, cfg)):
+        return None
+    try:
+        if adapters.can_move_stop(conn):
+            return None
+    except adapters.AdapterError as e:
+        return f"could not tell whether {venue} can move a stop ({e}), and {strategy} trails its stop"
+    return (f"{strategy} trails its stop, and {venue} cannot move a stop on the exchange. Trade it on a "
+            f"venue that can (Fortell, or a CCXT exchange), or switch its trailing stop off "
+            f"(exits: {{trailing_stop: null}} in its strategy.md).")
 
 
 def stop_live(strategy: str, symbol: str, venue: Optional[str] = None) -> List[Dict]:
