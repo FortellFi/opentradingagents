@@ -51,3 +51,8 @@ class Adapter(BaseAdapter):
         # close at market (reduce-only), confirm the position is gone, ONLY THEN cleanup(symbol).
         # If the close is refused or leaves the position open, raise AdapterError and keep the stop.
         raise NotImplementedError
+
+    # Optional: move_stop(symbol, side, price, stop_order_id=None) -> {"stop_order_id", "warnings"}
+    # moves the stop AT THE BROKER, for strategies with a trailing stop. Place the new stop before
+    # cancelling the old one; raise AdapterError if it could not be moved. Leave it out and a
+    # strategy that trails its stop is refused on this adapter.
