@@ -369,6 +369,9 @@ class Adapter(BaseAdapter):
         order = btx.new_order(limit, _dec(pos["qty"]), btx.SIDE_ASK if long else btx.SIDE_BID,
                               btx.OT_IOC, reduce_only=True)
         self._submit(self._order_payload(symbol, [order]), "close")
+        if self._settle(symbol, want_open=False) is not None:  # IOC: it can fill nothing
+            raise AdapterError(f"the close of {bullet_symbol(symbol)} did not fill; it is still open on "
+                               f"Bullet and its stop-loss was kept")
         self.cleanup(symbol)
         return {"order_id": f"bullet-close:{bullet_symbol(symbol)}", "price": float(mark),
                 "qty": pos["qty"]}

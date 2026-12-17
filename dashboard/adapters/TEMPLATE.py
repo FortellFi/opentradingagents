@@ -48,4 +48,6 @@ class Adapter(BaseAdapter):
         raise NotImplementedError
 
     def close(self, symbol):
+        # close at market (reduce-only), confirm the position is gone, ONLY THEN cleanup(symbol).
+        # If the close is refused or leaves the position open, raise AdapterError and keep the stop.
         raise NotImplementedError

@@ -250,3 +250,48 @@ def test_the_adapter_never_touches_a_deposit_withdraw_or_delegate_endpoint(adapt
     forbidden = ("deposit", "withdraw", "signer-delegate", "cosign")
     touched = [c["path"] for c in rec.calls if any(w in c["path"] for w in forbidden)]
     assert touched == [], f"adapter must never call a fund-moving endpoint, but it called {touched}"
+
+
+# ----------------------------------------------------------------- a close never drops the stop
+
+class RestingStop(Rec):
+    """A position with a stop resting at Imperial; the market close "fill"s, is "refuse"d, or
+    is taken with "none" of it filled."""
+
+    def __init__(self, outcome):
+        super().__init__()
+        self.outcome, self.open_pos, self.log = outcome, True, []
+
+    def __call__(self, method, path, params=None, body=None, auth=True):
+        if path == "/orders":
+            return {"dataList": [] if "cancel" in self.log else
+                    [{"orderPda": "STOPPDA", "asset": "BTC", "profileIndex": 0}]}
+        if path == "/mobile/orders/cancel":
+            self.log.append("cancel")
+        if (path == "/mobile/orders" and body.get("action") == imperial.ACTION_DECREASE
+                and body.get("orderType") == imperial.ORDER_MARKET):
+            self.log.append("close")
+            if self.outcome == "refuse":
+                raise AdapterError("Imperial refused the close (503)")
+            if self.outcome == "none":
+                return {"success": True, "positionPda": "POSPDA"}
+        return super().__call__(method, path, params, body, auth)
+
+
+@pytest.mark.parametrize("outcome", ["refuse", "none"])
+def test_a_close_that_does_not_flatten_keeps_the_stop(adapter, monkeypatch, outcome):
+    """Imperial's close cancelled the stop without checking the close had filled."""
+    a, _ = adapter
+    rec = RestingStop(outcome)
+    monkeypatch.setattr(a, "_request", rec)
+    with pytest.raises(AdapterError):
+        a.close("BTCUSDT")
+    assert rec.log == ["close"], "the stop was cancelled although the position is still open"
+
+
+def test_a_close_cancels_the_stop_only_once_flat(adapter, monkeypatch):
+    a, _ = adapter
+    rec = RestingStop("fill")
+    monkeypatch.setattr(a, "_request", rec)
+    out = a.close("BTCUSDT")
+    assert rec.log == ["close", "cancel"] and out["qty"] == pytest.approx(0.01)
