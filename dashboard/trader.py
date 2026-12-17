@@ -530,37 +530,101 @@ class Trader:
         return ev
 
     def _close(self, key: str, why: str) -> Dict:
-        p = self.positions()
-        pos = p.get(key)
-        if not pos:
-            return {}
-        try:
-            res = self.adapter(pos["connection"]).close(pos["symbol"])
-        except adapters.AdapterError as e:
-            ev = _journal("failed", connection=pos["connection"], symbol=pos["symbol"], error=str(e), action="close")
+        with self.lock:
+            pos = self.positions().get(key)
+            if not pos:
+                return {}
+            try:
+                res = self.adapter(pos["connection"]).close(pos["symbol"])
+            except adapters.AdapterError as e:
+                ev = _journal("failed", connection=pos["connection"], symbol=pos["symbol"], error=str(e),
+                              action="close")
+                self.publish("trade", ev)
+                return ev
+            # {} = nothing was open: the venue's stop or target closed it first, so record that
+            # close (its real fill and cause), not an exit signal at no price.
+            return self._finalize_close(key, pos, why if res else None, res or None) or {}
+
+    @staticmethod
+    def _same_position(a: Optional[Dict], b: Optional[Dict]) -> bool:
+        """Whether two records are the same position: the same opening order at the same time.
+        A position closed and re-opened on the same market is a different one."""
+        return bool(a and b) and a.get("order_id") == b.get("order_id") and a.get("opened_at") == b.get("opened_at")
+
+    def _finalize_close(self, key: str, pos: Dict, why: Optional[str], res: Optional[Dict]) -> Optional[Dict]:
+        """Take ``pos`` off the books and journal its close: exactly once per position.
+
+        Both the signal threads (``_close``) and the reconcile thread come here. Under the lock,
+        the record is re-read and must still be this same position (``_same_position``); if
+        another path already closed it, or a new position has since opened on the key, this is
+        a no-op and returns None. The lock is held to the end, so leftover orders are cancelled
+        before any new position on this market can place its own stop.
+
+        ``res`` is the venue's reply to our close, or None when the venue closed the position
+        itself (stop or target hit). ``why`` None means: label it from the exit price."""
+        with self.lock:
+            p = self.positions()
+            if not self._same_position(p.get(key), pos):
+                return None
+            p.pop(key)
+            self._save_positions(p)
+            self._live.pop(key, None)
+            ad = self.adapter(pos["connection"])
+            if res is None:
+                try:  # the other protective order (target after a stop, or stop after a target) is still live
+                    ad.cleanup(pos["symbol"])
+                except Exception as e:  # noqa: BLE001 - report loudly: a leftover order is dangerous
+                    self.publish("trade", _journal("failed", connection=pos["connection"], symbol=pos["symbol"],
+                                                   error=f"could not cancel leftover orders: {e}", action="cleanup"))
+            exit_px, fee, estimated, venue_pnl = (res or {}).get("price"), 0.0, False, None
+            if not exit_px:  # the venue closed it, or took our close without a price: read the fill
+                try:
+                    fills = ad.exit_fills(pos["symbol"], pos["side"], int(pos["opened_at"]) * 1000)
+                except Exception:  # noqa: BLE001
+                    fills = None
+                if fills:
+                    exit_px, fee = fills["price"], fills.get("fee") or 0.0
+                    venue_pnl = fills.get("pnl")  # the venue's own net result, when it reports one
+                else:  # the venue cannot tell us: estimate from the current price
+                    try:
+                        exit_px = ad.price(pos["symbol"])
+                    except Exception:  # noqa: BLE001
+                        exit_px = None
+                    estimated = True
+            if why is None:
+                why = "closed at the exchange"
+                if exit_px is not None:
+                    to_stop = abs(exit_px - pos["stop"])
+                    to_target = abs(exit_px - pos["target"]) if pos.get("target") else float("inf")
+                    why = "stop-loss hit at the exchange" if to_stop <= to_target else "target hit at the exchange"
+            d = 1 if pos["side"] == "long" else -1
+            pnl = round((exit_px - pos["entry"]) * pos["qty"] * d - fee, 4) if exit_px else None
+            if venue_pnl is not None:
+                pnl = round(float(venue_pnl), 4)
+            ev = _journal("closed", connection=pos["connection"], strategy=pos["strategy"], symbol=pos["symbol"],
+                          side=pos["side"], qty=pos["qty"], entry=pos["entry"], exit=exit_px, pnl=pnl, fee=fee,
+                          reason=why, estimated=estimated, order_id=(res or {}).get("order_id"))
             self.publish("trade", ev)
             return ev
-        p.pop(key, None)
-        self._save_positions(p)
-        price = res.get("price")
-        d = 1 if pos["side"] == "long" else -1
-        pnl = round((price - pos["entry"]) * pos["qty"] * d, 4) if price else None
-        ev = _journal("closed", connection=pos["connection"], strategy=pos["strategy"], symbol=pos["symbol"],
-                      side=pos["side"], qty=pos["qty"], entry=pos["entry"], exit=price, pnl=pnl, reason=why,
-                      order_id=res.get("order_id"))
-        self.publish("trade", ev)
-        return ev
 
     # ------------------------------------------------------------ reconcile / kill
     def reconcile(self) -> List[Dict]:
-        """Detect positions the exchange closed (stop or target hit). Returns live position details."""
-        out, p, changed = [], self.positions(), False
+        """Detect positions the exchange closed (stop or target hit). Returns live position details.
+
+        Runs on its own thread beside the signal threads. The venue reads are slow, so they run
+        outside ``self.lock`` on a snapshot; this never writes that snapshot back. A position
+        found closed is handed to ``_finalize_close``, which re-reads under the lock and acts
+        only if the record is still that same position, so a close by an exit signal or the kill
+        switch meanwhile is journalled once, and a position opened meanwhile is kept."""
+        out = []
+        with self.lock:
+            p = self.positions()
         now = time.time()
         due = {c for c in {pos["connection"] for pos in p.values()}
                if now - self._checked_at.get(c, 0.0) >= self._reconcile_every(c)}
         for c in due:
             self._checked_at[c] = now
-        for key, pos in list(p.items()):
+        for key, pos in p.items():
             if pos["connection"] not in due:  # read recently: show what that read said
                 out.append({**pos, "live": self._live.get(key)})
                 continue
@@ -569,49 +633,11 @@ class Trader:
             except Exception as e:  # noqa: BLE001 - network: try again next round
                 out.append({**pos, "live": None, "error": str(e)})
                 continue
-            self._live[key] = live
             if live is None:
-                p.pop(key)
-                self._live.pop(key, None)
-                changed = True
-                try:  # the other protective order (target after a stop, or stop after a target) is still live
-                    self.adapter(pos["connection"]).cleanup(pos["symbol"])
-                except Exception as e:  # noqa: BLE001 - report loudly: a leftover order is dangerous
-                    self.publish("trade", _journal("failed", connection=pos["connection"], symbol=pos["symbol"],
-                                                   error=f"could not cancel leftover orders: {e}", action="cleanup"))
-                d = 1 if pos["side"] == "long" else -1
-                fills = None
-                try:
-                    fills = self.adapter(pos["connection"]).exit_fills(pos["symbol"], pos["side"],
-                                                                       int(pos["opened_at"]) * 1000)
-                except Exception:  # noqa: BLE001
-                    fills = None
-                venue_pnl = None
-                if fills:
-                    exit_px, fee, estimated = fills["price"], fills.get("fee") or 0.0, False
-                    venue_pnl = fills.get("pnl")  # the venue's own net result, when it reports one
-                else:  # exchange cannot tell us: estimate from the current price
-                    try:
-                        exit_px = self.adapter(pos["connection"]).price(pos["symbol"])
-                    except Exception:  # noqa: BLE001
-                        exit_px = None
-                    fee, estimated = 0.0, True
-                why = "closed at the exchange"
-                if exit_px is not None:
-                    to_stop = abs(exit_px - pos["stop"])
-                    to_target = abs(exit_px - pos["target"]) if pos.get("target") else float("inf")
-                    why = "stop-loss hit at the exchange" if to_stop <= to_target else "target hit at the exchange"
-                pnl = round((exit_px - pos["entry"]) * pos["qty"] * d - fee, 4) if exit_px else None
-                if venue_pnl is not None:
-                    pnl = round(float(venue_pnl), 4)
-                ev = _journal("closed", connection=pos["connection"], strategy=pos["strategy"], symbol=pos["symbol"],
-                              side=pos["side"], qty=pos["qty"], entry=pos["entry"], exit=exit_px, pnl=pnl, fee=fee,
-                              reason=why, estimated=estimated)
-                self.publish("trade", ev)
+                self._finalize_close(key, pos, None, None)
             else:
+                self._live[key] = live
                 out.append({**pos, "live": live})
-        if changed:
-            self._save_positions(p)
         return out
 
     def _reconcile_every(self, connection: str) -> float:
