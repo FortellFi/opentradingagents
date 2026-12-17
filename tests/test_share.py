@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from dashboard import share, spec, state
+from dashboard import __version__, share, spec, state
 
 TEMPLATE = Path(__file__).resolve().parents[1] / ".github" / "ISSUE_TEMPLATE" / "strategy_result.yml"
 
@@ -51,7 +51,8 @@ def test_report_from_a_run_has_all_fields(strategy_factory):
     assert "untuned period" in r and "-2.1%" in r  # most recent 30%
     assert "widened the stop to 2 ATR" in r  # what was tried
     assert "Why it failed" in r
-    assert "Plugin version 0.1.0" in r
+    # the plugin version is read, not pinned: every release bumps it (see CHANGELOG)
+    assert f"Plugin version {__version__}" in r
     assert res["label"] == "strategy-result"
     assert res["url_truncated"] is False
 
