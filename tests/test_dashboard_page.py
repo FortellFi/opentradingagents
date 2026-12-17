@@ -237,3 +237,40 @@ def test_the_connection_cards_render():
     r = subprocess.run(["node", str(ROOT / "tests" / "connections_render.mjs")],
                        capture_output=True, text=True)
     assert r.returncode == 0, r.stdout + r.stderr
+
+
+def _css():
+    return "".join(re.findall(r"<style[^>]*>(.*?)</style>", PAGE.read_text(), re.S))
+
+
+def _top_rule(css, selector):
+    """The body of a top-level (column-0) rule for exactly this selector. Rules nested in a
+    media query are indented, so this never picks up the stacked-layout overrides."""
+    m = re.search(r"(?m)^%s\s*\{([^}]*)\}" % re.escape(selector), css)
+    return m.group(1) if m else None
+
+
+def test_the_paper_stats_strip_cannot_overlap_the_action_column():
+    """Issue #56: on Step 3 - Paper the five-stat strip (.btstats, inside .say) has a minimum
+    of five 62px cells, so when the action column grew and squeezed the middle column to its
+    minimum, the strip overflowed .say and drew the HOLDING stat on top of the "N / 20 trades"
+    bar in the action column. The strip must be free to shrink to its column (minmax(0,...)
+    cells with min-width:0) and .say must clip instead of spilling, so nothing can ever reach
+    the action column; and the row stacks the strip onto its own full-width line (at 1100px,
+    not 860) before the three-column layout gets too narrow to read."""
+    css = _css()
+
+    bt = _top_rule(css, ".btstats")
+    assert bt is not None, ".btstats rule not found"
+    assert "minmax(0," in bt, "the stats cells must be able to shrink (minmax(0, ...))"
+    assert "62px" not in bt, "a fixed 62px floor forces the strip wider than its column"
+    assert "min-width:0" in bt, ".btstats needs min-width:0 so the grid can shrink"
+
+    say = _top_rule(css, ".row2 .say")
+    assert say is not None, ".row2 .say rule not found"
+    assert "min-width:0" in say, ".say must be allowed to shrink below its content"
+    assert "overflow:hidden" in say, ".say must clip, never spill into the action column"
+
+    # The row stacks before the mid-widths where the three-column layout crushes the strip.
+    assert re.search(r"@media\s*\(max-width:\s*1100px\)", css), \
+        "the paper/backtest row must stack at 1100px, not only at 860px"
