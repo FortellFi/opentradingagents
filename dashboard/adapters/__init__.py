@@ -194,6 +194,13 @@ class BaseAdapter:
                             ("another agent", "trailing stop set by ladder_trail")"""
         return None
 
+    def foreign_positions(self) -> Optional[List[Dict]]:
+        """Positions open on this account that this app did NOT open (another agent's, or one
+        opened by hand), as [{"symbol", "side", "entry", "size_usd", ...}]. Optional: a venue
+        whose records cannot tell who opened a position returns None (the default), and the
+        dashboard then says nothing about them rather than guess."""
+        return None
+
     def price(self, symbol: str) -> float:
         raise NotImplementedError
 

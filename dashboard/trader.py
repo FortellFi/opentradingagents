@@ -18,6 +18,10 @@ from typing import Callable, Dict, List, Optional
 from . import adapters, exits, markets, risk, secrets, signals, state
 
 CONNECTIONS, POSITIONS, APPROVALS, JOURNAL = "connections.json", "positions.json", "approvals.json", "trades.jsonl"
+CHECKS = "checks.json"   # per connection: when its positions were last read at the venue, and how it went
+#: A connection with nothing of ours open is still read (for positions opened elsewhere on the
+#: account), but no more often than this: every read counts against a metered key.
+IDLE_CHECK_EVERY = 300.0
 MODES = ("off", "ask", "auto")
 # A close the venue refuses (a 5xx, a rate limit, a refusal on slippage) is tried again by
 # reconcile: after these many seconds (the reconcile loop ticks every 15 s), six attempts in
@@ -119,6 +123,7 @@ class Trader:
         self.lock = threading.RLock()
         self._adapters: Dict[str, adapters.BaseAdapter] = {}
         self._checked_at: Dict[str, float] = {}   # connection -> when reconcile last read it
+        self._checks: Dict[str, Dict] = {}         # connection -> the status of that read (``checks``)
         self._live: Dict[str, Optional[Dict]] = {}  # position key -> what that read said
         self._exit_bar: Dict[str, int] = {}  # position key -> last closed bar its exits were checked on
 
@@ -797,7 +802,12 @@ class Trader:
         only if the record is still that same position, so a close by an exit signal or the kill
         switch meanwhile is journalled once, and a position opened meanwhile is kept.
 
-        It also retries closes the venue refused (``pending_close``, see ``_close_refused``)."""
+        It also retries closes the venue refused (``pending_close``, see ``_close_refused``).
+
+        Every connection is due on the first round, so starting the dashboard checks them all
+        at once rather than waiting out each venue's pace. A connection with nothing of ours
+        open is still read when its venue can list positions opened elsewhere on the account,
+        at most every ``IDLE_CHECK_EVERY`` seconds. How each read went is kept in ``checks``."""
         out = []
         with self.lock:
             p = self.positions()
@@ -811,10 +821,15 @@ class Trader:
         if retried:
             with self.lock:
                 p = self.positions()
-        due = {c for c in {pos["connection"] for pos in p.values()}
-               if now - self._checked_at.get(c, 0.0) >= self._reconcile_every(c)}
+        held = {pos["connection"] for pos in p.values()}
+        due, pace = set(), {}
+        for c in self.connections():
+            pace[c] = self._reconcile_every(c) if c in held else max(self._reconcile_every(c), IDLE_CHECK_EVERY)
+            if now - self._checked_at.get(c, 0.0) >= pace[c]:
+                due.add(c)
         for c in due:
             self._checked_at[c] = now
+        errors: Dict[str, str] = {}
         for key, pos in p.items():
             if pos["connection"] not in due:  # read recently: show what that read said
                 out.append({**pos, "live": self._live.get(key)})
@@ -822,6 +837,7 @@ class Trader:
             try:
                 live = self.adapter(pos["connection"]).position(pos["symbol"])
             except Exception as e:  # noqa: BLE001 - network: try again next round
+                errors.setdefault(pos["connection"], str(e))
                 out.append({**pos, "live": None, "error": str(e)})
                 continue
             if live is None:
@@ -829,6 +845,61 @@ class Trader:
             else:
                 self._live[key] = live
                 out.append({**pos, "live": live})
+        for c in due:
+            self._record_check(c, now, pace[c], sum(1 for pos in p.values() if pos["connection"] == c),
+                               errors.get(c))
+        return out
+
+    def _record_check(self, connection: str, at: float, every: float, held: int, error: Optional[str]) -> None:
+        """Note how this round's read of ``connection`` went, and what else is open there."""
+        foreign, ferr = None, None
+        try:
+            foreign = self.adapter(connection).foreign_positions()
+        except Exception as e:  # noqa: BLE001 - a nicety on top of the check: never fatal
+            ferr = str(e)
+        prev = self._checks.get(connection) or {}
+        if held == 0 and foreign is None and not ferr:
+            # nothing of ours open, and this venue cannot list anyone else's: nothing was read
+            self._checks[connection] = {"checked_at": None, "ok": True, "error": None, "positions": 0,
+                                        "foreign": None, "every": every,
+                                        "note": "nothing of this app's is open here"}
+            self._save_checks()
+            return
+        if held == 0 and ferr:
+            error = ferr
+        self._checks[connection] = {
+            "checked_at": prev.get("checked_at") if error else int(at),
+            "ok": not error, "error": error, "failed_at": int(at) if error else None,
+            "positions": held, "foreign": prev.get("foreign") if foreign is None else foreign,
+            "every": every}
+        new = {(f.get("symbol"), f.get("side")) for f in foreign or []} - \
+              {(f.get("symbol"), f.get("side")) for f in prev.get("foreign") or []}
+        if new:  # said once in the journal, the first time each one is seen
+            _journal("foreign_positions", connection=connection, positions=foreign,
+                     reason="positions opened elsewhere on this account")
+        self._save_checks()
+
+    def _save_checks(self) -> None:
+        try:
+            state.write_json(CHECKS, self._checks)
+        except OSError:  # a status file is never worth failing a reconcile over
+            pass
+
+    def checks(self) -> Dict[str, Dict]:
+        """Per connection: when its positions were last checked at the venue, or why they could
+        not be. Read from this process when it has checked (the dashboard), otherwise from the
+        last dashboard's file. ``stale`` says the last check is older than three rounds: the
+        dashboard is stopped, or the venue has not answered since."""
+        saved = self._checks or state.read_json(CHECKS, {})
+        now = time.time()
+        out = {}
+        for name in self.connections():
+            c = dict(saved.get(name) or {"checked_at": None, "ok": None, "error": None, "foreign": None,
+                                         "note": "not checked yet: positions are only checked while "
+                                                 "the dashboard runs"})
+            last, every = c.get("checked_at"), float(c.get("every") or 15.0)
+            c["stale"] = bool(last) and now - last > 3 * max(every, 15.0)
+            out[name] = c
         return out
 
     def _reconcile_every(self, connection: str) -> float:
@@ -883,6 +954,7 @@ class Trader:
         return {"kill_switch": self.kill_on(), "keys_stored_in": secrets.backend(),
                 "connections": [{"name": n, **{k: v for k, v in c.items()}} for n, c in self.connections().items()],
                 "positions": list(self.positions().values()), "approvals": self.approvals(),
+                "checks": self.checks(),
                 "journal": journal(200),
                 "limits": dict(self.cfg["limits"]), "limits_are_default": state.limits_are_default(),
                 "execution": {k: self.cfg["execution"].get(k) for k in

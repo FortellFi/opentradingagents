@@ -53,10 +53,12 @@ const VENUE_LOGOS = JSON.parse(/VENUE_LOGOS = (\{[\s\S]*?\n\};)/.exec(src)[1].sl
   .replace(/,(\s*[\]}])/g, "$1"));
 const evalSrc = /const isEvaluation[^\n]*\nconst EVAL_TAG = `[^`]*`;/.exec(src)[0];
 const expSrc = /const EXP_TAG = `[^`]*`;/.exec(src)[0];   // lifted so the tree helpers see the Experimental tag
-const {connRowHTML, connectionsHTML, canDoHTML, brokerRowHTML, brandGroupHTML, brandsOf, markHTML, accountStanding, standingLineHTML, estimateValue} = new Function(
-  "esc", "isNum", "fmtUsd", "fmtDay", "tsMs", "ago", "exName", "isLive", "T", "venueOf", "VENUES", "VENUE_LOGOS", "tradesHere", "DASH", "floorOdds",
-  `${evalSrc}\n${expSrc}\n${lift("markHTML")}\n${lift("estimateValue")}\n${lift("accountStanding")}\n${lift("standingLineHTML")}\n${lift("floorOddsHTML")}\n${lift("connRowHTML")}\n${lift("canDoHTML")}\n${lift("brandsOf")}\n${lift("brokerRowHTML")}\n${lift("brandGroupHTML")}\n${lift("connectionsHTML")}\nreturn {connRowHTML, connectionsHTML, canDoHTML, brokerRowHTML, brandGroupHTML, brandsOf, markHTML, accountStanding, standingLineHTML, estimateValue};`
-)(esc, isNum, fmtUsd, fmtDay, tsMs, ago, exName, isLive, T, venueOf, VENUES, VENUE_LOGOS, tradesHere, DASH, floorOdds);
+const fmtDT = ms => new Date(ms).toISOString().slice(0, 16).replace("T", " ");
+const sideOf = v => /short|sell/i.test(String(v || "")) ? "short" : "long";
+const {connRowHTML, connectionsHTML, canDoHTML, brokerRowHTML, brandGroupHTML, brandsOf, markHTML, accountStanding, standingLineHTML, estimateValue, checkHTML} = new Function(
+  "esc", "isNum", "fmtUsd", "fmtDay", "fmtDT", "sideOf", "tsMs", "ago", "exName", "isLive", "T", "venueOf", "VENUES", "VENUE_LOGOS", "tradesHere", "DASH", "floorOdds",
+  `${evalSrc}\n${expSrc}\n${lift("markHTML")}\n${lift("estimateValue")}\n${lift("accountStanding")}\n${lift("standingLineHTML")}\n${lift("floorOddsHTML")}\n${lift("checkHTML")}\n${lift("connRowHTML")}\n${lift("canDoHTML")}\n${lift("brandsOf")}\n${lift("brokerRowHTML")}\n${lift("brandGroupHTML")}\n${lift("connectionsHTML")}\nreturn {connRowHTML, connectionsHTML, canDoHTML, brokerRowHTML, brandGroupHTML, brandsOf, markHTML, accountStanding, standingLineHTML, estimateValue, checkHTML};`
+)(esc, isNum, fmtUsd, fmtDay, fmtDT, sideOf, tsMs, ago, exName, isLive, T, venueOf, VENUES, VENUE_LOGOS, tradesHere, DASH, floorOdds);
 const connCardHTML = connRowHTML;
 
 const tr = {keys_stored_in: "the macOS keychain", limits: {max_total_loss_usd: 50}};
@@ -329,6 +331,24 @@ ok(/best-effort/i.test(jupv.say), "and warns that its stops are best-effort");
 T.form = {...T.form, kind: "ccxt", exchange: "binanceusdm", dex: "", testnet: true, floor: "", leverage: "25"};
 ok(/wipes out the whole position/.test(formHTML()), "25x leverage spells out what it costs");
 ok(/nobody should leave empty/.test(formHTML()), "an empty loss floor is pushed back on");
+
+/* ---- whether positions were checked at the venue, said plainly (issue #55) ---- */
+const at = Date.UTC(2026, 11, 17, 13, 0) / 1000;
+const withCheck = ck => connCardHTML(paper, {...tr, checks: {"fortell-eval": ck}});
+ok(withCheck({ok: true, checked_at: at, foreign: []}).includes("Positions checked 2026-12-17 13:00"),
+   "a good check says when it was made");
+ok(/Could not check positions \(last checked 2026-12-17 13:00\): Fortell has rate-limited this key/.test(
+     withCheck({ok: false, checked_at: at, error: "Fortell has rate-limited this key", foreign: null})),
+   "a failed check says it could not check, and why");
+ok(withCheck({ok: true, checked_at: at, stale: true}).includes("Nothing is checked while the dashboard is stopped"),
+   "an old check says nothing is being checked");
+ok(withCheck({ok: null, checked_at: null, note: "not checked yet: positions are only checked while the dashboard runs"})
+     .includes("not checked yet"), "a connection never checked says so");
+const fh = withCheck({ok: true, checked_at: at, foreign: [{symbol: "ARM", side: "long"}, {symbol: "SOL", side: "short"}]});
+ok(fh.includes("Positions opened elsewhere on this account: ARM long, SOL short"),
+   "positions opened elsewhere on the account are listed as a warning");
+ok(balanced(fh), "a row with a check and a warning balances");
+ok(!connCardHTML(paper, tr).includes("checked"), "no check status: the row says nothing about checks");
 
 if (fail.length){
   console.error("\nFAILED:\n  " + fail.join("\n  "));
