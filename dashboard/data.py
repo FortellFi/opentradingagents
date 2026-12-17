@@ -15,6 +15,9 @@ Built in:
   chart data on Solana. Public, no key. Polled.
 * ``hyperliquid`` - Hyperliquid perps. Public, no key; the most recent 5000 candles of a
   timeframe. Polled.
+* ``yahoo`` - Yahoo's public chart JSON: long daily (``1d`` only) history for US stocks,
+  ETFs, commodities and FX, going back years. Public, no key. For research and backtests;
+  downloaded on demand and cached on disk, never streamed and not a trading venue.
 * ``tradexyz`` - trade.xyz, the HIP-3 markets on Hyperliquid under ``xyz:``: US stocks,
   indices, commodities and FX. Same as ``hyperliquid``; ``AAPL`` means ``xyz:AAPL``.
 * ``csv:<path>`` - a CSV with columns ts,open,high,low,close,volume.
@@ -37,7 +40,7 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 from . import state
-from .providers import fortell, hyperliquid, jupiter_perps, pacifica, phoenix
+from .providers import fortell, hyperliquid, jupiter_perps, pacifica, phoenix, yahoo
 
 BINANCE_URL = "https://data-api.binance.vision/api/v3/klines"
 _UNIT_MS = {"m": 60_000, "h": 3_600_000, "d": 86_400_000, "w": 604_800_000}
@@ -47,7 +50,7 @@ def timeframe_ms(tf: str) -> int:
     return int(tf[:-1]) * _UNIT_MS[tf[-1]]
 
 
-BUILTIN = ("binance", "fortell", "phoenix", "pacifica", "jupiter-perps") + tuple(hyperliquid.DEXES)
+BUILTIN = ("binance", "fortell", "phoenix", "pacifica", "jupiter-perps", "yahoo") + tuple(hyperliquid.DEXES)
 
 #: Realistic trading cost, per side, in basis points, for each candle source. Used when the
 #: user has NOT pinned ``execution.fee_bps`` / ``slippage_bps`` in their config, so a forward
@@ -67,6 +70,12 @@ VENUE_COSTS: Dict[str, Dict[str, float]] = {
     "hyperliquid": {"fee_bps": 4.5, "slippage_bps": 3.0},
     "tradexyz": {"fee_bps": 4.5, "slippage_bps": 3.0},
     "jupiter-perps": {"fee_bps": 6.0, "slippage_bps": 3.0},   # 0.06% open/close fee
+    # Yahoo is a historical DATA source, not a venue: you cannot trade on it, so there is no
+    # real fee to anchor to. A paper test on Yahoo prices still must not run for free, so this
+    # is a deliberately conservative placeholder (a typical retail equity/ETF round-trip is
+    # cheaper, but the venue a strategy would actually trade on sets the true cost). Keep it at
+    # the DEFAULT_COSTS level so a Yahoo-backed forward test is never flattered by zero costs.
+    "yahoo": {"fee_bps": 10.0, "slippage_bps": 5.0},
 }
 
 
@@ -149,6 +158,8 @@ def load(source: str, symbol: str, timeframe: str, bars: int, closed_only: bool 
         candles = pacifica.candles(symbol, timeframe, bars)
     elif source == "jupiter-perps":
         candles = jupiter_perps.candles(symbol, timeframe, bars)
+    elif source == "yahoo":
+        candles = yahoo.candles(symbol, timeframe, bars)
     elif source in hyperliquid.DEXES:
         candles = hyperliquid.candles(symbol, timeframe, bars, hyperliquid.DEXES[source])
     else:
