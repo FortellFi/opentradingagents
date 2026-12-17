@@ -11,6 +11,7 @@ ponytail: stdlib urllib, no SDK. Ledger comes from the connection ("challenge" =
 """
 import hashlib
 import json
+import re
 import time
 import urllib.error
 import urllib.parse
@@ -31,6 +32,19 @@ REFUSALS = {"slippage": "the price moved past your slippage limit",
             "leverage_above_max": "leverage above this market's maximum",
             "post_above_max": "size above the most this order may post"}
 QUOTES = ("USDT", "USDC", "USD", "PERP")
+#: The label this app sends with every order. Fortell echoes it back on each trade as
+#: ``openTag`` (the order that opened the position) and ``closeTag`` (the order that closed
+#: it), and that is the only way to tell this app's positions from another agent's on the
+#: same account: Fortell keeps ONE position per market per account, whoever opened it.
+TAG = "opentradingagents"
+#: Every clientOrderId this app makes starts with this. Fortell may put the channel in front
+#: of it ("mcp:ota-..."), so it is matched after the last colon.
+CLIENT_PREFIX = "ota-"
+
+
+def ours(client_order_id) -> bool:
+    """Whether a clientOrderId is one this app made ("ota-..." or "mcp:ota-...")."""
+    return str(client_order_id or "").rsplit(":", 1)[-1].startswith(CLIENT_PREFIX)
 
 
 def market_id(symbol: str) -> str:
@@ -40,6 +54,42 @@ def market_id(symbol: str) -> str:
             s = s[: -len(q)]
             break
     return f"PHOENIX-PERP-{s}"
+
+
+def close_account(row: Dict):
+    """Fortell's record of one closing deal in the engine's words: (close_reason, closed_by_app,
+    closed_by). See ``adapters.CLOSE_REASONS``. (None, None, None) when it cannot tell.
+
+    ``closedByActor`` says what closed it: ``protection`` (a stop or take on Fortell),
+    ``system`` (auto-close or the max-loss rail), ``agent`` (an API key: ours or another
+    agent's) or ``trader`` (a person in the Fortell app). A close is ours when its
+    clientOrderId is one of ours ("mcp:ota-...") or it carries our ``closeTag``; a stop or take
+    is ours when it carries our tag (the stop placed with our entry does), and someone else's
+    when it carries another label (a trailing stop another agent moved: "ladder_trail")."""
+    actor = str(row.get("closedByActor") or "").lower()
+    reason = str(row.get("reason") or "").lower()
+    said = str(row.get("closedBy") or "")
+    tag = row.get("closeTag")
+    words = f"{reason} {said.lower()} {str(tag or '').lower()}"
+    if actor == "protection" or (not actor and reason in ("stop", "take", "take_profit", "trail")):
+        if "trail" in words:
+            kind = "trailing_stop"
+        elif "take" in words or "target" in words or "profit" in words:
+            kind = "take_profit"
+        else:
+            kind = "stop_loss"
+        mine = None if not tag else tag == TAG
+        who = None if mine is not False else f"{said or kind.replace('_', ' ')} set by {tag}"
+        return kind, mine, who
+    if actor == "system" or any(w in reason for w in ("liquid", "auto", "max_loss", "maxloss")):
+        return "system", False, said or "auto-close"
+    if actor in ("agent", "trader") or reason == "trader":
+        if ours(row.get("clientOrderId")) or tag == TAG:
+            return "app", True, None
+        if tag:
+            return "elsewhere", False, str(tag)
+        return "elsewhere", False, "another agent" if actor == "agent" else "by hand in the Fortell app"
+    return None, None, None
 
 
 def _num(row: Dict, *keys, default=None):
@@ -70,6 +120,7 @@ class Adapter(BaseAdapter):
     # calls a day on evaluations), and a 15-second check alone would spend ~5,800 of it.
     reconcile_every = 60.0
     ACCOUNT_TTL = 5.0  # one /perps/positions read serves every position checked in a round
+    OWNER_RETRY = 600.0  # when Fortell cannot say who opened a position, ask again this often
 
     def __init__(self, connection: Dict, secret: Dict[str, str]):
         super().__init__(connection, secret)
@@ -86,6 +137,7 @@ class Adapter(BaseAdapter):
         self._markets_at = 0.0
         self._account_cache: Optional[Dict] = None
         self._account_at = 0.0
+        self._owner_cache: Dict[tuple, tuple] = {}   # open position -> (opened by us?, when asked)
 
     # ------------------------------------------------------------------ transport
 
@@ -299,12 +351,85 @@ class Adapter(BaseAdapter):
 
     # ------------------------------------------------------------------ positions
 
-    def position(self, symbol: str) -> Optional[Dict]:
+    def _open_rows(self, symbol: str):
         mid = market_id(symbol)
-        acct = self._account()
-        row = next((p for p in acct.get("positions") or [] if p.get("marketId") == mid), None)
-        if not row:
-            return None
+        return [p for p in self._account().get("positions") or [] if p.get("marketId") == mid]
+
+    def _opened_by_us(self, row: Dict) -> Optional[bool]:
+        """Whether this app opened an open position: True, False, or None when Fortell does
+        not say.
+
+        The open position's own row is used when it carries ``openTag``. When it does not,
+        the trade list (``/perps/positions?closed=``) is asked: it ends with an open-at-end
+        row (``state: "open"``) that does carry it. That costs one read per position, so the
+        answer is kept for as long as the position stays the same (market, side, entry)."""
+        if "openTag" in row:
+            return row.get("openTag") == TAG
+        if ours(row.get("clientOrderId")):
+            return True
+        mid, side = row.get("marketId"), str(row.get("side", "")).lower()
+        key = (mid, side, _num(row, "entryUsd", "entryPriceUsd", "entry"), row.get("openedAt"))
+        known = self._owner_cache.get(key)
+        if known and (known[0] is not None or time.time() - known[1] < self.OWNER_RETRY):
+            return known[0]
+        verdict: Optional[bool] = None
+        try:
+            since = _num(row, "openedAt")
+            rows = self._trades({"market": mid, "from": int(since) if since else None, "limit": 20})
+            opened = [r for r in rows if r.get("state") == "open" and r.get("marketId") == mid
+                      and str(r.get("side", "")).lower() == side and "openTag" in r]
+            if opened:
+                verdict = opened[-1].get("openTag") == TAG
+        except AdapterError:
+            pass
+        self._owner_cache[key] = (verdict, time.time())   # "unknown" is asked again, but not every round
+        return verdict
+
+    def _trades(self, closed: Dict):
+        """Fortell's trade list: one row per deal, plus an open-at-end row (state: open)."""
+        res = self._call("GET", "/perps/positions", {
+            "ledger": self.ledger, "closed": json.dumps({k: v for k, v in closed.items() if v is not None})})
+        rows = res.get("trades")
+        if rows is None:  # older shape: keyed by ledger
+            acct = res.get(self.ledger) or res.get("challenge") or {}
+            rows = acct.get("closed") or []
+        return [r for r in rows if isinstance(r, dict)]
+
+    def position(self, symbol: str) -> Optional[Dict]:
+        """This app's open position in ``symbol``, or None.
+
+        A position another agent opened on the same account (``openTag`` is not ours) is
+        not this app's and is never returned: counting it made the app manage, limit and
+        later "close" someone else's trade. When Fortell does not say who opened it, the
+        position is kept as ours (``opened_by_us: None``), which is how it behaved before:
+        dropping a real position of ours would leave it with no one watching it."""
+        for row in self._open_rows(symbol):
+            by_us = self._opened_by_us(row)
+            if by_us is False:
+                continue
+            out = self._position_from_row(symbol, row)
+            out["opened_by_us"] = by_us
+            return out
+        return None
+
+    def foreign_positions(self) -> list:
+        """Positions open on this account that this app did not open (another agent's, or
+        one opened by hand in the Fortell app). Only positions Fortell marks as not ours are
+        listed; one it says nothing about is left out."""
+        out = []
+        for row in self._account().get("positions") or []:
+            if not row.get("marketId") or self._opened_by_us(row) is not False:
+                continue
+            mid = row["marketId"]
+            out.append({"symbol": mid.replace("PHOENIX-PERP-", ""), "market": mid,
+                        "side": str(row.get("side", "")).lower(),
+                        "entry": _num(row, "entryUsd", "entryPriceUsd", "entry"),
+                        "size_usd": _num(row, "sizeUsd", "notionalUsd"),
+                        "opened_at": _num(row, "openedAt"),
+                        "open_tag": row.get("openTag")})
+        return out
+
+    def _position_from_row(self, symbol: str, row: Dict) -> Dict:
         entry = _num(row, "entryUsd", "entryPriceUsd", "entry", default=0.0)
         qty = _num(row, "baseQty", "qty", "sizeBase")
         if qty is None:  # size is in lots / USD notional on Fortell
@@ -318,24 +443,29 @@ class Adapter(BaseAdapter):
                 "unrealized_pnl": _num(row, "unrealizedPnlUsd", "pnlUsd", default=0.0)}
 
     def exit_fills(self, symbol: str, side: str, since_ms: int) -> Optional[Dict]:
-        """Fortell's own record of the deals that closed ``side`` since ``since_ms``.
+        """Fortell's own record of the deals that closed THIS APP'S ``side`` since ``since_ms``.
 
         The reply is ``{"trades": [...]}``, one row per deal (a partial close is its own
         row). ``exitUsd`` already includes spread and slippage, so the only cost on top of
         the price move is ``feeUsd`` plus ``fundingUsd``; ``netPnlUsd`` is after both and is
-        what the evaluation counts, so it is passed through as ``pnl``."""
+        what the evaluation counts, so it is passed through as ``pnl``.
+
+        Only deals on positions this app opened (``openTag``) are added up: another agent's
+        trades in the same market and direction once went into our exit price and profit.
+        Fortell's own account of the close comes back too, from the last deal: ``reason``
+        ("stop", "trader", ...), ``closed_by_venue`` ("stop loss", "you", ...), ``closed_by_actor``
+        (trader = the Fortell app, agent = an API key, protection = a stop or take, system =
+        auto-close or max loss), ``close_tag`` and ``client_order_id`` of the closing order,
+        and ``opened_by_us`` (None when the rows carry no ``openTag`` at all). From these come
+        the engine's ``close_reason``, ``closed_by_app`` and ``closed_by`` (``close_account``)."""
         mid = market_id(symbol)
         since = int(since_ms / 1000)
-        res = self._call("GET", "/perps/positions", {
-            "ledger": self.ledger, "closed": json.dumps({"market": mid, "from": since, "limit": 20})})
-        rows = res.get("trades")
-        if rows is None:  # older shape: keyed by ledger
-            acct = res.get(self.ledger) or res.get("challenge") or {}
-            rows = acct.get("closed") or []
+        rows = self._trades({"market": mid, "from": since, "limit": 20})
         rows = [r for r in rows
                 if r.get("marketId") == mid and str(r.get("side", "")).lower() == side
                 and r.get("state", "closed") == "closed"
-                and (_num(r, "closedAt", default=since) or since) >= since]
+                and (_num(r, "closedAt", default=since) or since) >= since
+                and ("openTag" not in r or r.get("openTag") == TAG)]
         qty = notional = fee = net = 0.0
         has_net = bool(rows)
         for r in rows:
@@ -359,6 +489,16 @@ class Adapter(BaseAdapter):
         out = {"price": notional / qty, "qty": qty, "fee": round(fee, 6)}
         if has_net:
             out["pnl"] = round(net, 6)
+        last = max(rows, key=lambda r: _num(r, "closedAt", default=0.0) or 0.0)
+        out.update({"reason": last.get("reason"), "closed_by_venue": last.get("closedBy"),
+                    "closed_by_actor": last.get("closedByActor"), "close_tag": last.get("closeTag"),
+                    "client_order_id": last.get("clientOrderId"),
+                    "opened_by_us": (last.get("openTag") == TAG) if "openTag" in last else None})
+        kind, by_app, who = close_account(last)
+        if kind:
+            out.update({"close_reason": kind, "closed_by_app": by_app})
+            if who:
+                out["closed_by"] = who
         return out
 
     # ------------------------------------------------------------------ orders
@@ -366,6 +506,11 @@ class Adapter(BaseAdapter):
     def open(self, symbol: str, side: str, qty: float, stop: float, target: Optional[float],
              leverage: float, margin_mode: str, max_slippage_pct: float = 0.2) -> Dict:
         m = self._market(symbol)
+        if self._foreign_open(symbol):
+            # Fortell keeps one position per market per account: an order here would add to
+            # (or cut) the other agent's position and move its stop, not open one of ours.
+            raise AdapterError(f"another agent's position is open in {m['marketId']} on this account; "
+                               f"Fortell keeps one position per market, so this app will not trade it")
         lev = min(float(leverage), float(m.get("maxLeverage") or 1))  # 2x on stocks, 5x on crypto
         body = {
             "marketId": m["marketId"],
@@ -375,7 +520,7 @@ class Adapter(BaseAdapter):
             "stopLoss": stop,                      # placed WITH the entry, server-side
             "slippageBps": max(5, min(MAX_SLIPPAGE_BPS, int(round(max_slippage_pct * 100)))),
             "clientOrderId": _client_id(symbol, side, qty, stop),
-            "tag": "opentradingagents",
+            "tag": TAG,
         }
         if target is not None:
             body["takeProfit"] = target
@@ -417,8 +562,16 @@ class Adapter(BaseAdapter):
                 return o
         return None
 
+    def _foreign_open(self, symbol: str) -> bool:
+        """Whether another agent's position is open in this market right now."""
+        return any(self._opened_by_us(r) is False for r in self._open_rows(symbol))
+
     def cleanup(self, symbol: str) -> int:
+        """Cancel the stop and take left in this market once our position is gone. Never while
+        someone else's position is open there: those orders protect THEIR position."""
         mid = market_id(symbol)
+        if self._foreign_open(symbol):
+            return 0
         acct = self._account()
         n = 0
         for o in acct.get("stopAndTakeOrders") or []:
@@ -431,12 +584,24 @@ class Adapter(BaseAdapter):
         return n
 
     def close(self, symbol: str) -> Dict:
+        """Close this app's position in ``symbol``. Another agent's position in the same market
+        is never closed: there is nothing of ours to close, so the answer is {}."""
         if self.position(symbol) is None:
             self.cleanup(symbol)
             return {}
-        res = self._call("POST", "/perps/close", body={
-            "marketId": market_id(symbol), "fraction": 1, "ledger": self.ledger,
-            "slippageBps": MAX_SLIPPAGE_BPS, "clientOrderId": _client_id(symbol, "close", time.time() // 60, 0)})
+        body = {"marketId": market_id(symbol), "fraction": 1, "ledger": self.ledger,
+                "slippageBps": MAX_SLIPPAGE_BPS, "tag": TAG,
+                "clientOrderId": _client_id(symbol, "close", time.time() // 60, 0)}
+        try:
+            res = self._call("POST", "/perps/close", body=body)
+        except AdapterError as e:
+            # The label is a nicety (Fortell shows it back as closeTag); a close is not. If
+            # Fortell ever refuses the field, close without it rather than leave it open.
+            msg = str(e).lower()
+            if not re.search(r"\btag\b", msg) or not re.search(r"400|invalid|unrecognized", msg):
+                raise
+            body.pop("tag")
+            res = self._call("POST", "/perps/close", body=body)
         self.cleanup(symbol)
         return {"order_id": res.get("orderId") or res.get("tradeId"),
                 "price": _num(res, "exitUsd", "exitPriceUsd", "price"),

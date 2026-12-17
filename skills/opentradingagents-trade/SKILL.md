@@ -107,6 +107,11 @@ Say plainly: an evaluation is paper money with real simulated fills, so this is 
 possible way to see the whole thing work. But the drawdown rail is real, and fees alone can
 end a run - a strategy trading several times a day burns it without a single bad call.
 
+**Sharing the account with another agent.** Fortell keeps one position per market per
+account. opentradingagents tags every order it sends, and only counts positions carrying its
+own tag: it never manages, closes or cancels the stop of a position another agent opened,
+and it will not open in a market where another agent already holds one.
+
 ### Phoenix (the user's own account, real money)
 
 This is Phoenix directly, not Fortell: real USDC on Solana. Orders are signed on this
