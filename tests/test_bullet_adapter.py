@@ -48,6 +48,8 @@ class Net:
         self.posts = []
         self.open_pos = False
         self.orders = None   # None = default (one BTC-USD stop with an id); else {symbol: [orders]}
+        self.close_fills = True   # a reduce-only IOC close fills; False = it fills nothing
+        self.refuse_close = False  # the venue errors on the close
 
     def get(self, path, params=None):
         self.gets.append((path, params))
@@ -69,10 +71,28 @@ class Net:
         return {}
 
     def post(self, path, body):
+        if path == "/tx/submit" and self.open_pos and _is_ioc_close(body):
+            if self.refuse_close:
+                raise AdapterError("Bullet refused the close (503)")
+            self.open_pos = not self.close_fills
         self.posts.append((path, body))
         if path.endswith("positionRisk") or path == "/fapi/v1/exchangeInfo":
             pass
         return {"status": "success", "id": "TXHASH"}
+
+
+def _is_ioc_close(body):
+    """Whether a submitted transaction is a reduce-only immediate-or-cancel order (a close)."""
+    wire = base64.b64decode(body["body"])
+    off = 1 + 64 + 32
+    if wire[off:off + 3] != bytes([btx.RUNTIME_EXCHANGE, btx.CALL_USER, btx.USER_PLACE_ORDERS]):
+        return False
+    o = off + 9   # price(16) size(16) side(1) order_type(1) reduce_only(1)
+    return wire[o + 33] == btx.OT_IOC and wire[o + 34] == 1
+
+
+def _is_cancel(post):
+    return base64.b64decode(post[1]["body"])[1 + 64 + 32 + 2] == btx.USER_CANCEL_ORDERS
 
 
 @pytest.fixture(autouse=True)
@@ -177,6 +197,27 @@ def test_close_submits_a_reduce_only_opposite_order(adapter):
     side = submitted[o + 32]
     reduce_only = submitted[o + 34]
     assert side == btx.SIDE_ASK and reduce_only == 1     # closing a long sells, reduce-only
+
+
+@pytest.mark.parametrize("what", ["refused", "unfilled"])
+def test_a_close_that_does_not_flatten_keeps_the_stop(adapter, what):
+    """Bullet's close is IOC and can fill nothing; it cancelled the stop without checking."""
+    a, net = adapter
+    net.open_pos = True
+    net.refuse_close = what == "refused"
+    net.close_fills = False
+    with pytest.raises(AdapterError):
+        a.close("BTCUSDT")
+    assert not any(_is_cancel(p) for p in net.posts), "the stop was cancelled although the position is open"
+    assert net.open_pos
+
+
+def test_a_close_cancels_the_stop_only_once_flat(adapter):
+    a, net = adapter
+    net.open_pos = True
+    a.close("BTCUSDT")
+    assert [_is_cancel(p) for p in net.posts] == [False, True]   # the close, then the cancel
+    assert not net.open_pos
 
 
 # ---------------------------------------------------------------- cleanup is market-scoped

@@ -236,6 +236,14 @@ chasing. If nothing fills within `execution.max_slippage_pct`, the entry is retr
 fresh price up to `execution.nofill_retries` times (default 2), re-checking the setup each
 time, then given up.
 
+A **close** is never given up. If the venue refuses one (a server fault, a rate limit, a
+refusal on price), the position is marked as waiting to close and its stop-loss stays at the
+exchange. The close is tried again about every 15 s, then 30 s, then 60 s: six tries in about
+three minutes, each one in the journal. After that the journal shows **Could not close
+(`close_failed`)** once, and the close is still tried every 2 minutes until it goes through or the
+stop or target closes the position. The same happens to a close by the kill switch. If you see
+`close_failed`, tell the user the position is still open and ask them to check it on the venue.
+
 ## Reporting (read-only commands you may run)
 
 ```

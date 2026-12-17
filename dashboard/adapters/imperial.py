@@ -419,6 +419,9 @@ class Adapter(BaseAdapter):
             "slippageBps": CLOSE_SLIPPAGE_BPS,
             "triggerCondition": TRIGGER_ABOVE, "triggerPrice": 0, "sizeUsd": 0,
         })
+        if self._settle(symbol, want_open=False) is not None:  # never cancel the stop of an open position
+            raise AdapterError(f"the close of {imperial_symbol(symbol)} did not fill; it is still open on "
+                               f"Imperial and its stop-loss was kept")
         self.cleanup(symbol)
         return {"order_id": res.get("positionPda") or res.get("signature") or "imperial-close",
                 "price": price, "qty": pos["qty"]}

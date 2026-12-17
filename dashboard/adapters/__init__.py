@@ -204,8 +204,13 @@ class BaseAdapter:
         raise NotImplementedError
 
     def close(self, symbol: str) -> Dict:
-        """Cancel this symbol's open orders and close the position at market.
-        Returns {"order_id", "price", "qty"} or {} if there was nothing to close."""
+        """Close the position at market, then cancel this symbol's open orders. In this order:
+        (1) send the reduce-only close, (2) confirm the position is gone, (3) only then
+        ``cleanup()``. A close that is refused, or leaves the position open, raises AdapterError
+        with the stop still resting at the venue: the engine retries the close, and the position
+        is never left open without its stop.
+        Returns {"order_id", "price", "qty"} or {} if there was nothing to close (then cleanup
+        anyway: a leftover stop or target must not hit a future position)."""
         raise NotImplementedError
 
 

@@ -5,6 +5,7 @@ opentradingagents: it is installed on first use into ``~/.opentradingagents/lib`
 """
 import subprocess
 import sys
+import time
 from typing import Dict, Optional
 
 from .. import state
@@ -319,15 +320,32 @@ class CCXTAdapter(BaseAdapter):
         return {"order_id": order.get("id"), "price": fill, "qty": filled_qty, "stop_order_id": sl.get("id"),
                 "target_order_id": tp_id, "warnings": warnings}
 
+    CLOSE_SETTLE_POLLS = 3     # position reads after a close, to confirm it is flat
+    CLOSE_SETTLE_WAIT = 0.5    # seconds between them
+
     def close(self, symbol: str) -> Dict:
+        """Close first, confirm the position is gone, only then cancel the stop and target. A
+        refused close, or one that leaves the position open, raises with the stop still resting
+        at the exchange (it used to be cancelled first, leaving the position with no stop)."""
         m = self._market(symbol)
-        self.cleanup(symbol)  # stop + target first, so neither can fire during or after the close
         pos = self.position(symbol)
         if not pos:
+            self.cleanup(symbol)  # nothing open: no stop or target may outlive it
             return {}
         amount = float(self.ex.amount_to_precision(m["symbol"], self._contracts(m, pos["qty"])))
         o = self._call("closing the position", self.ex.create_order, m["symbol"], "market",
                        "sell" if pos["side"] == "long" else "buy", amount,
                        self.price(symbol) if self.MARKET_ORDERS_NEED_PRICE else None, {"reduceOnly": True})
+        left = pos
+        for i in range(self.CLOSE_SETTLE_POLLS):
+            left = self.position(symbol)
+            if not left:
+                break
+            if i < self.CLOSE_SETTLE_POLLS - 1:
+                time.sleep(self.CLOSE_SETTLE_WAIT)
+        if left:
+            raise AdapterError(f"{self.label}: the close of {symbol} did not fully fill; the position is "
+                               f"still open and its stop-loss was kept")
+        self.cleanup(symbol)
         return {"order_id": o.get("id"), "price": float(o.get("average") or o.get("price") or self.price(symbol)),
                 "qty": pos["qty"]}
