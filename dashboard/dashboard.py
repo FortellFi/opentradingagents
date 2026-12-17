@@ -480,6 +480,12 @@ def scan_active(cfg: Dict) -> Dict:
 
 # ----------------------------------------------------------------- live engine
 
+
+def _check_view(checks: Dict) -> Dict:
+    """What the page shows of each connection's check, minus the time ticking on."""
+    return {n: (c.get("ok"), c.get("error"), c.get("stale"), len(c.get("foreign") or []), bool(c.get("checked_at")))
+            for n, c in (checks or {}).items()}
+
 class Live:
     def __init__(self, cfg: Dict):
         self.cfg = cfg
@@ -667,16 +673,19 @@ class Live:
         return summ
 
     def reconcile_loop(self) -> None:
+        """Check positions at the venues. The first round runs as the dashboard starts and reads
+        every connection at once; after that each connection is read at its venue's own pace
+        (``Trader.reconcile``). Every connection's last check, or why it failed, goes out in
+        ``trading.checks``."""
         while True:
             try:
-                if self.trader.positions():
-                    before = len(self.trader.positions())
-                    self.live_positions = self.trader.reconcile()
+                before = len(self.trader.positions())
+                checks = self.trader.checks()
+                self.live_positions = self.trader.reconcile()
+                if self.live_positions or before:
                     self.publish("positions", {"positions": self.live_positions})
-                    if len(self.trader.positions()) != before:
-                        self.publish("state", self.snapshot())
-                else:
-                    self.live_positions = []
+                if len(self.trader.positions()) != before or _check_view(self.trader.checks()) != _check_view(checks):
+                    self.publish("state", self.snapshot())
             except Exception:  # noqa: BLE001
                 traceback.print_exc()
             time.sleep(15)

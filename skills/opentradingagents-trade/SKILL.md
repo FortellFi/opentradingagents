@@ -238,6 +238,12 @@ $CLI trading      # connections (never keys), open positions, pending approvals,
 Explain positions and the activity log in plain words: what opened, what closed with what
 result, what was rejected and why.
 
+`checks` says, per connection, when its positions were last checked at the venue
+(`checked_at`), or that the check failed and why (`ok: false`, `error`). Positions are only
+checked while the dashboard runs: `stale: true` means nothing has checked them for a while,
+so what `positions` shows may already be out of date - say so. `foreign` lists positions open
+on the account that opentradingagents did not open (another agent's, or opened by hand).
+
 ## Stopping everything
 
 If the user wants to stop, or anything looks wrong:
