@@ -76,6 +76,13 @@ class ProtectionError(AdapterError):
     """The stop-loss could not be placed; the adapter has already closed the position."""
 
 
+#: Why a position closed, in words every venue maps its own record to (``exit_fills``):
+#: a stop-loss, a take-profit or a trailing stop fired on the venue; this app closed it;
+#: the venue itself closed it (liquidation, an auto-close or a loss rail); or it was closed
+#: somewhere else (by hand, or by another agent on the same account).
+CLOSE_REASONS = ("stop_loss", "take_profit", "trailing_stop", "app", "system", "elsewhere")
+
+
 class BaseAdapter:
     #: shown in the dashboard
     label = "adapter"
@@ -172,7 +179,16 @@ class BaseAdapter:
         """Actual fills that closed a ``side`` position since ``since_ms``:
         {"price": average, "qty": total, "fee": total fees in quote} or None if unknown.
         A venue that reports its own net result may add "pnl" (after fees and funding);
-        the engine then records that instead of recomputing it from the prices."""
+        the engine then records that instead of recomputing it from the prices.
+
+        A venue that records WHY a position closed may add, so the engine never has to guess
+        it from the exit price:
+          "close_reason"  - one of ``CLOSE_REASONS``
+          "closed_by_app" - True when this app's own order, stop or target closed it; False
+                            when something else did (another agent, a person, a stop someone
+                            else set or moved); absent or None when the venue cannot say
+          "closed_by"     - who or what closed it, in plain words, for the journal
+                            ("another agent", "trailing stop set by ladder_trail")"""
         return None
 
     def price(self, symbol: str) -> float:

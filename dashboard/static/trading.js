@@ -211,7 +211,9 @@ export function paintDetailFresh(){ const el = $("#detail"); el._h = null; paint
 /* trading tab */
 export function journalHTML(e, timeOnly){
   const sym = esc(e.symbol || ""), side = e.side ? `<span class="${sideOf(e.side) === "short" ? "down" : "up"}">${sideOf(e.side) === "short" ? "SHORT" : "LONG"}</span> ` : "";
-  const on = e.connection ? ` on ${esc(e.connection)}` : "", why = [...(Array.isArray(e.reasons) ? e.reasons : []), e.reason, e.error].filter(Boolean).map(esc).join("; ");
+  // a reason the venue did not report is a guess from the exit price, and says so
+  const reason = e.reason && e.reason_estimated ? `${e.reason} (estimated from the exit price)` : e.reason;
+  const on = e.connection ? ` on ${esc(e.connection)}` : "", why = [...(Array.isArray(e.reasons) ? e.reasons : []), reason, e.error].filter(Boolean).map(esc).join("; ");
   let t;
   switch (e.event){
     case "opened": t = `Opened ${side}${sym}${isNum(e.qty) ? ` · ${fmtQty(e.qty)}` : ""}${isNum(e.entry) ? ` at ${fmtP(e.entry)}` : ""}${on}`; break;
