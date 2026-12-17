@@ -136,7 +136,7 @@ def _universe_symbols(args, strategy: spec.Strategy) -> List[str]:
 
 def _exits(args, s: spec.Strategy, cfg: dict) -> dict:
     """The exits this backtest runs with: the strategy's under this config, with any
-    ``--time-limit`` given on the command line on top (``off`` switches it off)."""
+    ``--time-limit`` or ``--trail`` given on the command line on top (``off`` switches it off)."""
     rules = exits.effective(s, cfg)
     tl = getattr(args, "time_limit", None)
     if tl is not None:
@@ -145,6 +145,20 @@ def _exits(args, s: spec.Strategy, cfg: dict) -> dict:
         if bad:
             raise SystemExit("; ".join(bad))
         rules = exits.merge(rules, {"time_limit": tl})
+    tr = getattr(args, "trail", None)
+    if tr is not None:
+        if tr.lower() in ("off", "none"):
+            ts = None
+        else:
+            act, _, dist = tr.partition(":")
+            try:
+                ts = {"activation_r": float(act), "distance_r": float(dist)}
+            except ValueError:
+                raise SystemExit(f"--trail takes ACTIVATION_R:DISTANCE_R, e.g. 1.0:0.5, got {tr!r}")
+        bad = exits.validate({"trailing_stop": ts}, "--trail")
+        if bad:
+            raise SystemExit("; ".join(bad))
+        rules = exits.merge(rules, {"trailing_stop": ts})
     return rules
 
 
@@ -520,6 +534,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--time-limit", metavar="BARS|DURATION",
                     help="close a trade after this many bars (or a duration like 2d) if neither stop nor "
                          "target hit; 'off' switches the strategy's own time limit off for this run")
+    sp.add_argument("--trail", metavar="ACTIVATION_R:DISTANCE_R",
+                    help="trail the stop DISTANCE_R stop-distances behind the best close once the trade is "
+                         "ACTIVATION_R in profit, e.g. 1.0:0.5; 'off' switches the strategy's own trail off")
 
     sp = add("signal", cmd_signal, "compute the current signal (no orders)")
     sp.add_argument("name")

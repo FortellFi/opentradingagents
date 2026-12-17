@@ -208,6 +208,21 @@ class BaseAdapter:
         Returns {"order_id", "price", "qty"} or {} if there was nothing to close."""
         raise NotImplementedError
 
+    # ---- optional capabilities
+    def move_stop(self, symbol: str, side: str, price: float,
+                  stop_order_id: Optional[str] = None) -> Dict:
+        """OPTIONAL. Move the stop-loss of the open ``side`` position on ``symbol`` to ``price``
+        ON THE EXCHANGE, for a trailing stop. ``stop_order_id`` is the stop the engine knows of.
+
+        Returns {"stop_order_id": the stop now in force, "warnings": [...]}. Raise AdapterError
+        when it could not be moved: the engine then keeps the old stop, journals the failure
+        and tries again at the next bar. Never leave the position with no stop: place the new
+        stop before cancelling the old one, or move it in one call where the venue can.
+
+        A venue that cannot do this leaves it out. A strategy that trails its stop is then
+        refused when it is sent to trade there (see ``can_move_stop``)."""
+        raise AdapterError(f"{self.label} cannot move a stop on the exchange")
+
 
 def local_adapters() -> List[str]:
     d = state.home() / "adapters"
@@ -215,13 +230,24 @@ def local_adapters() -> List[str]:
 
 
 def build(connection: Dict, secret: Dict[str, str]) -> BaseAdapter:
+    return adapter_class(connection)(connection, secret)
+
+
+def can_move_stop(connection: Dict) -> bool:
+    """Whether this connection's adapter can move a stop on the exchange (``move_stop``).
+    Read from the adapter's class, so it needs no keys and makes no call to the venue."""
+    return getattr(adapter_class(connection), "move_stop", None) is not BaseAdapter.move_stop
+
+
+def adapter_class(connection: Dict) -> type:
+    """The adapter class a connection is built with."""
     kind = connection.get("kind", "ccxt")
     if kind == "ccxt":
         if connection.get("exchange") == "hyperliquid":  # wallet keys, one dex per connection
             from .hyperliquid import HyperliquidAdapter
-            return HyperliquidAdapter(connection, secret)
+            return HyperliquidAdapter
         from .ccxt_connector import CCXTAdapter
-        return CCXTAdapter(connection, secret)
+        return CCXTAdapter
     if kind == "local":
         path = state.home() / "adapters" / f"{connection['adapter']}.py"
         if not path.exists():
@@ -232,26 +258,26 @@ def build(connection: Dict, secret: Dict[str, str]) -> BaseAdapter:
         cls = getattr(mod, "Adapter", None)
         if not (isinstance(cls, type) and issubclass(cls, BaseAdapter)):
             raise AdapterError(f"{path} must define class Adapter(BaseAdapter)")
-        return cls(connection, secret)
+        return cls
     if kind == "fortell":
         from .fortell import Adapter as FortellAdapter
-        return FortellAdapter(connection, secret)
+        return FortellAdapter
     if kind == "phoenix":
         from .phoenix import Adapter as PhoenixAdapter
-        return PhoenixAdapter(connection, secret)
+        return PhoenixAdapter
     if kind == "pacifica":
         from .pacifica import Adapter as PacificaAdapter
-        return PacificaAdapter(connection, secret)
+        return PacificaAdapter
     if kind == "imperial":
         from .imperial import Adapter as ImperialAdapter
-        return ImperialAdapter(connection, secret)
+        return ImperialAdapter
     if kind == "bullet":
         from .bullet import Adapter as BulletAdapter
-        return BulletAdapter(connection, secret)
+        return BulletAdapter
     if kind == "jupiter_perps":
         from .jupiter_perps import Adapter as JupiterPerpsAdapter
-        return JupiterPerpsAdapter(connection, secret)
+        return JupiterPerpsAdapter
     if kind == "fake":  # used by the tests only
         from .fake import FakeAdapter
-        return FakeAdapter(connection, secret)
+        return FakeAdapter
     raise AdapterError(f"unknown adapter kind {kind!r}")

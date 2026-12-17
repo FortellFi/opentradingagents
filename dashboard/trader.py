@@ -522,7 +522,9 @@ class Trader:
                "side": order["side"], "qty": res["qty"], "entry": res["price"], "stop": order["stop"],
                "target": order["target"], "order_id": res["order_id"], "stop_order_id": res["stop_order_id"],
                "target_order_id": res.get("target_order_id"), "signal": sig["id"], "opened_at": int(time.time()),
-               "expected_price": order["price"]}
+               "expected_price": order["price"],
+               # the stop it opened with is 1R for a trailing stop; "stop" is the one in force
+               "initial_stop": order["stop"], "trailed": False}
         p = self.positions()
         p[key] = pos
         self._save_positions(p)
@@ -597,7 +599,8 @@ class Trader:
                 if exit_px is not None:
                     to_stop = abs(exit_px - pos["stop"])
                     to_target = abs(exit_px - pos["target"]) if pos.get("target") else float("inf")
-                    why = "stop-loss hit at the exchange" if to_stop <= to_target else "target hit at the exchange"
+                    stop_kind = "trailing stop" if pos.get("trailed") else "stop-loss"
+                    why = f"{stop_kind} hit at the exchange" if to_stop <= to_target else "target hit at the exchange"
             d = 1 if pos["side"] == "long" else -1
             pnl = round((exit_px - pos["entry"]) * pos["qty"] * d - fee, 4) if exit_px else None
             if venue_pnl is not None:
@@ -617,7 +620,13 @@ class Trader:
         Checked once per closed bar per position, like the backtest, so a page refresh that
         re-evaluates the same bar does nothing twice. A close that fails is journalled by
         ``_close`` and tried again at the next evaluation. Exits run whatever the trading mode,
-        like an exit signal: off stops new trades, not the way out of one."""
+        like an exit signal: off stops new trades, not the way out of one.
+
+        The trailing stop is moved at the venue (``move_stop``) when the best close since entry
+        calls for a tighter stop than the one in force. If the move fails the old stop stays, a
+        ``failed`` event is journalled, and the next bar tries again. The stop in force and the
+        best close are saved in positions.json, so a restart neither forgets a moved stop nor
+        loosens it."""
         if not rules or not candles:
             return []
         key = f"{connection}:{symbol}"
@@ -639,7 +648,65 @@ class Trader:
                     if ev.get("event") != "closed":
                         self._exit_bar.pop(key, None)  # the close failed: try again next time
                     out.append(ev)
+                    return out
+            if exits.trailing(rules):
+                ev = self._trail(key, pos, candles, timeframe, rules)
+                if ev:
+                    out.append(ev)
         return out
+
+    def _trail(self, key: str, pos: Dict, candles: List[Dict], timeframe: str, rules: Dict) -> Optional[Dict]:
+        """One trailing-stop step for a held position, at a candle close."""
+        side, d = pos["side"], (1 if pos["side"] == "long" else -1)
+        initial = pos.get("initial_stop", pos["stop"])
+        r_dist = abs(pos["entry"] - initial)
+        entry_bar = exits.entry_bar_ts(int(pos["opened_at"]) * 1000, timeframe)
+        since = [c["close"] for c in candles if c["ts"] >= entry_bar]
+        best = (max if d == 1 else min)([pos.get("best", pos["entry"]), pos["entry"], *since])
+        p = self.positions()
+        if key in p and p[key].get("best") != best:
+            p[key]["best"] = best
+            self._save_positions(p)
+        new = exits.trail_stop(rules, side, pos["entry"], r_dist, best, pos["stop"])
+        if new is None:
+            return None
+        last = candles[-1]["close"]
+        if (last - new) * d <= 0:   # a stop past the price now would fire at once: wait for a bar
+            return None
+        try:
+            ad = self.adapter(pos["connection"])
+            if getattr(type(ad), "move_stop", None) is adapters.BaseAdapter.move_stop:
+                if pos.get("trail_unsupported"):
+                    return None
+                p = self.positions()
+                if key in p:
+                    p[key]["trail_unsupported"] = True
+                    self._save_positions(p)
+                ev = _journal("skipped", connection=pos["connection"], strategy=pos["strategy"],
+                              symbol=pos["symbol"], action="move_stop",
+                              reason=f"{getattr(ad, 'label', 'this venue')} cannot move a stop, so the trailing "
+                                     f"stop is not applied; the stop stays at {pos['stop']}")
+                self.publish("trade", ev)
+                return ev
+            res = ad.move_stop(pos["symbol"], side, new, pos.get("stop_order_id"))
+        except (adapters.AdapterError, TradeError) as e:
+            ev = _journal("failed", connection=pos["connection"], strategy=pos["strategy"], symbol=pos["symbol"],
+                          action="move_stop", error=str(e), stop=pos["stop"], wanted_stop=new,
+                          note="the old stop stays; tried again at the next bar")
+            self.publish("trade", ev)
+            return ev
+        p = self.positions()
+        if key not in p:          # closed meanwhile (reconcile or the kill switch): nothing to record
+            return None
+        old = p[key]["stop"]
+        p[key].update({"stop": new, "trailed": True,
+                       "stop_order_id": res.get("stop_order_id") or p[key].get("stop_order_id")})
+        self._save_positions(p)
+        ev = _journal("stop_moved", connection=pos["connection"], strategy=pos["strategy"], symbol=pos["symbol"],
+                      side=side, reason="trailing stop", stop_from=old, stop_to=new, best_close=best,
+                      warnings=res.get("warnings", []))
+        self.publish("trade", ev)
+        return ev
 
     # ------------------------------------------------------------ reconcile / kill
     def reconcile(self) -> List[Dict]:

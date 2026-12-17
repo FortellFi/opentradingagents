@@ -214,6 +214,13 @@ in `execution.exits`) is closed at market just after the candle that uses up its
 neither its stop nor its target was hit first, whatever its trading mode. The activity log
 says `time limit`. The backtest and paper track close at that same candle's close.
 
+A strategy with a **trailing stop** (`exits: {trailing_stop: {activation_r, distance_r}}`)
+has its stop moved **on the exchange** at a candle close once the trade is far enough in
+profit; it only ever tightens, and the activity log shows each move. Only venues that can
+move a stop take such a strategy (Fortell and CCXT exchanges do); on any other venue it is
+refused when it is sent to trade, with the reason. If a move fails, the old stop stays and
+the move is tried again at the next candle.
+
 Polled venues (Fortell etc.) deliver 1m signals a little late, so by the time an entry is
 placed — immediately in Auto, or when you approve in Ask me — price has usually moved. The
 entry is **re-sized at the current price and placed**, not dropped: the stop distance is

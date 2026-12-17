@@ -524,6 +524,33 @@ class Adapter(BaseAdapter):
         """Whether another agent's position is open in this market right now."""
         return any(self._opened_by_us(r) is False for r in self._open_rows(symbol))
 
+    def move_stop(self, symbol: str, side: str, price: float,
+                  stop_order_id: Optional[str] = None) -> Dict:
+        """Move the position's stop-loss on Fortell's server, for a trailing stop.
+
+        ``POST /perps/protection`` with ``action: "set"`` sets a stop, "again to change it", and
+        on an evaluation ``orderId`` names the stop to move, so this is one call that never
+        leaves the position without a stop. The active stop is read from the account rather
+        than trusted from what the engine remembers. With no active stop at all (it was
+        cancelled at the venue) the same call places one at ``price``, which restores the
+        protection rather than failing on it. The stop is read back afterwards: a position
+        that has no stop after the call is an error the engine reports."""
+        mid = market_id(symbol)
+        current = self._protection(symbol, "stop_loss")
+        body = {"action": "set", "kind": "stop_loss", "marketId": mid, "triggerPrice": price,
+                "ledger": self.ledger}
+        warnings = []
+        if current is not None and current.get("orderId"):
+            body["orderId"] = current["orderId"]
+        else:
+            warnings.append("Fortell had no active stop-loss on this position; a new one was placed")
+        self._call("POST", "/perps/protection", body=body)
+        moved = self._protection(symbol, "stop_loss")
+        if moved is None:
+            raise AdapterError(f"Fortell shows no stop-loss on {symbol} after moving it to {price}; "
+                               f"check the position on Fortell")
+        return {"stop_order_id": moved.get("orderId") or body.get("orderId"), "warnings": warnings}
+
     def cleanup(self, symbol: str) -> int:
         """Cancel the stop and take left in this market once our position is gone. Never while
         someone else's position is open there: those orders protect THEIR position."""

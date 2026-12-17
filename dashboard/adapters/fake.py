@@ -74,6 +74,17 @@ class FakeAdapter(BaseAdapter):
         return {"order_id": f"o{len(BOOK['orders'])}", "price": p, "qty": qty, "stop_order_id": "s1",
                 "target_order_id": "t1" if target else None, "warnings": []}
 
+    def move_stop(self, symbol, side, price, stop_order_id=None):
+        from . import AdapterError
+        if BOOK.get("fail_move_stop"):
+            raise AdapterError("the venue refused to move the stop")
+        if symbol not in BOOK["positions"]:
+            raise AdapterError(f"no open {symbol} position to move the stop of")
+        BOOK["orders"] = [o for o in BOOK["orders"] if not (o[0] == "stop" and o[1] == symbol)]
+        BOOK["orders"].append(("stop", symbol, price))
+        BOOK.setdefault("moves", []).append((symbol, side, price, stop_order_id))
+        return {"stop_order_id": f"s{len(BOOK['moves']) + 1}", "warnings": []}
+
     def cleanup(self, symbol):
         before = len(BOOK["orders"])
         BOOK["orders"] = [o for o in BOOK["orders"] if not (o[0] in ("stop", "target") and o[1] == symbol)]

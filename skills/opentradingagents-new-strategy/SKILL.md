@@ -44,7 +44,9 @@ Skip anything the user already said. Prefer a multiple choice over an open quest
 1. **What closes a losing trade?** Every entry needs a `stop` — it sets the position size,
    and an entry without one is refused by the risk gate. A strategy with no stop cannot run.
 2. **What closes a winning trade?** A fixed target, an opposite signal, a trailing stop?
-   A trade that should not sit forever gets a time limit in `exits:` (below), not code.
+   A trade that should not sit forever gets a time limit in `exits:` (below), and a stop that
+   follows a winner gets `exits: trailing_stop`, not code: the engine then moves the stop
+   the same way in the backtest, on paper and at the exchange.
 3. **Long only, or short too?** Shorting is a separate decision, not a mirror image.
 4. **Which market and timeframe?** These become `markets:` and `timeframe:`.
 5. **Which numbers should stay adjustable?** Those go in `params:` so a backtest can sweep
@@ -85,6 +87,9 @@ risk:
   risk_per_trade_pct: 1.0  # % of equity lost if the stop is hit, max 5 (the user's limits still win)
 exits:                     # optional; off unless set
   time_limit: 48           # close after 48 bars in the trade (or "2d", "36h") if neither stop nor target hit
+  trailing_stop:           # R = the entry's stop distance, the unit the trade was sized on
+    activation_r: 1.0      # start trailing once the best close is 1R in profit
+    distance_r: 0.5        # keep the stop 0.5R behind the best close; it only ever tightens
 tags: [trend]
 built_from: [vwap, value-area]   # optional: the Library slugs the idea uses (see below)
 # for a strategy you intend to share:
