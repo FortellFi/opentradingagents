@@ -62,6 +62,45 @@ def expire_pending_for(strategy: str, symbol: str, connection: str, reason: str)
     return cancelled
 
 
+#: What the journal says for each of ``adapters.CLOSE_REASONS`` when the venue closed it.
+CLOSE_LABELS = {"stop_loss": "stop-loss hit at the exchange", "take_profit": "target hit at the exchange",
+                "trailing_stop": "trailing stop hit at the exchange", "app": "closed by this app",
+                "system": "closed by the exchange", "elsewhere": "closed elsewhere"}
+
+
+def _close_reason(pos: Dict, fills: Optional[Dict], exit_px: Optional[float]):
+    """Why a position the venue reports closed was closed: (words, journal fields).
+
+    The venue's own record wins (``exit_fills`` -> ``close_reason``). A close by anything
+    other than this app reads "closed elsewhere (<who>)", including a stop or target someone
+    else set or moved. Only when the venue says nothing is the reason guessed from where the
+    exit price landed, and the entry says so (``reason_estimated: true``)."""
+    fills = fills or {}
+    kind, by_app, who = fills.get("close_reason"), fills.get("closed_by_app"), fills.get("closed_by")
+    if kind in adapters.CLOSE_REASONS:
+        fields = {"close_reason": kind, "reason_estimated": False}
+        if who:
+            fields["closed_by"] = who
+        if kind == "elsewhere" or (by_app is False and kind != "system"):
+            fields["closed_elsewhere"] = True
+            return f"closed elsewhere ({who or 'not by this app'})", fields
+        if kind == "system" and who:
+            return f"{CLOSE_LABELS[kind]} ({who})", fields
+        return CLOSE_LABELS[kind], fields
+    if exit_px is None:
+        return "closed at the exchange", {"close_reason": None, "reason_estimated": True}
+    # A guess. Nearer the stop than the target is the stop. With no target on the position,
+    # a stop-loss never fills on the profit side of the entry, so a close in profit is the
+    # take-profit (it used to read "stop-loss hit" for every profitable close without a target).
+    d = 1 if pos["side"] == "long" else -1
+    if pos.get("target"):
+        hit_stop = abs(exit_px - pos["stop"]) <= abs(exit_px - pos["target"])
+    else:
+        hit_stop = (exit_px - pos["entry"]) * d <= 0
+    kind = "stop_loss" if hit_stop else "take_profit"
+    return CLOSE_LABELS[kind], {"close_reason": kind, "reason_estimated": True}
+
+
 class Trader:
     def __init__(self, cfg: Dict, publish: Callable[[str, Dict], None] = lambda e, p: None):
         self.cfg = cfg
@@ -561,7 +600,8 @@ class Trader:
         before any new position on this market can place its own stop.
 
         ``res`` is the venue's reply to our close, or None when the venue closed the position
-        itself (stop or target hit). ``why`` None means: label it from the exit price."""
+        itself (stop or target hit). ``why`` None means: label it from the venue's own record
+        of the close, or failing that from the exit price (marked ``reason_estimated``)."""
         with self.lock:
             p = self.positions()
             if not self._same_position(p.get(key), pos):
@@ -577,7 +617,8 @@ class Trader:
                     self.publish("trade", _journal("failed", connection=pos["connection"], symbol=pos["symbol"],
                                                    error=f"could not cancel leftover orders: {e}", action="cleanup"))
             exit_px, fee, estimated, venue_pnl = (res or {}).get("price"), 0.0, False, None
-            if not exit_px:  # the venue closed it, or took our close without a price: read the fill
+            fills = None
+            if not exit_px:  # the venue closed it, or took our close without a price: read its record
                 try:
                     fills = ad.exit_fills(pos["symbol"], pos["side"], int(pos["opened_at"]) * 1000)
                 except Exception:  # noqa: BLE001
@@ -591,19 +632,17 @@ class Trader:
                     except Exception:  # noqa: BLE001
                         exit_px = None
                     estimated = True
-            if why is None:
-                why = "closed at the exchange"
-                if exit_px is not None:
-                    to_stop = abs(exit_px - pos["stop"])
-                    to_target = abs(exit_px - pos["target"]) if pos.get("target") else float("inf")
-                    why = "stop-loss hit at the exchange" if to_stop <= to_target else "target hit at the exchange"
+            if why is None:  # the venue closed it: its own record says why, else a marked guess
+                why, why_fields = _close_reason(pos, fills, exit_px)
+            else:            # our own close (an exit signal, the kill switch)
+                why_fields = {"close_reason": "app", "reason_estimated": False}
             d = 1 if pos["side"] == "long" else -1
             pnl = round((exit_px - pos["entry"]) * pos["qty"] * d - fee, 4) if exit_px else None
             if venue_pnl is not None:
                 pnl = round(float(venue_pnl), 4)
             ev = _journal("closed", connection=pos["connection"], strategy=pos["strategy"], symbol=pos["symbol"],
                           side=pos["side"], qty=pos["qty"], entry=pos["entry"], exit=exit_px, pnl=pnl, fee=fee,
-                          reason=why, estimated=estimated, order_id=(res or {}).get("order_id"))
+                          reason=why, estimated=estimated, order_id=(res or {}).get("order_id"), **why_fields)
             self.publish("trade", ev)
             return ev
 
