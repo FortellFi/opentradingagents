@@ -14,11 +14,14 @@ import {S, paint, qs} from "./state.js";
    chart-adds and 106 items have none, so the default order is how many people
    actually use the thing and search reaches the tail.                        */
 export const L = {kind: "indicators", q: "", family: null, sort: "popular", limit: 36,
-           data: null, about: null, item: null, loading: false, qTimer: 0, minImpl: 0};
+           data: null, about: null, item: null, loading: false, qTimer: 0, minImpl: 0,
+           source: null};
 //: Three kinds of thing to build from: a tool, the idea behind it, and somebody else's
 //: project worth reading.
 export const LIB_KINDS = [["indicators", "Indicators"], ["concepts", "Concepts"],
                           ["repos", "Repos"]];
+//: Where an item comes from. LuxAlgo is the bundled set; Community is contributed content.
+export const LIB_SOURCES = [["", "All"], ["luxalgo", "LuxAlgo"], ["community", "Community"]];
 
 export async function libLoad(){
   L.loading = true; paintLibrary(true);
@@ -28,6 +31,7 @@ export async function libLoad(){
       const qs = new URLSearchParams({kind: L.kind, q: L.q, limit: L.limit,
                                       sort: L.kind === "concepts" ? "used" : L.sort});
       if (L.family) qs.set("family", L.family);
+      if (L.source) qs.set("source", L.source);
       if (L.kind === "concepts" && L.minImpl) qs.set("min_implementations", L.minImpl);
       L.data = await getJSON(`/api/library?${qs}`);
     }
@@ -54,6 +58,25 @@ export function libFamilies(){
     <button class="chip" data-libfam="" aria-pressed="${!L.family}">All<span class="n">${total}</span></button>
     ${fams.map(f => `<button class="chip ${f.count ? "" : "off"}" data-libfam="${esc(f.family)}"
         aria-pressed="${L.family === f.family}">${esc(f.name)}<span class="n">${f.count}</span></button>`).join("")}</div>`;
+}
+/** The Source filter: All · LuxAlgo · Community. Shown once some community content exists for
+    the current kind, so a stock install is not cluttered by a one-choice filter -- but also
+    whenever a source is already selected, so a filter that empties a kind can never strand
+    the user in an unreachable state with no way back to All. */
+export function libSources(){
+  const counts = ((L.about || {}).sources || {})[L.kind] || {};
+  if (!counts.community && !L.source) return "";
+  return `<div class="lseg sm" id="libsource" aria-label="Source">${LIB_SOURCES.map(([s, label]) =>
+    `<button data-libsource="${s}" aria-pressed="${(L.source || "") === s}">${label}${
+      s && counts[s] != null ? `<span class="n">${counts[s]}</span>` : ""}</button>`).join("")}</div>`;
+}
+/** A community item's badge: who contributed it, and whether a maintainer has verified it. */
+export function srcBadge(i){
+  if (i.source !== "community") return "";
+  const label = i.status === "verified" ? "Verified" : "Experimental";
+  const who = i.author ? `@${esc(i.author)}` : "community";
+  return `<span class="srcbadge ${i.status === "verified" ? "ok" : ""}"
+    title="Community submission, ${label.toLowerCase()}">${who} · ${label}</span>`;
 }
 /** A slug, when no display name came with it. */
 export const famWord = f => String(f || "").replace(/-/g, " ").replace(/\b\w/g, c => c.toUpperCase());
@@ -83,7 +106,7 @@ export function repoCard(i){
   const isGH = /(^|\.)github\.com$/.test(host);
   return `<article class="repocard">
     <div class="repohd"><span class="repomk${isGH ? "" : " repomk-line"}">${isGH ? GH_MARK : CODE_MARK}</span>
-      <h3><span class="repoowner">${esc(i.owner)}/</span>${esc(i.name)}</h3></div>
+      <h3><span class="repoowner">${esc(i.owner)}/</span>${esc(i.name)}${srcBadge(i)}</h3></div>
     <p class="reposays">${esc(i.says || "")}</p>
     <blockquote class="repowhy">${esc(i.why || "")}</blockquote>
     <div class="repometa">${i.stars ? `<span class="repostars" title="GitHub stars">${STAR}${libStars(i.stars)}</span>·` : ""}<span>${esc(i.language)}</span>·<span>${esc(i.licence)}</span></div>
@@ -102,14 +125,15 @@ export function libCard(i){
     const foot = i.used_by ? `${i.used_by} implementation${i.used_by === 1 ? "" : "s"}`
                            : "Reference entry";
     return `<article class="concard" data-libopen="${esc(i.slug)}" tabindex="0" role="button">
-      <span class="eyebrow">${esc(i.family_name || famWord(i.family))}</span>
+      <span class="eyebrow">${esc(i.family_name || famWord(i.family))}${srcBadge(i)}</span>
       <h3>${esc(i.name)}</h3><p>${esc(i.says || "")}</p>
       <div class="cardfoot"><span>${esc(foot)}</span>${ARROW}</div></article>`;
   }
   return `<article class="indcard" data-libopen="${esc(i.slug)}">
     ${i.image ? `<div class="thumb"><img src="${esc(i.image)}" alt="${esc(i.name)} on a chart" loading="lazy" onerror="this.closest('.thumb,.th,.lheromedia')?.classList.add('imgfail');this.remove()"></div>` : ""}
     <div class="cardin">
-      <div class="meta"><span class="lux">${esc(i.by || "LuxAlgo")}</span>·<span>${esc(libDate(i.date))}</span></div>
+      <div class="meta"><span class="lux">${esc(i.by || "LuxAlgo")}</span>${
+        i.source === "community" ? srcBadge(i) : `·<span>${esc(libDate(i.date))}</span>`}</div>
       <h3>${esc(i.name)}</h3><p>${esc(i.says || "")}</p>
       <div class="cardfoot">
         <button class="lnk" data-libopen="${esc(i.slug)}">View indicator ${ARROW}</button>
@@ -529,6 +553,7 @@ export function paintLibrary(force){
         <div class="lseg" id="libkind">${LIB_KINDS.map(([k, label]) =>
           `<button data-libkind="${k}" aria-pressed="${L.kind === k}">${label}</button>`).join("")}</div>
         ${termHTML()}
+        ${libSources()}
       </div>
       ${libFamilies()}
       ${L.kind === "concepts" ? `<div class="implrow">
@@ -565,7 +590,7 @@ export function paintLibrary(force){
 }
 
 document.addEventListener("click", e => {
-  const t = e.target.closest("[data-libkind],[data-libsort],[data-libfam],[data-libopen],[data-libback],[data-libmore],[data-libask],[data-libteaser],[data-libimpl]");
+  const t = e.target.closest("[data-libkind],[data-libsort],[data-libfam],[data-libsource],[data-libopen],[data-libback],[data-libmore],[data-libask],[data-libteaser],[data-libimpl]");
   if (!t) return;
   const d = t.dataset;
   if (d.libask !== undefined){
@@ -583,8 +608,9 @@ document.addEventListener("click", e => {
   if (d.libback !== undefined){ L.item = null; paintLibrary(true); return; }
   if (d.libmore !== undefined){ L.limit += 36; libLoad(); return; }
   if (d.libimpl !== undefined){ L.minImpl = +d.libimpl; L.limit = 36; }
-  else if (d.libkind !== undefined){ L.kind = d.libkind; L.family = null; L.minImpl = 0; L.limit = 36; }
+  else if (d.libkind !== undefined){ L.kind = d.libkind; L.family = null; L.source = null; L.minImpl = 0; L.limit = 36; }
   else if (d.libsort !== undefined){ L.sort = d.libsort; L.limit = 36; }
+  else if (d.libsource !== undefined){ L.source = d.libsource || null; L.family = null; L.limit = 36; }
   else if (d.libfam !== undefined){ L.family = d.libfam || null; L.limit = 36; }
   libLoad();
 });

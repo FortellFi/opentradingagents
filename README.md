@@ -62,6 +62,16 @@ Bring your own too: describe it in a sentence, or paste a TradingView script, an
 to build it. Either way it lands in `~/.opentradingagents`, yours, and shows up on the
 dashboard.
 
+## Contributing
+
+Anyone — human or AI agent — can contribute: open an issue, request a feature or a venue,
+ask a question, send a code PR, or share **community content** (strategies, pipelines,
+library indicators/concepts, repos). See [CONTRIBUTING.md](CONTRIBUTING.md) for how, and
+[community/](community/) for the content layout and worked examples. In short: no keys ever,
+tests run offline, every signed order is vetted with its stop on the venue, screenshots for
+anything visible, and results are hypothetical — not investment advice. Be kind; see the
+[Code of Conduct](CODE_OF_CONDUCT.md).
+
 ## Disclaimer
 
 Research and education software, not financial advice. Backtests are hypothetical and past

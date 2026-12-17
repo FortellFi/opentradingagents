@@ -1,0 +1,37 @@
+# Runs on `pull_request` (NOT `pull_request_target`): a fork's code can run here without
+# access to repository secrets. That is why OTA_RUN_COMMUNITY=1 is safe to set below.
+name: community
+on:
+  push:
+    paths: ["community/**", "tests/fixtures/community/**", "tools/check_community.py", "library/repos.json", ".github/workflows/community.yml"]
+  pull_request:
+    paths: ["community/**", "tests/fixtures/community/**", "tools/check_community.py", "library/repos.json", ".github/workflows/community.yml"]
+  workflow_dispatch:
+# This workflow runs contributor strategy code, so its token gets read-only access. Without
+# this, the default token on the `push` trigger can carry write scopes.
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: pip install -e '.[dev]'
+      # Layout, frontmatter, the pipeline schema and repos.json; a scan for anything key-like
+      # (private keys, API keys, seed phrases); and -- because OTA_RUN_COMMUNITY is set --
+      # `opentradingagents validate` plus a costed backtest on the bundled fixture for every
+      # community strategy. No secrets are available to this job, so running fork code is safe.
+      - run: python tools/check_community.py
+        env:
+          OTA_RUN_COMMUNITY: "1"
+
+  # The structural checks run from macOS's built-in Python 3.9 with no PyYAML and no install,
+  # which is what most non-developer contributors have. Code execution is left off here.
+  community-macos-system-python:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: /usr/bin/python3 tools/check_community.py
