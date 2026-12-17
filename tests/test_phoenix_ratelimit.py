@@ -135,6 +135,13 @@ def test_restart_fetches_only_what_is_newer(monkeypatch):
     assert len(calls) >= 1
 
     calls.clear()
+    again = data.load("phoenix", "BTCUSDT", "1h", 50, closed_only=True)
+    # nothing newer can have closed yet: the cache answers with no request at all
+    assert len(again) == len(first)
+    assert calls == []
+
+    cur += 2 * hour                           # two more candles have closed since
+    calls.clear()
     second = data.load("phoenix", "BTCUSDT", "1h", 50, closed_only=True)
     # the cache is warm, so the restart asks for one forward page, not the whole history
     assert len(second) == len(first)

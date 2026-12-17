@@ -180,3 +180,22 @@ def test_pair_has_open_sees_a_paper_open_trade(monkeypatch):
     d.items["s:ETHUSDT"] = {"id": "s:ETHUSDT", "symbol": "ETHUSDT",
                             "timeframe": "1h", "open_trade": {"side": "long"}}
     assert d._pair_has_open("phoenix", "ETHUSDT", "1h") is True
+
+
+def test_current_cache_answers_without_a_request(tmp_path, monkeypatch):
+    """A cache whose newest closed candle is the latest that can exist makes no request."""
+    import time as _t
+    from dashboard import state
+    from dashboard.providers import phoenix
+    monkeypatch.setattr(state, "home", lambda: tmp_path)
+    tf_ms = 3_600_000
+    now_ms = int(_t.time() * 1000)
+    last_closed = now_ms - now_ms % tf_ms - tf_ms          # the candle that closed most recently
+    rows = [{"ts": last_closed - i * tf_ms, "open": 1.0, "high": 1.0, "low": 1.0, "close": 1.0,
+             "volume": 0.0} for i in range(50)][::-1]
+    phoenix._write_cache(phoenix._cache_path("BTC", "1h"), rows, tf_ms)
+    calls = []
+    monkeypatch.setattr(phoenix, "_get", lambda *a, **k: calls.append(a) or [])
+    got = phoenix.candles("BTC", "1h", 40)
+    assert len(got) == 40 and got[-1]["ts"] == last_closed
+    assert calls == []

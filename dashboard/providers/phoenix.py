@@ -151,6 +151,11 @@ def candles(symbol: str, timeframe: str, bars: int) -> List[dict]:
     have = _read_cache(cache)
     if have:
         newest = have[-1]["ts"]
+        # The cache holds only closed candles, so the next one closes at newest + 2 periods.
+        # Before then nothing newer exists: answer from disk with no request at all. Without
+        # this, every paper track and every page view asked Phoenix for an empty forward page.
+        if int(time.time() * 1000) < newest + 2 * tf_ms and len(have) >= bars:
+            return have[-bars:]
         recent = _page_forward(symbol, timeframe, newest)
         merged = _merge(have, recent)
         tail = merged[-bars:]
