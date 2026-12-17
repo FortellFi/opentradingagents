@@ -5,8 +5,8 @@ import sys
 from pathlib import Path
 from typing import List, Optional
 
-from . import (backtest, dashboard, data, deployments, exits, library, markets, paper, share,
-               spec, state, trader)
+from . import (__version__, backtest, dashboard, data, deployments, exits, library, markets,
+               paper, share, spec, state, trader)
 
 
 def _print(obj) -> None:
@@ -485,6 +485,8 @@ def cmd_dashboard(args) -> None:
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="opentradingagents", description="Run portable trading strategies from any coding agent.")
+    p.add_argument("--version", action="version", version=f"%(prog)s {__version__}",
+                   help="print the version and exit")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     def add(name, fn, help_):
