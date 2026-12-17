@@ -86,6 +86,7 @@ def _opened(monkeypatch, a, open_reply, position):
     monkeypatch.setattr(a, "_call", lambda m, p, params=None, body=None: open_reply)
     monkeypatch.setattr(a, "position", lambda s: position)
     monkeypatch.setattr(a, "_protection", lambda s, k: {"id": "x"})
+    monkeypatch.setattr(a, "_foreign_open", lambda s: False)  # no other agent in this market
     return a
 
 
@@ -243,7 +244,8 @@ def test_one_positions_read_serves_every_position_in_a_round(monkeypatch):
     def urlopen(req, timeout=None):
         calls.append((req.get_method(), req.full_url.split("?")[0].rsplit("/", 2)[-2:]))
         body = {"challenge": {"equityUsd": 100.0, "positions": [
-            {"marketId": "PHOENIX-PERP-BTC", "side": "long", "entryUsd": 50000.0, "sizeUsd": 50.0}]}}
+            {"marketId": "PHOENIX-PERP-BTC", "side": "long", "entryUsd": 50000.0, "sizeUsd": 50.0,
+             "openTag": "opentradingagents"}]}}
         return io.BytesIO(_json.dumps(body).encode())
 
     monkeypatch.setattr("urllib.request.urlopen", urlopen)
