@@ -44,6 +44,7 @@ Skip anything the user already said. Prefer a multiple choice over an open quest
 1. **What closes a losing trade?** Every entry needs a `stop` — it sets the position size,
    and an entry without one is refused by the risk gate. A strategy with no stop cannot run.
 2. **What closes a winning trade?** A fixed target, an opposite signal, a trailing stop?
+   A trade that should not sit forever gets a time limit in `exits:` (below), not code.
 3. **Long only, or short too?** Shorting is a separate decision, not a mirror image.
 4. **Which market and timeframe?** These become `markets:` and `timeframe:`.
 5. **Which numbers should stay adjustable?** Those go in `params:` so a backtest can sweep
@@ -82,6 +83,8 @@ lookback: 200              # closed bars passed to generate(); enough for the sl
 params: {fast: 12, slow: 26}
 risk:
   risk_per_trade_pct: 1.0  # % of equity lost if the stop is hit, max 5 (the user's limits still win)
+exits:                     # optional; off unless set
+  time_limit: 48           # close after 48 bars in the trade (or "2d", "36h") if neither stop nor target hit
 tags: [trend]
 # for a strategy you intend to share:
 version: 0.1.0
@@ -156,6 +159,7 @@ Read the result and check each of these. Every one is a real bug that passes `va
 | `skipped_entries` > 0 | entries had no stop, or the stop was on the wrong side of the price |
 | every trade the same side | a crossover tested in one direction only, or `allow_short` off without meaning to |
 | `win_rate` above ~0.7 | usually look-ahead: an indicator using the bar it is deciding on |
+| `exit_reason` is mostly `time_limit` | the time limit is shorter than the idea needs; the trades never get the chance to reach the target |
 | `exit_reason` is almost never `stop` | the stop is so wide it never binds; the size is then wrong too |
 | out-of-sample much worse than `all` | the parameters fit the past, not the market |
 | the result changes a lot with `--param x=<nearby value>` | fragile; a real edge survives small changes |

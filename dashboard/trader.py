@@ -15,7 +15,7 @@ import threading
 import time
 from typing import Callable, Dict, List, Optional
 
-from . import adapters, markets, risk, secrets, signals, state
+from . import adapters, exits, markets, risk, secrets, signals, state
 
 CONNECTIONS, POSITIONS, APPROVALS, JOURNAL = "connections.json", "positions.json", "approvals.json", "trades.jsonl"
 MODES = ("off", "ask", "auto")
@@ -70,6 +70,7 @@ class Trader:
         self._adapters: Dict[str, adapters.BaseAdapter] = {}
         self._checked_at: Dict[str, float] = {}   # connection -> when reconcile last read it
         self._live: Dict[str, Optional[Dict]] = {}  # position key -> what that read said
+        self._exit_bar: Dict[str, int] = {}  # position key -> last closed bar its exits were checked on
 
     def _refresh_config(self) -> None:
         """Re-read the hard limits (and execution) from config.yaml so a change the user just
@@ -550,6 +551,39 @@ class Trader:
                       order_id=res.get("order_id"))
         self.publish("trade", ev)
         return ev
+
+    # ------------------------------------------------------------ extra exits
+    def manage_exits(self, strategy: str, symbol: str, connection: str, candles: List[Dict],
+                     timeframe: str, rules: Optional[Dict]) -> List[Dict]:
+        """Apply a strategy's extra exits (``exits.py``) to the position it holds here, on
+        closed ``candles`` of the prices it trades on. Called at each candle close.
+
+        Checked once per closed bar per position, like the backtest, so a page refresh that
+        re-evaluates the same bar does nothing twice. A close that fails is journalled by
+        ``_close`` and tried again at the next evaluation. Exits run whatever the trading mode,
+        like an exit signal: off stops new trades, not the way out of one."""
+        if not rules or not candles:
+            return []
+        key = f"{connection}:{symbol}"
+        out: List[Dict] = []
+        with self.lock:
+            pos = self.positions().get(key)
+            if not pos or pos.get("strategy") != strategy:
+                self._exit_bar.pop(key, None)
+                return []
+            bar = candles[-1]["ts"]
+            if self._exit_bar.get(key) == bar:
+                return []
+            self._exit_bar[key] = bar
+            limit = exits.time_limit_bars(rules, timeframe)
+            if limit:
+                held = exits.bars_held(int(pos["opened_at"]) * 1000, candles, timeframe)
+                if held >= limit:
+                    ev = self._close(key, "time limit")
+                    if ev.get("event") != "closed":
+                        self._exit_bar.pop(key, None)  # the close failed: try again next time
+                    out.append(ev)
+        return out
 
     # ------------------------------------------------------------ reconcile / kill
     def reconcile(self) -> List[Dict]:

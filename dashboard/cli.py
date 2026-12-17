@@ -4,7 +4,7 @@ import json
 import sys
 from typing import List, Optional
 
-from . import backtest, dashboard, data, deployments, library, markets, paper, spec, state, trader
+from . import backtest, dashboard, data, deployments, exits, library, markets, paper, spec, state, trader
 
 
 def _print(obj) -> None:
@@ -71,6 +71,7 @@ def cmd_show(args) -> None:
     _print({"name": s.name, "version": s.version, "author": s.author, "license": s.license, "mode": s.mode,
             "markets": s.markets, "timeframe": s.timeframe, "lookback": s.lookback, "params": s.params,
             "risk": s.risk, "tags": s.tags, "data": s.data, "path": str(s.path),
+            "exits": exits.describe(exits.effective(s, state.load_config()), s.timeframe),
             "description": s.description})
 
 
@@ -78,6 +79,13 @@ def cmd_validate(args) -> None:
     found = spec.discover()
     names = args.names or list(found)
     report, ok = [], True
+    try:  # the default every strategy inherits is checked once, with the strategies
+        bad = exits.validate(state.load_config()["execution"].get("exits"), "execution.exits")
+    except Exception as e:  # noqa: BLE001 - an unreadable config.yaml is a failure to report
+        bad = [f"config.yaml could not be read: {e}"]
+    if bad:
+        ok = False
+        report.append({"name": "config.yaml", "ok": False, "error": "; ".join(bad)})
     for n in names:
         try:
             s = spec.load_strategy(found[n]) if n in found else spec.get(n)
@@ -120,6 +128,20 @@ def _universe_symbols(args, strategy: spec.Strategy) -> List[str]:
     raise SystemExit(why + " Pass them with --symbols A,B,C.")
 
 
+def _exits(args, s: spec.Strategy, cfg: dict) -> dict:
+    """The exits this backtest runs with: the strategy's under this config, with any
+    ``--time-limit`` given on the command line on top (``off`` switches it off)."""
+    rules = exits.effective(s, cfg)
+    tl = getattr(args, "time_limit", None)
+    if tl is not None:
+        tl = None if tl.lower() in ("off", "none") else (int(tl) if tl.isdigit() else tl)
+        bad = exits.validate({"time_limit": tl}, "--time-limit")
+        if bad:
+            raise SystemExit("; ".join(bad))
+        rules = exits.merge(rules, {"time_limit": tl})
+    return rules
+
+
 def cmd_backtest(args) -> None:
     s = spec.get(args.name)
     cfg = state.load_config()
@@ -136,7 +158,7 @@ def cmd_backtest(args) -> None:
         symbol = args.symbol or s.markets[0]
         candles = data.load(source, symbol, s.timeframe, args.bars)
         res = backtest.run(s, candles, params=_params(args.param), fee_bps=args.fee_bps,
-                           slippage_bps=args.slippage_bps)
+                           slippage_bps=args.slippage_bps, exits=_exits(args, s, cfg))
         res["symbol"] = symbol
     res["data_source"] = source
     cfg_rules = cfg["rules"]
@@ -159,7 +181,7 @@ def cmd_backtest(args) -> None:
             trades=res.get("trades"), from_ts=res.get("from_ts"), to_ts=res.get("to_ts"),
             skipped_entries=res.get("skipped_entries"), version=s.version,
             verdict=res["verdict"], missed=res["missed"], says=res["says"],
-            rules=dict(cfg_rules), data_source=source,
+            rules=dict(cfg_rules), data_source=source, exits=res.get("exits"),
             changed_from_previous=list(args.changed or []),
         )
         res["run"] = run["n"]
@@ -424,6 +446,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--changed", action="append", metavar="LINE",
                     help="what changed since the last try, in plain words (repeatable)")
     sp.add_argument("--no-record", action="store_true", help="do not add this run to the history")
+    sp.add_argument("--time-limit", metavar="BARS|DURATION",
+                    help="close a trade after this many bars (or a duration like 2d) if neither stop nor "
+                         "target hit; 'off' switches the strategy's own time limit off for this run")
 
     sp = add("signal", cmd_signal, "compute the current signal (no orders)")
     sp.add_argument("name")

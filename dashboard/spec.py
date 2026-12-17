@@ -37,6 +37,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
+from . import exits as exits_mod
 from . import state
 
 try:
@@ -83,6 +84,9 @@ class Strategy:
     universe: Dict[str, Any] = field(default_factory=lambda: dict(DEFAULT_UNIVERSE))
     tags: List[str] = field(default_factory=list)
     source_url: Optional[str] = None
+    #: The ``exits:`` block as written (see ``dashboard/exits.py``). Empty = no extra exits
+    #: of its own; config.yaml's ``execution.exits`` may still supply a default.
+    exits: Dict[str, Any] = field(default_factory=dict)
     _generate: Optional[Callable] = field(default=None, repr=False)
     _generate_universe: Optional[Callable] = field(default=None, repr=False)
 
@@ -251,6 +255,7 @@ def load_strategy(folder: Path) -> Strategy:
         universe={**DEFAULT_UNIVERSE, **(meta.get("universe") or {})},
         tags=list(meta.get("tags") or []),
         source_url=meta.get("source_url"),
+        exits=exits_mod.own(meta.get("exits")),
     )
 
 
@@ -284,6 +289,10 @@ def validate_meta(meta: dict, folder: Path) -> List[str]:
         if not isinstance(rpt, (int, float)) or not 0 < rpt <= 5:
             errors.append("risk.risk_per_trade_pct must be in (0, 5]")
     errors.extend(_validate_universe(meta.get("universe")))
+    errors.extend(exits_mod.validate(meta.get("exits")))
+    u = meta.get("universe")
+    if meta.get("exits") is not None and meta.get("exits") is not False and isinstance(u, dict) and u.get("kind", "single") != "single":
+        errors.append("exits apply to single-symbol strategies; a universe rebalances to weights instead")
     return errors
 
 
