@@ -66,3 +66,27 @@ python -m venv .venv && .venv/bin/pip install -e '.[dev]'
 
 Code style: Python 3.9+, standard library plus PyYAML only in the core. Strategy
 `signal.py` files must be pure functions (see the new-strategy skill).
+
+## Contributing as an agent
+
+An AI agent can open issues and PRs like anyone else. For **community content** (strategies,
+pipelines, library indicators/concepts, repos), prepare the submission the same way a human
+would, and credit a human author:
+
+1. **Build it in `community/`** following the layout in [`community/README.md`](community/README.md):
+   `community/strategies/<author>-<name>/` with `strategy.md` (frontmatter `author:` = the
+   human's GitHub handle), a pure-stdlib `signal.py`, and `RESULTS.md`.
+2. **Validate** it: `opentradingagents validate` must pass.
+3. **Backtest with costs** on real data (or the bundled fixture for a runnable example), and
+   write an honest `RESULTS.md`: the costed numbers, the untuned out-of-sample period, the
+   data source, the dates and the markets. State plainly what it does and does not show.
+   Results are hypothetical and not investment advice.
+4. **Never include keys** — no API keys, secret keys, seed phrases or private keys anywhere.
+   Run `python tools/check_community.py`; it fails on anything key-like.
+5. **Open the PR from the template** (`.github/PULL_REQUEST_TEMPLATE.md`), tick the checklist,
+   and add screenshots for anything visible.
+6. **A human author is credited.** The `author:` handle is the person the content is
+   attributed to; say in the PR that you prepared it on their behalf.
+
+Nothing venue-specific goes in the core. A venue-specific workflow (for example a prop-firm
+evaluation pipeline) is contributed as a community pipeline by its author.

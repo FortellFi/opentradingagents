@@ -8,8 +8,8 @@ import {$, DASH, esc, isNum, pct1, setHTML} from "./util.js";
 import {getJSON} from "./app.js";
 import {SCHEM_LABELS, artSections, inline, mdHTML, schematic, schematicKey, sectionChips, sectionTakeaway} from "./library.js";
 import {BT_STATS, D, PRACTICE_USD, deskLoad, statStrip} from "./desk.js";
-import {ago, fmtDay, fmtUsdS} from "./state.js";
-import {accountLabel, conns, positions, stakesTag} from "./trading.js";
+import {S, ago, fmtDay, fmtUsdS} from "./state.js";
+import {accountLabel, conns, liveStateWord, positions, stakesTag} from "./trading.js";
 
 /* What page is open and what the server said about it. The symbol, when the route carries
    one, highlights that market in "Where it runs" and nothing else. */
@@ -142,7 +142,9 @@ function liveLine(name, sym, l){
   const mode = l.approval || "off";
   const word = mode === "off" ? "Off" : mode === "ask" ? "Ask" : "Auto";
   const pos = positions().find(p => p.connection === l.venue && p.symbol === sym && p.strategy === name);
-  const state = pos ? `In a trade · ${esc(pos.side)}` : word === "Off" ? "not opening new trades" : "watching for a signal";
+  const row = ((S.data && S.data.active) || []).find(x => x.strategy === name && x.symbol === sym);
+  const state = mode === "off" ? (pos ? `In a trade · ${esc(pos.side)}` : "not opening new trades")
+    : liveStateWord(name, sym, l.venue, row && row.open_trade && row.open_trade.side, pos, "watching for a signal");
   const tag = c ? stakesTag(c) : {word: "Real money", cls: "t-real"};
   const label = c ? esc(accountLabel(c)) : esc(l.venue || "");
   return `<a class="wline live stratlink" href="#desk/3" title="Open step 4 · Live">
@@ -236,12 +238,13 @@ function settingsAsChips(it){
   if (isNum(r.risk_per_trade_pct)) chips.push(`<span class="icchip">risk ${esc(String(r.risk_per_trade_pct))}% a trade</span>`);
   if (isNum(r.max_leverage)) chips.push(`<span class="icchip">max leverage ${esc(String(r.max_leverage))}x</span>`);
   if (r.allow_short === false) chips.push(`<span class="icchip">long only</span>`);
+  for (const x of it.exits || []) chips.push(`<span class="icchip">${esc(x)}</span>`);
   return chips.join("");
 }
 
 /* ── recent activity: the last few journal events, in plain words. No venue call. ── */
 const ACT_REASON = {stop: "stop hit", target: "target hit", signal: "rules said exit",
-                    end: "still open"};
+                    time_limit: "time limit", end: "still open"};
 function activityLine(e){
   const sym = e.symbol ? ` on ${esc(e.symbol)}` : "";
   const side = e.side ? `${esc(e.side)} ` : "";
@@ -280,6 +283,7 @@ function forAgents(it){
     ["Price source", esc(it.source || DASH) + (it.data_pinned ? " (pinned in strategy.md)" : "")],
     ["Params", params],
     ["Risk", `<code>${esc(`risk_per_trade_pct ${risk.risk_per_trade_pct} · max_leverage ${risk.max_leverage} · allow_short ${risk.allow_short}`)}</code>`],
+    ["Exits", (it.exits || []).length ? esc(it.exits.join("; ")) : "its own stop, target and exit signal only"],
     ["Signal", `<code>${esc(it.signal_path || "")}</code>${it.built ? "" : " <span class=\"dnote\">(not written yet)</span>"}`],
   ];
   return `<details class="dcard agents"><summary><span class="eyebrow">For agents</span>

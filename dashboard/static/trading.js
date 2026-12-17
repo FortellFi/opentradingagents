@@ -301,6 +301,42 @@ export const EXP_TAG = `<span class="dtag warn" title="Built and tested offline;
 /* One shared read of what a connection has at stake, used by the Connections tree and by the
    Desk's step 4 so the two can never disagree. An evaluation is amber and never reads as "Real
    money"; real money is red; a testnet / demo is green "Paper". */
+/* Paper and an exchange can disagree. The paper run took an entry the exchange never filled
+   (it failed, was refused by the limits, or got no fill), or the exchange still holds what
+   paper closed. Then one word for both is wrong, so this says each on its own, e.g.
+   "Paper: in a long · Fortell: nothing open (entry failed 13:00)". "" when they agree. Read
+   from the page's own data: the positions and the trade journal; no venue is called. */
+export function paperVsLive(strategy, symbol, connection, paperSide){
+  const c = connBy(connection), v = c && venueOf(c);
+  const where = (v && (v.brandName || v.name)) || exName(c) || connection || "the exchange";
+  const pos = positions().find(p => p.connection === connection && p.symbol === symbol && p.strategy === strategy);
+  const live = pos ? sideOf(pos.side) : null, paper = paperSide ? sideOf(paperSide) : null;
+  if (live === paper) return "";
+  const miss = live ? "" : lastMiss(strategy, symbol, connection);
+  return `Paper: ${paper ? `in a ${paper}` : "nothing open"} · ${where}: ${live ? `in a ${live}` : "nothing open"}${miss ? ` (${miss})` : ""}`;
+}
+/* The newest thing the journal says about this strategy's entries on this market and
+   connection, when it is a miss: "entry failed 13:00". Nothing when the newest is a real
+   open or close, which already explains itself. */
+function lastMiss(strategy, symbol, connection){
+  const WORD = {failed: "entry failed", rejected: "entry refused by your limits", skipped: "entry skipped"};
+  for (const e of trading().journal || []){   // newest first
+    if (e.symbol !== symbol || e.strategy !== strategy || e.connection !== connection) continue;
+    if (e.event === "opened") return "";
+    if (e.event === "closed") return isNum(e.at) ? `closed ${when(e.at)}` : "";
+    if (WORD[e.event] && e.action !== "close") return `${WORD[e.event]}${isNum(e.at) ? ` ${when(e.at)}` : ""}`;
+  }
+  return "";
+}
+const when = at => new Date(tsMs(at)).toDateString() === new Date().toDateString() ? fmtClock(tsMs(at)) : fmtDT(tsMs(at));
+/* The live state of one exchange row: its position, or that it has none, said apart from
+   paper whenever the two differ. */
+export function liveStateWord(strategy, symbol, connection, paperSide, pos, idle){
+  const split = paperVsLive(strategy, symbol, connection, paperSide);
+  if (pos) return `In a trade · ${esc(pos.side)}${split
+    ? ` · ${paperSide ? `paper is in a ${sideOf(paperSide)}` : "paper has nothing open"}` : ""}`;
+  return split ? esc(split) : idle;
+}
 export function stakesTag(c){
   const v = venueOf(c);
   if (isEvaluation(c, v)) return {word: "Evaluation", cls: "t-eval"};

@@ -107,6 +107,11 @@ Say plainly: an evaluation is paper money with real simulated fills, so this is 
 possible way to see the whole thing work. But the drawdown rail is real, and fees alone can
 end a run - a strategy trading several times a day burns it without a single bad call.
 
+**Sharing the account with another agent.** Fortell keeps one position per market per
+account. opentradingagents tags every order it sends, and only counts positions carrying its
+own tag: it never manages, closes or cancels the stop of a position another agent opened,
+and it will not open in a market where another agent already holds one.
+
 ### Phoenix (the user's own account, real money)
 
 This is Phoenix directly, not Fortell: real USDC on Solana. Orders are signed on this
@@ -203,6 +208,11 @@ its stop-loss **on the exchange** the moment it opens (if the exchange refuses t
 position is closed at once). Hard limits from `~/.opentradingagents/config.yaml` apply to every order:
 risk per trade, max position size, max open positions, max daily loss, orders per hour,
 allowed symbols.
+
+A strategy with a **time limit** (`exits: {time_limit: ...}` in its strategy.md, or a default
+in `execution.exits`) is closed at market just after the candle that uses up its time, if
+neither its stop nor its target was hit first, whatever its trading mode. The activity log
+says `time limit`. The backtest and paper track close at that same candle's close.
 
 Polled venues (Fortell etc.) deliver 1m signals a little late, so by the time an entry is
 placed — immediately in Auto, or when you approve in Ask me — price has usually moved. The

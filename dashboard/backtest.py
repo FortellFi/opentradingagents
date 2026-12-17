@@ -8,6 +8,9 @@ Rules (kept simple and conservative so results are comparable across strategies)
   same bar the STOP is assumed to fill first. A gap through the stop fills at the open.
 * Entries are sized so that hitting the stop loses ``risk_per_trade_pct`` of equity, capped
   at ``max_leverage`` x equity in notional.
+* Extra exits (``exits:`` in strategy.md, see ``exits.py``) are checked after the bar's stop
+  and target: a time limit closes at the bar's close once the trade has been held that many
+  bars, and only if neither the stop nor the target was hit in the bar first.
 * Fees and slippage are off by default (``fee_bps`` / ``slippage_bps`` = 0); set them to
   charge every fill.
 * The last ``oos_fraction`` of bars is reported separately as out-of-sample.
@@ -19,6 +22,7 @@ weekly rotation simply returns the same weights in between and nothing changes h
 import math
 from typing import Dict, List, Optional, Tuple
 
+from . import exits as exits_mod
 from .data import timeframe_ms
 from .spec import Strategy
 
@@ -34,8 +38,12 @@ def run(
     slippage_bps: float = 0.0,
     oos_fraction: float = 0.3,
     trade_from_ts: Optional[int] = None,
+    exits: Optional[Dict] = None,
 ) -> Dict:
-    """``trade_from_ts`` makes the bars before it warm-up only: ``generate`` sees them, as it
+    """``exits`` are the extra exits to apply (``exits.effective`` for a strategy under a
+    config). None means the strategy's own ``exits:`` block alone, without a config default.
+
+    ``trade_from_ts`` makes the bars before it warm-up only: ``generate`` sees them, as it
     would see history in a live run, but nothing is entered before it and the curve, the
     metrics and ``bars`` start there. Paper uses it so a strategy started today decides on
     the same history the live signal does, instead of on the few bars since it started."""
@@ -47,6 +55,8 @@ def run(
         if first >= len(candles):
             raise ValueError("no candles at or after trade_from_ts")
     risk = strategy.risk
+    rules = exits_mod.merge(None, strategy.exits if exits is None else exits)
+    limit_bars = exits_mod.time_limit_bars(rules, strategy.timeframe)
     fee = fee_bps / 10_000
     slip = slippage_bps / 10_000
     equity = starting_equity
@@ -80,7 +90,8 @@ def run(
         )
         pos = None
 
-    def open_(side: str, price: float, ts: int, stop: Optional[float], target: Optional[float]) -> bool:
+    def open_(side: str, price: float, ts: int, stop: Optional[float], target: Optional[float],
+              bar_i: int) -> bool:
         nonlocal equity, pos
         d = 1 if side == "long" else -1
         fill = price * (1 + d * slip)
@@ -100,6 +111,7 @@ def run(
             "stop": stop,
             "target": target,
             "ts": ts,
+            "bar": bar_i,  # the entry bar: bars held = this bar's index - bar + 1 at a close
             "risk_usd": abs(fill - stop) * qty,
             "entry_fee": entry_fee,
         }
@@ -117,7 +129,7 @@ def run(
                 close(bar["open"], bar["ts"], "signal")
             if action in ("long", "short"):
                 if pos is None:
-                    if not open_(action, bar["open"], bar["ts"], pending["stop"], pending["target"]):
+                    if not open_(action, bar["open"], bar["ts"], pending["stop"], pending["target"], i):
                         skipped += 1
                 elif pending["stop"] is not None:
                     pos["stop"], pos["target"] = pending["stop"], pending["target"]
@@ -133,6 +145,10 @@ def run(
                 close(stop, bar["ts"], "stop")
             elif target is not None and (bar["high"] if d == 1 else bar["low"]) * d >= target * d:
                 close(target, bar["ts"], "target")
+
+        # 2b. the time limit, at the close, once the stop and target had their chance
+        if pos and limit_bars and i - pos["bar"] + 1 >= limit_bars:
+            close(bar["close"], bar["ts"], "time_limit")
 
         # 3. mark to market
         unreal = 0.0
@@ -165,6 +181,7 @@ def run(
         "from_ts": traded[0]["ts"],
         "to_ts": candles[-1]["ts"],
         "costs": {"fee_bps": fee_bps, "slippage_bps": slippage_bps},
+        "exits": rules,
         "skipped_entries": skipped,
         "all": _metrics(trades, curve, starting_equity, bars_per_year),
         "out_of_sample": {

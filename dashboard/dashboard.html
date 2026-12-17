@@ -588,6 +588,7 @@ body.cx-open{overflow:hidden}
 .dcard .dhead h2{flex:1;font-size:14px;margin:0;font-weight:600}
 .dcard .dbody{padding:16px 18px}
 .dnote{font-size:12px;color:var(--text-3);margin:0}
+.dnote.split{color:var(--warn);margin-top:2px}
 .dempty{padding:34px 20px;text-align:center;color:var(--text-3);font-size:13px;line-height:1.6}
 /* The Claude panel sits beside the taller "Ideas" card. It shows what Claude did recently,
    read from the trade journal; when there is nothing yet it is a calm waiting note. */
@@ -622,10 +623,10 @@ body.cx-open{overflow:hidden}
 .gate i b{display:block;height:100%;border-radius:2px;background:var(--accent)}
 .gateok{font-size:11.5px;color:var(--up)}
 .btstat .flat{color:var(--text-3)}
-.row2 .say{font-size:13px;color:var(--text-2)}
+.row2 .say{font-size:13px;color:var(--text-2);min-width:0;overflow:hidden}
 .row2 .say b{color:var(--text)}
 .row2 .act{justify-self:end;display:flex;align-items:center;gap:18px}
-.btstats{display:grid;grid-template-columns:repeat(5,minmax(62px,1fr));gap:4px 14px;max-width:460px}
+.btstats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px 14px;max-width:460px;min-width:0}
 .btstat{display:flex;flex-direction:column;align-items:flex-start;gap:1px}
 .btstat b{font-size:15px;font-weight:600;line-height:1.25;font-variant-numeric:tabular-nums;color:var(--text)}
 .btstat span{font-size:10px;letter-spacing:.07em;text-transform:uppercase;color:var(--text-3)}
@@ -713,6 +714,7 @@ body.cx-open{overflow:hidden}
 .mxtag{flex:none}
 .mxstate{margin-left:auto;font-size:12.5px;color:var(--text-3);min-width:140px;text-align:right}
 .mxstate.on{color:var(--text-2)}
+.mxstate.split{color:var(--warn)}
 .mxseg{display:flex;border:1px solid var(--line-2);border-radius:9px;overflow:hidden;font-size:12px;flex:none}
 .segb{padding:5px 11px;color:var(--text-2);background:none;border:0;border-left:1px solid var(--line-2);cursor:pointer}
 .segb:first-child{border-left:0}
@@ -805,12 +807,19 @@ body.cx-open{overflow:hidden}
 .det tbody tr:hover{background:var(--bg-hover)}
 .det tbody tr:last-child td{border-bottom:0}
 .det .lseg .n{font-family:var(--num);font-size:10.5px;opacity:.7;margin-left:5px}
-@media (max-width:860px){
-  .g2,.steps3{grid-template-columns:1fr}
+/* A paper/backtest row's action column (two readiness bars, a reason in words, a button)
+   grows with its content and squeezes the middle column to its minimum, so the five-stat
+   strip has no room to be read on one line long before the page is truly narrow. Stack the
+   strip and the action onto their own full-width lines well before then -- at 1100px, not
+   860 -- so the strip is never crushed against the bars beside it. */
+@media (max-width:1100px){
   .row2{grid-template-columns:1fr auto;gap:8px}
   .row2 .say{grid-column:1/-1}
   .row2 .act{grid-column:1/-1;justify-self:start}
   .btstats{grid-template-columns:repeat(3,minmax(0,1fr));max-width:none}
+}
+@media (max-width:860px){
+  .g2,.steps3{grid-template-columns:1fr}
   .btstats.big{grid-template-columns:repeat(3,minmax(0,1fr))}
   .btstats.big .btstat b{font-size:19px}
   .dethead .act{align-items:flex-start;flex:1 1 100%}
@@ -955,6 +964,10 @@ body.cx-open{overflow:hidden}
 .eyebrow{font-size:10.5px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--ink-3)}
 .chip .n{font-family:var(--num);font-size:10.5px;color:var(--ink-3);margin-left:5px}
 .chip.off{opacity:.35;pointer-events:none}
+/* community provenance: who contributed an item and whether a maintainer has verified it */
+.srcbadge{display:inline-block;margin-left:7px;padding:1px 7px;border-radius:999px;border:1px solid var(--line-2);
+  font-size:10px;font-weight:600;letter-spacing:.02em;text-transform:none;color:var(--ink-2);vertical-align:middle;font-family:var(--num)}
+.srcbadge.ok{border-color:var(--up,#2a9d6a);color:var(--up,#2a9d6a)}
 /* hand it to Claude: the one thing a card can do, so it gets its own target */
 .addbtn{width:30px;height:30px;border-radius:50%;border:1px solid var(--line);display:grid;
         place-items:center;color:var(--ink-2);background:var(--surface-2);flex:none;cursor:pointer;padding:0}

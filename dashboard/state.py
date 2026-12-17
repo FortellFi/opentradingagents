@@ -79,6 +79,10 @@ DEFAULT_CONFIG = {
         # stop or target may have fired there). Unset = the venue's own pace: 15 s, or 60 s on
         # venues that run stops on their own server and meter every call (Fortell).
         "reconcile_seconds": None,
+        # Extra exits every strategy gets unless its own strategy.md ``exits:`` says otherwise
+        # (see dashboard/exits.py). Empty = off. Example: {time_limit: "2d"} closes any trade
+        # still open after two days if neither its stop nor its target was hit.
+        "exits": {},
     },
 }
 
@@ -443,6 +447,43 @@ def read_runs(strategy: Optional[str] = None) -> List[dict]:
         return []
     runs = [json.loads(line) for line in p.read_text().splitlines() if line.strip()]
     return [r for r in runs if strategy is None or r.get("strategy") == strategy]
+
+
+# ---------------------------------------------------------------- share offer memory
+
+SHARE = "share.json"
+
+
+def share_prefs() -> Dict[str, Any]:
+    """Whether to offer sharing a result, and which results have already been declined.
+
+    ``never_ask`` turns the offer off entirely; ``declined`` lists the per-result keys a
+    user has already said no to, so the same result is never offered twice."""
+    p = read_json(SHARE, {})
+    return {"never_ask": bool(p.get("never_ask", False)), "declined": list(p.get("declined", []))}
+
+
+def set_never_ask(value: bool = True) -> Dict[str, Any]:
+    p = share_prefs()
+    p["never_ask"] = bool(value)
+    write_json(SHARE, p)
+    return p
+
+
+def remember_share_decline(key: str) -> Dict[str, Any]:
+    """Record a "no" for one result, so the agent does not offer to share it again."""
+    p = share_prefs()
+    if key not in p["declined"]:
+        p["declined"].append(key)
+    write_json(SHARE, p)
+    return p
+
+
+def should_offer_share(key: str) -> bool:
+    """True when the agent may offer to share this result: the offer is on and this exact
+    result has not already been declined."""
+    p = share_prefs()
+    return not p["never_ask"] and key not in p["declined"]
 
 
 # ---------------------------------------------------------------- journal

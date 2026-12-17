@@ -26,7 +26,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from . import (backtest, data, deployments, library, paper, risk, signals, spec,
+from . import (backtest, data, deployments, exits, library, paper, risk, signals, spec,
                state, strategy_page, trader)
 from .providers import hyperliquid
 from .wsclient import WebSocket
@@ -377,7 +377,8 @@ def evaluate(s: spec.Strategy, symbol: str, candles: List[dict], cfg: Dict, log:
              source: Optional[str] = None) -> Tuple[Dict, Optional[Dict]]:
     """Backtest + current signal for one strategy x market. Returns (item, new_signal_or_None)."""
     ex = cfg["execution"]
-    bt = backtest.run(s, candles, fee_bps=ex["fee_bps"], slippage_bps=ex["slippage_bps"])
+    bt = backtest.run(s, candles, fee_bps=ex["fee_bps"], slippage_bps=ex["slippage_bps"],
+                      exits=exits.effective(s, cfg))
     trades = bt["trades"]
     open_trade = trades[-1] if trades and trades[-1]["exit_reason"] == "end" else None
     position = open_trade["side"] if open_trade else "flat"
@@ -571,6 +572,7 @@ class Live:
             if new_sig:
                 self.publish("signal", new_sig)
             self._maybe_dispatch(s, a, item, candles, source)
+            self._manage_exits(s, a, candles, source)
 
     # ---- trading
     def _maybe_dispatch(self, s: spec.Strategy, entry: Dict, item: Dict,
@@ -623,6 +625,31 @@ class Live:
             self.publish("state", self.snapshot())
 
         threading.Thread(target=run, daemon=True).start()
+
+    def _manage_exits(self, s: spec.Strategy, entry: Dict, candles: List[dict], source: str) -> None:
+        """At a candle close, apply the strategy's extra exits (time limit) to each position it
+        holds on a connection that trades on ``source``'s prices -- the same candles the
+        backtest of it runs on. Only a connection that holds a position of this strategy gets a
+        thread; the trader itself checks each closed bar once."""
+        rules = exits.effective(s, self.cfg)
+        if not rules or not candles:
+            return
+        held = self.trader.positions()
+        for t in entry_trades(entry):
+            conn = t["connection"]
+            pos = held.get(f"{conn}:{entry['symbol']}")
+            if not pos or pos.get("strategy") != s.name or source_for_conn(s, conn, self.cfg) != source:
+                continue
+
+            def run(conn=conn):
+                try:
+                    if self.trader.manage_exits(s.name, entry["symbol"], conn, candles, s.timeframe, rules):
+                        self.publish("state", self.snapshot())
+                except Exception as e:  # noqa: BLE001 - never let a trading error kill the live loop
+                    self.publish("trade", trader._journal("failed", connection=conn, strategy=s.name,
+                                                          symbol=entry["symbol"], error=str(e), action="exits"))
+
+            threading.Thread(target=run, daemon=True).start()
 
     def trading_snapshot(self) -> Dict:
         summ = self.trader.summary()
@@ -1009,7 +1036,8 @@ class _Handler(BaseHTTPRequestHandler):
                 kind=q.get("kind", "indicators"), q=q.get("q", ""), family=q.get("family") or None,
                 sort=q.get("sort", "popular"), limit=min(int(q.get("limit", 50)), 200),
                 offset=int(q.get("offset", 0)),
-                min_implementations=int(q.get("min_implementations", 0))))
+                min_implementations=int(q.get("min_implementations", 0)),
+                source=q.get("source") or None))
         elif u.path == "/api/library/item":
             self._json(200, library.get(q.get("kind", "indicators"), q["slug"]))
         elif u.path == "/api/library/families":

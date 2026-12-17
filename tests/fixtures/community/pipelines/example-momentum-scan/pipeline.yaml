@@ -1,0 +1,32 @@
+# A community pipeline: a declarative recipe that runs one or more strategies across markets
+# on a timeframe, with the engine options it needs. This is an EXAMPLE (author: example).
+#
+# Import/export tooling is NOT part of this repository yet — this schema is documented as
+# PROPOSED so pipelines can be reviewed and discussed before any runner is built. Anything
+# the repo does not support yet is listed under `requires:` as a link to an issue or PR.
+#
+# Minimal schema:
+#   name         required, string, slug-like (lowercase, digits, dashes)
+#   author       required, GitHub handle
+#   description  required, one line
+#   strategies   required, list of strategy names (as they appear in a strategy folder)
+#   markets      required, list of market symbols
+#   timeframe    required, e.g. 15m, 1h, 4h, 1d
+#   engine       optional, mapping of engine options the pipeline needs
+#   requires     optional, list of issue/PR links for anything not yet supported
+name: example-momentum-scan
+author: example
+description: Scan a basket of majors on 1h with the example SMA crossover.
+strategies:
+  - example-sma-cross
+markets:
+  - BTCUSDT
+  - ETHUSDT
+timeframe: 1h
+engine:
+  mode: paper          # backtest | paper | live — live is never set by a submission
+  fee_bps: 10          # cost per side; pipelines must declare costs, never run free
+  slippage_bps: 5
+requires:
+  # A pipeline runner does not exist yet. This links the proposal that would add one.
+  - https://github.com/FortellFi/opentradingagents/issues/NNN

@@ -144,10 +144,11 @@ function niceStep(x){
 }
 
 const REASON = {stop: "stop hit", target: "target hit", signal: "rules said exit",
-                end: "still open at the last candle"};
+                time_limit: "time limit", end: "still open at the last candle"};
 const REASON_SAY = `"Stop hit" means the trade lost what it was allowed to lose and was closed.
  "Target hit" means it reached the price it was aiming for. "Rules said exit" means the strategy
- itself decided to get out. The last line can say a trade was still open on the final candle,
+ itself decided to get out. "Time limit" means it was held as long as its exits allow without
+ reaching either, and was closed at that candle's close. The last line can say a trade was still open on the final candle,
  closed at that price so nothing is left hanging.`;
 
 function held(t){

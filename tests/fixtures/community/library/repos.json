@@ -1,0 +1,6 @@
+[
+  {"owner": "example", "name": "example-community-repo", "stars": 1, "language": "Python", "licence": "MIT",
+   "tag": "research", "author": "example",
+   "says": "Example community-contributed repo entry, added by PR with the same fields the list already uses.",
+   "why": "Shows how anyone contributes a repo: add a row here with your GitHub handle as author."}
+]

@@ -1,0 +1,9 @@
+# Code owners. GitHub requests a review from the owner of any path a PR touches.
+#
+# Suggestion for the maintainer: give community content a dedicated reviewer so submissions
+# get a consistent review (layout, honest RESULTS.md, no keys, experimental vs verified).
+# Uncomment and fill in the owner (a GitHub @handle or @org/team):
+#
+# /community/              @your-github-handle
+# /library/repos.json      @your-github-handle
+# /tools/check_community.py @your-github-handle

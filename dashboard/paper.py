@@ -27,7 +27,7 @@ the available history.
 import time
 from typing import Dict, List, Optional
 
-from . import backtest, data, deployments, spec, state
+from . import backtest, data, deployments, exits, spec, state
 
 DAY = 86_400.0
 #: A backtest needs a minimum of bars before its numbers mean anything.
@@ -85,7 +85,7 @@ def track(strategy: str, symbol: str, cfg: Dict, candles: Optional[List[dict]] =
     res = None
     if window and len(warm) + len(window) >= MIN_BARS:
         res = backtest.run(s, warm + window, fee_bps=costs["fee_bps"], slippage_bps=costs["slippage_bps"],
-                           oos_fraction=0.0, trade_from_ts=window[0]["ts"])
+                           oos_fraction=0.0, trade_from_ts=window[0]["ts"], exits=exits.effective(s, cfg))
     # What paper holds right now: its own run's last trade, if the run ended inside it. Not the
     # full-history backtest's open trade, which can have been entered before this started.
     position = ({k: res["trades"][-1][k] for k in ("side", "entry", "entry_ts")}

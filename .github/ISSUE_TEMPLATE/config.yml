@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Question or discussion
+    url: https://github.com/FortellFi/opentradingagents/discussions
+    about: Ask a question or discuss an idea before opening an issue.
+  - name: Contributing guide
+    url: https://github.com/FortellFi/opentradingagents/blob/main/CONTRIBUTING.md
+    about: How to contribute code, content, issues and venue requests.
+  - name: Security
+    url: https://github.com/FortellFi/opentradingagents/blob/main/CONTRIBUTING.md#trading-code-rules-non-negotiable
+    about: Never post keys or secrets. If you have exposed one, revoke it immediately.

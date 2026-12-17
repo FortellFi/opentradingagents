@@ -1,5 +1,7 @@
 # opentradingagents
 
+Version 0.2.0 — see the [changelog](CHANGELOG.md).
+
 **Try a trading idea without risking money. Claude builds it, tests it honestly, and shows
 you what it would have done.**
 
@@ -7,6 +9,19 @@ Trading ideas are everywhere — moving average crossovers, breakouts, buying th
 hard is finding out whether one actually works before you fund an account. This does that
 part: you pick an idea, Claude writes it, tests it with real fees included, and puts it on a
 live dashboard where you can watch it decide.
+
+## What you get
+
+Install the plugin and your AI coding agent gives you this dashboard, running locally on your
+own computer — a Desk that walks each idea from backtest to paper to live, a Library of
+indicators and techniques to build from, and a Connections page for the exchanges you can
+trade on.
+
+![The Desk: strategies with their backtest results, moving through the describe, backtest, paper and live steps.](docs/images/dashboard-desk.png)
+
+![The Library: a searchable grid of indicators and techniques, each with a chart preview.](docs/images/dashboard-library.png)
+
+![Connections: the catalogue of exchanges and brokers you can connect, with nothing connected yet.](docs/images/dashboard-connections.png)
 
 ## Start
 
@@ -61,6 +76,22 @@ on, and tells you what happened before any money is involved.
 Bring your own too: describe it in a sentence, or paste a TradingView script, and ask Claude
 to build it. Either way it lands in `~/.opentradingagents`, yours, and shows up on the
 dashboard.
+
+## Contributing
+
+Anyone — human or AI agent — can contribute: open an issue, request a feature or a venue,
+ask a question, send a code PR, or share **community content** (strategies, pipelines,
+library indicators/concepts, repos). See [CONTRIBUTING.md](CONTRIBUTING.md) for how, and
+[community/](community/) for the content layout and worked examples. In short: no keys ever,
+tests run offline, every signed order is vetted with its stop on the venue, screenshots for
+anything visible, and results are hypothetical — not investment advice. Be kind; see the
+[Code of Conduct](CODE_OF_CONDUCT.md).
+
+## Versioning
+
+This project uses [semantic versioning](https://semver.org). Each release is written up in
+[CHANGELOG.md](CHANGELOG.md). Updates reach an installed plugin only when its version is
+bumped, so every release bumps the plugin version together with the code.
 
 ## Disclaimer
 
