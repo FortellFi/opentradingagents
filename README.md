@@ -77,6 +77,27 @@ Bring your own too: describe it in a sentence, or paste a TradingView script, an
 to build it. Either way it lands in `~/.opentradingagents`, yours, and shows up on the
 dashboard.
 
+## Price data
+
+Backtests and paper trading run on real market prices. Each strategy picks a candle source
+(`data:` in its `strategy.md`, with a default in `config.yaml`); run
+`opentradingagents list --sources` to see them all. Most are exchange or on-chain feeds
+(Binance, Phoenix, Hyperliquid and others). For long histories on traditional markets there
+is also:
+
+- **`yahoo`**: daily (`1d`) history for US stocks, ETFs, commodities and FX from Yahoo's
+  public chart data, going back years (AAPL to 1980). Use it to backtest an idea on, say,
+  AAPL or gold over a decade. Symbols are the plain ticker (`AAPL`, `SPY`), friendly
+  commodity names (`GOLD`, `OIL`, `SILVER`), six-letter FX pairs (`EURUSD`, `USDJPY`), or
+  Yahoo's own notation (`^GSPC`, `GC=F`). It is daily only; other timeframes are refused.
+
+All of this price data is **for research and backtesting only**. It is downloaded on demand
+and **cached locally** under `~/.opentradingagents/cache`, and is **never stored in this
+repository**, so nothing you backtest adds data files to the install. Yahoo's data is
+subject to its [terms of service](https://policies.yahoo.com/us/en/yahoo/terms/index.htm)
+and is for personal and research use; this fetches it on demand for your own backtests and
+does not redistribute it.
+
 ## Contributing
 
 Anyone — human or AI agent — can contribute: open an issue, request a feature or a venue,
