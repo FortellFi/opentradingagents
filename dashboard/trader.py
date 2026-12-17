@@ -19,6 +19,12 @@ from . import adapters, exits, markets, risk, secrets, signals, state
 
 CONNECTIONS, POSITIONS, APPROVALS, JOURNAL = "connections.json", "positions.json", "approvals.json", "trades.jsonl"
 MODES = ("off", "ask", "auto")
+# A close the venue refuses (a 5xx, a rate limit, a refusal on slippage) is tried again by
+# reconcile: after these many seconds (the reconcile loop ticks every 15 s), six attempts in
+# about three minutes. Then a loud "close_failed", and a retry every CLOSE_RETRY_SLOW seconds
+# for as long as the position is open. The record is never dropped; its stop stays at the venue.
+CLOSE_RETRY_DELAYS = (15, 15, 30, 60, 60)
+CLOSE_RETRY_SLOW = 120
 
 
 class TradeError(RuntimeError):
@@ -256,7 +262,9 @@ class Trader:
             if pos and pos["side"] == want:
                 return None  # already in it
             if pos:  # opposite signal from the same strategy: flip = close now, then enter
-                self._close(key, "reversed by a new signal")
+                closed = self._close(key, "reversed by a new signal")
+                if closed.get("event") != "closed":
+                    return closed  # still open: entering now would overwrite its record
             order = self._size(sig, settings, strategy_risk)
             problems = risk.check(order, self._ctx(settings["connection"]), self.cfg)
             if problems:
@@ -530,21 +538,49 @@ class Trader:
         self.publish("trade", ev)
         return ev
 
-    def _close(self, key: str, why: str) -> Dict:
+    def _close(self, key: str, why: str, expect: Optional[Dict] = None) -> Dict:
+        """Close the position at ``key``. With ``expect``, only if it is still that position: a
+        retry from an older snapshot never closes one that has since replaced it."""
         with self.lock:
             pos = self.positions().get(key)
-            if not pos:
+            if not pos or (expect is not None and not self._same_position(pos, expect)):
                 return {}
             try:
                 res = self.adapter(pos["connection"]).close(pos["symbol"])
             except adapters.AdapterError as e:
-                ev = _journal("failed", connection=pos["connection"], symbol=pos["symbol"], error=str(e),
-                              action="close")
-                self.publish("trade", ev)
-                return ev
+                return self._close_refused(key, pos, why, e)
             # {} = nothing was open: the venue's stop or target closed it first, so record that
             # close (its real fill and cause), not an exit signal at no price.
             return self._finalize_close(key, pos, why if res else None, res or None) or {}
+
+    def _close_refused(self, key: str, pos: Dict, why: str, err: Exception) -> Dict:
+        """The venue refused our close: mark the position ``pending_close`` so reconcile tries
+        again with backoff (``CLOSE_RETRY_DELAYS``, then every ``CLOSE_RETRY_SLOW`` s), and
+        journal the attempt. The position stays on the books, and the adapter left its stop
+        at the venue (the close contract), so it is never left unprotected and untracked."""
+        now = time.time()
+        before = pos.get("pending_close") or {}
+        attempts = int(before.get("attempts") or 0) + 1
+        fast = len(CLOSE_RETRY_DELAYS)
+        delay = CLOSE_RETRY_DELAYS[attempts - 1] if attempts <= fast else CLOSE_RETRY_SLOW
+        pending = {"reason": why, "attempts": attempts, "since": before.get("since") or int(now),
+                   "next_try": now + delay, "error": str(err)}
+        with self.lock:
+            p = self.positions()
+            if self._same_position(p.get(key), pos):
+                p[key]["pending_close"] = pending
+                self._save_positions(p)
+        ev = _journal("failed", connection=pos["connection"], symbol=pos["symbol"], error=str(err),
+                      action="close", reason=why, attempt=attempts, next_try=int(now + delay))
+        self.publish("trade", ev)
+        if attempts == fast + 1:
+            self.publish("trade", _journal(
+                "close_failed", connection=pos["connection"], strategy=pos["strategy"], symbol=pos["symbol"],
+                side=pos["side"], qty=pos["qty"], reason=why, attempts=attempts, error=str(err),
+                message=f"{pos['symbol']} is still open: the venue refused {attempts} closes in a row. "
+                        f"Still trying every {CLOSE_RETRY_SLOW} s; its stop-loss stays at the exchange. "
+                        f"Check the position on the venue."))
+        return ev
 
     @staticmethod
     def _same_position(a: Optional[Dict], b: Optional[Dict]) -> bool:
@@ -649,11 +685,22 @@ class Trader:
         outside ``self.lock`` on a snapshot; this never writes that snapshot back. A position
         found closed is handed to ``_finalize_close``, which re-reads under the lock and acts
         only if the record is still that same position, so a close by an exit signal or the kill
-        switch meanwhile is journalled once, and a position opened meanwhile is kept."""
+        switch meanwhile is journalled once, and a position opened meanwhile is kept.
+
+        It also retries closes the venue refused (``pending_close``, see ``_close_refused``)."""
         out = []
         with self.lock:
             p = self.positions()
         now = time.time()
+        retried = False
+        for key, pos in p.items():  # refused closes whose next try is due, whatever the read pace
+            pending = pos.get("pending_close")
+            if pending and now >= float(pending.get("next_try") or 0):
+                self._close(key, pending.get("reason") or "retrying a refused close", expect=pos)
+                retried = True
+        if retried:
+            with self.lock:
+                p = self.positions()
         due = {c for c in {pos["connection"] for pos in p.values()}
                if now - self._checked_at.get(c, 0.0) >= self._reconcile_every(c)}
         for c in due:

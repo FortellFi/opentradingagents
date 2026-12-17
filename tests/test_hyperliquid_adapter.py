@@ -331,3 +331,56 @@ def test_a_strategy_pinned_to_tradexyz_agrees_with_trade_xyz_but_not_with_hyperl
     on = lambda c: {"strategy": "xyz-pinned", "symbol": "AAPL", "trade": {"connection": c, "mode": "ask"}}  # noqa: E731
     assert dashboard.source_mismatch(s, on("xyz")) is None
     assert "orders go to hyperliquid" in dashboard.source_mismatch(s, on("hl"))
+
+
+# ---- a close never leaves the position without its stop (Hyperliquid uses the CCXT close)
+
+def _resting_stop(ad, log):
+    """One reduce-only stop rests at the venue until it is cancelled."""
+    ad.ex.fetch_open_orders = lambda symbol, params=None: [] if "cancel" in log else [{"id": "stop-1"}]
+    ad.ex.cancel_order = lambda oid, symbol, params=None: log.append("cancel")
+
+
+def _closing(ad, log, outcome):
+    """The reduce-only market close: "fill", "refuse" (the venue errors) or "none" (accepted,
+    nothing filled)."""
+    real = ad.ex.create_order
+
+    def create_order(symbol, type_, side, amount, price=None, params=None):
+        p = params or {}
+        if p.get("reduceOnly") and not (p.get("stopLossPrice") or p.get("takeProfitPrice")):
+            log.append("close")
+            if outcome == "refuse":
+                raise Exception("hyperliquid 503 Service Unavailable")
+            if outcome == "none":
+                return {"id": "c1", "average": price}
+        return real(symbol, type_, side, amount, price, params)
+
+    ad.ex.create_order = create_order
+
+
+@pytest.mark.parametrize("outcome", ["refuse", "none"])
+def test_a_close_that_does_not_flatten_keeps_the_stop(outcome):
+    """CCXT's close cancelled the stop BEFORE closing, so a refused close left the position open
+    with no stop at all."""
+    ad = hl()
+    ad.CLOSE_SETTLE_WAIT = 0
+    ad.open("BTCUSDT", "long", 0.01, 59_000.0, None, 1, "isolated")
+    log = []
+    _resting_stop(ad, log)
+    _closing(ad, log, outcome)
+    with pytest.raises(AdapterError):
+        ad.close("BTCUSDT")
+    assert log == ["close"], "the stop was cancelled although the position is still open"
+    assert ad.ex.position is not None
+
+
+def test_a_close_cancels_the_stop_only_once_flat():
+    ad = hl()
+    ad.open("BTCUSDT", "long", 0.01, 59_000.0, None, 1, "isolated")
+    log = []
+    _resting_stop(ad, log)
+    _closing(ad, log, "fill")
+    out = ad.close("BTCUSDT")
+    assert log == ["close", "cancel"] and out["qty"] == pytest.approx(0.01)
+    assert ad.ex.position is None
