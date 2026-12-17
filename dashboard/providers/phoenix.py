@@ -12,13 +12,14 @@ Symbols are Phoenix's own (``BTC``, ``AAPL``, ``EURUSD``, ``kPEPE``); ``BTCUSDT`
 ``BTCUSDC`` are accepted and mean ``BTC``.
 """
 import json
+import os
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
-from .. import ratelimit, state
+from .. import ratelimit, reqbudget, state
 
 VENUE = "phoenix"       # key under which a 429 back-off is recorded (persisted, fail-fast)
 API = "https://perp-api.phoenix.trade"
@@ -33,6 +34,46 @@ CACHE_KEEP = 5000       # most closed candles kept on disk per market+timeframe
 RETRY_AFTER_FIELDS = ("retryAfterSeconds", "retryAfter")
 _DEFAULT_BACKOFF = (60.0, 120.0, 300.0)   # 60s -> 2m -> 5m while 429s keep coming, no header
 _backoff_step = 0        # advances on each default back-off, reset to 0 on any success
+
+
+def _env_float(name: str, default: float) -> float:
+    try:
+        v = float(os.environ.get(name, ""))
+        return v if v > 0 else default
+    except (TypeError, ValueError):
+        return default
+
+
+#: A shared, in-process request budget every Phoenix call passes through, so a restart or a
+#: backtest running next to the live poll cannot burst past the limit. The sustained rate is
+#: well under the ~36 requests a minute at which the poll was being 429'd; normal demand sits
+#: far below it, so the bucket only bites on a burst. Tunable by env for an operator who
+#: knows their own quota.
+RATE_PER_SEC = _env_float("OPENTRADINGAGENTS_PHOENIX_RATE_PER_SEC", 0.5)   # 30/min sustained
+RATE_BURST = _env_float("OPENTRADINGAGENTS_PHOENIX_RATE_BURST", 5.0)       # short burst room
+_bucket = reqbudget.TokenBucket(RATE_PER_SEC, RATE_BURST)
+_counter = reqbudget.RequestCounter()
+
+#: The forming candle for each (market, timeframe), built locally from successive mark prices
+#: and reseeded from this period's closed 1m candles only when a new period starts (or on
+#: first sight / restart). And one shared mark price per market, reused across every timeframe
+#: and strategy on that market within a short window so a poll cycle makes one mark read per
+#: market, not one per polled pair.
+MARK_TTL = _env_float("OPENTRADINGAGENTS_PHOENIX_MARK_TTL", 5.0)
+_forming: Dict[Tuple[str, str], dict] = {}
+_mark_cache: Dict[str, Tuple[float, float]] = {}   # market -> (price, fetched_at monotonic)
+
+
+def requests_per_minute() -> float:
+    """How many HTTP requests this process has made to Phoenix in the last minute."""
+    return _counter.per_minute()
+
+
+def _reset_state() -> None:
+    """Forget in-memory price/forming state and the request counter (used by tests)."""
+    _forming.clear()
+    _mark_cache.clear()
+    _counter.reset()
 
 
 def market(symbol: str) -> str:
@@ -61,6 +102,8 @@ def _fetch(url: str):
     until = ratelimit.blocked_until(VENUE)
     if until:
         raise ValueError(_blocked_msg(until))
+    _bucket.acquire()       # wait for a token: pace calls so a burst cannot trip the limit
+    _counter.record()
     req = urllib.request.Request(url, headers={"User-Agent": "opentradingagents/0.1"})
     try:
         with urllib.request.urlopen(req, timeout=30) as r:
@@ -184,6 +227,7 @@ def _contiguous(seq: List[dict], tf_ms: int) -> bool:
 
 
 def mark(symbol: str) -> float:
+    """One mark-price read, straight from Phoenix (goes through the shared budget)."""
     res = _fetch(f"{API}/v1/market/{urllib.parse.quote(market(symbol))}/mark-price") or {}
     price = (res.get("markPrice") or {}).get("price")
     if price is None:
@@ -191,17 +235,49 @@ def mark(symbol: str) -> float:
     return float(price)
 
 
+def _mark_shared(symbol: str) -> float:
+    """The mark price for a market, reused for ``MARK_TTL`` seconds. A poll cycle touches
+    every timeframe and strategy on a market back to back, so the first read serves them all
+    and only one request goes out per market per cycle instead of one per polled pair."""
+    m = market(symbol)
+    now = time.monotonic()
+    cached = _mark_cache.get(m)
+    if cached and now - cached[1] < MARK_TTL:
+        return cached[0]
+    price = mark(symbol)
+    _mark_cache[m] = (price, now)
+    return price
+
+
 def forming(symbol: str, timeframe: str) -> Optional[dict]:
-    """The candle still being built. Phoenix serves only closed candles, so this one is
-    this period's closed 1m candles with the live mark price as its latest price."""
+    """The candle still being built, kept in memory per (market, timeframe).
+
+    Phoenix serves only closed candles, so the forming one is built here. Its open, high and
+    low are seeded from this period's closed 1m candles -- but that 1m fetch happens only when
+    a new period starts, or the first time we see this pair, or after a restart. On every
+    other poll the candle is advanced from the shared mark price alone (close = mark, high and
+    low stretched to include it), so a running poll makes one mark read per market and no 1m
+    fetch, roughly halving the calls a pair made before."""
     if timeframe not in _MS:
         return None
+    m = market(symbol)
     now = int(time.time() * 1000)
     start = now - now % _MS[timeframe]
-    price = mark(symbol)
-    mins = [] if timeframe == "1m" else [
-        c for c in _get(symbol, {"timeframe": "1m", "startTime": start}) if c["ts"] >= start]
-    return {"ts": start, "open": mins[0]["open"] if mins else price,
-            "high": max([c["high"] for c in mins] + [price]),
-            "low": min([c["low"] for c in mins] + [price]),
-            "close": price, "volume": sum(c["volume"] for c in mins)}
+    price = _mark_shared(symbol)
+    key = (m, timeframe)
+    cur = _forming.get(key)
+    if cur is None or cur["ts"] != start:
+        # New period, first sight, or restart: seed open/high/low/volume from the closed 1m
+        # candles so far this period (none yet right at a boundary -> seed from the mark).
+        mins = [] if timeframe == "1m" else [
+            c for c in _get(symbol, {"timeframe": "1m", "startTime": start}) if c["ts"] >= start]
+        cur = {"ts": start, "open": mins[0]["open"] if mins else price,
+               "high": max([c["high"] for c in mins] + [price]),
+               "low": min([c["low"] for c in mins] + [price]),
+               "close": price, "volume": sum(c["volume"] for c in mins)}
+    else:
+        # Same period, already seeded: advance from the mark price only, no network.
+        cur = {**cur, "high": max(cur["high"], price), "low": min(cur["low"], price),
+               "close": price}
+    _forming[key] = cur
+    return dict(cur)
