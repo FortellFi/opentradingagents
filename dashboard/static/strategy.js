@@ -244,7 +244,7 @@ function settingsAsChips(it){
 
 /* ── recent activity: the last few journal events, in plain words. No venue call. ── */
 const ACT_REASON = {stop: "stop hit", target: "target hit", signal: "rules said exit",
-                    time_limit: "time limit", end: "still open"};
+                    time_limit: "time limit", trailing_stop: "trailing stop", end: "still open"};
 function activityLine(e){
   const sym = e.symbol ? ` on ${esc(e.symbol)}` : "";
   const side = e.side ? `${esc(e.side)} ` : "";
@@ -257,6 +257,7 @@ function activityLine(e){
   if (e.event === "rejected") return `An order${sym} was turned down by the limits${e.reason ? ` · ${esc(e.reason)}` : ""}`;
   if (e.event === "failed") return `An order${sym} did not go through${e.error ? ` · ${esc(e.error)}` : ""}`;
   if (e.event === "skipped") return `Skipped a signal${sym}${e.reason ? ` · ${esc(e.reason)}` : ""}`;
+  if (e.event === "stop_moved") return `Moved the stop${sym}${isNum(e.stop_to) ? ` to ${esc(String(e.stop_to))}` : ""} (trailing stop)`;
   return `${esc(String(e.event || "").replace(/_/g, " "))}${sym}`;
 }
 function activityCard(it){

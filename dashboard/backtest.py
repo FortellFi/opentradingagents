@@ -10,7 +10,10 @@ Rules (kept simple and conservative so results are comparable across strategies)
   at ``max_leverage`` x equity in notional.
 * Extra exits (``exits:`` in strategy.md, see ``exits.py``) are checked after the bar's stop
   and target: a time limit closes at the bar's close once the trade has been held that many
-  bars, and only if neither the stop nor the target was hit in the bar first.
+  bars, and only if neither the stop nor the target was hit in the bar first. A trailing
+  stop is moved at the bar's close from the best close since entry and is in force from the
+  next bar, so the bar's own high is never used to tighten the stop it is tested against.
+  It only tightens, and a stop it moved that is then hit is labelled ``trailing_stop``.
 * Fees and slippage are off by default (``fee_bps`` / ``slippage_bps`` = 0); set them to
   charge every fill.
 * The last ``oos_fraction`` of bars is reported separately as out-of-sample.
@@ -57,6 +60,7 @@ def run(
     risk = strategy.risk
     rules = exits_mod.merge(None, strategy.exits if exits is None else exits)
     limit_bars = exits_mod.time_limit_bars(rules, strategy.timeframe)
+    trail = exits_mod.trailing(rules)
     fee = fee_bps / 10_000
     slip = slippage_bps / 10_000
     equity = starting_equity
@@ -112,6 +116,9 @@ def run(
             "target": target,
             "ts": ts,
             "bar": bar_i,  # the entry bar: bars held = this bar's index - bar + 1 at a close
+            "r_dist": abs(fill - stop),  # 1R, for the trailing stop
+            "best": fill,                # best close since entry, for the trailing stop
+            "trailed": False,            # has the trailing stop moved the stop yet
             "risk_usd": abs(fill - stop) * qty,
             "entry_fee": entry_fee,
         }
@@ -132,23 +139,34 @@ def run(
                     if not open_(action, bar["open"], bar["ts"], pending["stop"], pending["target"], i):
                         skipped += 1
                 elif pending["stop"] is not None:
-                    pos["stop"], pos["target"] = pending["stop"], pending["target"]
+                    # once the trail has moved the stop, the strategy may tighten it, never loosen it
+                    pos["stop"] = (exits_mod.tighter(pos["side"], pos["stop"], pending["stop"])
+                                   if pos["trailed"] else pending["stop"])
+                    pos["target"] = pending["target"]
             pending = None
 
         # 2. stops and targets inside this bar
         if pos:
             d = 1 if pos["side"] == "long" else -1
             stop, target = pos["stop"], pos["target"]
+            trailed = pos["trailed"]
             if (bar["open"] - stop) * d <= 0:
-                close(bar["open"], bar["ts"], "stop_gap")
+                close(bar["open"], bar["ts"], "trailing_stop" if trailed else "stop_gap")
             elif (bar["low"] if d == 1 else bar["high"]) * d <= stop * d:
-                close(stop, bar["ts"], "stop")
+                close(stop, bar["ts"], "trailing_stop" if trailed else "stop")
             elif target is not None and (bar["high"] if d == 1 else bar["low"]) * d >= target * d:
                 close(target, bar["ts"], "target")
 
         # 2b. the time limit, at the close, once the stop and target had their chance
         if pos and limit_bars and i - pos["bar"] + 1 >= limit_bars:
             close(bar["close"], bar["ts"], "time_limit")
+
+        # 2c. the trailing stop, moved at the close for the bars after this one
+        if pos and trail:
+            pos["best"] = (max if pos["side"] == "long" else min)(pos["best"], bar["close"])
+            new = exits_mod.trail_stop(rules, pos["side"], pos["entry"], pos["r_dist"], pos["best"], pos["stop"])
+            if new is not None:
+                pos["stop"], pos["trailed"] = new, True
 
         # 3. mark to market
         unreal = 0.0
