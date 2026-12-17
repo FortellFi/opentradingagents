@@ -238,12 +238,13 @@ function settingsAsChips(it){
   if (isNum(r.risk_per_trade_pct)) chips.push(`<span class="icchip">risk ${esc(String(r.risk_per_trade_pct))}% a trade</span>`);
   if (isNum(r.max_leverage)) chips.push(`<span class="icchip">max leverage ${esc(String(r.max_leverage))}x</span>`);
   if (r.allow_short === false) chips.push(`<span class="icchip">long only</span>`);
+  for (const x of it.exits || []) chips.push(`<span class="icchip">${esc(x)}</span>`);
   return chips.join("");
 }
 
 /* ── recent activity: the last few journal events, in plain words. No venue call. ── */
 const ACT_REASON = {stop: "stop hit", target: "target hit", signal: "rules said exit",
-                    end: "still open"};
+                    time_limit: "time limit", end: "still open"};
 function activityLine(e){
   const sym = e.symbol ? ` on ${esc(e.symbol)}` : "";
   const side = e.side ? `${esc(e.side)} ` : "";
@@ -282,6 +283,7 @@ function forAgents(it){
     ["Price source", esc(it.source || DASH) + (it.data_pinned ? " (pinned in strategy.md)" : "")],
     ["Params", params],
     ["Risk", `<code>${esc(`risk_per_trade_pct ${risk.risk_per_trade_pct} · max_leverage ${risk.max_leverage} · allow_short ${risk.allow_short}`)}</code>`],
+    ["Exits", (it.exits || []).length ? esc(it.exits.join("; ")) : "its own stop, target and exit signal only"],
     ["Signal", `<code>${esc(it.signal_path || "")}</code>${it.built ? "" : " <span class=\"dnote\">(not written yet)</span>"}`],
   ];
   return `<details class="dcard agents"><summary><span class="eyebrow">For agents</span>

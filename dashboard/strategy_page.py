@@ -13,7 +13,7 @@ import json
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from . import deployments, spec, state, trader
+from . import deployments, exits, spec, state, trader
 
 #: Journal events worth showing as "recent activity", in the order the engine writes them.
 ACTIVITY_EVENTS = ("opened", "closed", "rejected", "failed", "skipped")
@@ -102,9 +102,10 @@ def info(name: str) -> Dict:
     run, runs_count = _run_summary(s.name)
     rows = [r for r in deployments.summary() if r["strategy"] == s.name]
     try:
-        default_source = state.load_config()["data"]["source"]
+        cfg = state.load_config()
+        default_source = cfg["data"]["source"]
     except Exception:  # noqa: BLE001 - a missing config must not break a read-only page
-        default_source = None
+        cfg, default_source = None, None
     return {
         "name": s.name,
         "kind": _kind(s.tags),
@@ -118,6 +119,8 @@ def info(name: str) -> Dict:
         "description": s.description,
         "params": dict(s.params),
         "risk": dict(s.risk),
+        # The extra exits it runs with (its own, else config.yaml's default), in plain words.
+        "exits": exits.describe(exits.effective(s, cfg), s.timeframe),
         "built": s.built,
         "article": body,
         "markdown": (folder / "strategy.md").read_text(),

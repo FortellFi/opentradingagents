@@ -209,6 +209,11 @@ position is closed at once). Hard limits from `~/.opentradingagents/config.yaml`
 risk per trade, max position size, max open positions, max daily loss, orders per hour,
 allowed symbols.
 
+A strategy with a **time limit** (`exits: {time_limit: ...}` in its strategy.md, or a default
+in `execution.exits`) is closed at market just after the candle that uses up its time, if
+neither its stop nor its target was hit first, whatever its trading mode. The activity log
+says `time limit`. The backtest and paper track close at that same candle's close.
+
 Polled venues (Fortell etc.) deliver 1m signals a little late, so by the time an entry is
 placed — immediately in Auto, or when you approve in Ask me — price has usually moved. The
 entry is **re-sized at the current price and placed**, not dropped: the stop distance is

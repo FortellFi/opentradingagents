@@ -79,6 +79,10 @@ DEFAULT_CONFIG = {
         # stop or target may have fired there). Unset = the venue's own pace: 15 s, or 60 s on
         # venues that run stops on their own server and meter every call (Fortell).
         "reconcile_seconds": None,
+        # Extra exits every strategy gets unless its own strategy.md ``exits:`` says otherwise
+        # (see dashboard/exits.py). Empty = off. Example: {time_limit: "2d"} closes any trade
+        # still open after two days if neither its stop nor its target was hit.
+        "exits": {},
     },
 }
 
