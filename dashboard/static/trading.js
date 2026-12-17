@@ -222,6 +222,7 @@ export function journalHTML(e, timeOnly){
     case "nofill": t = `No fill for ${side}${sym}${on}${isNum(e.attempt) && isNum(e.of) ? ` · try ${e.attempt} of ${e.of}` : ""}`; break;
     case "approval_requested": t = `Asked for your approval: ${side}${sym}${on}`; break;
     case "kill_switch": t = e.on === false ? "Kill switch turned off. Trading resumed." : "Kill switch turned on. All trading stopped."; break;
+    case "foreign_positions": t = `<span class="down">Positions opened elsewhere</span> on ${esc(e.connection || "")}: ${(Array.isArray(e.positions) ? e.positions : []).map(f => `${esc(f.symbol || "")} ${esc(f.side || "")}`).join(", ")}`; break;
     case "connection_added": t = `Connection ${esc(e.connection || e.name || "")} added`; break;
     case "connection_removed": t = `Connection ${esc(e.connection || e.name || "")} removed`; break;
     case "trade_settings": t = `${esc(e.strategy || "")} on ${sym} set to ${e.mode === "auto" ? "Auto" : e.mode === "ask" ? "Ask me" : "Off"}${e.connection && e.mode !== "off" ? on : ""}`; break;
@@ -511,12 +512,27 @@ export function connRowHTML(c, tr){
     isNum(floor) ? `stops after losing ${fmtUsd(floor)}` : "no loss floor"].join(" · ");
   return `<div class="brow child">
     <span class="twig" aria-hidden="true"></span>
-    <span class="nm"><b>${esc(c.name)}</b><small>Connected · ${where}</small></span>
+    <span class="nm"><b>${esc(c.name)}</b><small>Connected · ${where}</small>${checkHTML((tr.checks || {})[c.name])}</span>
     ${isEval ? EVAL_TAG : isLive(c) ? `<span class="dtag bad" title="Orders on this connection use your actual funds.">LIVE · real money</span>`
       : `<span class="dtag good" title="Practice money.">Paper</span>`}
     ${v && v.experimental ? EXP_TAG : ""}
     <span class="acts"><button class="dbtn" data-tr="conn-setup" data-name="${esc(c.name)}">${tradesHere(c.name) ? "Review limits" : "Finish setup"}</button><button class="dbtn" data-tr="conn-test" data-name="${esc(c.name)}" ${busy ? "disabled" : ""}>${busy === "test" ? "Testing…" : "Test"}</button><button class="dbtn danger" data-tr="conn-remove" data-name="${esc(c.name)}" ${busy ? "disabled" : ""}>${busy === "remove" ? "Removing…" : "Remove"}</button></span>
     ${m ? `<span class="msg ${m.ok ? "up" : "down"}" role="status">${esc(m.text)}</span>` : ""}</div>`;
+}
+/* Whether this app's positions on a connection were checked at the venue, said plainly: when
+   it was last read, or that it could not be and why, or that the dashboard has not run. Under
+   it, anything open on the account that this app did not open. */
+export function checkHTML(ck){
+  if (!ck) return "";
+  const when = isNum(ck.checked_at) ? fmtDT(tsMs(ck.checked_at)) : null;
+  let line;
+  if (ck.ok === false) line = `<small class="down">Could not check positions${when ? ` (last checked ${when})` : ""}: ${esc(ck.error || "no answer")}</small>`;
+  else if (ck.stale) line = `<small class="down">Positions last checked ${when}. Nothing is checked while the dashboard is stopped.</small>`;
+  else if (when) line = `<small>Positions checked ${when}</small>`;
+  else line = ck.note ? `<small>${esc(ck.note)}</small>` : "";
+  const fs = Array.isArray(ck.foreign) ? ck.foreign : [];
+  const foreign = fs.length ? `<small class="down" role="status">Positions opened elsewhere on this account: ${fs.map(f => `${esc(f.symbol || "")} ${sideOf(f.side) === "short" ? "short" : "long"}`).join(", ")}. This app leaves them alone and will not trade those markets.</small>` : "";
+  return line + foreign;
 }
 /* The one claim worth making on this page: what the thing reading your account may do with
    it. Every line matches a real rule, not a promise. */
