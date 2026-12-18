@@ -95,7 +95,7 @@ _TRADING_BODY = ("p = candles[-1]['close']\n    "
 _OLD_KEYS = {"strategy", "version", "params", "timeframe", "bars", "warmup_bars", "from_ts",
              "to_ts", "costs", "exits", "skipped_entries", "all", "out_of_sample", "trades",
              "equity_curve",
-             "break_even", "buy_and_hold", "bad_luck", "funding_usd"}
+             "break_even", "buy_and_hold", "bad_luck", "funding_usd", "walk_forward"}
 
 
 def test_defaults_add_only_new_keys(strategy_factory, candles):
