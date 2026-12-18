@@ -417,8 +417,11 @@ def cmd_market(args) -> None:
 
 def cmd_trading(args) -> None:
     """Read-only trading status. Connecting exchanges and entering keys happens ONLY in the dashboard."""
-    t = trader.Trader(state.load_config())
-    _print({**t.summary(), "floors": t.floors()})
+    cfg = state.load_config()
+    t = trader.Trader(cfg)
+    summ = t.summary()
+    bets = dashboard.effective_bets_for(cfg, summ["positions"]) if summ["positions"] else None
+    _print({**summ, "floors": t.floors(), "effective_bets": bets})
 
 
 def cmd_trade(args) -> None:

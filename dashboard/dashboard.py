@@ -26,8 +26,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from . import (backtest, data, deployments, exits, library, paper, risk, signals, spec,
-               state, strategy_page, trader)
+from . import (backtest, data, deployments, effective_bets as effbets, exits, library, paper,
+               risk, signals, spec, state, strategy_page, trader)
 from .providers import hyperliquid
 from .wsclient import WebSocket
 
@@ -369,6 +369,66 @@ def _load_candles(source: str, symbol: str, timeframe: str, max_age: float = 30.
         return list(candles)
 
 
+# Effective-number-of-independent-bets, report only. Computed from the same candle providers
+# and caches the dashboard already uses, at most once every few minutes, keyed by the exact
+# set of open positions so a changed book recomputes at once.
+_bets_cache: Dict = {"key": None, "at": 0.0, "value": None}
+_bets_candle_cache: Dict[Tuple[str, str], Tuple[float, List[dict]]] = {}
+
+
+def _bets_daily_returns(source: str, symbol: str) -> Dict[int, float]:
+    """Daily log returns for one market, over a short window, reusing data.py's providers and
+    on-disk caches. A light, separately memoised read so it never rides on the 1500-bar
+    strategy fetch and never blocks on a repeat within the few-minute window."""
+    key = (source, symbol.upper())
+    now = time.time()
+    hit = _bets_candle_cache.get(key)
+    if hit and now - hit[0] < effbets.CACHE_TTL:
+        candles = hit[1]
+    else:
+        candles = data.load(source, symbol, effbets.DEFAULT_TIMEFRAME, effbets.DEFAULT_BARS)
+        _bets_candle_cache[key] = (now, candles)
+    return effbets.returns_by_ts(candles)
+
+
+def _position_source(pos: Dict, cfg: Dict, strategies: Dict[str, "spec.Strategy"],
+                     conns: Dict) -> str:
+    """Where this position's candles come from: the strategy's pinned ``data:`` if any, else
+    the venue it trades on, else the config default. Mirrors ``source_for_conn``."""
+    s = strategies.get(pos.get("strategy"))
+    if s is not None and s.data:
+        return s.data
+    return _conn_price_source(conns.get(pos.get("connection"))) or cfg["data"]["source"]
+
+
+def effective_bets_for(cfg: Dict, positions: List[Dict], *, force: bool = False) -> Dict:
+    """Report-only summary of how many independent bets ``positions`` are. Cached for a few
+    minutes per position set. Degrades to ``missing`` entries when a market has no data; never
+    raises."""
+    key = tuple(sorted((p.get("connection"), p.get("symbol"), p.get("side")) for p in positions))
+    now = time.time()
+    cached = _bets_cache["value"]
+    if (not force and _bets_cache["key"] == key and cached is not None
+            and now - _bets_cache["at"] < effbets.CACHE_TTL):
+        return cached
+    try:
+        strategies = {s.name: s for s in spec.discover()}
+    except Exception:  # noqa: BLE001 - discovery is a nicety here, not required
+        strategies = {}
+    conns = state.read_json(trader.CONNECTIONS, {})
+
+    def load_returns(p: Dict) -> Tuple[Optional[Dict[int, float]], Optional[str]]:
+        source = _position_source(p, cfg, strategies, conns)
+        try:
+            return _bets_daily_returns(source, p["symbol"]), source
+        except Exception:  # noqa: BLE001 - a missing / unreachable market degrades gracefully
+            return None, source
+
+    value = effbets.summarize(positions, load_returns)
+    _bets_cache.update(key=key, at=now, value=value)
+    return value
+
+
 def _entry_for(strategy: str, symbol: str) -> Optional[Dict]:
     return next((a for a in watched() if a["strategy"] == strategy and a["symbol"] == symbol), None)
 
@@ -500,6 +560,7 @@ class Live:
         self._dispatched: Dict[Tuple[str, str, str, str], int] = {}
         self.trader = trader.Trader(cfg, publish=self.publish)
         self.live_positions: List[Dict] = []
+        self._bets: Optional[Dict] = None   # effective-independent-bets, warmed in the background
         self.ccxt_status = {"installing": False, "error": None}
         self._exchanges: Optional[List[Dict]] = None
 
@@ -664,7 +725,17 @@ class Live:
         from .adapters import ccxt_connector, local_adapters
         summ["ccxt"] = {"installed": ccxt_connector.ccxt_available(), **self.ccxt_status}
         summ["local_adapters"] = local_adapters()
+        summ["effective_bets"] = self._bets   # warmed by reconcile_loop; never fetched here
         return summ
+
+    def _refresh_bets(self) -> None:
+        """Warm the effective-bets summary off the request path. ``effective_bets_for`` caches
+        for a few minutes per position set, so this is cheap on most ticks and never blocks the
+        page: ``trading_snapshot`` only reads ``self._bets``."""
+        try:
+            self._bets = effective_bets_for(self.cfg, list(self.trader.positions().values()))
+        except Exception:  # noqa: BLE001 - a report-only extra must never break reconciliation
+            traceback.print_exc()
 
     def reconcile_loop(self) -> None:
         while True:
@@ -673,10 +744,12 @@ class Live:
                     before = len(self.trader.positions())
                     self.live_positions = self.trader.reconcile()
                     self.publish("positions", {"positions": self.live_positions})
+                    self._refresh_bets()
                     if len(self.trader.positions()) != before:
                         self.publish("state", self.snapshot())
                 else:
                     self.live_positions = []
+                    self._bets = None
             except Exception:  # noqa: BLE001
                 traceback.print_exc()
             time.sleep(15)
