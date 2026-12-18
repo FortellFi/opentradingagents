@@ -30,6 +30,12 @@ DEFAULT_CONFIG = {
         "max_total_loss_usd": None,
         "max_orders_per_hour": 20,
         "allowed_symbols": [],  # empty = any symbol
+        # Optional caps on what is open as a whole, off (null) until the user picks a number.
+        # Positions in markets that move together act like one big bet; these cap that bet.
+        # The most lost if every open stop is hit, this entry included, across all connections:
+        "max_open_risk_usd": None,
+        # The most positions open on one side (long or short) at once, across all connections:
+        "max_same_side_positions": None,
     },
     # Pass rules: what a backtest must clear before an idea is worth forward-testing. The
     # user moves these and watches strategies qualify or stop qualifying, which is how

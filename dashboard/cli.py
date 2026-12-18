@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import List, Optional
 
 from . import (__version__, backtest, dashboard, data, deployments, exits, library, markets,
-               paper, share, spec, state, trader)
+               paper, risk, share, spec, state, trader)
 
 
 def _print(obj) -> None:
@@ -397,8 +397,9 @@ def cmd_limits(args) -> None:
             value = json.loads(v)
         except json.JSONDecodeError:
             value = v
+        changed[k] = risk.validate_limit(k, value)
+    for k, value in changed.items():  # written only once every value is known to be valid
         cfg = state.set_limit(k, value)
-        changed[k] = value
     if changed:
         # record that Claude set these, so the Desk's recent-actions panel can say so
         trader._journal("limits_set", source="claude", changed=changed)

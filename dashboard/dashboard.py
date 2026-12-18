@@ -321,6 +321,7 @@ def apply_limits(chosen: Dict, engine: Optional["Live"] = None, source: str = "d
     unknown = [k for k in chosen if k not in state.DEFAULT_CONFIG["limits"]]
     if unknown:
         raise ValueError(f"unknown limit {unknown[0]!r}. Known: {', '.join(state.DEFAULT_CONFIG['limits'])}")
+    chosen = {k: risk.validate_limit(k, v) for k, v in chosen.items()}
     cfg = state.load_config()
     for k, v in chosen.items():
         cfg = state.set_limit(k, v)

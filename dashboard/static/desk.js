@@ -178,9 +178,11 @@ export function heroHTML(){
 export const CLAUDE_ACTIONS = 7;
 const LIMIT_WORDS = {max_total_loss_usd: "loss floor", max_position_usd: "position cap",
                      max_leverage: "max leverage", max_open_positions: "open-position cap",
-                     max_daily_loss_usd: "daily loss floor"};
+                     max_daily_loss_usd: "daily loss floor", max_open_risk_usd: "open risk cap",
+                     max_same_side_positions: "one-side position cap"};
 function limitPhrase(k, v){
   const w = LIMIT_WORDS[k] || String(k).replace(/_usd$/, "").replace(/_/g, " ");
+  if (v === null) return `Switched off the ${w}`;
   const val = /_usd$/.test(k) && isNum(v) ? fmtUsd(v, Number.isInteger(v) ? 0 : 2) : esc(String(v));
   return `Set the ${w} to ${val}`;
 }

@@ -223,7 +223,8 @@ class Trader:
         day = risk.utc_day_start()
         rows = journal(2000)
         acct = self.account_state(connection) if connection else {}
-        return {"kill": self.kill_on(), "open_positions": len(self.positions()),
+        held = list(self.positions().values())
+        return {"kill": self.kill_on(), "open_positions": len(held), **risk.exposure(held),
                 "account_loss": acct.get("account_loss"), "venue_loss_room": acct.get("venue_loss_room"),
                 "pnl_today": sum(r.get("pnl") or 0 for r in rows if r["event"] == "closed" and r["at"] >= day),
                 "orders_last_hour": sum(1 for r in rows if r["event"] == "opened" and r["at"] >= time.time() - 3600)}
@@ -728,5 +729,7 @@ class Trader:
                 "positions": list(self.positions().values()), "approvals": self.approvals(),
                 "journal": journal(200),
                 "limits": dict(self.cfg["limits"]), "limits_are_default": state.limits_are_default(),
+                # what the open-risk and same-side limits measure, so a status read shows the room left
+                "exposure": risk.exposure(self.positions().values()),
                 "execution": {k: self.cfg["execution"].get(k) for k in
                               ("max_slippage_pct", "max_adverse_drift", "max_favourable_drift", "nofill_retries")}}

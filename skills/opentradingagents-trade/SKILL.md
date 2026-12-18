@@ -27,6 +27,11 @@ account. Risk appetite belongs to the person, not to the tool or the strategy.
    from it. The strategy's `risk:` is a suggestion from its author about someone else's
    money.
 4. **Ask me or auto.** Default to ask.
+5. **If more than one position may be open at once:** how much they would lose if every
+   open stop hit together (`max_open_risk_usd`), and how many positions may sit on one side
+   at once (`max_same_side_positions`). Several altcoin longs move together and act like one
+   big bet. Both are off until the user picks a number; propose one from the balance and the
+   per-trade risk, never pick it silently.
 
 Check `limits_are_default` in `$CLI trading`: while it is true nobody has ever chosen the
 hard limits, which ship at $100 a trade, $5,000 a position and $300 a day - sized for
@@ -207,7 +212,12 @@ Exits of positions opentradingagents opened are always placed immediately, and e
 its stop-loss **on the exchange** the moment it opens (if the exchange refuses the stop, the
 position is closed at once). Hard limits from `~/.opentradingagents/config.yaml` apply to every order:
 risk per trade, max position size, max open positions, max daily loss, orders per hour,
-allowed symbols.
+allowed symbols, and, when the user set them, max open risk (every open stop hit, plus the new
+entry) and max positions on one side. Exits are never blocked by any limit.
+
+```
+$CLI limits --set max_open_risk_usd=3 --set max_same_side_positions=2   # null switches one off
+```
 
 A strategy with a **time limit** (`exits: {time_limit: ...}` in its strategy.md, or a default
 in `execution.exits`) is closed at market just after the candle that uses up its time, if
