@@ -21,16 +21,16 @@ requires:
   # None of these exist in the repository yet. Each links a proposal (drafts are written but
   # not yet filed; the maintainer replaces NNN with the real issue number on review).
   # Pipeline runner (the recipe executor / scheduler for the whole loop):
-  - https://github.com/FortellFi/opentradingagents/issues/NNN  # pipeline-runner
+  - https://github.com/FortellFi/opentradingagents/issues/66  # pipeline-runner
   # Monte Carlo probability-of-pass grading (beyond the single verdict):
-  - https://github.com/FortellFi/opentradingagents/issues/NNN  # monte-carlo-pass-odds
+  - https://github.com/FortellFi/opentradingagents/issues/67  # monte-carlo-pass-odds
   # Loss-room-aware selection: pick a set to maximise P(pass) under a shared drawdown rail:
-  - https://github.com/FortellFi/opentradingagents/issues/NNN  # loss-room-portfolio-selection
+  - https://github.com/FortellFi/opentradingagents/issues/68  # loss-room-portfolio-selection
   # News/event veto in the risk gate (macro calendar + per-asset earnings):
-  - https://github.com/FortellFi/opentradingagents/issues/NNN  # news-event-veto-gate
+  - https://github.com/FortellFi/opentradingagents/issues/69  # news-event-veto-gate
   # Cut-only size fit to venue caps (margin, leverage notch, notional, trading power):
-  - https://github.com/FortellFi/opentradingagents/issues/NNN  # size-fit-to-venue-caps
+  - https://github.com/FortellFi/opentradingagents/issues/70  # size-fit-to-venue-caps
   # Signal freshness window: only a fresh closed-candle signal opens, never a stale one:
-  - https://github.com/FortellFi/opentradingagents/issues/NNN  # signal-freshness-window
+  - https://github.com/FortellFi/opentradingagents/issues/71  # signal-freshness-window
   # A Money Flow Index helper in dashboard.indicators (computed in stdlib for now):
-  - https://github.com/FortellFi/opentradingagents/issues/NNN  # mfi-indicator-helper
+  - https://github.com/FortellFi/opentradingagents/issues/72  # mfi-indicator-helper
