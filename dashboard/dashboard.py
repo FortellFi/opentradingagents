@@ -26,8 +26,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from . import (backtest, data, deployments, exits, library, paper, risk, signals, spec,
-               state, strategy_page, trader)
+from . import (backtest, data, deployments, exits, floor_odds, library, paper, risk, signals,
+               spec, state, strategy_page, trader)
 from .providers import hyperliquid
 from .wsclient import WebSocket
 
@@ -502,6 +502,9 @@ class Live:
         self.live_positions: List[Dict] = []
         self.ccxt_status = {"installing": False, "error": None}
         self._exchanges: Optional[List[Dict]] = None
+        # Floor-hit odds are computed off the page, in a background thread, and read from here.
+        # ``None`` means "not computed yet"; the page shows nothing rather than waiting.
+        self._floor_odds: Optional[Dict] = None
 
     # ---- pub/sub
     def publish(self, event: str, payload) -> None:
@@ -664,7 +667,23 @@ class Live:
         from .adapters import ccxt_connector, local_adapters
         summ["ccxt"] = {"installed": ccxt_connector.ccxt_available(), **self.ccxt_status}
         summ["local_adapters"] = local_adapters()
+        # Read-only, non-blocking: whatever the background thread last computed, or None.
+        summ["floor_odds"] = self._floor_odds
         return summ
+
+    def floor_odds_loop(self) -> None:
+        """Recompute the floor-hit odds off the page. It reads account balances, so it is kept
+        slow and off the hot path: the page always reads the last cached result and never waits
+        on this. A failure here must never take a thread or the page down."""
+        while True:
+            try:
+                if self.trader.connections():
+                    self._floor_odds = {"at": int(time.time()),
+                                        **floor_odds.reports(self.cfg, self.trader)}
+                    self.publish("state", self.snapshot())
+            except Exception:  # noqa: BLE001
+                traceback.print_exc()
+            time.sleep(120)
 
     def reconcile_loop(self) -> None:
         while True:
@@ -922,6 +941,7 @@ class Live:
         threading.Thread(target=self.stream_loop, daemon=True).start()
         threading.Thread(target=self.poll_loop, daemon=True).start()
         threading.Thread(target=self.reconcile_loop, daemon=True).start()
+        threading.Thread(target=self.floor_odds_loop, daemon=True).start()
 
 
 # ----------------------------------------------------------------- HTTP

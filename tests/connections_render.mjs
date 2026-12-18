@@ -27,6 +27,13 @@ function lift(name){
 /* the real ones, from util.js / state.js / trading.js */
 const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const isNum = v => typeof v === "number" && isFinite(v);
+// The floor-odds line reads the background-computed report for a connection. This harness does
+// not boot the live snapshot, so floorOdds returns null here and the row shows no odds line --
+// exactly what the page does before the first compute. So DASH is never reached in this harness;
+// a plain "-" stub keeps it in scope with no assertion depending on it. The line's own rendering
+// is covered in test_floor_odds.py.
+const DASH = "-";
+const floorOdds = () => null;
 const fmtUsd = v => "$" + Number(v).toLocaleString("en-US", {maximumFractionDigits: 0});
 const fmtDay = ms => new Date(ms).toDateString();
 const tsMs = v => v * 1000;
@@ -46,9 +53,9 @@ const VENUE_LOGOS = JSON.parse(/VENUE_LOGOS = (\{[\s\S]*?\n\};)/.exec(src)[1].sl
 const evalSrc = /const isEvaluation[^\n]*\nconst EVAL_TAG = `[^`]*`;/.exec(src)[0];
 const expSrc = /const EXP_TAG = `[^`]*`;/.exec(src)[0];   // lifted so the tree helpers see the Experimental tag
 const {connRowHTML, connectionsHTML, canDoHTML, brokerRowHTML, brandGroupHTML, brandsOf, markHTML} = new Function(
-  "esc", "isNum", "fmtUsd", "fmtDay", "tsMs", "exName", "isLive", "T", "venueOf", "VENUES", "VENUE_LOGOS", "tradesHere",
-  `${evalSrc}\n${expSrc}\n${lift("markHTML")}\n${lift("connRowHTML")}\n${lift("canDoHTML")}\n${lift("brandsOf")}\n${lift("brokerRowHTML")}\n${lift("brandGroupHTML")}\n${lift("connectionsHTML")}\nreturn {connRowHTML, connectionsHTML, canDoHTML, brokerRowHTML, brandGroupHTML, brandsOf, markHTML};`
-)(esc, isNum, fmtUsd, fmtDay, tsMs, exName, isLive, T, venueOf, VENUES, VENUE_LOGOS, tradesHere);
+  "esc", "isNum", "fmtUsd", "fmtDay", "tsMs", "exName", "isLive", "T", "venueOf", "VENUES", "VENUE_LOGOS", "tradesHere", "DASH", "floorOdds",
+  `${evalSrc}\n${expSrc}\n${lift("markHTML")}\n${lift("floorOddsHTML")}\n${lift("connRowHTML")}\n${lift("canDoHTML")}\n${lift("brandsOf")}\n${lift("brokerRowHTML")}\n${lift("brandGroupHTML")}\n${lift("connectionsHTML")}\nreturn {connRowHTML, connectionsHTML, canDoHTML, brokerRowHTML, brandGroupHTML, brandsOf, markHTML};`
+)(esc, isNum, fmtUsd, fmtDay, tsMs, exName, isLive, T, venueOf, VENUES, VENUE_LOGOS, tradesHere, DASH, floorOdds);
 const connCardHTML = connRowHTML;
 
 const tr = {keys_stored_in: "the macOS keychain", limits: {max_total_loss_usd: 50}};
