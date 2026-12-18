@@ -83,6 +83,9 @@ def run(
                 "entry": round(pos["entry"], 8),
                 "exit": round(fill, 8),
                 "qty": pos["qty"],
+                # the stop the trade was entered with: the random-entry baseline reads it to
+                # reuse the same stop distance, and it is undefined from pnl/r alone
+                "stop": round(pos["stop"], 8) if pos["stop"] is not None else None,
                 "pnl": pnl,
                 "r": pnl / pos["risk_usd"] if pos["risk_usd"] else 0.0,
                 "exit_reason": why,
