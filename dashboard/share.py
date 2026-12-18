@@ -33,7 +33,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, FrozenSet, Iterable, List, Optional
 
-from . import backtest, paper, spec, state
+from . import backtest, paper, spec, state, variants
 
 #: The upstream repository reports are shared to.
 REPO = "FortellFi/opentradingagents"
@@ -337,6 +337,9 @@ def _run_fields(s: spec.Strategy, run: dict, cfg: Dict, secrets: List[str]) -> D
         },
         "recent": {"return_pct": oos.get("return_pct"), "trades": oos.get("trades")},
         "tried": tried,
+        # How many distinct variants this market was the best of, and the weaker-evidence
+        # caution on a pass after many tries. The numbers carry no user-specific data.
+        "variants": variants.for_run(state.read_runs(s.name), run),
         "version": s.version,
     }
 
@@ -433,6 +436,16 @@ def render(f: Dict, strategy: str, note: str, version: str, secrets: Iterable[st
                   f"{_fmt_num(rc['trades'])} trades", ""]
     else:
         lines += ["**Most recent 30% (untuned period):** n/a for a paper track", ""]
+    v = f.get("variants") or {}
+    if v.get("warn") and v.get("warning"):
+        lines += ["**Multiple testing**", "",
+                  f"- {v['warning'].capitalize()}."]
+        if v.get("note"):
+            lines.append(f"- {v['note']}")
+        lines.append("")
+    elif v.get("on_market_tried"):
+        lines += [f"_{v['on_market_tried']} distinct variants tried on this market "
+                  f"({v.get('on_market_passed', 0)} passed)._", ""]
     lines.append("**What was tried**")
     lines.append("")
     if f["tried"]:

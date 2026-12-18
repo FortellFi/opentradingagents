@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from . import (backtest, data, deployments, exits, library, paper, risk, signals, spec,
-               state, strategy_page, trader)
+               state, strategy_page, trader, variants)
 from .providers import hyperliquid
 from .wsclient import WebSocket
 
@@ -1068,14 +1068,21 @@ class _Handler(BaseHTTPRequestHandler):
         elif u.path == "/api/stages":
             self._json(200, {"stages": deployments.stages(), "steps": list(deployments.STAGES)})
         elif u.path == "/api/runs":
-            runs = state.read_runs(q.get("strategy") or None)
+            full = state.read_runs(q.get("strategy") or None)
+            # Variant counts ("best of N tried on this market") are read off the whole history
+            # per strategy, before any filter below narrows what is returned.
+            by_strat = {}
+            for r in full:
+                by_strat.setdefault(r.get("strategy"), []).append(r)
             # Every run keeps its trades, and the Desk polls this list: a hundred runs of
             # three hundred trades is megabytes a minute. One run asked for by number gets
             # them; the list gets everything else.
             if q.get("n"):
-                runs = [r for r in runs if str(r.get("n")) == q["n"]]
+                runs = [r for r in full if str(r.get("n")) == q["n"]]
             else:
-                runs = [{k: v for k, v in r.items() if k != "trades"} for r in runs]
+                runs = [{k: v for k, v in r.items() if k != "trades"} for r in full]
+            for r in runs:
+                r["variants"] = variants.for_run(by_strat.get(r.get("strategy")) or [r], r)
             self._json(200, {"runs": runs, "rules": state.load_config()["rules"],
                              "rules_chosen_by_you": not state.rules_are_default()})
         elif u.path == "/api/exchanges":
