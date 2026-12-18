@@ -167,6 +167,11 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   `max_open_risk_usd` or `max_same_side_positions` on or lower them, and may raise
   `stop_overshoot_pct`. Switching a cap off, raising it, or lowering the allowance is done in
   the dashboard. A limit with no declared direction is now refused by the CLI, not accepted.
+- A per-strategy switch-off rule the user decides in advance: max live drawdown, max losing
+  streak, or minimum win rate after N trades. When crossed, that live strategy is switched to
+  off (no new entries; held positions still exit), journalled and notified. No default
+  numbers. `opentradingagents switch-off`, `limits --set switch_off_...`, and
+  `promote --switch-off`.
 
 ## [0.2.0] - 2026-12-16
 

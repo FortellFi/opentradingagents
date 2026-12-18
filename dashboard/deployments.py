@@ -97,15 +97,20 @@ def send_to_paper(strategy: str, symbol: str) -> Dict:
 
 
 def go_live(strategy: str, symbol: str, venue: str, account: Optional[str] = None,
-            approval: str = "ask") -> Dict:
+            approval: str = "ask", switch_off: Optional[Dict] = None) -> Dict:
     """Trade this strategy with real money on one venue, leaving paper running underneath.
 
     Every gate here already guards the trading engine; they are repeated at this door so a
-    strategy cannot reach a venue through it that it could not reach through the engine."""
-    from . import trader
+    strategy cannot reach a venue through it that it could not reach through the engine.
+
+    ``switch_off`` is an optional rule the user decided in advance (see ``switchoff``),
+    stored on this deployment with its count starting now. Switching back on a deployment
+    that its rule turned off starts that count again from now."""
+    from . import switchoff, trader
     symbol = symbol.upper()
     if approval not in ("ask", "auto"):
         raise ValueError("approval must be one of: ask, auto")
+    rule = switchoff.validate(switch_off) if switch_off else {}
     if not for_strategy(strategy, symbol):
         raise ValueError(f"{strategy} has not been forward-tested on {symbol} yet. Send it to paper "
                          f"first and let it run; real money is not the place to find out.")
@@ -122,17 +127,27 @@ def go_live(strategy: str, symbol: str, venue: str, account: Optional[str] = Non
         raise ValueError(refused)
     want = {"strategy": strategy, "symbol": symbol, "mode": "live", "venue": venue,
             "account": account}
-    items = load()
-    found = next((d for d in items if _same(d, want)), None)
-    if found:
-        found["approval"] = approval
-    else:
-        found = {**want, "approval": approval, "since": int(time.time())}
-        items.append(found)
-    _save(items)
+    now = int(time.time())
+    with _edit_lock:
+        items = load()
+        found = next((d for d in items if _same(d, want)), None)
+        if found:
+            found["approval"] = approval
+            rearmed = switchoff.rearm(found, now)
+        else:
+            found = {**want, "approval": approval, "since": now}
+            items.append(found)
+            rearmed = False
+        if rule:
+            found["switch_off"] = rule
+            found["switch_off_seen"] = {"source": "deployment", **rule}
+            found["switch_off_from"] = now
+        _save(items)
     state.journal("deployment", event_kind="live", strategy=strategy, symbol=symbol,
                   venue=venue, account=account, approval=approval,
-                  testnet=conns[venue].get("testnet"))
+                  testnet=conns[venue].get("testnet"),
+                  **({"switch_off": rule} if rule else {}),
+                  **({"switch_off_rearmed": True} if rearmed else {}))
     return found
 
 

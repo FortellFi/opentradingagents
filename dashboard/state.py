@@ -41,6 +41,14 @@ DEFAULT_CONFIG = {
         # could lose more than the room left before your floor or the exchange's. Stops fill
         # past their price in fast moves, so each counts this many percent worse. 0 = no allowance.
         "stop_overshoot_pct": 20.0,
+        # A switch-off rule for every live strategy that has none of its own: once its own
+        # closed live trades cross one of these, that strategy is switched to off (no new
+        # entries; what it holds is still managed and exited). No defaults: null = no rule.
+        # Set per strategy with `opentradingagents switch-off`. See dashboard/switchoff.py.
+        "switch_off_max_drawdown_usd": None,
+        "switch_off_max_losing_streak": None,
+        "switch_off_min_win_rate_pct": None,     # together with ...
+        "switch_off_min_win_rate_after": None,   # ... the number of trades to judge it from
     },
     # Pass rules: what a backtest must clear before an idea is worth forward-testing. The
     # user moves these and watches strategies qualify or stop qualifying, which is how
