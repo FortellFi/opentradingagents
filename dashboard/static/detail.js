@@ -394,6 +394,41 @@ function variantsCard(r){
   return `<div class="dcard">${head}${body}</div>`;
 }
 
+/** Walk-forward: the same fixed rule run on several later blocks, each after an embargo gap.
+ *  Report only, never a verdict. A rule tuned on the whole past can look good once; the
+ *  question this answers is whether it kept working block after block, not just on average. */
+export function walkForwardCard(r){
+  const wf = r.walk_forward;
+  if (!wf) return "";
+  const res = wf.results || [];
+  const head = `<div class="dhead"><h2>Does it hold up block by block</h2>
+      <span class="dnote">walk-forward · report only</span></div>`;
+  if (!res.length) return `<div class="dcard">${head}
+    <div class="dempty">${esc(wf.note || "Not enough history to split into walk-forward blocks.")}<br>
+      <span class="dnote">The settings are fixed, so this runs the one rule on later blocks
+        without re-tuning. It needs more candles to carve out that many blocks around the gap.</span></div></div>`;
+  const rows = res.map(b => `<tr>
+    <td>#${b.index}</td>
+    <td>${esc(fmtDay(b.from_ts, true))} to ${esc(fmtDay(b.to_ts, true))}</td>
+    <td class="num ${isNum(b.return_pct) ? (b.return_pct >= 0 ? "up" : "down") : ""}" style="font-weight:600">${isNum(b.return_pct) ? esc(fmtUsdS(PRACTICE_USD * b.return_pct / 100, 0)) : DASH}</td>
+    <td class="num">${isNum(b.max_drawdown_pct) ? esc(pct1(b.max_drawdown_pct)) : DASH}</td>
+    <td class="num">${isNum(b.trades) ? b.trades : DASH}</td>
+    <td class="num">${isNum(b.profit_factor) ? b.profit_factor.toFixed(2) + "x" : DASH}</td></tr>`).join("");
+  return `<div class="dcard">${head}
+    <div class="dbody">
+      <p class="dnote" style="margin-top:0">${esc(String(wf.positive_blocks))} of ${res.length}
+        blocks made money, best-to-worst spread ${esc(pct1(wf.return_spread_pct))}. Each block
+        sits behind a ${esc(String(wf.gap_bars))}-candle embargo, about the length of a typical
+        trade, so no position is counted across the seam.</p></div>
+    <div class="tw"><table><thead><tr><th>Block</th><th>Period</th><th class="num">Return</th>
+      <th class="num">Worst drop</th><th class="num">Trades</th>
+      <th class="num"><span class="jar" data-tip="Profit factor: dollars won for every dollar lost in the block. Blank when the block had no losing trade.">Profit factor</span></th></tr></thead>
+    <tbody>${rows}</tbody></table></div>
+    <div class="dbody" style="border-top:1px solid var(--line)"><p class="dnote">The settings are
+      fixed, so this is not a re-tune per block. It asks whether the one rule kept working on
+      later months it was not shaped on, not whether a re-tuned rule would have.</p></div></div>`;
+}
+
 function changedCard(r, runs){
   const ch = r.changed_from_previous || [];
   const prev = runs.filter(x => x.n < r.n).slice(-1)[0];
@@ -487,6 +522,7 @@ export function btDetail(r, runs){
   <div class="g2"><div>${rulesVerdict(r)}</div><div>${oosCard(r)}</div></div>
 
   ${edgeReal(r)}
+  ${walkForwardCard(r)}
 
   <div class="g2">
     <div class="dcard"><div class="dhead"><h2>How the trades went</h2>

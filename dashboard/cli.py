@@ -211,7 +211,10 @@ def cmd_backtest(args) -> None:
                            slippage_bps=args.slippage_bps, exits=_exits(args, s, cfg),
                            funding_bps=args.funding_bps,
                            trials=trials, trial_variance=trial_variance,
-                           holdout_fraction=(args.holdout or 0.0) / 100.0)
+                           holdout_fraction=(args.holdout or 0.0) / 100.0,
+                           oos_gap_bars=args.oos_gap,
+                           wf_blocks=0 if args.no_walk_forward else args.wf_blocks,
+                           wf_min_gap_bars=args.wf_min_gap)
         res["symbol"] = symbol
     if res.get("deflated"):
         res["deflated"]["trials_source"] = trials_source
@@ -254,6 +257,7 @@ def cmd_backtest(args) -> None:
             skipped_entries=res.get("skipped_entries"), version=s.version,
             verdict=res["verdict"], missed=res["missed"], says=res["says"],
             rules=dict(cfg_rules), data_source=source, exits=res.get("exits"),
+            walk_forward=res.get("walk_forward"),
             changed_from_previous=list(args.changed or []),
         )
         res["run"] = run["n"]
@@ -645,6 +649,16 @@ def build_parser() -> argparse.ArgumentParser:
                          "entry signal adds anything beyond the stops, holding times and costs")
     sp.add_argument("--random-entry-seed", type=int, default=0,
                     help="seed for the random-entry baseline so it is reproducible (default 0)")
+    sp.add_argument("--wf-blocks", type=int, default=5, metavar="K",
+                    help="walk-forward: how many later test blocks to report the fixed rule over (default 5)")
+    sp.add_argument("--wf-min-gap", type=int, default=1, metavar="BARS",
+                    help="smallest embargo gap before each walk-forward block, in bars; the gap is the "
+                         "larger of this and the strategy's typical holding time (default 1)")
+    sp.add_argument("--no-walk-forward", action="store_true",
+                    help="skip the walk-forward report")
+    sp.add_argument("--oos-gap", default="0", metavar="BARS|auto",
+                    help="embargo gap between the in-sample and out-of-sample parts; 'auto' sizes it from "
+                         "the typical holding time. Default 0 keeps older runs comparable")
 
     sp = add("signal", cmd_signal, "compute the current signal (no orders)")
     sp.add_argument("name")
