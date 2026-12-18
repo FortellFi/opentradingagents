@@ -18,8 +18,7 @@ engine:
   fee_bps: 10          # cost per side; pipelines must declare costs, never run free
   slippage_bps: 5
 requires:
-  # None of these exist in the repository yet. Each links a proposal (drafts are written but
-  # not yet filed; the maintainer replaces NNN with the real issue number on review).
+  # None of these exist in the repository yet. Each links its filed proposal issue.
   # Pipeline runner (the recipe executor / scheduler for the whole loop):
   - https://github.com/FortellFi/opentradingagents/issues/66  # pipeline-runner
   # Monte Carlo probability-of-pass grading (beyond the single verdict):
