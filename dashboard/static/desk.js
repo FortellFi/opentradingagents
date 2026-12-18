@@ -4,8 +4,8 @@ import {getJSON, post, writeHash} from "./app.js";
 import {feedHTML} from "./feed.js";
 import {L, famWord} from "./library.js";
 import {loadState} from "./live.js";
-import {S, ago, fmtClock, fmtP, fmtUsd, fmtUsdS} from "./state.js";
-import {EXP_TAG, accountLabel, askConfirm, conns, exName, liveStateWord, markHTML, paperVsLive, positions, priceFeed, stakesTag, trading, venueOf} from "./trading.js";
+import {S, ago, fmtClock, fmtDT, fmtP, fmtUsd, fmtUsdS, itip} from "./state.js";
+import {EXP_TAG, accountLabel, askConfirm, conns, exName, liveStateWord, markHTML, paperVsLive, positions, priceFeed, stakesTag, trading, tsMs, venueOf} from "./trading.js";
 import {DET, closeDetail, detailHTML, detailLoad, openDetail} from "./detail.js";
 
 /* ── the Desk ───────────────────────────────────────────────────────────────
@@ -641,7 +641,24 @@ function exchangeRow(d, live, c, floorSet){
     <span class="mxnm"><div class="a">${esc(label)}</div><div class="p">prices from ${esc(feed)}</div></span>
     <span class="dtag ${tag.cls === "t-eval" ? "warn" : tag.cls === "t-real" ? "bad" : "good"} mxtag">${esc(tag.word)}</span>${v && v.experimental ? EXP_TAG : ""}
     <span class="mxstate${mode === "off" && !pos ? "" : " on"}${split ? " split" : ""}">${state}</span>
-    <span class="mxseg" role="radiogroup" aria-label="Trading mode">${seg}</span></div>`;
+    <span class="mxseg" role="radiogroup" aria-label="Trading mode">${seg}</span></div>${ruleLine(live)}`;
+}
+/* The switch-off rule the user chose for this exchange, if any: its thresholds, where the
+   count stands, and why it fired when it did. Read-only; it is set by asking Claude. */
+function ruleLine(live){
+  const st = live && live.switch_off_status; if (!st) return "";
+  const n = st.now || {}, R = st.rule || {}, off = live.approval === "off" && st.switched_off;
+  const usd = v => `$${Number(v).toFixed(2)}`;
+  const rule = [isNum(R.max_drawdown_usd) && `drawdown ${usd(R.max_drawdown_usd)}`,
+    isNum(R.max_losing_streak) && `${R.max_losing_streak} losses in a row`,
+    isNum(R.min_win_rate_pct) && `win rate under ${R.min_win_rate_pct}% after ${R.min_win_rate_after}`].filter(Boolean).join(" · ");
+  const now = [`${n.trades || 0} trade${n.trades === 1 ? "" : "s"}`, isNum(n.drawdown_usd) && `drawdown ${usd(n.drawdown_usd)}`,
+    isNum(n.losing_streak) && `streak ${n.losing_streak}`, isNum(n.win_rate_pct) && `win ${n.win_rate_pct}%`].filter(Boolean).join(" · ");
+  const tip = `Crossed: no new entries here. Held positions keep their stop and still exit. Source: ${st.source === "config" ? "default in config.yaml" : "this strategy"}.`;
+  return `<div class="mxrule${off ? " fired" : ""}">
+    <span class="k">Switch-off rule${itip(tip)}</span><span class="v">${esc(rule || "none")}</span>
+    ${off ? `<span class="why">Switched off ${esc(fmtDT(tsMs(off.at)))}: ${esc(off.reason || "")}</span>`
+      : `<span class="now">now ${esc(now)}</span>`}</div>`;
 }
 export function stepLive(){
   const cs = conns();

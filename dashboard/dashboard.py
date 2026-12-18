@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from . import (backtest, data, deployments, exits, library, paper, risk, signals, spec,
-               state, strategy_page, trader)
+               state, strategy_page, switchoff, trader)
 from .providers import hyperliquid
 from .wsclient import WebSocket
 
@@ -322,10 +322,13 @@ def apply_limits(chosen: Dict, engine: Optional["Live"] = None, source: str = "d
     if unknown:
         raise ValueError(f"unknown limit {unknown[0]!r}. Known: {', '.join(state.DEFAULT_CONFIG['limits'])}")
     cfg = state.load_config()
+    switchoff.validate_limits({**cfg["limits"], **chosen})
     for k, v in chosen.items():
         cfg = state.set_limit(k, v)
     if chosen:
         trader._journal("limits_set", source=source, changed=dict(chosen))
+        if any(k in switchoff.CONFIG_KEYS for k in chosen):
+            switchoff.sync_defaults()
     if engine is not None:
         # The running engine sizes and checks every order from the config it loaded at
         # start. Hand it the new limits now: a number saved on screen but enforced only
@@ -669,6 +672,9 @@ class Live:
     def reconcile_loop(self) -> None:
         while True:
             try:
+                # the user's switch-off rules, also after a restart or a change of default
+                if self.trader.check_switch_off():
+                    self.publish("state", self.snapshot())
                 if self.trader.positions():
                     before = len(self.trader.positions())
                     self.live_positions = self.trader.reconcile()
@@ -1030,7 +1036,7 @@ class _Handler(BaseHTTPRequestHandler):
         elif u.path == "/api/state":
             self._json(200, self.live.snapshot())
         elif u.path == "/api/deployments":
-            self._json(200, {"deployments": deployments.summary()})
+            self._json(200, {"deployments": switchoff.annotate(deployments.summary())})
         elif u.path == "/api/library":
             self._json(200, library.search(
                 kind=q.get("kind", "indicators"), q=q.get("q", ""), family=q.get("family") or None,

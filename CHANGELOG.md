@@ -10,6 +10,13 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 
 ## [Unreleased]
 
+### Added
+- A per-strategy switch-off rule the user decides in advance: max live drawdown, max losing
+  streak, or minimum win rate after N trades. When crossed, that live strategy is switched to
+  off (no new entries; held positions still exit), journalled and notified. No default
+  numbers. `opentradingagents switch-off`, `limits --set switch_off_...`, and
+  `promote --switch-off`.
+
 ## [0.2.0] - 2026-12-16
 
 ### Added
