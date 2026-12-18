@@ -33,6 +33,13 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 - `opentradingagents backtest --holdout PCT` carves the last PCT of bars off first as an
   untouched final slice, reported separately under `holdout`; the usual in/out-of-sample
   split runs on the rest. Default off, so existing results are unchanged.
+### Added
+- Floor-hit odds: how likely an account is to reach its loss floor, from the room left and
+  how the deployed strategies actually trade. A fixed-seed Monte Carlo over the next N trades,
+  in R multiples read from live trades, then paper, then backtests (labelled which). Shown as
+  `opentradingagents risk` and as a compact line with a structured hover on each connection in
+  the dashboard, computed in the background and cached so it never blocks the page. Report
+  only: it changes no limit and names no single number as the answer.
 
 ## [0.2.0] - 2026-12-16
 

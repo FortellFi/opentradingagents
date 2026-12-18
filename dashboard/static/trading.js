@@ -361,6 +361,35 @@ export function accountLabel(c){
 /* Which venue's candles a connection trades on, for the "prices from <venue>" line. The brand
    name, since the engine routes each connection's orders to signals from its own venue. */
 export const priceFeed = c => { const v = venueOf(c); return (v && v.brandName) || exName(c); };
+/* One connection's floor-hit odds, as the background thread last computed them. Null until
+   the first compute, or when the account's room cannot be read. */
+export const floorOdds = name => ((trading().floor_odds || {}).connections || {})[name] || null;
+/* A compact line near the room-left area: the chance of reaching the loss floor within N
+   trades at the current risk size, with a structured hover that lays out the trade-off at
+   smaller risk sizes. Report-only, and it never suggests a number. Nothing is shown until the
+   odds are computed or when there are too few trades to say. */
+export function floorOddsHTML(name){
+  const r = floorOdds(name);
+  if (!r || !r.ok || !Array.isArray(r.rows) || !r.rows.length) return "";
+  const atNow = x => Math.abs((x.risk_fraction ?? 0) - 1) < 1e-9;
+  const now = r.rows.find(atNow) || r.rows[0];
+  const pct = isNum(now.prob) ? Math.round(now.prob * 100) : null;
+  if (pct == null) return "";
+  const rowLines = r.rows.map(x => {
+    const p = isNum(x.prob) ? `${Math.round(x.prob * 100)}%` : DASH;
+    const med = isNum(x.median_trades_to_floor) ? `, ${Math.round(x.median_trades_to_floor)} trades to it` : "";
+    return `${fmtUsd(x.risk_per_trade_usd)} a trade${atNow(x) ? " (now)" : ""}: ${p}${med}`;
+  });
+  const tip = [
+    `Chance of reaching the loss floor within ${r.n_trades} trades.`,
+    `Room left ${fmtUsd(r.room_left_usd)} to ${r.room_basis === "the venue" ? "the venue's floor" : "your floor"}.`,
+    `From ${r.trades_used} ${r.source} trades.`,
+    ...rowLines,
+    `Report only. Smaller risk lowers the odds. You decide.`,
+  ].join("\n");
+  const cls = pct >= 50 ? "down" : pct >= 20 ? "warn" : "";
+  return `<span class="jar floorodds ${cls}" data-tip="${esc(tip)}">Floor in ${r.n_trades}: ~${pct}%</span>`;
+}
 /* Plain words lead and the jargon follows quietly, so each block asks one thing and says
    what it costs. Leverage, margin and the label have safe defaults and live behind "more". */
 export function formHTML(){
@@ -617,7 +646,7 @@ export function connRowHTML(c, tr){
     isNum(floor) ? `stops after losing ${fmtUsd(floor)}` : "no loss floor"].join(" · ");
   return `<div class="brow child">
     <span class="twig" aria-hidden="true"></span>
-    <span class="nm"><b>${esc(c.name)}</b><small>Connected · ${where}</small>${standingLineHTML(c, tr)}</span>
+    <span class="nm"><b>${esc(c.name)}</b><small>Connected · ${where}</small>${standingLineHTML(c, tr)}${floorOddsHTML(c.name)}</span>
     ${isEval ? EVAL_TAG : isLive(c) ? `<span class="dtag bad" title="Orders on this connection use your actual funds.">LIVE · real money</span>`
       : `<span class="dtag good" title="Practice money.">Paper</span>`}
     ${v && v.experimental ? EXP_TAG : ""}
