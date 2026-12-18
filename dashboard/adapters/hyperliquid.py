@@ -22,7 +22,7 @@ import time
 from typing import Dict, Optional
 
 from ..providers.hyperliquid import DEXES, coin
-from . import AdapterError
+from . import AdapterError, orders
 from .ccxt_connector import CCXTAdapter
 
 NAMES = {"": "Hyperliquid", "xyz": "trade.xyz"}
@@ -49,6 +49,7 @@ def _nonce() -> int:
 class HyperliquidAdapter(CCXTAdapter):
     MARKET_ORDERS_NEED_PRICE = True
     CLEANUP_PASSES = ({},)  # Hyperliquid lists stop and target orders with the others
+    new_client_id = staticmethod(orders.hex_client_id)  # a cloid: 128 bits as 0x and 32 hex digits
 
     def __init__(self, connection: Dict, secret: Dict[str, str]):
         self.dex = connection.get("dex") or ""
@@ -111,13 +112,13 @@ class HyperliquidAdapter(CCXTAdapter):
             warnings.append(f"could not set {margin_mode} margin at {lev}x: {e}")
         return warnings
 
-    def _entry(self, u: str, side: str, amount: float, limit: float) -> Dict:
+    def _entry(self, u: str, side: str, amount: float, limit: float, find=None) -> Dict:
         try:
-            return self.ex.create_order(u, "limit", side, amount, limit, {"timeInForce": "IOC"})
-        except Exception as e:  # noqa: BLE001
+            return super()._entry(u, side, amount, limit, find)
+        except AdapterError as e:
             if NO_MATCH in str(e).lower():  # nothing within the slippage limit: an empty fill, not a failure
                 return {"id": None, "filled": 0.0, "status": "canceled"}
-            raise AdapterError(f"{self.label}: placing the entry order failed: {e}") from e
+            raise
 
     # ---- account
     def _verify_agent(self) -> None:
