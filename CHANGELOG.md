@@ -40,6 +40,11 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   `opentradingagents risk` and as a compact line with a structured hover on each connection in
   the dashboard, computed in the background and cached so it never blocks the page. Report
   only: it changes no limit and names no single number as the answer.
+### Added
+- Two optional hard limits on what is open as a whole: `max_open_risk_usd` (the most lost if
+  every open stop hits, the new entry included) and `max_same_side_positions` (the most
+  positions long, or short, at once). Both are off until the user sets them; exits are never
+  blocked.
 
 ## [0.2.0] - 2026-12-16
 

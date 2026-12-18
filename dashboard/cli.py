@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import List, Optional
 
 from . import (__version__, backtest, dashboard, data, deployments, exits, floor_odds,
-               library, markets, paper, random_entry, share, spec, state, trader, variants)
+               library, markets, paper, random_entry, risk, share, spec, state, trader, variants)
 
 
 def _print(obj) -> None:
@@ -485,7 +485,9 @@ def cmd_limits(args) -> None:
             value = json.loads(v)
         except json.JSONDecodeError:
             value = v
-        proposed[k] = value
+        # A bad value for an exposure cap (0, a fractional position count) is refused here
+        # with a plain sentence, before anything is written.
+        proposed[k] = risk.validate_limit(k, value)
     changed = {}
     if proposed:
         # The CLI may only tighten. If any value in this command loosens a limit (or sets the
