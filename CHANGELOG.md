@@ -40,6 +40,12 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   `opentradingagents risk` and as a compact line with a structured hover on each connection in
   the dashboard, computed in the background and cached so it never blocks the page. Report
   only: it changes no limit and names no single number as the answer.
+### Fixed
+- An order whose reply is lost (a timeout or a dropped connection) is no longer taken as "not
+  placed". CCXT exchanges and Hyperliquid send a client order ID made before sending and look it
+  up; Imperial checks the position and Jupiter Perps the transaction signature. Found: the stop
+  goes on as usual. Not found: the error stands. Cannot tell: a new `UnknownOrderError`, never
+  retried.
 
 ## [0.2.0] - 2026-12-16
 

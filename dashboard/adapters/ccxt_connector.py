@@ -9,7 +9,7 @@ import time
 from typing import Dict, Optional
 
 from .. import state
-from . import AdapterError, BaseAdapter, NoFillError, ProtectionError
+from . import AdapterError, BaseAdapter, NoFillError, ProtectionError, orders
 
 QUOTES = ("USDT", "USDC", "USD")
 
@@ -99,6 +99,9 @@ class CCXTAdapter(BaseAdapter):
     #: Ways of listing open orders, normal and then conditional. A venue that lists both in
     #: one answer needs only the first.
     CLEANUP_PASSES = ({}, {"trigger": True})
+    #: Makes the client order ID sent with every order. CCXT passes ``clientOrderId`` on in
+    #: each exchange's own field (newClientOrderId, orderLinkId, clOrdId, clientOid, text...).
+    new_client_id = staticmethod(orders.client_id)
 
     def __init__(self, connection: Dict, secret: Dict[str, str]):
         super().__init__(connection, secret)
@@ -242,10 +245,43 @@ class CCXTAdapter(BaseAdapter):
                 warnings.append(f"could not set {what}: {e}")
         return warnings
 
-    def _entry(self, u: str, side: str, amount: float, limit: float) -> Dict:
+    def _order(self, what: str, u: str, type_: str, side: str, amount: float, price: Optional[float],
+               params: Dict, find=None) -> Dict:
+        """``create_order`` with a client order ID made first. If the reply is lost (a timeout, a
+        dropped connection) the exchange is asked for that ID before anything is decided, and
+        the order is never sent twice: see ``orders.settle``. ``find(cid)`` overrides the lookup."""
+        cid = self.new_client_id()
+        try:
+            return self._call(what, self.ex.create_order, u, type_, side, amount, price,
+                              {**params, "clientOrderId": cid})
+        except AdapterError as e:
+            if not orders.ambiguous(e):
+                raise
+            return orders.settle(lambda: (find or self._find_order)(u, cid), e, f"{self.label}: {what}")
+
+    def _find_order(self, u: str, cid: str) -> Optional[Dict]:
+        """The order sent as ``cid``; None when the exchange clearly has none. Raises when it
+        cannot tell."""
+        try:
+            o = self.ex.fetch_order(None, u, {"clientOrderId": cid})
+            if o and (o.get("id") or o.get("clientOrderId")):
+                return o
+        except Exception as e:  # noqa: BLE001
+            if orders.is_a(e, "OrderNotFound"):
+                return None
+            if orders.ambiguous(e):
+                raise
+        # This exchange cannot fetch by client ID: look through its open and recent orders.
+        # Any list it cannot give raises, so "not there" is only said after reading them all.
+        lists = [self.ex.fetch_open_orders(u, params=p) for p in self.CLEANUP_PASSES]
+        lists.append(self.ex.fetch_closed_orders(u))
+        return next((o for rows in lists for o in rows or []
+                     if str(o.get("clientOrderId") or "").endswith(cid)), None)
+
+    def _entry(self, u: str, side: str, amount: float, limit: float, find=None) -> Dict:
         """Limit "immediate or cancel" entry order."""
-        return self._call("placing the entry order", self.ex.create_order, u, "limit", side,
-                          amount, limit, {"timeInForce": "IOC"})
+        return self._order("placing the entry order", u, "limit", side, amount, limit,
+                           {"timeInForce": "IOC"}, find)
 
     def cleanup(self, symbol: str) -> int:
         u = self._market(symbol)["symbol"]
@@ -276,7 +312,8 @@ class CCXTAdapter(BaseAdapter):
         m = self._market(symbol)
         u = m["symbol"]
         warnings = []
-        if self.position(symbol) is None:
+        flat = self.position(symbol) is None
+        if flat:
             self.cleanup(symbol)  # never leave stale stops from an earlier trade around a new position
         warnings += self._set_margin(u, leverage, margin_mode)
         amount = float(self.ex.amount_to_precision(u, self._contracts(m, qty)))
@@ -285,7 +322,22 @@ class CCXTAdapter(BaseAdapter):
         # cancelled at once. A market order on a thin book can fill far away from the price you saw.
         ref = self.price(symbol)
         limit = float(self.ex.price_to_precision(u, ref * (1 + (1 if buy else -1) * max_slippage_pct / 100)))
-        order = self._entry(u, "buy" if buy else "sell", amount, limit)
+
+        def find(u, cid):  # a lost entry: found by its ID, or by a position where there was none
+            why = None
+            try:
+                found = self._find_order(u, cid)
+            except Exception as e:  # noqa: BLE001 - the position can still settle it
+                found, why = None, e
+            if found:
+                return found
+            if flat and self.position(symbol):
+                return {"id": cid, "filled": 0, "status": "closed"}   # the fill is read from the position
+            if why is not None:
+                raise why
+            return None
+
+        order = self._entry(u, "buy" if buy else "sell", amount, limit, find)
         if order.get("filled") is None or order.get("status") not in ("closed", "canceled", "expired"):
             try:
                 order = self.ex.fetch_order(order["id"], u)
@@ -302,8 +354,8 @@ class CCXTAdapter(BaseAdapter):
         fill = float(fill)
         exit_side = "sell" if buy else "buy"
         try:
-            sl = self.ex.create_order(u, "market", exit_side, amount, self._px(stop),
-                                      {"stopLossPrice": self.ex.price_to_precision(u, stop), "reduceOnly": True})
+            sl = self._order("placing the stop-loss", u, "market", exit_side, amount, self._px(stop),
+                             {"stopLossPrice": self.ex.price_to_precision(u, stop), "reduceOnly": True})
         except Exception as e:  # noqa: BLE001 - no stop on the exchange = not allowed: get out
             try:
                 self.close(symbol)
@@ -312,8 +364,8 @@ class CCXTAdapter(BaseAdapter):
         tp_id = None
         if target is not None:
             try:
-                tp = self.ex.create_order(u, "market", exit_side, amount, self._px(target),
-                                          {"takeProfitPrice": self.ex.price_to_precision(u, target), "reduceOnly": True})
+                tp = self._order("placing the take-profit", u, "market", exit_side, amount, self._px(target),
+                                 {"takeProfitPrice": self.ex.price_to_precision(u, target), "reduceOnly": True})
                 tp_id = tp.get("id")
             except Exception as e:  # noqa: BLE001 - a missing target is not dangerous; report it
                 warnings.append(f"take-profit not placed: {e}")
@@ -333,9 +385,8 @@ class CCXTAdapter(BaseAdapter):
             self.cleanup(symbol)  # nothing open: no stop or target may outlive it
             return {}
         amount = float(self.ex.amount_to_precision(m["symbol"], self._contracts(m, pos["qty"])))
-        o = self._call("closing the position", self.ex.create_order, m["symbol"], "market",
-                       "sell" if pos["side"] == "long" else "buy", amount,
-                       self.price(symbol) if self.MARKET_ORDERS_NEED_PRICE else None, {"reduceOnly": True})
+        o = self._order("closing the position", m["symbol"], "market", "sell" if pos["side"] == "long" else "buy",
+                        amount, self.price(symbol) if self.MARKET_ORDERS_NEED_PRICE else None, {"reduceOnly": True})
         left = pos
         for i in range(self.CLOSE_SETTLE_POLLS):
             left = self.position(symbol)
