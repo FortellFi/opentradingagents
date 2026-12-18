@@ -257,6 +257,27 @@ export function oosCard(r){
       is much weaker than the whole, the rules learned the past rather than a pattern.</p></div></div>`;
 }
 
+/** Multiple testing made visible: how many distinct variants (params, code version, market)
+ *  this market was the best of, and - on a pass after many tries - a plain caution that a
+ *  pass after many tries is weaker evidence. Report-only: it never changes the verdict. */
+function variantsCard(r){
+  const v = r.variants || {};
+  const tried = v.on_market_tried || 0;
+  if (tried <= 1 && !v.warn) return "";          // nothing worth a card on the first variant
+  const head = `<div class="dhead"><h2>How many tries</h2>
+      ${v.warn ? `<span class="dtag warn">best of ${tried}</span>`
+               : `<span class="dnote">${tried} variants on this market</span>`}</div>`;
+  const body = v.warn
+    ? `<div class="dbody"><p class="cxsay warn" style="margin:0 0 8px">${esc(v.warning || "")}.</p>
+        ${v.note ? `<p class="dnote">${esc(v.note)}</p>` : ""}
+        <p class="dnote">A variant is a distinct set of parameters, code version, and
+          market/timeframe. ${v.on_market_passed || 0} of the ${tried} tried on this market passed.</p></div>`
+    : `<div class="dbody"><p class="dnote">${tried} distinct variants tried on this market so far
+        (${v.on_market_passed || 0} passed). A variant is a distinct set of parameters, code version,
+        and market/timeframe; re-running an unchanged one is not a new try.</p></div>`;
+  return `<div class="dcard">${head}${body}</div>`;
+}
+
 function changedCard(r, runs){
   const ch = r.changed_from_previous || [];
   const prev = runs.filter(x => x.n < r.n).slice(-1)[0];
@@ -330,6 +351,8 @@ export function btDetail(r, runs){
   </div>
 
   <div class="dcard"><div class="dbody">${statStrip(BT_STATS, {...m, rules: r.rules, all_trades: trades}, r.missed, r.says, true)}</div></div>
+
+  ${variantsCard(r)}
 
   <div class="dcard"><div class="dhead"><h2>How ${esc(fmtUsd(PRACTICE_USD, 0))} would have grown</h2>
       <span class="dnote">${isNum(r.bars) ? `${r.bars.toLocaleString("en-US")} candles` : ""}</span></div>

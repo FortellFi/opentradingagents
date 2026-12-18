@@ -179,3 +179,13 @@ Read the result and check each of these. Every one is a real bug that passes `va
 Then report honestly, **quoting the numbers you just ran, including out-of-sample and with
 costs on**. Do not tune parameters until the rules are right: a strategy that only works at
 one exact setting does not work.
+
+**Report how many variants you tried, and never hide them.** Each distinct set of
+parameters, code version, and market/timeframe you backtest is one variant. The dashboard
+counts them from the run history (`opentradingagents runs <strategy>` shows the count), and a
+pass that was the best of many tries is flagged as weaker evidence, because the more
+variants you try the more likely one clears the rules by luck alone. So keep every run (do
+not pass `--no-record` to bury a failed try), and when you report a pass, say plainly how
+many variants you tried on that market to get it. A pass on the first try is worth more than
+the best of twenty; presenting the best of twenty as if it were the first try is the one
+thing this feature exists to prevent.

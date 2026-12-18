@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import List, Optional
 
 from . import (__version__, backtest, dashboard, data, deployments, exits, library, markets,
-               paper, share, spec, state, trader)
+               paper, share, spec, state, trader, variants)
 
 
 def _print(obj) -> None:
@@ -191,6 +191,17 @@ def cmd_backtest(args) -> None:
             changed_from_previous=list(args.changed or []),
         )
         res["run"] = run["n"]
+    # How many distinct variants (params + code version + market/timeframe) have been tried,
+    # and -- on a pass that was the best of many -- a plain caution that it is weaker evidence.
+    # Computed even with --no-record, from the history plus this run, so the warning still
+    # shows when nothing was saved.
+    this_run = run if not args.no_record else {
+        "params": res["params"], "version": res["version"], "timeframe": res["timeframe"],
+        "symbols": res.get("symbols") or ([res["symbol"]] if res.get("symbol") else []),
+        "verdict": res["verdict"],
+    }
+    all_runs = state.read_runs(s.name) + ([] if not args.no_record else [this_run])
+    res["variants"] = variants.for_run(all_runs, this_run)
     if args.write:
         (s.path / "backtest.json").write_text(
             json.dumps({k: v for k, v in res.items() if k not in ("trades", "equity_curve")}, indent=2) + "\n")
@@ -282,12 +293,23 @@ def cmd_runs(args) -> None:
     runs = state.read_runs(args.name)
     if args.name and not runs:
         raise SystemExit(f"no backtest on record for {args.name}. Run `backtest {args.name}` first.")
-    _print(runs if args.full else [
+    # Variant context per run, grouped by strategy so each run's "best of N tried" is counted
+    # against its own strategy's history, never across strategies.
+    by_strat: dict = {}
+    for r in runs:
+        by_strat.setdefault(r.get("strategy"), []).append(r)
+    rows = runs if args.full else [
         {k: r.get(k) for k in ("n", "strategy", "started_at", "symbols", "verdict", "missed",
                                "says", "changed_from_previous")}
         | {"metrics": {k: (r.get("metrics") or {}).get(k)
                        for k in ("return_pct", "sharpe", "max_drawdown_pct", "trades", "profit_factor")}}
-        for r in runs])
+        for r in runs]
+    for row, r in zip(rows, runs):
+        row["variants"] = variants.for_run(by_strat.get(r.get("strategy")) or [r], r)
+    if args.name:
+        _print({"strategy": args.name, "variants": variants.summary(runs), "runs": rows})
+    else:
+        _print(rows)
 
 
 def cmd_share(args) -> None:
