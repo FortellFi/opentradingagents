@@ -61,7 +61,7 @@ import urllib.request
 from decimal import ROUND_DOWN, Decimal
 from typing import Dict, List, Optional, Tuple
 
-from dashboard.adapters import AdapterError, BaseAdapter, NoFillError, ProtectionError
+from dashboard.adapters import AdapterError, BaseAdapter, NoFillError, ProtectionError, orders
 # Reuse phoenix's audited, pure helpers rather than re-implementing money-critical crypto.
 from dashboard.adapters.phoenix import (Signer, address, b58decode, b58encode,
                                         compact_u16, create_program_address, parse_key, short)
@@ -804,17 +804,28 @@ class Adapter(BaseAdapter):
         return txid, self._confirm(txid, int(bh["lastValidBlockHeight"]))
 
     def _confirm(self, txid: str, last_valid: int) -> bool:
+        """Whether the sent transaction landed. The signature is its ID, fixed before sending: it
+        either confirms, fails on chain (Refused), or provably cannot land once its blockhash
+        expires (False). A failed read here says nothing about the transaction, so it is read
+        again; if no answer comes in time the outcome is unknown (an ambiguous error)."""
         for _ in range(CONFIRM_POLLS):
-            st = (self._rpc("getSignatureStatuses", [[txid]]) or {}).get("value", [None])[0]
-            if st and st.get("err"):
-                raise Refused(f"the transaction failed on chain: {st['err']}")
-            if st and st.get("confirmationStatus") in ("confirmed", "finalized"):
-                return True
-            if st is None and int(self._rpc("getBlockHeight", [{"commitment": "confirmed"}]) or 0) > last_valid:
-                return False
+            try:
+                st = (self._rpc("getSignatureStatuses", [[txid]]) or {}).get("value", [None])[0]
+                if st and st.get("err"):
+                    raise Refused(f"the transaction failed on chain: {st['err']}")
+                if st and st.get("confirmationStatus") in ("confirmed", "finalized"):
+                    return True
+                if st is None and int(self._rpc("getBlockHeight", [{"commitment": "confirmed"}]) or 0) > last_valid:
+                    return False
+            except Refused:
+                raise
+            except AdapterError:
+                pass
             self._sleep(1.0)
-        raise AdapterError(f"Solana did not confirm transaction {txid} in time; it may still land. "
+        err = AdapterError(f"Solana did not confirm transaction {txid} in time; it may still land. "
                            f"Check your Jupiter positions")
+        err.ambiguous = True
+        raise err
 
     # ------------------------------------------------------------------ reads
 
@@ -984,12 +995,24 @@ class Adapter(BaseAdapter):
             raise AdapterError(f"Jupiter did not build an order for this {name} entry")
         txid, landed = None, False
         why = ""
+        lost = None
         try:
             txid, landed = self._send("entry", serialized, want)
         except Refused as e:
             why = f": {e}"
-        p = self._await_fill(symbol, want_open=True) if landed else self._find(symbol)
+        except AdapterError as e:
+            if not orders.ambiguous(e):
+                raise
+            lost, landed = e, True     # sent, outcome unknown: the position (with its stop) is the lookup
+        try:
+            p = self._await_fill(symbol, want_open=True) if landed else self._find(symbol)
+        except AdapterError as e:
+            if lost is None:
+                raise
+            raise orders.unknown(f"Jupiter: the {name} entry", lost, e) from lost
         if p is None:
+            if lost is not None:       # it may still land: never a NoFillError, which is retried
+                raise orders.unknown(f"Jupiter: the {name} entry", lost, "no position yet") from lost
             raise NoFillError(f"the {name} entry was not filled by a keeper within {FILL_POLLS}s{why}")
         pos_view = self.position(symbol)
         warnings = ["Jupiter stops are keeper-executed and best-effort, not guaranteed (Jupiter docs)"]
@@ -1044,12 +1067,13 @@ class Adapter(BaseAdapter):
                     self._send("stop", resp["serializedTxBase64"], want)
             except AdapterError as e:
                 err = e
-        for i in range(1 if err else STATE_POLLS):
+        wait = err is None or orders.ambiguous(err)   # a lost reply: the stop may still show up
+        for i in range(STATE_POLLS if wait else 1):
             now = self._find(symbol)
             legs = (now or {}).get("tpslRequests") or []
             if any(str(t.get("requestType")).lower() == "sl" for t in legs):
                 return next(t for t in legs if str(t.get("requestType")).lower() == "sl")
-            if i < STATE_POLLS - 1 and not err:
+            if i < STATE_POLLS - 1 and wait:
                 self._sleep(1.0)
         why = f" ({err})" if err else ""
         try:
