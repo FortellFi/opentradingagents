@@ -1,0 +1,35 @@
+# A community pipeline: a declarative recipe for a whole trading loop. This describes a
+# running mean-reversion loop that trades a paper prop-firm evaluation. It is PROPOSED:
+# there is no pipeline runner in the repository yet, so this file documents the recipe for
+# review. Everything the loop needs that the core does not have yet is listed under
+# `requires:` as a link to a proposal. Nothing venue-specific lives in the core; this whole
+# recipe is community content authored here.
+name: saicharanpogul-fortell-eval-pipeline
+author: saicharanpogul
+description: Mean-reversion loop for a paper evaluation; refresh, scan, grade, select, size, gate, verify.
+strategies:
+  - saicharanpogul-rsi-reversion
+  - saicharanpogul-mfi-reversion
+markets:
+  - ARBUSDT
+timeframe: 1h
+engine:
+  mode: paper          # backtest | paper | live -- live is never set by a submission
+  fee_bps: 10          # cost per side; pipelines must declare costs, never run free
+  slippage_bps: 5
+requires:
+  # None of these exist in the repository yet. Each links its filed proposal issue.
+  # Pipeline runner (the recipe executor / scheduler for the whole loop):
+  - https://github.com/FortellFi/opentradingagents/issues/66  # pipeline-runner
+  # Monte Carlo probability-of-pass grading (beyond the single verdict):
+  - https://github.com/FortellFi/opentradingagents/issues/67  # monte-carlo-pass-odds
+  # Loss-room-aware selection: pick a set to maximise P(pass) under a shared drawdown rail:
+  - https://github.com/FortellFi/opentradingagents/issues/68  # loss-room-portfolio-selection
+  # News/event veto in the risk gate (macro calendar + per-asset earnings):
+  - https://github.com/FortellFi/opentradingagents/issues/69  # news-event-veto-gate
+  # Cut-only size fit to venue caps (margin, leverage notch, notional, trading power):
+  - https://github.com/FortellFi/opentradingagents/issues/70  # size-fit-to-venue-caps
+  # Signal freshness window: only a fresh closed-candle signal opens, never a stale one:
+  - https://github.com/FortellFi/opentradingagents/issues/71  # signal-freshness-window
+  # A Money Flow Index helper in dashboard.indicators (computed in stdlib for now):
+  - https://github.com/FortellFi/opentradingagents/issues/72  # mfi-indicator-helper
