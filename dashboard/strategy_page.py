@@ -13,7 +13,7 @@ import json
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from . import deployments, exits, spec, state, trader
+from . import deployments, exits, spec, state, trader, variants
 
 #: Journal events worth showing as "recent activity", in the order the engine writes them.
 ACTIVITY_EVENTS = ("opened", "closed", "rejected", "failed", "skipped")
@@ -76,7 +76,11 @@ def _run_summary(name: str) -> Tuple[Optional[Dict], int]:
     latest = max(runs, key=lambda r: r["n"])
     keep = ("n", "verdict", "missed", "says", "metrics", "symbols", "timeframe", "costs",
             "started_at", "data_source")
-    return {k: latest.get(k) for k in keep}, len(runs)
+    out = {k: latest.get(k) for k in keep}
+    # How many variants this market was the best of, with the weaker-evidence caution when
+    # the latest run passed after many tries.
+    out["variants"] = variants.for_run(runs, latest)
+    return out, len(runs)
 
 
 def _activity(name: str, limit: int = 6) -> List[Dict]:
@@ -127,6 +131,7 @@ def info(name: str) -> Dict:
         "signal_path": f"{folder.name}/signal.py",
         "run": run,
         "runs_count": runs_count,
+        "variants": variants.summary(state.read_runs(s.name)),
         "backtest_json": _backtest_json(folder),
         "deployments": rows,
         "activity": _activity(s.name),

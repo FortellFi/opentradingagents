@@ -161,6 +161,11 @@ function backtestCard(it){
       <div class="dnote" style="margin-bottom:10px">Try #${run.n}${isNum(run.started_at) ? ` · tested ${esc(fmtDay(run.started_at * 1000, true))}` : ""}
         ${(run.symbols || []).filter(Boolean).length ? ` · ${esc(run.symbols.filter(Boolean).join(", "))}` : ""} · ${esc(run.timeframe || it.timeframe || "")}</div>
       ${statStrip(BT_STATS, run.metrics || {}, run.missed, run.says)}
+      ${run.variants && run.variants.warn
+        ? `<p class="cxsay warn" style="margin:12px 0 0">${esc((run.variants.warning || ""))}.</p>`
+        : (run.variants && run.variants.on_market_tried > 1
+          ? `<p class="dnote" style="margin-top:12px">${run.variants.on_market_tried} variants tried on this market (${run.variants.on_market_passed || 0} passed).</p>`
+          : "")}
       <p class="dnote" style="margin-top:12px"><a class="dbtn" style="padding:2px 8px"
         href="#desk/1/bt/${encodeURIComponent(it.name)}/${run.n}">See the full backtest →</a></p></div>`
     : `<div class="dempty">No backtest saved in the dashboard yet.<br>
