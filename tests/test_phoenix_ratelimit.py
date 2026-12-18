@@ -135,6 +135,13 @@ def test_restart_fetches_only_what_is_newer(monkeypatch):
     assert len(calls) >= 1
 
     calls.clear()
+    again = data.load("phoenix", "BTCUSDT", "1h", 50, closed_only=True)
+    # nothing newer can have closed yet: the cache answers with no request at all
+    assert len(again) == len(first)
+    assert calls == []
+
+    cur += 2 * hour                           # two more candles have closed since
+    calls.clear()
     second = data.load("phoenix", "BTCUSDT", "1h", 50, closed_only=True)
     # the cache is warm, so the restart asks for one forward page, not the whole history
     assert len(second) == len(first)
@@ -190,7 +197,9 @@ def test_poll_backoff_grows_then_resets_on_success(monkeypatch):
     boom["on"] = False                                                       # source recovers
     st = d._poll_pair(pair, st, now=5_000.0)                                 # now past the capped wait
     assert st["fail"] == 0
-    assert st["next_price"] <= 5_000.0 + 60.0                                # normal cadence
+    # Back to the normal cadence: this pair holds nothing open, so that is the relaxed idle
+    # price cadence (adaptive cadence is covered on its own in test_phoenix_poll_budget).
+    assert st["next_price"] == 5_000.0 + dashboard.POLL_IDLE_PRICE
 
 
 def test_new_pairs_start_staggered(monkeypatch):

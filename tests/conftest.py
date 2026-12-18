@@ -7,6 +7,20 @@ from dashboard import state
 
 
 @pytest.fixture(autouse=True)
+def phoenix_budget():
+    """Phoenix's shared token bucket is process-global, so without this a drained bucket from
+    one test would make the next test's calls sleep in real time. Swap in a non-blocking
+    bucket for the suite and clear the in-memory price/forming state and request counter; the
+    bucket's pacing is proven on its own in test_phoenix_poll_budget."""
+    from dashboard import reqbudget
+    from dashboard.providers import phoenix
+    phoenix._bucket = reqbudget.TokenBucket(1e9, 1e9)
+    phoenix._reset_state()
+    yield
+    phoenix._reset_state()
+
+
+@pytest.fixture(autouse=True)
 def strat_home(tmp_path, monkeypatch):
     home = tmp_path / ".opentradingagents"
     monkeypatch.setenv("OPENTRADINGAGENTS_HOME", str(home))
