@@ -44,19 +44,24 @@ The loop runs on a fixed cadence. Each pass does, in order:
 
 - [`saicharanpogul-rsi-reversion`](../../strategies/saicharanpogul-rsi-reversion) - RSI(14)
   30/70 fade, both sides, on ARBUSDT 1h.
-- [`saicharanpogul-bollinger-fade`](../../strategies/saicharanpogul-bollinger-fade) - fade a
-  close above the 2-sigma upper band, short only, on OPENUSDT 1h.
+- [`saicharanpogul-mfi-reversion`](../../strategies/saicharanpogul-mfi-reversion) - MFI(14)
+  20/80 fade, both sides, on ARBUSDT 1h (the Money Flow Index is computed in standard
+  library, because the engine has no MFI helper).
 
-Both are fades for a ranging market. Each ships with a costed, out-of-sample backtest in its
-own `RESULTS.md`. Both **fail** their backtest over the tested window: see those files and
-this folder's `RESULTS.md`.
+Both are fades for a ranging market, and both run on ARBUSDT (Arbitrum), a crypto market
+with honest free data. Each ships with a costed, out-of-sample backtest in its own
+`RESULTS.md`. Both **fail** their backtest over the tested window: see those files and this
+folder's `RESULTS.md`.
 
 ## Honesty and safety
 
 - Results are hypothetical. A backtest is not evidence of future returns, and nothing here
   is investment advice.
-- Only the crypto markets of the live loop are represented here, because they have honest
-  free data (Binance klines). The loop's stock rules (for example a 1h rule on a US stock)
-  are **not** published: a 1h stock rule cannot be tested honestly on free daily stock data,
-  so it is left out rather than tested dishonestly.
+- Only the ARB rules of the live loop are published here, because ARBUSDT has honest free
+  data (Binance klines). The loop's other live rules are **not** published, on purpose:
+  OPEN is Opendoor, a US stock on the trading venue (not the Binance OPENUSDT crypto token,
+  which is a different asset), and the live set also holds MRNA (a 1h stock rule) and TSM (a
+  4h stock rule). A 1h or 4h stock rule cannot be tested honestly on free daily stock data
+  (for example Yahoo daily bars), so these are left out rather than tested dishonestly or
+  against the wrong asset.
 - No keys, account ids, wallet addresses or venue hosts appear anywhere in this content.

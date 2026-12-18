@@ -9,10 +9,9 @@ author: saicharanpogul
 description: Mean-reversion loop for a paper evaluation; refresh, scan, grade, select, size, gate, verify.
 strategies:
   - saicharanpogul-rsi-reversion
-  - saicharanpogul-bollinger-fade
+  - saicharanpogul-mfi-reversion
 markets:
   - ARBUSDT
-  - OPENUSDT
 timeframe: 1h
 engine:
   mode: paper          # backtest | paper | live -- live is never set by a submission
@@ -33,3 +32,5 @@ requires:
   - https://github.com/FortellFi/opentradingagents/issues/NNN  # size-fit-to-venue-caps
   # Signal freshness window: only a fresh closed-candle signal opens, never a stale one:
   - https://github.com/FortellFi/opentradingagents/issues/NNN  # signal-freshness-window
+  # A Money Flow Index helper in dashboard.indicators (computed in stdlib for now):
+  - https://github.com/FortellFi/opentradingagents/issues/NNN  # mfi-indicator-helper

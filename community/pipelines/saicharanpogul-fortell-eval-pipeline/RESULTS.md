@@ -13,13 +13,18 @@ is the untuned out-of-sample tail). Costs: 10 bps fee + 5 bps slippage per side.
 | Strategy | Market | Full trades | Full return | Full profit factor | OOS trades | OOS return | Verdict |
 |---|---|---|---|---|---|---|---|
 | saicharanpogul-rsi-reversion | ARBUSDT 1h | 126 | -17.85% | 0.776 | 36 | -5.01% | fail |
-| saicharanpogul-bollinger-fade | OPENUSDT 1h | 90 | -12.97% | 0.788 | 27 | -6.19% | fail |
+| saicharanpogul-mfi-reversion | ARBUSDT 1h | 82 | -10.39% | 0.771 | 22 | -2.04% | fail |
 
-Both rules **fail** with costs on, in sample and out of sample. These are fade rules, and
-they lose in a trending or falling regime, which is the backdrop over this window. The point
-of publishing them is the recipe and the honest numbers, not an edge: a failed, costed,
-out-of-sample result is the most useful kind to share, because it tells the next trader which
-exact rule on which exact market did not hold up.
+Both rules run on ARBUSDT and both **fail** with costs on, in sample and out of sample. These
+are fade rules, and they lose in a trending or falling regime, which is the backdrop over
+this window. The point of publishing them is the recipe and the honest numbers, not an edge:
+a failed, costed, out-of-sample result is the most useful kind to share, because it tells the
+next trader which exact rule on which exact market did not hold up.
+
+Only the ARB rules are published, because ARBUSDT has honest free Binance data. The live
+loop's other rules (OPEN is Opendoor, a US stock, not the Binance OPENUSDT crypto token; plus
+the MRNA 1h and TSM 4h stock rules) are not published: a 1h or 4h stock rule cannot be tested
+honestly on free daily stock data.
 
 What this does NOT show: how the full loop (grade, select under the loss room, news veto,
 cut-only sizing) would change the outcome. None of that runs here, because the building
