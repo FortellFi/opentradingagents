@@ -333,7 +333,7 @@ def _run_fields(s: spec.Strategy, run: dict, cfg: Dict, secrets: List[str]) -> D
         "performance": {
             "return_pct": m.get("return_pct"), "max_drawdown_pct": m.get("max_drawdown_pct"),
             "sharpe": m.get("sharpe"), "profit_factor": m.get("profit_factor"),
-            "win_rate": m.get("win_rate"),
+            "win_rate": m.get("win_rate"), "win_rate_says": m.get("win_rate_says"),
         },
         "recent": {"return_pct": oos.get("return_pct"), "trades": oos.get("trades")},
         "tried": tried,
@@ -358,7 +358,7 @@ def _paper_fields(s: spec.Strategy, t: dict, cfg: Dict, secrets: List[str]) -> D
         "performance": {
             "return_pct": m.get("return_pct"), "max_drawdown_pct": m.get("max_drawdown_pct"),
             "sharpe": m.get("sharpe"), "profit_factor": m.get("profit_factor"),
-            "win_rate": m.get("win_rate"),
+            "win_rate": m.get("win_rate"), "win_rate_says": m.get("win_rate_says"),
         },
         # A paper track is scored over its whole run (no held-out tail), so there is no
         # separate untuned period to report.
@@ -427,6 +427,11 @@ def render(f: Dict, strategy: str, note: str, version: str, secrets: Iterable[st
         f"{_fmt_rate(perf['win_rate'])} |",
         "",
     ]
+    if perf.get("win_rate_says"):
+        # The win rate is a point estimate standing on however many trades there were. The
+        # Wilson range beside it is the honest read: on a short run it is wide, which is the
+        # fact, not a flaw in the number.
+        lines += [f"Win rate range (95%): {red(perf['win_rate_says'])}", ""]
     if f.get("recent"):
         rc = f["recent"]
         lines += [f"**Most recent 30% (untuned period):** {_fmt_pct(rc['return_pct'])} over "
