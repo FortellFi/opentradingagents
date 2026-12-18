@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import List, Optional
 
 from . import (__version__, backtest, dashboard, data, deployments, exits, library, markets,
-               paper, share, spec, state, trader)
+               paper, random_entry, share, spec, state, trader)
 
 
 def _print(obj) -> None:
@@ -169,6 +169,14 @@ def cmd_backtest(args) -> None:
     res["data_source"] = source
     cfg_rules = cfg["rules"]
     res.update(backtest.verdict(res["all"], cfg_rules))
+    # Report-only: the random-entry baseline never touches the verdict or the pass rules.
+    if getattr(args, "random_entry", None) and not s.is_universe:
+        res["random_entry"] = random_entry.baseline(
+            res.get("trades") or [], candles, s.risk, s.timeframe,
+            fee_bps=args.fee_bps, slippage_bps=args.slippage_bps,
+            runs=args.random_entry, seed=args.random_entry_seed,
+            real_return_pct=res["all"].get("return_pct"),
+            real_profit_factor=res["all"].get("profit_factor"))
     res["rules"] = dict(cfg_rules)
     res["rules_chosen_by_you"] = not state.rules_are_default()
     if not args.no_record:
@@ -520,6 +528,11 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--time-limit", metavar="BARS|DURATION",
                     help="close a trade after this many bars (or a duration like 2d) if neither stop nor "
                          "target hit; 'off' switches the strategy's own time limit off for this run")
+    sp.add_argument("--random-entry", nargs="?", const=500, type=int, metavar="RUNS",
+                    help="also run a random-entry baseline (default 500 runs) to test whether the "
+                         "entry signal adds anything beyond the stops, holding times and costs")
+    sp.add_argument("--random-entry-seed", type=int, default=0,
+                    help="seed for the random-entry baseline so it is reproducible (default 0)")
 
     sp = add("signal", cmd_signal, "compute the current signal (no orders)")
     sp.add_argument("name")
