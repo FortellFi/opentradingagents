@@ -335,7 +335,9 @@ def _run_fields(s: spec.Strategy, run: dict, cfg: Dict, secrets: List[str]) -> D
             "sharpe": m.get("sharpe"), "profit_factor": m.get("profit_factor"),
             "win_rate": m.get("win_rate"),
         },
-        "recent": {"return_pct": oos.get("return_pct"), "trades": oos.get("trades")},
+        "recent": {"return_pct": oos.get("return_pct"), "trades": oos.get("trades"),
+                   "gap_bars": oos.get("gap_bars")},
+        "walk_forward": run.get("walk_forward"),
         "tried": tried,
         "version": s.version,
     }
@@ -361,8 +363,9 @@ def _paper_fields(s: spec.Strategy, t: dict, cfg: Dict, secrets: List[str]) -> D
             "win_rate": m.get("win_rate"),
         },
         # A paper track is scored over its whole run (no held-out tail), so there is no
-        # separate untuned period to report.
+        # separate untuned period or walk-forward to report.
         "recent": None,
+        "walk_forward": None,
         "tried": _tried(s.name, upto=None, secrets=secrets),
         "version": s.version,
     }
@@ -397,6 +400,30 @@ def _fmt_rate(v) -> str:
     return "n/a" if v is None else f"{round(v * 100, 1)}%"
 
 
+def _wf_lines(wf: Optional[Dict]) -> List[str]:
+    """The walk-forward block of the report: one row per test block, plus the headline of how
+    many held up. Report only, and said so, so no reader mistakes it for a second verdict."""
+    if not wf or not wf.get("results"):
+        return []
+    res = wf["results"]
+    out = [
+        f"**Walk-forward (report only, fixed rule, no refit):** {wf.get('positive_blocks')} of "
+        f"{len(res)} blocks positive, best-to-worst spread {_fmt_pct(wf.get('return_spread_pct'))}, "
+        f"{_fmt_num(wf.get('gap_bars'))}-bar embargo before each block.",
+        "",
+        "| Block | Period | Return | Worst drop | Trades | Profit factor |",
+        "|---|---|---|---|---|---|",
+    ]
+    for b in res:
+        out.append(
+            f"| {b['index']} | {_dt(b.get('from_ts'))} to {_dt(b.get('to_ts'))} | "
+            f"{_fmt_pct(b.get('return_pct'))} | {_fmt_pct(b.get('max_drawdown_pct'))} | "
+            f"{_fmt_num(b.get('trades'))} | {_fmt_num(b.get('profit_factor'))} |")
+    out += ["", "_The params are fixed, so this is not a refit per block: it asks whether the "
+            "one rule holds up in every later window, not whether a re-tuned rule would._", ""]
+    return out
+
+
 def render(f: Dict, strategy: str, note: str, version: str, secrets: Iterable[str] = ()) -> str:
     def red(x):
         return redact(x, secrets)
@@ -429,10 +456,13 @@ def render(f: Dict, strategy: str, note: str, version: str, secrets: Iterable[st
     ]
     if f.get("recent"):
         rc = f["recent"]
-        lines += [f"**Most recent 30% (untuned period):** {_fmt_pct(rc['return_pct'])} over "
+        gap = rc.get("gap_bars")
+        gap_say = f" (after a {gap}-bar embargo gap)" if gap else ""
+        lines += [f"**Most recent 30% (untuned period){gap_say}:** {_fmt_pct(rc['return_pct'])} over "
                   f"{_fmt_num(rc['trades'])} trades", ""]
     else:
         lines += ["**Most recent 30% (untuned period):** n/a for a paper track", ""]
+    lines += _wf_lines(f.get("walk_forward"))
     lines.append("**What was tried**")
     lines.append("")
     if f["tried"]:

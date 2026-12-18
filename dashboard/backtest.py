@@ -13,7 +13,21 @@ Rules (kept simple and conservative so results are comparable across strategies)
   bars, and only if neither the stop nor the target was hit in the bar first.
 * Fees and slippage are off by default (``fee_bps`` / ``slippage_bps`` = 0); set them to
   charge every fill.
-* The last ``oos_fraction`` of bars is reported separately as out-of-sample.
+* The last ``oos_fraction`` of bars is reported separately as out-of-sample. By default the
+  out-of-sample part starts exactly where the in-sample part ends. ``oos_gap_bars`` inserts
+  an embargo gap between the two, so a trade opened just before the split cannot leak into
+  the out-of-sample numbers. It is opt-in: ``oos_gap_bars=0`` (the default) keeps the old
+  numbers unchanged so runs made before this change stay comparable. The out-of-sample block
+  always keeps its old keys; ``gap_bars`` and ``split_ts`` are added beside them to record
+  the gap, and ``from_ts`` is the real out-of-sample start (the gap end).
+* ``walk_forward`` (on by default, ``wf_blocks=0`` to switch off) adds a report, never a
+  pass rule: it cuts the history into ``wf_blocks`` consecutive test blocks, each preceded by
+  an embargo gap at least as long as the strategy's own typical holding time (measured from
+  this run's trades, or ``wf_min_gap_bars`` if that is larger), and reports every block's
+  return, worst drop, trade count and profit factor, how many blocks were positive and the
+  spread between the best and worst block. Strategies here have no fitting step -- params are
+  fixed -- so this does not refit per block. It asks one thing: does the one fixed rule hold
+  up in every later block, not whether a refit rule would have.
 
 ``run_universe`` is the same engine for a strategy that ranks symbols against each other.
 It asks for TARGET WEIGHTS every bar and trades the difference from what is held, so a
@@ -39,6 +53,9 @@ def run(
     oos_fraction: float = 0.3,
     trade_from_ts: Optional[int] = None,
     exits: Optional[Dict] = None,
+    oos_gap_bars=0,
+    wf_blocks: int = 5,
+    wf_min_gap_bars: int = 1,
 ) -> Dict:
     """``exits`` are the extra exits to apply (``exits.effective`` for a strategy under a
     config). None means the strategy's own ``exits:`` block alone, without a config default.
@@ -66,7 +83,6 @@ def run(
     curve: List[float] = []
     skipped = 0
     traded = candles[first:]
-    split_ts = traded[min(int(len(traded) * (1 - oos_fraction)), len(traded) - 1)]["ts"]
 
     def close(price: float, ts: int, why: str) -> None:
         nonlocal equity, pos
@@ -169,9 +185,20 @@ def run(
         curve[-1] = equity
 
     bars_per_year = YEAR_MS / timeframe_ms(strategy.timeframe)
+    tf_ms = timeframe_ms(strategy.timeframe)
     # warm-up bars were flat at the starting equity; measuring them would only dilute
     curve = curve[first:]
-    return {
+
+    # Out-of-sample split, with an optional embargo gap in front of it. The split index is
+    # unchanged from before; the gap only pushes the out-of-sample START later, so with
+    # oos_gap_bars=0 every existing key keeps its old value.
+    split_idx = min(int(len(traded) * (1 - oos_fraction)), len(traded) - 1)
+    split_ts = traded[split_idx]["ts"]
+    gap_bars = _resolve_gap(oos_gap_bars, trades, tf_ms)
+    oos_idx = min(split_idx + gap_bars, len(traded) - 1)
+    oos_from_ts = traded[oos_idx]["ts"]
+
+    result = {
         "strategy": strategy.name,
         "version": strategy.version,
         "params": {**strategy.params, **(params or {})},
@@ -185,12 +212,21 @@ def run(
         "skipped_entries": skipped,
         "all": _metrics(trades, curve, starting_equity, bars_per_year),
         "out_of_sample": {
-            "from_ts": split_ts,
-            **_trade_metrics([t for t in trades if t["entry_ts"] >= split_ts], starting_equity),
+            "from_ts": oos_from_ts,
+            # split_ts is where in-sample ends; from_ts is where out-of-sample begins. They
+            # differ only when an embargo gap sits between them (gap_bars > 0).
+            "split_ts": split_ts,
+            "gap_bars": gap_bars,
+            **_trade_metrics([t for t in trades if t["entry_ts"] >= oos_from_ts], starting_equity),
         },
         "trades": trades,
         "equity_curve": _downsample([[c["ts"], round(v, 2)] for c, v in zip(traded, curve)], 240),
     }
+    if wf_blocks:
+        result["walk_forward"] = walk_forward(
+            trades, curve, traded, tf_ms, blocks=wf_blocks,
+            min_gap_bars=wf_min_gap_bars, starting_equity=starting_equity)
+    return result
 
 
 def verdict(metrics: Dict, rules: Dict) -> Dict:
@@ -385,6 +421,126 @@ def run_universe(
         },
         "trades": trades,
         "equity_curve": _downsample([[t, round(v, 2)] for t, v in zip(stamps, curve)], 240),
+    }
+
+
+def _hold_bars(trades: List[dict], tf_ms: int) -> int:
+    """The strategy's own typical holding time, in whole bars, read off this run's trades.
+
+    The median, not the mean: one trade left open through a quiet stretch should not stretch
+    the embargo for all of them. 0 when there are no trades or the timeframe is unknown, in
+    which case the caller falls back to its configured minimum."""
+    if not trades or tf_ms <= 0:
+        return 0
+    held = sorted(max(0, round((t["exit_ts"] - t["entry_ts"]) / tf_ms)) for t in trades)
+    mid = len(held) // 2
+    return held[mid] if len(held) % 2 else (held[mid - 1] + held[mid]) // 2
+
+
+def _resolve_gap(gap, trades: List[dict], tf_ms: int) -> int:
+    """Turn the ``oos_gap_bars`` argument into a whole number of bars. ``"auto"`` sizes it
+    from the run's own typical holding time; a number (or numeric string) is used as given;
+    0 or None means no gap, which keeps the out-of-sample numbers as they were before."""
+    if gap is None:
+        return 0
+    if isinstance(gap, str):
+        gap = gap.strip().lower()
+        if gap in ("", "0", "off", "none"):
+            return 0
+        if gap == "auto":
+            return _hold_bars(trades, tf_ms)
+        return max(0, int(gap))
+    return max(0, int(gap))
+
+
+def _wf_block(index: int, from_ts: int, to_ts: int, bars: int, curve_slice: List[float],
+              trades_in: List[dict]) -> Dict:
+    """One walk-forward block. Return and worst drop are read off the equity curve over the
+    block's own bars; trades and profit factor count only trades that opened and closed
+    inside the block, so none straddles an embargo gap."""
+    start, end = curve_slice[0], curve_slice[-1]
+    ret = round((end - start) / start * 100, 2) if start else 0.0
+    peak, max_dd = curve_slice[0], 0.0
+    for v in curve_slice:
+        peak = max(peak, v)
+        if peak:
+            max_dd = max(max_dd, (peak - v) / peak)
+    wins = sum(t["pnl"] for t in trades_in if t["pnl"] > 0)
+    gross_loss = -sum(t["pnl"] for t in trades_in if t["pnl"] <= 0)
+    return {
+        "index": index,
+        "from_ts": from_ts,
+        "to_ts": to_ts,
+        "bars": bars,
+        "return_pct": ret,
+        "max_drawdown_pct": round(max_dd * 100, 2),
+        "trades": len(trades_in),
+        "profit_factor": round(wins / gross_loss, 3) if gross_loss > 0 else None,
+    }
+
+
+def walk_forward(trades: List[dict], curve: List[float], traded: List[dict], tf_ms: int,
+                 blocks: int = 5, min_gap_bars: int = 1, starting_equity: float = 10_000.0) -> Dict:
+    """Cut the traded history into ``blocks`` consecutive test blocks, each preceded by an
+    embargo gap, and report how the one fixed rule did in each. Report only: nothing here
+    feeds the pass/fail verdict.
+
+    The gap is ``max(typical holding time, min_gap_bars)`` bars. Each of the ``blocks`` equal
+    segments spends its first ``gap`` bars as the embargo and the rest as the test block, so
+    the blocks never touch and no trade is counted across a gap. If the history is too short
+    to fit the asked-for number of blocks around the gap, fewer blocks are used and ``note``
+    says so; if it will not fit even one, ``results`` is empty."""
+    n = len(traded)
+    requested = max(1, int(blocks))
+    gap = max(_hold_bars(trades, tf_ms), max(0, int(min_gap_bars)))
+    base = {
+        "requested_blocks": requested,
+        "gap_bars": gap,
+        "typical_hold_bars": _hold_bars(trades, tf_ms),
+        "min_gap_bars": max(0, int(min_gap_bars)),
+        "fixed_rule": True,
+        "says": "Fixed rule, no refit. Each block runs the same params on a later block the "
+                "rule did not see tuned; the embargo before each block keeps a trade open at "
+                "the seam from leaking across it.",
+    }
+    # A block needs at least one bar of its own after the embargo: seg >= gap + 1.
+    k = requested
+    while k > 1 and n // k < gap + 1:
+        k -= 1
+    seg = n // k if k else 0
+    if not seg or seg < gap + 1:
+        return {**base, "blocks": 0, "block_bars": 0, "results": [], "gaps": [],
+                "positive_blocks": 0, "best_return_pct": None, "worst_return_pct": None,
+                "return_spread_pct": None,
+                "note": f"{n} bars is too few for a walk-forward with a {gap}-bar embargo gap."}
+
+    results, gaps = [], []
+    for j in range(k):
+        seg_start = j * seg
+        lo = seg_start + gap
+        hi = (j + 1) * seg if j < k - 1 else n
+        if gap:
+            gaps.append({"from_ts": traded[seg_start]["ts"], "to_ts": traded[lo - 1]["ts"],
+                         "bars": gap})
+        start_ts, end_ts = traded[lo]["ts"], traded[hi - 1]["ts"]
+        trades_in = [t for t in trades if t["entry_ts"] >= start_ts and t["exit_ts"] <= end_ts]
+        results.append(_wf_block(j + 1, start_ts, end_ts, hi - lo, curve[lo:hi], trades_in))
+
+    rets = [b["return_pct"] for b in results]
+    note = None if k == requested else (
+        f"{requested} blocks asked for, {k} used: fewer fit once a {gap}-bar embargo sits "
+        f"before each block.")
+    return {
+        **base,
+        "blocks": k,
+        "block_bars": seg,
+        "results": results,
+        "gaps": gaps,
+        "positive_blocks": sum(1 for r in rets if r > 0),
+        "best_return_pct": round(max(rets), 2),
+        "worst_return_pct": round(min(rets), 2),
+        "return_spread_pct": round(max(rets) - min(rets), 2),
+        "note": note,
     }
 
 
