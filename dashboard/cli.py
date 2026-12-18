@@ -177,6 +177,9 @@ def cmd_backtest(args) -> None:
             symbols=res.get("symbols") or [res.get("symbol")],
             timeframe=s.timeframe, params=res["params"], bars=res["bars"], costs=res["costs"],
             metrics=res["all"], out_of_sample=res["out_of_sample"],
+            # report-only edge checks, kept with the run so the page reads them back
+            break_even=res.get("break_even"), buy_and_hold=res.get("buy_and_hold"),
+            bad_luck=res.get("bad_luck"),
             # already downsampled to 240 points by the backtester. Comparing two tries is
             # the point of keeping a history, and two numbers without their curves is a
             # table, not a comparison.

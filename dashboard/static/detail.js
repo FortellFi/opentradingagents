@@ -257,6 +257,117 @@ export function oosCard(r){
       is much weaker than the whole, the rules learned the past rather than a pattern.</p></div></div>`;
 }
 
+/* ── is the edge real? three report-only checks, built from the run's own numbers ──
+   None of these changes the verdict above; they put the result in context. The plain
+   word leads, the jargon is a quiet sub-label, same as every other card. */
+
+/** Break-even: the win rate the strategy needs just to cover its costs, against the win
+ *  rate it got. A wide margin is headroom; a negative one means the wins are too small to
+ *  pay for the losses and the costs. */
+function breakEvenCard(be){
+  if (!be || !isNum(be.win_rate_needed)) return "";
+  const need = be.win_rate_needed, got = be.win_rate_actual, margin = be.margin;
+  const ahead = isNum(margin) && margin >= 0;
+  const pctw = v => isNum(v) ? Math.round(v * 100) + "%" : DASH;
+  return `<div class="dcard"><div class="dhead"><h2>Win rate it needs to break even</h2>
+      <span class="dnote">after fees and slippage</span></div>
+    <div class="dbody"><div class="cmpkv">
+      <span></span><span class="n dnote">needed</span><span class="n dnote">it got</span>
+      <span class="lab">Win rate<small>share of trades that won</small></span>
+      <span class="n">${pctw(need)}</span>
+      <span class="n ${ahead ? "best" : "down"}">${pctw(got)}</span>
+    </div>
+    <p class="dnote" style="margin-top:12px">${ahead
+      ? `It won <b class="up">${isNum(margin) ? (margin * 100).toFixed(1) : DASH} points</b> more
+         often than it had to - that gap is its margin over just covering costs.`
+      : `It won <b class="down">${isNum(margin) ? Math.abs(margin * 100).toFixed(1) : DASH} points</b>
+         less often than it needed to, so the wins did not pay for the losses and the costs.`}
+      The break-even win rate is <code>(L + c) / (W + L)</code> on per-trade returns: average
+      loss ${pct1(be.avg_loss * 100)}, average win ${pct1(be.avg_win * 100)}, round-trip cost
+      ${pct1(be.round_trip_cost * 100)}.</p></div></div>`;
+}
+
+/** Buy-and-hold: what one buy over the same window, paying the same costs once, would have
+ *  done. Two comparisons: the raw return gap, and the gap once both sides take the same
+ *  drawdown, because buy-and-hold is fully invested while the strategy risks a fraction. */
+function baselineCard(bh, m){
+  if (!bh || !isNum(bh.return_pct)) return "";
+  const usd = v => isNum(v) ? fmtUsdS(PRACTICE_USD * v / 100, 0) : DASH;
+  const edge = (e) => isNum(e)
+    ? `<span class="n ${e >= 0 ? "best" : "down"}">${usd(e)}</span>`   // fmtUsdS already signs
+    : `<span class="n">${DASH}</span>`;
+  const ratio = v => isNum(v) ? v.toFixed(2) : DASH;
+  const oos = bh.out_of_sample || {};
+  const hasOos = isNum(oos.return_pct);
+  // which side earned more per unit of worst drop, in plain words
+  const sr = bh.return_per_drawdown, br = bh.baseline_return_per_drawdown;
+  let verdict;
+  if (isNum(sr) && isNum(br))
+    verdict = sr > br ? `Per unit of worst drop the <b class="up">strategy</b> earned more (${ratio(sr)} against ${ratio(br)}), so it is the better deal for the risk it took.`
+      : sr < br ? `Per unit of worst drop <b class="down">buying and holding</b> earned more (${ratio(br)} against ${ratio(sr)}), so the strategy did not pay for the risk it took.`
+      : `Per unit of worst drop the two were even (${ratio(sr)} each).`;
+  else verdict = "One side had no drawdown to divide by, so there is no per-risk comparison.";
+  const scaled = isNum(bh.baseline_scaled_return_pct)
+    ? ` Matched to the strategy's ${isNum(m.max_drawdown_pct) ? pct1(m.max_drawdown_pct) : DASH} worst drop,
+        buy and hold returns about ${usd(bh.baseline_scaled_return_pct)}, an edge of
+        ${isNum(bh.risk_adjusted_edge_pct) ? usd(bh.risk_adjusted_edge_pct) : DASH}.` : "";
+  return `<div class="dcard"><div class="dhead"><h2>Against just buying and holding</h2>
+      <span class="dnote">same market, same window, same costs</span></div>
+    <div class="dbody"><div class="cmpkv">
+      <span></span><span class="n dnote">strategy</span><span class="n dnote">buy and hold</span>
+      <span class="lab">Would have made<small>return</small></span>
+      <span class="n ${isNum(m.return_pct) && m.return_pct >= 0 ? "up" : "down"}">${usd(m.return_pct)}</span>
+      <span class="n ${bh.return_pct >= 0 ? "up" : "down"}">${usd(bh.return_pct)}</span>
+      <span class="lab">Worst drop<small>max drawdown</small></span>
+      <span class="n">${isNum(m.max_drawdown_pct) ? pct1(m.max_drawdown_pct) : DASH}</span>
+      <span class="n">${pct1(bh.max_drawdown_pct)}</span>
+      <span class="lab">Made per unit of drop<small>return / worst drop</small></span>
+      <span class="n ${isNum(sr) && isNum(br) && sr >= br ? "best" : ""}">${ratio(sr)}</span>
+      <span class="n ${isNum(sr) && isNum(br) && br > sr ? "best" : ""}">${ratio(br)}</span>
+    </div>
+    <div class="cmpkv" style="margin-top:10px;grid-template-columns:1fr auto">
+      <span class="lab">Raw edge over the baseline<small>return gap, whole test</small></span>${edge(bh.edge_pct)}
+      ${hasOos ? `<span class="lab">Raw edge on the unseen part<small>return gap, out of sample</small></span>${edge(oos.edge_pct)}` : ""}
+    </div>
+    <p class="dnote" style="margin-top:12px">One buy at the window's first price and one sell at its
+      last, charged the same fee and slippage. The raw gap is not like for like: buy and hold is
+      fully invested while the strategy risks a fraction of equity per trade, so a bigger raw
+      return usually comes with a far bigger drop. ${verdict}${scaled}</p></div></div>`;
+}
+
+/** Bad luck: the strategy's own trades re-drawn in a different order 2000 times, from a
+ *  fixed seed. The one-in-twenty worst outcome is what a bad run of the same edge looks
+ *  like - the headline result is one draw among many. */
+function badLuckCard(bl){
+  if (!bl || !isNum(bl.median_return_pct)) return "";
+  const usd = v => isNum(v) ? fmtUsdS(PRACTICE_USD * v / 100, 0) : DASH;
+  return `<div class="dcard"><div class="dhead"><h2>If the trades came in a different order</h2>
+      <span class="dnote">${bl.runs} reshuffles, fixed seed</span></div>
+    <div class="dbody"><div class="cmpkv">
+      <span></span><span class="n dnote">typical</span><span class="n dnote">1 in 20 worst</span>
+      <span class="lab">Return<small>end of the run</small></span>
+      <span class="n ${bl.median_return_pct >= 0 ? "up" : "down"}">${usd(bl.median_return_pct)}</span>
+      <span class="n ${bl.worst_return_pct >= 0 ? "up" : "down"}">${usd(bl.worst_return_pct)}</span>
+      <span class="lab">Worst drop<small>max drawdown</small></span>
+      <span class="n">${pct1(bl.median_max_drawdown_pct)}</span>
+      <span class="n">${pct1(bl.worst_max_drawdown_pct)}</span>
+    </div>
+    <p class="dnote" style="margin-top:12px"><b class="${bl.share_losing > 0.5 ? "down" : ""}">${Math.round(bl.share_losing * 100)}%</b>
+      of the reshuffles ended below the ${esc(fmtUsd(PRACTICE_USD, 0))} it started with. The same
+      trades in a different order spread this wide, so read the headline result as one draw, not
+      the only one.</p></div></div>`;
+}
+
+function edgeReal(r){
+  const be = breakEvenCard(r.break_even), bh = baselineCard(r.buy_and_hold, r.metrics || {}),
+        bl = badLuckCard(r.bad_luck);
+  if (!be && !bh && !bl) return "";
+  return `<div class="dcard" style="background:none;border:none;padding:0;box-shadow:none">
+      <div class="dhead" style="padding-left:2px"><h2>Is the edge real?</h2>
+        <span class="dnote">report only - none of this changes the verdict</span></div></div>
+    ${bh}${be}${bl}`;
+}
+
 function changedCard(r, runs){
   const ch = r.changed_from_previous || [];
   const prev = runs.filter(x => x.n < r.n).slice(-1)[0];
@@ -346,6 +457,8 @@ export function btDetail(r, runs){
         <span class="dnote">Re-run the strategy and the next result draws it. The numbers above still stand.</span></div>`}</div>
 
   <div class="g2"><div>${rulesVerdict(r)}</div><div>${oosCard(r)}</div></div>
+
+  ${edgeReal(r)}
 
   <div class="g2">
     <div class="dcard"><div class="dhead"><h2>How the trades went</h2>
