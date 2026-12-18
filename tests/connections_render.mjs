@@ -32,6 +32,7 @@ const fmtDay = ms => new Date(ms).toDateString();
 const tsMs = v => v * 1000;
 const exName = c => c.exchange || c.adapter || c.name;
 const isLive = c => !!c && c.testnet === false;
+const ago = () => "just now";   // deterministic stand-in for the "as of" relative time
 const T = {connBusy: {}, connMsg: {}, formMsg: null};
 // whether a strategy already trades on a connection; stubbed false so the card reads
 // "Finish setup" (the real one reads the active set, which this harness does not boot).
@@ -45,10 +46,10 @@ const VENUE_LOGOS = JSON.parse(/VENUE_LOGOS = (\{[\s\S]*?\n\};)/.exec(src)[1].sl
   .replace(/,(\s*[\]}])/g, "$1"));
 const evalSrc = /const isEvaluation[^\n]*\nconst EVAL_TAG = `[^`]*`;/.exec(src)[0];
 const expSrc = /const EXP_TAG = `[^`]*`;/.exec(src)[0];   // lifted so the tree helpers see the Experimental tag
-const {connRowHTML, connectionsHTML, canDoHTML, brokerRowHTML, brandGroupHTML, brandsOf, markHTML} = new Function(
-  "esc", "isNum", "fmtUsd", "fmtDay", "tsMs", "exName", "isLive", "T", "venueOf", "VENUES", "VENUE_LOGOS", "tradesHere",
-  `${evalSrc}\n${expSrc}\n${lift("markHTML")}\n${lift("connRowHTML")}\n${lift("canDoHTML")}\n${lift("brandsOf")}\n${lift("brokerRowHTML")}\n${lift("brandGroupHTML")}\n${lift("connectionsHTML")}\nreturn {connRowHTML, connectionsHTML, canDoHTML, brokerRowHTML, brandGroupHTML, brandsOf, markHTML};`
-)(esc, isNum, fmtUsd, fmtDay, tsMs, exName, isLive, T, venueOf, VENUES, VENUE_LOGOS, tradesHere);
+const {connRowHTML, connectionsHTML, canDoHTML, brokerRowHTML, brandGroupHTML, brandsOf, markHTML, accountStanding, standingLineHTML, estimateValue} = new Function(
+  "esc", "isNum", "fmtUsd", "fmtDay", "tsMs", "ago", "exName", "isLive", "T", "venueOf", "VENUES", "VENUE_LOGOS", "tradesHere",
+  `${evalSrc}\n${expSrc}\n${lift("markHTML")}\n${lift("estimateValue")}\n${lift("accountStanding")}\n${lift("standingLineHTML")}\n${lift("connRowHTML")}\n${lift("canDoHTML")}\n${lift("brandsOf")}\n${lift("brokerRowHTML")}\n${lift("brandGroupHTML")}\n${lift("connectionsHTML")}\nreturn {connRowHTML, connectionsHTML, canDoHTML, brokerRowHTML, brandGroupHTML, brandsOf, markHTML, accountStanding, standingLineHTML, estimateValue};`
+)(esc, isNum, fmtUsd, fmtDay, tsMs, ago, exName, isLive, T, venueOf, VENUES, VENUE_LOGOS, tradesHere);
 const connCardHTML = connRowHTML;
 
 const tr = {keys_stored_in: "the macOS keychain", limits: {max_total_loss_usd: 50}};
@@ -186,6 +187,45 @@ T.connMsg = {};
 
 ok(!connCardHTML({...paper, name: '<img src=x onerror=alert(1)>'}, tr).includes("<img src=x"),
    "a connection name cannot inject markup");
+
+/* ---- the live account standing: value and room, preferring the venue's own numbers ---- */
+/* real + a live read: the value is the venue's balance, not the connect-time estimate, the
+   room is measured from it, and the "as of" time is shown. */
+const liveTr = {...tr, live_accounts: {"binance-live": {balance: 1300, loss_room: null, as_of: 1765000000, error: null}}};
+const liveStand = standingLineHTML(real, liveTr);
+ok(liveStand.includes("$1,300") && !liveStand.includes("$1,241"),
+   "the value prefers the live balance over the baseline-plus-pnl estimate");
+ok(!liveStand.includes("Value (estimate)") && liveStand.includes("as of"),
+   "a live read is not labelled an estimate and shows an as-of time");
+ok(liveStand.includes("to your floor"), "and the room to the user's floor is shown");
+ok(accountStanding(real, liveTr).live === true && accountStanding(real, liveTr).value === 1300,
+   "accountStanding reports the live value when a live balance is present");
+
+/* a venue with its OWN loss room shows it, labelled as the venue's, separate from your floor */
+const evalLive = {name: "eval-xyz", exchange: null, kind: "fortell", testnet: true, leverage: 1, baseline_equity: 100};
+const evalTr = {...tr, live_accounts: {"eval-xyz": {balance: 96.01, loss_room: 2.01, as_of: 1765000000, error: null}}};
+const evalStand = standingLineHTML(evalLive, evalTr);
+ok(evalStand.includes("venue loss room"), "the venue's own loss room is shown and labelled as the venue's");
+ok(evalStand.includes("to your floor"), "and the room to the user's floor is shown alongside it");
+
+/* a failed live read falls back to the estimate, clearly labelled, and says it could not read */
+const errTr = {...tr, live_accounts: {"binance-live": {balance: null, loss_room: null, as_of: 1765000000, error: "rate limited"}}};
+const errStand = standingLineHTML(real, errTr);
+ok(errStand.includes("Value (estimate)") && errStand.includes("could not read"),
+   "a failed live read shows the estimate, labelled, and says it could not read the live account");
+ok(accountStanding(real, errTr).live === false,
+   "accountStanding reports it is not live when the read failed");
+
+/* before the first live read, the estimate is shown and plainly called one */
+const noneStand = standingLineHTML(real, tr);
+ok(noneStand.includes("Value (estimate)") && /not read yet/.test(noneStand),
+   "before any live read the value is an estimate and says so");
+
+/* the estimate is baseline + booked profit/loss + the open position's profit/loss */
+const estTr = {...tr, journal: [{event: "closed", connection: "binance-live", pnl: 20}, {event: "closed", connection: "other", pnl: 999}],
+               positions: [{connection: "binance-live", live: {unrealized_pnl: 5}}]};
+ok(estimateValue(real, estTr) === 1240.5 + 20 + 5,
+   "the estimate adds this connection's booked and open profit/loss to its baseline, ignoring other connections");
 
 /* ---- the venue logo, with the two-letter mark as the fallback ---- */
 const bnMark = markHTML("binance-live", "BN");
