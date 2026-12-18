@@ -93,11 +93,97 @@ def recommend_limits(summary: Optional[Dict]) -> Dict:
     return {"basis": basis, "limits": limits, "how": how}
 
 
+#: Optional limits on what is already open, as a whole. Unset (None) = no limit; there is no
+#: shipped number because how much combined risk is acceptable is the user's call.
+EXPOSURE_LIMITS = ("max_open_risk_usd", "max_same_side_positions")
+
+
+def validate_limit(key: str, value):
+    """Check a value for one of ``EXPOSURE_LIMITS`` before it is written; returns it, cleaned.
+
+    None switches the limit off. Anything else must be a positive number (a whole number of
+    positions for ``max_same_side_positions``). Raises ValueError with a plain sentence."""
+    if key not in EXPOSURE_LIMITS or value is None:
+        return value
+    whole = key == "max_same_side_positions"
+    ok = isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0
+    if ok and whole:
+        ok = float(value) == int(value)
+    if not ok:
+        kind = "a whole number of positions, 1 or more" if whole else "an amount in USD above zero"
+        raise ValueError(f"{key} must be {kind}, or null to switch it off (got {value!r})")
+    return int(value) if whole else float(value)
+
+
+def position_risk(pos: Dict) -> Optional[float]:
+    """What one open position loses if its stop is hit: |entry - stop| x qty, never below zero
+    (a stop already past the entry has locked in a gain). None when it has no stop to measure."""
+    try:
+        if pos.get("stop") is None:
+            return None
+        d = 1 if pos.get("side") == "long" else -1
+        return max(0.0, (float(pos["entry"]) - float(pos["stop"])) * d * float(pos["qty"]))
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def exposure(positions) -> Dict:
+    """Open risk to the stops and how many positions sit on each side, over ``positions``
+    (the trader's open positions, every connection). Feeds ``check`` and the status output."""
+    total, unmeasured, sides = 0.0, [], {"long": 0, "short": 0}
+    for pos in positions:
+        r = position_risk(pos)
+        if r is None:
+            unmeasured.append(pos.get("symbol") or "?")
+        else:
+            total += r
+        if pos.get("side") in sides:
+            sides[pos["side"]] += 1
+    return {"open_risk_usd": round(total, 2), "open_risk_unmeasured": unmeasured, "open_sides": sides}
+
+
+def _exposure_checks(order: Dict, ctx: Dict, lim: Dict) -> List[str]:
+    """The two optional limits on what is open as a whole. Unset = no check at all.
+    A value that is not a valid number fails closed: the entry is refused and says why."""
+    v: List[str] = []
+    cap = lim.get("max_open_risk_usd")
+    if cap is not None:
+        try:
+            cap = validate_limit("max_open_risk_usd", cap)
+        except ValueError as e:
+            v.append(f"{e}: fix it before trading")
+        else:
+            open_risk = float(ctx.get("open_risk_usd") or 0.0)
+            new = float(order.get("risk_usd") or 0.0)
+            unmeasured = ctx.get("open_risk_unmeasured") or []
+            if unmeasured:
+                v.append(f"the open risk of {', '.join(unmeasured)} cannot be measured (no stop), "
+                         f"so your max open risk of ${cap:,.2f} cannot be checked")
+            elif open_risk + new > cap * 1.0001:
+                v.append(f"open risk would be ${open_risk + new:,.2f} (${open_risk:,.2f} open + ${new:,.2f} "
+                         f"this trade), above your max open risk of ${cap:,.2f}")
+    most = lim.get("max_same_side_positions")
+    if most is not None:
+        try:
+            most = validate_limit("max_same_side_positions", most)
+        except ValueError as e:
+            v.append(f"{e}: fix it before trading")
+        else:
+            side = order.get("side")
+            n = int((ctx.get("open_sides") or {}).get(side, 0))
+            if n >= most:
+                v.append(f"{n} {side} positions are already open (your max on one side is {most})")
+    return v
+
+
 def check(order: Dict, ctx: Dict, cfg: Dict) -> List[str]:
     """order: {"symbol","side","qty","price","stop","risk_usd"}
     ctx: {"kill": bool, "open_positions": int, "pnl_today": float, "orders_last_hour": int,
           "account_loss": float | None,     # lost on this connection since it was added
-          "venue_loss_room": float | None}  # what the exchange itself will close the account at
+          "venue_loss_room": float | None,  # what the exchange itself will close the account at
+          "open_risk_usd": float,           # every open position's loss if its stop is hit
+          "open_risk_unmeasured": [symbol], # open positions with no stop to measure
+          "open_sides": {"long": int, "short": int}}
     """
     lim = cfg["limits"]
     v: List[str] = []
@@ -139,6 +225,7 @@ def check(order: Dict, ctx: Dict, cfg: Dict) -> List[str]:
                  f"less than this trade risks (${order.get('risk_usd', 0):,.2f})")
     if ctx.get("orders_last_hour", 0) >= lim["max_orders_per_hour"]:
         v.append(f"you reached your max of {lim['max_orders_per_hour']} orders per hour")
+    v.extend(_exposure_checks(order, ctx, lim))
     return v
 
 
