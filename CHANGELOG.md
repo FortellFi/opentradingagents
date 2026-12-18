@@ -10,6 +10,13 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 
 ## [Unreleased]
 
+### Fixed
+- An order whose reply is lost (a timeout or a dropped connection) is no longer taken as "not
+  placed". CCXT exchanges and Hyperliquid send a client order ID made before sending and look it
+  up; Imperial checks the position and Jupiter Perps the transaction signature. Found: the stop
+  goes on as usual. Not found: the error stands. Cannot tell: a new `UnknownOrderError`, never
+  retried.
+
 ## [0.2.0] - 2026-12-16
 
 ### Added

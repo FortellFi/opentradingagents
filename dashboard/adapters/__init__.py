@@ -76,6 +76,11 @@ class ProtectionError(AdapterError):
     """The stop-loss could not be placed; the adapter has already closed the position."""
 
 
+class UnknownOrderError(AdapterError):
+    """An order was sent, its reply was lost, and the venue could not be asked whether it took
+    it. It may be live (an entry: with no stop). Never retried: check the venue."""
+
+
 class BaseAdapter:
     #: shown in the dashboard
     label = "adapter"

@@ -4,6 +4,7 @@ The fake answers like CCXT's hyperliquid class does: HIP-3 markets are named
 ``XYZ-AAPL/USDC:USDC`` with ``baseName`` ``xyz:AAPL``, "market" orders need a price, and an
 immediate-or-cancel order that finds nothing raises "could not immediately match".
 """
+import re
 import types
 
 import pytest
@@ -31,17 +32,27 @@ MAIN = [_mkt("BTC/USDC:USDC", "BTC", 60_000.0, 40), _mkt("STX/USDC:USDC", "STX",
 XYZ = [_mkt("XYZ-AAPL/USDC:USDC", "xyz:AAPL", 200.0, 20), _mkt("XYZ-STX/USDC:USDC", "xyz:STX", 90.0, 10)]
 
 
+class NetworkError(Exception):     # named as CCXT's, which is how the adapter tells them apart
+    pass
+
+
+class RequestTimeout(NetworkError):
+    pass
+
+
 class FakeHyperliquid:
     """What the adapter uses of ccxt.hyperliquid, recording every call."""
     role = {"role": "agent", "data": {"user": WALLET}}
     no_match = False
     reject_stop = False
+    lost_entry = False      # the entry is taken but its reply times out
 
     def __init__(self, cfg):
         self.cfg, self.name, self.calls = cfg, "Hyperliquid", []
         self.urls = {"test": {"public": "https://api.hyperliquid-testnet.xyz"}}
         self.options = {"defaultSlippage": 0.05}
         self.markets, self.sandbox, self.position = None, False, None
+        self.taken = {}
 
     def initialize_client(self):   # the real one signs a referral code and a builder fee approval
         self.calls.append(("initialize_client",))
@@ -100,15 +111,23 @@ class FakeHyperliquid:
                 raise Exception("hyperliquid Order could not immediately match against any resting orders. asset=0")
             self.position = {"symbol": symbol, "contracts": float(amount), "side": "long" if side == "buy" else "short",
                              "entryPrice": price}
-            return {"id": "1", "filled": float(amount), "status": "closed", "average": price}
+            order = {"id": "1", "filled": float(amount), "status": "closed", "average": price}
+            if self.lost_entry:
+                self.taken[params["clientOrderId"]] = order
+                raise RequestTimeout("hyperliquid POST https://api.hyperliquid-testnet.xyz/exchange timed out")
+            return order
         if params.get("stopLossPrice") and self.reject_stop:
             raise Exception("hyperliquid Invalid TP/SL price.")
         if params.get("reduceOnly") and not (params.get("stopLossPrice") or params.get("takeProfitPrice")):
             self.position = None
         return {"id": str(len(self.calls)), "average": price}
 
-    def fetch_order(self, oid, symbol):
-        raise AssertionError("not needed: the entry answered with its fill")
+    def fetch_order(self, oid, symbol, params=None):
+        cid = (params or {}).get("clientOrderId")
+        if cid is None:
+            raise AssertionError("not needed: the entry answered with its fill")
+        self.calls.append(("fetch_order", cid))
+        return self.taken[cid]
 
     def cancel_all_orders(self, symbol, params=None):
         raise Exception("hyperliquid cancelAllOrders() is not supported yet")
@@ -121,7 +140,7 @@ class FakeHyperliquid:
 @pytest.fixture(autouse=True)
 def fake_ccxt(monkeypatch):
     FakeHyperliquid.role = {"role": "agent", "data": {"user": WALLET}}
-    FakeHyperliquid.no_match = FakeHyperliquid.reject_stop = False
+    FakeHyperliquid.no_match = FakeHyperliquid.reject_stop = FakeHyperliquid.lost_entry = False
     module = types.SimpleNamespace(hyperliquid=FakeHyperliquid)
     monkeypatch.setattr(ccxt_connector, "_import_ccxt", lambda: module)
 
@@ -257,17 +276,35 @@ def test_balance_is_the_margin_of_the_connections_dex():
 
 # ---- orders
 
+def _params(p):
+    """An order's params without its client order ID, which must be a fresh 128-bit cloid."""
+    p = dict(p)
+    assert re.fullmatch(r"0x6f7461[0-9a-f]{26}", p.pop("clientOrderId"))
+    return p
+
+
 def test_an_entry_fills_within_the_slippage_and_puts_a_reduce_only_stop_at_the_venue():
     ad = hl(dex="xyz")
     res = ad.open("AAPL", "long", 1.0, stop=190.0, target=220.0, leverage=3, margin_mode="isolated",
                   max_slippage_pct=0.5)
     orders = [c for c in ad.ex.calls if c[0] == "create_order"]
     entry, stop, target = orders
-    assert entry[2:6] == ("limit", "buy", 1.0, 201.0) and entry[6] == {"timeInForce": "IOC"}
+    assert entry[2:6] == ("limit", "buy", 1.0, 201.0) and _params(entry[6]) == {"timeInForce": "IOC"}
     assert stop[2:5] == ("market", "sell", 1.0) and stop[5] == 190.0          # a price: no true market order
-    assert stop[6] == {"stopLossPrice": "190.00", "reduceOnly": True}
-    assert target[6] == {"takeProfitPrice": "220.00", "reduceOnly": True}
+    assert _params(stop[6]) == {"stopLossPrice": "190.00", "reduceOnly": True}
+    assert _params(target[6]) == {"takeProfitPrice": "220.00", "reduceOnly": True}
+    assert len({entry[6]["clientOrderId"], stop[6]["clientOrderId"], target[6]["clientOrderId"]}) == 3
     assert res["qty"] == 1.0 and res["stop_order_id"] and res["target_order_id"]
+
+
+def test_a_lost_entry_reply_is_looked_up_by_its_cloid_and_gets_its_stop():
+    FakeHyperliquid.lost_entry = True
+    ad = hl()
+    res = ad.open("BTCUSDT", "long", 0.01, 59_000.0, None, 1, "isolated")
+    entries = [c for c in ad.ex.calls if c[0] == "create_order" and c[2] == "limit"]
+    assert len(entries) == 1                                         # never sent twice
+    assert ("fetch_order", entries[0][6]["clientOrderId"]) in ad.ex.calls
+    assert res["qty"] == 0.01 and res["stop_order_id"]
 
 
 def test_margin_mode_and_leverage_are_set_together_in_whole_numbers_capped_by_the_market():
@@ -291,7 +328,7 @@ def test_a_rejected_stop_closes_the_position_and_says_so():
     with pytest.raises(ProtectionError, match="position was closed"):
         ad.open("BTCUSDT", "long", 0.01, 59_000.0, None, 1, "isolated")
     close = [c for c in ad.ex.calls if c[0] == "create_order"][-1]
-    assert close[2:4] == ("market", "sell") and close[5] == 60_000.0 and close[6] == {"reduceOnly": True}
+    assert close[2:4] == ("market", "sell") and close[5] == 60_000.0 and _params(close[6]) == {"reduceOnly": True}
     assert ad.ex.position is None
 
 
