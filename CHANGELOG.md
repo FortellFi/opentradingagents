@@ -46,6 +46,11 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   up; Imperial checks the position and Jupiter Perps the transaction signature. Found: the stop
   goes on as usual. Not found: the error stands. Cannot tell: a new `UnknownOrderError`, never
   retried.
+### Added
+- Two optional hard limits on what is open as a whole: `max_open_risk_usd` (the most lost if
+  every open stop hits, the new entry included) and `max_same_side_positions` (the most
+  positions long, or short, at once). Both are off until the user sets them; exits are never
+  blocked.
 
 ## [0.2.0] - 2026-12-16
 
