@@ -35,11 +35,12 @@ def test_fixture_examples_pass_all_checks():
     assert errors == [], errors
 
 
-def test_shipped_community_has_no_items_and_passes_structurally():
-    """The shipped community/ holds only READMEs and the schema, so the structural checks
-    pass with no code run and no example reaches a user's Library."""
+def test_shipped_community_passes_structurally():
+    """Whatever community/ holds (READMEs and the schema at first, real submissions once they
+    are merged) passes the structural checks with no code run. Examples live in
+    tests/fixtures/community, and the Library reads only community/library, so a strategy
+    folder here never reaches a user's Library by itself."""
     cc = _load_checker()
-    assert not list((COMMUNITY / "strategies").glob("*")) if (COMMUNITY / "strategies").exists() else True
     errors = cc.run_checks(COMMUNITY, run_code=False)
     assert errors == [], errors
 
