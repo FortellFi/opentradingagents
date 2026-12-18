@@ -5,7 +5,7 @@ import {deactivate, getJSON, post} from "./app.js";
 import {L} from "./library.js";
 import {connect, loadState} from "./live.js";
 import {P} from "./profile.js";
-import {S, active, byId, fmtClock, fmtDT, fmtDay, fmtP, fmtUsd, fmtUsdS, human, idOf, itip, now, p2, paint, render, sideHTML} from "./state.js";
+import {S, active, ago, byId, fmtClock, fmtDT, fmtDay, fmtP, fmtUsd, fmtUsdS, human, idOf, itip, now, p2, paint, render, sideHTML} from "./state.js";
 
 /* ── trading ────────────────────────────── */
 export const T = {
@@ -526,6 +526,53 @@ export function limitsHTML(){
 /* Whether any strategy is already set to trade on this connection: decides whether its card
    invites you to finish setup or to review the limits you chose. */
 export const tradesHere = name => active().some(a => (a.trade || {}).connection === name && (a.trade || {}).mode && (a.trade || {}).mode !== "off");
+/* The on-page estimate of an account's worth: the balance recorded at connect time, plus the
+   profit and loss booked in the journal, plus the open position's unrealized profit and loss.
+   It is only an estimate: it misses fees, funding and anything closed outside the app, which
+   is why the live read below is preferred and this is shown labelled "estimate". */
+export function estimateValue(c, tr){
+  const base = Number(c.baseline_equity);
+  if (!isNum(base)) return null;
+  const booked = (tr.journal || []).filter(e => e.event === "closed" && e.connection === c.name && isNum(e.pnl))
+    .reduce((s, e) => s + e.pnl, 0);
+  const open = (tr.positions || []).filter(p => p.connection === c.name)
+    .reduce((s, p) => s + (p.live && isNum(p.live.unrealized_pnl) ? p.live.unrealized_pnl : 0), 0);
+  return base + booked + open;
+}
+/* What to show for one connection's account: the value (the venue's own balance when we have
+   it, else the estimate), the room left to the user's own loss floor computed from that value,
+   and the venue's OWN remaining loss room when the venue has such a line. The live read comes
+   from /api/state (live_accounts), cached and refreshed on a slow cadence. */
+export function accountStanding(c, tr){
+  const la = (tr.live_accounts || {})[c.name] || null;
+  const floor = (tr.limits || {}).max_total_loss_usd;
+  const base = Number(c.baseline_equity);
+  const stopAt = isNum(base) && isNum(floor) ? base - floor : null;   // value at which trading stops
+  const venueRoom = la && isNum(la.loss_room) ? la.loss_room : null;
+  if (la && isNum(la.balance)){
+    return {live: true, value: la.balance, asOf: la.as_of, error: null, venueRoom,
+            roomToFloor: stopAt != null ? la.balance - stopAt : null};
+  }
+  const est = estimateValue(c, tr);
+  return {live: false, value: est, asOf: la ? la.as_of : null, error: la ? la.error : null, venueRoom,
+          roomToFloor: est != null && stopAt != null ? est - stopAt : null};
+}
+/* The live-standing line under a connection: value, room to your floor, the venue's own loss
+   room, and either an "as of" time (live) or a plain "estimate" note when the venue was not
+   read. Venue-agnostic: a venue with no loss room simply omits that part. */
+export function standingLineHTML(c, tr){
+  const st = accountStanding(c, tr);
+  if (!isNum(st.value) && !isNum(st.venueRoom)) return "";
+  const parts = [];
+  if (isNum(st.value)) parts.push(`${st.live ? "Value" : "Value (estimate)"} ${fmtUsd(st.value)}`);
+  if (isNum(st.roomToFloor)) parts.push(`${fmtUsd(st.roomToFloor)} to your floor`);
+  if (isNum(st.venueRoom)) parts.push(`venue loss room ${fmtUsd(st.venueRoom)}`);
+  let tail;
+  if (st.live && isNum(st.asOf)) tail = ` · as of ${ago(tsMs(st.asOf))}`;
+  else if (st.error) tail = ` · could not read the live account, showing an estimate`;
+  else tail = ` · estimate, live account not read yet`;
+  return `<small class="mut" title="Prefers the venue's own balance and loss room; falls back to an estimate that misses fees and funding.">${parts.join(" · ")}${tail}</small>`;
+}
 /* One connected account, nested under its brand. The brand header carries the logo and name,
    so the child row stays short: a twig off the guide line, the account's own label, its
    stakes tag, and every action it had before (Finish setup / Review limits, Test, Remove).
@@ -547,7 +594,7 @@ export function connRowHTML(c, tr){
     isNum(floor) ? `stops after losing ${fmtUsd(floor)}` : "no loss floor"].join(" · ");
   return `<div class="brow child">
     <span class="twig" aria-hidden="true"></span>
-    <span class="nm"><b>${esc(c.name)}</b><small>Connected · ${where}</small></span>
+    <span class="nm"><b>${esc(c.name)}</b><small>Connected · ${where}</small>${standingLineHTML(c, tr)}</span>
     ${isEval ? EVAL_TAG : isLive(c) ? `<span class="dtag bad" title="Orders on this connection use your actual funds.">LIVE · real money</span>`
       : `<span class="dtag good" title="Practice money.">Paper</span>`}
     ${v && v.experimental ? EXP_TAG : ""}

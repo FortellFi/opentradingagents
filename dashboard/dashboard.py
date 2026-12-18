@@ -26,8 +26,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from . import (backtest, data, deployments, exits, library, paper, risk, signals, spec,
-               state, strategy_page, trader)
+from . import (backtest, data, deployments, exits, library, live_accounts, paper, risk,
+               signals, spec, state, strategy_page, trader)
 from .providers import hyperliquid
 from .wsclient import WebSocket
 
@@ -499,6 +499,7 @@ class Live:
         # signal log (which dedups per market, not per venue).
         self._dispatched: Dict[Tuple[str, str, str, str], int] = {}
         self.trader = trader.Trader(cfg, publish=self.publish)
+        self.accounts = live_accounts.LiveAccountReader(self.trader)
         self.live_positions: List[Dict] = []
         self.ccxt_status = {"installing": False, "error": None}
         self._exchanges: Optional[List[Dict]] = None
@@ -664,6 +665,9 @@ class Live:
         from .adapters import ccxt_connector, local_adapters
         summ["ccxt"] = {"installed": ccxt_connector.ccxt_available(), **self.ccxt_status}
         summ["local_adapters"] = local_adapters()
+        # The live account read for each connection: real balance, the venue's own loss room,
+        # the read time and any error. Cached and rate-limited; see live_accounts.py.
+        summ["live_accounts"] = self.accounts.public_snapshot()
         return summ
 
     def reconcile_loop(self) -> None:
@@ -677,6 +681,21 @@ class Live:
                         self.publish("state", self.snapshot())
                 else:
                     self.live_positions = []
+            except Exception:  # noqa: BLE001
+                traceback.print_exc()
+            time.sleep(15)
+
+    def accounts_loop(self) -> None:
+        """Read each connection's live account on a slow cadence. The reader itself enforces
+        the per-connection interval (never more often than 60s), so this loop just wakes often
+        enough to pick up a newly added connection and to refresh what is due. A changed state
+        is published so the page updates without waiting for the next event."""
+        while True:
+            try:
+                before = self.accounts.public_snapshot()
+                self.accounts.refresh_due()
+                if self.accounts.public_snapshot() != before:
+                    self.publish("state", self.snapshot())
             except Exception:  # noqa: BLE001
                 traceback.print_exc()
             time.sleep(15)
@@ -922,6 +941,7 @@ class Live:
         threading.Thread(target=self.stream_loop, daemon=True).start()
         threading.Thread(target=self.poll_loop, daemon=True).start()
         threading.Thread(target=self.reconcile_loop, daemon=True).start()
+        threading.Thread(target=self.accounts_loop, daemon=True).start()
 
 
 # ----------------------------------------------------------------- HTTP
