@@ -191,8 +191,8 @@ def test_current_cache_answers_without_a_request(tmp_path, monkeypatch):
     tf_ms = 3_600_000
     now_ms = int(_t.time() * 1000)
     last_closed = now_ms - now_ms % tf_ms - tf_ms          # the candle that closed most recently
-    rows = [{"ts": last_closed - i * tf_ms, "open": 1.0, "high": 1.0, "low": 1.0, "close": 1.0,
-             "volume": 0.0} for i in range(50)][::-1]
+    rows = [{"ts": last_closed - i * tf_ms, "open": 1.0, "high": 1.1, "low": 0.9, "close": 1.0,
+             "volume": 5.0} for i in range(50)][::-1]
     phoenix._write_cache(phoenix._cache_path("BTC", "1h"), rows, tf_ms)
     calls = []
     monkeypatch.setattr(phoenix, "_get", lambda *a, **k: calls.append(a) or [])
