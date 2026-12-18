@@ -138,7 +138,7 @@ def fmt_source() -> str:
     src = module("state")              # module() has already stripped the export keyword
     out = []
     for name in ("p2", "MON", "fmtP", "fmtUsd", "fmtUsdS", "fmtDay", "fmtDT", "fmtClock",
-                 "now", "ago"):
+                 "now", "ago", "itip"):
         m = re.search(r"^(const %s = |function %s\()" % (name, name), src, re.M)
         assert m, f"state.js no longer exports {name}"
         start = m.start()
@@ -554,6 +554,32 @@ def test_step4_shows_one_block_per_strategy_with_a_row_per_exchange(payloads, tm
     assert "Binance demo" in live
     # each strategy's name opens its own strategy page, the market carried along
     assert ('class="mxopen" href="#strategy/' + d["strategy"] + "/" + d["symbol"]) in live
+
+
+def test_live_shows_the_switch_off_rule_and_where_it_stands(payloads, tmp_path):
+    taken_live(payloads, approval="auto")
+    payloads["deps"][0]["live"][0]["switch_off_status"] = {
+        "rule": {"max_drawdown_usd": 50.0, "max_losing_streak": 4}, "source": "deployment",
+        "now": {"trades": 3, "drawdown_usd": 12.4, "losing_streak": 1, "win_rate_pct": 33.33},
+        "switched_off": None, "problems": []}
+    live = render(**payloads, tmp_path=tmp_path)["live"]
+    assert "Switch-off rule" in live and "drawdown $50.00 · 4 losses in a row" in live
+    assert "now 3 trades · drawdown $12.40 · streak 1 · win 33.33%" in live
+    assert "mxrule fired" not in live
+
+
+def test_live_says_why_the_rule_switched_it_off(payloads, tmp_path):
+    taken_live(payloads, approval="off")
+    payloads["deps"][0]["live"][0]["switch_off_status"] = {
+        "rule": {"max_losing_streak": 4}, "source": "config", "now": {"trades": 4},
+        "switched_off": {"at": 1796984340, "reason": "4 losing trades in a row reached your limit of 4"},
+        "problems": []}
+    live = render(**payloads, tmp_path=tmp_path)["live"]
+    assert "mxrule fired" in live and "4 losing trades in a row reached your limit of 4" in live
+
+
+def test_live_has_no_rule_line_without_a_rule(payloads, tmp_path):
+    assert "Switch-off rule" not in render(**taken_live(payloads), tmp_path=tmp_path)["live"]
 
 
 def test_live_says_the_stop_is_at_the_exchange(payloads, tmp_path):
