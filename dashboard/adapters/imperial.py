@@ -42,6 +42,7 @@ UNVERIFIED: no live order could be placed from here (no real money, no keys), so
 / close request shapes are built to Imperial's documented API but have not been confirmed against
 a real fill. Confirm the stop-loss leg on one tiny manual trade before trusting it unattended.
 """
+import http.client
 import json
 import time
 import urllib.error
@@ -50,7 +51,7 @@ import urllib.request
 from decimal import ROUND_DOWN, Decimal
 from typing import Dict, List, Optional
 
-from dashboard.adapters import AdapterError, BaseAdapter, NoFillError, ProtectionError
+from dashboard.adapters import AdapterError, BaseAdapter, NoFillError, ProtectionError, orders
 # Reuse Phoenix's audited base58 + ed25519 signer: no second copy of the signing code and no
 # new dependency (it installs `cryptography` on first use into CCXT's private folder).
 from dashboard.adapters.phoenix import Signer, address, b58encode, parse_key, short
@@ -143,9 +144,10 @@ class Adapter(BaseAdapter):
                 return json.loads(r.read() or b"null") or {}
         except urllib.error.HTTPError as e:
             detail = (e.read() or b"").decode(errors="replace")[:300]
-            raise AdapterError(f"Imperial {method} {path} failed ({e.code}): {detail}") from None
-        except (urllib.error.URLError, OSError, ValueError) as e:
-            raise AdapterError(f"Imperial {method} {path} failed: {getattr(e, 'reason', e)}") from None
+            raise orders.mark(AdapterError(f"Imperial {method} {path} failed ({e.code}): {detail}"), e) from None
+        except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException) as e:
+            raise orders.mark(AdapterError(f"Imperial {method} {path} failed: {getattr(e, 'reason', e)}"),
+                              e) from None
 
     def _token(self) -> str:
         """A fresh JWT, proving we hold the registered delegate key. Cached until it expires.
@@ -312,7 +314,7 @@ class Adapter(BaseAdapter):
             raise NoFillError("the order rounds to zero size")
         collateral = int((_dec(size_usd) / _dec(lev)).to_integral_value(ROUND_DOWN))
         slippage_bps = max(1, min(5000, int(round(max_slippage_pct * 100))))
-        self._order({
+        entry = {
             "action": ACTION_INCREASE, "orderType": ORDER_MARKET,
             "side": SIDE_LONG if long else SIDE_SHORT,
             "symbol": imperial_symbol(symbol),
@@ -321,11 +323,27 @@ class Adapter(BaseAdapter):
             "slippageBps": slippage_bps,
             "triggerCondition": TRIGGER_ABOVE, "triggerPrice": 0,
             "leverage": lev,
-        })
+        }
+        # Imperial's order API takes no client order ID, so a lost reply is settled by the
+        # position below, which is read back after every entry anyway. Never sent twice.
+        lost = None
+        try:
+            self._order(entry)
+        except AdapterError as e:
+            if not orders.ambiguous(e):
+                raise
+            lost = e
         # A market order either fills or it does not; read the position back as the source of
         # truth rather than trusting a reply field (see the Fortell adapter for why).
-        pos = self._settle(symbol, want_open=True)
+        try:
+            pos = self._settle(symbol, want_open=True)
+        except AdapterError as e:
+            if lost is None:
+                raise
+            raise orders.unknown("Imperial: placing the entry order", lost, e) from lost
         if pos is None or pos["qty"] <= 0:
+            if lost is not None:
+                raise lost          # no position appeared: not placed, the error stands
             raise NoFillError("nothing filled within the slippage limit")
         warnings: List[str] = []
         if lev < float(leverage):
@@ -335,7 +353,8 @@ class Adapter(BaseAdapter):
             stop_res = self._place_stop(symbol, long, stop, pos["qty"])
             stop_id = stop_res.get("orderPda") or "imperial-stop"
         except AdapterError as e:
-            # The stop could not be placed: close the position we just opened, then say so.
+            # The stop could not be placed: close the position we just opened, then say so. A
+            # lost reply counts as not placed too: the close cancels a stop that did land.
             try:
                 self.close(symbol)
             finally:
@@ -410,18 +429,25 @@ class Adapter(BaseAdapter):
             return {}
         long = pos["side"] == "long"
         price = self.price(symbol)
-        res = self._order({
-            "action": ACTION_DECREASE, "orderType": ORDER_MARKET,
-            "side": SIDE_LONG if long else SIDE_SHORT,
-            "symbol": imperial_symbol(symbol),
-            "closeBps": FULL_CLOSE_BPS,
-            "marketPrice": int((_dec(price) * USD_1E6).to_integral_value()),
-            "slippageBps": CLOSE_SLIPPAGE_BPS,
-            "triggerCondition": TRIGGER_ABOVE, "triggerPrice": 0, "sizeUsd": 0,
-        })
-        if self._settle(symbol, want_open=False) is not None:  # never cancel the stop of an open position
-            raise AdapterError(f"the close of {imperial_symbol(symbol)} did not fill; it is still open on "
-                               f"Imperial and its stop-loss was kept")
+        try:
+            res = self._order({
+                "action": ACTION_DECREASE, "orderType": ORDER_MARKET,
+                "side": SIDE_LONG if long else SIDE_SHORT,
+                "symbol": imperial_symbol(symbol),
+                "closeBps": FULL_CLOSE_BPS,
+                "marketPrice": int((_dec(price) * USD_1E6).to_integral_value()),
+                "slippageBps": CLOSE_SLIPPAGE_BPS,
+                "triggerCondition": TRIGGER_ABOVE, "triggerPrice": 0, "sizeUsd": 0,
+            })
+        except AdapterError as e:
+            # A lost reply: closed if the position is gone, otherwise the error stands
+            if not orders.ambiguous(e) or self._settle(symbol, want_open=False) is not None:
+                raise
+            res = {}
+        else:
+            if self._settle(symbol, want_open=False) is not None:  # never cancel the stop of an open position
+                raise AdapterError(f"the close of {imperial_symbol(symbol)} did not fill; it is still open on "
+                                   f"Imperial and its stop-loss was kept")
         self.cleanup(symbol)
         return {"order_id": res.get("positionPda") or res.get("signature") or "imperial-close",
                 "price": price, "qty": pos["qty"]}

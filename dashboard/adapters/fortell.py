@@ -20,6 +20,7 @@ from typing import Dict, Optional
 
 from dashboard import ratelimit
 from dashboard.adapters import AdapterError, BaseAdapter, NoFillError
+from dashboard.adapters.orders import PREFIX
 
 BASE = "https://api.fortell.finance/v1/agent"
 #: One back-off record is shared with the data provider (``providers/fortell.py``) under
@@ -39,7 +40,7 @@ QUOTES = ("USDT", "USDC", "USD", "PERP")
 TAG = "opentradingagents"
 #: Every clientOrderId this app makes starts with this. Fortell may put the channel in front
 #: of it ("mcp:ota-..."), so it is matched after the last colon.
-CLIENT_PREFIX = "ota-"
+CLIENT_PREFIX = PREFIX + "-"
 
 
 def ours(client_order_id) -> bool:
@@ -639,4 +640,4 @@ def _client_id(symbol: str, side: str, qty: float, stop: float) -> str:
     """Deterministic, so a retry after a lost response cannot open twice.
     ponytail: same inputs reuse the id; add a signal id here if the engine ever retries."""
     raw = f"{symbol}|{side}|{qty:.8f}|{stop:.8f}"
-    return "ota-" + hashlib.sha1(raw.encode()).hexdigest()[:20]
+    return CLIENT_PREFIX + hashlib.sha1(raw.encode()).hexdigest()[:20]

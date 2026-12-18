@@ -81,6 +81,9 @@ class ProtectionError(AdapterError):
 #: the venue itself closed it (liquidation, an auto-close or a loss rail); or it was closed
 #: somewhere else (by hand, or by another agent on the same account).
 CLOSE_REASONS = ("stop_loss", "take_profit", "trailing_stop", "app", "system", "elsewhere")
+class UnknownOrderError(AdapterError):
+    """An order was sent, its reply was lost, and the venue could not be asked whether it took
+    it. It may be live (an entry: with no stop). Never retried: check the venue."""
 
 
 class BaseAdapter:
