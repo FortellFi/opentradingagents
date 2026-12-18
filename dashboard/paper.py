@@ -27,7 +27,7 @@ the available history.
 import time
 from typing import Dict, List, Optional
 
-from . import backtest, data, deployments, exits, spec, state
+from . import backtest, data, deployments, exits, spec, state, stats
 
 DAY = 86_400.0
 #: A backtest needs a minimum of bars before its numbers mean anything.
@@ -141,8 +141,42 @@ def detail(strategy: str, symbol: str, cfg: Dict) -> Dict:
     row = next((r for r in deployments.summary()
                 if r["strategy"] == strategy and r["symbol"] == symbol.upper()), None)
     t["also_live_on"] = [d["venue"] for d in (row or {}).get("live", [])]
+    t["vs_backtest"] = _vs_backtest(strategy, t)
     t.setdefault("closed", [])
     return t
+
+
+def _pick_run(runs: List[dict]) -> Optional[dict]:
+    """The backtest this paper track is the forward test of: the last run that passed, else
+    the last one. Nothing records which run a deployment came from, so this mirrors the
+    dashboard's own choice so the two never disagree about which backtest paper is read
+    against."""
+    ordered = sorted(runs, key=lambda r: r.get("n", 0))
+    passed = [r for r in ordered if r.get("verdict") == "pass"]
+    return (passed or ordered)[-1] if ordered else None
+
+
+def _vs_backtest(strategy: str, t: Dict) -> Optional[Dict]:
+    """Is the paper win rate inside the range the backtest implies for this many trades, or
+    worse than it beyond luck? Also how many more trades it would take to tell the gap apart.
+    None when there is no scored paper track or no backtest on record to compare with."""
+    m = t.get("metrics") or {}
+    n = m.get("trades") or 0
+    wins = m.get("wins")
+    if not n or wins is None:
+        return None
+    run = _pick_run(state.read_runs(strategy))
+    backtest_rate = ((run or {}).get("metrics") or {}).get("win_rate")
+    cmp = stats.compare_to_backtest(wins, n, backtest_rate)
+    if cmp is None:
+        return None
+    gap = abs(cmp["observed"] - cmp["backtest"])
+    need = stats.trades_needed(cmp["backtest"], gap)
+    cmp["run_n"] = (run or {}).get("n")
+    cmp["gap"] = round(gap, 4)
+    cmp["trades_needed"] = need
+    cmp["more_trades_needed"] = max(0, need - n) if need is not None else None
+    return cmp
 
 
 def readiness(t: Dict, cfg: Dict) -> Dict:

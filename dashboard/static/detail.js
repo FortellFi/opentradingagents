@@ -246,9 +246,14 @@ export function oosCard(r){
       <span class="dnote">out of sample</span></div>
     <div class="dbody"><div class="cmpkv">
       <span></span><span class="n dnote">whole test</span><span class="n dnote">unseen part</span>
-      ${OOS_ROWS.map(([k, label, sub]) => `<span class="lab">${esc(label)}${sub ? `<small>${esc(sub)}</small>` : ""}</span>
-        <span class="n ${k === "return_pct" && isNum(m[k]) ? (m[k] >= 0 ? "up" : "down") : ""}">${cell(m, k)}</span>
-        <span class="n ${k === "return_pct" && isNum(o[k]) ? (o[k] >= 0 ? "up" : "down") : ""}">${cell(o, k)}</span>`).join("")}
+      ${OOS_ROWS.map(([k, label, sub]) => {
+        // Win rate carries its Wilson range as a hover on each column, so neither the whole
+        // test nor the thinner unseen tail is read as more certain than its trade count allows.
+        const mTip = k === "win_rate" ? m.win_rate_says : "", oTip = k === "win_rate" ? o.win_rate_says : "";
+        return `<span class="lab">${esc(label)}${sub ? `<small>${esc(sub)}</small>` : ""}</span>
+        <span class="n ${k === "return_pct" && isNum(m[k]) ? (m[k] >= 0 ? "up" : "down") : ""}${mTip ? " jar" : ""}"${mTip ? ` data-tip="${esc(mTip)}"` : ""}>${cell(m, k)}</span>
+        <span class="n ${k === "return_pct" && isNum(o[k]) ? (o[k] >= 0 ? "up" : "down") : ""}${oTip ? " jar" : ""}"${oTip ? ` data-tip="${esc(oTip)}"` : ""}>${cell(o, k)}</span>`;
+      }).join("")}
       <span class="lab">Steadiness<small>Sharpe ratio</small></span>
       <span class="n">${isNum(m.sharpe) ? m.sharpe.toFixed(2) : DASH}</span>
       <span class="n faint jar" data-tip="Not measured on the unseen part alone. Steadiness and worst drop are read off the whole equity curve, which is drawn above.">${DASH}</span>
@@ -412,6 +417,24 @@ const PAPER_CMP = [["win_rate", "Trades that won", "win rate", v => Math.round(v
                    ["trades", "Trades", "", v => String(v), null],
                    ["return_pct", "Made", "return", v => fmtUsdS(PRACTICE_USD * v / 100, 0), null]];
 
+/** One honest line about the win rate gap: is paper inside the range the backtest implies for
+ *  this many trades, or worse than it beyond luck, and how many more trades would settle it.
+ *  All of the maths is server side (dashboard/stats.py); this only renders the verdict. */
+export function vsBacktestVerdict(v){
+  if (!v) return "";
+  const obs = Math.round(v.observed * 100), lo = Math.floor(v.lo * 100), hi = Math.ceil(v.hi * 100);
+  const band = `${lo} to ${hi}%`, more = v.more_trades_needed;
+  const moreSay = isNum(more) && more > 0
+    ? ` About ${more} more trade${more === 1 ? "" : "s"} would tell a ${Math.round(v.gap * 100)} point gap apart.` : "";
+  if (v.verdict === "worse") return `<p class="dnote vsbt bad" style="margin-top:12px">Win rate ${obs}% is
+    below the ${band} the backtest implies for ${v.n} trades, so worse than the backtest beyond what
+    ${v.n} trades could do by luck.${moreSay}</p>`;
+  if (v.verdict === "better") return `<p class="dnote vsbt" style="margin-top:12px">Win rate ${obs}% is
+    above the ${band} the backtest implies for ${v.n} trades.${moreSay}</p>`;
+  return `<p class="dnote vsbt" style="margin-top:12px">Win rate ${obs}% is inside the ${band} the backtest
+    implies for ${v.n} trades, so too close to call it worse yet.${moreSay}</p>`;
+}
+
 /** Paper against the backtest, which is the only reason paper runs at all: same rules, same
  *  engine, today's prices. The lines that do not depend on how long it ran come first, and
  *  the dollar line last with the warning that it is not a fair fight. */
@@ -431,11 +454,15 @@ export function paperVsBacktest(t, run){
         const a = p[k], c = b[k];
         const cmp = higher === null || !isNum(a) || !isNum(c) || a === c ? ""
                   : (higher ? a > c : a < c) ? "a" : "b";
+        // The win rate line carries its honest range as a hover on each side, so a short
+        // paper run is never read as more certain than it is.
+        const aTip = k === "win_rate" ? p.win_rate_says : "", cTip = k === "win_rate" ? b.win_rate_says : "";
         return `<span class="lab">${esc(label)}${sub ? `<small>${esc(sub)}</small>` : ""}</span>
-          <span class="n ${cmp === "a" ? "best" : ""}">${isNum(a) ? esc(fmt(a)) : DASH}</span>
-          <span class="n ${cmp === "b" ? "best" : ""}">${isNum(c) ? esc(fmt(c)) : DASH}</span>`;
+          <span class="n ${cmp === "a" ? "best" : ""}${aTip ? " jar" : ""}"${aTip ? ` data-tip="${esc(aTip)}"` : ""}>${isNum(a) ? esc(fmt(a)) : DASH}</span>
+          <span class="n ${cmp === "b" ? "best" : ""}${cTip ? " jar" : ""}"${cTip ? ` data-tip="${esc(cTip)}"` : ""}>${isNum(c) ? esc(fmt(c)) : DASH}</span>`;
       }).join("")}
     </div>
+    ${vsBacktestVerdict(t.vs_backtest)}
     <p class="dnote" style="margin-top:12px">Green is the better of the two. The dollar line is not
       a fair fight - ${esc(String(t.days))} days against the whole test - so read the lines above it,
       which do not depend on how long it ran. Paper behind the backtest on them is the first sign
