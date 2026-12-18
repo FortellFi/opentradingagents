@@ -21,6 +21,7 @@ export const trading = () => (S.data && S.data.trading) || {};
 export const conns = () => trading().connections || [];
 export const connBy = n => conns().find(c => c.name === n);
 export const positions = () => trading().positions || [];
+export const effectiveBets = () => trading().effective_bets || null;
 export const tsMs = v => isNum(v) ? (v < 1e12 ? v * 1000 : v) : NaN;
 export const posKey = p => `${p.connection}|${p.strategy}|${p.symbol}`;
 export const isLive = c => !!c && c.testnet === false;
@@ -460,6 +461,24 @@ export function positionsTableHTML(ps){
       <td class="num"><span data-pl="${k}" data-f="pnl"></span></td><td class="num"><span data-pl="${k}" data-f="liq"></span></td><td class="num">${fmtP(p.stop)}</td><td class="num">${fmtP(p.target)}</td><td>${esc(p.connection || "")} ${netTag(c)}</td><td class="mut">${isNum(p.opened_at) ? fmtDT(tsMs(p.opened_at)) : DASH}</td></tr>`; }).join("")
   }</tbody></table></div>`;
 }
+/* How many truly independent bets the open positions are, report only. A compact line with
+   a structured hover; the sign-adjusted correlation maths runs on the server. */
+export function betsLineHTML(){
+  const b = effectiveBets();
+  if (!b || !isNum(b.n_eff) || b.n_with_data < 2) return "";
+  const pairs = (b.top_pairs || []).map(p => `${p.a} + ${p.b}: ${isNum(p.rho) ? p.rho.toFixed(2) : "?"}`).join("\n");
+  const tip = [
+    b.method ? `Method: ${b.method}.` : "",
+    `Average pairwise correlation: ${isNum(b.rho_avg) ? b.rho_avg.toFixed(2) : "n/a"}`,
+    isNum(b.points) ? `Window: last ${b.points} daily returns, sign adjusted for long and short` : "",
+    pairs ? `Most correlated:\n${pairs}` : "",
+    b.missing && b.missing.length ? `No data: ${b.missing.map(m => m.symbol || "?").join(", ")}` : "",
+    "Report only. No limit is applied.",
+  ].filter(Boolean).join("\n");
+  return `<p class="note betsline" style="padding-top:0;margin-top:2px">
+    <b>~${b.n_eff} independent ${b.n_eff === 1 ? "bet" : "bets"}</b> from ${b.n_with_data} positions${itip(tip)}
+    <span class="mut"> ${esc(b.sentence || "")}</span></p>`;
+}
 export function overviewHTML(){
   const tr = trading(), cs = conns(), ps = positions(), kill = !!tr.kill_switch, ap = pendingApprovals(), log = journal();
   const live = cs.filter(isLive).length, on = active().filter(a => a.trade && a.trade.connection && a.trade.mode && a.trade.mode !== "off"), auto = on.filter(a => a.trade.mode === "auto").length;
@@ -482,6 +501,7 @@ export function overviewHTML(){
       return `<div class="jrow"><span class="t" data-exp="${tsMs(a.expires_at) || ""}"></span><span><span class="${side === "short" ? "down" : "up"}">${side === "short" ? "SHORT" : "LONG"}</span> ${esc(sg.symbol || o.symbol || "")} · ${fmtQty(o.qty)} at about ${fmtP(isNum(o.price) ? o.price : sg.ref_price)} on ${esc(a.connection || "")} ${netTag(c)} <button class="link" data-tr="goto-appr" data-k="${esc(a.id)}" style="margin-left:8px">Review</button></span>
         <span class="x">${esc(sg.strategy || "")}</span></div>`; }).join("")}</div>` : ""}
     <div class="sec"><h3>Open positions${itip("Positions Open Trading Agents opened for you. Profit, loss and the liquidation price come from the exchange and refresh about every 15 seconds.")}</h3></div>
+    ${ps.length ? betsLineHTML() : ""}
     ${ps.length ? positionsTableHTML(ps) : `<p class="note" style="padding-top:0">No open positions.</p>`}
     <div class="sec"><h3>Recent activity</h3><span class="aux">${log.length ? `<a class="link" href="#trading/activity">View all activity →</a>` : ""}</span></div>
     ${log.length ? `<div class="jlist">${log.slice(0, 5).map(e => journalHTML(e)).join("")}</div>` : `<p class="note" style="padding-top:0">Nothing yet.</p>`}
