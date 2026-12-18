@@ -6,8 +6,8 @@ import sys
 from pathlib import Path
 from typing import List, Optional
 
-from . import (__version__, backtest, dashboard, data, deployments, exits, library, markets,
-               paper, random_entry, share, spec, state, trader, variants)
+from . import (__version__, backtest, dashboard, data, deployments, exits, floor_odds,
+               library, markets, paper, random_entry, share, spec, state, trader, variants)
 
 
 def _print(obj) -> None:
@@ -522,6 +522,16 @@ def cmd_trading(args) -> None:
     _print({**summ, "floors": t.floors(), "effective_bets": bets})
 
 
+def cmd_risk(args) -> None:
+    """How likely each account is to reach its loss floor, given the room left and how the
+    deployed strategies actually trade. Report-only: it changes no limit and names no single
+    number as the answer. It reads account balances, which means a call to each venue, the
+    same read ``trading`` does."""
+    cfg = state.load_config()
+    t = trader.Trader(cfg)
+    _print(floor_odds.reports(cfg, t, n_trades=args.trades, paths=args.paths))
+
+
 def cmd_trade(args) -> None:
     """Set how a running strategy trades. Keys and connections are dashboard-only."""
     if args.remove:
@@ -729,6 +739,11 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("symbol")
     sp.add_argument("--connection", help="ask this exchange; without it, only the symbol is parsed")
     add("trading", cmd_trading, "trading status: connections (no keys), positions, approvals, journal")
+    sp = add("risk", cmd_risk, "odds of reaching each account's loss floor, at the current risk and smaller (report-only)")
+    sp.add_argument("--trades", type=int, default=floor_odds.N_TRADES,
+                    help=f"how many trades ahead to simulate (default {floor_odds.N_TRADES})")
+    sp.add_argument("--paths", type=int, default=floor_odds.PATHS,
+                    help=f"how many Monte Carlo paths (default {floor_odds.PATHS})")
     add("kill", cmd_kill, "kill switch ON: skip pending approvals, close every position opentradingagents opened")
     add("unkill", cmd_unkill, "kill switch OFF")
 
