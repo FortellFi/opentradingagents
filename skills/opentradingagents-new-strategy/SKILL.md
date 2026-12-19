@@ -177,7 +177,22 @@ Read the result and check each of these. Every one is a real bug that passes `va
 | `exit_reason` is almost never `stop` | the stop is so wide it never binds; the size is then wrong too |
 | out-of-sample much worse than `all` | the parameters fit the past, not the market |
 | the result changes a lot with `--param x=<nearby value>` | fragile; a real edge survives small changes |
+| `deflated_sharpe` low after many ideas | the Sharpe is probably the luckiest of the many you tried, not a real edge |
 
 Then report honestly, **quoting the numbers you just ran, including out-of-sample and with
 costs on**. Do not tune parameters until the rules are right: a strategy that only works at
 one exact setting does not work.
+
+**Report the deflated figure, and never hide how many ideas you tried.** Every backtest now
+prints `deflated_sharpe` (0 to 1) and `trials`: the chance the edge is real once you account
+for how many ideas were tried, because a Sharpe just over 1.0 shows up by luck when you try
+enough. The default trial count is the distinct strategies already backtested; pass `--trials
+N` if you tried more than the tool can see. Quote the plain sentence it adds to `says`, for
+example "after 18 ideas tried, the chance this edge is real is about 62%". The verdict does
+not change unless the user sets `deflated_sharpe_min` in their rules.
+
+**When you run a loop of ideas, keep a held-out final slice.** Pass `--holdout 20` so the last
+20% of bars is carved off and never touched while you iterate; the usual in/out-of-sample
+split runs on the rest. Look at the `holdout` block once, only after the idea is fixed: it is
+the one window your choices did not shape, so every look at it spends its power to surprise
+you.
