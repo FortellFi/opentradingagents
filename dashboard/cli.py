@@ -1,6 +1,7 @@
 """`opentradingagents` command line. Every command prints JSON so agents can parse it."""
 import argparse
 import json
+import math
 import sys
 from pathlib import Path
 from typing import List, Optional
@@ -148,15 +149,58 @@ def _exits(args, s: spec.Strategy, cfg: dict) -> dict:
     return rules
 
 
+def _trial_inputs(args, s):
+    """Inputs for the Deflated Sharpe Ratio: how many ideas were tried, and the spread of
+    their Sharpes.
+
+    Each idea is a strategy, so the default trial count is the number of distinct strategies
+    with a recorded backtest, counting the one about to run. ``--trials N`` overrides it. The
+    #83 per-strategy variant counts would be added here if that data were on record; it is
+    not on this branch, so strategies alone. The across-trials Sharpe variance is read from
+    the recorded runs (converted to per-bar, since the recorded Sharpe is annualised) when at
+    least two are on record, otherwise ``deflated.py`` uses its documented fallback.
+    """
+    runs = state.read_runs()
+    recorded = {r.get("strategy") for r in runs if (r.get("metrics") or {}).get("sharpe") is not None}
+    recorded.discard(None)
+    if args.trials is not None:
+        trials = max(1, args.trials)
+        trials_source = "--trials"
+    else:
+        recorded.add(s.name)  # the run about to happen is itself a try
+        trials = len(recorded)
+        trials_source = "distinct strategies with a recorded backtest"
+    sharpes = []
+    for r in runs:
+        sh = (r.get("metrics") or {}).get("sharpe")
+        tf = r.get("timeframe")
+        if sh is None or not tf:
+            continue
+        try:
+            bpy = backtest.YEAR_MS / data.timeframe_ms(tf)
+        except Exception:  # noqa: BLE001
+            continue
+        sharpes.append(sh / math.sqrt(bpy))
+    trial_variance = None
+    variance_source = "fallback: zero-edge dispersion 1/(T-1)"
+    if len(sharpes) >= 2:
+        mean = sum(sharpes) / len(sharpes)
+        trial_variance = sum((x - mean) ** 2 for x in sharpes) / (len(sharpes) - 1)
+        variance_source = f"{len(sharpes)} recorded backtest Sharpes"
+    return trials, trial_variance, trials_source, variance_source
+
+
 def cmd_backtest(args) -> None:
     s = spec.get(args.name)
     cfg = state.load_config()
     source = _source(args, s, cfg)
+    trials, trial_variance, trials_source, variance_source = _trial_inputs(args, s)
     if s.is_universe:
         symbols = _universe_symbols(args, s)
         candles = {sym: data.load(source, sym, s.timeframe, args.bars) for sym in symbols}
         res = backtest.run_universe(s, candles, params=_params(args.param), fee_bps=args.fee_bps,
-                                    slippage_bps=args.slippage_bps)
+                                    slippage_bps=args.slippage_bps,
+                                    trials=trials, trial_variance=trial_variance)
         # A dynamic universe names an index; nothing resolves one to its members yet, so a
         # run over a handful of symbols must not read as a run over the whole index.
         res["universe_resolved"] = s.universe.get("kind") != "dynamic"
@@ -164,11 +208,18 @@ def cmd_backtest(args) -> None:
         symbol = args.symbol or s.markets[0]
         candles = data.load(source, symbol, s.timeframe, args.bars)
         res = backtest.run(s, candles, params=_params(args.param), fee_bps=args.fee_bps,
-                           slippage_bps=args.slippage_bps, exits=_exits(args, s, cfg))
+                           slippage_bps=args.slippage_bps, exits=_exits(args, s, cfg),
+                           trials=trials, trial_variance=trial_variance,
+                           holdout_fraction=(args.holdout or 0.0) / 100.0)
         res["symbol"] = symbol
+    if res.get("deflated"):
+        res["deflated"]["trials_source"] = trials_source
+        res["deflated"]["variance_source"] = variance_source
     res["data_source"] = source
     cfg_rules = cfg["rules"]
     res.update(backtest.verdict(res["all"], cfg_rules))
+    if res.get("deflated", {}).get("says"):
+        res["says"].append(res["deflated"]["says"])
     res["rules"] = dict(cfg_rules)
     res["rules_chosen_by_you"] = not state.rules_are_default()
     if not args.no_record:
@@ -517,6 +568,12 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--changed", action="append", metavar="LINE",
                     help="what changed since the last try, in plain words (repeatable)")
     sp.add_argument("--no-record", action="store_true", help="do not add this run to the history")
+    sp.add_argument("--trials", type=int, metavar="N",
+                    help="how many ideas were tried, for the deflated Sharpe (default: the "
+                         "distinct strategies with a recorded backtest)")
+    sp.add_argument("--holdout", type=float, metavar="PCT",
+                    help="carve the last PCT%% of bars off as an untouched final slice, "
+                         "reported separately; the usual split runs on the rest")
     sp.add_argument("--time-limit", metavar="BARS|DURATION",
                     help="close a trade after this many bars (or a duration like 2d) if neither stop nor "
                          "target hit; 'off' switches the strategy's own time limit off for this run")

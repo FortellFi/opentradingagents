@@ -42,6 +42,10 @@ DEFAULT_CONFIG = {
         # a daily strategy over one year of bars cannot reach 80 trades however good it is.
         "trades_min": 80,
         "profit_factor_min": 1.2,
+        # Opt-in. The lowest Deflated Sharpe Ratio (the trials-corrected chance the edge is
+        # real, 0..1) a backtest may have and still pass. null leaves it off, so a run is
+        # never failed on it until the user sets a floor; it is always reported either way.
+        "deflated_sharpe_min": None,
     },
     # When a forward test has run long enough to risk real money on. Separate from the pass
     # rules on purpose: those judge a backtest, these judge a paper run.
@@ -295,7 +299,9 @@ def _check(q: Dict, value: Any) -> Any:
         bad = set(value) - set(DEFAULT_CONFIG["rules"])
         if bad:
             raise ValueError(f"unknown rule(s): {', '.join(sorted(bad))}")
-        return {k: float(v) for k, v in value.items()}
+        # None means "leave this rule off" (deflated_sharpe_min ships unset); keep it as None
+        # rather than coercing, so an opt-in rule can be turned back off.
+        return {k: (None if v is None else float(v)) for k, v in value.items()}
     raise ValueError(f"unknown question kind {kind!r}")
 
 

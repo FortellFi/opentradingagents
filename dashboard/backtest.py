@@ -22,11 +22,48 @@ weekly rotation simply returns the same weights in between and nothing changes h
 import math
 from typing import Dict, List, Optional, Tuple
 
+from . import deflated as deflated_mod
 from . import exits as exits_mod
 from .data import timeframe_ms
 from .spec import Strategy
 
 YEAR_MS = 365 * 86_400_000
+
+
+def _returns(curve: List[float]) -> List[float]:
+    """The per-bar equity-curve returns the Sharpe is measured on (see ``_metrics``)."""
+    return [(b - a) / a for a, b in zip(curve, curve[1:]) if a]
+
+
+def _attach_deflated(result: Dict, curve: List[float], trials: int,
+                     trial_variance: Optional[float]) -> None:
+    """Add ``trials``, ``deflated_sharpe`` and a ``deflated`` detail block to a run result.
+
+    The probability is computed on the same per-bar returns as the Sharpe, so it reads the
+    strategy exactly as the verdict does. Report only: it never changes a metric here.
+    """
+    rets = _returns(curve)
+    trials = max(1, int(trials))
+    if len(rets) < 2:
+        result["trials"] = trials
+        result["deflated_sharpe"] = None
+        result["deflated"] = {
+            "trials": trials, "deflated_sharpe": None,
+            "says": "Too few bars moved to measure a deflated Sharpe yet.",
+        }
+        return
+    d = deflated_mod.from_returns(rets, trials, variance=trial_variance)
+    prob = round(d["deflated_sharpe"], 4)
+    d = {**d, "deflated_sharpe": prob,
+         "sharpe_per_bar": round(d["sharpe_per_bar"], 6),
+         "benchmark_sharpe_per_bar": round(d["benchmark_sharpe_per_bar"], 6),
+         "skew": round(d["skew"], 4), "kurtosis": round(d["kurtosis"], 4),
+         "variance": round(d["variance"], 8),
+         "says": deflated_mod.sentence(prob, trials)}
+    result["trials"] = trials
+    result["deflated_sharpe"] = prob
+    result["all"]["deflated_sharpe"] = prob  # so the opt-in verdict rule can read it
+    result["deflated"] = d
 
 
 def run(
@@ -39,6 +76,9 @@ def run(
     oos_fraction: float = 0.3,
     trade_from_ts: Optional[int] = None,
     exits: Optional[Dict] = None,
+    trials: int = 1,
+    trial_variance: Optional[float] = None,
+    holdout_fraction: float = 0.0,
 ) -> Dict:
     """``exits`` are the extra exits to apply (``exits.effective`` for a strategy under a
     config). None means the strategy's own ``exits:`` block alone, without a config default.
@@ -46,7 +86,21 @@ def run(
     ``trade_from_ts`` makes the bars before it warm-up only: ``generate`` sees them, as it
     would see history in a live run, but nothing is entered before it and the curve, the
     metrics and ``bars`` start there. Paper uses it so a strategy started today decides on
-    the same history the live signal does, instead of on the few bars since it started."""
+    the same history the live signal does, instead of on the few bars since it started.
+
+    ``trials`` and ``trial_variance`` feed the Deflated Sharpe Ratio reported alongside the
+    metrics (see ``deflated.py``); the defaults (one trial, fallback variance) make it the
+    Probabilistic Sharpe Ratio against zero.
+
+    ``holdout_fraction`` (0..1) carves the last fraction of bars off FIRST and keeps it
+    untouched: the usual in/out-of-sample split runs on the bars before it, and the carved
+    tail is reported separately under ``holdout``. The two never share a traded bar, and the
+    main run never sees the tail, so it cannot look ahead into it. Default 0 changes nothing.
+    """
+    if holdout_fraction and holdout_fraction > 0:
+        return _run_with_holdout(
+            strategy, candles, params, starting_equity, fee_bps, slippage_bps,
+            oos_fraction, trade_from_ts, exits, trials, trial_variance, holdout_fraction)
     if len(candles) < 50:
         raise ValueError(f"need at least 50 candles, got {len(candles)}")
     first = 0
@@ -171,7 +225,7 @@ def run(
     bars_per_year = YEAR_MS / timeframe_ms(strategy.timeframe)
     # warm-up bars were flat at the starting equity; measuring them would only dilute
     curve = curve[first:]
-    return {
+    result = {
         "strategy": strategy.name,
         "version": strategy.version,
         "params": {**strategy.params, **(params or {})},
@@ -191,6 +245,41 @@ def run(
         "trades": trades,
         "equity_curve": _downsample([[c["ts"], round(v, 2)] for c, v in zip(traded, curve)], 240),
     }
+    _attach_deflated(result, curve, trials, trial_variance)
+    return result
+
+
+def _run_with_holdout(strategy, candles, params, starting_equity, fee_bps, slippage_bps,
+                      oos_fraction, trade_from_ts, exits, trials, trial_variance,
+                      holdout_fraction):
+    """Carve the last ``holdout_fraction`` of bars off, backtest the rest as usual, and run
+    the carved tail on its own (the bars before it are warm-up only, so it sees history but
+    trades no bar the main run traded). The tail is reported under ``holdout``."""
+    if not 0.0 < holdout_fraction < 1.0:
+        raise ValueError("holdout_fraction must be between 0 and 1")
+    n = len(candles)
+    cut = n - int(n * holdout_fraction)
+    if cut < 50:
+        raise ValueError(f"holdout leaves only {cut} bars for the main test, need at least 50")
+    if n - cut < 50:
+        raise ValueError(f"holdout is only {n - cut} bars, need at least 50")
+    result = run(strategy, candles[:cut], params=params, starting_equity=starting_equity,
+                 fee_bps=fee_bps, slippage_bps=slippage_bps, oos_fraction=oos_fraction,
+                 trade_from_ts=trade_from_ts, exits=exits, trials=trials,
+                 trial_variance=trial_variance)
+    tail = run(strategy, candles, params=params, starting_equity=starting_equity,
+               fee_bps=fee_bps, slippage_bps=slippage_bps, oos_fraction=0.0,
+               trade_from_ts=candles[cut]["ts"], exits=exits)
+    result["holdout"] = {
+        "from_ts": candles[cut]["ts"],
+        "to_ts": candles[-1]["ts"],
+        "bars": n - cut,
+        "fraction": holdout_fraction,
+        "note": ("The held-out final slice. Look at it once, after the idea is fixed: "
+                 "every look at it spends some of its power to surprise you."),
+        **tail["all"],
+    }
+    return result
 
 
 def verdict(metrics: Dict, rules: Dict) -> Dict:
@@ -234,6 +323,19 @@ def verdict(metrics: Dict, rules: Dict) -> Dict:
         missed.append("profit_factor_min")
         says.append(f"Wins outweigh losses by {pf}x, under the {rules['profit_factor_min']}x you asked for.")
 
+    # Opt-in: the Deflated Sharpe Ratio only gates the verdict when the user sets a floor.
+    # Left unset (None) it is reported but never fails a run, so existing verdicts stand.
+    ds_min = rules.get("deflated_sharpe_min")
+    if ds_min is not None:
+        ds = metrics.get("deflated_sharpe")
+        if ds is None:
+            missed.append("deflated_sharpe_min")
+            says.append("No deflated Sharpe to measure, so the trials-corrected edge is unproven.")
+        elif ds < ds_min:
+            missed.append("deflated_sharpe_min")
+            says.append(f"After the tries, the chance the edge is real is {round(ds * 100)}%, "
+                        f"under the {round(ds_min * 100)}% you asked for.")
+
     return {"verdict": "fail" if missed else "pass", "missed": missed, "says": says}
 
 
@@ -263,6 +365,8 @@ def run_universe(
     fee_bps: float = 0.0,
     slippage_bps: float = 0.0,
     oos_fraction: float = 0.3,
+    trials: int = 1,
+    trial_variance: Optional[float] = None,
 ) -> Dict:
     """Backtest a universe strategy: weights in, orders out, one book across all symbols."""
     if not strategy.is_universe:
@@ -362,7 +466,7 @@ def run_universe(
         curve[-1] = cash
 
     bars_per_year = YEAR_MS / timeframe_ms(strategy.timeframe)
-    return {
+    result = {
         "strategy": strategy.name,
         "version": strategy.version,
         "params": {**strategy.params, **(params or {})},
@@ -386,6 +490,8 @@ def run_universe(
         "trades": trades,
         "equity_curve": _downsample([[t, round(v, 2)] for t, v in zip(stamps, curve)], 240),
     }
+    _attach_deflated(result, curve, trials, trial_variance)
+    return result
 
 
 def _downsample(points: List[list], n: int) -> List[list]:
