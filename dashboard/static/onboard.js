@@ -16,7 +16,7 @@ function badge(qs){
   if (qs.every(q => answered(q.key)))
     return qs.some(q => q.from_chat)
       ? `<span class="synced"><svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 0113.7-5.7L20 8M20 12a8 8 0 01-13.7 5.7L4 16"/></svg>Answered in chat · in sync</span>`
-      : `<span class="synced"><svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 0113.7-5.7L20 8M20 12a8 8 0 01-13.7 5.7L4 16"/></svg>Saved · Claude sees this</span>`;
+      : `<span class="synced"><svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 0113.7-5.7L20 8M20 12a8 8 0 01-13.7 5.7L4 16"/></svg>Saved · your agent sees this</span>`;
   return `<span class="dnote">Not yet answered in chat</span>`;
 }
 
@@ -27,11 +27,11 @@ export function paintFirstRun(){
   if (FR.step >= n){
     const a = P.data.answers, money = v => "$" + Number(v || 0).toLocaleString("en-US", {maximumFractionDigits: 0});
     card.innerHTML = `<div class="q"><h2>You're set up.</h2>
-      <p class="help">Claude will talk to someone who has <b>${esc(label("experience", a.experience))}</b>
+      <p class="help">Your agent will talk to someone who has <b>${esc(label("experience", a.experience))}</b>
         and trades like a <b>${esc(label("trader_type", a.trader_type))}</b>, risking at most
         <b>${money(a.risk_per_trade_usd)}</b> on a trade out of <b>${money(a.capital)}</b>,
         and stopping everything at <b>${money(a.max_total_loss_usd)}</b> lost. Change any answer
-        on Your profile, or just tell Claude in the chat.</p>
+        on Your profile, or just tell your agent in the chat.</p>
       <div class="guard"><svg viewBox="0 0 24 24" style="width:15px;height:15px;stroke:currentColor;fill:none;stroke-width:1.7"><path d="M4 12a8 8 0 0113.7-5.7L20 8M20 12a8 8 0 01-13.7 5.7L4 16"/></svg>
         <div>The dashboard and the chat are the same profile - edit either one.</div></div></div>
       <div class="onbfoot"><button class="dbtn" data-fr="back">Back</button>
