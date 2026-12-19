@@ -1,5 +1,5 @@
 ---
-name: Prop Firm Risk Limits
+name: "Prop Firm Risk Limits: How to Pass an Evaluation"
 author: sandeshbsuvarna
 family: risk-exits
 description: How to size trades to pass a prop firm evaluation. Risk per trade is set from the drawdown limit, not the account size, so a small edge survives long enough to reach the target.
@@ -7,7 +7,7 @@ licence: CC-BY-4.0
 verified: false
 ---
 
-# Prop Firm Risk Limits
+# Prop Firm Risk Limits: How to Pass an Evaluation
 
 A prop firm evaluation is a race between two lines: a profit target above you and a maximum
 loss below you. Your strategy decides which way you drift. Your **risk per trade** decides
