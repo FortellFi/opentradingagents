@@ -137,6 +137,59 @@ def test_defaults_case_a_loosening_first_choice_is_still_refused():
     assert state.load_config()["limits"]["max_notional_usd"] == 5000.0
 
 
+# ----------------------------------------------------------------- non-finite and negative
+def test_cli_nan_is_refused_and_nothing_is_written():
+    # json.loads("NaN") is nan; nan > now is False, so a bare > check would let it through
+    before = state.load_config()["limits"]["max_risk_per_trade_usd"]
+    code, out = _run("limits", "--set", "max_risk_per_trade_usd=NaN")
+    assert code == 2 and "finite" in out["error"]
+    assert state.load_config()["limits"]["max_risk_per_trade_usd"] == before
+
+
+def test_cli_infinity_is_refused():
+    before = state.load_config()["limits"]["max_daily_loss_usd"]
+    code, out = _run("limits", "--set", "max_daily_loss_usd=Infinity")
+    assert code == 2 and "finite" in out["error"]
+    assert state.load_config()["limits"]["max_daily_loss_usd"] == before
+
+
+def test_cli_negative_floor_is_refused():
+    # abs(-100) == 100 > the 1000 floor? no -- but the consumer reads abs(-100)=100, which is
+    # looser than a floor of 1000 lowered honestly; a negative floor is refused outright
+    assert state.load_config()["limits"]["max_total_loss_usd"] == 1000.0
+    code, out = _run("limits", "--set", "max_total_loss_usd=-100")
+    assert code == 2 and "more than zero" in out["error"]
+    assert state.load_config()["limits"]["max_total_loss_usd"] == 1000.0
+
+
+def test_cli_negative_daily_loss_is_refused():
+    # risk.check reads abs(max_daily_loss_usd); -500 would read as 500, looser than 300
+    before = state.load_config()["limits"]["max_daily_loss_usd"]  # 300.0
+    code, out = _run("limits", "--set", "max_daily_loss_usd=-500")
+    assert code == 2 and "zero or more" in out["error"]
+    assert state.load_config()["limits"]["max_daily_loss_usd"] == before
+
+
+def test_helper_compares_a_stored_negative_against_its_magnitude():
+    # a daily-loss cap stored as -6 reads as 6 at the consumer; raising to 10 still loosens
+    msg = state.limits_loosening_reason({"max_daily_loss_usd": 10}, {"max_daily_loss_usd": -6})
+    assert msg == ("raising max_daily_loss_usd from 6 to 10 loosens a limit; "
+                   "change it in the dashboard (Connections, Limits)")
+
+
+def test_set_limit_rejects_non_finite_and_negative():
+    # the dashboard path also goes through set_limit, so neither can store nonsense
+    with pytest.raises(ValueError):
+        state.set_limit("max_risk_per_trade_usd", float("nan"))
+    with pytest.raises(ValueError):
+        state.set_limit("max_risk_per_trade_usd", float("inf"))
+    with pytest.raises(ValueError):
+        state.set_limit("max_daily_loss_usd", -5)
+    # 0 and None are fine: 0 is the strictest value, None is the unset floor
+    state.set_limit("max_open_positions", 0)
+    state.set_limit("max_total_loss_usd", None)
+
+
 def test_dashboard_endpoint_can_still_loosen(api):
     """The user is at the dashboard, so its endpoint is allowed to raise a cap. This is the
     one path that can loosen; the guard is on the CLI only."""

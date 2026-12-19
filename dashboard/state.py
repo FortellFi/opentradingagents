@@ -5,6 +5,7 @@ on their machine and the dashboard shows the same data whatever folder the agent
 """
 import copy
 import json
+import math
 import os
 import time
 from contextlib import contextmanager
@@ -115,6 +116,19 @@ LIMIT_DIRECTION = {
     "allowed_symbols": "subset",
 }
 
+#: Limit keys whose consumer (``risk.check``) reads ``abs(value)``, so a stored negative
+#: reads as its magnitude. We compare a proposed change against ``abs(current)`` for these,
+#: so a negative cannot sneak a larger magnitude past the direction check.
+_ABS_LIMITS = {"max_daily_loss_usd", "max_total_loss_usd"}
+
+#: Zero is the strictest value, not "unlimited": ``risk.check`` blocks when the live count or
+#: loss reaches the cap, so a cap of 0 blocks everything (0 open positions, $0 of loss). So a
+#: value check only has to reject non-finite and negative numbers, never 0.
+
+
+def _is_number(v: Any) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
 
 def _fmt_amount(v: Any) -> str:
     """Show 6.0 as 6 but 6.5 as 6.5, so a refusal reads the way a person wrote the number."""
@@ -137,19 +151,31 @@ def limits_loosening_reason(proposed: Dict[str, Any], current: Dict[str, Any]) -
             continue  # unknown key: keep today's behaviour and accept any value
         now = current.get(key)
         if direction == "lower":
-            if not isinstance(new, (int, float)) or isinstance(new, bool):
+            if not _is_number(new):
                 return f"{key} must be an amount; {dash}"
-            if isinstance(now, (int, float)) and not isinstance(now, bool) and new > now:
-                return (f"raising {key} from {_fmt_amount(now)} to {_fmt_amount(new)} "
+            if not math.isfinite(new):
+                return f"{key} must be a finite amount, not {new}; {dash}"
+            if new < 0:
+                return f"{key} must be zero or more, not {_fmt_amount(new)}; {dash}"
+            # The consumer abs()es some caps, so a stored negative reads as its magnitude:
+            # compare against that magnitude so a bigger one cannot pass as "not greater".
+            ref = abs(now) if (key in _ABS_LIMITS and _is_number(now)) else now
+            if _is_number(ref) and new > ref:
+                return (f"raising {key} from {_fmt_amount(ref)} to {_fmt_amount(new)} "
                         f"loosens a limit; {dash}")
         elif direction == "floor":
             if now is None:
                 return (f"setting the {key} floor for the first time has to be done in the "
                         f"dashboard, which asks for it when you connect (Connections, Limits)")
-            if not isinstance(new, (int, float)) or isinstance(new, bool):
+            if not _is_number(new):
                 return (f"the {key} floor can only be lowered from the CLI, not cleared; {dash}")
-            if new > now:
-                return (f"raising the {key} floor from {_fmt_amount(now)} to "
+            if not math.isfinite(new):
+                return f"the {key} floor must be a finite amount, not {new}; {dash}"
+            if new <= 0:
+                return (f"the {key} floor must be more than zero, not {_fmt_amount(new)}; {dash}")
+            ref = abs(now) if _is_number(now) else now
+            if _is_number(ref) and new > ref:
+                return (f"raising the {key} floor from {_fmt_amount(ref)} to "
                         f"{_fmt_amount(new)} loosens a limit; {dash}")
         elif direction == "subset":
             new_list = new if isinstance(new, list) else []
@@ -430,7 +456,18 @@ def set_config_path(path: str, value) -> Dict[str, Any]:
 
 def set_limit(key: str, value) -> Dict[str, Any]:
     """Change one hard limit in config.yaml, keeping the user's other edits and comments out
-    of harm's way by rewriting the file from the merged config."""
+    of harm's way by rewriting the file from the merged config.
+
+    Rejects a non-finite or negative number whichever path writes it (CLI or dashboard), so a
+    value the risk check would read as "no limit" (NaN, Infinity) or as its magnitude (a
+    negative) can never be stored. This is a value check, not a direction check: the dashboard
+    may still loosen a limit, it just may not store nonsense. ``None`` is allowed (the floor
+    before it is set), and 0 is allowed (the strictest value, never "unlimited")."""
+    if _is_number(value):
+        if not math.isfinite(value):
+            raise ValueError(f"{key} must be a finite amount, not {value}")
+        if value < 0:
+            raise ValueError(f"{key} must be zero or more, not {_fmt_amount(value)}")
     return _set_section("limits", key, value)
 
 
