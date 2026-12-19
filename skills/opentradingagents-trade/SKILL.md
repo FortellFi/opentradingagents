@@ -38,6 +38,13 @@ Apply the answers instead of leaving them in the chat:
 $CLI limits --set max_risk_per_trade_usd=1 --set max_daily_loss_usd=2 --set max_open_positions=1
 ```
 
+`limits --set` can only hold a limit the same or make it stricter (a smaller money or count
+cap, a shorter symbol list). Loosening a limit, and setting the floor the first time, are
+refused and have to be done in the dashboard (Connections, Limits), where the user is. So
+never reach for the CLI to raise a cap; send the user there. The floor
+(`max_total_loss_usd`) is set in the dashboard while connecting, as above; from the CLI you
+may only lower it.
+
 Then read back what you are about to do in two sentences and wait for a yes.
 You explain, guide and report; the user connects and decides in the dashboard.
 

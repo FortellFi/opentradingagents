@@ -87,6 +87,83 @@ DEFAULT_CONFIG = {
 }
 
 
+#: Which way each hard limit may move when an agent uses the CLI (``opentradingagents limits
+#: --set``). The CLI may only make a limit the same or stricter; loosening a limit, or setting
+#: the floor for the first time, has to happen in the dashboard, where the user is. The
+#: dashboard endpoint is unaffected by this table and can still loosen.
+#:
+#: Directions:
+#:   "lower"  -- a money or count cap: a smaller number can only lose or do less, so the new
+#:               value must be <= the current one.
+#:   "subset" -- an allow-list of symbols: fewer symbols is stricter, so the new list must be
+#:               a subset of the current one. An empty list means "any symbol" (the loosest
+#:               state), so going from a named list back to empty is a loosening.
+#:   "floor"  -- the total-loss floor (``max_total_loss_usd``): lowering it is stricter and is
+#:               allowed; setting it when it is unset, or raising it, is refused and pointed at
+#:               the dashboard, which asks for it when a connection is made.
+#:
+#: A limit with no entry here keeps the old behaviour: the CLI accepts any value. Every new
+#: hard limit must declare its direction here, so the safe way to move it is a deliberate
+#: choice and never an accident of a key being forgotten.
+LIMIT_DIRECTION = {
+    "max_risk_per_trade_usd": "lower",
+    "max_notional_usd": "lower",
+    "max_open_positions": "lower",
+    "max_daily_loss_usd": "lower",
+    "max_total_loss_usd": "floor",
+    "max_orders_per_hour": "lower",
+    "allowed_symbols": "subset",
+}
+
+
+def _fmt_amount(v: Any) -> str:
+    """Show 6.0 as 6 but 6.5 as 6.5, so a refusal reads the way a person wrote the number."""
+    if isinstance(v, float) and v.is_integer():
+        return str(int(v))
+    return str(v)
+
+
+def limits_loosening_reason(proposed: Dict[str, Any], current: Dict[str, Any]) -> Optional[str]:
+    """Return ``None`` when every proposed hard-limit change is equal or stricter, else one
+    plain sentence naming the first change that loosens a limit and where to go instead.
+
+    ``current`` is the ``limits`` block as it stands now; ``proposed`` is the subset of keys
+    being set. The CLI uses this to refuse a whole command before writing anything, so an
+    agent driving the CLI can only tighten the hard limits."""
+    dash = "change it in the dashboard (Connections, Limits)"
+    for key, new in proposed.items():
+        direction = LIMIT_DIRECTION.get(key)
+        if direction is None:
+            continue  # unknown key: keep today's behaviour and accept any value
+        now = current.get(key)
+        if direction == "lower":
+            if not isinstance(new, (int, float)) or isinstance(new, bool):
+                return f"{key} must be an amount; {dash}"
+            if isinstance(now, (int, float)) and not isinstance(now, bool) and new > now:
+                return (f"raising {key} from {_fmt_amount(now)} to {_fmt_amount(new)} "
+                        f"loosens a limit; {dash}")
+        elif direction == "floor":
+            if now is None:
+                return (f"setting the {key} floor for the first time has to be done in the "
+                        f"dashboard, which asks for it when you connect (Connections, Limits)")
+            if not isinstance(new, (int, float)) or isinstance(new, bool):
+                return (f"the {key} floor can only be lowered from the CLI, not cleared; {dash}")
+            if new > now:
+                return (f"raising the {key} floor from {_fmt_amount(now)} to "
+                        f"{_fmt_amount(new)} loosens a limit; {dash}")
+        elif direction == "subset":
+            new_list = new if isinstance(new, list) else []
+            now_list = now if isinstance(now, list) else []
+            if not now_list:
+                continue  # current empty = any symbol allowed; any named list is stricter
+            if not new_list:
+                return (f"clearing {key} back to any symbol loosens a limit; {dash}")
+            added = [s for s in new_list if s not in now_list]
+            if added:
+                return (f"adding {', '.join(map(str, added))} to {key} loosens a limit; {dash}")
+    return None
+
+
 def home() -> Path:
     p = Path(os.environ.get("OPENTRADINGAGENTS_HOME", Path.home() / ".opentradingagents"))
     p.mkdir(parents=True, exist_ok=True)

@@ -10,6 +10,16 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 
 ## [Unreleased]
 
+### Changed
+- `opentradingagents limits --set` can now only hold a hard limit the same or make it
+  stricter: a smaller money or count cap, a shorter allow-list of symbols, or a lower
+  total-loss floor. A change that loosens a limit, or that sets the floor for the first
+  time, is refused whole (nothing is written) and points your agent to the dashboard
+  (Connections, Limits), where you decide. Each limit's safe direction lives in one table
+  in the code, so a new limit has to declare its own. The dashboard endpoint is unchanged
+  and can still loosen. This is a guard rail on the supported agent path, not a sandbox: an
+  agent with shell access could still edit the config file by hand.
+
 ## [0.2.0] - 2026-12-16
 
 ### Added

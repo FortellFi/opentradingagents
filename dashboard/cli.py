@@ -391,7 +391,7 @@ def cmd_profile(args) -> None:
 def cmd_limits(args) -> None:
     """Show the hard limits, or change them to what the user actually chose."""
     cfg = state.load_config()
-    changed = {}
+    proposed = {}
     for pair in args.set or []:
         k, _, v = pair.partition("=")
         if k not in state.DEFAULT_CONFIG["limits"]:
@@ -400,8 +400,18 @@ def cmd_limits(args) -> None:
             value = json.loads(v)
         except json.JSONDecodeError:
             value = v
-        cfg = state.set_limit(k, value)
-        changed[k] = value
+        proposed[k] = value
+    changed = {}
+    if proposed:
+        # The CLI may only tighten. If any value in this command loosens a limit (or sets the
+        # floor for the first time), refuse the whole command, write nothing, and say where to
+        # go. Loosening is a decision the user makes in the dashboard, not the agent's to make.
+        refusal = state.limits_loosening_reason(proposed, cfg["limits"])
+        if refusal:
+            raise ValueError(refusal)
+        for k, value in proposed.items():
+            cfg = state.set_limit(k, value)
+            changed[k] = value
     if changed:
         # record that Claude set these, so the Desk's recent-actions panel can say so
         trader._journal("limits_set", source="claude", changed=changed)
