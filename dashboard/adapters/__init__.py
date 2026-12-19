@@ -209,6 +209,21 @@ class BaseAdapter:
         """Open position or None: {"side", "qty", "entry", "liquidation", "unrealized_pnl"}."""
         raise NotImplementedError
 
+    def protection_active(self, symbol: str) -> Optional[bool]:
+        """Whether a stop or target order of ours is still active at the venue for ``symbol``.
+
+        True: one is live, so a position the venue's read did not show is most likely still
+        open (a venue cancels a position's stop and target when it closes). False: none is live.
+        None (the default): this adapter cannot tell. Reconcile uses it as a second check
+        before it books a position as closed; None leaves only the two-read check."""
+        return None
+
+    def forget_cached_reads(self) -> None:
+        """Drop any account read this adapter keeps to save calls, so the next read asks the
+        venue again. Reconcile calls it before the read that confirms a position is gone.
+        Adapters that cache nothing need not override it."""
+        return None
+
     def round_qty(self, symbol: str, qty: float) -> float:
         """Round down to what the market accepts; 0.0 if below the minimum order size."""
         raise NotImplementedError

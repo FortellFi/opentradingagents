@@ -43,6 +43,16 @@ def eth_sig():
                         "long", 3_000.0, 2_970.0, 3_060.0, "test")
 
 
+def first_miss(t):
+    """A reconcile round that does not see BTC at the venue, a while ago: the round below is
+    then the second read in a row to miss it, the one that books the close."""
+    t.reconcile()
+    for c in list(t._checked_at):
+        t._checked_at[c] -= 61
+    for miss in t._missing.values():
+        miss["last_at"] -= 61
+
+
 def closed_events():
     return [e for e in trader.journal(1000) if e["event"] == "closed"]
 
@@ -106,6 +116,7 @@ def test_a_position_opened_during_a_reconcile_pass_is_kept(t, monkeypatch):
     t.handle_signal(sig(), AUTO, RISK)
     fake.BOOK["positions"].pop("BTCUSDT")                  # BTC's stop fired at the venue
     fake.BOOK["exit_fills"]["BTCUSDT"] = {"price": 59_400.0, "qty": 0.083, "fee": 0.0}
+    first_miss(t)
     paused = PausedRead(monkeypatch)
     th = paused.start(t)
     ev = t.handle_signal(eth_sig(), AUTO, RISK)            # a new ETH position opens meanwhile
@@ -123,6 +134,7 @@ def test_a_stale_read_never_closes_the_position_that_replaced_it(t, monkeypatch)
     t.handle_signal(sig(), AUTO, RISK)
     fake.BOOK["positions"].pop("BTCUSDT")                  # the long's stop fired at the venue
     fake.BOOK["exit_fills"]["BTCUSDT"] = {"price": 59_400.0, "qty": 0.083, "fee": 0.0}
+    first_miss(t)
     paused = PausedRead(monkeypatch, stale=True)
     th = paused.start(t)                                   # reconcile read None for the long
     fake.BOOK["exit_fills"] = {}
@@ -172,6 +184,9 @@ def test_a_close_without_a_price_reads_the_fill_from_the_venue(t, monkeypatch):
 
 def test_kill_switch_and_reconcile_journal_one_close(t, monkeypatch):
     t.handle_signal(sig(), AUTO, RISK)
+    held = fake.BOOK["positions"].pop("BTCUSDT")       # one bad read missed it...
+    first_miss(t)
+    fake.BOOK["positions"]["BTCUSDT"] = held             # ...it is still open at the venue
     paused = PausedRead(monkeypatch)
     th = paused.start(t)
     res = t.kill(True)
