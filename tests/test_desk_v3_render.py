@@ -302,6 +302,24 @@ def test_the_positions_page_open_tab_lists_every_position(page, d, tmp_path):
     assert 'class="d3-modal"' not in html
 
 
+def test_positions_venue_names_are_titlecased_through_venuelabel(page, d, tmp_path):
+    """A venue whose display name comes from the raw exchange (for example "binance") must render
+    title-cased ("Binance") on the Positions tabs, Activity and Overview, so it never sits as a
+    lowercase word next to "Fortell". Every venue cell goes through venueTabName(), which now defers
+    to venueLabel() (the same helper the chart legend, hero header and venue selector use)."""
+    page = {**page, "trading": {**page["trading"]}}
+    page["trading"]["connections"] = page["trading"]["connections"] + [
+        {"name": "binance", "baseline_equity": 10000, "capital_usd": 10000, "testnet": False}]
+    page["trading"]["positions"] = page["trading"]["positions"] + [
+        {"connection": "binance", "strategy": "donchian-breakout", "symbol": "SOLUSDT", "side": "long",
+         "qty": 1, "entry": 150.0, "stop": 145.0, "target": 165.0, "opened_at": NOW - 3600,
+         "live": {"unrealized_pnl": 2.0}}]
+    html = render(page, d, tmp_path)["posopen"]
+    assert 'data-label="Venue">Binance<' in html                    # title-cased via venueLabel
+    assert 'data-label="Venue">binance<' not in html                # never the raw lowercase exchange
+    assert 'data-label="Venue">Fortell<' in html                    # the other venue is title-cased too
+
+
 def test_positions_open_orders_tab_shows_the_tracked_stop_and_target(page, d, tmp_path):
     """Open orders are the stop and target we track locally for each open position (no new venue
     polling), shown with a caption that says so."""
