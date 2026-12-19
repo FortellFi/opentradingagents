@@ -19,6 +19,20 @@ from . import adapters, exits, markets, risk, secrets, signals, state
 
 CONNECTIONS, POSITIONS, APPROVALS, JOURNAL = "connections.json", "positions.json", "approvals.json", "trades.jsonl"
 MODES = ("off", "ask", "auto")
+# A venue read that does not show an open position is not enough to book it closed: one read
+# can miss positions that are still open (seen live while the user closed other positions by
+# hand). Reconcile books the close only after MISS_CONFIRM_READS reads in a row miss it, each
+# a fresh read at least MISS_CONFIRM_SECONDS after the one before.
+MISS_CONFIRM_READS = 2
+MISS_CONFIRM_SECONDS = 5.0
+# While the venue still reports a stop or target of a missing position active, it is kept open,
+# but not forever: a venue may leave the sibling order live after a stop or target fills. Once
+# the position has been missing for this long without a break, it is booked closed anyway and
+# its leftover orders are cancelled.
+MISS_PROTECTED_MAX_SECONDS = 600.0
+# A close the venue made is labelled a stop or a target hit only when its exit price is within
+# this fraction of the entry-to-stop distance of that level; otherwise "closed at the exchange".
+LABEL_TOLERANCE = 0.25
 
 
 class TradeError(RuntimeError):
@@ -71,6 +85,7 @@ class Trader:
         self._checked_at: Dict[str, float] = {}   # connection -> when reconcile last read it
         self._live: Dict[str, Optional[Dict]] = {}  # position key -> what that read said
         self._exit_bar: Dict[str, int] = {}  # position key -> last closed bar its exits were checked on
+        self._missing: Dict[str, Dict] = {}  # position key -> reads in a row that did not show it
 
     def _refresh_config(self) -> None:
         """Re-read the hard limits (and execution) from config.yaml so a change the user just
@@ -570,6 +585,7 @@ class Trader:
             p.pop(key)
             self._save_positions(p)
             self._live.pop(key, None)
+            self._missing.pop(key, None)
             ad = self.adapter(pos["connection"])
             if res is None:
                 try:  # the other protective order (target after a stop, or stop after a target) is still live
@@ -593,11 +609,7 @@ class Trader:
                         exit_px = None
                     estimated = True
             if why is None:
-                why = "closed at the exchange"
-                if exit_px is not None:
-                    to_stop = abs(exit_px - pos["stop"])
-                    to_target = abs(exit_px - pos["target"]) if pos.get("target") else float("inf")
-                    why = "stop-loss hit at the exchange" if to_stop <= to_target else "target hit at the exchange"
+                why = self._venue_close_reason(pos, exit_px)
             d = 1 if pos["side"] == "long" else -1
             pnl = round((exit_px - pos["entry"]) * pos["qty"] * d - fee, 4) if exit_px else None
             if venue_pnl is not None:
@@ -607,6 +619,22 @@ class Trader:
                           reason=why, estimated=estimated, order_id=(res or {}).get("order_id"))
             self.publish("trade", ev)
             return ev
+
+    @staticmethod
+    def _venue_close_reason(pos: Dict, exit_px: Optional[float]) -> str:
+        """Why the venue closed ``pos``, judged from its exit price: a stop or a target hit only
+        when the price is near that level (``LABEL_TOLERANCE`` of the entry-to-stop distance),
+        else plainly "closed at the exchange" (closed by hand on the venue, a liquidation, or an
+        estimate from a price that has moved on). Never a guess between the two."""
+        why = "closed at the exchange"
+        if exit_px is None:
+            return why
+        tol = LABEL_TOLERANCE * abs(float(pos["entry"]) - float(pos["stop"]))
+        to_stop = abs(exit_px - pos["stop"])
+        to_target = abs(exit_px - pos["target"]) if pos.get("target") else float("inf")
+        if min(to_stop, to_target) > tol:
+            return why
+        return "stop-loss hit at the exchange" if to_stop <= to_target else "target hit at the exchange"
 
     # ------------------------------------------------------------ extra exits
     def manage_exits(self, strategy: str, symbol: str, connection: str, candles: List[Dict],
@@ -645,6 +673,9 @@ class Trader:
     def reconcile(self) -> List[Dict]:
         """Detect positions the exchange closed (stop or target hit). Returns live position details.
 
+        A position is booked closed only when the venue's reads confirm it is gone
+        (``_confirm_missing``): one read that does not show it never closes it.
+
         Runs on its own thread beside the signal threads. The venue reads are slow, so they run
         outside ``self.lock`` on a snapshot; this never writes that snapshot back. A position
         found closed is handed to ``_finalize_close``, which re-reads under the lock and acts
@@ -658,6 +689,14 @@ class Trader:
                if now - self._checked_at.get(c, 0.0) >= self._reconcile_every(c)}
         for c in due:
             self._checked_at[c] = now
+        for key in [k for k in list(self._missing) if k not in p]:  # closed meanwhile
+            self._missing.pop(key, None)
+        for c in due:  # a read that would confirm a miss must be new, not the adapter's cached one
+            if any(pos["connection"] == c and self._missing_for(key, pos) for key, pos in p.items()):
+                try:
+                    self.adapter(c).forget_cached_reads()
+                except Exception:  # noqa: BLE001 - the read below reports a broken connection
+                    pass
         for key, pos in p.items():
             if pos["connection"] not in due:  # read recently: show what that read said
                 out.append({**pos, "live": self._live.get(key)})
@@ -668,11 +707,69 @@ class Trader:
                 out.append({**pos, "live": None, "error": str(e)})
                 continue
             if live is None:
-                self._finalize_close(key, pos, None, None)
+                verdict = self._confirm_missing(key, pos, now)
+                if verdict == "protected_timeout":
+                    since = (self._missing_for(key, pos) or {}).get("since", now)
+                    ev = self._finalize_close(key, pos, None, None)
+                    if ev:
+                        mins = int(round((now - since) / 60.0))
+                        self.publish("trade", _journal(
+                            "closed_after_missing", connection=pos["connection"], strategy=pos["strategy"],
+                            symbol=pos["symbol"], side=pos["side"], qty=pos["qty"],
+                            missing_seconds=int(now - since),
+                            message=f"The venue has not shown the {pos['side']} {pos['symbol']} for "
+                                    f"{mins} minutes while a stop or target of it stayed active, so it "
+                                    f"is booked closed and its leftover orders were cancelled."))
+                elif verdict == "confirmed":
+                    self._finalize_close(key, pos, None, None)
+                else:  # not confirmed gone: still ours to manage, shown with the last read of it
+                    out.append({**pos, "live": self._live.get(key), "missing_at_venue": True})
             else:
+                self._missing.pop(key, None)  # seen again: the earlier miss was a bad read
                 self._live[key] = live
                 out.append({**pos, "live": live})
         return out
+
+    def _missing_for(self, key: str, pos: Dict) -> Optional[Dict]:
+        """The miss record of exactly this position (not one it replaced on the same market)."""
+        miss = self._missing.get(key)
+        return miss if self._same_position(miss, pos) else None
+
+    def _confirm_missing(self, key: str, pos: Dict, now: float) -> Optional[str]:
+        """One more venue read did not show ``pos``. Returns None while it is kept open,
+        "confirmed" once the read missed it ``MISS_CONFIRM_READS`` times in a row, at least
+        ``MISS_CONFIRM_SECONDS`` apart, with no stop or target of it reported active, and
+        "protected_timeout" once it has been missing for ``MISS_PROTECTED_MAX_SECONDS`` without
+        a break although a stop or target stayed active. Until then the position stays on the
+        books, its exits and the kill switch still act on it. A read that shows it again drops
+        this record (``reconcile``), so every count and clock starts over."""
+        miss = self._missing_for(key, pos)
+        if miss is None:
+            miss = {"order_id": pos.get("order_id"), "opened_at": pos.get("opened_at"),
+                    "reads": 0, "last_at": 0.0, "since": now, "warned": False}
+            self._missing[key] = miss
+        if not miss["reads"] or now - miss["last_at"] >= MISS_CONFIRM_SECONDS:
+            miss["reads"] += 1  # a separate read, not one too soon after the last miss
+            miss["last_at"] = now
+        try:
+            protected = self.adapter(pos["connection"]).protection_active(pos["symbol"])
+        except Exception:  # noqa: BLE001 - cannot tell: the two-read check still applies
+            protected = None
+        if protected:
+            # its stop or target is still live at the venue, so the position is probably open
+            # too: keep managing it, and tell the user once that the venue's reads disagree
+            if not miss["warned"]:
+                miss["warned"] = True
+                self.publish("trade", _journal(
+                    "missing_but_protected", connection=pos["connection"], strategy=pos["strategy"],
+                    symbol=pos["symbol"], side=pos["side"], qty=pos["qty"],
+                    message=f"The venue's position read did not show the {pos['side']} {pos['symbol']}, "
+                            f"but its stop or target is still active there, so it is kept as open. "
+                            f"Check it on the venue; closing it here closes it there too."))
+            if miss["reads"] >= MISS_CONFIRM_READS and now - miss["since"] >= MISS_PROTECTED_MAX_SECONDS:
+                return "protected_timeout"
+            return None
+        return "confirmed" if miss["reads"] >= MISS_CONFIRM_READS else None
 
     def _reconcile_every(self, connection: str) -> float:
         """Seconds between checks that this connection's positions are still open. The user's
