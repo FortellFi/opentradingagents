@@ -50,21 +50,20 @@ const conns = () => (S.data && S.data.trading && S.data.trading.connections) || 
 const trading = () => (S.data && S.data.trading) || {};
 const positions = () => (S.data && S.data.trading && S.data.trading.positions) || [];
 const askConfirm = () => {};
+// the shared themed <select> lives in desk-v3.js; the backtest detail uses it for the run
+// picker. A faithful stub so the harness can assert the picker renders as a .tsel listbox.
+const themedSelect = (name, value, opts, aria) => `<div class="tsel" data-tsel="${name}" aria-label="${aria || ""}">`
+  + opts.map(([v, l]) => `<div class="tsel-opt${v === value ? " on" : ""}" data-tselval="${v}">${l}</div>`).join("") + `</div>`;
+// the backtest detail asks desk-v3 for the strategy's running banner; none in these fixtures
+const runningBannerFor = () => "";
 __DESK__
 __DETAIL__
 Object.assign(D, __STATE__);
 S.data = __PAGE__;
 const out = {};
-for (const [name, fn] of [["strip", deskStrip], ["describe", stepDescribe],
-                          ["backtest", stepBacktest], ["paper", stepPaper], ["live", stepLive],
-                          ["feed", deskFeed], ["error", deskErrorHTML]]) {
-  try { out[name] = fn(); } catch (e){ out[name] = "THREW: " + e.message; }
-}
-// step 4's feed is a different feed: real money only, so it is rendered on its own
-const wasStep = D.step;
-D.step = 3;
-try { out.feed_live = deskFeed(); } catch (e){ out.feed_live = "THREW: " + e.message; }
-D.step = wasStep;
+// the classic step renderers (deskStrip/stepDescribe/stepBacktest/stepPaper/stepLive/deskFeed) were
+// removed with the classic view; only the shared desk helpers are rendered here now.
+try { out.error = deskErrorHTML(); } catch (e){ out.error = "THREW: " + e.message; }
 out.paper_symbol = Object.fromEntries((D.stages || []).map(s => [s.strategy, paperSymbol(s)]));
 // the two detail pages, each handed what its endpoint serves rather than fetching it
 for (const [name, set] of [["bt_detail", __BT_DETAIL__], ["paper_detail", __PAPER_DETAIL__]]) {
@@ -118,14 +117,13 @@ def trading_source() -> str:
         decl = balanced(m.start(), *pair)          # "export const NAME = [ ... ]" / "{ ... }"
         out.append(decl.replace("export ", "", 1) + ";")
     # single-line consts (arrow or template literal), taken whole up to their terminating ;
-    for name in ("isEvaluation", "EVAL_TAG", "isLive", "venueOf", "priceFeed", "connBy", "sideOf", "tsMs", "when"):
+    for name in ("isEvaluation", "EVAL_TAG", "isLive", "venueOf", "priceFeed"):
         m = re.search(r"^((?:export )?const %s = .*?;)\s*$" % re.escape(name), src, re.M)
         assert m, f"trading.js no longer exports {name}"
         out.append(m.group(1).replace("export ", "", 1))
     # brace-balanced functions
-    for name in ("exName", "markHTML", "stakesTag", "accountLabel", "paperVsLive", "lastMiss",
-                 "liveStateWord"):
-        m = re.search(r"(?:export )?function %s\(" % re.escape(name), src)
+    for name in ("exName", "markHTML", "stakesTag", "accountLabel"):
+        m = re.search(r"export function %s\(" % re.escape(name), src)
         assert m, f"trading.js no longer exports {name}"
         out.append(balanced(m.start(), "{", "}").replace("export ", "", 1))
     return "\n".join(out)
@@ -223,7 +221,7 @@ def payloads(seeded, monkeypatch):
         "strategy": st, "symbol": sy, "since": 0, "days": 60.0, "timeframe": "1h",
         "bars": 1400, "complete": True, "trades": 41,
         "metrics": {"return_pct": 6.4, "trades": 41, "sharpe": 1.31, "max_drawdown_pct": 4.1},
-        "says": "Running 60 days, 41 trades, up 6.4% on pretend money."})
+        "says": "Running 60 days, 41 trades, up 6.4% on paper."})
     cfg = state.load_config()
     return {
         "stages": deployments.stages(),
@@ -258,83 +256,6 @@ def details(payloads):
                              "data": track}}
 
 
-def test_every_step_renders_from_the_real_payloads(payloads, details, tmp_path):
-    out = render(**payloads, **details, tmp_path=tmp_path)
-    out.pop("paper_symbol")
-    assert out.pop("feed_live") == ""      # nothing is live in the fixture, so step 4 is quiet
-    out.pop("open")
-    # nothing failed here, so the error panel is correctly empty
-    assert out.pop("error") == ""
-    for name, html in out.items():
-        assert not html.startswith("THREW:"), f"step {name}: {html}"
-        assert len(html) > 100, f"step {name} rendered almost nothing"
-
-
-def test_the_feed_is_on_the_desk_whichever_step_is_open(payloads, tmp_path):
-    """What a strategy decided is the thing a user came to look at, so it is not buried in
-    one step. It is one function with the rail, not a second feed."""
-    out = render(**payloads, tmp_path=tmp_path, feed='<div class="frow">LONG BTCUSDT</div>')
-    assert "What just happened" in out["feed"]
-    assert "LONG BTCUSDT" in out["feed"]
-    assert "1 strategy watching" in out["feed"]
-
-
-def test_an_empty_feed_says_when_to_expect_something(payloads, tmp_path):
-    """It used to say a signal appears the moment a candle closes, which reads as one line
-    per candle. Only a change is logged, so a 1-minute strategy can sit quiet for ten
-    minutes and look broken."""
-    out = render(**payloads, tmp_path=tmp_path, feed="")
-    assert "changes its mind" in out["feed"]
-    assert "not that something is wrong" in out["feed"]
-
-
-def test_no_strategies_and_no_signals_means_no_feed_card(payloads, tmp_path):
-    payloads["paper"] = []
-    out = render(**payloads, tmp_path=tmp_path, feed="")
-    assert out["feed"] == ""
-
-
-def test_each_step_says_up_front_whether_money_is_involved(payloads, tmp_path):
-    """The audience constraint: a step opens with one sentence saying what it is and whether
-    money is at stake, before anything else on the panel."""
-    out = render(**payloads, tmp_path=tmp_path)
-    assert "No money is involved" in out["describe"]
-    assert "no money is involved" in out["backtest"]
-    assert "pretend money" in out["paper"]
-    assert "Real money" in out["live"]
-
-
-def test_the_verdict_and_its_reason_reach_the_row(payloads, tmp_path):
-    out = render(**payloads, tmp_path=tmp_path)
-    bt = out["backtest"]
-    assert "passed" in bt
-    assert "a-real-one" in bt
-    assert "+$3,120" in bt          # the latest try, not the first, in money and signed
-    assert "6.8%" in bt and "worst drop" in bt
-
-
-def test_a_failing_run_names_the_rule_it_missed_in_the_users_numbers(payloads, tmp_path):
-    """Step 2 has to say why, in the user's own numbers, not just show a red tag."""
-    payloads["runs"]["runs"] = [payloads["runs"]["runs"][0]]        # only the failing try
-    payloads["stages"][0]["latest_run"] = payloads["runs"]["runs"][0]
-    out = render(**payloads, tmp_path=tmp_path)
-    assert "failed" in out["backtest"]
-    assert "deeper than your 15.0% limit" in out["backtest"]
-
-
-def test_a_row_says_which_market_it_was_tested_on_and_whether_costs_were_on(payloads, tmp_path):
-    """An idea lists several markets and a run tests one. "Passed" next to "trades BTCUSDT,
-    ETHUSDT" reads as passing on both. And a number tested without fees has to say so where
-    the number is, not in a footer that cannot know."""
-    payloads["stages"][0]["markets"] = ["ETHUSDT", "BTCUSDT"]
-    bt = render(**payloads, tmp_path=tmp_path)["backtest"]
-    assert "tested on BTCUSDT" in bt
-    assert "no fees or slippage" in bt
-    payloads["stages"][0]["latest_run"]["costs"] = {"fee_bps": 3.5, "slippage_bps": 2}
-    bt = render(**payloads, tmp_path=tmp_path)["backtest"]
-    assert "fees 3.5 bps + slippage 2 bps" in bt
-
-
 def test_try_it_on_paper_sends_the_market_that_passed(payloads, tmp_path):
     """Not the first market the idea happens to list: that one may never have been tested."""
     row = payloads["stages"][0]
@@ -344,247 +265,11 @@ def test_try_it_on_paper_sends_the_market_that_passed(payloads, tmp_path):
     assert render(**payloads, tmp_path=tmp_path)["paper_symbol"][row["strategy"]] == "ETHUSDT"
 
 
-def test_every_reason_a_run_failed_is_on_the_row(payloads, tmp_path):
-    """Each number carries its own rule's reason, so all of them are reachable -- not one in
-    a sentence with the rest folded into "(and 2 more)"."""
-    run = payloads["stages"][0]["latest_run"]
-    run.update(verdict="fail",
-               missed=["sharpe_min", "trades_min", "profit_factor_min"],
-               says=["Steadiness 0.3 is below the 1.0 you asked for.",
-                     "Only 49 trades, and you asked for at least 80.",
-                     "Wins outweigh losses by 0.8x, under the 1.2x you asked for."])
-    bt = render(**payloads, tmp_path=tmp_path)["backtest"]
-    for reason in run["says"]:
-        assert reason.replace('"', "&quot;") in bt, reason
-    assert bt.count("btstat miss") == 3          # and only the three that actually missed
-
-
-def test_a_losing_return_keeps_its_minus_sign(payloads, tmp_path):
-    """The old row said "lost 3.5%" in words; a bare $350 under "return" reads as a gain."""
-    payloads["stages"][0]["latest_run"]["metrics"]["net_pnl"] = -350.0
-    bt = render(**payloads, tmp_path=tmp_path)["backtest"]
-    assert "$350" in bt and "+$350" not in bt
-
-
-def test_a_passing_number_is_not_marked_as_a_miss(payloads, tmp_path):
-    bt = render(**payloads, tmp_path=tmp_path)["backtest"]
-    assert "btstat miss" not in bt
-
-
-def test_open_a_strategy_lands_on_its_row_on_the_desk(payloads, tmp_path):
-    """The feed's "Open <strategy> ->" set the view to "active", a page Desk 2 removed, so
-    every view was hidden and the user got a blank page. It now opens the step the strategy
-    is on, with the row marked."""
-    out = render(**payloads, tmp_path=tmp_path)
-    assert out["open"]["a-real-one:BTCUSDT"] == [2, "desk", "BTCUSDT"]       # on paper
-    assert out["open"]["never-tested:BTCUSDT"] == [1, "desk", "BTCUSDT"]     # its backtest row
-    assert 'data-row="a-real-one|BTCUSDT"' in out["paper"]
-    # clicked before the Desk has loaded: the step waits for the data instead of guessing
-    payloads["paper"], payloads["deps"] = None, None
-    out = render(**payloads, tmp_path=tmp_path)
-    assert out["open"]["never-tested:BTCUSDT"][0] == 0        # unchanged, not "step 2"
-    assert 'data-row="a-real-one"' in out["backtest"]
-
-
-def test_the_four_pass_rules_are_editable_with_the_jargon_underneath(payloads, tmp_path):
-    out = render(**payloads, tmp_path=tmp_path)
-    bt = out["backtest"]
-    for plain, jargon in (("Steadiness", "Sharpe ratio"), ("Worst drop", "max drawdown"),
-                          ("Trades tested", "trade count"), ("Wins outweigh losses", "profit factor")):
-        assert plain in bt, plain
-        assert jargon in bt, jargon           # a quiet sub-label, never the headline
-    assert 'data-rule="sharpe_min"' in bt     # editable, not a readout
-
-
-def test_compare_two_tries_leads_with_what_changed(payloads, tmp_path):
-    """For this audience the diff is the product; the numbers are decoration without it."""
-    bt = render(**payloads, tmp_path=tmp_path)["backtest"]
-    assert "What Claude changed" in bt
-    assert "Volume filter added" in bt
-    assert "Take profit moved from 1.5R to 2R" in bt
-
-
-def test_paper_says_how_long_and_whether_it_is_ready(payloads, tmp_path):
-    payloads["paper"][0]["metrics"]["net_pnl"] = 640.0
-    p = render(**payloads, tmp_path=tmp_path)["paper"]
-    assert "60 days" in p
-    assert "+$640" in p and ">41<" in p
-    assert "Ready for real money" in p or "Not yet" in p
-
-
-def test_a_paper_row_says_what_the_strategy_is_doing_right_now(payloads, tmp_path):
-    """A strategy can hold a position inherited from the history it was handed, so the feed
-    is empty and the track says 0 trades while it is in fact short. The row has to say so,
-    or three true statements read as "nothing is running"."""
-    t = payloads["paper"][0]
-    payloads["state"]["active"] = [{"strategy": t["strategy"], "symbol": t["symbol"],
-                                    "state": "In SHORT", "price": 46816.91}]
-    p = render(**payloads, tmp_path=tmp_path)["paper"]
-    assert "In SHORT" in p
-    assert "46,816.91" in p
-
-
-def test_a_waiting_strategy_is_not_dressed_up_as_a_position(payloads, tmp_path):
-    t = payloads["paper"][0]
-    payloads["state"]["active"] = [{"strategy": t["strategy"], "symbol": t["symbol"],
-                                    "state": "Waiting", "price": 1.0}]
-    p = render(**payloads, tmp_path=tmp_path)["paper"]
-    assert "Waiting" in p
-    assert '<i class="on">' not in p
-
-
-def test_a_paper_row_says_what_it_has_done_and_when(payloads, tmp_path):
-    """"0 trades" and nothing else cannot be told apart from "not running"."""
-    t = payloads["paper"][0]
-    t["trades"] = 7
-    t["last_trade"] = {"side": "short", "exit_ts": int(time.time() * 1000) - 12 * 60_000,
-                       "exit_reason": "target", "pnl": 4.37, "pnl_pct": 0.47, "r": 0.28}
-    p = render(**payloads, tmp_path=tmp_path)["paper"]
-    assert ">7<" in p                                  # the count, under its own label
-    assert "12 minutes ago" in p                       # and when the last one closed
-    assert "target" in p and "short" in p
-
-
-def test_a_paper_row_with_no_closed_trade_says_so_plainly(payloads, tmp_path):
-    payloads["paper"][0]["trades"] = 0
-    payloads["paper"][0]["last_trade"] = None
-    p = render(**payloads, tmp_path=tmp_path)["paper"]
-    assert "Nothing has closed yet" in p
-
-
-def test_the_gates_to_step_four_show_what_you_have_not_only_what_is_missing(payloads, tmp_path):
-    """"Needs 30 more days and 20 more trades" never says how far along you are."""
-    payloads["paper"][0]["readiness"] = {"ready": False, "says": "Not yet - needs 1 more day.",
-                                         "days": 29, "days_need": 30,
-                                         "trades": 14, "trades_need": 20}
-    p = render(**payloads, tmp_path=tmp_path)["paper"]
-    assert "14 / 20 trades" in p
-    assert "29 / 30 days" in p
-
-
-def test_an_open_position_shows_its_entry_and_where_it_stands(payloads, tmp_path):
-    t = payloads["paper"][0]
-    payloads["state"]["active"] = [{
-        "strategy": t["strategy"], "symbol": t["symbol"], "state": "In SHORT", "price": 46724.86,
-        "open_trade": {"side": "short", "entry": 46853.06, "unrealized_pct": 0.27,
-                       "entry_ts": 1796984340000}}]
-    p = render(**payloads, tmp_path=tmp_path)["paper"]
-    assert "SHORT" in p and "holding" in p
-    assert "46,853.06" in p
-    assert "+0.27%" in p
-
-
-def test_a_live_strategy_keeps_its_paper_row_as_the_control(payloads, tmp_path):
-    """The mock drops live strategies from step 3, which contradicts the model. Paper is the
-    control for the live result, so it stays listed and says where else it runs."""
-    payloads["paper"][0]["also_live_on"] = ["demo"]
-    out = render(**payloads, tmp_path=tmp_path)
-    assert "also live on demo" in out["paper"]
-    assert "Live · paper continues" in out["paper"]
-
-
 def taken_live(payloads, venue="demo", approval="ask"):
     """Step 4 lists only what the user took live, so a test about it has to put it there."""
     payloads["deps"][0]["live"] = [{"venue": venue, "approval": approval}]
     payloads["deps"][0]["trading_on"] = [venue] if approval != "off" else []
     return payloads
-
-
-def test_live_is_empty_until_you_take_something_live(payloads, tmp_path):
-    """Every paper deployment used to be listed here, under "Real money", each with its own
-    "Switch on an exchange to start" - three strategies looking one click from real money
-    when the user had only ever pressed "Try it on paper"."""
-    live = render(**payloads, tmp_path=tmp_path)["live"]
-    assert "Nothing is trading yet" in live
-    assert payloads["deps"][0]["strategy"] not in live
-    assert "Stop everything" not in live
-
-
-def test_live_lists_a_strategy_once_it_is_taken_live(payloads, tmp_path):
-    live = render(**taken_live(payloads), tmp_path=tmp_path)["live"]
-    assert payloads["deps"][0]["strategy"] in live
-
-
-def test_live_has_one_switch_per_connected_exchange(payloads, tmp_path):
-    """Step 4 is one block per strategy×market, a child row per exchange, each with its own
-    Off / Ask / Auto segmented switch and the price feed it reads."""
-    live = render(**taken_live(payloads), tmp_path=tmp_path)["live"]
-    assert 'role="radiogroup"' in live and live.count("segb") >= 3   # Off / Ask / Auto
-    assert "demo" in live
-    assert "prices from" in live
-    assert "of 1 exchange" in live                                   # the "On N of M" summary
-    assert "Stop everything" in live
-
-
-def test_step4_shows_one_block_per_strategy_with_a_row_per_exchange(payloads, tmp_path):
-    """The multi-exchange step 4: one block per strategy×market, a child row per connection,
-    each with its own stakes, price feed, live state and Off/Ask/Auto switch, and a summary
-    of how many of the entry's exchanges are switched on."""
-    d = payloads["deps"][0]
-    d["live"] = [{"venue": "Eval 100", "approval": "auto"},
-                 {"venue": "HL test", "approval": "ask"},
-                 {"venue": "Phoenix", "approval": "off"}]
-    d["trading_on"] = ["Eval 100", "HL test"]            # 2 of 3 switched on
-    tr = payloads["state"]["trading"]
-    tr["connections"] = [
-        {"name": "Eval 100", "kind": "fortell", "exchange": None, "testnet": False,
-         "capital_usd": 100, "account_id": "9XYV", "baseline_equity": 100, "leverage": 1},
-        {"name": "HL test", "kind": "ccxt", "exchange": "hyperliquid", "testnet": True, "leverage": 1},
-        {"name": "Phoenix", "kind": "phoenix", "exchange": "phoenix", "testnet": False, "leverage": 1},
-        {"name": "Binance demo", "kind": "ccxt", "exchange": "binanceusdm", "testnet": True, "leverage": 1},
-    ]
-    tr["positions"] = [{"connection": "Eval 100", "symbol": d["symbol"],
-                        "strategy": d["strategy"], "side": "long"}]
-    live = render(**payloads, tmp_path=tmp_path)["live"]
-    # the summary and one block
-    assert "On 2" in live and "of 3 exchange" in live
-    # the three stakes, each from the shared helper and never "Real money" for the evaluation
-    assert "Evaluation" in live and "Paper" in live and "Real money" in live
-    # the price feed each row reads
-    assert "prices from Fortell" in live
-    assert "prices from Hyperliquid" in live
-    assert "prices from Phoenix" in live
-    # the account label built from saved fields, no venue call
-    assert "Eval $100 · #9XYV" in live
-    # live state and the selected mode per row
-    assert "In a trade · long" in live
-    assert "segb sel auto" in live                       # the evaluation is on Auto
-    # a connection not yet on the entry can be added
-    assert "+ Trade it on another exchange" in live
-    assert "Binance demo" in live
-    # each strategy's name opens its own strategy page, the market carried along
-    assert ('class="mxopen" href="#strategy/' + d["strategy"] + "/" + d["symbol"]) in live
-
-
-def test_live_says_the_stop_is_at_the_exchange(payloads, tmp_path):
-    """Stronger reassurance than anything else on the page, and it was not on screen before."""
-    live = render(**taken_live(payloads), tmp_path=tmp_path)["live"]
-    assert "stop sits at the exchange" in live
-    assert "Only you can switch these on" in live
-
-
-def test_without_a_floor_the_toggles_are_disabled_and_say_why(payloads, tmp_path):
-    payloads["state"]["trading"]["limits"]["max_total_loss_usd"] = None
-    live = render(**taken_live(payloads), tmp_path=tmp_path)["live"]
-    assert "until you set a floor" in live
-    assert "disabled" in live
-
-
-def test_the_strip_counts_what_is_at_each_step(payloads, tmp_path):
-    strip = render(**payloads, tmp_path=tmp_path)["strip"]
-    assert 'data-step="0"' in strip and 'data-step="3"' in strip
-    assert "Describe" in strip and "Backtest" in strip and "Paper" in strip and "Live" in strip
-
-
-def test_empty_steps_teach_instead_of_going_blank(payloads, tmp_path):
-    for k in ("stages", "runs", "paper", "deps"):
-        payloads[k] = {"runs": [], "rules": {"sharpe_min": 1.0, "max_drawdown_pct": 15.0,
-                                             "trades_min": 80, "profit_factor_min": 1.2},
-                       "rules_chosen_by_you": False} if k == "runs" else []
-    out = render(**payloads, tmp_path=tmp_path)
-    assert "Describe an idea in step 1" in out["backtest"]
-    assert 'press "Try it on paper"' in out["paper"]
-    assert "Nothing is trading yet" in out["live"]
 
 
 # ----------------------------------------------------------------- the Library
@@ -594,6 +279,7 @@ const document = {querySelector: () => null};   // util's $ is real; there is ju
 __UTILSRC__
 const scrollTo = () => {};
 const getJSON = async () => ({});
+const D = {stages: []};          // the Desk's strategy list; the library header reads its totals
 __LIB__
 Object.assign(L, __STATE__);
 const out = {grid: null, detail: null};
@@ -679,7 +365,7 @@ def test_the_library_never_calls_these_strategies(lib_payloads, tmp_path):
     that cannot be backtested."""
     out = render_library(lib_payloads["state"], lib_payloads["item"], tmp_path)
     assert "None is tradeable on its own" in out["grid"]      # in the tab's hover term
-    assert "ready-made tools Claude can wire into a strategy" in out["grid"]
+    assert "ready-made tools your agent can wire into a strategy" in out["grid"]
     assert 'class="tipterm"' in out["grid"] and "libintro" not in out["grid"]
 
 
@@ -694,7 +380,7 @@ def test_an_item_says_what_to_ask_claude_for(lib_payloads, tmp_path):
     """The Library cannot build anything itself; the one useful action is the sentence to
     say in the chat."""
     out = render_library(lib_payloads["state"], lib_payloads["item"], tmp_path)
-    assert "Ask Claude for it in the chat" in out["detail"]
+    assert "Ask your agent for it in the chat" in out["detail"]
     assert "Build me a strategy that uses Value Area" in out["detail"]
     assert "data-libask=" in out["detail"]
 
@@ -765,7 +451,7 @@ def test_an_empty_search_teaches_instead_of_going_blank(lib_payloads, tmp_path):
              "data": {"kind": "indicators", "total": 0, "offset": 0, "items": []}}
     out = render_library(state, lib_payloads["item"], tmp_path)
     assert "Nothing matches" in out["grid"]
-    assert "or just ask Claude" in out["grid"]
+    assert "or just ask your agent" in out["grid"]
 
 
 def test_the_tail_is_reachable_without_showing_all_of_it(lib_payloads, tmp_path):
@@ -954,12 +640,13 @@ def test_every_view_survives_a_reload(tmp_path):
     rows = json.loads(r.stdout)
     for view, written, got, step in rows:
         if view == "detail/bt":
-            assert written == "#desk/1/bt/a-real-one/3", written
-            assert got == "bt/a-real-one/3" and step == 1
+            # the classic step number is gone from the address; the detail still round-trips
+            assert written == "#desk/bt/a-real-one/3", written
+            assert got == "bt/a-real-one/3"
             continue
         if view == "detail/paper":
-            assert written == "#desk/2/paper/a-real-one/BTCUSDT", written
-            assert got == "paper/a-real-one/BTCUSDT" and step == 2
+            assert written == "#desk/paper/a-real-one/BTCUSDT", written
+            assert got == "paper/a-real-one/BTCUSDT"
             continue
         if view.startswith("library/"):
             # the router knew two library kinds while the address bar wrote three, so the
@@ -967,95 +654,9 @@ def test_every_view_survives_a_reload(tmp_path):
             assert "library/" + str(step) == view, f"{view} wrote {written}, came back {step}"
             continue
         assert got == view, f"{view} wrote {written} and came back as {got}"
-    # and the Desk remembers which step was open
+    # the Desk has no step view any more, so it writes a plain #desk and returns there
     desk = next(x for x in rows if x[0] == "desk")
-    assert desk[1] == "#desk/2" and desk[3] == 2
-
-
-def test_compare_draws_both_curves_on_one_axis(payloads, tmp_path):
-    """Same window, same start, so the only difference is the rules beside them. Two numbers
-    without their curves is a table, not a comparison."""
-    for i, r in enumerate(payloads["runs"]["runs"]):
-        r["equity_curve"] = [[j * 1000, 10000 + j * (10 + i * 5)] for j in range(60)]
-    bt = render(**payloads, tmp_path=tmp_path)["backtest"]
-    assert "<svg class=\"chart\"" in bt
-    assert bt.count("<path d=\"M") >= 2          # one line per try
-    assert "swatch" in bt                        # and a way to tell them apart
-
-
-def test_runs_without_a_curve_say_so_rather_than_drawing_nothing(payloads, tmp_path):
-    bt = render(**payloads, tmp_path=tmp_path)["backtest"]
-    assert "before curves were kept" in bt
-
-
-def test_an_empty_desk_leads_with_the_hero(payloads, tmp_path):
-    """An empty desk is the one moment the product has to explain itself, so it is the
-    biggest thing on the page."""
-    payloads["stages"] = [{"strategy": "x", "stage": "describe", "built": False, "runs": 0,
-                           "latest_run": None, "markets": [], "timeframe": "1h"}]
-    out = render(**payloads, tmp_path=tmp_path)
-    assert "Let's find your first strategy" in out["describe"]
-    assert "before any money is involved" in out["describe"]
-    assert "class=\"prompt\"" in out["describe"]
-    assert "locked" in out["strip"]              # later steps are visibly not reachable yet
-
-
-def test_a_desk_with_strategies_drops_the_hero_for_a_header(payloads, tmp_path):
-    out = render(**payloads, tmp_path=tmp_path)
-    assert "Let's find your first strategy" not in out["describe"]
-    assert "locked" not in out["strip"]
-
-
-def test_describe_is_the_two_column_layout_the_design_has(payloads, tmp_path):
-    """Ideas to start from IS the thumbnail teaser, with Claude's status beside it -- not
-    three cards stacked, and not a list of rows."""
-    d = render(**payloads, tmp_path=tmp_path)["describe"]
-    # the card headings, not the word anywhere: "Claude" is in the lead sentence too
-    assert d.index("<h2>Ideas to start from</h2>") < d.index("<h2>Claude</h2>")
-    assert 'class="g2"' in d
-    assert "See the whole library" in d
-    assert "Waiting for you in the chat" in d
-
-
-def test_the_claude_panel_shows_what_claude_did_recently(payloads, tmp_path):
-    """Step 1's Claude panel is a feed of what Claude actually did, read from the trade
-    journal (source "claude"), newest first and in plain words - not a static placeholder
-    with a decorative orb."""
-    now = int(time.time())
-    payloads["state"]["trading"]["journal"] = [
-        {"at": now - 120, "event": "trade_settings", "source": "claude", "mode": "auto",
-         "strategy": "gap-fade", "symbol": "WLD"},
-        {"at": now - 600, "event": "trade_settings", "source": "claude", "mode": "off",
-         "strategy": "gap-fade", "symbol": "CRV"},
-        {"at": now - 900, "event": "limits_set", "source": "claude",
-         "changed": {"max_total_loss_usd": 6}},
-        {"at": now - 1200, "event": "kill_switch", "source": "claude", "on": True},
-        {"at": now - 1500, "event": "trade_settings", "source": "dashboard", "mode": "auto",
-         "symbol": "ZRXUSDT"},     # the user did this one in the dashboard, not Claude
-    ]
-    d = render(**payloads, tmp_path=tmp_path)["describe"]
-    assert "Switched WLD to auto" in d
-    assert "Stopped watching CRV" in d
-    assert "Set the loss floor to $6" in d
-    assert "Turned the kill switch on" in d
-    assert "cwait-orb" not in d                 # the decorative orb is gone
-    assert "ZRXUSDT" not in d                   # a dashboard action is not Claude's
-
-
-def test_the_claude_panel_waits_quietly_when_claude_has_done_nothing(payloads, tmp_path):
-    payloads["state"]["trading"]["journal"] = []
-    d = render(**payloads, tmp_path=tmp_path)["describe"]
-    assert "Waiting for you in the chat" in d
-    assert "what it changes shows up here" in d
-    assert "sees on its next" in d               # the kept point: Claude reads the page's state
-    assert "cwait-orb" not in d
-
-
-def test_describe_opens_with_the_three_cards_then_the_grid(payloads, tmp_path):
-    d = render(**payloads, tmp_path=tmp_path)["describe"]
-    assert d.index("steps3") < d.index('class="g2"')
-    for heading in ("You say it", "Claude writes and tests it", "Then it runs on pretend money"):
-        assert heading in d
+    assert desk[1] == "#desk" and desk[2] == "desk"
 
 
 def test_the_nav_is_the_four_the_design_has():
@@ -1067,7 +668,8 @@ def test_the_nav_is_the_four_the_design_has():
     the kill switch and approvals ride the bar on every screen."""
     html = PAGE.read_text() + "".join(f.read_text() for f in sorted(STATIC.glob("*.js")))
     views = sorted(set(re.findall(r'data-view="([a-z]+)"', html)))
-    assert views == ["connections", "desk", "library", "profile"]
+    # item 3: Overview and Desk are two rail pages (Overview first), replacing the single Desk item
+    assert views == ["connections", "desk", "library", "overview", "positions", "profile"]
     assert 'id="v-active"' not in html and 'id="v-ideas"' not in html
     assert "paintWatch" not in html and "paintIdeas" not in html
 
@@ -1156,23 +758,6 @@ def test_a_repo_card_says_what_it_is_and_why_it_is_here(lib_payloads, tmp_path):
     assert "Repos" in grid                             # the fourth segment
 
 
-def test_a_desk_that_has_not_loaded_does_not_claim_to_be_empty(payloads, tmp_path):
-    """D.stages is null until the first load lands, which is "not known yet", not "nothing
-    here". Treating the two the same showed the empty-desk hero and locked steps 2 to 4 for
-    as long as the endpoints took -- on a cold start, long enough to read as "my strategies
-    are gone"."""
-    out = render(**{**payloads, "stages": None}, tmp_path=tmp_path, teaser="unloaded")
-    assert "Let's find your first strategy" not in out["describe"]
-    assert "locked" not in out["strip"]
-    assert "Loading the library" in out["describe"]       # honest about what it is doing
-
-
-def test_a_desk_that_has_loaded_and_is_empty_still_leads_with_the_hero(payloads, tmp_path):
-    out = render(**{**payloads, "stages": []}, tmp_path=tmp_path, teaser="unloaded")
-    assert "Let's find your first strategy" in out["describe"]
-    assert "locked" in out["strip"]
-
-
 def test_a_desk_that_could_not_be_read_says_so(payloads, tmp_path):
     """Otherwise a server that stopped answering looks exactly like a desk with nothing on
     it, and the user is told to describe their first strategy."""
@@ -1184,28 +769,19 @@ def test_a_desk_that_could_not_be_read_says_so(payloads, tmp_path):
 
 # ── the detail pages: a row, opened ──────────────────────────────────────────────────
 
-def test_a_row_is_a_door_to_its_detail_page(payloads, tmp_path):
-    """Clicking a strategy used to do nothing at all, which is the whole reason these pages
-    exist. Both steps open the same way."""
-    out = render(**payloads, tmp_path=tmp_path)
-    assert 'data-detopen="bt|a-real-one"' in out["backtest"]
-    assert 'data-detopen="paper|a-real-one|BTCUSDT"' in out["paper"]
-    assert "rowopen" in out["backtest"] and "rowopen" in out["paper"]
-    # in step 3 the row opens the paper track but the name opens the strategy's own page,
-    # carrying the market; the whole row still opens the paper screen
-    assert 'class="rowopen stratlink" href="#strategy/a-real-one/BTCUSDT"' in out["paper"]
-
 
 def test_the_backtest_detail_shows_what_the_row_cannot(payloads, details, tmp_path):
     bt = render(**payloads, **details, tmp_path=tmp_path)["bt_detail"]
     assert not bt.startswith("THREW:"), bt
-    assert "Step 2 · Backtest" in bt                     # the way back
-    assert "Did it pass your rules?" in bt               # the verdict, rule by rule
-    assert "On the months it never saw" in bt            # out of sample
-    assert "How the trades went" in bt                   # the spread of wins and losses
-    assert "Every trade" in bt and "<table>" in bt
-    assert '<svg class="chart"' in bt                    # the equity curve
-    assert "Tested on" in bt and "Costs charged" in bt
+    assert ">Desk<" in bt                                 # the way back to the Desk
+    assert "Worth running" in bt or "Not worth running yet" in bt   # the verdict line
+    assert "Steadiness (Sharpe)" in bt and "Max drawdown" in bt and "Win rate" in bt  # the tiles
+    assert "Equity curve" in bt and '<svg class="chart"' in bt      # the curve with the untuned band
+    assert "Tuned vs untuned" in bt                       # the out-of-sample split
+    assert "How trades closed" in bt and "Trade list" in bt         # closed-by breakdown + every trade
+    assert "Costs on" in bt or "costs off" in bt          # the honesty chip
+    assert "Pass / fail rules" in bt
+    assert "Markets compared" in bt and "btv-mksh" in bt   # the Sharpe column is its own, not merged
 
 
 def test_the_backtest_detail_judges_a_run_by_the_rules_it_was_judged_on(payloads, details, tmp_path):
@@ -1216,7 +792,7 @@ def test_the_backtest_detail_judges_a_run_by_the_rules_it_was_judged_on(payloads
     payloads["runs"]["rules"] = {"sharpe_min": 0.1, "max_drawdown_pct": 99.0,
                                  "trades_min": 1, "profit_factor_min": 0.1}
     bt = render(**payloads, **details, tmp_path=tmp_path)["bt_detail"]
-    assert "at least 2.5" in bt and "no more than 4" in bt
+    assert "want ≥ 2.5" in bt and "limit 4%" in bt   # the run record's own thresholds
 
 
 def test_a_run_made_before_trades_were_kept_says_so(payloads, details, tmp_path):
@@ -1234,12 +810,13 @@ def test_the_paper_detail_reads_paper_against_the_backtest(payloads, details, tm
     rather than a footnote."""
     p = render(**payloads, **details, tmp_path=tmp_path)["paper_detail"]
     assert not p.startswith("THREW:"), p
-    assert "Step 3 · Paper" in p                         # the way back
+    assert ">Desk<" in p                                  # the way back to the Desk
     assert "Paper against the backtest" in p
+    assert "Is it behaving like the backtest?" in p          # the paper-v2 headline card
     assert "Holding right now" in p and "Last closed trade" in p
-    assert "Ready for real money?" in p
+    assert "Ready to trade?" in p                            # the ready-to-trade checklist
     assert "Where it came from" in p                     # and the run it is a forward test of
-    assert "Every trade on paper" in p and "<table>" in p
+    assert "Simulated fills" in p and "<table>" in p     # the fills list, costs applied
 
 
 def test_the_paper_detail_waits_rather_than_inventing_numbers(payloads, details, tmp_path):
@@ -1263,22 +840,6 @@ def test_a_paper_track_longer_than_the_price_history_says_where_it_starts(payloa
     p = render(**payloads, **details, tmp_path=tmp_path)["paper_detail"]
     assert "part of the run" in p
     assert "no price history on hand" in p
-
-
-def test_step_four_shows_no_feed_while_nothing_trades_real_money(payloads, tmp_path):
-    """Paper lines under "Real money, your say-so" read as money moving, which is the one
-    mistake this page must never make. Three strategies on paper and nothing live is a step
-    with nothing to report."""
-    out = render(**payloads, tmp_path=tmp_path)
-    assert out["feed"] != ""                     # the other steps still have their feed
-    assert out["feed_live"] == ""
-
-
-def test_step_four_reports_only_what_real_money_did(payloads, tmp_path):
-    out = render(**taken_live(payloads), tmp_path=tmp_path, feed='<div class="frow">LONG</div>')
-    assert "trading live" in out["feed_live"]
-    assert "watching on paper" not in out["feed_live"]
-    assert "watching on paper" in out["feed"]    # and step 3's wording is untouched
 
 
 # ------------------------------------------------- a strategy that is not ready asks first
@@ -1442,7 +1003,7 @@ def test_the_strategy_page_renders_without_a_backtest(payloads, strategy_factory
     html = render_strategy(info, [], [], payloads["state"], tmp_path)
     assert "Could not read it" not in html and "THREW" not in html
     assert "No backtest saved in the dashboard yet" in html
-    assert "Ask Claude to backtest it" in html
+    assert "Ask your agent to backtest it" in html
     assert "Breakout" in html                                # the kind, from its tags
 
 
@@ -1476,114 +1037,53 @@ def test_a_highlighted_market_is_marked(strat_info, payloads, tmp_path):
     assert html.count('class="wrunrow hl"') == 1              # only that one
 
 
-def test_every_step_and_detail_title_links_to_the_strategy_page(payloads, details, tmp_path):
-    """The whole point: a strategy's name opens its own page everywhere it appears."""
-    out = render(**payloads, **details, tmp_path=tmp_path)
-    assert 'class="rowopen stratlink" href="#strategy/a-real-one"' in out["backtest"]   # step 2
-    assert 'href="#strategy/a-real-one/BTCUSDT"' in out["paper"]                         # step 3
-    assert 'href="#strategy/a-real-one' in out["bt_detail"]                              # run page title
-    assert 'href="#strategy/a-real-one/BTCUSDT"' in out["paper_detail"]                  # paper title
+def test_the_run_picker_is_the_themed_select_not_a_native_one(payloads, details, tmp_path):
+    """The backtest detail run picker uses the shared themed .tsel listbox (routed via det.try),
+    not a bare native <select>, so it matches the rest of Desk v3."""
+    bt = render(**payloads, **details, tmp_path=tmp_path)["bt_detail"]
+    assert '<select' not in bt                       # no native picker
+    assert 'data-tsel="det.try"' in bt               # the themed one, wired to the det.try route
 
 
-# ---- paper and the exchange, said apart when they disagree (issue #55) ----
-
-def _paper_long_live_nothing(payloads, journal):
-    """Paper took a long; on the Fortell evaluation (Auto) nothing is open."""
-    d = payloads["deps"][0]
-    d["live"] = [{"venue": "Eval 100", "approval": "auto"}]
-    d["trading_on"] = ["Eval 100"]
-    tr = payloads["state"]["trading"]
-    tr["connections"] = [{"name": "Eval 100", "kind": "fortell", "exchange": None, "testnet": False,
-                          "capital_usd": 100, "account_id": "9XYV", "baseline_equity": 100, "leverage": 1}]
-    tr["positions"] = []
-    tr["journal"] = journal
-    payloads["state"]["active"] = [{
-        "strategy": d["strategy"], "symbol": d["symbol"], "state": "In LONG", "price": 101.0,
-        "open_trade": {"side": "long", "entry": 100.0, "entry_ts": int(time.time() - 3600) * 1000},
-        "connections": [{"connection": "Eval 100", "mode": "auto"}]}]
-    return d
+def test_costs_name_the_price_source_venue(payloads, details, tmp_path):
+    """Costs are charged from the price-source venue (the candles' venue), not a live trading
+    venue. The backtest detail names that source and the hover says so plainly."""
+    details["bt_detail"]["data"]["data_source"] = "Binance"
+    details["bt_detail"]["data"]["costs"] = {"fee_bps": 4, "slippage_bps": 2}
+    bt = render(**payloads, **details, tmp_path=tmp_path)["bt_detail"]
+    assert "Binance price source" in bt
+    assert "charged from the price source" in bt          # the clarity hover
+    assert "sets its own fees" in bt                      # the live-venue line
 
 
-def _today_at(h, m):
-    t = time.localtime()
-    return int(time.mktime((t.tm_year, t.tm_mon, t.tm_mday, h, m, 0, 0, 0, -1)))
+def test_the_equity_chart_has_a_hover_crosshair(payloads, details, tmp_path):
+    """The equity chart carries its points and a crosshair group so a hover (or arrow keys) can
+    read out the date, equity and change from the start."""
+    bt = render(**payloads, **details, tmp_path=tmp_path)["bt_detail"]
+    assert 'class="chartwrap"' in bt and "data-pts=" in bt
+    assert 'class="cx"' in bt and 'class="cx-tip"' in bt
+    assert 'tabindex="0"' in bt                              # focusable for keyboard stepping
 
 
-def test_a_failed_live_entry_is_not_shown_as_in_a_long(payloads, tmp_path):
-    """Issue #55 (5): the live entry failed (Fortell did not answer in time), the paper run took
-    the trade, and the card still read "In LONG" as if Fortell held it."""
-    d = _paper_long_live_nothing(payloads, [])
-    payloads["state"]["trading"]["journal"] = [
-        {"at": _today_at(14, 0), "event": "failed", "strategy": "another", "symbol": "ETHUSDT",
-         "connection": "Eval 100", "error": "another market's failure says nothing about this one"},
-        {"at": _today_at(13, 0), "event": "failed", "strategy": d["strategy"], "symbol": d["symbol"],
-         "connection": "Eval 100", "error": "Fortell POST /perps/open failed: timed out"}]
-    out = render(**payloads, tmp_path=tmp_path)
-    said = "Paper: in a long · Fortell: nothing open (entry failed 13:00)"
-    assert said in out["live"]                     # step 4, the exchange's own row
-    assert said in out["paper"]                    # step 3, under the paper row
-    assert "In a trade" not in out["live"]
+def test_run_picker_counts_every_fetched_run(payloads, details, tmp_path):
+    """The picker and the page content come from one list: the runs fetched with the detail. With
+    three runs on record the picker shows "of 3", never a stale count from the Desk's startup load."""
+    d = details["bt_detail"]["data"]
+    d["_runs"] = [{**d, "n": 1, "verdict": "pass"}, {**d, "n": 2, "verdict": "pass"}, {**d, "n": 3, "verdict": "fail"}]
+    details["bt_detail"]["n"] = 3
+    d["n"] = 3
+    bt = render(**payloads, **details, tmp_path=tmp_path)["bt_detail"]
+    assert "of 3" in bt                                   # all three runs in the picker
+    assert "data-tsel=\"det.try\"" in bt                  # the themed picker
 
 
-def test_a_refused_or_skipped_entry_says_which(payloads, tmp_path):
-    d = _paper_long_live_nothing(payloads, [])
-    payloads["state"]["trading"]["journal"] = [
-        {"at": _today_at(9, 5), "event": "rejected", "strategy": d["strategy"], "symbol": d["symbol"],
-         "connection": "Eval 100", "reasons": ["over the daily loss limit"]}]
-    assert "Fortell: nothing open (entry refused by your limits 09:05)" in render(**payloads, tmp_path=tmp_path)["live"]
-
-
-def test_a_close_after_the_miss_is_what_the_row_reports(payloads, tmp_path):
-    """The newest word wins: an exchange close after the failure explains the empty row."""
-    d = _paper_long_live_nothing(payloads, [])
-    payloads["state"]["trading"]["journal"] = [
-        {"at": _today_at(20, 29), "event": "closed", "strategy": d["strategy"], "symbol": d["symbol"],
-         "connection": "Eval 100", "reason": "stop-loss hit at the exchange"},
-        {"at": _today_at(13, 0), "event": "failed", "strategy": d["strategy"], "symbol": d["symbol"],
-         "connection": "Eval 100", "error": "timed out"}]
-    assert "Fortell: nothing open (closed 20:29)" in render(**payloads, tmp_path=tmp_path)["live"]
-
-
-def test_when_paper_and_the_exchange_agree_nothing_extra_is_said(payloads, tmp_path):
-    d = _paper_long_live_nothing(payloads, [])
-    payloads["state"]["trading"]["positions"] = [{"connection": "Eval 100", "symbol": d["symbol"],
-                                                  "strategy": d["strategy"], "side": "long"}]
-    out = render(**payloads, tmp_path=tmp_path)
-    assert "In a trade · long" in out["live"]
-    assert "Paper:" not in out["live"] and "Paper:" not in out["paper"]
-
-
-def test_an_exchange_holding_what_paper_closed_says_both(payloads, tmp_path):
-    d = _paper_long_live_nothing(payloads, [])
-    payloads["state"]["active"][0]["open_trade"] = None
-    payloads["state"]["trading"]["positions"] = [{"connection": "Eval 100", "symbol": d["symbol"],
-                                                  "strategy": d["strategy"], "side": "long"}]
-    out = render(**payloads, tmp_path=tmp_path)
-    assert "In a trade · long · paper has nothing open" in out["live"]
-    assert "Paper: nothing open · Fortell: in a long" in out["paper"]
-
-
-def test_an_exchange_switched_off_is_not_compared_with_paper(payloads, tmp_path):
-    _paper_long_live_nothing(payloads, [])
-    payloads["deps"][0]["live"] = [{"venue": "Eval 100", "approval": "off"}]
-    payloads["state"]["active"][0]["connections"] = [{"connection": "Eval 100", "mode": "off"}]
-    out = render(**payloads, tmp_path=tmp_path)
-    assert "Paper:" not in out["live"] and "Paper:" not in out["paper"]
-
-
-def test_the_strategy_page_says_paper_and_live_apart(strat_info, tmp_path):
-    strat_info = {**strat_info, "deployments": [
-        {"strategy": "a-real-one", "symbol": "BTCUSDT", "paper": {"since": 0},
-         "live": [{"venue": "Eval 100", "approval": "auto"}], "trading_on": ["Eval 100"], "stage": "live"}]}
-    paper = [{"strategy": "a-real-one", "symbol": "BTCUSDT", "days": 60, "trades": 41,
-              "metrics": {"net_pnl": 640.0, "return_pct": 6.4}}]
-    state = {"active": [{"strategy": "a-real-one", "symbol": "BTCUSDT",
-                         "open_trade": {"side": "long", "entry": 100.0, "entry_ts": 0}}],
-             "trading": {"connections": [
-                 {"name": "Eval 100", "kind": "fortell", "exchange": None, "testnet": False,
-                  "capital_usd": 100, "account_id": "9XYV", "baseline_equity": 100}],
-                 "positions": [],
-                 "journal": [{"at": _today_at(13, 0), "event": "failed", "strategy": "a-real-one",
-                              "symbol": "BTCUSDT", "connection": "Eval 100", "error": "timed out"}]}}
-    html = render_strategy(strat_info, [], paper, state, tmp_path)
-    assert "Paper: in a long · Fortell: nothing open (entry failed 13:00)" in html
+def test_negative_returns_show_their_minus_sign(payloads, details, tmp_path):
+    """A negative return carries its minus sign and never relies on colour alone. Drawdown, a
+    magnitude, stays positive."""
+    details["bt_detail"]["data"]["metrics"]["return_pct"] = -80.4
+    details["bt_detail"]["data"]["metrics"]["max_drawdown_pct"] = 62.0
+    bt = render(**payloads, **details, tmp_path=tmp_path)["bt_detail"]
+    assert "80.4%" in bt
+    i = bt.index("80.4%")
+    assert bt[i - 1] in ("−", "-"), "the return is missing its minus sign"
+    assert "62.0%" in bt                 # drawdown shown as a positive magnitude
