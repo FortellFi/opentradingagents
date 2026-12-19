@@ -191,6 +191,20 @@ def cmd_backtest(args) -> None:
             changed_from_previous=list(args.changed or []),
         )
         res["run"] = run["n"]
+        # Record the backtest as an agent action too, so the dashboard's Agents feed can show it
+        # with the acting agent's attribution. No keys, secrets, account or wallet ids: only the
+        # strategy, market and the numbers.
+        _m = res.get("all") or {}
+        _oos = res.get("out_of_sample") or {}
+        _costs = res.get("costs") or {}
+        state.journal("backtest", **state.agent_tags(), strategy=s.name,
+                      symbol=res.get("symbol"), symbols=res.get("symbols"),
+                      timeframe=s.timeframe, data_source=source, bars=res.get("bars"),
+                      fee_bps=_costs.get("fee_bps"), slippage_bps=_costs.get("slippage_bps"),
+                      verdict=res.get("verdict"),
+                      return_pct=_m.get("return_pct"), max_drawdown_pct=_m.get("max_drawdown_pct"),
+                      oos_return_pct=_oos.get("return_pct"), oos_trades=_oos.get("trades"),
+                      run=run["n"])
     if args.write:
         (s.path / "backtest.json").write_text(
             json.dumps({k: v for k, v in res.items() if k not in ("trades", "equity_curve")}, indent=2) + "\n")
