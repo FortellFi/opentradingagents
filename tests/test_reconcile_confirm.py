@@ -51,6 +51,7 @@ def later(t, seconds=61.0):
         t._checked_at[c] -= seconds
     for miss in t._missing.values():
         miss["last_at"] -= seconds
+        miss["since"] -= seconds
 
 
 def closed_events():
@@ -185,7 +186,9 @@ def test_missing_but_protected_does_not_close_and_warns_once(t, events, monkeypa
     assert [p["event"] for e, p in events if e == "trade"].count("missing_but_protected") == 1
 
 
-def test_once_protection_is_gone_two_reads_close(t, monkeypatch):
+def test_misses_while_protected_still_count_once_protection_is_gone(t, monkeypatch):
+    """Misses while a stop or target is live are still misses in a row: once it is gone, the
+    next miss confirms the close, it does not start a new count."""
     opened(t)
     live = {"on": True}
     monkeypatch.setattr(fake.FakeAdapter, "protection_active", lambda ad, s: live["on"], raising=False)
@@ -194,13 +197,74 @@ def test_once_protection_is_gone_two_reads_close(t, monkeypatch):
     later(t)
     t.reconcile()
     assert "test:BTCUSDT" in t.positions()
+    assert t._missing["test:BTCUSDT"]["reads"] == 2
     live["on"] = False                     # the user cancelled them too: really gone
     later(t)
     t.reconcile()
-    assert "test:BTCUSDT" in t.positions()
+    assert t.positions() == {} and len(closed_events()) == 1
+
+
+def _protected(monkeypatch):
+    monkeypatch.setattr(fake.FakeAdapter, "protection_active", lambda ad, s: True, raising=False)
+
+
+def test_a_protected_miss_under_the_bound_stays_open(t, monkeypatch):
+    opened(t)
+    _protected(monkeypatch)
+    fake.BOOK["positions"].clear()
+    t.reconcile()
+    later(t, trader.MISS_PROTECTED_MAX_SECONDS - 30)
+    t.reconcile()
+    assert "test:BTCUSDT" in t.positions() and closed_events() == []
+    assert "BTCUSDT" not in fake.BOOK.get("cleanups", [])
+    assert [e for e in trader.journal(1000) if e["event"] == "closed_after_missing"] == []
+
+
+def test_protected_misses_past_the_bound_close_and_cancel_the_leftovers(t, events, monkeypatch):
+    """A venue that leaves the sibling order live after a stop fills would otherwise keep the
+    position open forever: past the bound it is booked closed and the leftover is cancelled."""
+    opened(t)
+    _protected(monkeypatch)
+    fake.BOOK["positions"].clear()
+    fake.BOOK["exit_fills"]["BTCUSDT"] = {"price": 59_400.0, "qty": 0.083, "fee": 0.0}
+    t.reconcile()
+    for _ in range(10):                    # ten rounds a minute apart: 600 s missing
+        later(t)
+        t.reconcile()
+    assert t.positions() == {}
+    closes = closed_events()
+    assert len(closes) == 1 and closes[0]["reason"] == "stop-loss hit at the exchange"
+    assert "BTCUSDT" in fake.BOOK["cleanups"]
+    assert not any(o[0] in ("stop", "target") and o[1] == "BTCUSDT" for o in fake.BOOK["orders"])
+    note = [e for e in trader.journal(1000) if e["event"] == "closed_after_missing"]
+    assert len(note) == 1 and note[0]["symbol"] == "BTCUSDT"
+    assert note[0]["missing_seconds"] >= trader.MISS_PROTECTED_MAX_SECONDS
+    assert "leftover orders were cancelled" in note[0]["message"]
+    published = [p["event"] for e, p in events if e == "trade"]
+    assert published.index("closed") < published.index("closed_after_missing")
+    assert t._missing == {}
+
+
+def test_seen_again_restarts_the_protected_clock(t, monkeypatch):
+    opened(t)
+    _protected(monkeypatch)
+    held = fake.BOOK["positions"].pop("BTCUSDT")
+    t.reconcile()
+    later(t, trader.MISS_PROTECTED_MAX_SECONDS - 60)
+    t.reconcile()                          # 540 s missing
+    fake.BOOK["positions"]["BTCUSDT"] = held
+    later(t)
+    t.reconcile()                          # seen again: everything starts over
+    assert "test:BTCUSDT" not in t._missing
+    fake.BOOK["positions"].clear()
     later(t)
     t.reconcile()
-    assert t.positions() == {}
+    later(t, trader.MISS_PROTECTED_MAX_SECONDS - 60)
+    t.reconcile()                          # 540 s into a new episode, not 1,200 s
+    assert "test:BTCUSDT" in t.positions() and closed_events() == []
+    later(t, 120)
+    t.reconcile()                          # 660 s into it: past the bound
+    assert t.positions() == {} and len(closed_events()) == 1
 
 
 def test_an_adapter_that_cannot_tell_falls_back_to_two_reads(t, monkeypatch):
