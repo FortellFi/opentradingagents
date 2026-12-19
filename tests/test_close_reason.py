@@ -32,6 +32,22 @@ def sig(action="long", stop=59_400.0, target=61_200.0):
                         60_000.0, stop, target, "test")
 
 
+def later(t, seconds=61.0):
+    """As if the next reconcile round came ``seconds`` later."""
+    for c in list(t._checked_at):
+        t._checked_at[c] -= seconds
+    for miss in t._missing.values():
+        miss["last_at"] -= seconds
+
+
+def reconcile_twice(t):
+    """A position the venue no longer shows is booked closed only on the second read, a
+    round later, that misses it (``trader.MISS_CONFIRM_READS``)."""
+    t.reconcile()
+    later(t)
+    t.reconcile()
+
+
 def _closed_by_venue(t, fills=None, price=None, target=61_200.0):
     t.handle_signal(sig(target=target), {"connection": "test", "mode": "auto"}, RISK)
     fake.BOOK["positions"].clear()
@@ -39,7 +55,7 @@ def _closed_by_venue(t, fills=None, price=None, target=61_200.0):
         fake.BOOK["prices"]["BTCUSDT"] = price
     if fills is not None:
         fake.BOOK["exit_fills"]["BTCUSDT"] = fills
-    t.reconcile()
+    reconcile_twice(t)
     return [e for e in trader.journal() if e["event"] == "closed"][0]
 
 
@@ -173,7 +189,7 @@ def test_fortell_close_record_reaches_the_journal(t, monkeypatch):
     monkeypatch.setattr(a, "_call", fake_call)
     t.handle_signal(sig(), {"connection": "test", "mode": "auto"}, RISK)
     monkeypatch.setattr(t, "adapter", lambda name: a)
-    t.reconcile()
+    reconcile_twice(t)
     ev = [e for e in trader.journal() if e["event"] == "closed"][0]
     assert ev["reason"] == "closed elsewhere (stop loss set by ladder_trail)"
     assert ev["exit"] == pytest.approx(60_700.0) and ev["pnl"] == pytest.approx(4.9)
