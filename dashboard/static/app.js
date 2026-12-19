@@ -3,6 +3,7 @@ import {$} from "./util.js";
 import {paintAlerts} from "./alerts.js";
 import "./onboard.js";
 import {D, openStrategy, paintDesk} from "./desk.js";
+import {DV} from "./desk-v3.js";
 import {DET, closeDetail, openDetail} from "./detail.js";
 import {paintClock} from "./feed.js";
 import {L, libOpen, LIB_KINDS} from "./library.js";
@@ -18,26 +19,35 @@ export function writeHash(){
   // know about, so opening the Desk wrote #active and the next reload landed on Signals --
   // which meant the Desk could be reached but never returned to.
   const det = S.view === "desk" && DET.kind
-    ? `/${DET.kind === "paper" ? "paper" : "bt"}/${encodeURIComponent(DET.strategy)}`
-      + (DET.kind === "paper" ? `/${encodeURIComponent(DET.symbol)}` : DET.n ? `/${DET.n}` : "")
+    ? `/${DET.kind === "paper" ? "paper" : DET.kind === "live" ? "live" : "bt"}/${encodeURIComponent(DET.strategy)}`
+      + ((DET.kind === "paper" || DET.kind === "live") ? `/${encodeURIComponent(DET.symbol)}` : DET.n ? `/${DET.n}` : "")
     : "";
-  const h = S.view === "desk" ? `#desk${D.step || det ? "/" + D.step : ""}${det}`
+  const h = S.view === "overview" ? "#overview"
+          : S.view === "agents" ? "#agents"
+          : S.view === "activity" ? "#activity"
+          : S.view === "desk" ? `#desk${det}`
+          : S.view === "positions" ? `#positions${DV.posTab && DV.posTab !== "open" ? "/" + encodeURIComponent(DV.posTab) : ""}`
           : S.view === "strategy" ? `#strategy/${encodeURIComponent(STRAT.name)}${STRAT.symbol ? "/" + encodeURIComponent(STRAT.symbol) : ""}`
           : S.view === "library" ? `#library/${L.kind}${L.item && L.item.slug ? "/" + encodeURIComponent(L.item.slug) : ""}`
           : S.view === "profile" ? "#profile"
           : S.view === "connections" ? "#connections"
           : S.view === "trading" ? `#trading${T.sub && T.sub !== "overview" ? "/" + T.sub : ""}`
-          : "#desk";
+          : "#overview";
   if (location.hash !== h) history.replaceState(null, "", h);
 }
 export function readHash(){
   const parts = location.hash.replace(/^#/, "").split("/").map(decodeURIComponent);
-  if (parts[0] === "desk"){
+  if (!parts[0] || parts[0] === "overview"){ S.view = "overview"; }   // Overview is the default landing page
+  else if (parts[0] === "desk"){
     S.view = "desk";
-    if (parts[1]) D.step = Math.max(0, Math.min(3, +parts[1] || 0));
-    // #desk/1/bt/<strategy>/<try> and #desk/2/paper/<strategy>/<symbol>: a detail page is a
-    // place, so it survives a reload and the back button leaves it.
-    if (parts[2] === "bt" || parts[2] === "paper") openDetail(parts[2] === "paper" ? "paper" : "bt", parts[3] || "", parts[4]);
+    // The classic step view was removed, so a bare old #desk/N step link just lands on the single
+    // Desk. A backtest/paper/live detail page is still a place that survives reload and Back, in both
+    // the new form (#desk/bt/<strategy>/<try>, #desk/paper/<strategy>/<symbol>) and the old one that
+    // carried a leading step number (#desk/1/bt/...), which is skipped.
+    let i = 1;
+    if (parts[1] && /^\d+$/.test(parts[1])) i = 2;
+    const kind = parts[i];
+    if (kind === "bt" || kind === "paper" || kind === "live") openDetail(kind, parts[i + 1] || "", parts[i + 2]);
     else if (DET.kind) closeDetail();
   }
   else if (parts[0] === "strategy"){
@@ -46,6 +56,9 @@ export function readHash(){
     S.view = "strategy";
     if (parts[1]) stratOpen(parts[1], parts[2] || "");
   }
+  else if (parts[0] === "positions"){ S.view = "positions"; if (parts[1]) DV.posTab = ["open", "orders", "past", "history"].includes(parts[1]) ? parts[1] : "open"; }
+  else if (parts[0] === "activity"){ S.view = "activity"; }
+  else if (parts[0] === "agents" || parts[0] === "claude"){ S.view = "agents"; }   // #claude kept as an alias
   else if (parts[0] === "profile"){ S.view = "profile"; }
   else if (parts[0] === "library"){ S.view = "library"; if (parts[1]){ L.kind = LIB_KINDS.some(([k]) => k === parts[1]) ? parts[1] : "indicators"; if (parts[2]) libOpen(parts[2]); } }
   else if (parts[0] === "connections"){ S.view = "connections"; }
@@ -59,14 +72,36 @@ export function readHash(){
 addEventListener("hashchange", () => { readHash(); render(); });
 
 document.addEventListener("click", e => {
-  const t = e.target.closest("[data-view],[data-id],[data-act],[data-idea],[data-itag],[data-sigopen]");
+  const pt = e.target.closest("[data-postab]");
+  if (pt){ DV.posTab = pt.dataset.postab; writeHash(); render(); return; }
+  const t = e.target.closest("[data-view],[data-goto],[data-id],[data-act],[data-idea],[data-itag],[data-sigopen],[data-connectven],[data-claudeact]");
   if (!t) return;
   const act = t.dataset.act;
+  // open a Claude action's own detail page (from the card or the Claude page) - BUT a strategy-name
+  // link inside the row navigates straight to its strategy page, so let that link win
+  if (t.dataset.claudeact !== undefined){
+    if (e.target.closest("a[href]")) return;
+    DV.cpSel = t.dataset.claudeact; S.view = "agents"; setPane("list"); writeHash(); render(); scrollTo(0, 0);
+    return;
+  }
+  // "Connect" on a not-connected venue in the positions dropdown: open Connections at that card
+  if (t.dataset.connectven !== undefined){
+    DV.posMenu = false; DV.modal = null; DV.gvMenu = false;
+    S.view = "connections"; setPane("list"); writeHash(); render(); scrollTo(0, 0);
+    const key = t.dataset.connectven;
+    setTimeout(() => {
+      const el = document.getElementById("ven-" + key);
+      if (el){ el.scrollIntoView({block: "center", behavior: "smooth"}); el.classList.add("ven-flash"); setTimeout(() => el.classList.remove("ven-flash"), 1600); }
+    }, 60);
+    return;
+  }
   if (t.dataset.sigopen !== undefined){
     S.sigOpen = S.sigOpen === t.dataset.sigopen ? null : t.dataset.sigopen;
     paintDesk(true);
     return;
   }
+  // data-goto reaches a page that is not a rail item (the Activity page), without a nav button
+  if (t.dataset.goto){ S.view = t.dataset.goto; setPane("list"); writeHash(); render(); scrollTo(0, 0); return; }
   if (t.dataset.view){ S.view = t.dataset.view; setPane("list"); }
   else if (act === "back"){ setPane("list"); scrollTo(0, 0); }
   else if (act === "activate"){ activate(t.dataset.strategy, t.dataset.symbol); return; }

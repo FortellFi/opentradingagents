@@ -1,6 +1,7 @@
 /** The Library: indicators, concepts, and the repositories worth reading. */
-import {$, esc, setHTML, trim} from "./util.js";
+import {$, copyWithFeedback, esc, setHTML, trim} from "./util.js";
 import {getJSON, writeHash} from "./app.js";
+import {D} from "./desk.js";
 import {S, paint, qs} from "./state.js";
 
 /* ── the Library ────────────────────────────────────────────────────────────
@@ -14,14 +15,11 @@ import {S, paint, qs} from "./state.js";
    chart-adds and 106 items have none, so the default order is how many people
    actually use the thing and search reaches the tail.                        */
 export const L = {kind: "indicators", q: "", family: null, sort: "popular", limit: 36,
-           data: null, about: null, item: null, loading: false, qTimer: 0, minImpl: 0,
-           source: null};
+           data: null, about: null, item: null, loading: false, qTimer: 0, minImpl: 0};
 //: Three kinds of thing to build from: a tool, the idea behind it, and somebody else's
 //: project worth reading.
 export const LIB_KINDS = [["indicators", "Indicators"], ["concepts", "Concepts"],
                           ["repos", "Repos"]];
-//: Where an item comes from. LuxAlgo is the bundled set; Community is contributed content.
-export const LIB_SOURCES = [["", "All"], ["luxalgo", "LuxAlgo"], ["community", "Community"]];
 
 export async function libLoad(){
   L.loading = true; paintLibrary(true);
@@ -31,7 +29,6 @@ export async function libLoad(){
       const qs = new URLSearchParams({kind: L.kind, q: L.q, limit: L.limit,
                                       sort: L.kind === "concepts" ? "used" : L.sort});
       if (L.family) qs.set("family", L.family);
-      if (L.source) qs.set("source", L.source);
       if (L.kind === "concepts" && L.minImpl) qs.set("min_implementations", L.minImpl);
       L.data = await getJSON(`/api/library?${qs}`);
     }
@@ -58,25 +55,6 @@ export function libFamilies(){
     <button class="chip" data-libfam="" aria-pressed="${!L.family}">All<span class="n">${total}</span></button>
     ${fams.map(f => `<button class="chip ${f.count ? "" : "off"}" data-libfam="${esc(f.family)}"
         aria-pressed="${L.family === f.family}">${esc(f.name)}<span class="n">${f.count}</span></button>`).join("")}</div>`;
-}
-/** The Source filter: All · LuxAlgo · Community. Shown once some community content exists for
-    the current kind, so a stock install is not cluttered by a one-choice filter -- but also
-    whenever a source is already selected, so a filter that empties a kind can never strand
-    the user in an unreachable state with no way back to All. */
-export function libSources(){
-  const counts = ((L.about || {}).sources || {})[L.kind] || {};
-  if (!counts.community && !L.source) return "";
-  return `<div class="lseg sm" id="libsource" aria-label="Source">${LIB_SOURCES.map(([s, label]) =>
-    `<button data-libsource="${s}" aria-pressed="${(L.source || "") === s}">${label}${
-      s && counts[s] != null ? `<span class="n">${counts[s]}</span>` : ""}</button>`).join("")}</div>`;
-}
-/** A community item's badge: who contributed it, and whether a maintainer has verified it. */
-export function srcBadge(i){
-  if (i.source !== "community") return "";
-  const label = i.status === "verified" ? "Verified" : "Experimental";
-  const who = i.author ? `@${esc(i.author)}` : "community";
-  return `<span class="srcbadge ${i.status === "verified" ? "ok" : ""}"
-    title="Community submission, ${label.toLowerCase()}">${who} · ${label}</span>`;
 }
 /** A slug, when no display name came with it. */
 export const famWord = f => String(f || "").replace(/-/g, " ").replace(/\b\w/g, c => c.toUpperCase());
@@ -106,14 +84,14 @@ export function repoCard(i){
   const isGH = /(^|\.)github\.com$/.test(host);
   return `<article class="repocard">
     <div class="repohd"><span class="repomk${isGH ? "" : " repomk-line"}">${isGH ? GH_MARK : CODE_MARK}</span>
-      <h3><span class="repoowner">${esc(i.owner)}/</span>${esc(i.name)}${srcBadge(i)}</h3></div>
+      <h3><span class="repoowner">${esc(i.owner)}/</span>${esc(i.name)}</h3></div>
     <p class="reposays">${esc(i.says || "")}</p>
     <blockquote class="repowhy">${esc(i.why || "")}</blockquote>
     <div class="repometa">${i.stars ? `<span class="repostars" title="GitHub stars">${STAR}${libStars(i.stars)}</span>·` : ""}<span>${esc(i.language)}</span>·<span>${esc(i.licence)}</span></div>
     <div class="repofoot">
       <a href="${esc(i.url)}" target="_blank" rel="noopener noreferrer">Open on ${esc(host)} ${ARROW}</a>
       <button class="addbtn" data-libask="Look at ${esc(full)} and tell me what from it is worth porting into a strategy here."
-        title="Hand it to Claude" aria-label="Hand ${esc(full)} to Claude">${PLUS}</button>
+        title="Hand it to your agent" aria-label="Hand ${esc(full)} to your agent">${PLUS}</button>
     </div></article>`;
 }
 
@@ -125,20 +103,19 @@ export function libCard(i){
     const foot = i.used_by ? `${i.used_by} implementation${i.used_by === 1 ? "" : "s"}`
                            : "Reference entry";
     return `<article class="concard" data-libopen="${esc(i.slug)}" tabindex="0" role="button">
-      <span class="eyebrow">${esc(i.family_name || famWord(i.family))}${srcBadge(i)}</span>
+      <span class="eyebrow">${esc(i.family_name || famWord(i.family))}</span>
       <h3>${esc(i.name)}</h3><p>${esc(i.says || "")}</p>
       <div class="cardfoot"><span>${esc(foot)}</span>${ARROW}</div></article>`;
   }
   return `<article class="indcard" data-libopen="${esc(i.slug)}">
     ${i.image ? `<div class="thumb"><img src="${esc(i.image)}" alt="${esc(i.name)} on a chart" loading="lazy" onerror="this.closest('.thumb,.th,.lheromedia')?.classList.add('imgfail');this.remove()"></div>` : ""}
     <div class="cardin">
-      <div class="meta"><span class="lux">${esc(i.by || "LuxAlgo")}</span>${
-        i.source === "community" ? srcBadge(i) : `·<span>${esc(libDate(i.date))}</span>`}</div>
+      <div class="meta"><span class="lux">${esc(i.by || "LuxAlgo")}</span>·<span>${esc(libDate(i.date))}</span></div>
       <h3>${esc(i.name)}</h3><p>${esc(i.says || "")}</p>
       <div class="cardfoot">
         <button class="lnk" data-libopen="${esc(i.slug)}">View indicator ${ARROW}</button>
         <button class="addbtn" data-libask="Build me a strategy around ${esc(i.name)}."
-          title="Hand it to Claude" aria-label="Hand ${esc(i.name)} to Claude">${PLUS}</button>
+          title="Hand it to your agent" aria-label="Hand ${esc(i.name)} to your agent">${PLUS}</button>
       </div></div></article>`;
 }
 
@@ -430,9 +407,9 @@ function libDetail(){
        statTile("Concepts", (it.concepts || []).length),
        statTile("Related", (it.related_items || []).length)]).join("");
   const guard = `<div class="guard"><div>
-    <b>Ask Claude for it in the chat.</b> Say: "${esc(ask)}" - it writes the rules, tests
+    <b>Ask your agent for it in the chat.</b> Say: "${esc(ask)}" - it writes the rules, tests
     them, and the result lands in step 2 of the Desk.
-    ${it.code ? `<br><span class="dnote">Claude writes from the method, not from the code:
+    ${it.code ? `<br><span class="dnote">Your agent writes from the method, not from the code:
       that is ${esc(it.code_licence)}, by ${esc(it.by)}.</span>` : ""}
     </div><button class="dbtn primary" data-libask="${esc(ask)}">Copy</button></div>`;
 
@@ -446,13 +423,13 @@ function libDetail(){
 
   const forAgents = `<details class="dcard agents">
     <summary><span class="eyebrow">For agents</span>
-      <span class="dnote">The full text Claude reads - article, definition${it.code ? ", code reference" : ""} and links.</span></summary>
+      <span class="dnote">The full text your agent reads - article, definition${it.code ? ", code reference" : ""} and links.</span></summary>
     <div class="dbody">
       ${isConcept && it.says ? `<p class="dnote"><b>Definition.</b> ${esc(it.says)}</p>` : ""}
       ${it.article ? `<div class="art">${mdHTML(it.article)}</div>`
         : `<p class="dnote">No article ships for this item.</p>`}
       ${it.code ? `<p class="dnote">Pine source on file: <code>library/code/${esc(it.slug)}.pine</code>,
-        ${esc(it.code_licence)}, by ${esc(it.by)}. Claude writes from the method, not from this code.</p>` : ""}
+        ${esc(it.code_licence)}, by ${esc(it.by)}. Your agent writes from the method, not from this code.</p>` : ""}
       <p class="dnote">${esc(it.name)} and the text above are the work of ${esc(it.by || "LuxAlgo")},
         shown with attribution.${it.url ? ` <a href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">LuxAlgo library page ↗</a>.` : ""}
         See library/LICENSE - that part of the repository is not under its Apache licence.</p>
@@ -508,32 +485,15 @@ export function inline(t){
 /* What the active tab holds, as a quiet underlined term: hover or focus shows the meaning.
    The old intro paragraph said all three at once, above the search, every visit. */
 const TERMS = {
-  indicators: ["What is an indicator?", "Indicators are ready-made tools Claude can wire into a strategy. None is tradeable on its own - open one and ask Claude for a strategy that uses it."],
-  concepts: ["What is a concept?", "Concepts explain the ideas behind indicators in plain English - what a value area or a liquidity sweep is. Open one and ask Claude for a strategy built on it."],
-  repos: ["What are repos?", "Open-source trading projects worth reading. Code somebody else wrote: hand one to Claude and it says what is worth porting into a strategy here."],
+  indicators: ["What is an indicator?", "Indicators are ready-made tools your agent can wire into a strategy. None is tradeable on its own - open one and ask your agent for a strategy that uses it."],
+  concepts: ["What is a concept?", "Concepts explain the ideas behind indicators in plain English - what a value area or a liquidity sweep is. Open one and ask your agent for a strategy built on it."],
+  repos: ["What are repos?", "Open-source trading projects worth reading. Code somebody else wrote: hand one to your agent and it says what is worth porting into a strategy here."],
 };
 function termHTML(){
   const [label, text] = TERMS[L.kind] || TERMS.indicators;
   return `<button type="button" class="tipterm" data-tip="${esc(text)}" aria-label="${esc(label + " " + text)}">${esc(label)}</button>`;
 }
 
-/* Copy feedback that fits the button it lands on: the round "+" on a card shows a check
-   (writing "Copied" into a 28px circle overflowed it), a text button says "Copied". Either
-   way the original is restored, and repeat clicks never lose it. */
-const CHECK = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>`;
-function copiedFeedback(btn){
-  if (btn.dataset.orig == null){ btn.dataset.orig = btn.innerHTML; btn.dataset.origLabel = btn.getAttribute("aria-label") || ""; }
-  const icon = !btn.textContent.trim();
-  btn.innerHTML = icon ? CHECK : "Copied";
-  btn.classList.add("copied");
-  btn.setAttribute("aria-label", "Copied - paste it into the Claude chat");
-  clearTimeout(btn._ct);
-  btn._ct = setTimeout(() => {
-    btn.innerHTML = btn.dataset.orig; btn.classList.remove("copied");
-    if (btn.dataset.origLabel) btn.setAttribute("aria-label", btn.dataset.origLabel); else btn.removeAttribute("aria-label");
-    delete btn.dataset.orig; delete btn.dataset.origLabel;
-  }, 1400);
-}
 
 export function paintLibrary(force){
   const el = $("#library");
@@ -545,7 +505,11 @@ export function paintLibrary(force){
   } else {
     const d = L.data, total = d ? d.total : 0;
     const shown = d ? d.items.length : 0;
-    html = `<div class="libhead"><label class="lsearch">
+    // your strategy totals, the same source as `opentradingagents list` (D.stages is spec.discover()).
+    // The library below is the ingredients (indicators, concepts) to build more from.
+    const st = D.stages || [], nStrat = st.length, nBuilt = st.filter(s => s.built).length;
+    const stratLine = nStrat ? `<div class="lib-strats">${nStrat} strateg${nStrat === 1 ? "y" : "ies"} · ${nBuilt} built</div>` : "";
+    html = `<div class="libhead">${stratLine}<label class="lsearch">
         <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
         <input id="libq" type="search" value="${esc(L.q)}" autocomplete="off"
           placeholder="Search the library - SMC, liquidity, RSI divergence, supertrend…"></label></div>
@@ -553,7 +517,6 @@ export function paintLibrary(force){
         <div class="lseg" id="libkind">${LIB_KINDS.map(([k, label]) =>
           `<button data-libkind="${k}" aria-pressed="${L.kind === k}">${label}</button>`).join("")}</div>
         ${termHTML()}
-        ${libSources()}
       </div>
       ${libFamilies()}
       ${L.kind === "concepts" ? `<div class="implrow">
@@ -574,7 +537,7 @@ export function paintLibrary(force){
           install is incomplete.</span></div></div>`
         : !d ? `<div class="dcard"><div class="dempty">Loading…</div></div>`
         : !shown ? `<div class="dcard"><div class="dempty">Nothing matches "${esc(L.q)}".<br>
-            <span class="dnote">Try "liquidity", "volume" or "structure" - or just ask Claude.</span></div></div>`
+            <span class="dnote">Try "liquidity", "volume" or "structure" - or just ask your agent.</span></div></div>`
         : `<div class="lgrid">${d.items.map(libCard).join("")}</div>
            ${total > shown ? `<div style="display:flex;justify-content:center">
              <button class="dbtn" data-libmore="1">Show more (${(total - shown).toLocaleString("en-US")} left)</button></div>` : ""}`}
@@ -590,14 +553,10 @@ export function paintLibrary(force){
 }
 
 document.addEventListener("click", e => {
-  const t = e.target.closest("[data-libkind],[data-libsort],[data-libfam],[data-libsource],[data-libopen],[data-libback],[data-libmore],[data-libask],[data-libteaser],[data-libimpl]");
+  const t = e.target.closest("[data-libkind],[data-libsort],[data-libfam],[data-libopen],[data-libback],[data-libmore],[data-libask],[data-libteaser],[data-libimpl]");
   if (!t) return;
   const d = t.dataset;
-  if (d.libask !== undefined){
-    navigator.clipboard && navigator.clipboard.writeText(d.libask);
-    copiedFeedback(t);
-    return;
-  }
+  if (d.libask !== undefined){ copyWithFeedback(t, d.libask); return; }
   if (d.libteaser !== undefined){ S.view = "library"; L.kind = "indicators"; paint(); libOpen(d.libteaser); writeHash(); return; }
   if (d.libopen !== undefined){
     // a node on a detail page can point at the other kind (a concept from an indicator, an
@@ -608,9 +567,8 @@ document.addEventListener("click", e => {
   if (d.libback !== undefined){ L.item = null; paintLibrary(true); return; }
   if (d.libmore !== undefined){ L.limit += 36; libLoad(); return; }
   if (d.libimpl !== undefined){ L.minImpl = +d.libimpl; L.limit = 36; }
-  else if (d.libkind !== undefined){ L.kind = d.libkind; L.family = null; L.source = null; L.minImpl = 0; L.limit = 36; }
+  else if (d.libkind !== undefined){ L.kind = d.libkind; L.family = null; L.minImpl = 0; L.limit = 36; }
   else if (d.libsort !== undefined){ L.sort = d.libsort; L.limit = 36; }
-  else if (d.libsource !== undefined){ L.source = d.libsource || null; L.family = null; L.limit = 36; }
   else if (d.libfam !== undefined){ L.family = d.libfam || null; L.limit = 36; }
   libLoad();
 });

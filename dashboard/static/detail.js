@@ -9,7 +9,8 @@
 import {DASH, esc, fmtPct, isNum, pct1} from "./util.js";
 import {getJSON} from "./app.js";
 import {BT_STATS, D, PAPER_STATS, PRACTICE_USD, RULE_ROWS, afterCosts, statStrip, stratHref, testedOn} from "./desk.js";
-import {S, ago, fmtDay, fmtDT, fmtUsd, fmtUsdS} from "./state.js";
+import {S, ago, fmtDay, fmtDT, fmtP, fmtUsd, fmtUsdS} from "./state.js";
+import {liveDetail, runningBannerFor, themedSelect} from "./desk-v3.js";
 
 /* What is open, and what the server said about it. Kept beside D rather than in it so a
    Desk reload does not drop the page the user is reading. */
@@ -18,9 +19,9 @@ export const DET = {kind: null, strategy: "", symbol: "", n: null,
 
 export function openDetail(kind, strategy, key){
   const same = DET.kind === kind && DET.strategy === strategy
-            && String(kind === "paper" ? DET.symbol : DET.n) === String(key);
+            && String((kind === "paper" || kind === "live") ? DET.symbol : DET.n) === String(key);
   DET.kind = kind; DET.strategy = strategy; DET.filter = "all";
-  if (kind === "paper"){ DET.symbol = String(key || "").toUpperCase(); DET.n = null; }
+  if (kind === "paper" || kind === "live"){ DET.symbol = String(key || "").toUpperCase(); DET.n = null; }
   else { DET.n = key == null ? null : +key; DET.symbol = ""; }
   if (!same){ DET.data = null; DET.err = null; }
 }
@@ -30,18 +31,29 @@ export function closeDetail(){ DET.kind = null; DET.data = null; DET.err = null;
  *  took, and the Desk polls its lists every minute. */
 export async function detailLoad(repaint){
   if (DET.busy) return;
+  // the live detail reads the live state the Desk already holds; nothing to fetch
+  if (DET.kind === "live"){ DET.data = {live: true}; DET.err = null; if (repaint) repaint(); return; }
   DET.busy = true; DET.err = null;
   try {
     if (DET.kind === "paper"){
-      DET.data = await getJSON(`/api/paper/detail?strategy=${encodeURIComponent(DET.strategy)}`
-        + `&symbol=${encodeURIComponent(DET.symbol)}`);
+      // fetch the saved backtests for this strategy here too, so the "is it behaving like the
+      // backtest?" comparison always has the runs to compare against, not only when the Desk
+      // happened to have loaded D.runs already.
+      const [detail, runsResp] = await Promise.all([
+        getJSON(`/api/paper/detail?strategy=${encodeURIComponent(DET.strategy)}&symbol=${encodeURIComponent(DET.symbol)}`),
+        getJSON(`/api/runs?strategy=${encodeURIComponent(DET.strategy)}`).catch(() => ({runs: []})),
+      ]);
+      detail._runs = (runsResp.runs || []).filter(r => r.strategy === DET.strategy);
+      DET.data = detail;
     } else {
-      const q = `/api/runs?strategy=${encodeURIComponent(DET.strategy)}`
-              + (DET.n ? `&n=${DET.n}` : "");
-      const got = await getJSON(q);
-      const runs = got.runs || [];
-      DET.data = DET.n ? runs[0] : runs[runs.length - 1];
+      // fetch the WHOLE run list, not just the selected run: the picker and the page content must
+      // come from the same list, or the picker can say "11 of 11" while the page shows a 12th run
+      const got = await getJSON(`/api/runs?strategy=${encodeURIComponent(DET.strategy)}`);
+      const runs = (got.runs || []).filter(r => r.strategy === DET.strategy).slice().sort((a, b) => (a.n || 0) - (b.n || 0));
+      const sel = DET.n ? runs.find(r => r.n === DET.n) : runs[runs.length - 1];
+      DET.data = sel;
       if (!DET.data) throw new Error(`no run #${DET.n || ""} on record for ${DET.strategy}`);
+      DET.data._runs = runs;             // same list drives the run picker and the content
       if (!DET.n) DET.n = DET.data.n;
     }
   } catch (e){ DET.err = e.message; }
@@ -93,9 +105,14 @@ export function eqChart(pts, opt = {}){
       fill="${opt.bandFill || "var(--accent-bg)"}"/>
     <line x1="${X(opt.band[0]).toFixed(1)}" x2="${X(opt.band[0]).toFixed(1)}" y1="${pad.t}"
       y2="${h - pad.b}" stroke="var(--line-2)"/>
-    ${opt.bandSay ? `<text x="${(X(opt.band[0]) + 6).toFixed(1)}" y="${h - pad.b - 6}"
-      style="fill:var(--ink-2)">${esc(opt.bandSay)}</text>` : ""}` : "";
-  return `<svg class="chart" viewBox="0 0 ${W} ${h}" style="height:${h}px;width:100%;display:block">
+    ${opt.bandSay ? `<text x="${(X(opt.band[0]) + 8).toFixed(1)}" y="${pad.t + 13}"
+      style="fill:var(--ink-2);font-size:10.5px">${esc(opt.bandSay)}</text>` : ""}` : "";
+  // pixel coords + (ts,value) per point, so a hover crosshair can snap to the nearest point and
+  // read out its date, equity and change from the start (handled by the chart listeners in desk.js)
+  const cxPts = pts.map(p => `${X(p[0]).toFixed(1)},${Y(p[1]).toFixed(1)},${p[0]},${p[1]}`).join(";");
+  return `<div class="chartwrap">
+    <svg class="chart" viewBox="0 0 ${W} ${h}" style="height:${h}px;width:100%;display:block" tabindex="0"
+      role="img" aria-label="Equity over time" data-w="${W}" data-h="${h}" data-start="${pts[0][1]}" data-top="${pad.t}" data-bot="${(h - pad.b).toFixed(1)}" data-pts="${cxPts}">
     ${band}
     ${ticks.map(t => `<line x1="${pad.l}" x2="${W - pad.r}" y1="${Y(t).toFixed(1)}" y2="${Y(t).toFixed(1)}" stroke="var(--line)"/>
       <text x="${pad.l - 6}" y="${(Y(t) + 3).toFixed(1)}" text-anchor="end">$${(t / 1000).toFixed(t < 100000 ? 2 : 1)}k</text>`).join("")}
@@ -108,7 +125,10 @@ export function eqChart(pts, opt = {}){
       stroke="var(--surface)" stroke-width="1.5"/>
     <text x="${(X(last[0]) - 6).toFixed(1)}" y="${(Y(last[1]) - 7).toFixed(1)}" text-anchor="end"
       style="fill:var(--ink);font-weight:600;font-size:11px">${esc(fmtUsd(last[1], 0))}</text>
-  </svg>`;
+    <g class="cx" style="display:none"><line class="cx-v" y1="${pad.t}" y2="${(h - pad.b).toFixed(1)}"/><circle class="cx-d" r="3.5"/></g>
+    </svg>
+    <div class="cx-tip" hidden></div>
+  </div>`;
 }
 
 /** Wins and losses in dollar buckets. The shape is the point: many small losses and a
@@ -169,13 +189,14 @@ export function tradeTable(trades, tabs){
     ${pill("loss", "Lost", all.filter(t => t.pnl <= 0).length)}
     ${isNum(tabs && tabs.oosFrom) ? pill("oos", "Unseen part", all.filter(t => t.entry_ts >= tabs.oosFrom).length) : ""}</div>`;
   return `<div class="dhead"><h2>${esc(tabs && tabs.title || "Every trade")}</h2>${head}</div>
+    ${tabs && tabs.note ? `<div class="dbody" style="padding-top:0"><p class="dnote">${esc(tabs.note)}</p></div>` : ""}
     <div class="tw"><table><thead><tr><th>Opened</th><th>Side</th><th class="num">In → out</th>
       <th class="hidesm">Held</th><th>Ended on</th><th class="num">Made</th>
       <th class="num hidesm"><span class="jar" data-tip="R: profit measured in units of what the trade risked. +2R means it made twice what it could have lost at the stop.">R</span></th></tr></thead>
     <tbody>${rows.map(t => `<tr>
       <td>${esc(fmtDT(t.entry_ts))}</td>
       <td><span class="side-${t.side === "short" ? "short" : "long"}">${esc(String(t.side).toUpperCase())}</span></td>
-      <td class="num">${esc(fmtUsd(t.entry, 0))} → ${esc(fmtUsd(t.exit, 0))}</td>
+      <td class="num">${isNum(t.entry) ? esc(fmtP(t.entry)) : DASH} → ${isNum(t.exit) ? esc(fmtP(t.exit)) : DASH}</td>
       <td class="hidesm mut">${esc(held(t))}</td>
       <td class="reason">${esc(REASON[t.exit_reason] || t.exit_reason || "")}</td>
       <td class="num ${t.pnl > 0 ? "up" : "down"}" style="font-weight:600">${esc(fmtUsdS(t.pnl, 0))}</td>
@@ -217,7 +238,7 @@ export function rulesVerdict(r){
     ${rows}
     <div class="dbody" style="border-top:1px solid var(--line)"><p class="dnote">These are your
       rules, not ours - change them on step 2 and this run is judged again. The sentences are
-      the same ones Claude says in the chat.</p></div></div>`;
+      the same ones your agent says in the chat.</p></div></div>`;
 }
 
 const OOS_ROWS = [["return_pct", "Would have made", "return"], ["trades", "Trades", ""],
@@ -433,7 +454,7 @@ export function walkForwardCard(r){
 function changedCard(r, runs){
   const ch = r.changed_from_previous || [];
   const prev = runs.filter(x => x.n < r.n).slice(-1)[0];
-  return `<div class="dcard"><div class="dhead"><h2>What Claude changed</h2>
+  return `<div class="dcard"><div class="dhead"><h2>What your agent changed</h2>
       <span class="dnote">${prev ? `since try #${prev.n}` : "first try"}</span></div>
     ${ch.length ? `<div class="dbody"><div class="chg">${ch.map(c => `<div><b>→</b><span>${esc(c)}</span></div>`).join("")}</div>
       ${prev && prev.metrics ? `<p class="dnote" style="margin-top:10px">Try #${prev.n} made
@@ -442,9 +463,15 @@ function changedCard(r, runs){
         with a ${esc(pct1(prev.metrics.max_drawdown_pct))} worst drop, over
         ${esc(String(prev.metrics.trades))} trades.</p>` : ""}</div>`
       : `<div class="dempty">${prev ? "Nothing was written down for this try." : "This is the first try, so there is nothing to compare it with."}<br>
-        <span class="dnote">When Claude re-runs it, what it changed is written down here.</span></div>`}</div>`;
+        <span class="dnote">When your agent re-runs it, what it changed is written down here.</span></div>`}</div>`;
 }
 
+/* Costs are charged from the price-source venue (the one the candles come from), not from a
+   live trading venue, which sets its own fees. Say so, without inventing a live-venue number. */
+function costsSourceTip(source){
+  return `The costs above are charged from the price source${source ? ` (${source})` : ""}, the venue the`
+    + ` candles come from. A live venue sets its own fees and slippage, which can differ from these.`;
+}
 function testedCard(r){
   const c = r.costs || {}, fee = +c.fee_bps || 0, slip = +c.slippage_bps || 0;
   const o = r.out_of_sample || {};
@@ -456,8 +483,8 @@ function testedCard(r){
       : `<span class="jar" data-tip="This run was made before the window was written down. The candle count beside it still stands.">not recorded</span>`],
     ["Unseen from", isNum(o.from_ts) ? esc(fmtDay(o.from_ts, true)) : DASH],
     ["Costs charged", fee || slip
-      ? `${(fee / 100).toFixed(2)}% fee + ${(slip / 100).toFixed(2)}% slippage per side <span class="dnote">(${fee} + ${slip} bps)</span>`
-      : `<span class="jar" data-tip="A result with no costs is the best case, not the likely one. Ask Claude to re-run it with fees.">no fees or slippage</span>`],
+      ? `<span class="jar" data-tip="${esc(costsSourceTip(r.data_source))}">${(fee / 100).toFixed(2)}% fee + ${(slip / 100).toFixed(2)}% slippage per side <span class="dnote">(${fee} + ${slip} bps${r.data_source ? ` · ${esc(r.data_source)} price source` : ""})</span></span>`
+      : `<span class="jar" data-tip="A result with no costs is the best case, not the likely one. Ask your agent to re-run it with fees.">no fees or slippage</span>`],
     ["Starting money", `${esc(fmtUsd(PRACTICE_USD, 0))}, the practice account`],
     ["Entries skipped", isNum(r.skipped_entries)
       ? `${r.skipped_entries}${r.skipped_entries ? ` <span class="dnote">- the stop would have sat on the wrong side of the price</span>` : ""}` : DASH],
@@ -478,73 +505,151 @@ function spread(trades){
           ["typical win", mid(wins), "up"], ["typical loss", mid(losses), "down"]];
 }
 
+const toneOf = v => !isNum(v) ? "flat" : v > 0 ? "up" : v < 0 ? "down" : "flat";
+const _TF_MS = {m: 60e3, h: 36e5, d: 864e5, w: 7 * 864e5};
+const tfMs = tf => { const mt = String(tf || "").match(/^(\d+)\s*([mhdw])/i); return mt ? +mt[1] * (_TF_MS[mt[2].toLowerCase()] || 36e5) : null; };
+const barsHeld = (t, tf) => { const ms = tfMs(tf); return (ms && isNum(t.entry_ts) && isNum(t.exit_ts)) ? Math.max(1, Math.round((t.exit_ts - t.entry_ts) / ms)) : null; };
+/* Returns per quarter, derived from the saved equity curve (real, not a new source). Each
+   quarter's return runs from the previous quarter's close so the series is continuous. */
+function quartersFromCurve(curve){
+  if (!curve || curve.length < 2) return [];
+  const by = new Map();
+  for (const [ts, v] of curve){ if (!isNum(ts) || !isNum(v)) continue;
+    const d = new Date(ts), key = `${d.getFullYear()} Q${Math.floor(d.getMonth() / 3) + 1}`;
+    const e = by.get(key) || {key, first: v, last: v}; e.last = v; by.set(key, e); }
+  const arr = [...by.values()]; let prev = null;
+  return arr.map(q => { const start = prev != null ? prev : q.first, ret = start ? (q.last - start) / start * 100 : 0; prev = q.last; return {key: q.key, ret}; });
+}
+const CLOSE_LABEL = {stop: "Hit stop", target: "Hit target", opposite: "Opposite channel", end: "Still open at end", signal: "Exit signal", time: "Time exit"};
 export function btDetail(r, runs){
-  const m = r.metrics || {}, pass = r.verdict === "pass";
-  const curve = r.equity_curve || [], trades = r.trades || [];
+  const m = r.metrics || {}, oos = r.out_of_sample || {}, rules = r.rules || {}, params = r.params || {}, costs = r.costs || {};
+  const pass = r.verdict === "pass", curve = r.equity_curve || [], trades = r.trades || [];
   const tries = runs.length, stage = (D.stages || []).find(s => s.strategy === r.strategy) || {};
   const onPaper = stage.stage === "paper" || stage.stage === "live";
-  const W = chartW(true);
-  const oosFrom = (r.out_of_sample || {}).from_ts;
-  return `${crumb(1, "Step 2 · Backtest")}
-  <div class="dethead">
-    <div class="who"><div class="nmtop"><h1><a class="stratlink" href="${stratHref(r.strategy)}"
-        title="Open the ${esc(r.strategy)} strategy page">${esc(r.strategy)}<span class="mxgo" aria-hidden="true">→</span></a></h1>
-      ${pass ? `<span class="dtag good">passed</span>` : `<span class="dtag bad">failed</span>`}
-      ${tries > 1 ? `<select class="trypick" data-dettry aria-label="Which try">
-          ${runs.slice().sort((a, b) => b.n - a.n).map(x => `<option value="${x.n}" ${x.n === r.n ? "selected" : ""}>try #${x.n} of ${tries} · ${x.verdict === "pass" ? "passed" : "failed"}</option>`).join("")}
-        </select>` : `<span class="dtag">try #${r.n}</span>`}</div>
-      <div class="sub">${testedOn({...stage, latest_run: r, markets: r.symbols, timeframe: r.timeframe})}
-        ${isNum(r.started_at) ? ` · ran ${esc(fmtDT(r.started_at * 1000))}` : ""}</div></div>
-    <div class="act">
-      ${onPaper ? `<button class="dbtn done">${stage.stage === "live" ? "Trading real money" : "On paper · step 3"}</button>`
-        : pass ? `<button class="dbtn primary" data-topaper="${esc(r.strategy)}">Try it on paper</button>`
-        : `<button class="dbtn" disabled>Try it on paper</button>
-           <p class="dnote">Unlocks when it passes your rules. The list below says which it missed, in your numbers.</p>`}</div>
+  const sym = (r.symbols || [])[0] || "", tf = r.timeframe || "", W = chartW(true);
+  const oosFrom = oos.from_ts, says = (r.says || [])[0] || (pass ? "Cleared every rule you set." : "Did not clear your rules.");
+  const startEq = curve.length ? curve[0][1] : PRACTICE_USD, endEq = curve.length ? curve[curve.length - 1][1] : null;
+  const win = isNum(m.win_rate) ? m.win_rate * 100 : null;
+  const avgR = ts => { const sel = trades.filter(t => ts == null || t.entry_ts >= ts); return sel.length ? sel.reduce((a, t) => a + (t.r || 0), 0) / sel.length : null; };
+  // the six headline tiles, each with the rule it is measured against
+  const want = ok => ok == null ? "" : ok ? " · ✓" : " · ✗";
+  const tile = (label, big, bigTone, sub) => `<div class="btv-tile"><div class="btv-tl">${esc(label)}</div><div class="btv-tb ${bigTone || ""}">${big}</div><div class="btv-ts">${sub}</div></div>`;
+  const ddOk = isNum(m.max_drawdown_pct) && isNum(rules.max_drawdown_pct) ? m.max_drawdown_pct <= rules.max_drawdown_pct : null;
+  const shOk = isNum(m.sharpe) && isNum(rules.sharpe_min) ? m.sharpe >= rules.sharpe_min : null;
+  const pfOk = m.profit_factor == null ? true : (isNum(m.profit_factor) && isNum(rules.profit_factor_min) ? m.profit_factor >= rules.profit_factor_min : null);
+  const trOk = isNum(m.trades) && isNum(rules.trades_min) ? m.trades >= rules.trades_min : null;
+  const tiles = `<div class="btv-tiles">
+    ${tile("Return (full)", isNum(m.return_pct) ? fmtPct(m.return_pct, 1) : "n/a", toneOf(m.return_pct), "net of costs")}
+    ${tile("Max drawdown", isNum(m.max_drawdown_pct) ? `${m.max_drawdown_pct.toFixed(1)}%` : "n/a", "", isNum(rules.max_drawdown_pct) ? `limit ${rules.max_drawdown_pct}%${want(ddOk)}` : "")}
+    ${tile("Steadiness (Sharpe)", isNum(m.sharpe) ? m.sharpe.toFixed(2) : "n/a", shOk === false ? "down" : "", isNum(rules.sharpe_min) ? `want ≥ ${rules.sharpe_min}${want(shOk)}` : "")}
+    ${tile("Profit factor", m.profit_factor == null ? "no losses" : isNum(m.profit_factor) ? m.profit_factor.toFixed(2) : "n/a", pfOk === false ? "down" : "", isNum(rules.profit_factor_min) ? `want ≥ ${rules.profit_factor_min}${want(pfOk)}` : "")}
+    ${tile("Trades", isNum(m.trades) ? String(m.trades) : "n/a", trOk === false ? "down" : "", isNum(rules.trades_min) ? `want ≥ ${rules.trades_min}${want(trOk)}` : "")}
+    ${tile("Win rate", win != null ? `${win.toFixed(1)}%` : "n/a", "", "share of trades that won")}
+  </div>`;
+  // chips: honesty first
+  const windowSay = curve.length ? `${fmtDay(curve[0][0], true)} → ${fmtDay(curve[curve.length - 1][0], true)}` : (isNum(r.from_ts) && isNum(r.to_ts) ? `${fmtDay(r.from_ts * (r.from_ts < 1e12 ? 1000 : 1), true)} → ${fmtDay(r.to_ts * (r.to_ts < 1e12 ? 1000 : 1), true)}` : "");
+  const chips = [
+    isNum(costs.fee_bps) ? `<span class="btv-chip ok">✓ Costs on</span>` : `<span class="btv-chip">costs off</span>`,
+    (isNum(costs.fee_bps) || isNum(costs.slippage_bps)) ? `<span class="btv-chip jar" data-tip="${esc(costsSourceTip(r.data_source))}">fee ${costs.fee_bps} bps · slippage ${costs.slippage_bps} bps${r.data_source ? ` · ${esc(r.data_source)} price source` : ""}</span>` : "",
+    `<span class="btv-chip">${esc([r.data_source, tf].filter(Boolean).join(" "))} candles</span>`,
+    windowSay ? `<span class="btv-chip">${esc(windowSay)}</span>` : "",
+    isNum(r.bars) ? `<span class="btv-chip">${r.bars.toLocaleString("en-US")} bars</span>` : "",
+    isNum(r.skipped_entries) ? `<span class="btv-chip">${r.skipped_entries} entries skipped</span>` : "",
+  ].filter(Boolean).join("");
+  // tuned vs untuned split
+  const splitRow = (label, a, b, goodWhenHigher) => `<div class="btv-srow"><span>${esc(label)}</span><b class="${goodWhenHigher && isNum(a) && isNum(b) && b >= a ? "up" : ""}">${a}</b><b class="${goodWhenHigher && isNum(b) ? (isNum(a) && b >= a ? "up" : "") : ""}">${b}</b></div>`;
+  const uRet = oos.return_pct, uWin = isNum(oos.win_rate) ? oos.win_rate * 100 : null, uPf = oos.profit_factor, uAvgR = avgR(oosFrom), tAvgR = avgR(null);
+  const split = `<div class="dcard btv-split"><div class="dhead"><h2>Tuned vs untuned: did it hold up out of sample?</h2>
+      <span class="dnote">the last part of history was never used to pick parameters</span></div>
+    <div class="dbody"><div class="btv-splitgrid">
+      <div class="btv-scol"><div class="btv-sh"><i class="dot" style="background:var(--accent)"></i>Full history (tuned, ${isNum(m.trades) ? m.trades : "?"} trades)</div>
+        <div class="btv-srow"><span>Return</span><b class="${toneOf(m.return_pct)}">${isNum(m.return_pct) ? fmtPct(m.return_pct, 1) : "n/a"}</b></div>
+        <div class="btv-srow"><span>Win rate</span><b>${win != null ? win.toFixed(1) + "%" : "n/a"}</b></div>
+        <div class="btv-srow"><span>Profit factor</span><b>${m.profit_factor == null ? "no losses" : isNum(m.profit_factor) ? m.profit_factor.toFixed(2) : "n/a"}</b></div>
+        <div class="btv-srow"><span>Avg R per trade</span><b>${isNum(tAvgR) ? tAvgR.toFixed(2) : "n/a"}</b></div></div>
+      <div class="btv-scol"><div class="btv-sh"><i class="dot" style="background:var(--warn)"></i>Untuned${isNum(oos.trades) ? ` (${oos.trades} trades)` : ""}</div>
+        <div class="btv-srow"><span>Return</span><b class="${toneOf(uRet)}">${isNum(uRet) ? fmtPct(uRet, 1) : "n/a"}</b></div>
+        <div class="btv-srow"><span>Win rate</span><b>${uWin != null ? uWin.toFixed(1) + "%" : "n/a"}</b></div>
+        <div class="btv-srow"><span>Profit factor</span><b>${uPf == null ? "no losses" : isNum(uPf) ? uPf.toFixed(2) : "n/a"}</b></div>
+        <div class="btv-srow"><span>Avg R per trade</span><b>${isNum(uAvgR) ? uAvgR.toFixed(2) : "n/a"}</b></div></div>
+    </div>
+    <p class="dnote" style="margin-top:4px">${isNum(uAvgR) && isNum(tAvgR) ? (uAvgR >= tAvgR
+      ? "The edge held out of sample, the main thing that matters. A low Sharpe here is lumpy returns, not overfitting."
+      : "The edge weakened on the unseen part, a sign the rules may have learned the tuned window rather than a pattern.")
+      : "Not enough untuned trades to compare yet."}</p></div></div>`;
+  // how trades closed
+  const closeCounts = {};
+  trades.forEach(t => { const k = t.exit_reason || "other"; closeCounts[k] = (closeCounts[k] || 0) + 1; });
+  const closeMax = Math.max(1, ...Object.values(closeCounts));
+  const closedBy = Object.entries(closeCounts).sort((a, b) => b[1] - a[1]).map(([k, n]) =>
+    `<div class="btv-crow"><span class="btv-clab">${esc(CLOSE_LABEL[k] || k)}</span><div class="barbg"><i class="${k === "stop" ? "down" : k === "end" ? "mut" : "up"}" style="width:${(n / closeMax * 100).toFixed(0)}%"></i></div><span class="btv-cn">${n}</span></div>`).join("");
+  // markets compared: the latest saved run per market (dedupe, keep the highest try number)
+  const byMk = new Map();
+  runs.forEach(x => { const s = (x.symbols || [])[0]; if (!s || !isNum((x.metrics || {}).return_pct)) return;
+    const prev = byMk.get(s); if (!prev || (x.n || 0) > (prev.n || 0)) byMk.set(s, {sym: s, ret: x.metrics.return_pct, sh: x.metrics.sharpe, n: x.n}); });
+  const mk = [...byMk.values()].sort((a, b) => (b.sh ?? -99) - (a.sh ?? -99));
+  const shMax = Math.max(1, ...mk.map(x => Math.abs(x.sh || 0)));
+  const markets = mk.length ? `<table class="btv-mk"><thead><tr><th>Market</th><th class="num">Return</th><th class="btv-mksh">Sharpe</th></tr></thead><tbody>${mk.slice(0, 8).map(x =>
+    `<tr${x.n === r.n ? ` class="on"` : ""}><td class="btv-mkm">${esc(shortSymSafe(x.sym))}</td><td class="num ${toneOf(x.ret)}">${fmtPct(x.ret, 1)}</td>
+      <td class="btv-mksh"><div class="barbg sm"><i class="${(x.sh || 0) >= (rules.sharpe_min || 1) ? "up" : (x.sh || 0) < 0 ? "down" : "warn"}" style="width:${(Math.abs(x.sh || 0) / shMax * 100).toFixed(0)}%"></i></div><span class="btv-mkshv">${isNum(x.sh) ? x.sh.toFixed(2) : "n/a"}</span></td></tr>`).join("")}</tbody></table>`
+    : `<div class="dempty" style="padding:4px 0">Only this market has a saved run.</div>`;
+  // parameters + pass/fail rules
+  const pkeys = Object.keys(params);
+  const paramGrid = pkeys.length ? `<div class="btv-pg">${pkeys.map(k => `<div class="btv-pcell"><span class="k">${esc(k)}</span><span class="v num">${esc(String(params[k]))}</span></div>`).join("")}</div>` : `<div class="dempty" style="padding:4px 0">No tunable parameters.</div>`;
+  const ruleRow = (label, val, ok) => `<div class="btv-pcell"><span class="k">${esc(label)}</span><span class="v num ${ok === false ? "down" : ok ? "up" : ""}">${val}${want(ok)}</span></div>`;
+  const ruleGrid = `<div class="btv-pg">
+    ${ruleRow("sharpe_min", isNum(rules.sharpe_min) ? rules.sharpe_min : "n/a", shOk)}
+    ${ruleRow("max_drawdown", isNum(rules.max_drawdown_pct) ? rules.max_drawdown_pct + "%" : "n/a", ddOk)}
+    ${ruleRow("trades_min", isNum(rules.trades_min) ? rules.trades_min : "n/a", trOk)}
+    ${ruleRow("pf_min", isNum(rules.profit_factor_min) ? rules.profit_factor_min : "n/a", pfOk)}</div>`;
+  // return by month (derived from the curve)
+  const qs = quartersFromCurve(curve);
+  const months = qs.length ? `<div class="btv-months">${qs.map(q => `<div class="btv-mo"><div class="k">${esc(q.key)}</div><div class="v ${q.ret >= 0 ? "up" : "down"} num">${fmtPct(q.ret, 1)}</div></div>`).join("")}
+    <div class="btv-mo"><div class="k">avg / quarter</div><div class="v num">${fmtPct(qs.reduce((a, q) => a + q.ret, 0) / qs.length, 1)}</div></div></div>` : "";
+  // trade list
+  const trueTrades = trades.filter(t => t.exit_reason !== "end");
+  const tl = trades.length ? `<table class="btv-trades"><thead><tr><th>#</th><th>Opened</th><th>Side</th><th class="num">Entry</th><th class="num">Exit</th><th>Closed by</th><th class="num">R</th><th class="num">P/L</th><th class="num">Bars held</th></tr></thead>
+    <tbody>${trades.slice().reverse().slice(0, 14).map((t, i) => { const bh = barsHeld(t, tf);
+      return `<tr><td class="mut">${trades.length - i}</td><td class="num mut">${isNum(t.entry_ts) ? fmtDay(t.entry_ts, true) : ""}</td>
+        <td><span class="tag ${t.side === "short" ? "short" : "long"}">${esc(t.side || "")}</span></td>
+        <td class="num">${isNum(t.entry) ? fmtP(t.entry) : "n/a"}</td><td class="num">${isNum(t.exit) ? fmtP(t.exit) : "n/a"}</td>
+        <td class="mut">${esc(CLOSE_LABEL[t.exit_reason] || t.exit_reason || "")}</td>
+        <td class="num ${toneOf(t.r)}">${isNum(t.r) ? (t.r >= 0 ? "+" : "") + t.r.toFixed(1) : "n/a"}</td>
+        <td class="num ${toneOf(t.pnl)}">${isNum(t.pnl) ? fmtUsdS(t.pnl, 0) : "n/a"}</td><td class="num mut">${bh != null ? bh : "n/a"}</td></tr>`;
+    }).join("")}</tbody></table>
+    <p class="dnote" style="margin:8px 4px 0">Showing ${Math.min(14, trades.length)} of ${trades.length}, most recent first. R is profit in units of the amount the trade risked.</p>`
+    : `<div class="dempty">The trade list was not kept for this try. Run it again and every trade is kept.</div>`;
+
+  return `${crumb(0, "Desk")}
+  ${runningBannerFor(r.strategy)}
+  <div class="btv-head">
+    <div class="btv-who"><h1><a class="stratlink" href="${stratHref(r.strategy)}" title="Open the ${esc(r.strategy)} strategy page">${esc(r.strategy)}<span class="mxgo" aria-hidden="true">→</span></a>${sym ? ` <span class="btv-sym">${esc(shortSymSafe(sym))}${tf ? " · " + esc(tf) : ""}</span>` : ""}
+      ${tries > 1 ? `<span class="btv-trypick">${themedSelect("det.try", String(r.n),
+        runs.slice().sort((a, b) => b.n - a.n).map(x => [String(x.n), `try #${x.n} of ${tries} · ${x.verdict === "pass" ? "passed" : "failed"}`]),
+        "Which backtest run")}</span>` : ""}</h1>
+      ${stage.description ? `<p class="btv-desc">${esc(stage.description)}</p>` : ""}</div>
+    <div class="btv-verdict ${pass ? "ok" : "bad"}"><span class="btv-vic">${pass ? "✓" : "✕"}</span><div><div class="btv-vt">${pass ? "Worth running" : "Not worth running yet"}</div><div class="btv-vs">${esc(says)}</div></div></div>
   </div>
-
-  <div class="dcard"><div class="dbody">${statStrip(BT_STATS, {...m, rules: r.rules, all_trades: trades}, r.missed, r.says, true)}</div></div>
-
+  <div class="btv-chips">${chips}</div>
+  ${tiles}
   ${variantsCard(r)}
-
-  <div class="dcard"><div class="dhead"><h2>How ${esc(fmtUsd(PRACTICE_USD, 0))} would have grown</h2>
-      <span class="dnote">${isNum(r.bars) ? `${r.bars.toLocaleString("en-US")} candles` : ""}</span></div>
-    ${curve.length > 1 ? `<div class="dbody">
-      <div class="legend"><span><i class="ln"></i>practice account</span>
-        <span><i class="ds"></i>${esc(fmtUsd(PRACTICE_USD, 0))} to start</span>
-        ${isNum(oosFrom) ? `<span><i class="bd"></i>unseen part - Claude tuned the rules without looking at these months</span>` : ""}</div>
-      ${eqChart(curve, {w: W, band: isNum(oosFrom) ? [oosFrom, curve[curve.length - 1][0]] : null,
-                        bandSay: W < 600 ? "unseen" : `unseen from ${fmtDay(oosFrom, true)}`})}
-      <p class="dnote" style="margin-top:8px">The shaded part is the honest part: the rules were
-        written and adjusted on the months before it, then run on these without changes. If the
-        line only climbs on the left, the rules learned the past rather than a pattern.</p></div>`
-      : `<div class="dempty">This try was run before curves were kept.<br>
-        <span class="dnote">Re-run the strategy and the next result draws it. The numbers above still stand.</span></div>`}</div>
-
-  <div class="g2"><div>${rulesVerdict(r)}</div><div>${oosCard(r)}</div></div>
-
+  <div class="dcard"><div class="dhead"><h2>Equity curve &amp; drawdown</h2>
+      <span class="dnote">${isNum(endEq) ? `${esc(fmtUsd(startEq, 0))} start → ${esc(fmtUsd(endEq, 0))}` : ""}${isNum(oosFrom) ? " · shaded = untuned" : ""}, costs included</span></div>
+    ${curve.length > 1 ? `<div class="dbody"><div class="legend"><span><i class="ln"></i>equity</span><span><i class="ds"></i>${esc(fmtUsd(startEq, 0))} start</span>${isNum(oosFrom) ? `<span><i class="bd"></i>untuned (last part), never used to pick parameters</span>` : ""}</div>
+      ${eqChart(curve, {w: W, band: isNum(oosFrom) ? [oosFrom, curve[curve.length - 1][0]] : null, bandSay: W < 600 ? "untuned" : `untuned from ${fmtDay(oosFrom, true)}`})}</div>`
+      : `<div class="dempty">This try was run before curves were kept. The numbers above still stand.</div>`}</div>
+  ${split}
   ${edgeReal(r)}
   ${walkForwardCard(r)}
-
-  <div class="g2">
-    <div class="dcard"><div class="dhead"><h2>How the trades went</h2>
-        <span class="dnote">${isNum(m.trades) ? `${m.trades} round trips` : ""}</span></div>
-      ${trades.length > 1 ? `<div class="dbody">${histChart(trades, {w: chartW(false)})}
-        <p class="dnote" style="margin-top:6px">Each bar is a group of trades by how much they made
-          or lost. A healthy shape is many small losses on the left and a longer tail of wins on
-          the right.</p>
-        <div class="hist">${spread(trades).map(([label, v, tone]) => `<div class="btstat">
-          <b class="${isNum(v) ? tone : ""}">${esc(fmtUsdS(v, 0))}</b><span>${esc(label)}</span></div>`).join("")}</div></div>`
-        : `<div class="dempty">The trades themselves were not kept for this try.<br>
-          <span class="dnote">Only the totals above were recorded. Run it again and every trade is kept.</span></div>`}</div>
-    <div class="dstack">${changedCard(r, runs)}${testedCard(r)}</div>
+  <div class="btv-g3">
+    <div class="dcard"><div class="dhead"><h2>How trades closed</h2></div><div class="dbody">${trades.length ? closedBy : '<div class="dempty" style="padding:4px 0">No trades on record.</div>'}</div></div>
+    <div class="dcard"><div class="dhead"><h2>Markets compared</h2><span class="dnote">same params</span></div><div class="dbody">${markets}</div></div>
+    <div class="dcard"><div class="dhead"><h2>Parameters</h2></div><div class="dbody">${paramGrid}<div class="btv-ph">Pass / fail rules</div>${ruleGrid}</div></div>
   </div>
-
-  <div class="dcard">${trades.length
-    ? tradeTable(trades, {title: "Every trade", oosFrom})
-    : `<div class="dhead"><h2>Every trade</h2></div><div class="dempty">The trade list was not kept
-       for this try.<br><span class="dnote">Only the totals were recorded. Run it again and every
-       trade is kept.</span></div>`}</div>`;
+  ${months ? `<div class="dcard"><div class="dhead"><h2>Return by quarter</h2><span class="dnote">net of costs · green = up</span></div><div class="dbody">${months}</div></div>` : ""}
+  <div class="dcard"><div class="dhead"><h2>Trade list</h2></div><div class="dbody" style="overflow-x:auto">${tl}</div></div>`;
 }
+const shortSymSafe = s => String(s || "").replace(/(USDT|USDC|USD|PERP)$/i, "") || String(s || "");
 
 /* ── the paper page ───────────────────────────────────────────────────────── */
 
@@ -556,18 +661,21 @@ function liveRow(t){
 /** What it is holding at this second and what finished last. A running thing is about the
  *  trade it is in, which the track cannot know: the position lives in the live state. */
 function nowCard(t){
-  const r = liveRow(t), o = r && r.open_trade, lt = t.last_trade;
+  // the paper position is the page's own holding; fall back to the live open trade when the
+  // same strategy is also trading live. Prices are shown with the price formatter, never
+  // rounded to whole dollars (a sub-dollar entry like 0.1995 printed "$0").
+  const r = liveRow(t), o = (r && r.open_trade) || t.position || null, lt = t.last_trade;
   const side = o ? String(o.side).toUpperCase() : "";
   return `<div class="dcard"><div class="now2">
     <div><div class="nowline"><i class="${o ? (o.side === "short" ? "short" : "on") : ""}"></i>Holding right now</div>
       <div class="nowbig ${o ? (o.side === "short" ? "down" : "up") : ""}">${o
-        ? `${esc(side)}<small>from ${esc(fmtUsd(o.entry, 0))}</small>`
+        ? `${esc(side)}<small>from ${isNum(o.entry) ? esc(fmtP(o.entry)) : DASH}</small>`
         : `<span class="flat faint">${r ? "Nothing" : "Not reporting"}</span>`}</div>
       <div class="nowsub">${o
         ? `Opened ${esc(ago(o.entry_ts))}${isNum(o.unrealized_pct)
             ? ` · <b class="${o.unrealized_pct >= 0 ? "up" : "down"}">${esc(fmtPct(o.unrealized_pct, 2))}</b> so far,` : ","}
            which is not counted in the numbers below until it closes.`
-        : r ? `Not in a trade. ${esc(r.state || "Watching")}, last price ${esc(fmtUsd(r.price, 0))}.
+        : r ? `Not in a trade. ${esc(r.state || "Watching")}, last price ${isNum(r.price) ? esc(fmtP(r.price)) : DASH}.
                A candle where nothing changes is not news.`
             : `Nothing is reporting on this one right now. The numbers below are still the track.`}</div></div>
     <div><div class="nowline"><i></i>Last closed trade</div>
@@ -616,7 +724,7 @@ export function paperVsBacktest(t, run){
   if (!p || !b) return `<div class="dcard"><div class="dhead"><h2>Paper against the backtest</h2>
       <span class="dnote">same rules, same engine, today's prices</span></div>
     <div class="dempty">${!b ? "No backtest on record to compare with." : "Nothing to compare yet."}<br>
-      <span class="dnote">${!b ? "Ask Claude to backtest this strategy and the two sit side by side here."
+      <span class="dnote">${!b ? "Ask your agent to backtest this strategy and the two sit side by side here."
         : "Once 50 candles have passed, paper's numbers appear here next to the backtest's, line for line."}</span></div></div>`;
   return `<div class="dcard"><div class="dhead"><h2>Paper against the backtest</h2>
       <span class="dnote">same rules, same engine, today's prices</span></div>
@@ -708,12 +816,81 @@ export function warmUp(t){
       and the first few days of any strategy look like luck either way.</p></div>`;
 }
 
-export function paperDetail(t, run){
+/* ── paper-v2: "is it behaving like the backtest?" ────────────────────────── */
+const clampPct = v => Math.max(0, Math.min(100, v));
+function winBar(paperWin, expWin){
+  if (!isNum(paperWin)) return `<div class="pv-wlbl mut">Too early for a win rate, paper has not closed enough trades yet.</div>`;
+  return `<div class="pv-winbar"><i style="width:${clampPct(paperWin).toFixed(0)}%"></i>${isNum(expWin)
+      ? `<span class="pv-mark" style="left:${clampPct(expWin).toFixed(0)}%" title="backtest expected ${Math.round(expWin)}%"></span>` : ""}</div>
+    <div class="pv-wlbl"><b>${Math.round(paperWin)}%</b> of paper trades won${isNum(expWin) ? ` · the backtest expected <b>${Math.round(expWin)}%</b>` : ""}</div>`;
+}
+function driftVerdict(t, run){
+  const p = t.metrics, b = run && run.metrics;
+  const ret = p && isNum(p.return_pct) ? p.return_pct : null;
+  const pw = p && isNum(p.win_rate) ? p.win_rate * 100 : null, ew = b && isNum(b.win_rate) ? b.win_rate * 100 : null;
+  if (ret != null && ret < 0) return {cls: "bad", text: `Behind the backtest, down ${pct1(ret)} on paper after costs.`};
+  if (pw != null && ew != null && (ew - pw) >= 15)
+    return {cls: "warn", text: `Drifting, ${Math.round(pw)}% of paper trades won against ${Math.round(ew)}% in the backtest. The live market is thinner than the tuned data.`};
+  if (b) return {cls: "good", text: "Tracking the backtest so far, same kind of win rate and return."};
+  return {cls: "", text: ""};
+}
+function rMult(v){ return isNum(v) ? `${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(2)}R` : DASH; }
+function behavingCard(t, run, cmp){
+  if (!t.metrics) return `<div class="dcard"><div class="dhead"><h2>Is it behaving like the backtest?</h2>
+      <span class="dnote">same rules, same engine, today's prices</span></div>${warmUp(t)}</div>`;
+  const p = t.metrics, b = run && run.metrics;
+  const pw = isNum(p.win_rate) ? p.win_rate * 100 : null, ew = b && isNum(b.win_rate) ? b.win_rate * 100 : null;
+  const dv = driftVerdict(t, run);
+  const tpw = isNum(t.days) && t.days > 0 && isNum(t.trades) ? t.trades / (t.days / 7) : null;
+  const fee = +t.fee_bps || 0, slip = +t.slippage_bps || 0;
+  const metric = (label, val, sub) => `<div class="pv-m"><div class="pv-ml">${esc(label)}</div><div class="pv-mv">${val}</div>${sub ? `<div class="pv-ms">${sub}</div>` : ""}</div>`;
+  const note = run && !cmp.onSymbol
+    ? `<p class="dnote" style="margin-top:12px">No backtest on <b style="color:var(--text)">${esc(cmp.symbol)}</b> yet, the numbers above compare with the saved run on <b style="color:var(--text)">${esc(cmp.otherMarket)}</b>, same rules. Back-test ${esc(cmp.symbol)} itself for a like-for-like check.</p>`
+    : (!b ? `<p class="dnote" style="margin-top:12px">No backtest saved yet, ask your agent to back-test ${esc(cmp.symbol)} and the two sit side by side.</p>` : "");
+  return `<div class="dcard"><div class="dhead"><h2>Is it behaving like the backtest?</h2>
+      <span class="dnote">same rules, same engine, today's prices</span></div>
+    <div class="dbody">
+      ${winBar(pw, ew)}
+      ${dv.text ? `<div class="pv-drift ${dv.cls}">${esc(dv.text)}</div>` : ""}
+      <div class="pv-metrics">
+        ${metric("Paper P&L", isNum(p.return_pct) ? fmtUsdS(PRACTICE_USD * p.return_pct / 100, 0) : DASH, b && isNum(b.return_pct) ? `backtest ${fmtUsdS(PRACTICE_USD * b.return_pct / 100, 0)}` : "")}
+        ${metric("Average R", rMult(p.avg_r), b && isNum(b.avg_r) ? `backtest ${rMult(b.avg_r)}` : "per dollar risked")}
+        ${metric("Trades a week", tpw != null ? tpw.toFixed(1) : DASH, isNum(t.trades) ? `${t.trades} in ${t.days} days` : "")}
+        ${metric("Costs charged", fee || slip ? `${fee}+${slip} bps` : "none", `<span class="jar" data-tip="${esc(costsSourceTip(run && run.data_source))}">${run && run.data_source ? `${esc(run.data_source)} price source` : "fee + slippage, a side"}</span>`)}
+      </div>
+      ${note}
+    </div></div>`;
+}
+/** Ready-to-trade, as a pass / soft / fail checklist rather than two bars. */
+function checklist(t){
+  const r = t.readiness || {}, live = t.also_live_on || [];
+  if (!isNum(r.days_need)) return gatesCard(t);
+  const ret = isNum((t.metrics || {}).return_pct) ? t.metrics.return_pct : null, need = r.profit_need || 0;
+  const row = (state, label, detail) => `<div class="ck-row ${state}"><span class="ck-ic">${state === "pass" ? "✓" : state === "soft" ? "∼" : "✕"}</span>
+    <span class="ck-l">${esc(label)}<small>${esc(detail)}</small></span></div>`;
+  const grade = (have, need2) => (have || 0) >= need2 ? "pass" : (have || 0) >= need2 * 0.7 ? "soft" : "fail";
+  const pGrade = ret == null ? "fail" : ret >= need ? "pass" : ret >= need - 1 ? "soft" : "fail";
+  return `<div class="dcard"><div class="dhead"><h2>Ready to trade?</h2>
+      ${r.ready ? `<span class="dtag good">ready</span>` : `<span class="dtag">not yet</span>`}</div>
+    <div class="dbody"><div class="ck">
+      ${row(grade(r.days, r.days_need), "Run long enough", `${r.days || 0} of ${r.days_need} day${r.days_need === 1 ? "" : "s"}`)}
+      ${row(isNum(t.trades) ? grade(t.trades, r.trades_need) : "fail", "Enough trades", `${isNum(t.trades) ? t.trades : "n/a"} of ${r.trades_need} trades`)}
+      ${row(pGrade, "Making money on paper", ret == null ? "not scored yet" : `${fmtPct(ret, 1)} on paper, need ${need}% or better`)}
+    </div>
+    <p class="dnote" style="margin-top:12px">${esc(r.says || (r.ready ? "Ready for real money." : ""))} A soft ∼ is close; a cross ✕ is not there yet.</p></div>
+    <div class="dbody" style="border-top:1px solid var(--line);display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+      ${live.length ? `<button class="dbtn done">Live · paper continues</button><button class="dbtn" data-step="3">Step 4 · Live</button>`
+        : `<button class="dbtn ${r.ready ? "primary" : ""}" data-golive="${esc(t.strategy)}|${esc(t.symbol)}" ${r.ready ? "" : "disabled"}>Go live</button>
+           <span class="dnote">${r.ready ? "Only you can switch an exchange on." : "Unlocks when the checklist passes. Only you can switch an exchange on."}</span>`}</div></div>`;
+}
+
+export function paperDetail(t, run, cmp){
+  cmp = cmp || {symbol: t.symbol, onSymbol: true, otherMarket: ""};
   const live = t.also_live_on || [], r = t.readiness || {}, curve = t.equity_curve || [];
   const closed = t.closed || [];
   const W = chartW(true);
   const partial = t.complete === false && isNum(t.from_ts);
-  return `${crumb(2, "Step 3 · Paper")}
+  return `${crumb(0, "Desk")}
   <div class="dethead">
     <div class="who"><div class="nmtop"><h1><a class="stratlink" href="${stratHref(t.strategy, t.symbol)}"
         title="Open the ${esc(t.strategy)} strategy page">${esc(t.strategy)}<span class="mxgo" aria-hidden="true">→</span></a></h1>
@@ -728,6 +905,8 @@ export function paperDetail(t, run){
         : `<button class="dbtn ${r.ready ? "primary" : ""}" data-golive="${esc(t.strategy)}|${esc(t.symbol)}" ${r.ready ? "" : "disabled"}>Go live</button>
            <p class="dnote">${esc(r.says || "")}</p>`}</div>
   </div>
+
+  ${behavingCard(t, run, cmp)}
 
   ${nowCard(t)}
 
@@ -747,13 +926,14 @@ export function paperDetail(t, run){
       : t.metrics ? `<div class="dempty">No curve for this run yet.</div>` : warmUp(t)}</div>
 
   <div class="g2"><div>${paperVsBacktest(t, run)}</div>
-    <div class="dstack">${gatesCard(t)}${fromCard(run)}</div></div>
+    <div class="dstack">${checklist(t)}${fromCard(run)}</div></div>
 
   <div class="dcard">${closed.length
-    ? tradeTable(closed, {title: "Every trade on paper"})
-    : `<div class="dhead"><h2>Every trade on paper</h2><span class="dnote">none yet</span></div>
+    ? tradeTable(closed, {title: "Simulated fills (fees & slippage applied)",
+                          note: (+t.fee_bps || 0) || (+t.slippage_bps || 0) ? `each fill is charged ${(+t.fee_bps || 0)} bps fee + ${(+t.slippage_bps || 0)} bps slippage a side, from the ${run && run.data_source ? esc(run.data_source) + " " : ""}price source, not a live venue` : "no costs charged on this run"})
+    : `<div class="dhead"><h2>Simulated fills (fees & slippage applied)</h2><span class="dnote">none yet</span></div>
        <div class="dempty">No trade has opened and closed yet.<br><span class="dnote">The strategy is
-       watching every ${esc(t.timeframe || "")} candle. The first line appears when its rules fire.</span></div>`}</div>`;
+       watching every ${esc(t.timeframe || "")} candle. The first fill appears when its rules fire.</span></div>`}</div>`;
 }
 
 /* ── the page ─────────────────────────────────────────────────────────────── */
@@ -767,16 +947,30 @@ function pickRun(runs){
 
 export function detailHTML(){
   if (!DET.kind) return "";
+  if (DET.kind === "live") return liveDetail(DET.strategy);
   const step = DET.kind === "paper" ? 2 : 1;
-  const back = crumb(step, DET.kind === "paper" ? "Step 3 · Paper" : "Step 2 · Backtest");
+  const back = crumb(0, "Desk");
   if (DET.err) return `<div class="det">${back}<div class="dcard"><div class="dempty">Could not read it:
     ${esc(DET.err)}<br><span class="dnote">The dashboard is still running; this is the server
     not answering. Nothing has been changed.</span></div></div></div>`;
   if (!DET.data) return `<div class="det">${back}<div class="dcard"><div class="dempty">Loading…</div></div></div>`;
-  const runs = ((D.runs && D.runs.runs) || []).filter(x => x.strategy === DET.strategy)
-                                              .sort((a, b) => a.n - b.n);
-  const body = DET.kind === "paper"
-    ? paperDetail(DET.data, pickRun(runs))
-    : btDetail(DET.data, runs.length ? runs : [DET.data]);
+  // paper prefers the runs fetched with the detail; either way, fall back to the Desk's runs
+  // for this strategy so the comparison is never blank just because one source was empty.
+  const deskRuns = ((D.runs && D.runs.runs) || []).filter(x => x.strategy === DET.strategy);
+  // the runs fetched with the detail are the source of truth (fresh and complete); fall back to
+  // the Desk's runs only when that list is empty, so the picker and the content never disagree
+  const runs = (DET.data._runs && DET.data._runs.length ? DET.data._runs : deskRuns)
+    .slice().sort((a, b) => a.n - b.n);
+  let body;
+  if (DET.kind === "paper"){
+    const symU = (DET.symbol || "").toUpperCase();
+    const onSym = runs.filter(r => (r.symbols || []).some(x => String(x).toUpperCase() === symU));
+    const run = pickRun(onSym.length ? onSym : runs);
+    const cmp = {symbol: DET.symbol, onSymbol: onSym.length > 0,
+                 otherMarket: run && !onSym.length ? (run.symbols || []).filter(Boolean).join(", ") : ""};
+    body = paperDetail(DET.data, run, cmp);
+  } else {
+    body = btDetail(DET.data, runs.length ? runs : [DET.data]);
+  }
   return `<div class="det">${body}</div>`;
 }
