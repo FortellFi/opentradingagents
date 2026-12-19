@@ -226,6 +226,16 @@ entry) and max positions on one side. Exits are never blocked by any limit.
 $CLI limits --set max_open_risk_usd=3 --set max_same_side_positions=2   # null switches one off
 ```
 
+One more check is always on: an entry is refused when the stops already open on its
+connection plus its own could lose more than the room left before the nearer floor (the
+user's `max_total_loss_usd` minus what is lost so far, or what the exchange still allows).
+Stops fill past their price in fast moves, so every stop counts `stop_overshoot_pct` worse
+(default 20; 0 switches the allowance off). An open position with no stop refuses new entries.
+`$CLI trading` shows the numbers per connection under `floors`: `open_risk_usd`,
+`room_to_floor_usd`, `room_to_venue_usd` and `new_risk_allowed_usd`, the most one more entry
+may risk now. When entries keep being refused for room, say so plainly; your agent may suggest
+closing a position or a smaller risk per trade, never a looser floor.
+
 A strategy with a **time limit** (`exits: {time_limit: ...}` in its strategy.md, or a default
 in `execution.exits`) is closed at market just after the candle that uses up its time, if
 neither its stop nor its target was hit first, whatever its trading mode. The activity log
