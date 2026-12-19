@@ -1,11 +1,18 @@
 /** Connections: exchanges, keys, limits, positions and the journal. */
-import {$, DASH, cls, esc, isNum, setHTML} from "./util.js";
+import {$, DASH, cls, esc, friendlyError, isNum, setHTML} from "./util.js";
+/** A raw venue reason, shown as one plain sentence with the raw text behind a hover. */
+function whySpan(parts){
+  const raw = parts.filter(Boolean).join("; ");
+  // data-tip (not title) so the structured tooltip system shows it on hover, focus and tap, even
+  // inside a toast; a plain title left the dotted phrase with a help cursor and no visible tooltip
+  return raw ? `<span class="jar" data-tip="${esc(raw)}">${esc(friendlyError(raw))}</span>` : "";
+}
 import {alertOnce} from "./alerts.js";
 import {deactivate, getJSON, post} from "./app.js";
 import {L} from "./library.js";
 import {connect, loadState} from "./live.js";
 import {P} from "./profile.js";
-import {S, active, byId, fmtClock, fmtDT, fmtDay, fmtP, fmtUsd, fmtUsdS, human, idOf, itip, now, p2, paint, render, sideHTML} from "./state.js";
+import {S, active, ago, byId, fmtClock, fmtDT, fmtDay, fmtP, fmtUsd, fmtUsdS, human, idOf, itip, now, p2, paint, render, sideHTML} from "./state.js";
 
 /* ── trading ────────────────────────────── */
 export const T = {
@@ -117,7 +124,7 @@ export function paintBar(){
   setHTML($("#topkill"), conns().length && !kill ? `<button class="topstop" data-tr="kill" title="Emergency stop: closes the positions Open Trading Agents opened and stops placing orders."><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1.5"/></svg>Stop all trading</button>` : "");
   const np = positions().length, nt = $("#n-trading");   // Trading has no rail seat at the moment
   if (nt) nt.textContent = np ? np : "";
-  $("#n-connections").textContent = conns().length ? conns().length : "";
+  // n-connections and the other nav badges are owned by paintNav (sidebar), not set here
   const foot = FOOT + (conns().some(isLive) ? " Trading on a LIVE connection uses real money, and you can lose it." : "");
   if ($(".foot").textContent !== foot) $(".foot").textContent = foot;
   paintExpiry(); paintPosLive();
@@ -163,9 +170,16 @@ export async function setKill(on){
   T.killBusy = false; await loadState(); paint();
 }
 export function confirmKill(){
-  const n = positions().length;
+  const n = positions().length, a = pendingApprovals().length;
+  const close = n
+    ? `<li>Close <b>${n} open position${n === 1 ? "" : "s"}</b> that Open Trading Agents opened.</li>`
+    : `<li>No positions are open, so none are closed.</li>`;
+  const skip = a
+    ? `<li>Skip <b>${a} pending approval${a === 1 ? "" : "s"}</b> waiting for you.</li>`
+    : `<li>Skip any pending approval requests.</li>`;
   askConfirm({title: "Stop all trading?", danger: true, ok: "Stop all trading",
-    body: `<p>Open Trading Agents will <b>close every position it opened</b>${n ? ` (${n} open now)` : ""}, skip pending approval requests, and place no new orders until you press Resume.</p><p>Positions you opened yourself on the exchange are not touched.</p>`,
+    body: `<p>Open Trading Agents will:</p><ul class="cf-list">${close}${skip}<li>Place no new orders until you press <b>Resume</b>.</li></ul>
+      <p class="dnote">Positions you opened yourself on the exchange are not touched.</p>`,
     onOk: () => setKill(true)});
 }
 
@@ -211,13 +225,14 @@ export function paintDetailFresh(){ const el = $("#detail"); el._h = null; paint
 /* trading tab */
 export function journalHTML(e, timeOnly){
   const sym = esc(e.symbol || ""), side = e.side ? `<span class="${sideOf(e.side) === "short" ? "down" : "up"}">${sideOf(e.side) === "short" ? "SHORT" : "LONG"}</span> ` : "";
-  const on = e.connection ? ` on ${esc(e.connection)}` : "", why = [...(Array.isArray(e.reasons) ? e.reasons : []), e.reason, e.error].filter(Boolean).map(esc).join("; ");
+  const on = e.connection ? ` on ${esc(e.connection)}` : "", why = whySpan([...(Array.isArray(e.reasons) ? e.reasons : []), e.reason, e.error]);
   let t;
   switch (e.event){
     case "opened": t = `Opened ${side}${sym}${isNum(e.qty) ? ` · ${fmtQty(e.qty)}` : ""}${isNum(e.entry) ? ` at ${fmtP(e.entry)}` : ""}${on}`; break;
     case "closed": t = `Closed ${side}${sym}${isNum(e.exit) ? ` at ${fmtP(e.exit)}` : ""}${isNum(e.pnl) ? ` · <span class="${cls(e.pnl)}">${fmtUsdS(e.pnl)}</span>` : ""}${on}`; break;
     case "rejected": t = `<span class="down">Order rejected</span> for ${side}${sym}${on}`; break;
-    case "failed": t = `<span class="down">Order failed</span> for ${side}${sym}${on}`; break;
+    case "failed": t = `<span class="down">${e.action === "close" ? "Close failed" : "Order failed"}</span> for ${side}${sym}${on}${isNum(e.attempt) ? ` · try ${e.attempt}, trying again` : ""}`; break;
+    case "close_failed": t = `<span class="down">Could not close</span> ${side}${sym}${on}: it is still open`; break;
     case "skipped": t = `Skipped ${side}${sym}${on}`; break;
     case "nofill": t = `No fill for ${side}${sym}${on}${isNum(e.attempt) && isNum(e.of) ? ` · try ${e.attempt} of ${e.of}` : ""}`; break;
     case "approval_requested": t = `Asked for your approval: ${side}${sym}${on}`; break;
@@ -293,7 +308,10 @@ export function markHTML(key, text){
   }<span class="cmark-txt">${esc(text)}</span></span>`;
 }
 /* An evaluation is paper money bought with real money: neither "Paper" nor "real money". */
-export const isEvaluation = (c, v) => (v && v.stakes === "evaluation") || (!!c && c.kind === "fortell");
+// Venue-neutral: an account is an evaluation when its venue is marked stakes:"evaluation", or when
+// the adapter stamps a generic evaluation flag on the saved connection. No venue is special-cased;
+// absent any such field the account falls back to the plain Practice (testnet/demo) vs Real money split.
+export const isEvaluation = (c, v) => (v && v.stakes === "evaluation") || (!!c && (c.stakes === "evaluation" || c.account_type === "evaluation" || c.evaluation === true));
 const EVAL_TAG = `<span class="dtag warn" title="A paper balance, but real stakes: losing the loss room ends the run you paid for.">Evaluation</span>`;
 /* The four newest venues are built and tested offline but not yet run against a live order.
    Driven by `experimental: true` on the VENUES entry, so the tag is one line to remove later. */
@@ -301,42 +319,6 @@ export const EXP_TAG = `<span class="dtag warn" title="Built and tested offline;
 /* One shared read of what a connection has at stake, used by the Connections tree and by the
    Desk's step 4 so the two can never disagree. An evaluation is amber and never reads as "Real
    money"; real money is red; a testnet / demo is green "Paper". */
-/* Paper and an exchange can disagree. The paper run took an entry the exchange never filled
-   (it failed, was refused by the limits, or got no fill), or the exchange still holds what
-   paper closed. Then one word for both is wrong, so this says each on its own, e.g.
-   "Paper: in a long · Fortell: nothing open (entry failed 13:00)". "" when they agree. Read
-   from the page's own data: the positions and the trade journal; no venue is called. */
-export function paperVsLive(strategy, symbol, connection, paperSide){
-  const c = connBy(connection), v = c && venueOf(c);
-  const where = (v && (v.brandName || v.name)) || exName(c) || connection || "the exchange";
-  const pos = positions().find(p => p.connection === connection && p.symbol === symbol && p.strategy === strategy);
-  const live = pos ? sideOf(pos.side) : null, paper = paperSide ? sideOf(paperSide) : null;
-  if (live === paper) return "";
-  const miss = live ? "" : lastMiss(strategy, symbol, connection);
-  return `Paper: ${paper ? `in a ${paper}` : "nothing open"} · ${where}: ${live ? `in a ${live}` : "nothing open"}${miss ? ` (${miss})` : ""}`;
-}
-/* The newest thing the journal says about this strategy's entries on this market and
-   connection, when it is a miss: "entry failed 13:00". Nothing when the newest is a real
-   open or close, which already explains itself. */
-function lastMiss(strategy, symbol, connection){
-  const WORD = {failed: "entry failed", rejected: "entry refused by your limits", skipped: "entry skipped"};
-  for (const e of trading().journal || []){   // newest first
-    if (e.symbol !== symbol || e.strategy !== strategy || e.connection !== connection) continue;
-    if (e.event === "opened") return "";
-    if (e.event === "closed") return isNum(e.at) ? `closed ${when(e.at)}` : "";
-    if (WORD[e.event] && e.action !== "close") return `${WORD[e.event]}${isNum(e.at) ? ` ${when(e.at)}` : ""}`;
-  }
-  return "";
-}
-const when = at => new Date(tsMs(at)).toDateString() === new Date().toDateString() ? fmtClock(tsMs(at)) : fmtDT(tsMs(at));
-/* The live state of one exchange row: its position, or that it has none, said apart from
-   paper whenever the two differ. */
-export function liveStateWord(strategy, symbol, connection, paperSide, pos, idle){
-  const split = paperVsLive(strategy, symbol, connection, paperSide);
-  if (pos) return `In a trade · ${esc(pos.side)}${split
-    ? ` · ${paperSide ? `paper is in a ${sideOf(paperSide)}` : "paper has nothing open"}` : ""}`;
-  return split ? esc(split) : idle;
-}
 export function stakesTag(c){
   const v = venueOf(c);
   if (isEvaluation(c, v)) return {word: "Evaluation", cls: "t-eval"};
@@ -359,6 +341,28 @@ export function accountLabel(c){
 export const priceFeed = c => { const v = venueOf(c); return (v && v.brandName) || exName(c); };
 /* Plain words lead and the jargon follows quietly, so each block asks one thing and says
    what it costs. Leverage, margin and the label have safe defaults and live behind "more". */
+/* What key a venue needs, whether it can withdraw, and where to make it. One source for the connect
+   form and the venue info modal, so the facts never drift. Facts from the code, nothing invented. */
+export function venueKeyHelp(v){
+  const wallet = !!(v && v.wallet), k = v && v.kind;
+  return k === "fortell"
+    ? `Fortell gives you one key. <a class="link" href="https://fortell.finance/developers/authentication" target="_blank" rel="noopener">Create it here</a>.`
+    : wallet
+    ? `Use an <b>API wallet</b>: it can trade but cannot withdraw. <a class="link" href="https://app.hyperliquid${v.testnet ? "-testnet" : ""}.xyz/API" target="_blank" rel="noopener">Create one here</a>, then paste its private key. Never your wallet's own key.`
+    : k === "phoenix" ? `Never your main wallet's key: it can withdraw, and is refused. Make a separate trading wallet, set it as your account's <a class="link" href="https://docs.phoenix.trade/sdk/accounts#set-position-authority" target="_blank" rel="noopener">position authority</a> (it can trade but not withdraw), and send it a little SOL for fees.`
+    : k === "pacifica" ? `Create an <b>API Agent Key</b> at <a class="link" href="https://app.pacifica.fi/apikey" target="_blank" rel="noopener">pacifica.fi</a> and paste its private key; your main wallet's key is refused. Note: a Pacifica agent key can still withdraw, so turn on withdrawal 2FA and keep only trading funds in the account.`
+    : k === "imperial" ? `Never your main wallet's key: it can withdraw, and is refused. Register a separate <a class="link" href="https://docs.imperial.trade" target="_blank" rel="noopener">signer delegate</a> on your Imperial account (it can trade but not withdraw) and paste its key.`
+    : k === "bullet" ? `Never your main wallet's key: it can withdraw, and is refused. Register a separate <a class="link" href="https://tradingapi.bullet.xyz/docs/delegate-accounts.html" target="_blank" rel="noopener">delegate</a> on your ${esc(v.name)} account (it can trade but not withdraw) and paste its key.`
+    : k === "jupiter_perps" ? `Jupiter has no withdraw-proof key: the key that trades can also move funds. So make a <b>dedicated wallet</b> (e.g. <code>solana-keygen new</code>), fund it with only the money you will trade here (USDC for shorts, the asset for longs) plus a little SOL for fees, and paste that wallet's key. Never your main wallet.`
+    : `Make a <b>trade-only</b> key with withdrawals disabled. Type it here, never into the chat.`;
+}
+/* Per-side fee and slippage (bps), mirroring dashboard/data.py VENUE_COSTS. Only the brands the
+   backend actually prices are listed; a brand not here has no known cost default, so the modal omits
+   the Costs row rather than guess. */
+export const VENUE_COSTS = {
+  fortell: [3.5, 2.0], phoenix: [10, 5], binance: [10, 5],
+  hyperliquid: [4.5, 3.0], tradexyz: [4.5, 3.0], "jupiter-perps": [6.0, 3.0],
+};
 export function formHTML(){
   const f = T.form, tr = trading(), locals = tr.local_adapters || (T.ex && T.ex.local_adapters) || [];
   const v = VENUES.find(x => x.kind === f.kind && x.exchange === f.exchange && x.testnet === !!f.testnet && (x.dex || "") === (f.dex || ""));
@@ -373,16 +377,7 @@ export function formHTML(){
   const bul = v && v.kind === "bullet";
   const jup = v && v.kind === "jupiter_perps";
   const solKeys = px || jup;          // a Solana wallet address + its key + an optional RPC
-  const keyHelp = v && v.kind === "fortell"
-    ? `Fortell gives you one key. <a class="link" href="https://fortell.finance/developers/authentication" target="_blank" rel="noopener">Create it here</a>.`
-    : wallet
-    ? `Use an <b>API wallet</b>: it can trade but cannot withdraw. <a class="link" href="https://app.hyperliquid${v.testnet ? "-testnet" : ""}.xyz/API" target="_blank" rel="noopener">Create one here</a>, then paste its private key. Never your wallet's own key.`
-    : px ? `Never your main wallet's key: it can withdraw, and is refused. Make a separate trading wallet, set it as your account's <a class="link" href="https://docs.phoenix.trade/sdk/accounts#set-position-authority" target="_blank" rel="noopener">position authority</a> (it can trade but not withdraw), and send it a little SOL for fees.`
-    : pf ? `Create an <b>API Agent Key</b> at <a class="link" href="https://app.pacifica.fi/apikey" target="_blank" rel="noopener">pacifica.fi</a> and paste its private key; your main wallet's key is refused. Note: a Pacifica agent key can still withdraw, so turn on withdrawal 2FA and keep only trading funds in the account.`
-    : imp ? `Never your main wallet's key: it can withdraw, and is refused. Register a separate <a class="link" href="https://docs.imperial.trade" target="_blank" rel="noopener">signer delegate</a> on your Imperial account (it can trade but not withdraw) and paste its key.`
-    : bul ? `Never your main wallet's key: it can withdraw, and is refused. Register a separate <a class="link" href="https://tradingapi.bullet.xyz/docs/delegate-accounts.html" target="_blank" rel="noopener">delegate</a> on your ${v.name} account (it can trade but not withdraw) and paste its key.`
-    : jup ? `Jupiter has no withdraw-proof key: the key that trades can also move funds. So make a <b>dedicated wallet</b> (e.g. <code>solana-keygen new</code>), fund it with only the money you will trade here (USDC for shorts, the asset for longs) plus a little SOL for fees, and paste that wallet's key. Never your main wallet.`
-    : `Make a <b>trade-only</b> key with withdrawals disabled. Type it here, never into the chat.`;
+  const keyHelp = venueKeyHelp(v);
   const row = (id, ff, label, type, auto, ph) => `<div class="cxrow"><label for="${id}">${label}</label><input class="in" id="${id}" data-ff="${ff}" type="${type}"${ph ? ` placeholder="${ph}"` : ""} autocomplete="${auto}" spellcheck="false"></div>`;
   const check = (id, ff, label) => `<div class="cxrow"><label for="${id}" style="order:2"><input id="${id}" data-ff="${ff}" type="checkbox"${T.form[ff] ? " checked" : ""} style="width:auto;margin-right:.5em"> ${label}</label></div>`;
   const keys = q("Its keys", keyHelp,
@@ -397,7 +392,7 @@ export function formHTML(){
     : (imp || bul) ? row("ff-key", "api_key", "Wallet address", "text", "off") + row("ff-sec", "secret", "Delegate trading key", "password", "new-password")
     : row("ff-key", "api_key", "API key", "password", "off") +
     (v && v.kind === "fortell" ? "" : row("ff-sec", "secret", "Secret", "password", "new-password")),
-    say(`Stored in ${esc(tr.keys_stored_in || "a private store")} on this computer. Claude never sees them.`));
+    say(`Stored in ${esc(tr.keys_stored_in || "a private store")} on this computer. Your agent never sees them.`));
 
   const floor = q("Stop everything after losing", "Once this account is down by that much, every position closes and nothing new is placed until you change it.",
     `<div class="money"><span class="cur">$</span><input id="ff-floor" data-ff="floor" type="number" min="1" step="1" placeholder="50"></div>`,
@@ -447,7 +442,7 @@ export function connectModalHTML(){
 const say_err = t => `<p class="cxsay warn">The install did not finish: ${esc(t)}</p>`;
 export const journal = () => (trading().journal || []).slice().sort((x, y) => (tsMs(y.at) || 0) - (tsMs(x.at) || 0));   // newest first, whatever order it arrives in
 export const TSUBS = [["overview", "Overview"], ["activity", "Activity"], ["limits", "Limits"]];
-export const JCAT = {opened: "trades", closed: "trades", approval_requested: "trades", rejected: "problems", failed: "problems", skipped: "problems", nofill: "problems",
+export const JCAT = {opened: "trades", closed: "trades", approval_requested: "trades", rejected: "problems", failed: "problems", close_failed: "problems", skipped: "problems", nofill: "problems",
   trade_settings: "settings", kill_switch: "settings", connection_added: "settings", connection_removed: "settings"};
 export const jIn = (e, f) => f === "all" || JCAT[e.event] === f;
 export function dayLabel(ms){
@@ -519,13 +514,60 @@ export function limitsHTML(){
   ];
   return `<div class="sec"><h3>Hard limits${itip("Checked before every order, for every strategy. They cannot be changed from this page.")}</h3></div>
     <div class="tw"><table><thead><tr><th>Limit</th><th style="width:70%">Value</th></tr></thead><tbody>${rows.map(([k, v, d]) => `<tr><td style="font-weight:600">${k}${itip(d)}</td><td>${v}</td></tr>`).join("")}</tbody></table></div>
-    <p class="note">Change them by asking Claude, or edit <code>~/.opentradingagents/config.yaml</code>.</p>`;
+    <p class="note">Change them by asking your agent, or edit <code>~/.opentradingagents/config.yaml</code>.</p>`;
 }
 /* one row per connection: what it is, whether it spends real money, and the two things
    you can do to it */
 /* Whether any strategy is already set to trade on this connection: decides whether its card
    invites you to finish setup or to review the limits you chose. */
 export const tradesHere = name => active().some(a => (a.trade || {}).connection === name && (a.trade || {}).mode && (a.trade || {}).mode !== "off");
+/* The on-page estimate of an account's worth: the balance recorded at connect time, plus the
+   profit and loss booked in the journal, plus the open position's unrealized profit and loss.
+   It is only an estimate: it misses fees, funding and anything closed outside the app, which
+   is why the live read below is preferred and this is shown labelled "estimate". */
+export function estimateValue(c, tr){
+  const base = Number(c.baseline_equity);
+  if (!isNum(base)) return null;
+  const booked = (tr.journal || []).filter(e => e.event === "closed" && e.connection === c.name && isNum(e.pnl))
+    .reduce((s, e) => s + e.pnl, 0);
+  const open = (tr.positions || []).filter(p => p.connection === c.name)
+    .reduce((s, p) => s + (p.live && isNum(p.live.unrealized_pnl) ? p.live.unrealized_pnl : 0), 0);
+  return base + booked + open;
+}
+/* What to show for one connection's account: the value (the venue's own balance when we have
+   it, else the estimate), the room left to the user's own loss floor computed from that value,
+   and the venue's OWN remaining loss room when the venue has such a line. The live read comes
+   from /api/state (live_accounts), cached and refreshed on a slow cadence. */
+export function accountStanding(c, tr){
+  const la = (tr.live_accounts || {})[c.name] || null;
+  const floor = (tr.limits || {}).max_total_loss_usd;
+  const base = Number(c.baseline_equity);
+  const stopAt = isNum(base) && isNum(floor) ? base - floor : null;   // value at which trading stops
+  const venueRoom = la && isNum(la.loss_room) ? la.loss_room : null;
+  if (la && isNum(la.balance)){
+    return {live: true, value: la.balance, asOf: la.as_of, error: null, venueRoom,
+            roomToFloor: stopAt != null ? la.balance - stopAt : null};
+  }
+  const est = estimateValue(c, tr);
+  return {live: false, value: est, asOf: la ? la.as_of : null, error: la ? la.error : null, venueRoom,
+          roomToFloor: est != null && stopAt != null ? est - stopAt : null};
+}
+/* The live-standing line under a connection: value, room to your floor, the venue's own loss
+   room, and either an "as of" time (live) or a plain "estimate" note when the venue was not
+   read. Venue-agnostic: a venue with no loss room simply omits that part. */
+export function standingLineHTML(c, tr){
+  const st = accountStanding(c, tr);
+  if (!isNum(st.value) && !isNum(st.venueRoom)) return "";
+  const parts = [];
+  if (isNum(st.value)) parts.push(`${st.live ? "Value" : "Value (estimate)"} ${fmtUsd(st.value)}`);
+  if (isNum(st.roomToFloor)) parts.push(`${fmtUsd(st.roomToFloor)} to your floor`);
+  if (isNum(st.venueRoom)) parts.push(`venue loss room ${fmtUsd(st.venueRoom)}`);
+  let tail;
+  if (st.live && isNum(st.asOf)) tail = ` · as of ${ago(tsMs(st.asOf))}`;
+  else if (st.error) tail = ` · could not read the live account, showing an estimate`;
+  else tail = ` · estimate, live account not read yet`;
+  return `<small class="mut" title="Prefers the venue's own balance and loss room; falls back to an estimate that misses fees and funding.">${parts.join(" · ")}${tail}</small>`;
+}
 /* One connected account, nested under its brand. The brand header carries the logo and name,
    so the child row stays short: a twig off the guide line, the account's own label, its
    stakes tag, and every action it had before (Finish setup / Review limits, Test, Remove).
@@ -534,24 +576,38 @@ export const tradesHere = name => active().some(a => (a.trade || {}).connection 
    connect time. The evaluation's bought size and account id never reach the page, so when
    that balance is missing the name alone stands in; no call is ever made to the venue. */
 export function connRowHTML(c, tr){
-  const busy = T.connBusy[c.name], m = T.connMsg[c.name], v = venueOf(c), floor = (tr.limits || {}).max_total_loss_usd;
+  const busy = T.connBusy[c.name], m = T.connMsg[c.name], v = venueOf(c), L = tr.limits || {}, floor = L.max_total_loss_usd;
   const lev = Number(c.leverage), isEval = isEvaluation(c, v);
-  // The name stays the user's own label (how they tell two evaluations apart); the account's
-  // size and id -- saved at connect / Test time, never a call to the venue -- follow it, so the
-  // line reads "Evaluation · $100 · #9XYV".
+  // the account's size and id are saved at connect / Test time, never a call to the venue
   const size = isNum(c.capital_usd) ? c.capital_usd : Number(c.baseline_equity);
-  const kind = isEval ? "Evaluation" : isLive(c) ? "Real money" : "Paper";
-  const id = c.account_id ? ` · #${esc(String(c.account_id))}` : "";
-  const where = [isNum(size) && size > 0 ? `${kind} · ${fmtUsd(size)}${id}` : kind + id,
-    isNum(lev) && lev > 1 ? `${lev}× leverage` : "no borrowing",
-    isNum(floor) ? `stops after losing ${fmtUsd(floor)}` : "no loss floor"].join(" · ");
-  return `<div class="brow child">
-    <span class="twig" aria-hidden="true"></span>
-    <span class="nm"><b>${esc(c.name)}</b><small>Connected · ${where}</small></span>
+  const id = c.account_id ? ` <span class="bk-hint">#${esc(String(c.account_id))}</span>` : "";
+  // the trading mode is what this account's live strategies are set to, read from the active list
+  const ms = [...new Set((active() || []).filter(a => (a.trade || {}).connection === c.name
+    && (a.trade || {}).mode && a.trade.mode !== "off").map(a => a.trade.mode))];
+  const mode = ms.length ? ms.map(x => x === "auto" ? "Auto" : x === "ask" ? "Ask" : "Off").join(" · ") : "Off";
+  const kv = (k, val) => `<div class="bk-kv"><span class="bk-k">${k}</span><span class="bk-v">${val}</span></div>`;
+  // the connected-account overview as a tidy structured block: Risk settings and Account settings in
+  // two labelled groups, with the actions beside the block, not floating far to the right
+  const riskKvs = kv("Loss floor", isNum(floor) ? esc(fmtUsd(floor)) : "no loss floor")
+    + kv("Max risk / trade", isNum(L.max_risk_per_trade_usd) ? esc(fmtUsd(L.max_risk_per_trade_usd)) : "not set")
+    + kv("Max open positions", isNum(L.max_open_positions) ? String(L.max_open_positions) : "not set");
+  const acctKvs = kv("Mode", esc(mode))
+    + kv("Leverage", isNum(lev) && lev > 1 ? `${lev}×` : "1× (no borrowing)")
+    + kv("Size", isNum(size) && size > 0 ? esc(fmtUsd(size)) : "not recorded");
+  const acts = `<span class="acts"><button class="dbtn" data-tr="conn-setup" data-name="${esc(c.name)}">${tradesHere(c.name) ? "Review limits" : "Finish setup"}</button><button class="dbtn" data-tr="conn-test" data-name="${esc(c.name)}" ${busy ? "disabled" : ""}>${busy === "test" ? "Testing…" : "Test"}</button><button class="dbtn danger" data-tr="conn-remove" data-name="${esc(c.name)}" ${busy ? "disabled" : ""}>${busy === "remove" ? "Removing…" : "Remove"}</button></span>`;
+  // the live standing line (real balance + the venue's own loss room, "as of") from PR #79
+  return `<div class="brow child acct">
+    <span class="nm"><b>${esc(c.name)}</b>${id}${standingLineHTML(c, tr)}</span>
+
     ${isEval ? EVAL_TAG : isLive(c) ? `<span class="dtag bad" title="Orders on this connection use your actual funds.">LIVE · real money</span>`
       : `<span class="dtag good" title="Practice money.">Paper</span>`}
-    ${v && v.experimental ? EXP_TAG : ""}
-    <span class="acts"><button class="dbtn" data-tr="conn-setup" data-name="${esc(c.name)}">${tradesHere(c.name) ? "Review limits" : "Finish setup"}</button><button class="dbtn" data-tr="conn-test" data-name="${esc(c.name)}" ${busy ? "disabled" : ""}>${busy === "test" ? "Testing…" : "Test"}</button><button class="dbtn danger" data-tr="conn-remove" data-name="${esc(c.name)}" ${busy ? "disabled" : ""}>${busy === "remove" ? "Removing…" : "Remove"}</button></span>
+    <div class="bk-ov">
+      <div class="bk-groups">
+        <div class="bk-grp"><span class="bk-gl">Risk</span><div class="bk-kvs">${riskKvs}</div></div>
+        <div class="bk-grp"><span class="bk-gl">Account</span><div class="bk-kvs">${acctKvs}</div></div>
+      </div>
+      ${acts}
+    </div>
     ${m ? `<span class="msg ${m.ok ? "up" : "down"}" role="status">${esc(m.text)}</span>` : ""}</div>`;
 }
 /* The one claim worth making on this page: what the thing reading your account may do with
@@ -590,9 +646,8 @@ export function brokerRowHTML(v, cs, tr){
     : v.testnet ? `<span class="dtag good">Paper</span>`
     : `<span class="dtag bad" title="Orders here spend your actual funds.">Real money</span>`;
   return `<div class="brow child">
-    <span class="twig" aria-hidden="true"></span>
     <span class="nm"><b>${esc(v.env || v.name)}</b></span>
-    ${tag}${v.experimental ? EXP_TAG : ""}
+    ${tag}
     <span class="acts"><button class="dbtn" data-tr="connect-venue" data-v="${v.k}">Connect</button></span></div>`;
 }
 /* A brand and everything under it: the logo and one calm line up top (for Pacifica that line
@@ -600,28 +655,135 @@ export function brokerRowHTML(v, cs, tr){
    your accounts nested below along a faint guide line. */
 export function brandGroupHTML(brand, cs, tr){
   const n = cs.filter(c => brand.venues.includes(venueOf(c))).length, id = `bg-${brand.key}`;
-  return `<div class="bgroup" role="group" aria-labelledby="${id}">
+  return `<div class="bgroup" role="group" aria-labelledby="${id}" id="ven-${esc(brand.key)}">
     <div class="bghead">
       ${markHTML(brand.logo, brand.mark)}
-      <span class="nm"><b id="${id}">${esc(brand.name)}</b><small>${esc(brand.say)}</small></span>
-      ${brand.venues.every(v => v.experimental) ? EXP_TAG : ""}
+      <span class="nm"><span class="brand-name-row"><b id="${id}">${esc(brand.name)}</b><button class="vinfo" data-tr="veninfo" data-v="${esc(brand.key)}" aria-label="About ${esc(brand.name)}">i</button></span></span>
       ${n ? `<span class="dnote">${n} connected</span>` : ""}
     </div>
     <div class="bgkids">${brand.venues.map(v => brokerRowHTML(v, cs, tr)).join("")}</div>
   </div>`;
 }
+/* A read-only overview of every supported venue: whether it is connected, the redacted account
+   hint, the trading mode, loss floor, leverage and a preview of the hard limits. It only reads
+   what /api already returns and never a key, a secret or a full address; where a value is not
+   available it shows "not wired yet". No control here changes anything. */
+/* One rich card for a connected account: its overview (trading mode, loss floor, leverage, max
+   risk, max positions, account size, live status) and the existing actions (Review limits /
+   Finish setup, Test, Remove), wired to the same handlers. The label suffix (#id) is shown when
+   present; no "not wired yet" placeholders where real data exists. */
+export function connCard(c, tr){
+  const L = tr.limits || {}, floor = L.max_total_loss_usd;
+  const v = venueOf(c), lev = Number(c.leverage);
+  const size = isNum(c.capital_usd) ? c.capital_usd : Number(c.baseline_equity);
+  const ms = [...new Set((active() || []).filter(a => (a.trade || {}).connection === c.name
+    && (a.trade || {}).mode && a.trade.mode !== "off").map(a => a.trade.mode))];
+  const mode = ms.length ? ms.map(m => m === "auto" ? "Auto" : m === "ask" ? "Ask" : "Off").join(" · ") : "Off";
+  // an evaluation is paper bought with real money: its own kind, checked BEFORE isLive (an eval
+  // is saved testnet-off, so isLive would otherwise mislabel it as real money)
+  const isEval = isEvaluation(c, v);
+  const scls = isEval ? "eval" : isLive(c) ? "real" : "paper";
+  const stakes = isEval ? "Evaluation" : isLive(c) ? "LIVE · real money" : "Paper";
+  const hint = c.account_id ? ` <span class="vc-hint">#${esc(String(c.account_id))}</span>` : "";
+  const busy = T.connBusy[c.name], m = T.connMsg[c.name];
+  const kv = (k, val) => `<div class="vc-kv"><span class="vc-k">${k}</span><span class="vc-v">${val}</span></div>`;
+  return `<div class="vcon on ${scls}">
+    <div class="vc-top">${markHTML(v && v.k, (v && v.mark) || c.name.slice(0, 2).toUpperCase())}
+      <span class="vc-nm"><b>${esc(c.name)}</b>${hint}</span>
+      <span class="dtag ${isEval ? "eval" : isLive(c) ? "bad" : "good"}">${stakes}</span></div>
+    <div class="vc-kvs">
+      ${kv("Trading mode", esc(mode))}
+      ${kv("Loss floor", isNum(floor) ? esc(fmtUsd(floor)) : "no floor set")}
+      ${kv("Leverage", isNum(lev) && lev > 1 ? `${lev}×` : "1× (no borrowing)")}
+      ${kv("Max risk / trade", isNum(L.max_risk_per_trade_usd) ? esc(fmtUsd(L.max_risk_per_trade_usd)) : "not set")}
+      ${kv("Max open positions", isNum(L.max_open_positions) ? String(L.max_open_positions) : "not set")}
+      ${kv("Account size", isNum(size) && size > 0 ? esc(fmtUsd(size)) : "not recorded")}
+    </div>
+    <div class="vc-acts">
+      <button class="dbtn" data-tr="conn-setup" data-name="${esc(c.name)}">${tradesHere(c.name) ? "Review limits" : "Finish setup"}</button>
+      <button class="dbtn" data-tr="conn-test" data-name="${esc(c.name)}" ${busy ? "disabled" : ""}>${busy === "test" ? "Testing…" : "Test"}</button>
+      <button class="dbtn danger" data-tr="conn-remove" data-name="${esc(c.name)}" ${busy ? "disabled" : ""}>${busy === "remove" ? "Removing…" : "Remove"}</button>
+    </div>
+    ${c.experimental || (v && v.experimental) ? EXP_TAG : ""}
+    ${m ? `<span class="msg ${m.ok ? "up" : "down"}" role="status">${esc(m.text)}</span>` : ""}</div>`;
+}
+/* A compact card for a venue with no connection: logo, name, what it needs, and Connect (which
+   opens the existing connect flow for that venue). */
+export function offCard(b){
+  const v0 = b.venues[0];
+  const needs = v0 && v0.wallet ? "a wallet" : v0 && v0.kind === "phoenix" ? "a Solana wallet"
+    : v0 && v0.kind === "fortell" ? "a Fortell key" : "an API key";
+  return `<div class="vcon off" id="ven-${esc(b.key)}">
+    <div class="vc-top">${markHTML(b.logo, b.mark)}<span class="vc-nm"><b>${esc(b.name)}</b><small>needs ${esc(needs)}</small></span>${b.venues.every(x => x.experimental) ? EXP_TAG : ""}</div>
+    <div class="vc-acts"><button class="dbtn" data-tr="connect-venue" data-v="${esc(v0.k)}">Connect</button></div></div>`;
+}
+/* The "i" info modal body for a brand: only facts the venue data already holds, nothing invented.
+   What it is (the brand line), and per environment the money type, what key it needs and whether that
+   key can move money out, plus the venue's own description (which carries markets, stops and safety in
+   its own words). A fact the data does not hold is left out, never guessed. */
+export function venueInfoBody(brand){
+  const vs = brand.venues, v0 = vs[0], k = v0.kind, wallet = !!v0.wallet;
+  const money = v => v.stakes === "evaluation" ? "Evaluation" : v.testnet ? "Paper" : "Real money";
+  const hasEval = vs.some(v => v.stakes === "evaluation");
+  const hasReal = vs.some(v => !v.testnet && v.stakes !== "evaluation");
+  const headMoney = hasEval ? "Evaluation" : hasReal ? "Real money" : "Paper";
+  const headCls = hasEval ? "warn" : hasReal ? "bad" : "good";
+  const isExp = vs.every(v => v.experimental);
+  const summary = String(brand.say || v0.say || "").split(". ")[0].replace(/\.$/, "") + ".";
+  const envs = vs.map(v => { const m = money(v), e = v.env || v.name;
+    return (e && e.toLowerCase() !== m.toLowerCase()) ? `${esc(e)} (${m})` : m; }).join(" · ");
+  const needs = k === "fortell" ? "A Fortell API key" : k === "phoenix" ? "A Solana trading wallet key"
+    : k === "pacifica" ? "An API agent key" : k === "imperial" ? "A signer-delegate key"
+    : k === "bullet" ? "A delegate key, plus a mainnet access code" : k === "jupiter_perps" ? "A dedicated Solana wallet"
+    : wallet ? "An API wallet key" : "An API key";
+  const withdraw = k === "pacifica" ? "Yes, so turn on withdrawal 2FA"
+    : k === "jupiter_perps" ? "The wallet can; fund it with only what you will trade"
+    : (k === "phoenix" || k === "imperial" || k === "bullet" || wallet) ? "No, the key cannot withdraw" : "";
+  const stops = k === "jupiter_perps" ? "Keeper-run, best-effort" : "On the venue";
+  const data = k === "fortell" ? "Phoenix (live fills)" : "";
+  const costs = VENUE_COSTS[brand.key];
+  const kv = (label, val) => val ? `<div class="vi-kv"><span class="vi-k">${esc(label)}</span><span class="vi-v">${val}</span></div>` : "";
+  const sec = (title, rows) => rows.filter(Boolean).length ? `<section class="vi-sec"><h3>${title}</h3><div class="vi-kvs">${rows.join("")}</div></section>` : "";
+  const steps = [venueKeyHelp(v0),
+    "Choose your loss floor: the account stops after losing that much.",
+    `Paste the key on the Connect form, never into the chat. It is stored on this computer; your agent only ever sees “connected”.`];
+  const safety = k === "pacifica" ? "A Pacifica agent key can withdraw. Turn on withdrawal 2FA and keep only trading funds in the account."
+    : k === "jupiter_perps" ? "The trading key can move funds. Use a dedicated wallet holding only what you will trade."
+    : "Use a trade-only key with withdrawals disabled. On a live venue, orders spend your actual funds.";
+  return `<div class="vi">
+    <div class="vi-hd">${markHTML(brand.logo, brand.mark)}<div class="vi-hdt"><b>${esc(brand.name)}</b><span class="dtag ${headCls}">${esc(headMoney)}</span>${isExp ? EXP_TAG : ""}</div></div>
+    <p class="vi-lead">${esc(summary)}</p>
+    ${sec("Account", [kv("Environments", esc(envs))])}
+    ${sec("Access", [kv("Needs", esc(needs)), kv("Key can withdraw", esc(withdraw))])}
+    ${sec("Trading", [kv("Stops", esc(stops))])}
+    ${costs ? sec("Costs", [kv("Fee", costs[0] + " bps / side"), kv("Slippage", costs[1] + " bps / side")]) : ""}
+    ${sec("Data", [kv("Price source", esc(data))])}
+    <section class="vi-sec"><h3>How to connect</h3><ol class="vi-steps">${steps.map(s => `<li>${s}</li>`).join("")}</ol></section>
+    <p class="vi-safety">${esc(safety)}</p>
+  </div>`;
+}
+/* The brand-group structure: one group per brand, its environments and your accounts nested under
+   it, several accounts per venue. Each connected account row carries its overview (trading mode,
+   loss floor, leverage, max risk, max open positions, size) and the Review/Test/Remove actions.
+   No separate read-only overview section and no merged card grid. */
 export function connectionsHTML(cs, tr){
   const card = (title, body, aside) => `<div class="dcard"><div class="dhead"><h2>${title}</h2>${aside || ""}</div>${body}</div>`;
   const known = new Set(VENUES);
   const rest = cs.filter(c => !known.has(venueOf(c)));   // a local adapter, or a venue we no longer offer
-  const groups = brandsOf().map(b => brandGroupHTML(b, cs, tr)).join("")
+  // experimental venues go in one section with a single Experimental heading, instead of repeating
+  // the badge on every brand and every account row
+  const isExp = b => b.venues.every(v => v.experimental);
+  const brands = brandsOf();
+  const groups = brands.filter(b => !isExp(b)).map(b => brandGroupHTML(b, cs, tr)).join("")
     + (rest.length ? `<div class="bgroup" role="group" aria-label="Other connections"><div class="bghead"><span class="cmark" aria-hidden="true"><span class="cmark-txt">··</span></span><span class="nm"><b>Other connections</b><small>Local adapters and venues no longer offered.</small></span></div><div class="bgkids">${rest.map(c => connRowHTML(c, tr)).join("")}</div></div>` : "");
+  const expGroups = brands.filter(isExp).map(b => brandGroupHTML(b, cs, tr)).join("");
   const n = cs.length;
   return `<div class="cwrap">
-    <div class="guard" role="note"><div><b>Your keys stay on this computer.</b> Type them only on this page, never into the Claude chat. They are stored in ${esc(tr.keys_stored_in || "a private store")}, and Claude only ever sees "connected" or "not connected".</div></div>
+    <div class="guard" role="note"><div><b>Your keys stay on this computer.</b> Type them only on this page, never into the chat. They are stored in ${esc(tr.keys_stored_in || "a private store")}, and your agent only ever sees "connected" or "not connected".</div></div>
     ${T.formMsg && T.formMsg.ok ? `<div class="guard" role="status" style="border-color:var(--up)"><div><b>${esc(T.formMsg.text)}</b> Next: set a strategy's trading mode under Trading.</div></div>` : ""}
-    ${card("Brokers &amp; exchanges", groups, `<span class="dnote">${n ? `${n} connected` : "Nothing connected, so nothing can trade"}</span>`)}
-    ${card("What Claude can and cannot do", `<div class="dbody">${canDoHTML()}</div>`)}
+    ${card("Exchanges / Brokers / Venues", groups, `<span class="dnote">${n ? `${n} connected` : "Nothing connected yet, so nothing can trade"}</span>`)}
+    ${expGroups ? card("Experimental", `<p class="exp-note">Newer venues, built and tested offline but not yet verified with a live order. Connect one only with money you can lose.</p>${expGroups}`, `<span class="dnote">use with care</span>`) : ""}
+    ${card("What your agent can and cannot do", `<div class="dbody">${canDoHTML()}</div>`)}
   </div>`;
 }
 export function paintConnections(){
@@ -727,9 +889,9 @@ const STAKES = {
   real: {tag: `<span class="dtag bad">Real money</span>`, warn: true,
     line: "Real money. Orders on this connection spend your actual funds."},
   evaluation: {tag: `<span class="dtag warn">Evaluation</span>`, warn: true,
-    line: "Evaluation — a paper balance, but real stakes: losing the loss room ends the run you paid for."},
+    line: "Evaluation, a paper balance, but real stakes: losing the loss room ends the run you paid for."},
   practice: {tag: `<span class="dtag good">Practice</span>`, warn: false,
-    line: "Practice money — a safe place to see it work, with nothing at risk."},
+    line: "Practice money, a safe place to see it work, with nothing at risk."},
 };
 const stakesOf = d => STAKES[(d && d.stakes) || (d && d.real_money ? "real" : "practice")] || STAKES.practice;
 const LIMIT_NAMES = {
@@ -807,8 +969,8 @@ function acctCardHTML(a, d){
   const room = a.loss_room_usd, days = a.days_left, isEval = (d && d.stakes) === "evaluation";
   const head = isNum(room)
     ? `You're on the ${isNum(size) ? fmtUsd(size) : esc(a.label || "account")} ${isEval ? "evaluation" : "account"}, with <b>${fmtUsd(room)}</b> of loss room left${isNum(days) ? ` · ${Math.round(days)} day${Math.round(days) === 1 ? "" : "s"} left` : ""}.`.replace(/\s+/g, " ")
-    : `This account holds about <b>${isNum(a.equity_usd) ? fmtUsd(a.equity_usd) : "—"}</b>.`;
-  const stake = isNum(room) ? `<p class="cxsay${isEval ? " warn" : ""}" style="margin:0 0 11px">${isEval ? "Lose that loss room and the run you paid for ends — real stakes, even though the balance is paper." : "The venue closes this account once that loss room is gone."}</p>` : "";
+    : `This account holds about <b>${isNum(a.equity_usd) ? fmtUsd(a.equity_usd) : "n/a"}</b>.`;
+  const stake = isNum(room) ? `<p class="cxsay${isEval ? " warn" : ""}" style="margin:0 0 11px">${isEval ? "Lose that loss room and the run you paid for ends, real stakes, even though the balance is paper." : "The venue closes this account once that loss room is gone."}</p>` : "";
   const goal = isNum(a.profit_target_usd)
     ? `<p class="help" style="margin:0 0 11px">Passes at <b>${fmtUsd(a.profit_target_usd)}</b> profit${isNum(a.to_target_usd) ? ` · ${fmtUsd(a.to_target_usd)} still to make` : ""}${a.drawdown_mode === "trailing" ? " · the loss line follows your best balance up" : ""}.${Array.isArray(a.pass_rules) && a.pass_rules.length ? ` Rules: ${a.pass_rules.map(esc).join(" · ")}.` : ""}</p>`
     : "";
@@ -827,7 +989,7 @@ function leverageNoteHTML(d){
 function recTableHTML(su, acct){
   const rec = acct.recommended;
   if (!rec || rec.basis === "none" || !Object.keys(rec.limits).length)
-    return `<p class="cxsay">This venue did not report enough to suggest limits. You can still set them by asking Claude.</p>`;
+    return `<p class="cxsay">This venue did not report enough to suggest limits. You can still set them by asking your agent.</p>`;
   const rows = Object.entries(rec.limits).map(([k, v]) => {
     const val = su.edits[k] != null ? su.edits[k] : v, cents = !INT_LIMITS.has(k) && (Number(v) % 1 !== 0);
     return `<tr><td style="font-weight:600;white-space:normal">${esc(LIMIT_NAMES[k] || k)}</td>
@@ -859,7 +1021,7 @@ function tradeStepHTML(su){
     body = `<p class="cxsay">No strategy has passed the checks on ${esc(d.source || "this venue")}'s prices yet. You can still trade one you already have running:</p>
       <div class="dcard" style="margin-top:6px">${active.map(a => row(a.strategy, a.symbol, a.mode && a.mode !== "off" ? `already ${a.mode}` : "", )).join("")}</div>`;
   } else {
-    body = `<p class="cxsay">Nothing is ready to trade here yet. Back a strategy, backtest it on ${esc(d.source || "this venue")}'s prices, and run it on paper first — then it shows up here.</p>`;
+    body = `<p class="cxsay">Nothing is ready to trade here yet. Back a strategy, backtest it on ${esc(d.source || "this venue")}'s prices, and run it on paper first, then it shows up here.</p>`;
   }
   return body + (su.pickErr ? `<p class="cxsay warn">${esc(su.pickErr)}</p>` : "");
 }
@@ -891,7 +1053,7 @@ export function setupModalHTML(){
       const msg = d.account_error
         ? (d.source === "fortell"
           ? "We couldn't read an account on this connection. Start an evaluation at the venue first, then reopen this."
-          : "This venue didn't report an account, so there are no numbers to suggest limits from. You can still set your limits by asking Claude.")
+          : "This venue didn't report an account, so there are no numbers to suggest limits from. You can still set your limits by asking your agent.")
         : "No account is active on this connection yet. Start one at the venue first.";
       step1 = `<p class="cxsay">${esc(msg)}</p>`;
     } else {
@@ -930,6 +1092,12 @@ document.addEventListener("click", e => {
   const a = t.dataset.tr, f = T.form;
   if (a === "dlg-cancel"){ if (e.target !== t) return; const d = T.dialog; T.dialog = null; paintDialog(); if (d && d.onCancel) d.onCancel(); return; }
   if (a === "dlg-ok"){ const d = T.dialog; T.dialog = null; paintDialog(); if (d && d.onOk) d.onOk(); return; }
+  if (a === "veninfo"){
+    const brand = brandsOf().find(x => x.key === t.dataset.v);
+    if (brand) askConfirm({title: brand.name, body: venueInfoBody(brand), ok: "Connect", cancel: "Close",
+      onOk: () => { const v = brand.venues[0]; Object.assign(f, {kind: v.kind, exchange: v.exchange, dex: v.dex || "", testnet: v.testnet, adapter: "", q: "", confirm: false, adv: false}); autoName(); T.formMsg = null; T.formOpen = true; paint(); }});
+    return;
+  }
   if (a === "approve" || a === "skip") return void decide(t.dataset.k, a === "approve");
   if (a === "kill") return confirmKill();
   if (a === "resume") return void setKill(false);
@@ -1013,10 +1181,11 @@ export function onTrade(ev){
   if (!S.data || !ev) return;
   const tr = S.data.trading = S.data.trading || {};
   tr.journal = [ev, ...(tr.journal || [])].slice(0, 200);
-  const sym = esc(ev.symbol || ""), side = ev.side ? (sideOf(ev.side) === "short" ? "SHORT " : "LONG ") : "", why = [...(Array.isArray(ev.reasons) ? ev.reasons : []), ev.reason, ev.error].filter(Boolean).map(esc).join("; ");
+  const sym = esc(ev.symbol || ""), side = ev.side ? (sideOf(ev.side) === "short" ? "SHORT " : "LONG ") : "", why = whySpan([...(Array.isArray(ev.reasons) ? ev.reasons : []), ev.reason, ev.error]);
   if (ev.event === "opened") notice(`<b>Order placed.</b> Opened ${side}${sym}${isNum(ev.qty) ? ` · ${fmtQty(ev.qty)}` : ""}${isNum(ev.entry) ? ` at ${fmtP(ev.entry)}` : ""}${ev.connection ? ` on ${esc(ev.connection)}` : ""}.`);
   else if (ev.event === "closed") notice(`<b>Position closed.</b> ${side}${sym}${isNum(ev.exit) ? ` at ${fmtP(ev.exit)}` : ""}${isNum(ev.pnl) ? ` · <span class="${cls(ev.pnl)}">${fmtUsdS(ev.pnl)}</span>` : ""}.`);
   else if (ev.event === "failed") notice(`<b>Order failed</b> for ${side}${sym}. ${why}`, "bad");
+  else if (ev.event === "close_failed") notice(`<b>Could not close ${side}${sym}.</b> ${esc(ev.message || why)}`, "bad");
   else if (ev.event === "rejected") notice(`<b>Order rejected</b> for ${side}${sym}. ${why}`, "bad");
   S.lastMsg = Date.now(); render(); loadState();
 }

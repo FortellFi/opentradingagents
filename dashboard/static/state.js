@@ -1,7 +1,8 @@
 /** Page state, the API doors, and the accessors over the last /api/state. */
 import {$, DASH, MINUS, cls, esc, fmtPct, isNum, sign} from "./util.js";
 import {paintAlerts} from "./alerts.js";
-import {paintDesk} from "./desk.js";
+import {markScrollCards, paintDesk, paintNav} from "./desk.js";
+import {DV, paintActivity, paintClaude, paintPositions} from "./desk-v3.js";
 import {applyFlash, paintClock, paintLive} from "./feed.js";
 import {paintLibrary} from "./library.js";
 import {paintProfile} from "./profile.js";
@@ -12,7 +13,7 @@ export const qs = new URLSearchParams(location.search);
 if (qs.get("theme")) document.documentElement.dataset.theme = qs.get("theme");
 
 export const S = {
-  data: null, view: "desk", sel: null, sigOpen: null,
+  data: null, view: "overview", sel: null, sigOpen: null,
   bt: new Map(), busy: null, err: null, pending: null,
   sse: false, offset: 0, lastMsg: 0, flash: new Map(), flashId: new Map(), dtab: {}, dseen: {},
 };
@@ -26,8 +27,12 @@ export function fmtP(p){
   return p.toLocaleString("en-US", {minimumFractionDigits: a >= 100 ? 2 : 2, maximumFractionDigits: d});
 }
 export const pctHTML = (v, d = 2) => isNum(v) ? `<span class="${cls(v)}">${fmtPct(v, d)}</span>` : DASH;
-export const fmtUsd = (v, d = 2) => isNum(v) ? `${v < 0 ? MINUS : ""}$${Math.abs(v).toLocaleString("en-US", {minimumFractionDigits: d, maximumFractionDigits: d})}` : DASH;
-export const fmtUsdS = (v, d = 2) => isNum(v) ? `${sign(v)}$${Math.abs(v).toLocaleString("en-US", {minimumFractionDigits: d, maximumFractionDigits: d})}` : DASH;
+/* Small non-zero amounts show cents, so a sub-dollar figure is never a rounded "$0": under
+   $10 we use at least 2 decimals. A value that rounds to zero at the chosen precision carries
+   no sign, so "-$0.00" / "+$0.00" both read "$0.00". Kept to one line each so the node render
+   harness (which lifts these by name) still inlines them. */
+export const fmtUsd = (v, d = 2) => !isNum(v) ? DASH : (dd => `${v < 0 && Number(Math.abs(v).toFixed(dd)) !== 0 ? MINUS : ""}$${Math.abs(v).toLocaleString("en-US", {minimumFractionDigits: dd, maximumFractionDigits: dd})}`)(v !== 0 && Math.abs(v) < 10 ? Math.max(d, 2) : d);
+export const fmtUsdS = (v, d = 2) => !isNum(v) ? DASH : (dd => `${Number(Math.abs(v).toFixed(dd)) === 0 ? "" : sign(v)}$${Math.abs(v).toLocaleString("en-US", {minimumFractionDigits: dd, maximumFractionDigits: dd})}`)(v !== 0 && Math.abs(v) < 10 ? Math.max(d, 2) : d);
 export const fmtN = (v, d = 2) => isNum(v) ? v.toFixed(d) : DASH;
 export const p2 = n => String(n).padStart(2, "0");
 export const MON = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
@@ -41,9 +46,9 @@ export function ago(ts){
   if (!isNum(ts)) return DASH;
   const m = Math.max(0, Math.round((now() - ts) / 60000));
   if (m < 1) return "just now";
-  if (m < 60) return `${m} minute${m === 1 ? "" : "s"} ago`;
+  if (m < 60) return `${m} min${m === 1 ? "" : "s"} ago`;
   const h = Math.round(m / 60);
-  if (h < 24) return `${h} hour${h === 1 ? "" : "s"} ago`;
+  if (h < 24) return `${h} hr${h === 1 ? "" : "s"} ago`;
   const d = Math.round(h / 24);
   return `${d} day${d === 1 ? "" : "s"} ago`;
 }
@@ -74,11 +79,14 @@ export function hideTip(force){
   TIP.el = null; TIP.pinned = false; $("#tipbox").hidden = true;
 }
 // .jar carries data-tip too; matching only .itip left every one of those tips unreachable
-export const tipOf = e => e.target && e.target.closest ? e.target.closest(".itip,.jar,.tipterm") : null;
-document.addEventListener("mouseover", e => { const t = tipOf(e); if (t && !TIP.pinned) showTip(t, false); });
-document.addEventListener("mouseout", e => { if (tipOf(e)) hideTip(false); });
-document.addEventListener("focusin", e => { const t = tipOf(e); if (t && !(TIP.pinned && TIP.el === t)) showTip(t, false); });
-document.addEventListener("focusout", e => { if (tipOf(e)) hideTip(true); });
+export const tipOf = e => e.target && e.target.closest ? e.target.closest(".itip,.jar,.tipterm,.vc-nl") : null;
+// hover/focus only reveal the tooltip on devices that actually hover with a fine pointer; on touch it
+// shows only on a deliberate tap (the click handler below pins it) and dismisses when you tap away
+const CAN_HOVER = window.matchMedia("(hover:hover) and (pointer:fine)").matches;
+document.addEventListener("mouseover", e => { if (!CAN_HOVER) return; const t = tipOf(e); if (t && !TIP.pinned) showTip(t, false); });
+document.addEventListener("mouseout", e => { if (!CAN_HOVER) return; if (tipOf(e)) hideTip(false); });
+document.addEventListener("focusin", e => { if (!CAN_HOVER) return; const t = tipOf(e); if (t && !(TIP.pinned && TIP.el === t)) showTip(t, false); });
+document.addEventListener("focusout", e => { if (!CAN_HOVER) return; if (tipOf(e)) hideTip(true); });
 document.addEventListener("click", e => {
   const t = tipOf(e);
   if (!t){ hideTip(true); return; }
@@ -88,6 +96,16 @@ document.addEventListener("click", e => {
 document.addEventListener("keydown", e => { if (e.key === "Escape") hideTip(true); });
 addEventListener("scroll", () => hideTip(true), true);
 addEventListener("resize", () => hideTip(true));
+// On touch devices (no hover) a native title tooltip can appear on tap and linger. Strip title
+// attributes as content renders so none shows; the hints duplicate visible, tappable controls, and
+// the structured hovers above are already gated to hover-capable pointers.
+if (!CAN_HOVER){
+  const stripTitles = n => { if (!n || n.nodeType !== 1) return;
+    if (n.hasAttribute("title")) n.removeAttribute("title");
+    if (n.querySelectorAll) n.querySelectorAll("[title]").forEach(m => m.removeAttribute("title")); };
+  if (document.body) stripTitles(document.body);
+  new MutationObserver(ms => ms.forEach(m => m.addedNodes.forEach(stripTitles))).observe(document.documentElement, {childList: true, subtree: true});
+}
 
 /* ── data helpers ───────────────────────── */
 export const active = () => (S.data && S.data.active) || [];
@@ -108,14 +126,23 @@ export function paint(){
   if (!S.data){ return; }
   if (TIP.el && !TIP.el.isConnected) setTimeout(() => { if (TIP.el && !TIP.el.isConnected) hideTip(true); }, 0);
   normalize();
-  document.querySelectorAll(".nav button").forEach(b => b.setAttribute("aria-current", String(b.dataset.view === S.view)));
-  const TITLES = {desk: "Desk", library: "Library", trading: "Trading",
-                  connections: "Connections", profile: "Your profile"};
+  document.querySelectorAll(".nav button").forEach(b => b.setAttribute("aria-current", String((b.dataset.view || b.dataset.goto) === S.view)));
+  paintNav();
+  const TITLES = {overview: "Overview", desk: "Desk", positions: "Positions", activity: "Activity", agents: "Agents", library: "Library",
+                  trading: "Trading", connections: "Connections", profile: "Your profile"};
   const title = $("#pageTitle");
-  if (title) title.textContent = S.view === "strategy" ? (STRAT.name || "Strategy") : (TITLES[S.view] || "Desk");
-  $("#n-library").textContent = "";
-  $("#v-desk").hidden = S.view !== "desk";
-  if (S.view === "desk") paintDesk();
+  if (title) title.textContent = S.view === "strategy" ? (STRAT.name || "Strategy") : (TITLES[S.view] || "Overview");
+  // Overview and Desk are two nav pages that share the #v-desk container; the view sets which sub-view
+  // renders (item 3), so there is no top-bar toggle.
+  const onDesk = S.view === "overview" || S.view === "desk";
+  $("#v-desk").hidden = !onDesk;
+  if (onDesk){ DV.deskTab = S.view === "overview" ? "overview" : "pipeline"; paintDesk(true); }
+  const pv = $("#v-positions");
+  if (pv){ pv.hidden = S.view !== "positions"; if (S.view === "positions") paintPositions(); }
+  const av = $("#v-activity");
+  if (av){ av.hidden = S.view !== "activity"; if (S.view === "activity") paintActivity(); }
+  const cv = $("#v-agents");
+  if (cv){ cv.hidden = S.view !== "agents"; if (S.view === "agents") paintClaude(); }
   $("#v-strategy").hidden = S.view !== "strategy";
   if (S.view === "strategy") paintStrategy();
   $("#v-profile").hidden = S.view !== "profile";
@@ -130,6 +157,8 @@ export function paint(){
   paintSetup();
   paintAlerts();
   paintLive(); paintClock(); applyFlash();
+  // after layout, flag any horizontally-scrolling table that overflows so it gets a full-screen button
+  if (typeof requestAnimationFrame !== "undefined") requestAnimationFrame(() => markScrollCards());
 }
 export function normalize(){
   const ids = active().map(a => a.id);

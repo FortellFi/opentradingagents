@@ -1,7 +1,8 @@
 /** Desktop alerts and the sound. */
-import {$, esc, isNum, setHTML} from "./util.js";
+import {$, esc, friendlyError, isNum, setHTML} from "./util.js";
 import {setPane, writeHash} from "./app.js";
-import {openStrategy} from "./desk.js";
+import {goDetail, openStrategy} from "./desk.js";
+import {DV, EV_GLYPH} from "./desk-v3.js";
 import {S, actCls, actWord, byId, fmtFeedTime, fmtP, idOf, itip, now, paint, sigKey, sigLog} from "./state.js";
 import {connBy, exName, journal, pendingApprovals, sideOf, tsMs} from "./trading.js";
 
@@ -19,7 +20,17 @@ export function savePrefs(){ try { localStorage.setItem(PREF_KEY, JSON.stringify
 export function saveRead(){ try { localStorage.setItem(READ_KEY, String(AL.readTs)); } catch (e){ /* not persisted */ } }
 /* The panel's list is built from data the page already holds: the approvals waiting now, the
    trade journal, and the signal log. Nothing new is stored and no endpoint is added. */
-const ALERTED = new Set(["opened", "closed", "approval_requested", "rejected", "failed", "nofill", "skipped", "kill_switch"]);
+const ALERTED = new Set(["opened", "closed", "approval_requested", "rejected", "failed", "close_failed", "nofill", "skipped", "kill_switch"]);
+/* The alert title with only its key word coloured (rejected red, EXIT in the signal colour);
+   the rest stays calm. The plain title is kept for desktop notifications. */
+function alKeyTitle(it){
+  const t = esc(it.title || "");
+  if (it.key && it.ktone){
+    const k = esc(it.key), i = t.indexOf(k);
+    if (i >= 0) return t.slice(0, i) + `<span class="ev-k ${esc(it.ktone)}">${k}</span>` + t.slice(i + k.length);
+  }
+  return t;
+}
 function tradeTitle(e){
   const side = e.side ? (sideOf(e.side) === "short" ? "SHORT" : "LONG") : "";
   const sideSym = [side, e.symbol || ""].filter(Boolean).join(" · ");
@@ -29,6 +40,7 @@ function tradeTitle(e){
     case "approval_requested": return `Approval asked · ${sideSym}`;
     case "rejected": return `Order rejected · ${sideSym}`;
     case "failed": return `Order failed · ${sideSym}`;
+    case "close_failed": return `Could not close · ${sideSym} is still open`;
     case "nofill": return `No fill · ${sideSym}`;
     case "skipped": return `Skipped · ${sideSym}`;
     case "kill_switch": return e.on === false ? "Trading resumed" : "All trading stopped";
@@ -42,19 +54,34 @@ export function recentAlerts(){
     const side = sideOf(sg.action || o.side) === "short" ? "SHORT" : "LONG";
     const sym = sg.symbol || o.symbol || "";
     out.push({ts: tsMs(a.created_at) || tsMs(a.requested_at) || now(), title: `Waiting for you · ${side} · ${sym}`,
-      sub: [sg.strategy, c ? exName(c) : a.connection].filter(Boolean).join(" · "), tone: "warn", id: idOf(sg.strategy, sym)});
+      sub: [sg.strategy, c ? exName(c) : a.connection].filter(Boolean).join(" · "), tone: "warn", id: idOf(sg.strategy, sym),
+      kind: "approval", strategy: sg.strategy || "", symbol: sym, glyph: "risk", key: "Waiting", ktone: "k-risk"});
   }
   for (const e of journal()){
     if (!ALERTED.has(e.event)) continue;
     const tone = e.event === "closed" && isNum(e.pnl) ? (e.pnl >= 0 ? "up" : "down")
-      : e.event === "rejected" || e.event === "failed" || e.event === "nofill" ? "down"
+      : e.event === "rejected" || e.event === "failed" || e.event === "close_failed" || e.event === "nofill" ? "down"
       : e.event === "opened" ? "up" : "";
-    out.push({ts: tsMs(e.at) || 0, title: tradeTitle(e), sub: [e.strategy, e.connection].filter(Boolean).join(" · "),
-      tone, id: e.strategy && e.symbol ? idOf(e.strategy, e.symbol) : ""});
+    // for a refusal/failure, add the plain reason (never the raw venue text) to the sub line
+    const errish = ["rejected", "failed", "close_failed", "nofill", "skipped"].includes(e.event);
+    const reason = errish && (e.reason || e.error) ? friendlyError(e.reason || e.error) : "";
+    const kind = e.event === "closed" ? "close" : e.event === "opened" ? "trade" : errish ? "refusal" : "trade";
+    // glyph type + the one word in the title to colour (the rest stays calm)
+    const GK = {opened: ["fill", "Opened", "k-fill"], closed: ["close", "Closed", e.pnl >= 0 ? "k-up" : "k-down"],
+                rejected: ["refused", "rejected", "k-down"], failed: ["refused", "failed", "k-down"],
+                close_failed: ["refused", "close", "k-down"], nofill: ["refused", "No fill", "k-down"],
+                skipped: ["skipped", "Skipped", "k-skip"]};
+    const [glyph, key, ktone] = GK[e.event] || ["signal", "", ""];
+    out.push({ts: tsMs(e.at) || 0, title: tradeTitle(e),
+      sub: [e.strategy, e.connection, reason].filter(Boolean).join(" · "),
+      tone, id: e.strategy && e.symbol ? idOf(e.strategy, e.symbol) : "",
+      kind, strategy: e.strategy || "", symbol: e.symbol || "", glyph, key, ktone});
   }
   for (const s of sigLog()){
-    out.push({ts: s.logged_at ? s.logged_at * 1000 : s.bar_ts, title: `${actWord(s.action) || "SIGNAL"} · ${s.symbol}`,
-      sub: [s.strategy, s.timeframe].filter(Boolean).join(" · "), tone: actCls(s.action), id: idOf(s.strategy, s.symbol)});
+    const word = actWord(s.action) || "SIGNAL";
+    out.push({ts: s.logged_at ? s.logged_at * 1000 : s.bar_ts, title: `${word} · ${s.symbol}`,
+      sub: [s.strategy, s.timeframe].filter(Boolean).join(" · "), tone: actCls(s.action), id: idOf(s.strategy, s.symbol),
+      kind: "signal", strategy: s.strategy || "", symbol: s.symbol || "", glyph: "signal", key: word, ktone: "k-sig"});
   }
   return out.sort((a, b) => (b.ts || 0) - (a.ts || 0)).slice(0, 40);
 }
@@ -83,10 +110,11 @@ export function paintAlerts(){
       </div>`;
     const list = items.length ? items.map(it => {
       const fresh = (it.ts || 0) > AL.shownAgainst;
-      return `<button class="alitem${fresh ? " is-new" : ""}" data-al="go" data-goid="${esc(it.id || "")}">
-        <span class="aldot ${esc(it.tone || "")}"></span>
+      const g = it.glyph || "signal";
+      return `<button class="alitem${fresh ? " is-new" : ""}" data-al="go" data-goid="${esc(it.id || "")}" data-gokind="${esc(it.kind || "")}" data-gostrat="${esc(it.strategy || "")}" data-gosym="${esc(it.symbol || "")}">
+        <span class="al-ic ${esc(g)}" aria-hidden="true">${EV_GLYPH[g] || ""}</span>
         <span class="altm">${esc(fmtFeedTime(it.ts))}</span>
-        <span class="albd"><span class="alti">${esc(it.title)}</span>${it.sub ? `<span class="alsub">${esc(it.sub)}</span>` : ""}</span></button>`;
+        <span class="albd"><span class="alti">${alKeyTitle(it)}</span>${it.sub ? `<span class="alsub">${esc(it.sub)}</span>` : ""}</span></button>`;
     }).join("") : `<div class="alempty"><b>No alerts yet.</b><span>Signals and trades from your active strategies show up here.</span></div>`;
     panel = `<div class="alpanel" role="dialog" aria-label="Alerts">
       <div class="alhd"><b>Alerts</b>${unread ? `<span class="alnew">${unread} new</span>` : ""}
@@ -191,9 +219,24 @@ document.addEventListener("click", e => {
   }
   else if (a === "read"){ markRead(); paintAlerts(); }
   else if (a === "go"){
-    const id = t.dataset.goid; AL.open = false;
-    if (id && byId(id)){ S.sel = id; openStrategy(id); setPane("list"); }
-    paintAlerts(); paint(); writeHash();
+    const id = t.dataset.goid, kind = t.dataset.gokind, strat = t.dataset.gostrat, sym = t.dataset.gosym;
+    AL.open = false;
+    if (kind === "refusal"){
+      // a refused or skipped order: the Activity timeline, filtered to this strategy and market
+      S.view = "activity";
+      Object.assign(DV.ap, {type: "refused", strat: strat || "", mkt: sym || "", when: "all", from: "", to: ""});
+      setPane("list"); writeHash(); paint();
+    } else if ((kind === "trade" || kind === "close") && strat){
+      // a fill or close: the live detail, with that market's row flagged
+      DV.hilite = sym || "";
+      S.view = "desk"; setPane("list"); paint();
+      goDetail("live", strat, sym);
+    } else {
+      // an approval (or a signal): the strategy's own card
+      if (id && byId(id)){ S.sel = id; openStrategy(id); setPane("list"); }
+      writeHash(); paint();
+    }
+    paintAlerts();
   }
   else if (a === "desktop") toggleDesktop();
   else if (a === "sound"){ AL.sound = !AL.sound; AL.msg = ""; savePrefs(); if (AL.sound) chime(); paintAlerts(); }

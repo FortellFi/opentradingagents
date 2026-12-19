@@ -17,8 +17,27 @@ export function applyState(d){
   S.data = d; S.lastMsg = Date.now();
   if (isNum(d.server_time)) S.offset = d.server_time * 1000 - Date.now();
   if (Math.abs(S.offset) < 1500) S.offset = 0;   // second-resolution server clock: ignore rounding noise
+  checkUiBuild(d.ui_build);
   render();
 }
+/* When a deploy changes the UI build, the server's fingerprint changes. Remember the one we loaded
+   with and, when a later poll differs, offer a calm refresh once per new build. Never auto-reload:
+   the user may be mid-demo. */
+let _uiBuild = null, _uiOfferedFor = null;
+function checkUiBuild(fp){
+  if (!fp) return;
+  if (_uiBuild === null){ _uiBuild = fp; return; }          // the build this page loaded with
+  if (fp === _uiBuild || fp === _uiOfferedFor) return;      // unchanged, or already offered for this build
+  _uiOfferedFor = fp;                                       // once per new fingerprint
+  const el = document.getElementById("reload-toast");
+  if (el) el.hidden = false;
+}
+if (typeof document !== "undefined") document.addEventListener("click", e => {
+  const b = e.target.closest && e.target.closest("[data-reload]");
+  if (!b) return;
+  if (b.dataset.reload === "refresh") location.reload();
+  else { const el = document.getElementById("reload-toast"); if (el) el.hidden = true; }
+});
 export async function loadState(){
   try { const r = await fetch("/api/state", {cache: "no-store"}); if (r.ok) applyState(await r.json()); } catch (e){ /* SSE status shows the outage */ }
 }

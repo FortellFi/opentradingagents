@@ -25,7 +25,7 @@ export async function profAnswer(key, value){
   try {
     // the answer comes back as the whole interview, so there is nothing to re-fetch
     P.data = await post("/api/profile", {answers: {[key]: value}});
-    P.msg = "Saved. Claude sees this on its next turn.";
+    P.msg = "Saved. Your agent sees this on its next turn.";
   } catch (e){ P.msg = `Not saved: ${e.message}`; }
   paintProfile(true);
   // the first-run screen asks these same questions and listens for this
@@ -74,11 +74,11 @@ export function paintProfile(force){
   else if (!d) html = `<div class="dcard"><div class="dempty">Loading…</div></div>`;
   else {
     const missing = d.missing || [];
-    html = `<p class="lsay">Your answers shape how Claude talks to you and how cautious it is
-        with your money. <b>Change anything here or just tell Claude in the chat</b> - these
+    html = `<p class="lsay">Your answers shape how your agent talks to you and how cautious it is
+        with your money. <b>Change anything here or just tell your agent in the chat</b> - these
         are the same six questions, so both stay in step.</p>
       ${missing.length ? `<div class="guard"><div><b>${missing.length} still unanswered.</b>
-          Claude will ask about ${missing.length === 1 ? "it" : "those"} and nothing else -
+          Your agent will ask about ${missing.length === 1 ? "it" : "those"} and nothing else -
           it never re-asks something you have already told it.</div></div>` : ""}
       ${P.msg ? `<div class="guard" ${P.msg.startsWith("Not saved") ? 'style="border-color:var(--down)"' : ""}>
           <div>${esc(P.msg)}</div><button class="dbtn" data-profmsg="x">Dismiss</button></div>` : ""}
@@ -93,7 +93,7 @@ export function paintProfile(force){
           ${profControl(q, answer)}</div>`;
       }).join("")}</div>
       <p class="dnote">Nothing here is sent anywhere. It lives on this computer, next to your
-        strategies, and only Claude running on this machine can read it.</p>`;
+        strategies, and only your agent running on this machine can read it.</p>`;
   }
   if (force) el._h = null;
   setHTML(el, html);

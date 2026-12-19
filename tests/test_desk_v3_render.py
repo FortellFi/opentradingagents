@@ -1,0 +1,1244 @@
+"""The v3 Desk (Option C) rendered in node against the shapes the page holds.
+
+Runs the real render function from the page's own module against the payloads the endpoints
+serve, so a renamed field breaks the test, not just the live page. Reuses test_desk_render's
+helpers (module/fmt_source) so the formatters are the real ones.
+"""
+import json
+import shutil
+import subprocess
+import time
+
+import pytest
+
+from test_desk_render import PAGE, STATIC, fmt_source, module  # the real helpers
+
+pytestmark = pytest.mark.skipif(not shutil.which("node"),
+                                reason="node is needed to run the page's render functions")
+
+HARNESS = """
+const document = {querySelector: () => null};
+__UTILSRC__
+const S = {data: __PAGE__, offset: 0};
+__FMTSRC__
+const active = () => (S.data && S.data.active) || [];
+const sigLog = () => (S.data && S.data.signal_log) || [];
+const stratHref = (s, sym) => "#strategy/" + s + (sym ? "/" + sym : "");
+const stepLive = () => '<div class="mxblock" role="radiogroup">live controls, Stop everything</div>';
+const itip = text => text ? ('<button type="button" class="itip" aria-label="More information" data-tip="' + text + '"></button>') : "";
+// the real Claude line is in desk.js; the stub echoes the fields so the test can read them
+const claudeLine = e => (e && e.event === "trade_settings") ? ("Switched " + (e.symbol||"") + " to " + (e.mode||"")) : ("Claude " + (e&&e.event||""));
+const isClaudeAction = e => !!e && ((!!e.source && e.source !== "dashboard") || e.event === "deployment");
+const agentOf = src => { const s = String(src||"claude").toLowerCase();
+  if (s==="claude") return {name:"Claude",mark:"C",tone:"accent"};
+  if (/codex|chatgpt|openai|gpt/.test(s)) return {name:"Codex",mark:"O",tone:"up"};
+  if (/grok|xai/.test(s)) return {name:"Grok",mark:"X",tone:"down"};
+  return {name:src||"Agent",mark:"A",tone:"mut"}; };
+const agentIcon = src => { const a = agentOf(src); return `<span class="ag-ic tone-${a.tone}" title="${a.name}">${a.mark}</span>`; };
+// connection helpers live in trading.js; faithful stubs so the live cards can render venues
+const conns = () => (S.data && S.data.trading && S.data.trading.connections) || [];
+const _vcache = {};   // venueOf must return a stable reference, as the real one does, so that
+const venueOf = c => { if(!c) return null; const k = c.kind;   // brand.venues.includes(venueOf(c)) can match
+  return _vcache[k] || (_vcache[k] = {k, mark: (k||"ex").slice(0,2).toUpperCase(), brandName: k}); };
+// brands derived from the connections present, matching the cached venue objects, so the
+// positions panel's connected venues resolve and no connected venue is marked disconnected
+const brandsOf = () => { const by = {}, order = [];
+  for (const c of conns()){ const v = venueOf(c), k = (v && v.k) || "x";
+    if (!by[k]){ by[k] = {key: k, name: (v && v.brandName) || k, logo: k, mark: (v && v.mark) || "?", venues: [v]}; order.push(k); } }
+  return order.map(k => by[k]); };
+const stakesTag = c => (c && c.kind === "fortell") ? {word:"Evaluation", cls:"t-eval"}
+  : (c && c.testnet === false) ? {word:"Real money", cls:"t-real"} : {word:"Paper", cls:"t-paper"};
+const accountLabel = c => { if(!c) return ""; const isEval = c.kind==="fortell";
+  const size = isNum(c.capital_usd)?c.capital_usd:(isNum(c.baseline_equity)?c.baseline_equity:null);
+  const id = c.account_id?" · #"+c.account_id:"";
+  return isNum(size)?((isEval?"Eval ":"Acct ")+fmtUsd(size,0)+id):((c.name||"")+id); };
+const exName = c => (c && c.name) || "";
+const markHTML = (k, t) => '<span class="cmark" aria-hidden="true"><span class="cmark-txt">'+t+'</span></span>';
+// faithful stub of trading.js accountStanding: prefers the venue's own live balance / loss room, else
+// an estimate; mirrors the real function so the live-vs-estimate preference can be tested
+const accountStanding = (c, tr) => { const la = ((tr && tr.live_accounts) || {})[c.name] || null;
+  const floor = ((tr && tr.limits) || {}).max_total_loss_usd, base = Number(c.baseline_equity);
+  const stopAt = (isNum(base) && isNum(floor)) ? base - floor : null;
+  const venueRoom = la && isNum(la.loss_room) ? la.loss_room : null;
+  if (la && isNum(la.balance)) return {live:true, value:la.balance, asOf:la.as_of, error:null, venueRoom, roomToFloor: stopAt!=null ? la.balance-stopAt : null};
+  const booked = ((tr && tr.journal) || []).filter(e => e.event==="closed" && e.connection===c.name && isNum(e.pnl)).reduce((s,e)=>s+e.pnl,0);
+  const open = ((tr && tr.positions) || []).filter(p => p.connection===c.name).reduce((s,p)=>s+(p.live&&isNum(p.live.unrealized_pnl)?p.live.unrealized_pnl:0),0);
+  const est = isNum(base) ? base+booked+open : null;
+  return {live:false, value:est, asOf: la?la.as_of:null, error: la?la.error:null, venueRoom, roomToFloor: (est!=null&&stopAt!=null)?est-stopAt:null}; };
+const D = __D__;
+const paperReady = () => D.paper !== null && D.paper !== undefined;   // paper loaded in these fixtures
+__DESKV3__
+const out = {};
+// Items 2/4: with paper tracks present, the default "all" scope shows a card per account (venue +
+// Paper), not the single detailed hero. Scope to the one venue so the detailed hero (account value +
+// risk bar) renders for the hero tests; out.heroall below holds the multi-account "all" view.
+const _cs = (S.data.trading && S.data.trading.connections) || [];
+const _single = _cs.length === 1 ? _cs[0].name : "all";
+DV.gv = _single;
+DV.stageFilter = "live";
+try { out.live = renderDeskV3(); } catch (e){ out.live = "THREW: " + e.message + "\\n" + (e.stack||""); }
+try { DV.gv = "all"; out.heroall = renderDeskV3(); DV.gv = _single; } catch (e){ out.heroall = "THREW: " + e.message; }
+// item 8: the account card's Paper side of the Real|Paper toggle
+try { DV.gv = "all"; DV.heroMode = "paper"; out.heropaper = renderDeskV3(); DV.heroMode = "real"; DV.gv = _single; } catch (e){ out.heropaper = "THREW: " + e.message; }
+DV.stageFilter = "paper";
+try { out.paper = renderDeskV3(); } catch (e){ out.paper = "THREW: " + e.message + "\\n" + (e.stack||""); }
+DV.stageFilter = "backtest";
+try { out.backtest = renderDeskV3(); } catch (e){ out.backtest = "THREW: " + e.message + "\\n" + (e.stack||""); }
+DV.stageFilter = "idea";
+// Item E: the idea stage now shows onboarding until every step is done, then hands back the idea
+// list. The existing idea-card tests want that list, so render it directly; a separate output holds
+// Item 6: the idea stage is now the Describe state (no library cards); ideaCards is kept for the
+// older idea-card tests, describeStage is the live stage content.
+try { out.idea = ideaCards(openPositions()); } catch (e){ out.idea = "THREW: " + e.message + "\\n" + (e.stack||""); }
+try { out.describe = describeStage(); } catch (e){ out.describe = "THREW: " + e.message + "\\n" + (e.stack||""); }
+try { out.ideastage = renderDeskV3(); } catch (e){ out.ideastage = "THREW: " + e.message; }
+DV.stageFilter = "live";
+try { out.activity = activityPage(); } catch (e){ out.activity = "THREW: " + e.message; }
+try { out.livedetail = liveDetail("ma-envelope-reversion"); } catch (e){ out.livedetail = "THREW: " + e.message + "\\n" + (e.stack||""); }
+DV.hilite = "VVVUSDT";   // a notification asking to flag one market's row
+try { out.livedetail_hl = liveDetail("ma-envelope-reversion"); } catch (e){ out.livedetail_hl = "THREW: " + e.message; }
+DV.hilite = "";
+// item D: the old body-level expand modal is gone. The Positions page (#v-positions) now holds the
+// full table (Open positions tab) plus Open orders, Past positions and Order history tabs. Render
+// each tab the way the live page does.
+DV.heroMode = "real"; DV.gv = "all";
+try { DV.posTab = "open"; out.posopen = positionsPage(); } catch (e){ out.posopen = "THREW: " + e.message; }
+try { DV.posTab = "orders"; out.posorders = positionsPage(); } catch (e){ out.posorders = "THREW: " + e.message; }
+try { DV.posTab = "past"; out.pospast = positionsPage(); } catch (e){ out.pospast = "THREW: " + e.message; }
+try { DV.posTab = "history"; out.poshistory = positionsPage(); } catch (e){ out.poshistory = "THREW: " + e.message; }
+DV.posTab = "open"; DV.gv = _single;
+try { out.agents = agentRoster(); } catch (e){ out.agents = "THREW: " + e.message; }
+try { out.dottip = dotTipHTML({n: 5, net: 12.5, t: Date.now(), est: true, mem: [{s: "AAA", d: "long", p: 5, g: "Target", e: false}, {s: "BBB", d: "short", p: 4, g: "Stop", e: true}, {s: "CCC", d: "long", p: 3.5, g: "Signal", e: false}]}); } catch (e){ out.dottip = "THREW: " + e.message; }
+out.brandClaude = agentBrand("claude").name;
+out.brandClaudeCode = agentBrand("claude-code").name;
+out.fe = {
+  tier: friendlyError('Fortell POST /perps/open failed (422): {"error":"This size needs more margin than the evaluation can post.","code":"tier_limit"}'),
+  poslimit: friendlyError("6 of 6 positions already open"),
+  s503: friendlyError("Exchange returned 503 Service Unavailable"),
+  // the real journal shape: a `reasons` list, read straight from the event
+  reasonsList: friendlyError({event: "rejected", reasons: ["6 positions are already open (your max is 6)"]}),
+  wrongSide: friendlyError({reasons: ["the stop 40.918 is on the wrong side of the price 40.9", "6 positions are already open (your max is 6)"]}),
+};
+console.log(JSON.stringify(out));
+"""
+
+
+def render(page, d, tmp_path) -> dict:
+    src = (HARNESS
+           .replace("__DESKV3__", module("desk-v3"))
+           .replace("__PAGE__", json.dumps(page))
+           .replace("__D__", json.dumps(d))
+           .replace("__UTILSRC__", module("util"))
+           .replace("__FMTSRC__", fmt_source()))
+    f = tmp_path / "deskv3.js"
+    f.write_text(src)
+    r = subprocess.run(["node", str(f)], capture_output=True, text=True)
+    assert r.returncode == 0, f"the v3 Desk render crashed:\n{r.stderr}"
+    out = json.loads(r.stdout)
+    for k in ("live", "paper", "backtest", "idea"):
+        assert not str(out[k]).startswith("THREW:"), out[k]
+    return out
+
+
+NOW = int(time.time())
+
+
+@pytest.fixture
+def d():
+    return {
+        "stages": [
+            {"strategy": "coppock-curve-turn", "stage": "live", "runs": 1, "built": True,
+             "description": "long-horizon momentum turn", "markets": ["ONDOUSDT"], "timeframe": "1h",
+             "latest_run": {"metrics": {"return_pct": 18.0, "sharpe": 1.62, "max_drawdown_pct": 6.8, "trades": 214}, "symbols": ["ONDOUSDT"], "timeframe": "1h", "verdict": "pass", "says": []}},
+            {"strategy": "ma-envelope-reversion", "stage": "live", "runs": 2, "built": True,
+             "description": "fade the band edge", "markets": ["VVVUSDT"], "timeframe": "1h",
+             "latest_run": {"metrics": {"return_pct": 11.0, "sharpe": 0.62, "max_drawdown_pct": 18.3, "trades": 268}, "symbols": ["VVVUSDT"], "timeframe": "1h", "verdict": "fail", "missed": ["sharpe_min"], "says": ["Steadiness 0.6 is below the 1.0 you asked for."]}},
+            {"strategy": "donchian-breakout", "stage": "live", "runs": 0, "built": True,
+             "description": "channel breakout", "markets": ["SOLUSDT"], "timeframe": "1h"},
+            {"strategy": "range-rotation-fade", "stage": "live", "runs": 0, "built": True,
+             "description": "fade the range edges", "markets": ["VVVUSDT"], "timeframe": "1h"},
+        ],
+        "runs": {"runs": [
+            {"strategy": "coppock-curve-turn", "n": 1, "verdict": "pass", "symbols": ["ONDOUSDT"], "timeframe": "1h", "costs": {"fee_bps": 3.5, "slippage_bps": 2}, "equity_curve": [[1, 10000], [2, 10120], [3, 10080], [4, 10340], [5, 11800]], "metrics": {"win_rate": 0.60, "return_pct": 18.0, "sharpe": 1.62, "max_drawdown_pct": 6.8, "trades": 214}},
+            {"strategy": "ma-envelope-reversion", "n": 2, "verdict": "fail", "symbols": ["VVVUSDT"], "metrics": {"win_rate": 0.52, "return_pct": 11.0, "sharpe": 0.62, "max_drawdown_pct": 18.3, "trades": 268}},
+        ]},
+        "paper": [
+            {"strategy": "coppock-curve-turn", "symbol": "ONDOUSDT", "days": 40, "trades": 14, "fee_bps": 3.5, "slippage_bps": 2,
+             "metrics": {"net_pnl": 320.0, "return_pct": 3.2, "win_rate": 0.57},
+             "equity_curve": [[NOW - 4 * 86400, 10000.0], [NOW - 3 * 86400, 10120.0], [NOW - 2 * 86400, 9980.0], [NOW - 86400, 10320.0]],
+             "recent": [{"w": True, "pct": 2.1, "at": (NOW - 3 * 86400) * 1000}, {"w": False, "pct": -1.0, "at": (NOW - 2 * 86400) * 1000}, {"w": True, "pct": 3.4, "at": (NOW - 86400) * 1000}],
+             "position": {"side": "long", "entry": 0.70, "entry_ts": (NOW - 16 * 3600) * 1000},
+             "readiness": {"ready": True, "days": 40, "days_need": 30, "trades": 14, "trades_need": 10, "return_pct": 3.2, "profit_need": 0}},
+            {"strategy": "ma-envelope-reversion", "symbol": "VVVUSDT", "days": 18, "trades": 9, "fee_bps": 3.5, "slippage_bps": 2,
+             "metrics": {"net_pnl": -120.0, "return_pct": -1.2, "win_rate": 0.20},
+             "equity_curve": [[NOW - 4 * 86400, 10000.0], [NOW - 3 * 86400, 9800.0], [NOW - 2 * 86400, 9600.0], [NOW - 86400, 9880.0]],
+             "recent": [{"w": False, "pct": -2.0, "at": (NOW - 3 * 86400) * 1000}, {"w": False, "pct": -0.8, "at": (NOW - 2 * 86400) * 1000}, {"w": True, "pct": 1.1, "at": (NOW - 86400) * 1000}],
+             "position": None,
+             "readiness": {"ready": False, "days": 18, "days_need": 30, "trades": 9, "trades_need": 10, "return_pct": -1.2, "profit_need": 0, "says": "Not yet"}},
+        ],
+        "deps": [
+            {"strategy": "coppock-curve-turn", "symbol": "ONDOUSDT", "live": [{"venue": "fortell-eval", "approval": "auto"}], "trading_on": ["fortell-eval"]},
+            {"strategy": "ma-envelope-reversion", "symbol": "VVVUSDT", "live": [{"venue": "fortell-eval", "approval": "auto"}], "trading_on": ["fortell-eval"]},
+            {"strategy": "donchian-breakout", "symbol": "SOLUSDT", "live": [{"venue": "fortell-eval", "approval": "auto"}], "trading_on": ["fortell-eval"]},
+            {"strategy": "range-rotation-fade", "symbol": "VVVUSDT", "live": [{"venue": "fortell-eval", "approval": "ask"}], "trading_on": ["fortell-eval"]},
+        ],
+        "scores": {"strategies": {}, "equity": [], "today_closed": [],
+                   "totals": {"realised_pnl": -3.0, "trades": 20, "wins": 11, "losses": 9, "win_pct": 55.0}},
+        "teaser": [
+            {"slug": "rsi", "name": "Relative Strength Index", "family": "momentum", "image": "/lib/rsi.png"},
+            {"slug": "donchian", "name": "Donchian Channel", "family": "breakout", "image": "/lib/donchian.png"},
+            {"slug": "vwap", "name": "VWAP", "family": "mean-reversion", "image": ""},
+        ],
+    }
+
+
+@pytest.fixture
+def page():
+    return {
+        "active": [
+            {"id": "ma-envelope-reversion:VVVUSDT", "strategy": "ma-envelope-reversion", "symbol": "VVVUSDT",
+             "timeframe": "1h", "price": 25.92, "candle": {"close_ts": (NOW + 600) * 1000, "open_ts": NOW * 1000},
+             "open_trade": {"side": "short", "entry": 25.90, "entry_ts": (NOW - 29 * 3600) * 1000, "unrealized_pct": -0.08}},
+            {"id": "coppock-curve-turn:ONDOUSDT", "strategy": "coppock-curve-turn", "symbol": "ONDOUSDT",
+             "timeframe": "1h", "price": 0.73, "candle": {"close_ts": (NOW + 1200) * 1000, "open_ts": NOW * 1000},
+             "open_trade": {"side": "long", "entry": 0.70, "entry_ts": (NOW - 12 * 3600) * 1000, "unrealized_pct": 4.2}},
+        ],
+        "signal_log": [
+            {"strategy": "coppock-curve-turn", "symbol": "ONDOUSDT", "action": "long", "price": 0.70,
+             "stop": 0.66, "target": 0.80, "reason": "Coppock turned up", "logged_at": NOW - 300, "bar_ts": (NOW - 300) * 1000},
+        ],
+        "trading": {
+            "connections": [{"name": "fortell-eval", "kind": "fortell", "baseline_equity": 100,
+                             "capital_usd": 100, "account_id": "AB12", "testnet": False}],
+            "limits": {"max_total_loss_usd": 5.5, "max_open_positions": 6, "max_daily_loss_usd": 3.0,
+                       "max_notional_usd": 50, "max_risk_per_trade_usd": 0.7},
+            "positions": [
+                {"connection": "fortell-eval", "strategy": "ma-envelope-reversion", "symbol": "VVVUSDT",
+                 "side": "short", "qty": 20, "entry": 25.90, "stop": 26.13, "target": 24.5, "opened_at": NOW - 29 * 3600,
+                 "live": {"unrealized_pnl": -0.40}},
+                {"connection": "fortell-eval", "strategy": "coppock-curve-turn", "symbol": "ONDOUSDT",
+                 "side": "long", "qty": 50, "entry": 0.70, "stop": 0.66, "target": 0.80, "opened_at": NOW - 12 * 3600,
+                 "live": {"unrealized_pnl": 1.50}},
+            ],
+            "journal": [
+                {"at": NOW - 30, "event": "trade_settings", "source": "claude", "mode": "auto",
+                 "symbol": "ONDOUSDT", "strategy": "coppock-curve-turn"},
+                {"at": NOW - 60, "event": "failed", "strategy": "liquidity-sweep-reversal", "symbol": "NBISUSDT",
+                 "reason": 'Fortell POST /perps/open failed (422): {"error":"This size needs more margin '
+                           'than the evaluation can post.","code":"tier_limit"}'},
+                {"at": NOW - 180, "event": "closed", "strategy": "ma-envelope-reversion", "symbol": "VVVUSDT",
+                 "side": "short", "pnl": -0.61, "exit": 25.95, "exit_reason": "stop"},
+                {"at": NOW - 120, "event": "rejected", "strategy": "donchian-breakout", "symbol": "SOLUSDT",
+                 "reasons": ["6 positions are already open (your max is 6)"]},
+                {"at": NOW - 7 * 3600, "event": "rejected", "strategy": "range-rotation-fade", "symbol": "VVVUSDT",
+                 "reasons": ["VVVUSDT already has a position from ma-envelope-reversion"]},
+            ],
+            "kill_switch": False, "approvals": [],
+        },
+    }
+
+
+# ── structure ──────────────────────────────────────────────────────────────
+
+def test_option_c_renders_its_core_sections(page, d, tmp_path):
+    html = render(page, d, tmp_path)["live"]
+    for marker in ('id="deskv3"', "d3-hero", "d3-eq", "d3-pipe", "d3-stagecard", "d3-act", "d3-claude", "d3-lim"):
+        assert marker in html, marker
+
+
+def test_three_numbers_and_the_account_chart(page, d, tmp_path):
+    """Round 8: the account card shows four numbers and a hand-rolled account chart (one real account
+    on two scales with trade dots, no Equity/P&L toggle), keeping the worst case / room left / past
+    floor stats and drawing the loss floor as a dashed labelled line."""
+    html = render(page, d, tmp_path)["live"]
+    assert "Account value" in html and "$98.10" in html          # 100 + (-3.0 realised) + 1.1 open
+    assert "Room left" in html and "$3.60" in html
+    # the account chart replaces the segmented bar
+    assert 'class="d3-eq"' in html and 'class="hchart eqc"' in html   # the hover-tracked account chart
+    assert "data-eqtab" not in html                              # the Equity | P&L toggle is gone
+    assert 'data-eqrange="all"' in html                          # the ranges stay
+    assert 'class="rseg' not in html                             # the old segmented bar is gone
+    assert '"mode":"s"' in html or '%22mode%22%3A%22s%22' in html  # a single-account chart payload
+    # the structured stats stay
+    assert "worst case" in html and "$6.60" in html               # worst case 4.60 + 2.00 at risk
+    assert "past floor" in html and "$3.00" in html               # 6.60 worst case - 3.60 room left
+    assert "past your floor" not in html                          # no prose sentence
+    # the loss floor is a dashed, labelled line on the curve (fortell floored at 94.5)
+    assert "loss floor" in html and "stroke-dasharray" in html
+
+
+def test_open_positions_panel_sits_beside_the_overview(page, d, tmp_path):
+    html = render(page, d, tmp_path)["live"]
+    # two-panel top row: account overview on the left, open positions on the right
+    assert 'class="d3-toprow"' in html and 'class="d3-pospanel"' in html
+    assert "Open positions" in html
+    assert 'class="d3-segkey"' not in html                        # the per-position text line moved out
+    # a row per position with a side pill, P&L and the distance to stop
+    assert "pp-side s" in html and "pp-side l" in html            # a short and a long
+    assert "to stop" in html                                      # the distance, named on hover
+    # sorted nearest its stop first: VVV (~0.8%) before ONDO (~9.6%)
+    rows = html[html.index('class="pp-rows"'):]
+    assert rows.index("VVV") < rows.index("ONDO")
+    # entry / stop / target / age are on hover
+    assert "entry " in html and "stop " in html and "target " in html and "opened " in html
+    # the positions card has NO venue selector of its own; it follows the global selector
+    assert 'class="pp-vsel"' not in html and 'data-posvenue=' not in html
+    # item D: the card is a compact preview; "Show all" opens the Positions page (no modal)
+    assert 'href="#positions/open"' in html and "Show all" in html
+    assert "data-posexpand" not in html
+
+
+def test_the_positions_page_open_tab_lists_every_position(page, d, tmp_path):
+    html = render(page, d, tmp_path)["posopen"]
+    # four tabs, with Open positions first
+    for lab in ("Open positions", "Open orders", "Past positions", "Order history"):
+        assert lab in html, lab
+    # the table columns
+    for col in ("Market", "Side", "Strategy", "Venue", "Entry", "Now", "Stop", "To stop", "Risk", "Age"):
+        assert f">{col}<" in html, col
+    assert 'class="pm-table"' in html
+    assert "VVV" in html and "ONDO" in html                        # both open positions listed
+    # it is a page, not a body-level modal
+    assert 'class="d3-modal"' not in html
+
+
+def test_positions_venue_names_are_titlecased_through_venuelabel(page, d, tmp_path):
+    """A venue whose display name comes from the raw exchange (for example "binance") must render
+    title-cased ("Binance") on the Positions tabs, Activity and Overview, so it never sits as a
+    lowercase word next to "Fortell". Every venue cell goes through venueTabName(), which now defers
+    to venueLabel() (the same helper the chart legend, hero header and venue selector use)."""
+    page = {**page, "trading": {**page["trading"]}}
+    page["trading"]["connections"] = page["trading"]["connections"] + [
+        {"name": "binance", "baseline_equity": 10000, "capital_usd": 10000, "testnet": False}]
+    page["trading"]["positions"] = page["trading"]["positions"] + [
+        {"connection": "binance", "strategy": "donchian-breakout", "symbol": "SOLUSDT", "side": "long",
+         "qty": 1, "entry": 150.0, "stop": 145.0, "target": 165.0, "opened_at": NOW - 3600,
+         "live": {"unrealized_pnl": 2.0}}]
+    html = render(page, d, tmp_path)["posopen"]
+    assert 'data-label="Venue">Binance<' in html                    # title-cased via venueLabel
+    assert 'data-label="Venue">binance<' not in html                # never the raw lowercase exchange
+    assert 'data-label="Venue">Fortell<' in html                    # the other venue is title-cased too
+
+
+def test_positions_open_orders_tab_shows_the_tracked_stop_and_target(page, d, tmp_path):
+    """Open orders are the stop and target we track locally for each open position (no new venue
+    polling), shown with a caption that says so."""
+    html = render(page, d, tmp_path)["posorders"]
+    assert "track locally" in html                                  # the caption
+    assert ">Stop<" in html and ">Target<" in html                  # a kind per resting order
+    # the triggers come from the positions (VVV stop 26.13, target 24.5)
+    assert "26.13" in html and "24.5" in html
+    for col in ("Market", "Kind", "Trigger", "Size", "Venue", "Distance"):
+        assert f">{col}<" in html, col
+
+
+def test_positions_past_tab_downgrades_an_unverifiable_stop(page, d, tmp_path):
+    """Past positions read the journal faithfully. The one closed trade records reason 'stop' but has
+    no paired opened event (so no stop price to check the exit against), so the label downgrades to
+    'closed at the exchange'. A stop or target is never shown unless it can be verified."""
+    html = render(page, d, tmp_path)["pospast"]
+    assert "How it closed" in html and "VVV" in html
+    assert "closed at the exchange" in html
+    assert ">stop<" not in html
+
+
+def test_positions_past_tab_unknown_reason_reads_closed_at_the_exchange(page, d, tmp_path):
+    """A closed event with no recorded reason must read 'closed at the exchange', never an inferred
+    stop or target fill."""
+    pg = json.loads(json.dumps(page))
+    pg["trading"]["journal"] = [{"at": NOW - 90, "event": "closed", "strategy": "x",
+                                 "symbol": "DOGEUSDT", "side": "long", "pnl": 1.2, "exit": 0.1}]
+    html = render(pg, d, tmp_path)["pospast"]
+    assert "closed at the exchange" in html
+    assert ">stop<" not in html and ">target<" not in html         # nothing inferred
+
+
+def test_agents_roster_is_generic_and_maps_legacy_claude(page, d, tmp_path):
+    """Round 9: the Agents roster lists Claude Code, Codex, Gemini CLI, GrokBot (not available yet) and
+    Other agent; the chat Claude and ChatGPT cards are gone. Any agent that can run this desk's
+    commands can drive it. Model shows 'not reported' with a hint when missing. Legacy journal source
+    'claude' displays as Claude Code."""
+    out = render(page, d, tmp_path)
+    html = out["agents"]
+    for name in ("Claude Code", "Codex", "Gemini CLI", "GrokBot", "Other agent"):
+        assert name in html, name
+    assert "ChatGPT" not in html
+    assert 'data-agentmodal="claude"' not in html                 # the chat Claude card is removed
+    assert 'data-agentmodal="claudecode"' in html
+    assert "Not available yet" in html                            # GrokBot card
+    assert "Any agent that can run this desk's commands" in html
+    assert "coding agent" not in html.lower() and "local agent" not in html.lower()
+    assert "not reported" in html and "Set OPENTRADINGAGENTS_MODEL to show it" in html
+    # legacy source "claude" (and a missing source) reads as Claude Code
+    assert out["brandClaude"] == "Claude Code" and out["brandClaudeCode"] == "Claude Code"
+
+
+def test_merged_dot_tooltip_is_structured(page, d, tmp_path):
+    """Round 9 B: the trade-dot tooltip has a header (N trades + net P&L), the close time, one aligned
+    row per trade (market, exit tag, P&L with a small est. mark), at most three rows, then '+N more'."""
+    tip = render(page, d, tmp_path)["dottip"]
+    assert "5 trades" in tip and "net " in tip
+    assert "+2 more" in tip                                        # count 5, three shown
+    assert "Target" in tip and "Stop" in tip and "Signal" in tip  # short exit tags
+    assert 'class="ctd-est"' in tip and "est. = estimated, not a venue fill" in tip
+    assert "closed at the exchange" not in tip                    # no long label lines
+
+
+def test_merged_dot_net_covers_every_member(page, d, tmp_path):
+    """The merged dot counts and nets EVERY close, even though only three rows are shown."""
+    T = NOW
+    pnls = [5.0, -3.0, 4.0, 2.0, -1.0]
+    pg = json.loads(json.dumps(page))
+    pg["trading"]["connections"] = [{"name": "c", "kind": "ccxt", "exchange": "x", "baseline_equity": 1000.0, "testnet": False}]
+    pg["trading"]["positions"] = []
+    pg["trading"]["journal"] = [
+        {"at": T - 2 * 86400 + i * 60, "event": "closed", "connection": "c", "strategy": "s",
+         "symbol": "S%dUSDT" % i, "side": "long", "entry": 10.0, "exit": 11.0, "pnl": p, "reason": "exit signal"}
+        for i, p in enumerate(pnls)]
+    chart = _eq_chart(render(pg, d, tmp_path)["live"])
+    merged = [dd for dd in chart["dots"] if dd["n"] > 1]
+    assert merged, "expected a merged dot"
+    big = max(merged, key=lambda dd: dd["n"])
+    assert big["n"] == 5 and len(big["mem"]) == 3                  # all five counted, three shown
+    assert abs(big["net"] - sum(pnls)) < 1e-6                      # net covers every member
+
+
+def _eq_chart(html):
+    """Decode the account chart's data-chart payload (the first chart inside the account card)."""
+    import json, re, urllib.parse
+    i = html.index('class="d3-eq"')
+    m = re.search(r'data-chart="([^"]+)"', html[i:])
+    assert m, "no account chart payload"
+    return json.loads(urllib.parse.unquote(m.group(1)))
+
+
+def test_account_chart_dots_match_past_positions(page, d, tmp_path):
+    """Round 8 B: the trade dots are the same closed-trade list as Past positions (the dedupe, the
+    exclusion of a trade whose position is still open, and the merge of near-in-time closes into one
+    dot with a count and net P&L)."""
+    T = NOW
+    pg = json.loads(json.dumps(page))
+    pg["trading"]["connections"] = [{"name": "c", "kind": "ccxt", "exchange": "x", "baseline_equity": 1000.0, "testnet": False}]
+    pg["trading"]["positions"] = [{"connection": "c", "symbol": "ZZZUSDT", "side": "long", "entry": 5.0, "strategy": "s", "qty": 1}]
+    pg["trading"]["journal"] = [
+        {"at": T - 6 * 86400, "event": "closed", "connection": "c", "strategy": "s", "symbol": "ZZZUSDT", "side": "long", "entry": 5.0, "exit": 5.2, "pnl": 2.0, "reason": "exit signal"},
+        {"at": T - 5 * 86400, "event": "closed", "connection": "c", "strategy": "s", "symbol": "AAAUSDT", "side": "long", "entry": 10.0, "exit": 11.0, "pnl": 10.0, "reason": "exit signal"},
+        {"at": T - 2 * 86400, "event": "closed", "connection": "c", "strategy": "s", "symbol": "BBBUSDT", "side": "long", "entry": 20.0, "exit": 21.0, "pnl": 5.0, "reason": "exit signal"},
+        {"at": T - 2 * 86400 + 3600, "event": "closed", "connection": "c", "strategy": "s", "symbol": "CCCUSDT", "side": "long", "entry": 30.0, "exit": 29.0, "pnl": -3.0, "reason": "exit signal"},
+    ]
+    chart = _eq_chart(render(pg, d, tmp_path)["live"])
+    assert chart["mode"] == "s"
+    dots = chart["dots"]
+    assert sum(dd["n"] for dd in dots) == 3                      # 4 closes minus the one still open (ZZZ)
+    merged = [dd for dd in dots if dd["n"] > 1]
+    assert len(merged) == 1 and merged[0]["n"] == 2              # BBB and CCC are close in time -> one dot
+    assert abs(merged[0]["net"] - 2.0) < 1e-6                    # 5 + (-3)
+    syms = [m["s"] for dd in dots for m in dd["mem"]]
+    assert "ZZZ" not in syms and "AAA" in syms and "BBB" in syms
+
+
+def test_account_chart_dots_sit_on_the_line(page, d, tmp_path):
+    """Round 8b: every trade dot sits on the plotted line (its y equals the line's own value at the
+    dot's x), even where closes are merged, so no dot floats off the curve."""
+    T = NOW
+    pg = json.loads(json.dumps(page))
+    pg["trading"]["connections"] = [{"name": "c", "kind": "ccxt", "exchange": "x", "baseline_equity": 1000.0, "testnet": False}]
+    pg["trading"]["positions"] = []
+    pg["trading"]["journal"] = [
+        {"at": T - 5 * 86400, "event": "closed", "connection": "c", "strategy": "s", "symbol": "AAAUSDT", "side": "long", "entry": 10.0, "exit": 11.0, "pnl": 10.0, "reason": "exit signal"},
+        {"at": T - 2 * 86400, "event": "closed", "connection": "c", "strategy": "s", "symbol": "BBBUSDT", "side": "long", "entry": 20.0, "exit": 21.0, "pnl": 5.0, "reason": "exit signal"},
+        {"at": T - 2 * 86400 + 3600, "event": "closed", "connection": "c", "strategy": "s", "symbol": "CCCUSDT", "side": "long", "entry": 30.0, "exit": 29.0, "pnl": -3.0, "reason": "exit signal"},
+        {"at": T - 86400, "event": "closed", "connection": "c", "strategy": "s", "symbol": "DDDUSDT", "side": "short", "entry": 5.0, "exit": 4.5, "pnl": 8.0, "reason": "exit signal"},
+    ]
+    chart = _eq_chart(render(pg, d, tmp_path)["live"])
+    xs, v, mn, mx = chart["xs"], chart["v"], chart["min"], chart["max"]
+    span = (mx - mn) or 1
+
+    def line_y_at(x):
+        if x <= xs[0]:
+            eq = v[0]
+        elif x >= xs[-1]:
+            eq = v[-1]
+        else:
+            eq = v[-1]
+            for k in range(1, len(xs)):
+                if x <= xs[k]:
+                    a, b = xs[k - 1], xs[k]
+                    f = (x - a) / ((b - a) or 1)
+                    eq = v[k - 1] + (v[k] - v[k - 1]) * f
+                    break
+        return (mx - eq) / span * 100
+
+    assert chart["dots"]
+    assert any(dd["n"] > 1 for dd in chart["dots"])              # BBB and CCC merge, so a merged dot exists
+    for dd in chart["dots"]:
+        assert abs(dd["y"] - line_y_at(dd["x"])) < 0.6, (dd, line_y_at(dd["x"]))   # within ~1px of the line
+
+
+def test_all_view_shows_per_account_percent(page, d, tmp_path):
+    """Round 8 C: All with two or more live accounts shows one % line per account from its own
+    baseline, so a $100 and a $10,000 account compare fairly. Each line is (value - baseline)/baseline,
+    starting at 0%."""
+    T = NOW
+    pg = json.loads(json.dumps(page))
+    pg["trading"]["connections"] = [
+        {"name": "small", "kind": "ccxt", "exchange": "x", "baseline_equity": 100.0, "testnet": False},
+        {"name": "big", "kind": "ccxt", "exchange": "y", "baseline_equity": 10000.0, "testnet": False},
+    ]
+    pg["trading"]["positions"] = []
+    pg["trading"]["journal"] = [
+        {"at": T - 3 * 86400, "event": "closed", "connection": "small", "strategy": "s", "symbol": "AAAUSDT", "side": "long", "entry": 1.0, "exit": 1.1, "pnl": -4.0, "reason": "exit signal"},
+        {"at": T - 2 * 86400, "event": "closed", "connection": "big", "strategy": "s", "symbol": "BBBUSDT", "side": "long", "entry": 1.0, "exit": 1.1, "pnl": 200.0, "reason": "exit signal"},
+    ]
+    chart = _eq_chart(render(pg, d, tmp_path)["heroall"])
+    assert chart["mode"] == "m"
+    assert len(chart["series"]) == 2
+    for s in chart["series"]:
+        b = s["u"][0]                                           # each series starts at its baseline
+        assert abs(s["p"][0]) < 0.05                            # ... which is 0%
+        assert abs(s["p"][-1] - (s["u"][-1] - b) / b * 100) < 0.05   # % is of its own baseline
+    # small (-$4 on $100 = -4%) and big (+$200 on $10,000 = +2%)
+    assert sorted(round(s["p"][-1], 1) for s in chart["series"]) == [-4.0, 2.0]
+
+
+def test_all_view_with_one_live_account_falls_back_to_single(page, d, tmp_path):
+    """Round 8: the per-account % view is only for two or more live accounts. With one live account,
+    All falls back to the single-account chart (two scales + dots), not a one-line % chart."""
+    chart = _eq_chart(render(page, d, tmp_path)["heroall"])
+    assert chart["mode"] == "s"                                 # the default fixture has one live account
+
+
+def _past_html(page, d, tmp_path, journal, positions=None):
+    """Render the Past positions tab over a synthetic journal (no real account ids or values)."""
+    pg = json.loads(json.dumps(page))
+    pg["trading"]["journal"] = journal
+    pg["trading"]["positions"] = positions or []
+    return render(pg, d, tmp_path)["pospast"]
+
+
+def test_past_positions_pairs_the_opened_event_for_held_and_label(page, d, tmp_path):
+    """(2a/2d) A closed event is paired with the latest earlier opened of the same venue, strategy,
+    market and entry, giving Held and the stop/target to check the label against. Here the exit sits
+    inside 25% of the entry-to-target distance, so the label is 'target' and Held is a duration."""
+    j = [
+        {"at": NOW - 5000, "event": "opened", "connection": "demo", "strategy": "s1", "symbol": "AAAUSDT",
+         "side": "long", "entry": 100.0, "opened_at": NOW - 5000, "stop": 95.0, "target": 110.0},
+        {"at": NOW - 1000, "event": "closed", "connection": "demo", "strategy": "s1", "symbol": "AAAUSDT",
+         "side": "long", "entry": 100.0, "exit": 109.8, "pnl": 9.5, "qty": 1, "estimated": False,
+         "reason": "target hit at the exchange"},
+    ]
+    html = _past_html(page, d, tmp_path, j)
+    assert 'How it closed">target<' in html
+    assert 'data-label="Held">1h<' in html                          # paired, so Held is a duration
+    assert 'data-label="Opened">n/a<' not in html                   # paired, so Opened is not n/a
+
+
+def test_past_positions_downgrades_a_profitable_short_mislabelled_as_stop(page, d, tmp_path):
+    """(2d) A profitable short exit that the old journal calls 'stop-loss hit' cannot be a stop: the
+    exit is nowhere near the paired stop, so the label downgrades to 'closed at the exchange'. Labels
+    are only ever downgraded, never upgraded."""
+    j = [
+        {"at": NOW - 6000, "event": "opened", "connection": "demo", "strategy": "s2", "symbol": "BBBUSDT",
+         "side": "short", "entry": 700.0, "opened_at": NOW - 6000, "stop": 721.0, "target": 650.0},
+        {"at": NOW - 1200, "event": "closed", "connection": "demo", "strategy": "s2", "symbol": "BBBUSDT",
+         "side": "short", "entry": 700.0, "exit": 616.0, "pnl": 82.0, "qty": 1, "estimated": False,
+         "reason": "stop-loss hit at the exchange"},
+    ]
+    html = _past_html(page, d, tmp_path, j)
+    assert 'How it closed">closed at the exchange<' in html
+    assert ">stop<" not in html
+
+
+def test_past_positions_marks_estimated_closes(page, d, tmp_path):
+    """(2c) estimated=true gets a small muted 'est.' after P&L with a short hover."""
+    j = [
+        {"at": NOW - 7000, "event": "opened", "connection": "demo", "strategy": "s3", "symbol": "CCCUSDT",
+         "side": "long", "entry": 50.0, "opened_at": NOW - 7000, "stop": 48.0, "target": 55.0},
+        {"at": NOW - 1300, "event": "closed", "connection": "demo", "strategy": "s3", "symbol": "CCCUSDT",
+         "side": "long", "entry": 50.0, "exit": 54.9, "pnl": 4.8, "qty": 1, "estimated": True,
+         "reason": "target hit at the exchange"},
+    ]
+    html = _past_html(page, d, tmp_path, j)
+    assert 'class="pp-est"' in html and "Estimated, not a venue fill" in html
+    assert 'How it closed">target<' in html
+
+
+def test_past_positions_handles_unfilled_closes(page, d, tmp_path):
+    """(2b) A close with exit null is dropped as a duplicate when a real fill for the same position
+    follows within 120s; otherwise it shows with 'no fill recorded' and P&L n/a."""
+    j = [
+        {"at": NOW - 2000, "event": "closed", "connection": "demo", "strategy": "s4", "symbol": "DDDUSDT",
+         "side": "long", "entry": 10.0, "exit": None, "pnl": None, "estimated": True, "reason": "exit signal"},
+        {"at": NOW - 1940, "event": "closed", "connection": "demo", "strategy": "s4", "symbol": "DDDUSDT",
+         "side": "long", "entry": 10.0, "exit": 10.4, "pnl": 0.4, "qty": 1, "estimated": False, "reason": "exit signal"},
+        {"at": NOW - 1500, "event": "closed", "connection": "demo", "strategy": "s5", "symbol": "EEEUSDT",
+         "side": "long", "entry": 20.0, "exit": None, "pnl": None, "estimated": False, "reason": "exit signal"},
+    ]
+    html = _past_html(page, d, tmp_path, j)
+    # the DDD unfilled close is dropped; its fill (exit 10.4) is the DDD row shown
+    assert "10.4" in html
+    # only the EEE unfilled close survives, so 'no fill recorded' shows once (table + card = 2)
+    assert html.count("no fill recorded") == 2
+
+
+def test_past_positions_excludes_positions_still_open_now(page, d, tmp_path):
+    """(2e) A close whose venue, market, side and entry match a position that is open right now is not
+    a past position and is left out."""
+    j = [
+        {"at": NOW - 1100, "event": "closed", "connection": "demo", "strategy": "s6", "symbol": "FFFUSDT",
+         "side": "short", "entry": 56.86, "exit": 55.0, "pnl": 1.5, "qty": 1, "estimated": True,
+         "reason": "target hit at the exchange"},
+    ]
+    pos = [{"connection": "demo", "symbol": "FFFUSDT", "side": "short", "entry": 56.86, "strategy": "s6",
+            "qty": 1, "stop": 58.0, "target": 52.0, "opened_at": NOW - 3000}]
+    html = _past_html(page, d, tmp_path, j, pos)
+    assert "FFF" not in html
+    assert "pos-empty" in html
+
+
+def test_positions_order_history_tab_is_newest_first_with_reasons(page, d, tmp_path):
+    """Order history lists the journal's real order events as readable verbs (Rejected, Failed,
+    Closed), newest first, with each reason. trade_settings is not an order event."""
+    html = render(page, d, tmp_path)["poshistory"]
+    assert "Rejected" in html and "Failed" in html and "Closed" in html
+    assert "Refused" not in html and "Cancelled" not in html         # not invented verbs
+    assert "6 positions are already open" in html                    # a rejection reason
+    assert "coppock-curve-turn" not in html                          # trade_settings excluded
+    # newest first: the NBIS failure (NOW-60) is above the SOL rejection (NOW-120)
+    assert html.index("NBIS") < html.index("SOL")
+
+
+def test_positions_tabs_have_calm_empty_states(page, d, tmp_path):
+    """With nothing open and an empty journal, every tab shows one calm empty line, not a blank
+    table."""
+    pg = json.loads(json.dumps(page))
+    pg["trading"]["positions"] = []
+    pg["trading"]["journal"] = []
+    out = render(pg, d, tmp_path)
+    for tab in ("posopen", "posorders", "pospast", "poshistory"):
+        assert "pos-empty" in out[tab], tab
+
+
+def test_the_activity_page_is_themed_grouped_and_detailed(page, d, tmp_path):
+    html = render(page, d, tmp_path)["activity"]
+    # themed, not raw: a themed search box and themed selects (no native select)
+    assert 'class="tb-search ap-search"' in html and 'data-tsel="ap.strat"' in html
+    assert "<select" not in html
+    # a day-grouped timeline with type icons
+    assert 'class="ap-dayh"' in html and 'class="ap-ic' in html and 'class="ap-timeline"' in html
+    # structured per-event detail, with a redacted-safe short order id
+    assert 'class="ap-det"' in html and 'class="ap-dkv"' in html
+    assert ">Exit<" in html and ">Reason<" in html                # the ma-envelope close carries these
+
+
+def test_the_activity_card_is_calm_and_links_out_not_expands(page, d, tmp_path):
+    html = render(page, d, tmp_path)["live"]
+    assert 'data-actshowall' not in html                          # the in-place expand is gone
+    # a full-slots or held skip is a neutral "skipped" event, not the red "refused"
+    assert 'class="eglyph skipped"' in html
+    assert "slots in use" in html or "held by" in html            # the calm skip reason, not generic
+
+
+def test_each_stage_has_a_search_and_sort_toolbar(page, d, tmp_path):
+    out = render(page, d, tmp_path)
+    stages = {
+        "idea": ["Name", "Timeframe", "Has code"],
+        "backtest": ["Steadiness", "Return", "Worst drop", "Trades", "Newest"],
+        "paper": ["Closest to verdict", "Win rate", "Return", "Days"],
+        "live": ["Nearest stop", "P&amp;L", "At risk", "Name"],
+    }
+    for stage, opts in stages.items():
+        html = out[stage]
+        assert 'class="d3-toolbar"' in html and f'data-tsel="sort.{stage}"' in html   # themed select
+        assert "data-search" in html and 'data-tbcount' in html        # a search box and the N-of-M slot
+        assert "<select" not in html                                    # no raw native select
+        for o in opts:
+            assert f">{o}</div>" in html, (stage, o)                    # the option label in a themed menu
+    # the cards carry searchable text (name, market, description)
+    assert 'data-search="ma-envelope-reversion vvvusdt' in out["live"]
+
+
+def test_the_pipeline_header_counts_real_stages_and_filters(page, d, tmp_path):
+    html = render(page, d, tmp_path)["live"]
+    for lab in ("Describe", "Backtest", "Paper", "Live"):
+        assert lab in html                                           # the pipeline tile labels
+    assert 'data-stage="paper"' in html and 'data-stage="live"' in html
+    assert "2 positions open" in html                             # Live sub-line counts positions
+    assert 'data-stage="live" aria-pressed="true"' in html        # Live is the current stage
+    # the tile subtitle says what it counts, not a bare "passed a test"
+    assert "2 tested · 1 passed" in html                          # Backtest: 2 run, 1 passed
+    # the status icon carries meaning: amber for a mixed backtest, red for a live attention
+    assert "ring s-amber" in html and "ring s-red" in html
+    # a structured hover with the counts by status; the Backtest hover is only what was tested
+    # (passed + failed), so the rows sum to the tile and "not run" is not counted as tested (item 11)
+    assert ">Passed<" in html and ">Failed<" in html                           # Backtest tile hover rows
+    assert ">Needs attention<" in html and ">Skipped<" in html                 # Live tile hover rows
+
+
+def test_pipeline_tile_words_are_stage_specific(page, d, tmp_path):
+    """Round 9: each tile's status word says what its colour means for that stage, never the generic
+    'healthy' / 'check' / 'empty'. The fixture has a live strategy near its stop (Live needs attention)
+    and one failed backtest of two (Backtest some failed)."""
+    html = render(page, d, tmp_path)["live"]
+    for generic in (">healthy<", ">check<", ">empty<", ">attention<"):
+        assert generic not in html
+    assert ">needs attention<" in html                            # Live
+    assert ">some failed<" in html                                # Backtest
+
+
+def test_the_live_count_agrees_between_the_pipeline_tile_and_the_meta(page, d, tmp_path):
+    """Round 5 item 4: one definition of 'live' everywhere. The Desk Live tile and the Overview/Desk
+    meta line both count DISTINCT live strategies, so the numbers never disagree (the meta used to count
+    strategy x market deployments and read 9 while the tile read 7)."""
+    import re
+    html = render(page, d, tmp_path)["live"]
+    meta = re.search(r'data-livecount="(\d+)"', html)
+    assert meta, "no meta live count"
+    tiles = re.findall(r'<button class="d3-pstep[^>]*data-stage="live".*?<span class="pc">(\d+)</span>', html, re.S)
+    assert tiles, "no Live tile count"
+    assert int(tiles[0]) == int(meta.group(1)), f"Live tile {tiles[0]} != meta {meta.group(1)}"
+
+
+def test_every_pipeline_tile_number_equals_the_sum_of_its_hover_rows(page, d, tmp_path):
+    """Item 11: a stage tile's big number must equal exactly the sum of its hover's status rows, so the
+    header never disagrees with itself (e.g. Live 9 but hover 4+0+3=7)."""
+    import re
+    html = render(page, d, tmp_path)["live"]
+    # each tile is a <button class="d3-pstep ..."> with <span class="pc">N</span> and a hover whose
+    # rows are <span class="tip-k">label</span><span class="tip-v">value</span>
+    tiles = re.findall(r'<button class="d3-pstep[^>]*>(.*?)</button>', html, re.S)
+    assert len(tiles) == 4, f"expected 4 pipeline tiles, found {len(tiles)}"
+    seen = {}
+    for t in tiles:
+        label = re.search(r'<span class="ring[^"]*"></span>([A-Za-z]+)</span>', t)
+        pc = re.search(r'<span class="pc">(\d+)</span>', t)
+        assert pc, f"tile has no numeric count: {t[:120]}"
+        rows = re.findall(r'<span class="tip-v">(-?\d+)</span>', t)
+        total = sum(int(v) for v in rows)
+        assert total == int(pc.group(1)), (
+            f"{label.group(1) if label else '?'} tile shows {pc.group(1)} but its hover rows sum to {total}: {rows}")
+        if label:
+            seen[label.group(1)] = True
+    assert {"Describe", "Backtest", "Paper", "Live"} <= set(seen)
+
+
+def test_describe_stage_replaces_the_idea_list(page, d, tmp_path):
+    """The first pipeline step is Describe: how to tell an agent an idea (example prompts with copy
+    buttons), what happens next, and three starter ideas from the library (round 4 items 2 + 14). The
+    "Ideas you described" chip list is gone; strategy cards live in Backtest/Paper/Live."""
+    out = render(page, d, tmp_path)
+    assert ">Describe<" in out["live"]                                    # the first pipeline tile is Describe
+    stage = out["ideastage"]
+    assert 'class="ds-wrap"' in stage and "Describe an idea" in stage     # the idea stage IS Describe
+    ds = out["describe"]
+    assert "Example prompts" in ds and "What happens next" in ds
+    assert 'class="ds-copy"' in ds and "data-copy=" in ds                 # copyable example prompts
+    assert 'class="snm ds-idea"' not in ds                               # the "ideas you described" chips are gone (item 2)
+    assert "Ideas to start from" in ds and 'class="ds-seed lc"' in ds     # three library starters (item 14)
+    assert "data-libteaser=" in ds                                        # a starter opens its library page
+
+
+def test_overview_prefers_the_live_venue_balance_with_estimate_fallback(page, d, tmp_path):
+    """Live accounts (PR #79) wired into Desk v3: the Overview account value prefers the venue's own
+    live balance (trading.live_accounts) when present, computes room to the user's floor from it, shows
+    the venue's own loss room labelled as the venue's and an 'as of' time; it falls back to the
+    estimate, labelled, when the live read is missing."""
+    # default fixture has no live_accounts -> the estimate, labelled
+    live = render(page, d, tmp_path)["live"]
+    assert "$98.10" in live                                       # the estimate (100 - 3 realised + 1.1 open)
+    assert "Estimate" in live and "not read yet" in live          # labelled as an estimate
+    # a live read: the venue's own balance wins, with "as of" and the venue's own loss room
+    pg2 = {**page, "trading": {**page["trading"], "live_accounts": {
+        "fortell-eval": {"balance": 112.40, "loss_room": 7.9, "as_of": NOW - 30, "error": None}}}}
+    lv = render(pg2, d, tmp_path)["live"]
+    assert "$112.40" in lv and "$98.10" not in lv                 # the live balance, not the estimate
+    assert "Live balance" in lv and "as of" in lv                 # the live read, dated
+    assert "loss room" in lv and "$7.90" in lv                    # the venue's own loss room, labelled
+
+
+def test_limits_card_follows_the_venue_scope(page, d, tmp_path):
+    """Item A: the Limits card follows the global venue selector. A single venue in scope lists that
+    venue's own floor/room (tagged "per venue") plus the global caps (tagged "global"). 'All' is a
+    table with one column per connected venue and a Global column, so numbers line up. No paper column."""
+    out = render(page, d, tmp_path)
+    live = out["live"]                                              # single venue in scope
+    assert 'class="d3-lim"' in live and ">Room left<" in live and ">Loss floor<" in live
+    assert ">per venue<" in live and ">global<" in live            # each row labelled
+    assert "Total loss floor" not in live                          # the floor is a per-venue row now
+    # two connected venues, scope All: a table with a column per venue plus a Global column
+    pg2 = {**page, "trading": {**page["trading"], "connections": page["trading"]["connections"] + [
+        {"name": "binance-main", "kind": "ccxt", "exchange": "binanceusdm", "baseline_equity": 500,
+         "capital_usd": 500, "testnet": False}]}}
+    allview = render(pg2, d, tmp_path)["heroall"]
+    assert 'class="d3-limtbl"' in allview                              # a per-venue table (one column per venue)
+    assert "Global caps" in allview and 'class="d3-limg"' in allview   # global caps stacked below, not a column
+    # the per-venue table has no paper column (and no clipped Global column)
+    tbl = allview[allview.index("d3-limtbl"):allview.index("</table>", allview.index("d3-limtbl"))]
+    assert "Paper" not in tbl and "Global" not in tbl
+
+
+def test_trading_mode_controls_are_in_the_new_ui(page, d, tmp_path):
+    """Round 9: the Off/Ask/Auto trading-mode controls live on the strategy's detail page only, not on
+    the Desk card. The card shows the current mode as a chip; the switch moved to the detail page, with
+    the same data-mx / data-mxmode / data-mxadd attributes and the same /api/trade-settings handler
+    (Auto still asks for its confirmation)."""
+    out = render(page, d, tmp_path)
+    live = out["live"]
+    assert "data-modechip=" not in live                              # no inline mode control on the card
+    assert "data-mxmode=" not in live                                # the Off/Ask/Auto switch is not on the card
+    assert 'class="gc-mode ' in live                                 # the card still shows the current mode chip
+    det = out["livedetail"]
+    assert 'class="mxctl"' in det                                     # the full control on the live detail page
+    assert "Set how this strategy places orders" in det              # the detail page says where to change it
+    assert 'data-mxmode="off"' in det and 'data-mxmode="ask"' in det and 'data-mxmode="auto"' in det
+    # the control keys the request by strategy|symbol|venue, exactly as the classic step did
+    assert 'data-mx="ma-envelope-reversion|VVVUSDT|fortell-eval"' in det
+    for word in (">Off</button>", ">Ask</button>", ">Auto</button>"):
+        assert word in det, word
+    # the shared handler posts the same request Classic posted, and Auto still asks for confirmation
+    desk = (STATIC / "desk.js").read_text()
+    assert 'post("/api/trade-settings"' in desk and "askConfirm" in desk
+    assert "dataset.mxadd" in desk               # "trade it on another exchange" handler is wired
+    # the new control renders the add button when another connection is free (second venue, one on)
+    pg2 = {**page, "trading": {**page["trading"], "connections": page["trading"]["connections"] + [
+        {"name": "binance-main", "kind": "ccxt", "exchange": "binanceusdm", "capital_usd": 500, "testnet": False}]}}
+    det2 = render(pg2, d, tmp_path)["livedetail"]
+    assert "data-mxadd=" in det2                  # add-an-exchange button shows when a venue is free
+
+
+def test_live_stage_shows_a_card_per_strategy_with_a_sparkline(page, d, tmp_path):
+    html = render(page, d, tmp_path)["live"]
+    assert html.count('class="d3-gcard') == 4
+    assert "coppock-curve-turn" in html and "ma-envelope-reversion" in html and "donchian-breakout" in html
+    assert "+$1.50" in html and "−$0.40" in html            # live P&L per strategy
+    assert 'class="hchart"' in html and "gtrack2" not in html     # the per-card sparkline, not the old journey bars
+
+
+def test_paper_stage_compares_live_to_the_backtest_expectation(page, d, tmp_path):
+    html = render(page, d, tmp_path)["paper"]
+    assert "Forward test" in html
+    # shared costs are stated once in the header, not on every card
+    assert "after 3.5+2 bps" in html and "after 3.5+2 bps · after" not in html
+    # the paper stage is cards now, like the other stages, each opening the paper page
+    assert html.count('class="d3-gcard pc') == 2
+    assert 'data-detopen="paper|coppock-curve-turn|ONDOUSDT"' in html
+    # Ready sorts before the ones that need a look (within the card grid)
+    grid = html[html.index('class="d3-ggrid"'):]
+    assert grid.index("coppock-curve-turn") < grid.index("ma-envelope-reversion")
+    # one progress meter per card: the slower of days and trades, with a plain verdict ETA
+    assert "40 of 30 days · 14 of 10 trades · ready now" in html      # coppock has met both gates
+    assert "18 of 30 days · 9 of 10 trades · verdict in ~" in html    # ma-envelope still proving
+    assert "1 of 1 trade ·" not in html                              # plural is handled
+    # the status pills: Ready (green) and Behind (red); Proving stays calm
+    assert ">Ready<" in html and ">Early<" in html and ">Behind<" not in html
+    # W/L dots for the trades so far, the current holding, and the backtest reference
+    assert 'class="wl w"' in html and 'class="wl l"' in html
+    assert "long since" in html                                      # coppock's open paper position
+    assert "backtest: 60% win" in html                              # coppock's backtest expectation
+    # win rate and return show only where there is a real result
+    assert "57% win" in html
+    # every element carries a short structured hover: the progress meter and the pill
+    assert 'class="htip"' in html and "Slower gate" in html           # the progress hover grid
+    assert "still early in its proving run" in html                   # the Early pill explains itself
+    assert "Win +3.4%" in html                                        # a W/L dot names its result
+
+
+def test_backtest_stage_shows_the_saved_return_and_verdict(page, d, tmp_path):
+    html = render(page, d, tmp_path)["backtest"]
+    assert "+18%" in html and "passed your rules" in html
+    for label in ("return", "steadiness", "worst drop", "trades"):
+        assert label in html                                          # the four backtest numbers
+    assert "1.62" in html and "6.8%" in html and "214" in html        # steadiness, worst drop, trades
+    assert "Passed" in html and "Failed" in html                      # the verdict pills
+    assert "saved tr" in html                                         # how many tries saved
+
+
+def test_idea_cards_show_a_sparkline_numbers_and_chips_not_the_description(page, d, tmp_path):
+    html = render(page, d, tmp_path)["idea"]
+    # the description paragraph is gone from the card body (it stays on hover / the strategy page)
+    assert 'class="idesc"' not in html
+    # timeframe and market as small chips
+    assert 'class="ichip"' in html and ">1h<" in html and ">ONDO<" in html
+    # a best-backtest sparkline plus the key numbers
+    assert 'class="spark up"' in html                                # coppock's curve ends up
+    assert "best return" in html and "steadiness" in html and "trades" in html
+    assert "+18%" in html and "1.62" in html and ">214<" in html
+    # an idea with no saved run reads a calm "not tested yet"
+    assert "not tested yet" in html                                  # donchian-breakout has no run
+    assert 'class="gnext"' in html                                   # a next-step / live caption
+
+
+def test_strategy_cards_show_a_sparkline_and_the_journey_moves_to_detail(page, d, tmp_path):
+    """Item B: the four-segment journey bars are replaced by a per-card sparkline on the Backtest,
+    Paper and Live cards. Stage status stays as one short chip or an amber note, never silently. The
+    journey track itself is kept for the live detail drawer, still labelled and coloured by outcome."""
+    import re
+    html = render(page, d, tmp_path)["live"]
+    assert 'class="gstep' not in html and "gtrack2" not in html       # the journey bars are gone from the cards
+    assert 'class="hchart"' in html                                   # each card shows a sparkline instead
+    assert "backtest passed" in html or "without a passing backtest" in html   # stage status is not silent
+    # the journey track is retained for the detail drawer, labelled and coloured by outcome
+    src = (STATIC / "desk-v3.js").read_text()
+    jt = re.search(r"function journeyTrack.*?\n\}", src, re.S).group(0)
+    assert 'class="gstep ${st.outcome}' in jt and "aria-label=" in jt
+    assert '<div class="ld-journey">${journeyTrack(' in src           # used by the live detail drawer
+
+
+def test_live_without_a_passing_backtest_is_marked_honestly(page, d, tmp_path):
+    out = render(page, d, tmp_path)
+    # ma-envelope-reversion trades live but its backtest on that market failed
+    assert "without a passing backtest" in out["live"]                # the amber card note stays
+    # the backtest card reads ONE run: the failed verdict and its reason come from the same run
+    bt = out["backtest"]
+    assert "Failed" in bt and "Steadiness 0.6 is below" in bt         # verdict + reason agree
+    assert "0.62" in bt                                               # the steadiness of that same run
+
+
+def test_account_chart_last_point_matches_the_value_headline(page, d, tmp_path):
+    """Review E#1: the account chart's last point equals the Account value headline in every mode (All,
+    single venue, Paper), so the line and the big numbers can never contradict each other."""
+    import json, re, urllib.parse
+    out = render(page, d, tmp_path)
+    def check(html, mode):
+        mv = re.search(r'Account value</span><span class="v[^"]*">([^<]+)</span>', html)
+        assert mv, f"no Account value headline in {mode}"
+        shown = float(mv.group(1).replace("$", "").replace(",", "").replace("−", "-"))
+        i = html.index('class="d3-eq"')
+        mc = re.search(r'data-chart="([^"]+)"', html[i:])
+        assert mc, f"no account chart in {mode}"
+        last = json.loads(urllib.parse.unquote(mc.group(1)))["v"][-1]
+        assert abs(last - shown) < 0.6, f"{mode}: chart ends at {last}, headline {shown}"
+    check(out["heroall"], "All")
+    check(out["live"], "single venue")
+    check(out["heropaper"], "Paper")
+
+
+def test_paper_account_curve_is_the_summed_track_equity(page, d, tmp_path):
+    """Round 7 #1: the Paper balance card plots the sum over tracks of (notional + cumulative P&L). Its
+    first point is about N x the notional, its last point equals the Account value headline, and the
+    'worst drop' stat is the drawdown of that same series, so the line and the numbers cannot disagree.
+    Two synthetic tracks on a 10,000 notional: +320 (10000 -> 10320) and -120 (10000 -> 9880), summing
+    to 20000 -> 19920 -> 19580 -> 20200, a 2.1% drawdown."""
+    import json, re, urllib.parse
+    out = render(page, d, tmp_path)["heropaper"]
+    mv = re.search(r'Account value</span><span class="v[^"]*">([^<]+)</span>', out)
+    assert mv
+    value = float(mv.group(1).replace("$", "").replace(",", "").replace("−", "-"))
+    assert abs(value - 20200) < 0.6
+    i = out.index('class="d3-eq"')
+    mc = re.search(r'data-chart="([^"]+)"', out[i:])
+    assert mc
+    v = json.loads(urllib.parse.unquote(mc.group(1)))["v"]
+    assert abs(v[0] - 20000) < 1.0, f"first point {v[0]} not about N x 10,000"
+    assert abs(v[-1] - value) < 0.6, f"last point {v[-1]} != headline {value}"
+    peak, mdd = -1e9, 0.0
+    for e in v:
+        peak = max(peak, e)
+        if peak > 0:
+            mdd = max(mdd, (peak - e) / peak * 100)
+    assert round(mdd, 1) == 2.1, f"series drawdown {mdd}"
+    ms = re.search(r'worst drop</span><span class="rk2-v[^"]*">([^<]+)</span>', out)
+    assert ms and ms.group(1).strip() == "−2.1%", ms and ms.group(1)
+
+
+def test_paper_curve_handles_tracks_without_an_equity_curve(page, d, tmp_path):
+    """Round 7 fix: on the live /api/paper only some tracks carry an equity_curve; an early track has
+    metrics:null but still has its own closed trades. A curveless track must contribute its P&L to the
+    line (stepping from its trades or to INIT + net at now), not sit flat at the notional. The last
+    point must still equal the Account value headline, and the first about N x the notional. Mixed
+    tracks: one with a curve (+500), one curveless from trades (-300), one curveless from trades (+250)
+    -> 10,500 + 9,700 + 10,250 = 30,450 on a 3 x 10,000 baseline."""
+    import json, re, urllib.parse
+    T = NOW
+    dd = json.loads(json.dumps(d))
+    dd["paper"] = [
+        {"strategy": "a", "symbol": "AAAUSDT", "days": 40, "metrics": {"net_pnl": 500.0, "return_pct": 5.0, "win_rate": 0.6},
+         "equity_curve": [[T - 4 * 86400, 10000.0], [T - 3 * 86400, 10300.0], [T - 2 * 86400, 10150.0], [T - 86400, 10500.0]],
+         "recent": [{"w": True, "pct": 1.0, "at": (T - 86400) * 1000}], "position": None,
+         "readiness": {"ready": True, "days": 40, "days_need": 30, "trades": 12, "trades_need": 10, "return_pct": 5.0, "profit_need": 0}},
+        {"strategy": "b", "symbol": "BBBUSDT", "days": 6, "metrics": None, "since": T - 8000, "from_ts": T - 8000,
+         "trades": [{"pnl": -200.0, "exit_ts": T - 5000, "exit_reason": "stop", "entry": 10.0, "qty": 1},
+                    {"pnl": -100.0, "exit_ts": T - 3000, "exit_reason": "signal", "entry": 10.0, "qty": 1}],
+         "last_trade": {"side": "long", "exit_ts": T - 3000, "exit_reason": "signal", "pnl": -100.0},
+         "recent": [{"w": False, "pct": -1.0, "at": (T - 3000) * 1000}], "position": None, "bars_need": 200,
+         "readiness": {"ready": False, "days": 6, "days_need": 30, "trades": 2, "trades_need": 10, "return_pct": 0, "profit_need": 0, "says": "early"}},
+        {"strategy": "c", "symbol": "CCCUSDT", "days": 5, "metrics": None, "since": T - 7000, "from_ts": T - 7000,
+         "trades": [{"pnl": 250.0, "exit_ts": T - 4000, "exit_reason": "target", "entry": 5.0, "qty": 1}],
+         "last_trade": {"side": "long", "exit_ts": T - 4000, "exit_reason": "target", "pnl": 250.0},
+         "recent": [{"w": True, "pct": 2.0, "at": (T - 4000) * 1000}], "position": None, "bars_need": 200,
+         "readiness": {"ready": False, "days": 5, "days_need": 30, "trades": 1, "trades_need": 10, "return_pct": 0, "profit_need": 0, "says": "early"}},
+    ]
+    out = render(page, dd, tmp_path)["heropaper"]
+    assert "THREW" not in out
+    mv = re.search(r'Account value</span><span class="v[^"]*">([^<]+)</span>', out)
+    assert mv
+    value = float(mv.group(1).replace("$", "").replace(",", "").replace("−", "-"))
+    assert abs(value - 30450) < 0.6, value
+    i = out.index('class="d3-eq"')
+    v = json.loads(urllib.parse.unquote(re.search(r'data-chart="([^"]+)"', out[i:]).group(1)))["v"]
+    assert abs(v[0] - 30000) < 1.0, f"first point {v[0]} not about 3 x 10,000"
+    assert abs(v[-1] - value) < 0.6, f"last point {v[-1]} != headline {value}"
+
+
+def test_card_sparkline_end_matches_the_card_headline(page, d, tmp_path):
+    """Review #1: each sparkline agrees with its card's headline number. The backtest line is the
+    equity curve as return-since-start, so its end equals the card's return; the paper line and the
+    paper return come from the same recent series, so they match too."""
+    import json, re, urllib.parse
+    out = render(page, d, tmp_path)
+    def end_val(html, anchor):
+        i = html.index(anchor)
+        m = re.search(r'data-chart="([^"]+)"', html[i:])
+        assert m, "no sparkline after " + anchor
+        return json.loads(urllib.parse.unquote(m.group(1)))["v"][-1]
+    # backtest coppock: equity curve 10000 -> 11800 is +18%, equal to the headline "+18%"
+    bt = out["backtest"]
+    assert round(end_val(bt, "coppock-curve-turn")) == 18 and "+18%" in bt
+    # paper coppock: recent +2.1, -1.0, +3.4 cumulate to +4.5%, equal to the shown return
+    pa = out["paper"]
+    assert round(end_val(pa, "coppock-curve-turn"), 1) == 4.5 and "4.5%" in pa
+
+
+def test_the_claude_card_shows_only_claude_actions_not_a_stop_close(page, d, tmp_path):
+    html = render(page, d, tmp_path)["live"]
+    # a mode change reads "Mode <strategy> <market> AUTO", not "Switched ONDOUSDT to auto ..." twice
+    assert ">Mode</b>" in html and "coppock-curve-turn" in html    # the real agent action, cleanly
+    assert "Switched ONDOUSDT to auto" not in html
+    assert "A close at the exchange is not an agent action" in html   # the note, now on the info icon
+    assert 'data-goto="agents"' in html                           # the card links to the full Agents page
+    # the VVV stop-loss close is in Activity, not attributed to an agent
+    i_claude = html.index("All actions")
+    assert "stop" not in html[i_claude:i_claude + 400]            # no stop-close inside the Agents card
+
+
+def test_activity_never_shows_raw_venue_json(page, d, tmp_path):
+    html = render(page, d, tmp_path)["live"]
+    assert "Not enough margin for this size" in html              # the friendly line
+    assert "tier_limit" in html                                   # raw only in the title tooltip
+
+
+def test_the_classic_view_is_gone_and_the_venue_selector_is_the_only_top_control(page, d, tmp_path):
+    """The classic step view has been removed: the Desk has no "Classic view" link or New/Classic
+    toggle, only the global venue selector. Item 3: Overview and Desk are sidebar nav pages, so there
+    is no top-bar sub-view tab toggle."""
+    out = render(page, d, tmp_path)
+    live = out["live"]
+    assert 'class="gv' in live                                       # the global venue selector
+    assert "data-desktab=" not in live                               # no top-bar sub-view tabs (now nav pages)
+    assert "data-deskview=" not in live                              # the Classic link / toggle is gone
+    assert "Classic view" not in live and "d3-classiclink" not in live
+    # the sidebar has an Overview page and a Desk page (Overview first)
+    nav = PAGE.read_text()
+    assert 'data-view="overview"' in nav and 'data-view="desk"' in nav
+    assert nav.index('data-view="overview"') < nav.index('data-view="desk"')
+
+
+def test_one_venue_selector_and_the_account_card_toggles_real_and_paper(page, d, tmp_path):
+    """Round 4 items 8/9/1: ONE venue selector that doubles as a Connections list (All + each connected
+    venue, selectable; Paper removed). The 'all' account card aggregates the real venues into four
+    numbers with a Real | Paper toggle at the top right, no per-account breakdown list and no 'totals are
+    real accounts' caption. The Paper side shows the same four metrics summed across the paper tracks,
+    with 'no floor' for room."""
+    out = render(page, d, tmp_path)
+    live = out["live"]
+    assert 'class="gv"' in live and 'class="gv-cur"' in live            # the one global dropdown
+    assert 'data-gv="all"' in live and 'data-gv="fortell-eval"' in live # All + the connected venue, selectable
+    assert 'data-gv="paper"' not in live                               # Paper is gone from the selector (item 9)
+    heroall = out["heroall"]
+    assert "Account value" in heroall                                   # one aggregated set of real numbers
+    assert 'data-heromode="real"' in heroall and 'data-heromode="paper"' in heroall  # the Real | Paper toggle (item 8)
+    assert "Totals are real accounts; paper listed separately" not in heroall         # the caption is gone (item 1/8)
+    assert 'class="hb-row"' not in heroall                              # the per-account breakdown list is gone
+    heropaper = out["heropaper"]
+    assert "Account value" in heropaper and "no floor" in heropaper     # paper shows the same four metrics, no floor
+    assert "Paper · 2 tracks" in heropaper                             # summed across the two paper tracks
+
+
+def test_friendly_error_maps_known_cases(page, d, tmp_path):
+    fe = render(page, d, tmp_path)["fe"]
+    assert fe["tier"] == "Not enough margin for this size"
+    assert fe["poslimit"] == "Position limit reached (6 of 6)"
+    assert fe["s503"] == "Exchange server fault, will retry"
+    # the real journal shape: a `reasons` list, read from the first reason
+    assert fe["reasonsList"] == "Position limit reached (6 of 6)"
+    assert fe["wrongSide"] == "Stop on the wrong side of the price"
+
+
+def test_a_full_slots_skip_is_calm_not_an_attention_fault(page, d, tmp_path):
+    html = render(page, d, tmp_path)["live"]
+    # donchian-breakout could not open only because every slot is in use: a calm skip, not a fault
+    assert "skipped · all 6 slots in use" in html
+    # the donchian card itself is calm, not the red "needs attention" state
+    d_at = html.index("donchian-breakout")
+    start = html.rindex('<div class="d3-gcard', 0, d_at)
+    nxt = html.find('<div class="d3-gcard', d_at)
+    card = html[start:nxt] if nxt > 0 else html[start:start + 1600]
+    assert "needs attention" not in card
+    assert 'class="d3-gcard attn"' not in card                    # the card open tag has no attn class
+    assert "skipped · all 6 slots in use" in card
+    # the Activity feed says "skipped", not "order refused", for the same row
+    assert "skipped" in html and "SOL order refused" not in html
+
+
+def test_card_click_routing_and_name_links(page, d, tmp_path):
+    out = render(page, d, tmp_path)
+    # Idea card: the whole card opens the strategy page
+    assert '<a class="d3-gcard" href="#strategy/coppock-curve-turn"' in out["idea"]
+    # Backtest card: the whole card opens the backtest detail; only the name links to the strategy
+    assert 'data-detopen="bt|coppock-curve-turn' in out["backtest"]
+    assert '<a class="snm" href="#strategy/coppock-curve-turn"' in out["backtest"]
+    # Live card: the whole card opens the live detail; only the name links to the strategy
+    assert 'data-detopen="live|ma-envelope-reversion' in out["live"]
+    assert '<a class="snm" href="#strategy/ma-envelope-reversion"' in out["live"]
+    # Paper card: opens the paper detail (paper-v2), name links to the strategy
+    assert 'data-detopen="paper|coppock-curve-turn|ONDOUSDT"' in out["paper"]
+
+
+def test_the_live_detail_page_shows_positions_venue_fills_and_risk(page, d, tmp_path):
+    html = render(page, d, tmp_path)["livedetail"]
+    assert 'data-detback="0"' in html and "Desk" in html           # a back link to the Desk
+    assert 'href="#strategy/ma-envelope-reversion"' in html        # the name links to the strategy page
+    # the open position table, the venue line, the risk summary and the journey
+    assert 'class="pm-table"' in html and "VVV" in html
+    assert "Eval $100" in html                                     # where it trades
+    assert "Risk vs room" in html and "At risk" in html and "Account room" in html
+    assert "Recent fills and closes" in html and "Refusals and skips" in html
+    assert "gtrack2" in html                                       # the journey
+
+
+def test_a_running_backtest_shows_an_in_progress_state_when_the_backend_marks_it(tmp_path):
+    # the dashboard has no running signal today; this renders only when a stage carries `running`
+    dd = {"stages": [{"strategy": "donchian-breakout", "stage": "backtest", "runs": 0, "built": True,
+                      "markets": ["SOLUSDT"], "timeframe": "1h", "running": {"since": NOW - 300}}],
+          "runs": {"runs": []}, "paper": [], "deps": [],
+          "scores": {"strategies": {}, "equity": [], "today_closed": [], "totals": {}}}
+    pg = {"active": [], "signal_log": [],
+          "trading": {"connections": [], "limits": {}, "positions": [], "journal": []}, "deployments": []}
+    html = render(pg, dd, tmp_path)["backtest"]
+    assert 'class="d3-gcard rn"' in html                           # the card is marked in-progress
+    assert "bt-running" in html and "bt-spin" in html and "Running" in html and "since" in html
+    assert "donchian-breakout" in html
+    # with a real progress fraction the card shows the percent and a progress bar
+    htmlp = render(pg, {**dd, "stages": [{**dd["stages"][0], "running": {"since": NOW - 300, "progress": 0.45}}]}, tmp_path)["backtest"]
+    assert "45%" in htmlp and "bt-prog" in htmlp
+    # a stage with no running marker never shows it (no faked progress)
+    html2 = render(pg, {**dd, "stages": [{**dd["stages"][0], "running": None}]}, tmp_path)["backtest"]
+    assert "bt-running" not in html2 and "bt-prog" not in html2
+    # the loading phase (prices being fetched, progress 0) reads "loading prices", not "0%"
+    htmll = render(pg, {**dd, "stages": [{**dd["stages"][0], "running": {"since": NOW - 60, "progress": 0.0, "phase": "loading"}}]}, tmp_path)["backtest"]
+    assert "loading prices" in htmll and "bt-prog" not in htmll
+
+
+def test_a_strategy_on_two_connections_shows_a_chip_each(tmp_path):
+    dd = {
+        "stages": [{"strategy": "dual-venue-demo", "stage": "live", "runs": 0, "built": True,
+                    "markets": ["ETHUSDT"], "timeframe": "1h"}],
+        "runs": {"runs": []}, "paper": [],
+        "deps": [{"strategy": "dual-venue-demo", "symbol": "ETHUSDT",
+                  "live": [{"venue": "fortell-eval", "approval": "auto"}, {"venue": "binance-main", "approval": "ask"}],
+                  "trading_on": ["fortell-eval", "binance-main"]}],
+        "scores": {"strategies": {}, "equity": [], "today_closed": [], "totals": {}},
+    }
+    pg = {"active": [], "signal_log": [],
+          "trading": {"connections": [
+              {"name": "fortell-eval", "kind": "fortell", "capital_usd": 100, "account_id": "AB12", "testnet": False},
+              {"name": "binance-main", "kind": "ccxt", "exchange": "binance", "capital_usd": 500, "testnet": False}],
+              "limits": {"max_total_loss_usd": 5.5, "max_open_positions": 6},
+              "positions": [
+                  {"connection": "fortell-eval", "strategy": "dual-venue-demo", "symbol": "ETHUSDT", "side": "long",
+                   "qty": 1, "entry": 2000, "stop": 1950, "target": 2100, "opened_at": NOW - 3600, "live": {"unrealized_pnl": 0.80}},
+                  {"connection": "binance-main", "strategy": "dual-venue-demo", "symbol": "ETHUSDT", "side": "long",
+                   "qty": 1, "entry": 2000, "stop": 1950, "target": 2100, "opened_at": NOW - 3600, "live": {"unrealized_pnl": -0.30}}],
+              "journal": []},
+          "deployments": []}
+    html = render(pg, dd, tmp_path)["live"]
+    assert "gconn multi" in html                                  # the wrapping multi-connection layout
+    assert html.count('class="gc-i"') == 2                        # a chip per connection
+    assert "Eval $100" in html and "Acct $500" in html           # both account labels
+    assert "+$0.80" in html and "−$0.30" in html                 # each chip's own open P&L
+    assert "+$0.50" in html                                       # the headline is the sum (0.80 − 0.30)
+    assert "Eval $100 · #AB12: +$0.80 · Acct $500: −$0.30" in html  # the per-venue hover breakdown
+
+
+def test_a_market_held_by_another_strategy_is_a_calm_skip(page, d, tmp_path):
+    html = render(page, d, tmp_path)["live"]
+    # range-rotation-fade could not open only because ma-envelope-reversion holds VVV: a calm skip
+    assert "skipped · VVV held by ma-envelope-reversion" in html
+    d_at = html.index("range-rotation-fade")
+    start = html.rindex('<div class="d3-gcard', 0, d_at)
+    nxt = html.find('<div class="d3-gcard', d_at)
+    card = html[start:nxt] if nxt > 0 else html[start:start + 1600]
+    assert "needs attention" not in card and 'class="d3-gcard attn"' not in card
+
+
+def test_activity_timeline_uses_glyphs_and_colours_only_the_key_word(page, d, tmp_path):
+    """Each event is a type glyph in a tinted circle; only the verb/outcome word is coloured, and
+    a close shows its P&L on the right rather than inline."""
+    act = render(page, d, tmp_path)["activity"]
+    assert 'class="ap-ic ' in act and "<svg" in act            # a glyph, not a bare dot
+    assert 'class="ev-k ' in act                                # the one coloured word
+    assert 'class="ev-pnl ' in act and 'class="ap-right"' in act   # P&L on the right, not inline
+    # the same treatment on the Desk activity card
+    card = render(page, d, tmp_path)["live"]
+    assert 'class="eglyph ' in card and "<svg" in card
+
+
+def test_activity_has_day_and_time_filters(page, d, tmp_path):
+    """The Activity page offers quick day/time chips (Today, 24h, 7d, All) and a themed custom
+    from/to date range."""
+    act = render(page, d, tmp_path)["activity"]
+    for k in ("all", "today", "24h", "7d"):
+        assert f'data-apwhen="{k}"' in act
+    assert "data-calopen" in act and 'type="date"' not in act   # a themed calendar popover, not native date inputs
+
+
+def test_a_trade_notification_can_flag_its_row_in_the_live_detail(page, d, tmp_path):
+    """A fill/close notification opens the live detail with that market's row flagged; without one
+    asked, no row is flagged."""
+    out = render(page, d, tmp_path)
+    assert '<tr class="hl">' in out["livedetail_hl"]
+    assert '<tr class="hl">' not in out["livedetail"]
+
+
+def test_positions_card_and_modal_have_no_venue_selector_of_their_own(page, d, tmp_path):
+    """Item 2 (corrected): there is ONE venue selector, the global one. The Open positions card and
+    its expand modal have no venue selector; their rows follow the global scope."""
+    out = render(page, d, tmp_path)
+    assert 'class="pp-vsel"' not in out["live"] and 'data-posvenue=' not in out["live"]
+    assert 'class="pm-hdsel"' not in out["posopen"] and 'class="pp-vsel"' not in out["posopen"]
+
+
+def test_positions_page_open_tab_keeps_the_age_column(page, d, tmp_path):
+    """The Open positions tab keeps the Age column (which used to clip in the old modal). It is a
+    page now, so there is no modal close button."""
+    html = render(page, d, tmp_path)["posopen"]
+    assert "pm-age" in html and ">Age<" in html
+    assert 'class="d3-modalx"' not in html
+
+
+def test_overview_shows_open_pnl_as_its_own_stat(page, d, tmp_path):
+    """Unrealised (open) P&L is its own overview stat beside Account value, Profit/loss and Room
+    left, signed and toned, with a per-position breakdown on hover."""
+    html = render(page, d, tmp_path)["live"]
+    nums = html[html.index("d3-nums"):html.index("d3-quiet") if "d3-quiet" in html else len(html)]
+    assert "Open P&L" in nums
+    assert "has-tip" in nums and "Unrealised, by position" in nums   # the breakdown hover
+
+
+def test_card_says_passed_earlier_when_the_latest_run_failed(tmp_path):
+    """When the newest run of a strategy failed but an older one passed, the Desk card must not show
+    a clean "Passed": it reads "Passed earlier" and names the failed latest run."""
+    older = {"strategy": "s1", "n": 1, "verdict": "pass", "symbols": ["BTCUSDT"], "timeframe": "1h",
+             "metrics": {"return_pct": 28.0, "sharpe": 1.5, "max_drawdown_pct": 8.0, "trades": 60}}
+    newest = {"strategy": "s1", "n": 2, "verdict": "fail", "symbols": ["BTCUSDT"], "timeframe": "1h", "bars": 20000,
+              "metrics": {"return_pct": -80.0, "sharpe": -0.4, "max_drawdown_pct": 60.0, "trades": 800}}
+    dd = {"stages": [{"strategy": "s1", "stage": "backtest", "runs": 2, "built": True, "markets": ["BTCUSDT"],
+                      "timeframe": "1h", "latest_run": newest}],
+          "runs": {"runs": [older, newest]}, "paper": [], "deps": [],
+          "scores": {"strategies": {}, "equity": [], "today_closed": [], "totals": {}}}
+    pg = {"active": [], "signal_log": [], "deployments": [],
+          "trading": {"connections": [], "limits": {}, "positions": [], "journal": []}}
+    html = render(pg, dd, tmp_path)["backtest"]
+    assert "Passed earlier" in html                       # the card pill, not a clean Passed
+    assert 'rpill yes">Passed<' not in html               # no clean "Passed" pill on the card
+    assert "Latest run failed" in html and "20k bars" in html

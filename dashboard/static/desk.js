@@ -1,12 +1,14 @@
 /** The Desk: four steps, and the strip is the only way between them. */
-import {$, DASH, esc, fmtPct, isNum, pct1, setHTML} from "./util.js";
+import {$, DASH, copyWithFeedback, esc, fmtPct, isNum, pct1, setHTML} from "./util.js";
 import {getJSON, post, writeHash} from "./app.js";
 import {feedHTML} from "./feed.js";
 import {L, famWord} from "./library.js";
 import {loadState} from "./live.js";
-import {S, ago, fmtClock, fmtP, fmtUsd, fmtUsdS} from "./state.js";
-import {EXP_TAG, accountLabel, askConfirm, conns, exName, liveStateWord, markHTML, paperVsLive, positions, priceFeed, stakesTag, trading, venueOf} from "./trading.js";
+import {S, ago, fmtClock, fmtDT, fmtP, fmtUsd, fmtUsdS, render} from "./state.js";
+import {EXP_TAG, accountLabel, askConfirm, conns, exName, markHTML, positions, priceFeed, stakesTag, trading, venueOf} from "./trading.js";
 import {DET, closeDetail, detailHTML, detailLoad, openDetail} from "./detail.js";
+import {DV, applySearch, paintActivity, paintClaude, renderDeskV3, repaintPositions} from "./desk-v3.js";
+import {recentAlerts, unreadCount} from "./alerts.js";
 
 /* ── the Desk ───────────────────────────────────────────────────────────────
    Four steps: Describe, Backtest, Paper, Live. Inside the Desk the strip is the
@@ -16,8 +18,12 @@ import {DET, closeDetail, detailHTML, detailLoad, openDetail} from "./detail.js"
    never the other way round: a row says "Worst drop", not "max drawdown". At most
    four things per row; a fifth goes behind an expand. One primary action per step,
    the same button on every row of it.                                        */
-export const D = {step: 0, stages: null, runs: null, paper: null, deps: null, flash: "",
+export const D = {step: 0, stages: null, runs: null, paper: null, deps: null, scores: null, flash: "",
+           profile: null, paperBusy: false, paperSlow: false,
            cmp: {strategy: null, a: null, b: null}, busy: false, msg: null, focus: null};
+// Paper (the forward-test tracks) can be slow to compute; the rest of the Desk must not wait on
+// it. null = not loaded yet (show a calm "loading" state), an array = loaded.
+export const paperReady = () => D.paper !== null;
 // One place for anything the Desk needs to say back, shown above the strip. The rest of the
 // page reports per-item errors in the item; a step-wide action has no item to report in.
 /* "Open <strategy>" from the feed, a position or an alert. There is no page per strategy any
@@ -83,7 +89,7 @@ export function askNotReady(err, what, trade){
     ok: "Trade it anyway", cancel: "Not yet",
     body: `<p><b>${esc(what.strategy)}</b> on ${esc(what.symbol)} has not finished its practice run${need ? `: it needs ${esc(need)}` : ""}.
       Until then there is little to say it works on anything but luck.</p>
-      <p>If you trade it now, it can lose real money. Claude will still ask you before each order.</p>`,
+      <p>If you trade it now, it can lose real money. Your agent will still ask you before each order.</p>`,
     onOk: trade});
   return true;
 }
@@ -103,8 +109,6 @@ async function tradeLive(strategy, symbol, venue, anyway){
   return false;
 }
 export function deskSay(text, bad){ D.msg = text ? {text, bad: !!bad} : null; paintDesk(true); }
-export const STEP_NAMES = [["Describe", "Tell Claude your idea"], ["Backtest", "Tested against past data"],
-                    ["Paper", "Pretend money, real prices"], ["Live", "Real money, your say-so"]];
 export const RULE_ROWS = [
   ["sharpe_min", "Steadiness", "at least", "Sharpe ratio - how smooth the gains were, not just how big", 0.1, ""],
   ["max_drawdown_pct", "Worst drop", "no more than", "max drawdown - the biggest fall from a high point before recovering", 1, "%"],
@@ -117,13 +121,57 @@ export const CMP_ROWS = [["return_pct", "Would have made", "return"], ["sharpe",
 
 export async function deskLoad(){
   try {
-    const [stages, runs, paper, deps] = await Promise.all(
-      ["/api/stages", "/api/runs", "/api/paper", "/api/deployments"].map(getJSON));
-    D.stages = stages.stages; D.runs = runs; D.paper = paper.paper; D.deps = deps.deployments;
+    // Render as soon as the fast core (stages, runs, deployments) is here. /api/paper can take
+    // many seconds (it re-runs the forward tests), so it is NOT in this wait: the Desk must never
+    // block entirely on one slow endpoint.
+    const [stages, runs, deps] = await Promise.all(
+      ["/api/stages", "/api/runs", "/api/deployments"].map(getJSON));
+    D.stages = stages.stages; D.runs = runs; D.deps = deps.deployments;
+    // read-only per-strategy scorecards + account equity, for the v3 Desk. A failure here
+    // must not blank the Desk: the step view and the lanes both render without it.
+    D.scores = await getJSON("/api/desk/scorecards").catch(() => ({strategies: {}, equity: [], today_closed: [], totals: {}}));
     if (!D.teaser) D.teaser = (await getJSON("/api/library?limit=3").catch(() => ({items: []}))).items || [];
+    // the profile answers power the onboarding's first step; a failure leaves it null (treated as not
+    // done), never blanks the Desk
+    if (D.profile == null) D.profile = await getJSON("/api/profile").catch(() => null);
   } catch (e){ D.error = e.message; }
   if (!D.error && D.stages === null) D.stages = [];   // answered, and genuinely nothing there
   paintDesk(true);
+  paintNav();   // the strategy/live counts come from the data just loaded
+  scheduleRunPoll();
+  loadPaper();                                        // fill paper in when it lands
+  return;
+}
+/* Paper tracks, loaded on their own so a slow /api/paper never holds up the rest of the Desk.
+   After a short wait the UI shows a calm "paper still loading" state; when it lands it fills in. */
+async function loadPaper(force){
+  if (D.paperBusy) return;
+  if (D.paper !== null && !force) return;
+  D.paperBusy = true; D.paperSlow = false;
+  const slow = setTimeout(() => { D.paperSlow = true; paintDesk(true); }, 7000);
+  try {
+    const paper = await getJSON("/api/paper");
+    D.paper = paper.paper || [];
+  } catch (e){ if (D.paper === null) D.paper = []; }   // a failure resolves the loading state calmly
+  clearTimeout(slow); D.paperBusy = false; D.paperSlow = false;
+  paintDesk(true); paintNav();
+}
+/* While any backtest is running, re-fetch the stages and runs every few seconds so the progress
+   advances and, when a marker clears, the finished run appears without a manual reload. A
+   backtest detail open on that strategy reloads itself to show the new run. */
+let runPollTimer = 0;
+function scheduleRunPoll(){
+  clearTimeout(runPollTimer);
+  const running = (D.stages || []).filter(s => s.running);
+  if (!running.length) return;
+  const wasRunning = new Set(running.map(s => s.strategy));
+  runPollTimer = setTimeout(async () => {
+    await deskLoad();   // refreshes stages + runs and re-schedules itself while anything runs
+    if (DET.kind === "bt" && wasRunning.has(DET.strategy)){
+      const st = (D.stages || []).find(s => s.strategy === DET.strategy);
+      if (!st || !st.running){ DET.n = null; DET.data = null; detailLoad(() => paintDesk(true)); }
+    }
+  }, 4000);
 }
 
 /** True only once the Desk knows. Until the first load lands, D.stages is null -- which is
@@ -131,7 +179,6 @@ export async function deskLoad(){
  *  and locked the later steps for as long as the endpoints took, which on a cold start is
  *  long enough to read as "none of my strategies are here any more". */
 const deskKnown = () => D.stages !== null;
-const deskEmpty = () => deskKnown() && !D.stages.some(x => x.runs > 0 || x.stage !== "describe");
 
 /** Shown instead of the steps when the Desk could not be read. Without it a server that
  *  stopped answering looks exactly like a desk with nothing on it, and the user is invited
@@ -143,39 +190,8 @@ export function deskErrorHTML(){
     Nothing has been changed.</span></div></div>`;
 }
 
-export function deskStrip(){
-  const n = (D.stages || []).filter(s => s.runs > 0 || s.stage !== "describe");
-  const counts = [null, n.length || null,
-                  (D.paper || []).length || null,
-                  (D.deps || []).filter(d => (d.trading_on || []).length).length || null];
-  const empty = deskEmpty();
-  return `<div class="journey" role="tablist">${STEP_NAMES.map(([name, sub], i) =>
-    `<button class="jstep ${i === D.step ? "" : empty && i > 0 ? "locked" : "done"}"
-       role="tab" data-step="${i}" aria-current="${i === D.step}">
-       <b>${i + 1} · ${esc(name)}</b><small>${esc(sub)}</small>
-       ${counts[i] != null ? `<span class="cnt">${counts[i]}</span>` : ""}</button>`).join("")}</div>`;
-}
 
-/* ── step 1 ── nothing here costs anything, and the page says so first ── */
-export const PROMPTS = ["Fade the opening gap on SPY", "Buy RSI dips while the trend is up on BTC",
-                 "Long the week's top 5 gainers, short the losers",
-                 "Trade the first break out of a quiet range"];
-export function heroHTML(){
-  return `<div class="hero">
-    <div><h1>Let's find your first strategy.</h1>
-      <p>Describe a trading idea in plain English. Claude writes the rules, tests them against
-        history, and shows you whether it would have worked - before any money is involved.</p></div>
-    <div class="row"><span class="dnote">Say it in the Claude chat - or start from one of these</span></div>
-    <div class="prompts">${PROMPTS.map(t => `<button class="prompt" data-libask="${esc(t)}">${esc(t)}</button>`).join("")}</div>
-  </div>`;
-}
-/* ── step 1's Claude panel: what Claude actually did recently ──
-   Read from the trade journal (trades.jsonl) in the trading snapshot the page already holds,
-   filtered to the entries Claude made (source "claude"). No new polling and no venue calls:
-   it redraws from the same snapshot, so an action Claude takes shows up on the next state
-   push. Only events that record who made them appear here; today that is trade_settings
-   (activate / ask-first / off), the kill switch, and limit changes. */
-export const CLAUDE_ACTIONS = 7;
+// a journal limits_set action, in plain words, for the Agents feed
 const LIMIT_WORDS = {max_total_loss_usd: "loss floor", max_position_usd: "position cap",
                      max_leverage: "max leverage", max_open_positions: "open-position cap",
                      max_daily_loss_usd: "daily loss floor"};
@@ -186,71 +202,58 @@ function limitPhrase(k, v){
 }
 /** One plain-words line for a journal entry Claude made. The strategy, where there is one,
     rides along as a quiet tag; the symbol is in the sentence itself. */
+/** The journal entries that are actions (Claude's or yours), as opposed to the exchange's own
+    trade events (opened/closed/rejected/failed). trade_settings, limits_set and kill_switch carry
+    source "claude"; deployment entries (paper/live/stopped/discarded/removed) are tagged by kind,
+    not source, and were being dropped before. Strategy builds and backtests are not journaled at
+    all (they go to runs.jsonl / stages with no wall-clock time), so they cannot appear here. */
+export const isClaudeAction = e => !!e && ((!!e.source && e.source !== "dashboard") || e.event === "deployment");
+/* The repo is generic: any agent can drive the CLI, and the journal's "source" says which. Map it to a
+   name, a tone and a short mark. We use lettermarks (C / O / X / A), not sourced brand logos, since we
+   cannot ship those cleanly. A deployment event carries no source, so it reads as the default agent. */
+export function agentOf(src){
+  const s = String(src || "claude").toLowerCase();
+  if (s === "claude") return {name: "Claude", mark: "C", tone: "accent"};
+  if (/codex|chatgpt|openai|gpt/.test(s)) return {name: "Codex", mark: "O", tone: "up"};
+  if (/grok|xai/.test(s)) return {name: "Grok", mark: "X", tone: "down"};
+  return {name: src || "Agent", mark: "A", tone: "mut"};   // unknown source: generic mark + the raw name
+}
+export function agentIcon(src){
+  const a = agentOf(src);
+  return `<span class="ag-ic tone-${a.tone}" title="${esc(a.name)}">${esc(a.mark)}</span>`;
+}
+const caIcon = t => `<span class="ca-ic ${t}" aria-hidden="true"></span>`;
+const caKw = (w, t) => `<b class="ca-kw ${t}">${w}</b>`;
 export function claudeLine(e){
   const sym = e.symbol ? ` ${esc(e.symbol)}` : "";
   const strat = e.strategy ? ` <span class="ca-s">${esc(e.strategy)}</span>` : "";
   if (e.event === "trade_settings"){
-    const verb = e.mode === "auto" ? `Switched${sym} to auto`
-      : e.mode === "ask" ? `Set${sym} to ask-first`
-      : `Stopped watching${sym}`;
-    return verb + strat;
+    // mode "off" switches TRADING off, it does not stop watching: the strategy keeps running on
+    // paper, so it must never read "Stopped watching" (that is deactivation, a different action)
+    if (e.mode !== "auto" && e.mode !== "ask"){
+      const inParen = e.strategy ? ` (${esc(e.strategy)})` : "";
+      return caIcon("mut") + (e.symbol ? `${caKw("Trading off", "mut")} for${sym}${inParen}, still on paper` : `${caKw("Trading off", "mut")}, still on paper`);
+    }
+    return e.mode === "auto"
+      ? caIcon("up") + `Switched${sym} to ${caKw("auto", "up")}` + strat
+      : caIcon("warn") + `Set${sym} to ${caKw("ask-first", "warn")}` + strat;
   }
   if (e.event === "kill_switch")
-    return e.on ? "Turned the kill switch on - stopped everything" : "Turned the kill switch off";
+    return e.on ? caIcon("down") + `Turned the ${caKw("kill switch", "down")} on - stopped everything`
+                : caIcon("up") + `Turned the ${caKw("kill switch", "up")} off`;
   if (e.event === "limits_set"){
     const parts = Object.entries(e.changed || {}).map(([k, v]) => limitPhrase(k, v));
-    return parts.length ? parts.join("; ") : "Set the hard limits";
+    return caIcon("accent") + (parts.length ? `${caKw("Limits", "accent")}: ` + parts.join("; ") : `Set the ${caKw("hard limits", "accent")}`);
   }
-  return esc(String(e.event || "Made a change").replace(/_/g, " ")) + sym + strat;
-}
-export function claudePanel(){
-  const journal = (S.data && S.data.trading && S.data.trading.journal) || [];
-  const acts = journal.filter(e => e && e.source === "claude").slice(0, CLAUDE_ACTIONS);
-  // kept from before: the point that Claude reads the page's state on its next turn
-  const note = `<p class="dnote ca-note">Anything you change here, Claude sees on its next
-    turn - the rules, your profile, what is running.</p>`;
-  if (!acts.length)
-    return `<div class="dbody cwait">
-      <p class="dnote">Waiting for you in the chat. Nothing yet - ask Claude to set something
-        up, and what it changes shows up here.</p>${note}</div>`;
-  const rows = acts.map(e => `<li class="ca-row">
-    <span class="ca-when">${esc(ago((e.at || 0) * 1000))}</span>
-    <span class="ca-what">${claudeLine(e)}</span></li>`).join("");
-  return `<div class="dbody ca-body"><ul class="ca-list">${rows}</ul>${note}</div>`;
-}
-export function stepDescribe(){
-  const teaser = (D.teaser || []).slice(0, 3);
-  const empty = deskEmpty();
-  return `<p class="lead"><b>Step 1 · Describe.</b> Tell Claude your idea, in your own words -
-    in the Claude chat, not here. No money is involved.</p>
-  ${empty ? heroHTML() : ""}
-  <div class="steps3">
-    <div><b>You say it</b>"Buy when it dips in an uptrend, sell when it recovers." Plain words are enough.</div>
-    <div><b>Claude writes and tests it</b>It turns that into rules and checks them against years of past data. You see pass or fail in step 2.</div>
-    <div><b>Then it runs on pretend money</b>If it passes, press "Try it on paper" and it runs on today's prices with pretend money - step 3. Real money is step 4, and only you can switch that on.</div>
-  </div>
-  <div class="g2">
-    <div class="dcard">
-      <div class="dhead"><h2>Ideas to start from</h2>
-        <button class="dbtn" data-view="library">See the whole library</button></div>
-      <div class="dbody">
-        ${teaser.length ? `<div class="libteaser">${teaser.map(t => `
-          <button class="lc" data-libteaser="${esc(t.slug)}">
-            ${t.image ? `<div class="th"><img src="${esc(t.image)}" alt="" loading="lazy" onerror="this.closest('.thumb,.th,.lheromedia')?.classList.add('imgfail');this.remove()"></div>` : ""}
-            <div class="cardin"><div class="m">${esc(famWord(t.family))}</div><h4>${esc(t.name)}</h4></div>
-          </button>`).join("")}</div>
-          <p class="dnote" style="margin-top:12px">Click one to see what it does and the
-            exact sentence to hand Claude.</p>`
-        : D.teaser ? `<p class="dnote">The library could not be read. It ships with this
-            repository, so if this persists the install is incomplete.</p>`
-          : `<p class="dnote">Loading the library…</p>`}
-      </div>
-    </div>
-    <div class="dcard claudecard">
-      <div class="dhead"><h2>Claude</h2><span class="dtag">recent actions</span></div>
-      ${claudePanel()}
-    </div>
-  </div>`;
+  if (e.event === "deployment"){
+    const k = e.event_kind || e.kind;
+    if (k === "paper") return caIcon("accent") + `Put${sym} ${caKw("on paper", "accent")}` + strat;
+    if (k === "live") return caIcon("down") + `Took${sym} ${caKw("live", "down")}` + strat;
+    if (k === "stopped") return caIcon("mut") + `${caKw("Stopped watching", "mut")}${sym}` + strat;
+    if (k === "removed" || k === "discarded") return caIcon("mut") + `${caKw(k === "removed" ? "Removed" : "Discarded", "mut")}${sym}` + strat;
+    return caIcon("mut") + `Deployment change${sym}` + strat;
+  }
+  return caIcon("mut") + esc(String(e.event || "Made a change").replace(/_/g, " ")) + sym + strat;
 }
 
 /* ── step 2 ── the verdict, the rules that decided it, and what changed ── */
@@ -321,11 +324,6 @@ export function statStrip(cells, m, missed, says, big){
   }).join("")}</div>`;
 }
 
-export function btStats(s){
-  const r = s.latest_run;
-  if (!r) return `<span class="dnote">Not tested yet. Ask Claude to backtest it.</span>`;
-  return statStrip(BT_STATS, r.metrics || {}, r.missed, r.says);
-}
 
 /* What the last run was tested on, so "passed" is never read as passing on every market
    the idea lists, and a result tested with no costs says so beside the number. */
@@ -345,139 +343,10 @@ export function paperSymbol(s){
   return single && tested.length === 1 ? tested[0] : (s.markets || [])[0];
 }
 
-export function stepBacktest(){
-  const rows = (D.stages || []).filter(s => s.runs > 0);
-  const order = {live: 0, paper: 1, backtest: 2, describe: 3};
-  rows.sort((a, b) => order[a.stage] - order[b.stage] || a.strategy.localeCompare(b.strategy));
-  const body = rows.map(s => {
-    const r = s.latest_run, pass = r && r.verdict === "pass";
-    const tag = !r ? `<span class="dtag">not tested</span>`
-      : pass ? `<span class="dtag good">passed</span>` : `<span class="dtag bad">failed</span>`;
-    const btn = s.stage === "live" ? `<button class="dbtn done">Trading real money</button>`
-      : s.stage === "paper" ? `<button class="dbtn done">On paper · step 3</button>`
-      : pass ? `<button class="dbtn primary" data-topaper="${esc(s.strategy)}">Try it on paper</button>`
-      : `<button class="dbtn" disabled>Try it on paper</button>`;
-    return `<div class="row2 open" data-row="${esc(s.strategy)}" data-detopen="bt|${esc(s.strategy)}">
-      <div class="nm"><div class="nmtop"><a class="rowopen stratlink" href="${stratHref(s.strategy)}"
-          title="Open the ${esc(s.strategy)} strategy page">${esc(s.strategy)}<span class="mxgo" aria-hidden="true">→</span></a>${tag}</div>
-        <div class="dnote">${testedOn(s)}</div></div>
-      <div class="say">${btStats(s)}</div><div class="act">${btn}</div></div>`;
-  }).join("");
-  return `<p class="lead"><b>Step 2 · Backtest.</b> Claude tested your idea against past data, as if
-    you had traded it back then on a ${fmtUsd(PRACTICE_USD, 0)} practice account. Nothing is
-    bought or sold; no money is involved.</p>
-  ${rows.length ? `<div class="dcard">${body}<div class="dbody" style="border-top:1px solid var(--line)">
-      <p class="dnote">"Passed" means the test cleared your rules. A strategy that passed and moved
-      on keeps its row here, so ideas do not vanish the moment they work.</p></div></div>`
-    : `<div class="dcard"><div class="dempty">Nothing here yet.<br>Describe an idea in step 1 -
-       Claude tests it and the result shows up here.</div></div>`}
-  <div class="g2"><div>${cmpCard()}</div><div>${rulesCard()}</div></div>`;
-}
 
-export function rulesCard(){
-  const r = (D.runs && D.runs.rules) || {};
-  const chosen = D.runs && D.runs.rules_chosen_by_you;
-  return `<div class="dcard"><div class="dhead"><h2>Your pass rules</h2>
-      ${chosen ? "" : `<span class="dtag warn">still the shipped numbers</span>`}</div>
-    <div class="dbody" style="padding-bottom:6px"><p class="dnote">These are your rules, not
-      ours. Change one and every strategy is judged again - rows below flip between passed
-      and failed as you move it.</p></div>
-    ${RULE_ROWS.map(([k, label, pre, tip, step, unit]) => `<div class="crit2">
-        <div class="l">${esc(label)} - ${esc(pre)} <b>${esc(String(r[k]))}${esc(unit)}</b>
-          <small><span class="jar" data-tip="${esc(tip)}">${esc(tip.split(" - ")[0])}</span></small></div>
-        <div class="critval"><input type="number" data-rule="${k}" value="${esc(String(r[k]))}"
-          step="${step}" min="0" aria-label="${esc(label)}">${esc(unit)}</div></div>`).join("")}
-    ${D.flash ? `<div class="flash">${D.flash}</div>` : ""}
-    <div class="dbody" style="border-top:1px solid var(--line)"><p class="dnote">Asked during
-      setup and kept with your profile, so Claude uses the same four.</p></div></div>`;
-}
 
 /* ── compare two tries: the diff is the product, the curves are decoration ── */
-/* Two equity curves on the same axes: same window, same start, so the only difference is
-   the rules listed beside them. */
-export function eqSVG(series, h = 170){
-  const all = series.flatMap(x => x.v);
-  if (all.length < 2) return "";
-  const W = 820, pad = {l: 52, r: 10, t: 8, b: 18};
-  let mn = Math.min(...all), mx = Math.max(...all);
-  const room = (mx - mn) * 0.06 || 1;
-  mn -= room; mx += room;
-  const n = Math.max(...series.map(x => x.v.length));
-  const X = i => pad.l + i / (n - 1) * (W - pad.l - pad.r);
-  const Y = v => pad.t + (1 - (v - mn) / (mx - mn)) * (h - pad.t - pad.b);
-  const ticks = [mn + room, (mn + mx) / 2, mx - room];
-  return `<svg class="chart" viewBox="0 0 ${W} ${h}" preserveAspectRatio="none"
-      style="height:${h}px;width:100%;display:block">
-    ${ticks.map(t => `<line x1="${pad.l}" x2="${W - pad.r}" y1="${Y(t)}" y2="${Y(t)}" stroke="var(--line)"/>
-      <text x="${pad.l - 6}" y="${Y(t) + 3}" text-anchor="end">$${Math.round(t / 1000)}k</text>`).join("")}
-    ${series.map(x => `<path d="${x.v.map((v, i) => (i ? "L" : "M") + X(i).toFixed(1) + " " + Y(v).toFixed(1)).join(" ")}"
-      fill="none" stroke="${x.c}" stroke-width="${x.w || 1.8}" ${x.dash ? 'stroke-dasharray="4 3"' : ""}
-      vector-effect="non-scaling-stroke" stroke-linejoin="round"/>`).join("")}
-    ${series.map(x => `<circle cx="${X(x.v.length - 1)}" cy="${Y(x.v[x.v.length - 1])}" r="3"
-      fill="${x.c}" stroke="var(--surface)" stroke-width="1.5"/>`).join("")}
-  </svg>`;
-}
-export const curveOf = r => (r.equity_curve || []).map(p => p[1]);
 
-export function cmpCard(){
-  const all = (D.runs && D.runs.runs) || [];
-  const byStrategy = {};
-  all.forEach(r => (byStrategy[r.strategy] = byStrategy[r.strategy] || []).push(r));
-  const names = Object.keys(byStrategy).filter(n => byStrategy[n].length > 1).sort();
-  if (!names.length) return `<div class="dcard"><div class="dhead"><h2>Compare two tries</h2></div>
-    <div class="dempty">Once Claude has tried a strategy twice, the two tries can be compared
-    here - and what it changed between them is the part worth reading.</div></div>`;
-  if (!names.includes(D.cmp.strategy)) D.cmp = {strategy: names[0], a: null, b: null};
-  const runs = byStrategy[D.cmp.strategy].slice().sort((x, y) => x.n - y.n);
-  const ns = runs.map(r => r.n);
-  if (!ns.includes(D.cmp.a)) D.cmp.a = ns[ns.length - 2];
-  if (!ns.includes(D.cmp.b) || D.cmp.b === D.cmp.a) D.cmp.b = ns[ns.length - 1];
-  const A = runs.find(r => r.n === D.cmp.a), B = runs.find(r => r.n === D.cmp.b);
-  const lo = Math.min(D.cmp.a, D.cmp.b), hi = Math.max(D.cmp.a, D.cmp.b);
-  const changed = runs.filter(r => r.n > lo && r.n <= hi)
-                      .flatMap(r => r.changed_from_previous || []);
-  const opt = sel => runs.map(r => `<option value="${r.n}" ${r.n === sel ? "selected" : ""}>Try #${r.n} · ${r.verdict === "pass" ? "passed" : "failed"}</option>`).join("");
-  const better = k => {
-    const a = (A.metrics || {})[k], b = (B.metrics || {})[k];
-    if (!isNum(a) || !isNum(b) || a === b) return "";
-    const lowerIsBetter = k === "max_drawdown_pct";
-    return (lowerIsBetter ? a < b : a > b) ? "a" : "b";
-  };
-  const cell = (r, k) => {
-    const v = (r.metrics || {})[k];
-    if (!isNum(v)) return DASH;
-    return k === "trades" ? String(v) : k === "return_pct" || k === "max_drawdown_pct" ? pct1(v) : v.toFixed(2);
-  };
-  return `<div class="dcard"><div class="dhead"><h2>Compare two tries</h2>
-      <span class="dnote">what Claude changed, and what it did</span></div>
-    <div class="pick">
-      <select data-cmp="strategy">${names.map(n => `<option ${n === D.cmp.strategy ? "selected" : ""}>${esc(n)}</option>`).join("")}</select>
-      <span class="swatch" style="background:var(--ink-3)"></span>
-      <select data-cmp="a">${opt(D.cmp.a)}</select><span class="dnote">vs</span>
-      <span class="swatch" style="background:var(--claude)"></span>
-      <select data-cmp="b">${opt(D.cmp.b)}</select></div>
-    <div class="g2" style="gap:0">
-    <div class="dbody">
-      ${eqSVG([{v: curveOf(A), c: "var(--ink-3)", w: 1.5, dash: true},
-               {v: curveOf(B), c: "var(--claude)"}])
-        || `<p class="dnote">These two tries were run before curves were kept. Re-run the
-             strategy and the next comparison draws them.</p>`}
-      <p class="dnote" style="margin-top:6px">Same past data, same window, same start. The only
-        difference is the rules listed beside it.</p>
-    </div>
-    <div class="dbody" style="border-left:1px solid var(--line)">
-      <div style="font-size:11px;text-transform:uppercase;letter-spacing:.07em;color:var(--ink-3);margin-bottom:8px">What Claude changed, try #${lo} → #${hi}</div>
-      ${changed.length ? `<div class="chg">${changed.map(c => `<div><b>→</b><span>${esc(c)}</span></div>`).join("")}</div>`
-        : `<p class="dnote">Claude did not record what it changed between these two. It writes
-           that down when it re-runs a strategy; without it, two numbers are just two numbers.</p>`}
-    </div></div>
-    <div class="dbody" style="border-top:1px solid var(--line)"><div class="cmpkv">
-      <span></span><span class="n dnote">Try #${D.cmp.a}</span><span class="n dnote">Try #${D.cmp.b}</span>
-      ${CMP_ROWS.map(([k, label, sub]) => { const w = better(k); return `<span class="lab">${esc(label)}${sub ? `<small>${esc(sub)}</small>` : ""}</span>
-        <span class="n ${w === "a" ? "best" : ""}">${cell(A, k)}</span>
-        <span class="n ${w === "b" ? "best" : ""}">${cell(B, k)}</span>`; }).join("")}
-    </div><p class="dnote" style="margin-top:9px">Green is the better of the two.</p></div></div>`;
-}
 
 /* ── step 3 ── paper never stops, so a live strategy keeps its row here ── */
 /* Step 3's strip. The first four cells are step 2's, label for label, so paper reads against
@@ -514,21 +383,8 @@ export const PAPER_STATS = [
 export function posSmall(t){
   const r = liveRow(t), o = r && r.open_trade;
   if (!r) return "";
-  const split = liveSplit(r);
-  if (split) return split;
   if (!o) return "watching";
   return isNum(o.unrealized_pct) ? `${fmtPct(o.unrealized_pct, 2)} so far, not yet counted` : "open now";
-}
-
-/* HOLDING is the paper run's position. When an exchange this trades on (Ask or Auto) holds
-   something else -- the live entry failed, say -- the line under it says both apart. */
-function liveSplit(r){
-  for (const c of r.connections || []){
-    if (!c || !c.connection || (c.mode || "off") === "off") continue;
-    const s = paperVsLive(r.strategy, r.symbol, c.connection, r.open_trade && r.open_trade.side);
-    if (s) return s;
-  }
-  return "";
 }
 
 function liveRow(t){
@@ -548,28 +404,11 @@ export function posTip(t){
   const r = liveRow(t);
   if (!r) return "Nothing is reporting on this one right now.";
   const o = r.open_trade;
-  const split = liveSplit(r), live = split ? ` Live is not the same: ${split}.` : "";
-  if (!o) return `Not in a trade on paper. ${r.state}, last price ${fmtP(r.price)}.${live}`;
-  return `On paper, in a ${o.side} opened at ${fmtClock(o.entry_ts)} from ${fmtP(o.entry)}.${
-    isNum(o.unrealized_pct) ? ` ${fmtPct(o.unrealized_pct, 2)} so far, which is not counted in the numbers beside this until it closes.` : ""}${live}`;
+  if (!o) return `Not in a trade. ${r.state}, last price ${fmtP(r.price)}.`;
+  return `In a ${o.side} opened at ${fmtClock(o.entry_ts)} from ${fmtP(o.entry)}.${
+    isNum(o.unrealized_pct) ? ` ${fmtPct(o.unrealized_pct, 2)} so far, which is not counted in the numbers beside this until it closes.` : ""}`;
 }
 
-/* The two gates to step 4, as the numbers they are. "Needs 30 more days and 20 more trades"
-   says what is missing but never what you have, so progress is invisible until it is done. */
-export function readyBars(r){
-  if (!r || !isNum(r.days_need)) return `<div class="dnote">${esc((r && r.says) || "")}</div>`;
-  if (r.ready) return `<div class="gateok">Ready for real money.</div>`;
-  const bar = (have, need, label) => {
-    const pct = Math.max(0, Math.min(100, (have / need) * 100));
-    return `<div class="gate"><span>${have} / ${need} ${label}</span>
-      <i><b style="width:${pct.toFixed(1)}%"></b></i></div>`;
-  };
-  // The bars only count days and trades, so a run that has both but lost money would show
-  // two full bars and no reason. The note carries that reason (and any other) in words.
-  return `<div class="gates">${bar(r.trades, r.trades_need, "trades")}
-    ${bar(r.days, r.days_need, r.days_need === 1 ? "day" : "days")}</div>
-    ${r.says ? `<div class="dnote">${esc(r.says)}</div>` : ""}`;
-}
 
 /* A paper return is always net of trading costs, so the row says so: the numbers beside it
    are after the venue's fee and slippage, not the costless best case. */
@@ -579,111 +418,10 @@ export function afterCosts(t){
   return ` · <span class="jar" data-tip="The return, steadiness and worst drop beside this are after ${fee} bps fee and ${slip} bps slippage a side - the realistic cost on this venue, not a costless best case. Pin execution.fee_bps / slippage_bps in config to change it.">after costs</span>`;
 }
 
-export function stepPaper(){
-  const rows = D.paper || [];
-  return `<p class="lead"><b>Step 3 · Paper.</b> Running on today's real prices with pretend money -
-    the same ${fmtUsd(PRACTICE_USD, 0)} practice account as step 2, so the two can be read against
-    each other. You don't need an exchange account.</p>
-  ${rows.length ? `<div class="dcard">${rows.map(t => {
-    if (t.error) return `<div class="row2"><div class="nm"><div class="nmtop">
-      <b>${esc(t.strategy)}</b><span class="dtag bad">no prices</span></div></div>
-      <div class="say">${esc(t.error)}</div><div class="act"></div></div>`;
-    const live = t.also_live_on || [], ready = t.readiness && t.readiness.ready;
-    const door = `paper|${esc(t.strategy)}|${esc(t.symbol)}`;
-    const lr = liveRow(t), split = lr ? liveSplit(lr) : "";   // paper and the exchange disagree
-    return `<div class="row2 open" data-row="${esc(t.strategy)}|${esc(t.symbol)}" data-detopen="${door}">
-      <div class="nm"><div class="nmtop"><a class="rowopen stratlink" href="${stratHref(t.strategy, t.symbol)}"
-          title="Open the ${esc(t.strategy)} strategy page">${esc(t.strategy)}<span class="mxgo" aria-hidden="true">→</span></a>
-        ${ready ? `<span class="dtag good">ready</span>` : ""}</div>
-        <div class="dnote">${esc(t.symbol)} · ${esc(t.timeframe || "")} ·
-        ${t.days} day${t.days === 1 ? "" : "s"}${live.length ? ` · also live on ${esc(live.join(", "))}` : ""}${afterCosts(t)}</div>
-        ${split ? `<div class="dnote split" role="status">${esc(split)}</div>` : ""}
-        ${t.complete === false ? `<div class="dnote"><span class="jar" data-tip="Paper has been running longer than the price history on hand, so these figures start later than the day it began.">measured from part of the run</span></div>` : ""}</div>
-      <div class="say">${statStrip(PAPER_STATS, t, [], [])}</div>
-      <div class="act">${live.length
-        ? `<button class="dbtn done">Live · paper continues</button>`
-        : `${readyBars(t.readiness)}
-           <button class="dbtn ${ready ? "primary" : ""}" data-golive="${esc(t.strategy)}|${esc(t.symbol)}" ${ready ? "" : "disabled"}>Go live</button>`}</div></div>`;
-  }).join("")}<div class="dbody" style="border-top:1px solid var(--line)">
-      <p class="dnote">"Ready" means it has run long enough and made enough trades to be worth
-      believing. A strategy you have taken live <b>keeps running here on pretend money too</b>,
-      as the control: if live falls behind paper, the exchange is costing you more than the
-      strategy is making.</p></div></div>`
-    : `<div class="dcard"><div class="dempty">Nothing here yet.<br>When a strategy passes its test
-       in step 2, press "Try it on paper" and it appears here.</div></div>`}`;
-}
 
 /* ── step 4 ── only the person at the keyboard can switch this on ── */
 /* One exchange under a strategy: its logo, the account label, the price feed it reads, what
    it has at stake, the live state, and an Off / Ask / Auto switch. Each exchange is its own
-   trade -- own size, own stop, own price feed -- so switching one never touches the others. */
-function exchangeRow(d, live, c, floorSet){
-  const mode = (live && live.approval) || "off";
-  const v = c && venueOf(c);
-  const tag = c ? stakesTag(c) : {word: "Real money", cls: "t-real"};
-  const feed = c ? priceFeed(c) : (live && live.venue) || "";
-  const pos = positions().find(p => p.connection === (live && live.venue)
-    && p.symbol === d.symbol && p.strategy === d.strategy);
-  const row = liveRow(d), paperSide = row && row.open_trade && row.open_trade.side;
-  const split = mode !== "off" && !!paperVsLive(d.strategy, d.symbol, live && live.venue, paperSide);
-  const state = mode === "off" ? (pos ? `In a trade · ${esc(pos.side)}` : "Off")
-    : liveStateWord(d.strategy, d.symbol, live && live.venue, paperSide, pos, "Waiting for a signal");
-  const label = c ? accountLabel(c) : esc((live && live.venue) || "");
-  const seg = ["off", "ask", "auto"].map(m => {
-    const on = m === mode, word = m === "off" ? "Off" : m === "ask" ? "Ask" : "Auto";
-    return `<button class="segb${on ? " sel" : ""}${on && m === "auto" ? " auto" : ""}"
-      role="radio" aria-checked="${on}" ${floorSet ? "" : "disabled"}
-      data-mx="${esc(d.strategy)}|${esc(d.symbol)}|${esc((live && live.venue) || "")}" data-mxmode="${m}"
-      aria-label="${word} · ${esc(d.strategy)} on ${esc((live && live.venue) || "")}">${word}</button>`;
-  }).join("");
-  return `<div class="mxrow">
-    ${markHTML(v && v.k, (v && v.mark) || (c ? exName(c) : "·").slice(0, 2).toUpperCase())}
-    <span class="mxnm"><div class="a">${esc(label)}</div><div class="p">prices from ${esc(feed)}</div></span>
-    <span class="dtag ${tag.cls === "t-eval" ? "warn" : tag.cls === "t-real" ? "bad" : "good"} mxtag">${esc(tag.word)}</span>${v && v.experimental ? EXP_TAG : ""}
-    <span class="mxstate${mode === "off" && !pos ? "" : " on"}${split ? " split" : ""}">${state}</span>
-    <span class="mxseg" role="radiogroup" aria-label="Trading mode">${seg}</span></div>`;
-}
-export function stepLive(){
-  const cs = conns();
-  // only what you took live: a paper deployment is step 3's business, and listing it here
-  // made step 4 look like three strategies were one switch away from real money
-  const rows = (D.deps || []).filter(d => (d.live || []).length);
-  const floorSet = S.data && S.data.trading && S.data.trading.limits
-    && S.data.trading.limits.max_total_loss_usd != null;
-  const nOn = rows.reduce((a, d) => a + (d.trading_on || []).length, 0);
-  return `<p class="lead"><b>Step 4 · Live.</b> Trading on the exchanges you choose - Real money,
-    an Evaluation, or practice, each its own trade. <b>Only you can switch these on</b> - Claude
-    can watch and can stop everything, but it cannot start anything.</p>
-  ${floorSet ? "" : `<div class="guard"><div><b>Trading is switched off until you set a floor.</b>
-    Decide how much you are willing to lose in total, and everything stops and closes once it
-    is reached. Set it on <button class="dbtn" data-view="connections" style="padding:2px 7px">Connections</button>.</div></div>`}
-  ${rows.length ? `<div class="dcard">
-    <div class="dhead"><h2>Live trading</h2><span class="dnote">${cs.length} exchange${cs.length === 1 ? "" : "s"} connected · ${nOn} switched on</span>
-      <button class="dbtn danger" data-act="kill">Stop everything</button></div>
-    ${rows.map(d => {
-      const live = d.live || [], on = (d.trading_on || []).length;
-      const onNames = new Set(live.map(l => l.venue));
-      const avail = cs.filter(c => !onNames.has(c.name));
-      return `<div class="mxblock">
-        <div class="mxhead"><a class="mxopen" href="${stratHref(d.strategy, d.symbol)}"
-            title="Open the ${esc(d.strategy)} strategy page"><b>${esc(d.strategy)}</b><span class="sym">${esc(d.symbol)}</span><span class="mxgo" aria-hidden="true">→</span></a>
-          <span class="mxsum"><em>On ${on}</em> of ${live.length} exchange${live.length === 1 ? "" : "s"}</span></div>
-        ${live.map(l => exchangeRow(d, l, cs.find(c => c.name === l.venue), floorSet)).join("")}
-        ${avail.length ? `<details class="mxadd"><summary>+ Trade it on another exchange</summary>
-          <div class="mxaddlist">${avail.map(c => `<button class="dbtn ghost"
-            data-mxadd="${esc(d.strategy)}|${esc(d.symbol)}|${esc(c.name)}" ${floorSet ? "" : "disabled"}>
-            ${esc(accountLabel(c))}</button>`).join("")}</div></details>` : ""}</div>`;
-    }).join("")}
-    <div class="dbody" style="border-top:1px solid var(--line)"><p class="dnote">
-      <b>Each exchange is its own trade</b> with its own size, stop and price feed; switching one
-      off never touches the others. Your stop sits at the exchange, so a position stays protected
-      even if this software stops running, and an exchange switched off still closes a trade it
-      already opened. "Stop everything" closes every position at once, on every exchange - an
-      emergency stop, not a pause.</p></div></div>`
-    : `<div class="dcard"><div class="dempty">Nothing is trading yet.<br>Watch a strategy
-       on paper in step 3, and when you are satisfied with what it does, take it live from
-       there. Nothing arrives here on its own.</div></div>`}`;
-}
 
 /* What the running strategies have decided, newest first. On every step, because it is the
    thing a user came to look at whichever step they happen to be reading.
@@ -691,27 +429,32 @@ export function stepLive(){
    Step 4 is the exception: there the feed is the real-money record, so it shows only what a
    strategy trading real money decided. Paper lines under "Real money, your say-so" read as
    money moving, which is the one mistake this page must never make - and with nothing live
-   there is nothing to show, so the card does not appear at all. */
-export function deskFeed(){
-  const onLive = D.step === 3;
-  const liveOn = (D.deps || []).filter(d => (d.trading_on || []).length);
-  if (onLive && !liveOn.length) return "";
-  const ids = new Set(liveOn.map(d => `${d.strategy}|${d.symbol}`));
-  const feed = feedHTML(12, onLive ? (s => ids.has(`${s.strategy}|${s.symbol}`)) : null);
-  const running = onLive ? liveOn.length : (D.paper || []).length;
-  if (!feed && !running) return "";
-  return `<div class="dcard" id="deskfeed"><div class="dhead"><h2>What just happened</h2>
-      ${running ? `<span class="dnote">${running} strateg${running === 1 ? "y" : "ies"} ${
-        onLive ? "trading live" : "watching on paper"}</span>` : ""}</div>
-    ${feed || `<div class="dempty">${onLive
-      ? `Nothing yet. A line appears here when a strategy you took live opens or closes a
-         trade on an exchange. What it does on paper stays in step 3.`
-      : `Nothing yet. A line appears when a strategy changes its mind - it opens a trade or
-         closes one. A candle where nothing changes is not news, so a quiet stretch here means
-         the strategies are watching and waiting, not that something is wrong.`}</div>`}
-    </div>`;
-}
 
+/* The sidebar nav badges: live-and-open on Desk, the unread count on Activity, the strategy
+   count on Library, and connected-or-"connect" on Connections. Real counts, from loaded data. */
+export function paintNav(){
+  const deps = D.deps || [];
+  const live = new Set(deps.filter(d => (d.trading_on || []).length).map(d => d.strategy)).size;
+  const open = positions().length, connected = conns().length;
+  let unread = 0;
+  try { unread = unreadCount(recentAlerts()); } catch (e) { /* alerts not ready yet */ }
+  // counts stay only for live things that need attention: Desk open positions and new Activity.
+  // Library is the indicator/concept library, not a strategy count, so its badge is gone (the
+  // strategy totals live in the Desk and Library page headers instead). Connections keeps only its
+  // "connect" prompt when nothing is connected (that needs attention: nothing can trade); once a
+  // venue is connected, the static connected-count earns no badge.
+  setNavCount("n-desk", open ? String(open) : "", open || live ? `${live} live · ${open} open` : "");
+  setNavCount("n-activity", unread ? String(unread) : "", unread ? `${unread} unread` : "");
+  setNavCount("n-library", "", "");
+  setNavCount("n-connections", connected ? "" : '<span class="nv-connect">connect</span>', connected ? `${connected} connected` : "none connected yet");
+}
+function setNavCount(id, html, title){
+  const el = $("#" + id);
+  if (!el) return;
+  el.innerHTML = html;
+  const btn = el.closest("button");
+  if (btn) btn.title = title || "";
+}
 export function paintDesk(force){
   const el = $("#desk");
   if (!el) return;
@@ -719,21 +462,26 @@ export function paintDesk(force){
   const banner = D.msg ? `<div class="guard" ${D.msg.bad ? 'style="border-color:var(--down)"' : ""}>
       <div>${D.msg.bad ? "<b>That did not work.</b> " : ""}${esc(D.msg.text)}</div>
       <button class="dbtn" data-deskmsg="x">Dismiss</button></div>` : "";
-  const n = (D.stages || []).filter(x => x.runs > 0 || x.stage !== "describe").length;
-  const live = (D.deps || []).filter(x => (x.trading_on || []).length).length;
-  const head = n ? `<div class="hero mini"><div style="flex:1">
-      <h1>Your strategies</h1>
-      <p>${n} idea${n === 1 ? "" : "s"} so far · ${live} trading live</p></div>
-      <span class="dnote">New idea? Tell Claude in the chat.</span></div>` : "";
   const failed = deskErrorHTML();
   if (failed) return setHTML(el, banner + failed);
+  // The only Desk is the v3 Desk (the classic step view was removed). A backtest/paper/live detail
+  // page renders in the same clean v3 frame (it carries its own Desk back link).
+  if (!DET.kind && deskKnown()){
+    if (force) el._h = null;
+    setHTML(el, banner + renderDeskV3());
+    applySearch();            // re-apply the stage search filter after a re-render
+    focusRow(el);
+    return;
+  }
+  // the desk is not known yet (first load): a quiet placeholder
+  if (!DET.kind){
+    if (force) el._h = null;
+    setHTML(el, banner + `<div class="d3-loading" role="status">Loading your desk…</div>`);
+    return;
+  }
   if (DET.kind && !DET.data && !DET.err) detailLoad(() => paintDesk(true));
-  const html = DET.kind
-    ? banner + deskStrip() + detailHTML()
-    : banner + head + deskStrip()
-      + [stepDescribe, stepBacktest, stepPaper, stepLive][D.step]() + deskFeed();
   if (force) el._h = null;
-  setHTML(el, html);
+  setHTML(el, `${banner}<div class="d3-detwrap">${detailHTML()}</div>`);
   focusRow(el);
 }
 
@@ -741,7 +489,7 @@ export function paintDesk(force){
  *  detail page can be reloaded onto and the back button leaves it. */
 export function goDetail(kind, strategy, key){
   D.msg = null;
-  D.step = kind === "paper" ? 2 : 1;
+  D.step = kind === "paper" ? 2 : kind === "live" ? 3 : 1;
   openDetail(kind, strategy, key);
   paintDesk(true); writeHash(); scrollTo(0, 0);
 }
@@ -750,14 +498,220 @@ export function goStep(step){
   paintDesk(true); writeHash(); scrollTo(0, 0);
 }
 
+/* The themed select (tsel): a button + a listbox menu, keyboard accessible, replacing the raw
+   native <select> for the per-stage sort and the Activity page filters. */
+function closeTsel(except){
+  document.querySelectorAll(".tsel.open").forEach(t => {
+    if (t === except) return;
+    t.classList.remove("open");
+    const m = t.querySelector(".tsel-menu"), b = t.querySelector(".tsel-btn");
+    if (m) m.hidden = true; if (b) b.setAttribute("aria-expanded", "false");
+  });
+}
+function openTsel(t, focusOpt){
+  closeTsel(t);
+  const m = t.querySelector(".tsel-menu"), b = t.querySelector(".tsel-btn"), willOpen = m.hidden;
+  m.hidden = !willOpen; t.classList.toggle("open", willOpen); b.setAttribute("aria-expanded", String(willOpen));
+  if (willOpen && focusOpt){ const o = m.querySelector(".tsel-opt.on") || m.querySelector(".tsel-opt"); if (o) o.focus(); }
+}
+function setTsel(name, val){
+  const [group, key] = name.split(".");
+  if (group === "sort"){
+    DV.sort[key] = val;
+    try { localStorage.setItem("desk.sort", JSON.stringify(DV.sort)); } catch (err) { /* no store */ }
+    paintDesk(true);
+  } else if (group === "ap"){ DV.ap[key] = val; paintActivity(); }
+  else if (group === "det" && key === "try"){ goDetail("bt", DET.strategy, val); }
+}
+document.addEventListener("click", e => {
+  const opt = e.target.closest(".tsel-opt");
+  if (opt){ const t = opt.closest(".tsel"); setTsel(t.dataset.tsel, opt.dataset.tselval); return; }
+  const btn = e.target.closest(".tsel-btn");
+  if (btn){ openTsel(btn.closest(".tsel")); return; }
+  if (!e.target.closest(".tsel")) closeTsel();
+});
+document.addEventListener("click", e => {
+  // the agent Connect modal closes on a backdrop click (its X is handled by data-agentclose)
+  if (DV.agentModal && e.target.classList && e.target.classList.contains("acm-modal")){ DV.agentModal = null; paintClaude(); return; }
+  // close the global venue selector when the click lands outside it
+  if (DV.gvMenu && !(e.target.closest && e.target.closest(".gv"))){ DV.gvMenu = false; render(); }
+});
+/* Any horizontally-scrolling table card gets a full-screen button when its content overflows. One
+   shared handler and modal (focus-trapped, Esc to close); the page underneath never repaints, because
+   the modal holds a clone appended to the body. */
+const HX_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H5a2 2 0 00-2 2v3M16 3h3a2 2 0 012 2v3M8 21H5a2 2 0 01-2-2v-3M16 21h3a2 2 0 002-2v-3"/></svg>';
+export function markScrollCards(root){
+  (root || document).querySelectorAll(".tw, .ld-scroll, .btv-trades").forEach(el => {
+    if (el.closest(".hx-modal")) return;                  // never wrap the full-screen clone itself
+    const over = el.scrollWidth > el.clientWidth + 2;
+    const wrapped = el.parentElement && el.parentElement.classList.contains("hcard");
+    if (over && !wrapped){
+      const wrap = document.createElement("div"); wrap.className = "hcard";
+      el.replaceWith(wrap); wrap.appendChild(el);
+      const b = document.createElement("button"); b.type = "button"; b.className = "hexpand";
+      b.setAttribute("data-hexpand", ""); b.setAttribute("aria-label", "Full screen"); b.innerHTML = HX_SVG;
+      wrap.appendChild(b);
+    } else if (!over && wrapped){
+      const wrap = el.parentElement; const b = wrap.querySelector(".hexpand"); if (b) b.remove(); wrap.replaceWith(el);
+    }
+  });
+}
+let _hxReturn = null;
+function openHExpand(scrollEl){
+  const clone = scrollEl.cloneNode(true); clone.classList.remove("hcard");
+  const modal = document.createElement("div");
+  modal.className = "d3-modal hx-modal"; modal.setAttribute("role", "dialog"); modal.setAttribute("aria-modal", "true"); modal.setAttribute("aria-label", "Full view");
+  modal.innerHTML = `<div class="d3-modalbox" tabindex="-1"><div class="d3-modalhd"><h2>Full view</h2><button class="d3-modalx" data-hxclose aria-label="Close">✕</button></div><div class="d3-modalbody hx-modalbody"></div></div>`;
+  modal.querySelector(".hx-modalbody").appendChild(clone);
+  document.body.appendChild(modal);
+  _hxReturn = document.activeElement;
+  const box = modal.querySelector(".d3-modalbox"); if (box) box.focus();
+}
+function closeHExpand(){
+  const m = document.querySelector(".hx-modal"); if (!m) return;
+  m.remove(); if (_hxReturn && _hxReturn.focus) _hxReturn.focus(); _hxReturn = null;
+}
+document.addEventListener("click", e => {
+  const b = e.target.closest && e.target.closest("[data-hexpand]");
+  if (b){ const el = b.parentElement.querySelector(".tw, .ld-scroll, .btv-trades"); if (el) openHExpand(el); return; }
+  const m = document.querySelector(".hx-modal");
+  if (m && (e.target.classList.contains("hx-modal") || (e.target.closest && e.target.closest("[data-hxclose]")))) closeHExpand();
+});
+document.addEventListener("keydown", e => {
+  const m = document.querySelector(".hx-modal"); if (!m) return;
+  if (e.key === "Escape"){ e.preventDefault(); closeHExpand(); return; }
+  if (e.key === "Tab"){
+    const box = m.querySelector(".d3-modalbox");
+    const f = [...box.querySelectorAll('a[href],button,[tabindex]:not([tabindex="-1"])')].filter(x => !x.disabled && x.offsetParent !== null);
+    if (!f.length) return; const first = f[0], last = f[f.length - 1];
+    if (e.shiftKey && document.activeElement === first){ e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last){ e.preventDefault(); first.focus(); }
+  }
+});
+addEventListener("resize", () => markScrollCards());
+// catch every render path (including async detail loads): one debounced pass per DOM-change batch
+if (typeof document !== "undefined" && typeof MutationObserver !== "undefined"){
+  let _hxPending = false;
+  new MutationObserver(() => {
+    if (_hxPending) return; _hxPending = true;
+    requestAnimationFrame(() => { _hxPending = false; markScrollCards(); });
+  }).observe(document.documentElement, {childList: true, subtree: true});
+}
+document.addEventListener("keydown", e => {
+  if (DV.agentModal && e.key === "Escape"){ e.preventDefault(); DV.agentModal = null; paintClaude(); return; }
+});
+document.addEventListener("keydown", e => {
+  const t = e.target.closest(".tsel"); if (!t) return;
+  const m = t.querySelector(".tsel-menu"), opts = [...m.querySelectorAll(".tsel-opt")];
+  if (e.target.closest(".tsel-btn")){
+    if (e.key === "ArrowDown" || e.key === "Enter" || e.key === " "){ e.preventDefault(); openTsel(t, true); }
+    return;
+  }
+  const opt = e.target.closest(".tsel-opt"); if (!opt) return;
+  const i = opts.indexOf(opt);
+  if (e.key === "ArrowDown"){ e.preventDefault(); (opts[Math.min(i + 1, opts.length - 1)] || opt).focus(); }
+  else if (e.key === "ArrowUp"){ e.preventDefault(); (opts[Math.max(i - 1, 0)] || opt).focus(); }
+  else if (e.key === "Home"){ e.preventDefault(); opts[0].focus(); }
+  else if (e.key === "End"){ e.preventDefault(); opts[opts.length - 1].focus(); }
+  else if (e.key === "Enter" || e.key === " "){ e.preventDefault(); setTsel(t.dataset.tsel, opt.dataset.tselval); }
+  else if (e.key === "Escape"){ e.preventDefault(); openTsel(t); const b = t.querySelector(".tsel-btn"); if (b) b.focus(); }
+});
+/* Search boxes: the per-stage card filter (in place) and the Activity page search. */
+document.addEventListener("input", e => {
+  if (e.target.closest("[data-search]")){ DV.search = e.target.value; return applySearch(); }
+  if (e.target.closest("[data-apsearch]")){
+    DV.ap.q = e.target.value; paintActivity();
+    const box = document.querySelector("[data-apsearch]");
+    if (box){ box.focus(); const n = box.value.length; try { box.setSelectionRange(n, n); } catch (err) { /* type=search */ } }
+  }
+  if (e.target.closest("[data-cpsearch]")){
+    DV.cp.q = e.target.value; paintClaude();
+    const box = document.querySelector("[data-cpsearch]");
+    if (box){ box.focus(); const n = box.value.length; try { box.setSelectionRange(n, n); } catch (err) { /* type=search */ } }
+  }
+});
+/* The Activity date-range picker: a themed calendar popover, not native date inputs. */
+function calYM(){ const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`; }
+function calTodayISO(){ const d = new Date(); return `${calYM()}-${String(d.getDate()).padStart(2, "0")}`; }
+function calClick(t){
+  const a = t.dataset;
+  if (a.calopen !== undefined){
+    DV.ap.cal.open = !DV.ap.cal.open;
+    if (DV.ap.cal.open) DV.ap.cal.view = (DV.ap.from || calTodayISO()).slice(0, 7);
+    paintActivity(); return true;
+  }
+  if (a.calnav !== undefined){
+    let [y, m] = (DV.ap.cal.view || calYM()).split("-").map(Number);
+    m += (+a.calnav); if (m < 1){ m = 12; y--; } if (m > 12){ m = 1; y++; }
+    DV.ap.cal.view = `${y}-${String(m).padStart(2, "0")}`; paintActivity(); return true;
+  }
+  if (a.calpick !== undefined){
+    const iso = a.calpick, f = DV.ap.from, tt = DV.ap.to;
+    if (!f || (f && tt)){ DV.ap.from = iso; DV.ap.to = ""; }       // start a new range
+    else if (iso >= f){ DV.ap.to = iso; }                          // complete it forward
+    else { DV.ap.to = f; DV.ap.from = iso; }                       // or backward (swap)
+    DV.ap.when = "all"; DV.ap.cal.view = iso.slice(0, 7); paintActivity(); return true;
+  }
+  if (a.caltoday !== undefined){
+    const iso = calTodayISO(); DV.ap.from = iso; DV.ap.to = iso; DV.ap.when = "all"; DV.ap.cal.view = iso.slice(0, 7);
+    paintActivity(); return true;
+  }
+  if (a.calclear !== undefined){ DV.ap.from = ""; DV.ap.to = ""; DV.ap.when = "all"; paintActivity(); return true; }
+  return false;
+}
+document.addEventListener("click", e => {
+  const c = e.target.closest && e.target.closest("[data-calopen],[data-calnav],[data-calpick],[data-caltoday],[data-calclear]");
+  if (c){ calClick(c); return; }
+  // a click outside the calendar closes it
+  if (DV.ap.cal.open && !(e.target.closest && e.target.closest(".ap-cal"))){ DV.ap.cal.open = false; paintActivity(); }
+});
+document.addEventListener("keydown", e => {
+  if (!DV.ap.cal.open) return;
+  if (e.key === "Escape"){ e.preventDefault(); DV.ap.cal.open = false; paintActivity();
+    const b = document.querySelector("[data-calopen]"); if (b) b.focus(); return; }
+  const cell = e.target.closest && e.target.closest(".cal-d");
+  if (!cell) return;
+  if (e.key === "Enter" || e.key === " "){ e.preventDefault(); calClick(cell); return; }
+  const step = {ArrowRight: 1, ArrowLeft: -1, ArrowDown: 7, ArrowUp: -7}[e.key];
+  if (step){ e.preventDefault(); const days = [...document.querySelectorAll(".cal-d")];
+    const next = days[days.indexOf(cell) + step]; if (next) next.focus(); }
+});
+
 /* ── actions ── one door each, and they all go through the same endpoints the CLI uses ── */
 document.addEventListener("click", async e => {
   // a strategy name is an anchor to #strategy/<name>: let the browser navigate (which pushes
   // a history entry, so Back returns here) rather than opening the row's own screen under it
   if (e.target.closest("a[href^='#strategy']")) return;
   const t = e.target.closest("[data-step],[data-topaper],[data-golive],[data-venue],[data-mx],[data-mxadd],[data-deskmsg]"
-    + ",[data-detopen],[data-detback],[data-detbt],[data-detfilter]");
+    + ",[data-detopen],[data-detback],[data-detbt],[data-detfilter]"
+    + ",[data-gv],[data-gvmenu],[data-heromode],[data-eqrange],[data-actfilter],[data-possort],[data-rowtoggle],[data-actshowall],[data-stage],[data-apfilter],[data-apwhen],[data-cpfilter],[data-cpwhen],[data-cpback],[data-agentmodal],[data-agentclose],[data-copy]");
   if (!t) return;
+  // ── the v3 Desk's own controls: filter chips, sort, venue scope, toggles. Each just sets state and
+  // repaints; none touches a trade.
+  // the Overview / Desk sub-view and the global venue scope. Pure view state; no trade.
+  // the venue selector and Real | Paper toggle are shared with the Positions page, so repaint the
+  // current view (render), not only the Desk
+  if (t.dataset.gvmenu !== undefined){ DV.gvMenu = !DV.gvMenu; render(); return; }
+  if (t.dataset.gv !== undefined){ DV.gv = t.dataset.gv; DV.gvMenu = false; try { localStorage.setItem("desk.gv", DV.gv); } catch (e) {} render(); return; }
+  // item 8: the account card's Real | Paper toggle. Pure view state; no trade.
+  if (t.dataset.heromode !== undefined){ DV.heroMode = t.dataset.heromode; render(); return; }
+  // item C: the account chart's 1D/1W/1M/All ranges. Pure view state; no trade.
+  if (t.dataset.eqrange !== undefined){ DV.eqRange = t.dataset.eqrange; paintDesk(true); return; }
+  if (t.dataset.actfilter !== undefined){ DV.actFilter = t.dataset.actfilter; paintDesk(true); return; }
+  if (t.dataset.possort !== undefined){ DV.posSort = t.dataset.possort; paintDesk(true); return; }
+  if (t.dataset.rowtoggle !== undefined){ const k = t.dataset.rowtoggle; if (DV.open[k]) delete DV.open[k]; else DV.open[k] = true; paintDesk(true); return; }
+  if (t.dataset.actshowall !== undefined){ DV.actShowAll = t.dataset.actshowall === "1"; paintDesk(true); return; }
+  if (t.dataset.stage !== undefined){ DV.stageFilter = t.dataset.stage; DV.search = ""; paintDesk(true); return; }
+  // the positions selector lives both in the card panel and in the expand modal; a click is scoped
+  // to the surface it came from, so the modal's dropdown never opens the card's underneath (or vice versa)
+  if (t.dataset.apfilter !== undefined){ DV.ap.type = t.dataset.apfilter; paintActivity(); return; }
+  if (t.dataset.apwhen !== undefined){ DV.ap.when = t.dataset.apwhen; DV.ap.from = DV.ap.to = ""; paintActivity(); return; }
+  if (t.dataset.cpfilter !== undefined){ DV.cp.type = t.dataset.cpfilter; paintClaude(); return; }
+  if (t.dataset.cpwhen !== undefined){ DV.cp.when = t.dataset.cpwhen; paintClaude(); return; }
+  if (t.dataset.cpback !== undefined){ DV.cpSel = null; paintClaude(); return; }
+  if (t.dataset.agentmodal !== undefined){ DV.agentModal = t.dataset.agentmodal; paintClaude(); return; }
+  if (t.dataset.agentclose !== undefined){ DV.agentModal = null; paintClaude(); return; }
+  if (t.dataset.copy !== undefined){ copyWithFeedback(t, t.dataset.copy); return; }
   if (t.dataset.deskmsg !== undefined){ deskSay(null); return; }
   if (t.dataset.detfilter !== undefined){ DET.filter = t.dataset.detfilter; paintDesk(true); return; }
   if (t.dataset.detback !== undefined){ goStep(+t.dataset.detback); return; }
@@ -765,9 +719,10 @@ document.addEventListener("click", async e => {
     const [strategy, n] = t.dataset.detbt.split("|");
     return goDetail("bt", strategy, n);
   }
-  if (t.dataset.detopen !== undefined && !e.target.closest("button:not(.rowopen),select,input,a")){
+  if (t.dataset.detopen !== undefined && !e.target.closest("button:not(.rowopen),select,input,a,.tsel")){
     const [kind, strategy, symbol] = t.dataset.detopen.split("|");
-    return goDetail(kind === "paper" ? "paper" : "bt", strategy, kind === "paper" ? symbol : null);
+    const k = kind === "paper" ? "paper" : kind === "live" ? "live" : "bt";
+    return goDetail(k, strategy, (k === "paper" || k === "live") ? symbol : null);
   }
   if (t.dataset.step !== undefined){ D.msg = null; D.step = +t.dataset.step; closeDetail(); paintDesk(true); writeHash(); scrollTo(0, 0); return; }
   try {
@@ -789,7 +744,7 @@ document.addEventListener("click", async e => {
       const on = t.getAttribute("aria-checked") === "true";
       if (on) await post("/api/stop", {strategy, symbol, venue});
       else if (confirm(`Trade ${strategy} on ${symbol} with real money at ${venue}?\n\n`
-                       + `Claude will ask you before each order.`))
+                       + `your agent will ask you before each order.`))
         { if (await tradeLive(strategy, symbol, venue, false)) return; }
       else return;
     } else if (t.dataset.mx){
@@ -840,8 +795,6 @@ document.addEventListener("change", async e => {
     } catch (err){ deskSay(err.message, true); }
     return;
   }
-  const tryPick = e.target.closest("select[data-dettry]");
-  if (tryPick){ goDetail("bt", DET.strategy, tryPick.value); return; }
   const cmp = e.target.closest("select[data-cmp]");
   if (cmp){
     const k = cmp.dataset.cmp;
@@ -858,4 +811,89 @@ addEventListener("resize", () => {
   if (!DET.kind) return;
   clearTimeout(resizeWait);
   resizeWait = setTimeout(() => paintDesk(true), 200);
+});
+
+/* ── the equity chart's hover crosshair ──────────────────────────────────────
+   A vertical line, a dot and a tooltip (date, equity, change from the start) that snap to the
+   nearest point as the mouse moves over any .chart, and step with the arrow keys when it has
+   focus. Pure read-out over data the SVG already carries; nothing is fetched. */
+function cxPoints(svg){
+  if (!svg._cx) svg._cx = (svg.dataset.pts || "").split(";").map(s => {
+    const a = s.split(","); return {px: +a[0], py: +a[1], ts: +a[2], v: +a[3]};
+  }).filter(p => isFinite(p.px));
+  return svg._cx;
+}
+function cxShow(svg, clientX, forceIdx){
+  const pts = cxPoints(svg); if (!pts.length) return;
+  const W = +svg.dataset.w, rect = svg.getBoundingClientRect();
+  let idx;
+  if (forceIdx != null) idx = Math.max(0, Math.min(pts.length - 1, forceIdx));
+  else { const vbX = (clientX - rect.left) / rect.width * W; idx = 0; let best = Infinity;
+    pts.forEach((p, i) => { const d = Math.abs(p.px - vbX); if (d < best){ best = d; idx = i; } }); }
+  svg._idx = idx;
+  const p = pts[idx], g = svg.querySelector(".cx");
+  if (!g) return;
+  g.querySelector(".cx-v").setAttribute("x1", p.px); g.querySelector(".cx-v").setAttribute("x2", p.px);
+  const dot = g.querySelector(".cx-d"); dot.setAttribute("cx", p.px); dot.setAttribute("cy", p.py);
+  g.style.display = "";
+  const tip = svg.parentNode && svg.parentNode.querySelector(".cx-tip");
+  if (tip){
+    const start = +svg.dataset.start, chg = p.v - start, pct = start ? chg / start * 100 : 0, up = chg >= 0;
+    tip.innerHTML = `<span class="cx-when">${esc(fmtDT(p.ts))}</span>`
+      + `<span class="cx-val">${esc(fmtUsd(p.v, 0))}</span>`
+      + `<span class="cx-chg ${up ? "up" : "down"}">${up ? "+" : "−"}${esc(fmtUsd(Math.abs(chg), 0))} · ${up ? "+" : "−"}${Math.abs(pct).toFixed(1)}%</span>`;
+    tip.hidden = false;
+    const sx = p.px / W * rect.width;
+    tip.style.left = sx + "px"; tip.style.top = Math.max(0, p.py - 8) + "px";
+    tip.classList.toggle("flip", sx > rect.width * 0.62);
+  }
+}
+function cxHide(svg){
+  const g = svg.querySelector(".cx"); if (g) g.style.display = "none";
+  const tip = svg.parentNode && svg.parentNode.querySelector(".cx-tip"); if (tip) tip.hidden = true;
+}
+let cxActive = null;
+document.addEventListener("mousemove", e => {
+  const svg = e.target.closest ? e.target.closest("svg.chart") : null;
+  if (svg){ cxActive = svg; cxShow(svg, e.clientX); }
+  else if (cxActive){ cxHide(cxActive); cxActive = null; }
+});
+document.addEventListener("keydown", e => {
+  const svg = e.target.closest ? e.target.closest("svg.chart") : null;
+  if (!svg) return;
+  if (e.key === "ArrowRight" || e.key === "ArrowLeft"){
+    e.preventDefault();
+    const pts = cxPoints(svg), cur = svg._idx == null ? pts.length - 1 : svg._idx;
+    cxShow(svg, 0, cur + (e.key === "ArrowRight" ? 1 : -1)); cxActive = svg;
+  } else if (e.key === "Escape"){ cxHide(svg); cxActive = null; }
+});
+document.addEventListener("focusout", e => {
+  const svg = e.target.closest ? e.target.closest("svg.chart") : null;
+  if (svg) cxHide(svg);
+});
+
+/* On touch devices, a tap toggles a structured hover card (there is no hover). Desktop keeps the
+   hover; this is a no-op there. Tapping elsewhere, or another card, closes the open one. */
+document.addEventListener("click", e => {
+  if (!window.matchMedia || !window.matchMedia("(hover: none)").matches) return;
+  const tip = e.target.closest && e.target.closest(".has-tip");
+  document.querySelectorAll(".has-tip.tip-open").forEach(el => { if (el !== tip) el.classList.remove("tip-open"); });
+  if (tip){ flipTip(tip); tip.classList.toggle("tip-open"); }
+});
+
+/* Hover cards open above the trigger by default. Near the top of the viewport (the Open P&L stat
+   in the hero, for one) that clips the card, so flip it below when there is not enough room above. */
+function flipTip(tip){
+  const card = tip.querySelector(":scope > .htip"); if (!card) return;
+  const r = tip.getBoundingClientRect();
+  // flip the tooltip below when opening above would push it off the top of the viewport; the pipeline
+  // step tiles always sit just under the page title with room below, so theirs always open below so
+  // they never cover the header
+  tip.classList.toggle("tip-down", r.top < card.offsetHeight + 14 || tip.classList.contains("d3-pstep"));
+}
+document.addEventListener("pointerover", e => {
+  const tip = e.target.closest && e.target.closest(".has-tip"); if (tip) flipTip(tip);
+});
+document.addEventListener("focusin", e => {
+  const tip = e.target.closest && e.target.closest(".has-tip"); if (tip) flipTip(tip);
 });
