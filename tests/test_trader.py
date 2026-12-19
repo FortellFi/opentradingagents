@@ -25,6 +25,22 @@ def t():
     return tr
 
 
+def later(t, seconds=61.0):
+    """Move the trader's clock marks back, as if the next reconcile round came ``seconds`` later."""
+    for c in list(t._checked_at):
+        t._checked_at[c] -= seconds
+    for miss in t._missing.values():
+        miss["last_at"] -= seconds
+
+
+def reconcile_twice(t):
+    """Two reconcile rounds a while apart: a position the venue no longer shows is booked
+    closed only on the second read that misses it."""
+    first = t.reconcile()
+    later(t)
+    return first, t.reconcile()
+
+
 def sig(action="long", stop=59_400.0, target=61_200.0, bar_ts=None, symbol="BTCUSDT", strategy="s1"):
     bar_ts = bar_ts or (int(time.time()) - 30) * 1000
     return signals.make(strategy, "0.1.0", symbol, 60_000, "1m", bar_ts, action, 60_000.0, stop, target, "test")
@@ -140,7 +156,9 @@ def test_exchange_stop_hit_is_detected(t):
     t.handle_signal(sig(), {"connection": "test", "mode": "auto"}, RISK)
     fake.BOOK["positions"].clear()  # the exchange's stop fired
     fake.BOOK["prices"]["BTCUSDT"] = 59_300.0
-    assert t.reconcile() == []
+    first, second = reconcile_twice(t)
+    assert [p["symbol"] for p in first] == ["BTCUSDT"] and first[0]["missing_at_venue"] is True
+    assert second == []
     closed = [e for e in trader.journal() if e["event"] == "closed"][0]
     assert closed["reason"] == "stop-loss hit at the exchange" and closed["pnl"] < 0
 
@@ -189,7 +207,7 @@ def test_leftover_stop_and_target_are_cancelled_after_exchange_stop(t):
     t.handle_signal(sig(), {"connection": "test", "mode": "auto"}, RISK)
     assert any(o[0] == "stop" for o in fake.BOOK["orders"])
     fake.BOOK["positions"].clear()  # the stop fired at the exchange
-    t.reconcile()
+    reconcile_twice(t)
     assert "BTCUSDT" in fake.BOOK["cleanups"]
     assert not any(o[0] in ("stop", "target") for o in fake.BOOK["orders"])
 
@@ -527,7 +545,7 @@ def test_a_stop_hit_records_the_venues_own_net_result(t):
     t.handle_signal(sig(), {"connection": "test", "mode": "auto"}, RISK)
     fake.BOOK["positions"].clear()
     fake.BOOK["exit_fills"]["BTCUSDT"] = {"price": 59_390.0, "qty": 0.083, "fee": 3.1, "pnl": -53.77}
-    t.reconcile()
+    reconcile_twice(t)
     closed = [e for e in trader.journal() if e["event"] == "closed"][0]
     assert closed["pnl"] == -53.77 and closed["exit"] == 59_390.0
     assert closed["fee"] == 3.1 and closed["estimated"] is False
@@ -537,7 +555,7 @@ def test_a_stop_hit_without_a_venue_result_subtracts_the_fee(t):
     t.handle_signal(sig(), {"connection": "test", "mode": "auto"}, RISK)
     fake.BOOK["positions"].clear()
     fake.BOOK["exit_fills"]["BTCUSDT"] = {"price": 59_400.0, "qty": 0.083, "fee": 2.0}
-    t.reconcile()
+    reconcile_twice(t)
     closed = [e for e in trader.journal() if e["event"] == "closed"][0]
     assert closed["pnl"] == pytest.approx(-600 * 0.083 - 2.0)
 

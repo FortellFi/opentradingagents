@@ -520,6 +520,21 @@ class Adapter(BaseAdapter):
                 return o
         return None
 
+    def protection_active(self, symbol: str) -> Optional[bool]:
+        """Whether a stop or take is still active in this market (see BaseAdapter). Fortell
+        keeps them per market, not per position, so while another agent's position is open
+        here they may be theirs: then this cannot tell and says None. Any active order in the
+        market's stopAndTakeOrders counts, whatever its kind."""
+        if self._foreign_open(symbol):
+            return None
+        mid = market_id(symbol)
+        return any(o.get("marketId") == mid and o.get("status") == "active"
+                   for o in self._account().get("stopAndTakeOrders") or [])
+
+    def forget_cached_reads(self) -> None:
+        """The next read of the account asks Fortell again instead of reusing the last one."""
+        self._account_cache = None
+
     def _foreign_open(self, symbol: str) -> bool:
         """Whether another agent's position is open in this market right now."""
         return any(self._opened_by_us(r) is False for r in self._open_rows(symbol))
