@@ -29,6 +29,15 @@ MODES = ("off", "ask", "auto")
 # for as long as the position is open. The record is never dropped; its stop stays at the venue.
 CLOSE_RETRY_DELAYS = (15, 15, 30, 60, 60)
 CLOSE_RETRY_SLOW = 120
+# A venue read that does not show an open position is not enough to book it closed: one read
+# can miss positions that are still open (seen live while the user closed other positions by
+# hand). Reconcile books the close only after MISS_CONFIRM_READS reads in a row miss it, each
+# a fresh read at least MISS_CONFIRM_SECONDS after the one before.
+MISS_CONFIRM_READS = 2
+MISS_CONFIRM_SECONDS = 5.0
+# A close the venue made is labelled a stop or a target hit only when its exit price is within
+# this fraction of the entry-to-stop distance of that level; otherwise "closed at the exchange".
+LABEL_TOLERANCE = 0.25
 
 
 class TradeError(RuntimeError):
@@ -97,23 +106,33 @@ def _close_reason(pos: Dict, fills: Optional[Dict], exit_px: Optional[float]):
         if kind == "system" and who:
             return f"{CLOSE_LABELS[kind]} ({who})", fields
         return CLOSE_LABELS[kind], fields
+    unknown = "closed at the exchange", {"close_reason": None, "reason_estimated": True}
     if exit_px is None:
-        return "closed at the exchange", {"close_reason": None, "reason_estimated": True}
-    # A guess. Nearer the stop than the target is the stop. With no target on the position,
-    # a stop-loss never fills on the profit side of the entry, so a close in profit is the
-    # take-profit (it used to read "stop-loss hit" for every profitable close without a target).
-    # A *trailed* stop is the exception: it is moved into profit on purpose, so a close in
-    # profit with no target is the trailing stop when the price reached it, not a target hit.
-    d = 1 if pos["side"] == "long" else -1
-    if pos.get("target"):
-        hit_stop = abs(exit_px - pos["stop"]) <= abs(exit_px - pos["target"])
-    elif pos.get("trailed"):
-        hit_stop = (exit_px - pos["stop"]) * d <= 0
-    else:
-        hit_stop = (exit_px - pos["entry"]) * d <= 0
+        return unknown
+    # A guess from the exit price. A stop or a target hit only when the price is near that
+    # level (LABEL_TOLERANCE of the entry-to-stop distance), the nearer of the two. The
+    # distance is the one at entry (``initial_stop``): a trailed stop may sit near the entry.
     # A trailed stop is still the stop that fired, but it reads as the trailing stop (#54).
-    kind = ("trailing_stop" if pos.get("trailed") else "stop_loss") if hit_stop else "take_profit"
-    return CLOSE_LABELS[kind], {"close_reason": kind, "reason_estimated": True}
+    tol = LABEL_TOLERANCE * abs(float(pos["entry"]) - float(pos.get("initial_stop") or pos["stop"]))
+    to_stop = abs(exit_px - pos["stop"])
+    to_target = abs(exit_px - pos["target"]) if pos.get("target") else float("inf")
+    if min(to_stop, to_target) <= tol:
+        if to_stop <= to_target:
+            kind = "trailing_stop" if pos.get("trailed") else "stop_loss"
+        else:
+            kind = "take_profit"
+        return CLOSE_LABELS[kind], {"close_reason": kind, "reason_estimated": True}
+    # With no target on the position, a stop-loss never fills on the profit side of the
+    # entry, so a close in profit is the take-profit (it used to read "stop-loss hit" for
+    # every profitable close without a target). A *trailed* stop is moved into profit on
+    # purpose, so for it the line is the trailed stop, not the entry.
+    d = 1 if pos["side"] == "long" else -1
+    ref = pos["stop"] if pos.get("trailed") else pos["entry"]
+    if not pos.get("target") and (exit_px - ref) * d > 0:
+        return CLOSE_LABELS["take_profit"], {"close_reason": "take_profit", "reason_estimated": True}
+    # Anywhere else (closed by hand on the venue, a liquidation, or an estimate from a price
+    # that has moved on): no label is guessed.
+    return unknown
 
 
 class Trader:
@@ -126,6 +145,7 @@ class Trader:
         self._checks: Dict[str, Dict] = {}         # connection -> the status of that read (``checks``)
         self._live: Dict[str, Optional[Dict]] = {}  # position key -> what that read said
         self._exit_bar: Dict[str, int] = {}  # position key -> last closed bar its exits were checked on
+        self._missing: Dict[str, Dict] = {}  # position key -> reads in a row that did not show it
 
     def _refresh_config(self) -> None:
         """Re-read the hard limits (and execution) from config.yaml so a change the user just
@@ -663,6 +683,7 @@ class Trader:
             p.pop(key)
             self._save_positions(p)
             self._live.pop(key, None)
+            self._missing.pop(key, None)
             ad = self.adapter(pos["connection"])
             if res is None:
                 try:  # the other protective order (target after a stop, or stop after a target) is still live
@@ -801,6 +822,9 @@ class Trader:
     def reconcile(self) -> List[Dict]:
         """Detect positions the exchange closed (stop or target hit). Returns live position details.
 
+        A position is booked closed only when the venue's reads confirm it is gone
+        (``_confirm_missing``): one read that does not show it never closes it.
+
         Runs on its own thread beside the signal threads. The venue reads are slow, so they run
         outside ``self.lock`` on a snapshot; this never writes that snapshot back. A position
         found closed is handed to ``_finalize_close``, which re-reads under the lock and acts
@@ -835,6 +859,14 @@ class Trader:
         for c in due:
             self._checked_at[c] = now
         errors: Dict[str, str] = {}
+        for key in [k for k in list(self._missing) if k not in p]:  # closed meanwhile
+            self._missing.pop(key, None)
+        for c in due:  # a read that would confirm a miss must be new, not the adapter's cached one
+            if any(pos["connection"] == c and self._missing_for(key, pos) for key, pos in p.items()):
+                try:
+                    self.adapter(c).forget_cached_reads()
+                except Exception:  # noqa: BLE001 - the read below reports a broken connection
+                    pass
         for key, pos in p.items():
             if pos["connection"] not in due:  # read recently: show what that read said
                 out.append({**pos, "live": self._live.get(key)})
@@ -846,8 +878,12 @@ class Trader:
                 out.append({**pos, "live": None, "error": str(e)})
                 continue
             if live is None:
-                self._finalize_close(key, pos, None, None)
+                if self._confirm_missing(key, pos, now):
+                    self._finalize_close(key, pos, None, None)
+                else:  # not confirmed gone: still ours to manage, shown with the last read of it
+                    out.append({**pos, "live": self._live.get(key), "missing_at_venue": True})
             else:
+                self._missing.pop(key, None)  # seen again: the earlier miss was a bad read
                 self._live[key] = live
                 out.append({**pos, "live": live})
         for c in due:
@@ -906,6 +942,44 @@ class Trader:
             c["stale"] = bool(last) and now - last > 3 * max(every, 15.0)
             out[name] = c
         return out
+
+    def _missing_for(self, key: str, pos: Dict) -> Optional[Dict]:
+        """The miss record of exactly this position (not one it replaced on the same market)."""
+        miss = self._missing.get(key)
+        return miss if self._same_position(miss, pos) else None
+
+    def _confirm_missing(self, key: str, pos: Dict, now: float) -> bool:
+        """One more venue read did not show ``pos``. True once that is confirmed: the read
+        missed it ``MISS_CONFIRM_READS`` times in a row, at least ``MISS_CONFIRM_SECONDS`` apart,
+        and the venue does not report a stop or target of it still active. Until then the
+        position stays on the books, its exits and the kill switch still act on it."""
+        miss = self._missing_for(key, pos)
+        if miss is None:
+            miss = {"order_id": pos.get("order_id"), "opened_at": pos.get("opened_at"),
+                    "reads": 0, "last_at": 0.0, "warned": False}
+            self._missing[key] = miss
+        try:
+            protected = self.adapter(pos["connection"]).protection_active(pos["symbol"])
+        except Exception:  # noqa: BLE001 - cannot tell: the two-read check still applies
+            protected = None
+        if protected:
+            # its stop or target is still live at the venue, so the position almost surely is
+            # too: keep managing it, and tell the user once that the venue's reads disagree
+            miss["reads"], miss["last_at"] = 0, 0.0
+            if not miss["warned"]:
+                miss["warned"] = True
+                self.publish("trade", _journal(
+                    "missing_but_protected", connection=pos["connection"], strategy=pos["strategy"],
+                    symbol=pos["symbol"], side=pos["side"], qty=pos["qty"],
+                    message=f"The venue's position read did not show the {pos['side']} {pos['symbol']}, "
+                            f"but its stop or target is still active there, so it is kept as open. "
+                            f"Check it on the venue; closing it here closes it there too."))
+            return False
+        if miss["reads"] and now - miss["last_at"] < MISS_CONFIRM_SECONDS:
+            return False  # too soon after the last miss to count as a second, separate read
+        miss["reads"] += 1
+        miss["last_at"] = now
+        return miss["reads"] >= MISS_CONFIRM_READS
 
     def _reconcile_every(self, connection: str) -> float:
         """Seconds between checks that this connection's positions are still open. The user's
