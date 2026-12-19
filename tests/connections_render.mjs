@@ -32,6 +32,7 @@ const fmtDay = ms => new Date(ms).toDateString();
 const tsMs = v => v * 1000;
 const exName = c => c.exchange || c.adapter || c.name;
 const isLive = c => !!c && c.testnet === false;
+const ago = () => "just now";   // deterministic stand-in for the "as of" relative time
 const T = {connBusy: {}, connMsg: {}, formMsg: null};
 // whether a strategy already trades on a connection; stubbed false so the card reads
 // "Finish setup" (the real one reads the active set, which this harness does not boot).
@@ -45,10 +46,12 @@ const VENUE_LOGOS = JSON.parse(/VENUE_LOGOS = (\{[\s\S]*?\n\};)/.exec(src)[1].sl
   .replace(/,(\s*[\]}])/g, "$1"));
 const evalSrc = /const isEvaluation[^\n]*\nconst EVAL_TAG = `[^`]*`;/.exec(src)[0];
 const expSrc = /const EXP_TAG = `[^`]*`;/.exec(src)[0];   // lifted so the tree helpers see the Experimental tag
-const {connRowHTML, connectionsHTML, canDoHTML, brokerRowHTML, brandGroupHTML, brandsOf, markHTML} = new Function(
-  "esc", "isNum", "fmtUsd", "fmtDay", "tsMs", "exName", "isLive", "T", "venueOf", "VENUES", "VENUE_LOGOS", "tradesHere",
-  `${evalSrc}\n${expSrc}\n${lift("markHTML")}\n${lift("connRowHTML")}\n${lift("canDoHTML")}\n${lift("brandsOf")}\n${lift("brokerRowHTML")}\n${lift("brandGroupHTML")}\n${lift("connectionsHTML")}\nreturn {connRowHTML, connectionsHTML, canDoHTML, brokerRowHTML, brandGroupHTML, brandsOf, markHTML};`
-)(esc, isNum, fmtUsd, fmtDay, tsMs, exName, isLive, T, venueOf, VENUES, VENUE_LOGOS, tradesHere);
+const vcSrc = /export const VENUE_COSTS = \{[\s\S]*?\};/.exec(src)[0].replace(/^export /, "");  // the info modal's cost rows
+const active = () => [];   // the cards read trade modes from the active set, not booted here
+const {connRowHTML, connectionsHTML, canDoHTML, brokerRowHTML, brandGroupHTML, brandsOf, markHTML, connCard, offCard, venueInfoBody, accountStanding, standingLineHTML, estimateValue} = new Function(
+  "esc", "isNum", "fmtUsd", "fmtDay", "tsMs", "ago", "exName", "isLive", "T", "venueOf", "VENUES", "VENUE_LOGOS", "tradesHere", "active",
+  `${evalSrc}\n${expSrc}\n${vcSrc}\n${lift("markHTML")}\n${lift("venueKeyHelp")}\n${lift("estimateValue")}\n${lift("accountStanding")}\n${lift("standingLineHTML")}\n${lift("connRowHTML")}\n${lift("canDoHTML")}\n${lift("brandsOf")}\n${lift("brokerRowHTML")}\n${lift("brandGroupHTML")}\n${lift("venueInfoBody")}\n${lift("connCard")}\n${lift("offCard")}\n${lift("connectionsHTML")}\nreturn {connRowHTML, connectionsHTML, canDoHTML, brokerRowHTML, brandGroupHTML, brandsOf, markHTML, connCard, offCard, venueInfoBody, accountStanding, standingLineHTML, estimateValue};`
+)(esc, isNum, fmtUsd, fmtDay, tsMs, ago, exName, isLive, T, venueOf, VENUES, VENUE_LOGOS, tradesHere, active);
 const connCardHTML = connRowHTML;
 
 const tr = {keys_stored_in: "the macOS keychain", limits: {max_total_loss_usd: 50}};
@@ -96,18 +99,30 @@ ok(brands.length === 9, "the twelve venues group into nine brands");
 ok(brands.map(b => b.name).join(",") === "Fortell,Binance,Hyperliquid,trade.xyz,Phoenix,Pacifica,Imperial,Bullet,Jupiter Perps",
    "the brands are named and kept in VENUES order");
 const brandBy = k => brands.find(b => b.key === k);
-/* the four newest venues carry a visible Experimental tag in the tree; the established ones do not */
+/* the experimental badge is not repeated on every brand/row: it lives once, on the Experimental
+   section of the page. The brand group itself no longer carries it. */
 for (const k of ["pacifica", "imperial", "bullet", "jupiter-perps"]){
-  ok(brandGroupHTML(brandBy(k), [], tr).includes("Experimental"),
-     `the ${k} group shows the Experimental tag`);
+  ok(!brandGroupHTML(brandBy(k), [], tr).includes("Experimental"),
+     `the ${k} group no longer repeats the Experimental tag`);
 }
-ok(!brandGroupHTML(brandBy("binance"), [], tr).includes("Experimental"),
-   "an established brand carries no Experimental tag");
-/* the Pacifica withdraw/2FA warning and Jupiter dedicated-wallet warning stay visible in the group */
-ok(/2FA/.test(brandGroupHTML(brandBy("pacifica"), [], tr)),
-   "the Pacifica group keeps its withdrawal 2FA warning");
-ok(/dedicated wallet/.test(brandGroupHTML(brandBy("jupiter-perps"), [], tr)),
-   "the Jupiter Perps group keeps its dedicated-wallet warning");
+const expPage = connectionsHTML([], tr);
+ok(/<h2>Experimental<\/h2>/.test(expPage) && /built and tested offline/.test(expPage),
+   "the page has one Experimental section with a one-line explanation");
+ok((expPage.match(/Experimental/g) || []).length <= 2,
+   "Experimental appears once as the heading (and its note), not on every brand and row");
+/* the long brand description moved into the "i" info modal; the group header no longer carries it,
+   but the Pacifica 2FA warning and Jupiter dedicated-wallet warning are kept in the info modal body */
+ok(!/2FA/.test(brandGroupHTML(brandBy("pacifica"), [], tr)) && brandGroupHTML(brandBy("pacifica"), [], tr).includes('data-tr="veninfo"'),
+   "the brand header shows an info button, not the long description");
+ok(/2FA/.test(venueInfoBody(brandBy("pacifica"))),
+   "the Pacifica info modal keeps its withdrawal 2FA warning");
+ok(/dedicated wallet/.test(venueInfoBody(brandBy("jupiter-perps"))),
+   "the Jupiter Perps info modal keeps its dedicated-wallet warning");
+/* the info modal is built only from facts the venue data holds: money type and what the key needs */
+ok(/Evaluation/.test(venueInfoBody(brandBy("fortell"))) && /Fortell API key/.test(venueInfoBody(brandBy("fortell"))),
+   "the Fortell info modal states its money type and what it needs");
+ok(/Real money/.test(venueInfoBody(brandBy("pacifica"))) && /cannot withdraw|can/.test(venueInfoBody(brandBy("imperial"))),
+   "money type and the key's withdraw ability are shown where known");
 ok(brandGroupHTML(brandBy("fortell"), [], tr).includes('src="/static/venues/fortell.svg"'),
    "a brand group header carries the brand logo");
 ok(brandGroupHTML(brandBy("binance"), [], tr).includes("<b>demo</b>") &&
@@ -161,14 +176,41 @@ ok(VENUES.length === 12 && VENUES.every(v => /^(fortell|binanceusdm|hyperliquid|
    "only Fortell, Binance, Hyperliquid (with trade.xyz), Phoenix, Pacifica, Imperial, Bullet and Jupiter Perps can be connected");
 ok(canDoHTML().includes("Connect a broker"), "the page says Claude cannot connect a broker");
 
-/* the empty state is the only thing that explains the page when nothing is connected */
-ok(VENUES.every(v => connectionsHTML([], tr).includes(`data-v="${v.k}"`)),
-   "with nothing connected, every broker is still offered");
-ok((connectionsHTML([], tr).match(/data-tr="connect-venue"/g) || []).length === VENUES.length,
-   "each broker row has its own Connect");
-ok(connectionsHTML([real], tr).includes('data-tr="conn-remove"'), "a row offers Remove");
-ok(connCardHTML(real, tr).includes('data-tr="conn-setup"') && connCardHTML(real, tr).includes("Finish setup"),
-   "a row offers to finish its setup");
+/* ---- the merged venue grid: a rich card per connected account ---- */
+const cc = connCard(real, tr);
+ok(balanced(cc), "a connected card balances");
+ok(cc.includes("Trading mode") && cc.includes("Loss floor") && cc.includes("$50") && cc.includes("25×"),
+   "a connected card shows its overview (mode, floor, leverage)");
+ok(cc.includes('data-tr="conn-setup"') && cc.includes('data-tr="conn-test"') && cc.includes('data-tr="conn-remove"'),
+   "and the existing actions: Finish setup / Test / Remove");
+ok(cc.includes("LIVE") && !cc.includes(">Paper<"), "a live connected card says LIVE, never Paper");
+ok(connCard(paper, tr).includes("Evaluation") && !connCard(paper, tr).includes("LIVE"), "an evaluation card says Evaluation");
+/* an evaluation is saved testnet-off, so isLive() alone would call it real money: the card must
+   still say Evaluation, never LIVE, or paper is mistaken for real stakes */
+ok(connCard(evalSaved, tr).includes("Evaluation") && !connCard(evalSaved, tr).includes("LIVE"),
+   "an evaluation saved testnet-off still says Evaluation, never LIVE");
+ok(connCard(real, tr).includes("LIVE") && !connCard(real, tr).includes("Evaluation"),
+   "and a genuinely live account says LIVE, never Evaluation");
+ok(!/not wired yet/.test(connCard({...paper, baseline_equity: 100}, tr)), "no 'not wired yet' where real data exists");
+ok(connCard({...real, leverage: 1}, tr).includes("1× (no borrowing)"),
+   "leverage of 1 reads '1x (no borrowing)', as the code means it");
+const ccId = connCard({...paper, account_id: "AB12"}, tr);
+ok(ccId.includes("#AB12") && !/private_key|data-ff="secret"/.test(ccId),
+   "the account hint is the redacted suffix only, never a secret or full key");
+/* ---- a compact card for a venue with no connection ---- */
+const fortellBrand = brandsOf(VENUES).find(b => b.key === "fortell");
+const oc = offCard(fortellBrand);
+ok(balanced(oc) && /needs a Fortell key/.test(oc), "an unconnected venue card says what it needs");
+ok(/data-tr="connect-venue"/.test(oc) && />Connect<\/button>/.test(oc), "and offers Connect (the existing flow)");
+
+/* one merged grid: no separate overview or brokers section; every venue is reachable */
+const page0 = connectionsHTML([], tr);
+ok(brandsOf(VENUES).every(b => page0.includes(`data-v="${b.venues[0].k}"`)),
+   "with nothing connected, every venue is offered a Connect");
+ok(!/Brokers &amp; exchanges/.test(page0) && !/read-only overview/.test(page0),
+   "the duplicate overview and brokers sections are gone");
+ok(connectionsHTML([real], tr).includes('data-tr="conn-remove"'), "a connected card offers Remove");
+ok(cc.includes("Finish setup"), "a connected card offers to finish its setup");
 /* a connected venue no longer loses its Connect -- it offers Connect another instead, so the
    total number of connect actions holds even once an account is on the venue */
 ok(brokerRowHTML(VENUES.find(v => v.k === "binance-live"), [real], tr).includes("Connect another") &&
@@ -186,6 +228,45 @@ T.connMsg = {};
 
 ok(!connCardHTML({...paper, name: '<img src=x onerror=alert(1)>'}, tr).includes("<img src=x"),
    "a connection name cannot inject markup");
+
+/* ---- the live account standing: value and room, preferring the venue's own numbers ---- */
+/* real + a live read: the value is the venue's balance, not the connect-time estimate, the
+   room is measured from it, and the "as of" time is shown. */
+const liveTr = {...tr, live_accounts: {"binance-live": {balance: 1300, loss_room: null, as_of: 1765000000, error: null}}};
+const liveStand = standingLineHTML(real, liveTr);
+ok(liveStand.includes("$1,300") && !liveStand.includes("$1,241"),
+   "the value prefers the live balance over the baseline-plus-pnl estimate");
+ok(!liveStand.includes("Value (estimate)") && liveStand.includes("as of"),
+   "a live read is not labelled an estimate and shows an as-of time");
+ok(liveStand.includes("to your floor"), "and the room to the user's floor is shown");
+ok(accountStanding(real, liveTr).live === true && accountStanding(real, liveTr).value === 1300,
+   "accountStanding reports the live value when a live balance is present");
+
+/* a venue with its OWN loss room shows it, labelled as the venue's, separate from your floor */
+const evalLive = {name: "eval-xyz", exchange: null, kind: "fortell", testnet: true, leverage: 1, baseline_equity: 100};
+const evalTr = {...tr, live_accounts: {"eval-xyz": {balance: 96.01, loss_room: 2.01, as_of: 1765000000, error: null}}};
+const evalStand = standingLineHTML(evalLive, evalTr);
+ok(evalStand.includes("venue loss room"), "the venue's own loss room is shown and labelled as the venue's");
+ok(evalStand.includes("to your floor"), "and the room to the user's floor is shown alongside it");
+
+/* a failed live read falls back to the estimate, clearly labelled, and says it could not read */
+const errTr = {...tr, live_accounts: {"binance-live": {balance: null, loss_room: null, as_of: 1765000000, error: "rate limited"}}};
+const errStand = standingLineHTML(real, errTr);
+ok(errStand.includes("Value (estimate)") && errStand.includes("could not read"),
+   "a failed live read shows the estimate, labelled, and says it could not read the live account");
+ok(accountStanding(real, errTr).live === false,
+   "accountStanding reports it is not live when the read failed");
+
+/* before the first live read, the estimate is shown and plainly called one */
+const noneStand = standingLineHTML(real, tr);
+ok(noneStand.includes("Value (estimate)") && /not read yet/.test(noneStand),
+   "before any live read the value is an estimate and says so");
+
+/* the estimate is baseline + booked profit/loss + the open position's profit/loss */
+const estTr = {...tr, journal: [{event: "closed", connection: "binance-live", pnl: 20}, {event: "closed", connection: "other", pnl: 999}],
+               positions: [{connection: "binance-live", live: {unrealized_pnl: 5}}]};
+ok(estimateValue(real, estTr) === 1240.5 + 20 + 5,
+   "the estimate adds this connection's booked and open profit/loss to its baseline, ignoring other connections");
 
 /* ---- the venue logo, with the two-letter mark as the fallback ---- */
 const bnMark = markHTML("binance-live", "BN");
@@ -212,7 +293,7 @@ const trading = () => ({keys_stored_in: "macOS Keychain", local_adapters: []});
 const ccxtState = () => ({installed: true});
 const connsOf = [];
 const formHTML = new Function("esc", "isNum", "T", "VENUES", "trading",
-  `${lift("formHTML")}\nreturn formHTML;`)(esc, isNum, T, VENUES, trading);
+  `${lift("venueKeyHelp")}\n${lift("formHTML")}\nreturn formHTML;`)(esc, isNum, T, VENUES, trading);
 
 T.form = {kind: "ccxt", exchange: "binanceusdm", testnet: true, leverage: "1", margin_mode: "isolated",
           api_key: "", secret: "", floor: "", name: "", adapter: "", adv: false};
