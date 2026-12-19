@@ -10,6 +10,9 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 
 ## [Unreleased]
 
+### Added
+- `backtest --funding-bps PER_8H`: perpetual funding as a backtest cost, charged on position notional and pro-rated by bar duration (positive means longs pay shorts). Off by default. Reported in `costs`, per trade and as `funding_usd`, with a line in `says` when it moves the return by more than a tenth.
+
 ## [0.2.0] - 2026-12-16
 
 ### Added

@@ -156,7 +156,7 @@ def cmd_backtest(args) -> None:
         symbols = _universe_symbols(args, s)
         candles = {sym: data.load(source, sym, s.timeframe, args.bars) for sym in symbols}
         res = backtest.run_universe(s, candles, params=_params(args.param), fee_bps=args.fee_bps,
-                                    slippage_bps=args.slippage_bps)
+                                    slippage_bps=args.slippage_bps, funding_bps=args.funding_bps)
         # A dynamic universe names an index; nothing resolves one to its members yet, so a
         # run over a handful of symbols must not read as a run over the whole index.
         res["universe_resolved"] = s.universe.get("kind") != "dynamic"
@@ -164,11 +164,15 @@ def cmd_backtest(args) -> None:
         symbol = args.symbol or s.markets[0]
         candles = data.load(source, symbol, s.timeframe, args.bars)
         res = backtest.run(s, candles, params=_params(args.param), fee_bps=args.fee_bps,
-                           slippage_bps=args.slippage_bps, exits=_exits(args, s, cfg))
+                           slippage_bps=args.slippage_bps, exits=_exits(args, s, cfg),
+                           funding_bps=args.funding_bps)
         res["symbol"] = symbol
     res["data_source"] = source
     cfg_rules = cfg["rules"]
     res.update(backtest.verdict(res["all"], cfg_rules))
+    note = backtest.funding_note(res)
+    if note:
+        res["says"].append(note)
     res["rules"] = dict(cfg_rules)
     res["rules_chosen_by_you"] = not state.rules_are_default()
     if not args.no_record:
@@ -512,6 +516,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--param", action="append", help="override a param, e.g. --param fast=12")
     sp.add_argument("--fee-bps", type=float, default=0.0)
     sp.add_argument("--slippage-bps", type=float, default=0.0)
+    sp.add_argument("--funding-bps", type=float, default=0.0,
+                    help="perpetual funding in bps per 8 hours on position notional; positive means "
+                         "longs pay shorts. Pro-rated by bar duration. Leave 0 for spot markets")
     sp.add_argument("--write", action="store_true", help="write backtest.json into the strategy folder")
     sp.add_argument("--trades", action="store_true", help="include the trade list")
     sp.add_argument("--changed", action="append", metavar="LINE",

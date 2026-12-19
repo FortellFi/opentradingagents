@@ -13,6 +13,12 @@ Rules (kept simple and conservative so results are comparable across strategies)
   bars, and only if neither the stop nor the target was hit in the bar first.
 * Fees and slippage are off by default (``fee_bps`` / ``slippage_bps`` = 0); set them to
   charge every fill.
+* Funding is off by default (``funding_bps`` = 0). It is a flat rate in basis points per 8
+  hours on the position's entry notional, positive meaning longs pay shorts, pro-rated by
+  bar duration (a 4h bar costs half an 8h period) for every bar the trade is held. A trade
+  closed inside a bar (stop, target, time limit) pays that whole bar; one closed at a bar's
+  open does not pay it. Nothing here knows whether a market is a perpetual, so the caller
+  decides: pass 0 for spot.
 * The last ``oos_fraction`` of bars is reported separately as out-of-sample.
 
 ``run_universe`` is the same engine for a strategy that ranks symbols against each other.
@@ -27,6 +33,7 @@ from .data import timeframe_ms
 from .spec import Strategy
 
 YEAR_MS = 365 * 86_400_000
+FUNDING_PERIOD_MS = 8 * 3_600_000
 
 
 def run(
@@ -39,6 +46,7 @@ def run(
     oos_fraction: float = 0.3,
     trade_from_ts: Optional[int] = None,
     exits: Optional[Dict] = None,
+    funding_bps: float = 0.0,
 ) -> Dict:
     """``exits`` are the extra exits to apply (``exits.effective`` for a strategy under a
     config). None means the strategy's own ``exits:`` block alone, without a config default.
@@ -59,6 +67,8 @@ def run(
     limit_bars = exits_mod.time_limit_bars(rules, strategy.timeframe)
     fee = fee_bps / 10_000
     slip = slippage_bps / 10_000
+    bar_ms = timeframe_ms(strategy.timeframe)
+    fund_rate = funding_bps / 10_000 * bar_ms / FUNDING_PERIOD_MS   # per bar held, long pays
     equity = starting_equity
     pos: Optional[dict] = None
     pending: Optional[dict] = None
@@ -68,13 +78,17 @@ def run(
     traded = candles[first:]
     split_ts = traded[min(int(len(traded) * (1 - oos_fraction)), len(traded) - 1)]["ts"]
 
-    def close(price: float, ts: int, why: str) -> None:
+    def close(price: float, ts: int, why: str, extra_bar: bool = False) -> None:
         nonlocal equity, pos
         d = 1 if pos["side"] == "long" else -1
+        if extra_bar and fund_rate:   # closed inside a bar: that bar was held too
+            owed = d * pos["qty"] * pos["entry"] * fund_rate
+            equity -= owed
+            pos["funding"] += owed
         fill = price * (1 - d * slip)
         exit_pnl = (fill - pos["entry"]) * pos["qty"] * d - fill * pos["qty"] * fee
         equity += exit_pnl  # the entry fee was already taken from equity at entry
-        pnl = exit_pnl - pos["entry_fee"]
+        pnl = exit_pnl - pos["entry_fee"] - pos["funding"]
         trades.append(
             {
                 "side": pos["side"],
@@ -84,6 +98,7 @@ def run(
                 "exit": round(fill, 8),
                 "qty": pos["qty"],
                 "pnl": pnl,
+                "funding_usd": pos["funding"],
                 "r": pnl / pos["risk_usd"] if pos["risk_usd"] else 0.0,
                 "exit_reason": why,
             }
@@ -114,6 +129,7 @@ def run(
             "bar": bar_i,  # the entry bar: bars held = this bar's index - bar + 1 at a close
             "risk_usd": abs(fill - stop) * qty,
             "entry_fee": entry_fee,
+            "funding": 0.0,   # funding paid so far (negative = received)
         }
         return True
 
@@ -142,18 +158,22 @@ def run(
             if (bar["open"] - stop) * d <= 0:
                 close(bar["open"], bar["ts"], "stop_gap")
             elif (bar["low"] if d == 1 else bar["high"]) * d <= stop * d:
-                close(stop, bar["ts"], "stop")
+                close(stop, bar["ts"], "stop", True)
             elif target is not None and (bar["high"] if d == 1 else bar["low"]) * d >= target * d:
-                close(target, bar["ts"], "target")
+                close(target, bar["ts"], "target", True)
 
         # 2b. the time limit, at the close, once the stop and target had their chance
         if pos and limit_bars and i - pos["bar"] + 1 >= limit_bars:
-            close(bar["close"], bar["ts"], "time_limit")
+            close(bar["close"], bar["ts"], "time_limit", True)
 
-        # 3. mark to market
+        # 3. mark to market; a trade still open here was held through this whole bar
         unreal = 0.0
         if pos:
             d = 1 if pos["side"] == "long" else -1
+            if fund_rate:
+                owed = d * pos["qty"] * pos["entry"] * fund_rate
+                equity -= owed
+                pos["funding"] += owed
             unreal = (bar["close"] - pos["entry"]) * pos["qty"] * d
         curve.append(equity + unreal)
 
@@ -180,7 +200,8 @@ def run(
         "warmup_bars": first,
         "from_ts": traded[0]["ts"],
         "to_ts": candles[-1]["ts"],
-        "costs": {"fee_bps": fee_bps, "slippage_bps": slippage_bps},
+        "costs": {"fee_bps": fee_bps, "slippage_bps": slippage_bps, "funding_bps": funding_bps},
+        "funding_usd": round(sum(t["funding_usd"] for t in trades), 2),
         "exits": rules,
         "skipped_entries": skipped,
         "all": _metrics(trades, curve, starting_equity, bars_per_year),
@@ -263,6 +284,7 @@ def run_universe(
     fee_bps: float = 0.0,
     slippage_bps: float = 0.0,
     oos_fraction: float = 0.3,
+    funding_bps: float = 0.0,
 ) -> Dict:
     """Backtest a universe strategy: weights in, orders out, one book across all symbols."""
     if not strategy.is_universe:
@@ -275,6 +297,7 @@ def run_universe(
     longest = max(len(c) for c in candles_by_symbol.values())
     fee = fee_bps / 10_000
     slip = slippage_bps / 10_000
+    fund_rate = funding_bps / 10_000 * timeframe_ms(strategy.timeframe) / FUNDING_PERIOD_MS
     #: No-trade band, in weight terms. A leg is only touched once it is this far from its
     #: target, because fees alone move the equity/price ratio every bar and chasing that
     #: exactly would re-trade the whole book forever for nothing.
@@ -303,7 +326,7 @@ def run_universe(
         cash -= delta * fill + fee_paid
         h = held.get(sym)
         if h is None or h["qty"] == 0:
-            held[sym] = {"qty": delta, "entry": fill, "ts": ts}
+            held[sym] = {"qty": delta, "entry": fill, "ts": ts, "funding": 0.0}
             return
         if (h["qty"] > 0) == (delta > 0):          # adding to the same side
             total = h["qty"] + delta
@@ -312,12 +335,15 @@ def run_universe(
             return
         closed = min(abs(delta), abs(h["qty"]))     # reducing, closing or flipping
         side = 1 if h["qty"] > 0 else -1
-        pnl = (fill - h["entry"]) * closed * side - closed * fill * fee - closed * h["entry"] * fee
+        share = closed / abs(h["qty"])
+        owed = h["funding"] * share
+        pnl = (fill - h["entry"]) * closed * side - closed * fill * fee - closed * h["entry"] * fee - owed
         trades.append({
             "symbol": sym, "side": "long" if side > 0 else "short",
             "entry_ts": h["ts"], "exit_ts": ts,
             "entry": round(h["entry"], 8), "exit": round(fill, 8), "qty": closed,
             "pnl": pnl,
+            "funding_usd": owed,
             # ponytail: legs carry no stop yet, so R per trade is undefined. Phase 1 adds
             # per-name stops and this becomes pnl / risk_usd like the single-symbol engine.
             "r": 0.0,
@@ -327,8 +353,10 @@ def run_universe(
         if abs(left) < 1e-12:
             del held[sym]
         else:
-            held[sym] = {"qty": left, "entry": fill if (left > 0) != (h["qty"] > 0) else h["entry"],
-                         "ts": ts if (left > 0) != (h["qty"] > 0) else h["ts"]}
+            flipped = (left > 0) != (h["qty"] > 0)
+            held[sym] = {"qty": left, "entry": fill if flipped else h["entry"],
+                         "ts": ts if flipped else h["ts"],
+                         "funding": 0.0 if flipped else h["funding"] - owed}
 
     lookback = max(strategy.lookback, 50)
     for i, ts in enumerate(stamps):
@@ -345,7 +373,14 @@ def run_universe(
                 trade_leg(sym, target_w * eq / px - qty, px, ts, "rebalance")
             pending = None
 
-        # 2. mark the whole book to market
+        # 2. every leg held through this bar pays (or earns) its share of funding
+        if fund_rate:
+            for h in held.values():
+                owed = h["qty"] * h["entry"] * fund_rate
+                cash -= owed
+                h["funding"] += owed
+
+        # 2b. mark the whole book to market
         curve.append(equity_at(ts, "close"))
 
         # 3. ask for new targets at this bar's close
@@ -373,7 +408,8 @@ def run_universe(
         "bars_dropped": longest - len(stamps),
         "from_ts": stamps[0],
         "to_ts": stamps[-1],
-        "costs": {"fee_bps": fee_bps, "slippage_bps": slippage_bps},
+        "costs": {"fee_bps": fee_bps, "slippage_bps": slippage_bps, "funding_bps": funding_bps},
+        "funding_usd": round(sum(t["funding_usd"] for t in trades), 2),
         "skipped_entries": 0,
         "all": _metrics(trades, curve, starting_equity, bars_per_year),
         # Split on the EXIT, not the entry: a rebalanced leg keeps its original entry
@@ -433,3 +469,15 @@ def _metrics(trades: List[dict], curve: List[float], start: float, bars_per_year
         }
     )
     return out
+
+
+def funding_note(res: Dict, starting_equity: float = 10_000.0) -> Optional[str]:
+    """One plain sentence when funding moved the return by more than a tenth of it, else None."""
+    paid = res.get("funding_usd") or 0.0
+    ret = res["all"]["return_pct"]
+    pct = paid / starting_equity * 100
+    if not paid or abs(pct) <= abs(ret) / 10:
+        return None
+    word = "cost" if paid > 0 else "added"
+    return (f"Funding {word} {abs(round(pct, 2))}% of starting equity "
+            f"(${abs(paid):.2f}), against a net return of {ret}%.")

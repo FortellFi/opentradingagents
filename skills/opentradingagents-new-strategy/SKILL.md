@@ -163,6 +163,8 @@ opentradingagents backtest my-strategy --symbol BTCUSDT --trades         # does 
 opentradingagents backtest my-strategy --symbol BTCUSDT --fee-bps 10 --slippage-bps 5   # with costs
 ```
 
+For a strategy that holds for days on a perpetual market, add `--funding-bps PER_8H` (positive means longs pay shorts, pro-rated by bar duration); leave it at 0 for spot, since the backtester does not know the instrument type.
+
 Read the result and check each of these. Every one is a real bug that passes `validate`:
 
 | What you see | What it usually means |
