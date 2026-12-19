@@ -377,6 +377,20 @@ def _finish_backtest(args, s, res, cfg, source, trials_source, variance_source,
             **(record_extra or {}),
         )
         res["run"] = run["n"]
+        # Record the backtest as an agent action too, so the dashboard's Agents feed can show it
+        # with the acting agent's attribution. No keys, secrets, account or wallet ids: only the
+        # strategy, market and the numbers.
+        _m = res.get("all") or {}
+        _oos = res.get("out_of_sample") or {}
+        _costs = res.get("costs") or {}
+        state.journal("backtest", **state.agent_tags(), strategy=s.name,
+                      symbol=res.get("symbol"), symbols=res.get("symbols"),
+                      timeframe=s.timeframe, data_source=source, bars=res.get("bars"),
+                      fee_bps=_costs.get("fee_bps"), slippage_bps=_costs.get("slippage_bps"),
+                      verdict=res.get("verdict"),
+                      return_pct=_m.get("return_pct"), max_drawdown_pct=_m.get("max_drawdown_pct"),
+                      oos_return_pct=_oos.get("return_pct"), oos_trades=_oos.get("trades"),
+                      run=run["n"])
     # How many distinct variants (params + code version + market/timeframe) have been tried,
     # and -- on a pass that was the best of many -- a plain caution that it is weaker evidence.
     # Computed even with --no-record, from the history plus this run, so the warning still

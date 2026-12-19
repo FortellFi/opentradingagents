@@ -17,6 +17,7 @@ import re
 import queue
 import socket
 import secrets as pysecrets
+import hashlib
 import threading
 import time
 import traceback
@@ -26,9 +27,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from . import (backtest, data, deployments, effective_bets as effbets, exits, floor_odds,
-               library, live_accounts, paper, review, risk, signals, spec, state, strategy_page,
-               trader, variants)
+from . import (backtest, data, deployments, desk_stats, effective_bets as effbets, exits,
+               floor_odds, library, live_accounts, paper, review, risk, signals, spec, state,
+               strategy_page, trader, variants)
 from .providers import hyperliquid
 from .wsclient import WebSocket
 
@@ -561,6 +562,36 @@ def strategy_side(item: Dict) -> Optional[str]:
     return (item.get("open_trade") or {}).get("side")
 
 
+_UI_FP: Dict[str, object] = {"at": 0.0, "fp": ""}
+
+
+def _compute_ui_fingerprint(base: Path) -> str:
+    """Hash the names, mtimes and sizes of the UI files under ``base``: the static assets, the page and
+    the Python modules. No file is read, so it is cheap."""
+    files = sorted(base.glob("static/*")) + [base / "dashboard.html"] + sorted(base.glob("*.py"))
+    parts = []
+    for f in files:
+        try:
+            st = f.stat()
+        except OSError:
+            continue
+        if f.is_file():
+            parts.append(f"{f.name}:{st.st_mtime_ns}:{st.st_size}")
+    return hashlib.sha1("|".join(parts).encode()).hexdigest()[:16]
+
+
+def ui_fingerprint() -> str:
+    """The current UI build fingerprint, cached for a few seconds so polling is not a stat storm. When
+    a deploy changes any UI file the fingerprint changes, which is how the page knows to offer a
+    refresh."""
+    now = time.time()
+    if _UI_FP["fp"] and now - float(_UI_FP["at"]) < 3.0:
+        return str(_UI_FP["fp"])
+    fp = _compute_ui_fingerprint(Path(__file__).resolve().parent)
+    _UI_FP["at"], _UI_FP["fp"] = now, fp
+    return fp
+
+
 class Live:
     def __init__(self, cfg: Dict):
         self.cfg = cfg
@@ -620,7 +651,9 @@ class Live:
                                "connections": a.get("trades") or entry_trades(a)})
             ws = dict(self.ws)
         ws["phoenix_rpm"] = round(data.phoenix.requests_per_minute(), 1)
-        return {"server_time": int(time.time()), "ws": ws, "active": active,
+        from . import __version__
+        return {"server_time": int(time.time()), "ws": ws, "active": active, "version": __version__,
+                "ui_build": ui_fingerprint(),
                 "deployments": deployments.summary(),
                 "signal_log": signal_log(), "trading": self.trading_snapshot()}
 
@@ -800,6 +833,14 @@ class Live:
         summ["effective_bets"] = self._bets   # warmed by reconcile_loop; never fetched here
         # Read-only, non-blocking: whatever the background thread last computed, or None.
         summ["floor_odds"] = self._floor_odds
+        # The agent's own actions (builds, backtests, deployments) are written to the STATE journal, not
+        # the trade journal -- the trade journal must stay trades only, because the risk gate counts
+        # today's closes and this hour's opens from its last rows. Merge those agent actions in here,
+        # newest first, so the Agents feed shows every one with its own fields.
+        extra = [e for e in state.read_journal() if e.get("event") == "deployment" or e.get("source")]
+        if extra:
+            summ["journal"] = sorted((summ.get("journal") or []) + extra,
+                                     key=lambda e: e.get("at") or 0, reverse=True)[:500]
         return summ
 
     def _refresh_bets(self) -> None:
@@ -1281,6 +1322,11 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json(404, {"error": str(e)})
         elif u.path == "/api/profile":
             self._json(200, state.onboarding())
+        elif u.path == "/api/desk/scorecards":
+            # Read-only: per-strategy realised P&L / win% and the account equity series,
+            # aggregated from the closed trades the journal already records. Nothing here
+            # opens, closes or changes a trade.
+            self._json(200, desk_stats.scorecards(trader.journal(1_000_000)))
         elif u.path == "/api/paper":
             self._json(200, {"paper": paper.tracks(self.live.cfg)})
         elif u.path == "/api/paper/detail":

@@ -655,6 +655,45 @@ def journal(event: str, **fields: Any) -> dict:
     return entry
 
 
+# ----------------------------------------------------------- agent attribution
+
+def agent_source() -> str:
+    """Which agent is driving the CLI, for the journal's ``source``. Any agent that can run commands on
+    this computer can drive the desk, so an explicit OPENTRADINGAGENTS_AGENT always wins. Otherwise we
+    detect the host only from env markers we can confirm: CLAUDECODE=1 means Claude Code. An agent whose
+    marker we cannot confirm is left out of detection rather than guessed, so unknown hosts read
+    "agent". (The legacy journal value "claude" is mapped to "claude-code" only when displaying.)"""
+    explicit = (os.environ.get("OPENTRADINGAGENTS_AGENT") or "").strip()
+    if explicit:
+        return explicit
+    if (os.environ.get("CLAUDECODE") or "").strip() == "1":
+        return "claude-code"
+    return "agent"
+
+
+def agent_model() -> str:
+    """The model the agent is running on, for the journal's optional ``model``. OPENTRADINGAGENTS_MODEL
+    wins. As a fallback, Claude Code's host may export the model name in ANTHROPIC_MODEL; we read only
+    that, never anything key-shaped. Empty when nothing reports a model, so the dashboard shows it only
+    when the agent reports it. Only ever a model name, never a key."""
+    explicit = (os.environ.get("OPENTRADINGAGENTS_MODEL") or "").strip()
+    if explicit:
+        return explicit
+    if agent_source() == "claude-code":
+        return (os.environ.get("ANTHROPIC_MODEL") or "").strip()
+    return ""
+
+
+def agent_tags() -> dict:
+    """The agent attribution to stamp on a journalled action: always ``source``, plus ``model`` when
+    the agent reports one. A convenience so call sites stay a single ``**state.agent_tags()``."""
+    tags = {"source": agent_source()}
+    model = agent_model()
+    if model:
+        tags["model"] = model
+    return tags
+
+
 # ---------------------------------------------------------------- runs
 
 RUNS = "runs.jsonl"
