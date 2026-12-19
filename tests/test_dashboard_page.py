@@ -384,6 +384,18 @@ def test_account_headline_stats_never_collide():
     assert cq, "the account stats row must drop to 2x2 via an @container query when the card is narrow"
 
 
+def test_profile_page_renders_on_the_upstream_backend(api):
+    """The Your profile page reads /api/profile, which the upstream dashboard serves from
+    state.onboarding(). The page renders on the upstream backend (this is NOT a missing endpoint):
+    the response carries the onboarding shape the page needs, the interview questions, the saved
+    answers and the still-missing list, so the page shows the interview and never a 'not found'."""
+    status, body = api("/api/profile")
+    assert status == 200
+    assert isinstance(body, dict)
+    assert isinstance(body.get("questions"), list) and body["questions"]   # the interview renders
+    assert "answers" in body and "missing" in body                         # saved + still-missing
+
+
 def test_positions_card_has_no_venue_dropdown_of_its_own():
     """Item 2 (corrected): the Open positions card and modal no longer carry their own venue tabs or
     a "+N" dropdown. The single global venue selector is the only one; the positions follow it."""

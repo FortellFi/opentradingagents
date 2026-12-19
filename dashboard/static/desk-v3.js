@@ -754,10 +754,15 @@ function equityPanel(h, pos, paper){
    position (with its count), and a row per position sorted nearest its stop first. Each row
    shows the market and side, the strategy, live P&L, how close it is to its stop and the
    dollars at risk; entry, stop, target and age are on hover. Real data only. */
-/* A connection name to the venue (brand) label it belongs to, for tables and labels. */
+/* A connection name to the venue (brand) label it belongs to, for tables and labels. Routes through
+   venueLabel() so the name is title-cased the same way everywhere (the chart legend, the hero header,
+   the venue selector and these tables), never a raw lowercase exchange like "binance" next to
+   "Fortell". When no connection is found, the bare name is title-cased the same way. */
 function venueTabName(v){
-  const c = conns().find(x => x.name === v), ven = c && venueOf(c);
-  return (ven && ven.brandName) || (c ? exName(c) : "") || v;
+  const c = conns().find(x => x.name === v);
+  if (c) return venueLabel(c);
+  const raw = String(v || "");
+  return /[A-Z]/.test(raw) ? raw : raw.replace(/\b\w/g, m => m.toUpperCase());
 }
 function positionsPanel(pos){
   // the positions follow the global venue selector; this card has no venue selector of its own
