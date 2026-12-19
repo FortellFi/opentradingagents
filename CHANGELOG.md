@@ -21,6 +21,18 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   agent with shell access could still edit the config file by hand.
 ### Added
 - `backtest --funding-bps PER_8H`: perpetual funding as a backtest cost, charged on position notional and pro-rated by bar duration (positive means longs pay shorts). Off by default. Reported in `costs`, per trade and as `funding_usd`, with a line in `says` when it moves the return by more than a tenth.
+### Added
+- Deflated Sharpe Ratio on every backtest (`dashboard/deflated.py`, pure standard library):
+  `deflated_sharpe` (0 to 1) and `trials` report the chance the edge is real once the number
+  of ideas tried is accounted for, following Bailey and Lopez de Prado (2014). It is computed
+  on the same per-bar returns as the Sharpe. Report only by default; an opt-in rule
+  `deflated_sharpe_min` lets a user make it gate the verdict.
+- `opentradingagents backtest --trials N` sets how many ideas were tried (default: the
+  distinct strategies with a recorded backtest). The across-trials Sharpe variance is read
+  from the recorded runs when available, else a documented fallback.
+- `opentradingagents backtest --holdout PCT` carves the last PCT of bars off first as an
+  untouched final slice, reported separately under `holdout`; the usual in/out-of-sample
+  split runs on the rest. Default off, so existing results are unchanged.
 
 ## [0.2.0] - 2026-12-16
 
