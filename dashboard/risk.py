@@ -3,6 +3,7 @@
 ``check`` returns a list of human-readable violations (empty = allowed).
 Closing a position is never blocked.
 """
+import math
 import time
 from typing import Dict, List, Optional
 
@@ -98,11 +99,26 @@ def recommend_limits(summary: Optional[Dict]) -> Dict:
 EXPOSURE_LIMITS = ("max_open_risk_usd", "max_same_side_positions")
 
 
-def validate_limit(key: str, value):
-    """Check a value for one of ``EXPOSURE_LIMITS`` before it is written; returns it, cleaned.
+#: How much worse than planned a stop may fill, in percent of the risk to it. A stop becomes a
+#: market order once touched, so in a fast move it fills past its price: a trade planned to lose
+#: $1.00 can lose $1.18. The room check counts every stop this much worse. 0 switches it off.
+STOP_OVERSHOOT_PCT = 20.0
 
-    None switches the limit off. Anything else must be a positive number (a whole number of
-    positions for ``max_same_side_positions``). Raises ValueError with a plain sentence."""
+
+def validate_limit(key: str, value):
+    """Check a value for one of ``EXPOSURE_LIMITS`` (or ``stop_overshoot_pct``) before it is
+    written; returns it, cleaned.
+
+    None switches an exposure limit off. Anything else must be a positive number (a whole number
+    of positions for ``max_same_side_positions``). ``stop_overshoot_pct`` is always on: a percent,
+    0 or more, where 0 switches the allowance off. Raises ValueError with a plain sentence."""
+    if key == "stop_overshoot_pct":
+        ok = (isinstance(value, (int, float)) and not isinstance(value, bool)
+              and math.isfinite(value) and value >= 0)
+        if not ok:
+            raise ValueError(f"stop_overshoot_pct must be a percent, 0 or more (0 switches the "
+                             f"allowance off, {STOP_OVERSHOOT_PCT:g} is the default; got {value!r})")
+        return float(value)
     if key not in EXPOSURE_LIMITS or value is None:
         return value
     whole = key == "max_same_side_positions"
@@ -176,6 +192,92 @@ def _exposure_checks(order: Dict, ctx: Dict, lim: Dict) -> List[str]:
     return v
 
 
+def loss_room(ctx: Dict, lim: Dict, overshoot_pct: Optional[float]) -> Dict:
+    """The room left before a floor on the connection being traded, and how much of it the
+    trades already open there would use if their stops were hit. The always-on gate in
+    ``check`` and the status output both read these numbers, so they cannot disagree.
+
+    Two floors can apply, and the nearer one binds:
+
+    * yours: ``max_total_loss_usd`` minus what this connection has lost since it was added
+      (known only when both are known);
+    * the exchange's: ``venue_loss_room``, what it still allows before it closes the account.
+
+    Open risk is this connection's open positions only, because both floors are per account.
+    Every stop, open or new, counts ``overshoot_pct`` worse than planned (None = the allowance
+    is unknown, so nothing that uses it is worked out). Returns::
+
+        {"open_risk_usd", "open_risk_unmeasured": [symbol], "stop_overshoot_pct",
+         "open_risk_with_allowance_usd", "room_to_floor_usd", "room_to_venue_usd",
+         "room_usd", "room_binds": "floor" | "venue" | None,
+         "new_risk_allowed_usd"}   # the most one more entry may risk to its stop now
+    """
+    if "account_open_risk_usd" in ctx:
+        open_risk = float(ctx.get("account_open_risk_usd") or 0.0)
+        unmeasured = list(ctx.get("account_open_risk_unmeasured") or [])
+    else:  # no per-connection figures: count everything open, which can only be stricter
+        open_risk = float(ctx.get("open_risk_usd") or 0.0)
+        unmeasured = list(ctx.get("open_risk_unmeasured") or [])
+    floor, lost = lim.get("max_total_loss_usd"), ctx.get("account_loss")
+    to_floor = abs(float(floor)) - float(lost) if floor is not None and lost is not None else None
+    venue = ctx.get("venue_loss_room")
+    to_venue = float(venue) if venue is not None else None
+    known = [(r, w) for r, w in ((to_floor, "floor"), (to_venue, "venue")) if r is not None]
+    room, binds = min(known, key=lambda x: x[0]) if known else (None, None)
+    f = None if overshoot_pct is None else 1 + overshoot_pct / 100
+    with_allowance = None if f is None or unmeasured else open_risk * f
+    allowed = None
+    if room is not None and with_allowance is not None:
+        allowed = max(0.0, room / f - open_risk)
+    rnd = lambda x: None if x is None else round(x, 2)  # noqa: E731
+    return {"open_risk_usd": round(open_risk, 2), "open_risk_unmeasured": unmeasured,
+            "stop_overshoot_pct": overshoot_pct, "open_risk_with_allowance_usd": rnd(with_allowance),
+            "room_to_floor_usd": rnd(to_floor), "room_to_venue_usd": rnd(to_venue),
+            "room_usd": rnd(room), "room_binds": binds, "new_risk_allowed_usd": rnd(allowed)}
+
+
+def _room_checks(order: Dict, ctx: Dict, lim: Dict) -> List[str]:
+    """Always on, no setting needed: refuse an entry when what is open on this connection plus
+    this entry, every stop counted ``stop_overshoot_pct`` worse, could lose more than the room
+    left before the nearer floor (yours or the exchange's). Each order alone is checked by the
+    floor and exchange rules in ``check``; this one adds what is already open.
+
+    Fails closed: an open position whose risk cannot be measured, or a bad overshoot value,
+    refuses the entry. With no floor known (none set, or the loss so far unreadable) and no
+    exchange room, there is nothing to measure against and this adds nothing."""
+    try:
+        over = validate_limit("stop_overshoot_pct", lim.get("stop_overshoot_pct", STOP_OVERSHOOT_PCT))
+    except ValueError as e:
+        return [f"{e}: fix it before trading"]
+    r = loss_room(ctx, lim, over)
+    if r["room_usd"] is None:
+        return []
+    where = "before your floor" if r["room_binds"] == "floor" else "before the exchange closes this account"
+    if r["open_risk_unmeasured"]:
+        if lim.get("max_open_risk_usd") is not None and ctx.get("open_risk_unmeasured"):
+            return []  # the max open risk check has refused this entry for the same reason
+        return [f"the open risk of {', '.join(r['open_risk_unmeasured'])} cannot be measured (no stop), "
+                f"so the room left {where} cannot be checked"]
+    floor, lost, venue = lim.get("max_total_loss_usd"), ctx.get("account_loss"), ctx.get("venue_loss_room")
+    new = float(order.get("risk_usd") or 0.0)
+    if floor is not None and lost is not None and lost >= abs(floor):
+        return []  # refused above: the floor is reached
+    if venue is not None and new > venue:
+        return []  # refused above: this trade alone risks more than the exchange allows
+    open_risk, room, f = r["open_risk_usd"], r["room_usd"], 1 + over / 100
+    need = (open_risk + new) * f
+    if need <= room + 1e-9:
+        return []
+    said = (f"open trades could lose ${open_risk:,.2f} at their stops and this one ${new:,.2f} more"
+            if open_risk > 0 else f"this trade could lose ${new:,.2f} at its stop")
+    if over > 0:
+        said += f"; with a {over:g}% allowance for stops filling late that is ${need:,.2f}"
+    elif open_risk > 0:
+        said += f", ${need:,.2f} in all"
+    left = f"only ${room:,.2f} is left" if room > 0 else "nothing is left"
+    return [f"{said}, but {left} {where}"]
+
+
 def check(order: Dict, ctx: Dict, cfg: Dict) -> List[str]:
     """order: {"symbol","side","qty","price","stop","risk_usd"}
     ctx: {"kill": bool, "open_positions": int, "pnl_today": float, "orders_last_hour": int,
@@ -183,7 +285,9 @@ def check(order: Dict, ctx: Dict, cfg: Dict) -> List[str]:
           "venue_loss_room": float | None,  # what the exchange itself will close the account at
           "open_risk_usd": float,           # every open position's loss if its stop is hit
           "open_risk_unmeasured": [symbol], # open positions with no stop to measure
-          "open_sides": {"long": int, "short": int}}
+          "open_sides": {"long": int, "short": int},
+          "account_open_risk_usd": float,   # the same two, this connection's positions only
+          "account_open_risk_unmeasured": [symbol]}
     """
     lim = cfg["limits"]
     v: List[str] = []
@@ -226,6 +330,7 @@ def check(order: Dict, ctx: Dict, cfg: Dict) -> List[str]:
     if ctx.get("orders_last_hour", 0) >= lim["max_orders_per_hour"]:
         v.append(f"you reached your max of {lim['max_orders_per_hour']} orders per hour")
     v.extend(_exposure_checks(order, ctx, lim))
+    v.extend(_room_checks(order, ctx, lim))
     return v
 
 
