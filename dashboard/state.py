@@ -36,6 +36,10 @@ DEFAULT_CONFIG = {
         "max_open_risk_usd": None,
         # The most positions open on one side (long or short) at once, across all connections:
         "max_same_side_positions": None,
+        # Always on: an entry is refused when the stops open on its connection plus its own
+        # could lose more than the room left before your floor or the exchange's. Stops fill
+        # past their price in fast moves, so each counts this many percent worse. 0 = no allowance.
+        "stop_overshoot_pct": 20.0,
     },
     # Pass rules: what a backtest must clear before an idea is worth forward-testing. The
     # user moves these and watches strategies qualify or stop qualifying, which is how
