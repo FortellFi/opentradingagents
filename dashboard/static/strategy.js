@@ -4,12 +4,12 @@
  *  an error page. Everything here is read from /api/strategy, which reads local files only;
  *  "where it runs" reuses the paper and deployment data the Desk already loaded and the live
  *  state the page already holds, so this page never calls a venue either. */
-import {$, DASH, esc, isNum, pct1, setHTML} from "./util.js";
+import {$, DASH, esc, friendlyError, isNum, pct1, setHTML} from "./util.js";
 import {getJSON} from "./app.js";
 import {SCHEM_LABELS, artSections, inline, mdHTML, schematic, schematicKey, sectionChips, sectionTakeaway} from "./library.js";
 import {BT_STATS, D, PRACTICE_USD, deskLoad, statStrip} from "./desk.js";
-import {S, ago, fmtDay, fmtUsdS} from "./state.js";
-import {accountLabel, conns, liveStateWord, positions, stakesTag} from "./trading.js";
+import {ago, fmtDay, fmtUsdS} from "./state.js";
+import {accountLabel, conns, positions, stakesTag} from "./trading.js";
 
 /* What page is open and what the server said about it. The symbol, when the route carries
    one, highlights that market in "Where it runs" and nothing else. */
@@ -84,7 +84,7 @@ function hero(it){
       <h1>${esc(it.name)}</h1>
       ${it.description ? `<p class="llead">${esc(it.description)}</p>` : ""}
       ${tiles ? `<div class="statrow">${tiles}</div>` : ""}
-      ${it.built ? "" : `<p class="dnote">An idea with no signal.py yet - ask Claude to write it.</p>`}
+      ${it.built ? "" : `<p class="dnote">An idea with no signal.py yet - ask your agent to write it.</p>`}
     </div></section>`;
 }
 function statTile(label, value){
@@ -142,9 +142,7 @@ function liveLine(name, sym, l){
   const mode = l.approval || "off";
   const word = mode === "off" ? "Off" : mode === "ask" ? "Ask" : "Auto";
   const pos = positions().find(p => p.connection === l.venue && p.symbol === sym && p.strategy === name);
-  const row = ((S.data && S.data.active) || []).find(x => x.strategy === name && x.symbol === sym);
-  const state = mode === "off" ? (pos ? `In a trade · ${esc(pos.side)}` : "not opening new trades")
-    : liveStateWord(name, sym, l.venue, row && row.open_trade && row.open_trade.side, pos, "watching for a signal");
+  const state = pos ? `In a trade · ${esc(pos.side)}` : word === "Off" ? "not opening new trades" : "watching for a signal";
   const tag = c ? stakesTag(c) : {word: "Real money", cls: "t-real"};
   const label = c ? esc(accountLabel(c)) : esc(l.venue || "");
   return `<a class="wline live stratlink" href="#desk/3" title="Open step 4 · Live">
@@ -169,7 +167,7 @@ function backtestCard(it){
       <p class="dnote" style="margin-top:12px"><a class="dbtn" style="padding:2px 8px"
         href="#desk/1/bt/${encodeURIComponent(it.name)}/${run.n}">See the full backtest →</a></p></div>`
     : `<div class="dempty">No backtest saved in the dashboard yet.<br>
-        <span class="dnote">Ask Claude to backtest it, and its numbers appear here with a link to the run.</span></div>`;
+        <span class="dnote">Ask your agent to backtest it, and its numbers appear here with a link to the run.</span></div>`;
   const bj = it.backtest_json;
   let kept = "";
   if (bj && bj.metrics){
@@ -243,7 +241,6 @@ function settingsAsChips(it){
   if (isNum(r.risk_per_trade_pct)) chips.push(`<span class="icchip">risk ${esc(String(r.risk_per_trade_pct))}% a trade</span>`);
   if (isNum(r.max_leverage)) chips.push(`<span class="icchip">max leverage ${esc(String(r.max_leverage))}x</span>`);
   if (r.allow_short === false) chips.push(`<span class="icchip">long only</span>`);
-  for (const x of it.exits || []) chips.push(`<span class="icchip">${esc(x)}</span>`);
   return chips.join("");
 }
 
@@ -259,9 +256,11 @@ function activityLine(e){
     const why = e.reason ? ` (${esc(ACT_REASON[e.reason] || e.reason)})` : "";
     return `Closed a ${side}trade${sym}${pnl}${why}`;
   }
-  if (e.event === "rejected") return `An order${sym} was turned down by the limits${e.reason ? ` · ${esc(e.reason)}` : ""}`;
-  if (e.event === "failed") return `An order${sym} did not go through${e.error ? ` · ${esc(e.error)}` : ""}`;
-  if (e.event === "skipped") return `Skipped a signal${sym}${e.reason ? ` · ${esc(e.reason)}` : ""}`;
+  // venue reasons are shown as one plain sentence, the raw text behind a hover, never raw JSON
+  const fe = raw => raw ? ` · <span class="jar" title="${esc(String(raw))}">${esc(friendlyError(raw))}</span>` : "";
+  if (e.event === "rejected") return `An order${sym} was turned down by the limits${fe(e.reason)}`;
+  if (e.event === "failed") return `An order${sym} did not go through${fe(e.error)}`;
+  if (e.event === "skipped") return `Skipped a signal${sym}${fe(e.reason)}`;
   if (e.event === "stop_moved") return `Moved the stop${sym}${isNum(e.stop_to) ? ` to ${esc(String(e.stop_to))}` : ""} (trailing stop)`;
   return `${esc(String(e.event || "").replace(/_/g, " "))}${sym}`;
 }
@@ -289,11 +288,10 @@ function forAgents(it){
     ["Price source", esc(it.source || DASH) + (it.data_pinned ? " (pinned in strategy.md)" : "")],
     ["Params", params],
     ["Risk", `<code>${esc(`risk_per_trade_pct ${risk.risk_per_trade_pct} · max_leverage ${risk.max_leverage} · allow_short ${risk.allow_short}`)}</code>`],
-    ["Exits", (it.exits || []).length ? esc(it.exits.join("; ")) : "its own stop, target and exit signal only"],
     ["Signal", `<code>${esc(it.signal_path || "")}</code>${it.built ? "" : " <span class=\"dnote\">(not written yet)</span>"}`],
   ];
   return `<details class="dcard agents"><summary><span class="eyebrow">For agents</span>
-      <span class="dnote">The full strategy.md Claude reads, its settings, and where its code lives.</span></summary>
+      <span class="dnote">The full strategy.md your agent reads, its settings, and where its code lives.</span></summary>
     <div class="dbody">
       <dl class="kv">${kv.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join("")}</dl>
       ${it.article ? `<div class="art">${mdHTML(it.article)}</div>` : `<p class="dnote">No prose in strategy.md.</p>`}
