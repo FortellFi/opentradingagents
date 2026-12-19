@@ -10,6 +10,21 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 
 ## [Unreleased]
 
+### Added
+- Two optional hard limits on what is open as a whole: `max_open_risk_usd` (the most lost if
+  every open stop hits, the new entry included) and `max_same_side_positions` (the most
+  positions long, or short, at once). Both are off until the user sets them; exits are never
+  blocked.
+- An always-on check of the room left before a floor, with no setting needed: an entry is
+  refused when the stops already open on its connection plus its own could lose more than the
+  room left before the nearer floor (your `max_total_loss_usd` minus what is lost so far, or
+  what the exchange still allows). Stops fill past their price in fast moves, so every stop,
+  open or new, counts `stop_overshoot_pct` worse (default 20; 0 switches the allowance off).
+  An open position with no stop to measure refuses new entries. Exits are never blocked.
+- `opentradingagents trading` shows, per connection under `floors`, the open risk to the
+  stops, the room to your floor and to the exchange's, and the most one more entry may risk
+  (`new_risk_allowed_usd`).
+
 ## [0.2.0] - 2026-12-16
 
 ### Added

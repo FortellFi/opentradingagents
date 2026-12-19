@@ -223,7 +223,12 @@ class Trader:
         day = risk.utc_day_start()
         rows = journal(2000)
         acct = self.account_state(connection) if connection else {}
-        return {"kill": self.kill_on(), "open_positions": len(self.positions()),
+        held = list(self.positions().values())
+        # the floors are per account, so the room check counts this connection's stops only
+        mine = risk.exposure([p for p in held if p.get("connection") == connection])
+        return {"kill": self.kill_on(), "open_positions": len(held), **risk.exposure(held),
+                "account_open_risk_usd": mine["open_risk_usd"],
+                "account_open_risk_unmeasured": mine["open_risk_unmeasured"],
                 "account_loss": acct.get("account_loss"), "venue_loss_room": acct.get("venue_loss_room"),
                 "pnl_today": sum(r.get("pnl") or 0 for r in rows if r["event"] == "closed" and r["at"] >= day),
                 "orders_last_hour": sum(1 for r in rows if r["event"] == "opened" and r["at"] >= time.time() - 3600)}
@@ -714,11 +719,23 @@ class Trader:
         return {"ok": True, "connection": connection, "baseline_equity": conns[connection]["baseline_equity"]}
 
     def floors(self) -> Dict:
-        """Per connection: what it has lost since it was added, your floor, and the venue's."""
+        """Per connection: what it has lost since it was added, your floor, and the venue's,
+        plus what its open stops could lose and the room left (``risk.loss_room``): the same
+        numbers the entry check uses, so an agent can see why an entry would be refused."""
         out = {}
+        lim = self.cfg["limits"]
+        try:
+            over = risk.validate_limit("stop_overshoot_pct", lim.get("stop_overshoot_pct", risk.STOP_OVERSHOOT_PCT))
+        except ValueError:
+            over = None  # the entry check refuses and says why; here the allowance is unknown
+        held = list(self.positions().values())
         for name in self.connections():
             st = self.account_state(name)
-            out[name] = {**st, "max_total_loss_usd": self.cfg["limits"].get("max_total_loss_usd")}
+            mine = risk.exposure([p for p in held if p.get("connection") == name])
+            ctx = {**st, "account_open_risk_usd": mine["open_risk_usd"],
+                   "account_open_risk_unmeasured": mine["open_risk_unmeasured"]}
+            out[name] = {**st, "max_total_loss_usd": lim.get("max_total_loss_usd"),
+                         **risk.loss_room(ctx, lim, over)}
         return out
 
     def summary(self) -> Dict:
@@ -728,5 +745,7 @@ class Trader:
                 "positions": list(self.positions().values()), "approvals": self.approvals(),
                 "journal": journal(200),
                 "limits": dict(self.cfg["limits"]), "limits_are_default": state.limits_are_default(),
+                # what the open-risk and same-side limits measure, so a status read shows the room left
+                "exposure": risk.exposure(self.positions().values()),
                 "execution": {k: self.cfg["execution"].get(k) for k in
                               ("max_slippage_pct", "max_adverse_drift", "max_favourable_drift", "nofill_retries")}}

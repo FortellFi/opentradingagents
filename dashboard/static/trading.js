@@ -505,10 +505,16 @@ export function limitsHTML(){
   const tr = trading(), L = tr.limits || {}, X = tr.execution || {}, na = `<span class="mut">set in ~/.opentradingagents/config.yaml</span>`;
   const usd = v => isNum(v) ? fmtUsd(v, v % 1 ? 2 : 0) : na, num = v => isNum(v) ? String(v) : na;
   const syms = Array.isArray(L.allowed_symbols) ? (L.allowed_symbols.length ? esc(L.allowed_symbols.join(", ")) : "Any market") : na;
+  /* optional caps: null means off, and the open amount sits beside the cap so the room left reads at a glance */
+  const E = tr.exposure || {}, off = `<span class="mut">Off</span>`, sides = E.open_sides || {};
+  const openRisk = isNum(L.max_open_risk_usd) ? `${fmtUsd(L.max_open_risk_usd, L.max_open_risk_usd % 1 ? 2 : 0)}${isNum(E.open_risk_usd) ? ` <span class="mut">now ${fmtUsd(E.open_risk_usd)} open</span>` : ""}` : off;
+  const oneSide = isNum(L.max_same_side_positions) ? `${L.max_same_side_positions} per side <span class="mut">now ${sides.long || 0} long, ${sides.short || 0} short</span>` : off;
   const rows = [
     ["Max risk per trade", usd(L.max_risk_per_trade_usd), "The most a single trade may lose if its stop is hit. A strategy's own risk setting can be lower, never higher."],
     ["Max position size", usd(L.max_notional_usd), "The largest position value allowed, leverage included."],
     ["Max open positions", num(L.max_open_positions), "While this many positions are open, new entries are rejected."],
+    ["Max open risk", openRisk, "Lost if every open stop is hit, the new entry included. An entry that would go above it is rejected. Off until you choose a number."],
+    ["Max on one side", oneSide, "Most positions open long, or short, at once. Markets that move together act like one bet. Off until you choose a number."],
     ["Max daily loss", usd(L.max_daily_loss_usd), "Once today's losses reach this amount, no new orders are placed for the rest of the day."],
     ["Max orders per hour", num(L.max_orders_per_hour), "A brake in case a strategy starts firing far more often than it should."],
     ["Allowed symbols", syms, "Only these markets may be traded. An empty list means any market."],
