@@ -18,6 +18,7 @@ or the dashboard engine, so a review can never place, close or change anything.
 """
 import json
 import math
+import re
 import statistics
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -288,7 +289,11 @@ def _breakdown(trips: List[Trip], keyfn: Callable[[Trip], Optional[str]]) -> Lis
         if k is None:
             continue
         groups.setdefault(k, []).append(t)
+    # A bucket with no counted trades (for example a strategy that only has pnl-less,
+    # price-estimated closes, or is present only as a deployment) adds a noise row saying
+    # nothing. Leave it out.
     rows = [_bucket_stats(k, g) for k, g in groups.items()]
+    rows = [r for r in rows if r["n"] > 0]
     rows.sort(key=lambda r: (-r["n"], str(r["bucket"])))
     return rows
 
@@ -317,6 +322,37 @@ def _hold_key(t: Trip) -> Optional[str]:
         if h < bound:
             return label
     return _HOLD_BUCKETS[-1][1]
+
+
+#: Substrings that map a close's free-text ``reason`` to a close kind, for desks that wrote
+#: trades before the structured ``close_reason`` field existed. First match wins.
+_REASON_TEXT_KIND = (
+    ("trailing", "trailing_stop"),
+    ("stop-loss", "stop_loss"),
+    ("stop loss", "stop_loss"),
+    ("stop hit", "stop_loss"),
+    ("target", "take_profit"),
+    ("take profit", "take_profit"),
+    ("take-profit", "take_profit"),
+    ("reversed", "reversed"),
+    ("time limit", "time_limit"),
+    ("kill switch", "kill"),
+    ("exit signal", "signal_exit"),
+)
+
+
+def close_kind(trip: Trip) -> Optional[str]:
+    """One normalized close kind for a trade: the structured ``close_reason`` when present,
+    else mapped from the free-text ``reason`` (pre-#59 desks wrote only the text). ``None``
+    when neither is present or the text matches nothing known."""
+    if trip.close_reason:
+        return str(trip.close_reason)
+    if trip.reason:
+        low = str(trip.reason).lower()
+        for needle, kind in _REASON_TEXT_KIND:
+            if needle in low:
+                return kind
+    return None
 
 
 def _reason_key(t: Trip) -> Optional[str]:
@@ -392,7 +428,7 @@ def _finding_sentence(f: Dict[str, Any], overall_pct: int) -> str:
 
 def _overshoot(trips: List[Trip]) -> Dict[str, Any]:
     """For stop-outs, how the realised loss compared with the risk planned at entry."""
-    outs = [t for t in trips if t.close_reason == "stop_loss" and t.pnl is not None
+    outs = [t for t in trips if close_kind(t) == "stop_loss" and t.pnl is not None
             and t.planned_risk is not None]
     rows = []
     for t in outs:
@@ -436,12 +472,38 @@ _REASON_TYPES = (
 )
 
 
+#: Strip dollar amounts, counts, percentages and stray punctuation from a reason so two
+#: refusals that differ only in their numbers collapse to one group.
+_NUM_RE = re.compile(r"\$?-?\d[\d,]*(?:\.\d+)?%?")
+
+
 def _reason_type(reason: str) -> str:
     low = reason.lower()
     for needle, kind in _REASON_TYPES:
         if needle in low:
             return kind
     return "other"
+
+
+def _normalize_reason_text(reason: str) -> str:
+    """A reason with every number and money amount removed and whitespace tidied, so
+    ``could lose $2.63 at their stops and this one $0.69 more`` and the same sentence with
+    other amounts become one group."""
+    stripped = _NUM_RE.sub("", reason.lower())
+    stripped = re.sub(r"[ \t]{2,}", " ", stripped)
+    stripped = re.sub(r"\s+([.,;:])", r"\1", stripped)
+    return stripped.strip(" .,;:")
+
+
+def _reason_group(reason: str) -> str:
+    """The group a refusal counts under: a known risk.check type, or for anything else the
+    reason text with its numbers stripped and shortened to the first few words, so new or
+    venue-specific refusals group themselves without a hardcoded string."""
+    kind = _reason_type(reason)
+    if kind != "other":
+        return kind
+    words = _normalize_reason_text(reason).split()
+    return " ".join(words[:8]) if words else "other"
 
 
 def _refused_outcome(rej: dict, signals: List[dict]) -> Optional[bool]:
@@ -491,7 +553,8 @@ def _refused(trade_log: List[dict], signals: List[dict], w: Dict[str, Any]) -> D
     by_type: Dict[str, int] = {}
     for e in rejected:
         for reason in (e.get("reasons") or [e.get("reason") or "other"]):
-            by_type[_reason_type(str(reason))] = by_type.get(_reason_type(str(reason)), 0) + 1
+            group = _reason_group(str(reason))
+            by_type[group] = by_type.get(group, 0) + 1
     won = lost = unknown = 0
     for e in rejected:
         res = _refused_outcome(e, signals)
