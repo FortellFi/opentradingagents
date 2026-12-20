@@ -147,7 +147,12 @@ def test_a_config_default_applies_and_counts_from_when_it_was_set(live, capsys):
 
 def test_a_deployments_own_rule_replaces_the_default(live):
     state.set_limit("switch_off_max_losing_streak", 1)
-    switchoff.set_rule("s1", "BTCUSDT", None, {"max_drawdown_usd": 100})
+    # The own rule drops the default's streak of 1, which loosens what is in force: only the
+    # user may do that, so the CLI's source is refused and nothing is written.
+    with pytest.raises(ValueError, match="removing max_losing_streak"):
+        switchoff.set_rule("s1", "BTCUSDT", None, {"max_drawdown_usd": 100})
+    assert "switch_off" not in row()
+    switchoff.set_rule("s1", "BTCUSDT", None, {"max_drawdown_usd": 100}, source="dashboard")
     closed(-5)
     assert live.check_switch_off() == [] and row()["approval"] == "auto"
 
@@ -254,7 +259,11 @@ def test_switching_back_on_starts_the_count_again(live):
     closed(-1, at=time.time() - 5)
     live.check_switch_off()
     assert row()["approval"] == "off"
-    deployments.go_live("s1", "BTCUSDT", "test", approval="ask")
+    # Switching back on what the rule switched off is the user's decision, not the CLI's
+    with pytest.raises(ValueError, match="switched off by its rule"):
+        deployments.go_live("s1", "BTCUSDT", "test", approval="ask")
+    assert row()["approval"] == "off" and row()["switched_off"]
+    deployments.go_live("s1", "BTCUSDT", "test", approval="ask", source="dashboard")
     r = row()
     assert r["approval"] == "ask" and "switched_off" not in r and r["switch_off_last"]["reason"]
     assert live.check_switch_off() == [] and row()["approval"] == "ask"
@@ -318,18 +327,28 @@ def test_cli_sets_shows_and_clears_the_rule(live, capsys):
     out = json.loads(capsys.readouterr().out)
     assert out["switch_off"]["rule"] == {"max_drawdown_usd": 50.0, "max_losing_streak": 4}
     assert out["switch_off"]["says"] == "drawdown $50.00 · 4 losses in a row"
-    cli.main(["switch-off", "s1", "--symbol", "BTCUSDT", "--set", "max_losing_streak=null"])
-    assert json.loads(capsys.readouterr().out)["switch_off"]["rule"] == {"max_drawdown_usd": 50.0}
+    # Removing a threshold loosens the rule: the CLI is refused, the user can still do it
+    with pytest.raises(SystemExit) as ex:
+        cli.main(["switch-off", "s1", "--symbol", "BTCUSDT", "--set", "max_losing_streak=null"])
+    assert ex.value.code == 2
+    assert "removing max_losing_streak" in json.loads(capsys.readouterr().out)["error"]
+    assert row()["switch_off"] == {"max_drawdown_usd": 50.0, "max_losing_streak": 4}
+    res = switchoff.set_rule("s1", "BTCUSDT", None, {"max_losing_streak": None}, source="dashboard")
+    assert res["rule"] == {"max_drawdown_usd": 50.0}
     cli.main(["deployments"])
     dep = json.loads(capsys.readouterr().out)["deployments"][0]["live"][0]
     assert dep["switch_off_status"]["rule"] == {"max_drawdown_usd": 50.0}
     cli.main(["trading"])
     assert json.loads(capsys.readouterr().out)["switch_off"][0]["strategy"] == "s1"
-    cli.main(["switch-off", "s1", "--symbol", "BTCUSDT", "--clear"])
-    capsys.readouterr()
+    with pytest.raises(SystemExit) as ex:
+        cli.main(["switch-off", "s1", "--symbol", "BTCUSDT", "--clear"])
+    assert ex.value.code == 2 and "clearing" in json.loads(capsys.readouterr().out)["error"]
+    assert row()["switch_off"] == {"max_drawdown_usd": 50.0}
+    switchoff.set_rule("s1", "BTCUSDT", None, {}, source="dashboard", clear=True)
     cli.main(["switch-off"])
     assert json.loads(capsys.readouterr().out)["rules"] == []
-    assert [e["source"] for e in trader.journal(50) if e["event"] == "switch_off_rule"] == ["claude"] * 3
+    assert [e["source"] for e in trader.journal(50) if e["event"] == "switch_off_rule"] == [
+        "dashboard", "dashboard", "claude"]   # newest first
 
 
 def test_promote_can_set_the_rule_with_going_live(live):
@@ -338,3 +357,138 @@ def test_promote_can_set_the_rule_with_going_live(live):
     assert r["switch_off"] == {"max_losing_streak": 3} and r["switch_off_from"] >= r["since"]
     with pytest.raises(ValueError, match="whole number"):
         deployments.go_live("s1", "BTCUSDT", "other", approval="ask", switch_off={"max_losing_streak": 0})
+
+
+# ------------------------------------------------------------------ only the user loosens
+
+def test_loosening_reason_threshold_by_threshold():
+    r = switchoff.loosening_reason
+    old = {"max_drawdown_usd": 50.0, "max_losing_streak": 4, "min_win_rate_pct": 40.0,
+           "min_win_rate_after": 20}
+    assert r({}, old) is None and r(old, old) is None
+    assert r(old, {**old, "max_drawdown_usd": 40.0, "max_losing_streak": 3,
+                   "min_win_rate_pct": 45.0, "min_win_rate_after": 10}) is None
+    assert "raising max_drawdown_usd" in r(old, {**old, "max_drawdown_usd": 60.0})
+    assert "raising max_losing_streak" in r(old, {**old, "max_losing_streak": 5})
+    assert "raising min_win_rate_after" in r(old, {**old, "min_win_rate_after": 30})
+    assert "lowering min_win_rate_pct" in r(old, {**old, "min_win_rate_pct": 30.0})
+    assert "removing max_losing_streak" in r(old, {k: v for k, v in old.items() if k != "max_losing_streak"})
+    assert "removing" in r(old, {})
+
+
+@pytest.mark.parametrize("change", [{"max_losing_streak": 5}, {"max_drawdown_usd": 80},
+                                    {"max_losing_streak": None}])
+def test_cli_cannot_loosen_a_deployments_rule(live, capsys, change):
+    switchoff.set_rule("s1", "BTCUSDT", None, {"max_drawdown_usd": 50, "max_losing_streak": 4})
+    before = deployments.load()
+    pair = [f"{k}={json.dumps(v)}" for k, v in change.items()]
+    with pytest.raises(SystemExit) as ex:
+        cli.main(["switch-off", "s1", "--symbol", "BTCUSDT", "--set", *pair])
+    assert ex.value.code == 2 and "loosens the switch-off rule" in json.loads(capsys.readouterr().out)["error"]
+    assert deployments.load() == before
+    # the user, at the dashboard, still can
+    switchoff.set_rule("s1", "BTCUSDT", None, change, source="dashboard")
+    assert row()["switch_off"] != before[1]["switch_off"]
+
+
+def test_cli_cannot_replace_the_default_with_a_looser_own_rule(live):
+    state.set_limit("switch_off_max_losing_streak", 3)
+    with pytest.raises(ValueError, match="raising max_losing_streak from 3 to 6"):
+        switchoff.set_rule("s1", "BTCUSDT", None, {"max_losing_streak": 6})
+    switchoff.set_rule("s1", "BTCUSDT", None, {"max_losing_streak": 2})   # stricter: fine
+    assert row()["switch_off"] == {"max_losing_streak": 2}
+
+
+def test_cli_refuses_any_change_while_the_rule_in_force_has_a_problem(live):
+    deps = deployments.load()
+    deps[1]["switch_off"] = {"max_losing_streak": "lots"}     # a bad hand edit
+    state.write_json(deployments.FILE, deps)
+    with pytest.raises(ValueError, match="has a problem"):
+        switchoff.set_rule("s1", "BTCUSDT", None, {"max_losing_streak": 2})
+
+
+def test_promote_cannot_replace_a_rule_with_a_looser_one(live):
+    switchoff.set_rule("s1", "BTCUSDT", None, {"max_losing_streak": 3})
+    with pytest.raises(ValueError, match="raising max_losing_streak"):
+        deployments.go_live("s1", "BTCUSDT", "test", approval="auto", switch_off={"max_losing_streak": 9})
+    assert row()["switch_off"] == {"max_losing_streak": 3}
+    deployments.go_live("s1", "BTCUSDT", "test", approval="auto", switch_off={"max_losing_streak": 9},
+                        source="dashboard")
+    assert row()["switch_off"] == {"max_losing_streak": 9}
+
+
+def test_cli_trade_cannot_switch_back_on_what_the_rule_switched_off(live, capsys):
+    switchoff.set_rule("s1", "BTCUSDT", None, {"max_losing_streak": 1})
+    deps = deployments.load()
+    deps[1]["switch_off_from"] -= 10
+    state.write_json(deployments.FILE, deps)
+    closed(-1, at=time.time() - 5)
+    live.check_switch_off()
+    assert row()["approval"] == "off"
+    with pytest.raises(SystemExit) as ex:
+        cli.main(["trade", "s1", "--symbol", "BTCUSDT", "--mode", "ask", "--connection", "test"])
+    assert ex.value.code == 2 and "switched off by its rule" in json.loads(capsys.readouterr().out)["error"]
+    assert row()["approval"] == "off"
+
+
+# ------------------------------------------------------------------ a stricter rule keeps its count
+
+def _counted_since(seconds_ago):
+    deps = deployments.load()
+    deps[1]["switch_off_from"] = int(time.time()) - seconds_ago
+    state.write_json(deployments.FILE, deps)
+    return deps[1]["switch_off_from"]
+
+
+def test_cli_tightening_an_own_rule_keeps_the_losses_counted(live):
+    switchoff.set_rule("s1", "BTCUSDT", None, {"max_losing_streak": 3})
+    start = _counted_since(100)
+    closed(-1, at=time.time() - 50)
+    closed(-1, at=time.time() - 40)
+    assert live.check_switch_off() == []                     # 2 losses, limit 3
+    switchoff.set_rule("s1", "BTCUSDT", None, {"max_losing_streak": 2})
+    assert row()["switch_off_from"] == start                 # the 2 losses still count
+    assert len(live.check_switch_off()) == 1 and row()["approval"] == "off"
+
+
+def test_dashboard_change_starts_the_count_again(live):
+    switchoff.set_rule("s1", "BTCUSDT", None, {"max_losing_streak": 3})
+    start = _counted_since(100)
+    switchoff.set_rule("s1", "BTCUSDT", None, {"max_losing_streak": 2}, source="dashboard")
+    assert row()["switch_off_from"] > start
+
+
+def test_a_first_rule_counts_from_when_it_is_set(live):
+    closed(-1, at=time.time() - 50)                          # before any rule: not counted
+    switchoff.set_rule("s1", "BTCUSDT", None, {"max_losing_streak": 1})
+    assert row()["switch_off_from"] >= int(time.time()) - 1
+    assert live.check_switch_off() == []
+
+
+def test_cli_tightening_the_default_keeps_the_losses_counted(live, capsys):
+    cli.main(["limits", "--set", "switch_off_max_losing_streak=3"])
+    capsys.readouterr()
+    start = _counted_since(100)
+    closed(-1, at=time.time() - 50)
+    closed(-1, at=time.time() - 40)
+    assert live.check_switch_off() == []
+    cli.main(["limits", "--set", "switch_off_max_losing_streak=2"])
+    capsys.readouterr()
+    assert row()["switch_off_from"] == start
+    assert len(live.check_switch_off()) == 1
+
+
+def test_dashboard_change_to_the_default_starts_the_count_again(live, capsys):
+    from dashboard import dashboard as dash
+    cli.main(["limits", "--set", "switch_off_max_losing_streak=3"])
+    capsys.readouterr()
+    start = _counted_since(100)
+    dash.apply_limits({"switch_off_max_losing_streak": 2}, source="dashboard")
+    assert row()["switch_off_from"] > start
+
+
+def test_promote_with_a_stricter_rule_keeps_the_count(live):
+    switchoff.set_rule("s1", "BTCUSDT", None, {"max_losing_streak": 3})
+    start = _counted_since(100)
+    deployments.go_live("s1", "BTCUSDT", "test", approval="auto", switch_off={"max_losing_streak": 2})
+    assert row()["switch_off_from"] == start

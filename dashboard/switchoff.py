@@ -139,6 +139,42 @@ def describe(rule: Dict) -> str:
     return " · ".join(parts)
 
 
+#: Who may loosen a rule. Only the user, at the dashboard: an agent driving the CLI (source
+#: "claude") may set a rule where there was none, or make one stricter, never the reverse.
+USER_SOURCE = "dashboard"
+USER_ONLY = "that is the user's decision, not the CLI's"
+
+
+def _rule_of(seen: Optional[Dict]) -> Dict:
+    """The thresholds of a ``switch_off_seen`` record, without its ``source``."""
+    return {k: seen[k] for k in KEYS if k in (seen or {})}
+
+
+def loosening_reason(old: Dict, new: Dict) -> Optional[str]:
+    """None when ``new`` switches a strategy off at least as soon as ``old`` does, threshold by
+    threshold; else one plain sentence naming the first loosening. Both are clean rules (as
+    ``validate`` returns them). A threshold only ``new`` has is stricter. Removing one, a
+    larger drawdown, streak or trade count, or a lower minimum win rate is looser."""
+    for key in KEYS:
+        if key not in old:
+            continue
+        if key not in new:
+            return f"removing {key} (it is {old[key]:g} now) loosens the switch-off rule"
+        if key == "min_win_rate_pct":
+            if new[key] < old[key]:
+                return f"lowering {key} from {old[key]:g} to {new[key]:g} loosens the switch-off rule"
+        elif new[key] > old[key]:
+            return f"raising {key} from {old[key]:g} to {new[key]:g} loosens the switch-off rule"
+    return None
+
+
+def keeps_window(old: Dict, new: Dict) -> bool:
+    """Whether a rule change keeps the count it has so far. A rule at least as strict as one
+    already in force keeps it: resetting would wipe the losses already counted, which
+    loosens the rule in effect. A rule where there was none starts counting now."""
+    return bool(old) and loosening_reason(old, new) is None
+
+
 # ------------------------------------------------------------------ counting
 
 def _closed_trades() -> List[Dict]:
@@ -226,11 +262,14 @@ def _seen(rule: Dict, source: Optional[str]) -> Optional[Dict]:
 
 
 def check(strategy: Optional[str] = None, symbol: Optional[str] = None,
-          connection: Optional[str] = None, now: Optional[float] = None) -> List[Dict]:
+          connection: Optional[str] = None, now: Optional[float] = None,
+          reset_on_change: bool = False) -> List[Dict]:
     """Apply every switch-off rule (or only those matching the filter). Returns the trade
     journal entries of the deployments it switched off just now; empty when nothing fired.
 
-    A rule seen for the first time (a new config default, say) starts its count now. A
+    A rule seen for the first time (a new config default, say) starts its count now. A changed
+    rule keeps the count it has when it is at least as strict as the one before (see
+    ``keeps_window``), unless ``reset_on_change`` (the user changed it at the dashboard). A
     deployment already off is left alone, which is what makes this safe to call as often as
     you like."""
     from . import deployments, trader
@@ -251,8 +290,10 @@ def check(strategy: Optional[str] = None, symbol: Optional[str] = None,
                 # The rule this deployment answers to changed (set, edited, cleared, or a new
                 # default). Count only what closes from now on.
                 if seen:
+                    keep = not reset_on_change and keeps_window(_rule_of(d.get("switch_off_seen")), rule)
                     d["switch_off_seen"] = seen
-                    d["switch_off_from"] = now
+                    if not keep:
+                        d["switch_off_from"] = now
                 else:
                     d.pop("switch_off_seen", None)
                 changed = True
@@ -315,41 +356,66 @@ def _find_live(items: List[Dict], strategy: str, symbol: str, connection: Option
 def set_rule(strategy: str, symbol: str, connection: Optional[str], changes: Dict,
              source: str = "claude", clear: bool = False) -> Dict:
     """Set (merge ``changes`` into) or clear one live deployment's own rule. A threshold set to
-    None is removed. Counting starts now. Never switches anything on."""
+    None is removed. Never switches anything on.
+
+    Only the user, at the dashboard (``source`` "dashboard"), may loosen: clear the rule,
+    remove a threshold or move one the looser way. Any other source (the CLI) may set a rule
+    or make the one in force stricter, compared with the rule in force now (its own, or the
+    config default it follows). From the dashboard the count starts again now; a stricter
+    change from anywhere else keeps the count so far (see ``keeps_window``)."""
     from . import deployments, trader
     now = int(time.time())
+    user = source == USER_SOURCE
+    if clear and not user:
+        raise ValueError(f"clearing a switch-off rule loosens it; {USER_ONLY}")
     with deployments._edit_lock:
         items = deployments.load()
         d = _find_live(items, strategy, symbol, connection)
+        limits = state.load_config()["limits"]
+        old, _, old_problems = effective(d, limits)
         if clear:
             rule = {}
         else:
             merged = {**(d.get("switch_off") or {}), **(changes or {})}
             rule = validate(merged)
             if not rule:
-                raise ValueError("give at least one threshold, e.g. --set max_losing_streak=4, "
-                                 "or --clear to remove the rule")
+                raise ValueError("give at least one threshold, e.g. --set max_losing_streak=4 "
+                                 "(removing the whole rule is the user's decision)")
+        after = {**d, "switch_off": rule} if rule else {k: v for k, v in d.items() if k != "switch_off"}
+        eff, src, _ = effective(after, limits)
+        if not user:
+            if old_problems:
+                # what is in force cannot be read whole, so a tighter value cannot be told
+                # from a looser one
+                raise ValueError(f"the switch-off rule in force has a problem "
+                                 f"({'; '.join(old_problems)}); {USER_ONLY}")
+            why = loosening_reason(old, eff)
+            if why:
+                raise ValueError(f"{why}; {USER_ONLY}")
         if rule:
             d["switch_off"] = rule
         else:
             d.pop("switch_off", None)
-        eff, src, _ = effective(d, state.load_config()["limits"])
         seen = _seen(eff, src)
         if seen:
             d["switch_off_seen"] = seen
         else:
             d.pop("switch_off_seen", None)
-        d["switch_off_from"] = now
+        if user or not keeps_window(old, eff):
+            d["switch_off_from"] = now
         deployments._save(items)
     trader._journal("switch_off_rule", strategy=strategy, symbol=symbol.upper(), connection=d["venue"],
                     rule=rule or None, cleared=bool(clear), source=source)
     return status_for(d)
 
 
-def sync_defaults() -> None:
-    """Start the count now for every deployment whose rule a config change just set or moved.
-    Called right after the defaults are written, so no trade slips in before it is noticed."""
-    check(now=time.time())  # a changed rule only resets the window; nothing new can fire on it
+def sync_defaults(source: str = "claude") -> None:
+    """Record the rule a config change just set or moved on every deployment it covers.
+    Called right after the defaults are written, so no trade slips in before it is noticed.
+    A new rule counts from now. A changed one counts from now when the user changed it at
+    the dashboard; from anywhere else it is at least as strict (the CLI only tightens) and
+    keeps the count so far."""
+    check(now=time.time(), reset_on_change=source == USER_SOURCE)
 
 
 def rearm(row: Dict, now: Optional[float] = None) -> bool:

@@ -173,7 +173,11 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   numbers. `opentradingagents switch-off`, `limits --set switch_off_...`, and
   `promote --switch-off`. The defaults under `limits` keep to the tighten-only rule of
   `limits --set`: the CLI may set one or make it stricter (a smaller drawdown, streak or
-  trade count, a higher win rate); clearing or loosening one is done in the dashboard.
+  trade count, a higher win rate); clearing or loosening one is done in the dashboard. The
+  same holds for one strategy's own rule (`switch-off`, `promote --switch-off`): the CLI may
+  set it or make it stricter, never clear, remove a threshold or loosen it, and it cannot
+  switch back on a strategy its rule switched off. A stricter change keeps the losses
+  already counted; only a change the user makes starts the count again.
 
 ## [0.2.0] - 2026-12-16
 

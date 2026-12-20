@@ -212,8 +212,7 @@ not suggest values from the balance, the backtest or the strategy. Any of:
 ```
 $CLI switch-off <strategy> --symbol BTCUSDT --set max_drawdown_usd=50 --set max_losing_streak=4
 $CLI switch-off <strategy> --symbol BTCUSDT --set min_win_rate_pct=35 --set min_win_rate_after=20
-$CLI switch-off <strategy> --symbol BTCUSDT --set max_losing_streak=null   # remove one threshold
-$CLI switch-off <strategy> --symbol BTCUSDT --clear                        # remove its rule
+$CLI switch-off <strategy> --symbol BTCUSDT --set max_losing_streak=3      # stricter: allowed
 $CLI switch-off                                                            # every rule and where it stands
 $CLI limits --set switch_off_max_losing_streak=4      # a default for every live strategy without its own; CLI can set or tighten it, not clear or loosen it
 $CLI promote <strategy> --symbol BTCUSDT --to live --venue <name> --switch-off max_losing_streak=4
@@ -221,7 +220,14 @@ $CLI promote <strategy> --symbol BTCUSDT --to live --venue <name> --switch-off m
 
 Add `--connection <name>` when the strategy trades on more than one exchange. Only that
 strategy's own closed live trades on that exchange count, from the moment the rule is set.
-After it fires, it stays off until the user switches it back on; counting then starts again.
+After it fires, it stays off until the user switches it back on in the dashboard; counting
+then starts again.
+
+The CLI can only set a rule or make the one in force stricter (a smaller drawdown, streak or
+trade count, a higher win rate). Removing a threshold, `--clear`, a looser number, an own rule
+that drops a threshold of the default it follows, and switching back on (`promote` or `trade`)
+a strategy its rule switched off are refused: they are the user's decision. A stricter change
+keeps the losses already counted; only a change the user makes starts the count again.
 `$CLI trading` and `$CLI deployments` show each rule, its count now, and why it fired.
 
 ## Turning trading on or off for a strategy

@@ -97,7 +97,7 @@ def send_to_paper(strategy: str, symbol: str) -> Dict:
 
 
 def go_live(strategy: str, symbol: str, venue: str, account: Optional[str] = None,
-            approval: str = "ask", switch_off: Optional[Dict] = None) -> Dict:
+            approval: str = "ask", switch_off: Optional[Dict] = None, source: str = "claude") -> Dict:
     """Trade this strategy with real money on one venue, leaving paper running underneath.
 
     Every gate here already guards the trading engine; they are repeated at this door so a
@@ -105,7 +105,12 @@ def go_live(strategy: str, symbol: str, venue: str, account: Optional[str] = Non
 
     ``switch_off`` is an optional rule the user decided in advance (see ``switchoff``),
     stored on this deployment with its count starting now. Switching back on a deployment
-    that its rule turned off starts that count again from now."""
+    that its rule turned off starts that count again from now.
+
+    Only the user, at the dashboard (``source`` "dashboard"), may switch back on a deployment
+    its rule turned off, or replace a rule in force with a looser one. From anywhere else (the
+    CLI) a rule here may only be set where there was none or make the one in force stricter,
+    and a stricter one keeps the count so far (``switchoff.set_rule`` holds the same line)."""
     from . import switchoff, trader
     symbol = symbol.upper()
     if approval not in ("ask", "auto"):
@@ -131,7 +136,22 @@ def go_live(strategy: str, symbol: str, venue: str, account: Optional[str] = Non
     with _edit_lock:
         items = load()
         found = next((d for d in items if _same(d, want)), None)
+        user = source == switchoff.USER_SOURCE
+        old: Dict = {}
         if found:
+            if found.get("switched_off") and not user:
+                raise ValueError(f"{strategy} on {symbol} was switched off by its rule "
+                                 f"({found['switched_off'].get('reason') or 'its switch-off rule fired'}). "
+                                 f"Switching it back on is the user's decision, in the dashboard, "
+                                 f"not the CLI's")
+            old, _, old_problems = switchoff.effective(found, state.load_config()["limits"])
+            if rule and not user:
+                if old_problems:
+                    raise ValueError(f"the switch-off rule in force has a problem "
+                                     f"({'; '.join(old_problems)}); {switchoff.USER_ONLY}")
+                why = switchoff.loosening_reason(old, rule)
+                if why:
+                    raise ValueError(f"{why}; {switchoff.USER_ONLY}")
             found["approval"] = approval
             rearmed = switchoff.rearm(found, now)
         else:
@@ -141,7 +161,8 @@ def go_live(strategy: str, symbol: str, venue: str, account: Optional[str] = Non
         if rule:
             found["switch_off"] = rule
             found["switch_off_seen"] = {"source": "deployment", **rule}
-            found["switch_off_from"] = now
+            if user or rearmed or not switchoff.keeps_window(old, rule):
+                found["switch_off_from"] = now
         _save(items)
     state.journal("deployment", event_kind="live", strategy=strategy, symbol=symbol,
                   venue=venue, account=account, approval=approval,

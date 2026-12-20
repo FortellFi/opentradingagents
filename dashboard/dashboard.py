@@ -117,7 +117,7 @@ def set_trade_settings(strategy: str, symbol: str, connection: Optional[str], mo
             raise ValueError("no exchange is connected. Connect one in the dashboard (Trading tab) first.")
         if connection not in conns:
             raise ValueError(f"choose a connection: {', '.join(conns)}")
-        deployments.go_live(strategy, symbol, connection, approval=mode)
+        deployments.go_live(strategy, symbol, connection, approval=mode, source=source)
     w = next((x for x in watched() if x["strategy"] == strategy and x["symbol"] == symbol), None)
     t = (w or {}).get("trade") or {}
     conn = trader.Trader.__new__(trader.Trader).connections().get(t.get("connection")) or {}
@@ -334,7 +334,7 @@ def apply_limits(chosen: Dict, engine: Optional["Live"] = None, source: str = "d
     if chosen:
         trader._journal("limits_set", source=source, changed=dict(chosen))
         if any(k in switchoff.CONFIG_KEYS for k in chosen):
-            switchoff.sync_defaults()
+            switchoff.sync_defaults(source)
     if engine is not None:
         # The running engine sizes and checks every order from the config it loaded at
         # start. Hand it the new limits now: a number saved on screen but enforced only
@@ -1434,7 +1434,8 @@ class _Handler(BaseHTTPRequestHandler):
                                                 "not_ready": True, "says": e.says, "missing": e.missing,
                                                 "strategy": body["strategy"], "symbol": str(body["symbol"]).upper()})
                     res = deployments.go_live(body["strategy"], body["symbol"], body["venue"],
-                                              body.get("account"), body.get("approval", "ask"))
+                                              body.get("account"), body.get("approval", "ask"),
+                                              source="dashboard")
                 else:
                     res = deployments.send_to_paper(body["strategy"], body["symbol"])
                 self.live.publish("state", self.live.snapshot())
