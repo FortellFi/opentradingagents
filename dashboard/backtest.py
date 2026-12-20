@@ -22,6 +22,7 @@ weekly rotation simply returns the same weights in between and nothing changes h
 import math
 from typing import Dict, List, Optional, Tuple
 
+from . import edge as edge_mod
 from . import exits as exits_mod
 from . import stats
 from .data import timeframe_ms
@@ -172,6 +173,20 @@ def run(
     bars_per_year = YEAR_MS / timeframe_ms(strategy.timeframe)
     # warm-up bars were flat at the starting equity; measuring them would only dilute
     curve = curve[first:]
+    all_metrics = _metrics(trades, curve, starting_equity, bars_per_year)
+    oos_trades = [t for t in trades if t["entry_ts"] >= split_ts]
+    oos_metrics = _trade_metrics(oos_trades, starting_equity)
+    oos_candles = [c for c in traded if c["ts"] >= split_ts]
+    bh = edge_mod.buy_and_hold(traded, fee_bps, slippage_bps, starting_equity,
+                               all_metrics["return_pct"], all_metrics["max_drawdown_pct"])
+    if bh is not None:
+        # the strategy's drawdown over the unseen tail alone, measured off its own curve
+        oos_curve = [v for c, v in zip(traded, curve) if c["ts"] >= split_ts]
+        oos_dd = _max_drawdown_pct(oos_curve)
+        oos_bh = edge_mod.buy_and_hold(oos_candles, fee_bps, slippage_bps, starting_equity,
+                                       oos_metrics["return_pct"], oos_dd)
+        bh["out_of_sample"] = {"from_ts": split_ts, "strategy_max_drawdown_pct": oos_dd,
+                               **(oos_bh or {})}
     return {
         "strategy": strategy.name,
         "version": strategy.version,
@@ -184,11 +199,12 @@ def run(
         "costs": {"fee_bps": fee_bps, "slippage_bps": slippage_bps},
         "exits": rules,
         "skipped_entries": skipped,
-        "all": _metrics(trades, curve, starting_equity, bars_per_year),
-        "out_of_sample": {
-            "from_ts": split_ts,
-            **_trade_metrics([t for t in trades if t["entry_ts"] >= split_ts], starting_equity),
-        },
+        "all": all_metrics,
+        "out_of_sample": {"from_ts": split_ts, **oos_metrics},
+        # Report-only edge checks (see edge.py). They never change a verdict or a pass rule.
+        "break_even": edge_mod.break_even(trades, fee_bps, slippage_bps),
+        "buy_and_hold": bh,
+        "bad_luck": edge_mod.bad_luck(trades, starting_equity),
         "trades": trades,
         "equity_curve": _downsample([[c["ts"], round(v, 2)] for c, v in zip(traded, curve)], 240),
     }
@@ -377,6 +393,10 @@ def run_universe(
         "costs": {"fee_bps": fee_bps, "slippage_bps": slippage_bps},
         "skipped_entries": 0,
         "all": _metrics(trades, curve, starting_equity, bars_per_year),
+        # Report-only edge checks (see edge.py). A buy-and-hold baseline is a single-market
+        # idea, so it is left out for a universe; the other two read off the trade list.
+        "break_even": edge_mod.break_even(trades, fee_bps, slippage_bps),
+        "bad_luck": edge_mod.bad_luck(trades, starting_equity),
         # Split on the EXIT, not the entry: a rebalanced leg keeps its original entry
         # timestamp while it is trimmed, so splitting on entry_ts reports a book that has
         # traded all year as having done nothing out of sample.
@@ -387,6 +407,20 @@ def run_universe(
         "trades": trades,
         "equity_curve": _downsample([[t, round(v, 2)] for t, v in zip(stamps, curve)], 240),
     }
+
+
+def _max_drawdown_pct(curve: List[float]) -> float:
+    """Worst peak-to-trough drop of an equity curve, as a percent. Peak starts at the
+    curve's own first point, so a slice is measured from its own start -- what the unseen
+    tail did on its own, not carried over from the in-sample peak."""
+    if not curve:
+        return 0.0
+    peak, max_dd = curve[0], 0.0
+    for v in curve:
+        peak = max(peak, v)
+        if peak > 0:
+            max_dd = max(max_dd, (peak - v) / peak)
+    return round(max_dd * 100, 2)
 
 
 def _downsample(points: List[list], n: int) -> List[list]:

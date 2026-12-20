@@ -336,6 +336,10 @@ def _run_fields(s: spec.Strategy, run: dict, cfg: Dict, secrets: List[str]) -> D
             "win_rate": m.get("win_rate"), "win_rate_says": m.get("win_rate_says"),
         },
         "recent": {"return_pct": oos.get("return_pct"), "trades": oos.get("trades")},
+        # report-only edge checks (see edge.py); all numbers, nothing to redact
+        "break_even": run.get("break_even"),
+        "buy_and_hold": run.get("buy_and_hold"),
+        "bad_luck": run.get("bad_luck"),
         "tried": tried,
         "version": s.version,
     }
@@ -397,6 +401,33 @@ def _fmt_rate(v) -> str:
     return "n/a" if v is None else f"{round(v * 100, 1)}%"
 
 
+def _edge_lines(f: Dict) -> List[str]:
+    """Report-only edge checks as a short block. All numbers, so nothing is redacted."""
+    be, bh, bl = f.get("break_even"), f.get("buy_and_hold"), f.get("bad_luck")
+    if not (be or bh or bl):
+        return []
+    out = ["**Is the edge real? (report only, does not change the verdict)**", ""]
+    if be and be.get("win_rate_needed") is not None:
+        out.append(f"- **Break-even win rate (after costs):** needs "
+                   f"{_fmt_rate(be['win_rate_needed'])}, got {_fmt_rate(be['win_rate_actual'])} "
+                   f"(margin {_fmt_rate(be['margin'])})")
+    if bh and bh.get("return_pct") is not None:
+        out.append(f"- **Buy and hold the same window:** {_fmt_pct(bh['return_pct'])} return, "
+                   f"{_fmt_pct(bh['max_drawdown_pct'])} worst drop; raw edge "
+                   f"{_fmt_pct(bh['edge_pct'])}, but risk-adjusted edge "
+                   f"{_fmt_pct(bh.get('risk_adjusted_edge_pct'))} (both sized to the strategy's "
+                   f"worst drop); made per unit of drop {_fmt_num(bh.get('return_per_drawdown'))} "
+                   f"strategy against {_fmt_num(bh.get('baseline_return_per_drawdown'))} baseline")
+    if bl and bl.get("median_return_pct") is not None:
+        out.append(f"- **Bad-luck range ({_fmt_num(bl['runs'])} reshuffles):** return "
+                   f"{_fmt_pct(bl['median_return_pct'])} typical, {_fmt_pct(bl['worst_return_pct'])} "
+                   f"at the 1-in-20 worst; worst drop {_fmt_pct(bl['median_max_drawdown_pct'])} "
+                   f"typical, {_fmt_pct(bl['worst_max_drawdown_pct'])} at the 1-in-20 worst; "
+                   f"{_fmt_rate(bl['share_losing'])} of draws lost money")
+    out.append("")
+    return out
+
+
 def render(f: Dict, strategy: str, note: str, version: str, secrets: Iterable[str] = ()) -> str:
     def red(x):
         return redact(x, secrets)
@@ -438,6 +469,7 @@ def render(f: Dict, strategy: str, note: str, version: str, secrets: Iterable[st
                   f"{_fmt_num(rc['trades'])} trades", ""]
     else:
         lines += ["**Most recent 30% (untuned period):** n/a for a paper track", ""]
+    lines += _edge_lines(f)
     lines.append("**What was tried**")
     lines.append("")
     if f["tried"]:
