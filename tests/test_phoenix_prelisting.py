@@ -100,8 +100,11 @@ def test_load_starts_at_the_listing_and_the_warm_cache_stays_one_request(monkeyp
     assert first[0]["ts"] >= listing
     assert all(c["volume"] > 0 for c in first)
 
-    # The cache keeps Phoenix's raw answer, so a warm restart is still one forward page.
+    # The cache keeps Phoenix's raw answer, placeholders and all, so a warm read must drop the
+    # pre-listing run again and match the cold read exactly. Nothing newer can have closed
+    # here, so the poll budget (test_phoenix_poll_budget) answers from disk with no request.
     calls.clear()
     second = data.load("phoenix", "EURUSD", "1d", 200, closed_only=True)
     assert [c["ts"] for c in second] == [c["ts"] for c in first]
-    assert len(calls) == 1 and "startTime" in calls[0]
+    assert all(c["volume"] > 0 for c in second), "the warm read drops placeholders too"
+    assert calls == []
