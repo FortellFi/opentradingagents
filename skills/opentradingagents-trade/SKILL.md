@@ -275,10 +275,14 @@ stop or target closes the position. The same happens to a close by the kill swit
 
 ```
 $CLI trading      # connections (never keys), open positions, pending approvals, recent activity
+$CLI review       # an honest review of the recorded trades (see the main skill); --text to read
 ```
 
 Explain positions and the activity log in plain words: what opened, what closed with what
-result, what was rejected and why.
+result, what was rejected and why. When the user asks how they are doing or what is going
+wrong, run `review` and read its `says` lines, always with the sample-size caveat: it reads
+their own journal, small samples mislead, and a finding is a thing to check, never a reason to
+raise risk or loosen a limit. It is read-only and never places, closes or changes anything.
 
 `checks` says, per connection, when its positions were last checked at the venue
 (`checked_at`), or that the check failed and why (`ok: false`, `error`). Positions are only
