@@ -60,6 +60,10 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 - `opentradingagents trading` shows, per connection under `floors`, the open risk to the
   stops, the room to your floor and to the exchange's, and the most one more entry may risk
   (`new_risk_allowed_usd`).
+- `limits --set` keeps to the tighten-only rule for these too: it may switch
+  `max_open_risk_usd` or `max_same_side_positions` on or lower them, and may raise
+  `stop_overshoot_pct`. Switching a cap off, raising it, or lowering the allowance is done in
+  the dashboard. A limit with no declared direction is now refused by the CLI, not accepted.
 
 ## [0.2.0] - 2026-12-16
 

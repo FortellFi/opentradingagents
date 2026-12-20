@@ -309,8 +309,8 @@ Apply the answers; do not leave them in the chat:
 ```
 $CLI limits                                      # what they are now; chosen_by_you says if anyone ever picked them
 $CLI limits --set max_risk_per_trade_usd=1 --set max_daily_loss_usd=2 --set max_open_positions=1
-$CLI limits --set max_open_risk_usd=3 --set max_same_side_positions=2   # optional, off until asked
-$CLI limits --set stop_overshoot_pct=20          # always on: open stops + this entry must fit the room to the floor
+$CLI limits --set max_open_risk_usd=3 --set max_same_side_positions=2   # optional, off until asked; CLI can switch on or lower, not off
+$CLI limits --set stop_overshoot_pct=20          # always on: open stops + this entry must fit the room to the floor; CLI can only raise it
 $CLI trade <strategy> --symbol <SYMBOL> --mode ask --connection <name>
 ```
 
