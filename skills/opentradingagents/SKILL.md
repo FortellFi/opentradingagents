@@ -1,6 +1,6 @@
 ---
 name: opentradingagents
-description: Trading strategies, live signals and a dashboard. Use when the user asks what to do with opentradingagents or how to get started, asks to set it up or set up a strategy, asks what trading ideas or strategies are available, asks about trading signals, what is signalling now, which strategies are working, activating or watching a strategy on a market, signal or trade history, opening the dashboard, or backtesting a strategy. Also use when the user names an exchange or venue they want to run on - Fortell, Binance, Bybit, OKX, a prop evaluation, a futures account - and wants a strategy set up there, even if they mention that venue first.
+description: Trading strategies, live signals and a dashboard. Use when the user asks what to do with opentradingagents or how to get started, asks to set it up or set up a strategy, asks what trading ideas or strategies are available, asks about trading signals, what is signalling now, which strategies are working, activating or watching a strategy on a market, signal or trade history, how they are doing or what is going wrong, a review of their own trading, opening the dashboard, or backtesting a strategy. Also use when the user names an exchange or venue they want to run on - Fortell, Binance, Bybit, OKX, a prop evaluation, a futures account - and wants a strategy set up there, even if they mention that venue first.
 ---
 
 # opentradingagents: strategies, signals and the dashboard
@@ -357,6 +357,44 @@ $CLI scan            # evaluates every ACTIVE pair now: state, signal, open trad
 Summarise: which strategy, which market, long/short/exit, price, stop, target, and the
 reason in one line each. If nothing fired, say so and mention what is currently in a trade.
 If nothing is running, offer to put something on paper - it costs nothing.
+
+## "How am I doing?" / "What's going wrong?" / "Review my trading"
+
+When the user asks how they are doing, what is going wrong, whether a time of day or a market
+is hurting them, or just for a review, run the review over their own recorded trades:
+
+```
+$CLI review                 # last 7 days, JSON (says[] first)
+$CLI review --days 30        # a longer window
+$CLI review --text           # a readable report instead of JSON
+$CLI review --strategy X --connection fortell   # narrow it
+```
+
+Read the `says` list at the top out loud in plain words: trades closed, wins and losses, net
+result, and any pattern worth a look. Then **always add the sample-size caveat**: this reads
+the user's own journal, not a promise, and small samples mislead. A "finding" is only raised
+when a slice has enough trades and its win-rate range, widened for the many slices compared,
+still does not include the overall rate (see the `method` line); everything thinner is listed
+as "too few trades to tell" with its count. Report findings as *things to check*, never as a
+verdict, and **never** suggest raising risk or loosening a limit off the back of one.
+
+The review is read-only: it never places, closes or changes an order, mode, limit or
+connection, and it never calls a venue or fetches a price. Refused-entry outcomes are judged
+only from prices already recorded; when the data cannot say, it says so.
+
+To run it automatically, set a schedule (this is harmless and allowed from the CLI):
+
+```
+$CLI review --schedule daily --at 18:00
+$CLI review --schedule weekly --weekday 6 --at 18:00
+$CLI review --schedule days --interval-days 2 --at 00:00 --timezone Asia/Kolkata
+$CLI review --schedule off
+$CLI review --schedule           # show the current schedule
+$CLI review --latest             # print the most recent stored report
+```
+
+The running dashboard writes each due report into `reviews/` in the desk's home folder and
+records a `review_ready` journal event. `--days` is the look-back window, not the cadence.
 
 ## "Which strategies work?" / "Tell me about X"
 

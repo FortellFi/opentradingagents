@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from . import (backtest, data, deployments, effective_bets as effbets, exits, floor_odds,
-               library, live_accounts, paper, risk, signals, spec, state, strategy_page,
+               library, live_accounts, paper, review, risk, signals, spec, state, strategy_page,
                trader, variants)
 from .providers import hyperliquid
 from .wsclient import WebSocket
@@ -770,6 +770,20 @@ class Live:
                 traceback.print_exc()
             time.sleep(120)
 
+    def review_loop(self) -> None:
+        """Run the scheduled journal review when it is due. Read-only: ``review.run_scheduled``
+        only reads the recorded files and writes a report; it never touches an order, mode,
+        limit or connection. A failure here must never take a thread or the page down, and the
+        cadence defaults to off, so this loop does nothing until the user turns it on."""
+        while True:
+            try:
+                res = review.run_scheduled(self.cfg, publish=self.publish)
+                if res:
+                    self.publish("state", self.snapshot())
+            except Exception:  # noqa: BLE001
+                traceback.print_exc()
+            time.sleep(60)
+
     def reconcile_loop(self) -> None:
         """Check positions at the venues. The first round runs as the dashboard starts and reads
         every connection at once; after that each connection is read at its venue's own pace
@@ -1080,6 +1094,7 @@ class Live:
         threading.Thread(target=self.reconcile_loop, daemon=True).start()
         threading.Thread(target=self.accounts_loop, daemon=True).start()
         threading.Thread(target=self.floor_odds_loop, daemon=True).start()
+        threading.Thread(target=self.review_loop, daemon=True).start()
 
 
 # ----------------------------------------------------------------- HTTP
@@ -1214,6 +1229,9 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(200, {"paper": paper.tracks(self.live.cfg)})
         elif u.path == "/api/paper/detail":
             self._json(200, paper.detail(q["strategy"], q["symbol"], self.live.cfg))
+        elif u.path == "/api/review/latest":
+            # The most recent stored journal review, or an empty marker. Read-only.
+            self._json(200, review.latest() or {"review": None})
         elif u.path == "/api/strategy":
             # The strategy's own page: local files only, never a venue. An unknown name (or a
             # path-traversal attempt, which is never a discovered strategy) is a 404.

@@ -7,7 +7,8 @@ from pathlib import Path
 from typing import List, Optional
 
 from . import (__version__, backtest, dashboard, data, deployments, exits, floor_odds,
-               library, markets, paper, random_entry, risk, share, spec, state, trader, variants)
+               library, markets, paper, random_entry, review, risk, share, spec, state, trader,
+               variants)
 
 
 def _print(obj) -> None:
@@ -609,6 +610,55 @@ def cmd_active(args) -> None:
     _print(dashboard.watched())
 
 
+def _emit_review(report, text: bool) -> None:
+    if text:
+        sys.stdout.write(review.render_text(report) + "\n")
+    else:
+        _print(report)
+
+
+def cmd_review(args) -> None:
+    cfg = state.load_config()
+    current = cfg.get("review") or {}
+
+    if args.schedule is not None:
+        if args.schedule == "__show__":
+            _print({"review": review.validate_schedule(current)})
+            return
+        proposed = dict(current)
+        proposed["every"] = args.schedule
+        if args.interval_days is not None:
+            proposed["interval_days"] = args.interval_days
+        if args.weekday is not None:
+            proposed["weekday"] = args.weekday
+        if args.at is not None:
+            proposed["at"] = args.at
+        if args.timezone is not None:
+            proposed["timezone"] = args.timezone
+        if args.days is not None:
+            proposed["days"] = args.days
+        norm = review.validate_schedule(proposed)   # raises ValueError on bad input
+        for k in ("every", "interval_days", "weekday", "at", "timezone", "days", "keep"):
+            state.set_config_path(f"review.{k}", norm[k])
+        _print({"review": norm,
+                "note": "schedule updated. The review is read-only: it never places, closes "
+                        "or changes any order, mode, limit or connection."})
+        return
+
+    if args.latest:
+        report = review.latest()
+        if report is None:
+            _print({"error": "no review has been stored yet. Run `opentradingagents review` to make "
+                             "one, or turn on a schedule with `review --schedule daily`."})
+            return
+        _emit_review(report, args.text)
+        return
+
+    report = review.build(days=(args.days if args.days is not None else 7), since=args.since,
+                          connection=args.connection, strategy=args.strategy)
+    _emit_review(report, args.text)
+
+
 def cmd_dashboard(args) -> None:
     state.init_config()
     dashboard.serve(state.load_config(), args.host, args.port, args.open)
@@ -788,6 +838,24 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--symbol", required=True)
     add("active", cmd_active, "what is being watched, and how each one trades")
     add("scan", cmd_scan, "evaluate every active pair once and print signals")
+    sp = add("review", cmd_review, "an honest review of your own trading journal, or set it on a schedule")
+    sp.add_argument("--days", type=int, default=None,
+                    help="how many days back to look (default 7); also sets the window when scheduling")
+    sp.add_argument("--since", help="look back from this date instead, YYYY-MM-DD (UTC)")
+    sp.add_argument("--connection", help="only trades on this connection")
+    sp.add_argument("--strategy", help="only trades from this strategy")
+    sp.add_argument("--text", action="store_true", help="a readable report instead of JSON")
+    sp.add_argument("--latest", action="store_true", help="print the latest stored report")
+    sp.add_argument("--schedule", nargs="?", const="__show__",
+                    choices=["__show__", "off", "daily", "weekly", "days"],
+                    help="set the automatic cadence: off | daily | weekly | days (every N days); "
+                         "alone, it shows the current schedule. Read-only, so it is allowed here")
+    sp.add_argument("--interval-days", dest="interval_days", type=int,
+                    help="for --schedule days: run every N days (1 = daily), anchored to the last run")
+    sp.add_argument("--weekday", type=int, help="for --schedule weekly: 0 = Monday .. 6 = Sunday")
+    sp.add_argument("--at", help="local time of day to run, HH:MM (e.g. 00:00)")
+    sp.add_argument("--timezone", help="IANA time zone for --at, e.g. Asia/Kolkata (default UTC)")
+
     sp = add("dashboard", cmd_dashboard, "open the live dashboard (active strategies, signals, history)")
     sp.add_argument("--port", type=int, default=8765)
     sp.add_argument("--host", default="127.0.0.1")
