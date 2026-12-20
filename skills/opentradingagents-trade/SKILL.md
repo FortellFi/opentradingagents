@@ -215,7 +215,7 @@ $CLI switch-off <strategy> --symbol BTCUSDT --set min_win_rate_pct=35 --set min_
 $CLI switch-off <strategy> --symbol BTCUSDT --set max_losing_streak=null   # remove one threshold
 $CLI switch-off <strategy> --symbol BTCUSDT --clear                        # remove its rule
 $CLI switch-off                                                            # every rule and where it stands
-$CLI limits --set switch_off_max_losing_streak=4      # a default for every live strategy without its own
+$CLI limits --set switch_off_max_losing_streak=4      # a default for every live strategy without its own; CLI can set or tighten it, not clear or loosen it
 $CLI promote <strategy> --symbol BTCUSDT --to live --venue <name> --switch-off max_losing_streak=4
 ```
 

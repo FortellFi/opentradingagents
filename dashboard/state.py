@@ -138,12 +138,18 @@ DEFAULT_CONFIG = {
 #:               allowed; setting it when it is unset, or raising it, is refused and pointed at
 #:               the dashboard, which asks for it when a connection is made.
 #:   "optional_cap" -- a cap that is off while null (``max_open_risk_usd``,
-#:               ``max_same_side_positions``). Null to a number switches the cap on, which is
-#:               stricter; a number to a smaller one is stricter. A number back to null, or to
-#:               a larger number, is a loosening.
+#:               ``max_same_side_positions``, ``switch_off_max_drawdown_usd``,
+#:               ``switch_off_max_losing_streak``, ``switch_off_min_win_rate_after``: for the
+#:               switch-off keys a smaller number switches a strategy off sooner). Null to a
+#:               number switches the cap on, which is stricter; a number to a smaller one is
+#:               stricter. A number back to null, or to a larger number, is a loosening.
 #:   "higher" -- a safety allowance where a bigger number is stricter (``stop_overshoot_pct``:
 #:               every open stop counts this many percent worse in the room check). Raising it
 #:               is allowed; lowering it, or 0 to switch the allowance off, is a loosening.
+#:   "optional_min" -- a minimum that is off while null (``switch_off_min_win_rate_pct``: a
+#:               higher win rate to stay on switches a strategy off sooner). Null to a number,
+#:               or a number to a larger one, is stricter. A number back to null, or to a
+#:               smaller one, is a loosening.
 #:
 #: Fail closed: a limit with no entry here, or with a direction this code does not know, is
 #: refused by the CLI and has to be changed in the dashboard. Every new hard limit must
@@ -160,6 +166,10 @@ LIMIT_DIRECTION = {
     "max_open_risk_usd": "optional_cap",
     "max_same_side_positions": "optional_cap",
     "stop_overshoot_pct": "higher",
+    "switch_off_max_drawdown_usd": "optional_cap",
+    "switch_off_max_losing_streak": "optional_cap",
+    "switch_off_min_win_rate_pct": "optional_min",
+    "switch_off_min_win_rate_after": "optional_cap",
 }
 
 #: Limit keys whose consumer (``risk.check``) reads ``abs(value)``, so a stored negative
@@ -236,8 +246,10 @@ def limits_loosening_reason(proposed: Dict[str, Any], current: Dict[str, Any]) -
                 return (f"adding {', '.join(map(str, added))} to {key} loosens a limit; {dash}")
         elif direction == "optional_cap":
             if now is not None and not _is_number(now):
-                # The check refuses every entry while the stored value is not a number; any
-                # change from here could loosen that, so the user fixes it in the dashboard.
+                # A stored value that is not a number cannot be compared, so the CLI cannot
+                # tell a tighter value from a looser one. For an exposure cap the check also
+                # refuses every entry while it is so, and any change from here could loosen
+                # that. The user fixes it in the dashboard.
                 return f"{key} is set to {now!r}, which is not a number; {dash}"
             if new is None:
                 if now is not None:
@@ -266,6 +278,23 @@ def limits_loosening_reason(proposed: Dict[str, Any], current: Dict[str, Any]) -
                 return f"{key} must be zero or more, not {_fmt_amount(new)}; {dash}"
             if new < ref:
                 return (f"lowering {key} from {_fmt_amount(ref)} to {_fmt_amount(new)} "
+                        f"loosens a limit; {dash}")
+        elif direction == "optional_min":
+            if now is not None and not _is_number(now):
+                return f"{key} is set to {now!r}, which is not a number; {dash}"
+            if new is None:
+                if now is not None:
+                    return (f"switching {key} off (it is {_fmt_amount(now)} now) loosens a "
+                            f"limit; {dash}")
+                continue  # already off: no change
+            if not _is_number(new):
+                return f"{key} must be an amount, or null; {dash}"
+            if not math.isfinite(new):
+                return f"{key} must be a finite amount, not {new}; {dash}"
+            if new <= 0:
+                return f"{key} must be more than zero, not {_fmt_amount(new)}; {dash}"
+            if now is not None and new < now:
+                return (f"lowering {key} from {_fmt_amount(now)} to {_fmt_amount(new)} "
                         f"loosens a limit; {dash}")
         else:
             # A direction this code does not handle: fail closed.

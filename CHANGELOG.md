@@ -171,7 +171,9 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   streak, or minimum win rate after N trades. When crossed, that live strategy is switched to
   off (no new entries; held positions still exit), journalled and notified. No default
   numbers. `opentradingagents switch-off`, `limits --set switch_off_...`, and
-  `promote --switch-off`.
+  `promote --switch-off`. The defaults under `limits` keep to the tighten-only rule of
+  `limits --set`: the CLI may set one or make it stricter (a smaller drawdown, streak or
+  trade count, a higher win rate); clearing or loosening one is done in the dashboard.
 
 ## [0.2.0] - 2026-12-16
 
