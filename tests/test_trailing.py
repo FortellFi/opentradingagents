@@ -185,6 +185,22 @@ def _open_long(tr):
     return tr.positions()["test:BTCUSDT"]          # 1R = 600
 
 
+def later(t, seconds=61.0):
+    """Move the trader's clock marks back, as if the next reconcile round came ``seconds`` later."""
+    for c in list(t._checked_at):
+        t._checked_at[c] -= seconds
+    for miss in t._missing.values():
+        miss["last_at"] -= seconds
+
+
+def reconcile_twice(t):
+    """A position the venue no longer shows is booked closed only on the second read, a
+    round later, that misses it (``trader.MISS_CONFIRM_READS``)."""
+    t.reconcile()
+    later(t)
+    t.reconcile()
+
+
 def _closes(pos, *closes):
     """Closed 1h bars from the entry bar on, closing at ``closes``."""
     start = exits.entry_bar_ts(pos["opened_at"] * 1000, "1h")
@@ -235,7 +251,7 @@ def test_a_stop_hit_after_trailing_is_labelled_trailing_stop(live):
     live.manage_exits("s1", "BTCUSDT", "test", _closes(pos, 60_700.0), "1h", RULES)
     fake.BOOK["positions"].pop("BTCUSDT")           # the venue's stop fired
     fake.BOOK["exit_fills"]["BTCUSDT"] = {"price": 60_400.0, "qty": pos["qty"], "fee": 0.0}
-    live.reconcile()
+    reconcile_twice(live)
     closed = next(e for e in trader.journal(10) if e["event"] == "closed")
     assert closed["reason"] == "trailing stop hit at the exchange"
 
@@ -244,8 +260,20 @@ def test_an_untrailed_stop_is_still_a_plain_stop_loss(live):
     pos = _open_long(live)
     fake.BOOK["positions"].pop("BTCUSDT")
     fake.BOOK["exit_fills"]["BTCUSDT"] = {"price": 59_400.0, "qty": pos["qty"], "fee": 0.0}
-    live.reconcile()
+    reconcile_twice(live)
     assert next(e for e in trader.journal(10) if e["event"] == "closed")["reason"] == "stop-loss hit at the exchange"
+
+
+def test_a_trailed_stop_near_the_entry_is_judged_on_the_distance_at_entry():
+    # 1R at entry is 600. The stop was trailed to 60,050 and filled 50 worse, at 60,000. Near
+    # the stop by the distance at entry (0.25 R = 150), so it is the trailing stop, not a guess.
+    pos = {"side": "long", "entry": 60_000.0, "stop": 60_050.0, "initial_stop": 59_400.0,
+           "target": None, "trailed": True}
+    words, fields = trader._close_reason(pos, None, 60_000.0)
+    assert fields == {"close_reason": "trailing_stop", "reason_estimated": True}
+    assert words == "trailing stop hit at the exchange"
+    # Far from the trailed stop on the loss side: no label is guessed.
+    assert trader._close_reason(pos, None, 59_700.0)[1]["close_reason"] is None
 
 
 def test_a_venue_that_cannot_move_a_stop_is_skipped_once_with_a_reason(live, monkeypatch):
