@@ -431,7 +431,7 @@ def cmd_stop(args) -> None:
 
 
 def cmd_discard(args) -> None:
-    _print({"discarded": deployments.discard(args.name, args.symbol)})
+    _print({"discarded": deployments.discard(args.name, args.symbol, source="claude")})
 
 
 def cmd_deployments(args) -> None:
@@ -712,7 +712,8 @@ def cmd_trade(args) -> None:
         if not args.connection:
             _print({"error": "--remove needs --connection: say which connection to take off the strategy"})
             sys.exit(2)
-        _print({"removed": deployments.remove_from_entry(args.name, args.symbol, args.connection)})
+        _print({"removed": deployments.remove_from_entry(args.name, args.symbol, args.connection,
+                                                         source="claude")})
         return
     if not args.mode:
         _print({"error": "give --mode off|ask|auto, or --remove --connection <name>"})
@@ -756,7 +757,7 @@ def cmd_activate(args) -> None:
 def cmd_deactivate(args) -> None:
     """The old name for discarding. A real position it holds is left to its stop at the
     exchange, because nothing is deciding for it any more."""
-    _print({"discarded": deployments.discard(args.name, args.symbol)})
+    _print({"discarded": deployments.discard(args.name, args.symbol, source="claude")})
 
 
 def cmd_active(args) -> None:

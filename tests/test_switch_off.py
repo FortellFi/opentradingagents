@@ -492,3 +492,81 @@ def test_promote_with_a_stricter_rule_keeps_the_count(live):
     start = _counted_since(100)
     deployments.go_live("s1", "BTCUSDT", "test", approval="auto", switch_off={"max_losing_streak": 2})
     assert row()["switch_off_from"] == start
+
+
+# ------------------------------------------------------------------ no way around it from the CLI
+
+def _fire(live):
+    switchoff.set_rule("s1", "BTCUSDT", None, {"max_losing_streak": 1})
+    deps = deployments.load()
+    deps[1]["switch_off_from"] -= 10
+    state.write_json(deployments.FILE, deps)
+    closed(-1, at=time.time() - 5)
+    live.check_switch_off()
+    assert row()["approval"] == "off" and row()["switched_off"]
+
+
+@pytest.mark.parametrize("venue, account", [("other", None), ("test", "sub-2")])
+def test_cli_cannot_go_live_on_another_row_while_one_is_switched_off(live, venue, account):
+    _fire(live)
+    before = deployments.load()
+    with pytest.raises(ValueError, match="switched off by its rule on test"):
+        deployments.go_live("s1", "BTCUSDT", venue, account, approval="ask")
+    assert deployments.load() == before
+    # the user, at the dashboard, can
+    deployments.go_live("s1", "BTCUSDT", venue, account, approval="ask", source="dashboard")
+    assert len([d for d in deployments.load() if d["mode"] == "live"]) == 2
+
+
+def test_cli_trade_cannot_add_another_connection_while_one_is_switched_off(live, capsys):
+    _fire(live)
+    with pytest.raises(SystemExit) as ex:
+        cli.main(["trade", "s1", "--symbol", "BTCUSDT", "--mode", "ask", "--connection", "other"])
+    assert ex.value.code == 2 and "switched off by its rule" in json.loads(capsys.readouterr().out)["error"]
+    assert not any(d.get("venue") == "other" for d in deployments.load())
+
+
+@pytest.mark.parametrize("argv", [
+    ["trade", "s1", "--symbol", "BTCUSDT", "--remove", "--connection", "test"],
+    ["discard", "s1", "--symbol", "BTCUSDT"],
+    ["deactivate", "s1", "--symbol", "BTCUSDT"],
+])
+def test_cli_cannot_delete_a_switched_off_row(live, capsys, argv):
+    _fire(live)
+    before = deployments.load()
+    with pytest.raises(SystemExit) as ex:
+        cli.main(argv)
+    out = json.loads(capsys.readouterr().out)
+    assert ex.value.code == 2 and "was switched off by its rule" in out["error"]
+    assert deployments.load() == before
+
+
+@pytest.mark.parametrize("how", ["own", "default"])
+def test_cli_cannot_delete_a_row_a_rule_covers(live, capsys, how):
+    if how == "own":
+        switchoff.set_rule("s1", "BTCUSDT", None, {"max_losing_streak": 3})
+    else:
+        cli.main(["limits", "--set", "switch_off_max_losing_streak=3"])
+        capsys.readouterr()
+        assert row()["switch_off_seen"]["source"] == "config"
+    before = deployments.load()
+    with pytest.raises(ValueError, match="has a switch-off rule"):
+        deployments.remove_from_entry("s1", "BTCUSDT", "test")
+    with pytest.raises(ValueError, match="has a switch-off rule"):
+        deployments.discard("s1", "BTCUSDT")
+    assert deployments.load() == before
+
+
+def test_the_dashboard_can_still_delete_a_switched_off_row(live):
+    _fire(live)
+    deployments.remove_from_entry("s1", "BTCUSDT", "test", source="dashboard")
+    assert not any(d["mode"] == "live" for d in deployments.load())
+    deployments.discard("s1", "BTCUSDT", source="dashboard")
+    assert deployments.load() == []
+
+
+def test_rows_without_a_rule_are_removed_as_before(live):
+    deployments.remove_from_entry("s1", "BTCUSDT", "test")
+    assert not any(d["mode"] == "live" for d in deployments.load())
+    deployments.discard("s1", "BTCUSDT")
+    assert deployments.load() == []

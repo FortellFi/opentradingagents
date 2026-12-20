@@ -58,6 +58,22 @@ def _same(a: Dict, b: Dict) -> bool:
     return all(a.get(k) == b.get(k) for k in ("strategy", "symbol", "mode", "venue", "account"))
 
 
+def _refuse_dropping_a_rule(rows: List[Dict], source: str) -> None:
+    """Only the user may delete a live row that a switch-off rule covers (its own, or the
+    config default it is counting against) or that its rule switched off: deleting it and
+    making it again would come back without the switch-off, without its own rule, and with
+    the count so far wiped. Raises for any other source (the CLI)."""
+    from . import switchoff
+    if source == switchoff.USER_SOURCE:
+        return
+    for d in rows:
+        if d.get("mode") == "live" and (d.get("switched_off") or d.get("switch_off")
+                                        or d.get("switch_off_seen")):
+            what = "was switched off by its rule" if d.get("switched_off") else "has a switch-off rule"
+            raise ValueError(f"{d['strategy']} on {d['symbol']} on {d.get('venue')} {what}; removing "
+                             f"it is the user's decision, in the dashboard, not the CLI's")
+
+
 def for_strategy(strategy: str, symbol: Optional[str] = None) -> List[Dict]:
     return [d for d in load()
             if d["strategy"] == strategy and (symbol is None or d["symbol"] == symbol.upper())]
@@ -138,12 +154,16 @@ def go_live(strategy: str, symbol: str, venue: str, account: Optional[str] = Non
         found = next((d for d in items if _same(d, want)), None)
         user = source == switchoff.USER_SOURCE
         old: Dict = {}
+        # Any live row of this strategy and market its rule switched off (this one, or one on
+        # another connection or account) keeps the CLI from trading it anywhere.
+        off = next((d for d in items if d["strategy"] == strategy and d["symbol"] == symbol
+                    and d.get("mode") == "live" and d.get("switched_off")), None)
+        if off and not user:
+            raise ValueError(f"{strategy} on {symbol} was switched off by its rule on {off.get('venue')} "
+                             f"({off['switched_off'].get('reason') or 'its switch-off rule fired'}). "
+                             f"Switching it back on is the user's decision, in the dashboard, "
+                             f"not the CLI's")
         if found:
-            if found.get("switched_off") and not user:
-                raise ValueError(f"{strategy} on {symbol} was switched off by its rule "
-                                 f"({found['switched_off'].get('reason') or 'its switch-off rule fired'}). "
-                                 f"Switching it back on is the user's decision, in the dashboard, "
-                                 f"not the CLI's")
             old, _, old_problems = switchoff.effective(found, state.load_config()["limits"])
             if rule and not user:
                 if old_problems:
@@ -220,14 +240,17 @@ def stop_live(strategy: str, symbol: str, venue: Optional[str] = None) -> List[D
     return off
 
 
-def discard(strategy: str, symbol: Optional[str] = None) -> List[Dict]:
+def discard(strategy: str, symbol: Optional[str] = None, source: str = "claude") -> List[Dict]:
     """The only way out. Paper has no stop of its own -- an idea that is not worth running is
-    discarded, which says something, where a quietly paused one says nothing."""
+    discarded, which says something, where a quietly paused one says nothing. A live row with
+    a switch-off rule, or switched off by one, is only discarded by the user (``source``
+    "dashboard")."""
     items = load()
     gone = for_strategy(strategy, symbol)
     if not gone:
         raise ValueError(f"{strategy} is not running"
                          + (f" on {symbol.upper()}" if symbol else ""))
+    _refuse_dropping_a_rule(gone, source)
     _save([d for d in items if d not in gone])
     state.journal("deployment", event_kind="discarded", strategy=strategy,
                   symbol=symbol.upper() if symbol else None, count=len(gone))
@@ -330,7 +353,7 @@ def watched() -> List[Dict]:
 _edit_lock = threading.RLock()
 
 
-def remove_from_entry(strategy: str, symbol: str, venue: str) -> List[Dict]:
+def remove_from_entry(strategy: str, symbol: str, venue: str, source: str = "claude") -> List[Dict]:
     """Take one connection off a strategy's entry. Refused while that connection holds a
     position on this market -- a listed-but-off connection is what keeps a held position's
     exit reaching the exchange, so it may only be dropped once nothing is open there.
@@ -351,6 +374,7 @@ def remove_from_entry(strategy: str, symbol: str, venue: str) -> List[Dict]:
                 and d["mode"] == "live" and d["venue"] == venue]
         if not gone:
             raise ValueError(f"{strategy} on {symbol} is not set up to trade on {venue}")
+        _refuse_dropping_a_rule(gone, source)
         # A request still waiting on this exact connection is cancelled as the connection goes,
         # so approving it afterwards can never open an orphan position.
         cancelled = trader.expire_pending_for(strategy, symbol, venue,

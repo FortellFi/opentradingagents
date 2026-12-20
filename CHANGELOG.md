@@ -175,8 +175,9 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   `limits --set`: the CLI may set one or make it stricter (a smaller drawdown, streak or
   trade count, a higher win rate); clearing or loosening one is done in the dashboard. The
   same holds for one strategy's own rule (`switch-off`, `promote --switch-off`): the CLI may
-  set it or make it stricter, never clear, remove a threshold or loosen it, and it cannot
-  switch back on a strategy its rule switched off. A stricter change keeps the losses
+  set it or make it stricter, never clear, remove a threshold or loosen it. It cannot switch
+  back on a strategy its rule switched off, go live with it on another connection or account
+  while it is off, or delete a live entry a rule covers (`trade --remove`, `discard`). A stricter change keeps the losses
   already counted; only a change the user makes starts the count again.
 
 ## [0.2.0] - 2026-12-16

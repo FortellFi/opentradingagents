@@ -79,10 +79,10 @@ def activate(strategy: str, symbol: str) -> Dict:
     return deployments.send_to_paper(strategy, symbol)
 
 
-def deactivate(strategy: str, symbol: str) -> Dict:
+def deactivate(strategy: str, symbol: str, source: str = "claude") -> Dict:
     """The old name for discarding. Stopping watching was always the same as giving up on a
     strategy; a position it holds is left to its stop-loss at the exchange."""
-    return {"discarded": deployments.discard(strategy, symbol)}
+    return {"discarded": deployments.discard(strategy, symbol, source=source)}
 
 
 def set_trade_settings(strategy: str, symbol: str, connection: Optional[str], mode: str, source: str, model: str = "") -> Dict:
@@ -1397,7 +1397,7 @@ class _Handler(BaseHTTPRequestHandler):
             if u.path == "/api/activate":
                 deployments.send_to_paper(body["strategy"], body["symbol"])
             elif u.path == "/api/deactivate":
-                deployments.discard(body["strategy"], body["symbol"])
+                deployments.discard(body["strategy"], body["symbol"], source="dashboard")
             elif u.path == "/api/connections/add":
                 secret = {k: body[k] for k in ("api_key", "secret", "password", "wallet_address", "private_key")
                           if body.get(k)}
@@ -1445,7 +1445,7 @@ class _Handler(BaseHTTPRequestHandler):
                 self.live.publish("state", self.live.snapshot())
                 return self._json(200, {"stopped": res, "deployments": deployments.summary()})
             elif u.path == "/api/discard":
-                res = deployments.discard(body["strategy"], body.get("symbol"))
+                res = deployments.discard(body["strategy"], body.get("symbol"), source="dashboard")
                 self.live.publish("state", self.live.snapshot())
                 return self._json(200, {"discarded": res, "deployments": deployments.summary()})
             elif u.path == "/api/profile":

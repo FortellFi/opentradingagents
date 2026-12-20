@@ -225,8 +225,10 @@ then starts again.
 
 The CLI can only set a rule or make the one in force stricter (a smaller drawdown, streak or
 trade count, a higher win rate). Removing a threshold, `--clear`, a looser number, an own rule
-that drops a threshold of the default it follows, and switching back on (`promote` or `trade`)
-a strategy its rule switched off are refused: they are the user's decision. A stricter change
+that drops a threshold of the default it follows, switching back on (`promote` or `trade`)
+a strategy its rule switched off, going live with it on another connection while it is off,
+and deleting a live entry a rule covers (`trade --remove`, `discard`) are refused: they are
+the user's decision. A stricter change
 keeps the losses already counted; only a change the user makes starts the count again.
 `$CLI trading` and `$CLI deployments` show each rule, its count now, and why it fired.
 
