@@ -156,6 +156,66 @@ def test_stop_overshoot_math(strat_home):
     assert ov["worst"]["symbol"] == "BTCUSDT"
 
 
+def test_stop_overshoot_reads_pre59_reason_text(strat_home):
+    """Desks before #59 wrote no `close_reason`, only a free-text `reason`. The overshoot
+    section must still recognise a stop-out from that text and compute planned vs realised."""
+    opened = {"event": "opened", "at": _BASE, "connection": "fortell", "strategy": "s",
+              "symbol": "BTCUSDT", "side": "long", "qty": 2.0, "entry": 100, "stop": 98,
+              "target": 104, "opened_at": _BASE, "order_id": "o1"}
+    closed = {"event": "closed", "at": _BASE + 3600, "connection": "fortell", "strategy": "s",
+              "symbol": "BTCUSDT", "side": "long", "qty": 2.0, "entry": 100, "exit": 97,
+              "pnl": -6.0, "fee": 0.0, "reason": "stop-loss hit at the exchange"}  # no close_reason
+    _write_log(strat_home, [opened, closed])
+    ov = review.build(days=7, now=_now())["stop_overshoot"]
+    assert ov["stop_outs"] == 1
+    assert ov["with_planned_risk"] == 1
+    assert ov["lost_more_than_planned"] == 1
+    assert ov["worst"]["overshoot"] == pytest.approx(2.0)  # loss 6 - planned risk 4
+
+
+def test_breakdown_omits_zero_count_rows(strat_home):
+    """A strategy whose only close has no numeric pnl (price-estimated) must not add a noise
+    row with n=0 to the breakdown tables."""
+    real = _pair("live", "BTCUSDT", "long", 100, 98, 104, 104, _BASE)
+    ghost = {"event": "opened", "at": _BASE + 60, "connection": "fortell", "strategy": "ghost",
+             "symbol": "ETHUSDT", "side": "long", "qty": 1.0, "entry": 50, "stop": 48,
+             "target": 54, "opened_at": _BASE + 60, "order_id": "g1"}
+    ghost_close = {"event": "closed", "at": _BASE + 120, "connection": "fortell",
+                   "strategy": "ghost", "symbol": "ETHUSDT", "side": "long", "qty": 1.0,
+                   "entry": 50, "exit": None, "pnl": None, "estimated": True,
+                   "reason": "closed at the exchange"}
+    _write_log(strat_home, real + [ghost, ghost_close])
+    r = review.build(days=7, now=_now())
+    strat_buckets = {b["bucket"] for b in r["breakdowns"]["strategy"]}
+    assert "live" in strat_buckets
+    assert "ghost" not in strat_buckets
+    assert all(b["n"] > 0 for rows in r["breakdowns"].values() for b in rows)
+
+
+def test_refused_other_reasons_group_by_stripped_text(strat_home):
+    """Refusals that match no known risk.check prefix group by their text with numbers and
+    money stripped, so the same sentence with different amounts is one group, not many."""
+    events = [
+        {"event": "rejected", "at": _BASE, "connection": "fortell", "strategy": "s",
+         "symbol": "BTCUSDT",
+         "reasons": ["open trades could lose $2.63 at their stops and this one $0.69 more"]},
+        {"event": "rejected", "at": _BASE + 1, "connection": "fortell", "strategy": "s",
+         "symbol": "BTCUSDT",
+         "reasons": ["open trades could lose $5.10 at their stops and this one $1.20 more"]},
+        {"event": "rejected", "at": _BASE + 2, "connection": "fortell", "strategy": "s",
+         "symbol": "BTCUSDT",
+         "reasons": ["risk $120.00 is above your max $100.00 per trade"]},  # a known group
+    ]
+    _write_log(strat_home, events)
+    ref = review.build(days=7, now=_now())["refused_entries"]
+    assert ref["refused"] == 3
+    assert "over_max_risk_per_trade" in ref["by_reason_type"]
+    assert "other" not in ref["by_reason_type"]
+    merged = [k for k, v in ref["by_reason_type"].items() if v == 2 and k.startswith("open trades")]
+    assert len(merged) == 1
+    assert "$" not in merged[0] and not any(ch.isdigit() for ch in merged[0])
+
+
 # ----------------------------------------------------------------- redaction
 
 def test_redact_blanks_ids_and_keylike_values():
