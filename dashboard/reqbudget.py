@@ -1,0 +1,91 @@
+"""A small, venue-neutral request budget: a token bucket and a rolling request counter.
+
+A data provider that polls a public API shares one :class:`TokenBucket` across every call
+it makes, so a burst (a restart that re-adds many pairs, a backtest running alongside the
+live poll) waits for a token instead of firing all at once and tripping the venue's rate
+limit. The bucket caps the sustained rate at ``rate_per_sec`` with room for a short burst of
+``capacity`` calls; it never drops a call, it only delays one until a token is free. The
+persisted 429 back-off in :mod:`ratelimit` stays the backstop for when the venue says no
+anyway.
+
+:class:`RequestCounter` keeps the timestamps of the last minute of calls so the dashboard
+can show how many requests a provider is making, which is what told us the poll was the
+problem in the first place.
+
+Both take an injectable clock (and the bucket an injectable sleep) so a test can prove the
+budget holds without waiting in real time.
+"""
+import threading
+import time
+from collections import deque
+from typing import Callable, Deque, Optional
+
+
+class TokenBucket:
+    """Classic token bucket. ``acquire`` blocks until a token is available, so callers are
+    paced to ``rate_per_sec`` on average with bursts of up to ``capacity``."""
+
+    def __init__(self, rate_per_sec: float, capacity: float,
+                 clock: Callable[[], float] = time.monotonic,
+                 sleep: Callable[[float], None] = time.sleep):
+        if rate_per_sec <= 0 or capacity <= 0:
+            raise ValueError("rate_per_sec and capacity must be positive")
+        self.rate = float(rate_per_sec)
+        self.capacity = float(capacity)
+        self._tokens = float(capacity)
+        self._clock = clock
+        self._sleep = sleep
+        self._updated = clock()
+        self._lock = threading.Lock()
+
+    def _refill(self, now: float) -> None:
+        self._tokens = min(self.capacity, self._tokens + (now - self._updated) * self.rate)
+        self._updated = now
+
+    def acquire(self, n: float = 1.0) -> None:
+        """Wait until ``n`` tokens are available, then take them."""
+        while True:
+            with self._lock:
+                now = self._clock()
+                self._refill(now)
+                if self._tokens >= n:
+                    self._tokens -= n
+                    return
+                wait = (n - self._tokens) / self.rate
+            self._sleep(wait)      # released the lock first: other threads keep refilling
+
+    def tokens(self) -> float:
+        with self._lock:
+            self._refill(self._clock())
+            return self._tokens
+
+
+class RequestCounter:
+    """How many calls happened in the last ``window`` seconds, as a per-minute rate."""
+
+    def __init__(self, window: float = 60.0, clock: Callable[[], float] = time.time):
+        self._window = float(window)
+        self._clock = clock
+        self._events: Deque[float] = deque()
+        self._lock = threading.Lock()
+
+    def _trim(self, now: float) -> None:
+        cutoff = now - self._window
+        while self._events and self._events[0] < cutoff:
+            self._events.popleft()
+
+    def record(self) -> None:
+        with self._lock:
+            now = self._clock()
+            self._events.append(now)
+            self._trim(now)
+
+    def per_minute(self, now: Optional[float] = None) -> float:
+        with self._lock:
+            now = self._clock() if now is None else now
+            self._trim(now)
+            return len(self._events) * (60.0 / self._window)
+
+    def reset(self) -> None:
+        with self._lock:
+            self._events.clear()

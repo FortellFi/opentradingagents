@@ -57,6 +57,8 @@ BARS = 1500
 POLL_BACKOFF_BASE = 60.0        # first retry wait for a failing polled pair, seconds
 POLL_BACKOFF_MAX = 1800.0       # capped at 30 min, so a down source keeps a slow heartbeat
 POLL_START_JITTER = 30.0        # spread new pairs' first poll so a restart is not a burst
+POLL_IDLE_PRICE = 150.0         # price cadence (2.5 min) for a pair with nothing open; a pair
+#                                 with an open position keeps the tight cadence below
 WS_BASE = "wss://data-stream.binance.vision/stream?streams="
 _fetch_lock = threading.Lock()
 
@@ -531,6 +533,7 @@ class Live:
                 active.append({**live, "activated_at": a.get("activated_at"), "trade": trade,
                                "connections": a.get("trades") or entry_trades(a)})
             ws = dict(self.ws)
+        ws["phoenix_rpm"] = round(data.phoenix.requests_per_minute(), 1)
         return {"server_time": int(time.time()), "ws": ws, "active": active,
                 "deployments": deployments.summary(),
                 "signal_log": signal_log(), "trading": self.trading_snapshot()}
@@ -806,6 +809,31 @@ class Live:
                         self._poll[pair] = st
             time.sleep(2)
 
+    def _pair_has_open(self, source: str, symbol: str, tf: str) -> bool:
+        """True if any strategy on this (source, symbol, timeframe) holds an open position,
+        on paper or live. Paper shows up as an item's ``open_trade``; a live position shows up
+        in the trader's book under a connection that trades on this source."""
+        with self.lock:
+            for i in self._ids_for(source, symbol, tf):
+                it = self.items.get(i) or {}
+                if it.get("open_trade") and it.get("timeframe") == tf:
+                    return True
+        try:
+            held = self.trader.positions()
+        except Exception:  # noqa: BLE001 - a read error must not pin the cadence either way
+            return False
+        for key, pos in held.items():
+            conn, _, psym = key.partition(":")
+            if psym != symbol:
+                continue
+            try:
+                s = spec.get(pos.get("strategy"))
+            except spec.SpecError:
+                continue
+            if s.timeframe == tf and source_for_conn(s, conn, self.cfg) == source:
+                return True
+        return False
+
     def _poll_pair(self, pair, st: Dict, now: float) -> Dict:
         """Poll one pair once, returning its next schedule. A clean poll resets the failure
         count to the normal cadence; a failure backs it off exponentially (capped) rather
@@ -824,7 +852,12 @@ class Live:
                 self.publish("state", self.snapshot())
             if now >= st.get("next_price", 0):
                 did_work = True
-                st["next_price"] = now + max(15.0, min(tf_s / 20, 60.0))
+                tight = max(15.0, min(tf_s / 20, 60.0))
+                # A pair with an open position (paper or live) keeps the tight cadence so
+                # fills and stops see prices often; a pair with nothing open relaxes to a few
+                # minutes, which is where most of the saved requests come from.
+                st["next_price"] = now + (tight if self._pair_has_open(source, symbol, tf)
+                                          else POLL_IDLE_PRICE)
                 c = data.forming(source, symbol, tf)
                 with self.lock:
                     self.ws["polled_ok"] = True
