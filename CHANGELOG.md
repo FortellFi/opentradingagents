@@ -10,6 +10,34 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 
 ## [Unreleased]
 
+### Added
+- `opentradingagents review`: an honest review of your own trading journal over a window
+  (default last 7 days; `--days N`, `--since YYYY-MM-DD`, `--connection`, `--strategy`). It
+  reads only the desk's own recorded files and never calls a venue, fetches a price, or
+  touches any order, mode, limit or connection. It reports totals (wins, losses, net P&L,
+  fees, biggest win and loss); breakdowns by strategy, symbol, side, hour-of-day (UTC),
+  weekday, holding time and close reason; stop overshoot (realised loss vs the risk planned at
+  entry); refused entries grouped by reason, with a hypothetical outcome only where recorded
+  signal prices can tell it; manual actions; and same-side concentration. Every slice carries
+  its sample size, using the uncertainty helpers in `dashboard/stats.py`. A slice is only
+  raised as a finding when it has at least 10 trades and its win-rate range, widened with a
+  Bonferroni correction for the number of slices compared, still excludes the overall rate;
+  everything thinner is listed as "too few trades to tell". Findings are phrased as
+  observations to check, never as advice and never as a reason to raise risk or loosen a
+  limit. JSON by default with a plain-English `says` list first; `--text` for a readable
+  report. Ids, keys and signatures are redacted. (`dashboard/review.py`)
+- A configurable schedule runs the review automatically. `review --schedule daily --at 18:00`,
+  `--schedule weekly --weekday 6 --at 18:00`, `--schedule days --interval-days N --at 00:00
+  --timezone Asia/Kolkata`, or `--schedule off`; `review --schedule` alone shows it. The time
+  of day takes minutes and an IANA timezone (default UTC, read with the standard-library
+  `zoneinfo`); an unknown zone is refused with a clear error. The every-N-days cadence is
+  anchored to the last completed run so it does not drift, and a missed run (dashboard off)
+  runs once at next start, not once per missed slot. The running dashboard writes each due
+  report to `reviews/YYYY-MM-DD.json` (plus `.txt`), keeps the last N, records a
+  `review_ready` journal event and raises a dashboard notification. `review --latest` prints
+  the latest stored report. New config block `review` in `state.DEFAULT_CONFIG`. Changing the
+  schedule is read-only, so it is allowed from the CLI.
+
 ### Changed
 - `opentradingagents limits --set` can now only hold a hard limit the same or make it
   stricter: a smaller money or count cap, a shorter allow-list of symbols, or a lower

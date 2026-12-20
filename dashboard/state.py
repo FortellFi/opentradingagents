@@ -99,6 +99,19 @@ DEFAULT_CONFIG = {
         # still open after two days if neither its stop nor its target was hit.
         "exits": {},
     },
+    # The scheduled, honest review of your own journal (see dashboard/review.py). Read-only: it
+    # reports on what already happened and never places, closes or changes anything. ``every``
+    # is the cadence (off | daily | weekly | days); ``days`` is the window it looks back over,
+    # not the cadence. ``at``/``timezone`` are the local time of day it runs. Off by default.
+    "review": {
+        "every": "off",          # off | daily | weekly | days
+        "interval_days": 1,      # for every: days -- run every N days (1 = daily)
+        "weekday": 6,            # for every: weekly -- 0 = Monday .. 6 = Sunday
+        "at": "18:00",           # local time of day, HH:MM
+        "timezone": "UTC",       # IANA zone name, e.g. Asia/Kolkata (read with zoneinfo)
+        "days": 7,               # how many days back each review looks
+        "keep": 30,              # how many stored reports to keep
+    },
 }
 
 
