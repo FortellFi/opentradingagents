@@ -453,3 +453,19 @@ def test_jupiter_confirm_that_never_answers_is_ambiguous(monkeypatch):
     with pytest.raises(AdapterError) as e:
         J.Adapter._confirm(a, "SIG", 10)
     assert orders.ambiguous(e.value)
+
+
+def test_ambiguous_survives_an_exception_whose_getattr_raises():
+    """Python 3.9's urllib.error.HTTPError inherits tempfile._TemporaryFileWrapper, whose
+    __getattr__ raises KeyError (not AttributeError) for an unknown name -- so getattr(e,
+    "ambiguous", None) raised instead of returning the default, and a 504 from a venue blew
+    up the lost-reply path instead of being treated as ambiguous. Pinned with a stand-in so
+    the guard holds on every Python, not only the one the CI job happens to run."""
+    class Hostile(urllib.error.HTTPError):
+        def __getattr__(self, name):            # what 3.9's tempfile wrapper does
+            raise KeyError("file")
+
+    assert orders.ambiguous(Hostile("u", 504, "Gateway Timeout", {}, None)) is True
+    assert orders.ambiguous(Hostile("u", 400, "Bad Request", {}, None)) is False
+    # and an explicitly marked error is still read off the instance
+    assert orders.ambiguous(orders.mark(ValueError("x"), Hostile("u", 504, "GT", {}, None))) is True
