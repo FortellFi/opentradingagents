@@ -274,6 +274,14 @@ def test_lost_stop_reply_that_cannot_be_checked_closes_the_position():
     (urllib.error.HTTPError("u", 504, "Gateway Timeout", {}, None), True),
     (urllib.error.HTTPError("u", 400, "Bad Request", {}, None), False),
     (ValueError("bad number"), False),
+], ids=[
+    # Explicit ids: pytest builds one from the value otherwise, and on Python 3.9
+    # urllib.error.HTTPError still inherits tempfile._TemporaryFileWrapper, whose
+    # __getattr__ raises KeyError('file') when pytest reads __name__ off it.
+    "RequestTimeout", "NetworkError", "InsufficientFunds", "OrderNotFound",
+    "TimeoutError", "socket.timeout", "ConnectionResetError", "ConnectionRefusedError",
+    "URLError-gaierror", "URLError-timeout", "HTTPError-504", "HTTPError-400",
+    "ValueError",
 ])
 def test_ambiguous(err, lost):
     assert orders.ambiguous(err) is lost
