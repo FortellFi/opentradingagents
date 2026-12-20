@@ -777,7 +777,9 @@ class Live:
         cadence defaults to off, so this loop does nothing until the user turns it on."""
         while True:
             try:
-                res = review.run_scheduled(self.cfg, publish=self.publish)
+                # read the schedule fresh each tick, so `review --schedule` from the CLI
+                # takes effect without restarting the dashboard
+                res = review.run_scheduled(state.load_config(), publish=self.publish)
                 if res:
                     self.publish("state", self.snapshot())
             except Exception:  # noqa: BLE001
