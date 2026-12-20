@@ -52,7 +52,12 @@ def ambiguous(e: BaseException) -> bool:
     """Whether a failed send may still have reached the venue: a timeout, a dropped
     connection, a gateway error or a reply that could not be read. Not a clear refusal, and
     not a connection that was never made."""
-    marked = getattr(e, "ambiguous", None)
+    # Read the marker off the instance, not with getattr: getattr's default only swallows
+    # AttributeError, and on Python 3.9 urllib.error.HTTPError still inherits
+    # tempfile._TemporaryFileWrapper, whose __getattr__ raises KeyError('file') for any
+    # unknown name. A 504 from a venue -- the very case this function exists for -- would
+    # then raise KeyError instead of answering. mark() sets it as an instance attribute.
+    marked = getattr(e, "__dict__", {}).get("ambiguous")
     if marked is not None:
         return bool(marked)
     if is_a(e, "NetworkError") or is_a(e, "BadResponse"):   # CCXT: timeout, 5xx, unreadable reply
