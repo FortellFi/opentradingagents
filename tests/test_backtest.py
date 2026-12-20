@@ -145,3 +145,18 @@ def test_oos_gap_opt_in_keeps_old_numbers(strategy_factory, candles):
     gapped = backtest.run(s, candles, oos_gap_bars="auto")["out_of_sample"]
     assert gapped["gap_bars"] > 0                                # fails before this change
     assert gapped["from_ts"] > gapped["split_ts"]                # the gap pushes the start later
+
+
+def test_oos_gap_moves_the_buy_and_hold_tail_and_reaches_the_holdout_run(strategy_factory, candles):
+    """The out-of-sample buy-and-hold check starts where the out-of-sample part starts (after
+    the gap), and a holdout run passes the gap and walk-forward settings to its main part."""
+    body = ("p = candles[-1]['close']\n    "
+            "return {'action': 'long' if (candles[-1]['ts'] // 3600000) % 2 else 'flat', 'stop': p * 0.9}")
+    s = strategy_factory(body=body)
+    res = backtest.run(s, candles, oos_gap_bars="auto")
+    assert res["out_of_sample"]["from_ts"] > res["out_of_sample"]["split_ts"]
+    assert res["buy_and_hold"]["out_of_sample"]["from_ts"] == res["out_of_sample"]["from_ts"]
+    held = backtest.run(s, candles, oos_gap_bars=3, wf_blocks=0, holdout_fraction=0.2)
+    assert held["out_of_sample"]["gap_bars"] == 3
+    assert "walk_forward" not in held
+    assert "walk_forward" in backtest.run(s, candles, holdout_fraction=0.2)
