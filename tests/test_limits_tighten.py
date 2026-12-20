@@ -196,3 +196,100 @@ def test_dashboard_endpoint_can_still_loosen(api):
     code, j = api("/api/connections/limits", {"limits": {"max_risk_per_trade_usd": 500}})
     assert code == 200  # 500 is well above the shipped 100 and is accepted
     assert state.load_config()["limits"]["max_risk_per_trade_usd"] == 500
+
+
+# ----------------------------------------------------------------- the live-only limits
+DASH = "change it in the dashboard (Connections, Limits)"
+
+
+@pytest.mark.parametrize("key", ["max_open_risk_usd", "max_same_side_positions"])
+def test_helper_optional_cap_directions(key):
+    r = state.limits_loosening_reason
+    # off (null) to a number switches the cap on: stricter
+    assert r({key: 2}, {key: None}) is None
+    # same or smaller: stricter or equal
+    assert r({key: 3}, {key: 3}) is None
+    assert r({key: 2}, {key: 3}) is None
+    # off stays off: no change
+    assert r({key: None}, {key: None}) is None
+    # a number back to null switches the cap off: looser
+    assert r({key: None}, {key: 3}) == f"switching {key} off (it is 3 now) loosens a limit; {DASH}"
+    # a larger number: looser
+    assert r({key: 5}, {key: 3}) == f"raising {key} from 3 to 5 loosens a limit; {DASH}"
+
+
+@pytest.mark.parametrize("key", ["max_open_risk_usd", "max_same_side_positions"])
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), 0, -1, "lots", True])
+def test_helper_optional_cap_refuses_non_numbers_and_non_positive(key, bad):
+    # Infinity would be "no cap" in disguise; 0 and negatives are not valid caps
+    assert state.limits_loosening_reason({key: bad}, {key: None}) is not None
+
+
+@pytest.mark.parametrize("key", ["max_open_risk_usd", "max_same_side_positions"])
+def test_helper_optional_cap_refuses_any_change_from_a_broken_stored_value(key):
+    # the check refuses every entry while the stored value is not a number (fails closed);
+    # the CLI must not swap that for something looser
+    assert "not a number" in state.limits_loosening_reason({key: 1}, {key: "lots"})
+    assert "not a number" in state.limits_loosening_reason({key: None}, {key: "lots"})
+
+
+def test_helper_stop_overshoot_higher_is_stricter():
+    r = state.limits_loosening_reason
+    assert r({"stop_overshoot_pct": 20.0}, {"stop_overshoot_pct": 20.0}) is None   # equal
+    assert r({"stop_overshoot_pct": 35.5}, {"stop_overshoot_pct": 20.0}) is None   # bigger allowance
+    assert r({"stop_overshoot_pct": 10}, {"stop_overshoot_pct": 20.0}) == (
+        f"lowering stop_overshoot_pct from 20 to 10 loosens a limit; {DASH}")
+    assert "loosens a limit" in r({"stop_overshoot_pct": 0}, {"stop_overshoot_pct": 20.0})
+    # missing means the shipped default (20) applies, so compare against that
+    assert "loosens a limit" in r({"stop_overshoot_pct": 5}, {})
+    assert r({"stop_overshoot_pct": 25}, {}) is None
+    for bad in (float("nan"), float("inf"), -1, None, "lots", True):
+        assert r({"stop_overshoot_pct": bad}, {"stop_overshoot_pct": 20.0}) is not None
+
+
+def test_helper_fails_closed_on_a_key_with_no_direction(monkeypatch):
+    # a limit nobody declared a direction for is refused, not silently accepted
+    msg = state.limits_loosening_reason({"some_new_limit": 1}, {"some_new_limit": 5})
+    assert msg == f"some_new_limit has no known safe direction, so the CLI cannot change it; {DASH}"
+    # and a direction value this code does not know is refused too
+    monkeypatch.setitem(state.LIMIT_DIRECTION, "max_notional_usd", "sideways")
+    assert "no known safe direction" in state.limits_loosening_reason(
+        {"max_notional_usd": 1.0}, {"max_notional_usd": 5000.0})
+
+
+def test_cli_fails_closed_on_a_shipped_key_missing_from_the_table(monkeypatch):
+    monkeypatch.delitem(state.LIMIT_DIRECTION, "max_orders_per_hour")
+    before = state.config_path().read_text()
+    code, out = _run("limits", "--set", "max_orders_per_hour=1")   # would be a tightening
+    assert code == 2 and "no known safe direction" in out["error"]
+    assert state.config_path().read_text() == before
+
+
+def test_cli_switching_a_cap_on_and_down_works_off_and_up_is_refused():
+    code, out = _run("limits", "--set", "max_open_risk_usd=30", "--set", "max_same_side_positions=3")
+    assert code == 0
+    code, out = _run("limits", "--set", "max_open_risk_usd=20", "--set", "max_same_side_positions=2")
+    assert code == 0
+    lim = state.load_config()["limits"]
+    assert lim["max_open_risk_usd"] == 20.0 and lim["max_same_side_positions"] == 2
+    for pair in ("max_open_risk_usd=null", "max_open_risk_usd=25",
+                 "max_same_side_positions=null", "max_same_side_positions=4"):
+        before = state.config_path().read_text()
+        code, out = _run("limits", "--set", pair)
+        assert code == 2 and "loosens a limit" in out["error"], pair
+        assert state.config_path().read_text() == before
+
+
+def test_cli_infinite_open_risk_cap_is_refused():
+    before = state.config_path().read_text()
+    code, out = _run("limits", "--set", "max_open_risk_usd=Infinity")
+    assert code == 2
+    assert state.config_path().read_text() == before
+
+
+def test_cli_stop_overshoot_up_works_down_is_refused():
+    code, out = _run("limits", "--set", "stop_overshoot_pct=30")
+    assert code == 0 and state.load_config()["limits"]["stop_overshoot_pct"] == 30.0
+    code, out = _run("limits", "--set", "stop_overshoot_pct=20")
+    assert code == 2 and "loosens a limit" in out["error"]
+    assert state.load_config()["limits"]["stop_overshoot_pct"] == 30.0

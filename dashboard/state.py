@@ -116,10 +116,18 @@ DEFAULT_CONFIG = {
 #:   "floor"  -- the total-loss floor (``max_total_loss_usd``): lowering it is stricter and is
 #:               allowed; setting it when it is unset, or raising it, is refused and pointed at
 #:               the dashboard, which asks for it when a connection is made.
+#:   "optional_cap" -- a cap that is off while null (``max_open_risk_usd``,
+#:               ``max_same_side_positions``). Null to a number switches the cap on, which is
+#:               stricter; a number to a smaller one is stricter. A number back to null, or to
+#:               a larger number, is a loosening.
+#:   "higher" -- a safety allowance where a bigger number is stricter (``stop_overshoot_pct``:
+#:               every open stop counts this many percent worse in the room check). Raising it
+#:               is allowed; lowering it, or 0 to switch the allowance off, is a loosening.
 #:
-#: A limit with no entry here keeps the old behaviour: the CLI accepts any value. Every new
-#: hard limit must declare its direction here, so the safe way to move it is a deliberate
-#: choice and never an accident of a key being forgotten.
+#: Fail closed: a limit with no entry here, or with a direction this code does not know, is
+#: refused by the CLI and has to be changed in the dashboard. Every new hard limit must
+#: declare its direction here, so the safe way to move it is a deliberate choice and never
+#: an accident of a key being forgotten.
 LIMIT_DIRECTION = {
     "max_risk_per_trade_usd": "lower",
     "max_notional_usd": "lower",
@@ -128,6 +136,9 @@ LIMIT_DIRECTION = {
     "max_total_loss_usd": "floor",
     "max_orders_per_hour": "lower",
     "allowed_symbols": "subset",
+    "max_open_risk_usd": "optional_cap",
+    "max_same_side_positions": "optional_cap",
+    "stop_overshoot_pct": "higher",
 }
 
 #: Limit keys whose consumer (``risk.check``) reads ``abs(value)``, so a stored negative
@@ -162,7 +173,8 @@ def limits_loosening_reason(proposed: Dict[str, Any], current: Dict[str, Any]) -
     for key, new in proposed.items():
         direction = LIMIT_DIRECTION.get(key)
         if direction is None:
-            continue  # unknown key: keep today's behaviour and accept any value
+            # No declared direction: the CLI cannot tell tighter from looser, so it refuses.
+            return f"{key} has no known safe direction, so the CLI cannot change it; {dash}"
         now = current.get(key)
         if direction == "lower":
             if not _is_number(new):
@@ -201,6 +213,42 @@ def limits_loosening_reason(proposed: Dict[str, Any], current: Dict[str, Any]) -
             added = [s for s in new_list if s not in now_list]
             if added:
                 return (f"adding {', '.join(map(str, added))} to {key} loosens a limit; {dash}")
+        elif direction == "optional_cap":
+            if now is not None and not _is_number(now):
+                # The check refuses every entry while the stored value is not a number; any
+                # change from here could loosen that, so the user fixes it in the dashboard.
+                return f"{key} is set to {now!r}, which is not a number; {dash}"
+            if new is None:
+                if now is not None:
+                    return (f"switching {key} off (it is {_fmt_amount(now)} now) loosens a "
+                            f"limit; {dash}")
+                continue  # already off: no change
+            if not _is_number(new):
+                return f"{key} must be an amount, or null; {dash}"
+            if not math.isfinite(new):
+                return f"{key} must be a finite amount, not {new}; {dash}"
+            if new <= 0:
+                return f"{key} must be more than zero, not {_fmt_amount(new)}; {dash}"
+            if now is not None and new > now:
+                return (f"raising {key} from {_fmt_amount(now)} to {_fmt_amount(new)} "
+                        f"loosens a limit; {dash}")
+        elif direction == "higher":
+            # Missing means the consumer's default applies, so compare against that.
+            ref = DEFAULT_CONFIG["limits"].get(key) if now is None else now
+            if not _is_number(ref):
+                return f"{key} is set to {now!r}, which is not a number; {dash}"
+            if not _is_number(new):
+                return f"{key} must be an amount; {dash}"
+            if not math.isfinite(new):
+                return f"{key} must be a finite amount, not {new}; {dash}"
+            if new < 0:
+                return f"{key} must be zero or more, not {_fmt_amount(new)}; {dash}"
+            if new < ref:
+                return (f"lowering {key} from {_fmt_amount(ref)} to {_fmt_amount(new)} "
+                        f"loosens a limit; {dash}")
+        else:
+            # A direction this code does not handle: fail closed.
+            return f"{key} has no known safe direction, so the CLI cannot change it; {dash}"
     return None
 
 

@@ -223,14 +223,14 @@ allowed symbols, and, when the user set them, max open risk (every open stop hit
 entry) and max positions on one side. Exits are never blocked by any limit.
 
 ```
-$CLI limits --set max_open_risk_usd=3 --set max_same_side_positions=2   # null switches one off
+$CLI limits --set max_open_risk_usd=3 --set max_same_side_positions=2   # on, or lower; off (null) or higher is dashboard only
 ```
 
 One more check is always on: an entry is refused when the stops already open on its
 connection plus its own could lose more than the room left before the nearer floor (the
 user's `max_total_loss_usd` minus what is lost so far, or what the exchange still allows).
 Stops fill past their price in fast moves, so every stop counts `stop_overshoot_pct` worse
-(default 20; 0 switches the allowance off). An open position with no stop refuses new entries.
+(default 20; 0 switches the allowance off; the CLI may only raise it, lowering is done in the dashboard). An open position with no stop refuses new entries.
 `$CLI trading` shows the numbers per connection under `floors`: `open_risk_usd`,
 `room_to_floor_usd`, `room_to_venue_usd` and `new_risk_allowed_usd`, the most one more entry
 may risk now. When entries keep being refused for room, say so plainly; your agent may suggest

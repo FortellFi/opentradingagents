@@ -276,8 +276,14 @@ def test_cli_sets_shows_and_switches_off(capsys):
     assert out["limits"]["max_open_risk_usd"] == 3.0 and out["limits"]["max_same_side_positions"] == 2
     ev = [e for e in trader.journal() if e["event"] == "limits_set"][-1]
     assert ev["changed"] == {"max_open_risk_usd": 3.0, "max_same_side_positions": 2}
+    # The CLI may only tighten: switching a cap off loosens it, so it is refused there and
+    # written nowhere. The dashboard, where the user is, can still switch it off.
     code, out = _cli(["limits", "--set", "max_open_risk_usd=null"], capsys)
-    assert code == 0 and out["limits"]["max_open_risk_usd"] is None
+    assert code == 2 and "loosens a limit" in out["error"] and "dashboard" in out["error"]
+    assert state.load_config()["limits"]["max_open_risk_usd"] == 3.0
+    from dashboard import dashboard as dash
+    out = dash.apply_limits({"max_open_risk_usd": None}, source="dashboard")
+    assert out["limits"]["max_open_risk_usd"] is None
 
 
 @pytest.mark.parametrize("pair", ["max_open_risk_usd=0", "max_open_risk_usd=-1", "max_open_risk_usd=lots",
@@ -579,10 +585,21 @@ def test_loss_room_numbers():
 
 # ------------------------------------------------------------------ setting it and seeing it
 
-@pytest.mark.parametrize("given, stored", [("0", 0.0), ("35.5", 35.5), ("20", 20.0)])
+@pytest.mark.parametrize("given, stored", [("35.5", 35.5), ("20", 20.0)])
 def test_cli_sets_the_overshoot(given, stored, capsys):
     code, out = _cli(["limits", "--set", f"stop_overshoot_pct={given}"], capsys)
     assert code == 0 and out["limits"]["stop_overshoot_pct"] == stored
+
+
+def test_cli_refuses_lowering_the_overshoot_but_the_dashboard_can(capsys):
+    # A bigger allowance is stricter, so the CLI may not lower it (0 switches it off).
+    before = state.config_path().read_text()
+    code, out = _cli(["limits", "--set", "stop_overshoot_pct=0"], capsys)
+    assert code == 2 and "loosens a limit" in out["error"]
+    assert state.config_path().read_text() == before
+    from dashboard import dashboard as dash
+    out = dash.apply_limits({"stop_overshoot_pct": 0}, source="dashboard")
+    assert out["limits"]["stop_overshoot_pct"] == 0.0
 
 
 @pytest.mark.parametrize("given", ["-1", "null", "lots", "true"])
