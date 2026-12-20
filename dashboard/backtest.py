@@ -23,6 +23,7 @@ import math
 from typing import Dict, List, Optional, Tuple
 
 from . import exits as exits_mod
+from . import stats
 from .data import timeframe_ms
 from .spec import Strategy
 
@@ -409,6 +410,11 @@ def _trade_metrics(trades: List[dict], start: float) -> Dict:
         "return_pct": round(net / start * 100, 2),
         "profit_factor": round(sum(wins) / gross_loss, 3) if gross_loss > 0 else None,
         "avg_r": round(sum(t["r"] for t in trades) / len(trades), 3) if trades else 0.0,
+        # The honest range behind each point estimate above: a win rate is a Wilson interval,
+        # the average result per trade a normal-approximation interval, so a handful of trades
+        # is never read as more certain than it is. Derived purely from the trades, so paper
+        # and the backtest -- same engine, same trades -- carry identical fields.
+        **stats.trade_uncertainty(trades),
     }
 
 
