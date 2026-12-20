@@ -7,6 +7,9 @@ Phoenix serves only candles that have closed, so the one still forming is put to
 here from this period's closed 1m candles and the live mark price.
 Candles are built from trades; positions mark against Phoenix's mark price, so a backtest
 and a live fill will not agree exactly.
+Before a market listed, Phoenix answers with placeholder candles (one flat price, no range,
+zero volume); those are dropped from the front of what ``candles`` returns, so a backtest
+never trades a price nobody could have traded at.
 
 Symbols are Phoenix's own (``BTC``, ``AAPL``, ``EURUSD``, ``kPEPE``); ``BTCUSDT`` and
 ``BTCUSDC`` are accepted and mean ``BTC``.
@@ -162,11 +165,28 @@ def candles(symbol: str, timeframe: str, bars: int) -> List[dict]:
         contiguous = recent and recent[0]["ts"] <= newest + tf_ms and _contiguous(tail, tf_ms)
         if contiguous and len(merged) >= bars:
             _write_cache(cache, merged, tf_ms)
-            return tail
+            return _drop_prelisting(tail)
     full = _page_back(symbol, timeframe, bars)
     merged = _merge(have, full)
     _write_cache(cache, merged, tf_ms)
-    return merged[-bars:]
+    return _drop_prelisting(merged[-bars:])
+
+
+def _placeholder(c: dict) -> bool:
+    """A candle Phoenix fills in before a market listed: one flat price and no volume."""
+    return not c["volume"] and c["open"] == c["high"] == c["low"] == c["close"]
+
+
+def _drop_prelisting(seq: List[dict]) -> List[dict]:
+    """Drop the leading run of placeholder candles, so the series starts at the listing.
+
+    Only the leading run goes: a quiet candle later in the history is real and kept, so the
+    series stays contiguous. The cache keeps Phoenix's raw answer, so how much is fetched
+    and when does not change."""
+    for i, c in enumerate(seq):
+        if not _placeholder(c):
+            return seq[i:]
+    return []
 
 
 def _page_back(symbol: str, timeframe: str, bars: int) -> List[dict]:
