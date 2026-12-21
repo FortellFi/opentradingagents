@@ -563,13 +563,13 @@ body.cx-open{overflow:hidden}
 .cx .money input{width:120px}
 .cx .money input::placeholder{color:var(--text-3);font-weight:500}
 @media (max-width:620px){.cxwrap{padding:0}.cx{width:100%;min-height:100%;border:0;border-radius:0}}
-.dialog{width:440px;max-width:100%;background:var(--bg);border:1px solid var(--line-2);border-radius:16px;box-shadow:var(--shadow);padding:22px}
+.dialog{width:min(440px,calc(100vw - 32px));background:var(--bg);border:1px solid var(--line-2);border-radius:16px;box-shadow:var(--shadow);padding:22px;overflow-wrap:break-word}
 .dialog h3{font-size:15px;font-weight:650}
 .dialog p{color:var(--text-2);margin-top:8px}
 .dialog .cf-list{margin:9px 0 2px;padding-left:18px;display:flex;flex-direction:column;gap:5px;color:var(--text-2);font-size:13.5px}
 .dialog .cf-list b{color:var(--text)}
 .dialog p b{color:var(--text);font-weight:600}
-.dialog .acts{display:flex;justify-content:flex-end;gap:8px;margin-top:20px}
+.dialog .acts{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin-top:20px}
 
 /* ── empty state ───────────────────────── */
 .empty{max-width:640px;padding:56px 32px 32px}
@@ -604,6 +604,10 @@ body.cx-open{overflow:hidden}
   .topstop svg{width:13px;height:13px}
   .topstop .topstop-lab{font-size:0}
   .topstop .topstop-lab::after{content:"Stop";font-size:12px}
+  /* the shared confirm dialog (loosen, kill, auto, remove connection) must fit a phone: full-width
+     stacked buttons so both are fully visible and tappable, the danger/confirm action at the bottom */
+  .dialog .acts{flex-direction:column;align-items:stretch}
+  .dialog .acts .btn{width:100%;justify-content:center}
   .nav button{padding:0 7px}
   .appr{grid-template-columns:minmax(0,1fr)}
   .appr .do{grid-column:1;grid-row:auto;margin-top:6px}
