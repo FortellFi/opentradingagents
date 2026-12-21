@@ -2428,6 +2428,8 @@ body.cx-open{overflow:hidden}
         place-items:center;color:var(--ink-2);background:var(--surface-2);flex:none;cursor:pointer;padding:0}
 .addbtn:hover{color:var(--ink);border-color:var(--line-strong)}
 .addbtn svg{width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round}
+/* the indicator card's action carries a label ("Ask my agent"), so it is a pill, not the 30px circle */
+.indcard .addbtn{width:auto;height:30px;border-radius:999px;display:inline-flex;align-items:center;gap:6px;padding:0 13px;font:inherit;font-size:12.5px;font-weight:600;white-space:nowrap}
 .indcard{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);overflow:hidden;
       display:flex;flex-direction:column;transition:border-color .15s,transform .15s,box-shadow .15s;text-align:left;padding:0;
       font:inherit;color:inherit;cursor:pointer}
