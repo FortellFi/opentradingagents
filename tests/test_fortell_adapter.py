@@ -166,6 +166,8 @@ def test_every_order_names_its_ledger(monkeypatch):
             {"side": "short", "qty": 0.0002, "entry": 46668.0, "liquidation": None, "unrealized_pnl": 0.0})
     monkeypatch.setattr(a, "_call", fake_call)
     a.open("BTCUSDT", "short", 0.0002, 46760.0, None, 1, "isolated")
+    held = [a.position("BTCUSDT")]
+    monkeypatch.setattr(a, "position", lambda s: held[0] if not any(p == "/perps/close" for p, _ in sent) else None)
     a.close("BTCUSDT")
     paths = [p for p, _ in sent]
     assert "/perps/open" in paths and "/perps/close" in paths and "/perps/protection" in paths
@@ -267,9 +269,10 @@ def test_close_and_open_never_ask_for_more_slippage_than_fortell_allows(monkeypa
     sent = []
     def fake_call(method, path, params=None, body=None):
         sent.append((path, body))
-        if path == "/perps/positions":
-            return {"challenge": {"positions": [{"marketId": "PHOENIX-PERP-ETH", "side": "short",
-                                                  "entryUsd": 1473.0, "sizeUsd": 25.0}]}}
+        if path == "/perps/positions":   # the position leaves the account once closed
+            gone = any(p == "/perps/close" for p, _ in sent)
+            return {"challenge": {"positions": [] if gone else [{"marketId": "PHOENIX-PERP-ETH", "side": "short",
+                                                                  "entryUsd": 1473.0, "sizeUsd": 25.0}]}}
         return {"ok": True}
     monkeypatch.setattr(a, "_call", fake_call)
     monkeypatch.setattr(a, "_account", lambda: fake_call("GET", "/perps/positions")["challenge"])

@@ -425,8 +425,7 @@ class Adapter(BaseAdapter):
     def close(self, symbol: str) -> Dict:
         pos = self.position(symbol)
         if pos is None:
-            self.cleanup(symbol)
-            return {}
+            return {}   # one read: the engine confirms it gone before anything is cancelled
         long = pos["side"] == "long"
         price = self.price(symbol)
         try:
@@ -448,6 +447,7 @@ class Adapter(BaseAdapter):
             if self._settle(symbol, want_open=False) is not None:  # never cancel the stop of an open position
                 raise AdapterError(f"the close of {imperial_symbol(symbol)} did not fill; it is still open on "
                                    f"Imperial and its stop-loss was kept")
+        self.confirm_closed(symbol)
         self.cleanup(symbol)
         return {"order_id": res.get("positionPda") or res.get("signature") or "imperial-close",
                 "price": price, "qty": pos["qty"]}

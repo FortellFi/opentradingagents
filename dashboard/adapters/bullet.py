@@ -359,8 +359,7 @@ class Adapter(BaseAdapter):
     def close(self, symbol: str) -> Dict:
         pos = self.position(symbol)
         if pos is None:
-            self.cleanup(symbol)
-            return {}
+            return {}   # one read: the engine confirms it gone before anything is cancelled
         long = pos["side"] == "long"
         mark = _dec(self.price(symbol))
         band = _dec(CLOSE_SLIPPAGE_PCT) / 100
@@ -372,6 +371,7 @@ class Adapter(BaseAdapter):
         if self._settle(symbol, want_open=False) is not None:  # IOC: it can fill nothing
             raise AdapterError(f"the close of {bullet_symbol(symbol)} did not fill; it is still open on "
                                f"Bullet and its stop-loss was kept")
+        self.confirm_closed(symbol)
         self.cleanup(symbol)
         return {"order_id": f"bullet-close:{bullet_symbol(symbol)}", "price": float(mark),
                 "qty": pos["qty"]}

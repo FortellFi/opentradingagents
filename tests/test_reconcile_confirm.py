@@ -159,7 +159,8 @@ def test_a_miss_does_not_carry_over_to_a_new_position(t):
     opened(t)
     fake.BOOK["positions"].clear()
     t.reconcile()                              # miss 1 of the first position
-    t.handle_signal(sig("flat"), AUTO, RISK)  # closed by its exit signal
+    later(t, trader.MISS_CONFIRM_SECONDS)
+    t.handle_signal(sig("flat"), AUTO, RISK)  # its exit signal's read is miss 2: closed
     opened_again = t.handle_signal(sig(ago=20), AUTO, RISK)
     assert opened_again["event"] == "opened"
     fake.BOOK["positions"].clear()

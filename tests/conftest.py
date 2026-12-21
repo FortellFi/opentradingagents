@@ -21,6 +21,15 @@ def phoenix_budget():
 
 
 @pytest.fixture(autouse=True)
+def no_absence_waits(monkeypatch):
+    """After a close order an adapter confirms the position is gone with one more fresh read,
+    ABSENT_GAP_SECONDS later (``BaseAdapter.confirm_closed``). The read still happens in the
+    tests; only the real wait is skipped. tests/test_close_confirm.py checks it is asked for."""
+    from dashboard.adapters import BaseAdapter
+    monkeypatch.setattr(BaseAdapter, "_absence_sleep", lambda self, seconds: None)
+
+
+@pytest.fixture(autouse=True)
 def strat_home(tmp_path, monkeypatch):
     home = tmp_path / ".opentradingagents"
     monkeypatch.setenv("OPENTRADINGAGENTS_HOME", str(home))
