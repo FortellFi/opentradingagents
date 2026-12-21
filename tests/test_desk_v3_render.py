@@ -802,6 +802,20 @@ def test_limits_card_follows_the_venue_scope(page, d, tmp_path):
     assert "Paper" not in tbl and "Global" not in tbl
 
 
+def test_zero_venue_overview_is_paper_only_not_a_dead_end(page, d, tmp_path):
+    """Step 5: with no venue connected and no paper track yet, the Overview shows the paper account you
+    already have (the practice notional) and one clear next step, not a dead 'No account yet'. The
+    global caps stay visible even though no venue is connected."""
+    pg0 = json.loads(json.dumps(page)); pg0["trading"]["connections"] = []
+    d0 = json.loads(json.dumps(d)); d0["paper"] = []
+    html = render(pg0, d0, tmp_path)["live"]
+    assert "No account yet" not in html
+    assert "Paper only" in html and "Describe a strategy" in html       # the paper account + next step
+    assert f"$10,000" in html                                           # the practice notional
+    assert 'class="d3-lim"' in html and ">Open positions<" in html      # limits still visible
+    assert 'class="gv"' not in html                                     # no venue selector with nothing to scope
+
+
 def test_room_is_never_summed_across_venues_on_the_hero(page, d, tmp_path):
     """Step 3: one venue's room cannot pay for another's loss, so with two or more floored venues the
     aggregated hero does NOT show a single summed 'Room left' headline or summed worst case / past
