@@ -999,18 +999,34 @@ export async function applySetupLimits(){
   const su = T.setup, acct = curAcct(), rec = acct && acct.recommended;
   if (!rec || !rec.limits) return;
   const limits = {};
+  // every limit here is a ceiling (the floor is an amount too), so a larger number is looser. A
+  // value the user edited ABOVE the recommended one loosens it, and loosening from the dashboard
+  // must be confirmed with "was X, now Y" and what it allows (item C).
+  const loosened = [];
   for (const [k, v] of Object.entries(rec.limits)){
     const raw = su.edits[k] != null ? su.edits[k] : v, n = Number(raw);
     if (!isFinite(n) || (INT_LIMITS.has(k) ? n < 1 : n <= 0)){ su.limitErr = `${LIMIT_NAMES[k] || k} must be a number greater than zero.`; return void paintSetup(); }
     limits[k] = INT_LIMITS.has(k) ? Math.round(n) : n;
+    const was = Number(v);
+    if (isFinite(was) && limits[k] > was) loosened.push([k, was, limits[k]]);
   }
-  su.busy = true; su.limitErr = null; paintSetup();
-  try {
-    const j = await post("/api/connections/limits", {limits});
-    su.data.limits = j.limits; su.data.limits_chosen_by_you = j.chosen_by_you; su.limitsDone = true;
-    await loadState();
-  } catch (e){ su.limitErr = e.message; }
-  su.busy = false; paintSetup();
+  const commit = async () => {
+    su.busy = true; su.limitErr = null; paintSetup();
+    try {
+      const j = await post("/api/connections/limits", {limits});
+      su.data.limits = j.limits; su.data.limits_chosen_by_you = j.chosen_by_you; su.limitsDone = true;
+      await loadState();
+    } catch (e){ su.limitErr = e.message; }
+    su.busy = false; paintSetup();
+  };
+  if (!loosened.length) return commit();
+  const fmtOne = (k, v) => INT_LIMITS.has(k) ? String(v) : fmtUsd(v);
+  askConfirm({title: "Loosen " + (loosened.length === 1 ? "this limit?" : "these limits?"), danger: true, ok: "Loosen " + (loosened.length === 1 ? "it" : "them"),
+    body: `<p>You have raised ${loosened.length === 1 ? "a limit" : "some limits"} above the recommended level, which allows more risk:</p>
+      <ul class="cf-list">${loosened.map(([k, was, now]) =>
+        `<li><b>${esc(LIMIT_NAMES[k] || k)}</b>: was ${esc(fmtOne(k, was))}, now ${esc(fmtOne(k, now))}</li>`).join("")}</ul>
+      <p class="dnote">Tightening a limit does not ask; only loosening one does.</p>`,
+    onOk: commit});
 }
 export async function setupPick(strategy, symbol){
   const su = T.setup; su.pickBusy = `${strategy}|${symbol}`; su.pickErr = null; paintSetup();

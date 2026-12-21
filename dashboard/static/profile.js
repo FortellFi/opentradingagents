@@ -3,7 +3,8 @@ import {$, esc, setHTML} from "./util.js";
 import {getJSON, post} from "./app.js";
 import {RULE_ROWS} from "./desk.js";
 import {connect} from "./live.js";
-import {now} from "./state.js";
+import {fmtUsd, now} from "./state.js";
+import {askConfirm} from "./trading.js";
 
 /* ── your profile ───────────────────────────────────────────────────────────
    The same six questions the chat asks, defined once in the backend and served
@@ -118,13 +119,34 @@ document.addEventListener("click", e => {
   if (!next.length){ P.msg = "Pick at least one - choose \"Decide later\" if you have not."; paintProfile(true); return; }
   profAnswer(key, next);
 });
+/* Any change that LOOSENS a hard limit or the loss floor from the dashboard asks first, with a
+   "was X, now Y" dialog and what it allows. These two money questions both write config limits and
+   both loosen when raised: a larger per-trade risk, and a larger total-loss floor, each permit more
+   loss. Tightening (a smaller number) and setting the floor for the first time save in one step. The
+   dialog is the product's own danger dialog (askConfirm), the same one Auto and Stop-all use. */
+const LOOSEN = {
+  max_risk_per_trade_usd: {writes: "config:limits.max_risk_per_trade_usd",
+    allows: "a single trade will be allowed to risk more"},
+  max_total_loss_usd: {writes: "config:limits.max_total_loss_usd",
+    allows: "the account will be allowed to lose more before everything stops and open positions close"},
+};
+function saveMoney(key, raw){
+  const rule = LOOSEN[key], now_ = Number(raw), was = Number((P.data && P.data.answers[key]));
+  // not a hard limit, not a number, no previous value, or a tightening/equal change: save directly
+  if (!rule || !isFinite(now_) || !isFinite(was) || now_ <= was) return profAnswer(key, raw);
+  askConfirm({title: "Loosen this limit?", danger: true, ok: "Loosen it",
+    body: `<p>Was <b>${fmtUsd(was)}</b>, now <b>${fmtUsd(now_)}</b>. ${esc(rule.allows[0].toUpperCase() + rule.allows.slice(1))}.</p>
+      <p class="dnote">Tightening a limit does not ask; only loosening one does.</p>`,
+    onOk: () => profAnswer(key, raw),
+    onCancel: () => paintProfile(true)});   // restore the input to the saved value
+}
 document.addEventListener("keydown", e => {
   const m = e.target.closest && e.target.closest("input[data-profmoney]");
-  if (m && e.key === "Enter"){ e.preventDefault(); profAnswer(m.dataset.profmoney, m.value); }
+  if (m && e.key === "Enter"){ e.preventDefault(); saveMoney(m.dataset.profmoney, m.value); }
 });
 document.addEventListener("change", e => {
   const m = e.target.closest && e.target.closest("input[data-profmoney]");
-  if (m) profAnswer(m.dataset.profmoney, m.value);
+  if (m) saveMoney(m.dataset.profmoney, m.value);
 });
 
 /* Dark is the design; light is there for anyone who wants it, and is remembered. */
