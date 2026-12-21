@@ -95,6 +95,17 @@ export function repoCard(i){
     </div></article>`;
 }
 
+/* A community item's provenance badge: who contributed it, and whether a maintainer has
+   verified it. LuxAlgo items carry no badge (the footer and the per-card byline already say
+   so). Restored after the v3 rewrite dropped it, which had left community content silently
+   indistinguishable from LuxAlgo's. */
+export function srcBadge(i){
+  if (!i || i.source !== "community") return "";
+  const ok = i.status === "verified", label = ok ? "Verified" : "Experimental";
+  const who = i.author ? `@${esc(i.author)}` : "community";
+  return `<span class="srcbadge${ok ? " ok" : ""}" title="Community submission, ${esc(label.toLowerCase())}">${esc(who)} · ${label}</span>`;
+}
+
 export function libCard(i){
   if (L.kind === "repos") return repoCard(i);
   // An indicator is a picture of a chart, so it gets one. A concept is an idea, and a
@@ -105,12 +116,14 @@ export function libCard(i){
     return `<article class="concard" data-libopen="${esc(i.slug)}" tabindex="0" role="button">
       <span class="eyebrow">${esc(i.family_name || famWord(i.family))}</span>
       <h3>${esc(i.name)}</h3><p>${esc(i.says || "")}</p>
-      <div class="cardfoot"><span>${esc(foot)}</span>${ARROW}</div></article>`;
+      <div class="cardfoot"><span>${i.source === "community" ? srcBadge(i) : esc(foot)}</span>${ARROW}</div></article>`;
   }
   return `<article class="indcard" data-libopen="${esc(i.slug)}">
     ${i.image ? `<div class="thumb"><img src="${esc(i.image)}" alt="${esc(i.name)} on a chart" loading="lazy" onerror="this.closest('.thumb,.th,.lheromedia')?.classList.add('imgfail');this.remove()"></div>` : ""}
     <div class="cardin">
-      <div class="meta"><span class="lux">${esc(i.by || "LuxAlgo")}</span>·<span>${esc(libDate(i.date))}</span></div>
+      <div class="meta">${i.source === "community"
+        ? srcBadge(i)
+        : `<span class="lux">${esc(i.by || "LuxAlgo")}</span>·<span>${esc(libDate(i.date))}</span>`}</div>
       <h3>${esc(i.name)}</h3><p>${esc(i.says || "")}</p>
       <div class="cardfoot">
         <button class="lnk" data-libopen="${esc(i.slug)}">View indicator ${ARROW}</button>
@@ -434,9 +447,11 @@ function libDetail(){
         : `<p class="dnote">No article ships for this item.</p>`}
       ${it.code ? `<p class="dnote">Pine source on file: <code>library/code/${esc(it.slug)}.pine</code>,
         ${esc(it.code_licence)}, by ${esc(it.by)}. Your agent writes from the method, not from this code.</p>` : ""}
-      <p class="dnote">${esc(it.name)} and the text above are the work of ${esc(it.by || "LuxAlgo")},
+      ${it.source === "community"
+        ? `<p class="dnote">${esc(it.name)} is a community submission${it.author ? ` by @${esc(it.author)}` : ""}${it.status === "verified" ? ", verified by a maintainer" : ", experimental and not maintainer-verified"}${it.licence ? `, under ${esc(it.licence)}` : ""}. See community/README - it is not LuxAlgo's work.</p>`
+        : `<p class="dnote">${esc(it.name)} and the text above are the work of ${esc(it.by || "LuxAlgo")},
         shown with attribution.${it.url ? ` <a href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">LuxAlgo library page ↗</a>.` : ""}
-        See library/LICENSE - that part of the repository is not under its Apache licence.</p>
+        See library/LICENSE - that part of the repository is not under its Apache licence.</p>`}
     </div></details>`;
 
   return `<div class="ldetail">
@@ -545,9 +560,14 @@ export function paintLibrary(force){
         : `<div class="lgrid">${d.items.map(libCard).join("")}</div>
            ${total > shown ? `<div style="display:flex;justify-content:center">
              <button class="dbtn" data-libmore="1">Show more (${(total - shown).toLocaleString("en-US")} left)</button></div>` : ""}`}
-      ${L.kind === "repos" ? "" : `<p class="dnote" style="text-align:center">Every item here is the work of
-        <a href="https://www.luxalgo.com/library/" target="_blank" rel="noopener noreferrer">LuxAlgo</a>,
-        shown with attribution and linking back. See library/LICENSE.</p>`}`;
+      ${L.kind === "repos" ? "" : (d && d.items.some(i => i.source === "community")
+        ? `<p class="dnote" style="text-align:center">Most items here are the work of
+          <a href="https://www.luxalgo.com/library/" target="_blank" rel="noopener noreferrer">LuxAlgo</a>,
+          shown with attribution and linking back (see library/LICENSE); items badged as community
+          submissions are contributed by their named authors under their own licence (see community/README).</p>`
+        : `<p class="dnote" style="text-align:center">Every item here is the work of
+          <a href="https://www.luxalgo.com/library/" target="_blank" rel="noopener noreferrer">LuxAlgo</a>,
+          shown with attribution and linking back. See library/LICENSE.</p>`)}`;
   }
   if (force) el._h = null;
   if (setHTML(el, html)){
