@@ -808,6 +808,26 @@ def test_limits_card_follows_the_venue_scope(page, d, tmp_path):
     assert "Paper" not in tbl and "Global" not in tbl
 
 
+def test_room_is_never_summed_across_venues_on_the_hero(page, d, tmp_path):
+    """Step 3: one venue's room cannot pay for another's loss, so with two or more floored venues the
+    aggregated hero does NOT show a single summed 'Room left' headline or summed worst case / past
+    floor stats. Each venue's room is carried per venue (the Limits-card table) and the per-venue
+    breach alert instead. A single floored venue keeps its own honest figures."""
+    pg2 = {**page, "trading": {**page["trading"], "connections": page["trading"]["connections"] + [
+        {"name": "binance-main", "kind": "ccxt", "exchange": "binanceusdm", "baseline_equity": 500,
+         "capital_usd": 500, "testnet": False}]}}
+    allview = render(pg2, d, tmp_path)["heroall"]
+    nums = allview[allview.index('class="d3-nums"'):allview.index('class="d3-eq"')]
+    assert ">Room left<" not in nums                                # not summed into one headline
+    # the summed worst case / past floor stats are dropped (they live only in the single-venue card)
+    assert "worst case" not in allview and "past floor" not in allview
+    # but the per-venue story is still told: the Limits table keeps a Room left row per venue
+    assert 'class="d3-limtbl"' in allview and ">Room left<" in allview
+    # a single floored venue keeps its own honest Room left headline and stats
+    one = render(page, d, tmp_path)["heroall"]
+    assert ">Room left<" in one[one.index('class="d3-nums"'):one.index('class="d3-eq"')]
+
+
 def test_trading_mode_controls_are_in_the_new_ui(page, d, tmp_path):
     """Round 9: the Off/Ask/Auto trading-mode controls live on the strategy's detail page only, not on
     the Desk card. The card shows the current mode as a chip; the switch moved to the detail page, with

@@ -576,11 +576,16 @@ def test_connections_uses_brand_groups_with_the_overview_folded_in():
     assert "export function venuesOverviewHTML" not in tr          # folded into the rows, no separate section
     m = re.search(r"export function connectionsHTML.*?\n\}", tr, re.S)
     assert m and "brandGroupHTML" in m.group(0) and 'class="vgrid"' not in m.group(0)
-    # the overview is folded into the connected-account row as two labelled groups (Risk, Account)
+    # the account row carries only the account's own facts (Mode, Leverage, Size); the hard limits are
+    # one global set, so they are shown once for the whole page, never repeated per account row
     row = re.search(r"export function connRowHTML.*?\n\}", tr, re.S).group(0)
-    assert 'class="bk-grp"' in row and ">Risk<" in row and ">Account<" in row
-    for field in ("Loss floor", "Max risk", "Max open positions", "Mode", "Leverage", "Size"):
+    assert 'class="bk-grp"' in row and ">Account<" in row
+    for field in ("Mode", "Leverage", "Size"):
         assert field in row, field
+    for glob in ("Loss floor", "Max risk", "Max open positions"):
+        assert glob not in row, glob                               # global limits are not per account
+    assert "export function pageLimitsHTML" in tr                  # the one global-limits block
+    assert "Loss floor" in m.group(0) or "pageLimitsHTML" in m.group(0)
     assert "1× (no borrowing)" in tr                               # leverage of 1 spelled out
     assert "checked BEFORE isLive" in tr                           # evaluation safety ordering (connCard, still present)
 
