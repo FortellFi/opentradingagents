@@ -65,6 +65,12 @@ export function profControl(q, answer){
   return "";
 }
 
+// safe in the node render harness, where document has no documentElement
+function themeIsLight(){
+  const el = typeof document !== "undefined" && document.documentElement;
+  return !!(el && el.getAttribute && el.getAttribute("data-theme") === "light");
+}
+
 export function paintProfile(force){
   const el = $("#profile");
   if (!el) return;
@@ -98,8 +104,8 @@ export function paintProfile(force){
         <p class="help">Dark is the design; light is here for anyone who prefers it, and is
           remembered on this computer.</p>
         <button class="opt" data-themetoggle style="max-width:260px">
-          <b>${document.documentElement.getAttribute("data-theme") === "light" ? "Switch to dark" : "Switch to light"}</b>
-          <small>Theme is currently ${document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark"}</small></button>
+          <b>${themeIsLight() ? "Switch to dark" : "Switch to light"}</b>
+          <small>Theme is currently ${themeIsLight() ? "light" : "dark"}</small></button>
       </div></div>
       <p class="dnote">Nothing here is sent anywhere. It lives on this computer, next to your
         strategies, and only your agent running on this machine can read it.</p>`;
