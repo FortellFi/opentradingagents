@@ -48,10 +48,11 @@ export function themedSelect(name, value, opts, aria){
 /* The per-stage toolbar: a search box (name, market, description) and a sort menu. The sort is
    remembered per stage; the count shows "N of M" only while a search narrows the list. */
 function toolbar(stage){
+  // the per-stage search box is cut (the cards are few and the stage tiles already filter); sort stays
+  // but is demoted to a quiet control on the right rather than a full search+count+sort bar.
   const opts = SORTS[stage] || [], cur = DV.sort[stage] || (opts[0] && opts[0][0]);
-  return `<div class="d3-toolbar">
-    <label class="tb-search">${SEARCH_ICON}<input type="search" placeholder="Search ${esc(stage)}" data-search value="${esc(DV.search || "")}" aria-label="Search ${esc(stage)}"></label>
-    <span class="tb-count" data-tbcount></span>
+  if (opts.length < 2) return "";
+  return `<div class="d3-toolbar quiet">
     <div class="tb-sort"><span class="tb-sortl">Sort by</span>${themedSelect("sort." + stage, cur, opts, "Sort " + stage)}</div>
   </div>`;
 }
@@ -856,8 +857,16 @@ function pipeline(pos){
   const bt = stages.filter(s => s.latest_run);
   const nBt = bt.length, nPass = bt.filter(s => s.latest_run.verdict === "pass").length, nFail = nBt - nPass;
   const nRunning = stages.filter(s => s.running).length;   // backtests in progress right now
-  const paper = (D.paper || []).map(paperModel), nPaper = paper.length;
-  const pReady = paper.filter(r => r.group === "ready").length, pDrift = paper.filter(r => r.group === "drift").length, pProv = paper.filter(r => r.group === "proving").length;
+  // Paper counts the same unit as the other tiles: DISTINCT strategies on paper, not strategy x market
+  // tracks (which read a different, larger number than Describe/Backtest/Live). Each strategy is placed
+  // in one group, its most-concerning track (drift beats proving beats ready), so the tile still equals
+  // the sum of its hover rows.
+  const paper = (D.paper || []).map(paperModel);
+  const RANK = {drift: 3, proving: 2, ready: 1};
+  const perStrat = {};
+  paper.forEach(r => { const cur = perStrat[r.strategy]; if (!cur || (RANK[r.group] || 0) > (RANK[cur] || 0)) perStrat[r.strategy] = r.group; });
+  const pGroups = Object.values(perStrat), nPaper = pGroups.length;
+  const pReady = pGroups.filter(g => g === "ready").length, pDrift = pGroups.filter(g => g === "drift").length, pProv = pGroups.filter(g => g === "proving").length;
   // live: how many need attention, how many are a calm skip, the rest healthy. The tile counts
   // DISTINCT live strategies, which is exactly Healthy + Needs attention + Skipped (item 11).
   const liveStrats = liveStrategies();
@@ -894,7 +903,7 @@ function pipeline(pos){
       <span class="pk"><span class="ring s-${t.status}"></span>${t.lab}</span>
       <span class="pc">${t.c}</span><span class="ps">${esc(t.sub)}</span>
       ${tipHTML("", {title: t.lab, status: t.word, statusCls: SCLS[t.status] || "", kv: t.kv.map(([k, v]) => [k, String(v)])})}
-      ${i < 3 ? '<span class="arrow">›</span>' : ""}</button>`).join("")}</div>`;
+    </button>`).join("")}</div>`;
 }
 
 /* ── the journey track on a card: real stage state per strategy×market set ─── */
@@ -999,7 +1008,9 @@ function stageState(s, pos){
   // live
   let lOutcome = "", lStatus = "not yet", lKv = [], lNote = "Not trading live";
   const skip = refusal ? calmSkip(refusal) : null;       // a full book or a held market is calm, not a fault
-  const liveState = !liveOn ? "" : mine.length ? `in a trade${isNum(nearest) ? ` · nearest stop ${nearest.toFixed(1)}% away` : ""}`
+  // "in a trade" only: the nearest-stop distance already shows on the card's "$X at risk · Y% to
+  // nearest stop" sub-line, so it is not repeated here (review step 4, Desk)
+  const liveState = !liveOn ? "" : mine.length ? "in a trade"
     : skip ? `skipped · ${skipReason(refusal, skip)}`
     : refusal ? `refused ${ago((refusal.at || 0) * 1000)}: ${friendlyError(refusal)}`
     : "watching for a signal";
@@ -1348,7 +1359,9 @@ function cardSeries(kind, a, b){
   else if (unreal) pts = [[Date.now() - 36e5, 0], [Date.now(), unreal]];
   return {pts, unit: "usd", end: pts.length ? pts[pts.length - 1][1] : null, label: "P&L"};
 }
-function cardSpark(s, color){ return hoverChart((s && s.pts) || [], {h: 40, baseline: 0, unit: (s && s.unit) || "usd", label: (s && s.label) || "P&L", color}); }
+// a sparkline earns its place only with enough points to show a shape: fewer than five is noise (a
+// flat line or two dots), so it is hidden and the card's numbers carry the story (review step 4, Desk)
+function cardSpark(s, color){ const pts = (s && s.pts) || []; if (pts.length < 5) return ""; return hoverChart(pts, {h: 40, baseline: 0, unit: (s && s.unit) || "usd", label: (s && s.label) || "P&L", color}); }
 function ideaCards(pos){
   const rows = (D.stages || []).filter(s => s.runs > 0 || s.stage !== "describe");
   if (!rows.length) return stageEmpty("No ideas yet", "Describe one to your agent in the chat.");
@@ -2334,7 +2347,10 @@ function nextCheckLine(strat, syms){
   const a = active().find(x => x.strategy === strat && x.candle && isNum(x.candle.close_ts) && (!syms.length || x.symbol === syms[0]))
          || active().find(x => x.strategy === strat && x.candle && isNum(x.candle.close_ts));
   if (!a) return "";
-  return `<div class="gc-next"><span class="gc-nk">next check in</span> <span class="gc-nv" data-cd="${esc(a.id)}">…</span></div>`;
+  // the countdown runs to the close of the strategy's current candle, when it re-evaluates. The title
+  // explains it so a "–" (no live candle yet) reads as "waiting for the next candle", not a broken n/a.
+  return `<div class="gc-next" title="Time until ${esc(strat)} next re-checks this market, at the close of its current candle. A dash means it is waiting for the next candle.">
+    <span class="gc-nk">next check in</span> <span class="gc-nv" data-cd="${esc(a.id)}">…</span></div>`;
 }
 
 /* ── the whole Option C Desk ──────────────────────────────────────────────── */
@@ -2360,12 +2376,11 @@ export function renderDeskV3(){
   // is in the top bar, so there is no in-body title; a slim bar carries a compact meta line and the
   // venue selector (round 5 item 1).
   const overview = DV.deskTab === "overview";
-  // the Overview "N strategies trading live" line contradicted other counts on the page, so it is cut;
-  // the pipeline view keeps its own built/live summary. The data-livecount attribute stays (it keeps the
-  // Live tile and this count in step) but carries no visible text on the Overview.
-  const meta = overview
-    ? ""
-    : `${nStrat} strateg${nStrat === 1 ? "y" : "ies"} · ${nBuilt} built · ${liveN} live`;
+  // the Desk meta summary line is cut on both views: on the Overview "N strategies trading live"
+  // contradicted other counts, and on the pipeline the "N strategies · N built · N live" line just
+  // repeated what the stage tiles already say. The data-livecount attribute stays (it keeps the Live
+  // tile and this count in step in a test) but carries no visible text. nStrat/nBuilt still feed it.
+  const meta = "";
   return `<div id="deskv3" class="pagepad ${overview ? "d3-overview" : "d3-pipeline"}">
     <div class="d3-bar"><span class="d3-meta" data-livecount="${liveN}">${esc(meta)}</span>
       <div class="d3-topctl">${gvBar()}${heroToggle(!!paperTotals())}</div></div>
