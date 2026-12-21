@@ -13,7 +13,7 @@ approvals.json, trades.jsonl (append-only journal), kill.json.
 import json
 import threading
 import time
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Tuple
 
 from . import adapters, exits, markets, risk, secrets, signals, state
 
@@ -47,6 +47,79 @@ LABEL_TOLERANCE = 0.25
 
 class TradeError(RuntimeError):
     pass
+
+
+#: The simulated exit that is the strategy's own decision, and the only one caught up when the
+#: live engine missed it. Not caught up: a simulated stop, stop gap or target (the venue runs
+#: the real stop and target on its own prices), a trailing stop (the live trail is a stop at
+#: the venue too: ``manage_exits`` moves it from the best close since entry, and the venue
+#: fills it), and a time limit (``manage_exits`` counts bars from the live position's own
+#: open and closes it at the limit, also after a sleep).
+SIGNAL_EXIT = "signal"
+
+
+def missed_exit(pos: Dict, strategy: str, symbol: str, timeframe: str, candle_ts: List[int],
+                sim_trades: List[Dict], now_side: Optional[str] = None) -> Tuple[Optional[Dict], str]:
+    """Whether the live position ``pos`` came from a trade that the strategy's simulated
+    history shows has since ended by an exit SIGNAL, and so should be closed now. Returns
+    (that simulated trade, why) or (None, why not). Strict, because a wrong close costs money:
+
+    * same strategy and market, the position's own timeframe when it was recorded, its fill
+      confirmed (not provisional);
+    * its entry signal (``pos["signal"]``: ``strategy:symbol:bar_ts:enter_side``) names a bar
+      in ``candle_ts``, and the simulated trade on the same side filled on the very next candle
+      (where the simulation fills a signal), exactly one such trade;
+    * that trade ended by an exit signal (``SIGNAL_EXIT``), on a bar later than its entry;
+    * the strategy is not on the same side again now (``now_side``: the side of its open or
+      about to fill simulated trade). Then the position is what the strategy wants today, and
+      its next exit signal closes it: closing it here would only pay the costs twice.
+
+    Anything else, including a simulated stop, target, trailing stop or time limit, an open
+    simulated trade, a missing or malformed signal id, or an entry older than the history, is
+    (None, reason)."""
+    if pos.get("strategy") != strategy:
+        return None, "another strategy's position"
+    if str(pos.get("symbol") or "").upper() != symbol.upper():
+        return None, "another market"
+    if pos.get("provisional"):
+        return None, "its fill is not confirmed yet"
+    if pos.get("timeframe") and pos["timeframe"] != timeframe:
+        return None, f"opened on {pos['timeframe']}, the strategy now runs on {timeframe}"
+    side = pos.get("side")
+    sid = pos.get("signal")
+    if side not in ("long", "short") or not isinstance(sid, str):
+        return None, "no entry signal on record"
+    prefix, _, rest = sid.rpartition(":")
+    head, _, bar = prefix.rpartition(":")
+    if head != f"{strategy}:{symbol}" or rest != f"enter_{side}":
+        return None, f"entry signal {sid!r} does not match this strategy, market and side"
+    try:
+        bar_ts = int(bar)
+    except ValueError:
+        return None, f"entry signal {sid!r} has no bar time"
+    ts = sorted(int(x) for x in candle_ts)
+    try:
+        i = ts.index(bar_ts)
+    except ValueError:
+        return None, "its entry bar is not in the strategy's history"
+    if i + 1 >= len(ts):
+        return None, "its entry has not filled in the strategy's history yet"
+    fill_ts = ts[i + 1]
+    same = [t for t in sim_trades or [] if t.get("entry_ts") == fill_ts and t.get("side") == side]
+    if len(same) != 1:
+        return None, ("no closed simulated trade from that entry (it may still be open there, or the "
+                      "simulation never took it)" if not same
+                      else "more than one simulated trade from that entry")
+    t = same[0]
+    if t.get("exit_reason") != SIGNAL_EXIT:
+        return None, ("its simulated trade is still open" if t.get("exit_reason") == "end"
+                      else f"its simulated trade ended by {t.get('exit_reason')}, which is not caught up here")
+    exit_ts = t.get("exit_ts")
+    if not (isinstance(exit_ts, (int, float)) and not isinstance(exit_ts, bool) and exit_ts > fill_ts):
+        return None, "the simulated exit is not after the entry"
+    if now_side == side:
+        return None, f"the strategy left that trade but is {side} again now; its next exit closes this position"
+    return t, "the trade it came from ended by an exit signal the live engine missed"
 
 
 def _journal(event: str, **fields) -> Dict:
@@ -327,7 +400,11 @@ class Trader:
             if not (sig["action"] == "exit" and held and held["strategy"] == sig["strategy"]):
                 return None
         if time.time() > sig["expires_at"]:
-            return _journal("skipped", signal=sig["id"], reason="signal expired before it could be traded")
+            # An exit never expires for a position this app holds for that strategy: a late
+            # exit still beats a position its strategy has left. Entries expire as before.
+            held = self.positions().get(f"{settings['connection']}:{sig['symbol']}")
+            if not (sig["action"] == "exit" and held and held["strategy"] == sig["strategy"]):
+                return _journal("skipped", signal=sig["id"], reason="signal expired before it could be traded")
         with self.lock:
             key = f"{settings['connection']}:{sig['symbol']}"
             pos = self.positions().get(key)
@@ -616,7 +693,7 @@ class Trader:
                "side": order["side"], "qty": res["qty"], "entry": res["price"], "stop": order["stop"],
                "target": order["target"], "order_id": res["order_id"], "stop_order_id": res["stop_order_id"],
                "target_order_id": res.get("target_order_id"), "signal": sig["id"], "opened_at": int(time.time()),
-               "expected_price": order["price"],
+               "expected_price": order["price"], "timeframe": sig.get("timeframe"),
                # the stop it opened with is 1R for a trailing stop; "stop" is the one in force
                "initial_stop": order["stop"], "trailed": False}
         p = self.positions()
@@ -625,6 +702,21 @@ class Trader:
         ev = _journal("opened", **pos, warnings=res.get("warnings", []))
         self.publish("trade", ev)
         return ev
+
+    def catch_up_exit(self, key: str, pos: Dict, sim_trade: Dict, why: str) -> Dict:
+        """Close ``pos`` because the trade it came from ended by an exit signal the engine
+        missed (``missed_exit``). Through the normal close path, only if it is still that same
+        position, so a refused close is retried and a newer position is never touched."""
+        with self.lock:
+            if not self._same_position(self.positions().get(key), pos):
+                return {}
+        exit_at = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(int(sim_trade["exit_ts"]) // 1000))
+        self.publish("trade", _journal(
+            "exit_caught_up", connection=pos["connection"], strategy=pos["strategy"], symbol=pos["symbol"],
+            side=pos["side"], signal=pos.get("signal"), sim_exit_ts=sim_trade["exit_ts"], reason=why,
+            message=f"{pos['strategy']} left this {pos['side']} {pos['symbol']} at {exit_at}, but the exit was "
+                    f"not sent then. Your agent is closing it now."))
+        return self._close(key, f"exit signal missed at {exit_at}, caught up", expect=pos)
 
     def _close(self, key: str, why: str, expect: Optional[Dict] = None) -> Dict:
         """Close the position at ``key``. With ``expect``, only if it is still that position: a

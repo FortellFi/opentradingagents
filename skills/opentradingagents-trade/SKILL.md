@@ -220,7 +220,15 @@ its stop-loss **on the exchange** the moment it opens (if the exchange refuses t
 position is closed at once). Hard limits from `~/.opentradingagents/config.yaml` apply to every order:
 risk per trade, max position size, max open positions, max daily loss, orders per hour,
 allowed symbols, and, when the user set them, max open risk (every open stop hit, plus the new
-entry) and max positions on one side. Exits are never blocked by any limit.
+entry) and max positions on one side. Exits are never blocked by any limit. An exit for a
+position opentradingagents holds for that strategy never expires, and if the dashboard was not
+running on the exit bar, it closes the position once it sees, in the strategy's own history,
+that the trade the position came from ended by an exit signal (`exit_caught_up` in the
+journal), unless the strategy is on that same side again by then (its next exit closes it).
+A simulated stop, target or trailing stop is not caught up: the venue runs the real stop and
+target, and the trailing stop is a stop at the venue that is moved again at the next bar. A
+time limit is not caught up this way either: it counts bars from the live position's own
+open and closes it at the limit, also after a sleep.
 
 ```
 $CLI limits --set max_open_risk_usd=3 --set max_same_side_positions=2   # on, or lower; off (null) or higher is dashboard only

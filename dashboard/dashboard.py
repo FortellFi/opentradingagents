@@ -550,6 +550,17 @@ def _check_view(checks: Dict) -> Dict:
     return {n: (c.get("ok"), c.get("error"), c.get("stale"), len(c.get("foreign") or []), bool(c.get("checked_at")))
             for n, c in (checks or {}).items()}
 
+def strategy_side(item: Dict) -> Optional[str]:
+    """The side the strategy is on now in its simulated history: a reversal or entry that fills
+    at the next open counts already, an exit that fills there means none."""
+    pend = item.get("pending") or {}
+    if pend.get("kind") == "entry":
+        return pend.get("side")
+    if pend.get("kind") == "exit":
+        return None
+    return (item.get("open_trade") or {}).get("side")
+
+
 class Live:
     def __init__(self, cfg: Dict):
         self.cfg = cfg
@@ -568,6 +579,8 @@ class Live:
         # so a signal reaches each connection once per bar without depending on the display
         # signal log (which dedups per market, not per venue).
         self._dispatched: Dict[Tuple[str, str, str, str], int] = {}
+        # position key -> the thread closing it for a missed exit, one at a time per position
+        self._catchups: Dict[str, threading.Thread] = {}
         self.trader = trader.Trader(cfg, publish=self.publish)
         self.accounts = live_accounts.LiveAccountReader(self.trader)
         self.live_positions: List[Dict] = []
@@ -648,6 +661,7 @@ class Live:
             if new_sig:
                 self.publish("signal", new_sig)
             self._maybe_dispatch(s, a, item, candles, source)
+            self._catch_up_exits(s, a, item, candles, source)
             self._manage_exits(s, a, candles, source)
 
     # ---- trading
@@ -683,6 +697,46 @@ class Live:
                     continue
                 self._dispatched[dk] = sig["bar_ts"]
             self._run_signal(s, conn, mode, sig)
+
+    def _catch_up_exits(self, s: spec.Strategy, entry: Dict, item: Dict, candles: List[dict],
+                        source: str) -> None:
+        """Close a live position whose own trade the strategy has since left by an exit signal
+        the engine never sent (asleep or stopped on the exit bar: by the next bar the simulated
+        position is flat, so no exit signal comes again). Reaches the same connections a normal
+        exit reaches, whatever their mode, on the same price source. ``trader.missed_exit``
+        decides, strictly; when it is not certain nothing happens."""
+        trades = item.get("trades")
+        if not isinstance(trades, list) or not candles or item.get("state") == "Error":
+            return
+        candle_ts = [c["ts"] for c in candles]
+        now_side = strategy_side(item)
+        held = self.trader.positions()
+        for t in entry_trades(entry):
+            conn = t["connection"]
+            if source_for_conn(s, conn, self.cfg) != source:
+                continue
+            key = f"{conn}:{item['symbol']}"
+            pos = held.get(key)
+            if not pos or pos.get("pending_close"):
+                continue   # nothing held, or a refused close already retried on its own schedule
+            sim, why = trader.missed_exit(pos, s.name, item["symbol"], s.timeframe, candle_ts, trades, now_side)
+            if sim is None:
+                continue
+            with self.lock:
+                running = self._catchups.get(key)
+                if running is not None and running.is_alive():
+                    continue
+                th = threading.Thread(target=self._run_catch_up, args=(key, pos, sim, why), daemon=True)
+                self._catchups[key] = th
+            th.start()
+
+    def _run_catch_up(self, key: str, pos: Dict, sim: Dict, why: str) -> None:
+        try:
+            self.trader.catch_up_exit(key, pos, sim, why)
+        except Exception as e:  # noqa: BLE001 - never let a trading error kill the live loop
+            self.publish("trade", trader._journal("failed", connection=pos.get("connection"),
+                                                  symbol=pos.get("symbol"), action="close", error=str(e)))
+        self.publish("state", self.snapshot())
 
     def _run_signal(self, s: spec.Strategy, connection: str, mode: str, sig: Dict) -> None:
         try:
