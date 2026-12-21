@@ -27,8 +27,10 @@ def _run(*argv):
 
 
 def _shipped_defaults():
-    """Put config in exactly the state it ships in (floor unset), so limits_are_default holds."""
-    state.init_config(force=True)
+    """Put config in exactly the state it ships in (floor unset), so limits_are_default holds.
+    A fresh file, not ``init --force``: that keeps the limits it finds."""
+    state.config_path().unlink()
+    state.init_config()
 
 
 # ----------------------------------------------------------------- the direction helper

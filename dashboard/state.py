@@ -289,13 +289,31 @@ def load_config() -> Dict[str, Any]:
 
 
 def init_config(force: bool = False) -> Path:
+    """Write config.yaml with the shipped defaults. With ``force`` over an existing file, the
+    hard limits found in it are kept: a reset must never loosen a limit the user chose (it is
+    an ordinary CLI command, and the CLI may only tighten). A file that cannot be read is left
+    as it is rather than replaced, since its limits could not be kept."""
     p = config_path()
     if p.exists() and not force:
         return p
-    p.write_text(
-        "# opentradingagents config. Hard limits here override every strategy.\n"
-        + yaml.safe_dump(DEFAULT_CONFIG, sort_keys=False)
-    )
+    cfg = copy.deepcopy(DEFAULT_CONFIG)
+    if p.exists():
+        try:
+            user = yaml.safe_load(p.read_text())
+        except Exception as e:  # noqa: BLE001 - any parse error: keep the file
+            raise ValueError(f"{p} cannot be read, so --force would lose the limits in it; fix the "
+                             f"file, or change the limits in the dashboard") from e
+        if user is not None and not isinstance(user, dict):
+            raise ValueError(f"{p} is not a mapping, so --force would lose the limits in it; fix the "
+                             f"file, or change the limits in the dashboard")
+        kept = (user or {}).get("limits")
+        if kept is not None and not isinstance(kept, dict):
+            raise ValueError(f"the limits in {p} are not a mapping; fix them in the dashboard")
+        cfg["limits"] = _deep_merge(DEFAULT_CONFIG["limits"], kept or {})
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text("# opentradingagents config. Hard limits here override every strategy.\n"
+                   + yaml.safe_dump(cfg, sort_keys=False))
+    tmp.replace(p)
     return p
 
 
@@ -406,12 +424,20 @@ def set_profile(**fields) -> Dict[str, Any]:
     return profile()
 
 
-def answer(key: str, value: Any) -> Dict[str, Any]:
+def answer(key: str, value: Any, from_dashboard: bool = False) -> Dict[str, Any]:
     """Record one onboarding answer, wherever it belongs.
 
     The caller does not need to know whether a question shapes the conversation or the
     money: it hands over the answer and this routes it. That is what keeps the chat and the
-    dashboard in step without either of them knowing the layout of the other's store."""
+    dashboard in step without either of them knowing the layout of the other's store.
+
+    An answer that is a hard limit (risk per trade, the loss floor) from anywhere but the
+    dashboard passes the same gate as ``opentradingagents limits --set``
+    (``limits_loosening_reason``), with no exception: a valid value that only tightens,
+    journalled as ``limits_set``. A first floor is refused there as ``limits --set`` refuses
+    it: it is set in the dashboard while connecting. The dashboard, where the user is and
+    which confirms the change, passes ``from_dashboard=True`` and may set or loosen it. A
+    refused answer writes nothing and is not marked answered."""
     q = _BY_KEY.get(key)
     if q is None:
         raise ValueError(f"unknown onboarding question {key!r}. "
@@ -423,10 +449,24 @@ def answer(key: str, value: Any) -> Dict[str, Any]:
     elif key == "rules":
         for k, v in value.items():
             set_rule(k, v)
+    elif path.startswith("limits.") and not from_dashboard:
+        _answer_limit(path.split(".", 1)[1], value)
     else:
         set_config_path(path, value)
     _mark_answered(key)
     return onboarding()
+
+
+def _answer_limit(key: str, value: Any) -> None:
+    """A hard limit answered outside the dashboard: checked like ``limits --set``, then
+    written and journalled the same way. Raises ValueError and writes nothing if refused."""
+    from . import risk, trader   # here, not at the top: both import this module
+    value = risk.validate_limit(key, value)
+    refusal = limits_loosening_reason({key: value}, load_config()["limits"])
+    if refusal:
+        raise ValueError(refusal)
+    set_limit(key, value)
+    trader._journal("limits_set", source="claude", changed={key: value})
 
 
 def _mark_answered(key: str) -> None:
@@ -464,6 +504,8 @@ def _check(q: Dict, value: Any) -> Any:
             value = float(value)
         except (TypeError, ValueError) as e:
             raise ValueError(f"{q['key']} must be an amount in dollars") from e
+        if not math.isfinite(value):
+            raise ValueError(f"{q['key']} must be a finite amount in dollars, not {value}")
         if value <= 0:
             raise ValueError(f"{q['key']} must be more than zero")
         return value
