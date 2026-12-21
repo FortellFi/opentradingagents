@@ -163,6 +163,18 @@ class CCXTAdapter(BaseAdapter):
                 "testnet": bool(self.connection.get("testnet")), "exchange": self.label}
 
     def balance(self, symbol: str) -> float:
+        """Equity in ``symbol``'s quote currency. With no symbol (``""``, the account as a
+        whole: the loss floor's read), the same currency ``check`` measured the baseline in: the
+        first of ``QUOTES`` the account holds. Raises when there is none, so a missing figure is
+        never read as a balance of 0."""
+        if not symbol:
+            b = self._call("reading the balance", self.ex.fetch_balance)
+            total = b.get("total") or {}
+            cur = next((q for q in QUOTES if total.get(q)), None)
+            if cur is None:
+                raise AdapterError(f"{self.label}: the balance holds none of {', '.join(QUOTES)}, "
+                                   f"so the account's value is unknown")
+            return float(total[cur])
         quote = self._market(symbol)["quote"]
         b = self._call("reading the balance", self.ex.fetch_balance)
         return float((b.get("total") or {}).get(quote) or 0.0)

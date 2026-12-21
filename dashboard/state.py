@@ -391,8 +391,9 @@ ONBOARDING = (
     {"key": "max_total_loss_usd", "step": 6, "from_chat": False, "kind": "money",
      "writes": "config:limits.max_total_loss_usd",
      "ask": "And if you lose this much in total, stop everything?",
-     "why": "The floor. Trading cannot be switched on until you have chosen it: everything "
-            "stops and open positions close once it is reached."},
+     "why": "The floor. Trading cannot be switched on until you have chosen it: once it is "
+            "reached, your agent closes every position it opened and places nothing new until "
+            "you raise it or re-measure the account in the dashboard."},
 )
 
 #: What the profile remembers about the person. Everything else an answer touches is config,

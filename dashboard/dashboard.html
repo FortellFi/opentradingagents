@@ -499,6 +499,12 @@ select.in{width:auto;max-width:280px;font-size:12.5px}
 .pl-v{font-size:14px;color:var(--text);font-variant-numeric:tabular-nums}
 .pl-v.down{color:var(--down)}
 .bgkids .brow.acct .bk-ov .acts{align-self:flex-end;flex:none}
+/* The loss floor notice under a connected account spans the whole row. On a phone the
+   account's buttons (up to four, with Re-measure) wrap instead of running off the screen. */
+.bgkids .brow.acct .floornote{grid-column:1/-1;text-align:left;line-height:1.45}
+@media (max-width:620px){
+.bgkids .brow.acct .bk-ov>.acts{flex:0 1 auto;flex-wrap:wrap}
+}
 .badd{padding:7px 2px 9px 10px}
 .badd .dbtn.ghost{height:30px;padding:0 11px;border-style:dashed;border-color:var(--line-2);background:transparent;color:var(--text-2);font-size:12.5px;font-weight:500}
 .badd .dbtn.ghost:hover{color:var(--text);background:var(--bg-hover);border-color:var(--line-strong)}

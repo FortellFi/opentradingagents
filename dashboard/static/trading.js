@@ -239,6 +239,8 @@ export function journalHTML(e, timeOnly){
     case "failed": t = `<span class="down">${e.action === "close" ? "Close failed" : "Order failed"}</span> for ${side}${sym}${on}${isNum(e.attempt) ? ` · try ${e.attempt}, trying again` : ""}`; break;
     case "close_failed": t = `<span class="down">Could not close</span> ${side}${sym}${on}: it is still open`; break;
     case "exit_caught_up": t = `Missed exit caught up: closing ${side}${sym}${on}`; break;
+    case "floor_reached": t = `<span class="down">Loss floor reached</span>${on}: closing what your agent opened, nothing new until you act`; break;
+    case "floor_released": t = `Loss floor cleared${on}: trading may resume`; break;
     case "skipped": t = `Skipped ${side}${sym}${on}`; break;
     case "nofill": t = `No fill for ${side}${sym}${on}${isNum(e.attempt) && isNum(e.of) ? ` · try ${e.attempt} of ${e.of}` : ""}`; break;
     case "approval_requested": t = `Asked for your approval: ${side}${sym}${on}`; break;
@@ -430,7 +432,7 @@ export function formHTML(){
     (v && v.kind === "fortell" ? "" : row("ff-sec", "secret", "Secret", "password", "new-password")),
     say(`Stored in ${esc(tr.keys_stored_in || "a private store")} on this computer. Your agent never sees them.`));
 
-  const floor = q("Stop everything after losing", "Once this account is down by that much, every position closes and nothing new is placed until you change it.",
+  const floor = q("Stop everything after losing", "Once this account is down by that much, your agent closes every position it opened here and places nothing new until you change it.",
     `<div class="money"><span class="cur">$</span><input id="ff-floor" data-ff="floor" type="number" min="1" step="1" placeholder="50"></div>`,
     f.floor ? "" : say("The one limit nobody should leave empty.", true));
 
@@ -479,6 +481,7 @@ const say_err = t => `<p class="cxsay warn">The install did not finish: ${esc(t)
 export const journal = () => (trading().journal || []).slice().sort((x, y) => (tsMs(y.at) || 0) - (tsMs(x.at) || 0));   // newest first, whatever order it arrives in
 export const TSUBS = [["overview", "Overview"], ["activity", "Activity"], ["limits", "Limits"]];
 export const JCAT = {opened: "trades", closed: "trades", approval_requested: "trades", rejected: "problems", failed: "problems", close_failed: "problems", skipped: "problems", nofill: "problems", exit_caught_up: "trades",
+  floor_reached: "problems", floor_released: "settings",
   trade_settings: "settings", kill_switch: "settings", connection_added: "settings", connection_removed: "settings"};
 export const jIn = (e, f) => f === "all" || JCAT[e.event] === f;
 export function dayLabel(ms){
@@ -658,7 +661,7 @@ export function connRowHTML(c, tr){
   const acctKvs = kv("Mode", esc(mode))
     + (isNum(lev) && lev > 1 ? kv("Leverage", `${lev}×`) : "")
     + kv("Size", isNum(size) && size > 0 ? esc(fmtUsd(size)) : "not recorded");
-  const acts = `<span class="acts"><button class="dbtn" data-tr="conn-setup" data-name="${esc(c.name)}">${tradesHere(c.name) ? "Review limits" : "Finish setup"}</button><button class="dbtn" data-tr="conn-test" data-name="${esc(c.name)}" ${busy ? "disabled" : ""}>${busy === "test" ? "Testing…" : "Test"}</button><button class="dbtn danger" data-tr="conn-remove" data-name="${esc(c.name)}" ${busy ? "disabled" : ""}>${busy === "remove" ? "Removing…" : "Remove"}</button></span>`;
+  const acts = `<span class="acts">${floorBtnHTML(c, busy, tr)}<button class="dbtn" data-tr="conn-setup" data-name="${esc(c.name)}">${tradesHere(c.name) ? "Review limits" : "Finish setup"}</button><button class="dbtn" data-tr="conn-test" data-name="${esc(c.name)}" ${busy ? "disabled" : ""}>${busy === "test" ? "Testing…" : "Test"}</button><button class="dbtn danger" data-tr="conn-remove" data-name="${esc(c.name)}" ${busy ? "disabled" : ""}>${busy === "remove" ? "Removing…" : "Remove"}</button></span>`;
   // the live standing line (real balance + the venue's own loss room, "as of") from PR #79
   return `<div class="brow child acct">
     <span class="nm"><b>${esc(c.name)}</b>${id}${standingLineHTML(c, tr)}${floorOddsHTML(c.name)}${checkHTML((tr.checks || {})[c.name])}</span>
@@ -671,7 +674,19 @@ export function connRowHTML(c, tr){
       </div>
       ${acts}
     </div>
+    ${floorNoteHTML(c, tr)}
     ${m ? `<span class="msg ${m.ok ? "up" : "down"}" role="status">${esc(m.text)}</span>` : ""}</div>`;
+}
+/* The loss floor was reached on this connection: your agent closed what it opened there and
+   places nothing new until you raise the floor (Review limits) or re-measure the account. */
+export function floorOf(c, tr){ return ((tr || trading() || {}).floor_latched || {})[c.name] || null; }
+export function floorNoteHTML(c, tr){
+  const f = floorOf(c, tr);
+  if (!f) return "";
+  return `<span class="msg down floornote" role="status">Loss floor reached${isNum(f.loss) ? `: down ${fmtUsd(f.loss)}` : ""}${isNum(f.floor) ? ` of your ${fmtUsd(f.floor)} floor` : ""}. Your agent closed what it opened here and places nothing new until you raise the floor or re-measure the account.</span>`;
+}
+export function floorBtnHTML(c, busy, tr){
+  return floorOf(c, tr) ? `<button class="dbtn" data-tr="conn-rebaseline" data-name="${esc(c.name)}" ${busy ? "disabled" : ""}>${busy === "rebaseline" ? "Measuring…" : "Re-measure"}</button>` : "";
 }
 /* Whether this app's positions on a connection were checked at the venue, said plainly: when
    it was last read, or that it could not be and why, or that the dashboard has not run. Under
@@ -1079,7 +1094,7 @@ export function setupMode(mode){
   askConfirm({title: "Place orders automatically?", ok: "Turn on Auto", danger: st !== "practice",
     body: `<p>Orders will be placed on ${where} without asking, every time ${esc(strategy)} signals on ${esc(symbol)}.</p>
       ${stakeLine}
-      ${isNum(L.max_total_loss_usd) ? `<p>It still stops at your limits: everything closes once this account is down ${fmtUsd(L.max_total_loss_usd)}.</p>` : ""}
+      ${isNum(L.max_total_loss_usd) ? `<p>It still stops at your limits: your agent closes what it opened here once this account is down ${fmtUsd(L.max_total_loss_usd)}.</p>` : ""}
       <p>You can switch back to Ask me or Off at any time, or press Stop all trading.</p>`,
     onOk: () => applySetupMode(strategy, symbol, name, "auto")});
 }
@@ -1237,6 +1252,12 @@ document.addEventListener("click", e => {
   if (a === "setup-mode") return setupMode(t.dataset.v);
   if (a === "setup-acct"){ if (T.setup){ T.setup.acct = Number(t.dataset.i) || 0; T.setup.edits = {}; T.setup.limitsDone = false; } return void paintSetup(); }
   if (a === "conn-test") return void connAction(t.dataset.name, "test");
+  if (a === "conn-rebaseline"){
+    const name = t.dataset.name;
+    return askConfirm({title: `Re-measure ${name}?`, ok: "Re-measure and resume", danger: true,
+      body: `<p>Your loss floor is then counted from this account's value right now, and your agent may trade on <b>${esc(name)}</b> again. Do this after a deposit or withdrawal, or when you have decided to carry on after reaching the floor.</p>`,
+      onOk: () => connAction(name, "rebaseline")});
+  }
   if (a === "conn-remove"){
     const c = connBy(t.dataset.name), name = t.dataset.name;
     return askConfirm({title: `Remove ${name}?`, ok: "Remove connection", danger: true,
@@ -1321,6 +1342,7 @@ export function onTrade(ev){
   else if (ev.event === "closed") notice(`<b>Position closed.</b> ${side}${sym}${isNum(ev.exit) ? ` at ${fmtP(ev.exit)}` : ""}${isNum(ev.pnl) ? ` · <span class="${cls(ev.pnl)}">${fmtUsdS(ev.pnl)}</span>` : ""}.`);
   else if (ev.event === "failed") notice(`<b>Order failed</b> for ${side}${sym}. ${why}`, "bad");
   else if (ev.event === "close_failed") notice(`<b>Could not close ${side}${sym}.</b> ${esc(ev.message || why)}`, "bad");
+  else if (ev.event === "floor_reached") notice(`<b>Loss floor reached.</b> ${esc(ev.message || "")}`, "bad");
   else if (ev.event === "rejected") notice(`<b>Order rejected</b> for ${side}${sym}. ${why}`, "bad");
   else if (ev.event === "stop_moved") notice(`<b>Stop moved.</b> ${side}${sym}${isNum(ev.stop_to) ? ` to ${fmtP(ev.stop_to)}` : ""} (trailing stop).`);
   S.lastMsg = Date.now(); render(); loadState();

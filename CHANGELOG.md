@@ -64,6 +64,21 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   only trades closed today. Per connection it uses the worse of today's closed trades and how
   far the account has moved since 00:00 UTC (`day_equity.json`). When the account cannot be
   read, closed trades count as before. `trading` shows the number under `today`.
+- The loss floor (`limits.max_total_loss_usd`) now does what the dashboard says: once a
+  connection is down that much, your agent closes every position it opened there (never one
+  opened by hand) and places nothing new until you raise the floor or press Re-measure on the
+  connection. Before, only new entries were refused. It needs two separate account reads in a
+  row at or past the floor, at least 15 s apart, the second one uncached, with a finite
+  baseline and a finite equity above zero; an unreadable balance never closes anything. The
+  latch survives a restart (`floor_latch.json`) and no CLI command clears it. A refused close
+  is retried as any other. New: `floor_reached` / `floor_released` journal events, the notice
+  and Re-measure button on the connection (`/api/connections/rebaseline`), and
+  `floor_latched` in `trading`. While a floor is set but the account's loss cannot be measured
+  (no starting balance, or the balance read fails), new entries are refused with that reason
+  instead of the check being skipped. CCXT connections can now be measured at all:
+  `balance("")` raised there, so the floor was never checked. An adapter's missing equity
+  field is an error, not 0 or the starting capital. On a phone, a connected account's tag and
+  buttons wrap under its name instead of running off the screen.
 
 ### Added
 - Pooled backtests: `backtest <name> --symbols A,B,C`, `--universe <list>` or `--all-markets`

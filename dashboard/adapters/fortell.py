@@ -11,6 +11,7 @@ ponytail: stdlib urllib, no SDK. Ledger comes from the connection ("challenge" =
 """
 import hashlib
 import json
+import math
 import re
 import time
 import urllib.error
@@ -105,6 +106,14 @@ def _num(row: Dict, *keys, default=None):
             except ValueError:
                 pass
     return default
+
+
+def _equity(acct: Dict) -> Optional[float]:
+    """The account's equity, or None when the reply has no readable ``equityUsd``. Never the
+    starting capital and never 0 in its place: the loss floor is measured from this number, so
+    a missing field must neither hide a loss nor read as the whole account lost."""
+    v = _num(acct, "equityUsd")
+    return v if v is not None and math.isfinite(v) else None
 
 
 #: Fortell's ceiling for slippageBps on /perps/open and /perps/close. It refuses anything above
@@ -235,7 +244,7 @@ class Adapter(BaseAdapter):
             raise AdapterError("this Fortell key can only read. Make one with the trade-evaluation "
                                f"scope to place orders (this key has: {', '.join(scopes) or 'read'}).")
         acct = self._account()
-        equity = _num(acct, "equityUsd", "capitalUsd", default=0.0)
+        equity = _equity(acct)   # None when unreadable: then no floor baseline is recorded
         # The account label, size and id come straight out of the account block this check
         # already read -- no extra endpoint -- so the dashboard can show "Eval $100 · #9XYV".
         label = "Evaluation" if self.ledger == "challenge" else f"{self.ledger} account".title()
@@ -247,7 +256,10 @@ class Adapter(BaseAdapter):
                 "scopes": who.get("scopes")}
 
     def balance(self, symbol: str) -> float:
-        return _num(self._account(), "equityUsd", "capitalUsd", default=0.0)
+        equity = _equity(self._account())
+        if equity is None:
+            raise AdapterError("the account reply has no readable equityUsd, so the balance is unknown")
+        return equity
 
     def free_margin(self, symbol: str) -> float:
         acct = self._account()
@@ -306,7 +318,7 @@ class Adapter(BaseAdapter):
         crit, levels = prog.get("criteria") or {}, prog.get("levels") or {}
         ends_at = _num(prog.get("challenge") or {}, "endsAt")
         lim = acct.get("limits") or {}
-        equity = _num(acct, "equityUsd", "capitalUsd", default=0.0)
+        equity = _equity(acct)
         capital = _num(acct, "capitalUsd", "startingCapitalUsd")
         per_pos = _num(lim, "maxMarginPerPositionUsd") or _num(acct, "maxMarginPerPositionUsd")
         days_left = round(max(0.0, (ends_at - time.time()) / 86400), 1) if ends_at else None

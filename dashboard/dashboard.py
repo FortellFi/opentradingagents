@@ -332,6 +332,7 @@ def apply_limits(chosen: Dict, engine: Optional["Live"] = None, source: str = "d
         cfg = state.set_limit(k, v)
     if chosen:
         trader._journal("limits_set", source=source, changed=dict(chosen))
+    release_raised_floor(chosen.get("max_total_loss_usd"), engine, cfg)
     if engine is not None:
         # The running engine sizes and checks every order from the config it loaded at
         # start. Hand it the new limits now: a number saved on screen but enforced only
@@ -339,6 +340,17 @@ def apply_limits(chosen: Dict, engine: Optional["Live"] = None, source: str = "d
         for c in {id(engine.cfg): engine.cfg, id(engine.trader.cfg): engine.trader.cfg}.values():
             c["limits"] = dict(cfg["limits"])
     return {"limits": cfg["limits"], "chosen_by_you": not state.limits_are_default()}
+
+
+def release_raised_floor(floor, engine: Optional["Live"] = None, cfg: Optional[Dict] = None) -> None:
+    """The user raised the loss floor here, in the dashboard: a connection latched at a lower
+    floor may trade again. Lowering it, or anything from the CLI, never clears a latch."""
+    if not trader._finite(floor):
+        return
+    t = engine.trader if engine is not None else trader.Trader(cfg or state.load_config())
+    for name in list(t.floor_latches()):
+        t.release_floor(name, f"you raised the loss floor to ${abs(float(floor)):,.2f} in the dashboard",
+                        floor_above=abs(float(floor)))
 
 
 def strategy_source(s: spec.Strategy, cfg: Dict, entry: Optional[Dict] = None) -> str:
@@ -1403,6 +1415,11 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._json(200, res)
             elif u.path == "/api/connections/test":
                 return self._json(200, T.test_connection(body["name"]))
+            elif u.path == "/api/connections/rebaseline":
+                # Re-measure the loss floor's baseline from the account's equity now (after a
+                # deposit or withdrawal, or to trade again after the floor was reached). The
+                # user's own action, in the dashboard: it is how a reached floor is cleared.
+                return self._json(200, T.rebaseline(body["name"]))
             elif u.path == "/api/connections/remove":
                 T.remove_connection(body["name"])
                 return self._json(200, {"ok": True})
@@ -1449,6 +1466,8 @@ class _Handler(BaseHTTPRequestHandler):
                         state.set_profile(notes=v)
                     else:
                         state.answer(k, v, from_dashboard=True)
+                        if k == "max_total_loss_usd":
+                            release_raised_floor(state.load_config()["limits"].get(k), self.live)
                 return self._json(200, state.onboarding())
             elif u.path == "/api/rules":
                 # Editing a rule re-decides every strategy that has a run on record, which

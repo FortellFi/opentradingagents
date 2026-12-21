@@ -49,6 +49,17 @@ LABEL_TOLERANCE = 0.25
 # trades. Kept here per connection: {"day", "start", "start_at", "last", "last_at"}.
 DAY_EQUITY = "day_equity.json"
 DAY_EQUITY_SAVE_SECONDS = 60.0   # an unchanged reading is written again only this often
+# The loss floor (limits.max_total_loss_usd). When a connection's measured loss reaches it,
+# reconcile closes every position this app opened there and latches the connection: no new
+# entry until the user raises the floor or re-measures the account in the dashboard. A close
+# on bad data costs money too, so it needs FLOOR_CONFIRM_READS reads in a row at or past the
+# floor, each a new venue read at least FLOOR_CONFIRM_SECONDS after the one before (longer
+# than any adapter keeps a cached reply), with finite numbers and a known baseline. A read
+# that fails, or that is not a finite number above zero, never counts and restarts the count.
+FLOOR_LATCH = "floor_latch.json"
+FLOOR_CONFIRM_READS = 2
+FLOOR_CONFIRM_SECONDS = 15.0
+FLOOR_REASON = "loss floor reached"
 
 
 def _finite(x) -> bool:
@@ -234,6 +245,7 @@ class Trader:
         self._live: Dict[str, Optional[Dict]] = {}  # position key -> what that read said
         self._exit_bar: Dict[str, int] = {}  # position key -> last closed bar its exits were checked on
         self._missing: Dict[str, Dict] = {}  # position key -> reads in a row that did not show it
+        self._floor_hits: Dict[str, Dict] = {}  # connection -> reads in a row at or past the floor
 
     def _refresh_config(self) -> None:
         """Re-read the hard limits (and execution) from config.yaml so a change the user just
@@ -298,6 +310,9 @@ class Trader:
         all_[name] = conn
         state.write_json(CONNECTIONS, all_)
         self._adapters.pop(name, None)
+        # connecting again measures a new baseline in the dashboard: a floor reached before is
+        # measured from the old one, so it no longer applies
+        self.release_floor(name, "the connection was added again in the dashboard, with a new baseline")
         _journal("connection_added", connection=name, exchange=conn["exchange"] or conn["adapter"],
                  testnet=conn["testnet"])
         return {"ok": True, "connection": name, **result}
@@ -311,6 +326,7 @@ class Trader:
         secrets.delete(name)
         self._adapters.pop(name, None)
         self._reset_day(name, None)
+        self.release_floor(name, "the connection was removed in the dashboard")
         _journal("connection_removed", connection=name)
 
     def adapter(self, name: str) -> adapters.BaseAdapter:
@@ -371,19 +387,39 @@ class Trader:
 
     def account_state(self, connection: str) -> Dict:
         """What this connection has lost since it was added, and how close the exchange's
-        own floor is. Both None when they cannot be read: the gate then says so."""
+        own floor is. Both None when they cannot be read: the gate then says so. When the loss
+        cannot be measured (no baseline, or the balance read failed or was not a finite
+        number), ``account_loss_error`` says why, so a set floor refuses the entry instead of
+        letting it through unmeasured."""
         conn = self.connections().get(connection) or {}
-        out = {"account_loss": None, "venue_loss_room": None, "baseline_equity": conn.get("baseline_equity"),
-               "equity": None}
+        base = conn.get("baseline_equity")
+        out = {"account_loss": None, "venue_loss_room": None, "baseline_equity": base,
+               "equity": None, "account_loss_error": None}
         try:
             ad = self.adapter(connection)
+        except (adapters.AdapterError, TradeError, KeyError) as e:
+            out["account_loss_error"] = str(e)
+            return out
+        try:
             out["venue_loss_room"] = ad.loss_room()
-            out["equity"] = ad.balance("")
-            base = conn.get("baseline_equity")
-            if base is not None:
-                out["account_loss"] = round(float(base) - out["equity"], 6)
         except (adapters.AdapterError, TradeError, KeyError):
             pass
+        # one balance read serves both: the daily loss notes the equity (``equity``) even with
+        # no baseline, the floor measures the loss from it
+        try:
+            equity = ad.balance("")
+            unread = None if _finite(equity) else f"the balance read back {equity!r}, not an amount"
+        except (adapters.AdapterError, TradeError, KeyError, NotImplementedError) as e:
+            unread = f"the balance could not be read ({e})"
+        if unread is None:
+            out["equity"] = float(equity)
+        if not _finite(base):
+            out["account_loss_error"] = "no starting balance was recorded for it"
+            return out
+        if unread is not None:
+            out["account_loss_error"] = unread
+            return out
+        out["account_loss"] = round(float(base) - float(equity), 6)
         return out
 
     def _day_rows(self) -> Dict[str, Dict]:
@@ -460,6 +496,8 @@ class Trader:
                 "account_open_risk_usd": mine["open_risk_usd"],
                 "account_open_risk_unmeasured": mine["open_risk_unmeasured"],
                 "account_loss": acct.get("account_loss"), "venue_loss_room": acct.get("venue_loss_room"),
+                "account_loss_error": acct.get("account_loss_error"),
+                "floor_latched": self.floor_latches().get(connection) if connection else None,
                 "pnl_today": today["pnl"], "pnl_today_from_account": today["from_account"],
                 "orders_last_hour": sum(1 for r in rows if r["event"] == "opened" and r["at"] >= time.time() - 3600)}
 
@@ -1056,6 +1094,15 @@ class Trader:
                 due.add(c)
         for c in due:
             self._checked_at[c] = now
+        floor_closed, noted = False, set()
+        for c in due:  # the loss floor, before the position reads: what it closes is not read
+            try:
+                floor_closed = self._check_floor(c, now, noted) or floor_closed
+            except Exception as e:  # noqa: BLE001 - a floor check must never stop the reads below
+                self.publish("trade", _journal("failed", connection=c, action="floor_check", error=str(e)))
+        if floor_closed:
+            with self.lock:
+                p = self.positions()
         errors: Dict[str, str] = {}
         for key in [k for k in list(self._missing) if k not in p]:  # closed meanwhile
             self._missing.pop(key, None)
@@ -1065,7 +1112,7 @@ class Trader:
                     self.adapter(c).forget_cached_reads()
                 except Exception:  # noqa: BLE001 - the read below reports a broken connection
                     pass
-        for c in due & held:  # what the account is worth, for the daily loss
+        for c in (due & held) - noted:  # what the account is worth, for the daily loss
             try:
                 self._note_equity(c, self.adapter(c).balance(""), now)
             except Exception:  # noqa: BLE001 - unreadable: the last reading and closed trades still count
@@ -1106,6 +1153,128 @@ class Trader:
             self._record_check(c, now, pace[c], sum(1 for pos in p.values() if pos["connection"] == c),
                                errors.get(c))
         return out
+
+    # ------------------------------------------------------------ the loss floor
+    def floor_latches(self) -> Dict[str, Dict]:
+        """Connections whose loss reached the floor: {connection: what was measured}. Written
+        only by this engine; cleared only by the user in the dashboard (``release_floor``)."""
+        latches = state.read_json(FLOOR_LATCH, {})
+        return latches if isinstance(latches, dict) else {}
+
+    def release_floor(self, connection: str, why: str, floor_above: Optional[float] = None) -> bool:
+        """Clear the latch of ``connection`` (with ``floor_above``: only if the floor it was
+        latched at is below that). Called from the dashboard's own actions only: a raised floor,
+        a re-measured baseline, a connection added again or removed. No CLI command calls it."""
+        with self.lock:
+            latches = self.floor_latches()
+            latch = latches.get(connection)
+            if not latch:
+                return False
+            if floor_above is not None and not float(floor_above) > float(latch.get("floor") or 0.0):
+                return False
+            latches.pop(connection)
+            state.write_json(FLOOR_LATCH, latches)
+            self._floor_hits.pop(connection, None)
+        self.publish("trade", _journal("floor_released", connection=connection, reason=why))
+        return True
+
+    def _floor_now(self):
+        """The loss floor on disk right now (the user may have just changed it), read with the
+        same fail-closed rule as ``_refresh_config`` but without touching ``self.cfg``: a broken
+        or cut-off file falls back to the floor the engine already holds."""
+        try:
+            path = state.config_path()
+            user = state.yaml.safe_load(path.read_text()) if path.exists() else None
+            if isinstance(user, dict) and isinstance(user.get("limits"), dict):
+                return state.load_config()["limits"].get("max_total_loss_usd")
+        except Exception:  # noqa: BLE001 - keep the last good value
+            pass
+        return self.cfg.get("limits", {}).get("max_total_loss_usd")
+
+    def _close_all_on(self, connection: str, skip_pending: bool) -> bool:
+        """Close every position this app opened on ``connection`` (positions opened by hand
+        are not in its book, so never touched) through the normal close path: a refused close
+        is marked ``pending_close`` and retried by reconcile. True if any close was tried."""
+        tried = False
+        for key, pos in list(self.positions().items()):
+            if pos.get("connection") != connection:
+                continue
+            if skip_pending and pos.get("pending_close"):
+                continue   # already being retried on its own schedule
+            try:
+                self._close(key, FLOOR_REASON, expect=pos)
+            except Exception as e:  # noqa: BLE001 - one position must never keep the others open
+                self.publish("trade", _journal("failed", connection=connection, symbol=pos.get("symbol"),
+                                               action="close", reason=FLOOR_REASON, error=str(e)))
+            tried = True
+        return tried
+
+    def _check_floor(self, connection: str, now: float, noted: Optional[set] = None) -> bool:
+        """One floor check for ``connection`` in a reconcile round. True if it closed anything.
+        A balance it read is also the daily loss's reading for this round (``_note_equity``),
+        and ``connection`` is added to ``noted`` so reconcile does not read it twice.
+
+        Never on bad data: the floor must be a finite amount above zero, the baseline a known
+        finite amount above zero, and the equity read a finite number above zero (an adapter
+        that reads a missing field as 0 must not read as the whole account lost). The loss must
+        be at or past the floor on ``FLOOR_CONFIRM_READS`` reads in a row, each a new venue read
+        at least ``FLOOR_CONFIRM_SECONDS`` after the one before. Anything else restarts the
+        count. A connection that cannot be measured is not closed; its entries are refused by
+        the risk check instead (``account_loss_error``)."""
+        if connection in self.floor_latches():
+            # already latched: anything still open here (a close the venue refused is retried
+            # on its own schedule) is closed; nothing new can open while the latch stands
+            return self._close_all_on(connection, skip_pending=True)
+        floor = self._floor_now()
+        base = (self.connections().get(connection) or {}).get("baseline_equity")
+        if not (_finite(floor) and floor > 0 and _finite(base) and base > 0):
+            self._floor_hits.pop(connection, None)
+            return False
+        hit = self._floor_hits.get(connection)
+        if hit is not None and now - hit["last_at"] < FLOOR_CONFIRM_SECONDS:
+            return False   # too soon after the last read: it could be the same reply
+        try:
+            ad = self.adapter(connection)
+            if hit is not None:
+                ad.forget_cached_reads()   # the confirming read must come from the venue again
+            equity = ad.balance("")
+        except Exception:  # noqa: BLE001 - an unreadable balance never closes anything
+            self._floor_hits.pop(connection, None)
+            return False
+        if not (_finite(equity) and equity > 0):
+            self._floor_hits.pop(connection, None)
+            return False
+        self._note_equity(connection, equity, now)
+        if noted is not None:
+            noted.add(connection)
+        lost = float(base) - float(equity)
+        if lost < abs(float(floor)):
+            self._floor_hits.pop(connection, None)
+            return False
+        if hit is None:
+            self._floor_hits[connection] = {"reads": 1, "last_at": now, "equity": float(equity)}
+            return False
+        hit["reads"] += 1
+        hit["last_at"] = now
+        if hit["reads"] < FLOOR_CONFIRM_READS:
+            return False
+        self._floor_hits.pop(connection, None)
+        mine = [p for p in self.positions().values() if p.get("connection") == connection]
+        latch = {"at": int(now), "floor": abs(float(floor)), "baseline": float(base),
+                 "equity": float(equity), "loss": round(lost, 6), "positions": len(mine)}
+        with self.lock:
+            latches = self.floor_latches()
+            latches[connection] = latch
+            state.write_json(FLOOR_LATCH, latches)
+        n = len(mine)
+        self.publish("trade", _journal(
+            "floor_reached", connection=connection, **{k: v for k, v in latch.items() if k != "at"},
+            message=f"{connection} is down ${lost:,.2f} since it was connected, which reached your loss "
+                    f"floor of ${abs(float(floor)):,.2f}. Your agent is closing the {n} "
+                    f"position{'' if n == 1 else 's'} it opened there and places nothing new until "
+                    f"you raise the floor or re-measure the account in the dashboard."))
+        self._close_all_on(connection, skip_pending=False)
+        return True
 
     def _record_check(self, connection: str, at: float, every: float, held: int, error: Optional[str]) -> None:
         """Note how this round's read of ``connection`` went, and what else is open there."""
@@ -1252,11 +1421,18 @@ class Trader:
         conns = self.connections()
         if connection not in conns:
             raise TradeError(f"no connection called {connection!r}")
-        conns[connection]["baseline_equity"] = float(self.adapter(connection).balance(""))
+        try:
+            equity = self.adapter(connection).balance("")
+        except adapters.AdapterError as e:
+            raise TradeError(f"could not read the account to re-measure it: {e}") from e
+        if not (_finite(equity) and equity > 0):
+            raise TradeError(f"the account read back {equity!r}, not an amount: nothing was changed")
+        conns[connection]["baseline_equity"] = float(equity)
         conns[connection]["baseline_at"] = int(time.time())
         state.write_json(CONNECTIONS, conns)
         _journal("floor_rebaselined", connection=connection, equity=conns[connection]["baseline_equity"])
         self._reset_day(connection, conns[connection]["baseline_equity"])   # money moved in or out is not today's profit or loss
+        self.release_floor(connection, "the account was re-measured in the dashboard")
         return {"ok": True, "connection": connection, "baseline_equity": conns[connection]["baseline_equity"]}
 
     def floors(self) -> Dict:
@@ -1276,6 +1452,7 @@ class Trader:
             ctx = {**st, "account_open_risk_usd": mine["open_risk_usd"],
                    "account_open_risk_unmeasured": mine["open_risk_unmeasured"]}
             out[name] = {**st, "max_total_loss_usd": lim.get("max_total_loss_usd"),
+                         "floor_reached": self.floor_latches().get(name),
                          **risk.loss_room(ctx, lim, over)}
         return out
 
@@ -1285,6 +1462,7 @@ class Trader:
                 "connections": [{"name": n, **{k: v for k, v in c.items()}} for n, c in self.connections().items()],
                 "positions": list(self.positions().values()), "approvals": self.approvals(),
                 "checks": self.checks(), "today": self.today(),
+                "floor_latched": self.floor_latches(),
                 "journal": journal(200),
                 "limits": dict(self.cfg["limits"]), "limits_are_default": state.limits_are_default(),
                 # what the open-risk and same-side limits measure, so a status read shows the room left

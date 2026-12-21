@@ -20,7 +20,7 @@ export function savePrefs(){ try { localStorage.setItem(PREF_KEY, JSON.stringify
 export function saveRead(){ try { localStorage.setItem(READ_KEY, String(AL.readTs)); } catch (e){ /* not persisted */ } }
 /* The panel's list is built from data the page already holds: the approvals waiting now, the
    trade journal, and the signal log. Nothing new is stored and no endpoint is added. */
-const ALERTED = new Set(["opened", "closed", "approval_requested", "rejected", "failed", "close_failed", "nofill", "skipped", "kill_switch"]);
+const ALERTED = new Set(["opened", "closed", "approval_requested", "rejected", "failed", "close_failed", "nofill", "skipped", "kill_switch", "floor_reached"]);
 /* The alert title with only its key word coloured (rejected red, EXIT in the signal colour);
    the rest stays calm. The plain title is kept for desktop notifications. */
 function alKeyTitle(it){
@@ -41,6 +41,7 @@ function tradeTitle(e){
     case "rejected": return `Order rejected · ${sideSym}`;
     case "failed": return `Order failed · ${sideSym}`;
     case "close_failed": return `Could not close · ${sideSym} is still open`;
+    case "floor_reached": return `Loss floor reached · ${e.connection || ""}`;
     case "nofill": return `No fill · ${sideSym}`;
     case "skipped": return `Skipped · ${sideSym}`;
     case "kill_switch": return e.on === false ? "Trading resumed" : "All trading stopped";
@@ -60,7 +61,7 @@ export function recentAlerts(){
   for (const e of journal()){
     if (!ALERTED.has(e.event)) continue;
     const tone = e.event === "closed" && isNum(e.pnl) ? (e.pnl >= 0 ? "up" : "down")
-      : e.event === "rejected" || e.event === "failed" || e.event === "close_failed" || e.event === "nofill" ? "down"
+      : e.event === "rejected" || e.event === "failed" || e.event === "close_failed" || e.event === "nofill" || e.event === "floor_reached" ? "down"
       : e.event === "opened" ? "up" : "";
     // for a refusal/failure, add the plain reason (never the raw venue text) to the sub line
     const errish = ["rejected", "failed", "close_failed", "nofill", "skipped"].includes(e.event);
@@ -70,7 +71,7 @@ export function recentAlerts(){
     const GK = {opened: ["fill", "Opened", "k-fill"], closed: ["close", "Closed", e.pnl >= 0 ? "k-up" : "k-down"],
                 rejected: ["refused", "rejected", "k-down"], failed: ["refused", "failed", "k-down"],
                 close_failed: ["refused", "close", "k-down"], nofill: ["refused", "No fill", "k-down"],
-                skipped: ["skipped", "Skipped", "k-skip"]};
+                skipped: ["skipped", "Skipped", "k-skip"], floor_reached: ["risk", "Loss floor reached", "k-down"]};
     const [glyph, key, ktone] = GK[e.event] || ["signal", "", ""];
     out.push({ts: tsMs(e.at) || 0, title: tradeTitle(e),
       sub: [e.strategy, e.connection, reason].filter(Boolean).join(" · "),
