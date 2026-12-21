@@ -1310,7 +1310,12 @@ class _Handler(BaseHTTPRequestHandler):
                 min_implementations=int(q.get("min_implementations", 0)),
                 source=q.get("source") or None))
         elif u.path == "/api/library/item":
-            self._json(200, library.get(q.get("kind", "indicators"), q["slug"]))
+            # an unknown slug (or kind) is a 404 the page can word as "not found", kept apart
+            # from a real server fault so the page never blames the server for a missing item
+            try:
+                self._json(200, library.get(q.get("kind", "indicators"), q["slug"]))
+            except ValueError as e:
+                self._json(404, {"error": str(e)})
         elif u.path == "/api/library/families":
             self._json(200, library.summary())
         elif u.path == "/api/library/image":

@@ -118,7 +118,9 @@ export const TOKEN = (document.querySelector('meta[name="opentradingagents-token
 export async function getJSON(url){
   const r = await fetch(url, {cache: "no-store"});
   const j = await r.json().catch(() => ({}));
-  if (!r.ok || j.error) throw new Error(j.error || `server answered ${r.status}`);
+  // a caller that wants to tell "not found" from "the server is down" reads err.status (the
+  // HTTP code when the server answered, 0 when the fetch itself failed before a response)
+  if (!r.ok || j.error){ const e = new Error(j.error || `server answered ${r.status}`); e.status = r.status; throw e; }
   return j;
 }
 export async function post(path, body){
