@@ -2005,6 +2005,9 @@ const AGENT_DEFS = [
          {ic: "chip", text: "Optionally report the model it runs on.", cmd: "export OPENTRADINGAGENTS_MODEL=<model>"}]},
   {key: "grokbot", name: "GrokBot", by: "xAI", re: /grok|xai/, color: "", mono: true, logo: SI_GROKBOT, unavailable: true,
    how: [{ic: "chip", text: "GrokBot is not available to drive this desk yet."}]},
+  // a command typed with no agent marker: we cannot tell whether a person or an agent ran it, so it
+  // reads "Command line", never a named agent
+  {key: "cli", name: "Command line", by: "", re: /^cli$/, color: "", mono: true, logo: LOGO_AGENT, how: AGENT_HOW_GENERIC},
   {key: "other", name: "Other agent", by: "", re: /./, color: "", mono: true, logo: LOGO_PLUG, how: AGENT_HOW_GENERIC},
 ];
 const AGENT_GENERIC = {key: "other", name: "Agent", by: "", color: "", mono: true, logo: LOGO_AGENT, how: AGENT_HOW_GENERIC};

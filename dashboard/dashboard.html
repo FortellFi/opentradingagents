@@ -594,15 +594,16 @@ body.cx-open{overflow:hidden}
   html,body{height:auto}
   body{display:block}
   .top{position:sticky;top:0;z-index:5;height:48px;gap:12px}
-  .conn .upd,.conn .sep{display:none}
-  .conn{padding:4px 9px}
-  /* the kill switch must be reachable at every width, so on a phone it keeps the top-bar slot and
-     the theme toggle moves to the Profile page (it is offered there). An emergency stop is never
-     hidden behind a menu. */
+  /* the kill switch must be reachable at every width, so on a phone it keeps the top-bar slot with a
+     visible "Stop" word (never an unlabelled icon) and the theme toggle moves to the Profile page.
+     The status pill is dropped on phones to make room; the stopped state still shows in the banner
+     and the sidebar status line. An emergency stop is never hidden behind a menu. */
+  .conn{display:none}
   #themeBtn{display:none}
-  .topstop{padding:0 9px;gap:0}
-  .topstop svg{width:15px;height:15px}
-  .topstop .topstop-lab{display:none}
+  .topstop{padding:0 11px;gap:6px}
+  .topstop svg{width:13px;height:13px}
+  .topstop .topstop-lab{font-size:0}
+  .topstop .topstop-lab::after{content:"Stop";font-size:12px}
   .nav button{padding:0 7px}
   .appr{grid-template-columns:minmax(0,1fr)}
   .appr .do{grid-column:1;grid-row:auto;margin-top:6px}

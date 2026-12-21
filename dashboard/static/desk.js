@@ -218,6 +218,7 @@ export function agentOf(src){
   if (s === "claude") return {name: "Claude", mark: "C", tone: "accent"};
   if (/codex|chatgpt|openai|gpt/.test(s)) return {name: "Codex", mark: "O", tone: "up"};
   if (/grok|xai/.test(s)) return {name: "Grok", mark: "X", tone: "down"};
+  if (s === "cli") return {name: "Command line", mark: ">", tone: "mut"};   // no marker: cannot tell who ran it
   return {name: src || "Agent", mark: "A", tone: "mut"};   // unknown source: generic mark + the raw name
 }
 export function agentIcon(src){

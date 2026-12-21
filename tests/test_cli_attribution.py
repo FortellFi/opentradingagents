@@ -3,7 +3,7 @@
 The bug this guards against: the kill switch, trade-settings and limit writers used to stamp a
 hardcoded ``source="claude"``. A person typing the command at their own keyboard was then
 labelled as an agent. ``agent_tags()`` reads the environment instead, so an unmarked shell is
-"agent", a confirmed Claude Code host is "claude-code", and the model rides along when reported.
+"cli" (shown as "Command line"), a confirmed Claude Code host is "claude-code", and the model rides along.
 """
 import types
 
@@ -21,15 +21,15 @@ def _kill_entry():
 
 
 def test_a_person_typing_the_command_is_not_labelled_an_agent(monkeypatch):
-    """No agent markers in the environment: the writer records "agent", never "claude"."""
+    """No agent markers in the environment: the writer records "cli", never a named agent."""
     for var in ("OPENTRADINGAGENTS_AGENT", "CLAUDECODE", "OPENTRADINGAGENTS_MODEL", "ANTHROPIC_MODEL"):
         monkeypatch.delenv(var, raising=False)
 
     cli.cmd_limits(types.SimpleNamespace(set=["max_risk_per_trade_usd=25"]))
-    assert _limit_entry()["source"] == "agent"
+    assert _limit_entry()["source"] == "cli"
 
     cli.cmd_kill(types.SimpleNamespace())
-    assert _kill_entry()["source"] == "agent"
+    assert _kill_entry()["source"] == "cli"
 
 
 def test_claude_code_host_is_named_with_its_model(monkeypatch):
