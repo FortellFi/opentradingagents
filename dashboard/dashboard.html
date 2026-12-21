@@ -436,6 +436,19 @@ select.in{width:auto;max-width:280px;font-size:12.5px}
    tags and actions still line up; only the first column changes, from a logo to a short twig
    off the spine. */
 .exp-note{font-size:12.5px;color:var(--text-2);line-height:1.5;margin:0;padding:14px 18px 2px;max-width:72ch}
+/* the collapsed "Add a connection" picker and its experimental sub-section */
+.addconn>summary{display:flex;align-items:center;gap:10px;justify-content:space-between;cursor:pointer;list-style:none}
+.addconn>summary::-webkit-details-marker{display:none}
+.addconn>summary h2{font-size:14px;margin:0}
+.addconn>summary::after{content:"+";font-size:18px;color:var(--text-3);margin-left:auto;padding:0 18px}
+.addconn[open]>summary::after{content:"−"}
+.addconn-body{border-top:1px solid var(--line)}
+.addexp{margin:4px 0 2px}
+.addexp>summary{cursor:pointer;padding:12px 18px;font-size:12.5px}
+/* a real-money catalogue row and its Connect read differently from a paper one */
+.brow.child.real .dtag.bad{font-weight:700}
+.brow.child.real .dbtn.danger{border-color:var(--down);color:var(--down)}
+.stand .stand-lead{color:var(--text);font-size:12.5px}
 .bgroup{border-bottom:1px solid var(--line)}
 .bgroup:last-child{border-bottom:0}
 .bghead{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:14px;align-items:center;padding:16px 18px 10px}
