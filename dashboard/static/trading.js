@@ -222,6 +222,7 @@ export function journalHTML(e, timeOnly){
     case "rejected": t = `<span class="down">Order rejected</span> for ${side}${sym}${on}`; break;
     case "failed": t = `<span class="down">${e.action === "close" ? "Close failed" : "Order failed"}</span> for ${side}${sym}${on}${isNum(e.attempt) ? ` · try ${e.attempt}, trying again` : ""}`; break;
     case "close_failed": t = `<span class="down">Could not close</span> ${side}${sym}${on}: it is still open`; break;
+    case "exit_caught_up": t = `Missed exit caught up: closing ${side}${sym}${on}`; break;
     case "skipped": t = `Skipped ${side}${sym}${on}`; break;
     case "nofill": t = `No fill for ${side}${sym}${on}${isNum(e.attempt) && isNum(e.of) ? ` · try ${e.attempt} of ${e.of}` : ""}`; break;
     case "approval_requested": t = `Asked for your approval: ${side}${sym}${on}`; break;
@@ -481,7 +482,7 @@ export function connectModalHTML(){
 const say_err = t => `<p class="cxsay warn">The install did not finish: ${esc(t)}</p>`;
 export const journal = () => (trading().journal || []).slice().sort((x, y) => (tsMs(y.at) || 0) - (tsMs(x.at) || 0));   // newest first, whatever order it arrives in
 export const TSUBS = [["overview", "Overview"], ["activity", "Activity"], ["limits", "Limits"]];
-export const JCAT = {opened: "trades", closed: "trades", approval_requested: "trades", rejected: "problems", failed: "problems", close_failed: "problems", skipped: "problems", nofill: "problems",
+export const JCAT = {opened: "trades", closed: "trades", approval_requested: "trades", rejected: "problems", failed: "problems", close_failed: "problems", skipped: "problems", nofill: "problems", exit_caught_up: "trades",
   trade_settings: "settings", kill_switch: "settings", connection_added: "settings", connection_removed: "settings"};
 export const jIn = (e, f) => f === "all" || JCAT[e.event] === f;
 export function dayLabel(ms){

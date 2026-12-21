@@ -10,6 +10,21 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 
 ## [Unreleased]
 
+### Fixed
+- Exits are no longer lost to a late or sleeping dashboard. An exit signal for a position
+  your agent holds for that strategy never expires now (entries still do), and the live loop
+  catches up an exit it never sent: if the dashboard was asleep or stopped on the exit bar,
+  the simulated position is flat by the next bar and no exit signal comes again. It closes a
+  live position only when its own entry signal (strategy, market, side, bar) matches exactly
+  one simulated trade that filled on the next candle and ended by an exit signal on a later
+  bar, and the strategy is not on that same side again now (then its next exit closes it, and
+  closing early would only pay the costs twice). The close goes through the normal path
+  (retried if refused), one at a time per position, journalled as `exit_caught_up`. Not
+  caught up: a simulated stop, stop gap, target or trailing stop (the venue runs the real
+  stop and target, and `manage_exits` moves the trailing stop at the venue again at the next
+  bar), and a time limit (`manage_exits` already counts bars from the live position's own
+  open, also after a sleep). New positions record their timeframe; one whose timeframe no
+  longer matches the strategy is left alone.
 ### Added
 - `opentradingagents review`: an honest review of your own trading journal over a window
   (default last 7 days; `--days N`, `--since YYYY-MM-DD`, `--connection`, `--strategy`). It
