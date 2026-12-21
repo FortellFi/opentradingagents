@@ -405,7 +405,16 @@ records a `review_ready` journal event. `--days` is the look-back window, not th
 $CLI list
 $CLI show <name>
 $CLI backtest <name> --symbol ETHUSDT
+$CLI backtest <name> --universe us-sector-etfs --data yahoo   # one rule across a list, pooled
+$CLI backtest <name> --symbols SPY,QQQ,IWM --data yahoo       # your own list
+$CLI list --universes                                         # the named lists
 ```
+
+A pooled run (`--symbols`, `--universe` or `--all-markets` on a single-market strategy) tests
+the same rule on every market with equal capital and judges the pooled result. Report the
+pooled numbers with `breadth` (how many markets made money), `concentration` (whether one
+market made most of it) and `n_eff` (how many independent markets the list really is), and
+say that a built-in list is today's members, so the result carries survivorship bias.
 
 Explain results honestly: return, worst drawdown, win rate, number of trades, and the
 "untuned period" (the most recent 30% of data, a fairer test). Backtests are hypothetical.
