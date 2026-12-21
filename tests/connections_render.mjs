@@ -99,6 +99,11 @@ ok(/your agent closed what it opened here/i.test(connCardHTML(real, latched)), "
 ok(/data-tr="conn-rebaseline"/.test(connCardHTML(real, latched)), "and offers the re-measure");
 ok(balanced(connCardHTML(real, latched)), "a latched row's tags balance");
 ok(!/conn-rebaseline|Loss floor reached/.test(connCardHTML(real, tr)), "a row below its floor shows neither");
+// a loss that cannot be measured until the account is re-measured: said, with the button
+const unmeasured = {...real, remeasure: true};
+ok(/cannot measure this account's loss/.test(connCardHTML(unmeasured, tr)), "an unmeasurable loss is stated");
+ok(/data-tr="conn-rebaseline"/.test(connCardHTML(unmeasured, tr)), "and offers the re-measure");
+ok(balanced(connCardHTML(unmeasured, tr)), "an unmeasured row's tags balance");
 ok(connCardHTML(demoConn, tr).includes("Paper"), "a practice connection says Paper");
 ok(!connCardHTML(demoConn, tr).includes("LIVE"), "a practice connection never says LIVE");
 /* an evaluation is paper money bought with real money: its own kind, never "Paper" or LIVE */

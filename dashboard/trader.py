@@ -301,6 +301,8 @@ class Trader:
         if isinstance(result.get("balance"), (int, float)):
             conn["baseline_equity"] = float(result["balance"])   # the floor is measured from here
             conn["baseline_at"] = int(time.time())
+            if result.get("currency"):   # and later reads of it in this currency only
+                conn["baseline_currency"] = str(result["currency"])
         # What the connect check already read about the account, saved so the Connections tree
         # and step 4 can label it ("Eval $100 · #9XYV") without ever calling the venue again.
         self._store_account_label(conn, result)
@@ -1421,19 +1423,37 @@ class Trader:
         conns = self.connections()
         if connection not in conns:
             raise TradeError(f"no connection called {connection!r}")
+        # The same read that measured it at connect time (``check``), so the amount and the
+        # currency it is in are measured together and later reads use that currency only.
         try:
-            equity = self.adapter(connection).balance("")
+            res = self.adapter(connection).check()
         except adapters.AdapterError as e:
             raise TradeError(f"could not read the account to re-measure it: {e}") from e
+        equity = res.get("balance")
         if not (_finite(equity) and equity > 0):
             raise TradeError(f"the account read back {equity!r}, not an amount: nothing was changed")
         conns[connection]["baseline_equity"] = float(equity)
         conns[connection]["baseline_at"] = int(time.time())
+        if res.get("currency"):
+            conns[connection]["baseline_currency"] = str(res["currency"])
+        else:
+            conns[connection].pop("baseline_currency", None)
         state.write_json(CONNECTIONS, conns)
+        self._adapters.pop(connection, None)   # the next read uses the connection as saved now
         _journal("floor_rebaselined", connection=connection, equity=conns[connection]["baseline_equity"])
         self._reset_day(connection, conns[connection]["baseline_equity"])   # money moved in or out is not today's profit or loss
         self.release_floor(connection, "the account was re-measured in the dashboard")
         return {"ok": True, "connection": connection, "baseline_equity": conns[connection]["baseline_equity"]}
+
+    @staticmethod
+    def needs_remeasure(conn: Dict) -> bool:
+        """Whether the loss floor cannot be measured on this connection until the user
+        re-measures it in the dashboard: no starting balance was recorded, or its adapter needs
+        the baseline's currency and none was recorded (a connection saved before it was).
+        Read from the saved connection only; no call to the venue."""
+        if not _finite(conn.get("baseline_equity")):
+            return True
+        return adapters.needs_baseline_currency(conn) and not conn.get("baseline_currency")
 
     def floors(self) -> Dict:
         """Per connection: what it has lost since it was added, your floor, and the venue's,
@@ -1459,7 +1479,8 @@ class Trader:
     def summary(self) -> Dict:
         self._refresh_config()  # the snapshot shows the limits on disk now, not those loaded at startup
         return {"kill_switch": self.kill_on(), "keys_stored_in": secrets.backend(),
-                "connections": [{"name": n, **{k: v for k, v in c.items()}} for n, c in self.connections().items()],
+                "connections": [{"name": n, **{k: v for k, v in c.items()},
+                                 "remeasure": self.needs_remeasure(c)} for n, c in self.connections().items()],
                 "positions": list(self.positions().values()), "approvals": self.approvals(),
                 "checks": self.checks(), "today": self.today(),
                 "floor_latched": self.floor_latches(),

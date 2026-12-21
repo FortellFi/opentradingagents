@@ -90,6 +90,9 @@ class UnknownOrderError(AdapterError):
 class BaseAdapter:
     #: shown in the dashboard
     label = "adapter"
+    #: Whether the account holds several currencies, so ``balance("")`` must be told which one
+    #: the loss floor's baseline was measured in (``baseline_currency`` on the connection).
+    BALANCE_NEEDS_CURRENCY = False
     #: seconds between checks that an open position is still open (its stop or target may
     #: have fired). A venue that runs stops on its own server and counts every call against
     #: a budget can ask for less often; the user's ``execution.reconcile_seconds`` overrides.
@@ -311,6 +314,15 @@ def can_move_stop(connection: Dict) -> bool:
     """Whether this connection's adapter can move a stop on the exchange (``move_stop``).
     Read from the adapter's class, so it needs no keys and makes no call to the venue."""
     return getattr(adapter_class(connection), "move_stop", None) is not BaseAdapter.move_stop
+
+
+def needs_baseline_currency(connection: Dict) -> bool:
+    """Whether this connection's loss can only be measured with a recorded baseline currency.
+    Read from the adapter's class: no keys, no call to the venue, never raises."""
+    try:
+        return bool(getattr(adapter_class(connection), "BALANCE_NEEDS_CURRENCY", False))
+    except Exception:  # noqa: BLE001 - a connection whose adapter cannot be found: not this
+        return False
 
 
 def adapter_class(connection: Dict) -> type:

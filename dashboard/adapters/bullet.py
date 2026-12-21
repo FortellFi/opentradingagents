@@ -39,6 +39,7 @@ whose fill is the sequencer's responsibility.
 """
 import base64
 import json
+import math
 import time
 import urllib.error
 import urllib.parse
@@ -197,8 +198,12 @@ class Adapter(BaseAdapter):
         return res
 
     def balance(self, symbol: str) -> float:
-        return _num(self._account(), "totalMarginBalance", "totalWalletBalance", "equity",
-                    default=0.0) or 0.0
+        """The account's margin balance (wallet plus unrealised P&L). Raises when the reply has
+        none: never the wallet balance alone (it leaves out open losses) and never 0."""
+        v = _num(self._account(), "totalMarginBalance", "equity")
+        if v is None or not math.isfinite(v):
+            raise AdapterError("the account reply has no readable totalMarginBalance, so the balance is unknown")
+        return v
 
     def free_margin(self, symbol: str) -> float:
         acct = self._account()

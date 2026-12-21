@@ -682,11 +682,13 @@ export function connRowHTML(c, tr){
 export function floorOf(c, tr){ return ((tr || trading() || {}).floor_latched || {})[c.name] || null; }
 export function floorNoteHTML(c, tr){
   const f = floorOf(c, tr);
+  if (!f && c.remeasure && isNum(((tr || trading() || {}).limits || {}).max_total_loss_usd))
+    return `<span class="msg down floornote" role="status">Your agent cannot measure this account's loss against your floor, so it places nothing new here. Re-measure the account to count the floor from its value now.</span>`;
   if (!f) return "";
   return `<span class="msg down floornote" role="status">Loss floor reached${isNum(f.loss) ? `: down ${fmtUsd(f.loss)}` : ""}${isNum(f.floor) ? ` of your ${fmtUsd(f.floor)} floor` : ""}. Your agent closed what it opened here and places nothing new until you raise the floor or re-measure the account.</span>`;
 }
 export function floorBtnHTML(c, busy, tr){
-  return floorOf(c, tr) ? `<button class="dbtn" data-tr="conn-rebaseline" data-name="${esc(c.name)}" ${busy ? "disabled" : ""}>${busy === "rebaseline" ? "Measuring…" : "Re-measure"}</button>` : "";
+  return floorOf(c, tr) || c.remeasure ? `<button class="dbtn" data-tr="conn-rebaseline" data-name="${esc(c.name)}" ${busy ? "disabled" : ""}>${busy === "rebaseline" ? "Measuring…" : "Re-measure"}</button>` : "";
 }
 /* Whether this app's positions on a connection were checked at the venue, said plainly: when
    it was last read, or that it could not be and why, or that the dashboard has not run. Under

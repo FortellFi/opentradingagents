@@ -54,6 +54,7 @@ Symbols: ``SOL``/``SOLUSDT``/``SOLUSDC`` all mean SOL; likewise ETH and BTC.
 import base64
 import hashlib
 import json
+import math
 import time
 import urllib.error
 import urllib.parse
@@ -850,7 +851,9 @@ class Adapter(BaseAdapter):
 
     def _wallet_usd(self) -> Tuple[float, float]:
         """(free wallet value, open positions value) in USD."""
-        lamports = (self._rpc("getBalance", [self.wallet, {"commitment": "confirmed"}]) or {}).get("value") or 0
+        lamports = (self._rpc("getBalance", [self.wallet, {"commitment": "confirmed"}]) or {}).get("value")
+        if not isinstance(lamports, (int, float)) or isinstance(lamports, bool):
+            raise AdapterError("the wallet's SOL balance could not be read, so its value is unknown")
         sol_free = max(0.0, lamports / 1e9 - FEE_RESERVE_SOL)
         held = {WSOL_MINT: sol_free}
         res = self._rpc("getTokenAccountsByOwner", [self.wallet, {"programId": TOKEN_PROGRAM},
@@ -858,17 +861,28 @@ class Adapter(BaseAdapter):
         for acc in res.get("value") or []:
             info = (((acc.get("account") or {}).get("data") or {}).get("parsed") or {}).get("info") or {}
             mint = info.get("mint")
-            amt = ((info.get("tokenAmount") or {}).get("uiAmount")) or 0.0
+            ta = info.get("tokenAmount") or {}
+            amt = ta.get("uiAmount")
+            if amt is None and ta.get("uiAmountString") is not None:
+                amt = ta["uiAmountString"]
+            if mint and amt is None:
+                raise AdapterError("a token balance in the wallet could not be read, so its value is unknown")
             if mint:
                 held[mint] = held.get(mint, 0.0) + float(amt)
         free = held.get(USDC_MINT, 0.0)
         for sym, (_, mint, _dec) in ASSETS.items():
-            if held.get(mint):
-                try:
-                    free += held[mint] * self._mark(sym)
-                except AdapterError:
-                    pass
-        positions = sum(float(p.get("valueUsd") or 0.0) for p in self._positions())
+            if held.get(mint):   # a price that cannot be read raises: never valued at 0
+                free += held[mint] * self._mark(sym)
+        positions = 0.0
+        for p in self._positions():
+            v = p.get("valueUsd")
+            try:
+                v = None if isinstance(v, bool) else float(v)
+            except (TypeError, ValueError):
+                v = None
+            if v is None or not math.isfinite(v):
+                raise AdapterError("an open position has no readable value, so the balance is unknown")
+            positions += v
         return free, positions
 
     # ------------------------------------------------------------------ account

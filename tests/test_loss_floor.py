@@ -259,7 +259,7 @@ def test_re_measuring_the_baseline_clears_it(t, api):
 
 def test_re_measuring_refuses_an_unreadable_balance(t, monkeypatch):
     _latched(t)
-    monkeypatch.setattr(fake.FakeAdapter, "balance", lambda self, s: float("nan"))
+    monkeypatch.setattr(fake.FakeAdapter, "check", lambda self: {"ok": True, "balance": float("nan")})
     with pytest.raises(trader.TradeError):
         t.rebaseline("test")
     assert t.floor_latches().get("test")
@@ -351,7 +351,7 @@ def test_without_a_floor_an_unreadable_balance_adds_no_refusal(t, monkeypatch):
     assert any("no total loss limit" in r for r in reasons)  # the existing refusal still stands
 
 
-# ---- CCXT: the account-wide read the floor needs (balance("") used to raise)
+# ---- CCXT: the account-wide read is pinned to the baseline's currency
 
 class _Ex:
     def __init__(self, total):
@@ -361,38 +361,179 @@ class _Ex:
         return {"total": dict(self.total), "free": dict(self.total)}
 
 
-def _ccxt(total):
+def _ccxt(total, currency="USDT"):
     from dashboard.adapters import ccxt_connector
     a = ccxt_connector.CCXTAdapter.__new__(ccxt_connector.CCXTAdapter)
-    a.ex, a.label, a.connection = _Ex(total), "Test exchange", {"kind": "ccxt", "testnet": True}
+    conn = {"kind": "ccxt", "testnet": True}
+    if currency:
+        conn["baseline_currency"] = currency
+    a.ex, a.label, a.connection = _Ex(total), "Test exchange", conn
     return a
 
 
-def test_ccxt_balance_without_a_symbol_reads_the_account_currency():
+def test_ccxt_balance_without_a_symbol_reads_the_baseline_currency():
     assert _ccxt({"USDT": 9_400.0, "BTC": 0.0}).balance("") == 9_400.0
-    assert _ccxt({"USDT": 0.0, "USDC": 512.5}).balance("") == 512.5
+    assert _ccxt({"USDT": 30.0, "USDC": 512.5}, "USDC").balance("") == 512.5
 
 
-def test_ccxt_balance_without_a_symbol_matches_the_baseline_check():
-    a = _ccxt({"USDC": 750.0})
-    assert a.check()["balance"] == a.balance("") == 750.0
+def test_ccxt_baseline_in_usdt_then_money_moved_to_usdc_is_not_read_as_usdc():
+    """USDT drained or swapped: the read never switches currency, so it raises."""
+    with pytest.raises(adapters.AdapterError, match="USDT"):
+        _ccxt({"USDT": 0.0, "USDC": 1_240.5}).balance("")
 
 
-@pytest.mark.parametrize("total", [{}, {"USDT": 0.0}, {"BTC": 1.0}])
-def test_ccxt_balance_without_a_symbol_never_reads_a_missing_figure_as_zero(total):
+def test_ccxt_baseline_in_usdc_never_reads_a_usdt_balance_that_appears():
+    """The other way: a USDT balance that shows up is ignored; USDC is what counts."""
+    assert _ccxt({"USDT": 5_000.0, "USDC": 700.0}, "USDC").balance("") == 700.0
+    with pytest.raises(adapters.AdapterError, match="USDC"):
+        _ccxt({"USDT": 5_000.0}, "USDC").balance("")
+
+
+@pytest.mark.parametrize("total", [{}, {"USDC": 1.0}, {"USDT": None}, {"USDT": "x"}, {"USDT": float("nan")}])
+def test_ccxt_pinned_currency_missing_or_unreadable_raises(total):
     with pytest.raises(adapters.AdapterError):
         _ccxt(total).balance("")
 
 
-def test_ccxt_floor_is_measured(t, monkeypatch):
-    """Through the trader: a CCXT connection now has a measured loss, so the floor applies."""
-    from dashboard.adapters import ccxt_connector
-    a = _ccxt({"USDT": 9_400.0})
+def test_ccxt_pinned_currency_at_zero_is_unreadable_not_a_loss(t, monkeypatch):
+    with pytest.raises(adapters.AdapterError):
+        _ccxt({"USDT": 0.0}).balance("")
+    t.handle_signal(sig(), AUTO, RISK)                       # one position of ours is open
+    a = _ccxt({"USDT": 0.0})
+    monkeypatch.setattr(a, "loss_room", lambda: None, raising=False)
+    t._adapters["test"] = a
+    st = t.account_state("test")
+    assert st["account_loss"] is None and "USDT" in st["account_loss_error"]
+    for _ in range(3):                                       # never a close on it
+        t.reconcile()
+        later(t)
+    assert len(t.positions()) == 1 and not t.floor_latches()
+
+
+def test_ccxt_old_connection_without_a_currency_is_unmeasured_and_points_to_re_measure(t, monkeypatch):
+    from dashboard import risk
+    t.handle_signal(sig(), AUTO, RISK)
+    a = _ccxt({"USDT": 1.0}, currency=None)                  # a big loss, if it were read
+    monkeypatch.setattr(a, "loss_room", lambda: None, raising=False)
+    t._adapters["test"] = a
+    ctx = t._ctx("test")
+    assert ctx["account_loss"] is None
+    order = {"symbol": "ETHUSDT", "side": "long", "qty": 0.1, "price": 3_000.0, "stop": 2_970.0,
+             "risk_usd": 3.0}
+    reasons = risk.check(order, ctx, t.cfg)
+    assert any("cannot be checked" in r and "re-measure the account in the dashboard" in r for r in reasons)
+    for _ in range(3):
+        t.reconcile()
+        later(t)
+    assert len(t.positions()) == 1 and not t.floor_latches()
+
+
+def test_ccxt_floor_is_measured_in_the_pinned_currency(t, monkeypatch):
+    a = _ccxt({"USDT": 9_400.0, "USDC": 50_000.0})
     monkeypatch.setattr(a, "loss_room", lambda: None, raising=False)
     t._adapters["test"] = a
     st = t.account_state("test")
     assert st["account_loss"] == pytest.approx(600.0) and st["account_loss_error"] is None
-    assert isinstance(a, ccxt_connector.CCXTAdapter)
+
+
+def test_connecting_records_the_baseline_currency(t):
+    assert t.connections()["test"]["baseline_currency"] == "USDT"   # the fake's check() says USDT
+
+
+def test_re_measuring_pins_the_currency_it_measured(t, monkeypatch):
+    conns = t.connections()
+    conns["test"].pop("baseline_currency")                   # an old connection
+    state.write_json(trader.CONNECTIONS, conns)
+    monkeypatch.setattr(fake.FakeAdapter, "check",
+                        lambda self: {"ok": True, "balance": 812.0, "currency": "USDC"})
+    t.adapter("test")                                         # cached before the re-measure
+    t.rebaseline("test")
+    saved = t.connections()["test"]
+    assert saved["baseline_equity"] == 812.0 and saved["baseline_currency"] == "USDC"
+    assert t.adapter("test").connection.get("baseline_currency") == "USDC"   # not the stale one
+
+
+# ---- other adapters: a missing equity field raises, never 0 and never a narrower figure
+
+def _bare(cls, **attrs):
+    a = cls.__new__(cls)
+    a.connection, a.label = {}, "test venue"
+    for k, v in attrs.items():
+        setattr(a, k, v)
+    return a
+
+
+@pytest.mark.parametrize("acct", [{}, {"totalWalletBalance": 100.0}, {"totalMarginBalance": "nan"}])
+def test_bullet_balance_needs_the_margin_balance(monkeypatch, acct):
+    from dashboard.adapters import bullet
+    a = _bare(bullet.Adapter)
+    monkeypatch.setattr(a, "_account", lambda: dict(acct))
+    with pytest.raises(adapters.AdapterError):
+        a.balance("")
+    monkeypatch.setattr(a, "_account", lambda: {"totalMarginBalance": "96.5", "totalWalletBalance": 100})
+    assert a.balance("") == 96.5
+
+
+@pytest.mark.parametrize("acct", [{}, {"balance": 100.0}, {"account_equity": None}])
+def test_pacifica_balance_needs_the_equity(monkeypatch, acct):
+    from dashboard.adapters import pacifica
+    a = _bare(pacifica.Adapter)
+    monkeypatch.setattr(a, "_account", lambda: dict(acct))
+    with pytest.raises(adapters.AdapterError):
+        a.balance("")
+
+
+@pytest.mark.parametrize("total", [{}, {"USDC": None}])
+def test_hyperliquid_balance_needs_the_usdc_total(monkeypatch, total):
+    from dashboard.adapters import hyperliquid
+    a = _bare(hyperliquid.HyperliquidAdapter)
+    monkeypatch.setattr(a, "_fetch_balance", lambda: {"total": dict(total)})
+    with pytest.raises(adapters.AdapterError):
+        a.balance("")
+
+
+@pytest.mark.parametrize("profiles,positions", [
+    ([], []),                                                        # our profile is missing
+    ([{"profileIndex": 0}], []),                                     # its usdc is missing
+    ([{"profileIndex": 0, "usdc": "90000000"}], [{"asset": "SOL", "pnlUsd": 1.0}]),   # no collateral
+    ([{"profileIndex": 0, "usdc": "90000000"}], [{"asset": "SOL", "collateralUsd": 10.0}]),  # no P&L
+])
+def test_imperial_balance_never_values_a_missing_field_at_zero(monkeypatch, profiles, positions):
+    from dashboard.adapters import imperial
+    a = _bare(imperial.Adapter, profile=0)
+    monkeypatch.setattr(a, "_request", lambda *a_, **k: {"profiles": profiles})
+    monkeypatch.setattr(a, "_open_positions", lambda *a_, **k: positions)
+    with pytest.raises(adapters.AdapterError):
+        a.balance("")
+
+
+def test_imperial_balance_adds_collateral_and_pnl(monkeypatch):
+    from dashboard.adapters import imperial
+    a = _bare(imperial.Adapter, profile=0)
+    monkeypatch.setattr(a, "_request", lambda *a_, **k: {"profiles": [{"profileIndex": 0, "usdc": "90000000"}]})
+    monkeypatch.setattr(a, "_open_positions", lambda *a_, **k: [{"collateralUsd": 10.0, "pnlUsd": -1.5}])
+    assert a.balance("") == pytest.approx(98.5)
+
+
+def test_jupiter_balance_never_values_an_unpriced_holding_at_zero(monkeypatch):
+    from dashboard.adapters import jupiter_perps as jp
+    a = _bare(jp.Adapter, wallet="W")
+    usdc = {"account": {"data": {"parsed": {"info": {"mint": jp.USDC_MINT, "tokenAmount": {"uiAmount": 50.0}}}}}}
+
+    def rpc(method, params):
+        return {"value": 2_000_000_000} if method == "getBalance" else {"value": [usdc]}
+    monkeypatch.setattr(a, "_rpc", rpc)
+    monkeypatch.setattr(a, "_positions", lambda: [{"valueUsd": 20.0}])
+
+    def no_price(sym):
+        raise adapters.AdapterError("no price")
+    monkeypatch.setattr(a, "_mark", no_price)
+    with pytest.raises(adapters.AdapterError):               # the SOL it holds cannot be priced
+        a.balance("")
+    monkeypatch.setattr(a, "_mark", lambda sym: 100.0)
+    monkeypatch.setattr(a, "_positions", lambda: [{"valueUsd": None}])
+    with pytest.raises(adapters.AdapterError):               # a position with no value
+        a.balance("")
 
 
 def test_raising_the_floor_on_the_profile_page_clears_it(t, api):
@@ -409,6 +550,25 @@ def test_the_journal_review_groups_the_new_refusals():
                                "account's loss cannot be measured: x") == "floor_unmeasured"
     assert review._reason_type("this account reached your loss floor of $500.00 and your agent "
                                "closed what it opened there") == "floor_reached"
+
+
+@pytest.mark.parametrize("conn,want", [
+    ({"kind": "ccxt", "exchange": "binanceusdm", "baseline_equity": 1_000.0}, True),       # saved before the pin
+    ({"kind": "ccxt", "exchange": "binanceusdm", "baseline_equity": 1_000.0, "baseline_currency": "USDT"}, False),
+    ({"kind": "ccxt", "exchange": "hyperliquid", "baseline_equity": 1_000.0}, False),      # one currency
+    ({"kind": "fake", "baseline_equity": 1_000.0}, False),
+    ({"kind": "fake"}, True),                                                               # no baseline at all
+])
+def test_the_page_is_told_which_connections_need_re_measuring(conn, want):
+    assert trader.Trader.needs_remeasure(conn) is want
+
+
+def test_the_status_carries_the_re_measure_flag(t):
+    conns = t.connections()
+    conns["test"].pop("baseline_equity")
+    state.write_json(trader.CONNECTIONS, conns)
+    row = next(c for c in t.summary()["connections"] if c["name"] == "test")
+    assert row["remeasure"] is True
 
 
 # ---- with the daily loss (day_equity.json) and the kill switch's one-at-a-time closes

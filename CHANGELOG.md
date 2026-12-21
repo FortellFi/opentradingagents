@@ -76,8 +76,14 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   `floor_latched` in `trading`. While a floor is set but the account's loss cannot be measured
   (no starting balance, or the balance read fails), new entries are refused with that reason
   instead of the check being skipped. CCXT connections can now be measured at all:
-  `balance("")` raised there, so the floor was never checked. An adapter's missing equity
-  field is an error, not 0 or the starting capital. On a phone, a connected account's tag and
+  `balance("")` raised there, so the floor was never checked. It reads only the currency
+  the baseline was measured in (`baseline_currency`, recorded at connect and at Re-measure),
+  so money moved between USDT and USDC can neither hide a loss nor invent one; a missing or
+  zero total there is unreadable, and a connection saved before this has to be re-measured
+  before it trades (its row says so and offers Re-measure). CCXT's total may leave out open positions' unrealised P&L on some
+  exchanges. An adapter's missing equity field is an error, not 0, the starting capital or
+  a narrower figure such as the wallet balance (Bullet, Pacifica, Hyperliquid, Imperial,
+  Jupiter Perps, Fortell). On a phone, a connected account's tag and
   buttons wrap under its name instead of running off the screen.
 
 ### Added
