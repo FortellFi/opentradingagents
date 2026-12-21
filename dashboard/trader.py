@@ -1212,15 +1212,15 @@ class Trader:
         except Exception:  # noqa: BLE001 - a connection that cannot be built: the default pace
             return 15.0
 
-    def kill(self, on: bool, source: str = "user") -> Dict:
+    def kill(self, on: bool, source: str = "user", model: str = "") -> Dict:
         """Stop (or resume) all trading. Stopping skips every waiting approval and closes every
         position this app opened. Each one is tried on its own: a connection that cannot be
         reached never keeps the others open. Returns the closes that went through in ``closed``
         and the ones that did not in ``failed``; reconcile keeps trying those."""
         state.write_json("kill.json", {"on": on, "at": int(time.time())})
-        # who flipped it is recorded so the Desk can show "Claude turned the kill switch on"
+        # who flipped it is recorded so the Desk can show "your agent turned the kill switch on"
         # apart from the user doing it themselves; it never changes what the switch does
-        _journal("kill_switch", on=on, source=source)
+        _journal("kill_switch", on=on, source=source, **({"model": model} if model else {}))
         closed, failed = [], []
         if on:
             with self.lock:

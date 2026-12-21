@@ -466,7 +466,7 @@ def _answer_limit(key: str, value: Any) -> None:
     if refusal:
         raise ValueError(refusal)
     set_limit(key, value)
-    trader._journal("limits_set", source="claude", changed={key: value})
+    trader._journal("limits_set", changed={key: value}, **agent_tags())   # who asked, as limits --set
 
 
 def _mark_answered(key: str) -> None:

@@ -636,8 +636,9 @@ def cmd_limits(args) -> None:
             cfg = state.set_limit(k, value)
             changed[k] = value
     if changed:
-        # record that Claude set these, so the Desk's recent-actions panel can say so
-        trader._journal("limits_set", source="claude", changed=changed)
+        # record which agent set these, so the Desk's recent-actions panel can say so (a person
+        # typing the command themselves is attributed to "agent", not to any named agent)
+        trader._journal("limits_set", changed=changed, **state.agent_tags())
     _print({"limits": cfg["limits"], "chosen_by_you": not state.limits_are_default(),
             "config": str(state.config_path())})
 
@@ -689,15 +690,15 @@ def cmd_trade(args) -> None:
         _print({"error": f"Auto places orders on {where} without asking. Confirm with the user in the chat, "
                          f"then re-run with --confirm-auto."})
         sys.exit(2)
-    _print(dashboard.set_trade_settings(args.name, args.symbol, args.connection, args.mode, source="claude"))
+    _print(dashboard.set_trade_settings(args.name, args.symbol, args.connection, args.mode, **state.agent_tags()))
 
 
 def cmd_kill(args) -> None:
-    _print(trader.Trader(state.load_config()).kill(True, source="claude"))
+    _print(trader.Trader(state.load_config()).kill(True, **state.agent_tags()))
 
 
 def cmd_unkill(args) -> None:
-    _print(trader.Trader(state.load_config()).kill(False, source="claude"))
+    _print(trader.Trader(state.load_config()).kill(False, **state.agent_tags()))
 
 
 def cmd_scan(args) -> None:
