@@ -469,6 +469,7 @@ PROF_HARNESS = """
 const document = {querySelector: () => null};
 __UTILSRC__
 const RULE_ROWS = __RULES__;
+const conns = () => __CONNS__;
 __PROF__
 Object.assign(P, {data: __DATA__});
 try { console.log(JSON.stringify({html: paintProfileHTML()})); }
@@ -492,9 +493,10 @@ def rule_rows() -> str:
     return src[src.index("[", i):src.index("];", i) + 1]
 
 
-def render_profile(data, tmp_path) -> str:
+def render_profile(data, tmp_path, connections=({"name": "demo"},)) -> str:
     src = (PROF_HARNESS.replace("__PROF__", profile_source())
                        .replace("__RULES__", rule_rows())
+                       .replace("__CONNS__", json.dumps(list(connections)))
                        .replace("__DATA__", json.dumps(data))
                        .replace("__UTILSRC__", module("util")))
     f = tmp_path / "prof.js"
@@ -511,6 +513,19 @@ def test_the_profile_shows_the_same_six_questions_the_chat_asks(strat_home, tmp_
     for q in state.ONBOARDING:
         assert q["ask"] in html, q["key"]
         assert q["why"] in html, q["key"]
+
+
+def test_limits_stay_editable_on_the_profile_until_an_account_is_connected(strat_home, tmp_path):
+    """The limits editor on Connections belongs to a connected account. With none, a link there
+    is a dead end, so the Profile keeps the inputs (saveMoney still confirms a loosening)."""
+    from dashboard import state
+    none = render_profile(state.onboarding(), tmp_path, connections=())
+    for key in ("risk_per_trade_usd", "max_total_loss_usd"):
+        assert f'data-profmoney="{key}"' in none, key
+    assert "Set your limits on Connections" not in none
+    one = render_profile(state.onboarding(), tmp_path)
+    assert "data-profmoney" not in one
+    assert "Set your limits on Connections" in one
 
 
 def test_an_unanswered_question_is_marked_and_counted(strat_home, tmp_path):
@@ -1110,3 +1125,38 @@ def test_negative_returns_show_their_minus_sign(payloads, details, tmp_path):
     i = bt.index("80.4%")
     assert bt[i - 1] in ("−", "-"), "the return is missing its minus sign"
     assert "62.0%" in bt                 # drawdown shown as a positive magnitude
+
+
+SAVE_MONEY_HARNESS = """
+const P = {data: {answers: __ANSWERS__}}, calls = [];
+const fmtUsd = v => "$" + v, esc = String;
+const profAnswer = (k, v) => calls.push(["saved", k, v]);
+const askConfirm = o => calls.push(["asked", o.body]);
+const paintProfile = () => {};
+__SRC__
+saveMoney("__KEY__", "__RAW__");
+console.log(JSON.stringify(calls));
+"""
+
+
+def save_money(tmp_path, answers, key, raw):
+    src = module("profile")
+    src = src[src.index("const LOOSEN = {"):]
+    src = src[:src.index("document.addEventListener")]
+    f = tmp_path / "save.js"
+    f.write_text(SAVE_MONEY_HARNESS.replace("__SRC__", src).replace("__ANSWERS__", json.dumps(answers))
+                 .replace("__KEY__", key).replace("__RAW__", raw))
+    r = subprocess.run(["node", str(f)], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout)
+
+
+def test_loosening_either_money_answer_asks_first_and_tightening_does_not(tmp_path):
+    from dashboard import state
+    keys = [q["key"] for q in state.ONBOARDING if q["kind"] == "money"]
+    assert len(keys) >= 2
+    for key in keys:
+        assert [c[0] for c in save_money(tmp_path, {key: 5}, key, "10")] == ["asked"], key
+        assert save_money(tmp_path, {key: 5}, key, "4") == [["saved", key, "4"]], key
+        # a first choice has nothing to loosen
+        assert save_money(tmp_path, {key: None}, key, "10") == [["saved", key, "10"]], key

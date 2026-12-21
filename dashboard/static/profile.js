@@ -4,7 +4,7 @@ import {getJSON, post} from "./app.js";
 import {RULE_ROWS} from "./desk.js";
 import {connect} from "./live.js";
 import {S, fmtUsd, now} from "./state.js";
-import {askConfirm} from "./trading.js";
+import {askConfirm, conns} from "./trading.js";
 
 /* ── your profile ───────────────────────────────────────────────────────────
    The same six questions the chat asks, defined once in the backend and served
@@ -112,7 +112,9 @@ export function paintProfile(force){
         const unanswered = missing.includes(q.key);
         const why = `<button type="button" class="qwhy" title="${esc(q.why)}" aria-label="Why this is asked: ${esc(q.why)}">i</button>`;
         const head = `<div class="qh"><h3>${q.step} · ${esc(q.ask)}</h3>${why}${unanswered ? `<span class="unset">not answered</span>` : ""}</div>`;
-        const dest = EDIT_AT[q.key];
+        // the limits editor lives with a connected account ("Review limits"); until one exists
+        // there is nothing to open there, so the answer stays editable here
+        const dest = q.kind === "money" && !conns().length ? null : EDIT_AT[q.key];
         if (dest) return `<div class="profq">${head}
           <div class="proflink"><span class="profval">${summary(q, answer)}</span>
             <a class="dbtn" data-view="${dest.view}" role="button" tabindex="0">${esc(dest.lab)} →</a></div></div>`;
@@ -150,14 +152,15 @@ document.addEventListener("click", e => {
    both loosen when raised: a larger per-trade risk, and a larger total-loss floor, each permit more
    loss. Tightening (a smaller number) and setting the floor for the first time save in one step. The
    dialog is the product's own danger dialog (askConfirm), the same one Auto and Stop-all use. */
-const LOOSEN = {
-  max_risk_per_trade_usd: {writes: "config:limits.max_risk_per_trade_usd",
+const LOOSEN = {   // keyed by the onboarding question, which is what data-profmoney carries
+  risk_per_trade_usd: {writes: "config:limits.max_risk_per_trade_usd",
     allows: "a single trade will be allowed to risk more"},
   max_total_loss_usd: {writes: "config:limits.max_total_loss_usd",
     allows: "the account will be allowed to lose more before everything stops and open positions close"},
 };
 function saveMoney(key, raw){
-  const rule = LOOSEN[key], now_ = Number(raw), was = Number((P.data && P.data.answers[key]));
+  const prev = P.data && P.data.answers[key];
+  const rule = LOOSEN[key], now_ = Number(raw), was = prev == null || prev === "" ? NaN : Number(prev);
   // not a hard limit, not a number, no previous value, or a tightening/equal change: save directly
   if (!rule || !isFinite(now_) || !isFinite(was) || now_ <= was) return profAnswer(key, raw);
   askConfirm({title: "Loosen this limit?", danger: true, ok: "Loosen it",
