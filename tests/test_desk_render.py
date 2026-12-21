@@ -527,7 +527,9 @@ def test_an_answer_given_in_the_chat_shows_up_here(strat_home, tmp_path):
     html = render_profile(state.onboarding(), tmp_path)
     assert 'data-prof="experience" data-val="none" aria-pressed="true"' in html
     assert 'data-val="swing" aria-pressed="true"' in html
-    assert "from your chat" in html          # pre-filled, shown for confirmation
+    # the "from your chat" pill was removed: it was a static per-question flag, not real
+    # provenance (nothing records where an answer was actually given), so it is gone
+    assert "from your chat" not in html
     assert "2 still unanswered" not in html  # four left, not two
 
 

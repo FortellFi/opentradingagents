@@ -358,14 +358,14 @@ ONBOARDING = (
     {"key": "experience", "step": 1, "from_chat": True, "kind": "one",
      "writes": "profile:experience",
      "ask": "How much trading have you done?",
-     "why": "This sets how much Claude explains along the way. You can change it any time.",
+     "why": "This sets how much your agent explains along the way. You can change it any time.",
      "options": (("none", "Never traded", "I want to learn by doing, with guard rails."),
                  ("some", "Some experience", "I have placed trades and know the basics."),
                  ("pro", "Experienced", "I know what a stop and a drawdown are. Skip the primers."))},
     {"key": "trader_type", "step": 2, "from_chat": True, "kind": "one",
      "writes": "profile:trader_type",
      "ask": "What kind of trader are you, or want to be?",
-     "why": "Claude uses this to pick timeframes and suggest sensible ideas.",
+     "why": "Your agent uses this to pick timeframes and suggest sensible ideas.",
      "options": (("scalp", "Scalper", "Many quick trades, minutes at a time."),
                  ("day", "Day trader", "In and out within the session."),
                  ("swing", "Swing trader", "Holding for days to weeks."),
@@ -375,19 +375,19 @@ ONBOARDING = (
      "writes": "profile:venues",
      "ask": "Where would you like to trade?",
      "why": "Nothing is connected yet - you do that yourself on the Connections page, with "
-            "your own login. Claude never handles credentials.",
+            "your own login. Your agent never handles credentials.",
      "options": (("binance", "Binance", "Crypto spot and futures"),
                  ("fortell", "Fortell Finance", "Futures, prop evaluations, US stocks"),
                  ("later", "Decide later", "Paper trading works without a broker"))},
     {"key": "rules", "step": 4, "from_chat": False, "kind": "rules",
      "writes": "config:rules",
-     "ask": "How strict should Claude be before an idea moves to pretend money?",
+     "ask": "How strict should your agent be before an idea moves to pretend money?",
      "why": "An idea must clear all four of these in its test. You can change them later on "
             "the Desk, and moving one re-decides every strategy."},
     {"key": "risk_per_trade_usd", "step": 5, "from_chat": False, "kind": "money",
      "writes": "config:limits.max_risk_per_trade_usd",
      "ask": "How much are you willing to lose on a single trade?",
-     "why": "Claude will refuse to write strategies that risk more than this without asking."},
+     "why": "Your agent will refuse to write strategies that risk more than this without asking."},
     {"key": "max_total_loss_usd", "step": 6, "from_chat": False, "kind": "money",
      "writes": "config:limits.max_total_loss_usd",
      "ask": "And if you lose this much in total, stop everything?",
@@ -655,15 +655,16 @@ def journal(event: str, **fields: Any) -> dict:
 def agent_source() -> str:
     """Which agent is driving the CLI, for the journal's ``source``. Any agent that can run commands on
     this computer can drive the desk, so an explicit OPENTRADINGAGENTS_AGENT always wins. Otherwise we
-    detect the host only from env markers we can confirm: CLAUDECODE=1 means Claude Code. An agent whose
-    marker we cannot confirm is left out of detection rather than guessed, so unknown hosts read
-    "agent". (The legacy journal value "claude" is mapped to "claude-code" only when displaying.)"""
+    detect the host only from env markers we can confirm: CLAUDECODE=1 means Claude Code. When no
+    marker is present we cannot tell whether a person or an agent typed the command, so the source is
+    ``cli`` (shown as "Command line"), never a named agent. (The legacy journal value "claude" is
+    mapped to "claude-code" only when displaying.)"""
     explicit = (os.environ.get("OPENTRADINGAGENTS_AGENT") or "").strip()
     if explicit:
         return explicit
     if (os.environ.get("CLAUDECODE") or "").strip() == "1":
         return "claude-code"
-    return "agent"
+    return "cli"
 
 
 def agent_model() -> str:

@@ -94,8 +94,7 @@ export function paintProfile(force){
         const unanswered = missing.includes(q.key);
         return `<div class="profq">
           <div class="qh"><h3>${q.step} · ${esc(q.ask)}</h3>
-            ${unanswered ? `<span class="unset">not answered</span>`
-              : q.from_chat ? `<span class="fromchat">from your chat</span>` : ""}</div>
+            ${unanswered ? `<span class="unset">not answered</span>` : ""}</div>
           <p class="help">${esc(q.why)}</p>
           ${profControl(q, answer)}</div>`;
       }).join("")}</div>
