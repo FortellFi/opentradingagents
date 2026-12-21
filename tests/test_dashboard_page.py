@@ -413,7 +413,7 @@ def test_phone_more_menu_reaches_agents_and_profile():
     sheet = html[html.index('id="moreSheet"'):html.index("</div>", html.index('id="moreSheet"'))]
     assert 'data-goto="agents"' in sheet and 'data-view="profile"' in sheet   # both reachable
     css = "".join(re.findall(r"<style[^>]*>(.*?)</style>", html, re.S))
-    assert ".nav-more{display:none}" in css                                   # desktop keeps the full rail
+    assert ".side .nav button.nav-more{display:none}" in css                  # desktop keeps the full rail (hidden with the right specificity)
     assert "body.more-open .more-sheet{display:flex}" in css                  # the sheet opens on a tap
     app = (STATIC / "app.js").read_text()
     assert "more-open" in app and "data-more" in app                          # the toggle is wired
