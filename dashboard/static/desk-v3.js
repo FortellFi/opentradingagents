@@ -2044,24 +2044,30 @@ function agentRoster(){
   journal.forEach(e => { const src = String(e.source || "claude").toLowerCase();
     const d = rows.find(x => x.re.test(src)); if (d) d.events.push(e);
   });
-  const all = rows;
+  // only agents that have actually driven this desk are listed -- no empty "not connected" cards and no
+  // "not available yet" placeholder. A bare command line ("cli") is not an agent, so it is never a card
+  // here (its actions still appear in the log below), and an agent is dropped if its only actions are cli.
+  const active = rows.filter(a => a.events.length > 0 && a.key !== "cli");
+  const sub = `<span class="ar-sub">Any agent that can run this desk's commands can drive it. More than one can connect at once.</span>`;
+  const connect = `<div class="ar-foot"><button class="agent-connectlink" data-agentmodal="other">+ Connect another agent</button></div>`;
+  if (!active.length){
+    return `<section class="agents-roster"><div class="ar-h"><h2>Agents</h2>${sub}</div>
+      <div class="agent-empty">${emptyState(EMPTY_ICONS.spark, "No agent has driven this desk yet", "Connect an agent and its actions show here.")}
+        <button class="agent-connectlink" data-agentmodal="other">+ Connect an agent</button></div></section>`;
+  }
   const card = a => {
-    const n = a.events.length, connected = n > 0, soon = !!a.unavailable && !connected;
-    const last = n ? Math.max(...a.events.map(e => (e.at || 0) * 1000)) : 0;
-    const stWord = soon ? "Not available yet" : connected ? "Connected" : "Not connected";
-    const stCls = soon ? "soon" : connected ? "on" : "off";
-    const btn = soon ? "Why not yet" : connected ? "How it connects" : "Connect";
-    return `<div class="agent-card${connected ? " on" : ""}${soon ? " soon" : ""}">
+    const n = a.events.length, last = Math.max(...a.events.map(e => (e.at || 0) * 1000));
+    return `<div class="agent-card on">
       <div class="agent-h"><span class="agent-logo" style="color:${a.color || "var(--text-2)"}">${a.logo}</span>
         <div class="agent-id"><b>${esc(a.name)}</b>${a.by ? `<span class="agent-by">${esc(a.by)}</span>` : ""}</div>
-        <span class="agent-st ${stCls}" title="${esc(stWord)}"><i class="agent-dot" aria-hidden="true"></i><span class="agent-stw">${esc(stWord)}</span></span></div>
+        <span class="agent-st on" title="Connected"><i class="agent-dot" aria-hidden="true"></i><span class="agent-stw">Connected</span></span></div>
       <div class="agent-ns">
-        <div class="agent-n"><span>Last seen</span><b>${connected ? esc(ago(last)) : "not yet"}</b></div>
+        <div class="agent-n"><span>Last seen</span><b>${esc(ago(last))}</b></div>
         <div class="agent-n"><span>Actions</span><b>${n}</b></div></div>
-      <button class="agent-conn" data-agentmodal="${esc(a.key)}">${btn}</button></div>`;
+      <button class="agent-conn" data-agentmodal="${esc(a.key)}">How it connects</button></div>`;
   };
-  return `<section class="agents-roster"><div class="ar-h"><h2>Connected agents</h2><span class="ar-sub">Any agent that can run this desk's commands can drive it. More than one can connect at once.</span></div>
-    <div class="ar-grid">${all.map(card).join("")}</div></section>`;
+  return `<section class="agents-roster"><div class="ar-h"><h2>Agents</h2>${sub}</div>
+    <div class="ar-grid">${active.map(card).join("")}</div>${connect}</section>`;
 }
 const COPY_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>';
 const ACM_INFO = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.5v.01"/></svg>';
@@ -2070,6 +2076,9 @@ const AGENT_STEP_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentCol
    command block where there is a command, and the no-API-key note as a calm info line. Never a key. */
 function agentConnectModal(){
   const a = AGENT_DEFS.find(d => d.key === DV.agentModal) || {...AGENT_GENERIC, name: DV.agentModal};
+  // the "Connect another agent" link opens this generic help; it reads "Connect an agent", not the
+  // catch-all's "Other agent"
+  const name = a.key === "other" ? "an agent" : a.name;
   // an unavailable (cloud-only) agent gets honest points, not numbered install "Steps", and the modal
   // reads "About", not "Connect"
   const soon = !!a.unavailable, verb = soon ? "About" : "Connect";
@@ -2077,10 +2086,10 @@ function agentConnectModal(){
       <span class="acm-ic">${STEP_IC[s.ic] || AGENT_STEP_ICON}</span>
       <div class="acm-sb">${soon ? "" : `<div class="acm-n">Step ${i + 1}</div>`}<div class="acm-tx">${esc(s.text)}</div>
         ${s.cmd ? `<div class="acm-cmd"><code>${esc(s.cmd)}</code><button class="acm-copy" data-copy="${esc(s.cmd)}" title="Copy" aria-label="Copy command">${COPY_ICON}</button></div>` : ""}</div></li>`).join("");
-  return `<div class="d3-modal acm-modal" role="dialog" aria-modal="true" aria-label="${verb} ${esc(a.name)}">
+  return `<div class="d3-modal acm-modal" role="dialog" aria-modal="true" aria-label="${verb} ${esc(name)}">
     <div class="d3-modalbox acm-box" tabindex="-1">
       <div class="d3-modalhd"><span class="acm-logo" style="color:${a.color || "var(--text-2)"}">${a.logo}</span>
-        <h2>${verb} ${esc(a.name)}</h2><button class="d3-modalx" data-agentclose aria-label="Close">${esc("✕")}</button></div>
+        <h2>${verb} ${esc(name)}</h2><button class="d3-modalx" data-agentclose aria-label="Close">${esc("✕")}</button></div>
       <div class="d3-modalbody"><ol class="acm-steps${soon ? " acm-plain" : ""}">${steps}</ol>
         <div class="acm-info">${ACM_INFO}<span>Connecting an agent never needs an API key. If one asks you to paste a key, do not.</span></div></div>
     </div></div>`;
