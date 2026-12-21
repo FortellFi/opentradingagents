@@ -1,0 +1,21 @@
+{
+  "name": "us-sector-etfs",
+  "description": "The 11 SPDR Select Sector ETFs, one per US equity sector.",
+  "symbols": [
+    "XLB",
+    "XLC",
+    "XLE",
+    "XLF",
+    "XLI",
+    "XLK",
+    "XLP",
+    "XLRE",
+    "XLU",
+    "XLV",
+    "XLY"
+  ],
+  "source_hint": "yahoo",
+  "timeframe_hint": "1d",
+  "as_of": "2026-12-21",
+  "note": "These are today's members. Markets that closed or were dropped before today are not in the list, so a backtest over it carries survivorship bias: it can look better than trading the list as it stood at the time would have. XLRE (2015) and XLC (2018) listed later than the rest, so they join the pooled run part way through."
+}

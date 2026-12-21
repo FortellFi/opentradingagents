@@ -30,7 +30,7 @@ packages = ["dashboard", "dashboard.adapters", "dashboard.providers", "library",
             "library.indicators", "library.concepts", "library.code"]
 
 [tool.setuptools.package-data]
-dashboard = ["dashboard.html", "static/*"]
+dashboard = ["dashboard.html", "static/*", "universes/*.json"]
 library = ["*.json", "LICENSE", "NOTICE"]
 "library.indicators" = ["*.md"]
 "library.concepts" = ["*.md"]

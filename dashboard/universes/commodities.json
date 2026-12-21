@@ -1,0 +1,16 @@
+{
+  "name": "commodities",
+  "description": "Continuous front-month futures for the commodity names the yahoo source knows: gold, silver, WTI and Brent crude, natural gas and copper.",
+  "symbols": [
+    "GOLD",
+    "SILVER",
+    "OIL",
+    "BRENT",
+    "NATGAS",
+    "COPPER"
+  ],
+  "source_hint": "yahoo",
+  "timeframe_hint": "1d",
+  "as_of": "2026-12-21",
+  "note": "These are today's members. Markets that closed or were dropped before today are not in the list, so a backtest over it carries survivorship bias: it can look better than trading the list as it stood at the time would have. Continuous futures roll from one contract to the next, so a price jump at a roll is not a real move."
+}
