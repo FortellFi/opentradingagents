@@ -1027,16 +1027,19 @@ def test_card_sparkline_end_matches_the_card_headline(page, d, tmp_path):
     assert round(end_val(pa, "coppock-curve-turn"), 1) == 4.5 and "4.5%" in pa
 
 
-def test_the_claude_card_shows_only_claude_actions_not_a_stop_close(page, d, tmp_path):
+def test_the_overview_agents_card_is_limit_changes_only(page, d, tmp_path):
+    """Review step 4 (Overview): the Overview Agents card is a safety summary -- limit changes and the
+    kill switch only. Mode flips (the old "Mode AUTO" rows), the lifetime action count and the info (i)
+    are dropped; the full log lives on the Agents page behind "All actions"."""
     html = render(page, d, tmp_path)["live"]
-    # a mode change reads "Mode <strategy> <market> AUTO", not "Switched ONDOUSDT to auto ..." twice
-    assert ">Mode</b>" in html and "coppock-curve-turn" in html    # the real agent action, cleanly
+    i = html.index('class="d3-claude"')
+    card = html[i:html.index("</div>", html.index('class="d3-ca"', i))]
+    assert ">limit changes<" in card                              # the card says what it shows
+    assert ">Mode</b>" not in card                                # mode flips are not on this card
+    assert "A close at the exchange is not an agent action" not in card   # the (i) note is gone
+    assert 'class="cc-ct"' not in card                            # no lifetime action count
+    assert 'data-goto="agents"' in html                           # the card still links to the full Agents page
     assert "Switched ONDOUSDT to auto" not in html
-    assert "A close at the exchange is not an agent action" in html   # the note, now on the info icon
-    assert 'data-goto="agents"' in html                           # the card links to the full Agents page
-    # the VVV stop-loss close is in Activity, not attributed to an agent
-    i_claude = html.index("All actions")
-    assert "stop" not in html[i_claude:i_claude + 400]            # no stop-close inside the Agents card
 
 
 def test_activity_never_shows_raw_venue_json(page, d, tmp_path):
@@ -1061,25 +1064,27 @@ def test_the_classic_view_is_gone_and_the_venue_selector_is_the_only_top_control
     assert nav.index('data-view="overview"') < nav.index('data-view="desk"')
 
 
-def test_one_venue_selector_and_the_account_card_toggles_real_and_paper(page, d, tmp_path):
-    """Round 4 items 8/9/1: ONE venue selector that doubles as a Connections list (All + each connected
-    venue, selectable; Paper removed). The 'all' account card aggregates the real venues into four
-    numbers with a Real | Paper toggle at the top right, no per-account breakdown list and no 'totals are
-    real accounts' caption. The Paper side shows the same four metrics summed across the paper tracks,
-    with 'no floor' for room."""
+def test_the_venue_selector_hides_below_two_venues_and_merges_real_paper(page, d, tmp_path):
+    """Review step 4 (Overview): the venue selector scopes by venue, so it earns its place only with two
+    or more real venues; with one venue (or none) it is hidden. The Real | Paper toggle moves off the
+    account card into the control bar (merged next to the selector), and the account card no longer
+    carries it."""
     out = render(page, d, tmp_path)
-    live = out["live"]
-    assert 'class="gv"' in live and 'class="gv-cur"' in live            # the one global dropdown
-    assert 'data-gv="all"' in live and 'data-gv="fortell-eval"' in live # All + the connected venue, selectable
-    assert 'data-gv="paper"' not in live                               # Paper is gone from the selector (item 9)
+    live = out["live"]                                                 # the fixture has one real venue
+    assert 'class="gv"' not in live                                    # one venue: nothing to scope, selector hidden
+    assert 'data-heromode="real"' in live and 'data-heromode="paper"' in live  # the Real | Paper toggle in the bar
     heroall = out["heroall"]
-    assert "Account value" in heroall                                   # one aggregated set of real numbers
-    assert 'data-heromode="real"' in heroall and 'data-heromode="paper"' in heroall  # the Real | Paper toggle (item 8)
-    assert "Totals are real accounts; paper listed separately" not in heroall         # the caption is gone (item 1/8)
-    assert 'class="hb-row"' not in heroall                              # the per-account breakdown list is gone
+    assert "Account value" in heroall and 'class="hb-row"' not in heroall       # aggregated numbers, no breakdown list
     heropaper = out["heropaper"]
-    assert "Account value" in heropaper and "no floor" in heropaper     # paper shows the same four metrics, no floor
-    assert "Paper · 2 tracks" in heropaper                             # summed across the two paper tracks
+    assert "Account value" in heropaper and "no floor" in heropaper and "Paper · 2 tracks" in heropaper
+    # two connected venues: the selector appears, with All + each venue selectable (Paper not a scope)
+    pg2 = {**page, "trading": {**page["trading"], "connections": page["trading"]["connections"] + [
+        {"name": "binance-main", "kind": "ccxt", "exchange": "binanceusdm", "baseline_equity": 500,
+         "capital_usd": 500, "testnet": False}]}}
+    live2 = render(pg2, d, tmp_path)["heroall"]
+    assert 'class="gv"' in live2 and 'class="gv-cur"' in live2
+    assert 'data-gv="all"' in live2 and 'data-gv="fortell-eval"' in live2 and 'data-gv="binance-main"' in live2
+    assert 'data-gv="paper"' not in live2
 
 
 def test_friendly_error_maps_known_cases(page, d, tmp_path):
