@@ -17,8 +17,9 @@ STATIC = ROOT / "dashboard" / "static"
 
 def _mobile_block():
     css = "".join(re.findall(r"<style[^>]*>(.*?)</style>", PAGE.read_text(), re.S))
-    # the first phone media block, where the top bar is restyled
-    m = re.search(r"@media \(max-width:760px\)\{(.*?\.topkill.*?|.*?#themeBtn.*?)\}", css, re.S)
+    # the first phone media block, where the top bar is restyled (anchored on the kill button's
+    # phone style, .topstop)
+    m = re.search(r"@media \(max-width:760px\)\{.*?\.topstop\{.*?\}", css, re.S)
     assert m, "could not find the phone top-bar media block"
     return m.group(0)
 
@@ -26,7 +27,9 @@ def _mobile_block():
 def test_the_kill_switch_is_not_hidden_on_phones():
     block = _mobile_block()
     assert ".topkill{display:none}" not in block, "the kill switch must stay reachable at phone width"
-    assert "#themeBtn{display:none}" in block, "the theme toggle gives up its slot on a phone"
+    # the theme toggle no longer lives in the top bar at all (it moved to the Profile page), so there
+    # is no #themeBtn to hide
+    assert 'id="themeBtn"' not in PAGE.read_text(), "the theme toggle moved off the top bar to Profile"
 
 
 def test_the_theme_toggle_moves_to_the_profile_page():
