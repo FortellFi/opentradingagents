@@ -80,8 +80,9 @@ h1,h2,h3,p{margin:0}
 .nav button[aria-current=true]{color:var(--text)}
 .nav button[aria-current=true]::after{content:"";position:absolute;left:10px;right:10px;bottom:-1px;height:2px;background:var(--text)}
 .nav .n{color:var(--text-3);font-weight:400;margin-left:4px}
-/* the "More" tab and its sheet are a phone affordance only; on desktop the full rail shows every view */
-.nav-more{display:none}
+/* the "More" tab and its sheet are a phone affordance only; on desktop the full rail shows every view.
+   the selector matches .side .nav button's specificity so it actually hides the button on desktop */
+.side .nav button.nav-more{display:none}
 .more-sheet{display:none}
 /* a distinct "N waiting" badge for orders waiting on approval, next to the plain unread count on the bell */
 .nv-wait{display:inline-flex;align-items:center;gap:0;padding:1px 7px;border-radius:999px;background:var(--warn-bg,color-mix(in srgb,var(--warn) 18%,transparent));color:var(--warn);font-size:10.5px;font-weight:700;white-space:nowrap}
@@ -2357,7 +2358,7 @@ body.cx-open{overflow:hidden}
      Agents and Profile move into the "More" sheet so every view is reachable at 360 */
   .side .nav button[data-goto="activity"],.side .nav button[data-view="library"],
   .side .nav button[data-goto="agents"],.side .nav button[data-view="profile"]{display:none}
-  .side .nav-more{display:flex}
+  .side .nav button.nav-more{display:flex}
   .more-sheet{position:fixed;left:8px;right:8px;bottom:calc(60px + env(safe-area-inset-bottom,0));z-index:61;
         display:none;flex-direction:column;gap:2px;padding:8px;border:1px solid var(--line);border-radius:14px;
         background:var(--bg-sub);box-shadow:0 -8px 30px rgba(0,0,0,.28)}
