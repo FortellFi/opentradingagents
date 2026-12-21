@@ -10,6 +10,17 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 
 ## [Unreleased]
 
+### Fixed
+- `opentradingagents profile --set` is no longer a side door around the tighten-only
+  limits. Its two money answers (risk per trade and the loss floor) land in the hard limits
+  and were written with no direction check, no finite check and no journal entry, so
+  `profile --set max_total_loss_usd=1000000` undid a floor `limits --set` would have kept.
+  Every money answer from outside the dashboard now passes the same gate as `limits --set`
+  (`state.limits_loosening_reason`): it can only tighten, a first floor is refused with the
+  same sentence, and each change is journalled as `limits_set`. A refused answer writes
+  nothing and is not marked answered. The dashboard's profile page keeps its own path and can
+  still set or raise them. Money answers must be finite everywhere. `init --force` keeps the
+  limits already in config.yaml and refuses to replace a file it cannot read.
 ### Added
 - `opentradingagents review`: an honest review of your own trading journal over a window
   (default last 7 days; `--days N`, `--since YYYY-MM-DD`, `--connection`, `--strategy`). It

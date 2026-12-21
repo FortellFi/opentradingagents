@@ -749,7 +749,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp = add("profile", cmd_profile, "what onboarding learned about this user; --set to record it")
     sp.add_argument("--set", action="append", metavar="KEY=VALUE",
                     help="e.g. --set experience=some --set venues=binance,fortell "
-                         "--set max_total_loss_usd=200 --set rules=sharpe_min:1.2,trades_min:40")
+                         "--set risk_per_trade_usd=10 --set rules=sharpe_min:1.2,trades_min:40. "
+                         "Money answers can only tighten a limit, like limits --set; the floor is "
+                         "set in the dashboard")
     sp.add_argument("--questions", action="store_true",
                     help="include the questions themselves, with their options")
     sp = add("limits", cmd_limits, "show the hard limits, or set them to what the user chose")
