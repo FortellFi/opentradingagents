@@ -87,6 +87,9 @@ h1,h2,h3,p{margin:0}
 .conn[data-s=live] #conn-text{color:var(--up);animation:livepulse 2.6s ease-in-out infinite}
 .conn[data-s=wait] #conn-text{color:var(--warn)}
 .conn[data-s=idle] #conn-text{color:var(--text-3);font-weight:500}
+/* the kill switch is on: a persistent down-coloured state, never a plain green "Live" */
+.conn[data-s=stopped]{border-color:var(--down)}
+.conn[data-s=stopped] #conn-text{color:var(--down);font-weight:600}
 @keyframes livepulse{0%,100%{opacity:1}50%{opacity:.52}}
 @media (prefers-reduced-motion:reduce){.conn[data-s=live] #conn-text{animation:none}}
 .conn .upd{color:var(--text-3)}
@@ -593,7 +596,13 @@ body.cx-open{overflow:hidden}
   .top{position:sticky;top:0;z-index:5;height:48px;gap:12px}
   .conn .upd,.conn .sep{display:none}
   .conn{padding:4px 9px}
-  .topkill{display:none}
+  /* the kill switch must be reachable at every width, so on a phone it keeps the top-bar slot and
+     the theme toggle moves to the Profile page (it is offered there). An emergency stop is never
+     hidden behind a menu. */
+  #themeBtn{display:none}
+  .topstop{padding:0 9px;gap:0}
+  .topstop svg{width:15px;height:15px}
+  .topstop .topstop-lab{display:none}
   .nav button{padding:0 7px}
   .appr{grid-template-columns:minmax(0,1fr)}
   .appr .do{grid-column:1;grid-row:auto;margin-top:6px}
@@ -2229,6 +2238,7 @@ body.cx-open{overflow:hidden}
 .side .nav .count{display:inline-flex;align-items:center;gap:5px;margin-left:auto;font-size:11.5px;color:var(--ink-3);font-family:var(--num)}
 .nv-dot{width:7px;height:7px;border-radius:50%;background:var(--text-3);flex:none}
 .nv-dot.nv-live{background:var(--up)}
+.nv-dot.nv-stopped{background:var(--down)}
 .nv-connect{font-family:inherit;font-size:11px;color:var(--accent)}
 .side .nav .count:empty{display:none}
 [data-row].hl{box-shadow:inset 3px 0 0 var(--accent);background:var(--accent-bg);transition:background .6s}
