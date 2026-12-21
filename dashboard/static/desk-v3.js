@@ -744,7 +744,9 @@ function equityPanel(h, pos, paper){
     const atRisk = h.atRisk, room = h.roomToFloor, over = room != null && atRisk > room, floor = ser.floor;
     const floorStat = floor != null ? stat("loss floor", fmtUsd(floor, 0), "") : stat("loss floor", "none", "na");
     const stats = room == null
-      ? stat("worst case", fmtUsd(atRisk), "") + floorStat + stat("past floor", "n/a", "na")
+      // a worst case is always a loss (every open stop hits), so it reads as a toned negative even when
+      // there is no floor to measure it against; only "past floor" is n/a without a floor
+      ? stat("worst case", fmtUsdS(-atRisk), atRisk > 0 ? "down" : "") + floorStat + stat("past floor", "n/a", "na")
       : over
         ? stat("worst case", fmtUsdS(-atRisk), "down") + floorStat + stat("past floor", fmtUsd(atRisk - room), "down")
         : stat("worst case", fmtUsdS(-atRisk), "") + floorStat + stat("past floor", "none", "na");
