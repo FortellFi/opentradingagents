@@ -328,7 +328,9 @@ function heroAll(stats, pos, pt){
   const h = {atRisk, roomToFloor: room, venueRoom: null, venueName: "", value};
   // the header label is always present (fixed skeleton), with the Real | Paper toggle on the right
   const hd = `<div class="d3-herohd"><span class="d3-herottl">All accounts</span>${toggle}</div>`;
-  return `<div class="d3-hero">${hd}<div class="d3-nums">${nums}</div>${equityPanel(h, pos)}${standingNote(stats)}</div>`;
+  // the estimate/live-balance note qualifies the Account value, so it sits directly under the
+  // numbers row (item g), not below the chart where it read as a caption for the curve
+  return `<div class="d3-hero">${hd}<div class="d3-nums">${nums}</div>${standingNote(stats)}${equityPanel(h, pos)}</div>`;
 }
 function heroSingle(v, pos){
   const c = v.c;
@@ -346,7 +348,7 @@ function heroSingle(v, pos){
     : `<div class="d3-n"><span class="k">Account</span><span class="v">No account yet</span></div>`;
   const h = {atRisk: v.atRisk, roomToFloor: v.room, venueRoom: num(c.venue_loss_room) ?? num(c.fail_line_room_usd),
              venueName: venueLabel(c) || "venue", value: v.value};
-  return `<div class="d3-hero">${hd}<div class="d3-nums">${nums}</div>${equityPanel(h, pos)}${standingNote([v])}</div>`;
+  return `<div class="d3-hero">${hd}<div class="d3-nums">${nums}</div>${standingNote([v])}${equityPanel(h, pos)}</div>`;
 }
 /* item C: the account card's chart. In place of the old segmented risk bar, an equity or P&L curve
    with Equity | P&L tabs and 1D / 1W / 1M / All ranges, built from the journal's closed trades plus
