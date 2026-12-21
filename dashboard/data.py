@@ -20,7 +20,9 @@ Built in:
   downloaded on demand and cached on disk, never streamed and not a trading venue.
 * ``tradexyz`` - trade.xyz, the HIP-3 markets on Hyperliquid under ``xyz:``: US stocks,
   indices, commodities and FX. Same as ``hyperliquid``; ``AAPL`` means ``xyz:AAPL``.
-* ``csv:<path>`` - a CSV with columns ts,open,high,low,close,volume.
+* ``csv:<path>`` - a CSV with columns ts,open,high,low,close,volume. The path may hold a
+  ``{symbol}`` placeholder (``csv:data/{symbol}.csv``), so a run over several markets reads
+  one file per market.
 * ``-`` - JSON candles on stdin, e.g. fetched by the agent from its broker's MCP tools.
   Accepts a list of dicts (ts/open/high/low/close/volume, or t/o/h/l/c/v) or a list of
   ``[ts, open, high, low, close, volume]`` rows.
@@ -37,13 +39,23 @@ import time
 import urllib.parse
 import urllib.request
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
-from . import state
+from . import ratelimit, reqbudget, state
 from .providers import fortell, hyperliquid, jupiter_perps, pacifica, phoenix, yahoo
 
 BINANCE_URL = "https://data-api.binance.vision/api/v3/klines"
 _UNIT_MS = {"m": 60_000, "h": 3_600_000, "d": 86_400_000, "w": 604_800_000}
+
+#: Polite pacing for Binance's public klines: a run over many markets pages through one
+#: symbol after another, and this keeps that well under the public limit. The bucket never
+#: drops a call, it only delays one (see ``reqbudget``).
+BINANCE_RATE_PER_SEC = 5.0
+BINANCE_BURST = 5.0
+_binance_bucket = reqbudget.TokenBucket(BINANCE_RATE_PER_SEC, BINANCE_BURST)
+
+#: Fewest candles a market needs to be part of a pooled run (the backtester's own minimum).
+MIN_BARS = 50
 
 
 def timeframe_ms(tf: str) -> int:
@@ -147,7 +159,7 @@ def load(source: str, symbol: str, timeframe: str, bars: int, closed_only: bool 
     if source == "-":
         candles = parse_json(sys.stdin.read())
     elif source.startswith("csv:"):
-        candles = read_csv(Path(source[4:]))
+        candles = read_csv(Path(source[4:].replace("{symbol}", symbol)))
     elif source == "binance":
         candles = fetch_binance(symbol, timeframe, bars)
     elif source == "fortell":
@@ -173,6 +185,53 @@ def load(source: str, symbol: str, timeframe: str, bars: int, closed_only: bool 
         tf = timeframe_ms(timeframe)
         candles = [c for c in candles if c["ts"] + tf <= now_ms]
     return candles[-bars:]
+
+
+def load_many(source: str, symbols: List[str], timeframe: str,
+              bars: int) -> Tuple[Dict[str, List[dict]], List[dict]]:
+    """Candles for several markets, fetched one at a time in the order given.
+
+    Returns ``(candles_by_symbol, skipped)``. A market that fails to load, or has fewer than
+    ``MIN_BARS`` candles, is skipped and listed as ``{"symbol", "error"}`` rather than
+    stopping the run, so one delisted ticker does not lose the other nineteen. Two things do
+    stop it:
+
+    * the source is rate-limited (``ratelimit.blocked_until``). Carrying on would only fail
+      every later market too, and a result over the markets that happened to come first is
+      not the list that was asked for, so this raises instead.
+    * fewer than two markets are usable: there is nothing to pool.
+
+    Sequential on purpose: each provider paces its own calls, and parallel fetches are how a
+    public key gets rate-limited."""
+    out: Dict[str, List[dict]] = {}
+    skipped: List[dict] = []
+
+    def stop_if_blocked(tried: int) -> None:
+        until = ratelimit.blocked_until(source)
+        if until:
+            raise ValueError(
+                f"{source} has rate-limited us until {ratelimit.until_text(until)}, so the run "
+                f"stopped after {tried} of {len(symbols)} markets. Try again after then.")
+
+    for i, sym in enumerate(symbols):
+        stop_if_blocked(i)
+        try:
+            got = load(source, sym, timeframe, bars)
+        except Exception as e:  # noqa: BLE001 - one bad market is listed, not fatal
+            stop_if_blocked(i + 1)
+            skipped.append({"symbol": sym, "error": str(e)[:200]})
+            continue
+        if len(got) < MIN_BARS:
+            skipped.append({"symbol": sym,
+                            "error": f"only {len(got)} candles, need at least {MIN_BARS}"})
+            continue
+        out[sym] = got
+    if len(out) < 2:
+        raise ValueError(
+            f"only {len(out)} of {len(symbols)} markets could be loaded from {source}, and a "
+            f"pooled run needs at least two"
+            + (": " + "; ".join(f"{x['symbol']}: {x['error']}" for x in skipped) if skipped else ""))
+    return out, skipped
 
 
 def parse_json(text: str) -> List[dict]:
@@ -233,6 +292,7 @@ def fetch_binance(symbol: str, timeframe: str, bars: int) -> List[dict]:
     while cursor < now_ms:
         q = urllib.parse.urlencode({"symbol": symbol, "interval": timeframe, "startTime": cursor, "limit": 1000})
         req = urllib.request.Request(f"{BINANCE_URL}?{q}", headers={"User-Agent": "opentradingagents/0.1"})
+        _binance_bucket.acquire()
         with urllib.request.urlopen(req, timeout=20) as r:
             rows = json.loads(r.read())
         if not rows:

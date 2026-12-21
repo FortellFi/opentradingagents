@@ -38,7 +38,7 @@ import urllib.parse
 import urllib.request
 from typing import Dict, List, Optional
 
-from .. import ratelimit, state
+from .. import ratelimit, reqbudget, state
 
 VENUE = "yahoo"          # key under which a 429 back-off is recorded (persisted, fail-fast)
 BASE = "https://query1.finance.yahoo.com/v8/finance/chart/"
@@ -59,6 +59,13 @@ _FX_CODES = {"USD", "EUR", "JPY", "GBP", "AUD", "NZD", "CAD", "CHF", "CNY", "HKD
              "SEK", "NOK", "MXN", "SGD", "ZAR"}
 _DEFAULT_BACKOFF = (60.0, 120.0, 300.0)   # 60s -> 2m -> 5m while 429s keep coming, no header
 _backoff_step = 0        # advances on each default back-off, reset to 0 on any success
+
+#: Polite pacing: about one call every two seconds, with a burst of two. A pooled backtest
+#: over a list of markets fetches them one after another, and this keeps that gentle. It
+#: never drops a call, only delays one; the persisted 429 back-off stays the backstop.
+RATE_PER_SEC = 0.5
+RATE_BURST = 2.0
+_bucket = reqbudget.TokenBucket(RATE_PER_SEC, RATE_BURST)
 
 
 def yahoo_symbol(symbol: str) -> str:
@@ -106,6 +113,7 @@ def _fetch(ysym: str, period1: int, period2: int) -> dict:
     q = urllib.parse.urlencode({"period1": period1, "period2": period2, "interval": "1d"})
     url = BASE + urllib.parse.quote(ysym) + "?" + q
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    _bucket.acquire()       # wait for a token: pace calls so a long list cannot trip the limit
     try:
         with urllib.request.urlopen(req, timeout=30) as r:
             data = json.loads(r.read() or b"null")
