@@ -437,8 +437,7 @@ class Adapter(BaseAdapter):
     def close(self, symbol: str) -> Dict:
         p = self._find(symbol)
         if p is None:
-            self.cleanup(symbol)
-            return {}
+            return {}   # one read: the engine confirms it gone before anything is cancelled
         m = self._market(symbol)
         name = pacifica_symbol(symbol)
         long = str(p.get("side")) == "bid"
@@ -449,5 +448,6 @@ class Adapter(BaseAdapter):
         self._signed_post("create_market_order", "/api/v1/orders/create_market", data, "close")
         if self._settle(symbol, want_open=False) is not None:
             raise AdapterError(f"the close of {name} did not fully fill; it is still open on Pacifica")
+        self.confirm_closed(symbol, lambda: self._find(symbol))
         self.cleanup(symbol)
         return {"order_id": data["client_order_id"], "price": self.price(symbol), "qty": float(amount)}

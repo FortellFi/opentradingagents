@@ -411,8 +411,7 @@ class CCXTAdapter(BaseAdapter):
         m = self._market(symbol)
         pos = self.position(symbol)
         if not pos:
-            self.cleanup(symbol)  # nothing open: no stop or target may outlive it
-            return {}
+            return {}  # one read: the engine confirms it gone before anything is cancelled
         amount = float(self.ex.amount_to_precision(m["symbol"], self._contracts(m, pos["qty"])))
         o = self._order("closing the position", m["symbol"], "market", "sell" if pos["side"] == "long" else "buy",
                         amount, self.price(symbol) if self.MARKET_ORDERS_NEED_PRICE else None, {"reduceOnly": True})
@@ -426,6 +425,7 @@ class CCXTAdapter(BaseAdapter):
         if left:
             raise AdapterError(f"{self.label}: the close of {symbol} did not fully fill; the position is "
                                f"still open and its stop-loss was kept")
+        self.confirm_closed(symbol)   # one more fresh read must agree before the stop goes
         self.cleanup(symbol)
         return {"order_id": o.get("id"), "price": float(o.get("average") or o.get("price") or self.price(symbol)),
                 "qty": pos["qty"]}

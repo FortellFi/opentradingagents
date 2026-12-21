@@ -137,8 +137,9 @@ def test_a_refused_kill_switch_close_is_retried(t, monkeypatch):
 
 
 def test_a_pending_close_the_venue_already_did_is_recorded_once(t, monkeypatch):
-    """While a close waits to be retried, the stop fires at the venue. The next pass records the
-    stop, once, and does not try to close again."""
+    """While a close waits to be retried, the stop fires at the venue. The stop is recorded
+    once, as soon as a second read confirms the position gone (one read is never enough), and
+    the close is not sent again meanwhile."""
     t.handle_signal(sig(), AUTO, RISK)
     clock = Clock(monkeypatch)
     venue = Refusing(monkeypatch, 1)
@@ -146,7 +147,10 @@ def test_a_pending_close_the_venue_already_did_is_recorded_once(t, monkeypatch):
     fake.BOOK["positions"].clear()
     fake.BOOK["exit_fills"]["BTCUSDT"] = {"price": 59_400.0, "qty": 0.083, "fee": 0.0}
     clock.advance(trader.CLOSE_RETRY_DELAYS[0])
-    t.reconcile()
+    t.reconcile()                              # the retry finds nothing: one read, kept open
+    assert "test:BTCUSDT" in t.positions() and events("closed") == []
+    clock.advance(trader.CLOSE_RETRY_DELAYS[0])
+    t.reconcile()                              # the second read confirms it gone
     assert t.positions() == {}
     closes = events("closed")
     assert len(closes) == 1 and closes[0]["exit"] == 59_400.0

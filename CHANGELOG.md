@@ -31,6 +31,21 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   nothing and is not marked answered. The dashboard's profile page keeps its own path and can
   still set or raise them. Money answers must be finite everywhere. `init --force` keeps the
   limits already in config.yaml and refuses to replace a file it cannot read.
+- A close never trusts one empty read, and never cancels protection before the position is
+  confirmed gone. An adapter's `close()` took one position read that did not show the position
+  as "nothing to close": it cancelled the position's stop and target and returned `{}`, which
+  the engine booked as closed at once. One such read can miss a position that is still open,
+  which then had no stop and was no longer tracked. Now `close()` cancels nothing on an empty
+  read; the engine counts it as one miss in the reconcile check that already books a close the
+  venue made (two fresh reads in a row, no stop or target of it still active) and books it,
+  with the venue's own fill and reason, and cancels the leftovers only once confirmed. Until
+  then the position stays on the books with its stop and the close is retried like a refused
+  one (not while a miss is being confirmed, so no extra orders). After a close order, every
+  adapter cancels the stop only when one more fresh read agrees (`BaseAdapter.confirm_closed`).
+  Fortell's `close()` cancelled the stop right after the order without checking the account; it
+  now waits for the position to leave, and a refusal named in a 200 reply counts only while
+  the position still shows. Covers CCXT (and Hyperliquid), Bullet, Imperial, Jupiter Perps,
+  Pacifica, Phoenix and Fortell.
 ### Added
 - `opentradingagents review`: an honest review of your own trading journal over a window
   (default last 7 days; `--days N`, `--since YYYY-MM-DD`, `--connection`, `--strategy`). It

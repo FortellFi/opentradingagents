@@ -150,14 +150,23 @@ def test_a_stale_read_never_closes_the_position_that_replaced_it(t, monkeypatch)
 def test_exit_signal_after_the_venue_already_closed_records_the_real_fill(t):
     """Seen live: "closed DELL exit signal pnl None" -- the stop had already fired, the venue
     had nothing to close, and the journal got no exit price and no result. The close is recorded
-    once, from the venue's own fill, with the reason that actually closed it."""
+    once, from the venue's own fill, with the reason that actually closed it. One read that does
+    not show the position is not enough to call it closed (and cancel its stop): the second,
+    fresh read confirms it."""
     t.handle_signal(sig(), AUTO, RISK)
     fake.BOOK["positions"].pop("BTCUSDT")
     fake.BOOK["exit_fills"]["BTCUSDT"] = {"price": 59_400.0, "qty": 0.083, "fee": 0.5, "pnl": -50.3}
     ev = t.handle_signal(sig("flat"), AUTO, RISK)
-    assert ev["event"] == "closed"
-    assert ev["exit"] == 59_400.0 and ev["pnl"] == -50.3
-    assert ev["reason"] == "stop-loss hit at the exchange"
+    assert ev["event"] != "closed" and "test:BTCUSDT" in t.positions()
+    assert "BTCUSDT" not in fake.BOOK.get("cleanups", [])       # nothing cancelled on one read
+    for miss in t._missing.values():                            # the next round, a while later
+        miss["last_at"] -= trader.MISS_CONFIRM_SECONDS
+    t._checked_at.clear()
+    t.reconcile()
+    closed = closed_events()
+    assert len(closed) == 1
+    assert closed[0]["exit"] == 59_400.0 and closed[0]["pnl"] == -50.3
+    assert closed[0]["reason"] == "stop-loss hit at the exchange"
     t._checked_at.clear()
     t.reconcile()
     assert len(closed_events()) == 1

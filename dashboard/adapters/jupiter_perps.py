@@ -1118,8 +1118,7 @@ class Adapter(BaseAdapter):
         name = market_symbol(symbol)
         p = self._find(symbol)
         if p is None:
-            self.cleanup(symbol)
-            return {}
+            return {}   # one read: the engine confirms it gone before anything is cancelled
         long = str(p.get("side", "")).lower() == "long"
         side_i = LONG if long else SHORT
         recv = name if long else "USDC"
@@ -1135,6 +1134,7 @@ class Adapter(BaseAdapter):
             raise AdapterError(f"the close of {name} expired before it reached Solana; it is still open")
         if self._await_fill(symbol, want_open=False) is not None:
             raise AdapterError(f"the close of {name} was not filled by a keeper yet; it is still open")
+        self.confirm_closed(symbol, lambda: self._find(symbol))
         self.cleanup(symbol)
         mark = self._mark(symbol)
         return {"order_id": txid, "price": mark, "qty": abs(float(p.get("sizeTokenAmount") or 0.0))}
