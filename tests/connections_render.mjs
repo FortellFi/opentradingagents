@@ -59,7 +59,7 @@ const vcSrc = /export const VENUE_COSTS = \{[\s\S]*?\};/.exec(src)[0].replace(/^
 const active = () => [];   // the cards read trade modes from the active set, not booted here
 const {connRowHTML, connectionsHTML, canDoHTML, brokerRowHTML, brandGroupHTML, brandsOf, markHTML, connCard, offCard, venueInfoBody, accountStanding, standingLineHTML, estimateValue, checkHTML} = new Function(
   "esc", "isNum", "fmtUsd", "fmtDay", "fmtDT", "sideOf", "tsMs", "ago", "exName", "isLive", "T", "venueOf", "VENUES", "VENUE_LOGOS", "tradesHere", "active", "DASH", "floorOdds",
-  `${evalSrc}\n${expSrc}\n${vcSrc}\n${lift("markHTML")}\n${lift("venueKeyHelp")}\n${lift("estimateValue")}\n${lift("accountStanding")}\n${lift("standingLineHTML")}\n${lift("floorOddsHTML")}\n${lift("checkHTML")}\n${lift("connRowHTML")}\n${lift("canDoHTML")}\n${lift("brandsOf")}\n${lift("brokerRowHTML")}\n${lift("brandGroupHTML")}\n${lift("venueInfoBody")}\n${lift("connCard")}\n${lift("offCard")}\n${lift("connectionsHTML")}\nreturn {connRowHTML, connectionsHTML, canDoHTML, brokerRowHTML, brandGroupHTML, brandsOf, markHTML, connCard, offCard, venueInfoBody, accountStanding, standingLineHTML, estimateValue, checkHTML};`
+  `${evalSrc}\n${expSrc}\n${vcSrc}\n${lift("markHTML")}\n${lift("venueKeyHelp")}\n${lift("estimateValue")}\n${lift("accountStanding")}\n${lift("standingLineHTML")}\n${lift("floorOddsHTML")}\n${lift("checkHTML")}\n${lift("connRowHTML")}\n${lift("canDoHTML")}\n${lift("brandsOf")}\n${lift("brokerRowHTML")}\n${lift("brandGroupHTML")}\n${lift("venueInfoBody")}\n${lift("connCard")}\n${lift("offCard")}\n${lift("pageLimitsHTML")}\n${lift("connectionsHTML")}\nreturn {connRowHTML, connectionsHTML, canDoHTML, brokerRowHTML, brandGroupHTML, brandsOf, markHTML, connCard, offCard, venueInfoBody, accountStanding, standingLineHTML, estimateValue, checkHTML};`
 )(esc, isNum, fmtUsd, fmtDay, fmtDT, sideOf, tsMs, ago, exName, isLive, T, venueOf, VENUES, VENUE_LOGOS, tradesHere, active, DASH, floorOdds);
 const connCardHTML = connRowHTML;
 
@@ -179,8 +179,14 @@ for (const [saved, k, label] of [[evalSaved, "fortell-eval", "Fortell"], [pxSave
 }
 
 /* the floor is the one limit nobody should leave unset, so its absence has to show */
-ok(connCardHTML(real, tr).includes("$50"), "the loss floor is on the row");
-ok(/no loss floor/.test(connCardHTML(real, {limits: {}})), "an unset floor is called out");
+/* the hard limits are one global set, shown once for the whole page (not repeated per account row,
+   where they read as per-account limits that do not exist); the row shows the account's own room to
+   the floor in its standing line, never the global limit labels */
+ok(!/Loss floor/.test(connCardHTML(real, tr)) && !/Max open positions/.test(connCardHTML(real, tr)),
+   "the global limit labels are not on the account row");
+ok(connectionsHTML([real], tr).includes("Loss floor") && connectionsHTML([real], tr).includes("$50"),
+   "the loss floor shows once at page level");
+ok(/no loss floor/.test(connectionsHTML([real], {limits: {}})), "an unset floor is called out at page level");
 ok(VENUES.length === 12 && VENUES.every(v => /^(fortell|binanceusdm|hyperliquid|phoenix|pacifica|imperial|bullet|jupiter-perps)$/.test(v.exchange)),
    "only Fortell, Binance, Hyperliquid (with trade.xyz), Phoenix, Pacifica, Imperial, Bullet and Jupiter Perps can be connected");
 ok(canDoHTML().includes("Connect a broker"), "the page says Claude cannot connect a broker");

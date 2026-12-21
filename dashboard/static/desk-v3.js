@@ -314,7 +314,12 @@ function heroAll(stats, pos, pt){
   const totalPnl = stats.reduce((a, v) => a + v.totalPnl, 0);
   const openPnl = stats.reduce((a, v) => a + v.openPnl, 0);
   const rooms = stats.filter(v => v.room != null);
-  const room = rooms.length ? rooms.reduce((a, v) => a + v.room, 0) : null;
+  // Room left is NEVER summed across venues: one venue's room cannot pay for another's loss. With two
+  // or more floored venues the single headline would hide a venue near its floor, so it is dropped and
+  // each venue's own room is carried on its Limits-card row and in the per-venue breach alert. With a
+  // single floored venue the figure is that venue's own room, so it is honest and kept.
+  const room = rooms.length === 1 ? rooms[0].room : null;
+  const summedRooms = rooms.length >= 2;
   const atRisk = stats.reduce((a, v) => a + v.atRisk, 0);
   const brkKv = pos.filter(p => isNum(p.openPnl)).sort((a, b) => Math.abs(b.openPnl) - Math.abs(a.openPnl))
     .map(p => [`${shortSym(p.symbol)} ${p.side || ""}`.trim(), fmtUsdS(p.openPnl)]);
@@ -323,7 +328,7 @@ function heroAll(stats, pos, pt){
     <div class="d3-n"><span class="k">Account value</span><span class="v">${fmtUsd(value)}</span></div>
     <div class="d3-n"><span class="k">Profit / loss</span><span class="v ${toneOf(totalPnl)}">${fmtUsdS(totalPnl)}</span></div>
     ${openStat}
-    <div class="d3-n"><span class="k">Room left</span><span class="v ${room != null && room <= 0 ? "down" : ""}">${room != null ? fmtUsd(room) : "n/a"}</span></div>`
+    ${summedRooms ? "" : `<div class="d3-n"><span class="k">Room left</span><span class="v ${room != null && room <= 0 ? "down" : ""}">${room != null ? fmtUsd(room) : "n/a"}</span></div>`}`
     : `<div class="d3-n"><span class="k">Account</span><span class="v">No account yet</span></div>`;
   const h = {atRisk, roomToFloor: room, venueRoom: null, venueName: "", value};
   // the header label is always present (fixed skeleton), with the Real | Paper toggle on the right
@@ -704,8 +709,14 @@ function equityPanel(h, pos, paper){
   const ser = paper ? paperEquity() : realEquity(pos);
   // the risk stats (worst case / room left / past floor) are a real-account idea; paper has no floor
   const stat = (k, v, cls) => `<div class="rk2-st"><span class="rk2-k">${k}</span><span class="rk2-v ${cls || ""}">${v}</span></div>`;
+  // the worst case / loss floor / past floor stats are a single-account idea: they are honest only when
+  // the scope is one floored venue. In the "All" view with two or more floored venues they would be a
+  // sum across venues (one venue's room cannot cover another's loss), so they are dropped there and the
+  // per-venue breach alert and the Limits-card rows carry the story instead.
+  const realFloored = paper ? [] : gvConns().filter(x => stakesTag(x).cls !== "t-paper").map(x => venueStats(x, pos)).filter(v => v.room != null);
+  const summedScope = !paper && DV.gv === "all" && realFloored.length >= 2;
   let statsRow = "";
-  if (!paper){
+  if (!paper && !summedScope){
     // worst case / loss floor / past floor (room left already shows as a headline stat, so it is not
     // repeated here)
     const atRisk = h.atRisk, room = h.roomToFloor, over = room != null && atRisk > room, floor = ser.floor;
@@ -716,7 +727,7 @@ function equityPanel(h, pos, paper){
         ? stat("worst case", fmtUsdS(-atRisk), "down") + floorStat + stat("past floor", fmtUsd(atRisk - room), "down")
         : stat("worst case", fmtUsdS(-atRisk), "") + floorStat + stat("past floor", "none", "na");
     statsRow = `<div class="rk2-stats ${over ? "over" : ""}">${stats}</div>`;
-  } else {
+  } else if (paper){
     // paper has no loss floor; the same three slots carry the spread of the tracks and the portfolio's
     // worst drawdown (from the same equity series), so the card is the same height as a real account
     const ms = (D.paper || []).map(t => t.metrics || {});

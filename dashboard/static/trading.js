@@ -637,7 +637,7 @@ export function standingLineHTML(c, tr){
    connect time. The evaluation's bought size and account id never reach the page, so when
    that balance is missing the name alone stands in; no call is ever made to the venue. */
 export function connRowHTML(c, tr){
-  const busy = T.connBusy[c.name], m = T.connMsg[c.name], v = venueOf(c), L = tr.limits || {}, floor = L.max_total_loss_usd;
+  const busy = T.connBusy[c.name], m = T.connMsg[c.name], v = venueOf(c);
   const lev = Number(c.leverage), isEval = isEvaluation(c, v);
   // the account's size and id are saved at connect / Test time, never a call to the venue
   const size = isNum(c.capital_usd) ? c.capital_usd : Number(c.baseline_equity);
@@ -647,11 +647,9 @@ export function connRowHTML(c, tr){
     && (a.trade || {}).mode && a.trade.mode !== "off").map(a => a.trade.mode))];
   const mode = ms.length ? ms.map(x => x === "auto" ? "Auto" : x === "ask" ? "Ask" : "Off").join(" · ") : "Off";
   const kv = (k, val) => `<div class="bk-kv"><span class="bk-k">${k}</span><span class="bk-v">${val}</span></div>`;
-  // the connected-account overview as a tidy structured block: Risk settings and Account settings in
-  // two labelled groups, with the actions beside the block, not floating far to the right
-  const riskKvs = kv("Loss floor", isNum(floor) ? esc(fmtUsd(floor)) : "no loss floor")
-    + kv("Max risk / trade", isNum(L.max_risk_per_trade_usd) ? esc(fmtUsd(L.max_risk_per_trade_usd)) : "not set")
-    + kv("Max open positions", isNum(L.max_open_positions) ? String(L.max_open_positions) : "not set");
+  // the account's own facts only. The hard limits (loss floor, max risk per trade, max open
+  // positions) are one global set, not per account, so they are shown once for the whole page (see
+  // pageLimitsHTML) instead of being repeated on every row where they would read as per-account.
   const acctKvs = kv("Mode", esc(mode))
     + kv("Leverage", isNum(lev) && lev > 1 ? `${lev}×` : "1× (no borrowing)")
     + kv("Size", isNum(size) && size > 0 ? esc(fmtUsd(size)) : "not recorded");
@@ -664,7 +662,6 @@ export function connRowHTML(c, tr){
       : `<span class="dtag good" title="Practice money.">Paper</span>`}
     <div class="bk-ov">
       <div class="bk-groups">
-        <div class="bk-grp"><span class="bk-gl">Risk</span><div class="bk-kvs">${riskKvs}</div></div>
         <div class="bk-grp"><span class="bk-gl">Account</span><div class="bk-kvs">${acctKvs}</div></div>
       </div>
       ${acts}
@@ -842,6 +839,21 @@ export function venueInfoBody(brand){
    it, several accounts per venue. Each connected account row carries its overview (trading mode,
    loss floor, leverage, max risk, max open positions, size) and the Review/Test/Remove actions.
    No separate read-only overview section and no merged card grid. */
+/* The hard limits are one global set that applies to every connected account, so they are shown
+   once for the whole page instead of being repeated on each account row (where they read as
+   per-account limits that do not exist). The floor is the one limit nobody should leave unset, so
+   its absence is called out. Changing a limit still happens where it always did (the connect /
+   Review-limits form and Trading > Limits); this block only states them. */
+export function pageLimitsHTML(tr){
+  const L = tr.limits || {};
+  const kv = (k, val, cls) => `<div class="pl-kv"><span class="pl-k">${k}</span><span class="pl-v ${cls || ""}">${val}</span></div>`;
+  const floor = L.max_total_loss_usd;
+  const rows = kv("Loss floor", isNum(floor) ? esc(fmtUsd(floor)) : "no loss floor set", isNum(floor) ? "" : "down")
+    + kv("Max risk / trade", isNum(L.max_risk_per_trade_usd) ? esc(fmtUsd(L.max_risk_per_trade_usd)) : "not set")
+    + kv("Max open positions", isNum(L.max_open_positions) ? String(L.max_open_positions) : "not set")
+    + (isNum(L.max_daily_loss_usd) ? kv("Daily loss", esc(fmtUsd(L.max_daily_loss_usd))) : "");
+  return `<div class="pl-kvs">${rows}</div>`;
+}
 export function connectionsHTML(cs, tr){
   const card = (title, body, aside) => `<div class="dcard"><div class="dhead"><h2>${title}</h2>${aside || ""}</div>${body}</div>`;
   const known = new Set(VENUES);
@@ -858,6 +870,7 @@ export function connectionsHTML(cs, tr){
     <div class="guard" role="note"><div><b>Your keys stay on this computer.</b> Type them only on this page, never into the chat. They are stored in ${esc(tr.keys_stored_in || "a private store")}, and your agent only ever sees "connected" or "not connected".</div></div>
     ${T.formMsg && T.formMsg.ok ? `<div class="guard" role="status" style="border-color:var(--up)"><div><b>${esc(T.formMsg.text)}</b> Next: set a strategy's trading mode under Trading.</div></div>` : ""}
     ${card("Exchanges / Brokers / Venues", groups, `<span class="dnote">${n ? `${n} connected` : "Nothing connected yet, so nothing can trade"}</span>`)}
+    ${n ? card("Your limits", pageLimitsHTML(tr), `<span class="dnote">apply to every account</span>`) : ""}
     ${expGroups ? card("Experimental", `<p class="exp-note">Newer venues, built and tested offline but not yet verified with a live order. Connect one only with money you can lose.</p>${expGroups}`, `<span class="dnote">use with care</span>`) : ""}
     ${card("What your agent can and cannot do", `<div class="dbody">${canDoHTML()}</div>`)}
   </div>`;
