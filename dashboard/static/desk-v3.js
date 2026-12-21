@@ -252,6 +252,10 @@ function gvScopeMark(s){ return s.kind === "venue" ? gvMark(s.c) : s.kind === "p
    there is nothing to scope. */
 function gvBrandMark(b){ return markHTML(b.logo, b.mark || (b.name || "·").slice(0, 2).toUpperCase()); }
 function gvBar(){
+  // the venue selector scopes the desk by venue, so it earns its place only with two or more real
+  // venues to choose between. Below that there is nothing to scope (one venue, or none and paper only),
+  // so it is hidden; connecting a venue happens on the Connections page.
+  if (conns().filter(c => stakesTag(c).cls !== "t-paper").length < 2) return "";
   const scopes = gvNorm();
   if (scopes.length <= 1) return "";
   const cur = scopes.find(s => s.key === DV.gv) || scopes[0];
@@ -298,7 +302,9 @@ function heroHTML(pos){
 // the "All" account card: one aggregated set of four numbers, with the Real | Paper toggle. Real sums
 // the real accounts and shows the risk bar; Paper sums the paper tracks and shows "no floor".
 function heroAll(stats, pos, pt){
-  const toggle = heroToggle(!!pt);
+  // the Real | Paper toggle moved to the desk control bar (merged next to the venue selector), so the
+  // account card header no longer carries it
+  const toggle = "";
   if (DV.heroMode === "paper" && pt){
     const nums = `
       <div class="d3-n"><span class="k">Account value</span><span class="v">${fmtUsd(pt.value, 0)}</span></div>
@@ -1567,8 +1573,10 @@ function activityItems(pos, withClaude){
     else if (e.event === "close_failed") out.push({...base, type: "risk", title: "close failed", sub: friendlyError(e), raw: reasonsOf(e)[0] || ""});
     else if (withClaude && e.source === "claude") out.push({...base, type: "claude", title: "", sub: "", ev: e});
   });
-  pos.filter(p => isNum(p.distPct) && p.distPct <= 1.5).forEach(p =>
-    out.push({type: "risk", ts: Date.now(), symbol: p.symbol, strategy: p.strategy, venue: p.connection, title: `${p.side} near its stop`, sub: `${p.distPct.toFixed(1)}% away`}));
+  // Activity is a record of things that happened (signals, fills, closes, refusals). A position
+  // sitting near its stop has not happened yet, so the synthetic "near its stop · just now" row
+  // (built at render with ts = Date.now()) is not activity; it is dropped. A position near its stop is
+  // already called out on the Open positions panel and, when it breaches room, in the breach alert.
   return collapseRepeats(out.filter(x => isNum(x.ts)));
 }
 const whoOf = it => it.strategy ? `${it.strategy}${it.symbol ? ` (${shortSym(it.symbol)})` : ""}` : shortSym(it.symbol || "");
@@ -1865,6 +1873,7 @@ function pastPositionsTable(){
   return posView(`<th>Market</th><th>Side</th><th>Strategy</th><th>Venue</th><th class="num">Entry</th><th class="num">Exit</th><th class="num">P&amp;L</th><th>Opened</th><th>Held</th><th>How it closed</th>`, body, cards);
 }
 export function positionsPage(){
+  if (!conns().length) DV.heroMode = "paper";   // paper only when nothing is connected
   const paper = DV.heroMode === "paper", pt = paperTotals();
   const tab = DV.posTab || "open";
   const pos = paper ? paperPositions() : scopedPositions();
@@ -2222,18 +2231,17 @@ export function liveDetail(strategy){
 /** Only journal entries whose source is Claude. A stop-loss close at the exchange has no
  *  Claude source, so it never appears here, it is not a Claude action. */
 function claudeCard(){
+  // the Overview card is a safety summary, not a full log: it shows only the changes that matter to
+  // risk -- limit changes and the kill switch -- newest first. Mode flips (the old "Mode AUTO" rows),
+  // the lifetime action count and the info (i) are dropped; the whole log, every agent, every type,
+  // lives on the Agents page behind "All actions".
   const all = (tr().journal || []).filter(isClaudeAction);
-  const acts = all.slice(0, 6);
-  // the card covers every agent, so the title is always "Agents"; the count sits next to it (not a
-  // floating "actions" word), the note is a hover on an info icon, and "All actions" is the link
-  const note = "Only what an agent changed. A close at the exchange is not an agent action. Anything you change here, the agent sees on its next turn.";
-  // the note lives on an info icon that renders in the fixed tooltip layer (#tipbox), so the card's
-  // overflow:hidden never clips it and it shifts to stay on screen (item 4)
-  const header = `<h2>Agents</h2>${all.length ? `<span class="cc-ct">${all.length}</span>` : ""}${itip(note)}`;
+  const acts = all.filter(e => { const t = claudeType(e); return t === "limits" || t === "kill"; }).slice(0, 6);
+  const header = `<h2>Agents</h2><span class="cc-sub">limit changes</span>`;
   const body = acts.length
     ? acts.map(e => { const t = claudeType(e);
         return `<button class="row cc-row" data-claudeact="${esc(claudeKey(e))}">${cpNode(e, t)}<span class="what">${cpTitle(e, t)}${cpBadges(e)}</span><span class="when">${esc(ago((e.at || 0) * 1000))}</span></button>`; }).join("")
-    : emptyState(EMPTY_ICONS.spark, "No agent actions yet", "Ask an agent in the chat to set something up, and what it changes shows here.");
+    : emptyState(EMPTY_ICONS.spark, "No limit changes yet", "When an agent changes a hard limit or uses the kill switch, it shows here.");
   return `<div class="d3-claude"><div class="d3-acth">${header}<button class="d3-showall" data-goto="agents">All actions →</button></div>
     <div class="d3-ca">${body}</div></div>`;
 }
@@ -2334,6 +2342,9 @@ function nextCheckLine(strat, syms){
    summary; Pipeline is the four idea -> backtest -> paper -> live steps. A new user lands on Overview
    and does not see the whole pipeline until they switch to it. */
 export function renderDeskV3(){
+  // with no real venue connected the account is paper only, so default the Real | Paper view to Paper
+  // (the Overview then shows the paper account instead of "No account yet")
+  if (!conns().length) DV.heroMode = "paper";
   const pos = scopedPositions();
   gvNorm();
   // count every strategy that exists, and how many have code, the same source as `opentradingagents
@@ -2349,12 +2360,15 @@ export function renderDeskV3(){
   // is in the top bar, so there is no in-body title; a slim bar carries a compact meta line and the
   // venue selector (round 5 item 1).
   const overview = DV.deskTab === "overview";
+  // the Overview "N strategies trading live" line contradicted other counts on the page, so it is cut;
+  // the pipeline view keeps its own built/live summary. The data-livecount attribute stays (it keeps the
+  // Live tile and this count in step) but carries no visible text on the Overview.
   const meta = overview
-    ? `${liveN} strateg${liveN === 1 ? "y" : "ies"} trading live`
+    ? ""
     : `${nStrat} strateg${nStrat === 1 ? "y" : "ies"} · ${nBuilt} built · ${liveN} live`;
   return `<div id="deskv3" class="pagepad ${overview ? "d3-overview" : "d3-pipeline"}">
     <div class="d3-bar"><span class="d3-meta" data-livecount="${liveN}">${esc(meta)}</span>
-      <div class="d3-topctl">${gvBar()}</div></div>
+      <div class="d3-topctl">${gvBar()}${heroToggle(!!paperTotals())}</div></div>
     <section class="d3-sub d3-ov"${overview ? "" : " hidden"} aria-label="Overview">
       ${limitBreachAlerts(pos)}
       <div class="d3-toprow">${heroHTML(pos)}${positionsPanel(pos)}</div>
