@@ -7,17 +7,17 @@ from dashboard import state
 def test_there_are_six_steps(strat_home):
     o = state.onboarding()
     assert o["steps"] == 6
-    # seven answers across six steps: capital and the floor are asked together, because
-    # "how much have you got" and "when do we stop" are one conversation
-    assert len(o["questions"]) == 7
-    assert [q["key"] for q in o["questions"] if q["step"] == 6] == ["capital", "max_total_loss_usd"]
+    # one question per step. Step 6 is the floor alone: the "starting capital" question was
+    # removed because nothing read account.starting_equity_usd, so asking for it was a lie.
+    assert len(o["questions"]) == 6
+    assert [q["key"] for q in o["questions"] if q["step"] == 6] == ["max_total_loss_usd"]
 
 
 def test_nothing_is_answered_to_begin_with(strat_home):
     o = state.onboarding()
     assert o["onboarded"] is False
     assert o["missing"] == ["experience", "trader_type", "venues", "rules",
-                            "risk_per_trade_usd", "capital", "max_total_loss_usd"]
+                            "risk_per_trade_usd", "max_total_loss_usd"]
 
 
 def test_an_answer_lands_where_it_belongs_without_the_caller_knowing(strat_home):
@@ -27,8 +27,6 @@ def test_an_answer_lands_where_it_belongs_without_the_caller_knowing(strat_home)
     assert state.profile()["experience"] == "some"
     state.answer("risk_per_trade_usd", 25)
     assert state.load_config()["limits"]["max_risk_per_trade_usd"] == 25.0
-    state.answer("capital", 1000)
-    assert state.load_config()["account"]["starting_equity_usd"] == 1000.0
     state.answer("rules", {"sharpe_min": 1.4, "trades_min": 40})
     cfg = state.load_config()["rules"]
     assert cfg["sharpe_min"] == 1.4 and cfg["trades_min"] == 40
@@ -38,7 +36,7 @@ def test_an_answer_lands_where_it_belongs_without_the_caller_knowing(strat_home)
 def test_answering_everything_finishes_onboarding(strat_home):
     for k, v in (("experience", "pro"), ("trader_type", "swing"), ("venues", ["fortell"]),
                  ("rules", {"sharpe_min": 1.1}), ("risk_per_trade_usd", 10),
-                 ("capital", 500), ("max_total_loss_usd", 50)):
+                 ("max_total_loss_usd", 50)):
         state.answer(k, v)
     o = state.onboarding()
     assert o["missing"] == []
@@ -58,12 +56,12 @@ def test_the_floor_is_part_of_the_interview(strat_home):
 def test_choosing_the_shipped_number_still_counts_as_choosing(strat_home):
     """Whether a question has been answered is recorded, not guessed from the value. Someone
     who wants exactly the default must not be asked again forever."""
-    default = state.DEFAULT_CONFIG["account"]["starting_equity_usd"]
-    assert "capital" in state.onboarding()["missing"]
-    state.answer("capital", default)
+    default = state.DEFAULT_CONFIG["limits"]["max_risk_per_trade_usd"]
+    assert "risk_per_trade_usd" in state.onboarding()["missing"]
+    state.answer("risk_per_trade_usd", default)
     o = state.onboarding()
-    assert "capital" not in o["missing"]
-    assert o["answers"]["capital"] == default
+    assert "risk_per_trade_usd" not in o["missing"]
+    assert o["answers"]["risk_per_trade_usd"] == default
 
 
 @pytest.mark.parametrize("key,value,err", [
@@ -73,7 +71,7 @@ def test_choosing_the_shipped_number_still_counts_as_choosing(strat_home):
     ("venues", [], "must be a list"),
     ("risk_per_trade_usd", "lots", "must be an amount"),
     ("risk_per_trade_usd", -5, "more than zero"),
-    ("capital", 0, "more than zero"),
+    ("max_total_loss_usd", 0, "more than zero"),
     ("rules", {"make_me_rich": 2}, "unknown rule"),
     ("rules", "tight", "must be given as a mapping"),
     ("favourite_colour", "blue", "unknown onboarding question"),
@@ -91,7 +89,7 @@ def test_several_venues_can_be_chosen(strat_home):
 def test_the_questions_say_which_ones_the_chat_fills_in(strat_home):
     """The page shows those pre-filled for confirmation rather than asking again."""
     from_chat = [q["key"] for q in state.onboarding()["questions"] if q["from_chat"]]
-    assert from_chat == ["experience", "trader_type", "capital"]
+    assert from_chat == ["experience", "trader_type"]
 
 
 def test_every_question_is_asked_in_plain_words(strat_home):
@@ -117,7 +115,7 @@ def test_the_chat_and_the_page_answer_the_same_interview(api):
     assert status == 200
     assert state.profile()["trader_type"] == "day"          # visible to the chat
     assert state.load_config()["limits"]["max_total_loss_usd"] == 150.0
-    assert out["missing"] == ["venues", "rules", "risk_per_trade_usd", "capital"]
+    assert out["missing"] == ["venues", "rules", "risk_per_trade_usd"]
 
 
 def test_the_page_gets_the_questions_not_just_the_answers(api):
