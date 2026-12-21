@@ -1773,31 +1773,13 @@ function openPositionsTable(pos){
     `${isNum(p.entry) ? esc(fmtP(p.entry)) : "n/a"} → ${isNum(p.price) ? esc(fmtP(p.price)) : "n/a"} <span class="${toneOf(p.openPnl)}">${isNum(p.openPnl) ? esc(fmtUsdS(p.openPnl)) : "n/a"}</span>`,
     joinDot([isNum(p.stop) ? `stop ${fmtP(p.stop)}` : "", isNum(p.distPct) ? `${p.distPct.toFixed(1)}% to stop` : "", venueTabName(p.connection || "") || "", p.openedAt ? ago(p.openedAt) : ""])
   )).join("");
-  return posView(`<th>Market</th><th>Side</th><th>Strategy</th><th>Venue</th><th class="num">Entry</th><th class="num">Now</th><th class="num">Stop</th><th>To stop</th><th class="num">Risk</th><th class="num">P&amp;L</th><th class="num">Age</th>`, modalRows(pos), cards);
-}
-function openOrdersTable(pos){
-  const rows = [];
-  pos.forEach(p => {
-    const dist = k => isNum(p.price) && isNum(k) && p.price ? Math.abs(k - p.price) / p.price * 100 : null;
-    if (isNum(p.stop)) rows.push({p, kind: "Stop", trig: p.stop, d: dist(p.stop)});
-    if (isNum(p.target)) rows.push({p, kind: "Target", trig: p.target, d: dist(p.target)});
-  });
-  if (!rows.length) return posEmpty("No resting orders", "No open position has a stop or target we track locally.");
-  const body = rows.map(o => `<tr>
-    <td class="pm-mkt" data-label="Market">${esc(shortSym(o.p.symbol))}</td>
-    <td data-label="Kind"><span class="pos-kind ${o.kind.toLowerCase()}">${o.kind}</span></td>
-    <td class="num" data-label="Trigger">${isNum(o.trig) ? fmtP(o.trig) : "n/a"}</td>
-    <td class="num" data-label="Size">${isNum(o.p.qty) ? fmtQty(o.p.qty) : "n/a"}</td>
-    <td class="mut" data-label="Venue">${esc(venueTabName(o.p.connection || "") || "n/a")}</td>
-    <td class="mut" data-label="Placed">${o.p.openedAt ? esc(ago(o.p.openedAt)) : "n/a"}</td>
-    <td class="num" data-label="Distance">${isNum(o.d) ? o.d.toFixed(1) + "%" : "n/a"}</td></tr>`).join("");
-  const cards = rows.map(o => mcard(
-    `${esc(shortSym(o.p.symbol))} <span class="pos-kind ${o.kind.toLowerCase()}">${o.kind}</span>`,
-    `trigger ${isNum(o.trig) ? esc(fmtP(o.trig)) : "n/a"}${isNum(o.d) ? ` · ${o.d.toFixed(1)}% away` : ""}`,
-    joinDot([isNum(o.p.qty) ? `size ${fmtQty(o.p.qty)}` : "", venueTabName(o.p.connection || "") || "", o.p.openedAt ? ago(o.p.openedAt) : ""])
-  )).join("");
-  return `<div class="pos-cap">The stop and target we track locally for each open position, not a live read of the venue's resting orders.</div>`
-    + posView(`<th>Market</th><th>Kind</th><th class="num">Trigger</th><th class="num">Size</th><th>Venue</th><th>Placed</th><th class="num">Distance</th>`, body, cards, "po-orders");
+  // a total row: what is lost if every open stop hits at once (the sum of the Risk column). It never
+  // sums across venues as a safety figure -- it is simply the total stop risk of what is shown.
+  const risks = pos.filter(p => isNum(p.riskUsd));
+  const totalRisk = risks.reduce((a, p) => a + p.riskUsd, 0);
+  const totalRow = risks.length ? `<tr class="pm-total"><td colspan="8">If every stop hits</td><td class="num">${esc(fmtUsd(totalRisk))}</td><td></td><td></td></tr>` : "";
+  const totalCard = risks.length ? mcard(`If every stop hits`, `<span class="down">${esc(fmtUsd(totalRisk))}</span> at risk across ${risks.length} open position${risks.length === 1 ? "" : "s"}`, "") : "";
+  return posView(`<th>Market</th><th>Side</th><th>Strategy</th><th>Venue</th><th class="num">Entry</th><th class="num">Now</th><th class="num">Stop</th><th>To stop</th><th class="num">Risk</th><th class="num">P&amp;L</th><th class="num">Age</th>`, modalRows(pos) + totalRow, cards + totalCard);
 }
 // two journal events describe the same position when their venue, market, side and entry agree
 function nearPx(a, b){ return isNum(a) && isNum(b) && Math.abs(a - b) <= Math.max(Math.abs(a), Math.abs(b)) * 1e-4 + 1e-9; }
@@ -1882,47 +1864,20 @@ function pastPositionsTable(){
   }).join("");
   return posView(`<th>Market</th><th>Side</th><th>Strategy</th><th>Venue</th><th class="num">Entry</th><th class="num">Exit</th><th class="num">P&amp;L</th><th>Opened</th><th>Held</th><th>How it closed</th>`, body, cards);
 }
-// the journal's real order events, as readable verbs (no invented "refused" or "cancelled")
-const ORDER_EVENTS = {opened: "Opened", closed: "Closed", rejected: "Rejected", failed: "Failed", skipped: "Skipped", approval_requested: "Approval requested", approvals_cancelled: "Approvals cancelled"};
-function orderHistoryTable(journal){
-  const evs = journal.filter(e => ORDER_EVENTS[e.event]).sort((a, b) => (b.at || 0) - (a.at || 0));
-  if (!evs.length) return posEmpty("No order events yet", "Opened, rejected, failed and skipped orders show here.");
-  const body = evs.map(e => {
-    const reason = Array.isArray(e.reasons) ? e.reasons.join("; ") : (e.reason || e.exit_reason || "");
-    const bad = ["failed", "rejected", "skipped"].includes(e.event);
-    return `<tr>
-      <td data-label="Event"><span class="pos-ev ${bad ? "down" : ""}">${ORDER_EVENTS[e.event]}</span></td>
-      <td class="pm-mkt" data-label="Market">${esc(shortSym(e.symbol || "") || "n/a")}</td>
-      <td data-label="Strategy">${e.strategy ? `<a class="pm-strat" href="${stratHref(e.strategy, e.symbol)}">${esc(e.strategy)}</a>` : "n/a"}</td>
-      <td class="mut" data-label="Venue">${esc(venueTabName(e.connection || "") || "n/a")}</td>
-      <td class="pos-why" data-label="Detail">${reason ? esc(reason) : "n/a"}</td>
-      <td class="num mut" data-label="When">${e.at ? esc(ago(tsMs(e.at))) : "n/a"}</td></tr>`;
-  }).join("");
-  const cards = evs.map(e => {
-    const reason = Array.isArray(e.reasons) ? e.reasons.join("; ") : (e.reason || e.exit_reason || "");
-    const bad = ["failed", "rejected", "skipped"].includes(e.event);
-    return mcard(
-      `<span class="pos-ev ${bad ? "down" : ""}">${ORDER_EVENTS[e.event]}</span> ${esc(shortSym(e.symbol || "") || "")}`,
-      reason ? esc(reason) : `<span class="mut">no detail</span>`,
-      joinDot([e.strategy || "", venueTabName(e.connection || "") || "", e.at ? ago(tsMs(e.at)) : ""])
-    );
-  }).join("");
-  return posView(`<th>Event</th><th>Market</th><th>Strategy</th><th>Venue</th><th>Detail</th><th>When</th>`, body, cards);
-}
 export function positionsPage(){
   const paper = DV.heroMode === "paper", pt = paperTotals();
   const tab = DV.posTab || "open";
   const pos = paper ? paperPositions() : scopedPositions();
-  const journal = scopedJournal();
   const simCap = `<div class="pos-cap">Paper tracks are simulated, so they keep no venue orders or order journal.</div>`;
-  const tabs = [["open", "Open positions"], ["orders", "Open orders"], ["past", "Past positions"], ["history", "Order history"]];
+  // two tabs only (review step 4): Open orders was 100% derived from the open positions (the same stop
+  // and target already on each row), and Order history was the Activity page re-tabulated. Both are
+  // cut; Past positions, with "how it closed", is promoted beside Open positions.
+  const tabs = [["open", "Open positions"], ["past", "Past positions"]];
   const tabBar = `<div class="pos-tabs" role="tablist" aria-label="Positions tabs">${tabs.map(([k, l]) =>
     `<button class="pos-tab${tab === k ? " on" : ""}" type="button" role="tab" aria-selected="${tab === k}" data-postab="${k}">${l}</button>`).join("")}</div>`;
   let body;
-  if (tab === "open") body = openPositionsTable(pos);
-  else if (tab === "orders") body = paper ? simCap + posEmpty("No orders on paper", "Paper tracks place no venue orders.") : openOrdersTable(pos);
-  else if (tab === "past") body = paper ? simCap + posEmpty("No closed paper positions here", "Follow a track on the Desk Paper stage for its trades.") : pastPositionsTable();
-  else body = paper ? simCap + posEmpty("No order journal on paper", "Paper tracks keep no order journal.") : orderHistoryTable(journal);
+  if (tab === "past") body = paper ? simCap + posEmpty("No closed paper positions here", "Follow a track on the Desk Paper stage for its trades.") : pastPositionsTable();
+  else body = openPositionsTable(pos);
   return `<div class="pos-wrap pagepad"><div class="pos-bar"><div class="pos-ctl">${gvBar()}${heroToggle(!!pt)}</div></div>
     <div class="pos-tabwrap">${tabBar}</div><div class="pos-body">${body}</div></div>`;
 }

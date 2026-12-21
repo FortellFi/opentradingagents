@@ -99,14 +99,12 @@ try { out.livedetail = liveDetail("ma-envelope-reversion"); } catch (e){ out.liv
 DV.hilite = "VVVUSDT";   // a notification asking to flag one market's row
 try { out.livedetail_hl = liveDetail("ma-envelope-reversion"); } catch (e){ out.livedetail_hl = "THREW: " + e.message; }
 DV.hilite = "";
-// item D: the old body-level expand modal is gone. The Positions page (#v-positions) now holds the
-// full table (Open positions tab) plus Open orders, Past positions and Order history tabs. Render
-// each tab the way the live page does.
+// item D: the old body-level expand modal is gone. The Positions page (#v-positions) now holds two
+// tabs only (review step 4): Open positions and Past positions. Open orders (100% derived from the
+// positions) and Order history (the Activity page re-tabulated) are cut.
 DV.heroMode = "real"; DV.gv = "all";
 try { DV.posTab = "open"; out.posopen = positionsPage(); } catch (e){ out.posopen = "THREW: " + e.message; }
-try { DV.posTab = "orders"; out.posorders = positionsPage(); } catch (e){ out.posorders = "THREW: " + e.message; }
 try { DV.posTab = "past"; out.pospast = positionsPage(); } catch (e){ out.pospast = "THREW: " + e.message; }
-try { DV.posTab = "history"; out.poshistory = positionsPage(); } catch (e){ out.poshistory = "THREW: " + e.message; }
 DV.posTab = "open"; DV.gv = _single;
 try { out.agents = agentRoster(); } catch (e){ out.agents = "THREW: " + e.message; }
 try { out.dottip = dotTipHTML({n: 5, net: 12.5, t: Date.now(), est: true, mem: [{s: "AAA", d: "long", p: 5, g: "Target", e: false}, {s: "BBB", d: "short", p: 4, g: "Stop", e: true}, {s: "CCC", d: "long", p: 3.5, g: "Signal", e: false}]}); } catch (e){ out.dottip = "THREW: " + e.message; }
@@ -321,14 +319,17 @@ def test_open_positions_panel_sits_beside_the_overview(page, d, tmp_path):
 
 def test_the_positions_page_open_tab_lists_every_position(page, d, tmp_path):
     html = render(page, d, tmp_path)["posopen"]
-    # four tabs, with Open positions first
-    for lab in ("Open positions", "Open orders", "Past positions", "Order history"):
+    # two tabs only, with Open positions first (review step 4): Open orders and Order history are cut
+    for lab in ("Open positions", "Past positions"):
         assert lab in html, lab
+    assert "Open orders" not in html and "Order history" not in html
     # the table columns
     for col in ("Market", "Side", "Strategy", "Venue", "Entry", "Now", "Stop", "To stop", "Risk", "Age"):
         assert f">{col}<" in html, col
     assert 'class="pm-table"' in html
     assert "VVV" in html and "ONDO" in html                        # both open positions listed
+    # a total row sums the stop risk: what is lost if every open stop hits at once
+    assert 'class="pm-total"' in html and "If every stop hits" in html
     # it is a page, not a body-level modal
     assert 'class="d3-modal"' not in html
 
@@ -349,18 +350,6 @@ def test_positions_venue_names_are_titlecased_through_venuelabel(page, d, tmp_pa
     assert 'data-label="Venue">Binance<' in html                    # title-cased via venueLabel
     assert 'data-label="Venue">binance<' not in html                # never the raw lowercase exchange
     assert 'data-label="Venue">Fortell<' in html                    # the other venue is title-cased too
-
-
-def test_positions_open_orders_tab_shows_the_tracked_stop_and_target(page, d, tmp_path):
-    """Open orders are the stop and target we track locally for each open position (no new venue
-    polling), shown with a caption that says so."""
-    html = render(page, d, tmp_path)["posorders"]
-    assert "track locally" in html                                  # the caption
-    assert ">Stop<" in html and ">Target<" in html                  # a kind per resting order
-    # the triggers come from the positions (VVV stop 26.13, target 24.5)
-    assert "26.13" in html and "24.5" in html
-    for col in ("Market", "Kind", "Trigger", "Size", "Venue", "Distance"):
-        assert f">{col}<" in html, col
 
 
 def test_positions_past_tab_downgrades_an_unverifiable_stop(page, d, tmp_path):
@@ -627,26 +616,14 @@ def test_past_positions_excludes_positions_still_open_now(page, d, tmp_path):
     assert "pos-empty" in html
 
 
-def test_positions_order_history_tab_is_newest_first_with_reasons(page, d, tmp_path):
-    """Order history lists the journal's real order events as readable verbs (Rejected, Failed,
-    Closed), newest first, with each reason. trade_settings is not an order event."""
-    html = render(page, d, tmp_path)["poshistory"]
-    assert "Rejected" in html and "Failed" in html and "Closed" in html
-    assert "Refused" not in html and "Cancelled" not in html         # not invented verbs
-    assert "6 positions are already open" in html                    # a rejection reason
-    assert "coppock-curve-turn" not in html                          # trade_settings excluded
-    # newest first: the NBIS failure (NOW-60) is above the SOL rejection (NOW-120)
-    assert html.index("NBIS") < html.index("SOL")
-
-
 def test_positions_tabs_have_calm_empty_states(page, d, tmp_path):
-    """With nothing open and an empty journal, every tab shows one calm empty line, not a blank
+    """With nothing open and an empty journal, both tabs show one calm empty line, not a blank
     table."""
     pg = json.loads(json.dumps(page))
     pg["trading"]["positions"] = []
     pg["trading"]["journal"] = []
     out = render(pg, d, tmp_path)
-    for tab in ("posopen", "posorders", "pospast", "poshistory"):
+    for tab in ("posopen", "pospast"):
         assert "pos-empty" in out[tab], tab
 
 
