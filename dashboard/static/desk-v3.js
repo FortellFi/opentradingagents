@@ -352,7 +352,8 @@ function heroAll(stats, pos, pt){
     ${openStat}
     ${summedRooms ? "" : `<div class="d3-n"><span class="k">Room left</span><span class="v ${room != null && room <= 0 ? "down" : ""}">${room != null ? fmtUsd(room) : "n/a"}</span></div>`}`
     : `<div class="d3-n"><span class="k">Account</span><span class="v">No account yet</span></div>`;
-  const h = {atRisk, roomToFloor: room, venueRoom: null, venueName: "", value};
+  // the loss floor shown with the (single floored venue's) room, so the two never disagree
+  const h = {atRisk, roomToFloor: room, floor: rooms.length === 1 ? rooms[0].floor : null, venueRoom: null, venueName: "", value};
   // the header label is always present (fixed skeleton), with the Real | Paper toggle on the right
   const hd = `<div class="d3-herohd"><span class="d3-herottl">All accounts</span>${toggle}</div>`;
   // the estimate/live-balance note qualifies the Account value, so it sits directly under the
@@ -373,7 +374,7 @@ function heroSingle(v, pos){
     ${openStat}
     <div class="d3-n"><span class="k">Room left</span><span class="v ${v.room != null && v.room <= 0 ? "down" : ""}">${v.room != null ? fmtUsd(v.room) : "n/a"}</span></div>`
     : `<div class="d3-n"><span class="k">Account</span><span class="v">No account yet</span></div>`;
-  const h = {atRisk: v.atRisk, roomToFloor: v.room, venueRoom: num(c.venue_loss_room) ?? num(c.fail_line_room_usd),
+  const h = {atRisk: v.atRisk, roomToFloor: v.room, floor: v.floor, venueRoom: num(c.venue_loss_room) ?? num(c.fail_line_room_usd),
              venueName: venueLabel(c) || "venue", value: v.value};
   return `<div class="d3-hero">${hd}<div class="d3-nums">${nums}</div>${standingNote([v])}${equityPanel(h, pos)}</div>`;
 }
@@ -741,8 +742,13 @@ function equityPanel(h, pos, paper){
   if (!paper && !summedScope){
     // worst case / loss floor / past floor (room left already shows as a headline stat, so it is not
     // repeated here)
-    const atRisk = h.atRisk, room = h.roomToFloor, over = room != null && atRisk > room, floor = ser.floor;
-    const floorStat = floor != null ? stat("loss floor", fmtUsd(floor, 0), "") : stat("loss floor", "none", "na");
+    const atRisk = h.atRisk, room = h.roomToFloor, over = room != null && atRisk > room;
+    // the loss-floor figure must match the room: use the floor that produced it (h.floor), not the
+    // chart series' own floor, which is null on an estimate even when a floor exists. When the room is
+    // the venue's own limit rather than a user floor, say so instead of a dollar figure.
+    const floor = h.floor != null ? h.floor : ser.floor;
+    const floorStat = floor != null ? stat("loss floor", fmtUsd(floor, 0), "")
+      : (isNum(h.venueRoom) ? stat("loss floor", "venue limit", "") : stat("loss floor", "none", "na"));
     const stats = room == null
       // a worst case is always a loss (every open stop hits), so it reads as a toned negative even when
       // there is no floor to measure it against; only "past floor" is n/a without a floor
@@ -2108,8 +2114,12 @@ function claudePage(){
   const days = []; let cur = null;
   items.forEach(x => { const key = new Date(x.ts).toDateString();
     if (!cur || cur.key !== key){ cur = {key, label: dayLabel(x.ts), items: []}; days.push(cur); } cur.items.push(x); });
+  // nothing logged at all reads differently from a real filter miss: with no filter and an empty log,
+  // say there are no actions yet; only when the log has entries that the filters hide say "no match".
   const body = days.length ? days.map(d => `<section class="ap-day"><div class="ap-dayh">${esc(d.label)}</div>${d.items.map(claudeRowHTML).join("")}</section>`).join("")
-    : emptyState(EMPTY_ICONS.search, "No matching actions", "No agent actions match these filters.");
+    : all.length === 0
+      ? emptyState(EMPTY_ICONS.spark, "No agent actions yet", "When an agent builds, backtests or changes a limit at the command line, it shows here.")
+      : emptyState(EMPTY_ICONS.search, "No matching actions", "No agent actions match these filters.");
   return `<div class="ap-wrap pagepad">
     ${agentRoster()}
     <div class="ar-h"><h2>Actions</h2><span class="ar-sub">Every change an agent made at the command line, newest first. Changes you make in this dashboard are not listed here.</span></div>
@@ -2333,15 +2343,23 @@ function limitBreachAlerts(pos){
   if (dayCap != null && Math.abs(dayLoss) > dayCap){
     rows.push(`<b>Daily loss ${fmtUsd(Math.abs(dayLoss))} of ${fmtUsd(dayCap, 0)}</b>, ${fmtUsd(Math.abs(dayLoss) - dayCap)} over. No new orders until the day resets.`);
   }
-  // per venue: open stop risk past the room to the loss floor (the user's floor, or the venue's own
-  // loss room when that is tighter). Each venue stands alone -- never a sum across venues.
-  gvConns().filter(c => stakesTag(c).cls !== "t-paper").forEach(c => {
+  // per venue: open stop risk past the room to the binding floor -- the LESS room of the user's own
+  // loss floor and the venue's own loss room (whichever is tighter). Every connected venue is checked,
+  // including a demo/testnet one that has a floor set: a floor is a floor, and risk past it is worth the
+  // same alert. Each venue stands alone -- never a sum across venues.
+  gvConns().forEach(c => {
     const v = venueStats(c, all);
     if (!(v.atRisk > 0)) return;
-    if (isNum(v.room) && v.atRisk > v.room)
-      rows.push(`<b>${esc(v.brand)}: open stop risk ${fmtUsd(v.atRisk)}</b> is past the ${fmtUsd(v.room)} room to your loss floor. A full stop-out would breach it.`);
-    else if (isNum(v.venueRoom) && v.atRisk > v.venueRoom)
-      rows.push(`<b>${esc(v.brand)}: open stop risk ${fmtUsd(v.atRisk)}</b> is past the venue's ${fmtUsd(v.venueRoom)} loss room. A full stop-out would end the account.`);
+    const opts = [];
+    if (isNum(v.room)) opts.push({room: v.room, kind: "floor"});
+    if (isNum(v.venueRoom)) opts.push({room: v.venueRoom, kind: "venue"});
+    if (!opts.length) return;
+    const tight = opts.reduce((a, b) => (b.room < a.room ? b : a));
+    if (!(v.atRisk > tight.room)) return;
+    if (tight.kind === "floor")
+      rows.push(`<b>${esc(v.brand)}: open stop risk ${fmtUsd(v.atRisk)}</b> is past the ${fmtUsd(tight.room)} room to your loss floor. A full stop-out would breach it.`);
+    else
+      rows.push(`<b>${esc(v.brand)}: open stop risk ${fmtUsd(v.atRisk)}</b> is past the venue's ${fmtUsd(tight.room)} loss room. A full stop-out would end the account.`);
   });
   if (!rows.length) return "";
   const warn = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l9 16H3z"/><path d="M12 9v4M12 16h.01"/></svg>`;

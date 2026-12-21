@@ -270,6 +270,64 @@ def test_no_breach_means_no_alert(page, d, tmp_path):
     assert 'class="d3-breaches"' not in html
 
 
+def test_a_testnet_venue_with_a_floor_still_fires_the_breach_alert(page, d, tmp_path):
+    """Safety regression: the breach alert must fire for ANY connected venue whose open stop risk
+    exceeds its room, including a demo/testnet one that has a floor set (it used to be filtered out as
+    'paper', so a floor set on it was silently unenforced in the alert). Same floor/positions as the
+    base fixture, just testnet: still $6.60 of risk against $3.60 of room."""
+    p = copy.deepcopy(page)
+    c = p["trading"]["connections"][0]
+    c["kind"], c["exchange"], c["testnet"] = "ccxt", "binanceusdm", True   # a paper/testnet venue now
+    html = render(p, d, tmp_path)["live"]
+    assert 'class="d3-breaches"' in html and 'role="alert"' in html
+    assert "open stop risk" in html and "$6.60" in html and "$3.60" in html
+    assert "room to your loss floor" in html                     # the user's own floor is the source
+
+
+def test_the_breach_names_the_venue_loss_room_when_it_is_the_tighter_floor(page, d, tmp_path):
+    """Both floor sources: when the venue's own loss room ($1.50) is tighter than the room to the
+    user's floor ($3.60), the alert fires against the venue's limit and says so."""
+    p = copy.deepcopy(page)
+    p["trading"]["live_accounts"] = {"fortell-eval": {"balance": 98.10, "loss_room": 1.50, "as_of": NOW, "error": None}}
+    html = render(p, d, tmp_path)["live"]
+    assert 'class="d3-breaches"' in html
+    assert "venue's $1.50 loss room" in html and "end the account" in html
+    assert "room to your loss floor" not in html                 # the tighter (venue) source wins
+
+
+def test_two_venues_only_the_one_over_its_room_alerts(page, d, tmp_path):
+    """Per venue, never summed: a second, well-funded venue with no open risk adds no alert; only the
+    venue actually over its room produces a row."""
+    p = copy.deepcopy(page)
+    p["trading"]["connections"].append({"name": "safe-venue", "kind": "ccxt", "exchange": "binanceusdm",
+        "baseline_equity": 10000, "capital_usd": 10000, "testnet": False})
+    html = render(p, d, tmp_path)["live"]
+    assert html.count('class="d3-breach"') == 1                  # only the over-its-room venue
+    assert "safe-venue" not in html[html.index('class="d3-breaches"'):html.index("</div>", html.index('class="d3-breaches"'))] if 'class="d3-breaches"' in html else True
+
+
+def test_daily_loss_over_the_cap_still_alerts(page, d, tmp_path):
+    """Step 1 global alerts still fire on head: today's realised loss over the daily cap is an alert."""
+    dd = copy.deepcopy(d)
+    dd["scores"] = {**dd.get("scores", {}), "today_closed": [{"pnl": -5.0}]}   # > max_daily_loss_usd 3.0
+    html = render(page, dd, tmp_path)["live"]
+    assert 'class="d3-breaches"' in html
+    assert "Daily loss" in html and "$5" in html and "over" in html
+
+
+def test_the_loss_floor_stat_matches_the_room_not_none(page, d, tmp_path):
+    """The LOSS FLOOR figure on the account card must not read 'none' when a floor is exactly what
+    produces the room. baseline 100, floor 5.5 -> loss floor $95 (shown with the $3.60 room)."""
+    html = render(page, d, tmp_path)["live"]
+    i = html.index('class="d3-eq"')
+    eq = html[i:html.index("</section>", i)]
+    assert ">loss floor</span>" in eq
+    import re as _re
+    m = _re.search(r'loss floor</span><span class="rk2-v[^"]*">([^<]+)</span>', eq)
+    assert m and m.group(1).strip() not in ("none", "n/a"), f"loss floor reads {m and m.group(1)!r}"
+    assert "$95" in m.group(1)                                   # baseline 100 - floor 5.5, rounded
+
+
 def test_option_c_renders_its_core_sections(page, d, tmp_path):
     html = render(page, d, tmp_path)["live"]
     for marker in ('id="deskv3"', "d3-hero", "d3-eq", "d3-pipe", "d3-stagecard", "d3-act", "d3-claude", "d3-lim"):
@@ -398,6 +456,17 @@ def test_agents_roster_lists_only_agents_that_acted(page, d, tmp_path):
     assert ">Last seen<" in html and ">Actions<" in html          # the kept compact fields
     # legacy source "claude" (and a missing source) still reads as Claude Code
     assert out["brandClaude"] == "Claude Code" and out["brandClaudeCode"] == "Claude Code"
+
+
+def test_agents_log_distinguishes_no_actions_from_a_filter_miss(page, d, tmp_path):
+    """With nothing logged and no filter, the Actions list says there are no actions yet, not that
+    nothing matches a filter; a real filter miss keeps the 'No matching actions' wording."""
+    pg = json.loads(json.dumps(page)); pg["trading"]["journal"] = []
+    empty = render(pg, d, tmp_path)["claudepage"]
+    assert "No agent actions yet" in empty and "No matching actions" not in empty
+    # the filter-miss wording is still there for when the log has entries that a filter hides
+    src = (STATIC / "desk-v3.js").read_text()
+    assert "No matching actions" in src and "all.length === 0" in src
 
 
 def test_agents_roster_empty_state_carries_a_connect_link(page, d, tmp_path):
