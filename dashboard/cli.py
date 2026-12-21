@@ -7,8 +7,8 @@ from pathlib import Path
 from typing import List, Optional
 
 from . import (__version__, backtest, dashboard, data, deployments, exits, floor_odds,
-               library, markets, paper, random_entry, review, risk, share, spec, state, trader,
-               variants)
+               library, markets, paper, pooled, random_entry, review, risk, share, spec, state,
+               trader, universes, variants)
 
 
 def _print(obj) -> None:
@@ -45,6 +45,11 @@ def cmd_list(args) -> None:
     if getattr(args, "sources", False):
         _print({"sources": data.sources() + ["csv:<path>", "-"],
                 "default": state.load_config()["data"]["source"]})
+        return
+    if getattr(args, "universes", False):
+        _print({"universes": universes.summary(), "yours_go_in": str(universes.user_dir()),
+                "note": "Each list is today's members, so a backtest over it carries "
+                        "survivorship bias."})
         return
     rows = []
     for name, folder in spec.discover().items():
@@ -164,9 +169,15 @@ def _exits(args, s: spec.Strategy, cfg: dict) -> dict:
     return rules
 
 
-def _trial_inputs(args, s):
+def _trial_inputs(args, s, pooled_symbols: Optional[List[str]] = None):
     """Inputs for the Deflated Sharpe Ratio: how many ideas were tried, and the spread of
     their Sharpes.
+
+    For a pooled run (``pooled_symbols`` given), every distinct list of markets already tried
+    for this strategy is one more try, so the default count adds them (this list included,
+    minus one). The Sharpe spread is read from pooled runs only, and a single-market run
+    reads it from single-market runs only: a pooled curve is smoother than one market's, and
+    mixing the two would distort both.
 
     Each idea is a strategy, so the default trial count is the number of distinct strategies
     with a recorded backtest, counting the one about to run. ``--trials N`` overrides it. The
@@ -185,8 +196,16 @@ def _trial_inputs(args, s):
         recorded.add(s.name)  # the run about to happen is itself a try
         trials = len(recorded)
         trials_source = "distinct strategies with a recorded backtest"
+        if pooled_symbols is not None:
+            lists = {tuple(sorted(r.get("symbols") or [])) for r in runs
+                     if r.get("strategy") == s.name and r.get("pooled")}
+            lists.add(tuple(sorted(pooled_symbols)))
+            trials += len(lists) - 1
+            trials_source += ", plus each other list of markets tried for this strategy"
     sharpes = []
     for r in runs:
+        if bool(r.get("pooled")) != (pooled_symbols is not None):
+            continue
         sh = (r.get("metrics") or {}).get("sharpe")
         tf = r.get("timeframe")
         if sh is None or not tf:
@@ -201,14 +220,83 @@ def _trial_inputs(args, s):
     if len(sharpes) >= 2:
         mean = sum(sharpes) / len(sharpes)
         trial_variance = sum((x - mean) ** 2 for x in sharpes) / (len(sharpes) - 1)
-        variance_source = f"{len(sharpes)} recorded backtest Sharpes"
+        variance_source = f"{len(sharpes)} recorded {'pooled ' if pooled_symbols is not None else ''}backtest Sharpes"
     return trials, trial_variance, trials_source, variance_source
+
+
+def _pooled_requested(args) -> bool:
+    return bool(getattr(args, "symbols", None) or getattr(args, "universe", None)
+                or getattr(args, "all_markets", False))
+
+
+def _pooled_list(args, s: spec.Strategy):
+    """The markets a pooled run covers, and the named list they came from (or None)."""
+    given = [x for x in ("symbols", "universe", "all_markets") if getattr(args, x, None)]
+    if len(given) > 1:
+        raise SystemExit("Pick one of --symbols, --universe or --all-markets.")
+    if args.symbol:
+        raise SystemExit("--symbol runs one market; --symbols, --universe and --all-markets run "
+                         "a list. Pick one.")
+    for flag, on in (("--holdout", args.holdout), ("--random-entry", args.random_entry)):
+        if on:
+            raise SystemExit(f"{flag} is not yet for pooled runs. Run it on one market with --symbol.")
+    if args.universe:
+        u = universes.get(args.universe)
+        return u["symbols"], u
+    if args.all_markets:
+        syms = [m.upper() for m in s.markets]
+        if len(syms) < 2:
+            raise SystemExit(f"{s.name} lists only {len(syms)} market under markets:, and a pooled "
+                             f"run needs at least two. Pass them with --symbols A,B,C.")
+        return syms, None
+    syms = [x.strip().upper() for x in args.symbols.split(",") if x.strip()]
+    if len(set(syms)) != len(syms):
+        raise SystemExit("--symbols lists a market twice.")
+    return syms, None
+
+
+def _backtest_pooled(args, s: spec.Strategy, cfg: dict, source: str) -> None:
+    """One single-market rule over a list of markets, judged on the pooled result."""
+    wanted, ulist = _pooled_list(args, s)
+    if source.startswith("csv:") and "{symbol}" not in source:
+        raise SystemExit("A pooled run reads one file per market: put {symbol} in the path, "
+                         "e.g. csv:data/{symbol}.csv")
+    candles, skipped = data.load_many(source, wanted, s.timeframe, args.bars)
+    trials, trial_variance, trials_source, variance_source = _trial_inputs(args, s, list(candles))
+    res = pooled.run_pooled(
+        s, candles, params=_params(args.param), fee_bps=args.fee_bps,
+        slippage_bps=args.slippage_bps, exits=_exits(args, s, cfg), funding_bps=args.funding_bps,
+        trials=trials, trial_variance=trial_variance, oos_gap_bars=args.oos_gap,
+        wf_blocks=0 if args.no_walk_forward else args.wf_blocks, wf_min_gap_bars=args.wf_min_gap,
+        max_open_positions=cfg["limits"].get("max_open_positions"),
+        universe=ulist["name"] if ulist else None, skipped=skipped)
+    pooled_says = res.pop("says")
+    if ulist:
+        res["pooled"]["note"] = ulist.get("note")
+        pooled_says.append(f"The {ulist['name']} list is today's members, so this backtest "
+                           f"carries survivorship bias.")
+        hint = ulist.get("source_hint")
+        if hint and source.split(":", 1)[0] != hint:
+            res.setdefault("warnings", []).append(
+                f"The {ulist['name']} list is meant for {hint} data; this run used {source}.")
+            pooled_says.append(res["warnings"][-1])
+    _finish_backtest(args, s, res, cfg, source, trials_source, variance_source,
+                     extra_says=pooled_says,
+                     record_extra={"pooled": {
+                         "sizing": "equal_capital", "universe": res["pooled"]["universe"],
+                         "skipped": res["pooled"]["skipped"], "per_symbol": res["per_symbol"],
+                         "breadth": res["breadth"], "n_eff": res["n_eff"]["n_eff"]}})
 
 
 def cmd_backtest(args) -> None:
     s = spec.get(args.name)
     cfg = state.load_config()
     source = _source(args, s, cfg)
+    if not s.is_universe and _pooled_requested(args):
+        return _backtest_pooled(args, s, cfg, source)
+    if s.is_universe and (getattr(args, "universe", None) or getattr(args, "all_markets", False)):
+        raise SystemExit(f"{s.name} ranks markets against each other; give it its markets with "
+                         f"--symbols A,B,C. --universe and --all-markets are for single-market rules.")
     trials, trial_variance, trials_source, variance_source = _trial_inputs(args, s)
     if s.is_universe:
         symbols = _universe_symbols(args, s)
@@ -231,20 +319,32 @@ def cmd_backtest(args) -> None:
                            wf_blocks=0 if args.no_walk_forward else args.wf_blocks,
                            wf_min_gap_bars=args.wf_min_gap)
         res["symbol"] = symbol
+    random_entry_fn = None
+    # Report-only: the random-entry baseline never touches the verdict or the pass rules.
+    if getattr(args, "random_entry", None) and not s.is_universe:
+        def random_entry_fn(res):
+            return random_entry.baseline(
+                res.get("trades") or [], candles, s.risk, s.timeframe,
+                fee_bps=args.fee_bps, slippage_bps=args.slippage_bps,
+                runs=args.random_entry, seed=args.random_entry_seed,
+                real_return_pct=res["all"].get("return_pct"),
+                real_profit_factor=res["all"].get("profit_factor"))
+    _finish_backtest(args, s, res, cfg, source, trials_source, variance_source,
+                     random_entry_fn=random_entry_fn)
+
+
+def _finish_backtest(args, s, res, cfg, source, trials_source, variance_source,
+                     random_entry_fn=None, extra_says=(), record_extra=None) -> None:
+    """Verdict, sentences, the run record and the printout: the same for every kind of run."""
     if res.get("deflated"):
         res["deflated"]["trials_source"] = trials_source
         res["deflated"]["variance_source"] = variance_source
     res["data_source"] = source
     cfg_rules = cfg["rules"]
     res.update(backtest.verdict(res["all"], cfg_rules))
-    # Report-only: the random-entry baseline never touches the verdict or the pass rules.
-    if getattr(args, "random_entry", None) and not s.is_universe:
-        res["random_entry"] = random_entry.baseline(
-            res.get("trades") or [], candles, s.risk, s.timeframe,
-            fee_bps=args.fee_bps, slippage_bps=args.slippage_bps,
-            runs=args.random_entry, seed=args.random_entry_seed,
-            real_return_pct=res["all"].get("return_pct"),
-            real_profit_factor=res["all"].get("profit_factor"))
+    if random_entry_fn is not None:
+        res["random_entry"] = random_entry_fn(res)
+    res["says"].extend(extra_says)
     note = backtest.funding_note(res)
     if note:
         res["says"].append(note)
@@ -274,6 +374,7 @@ def cmd_backtest(args) -> None:
             rules=dict(cfg_rules), data_source=source, exits=res.get("exits"),
             walk_forward=res.get("walk_forward"),
             changed_from_previous=list(args.changed or []),
+            **(record_extra or {}),
         )
         res["run"] = run["n"]
     # How many distinct variants (params + code version + market/timeframe) have been tried,
@@ -462,6 +563,8 @@ def _to_clipboard(text: str) -> bool:
 
 def cmd_signal(args) -> None:
     s = spec.get(args.name)
+    if s.is_universe:
+        raise SystemExit(deployments.universe_refusal(s.name))
     candles = _candles(args, s, state.load_config(), s.lookback)
     sig = s.generate(candles[-s.lookback:], args.position, _params(args.param))
     _print({"strategy": s.name, "symbol": args.symbol.upper(), "bar_ts": candles[-1]["ts"],
@@ -679,6 +782,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--force", action="store_true")
     sp = add("list", cmd_list, "list strategies")
     sp.add_argument("--sources", action="store_true", help="list candle sources instead")
+    sp.add_argument("--universes", action="store_true",
+                    help="list the named lists of markets for a pooled backtest instead")
     sp = add("show", cmd_show, "show one strategy")
     sp.add_argument("name")
     sp = add("validate", cmd_validate, "validate strategy folders")
@@ -687,7 +792,13 @@ def build_parser() -> argparse.ArgumentParser:
     sp = add("backtest", cmd_backtest, "backtest a strategy")
     sp.add_argument("name")
     sp.add_argument("--symbol")
-    sp.add_argument("--symbols", help="for a strategy that ranks symbols against each other: A,B,C")
+    sp.add_argument("--symbols",
+                    help="A,B,C: test a single-market rule on each market and judge the pooled "
+                         "result; for a strategy that ranks markets against each other, its markets")
+    sp.add_argument("--universe", metavar="LIST",
+                    help="a pooled run over a named list of markets (see `list --universes`)")
+    sp.add_argument("--all-markets", action="store_true",
+                    help="a pooled run over every market in the strategy's markets:")
     sp.add_argument("--bars", type=int, default=3000)
     sp.add_argument("--data", help="a source name (see `opentradingagents list --sources`), csv:<path> or -")
     sp.add_argument("--param", action="append", help="override a param, e.g. --param fast=12")
