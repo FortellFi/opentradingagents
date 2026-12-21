@@ -89,6 +89,10 @@ export function paintClock(){
   });
   const ws = S.data && S.data.ws, conn = $("#conn");
   const streams = (ws && ws.streams) || [], polled = (ws && ws.polled) || [];
+  // the kill switch is a persistent state of the whole desk: while it is on, the status pill must
+  // not read a plain green "Live", so it says "Trading stopped" in its own (down) colour until the
+  // user resumes. The market feed can still be live underneath; the banner carries the resume action.
+  const killed = !!(S.data && S.data.trading && S.data.trading.kill_switch);
   let s = "live", txt = "Live";
   if (!S.sse){ s = "wait"; txt = S.data ? "Reconnecting…" : "Connecting…"; }
   else if (polled.length && ws.polled_ok === false){ s = "wait"; txt = "Market feed retrying…"; }
@@ -97,6 +101,7 @@ export function paintClock(){
   // fault when nothing needs a stream: it is Live. "polled" lives in the hover, not the pill.
   else if (!streams.length && polled.length){ s = "live"; txt = "Live"; }
   else if (ws && ws.connected === false && streams.length){ s = "wait"; txt = "Market feed reconnecting…"; }
+  if (killed){ s = "stopped"; txt = "Trading stopped"; }
   const polledLive = s === "live" && !streams.length && polled.length;
   if (conn.dataset.s !== s) conn.dataset.s = s;
   if ($("#conn-text").textContent !== txt) $("#conn-text").textContent = txt;
@@ -105,7 +110,8 @@ export function paintClock(){
   paintExpiry();
   const watching = [...((ws && ws.streams) || []), ...((ws && ws.polled) || [])];
   const polledNote = polledLive ? "\nPolled source: prices by polling, no live socket needed." : "";
-  conn.title = (watching.length
+  conn.title = (killed ? "Trading is stopped: the kill switch is on. No orders are placed until you resume.\n" : "")
+    + (watching.length
     ? `Live prices from ${((ws && ws.sources) || ["the market"]).join(", ")}: ${watching.join(", ")}`
     : "Live prices start when you activate a strategy.") + polledNote;
   paintSideState(s, txt, watching.length);
@@ -197,7 +203,7 @@ export function paintSideState(s, txt, watching){
   const bs = $("#brandStat");
   if (bs){
     const upd = S.lastMsg ? fmtClock(S.lastMsg, true) : "";
-    const html = `<i class="nv-dot${s === "live" ? " nv-live" : ""}"></i><span>${esc(txt)}${upd ? " · " + esc(upd) : ""}</span>`;
+    const html = `<i class="nv-dot${s === "live" ? " nv-live" : s === "stopped" ? " nv-stopped" : ""}"></i><span>${esc(txt)}${upd ? " · " + esc(upd) : ""}</span>`;
     if (bs._h !== html){ bs.innerHTML = html; bs._h = html; }
   }
 }

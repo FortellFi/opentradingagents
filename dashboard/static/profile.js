@@ -92,6 +92,14 @@ export function paintProfile(force){
           <p class="help">${esc(q.why)}</p>
           ${profControl(q, answer)}</div>`;
       }).join("")}</div>
+      <div class="dcard"><div class="profq">
+        <div class="qh"><h3>Appearance</h3></div>
+        <p class="help">Dark is the design; light is here for anyone who prefers it, and is
+          remembered on this computer.</p>
+        <button class="opt" data-themetoggle style="max-width:260px">
+          <b>${document.documentElement.getAttribute("data-theme") === "light" ? "Switch to dark" : "Switch to light"}</b>
+          <small>Theme is currently ${document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark"}</small></button>
+      </div></div>
       <p class="dnote">Nothing here is sent anywhere. It lives on this computer, next to your
         strategies, and only your agent running on this machine can read it.</p>`;
   }
@@ -126,9 +134,14 @@ document.addEventListener("change", e => {
   try { t = localStorage.getItem(KEY); } catch (e){ /* private window */ }
   if (t) document.documentElement.setAttribute("data-theme", t);
   document.addEventListener("click", e => {
-    if (!e.target.closest("#themeBtn")) return;
+    // the top-bar button (#themeBtn, hidden on phones) and the Profile-page control both toggle;
+    // the Profile one is why the theme stays reachable at every width once the top bar gives its
+    // slot to the kill switch
+    if (!e.target.closest("#themeBtn") && !e.target.closest("[data-themetoggle]")) return;
     const now = document.documentElement.getAttribute("data-theme") === "light" ? "dark" : "light";
     document.documentElement.setAttribute("data-theme", now);
     try { localStorage.setItem(KEY, now); } catch (e2){ /* not remembered */ }
+    const prof = document.getElementById("profile");
+    if (prof && !prof.hidden) paintProfile(true);   // refresh the control's label
   });
 })();
