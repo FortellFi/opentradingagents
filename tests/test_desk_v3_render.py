@@ -107,6 +107,7 @@ try { DV.posTab = "open"; out.posopen = positionsPage(); } catch (e){ out.posope
 try { DV.posTab = "past"; out.pospast = positionsPage(); } catch (e){ out.pospast = "THREW: " + e.message; }
 DV.posTab = "open"; DV.gv = _single;
 try { out.agents = agentRoster(); } catch (e){ out.agents = "THREW: " + e.message; }
+try { out.claudepage = claudePage(); } catch (e){ out.claudepage = "THREW: " + e.message; }
 try { out.dottip = dotTipHTML({n: 5, net: 12.5, t: Date.now(), est: true, mem: [{s: "AAA", d: "long", p: 5, g: "Target", e: false}, {s: "BBB", d: "short", p: 4, g: "Stop", e: true}, {s: "CCC", d: "long", p: 3.5, g: "Signal", e: false}]}); } catch (e){ out.dottip = "THREW: " + e.message; }
 out.brandClaude = agentBrand("claude").name;
 out.brandClaudeCode = agentBrand("claude-code").name;
@@ -388,9 +389,25 @@ def test_agents_roster_is_generic_and_maps_legacy_claude(page, d, tmp_path):
     assert "Not available yet" in html                            # GrokBot card
     assert "Any agent that can run this desk's commands" in html
     assert "coding agent" not in html.lower() and "local agent" not in html.lower()
-    assert "not reported" in html and "Set OPENTRADINGAGENTS_MODEL to show it" in html
+    # the Model row is cut (it was empty in every row); the roster keeps Last seen and Actions
+    assert ">Model<" not in html and "Set OPENTRADINGAGENTS_MODEL to show it" not in html
+    assert ">Last seen<" in html and ">Actions<" in html
     # legacy source "claude" (and a missing source) reads as Claude Code
     assert out["brandClaude"] == "Claude Code" and out["brandClaudeCode"] == "Claude Code"
+
+
+def test_agents_page_has_two_chips_a_true_title_and_pins_risk_changes(page, d, tmp_path):
+    """Review step 4 (Agents page): two filter chips only (Everything / Risk changes), a title that is
+    true (CLI changes, not dashboard changes), the lifetime action count no longer repeated at the top,
+    and the per-row MODEL field cut."""
+    html = render(page, d, tmp_path)["claudepage"]
+    assert 'data-cpfilter="all"' in html and 'data-cpfilter="risk"' in html   # two chips
+    assert ">Everything<" in html and ">Risk changes<" in html
+    for gone in ('data-cpfilter="build"', 'data-cpfilter="trade settings"', 'data-cpfilter="paper"'):
+        assert gone not in html                                   # the eight per-type chips are gone
+    assert "at the command line" in html and "not listed here" in html   # the title is true
+    assert 'class="ap-top ap-metaonly"' not in html              # the repeated "N actions" line is gone
+    assert 'class="ap-controls quiet"' in html                   # search + When demoted
 
 
 def test_merged_dot_tooltip_is_structured(page, d, tmp_path):
