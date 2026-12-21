@@ -134,6 +134,8 @@ specific candles. `opentradingagents list --sources` shows what is available:
 - `hyperliquid` - Hyperliquid perps; no key; the last 5000 candles of a timeframe; polled live
 - `tradexyz` - trade.xyz on Hyperliquid: US stocks, indices, commodities and FX (`AAPL`,
   `XYZ100`, `GOLD`); no key; the last 5000 candles; polled live
+- `yahoo` - long daily (`1d` only) history for US stocks, ETFs, commodities (`GOLD`, `OIL`)
+  and FX, going back years; no key; for backtests and paper, not a trading venue
 - `csv:<path>` - a file the user has
 - a name the user wrote themselves in `~/.opentradingagents/data/<name>.py`
 
@@ -195,6 +197,36 @@ enough. The default trial count is the distinct strategies already backtested; p
 N` if you tried more than the tool can see. Quote the plain sentence it adds to `says`, for
 example "after 18 ideas tried, the chance this edge is real is about 62%". The verdict does
 not change unless the user sets `deflated_sharpe_min` in their rules.
+
+### One market or many?
+
+- **Crypto on 4h or faster** usually has enough bars on one market. Keep it single-market.
+- **Daily stocks, ETFs and commodities**: one market often gives fewer than the user's
+  `trades_min` trades, so the verdict cannot tell the idea from luck. Run the same rule over
+  a list and judge the pooled result:
+
+  ```
+  opentradingagents list --universes                                          # the named lists
+  opentradingagents backtest my-strategy --universe us-sector-etfs --data yahoo --fee-bps 3.5 --slippage-bps 2
+  opentradingagents backtest my-strategy --symbols SPY,QQQ,IWM --data yahoo  # your own list
+  opentradingagents backtest my-strategy --all-markets                       # its markets:
+  ```
+
+  Each market gets an equal share of the capital and its own copy of the rule; trades and
+  equity are pooled and the verdict reads the pooled numbers.
+- **Pick the list before you see results, and never drop losing markets from it
+  afterwards.** Removing the markets that lost is choosing the answer; it shows up as a new
+  try in the trial count, and it should.
+- **Quote `breadth`, `concentration` and `n_eff` with the result**: how many markets made
+  money, whether one market made most of the profit, and how many independent markets the
+  list really is ("20 ETFs act like about 4 markets"). A pooled pass that came from one
+  market, or from markets that all move together, is weaker than its trade count suggests.
+- Built-in lists are today's members, so they carry survivorship bias. Say so.
+- `--holdout` and `--random-entry` do not work on pooled runs yet.
+- An idea that **compares markets** (buy the strongest, rotate monthly) is a different kind
+  of strategy: it ranks markets against each other with the `universe:` block and
+  `generate_universe`, and `--symbols` gives it its markets. A pooled run never compares
+  markets; it runs one rule on each market on its own.
 
 **When you run a loop of ideas, keep a held-out final slice.** Pass `--holdout 20` so the last
 20% of bars is carved off and never touched while you iterate; the usual in/out-of-sample

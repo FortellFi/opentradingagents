@@ -91,6 +91,16 @@ is also:
   commodity names (`GOLD`, `OIL`, `SILVER`), six-letter FX pairs (`EURUSD`, `USDJPY`), or
   Yahoo's own notation (`^GSPC`, `GC=F`). It is daily only; other timeframes are refused.
 
+On daily candles one market rarely gives enough trades to judge an idea, so a backtest can
+run the same single-market rule over a list of markets and judge the pooled result:
+`opentradingagents backtest <name> --universe us-sector-etfs --data yahoo` (or `--symbols
+SPY,QQQ,IWM`, or `--all-markets` for the strategy's own `markets:`). Each market gets an equal
+share of the capital; the report adds each market's own row, how many made money, whether one
+market carried the result, and how many independent markets the list really is.
+`opentradingagents list --universes` shows the built-in lists (US sector ETFs, US asset-class
+ETFs, commodities, crypto majors); your own go in `~/.opentradingagents/universes/`. The
+built-in lists are today's members, so backtests over them carry survivorship bias.
+
 All of this price data is **for research and backtesting only**. It is downloaded on demand
 and **cached locally** under `~/.opentradingagents/cache`, and is **never stored in this
 repository**, so nothing you backtest adds data files to the install. Yahoo's data is

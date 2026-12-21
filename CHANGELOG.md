@@ -11,6 +11,22 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 ## [Unreleased]
 
 ### Added
+- Pooled backtests: `backtest <name> --symbols A,B,C`, `--universe <list>` or `--all-markets`
+  on a single-market strategy runs the same rule on every market with equal capital
+  (`dashboard/pooled.py`). Curves are summed on a union calendar (daily bars bucketed to the
+  UTC date, so session-open and midnight stamps line up; a market is held as cash before its
+  first bar and after its last), trades are pooled, and the verdict, one common out-of-sample
+  split, walk-forward and deflated Sharpe read the pooled result. The report adds
+  `per_symbol`, `breadth`, `concentration`, `concurrency`, `n_eff` and an equal-weight
+  buy-and-hold. One run is recorded per list, and each further list tried for a strategy
+  adds a trial. `--holdout` and `--random-entry` are refused for pooled runs for now.
+- Named lists of markets in `dashboard/universes/` (`us-sector-etfs`, `us-asset-class-etfs`,
+  `commodities`, `crypto-majors`), overridable in `~/.opentradingagents/universes/`, and
+  `list --universes`. Each notes that it is today's members, so backtests carry survivorship
+  bias.
+- `data.load_many` fetches a list of markets one at a time, skipping and listing a market
+  that fails or is too short and stopping at once on a rate limit. `csv:<path>` accepts a
+  `{symbol}` placeholder. The Yahoo provider and Binance klines are paced by token buckets.
 - `opentradingagents review`: an honest review of your own trading journal over a window
   (default last 7 days; `--days N`, `--since YYYY-MM-DD`, `--connection`, `--strategy`). It
   reads only the desk's own recorded files and never calls a venue, fetches a price, or
@@ -39,6 +55,10 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   schedule is read-only, so it is allowed from the CLI.
 
 ### Changed
+- `backtest --symbols` on a single-market strategy used to be ignored silently; it now runs
+  a pooled test. Strategies that rank markets against each other keep their `--symbols`.
+- Paper, live and `signal` refuse a strategy that ranks markets against each other with a
+  plain sentence, instead of failing with a confusing error.
 - `opentradingagents limits --set` can now only hold a hard limit the same or make it
   stricter: a smaller money or count cap, a shorter allow-list of symbols, or a lower
   total-loss floor. A change that loosens a limit, or that sets the floor for the first
