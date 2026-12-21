@@ -71,19 +71,14 @@ function hero(it){
   bits.push(`<span class="dtag">${esc(it.timeframe || "")} candles</span>`);
   if (it.source) bits.push(`<span class="dtag${it.data_pinned ? " warn" : ""}" ${it.data_pinned
     ? `title="The author pinned this price source in strategy.md with data:, so every market reads it."` : ""}>prices from ${esc(it.source)}${it.data_pinned ? " · pinned" : ""}</span>`);
-  const tiles = [
-    it.markets && it.markets.length ? statTile("Markets", it.markets.join(", ")) : "",
-    statTile("Timeframe", it.timeframe),
-    it.universe && it.universe !== "single" ? statTile("Universe", it.universe) : "",
-    isNum(it.runs_count) && it.runs_count ? statTile("Backtests saved", String(it.runs_count)) : "",
-  ].join("");
-  return `<section class="dcard lhero">
-    ${illo(it)}
+  // the generic schematic illustration and the stat tiles (Markets / Timeframe / Universe / Backtests
+  // saved) are cut: the schematic was a drawing of the idea, not this strategy's data, and the tiles
+  // repeated the timeframe and markets that already sit in the chips above and in "For agents".
+  return `<section class="dcard lhero nomedia">
     <div class="lherobody">
       <div class="lherotop">${bits.join("")}</div>
       <h1>${esc(it.name)}</h1>
       ${it.description ? `<p class="llead">${esc(it.description)}</p>` : ""}
-      ${tiles ? `<div class="statrow">${tiles}</div>` : ""}
       ${it.built ? "" : `<p class="dnote">An idea with no signal.py yet - ask your agent to write it.</p>`}
     </div></section>`;
 }
@@ -102,12 +97,11 @@ function whereItRuns(it){
   const markets = [...new Set([...(it.markets || []), ...deps.map(d => d.symbol)])];
   if (!markets.length) return "";
   const rows = markets.map(sym => marketRow(it.name, sym, deps.find(d => d.symbol === sym), paper)).join("");
+  // the footer legend is cut: each row already reads plainly (market, its paper track, the exchanges it
+  // trades on), so a paragraph re-explaining the layout was noise.
   return `<section class="dcard"><div class="dhead"><h2>Where it runs</h2>
       <span class="dnote">paper and live, per market</span></div>
-    <div class="wrun">${rows}</div>
-    <div class="dbody" style="border-top:1px solid var(--line)"><p class="dnote">A market it is
-      watched on shows its paper track and, under it, every exchange it trades on. Each line
-      opens the step it lives on.</p></div></section>`;
+    <div class="wrun">${rows}</div></section>`;
 }
 function marketRow(name, sym, dep, paper){
   const track = paper.find(t => t.strategy === name && t.symbol === sym);
@@ -168,31 +162,12 @@ function backtestCard(it){
         href="#desk/1/bt/${encodeURIComponent(it.name)}/${run.n}">See the full backtest →</a></p></div>`
     : `<div class="dempty">No backtest saved in the dashboard yet.<br>
         <span class="dnote">Ask your agent to backtest it, and its numbers appear here with a link to the run.</span></div>`;
-  const bj = it.backtest_json;
-  let kept = "";
-  if (bj && bj.metrics){
-    const m = bj.metrics;
-    const made = isNum(m.net_pnl) ? fmtUsdS(m.net_pnl, 0)
-      : isNum(m.return_pct) ? fmtUsdS(PRACTICE_USD * m.return_pct / 100, 0) : DASH;
-    const costs = (isNum(bj.fee_bps) && (bj.fee_bps || bj.slippage_bps))
-      ? `fees ${bj.fee_bps} bps + slippage ${bj.slippage_bps || 0} bps` : "no fees or slippage recorded";
-    const tiles = [
-      statTile("Return", made),
-      isNum(m.sharpe) ? statTile("Steadiness", m.sharpe.toFixed(2)) : "",
-      isNum(m.max_drawdown_pct) ? statTile("Worst drop", pct1(m.max_drawdown_pct)) : "",
-      isNum(m.trades) ? statTile("Trades", String(m.trades)) : "",
-      isNum(m.profit_factor) ? statTile("Win / loss", m.profit_factor.toFixed(2) + "x") : "",
-    ].join("");
-    kept = `<div class="dbody" style="border-top:1px solid var(--line)">
-      <div class="eyebrow">A backtest.json kept in the strategy folder</div>
-      ${tiles ? `<div class="statrow">${tiles}</div>` : ""}
-      <p class="dnote" style="margin-top:10px">On ${esc((bj.symbols || []).filter(Boolean).join(", ") || "its markets")} ·
-        ${esc(bj.timeframe || it.timeframe || "")} · prices from ${esc(bj.data_source || it.source || "the pinned source")} · ${esc(costs)}.
-        This file is the author's own record, not a dashboard run.</p></div>`;
-  }
+  // the second "backtest.json kept in the folder" block is cut: it showed a second set of numbers that
+  // could silently disagree with the recorded dashboard run above. The dashboard run is the one source;
+  // the author's own file is still read by an agent and shown under "For agents".
   return `<section class="dcard"><div class="dhead"><h2>Backtest</h2>
       ${run ? `<span class="dtag ${run.verdict === "pass" ? "good" : "bad"}">${run.verdict === "pass" ? "passed" : "failed"}</span>` : ""}</div>
-    ${recorded}${kept}</section>`;
+    ${recorded}</section>`;
 }
 
 /* ── how it trades: glance cards from strategy.md's own sections, plus the settings ──
@@ -222,16 +197,13 @@ function howItTrades(it){
       ${take ? `<p class="ictake">${inline(esc(take))}</p>` : ""}
       ${chips.length ? `<div class="icchips">${chips.map(c => `<span class="icchip">${esc(c)}</span>`).join("")}</div>` : ""}</div>`;
   }).filter(Boolean);
-  const settingsChips = settingsAsChips(it);
-  if (settingsChips)
-    cards.push(`<div class="iccard"><div class="ichd">${sico("settings")}<h4>Settings</h4></div>
-      <p class="ictake">The numbers the rules use, as written in strategy.md.</p>
-      <div class="icchips">${settingsChips}</div></div>`);
+  // the Settings card is merged into "For agents" (which already lists the params and risk), so it is
+  // not repeated here. How it trades is collapsed into a <details> so the page opens on the facts
+  // (where it runs, its backtest) and the prose glance is one click away.
   if (!cards.length) return "";
-  return `<section class="dcard"><div class="dbody">
-    <div class="eyebrow">How it trades</div>
-    <div class="icgrid">${cards.join("")}</div>
-    <p class="dnote" style="margin-top:4px">Lifted from the strategy's own words in strategy.md.</p></div></section>`;
+  return `<details class="dcard agents"><summary><span class="eyebrow">How it trades</span>
+      <span class="dnote">A one-line glance per rule, lifted from the strategy's own words.</span></summary>
+    <div class="dbody"><div class="icgrid">${cards.join("")}</div></div></details>`;
 }
 function settingsAsChips(it){
   const chips = [];
@@ -269,11 +241,11 @@ function activityCard(it){
   if (!acts.length) return `<section class="dcard"><div class="dhead"><h2>Recent activity</h2></div>
     <div class="dempty">Nothing yet.<br><span class="dnote">When this strategy opens or closes a
     trade on an exchange, or an order is turned down, it shows here.</span></div></section>`;
-  const rows = acts.map(e => `<li class="ca-row">
+  const rows = acts.slice(0, 5).map(e => `<li class="ca-row">
     <span class="ca-when">${esc(ago((e.at || 0) * 1000))}</span>
     <span class="ca-what">${activityLine(e)}</span></li>`).join("");
   return `<section class="dcard"><div class="dhead"><h2>Recent activity</h2>
-      <span class="dnote">from the trade journal</span></div>
+      <span class="dnote">the last ${Math.min(acts.length, 5)} from the trade journal</span></div>
     <div class="dbody ca-body"><ul class="ca-list">${rows}</ul></div></section>`;
 }
 
@@ -298,9 +270,27 @@ function forAgents(it){
     </div></details>`;
 }
 
+// a real-money-on-auto warning above the fold: when any of this strategy's live lines is set to Auto on
+// a real-money account, orders go in without asking. The line says so and where the mode is changed.
+function realMoneyAutoBanner(it){
+  const cs = conns(), hits = [];
+  (it.deployments || []).forEach(d => (d.live || []).forEach(l => {
+    if ((l.approval || "") !== "auto") return;
+    const c = cs.find(x => x.name === l.venue), tag = c ? stakesTag(c) : null;
+    if (tag && tag.cls === "t-real") hits.push(c ? accountLabel(c) : l.venue);
+  }));
+  if (!hits.length) return "";
+  const where = [...new Set(hits)].join(", ");
+  return `<div class="guard" role="alert" style="border-color:var(--down)"><div>
+    <b>Trading real money on Auto.</b> This strategy places orders without asking on ${esc(where)}.
+    Change its mode on its <a class="link" href="#desk/3">live controls</a>, where Auto always asks you to confirm.
+    </div></div>`;
+}
 export function strategyHTML(it){
+  // the Back button is cut: the browser Back, and every strategy-name link, already navigate; a button
+  // that only does what Back does was clutter at the top of the page.
   return `<div class="ldetail det">
-    <div><button class="dbtn" data-stratback="1">← Back</button></div>
+    ${realMoneyAutoBanner(it)}
     ${hero(it)}
     ${whereItRuns(it)}
     ${backtestCard(it)}
