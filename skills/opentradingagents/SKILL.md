@@ -92,9 +92,8 @@ The six, in order:
 4. **How strict should Claude be before an idea moves to pretend money?** The four pass
    rules. Offer the shipped numbers and say what each one means in plain words.
 5. **How much are you willing to lose on a single trade?**
-6. **How much capital are you starting with - and if you lose how much in total, stop
-   everything?** Both, together: the second is the floor, and **trading cannot be switched
-   on until it is set.**
+6. **And if you lose how much in total, stop everything?** This is the floor, and **trading
+   cannot be switched on until it is set.**
 
 Keep it light. These are not a form - if they answer two of them in one sentence, take it
 and move on. Never ask question 4, 5 or 6 with a number of your own invention; offer the
@@ -108,7 +107,7 @@ $CLI profile --set experience=some
 $CLI profile --set trader_type=swing
 $CLI profile --set venues=binance,fortell
 $CLI profile --set rules=sharpe_min:1.2,trades_min:40
-$CLI profile --set risk_per_trade_usd=10 --set capital=500
+$CLI profile --set risk_per_trade_usd=10
 ```
 
 The floor (`max_total_loss_usd`, question 6) is set in the dashboard while connecting, which

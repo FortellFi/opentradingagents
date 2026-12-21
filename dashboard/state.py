@@ -388,11 +388,6 @@ ONBOARDING = (
      "writes": "config:limits.max_risk_per_trade_usd",
      "ask": "How much are you willing to lose on a single trade?",
      "why": "Claude will refuse to write strategies that risk more than this without asking."},
-    {"key": "capital", "step": 6, "from_chat": True, "kind": "money",
-     "writes": "config:account.starting_equity_usd",
-     "ask": "How much capital are you starting with?",
-     "why": "Used to size positions and to show returns in real money. Paper accounts start "
-            "with this amount too."},
     {"key": "max_total_loss_usd", "step": 6, "from_chat": False, "kind": "money",
      "writes": "config:limits.max_total_loss_usd",
      "ask": "And if you lose this much in total, stop everything?",

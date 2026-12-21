@@ -514,7 +514,7 @@ def test_the_profile_shows_the_same_six_questions_the_chat_asks(strat_home, tmp_
 def test_an_unanswered_question_is_marked_and_counted(strat_home, tmp_path):
     from dashboard import state
     html = render_profile(state.onboarding(), tmp_path)
-    assert "7 still unanswered" in html
+    assert "6 still unanswered" in html
     assert "not answered" in html
     assert "never re-asks something you have already told it" in html
 
@@ -528,7 +528,7 @@ def test_an_answer_given_in_the_chat_shows_up_here(strat_home, tmp_path):
     assert 'data-prof="experience" data-val="none" aria-pressed="true"' in html
     assert 'data-val="swing" aria-pressed="true"' in html
     assert "from your chat" in html          # pre-filled, shown for confirmation
-    assert "2 still unanswered" not in html  # five left, not two
+    assert "2 still unanswered" not in html  # four left, not two
 
 
 def test_the_money_questions_take_a_number(strat_home, tmp_path):
@@ -537,7 +537,6 @@ def test_the_money_questions_take_a_number(strat_home, tmp_path):
     html = render_profile(state.onboarding(), tmp_path)
     assert 'data-profmoney="max_total_loss_usd"' in html
     assert 'value="250"' in html      # JSON 250.0 is a JS number, so String() drops the .0
-    assert 'data-profmoney="capital"' in html
 
 
 def test_the_pass_rules_are_editable_here_too_and_point_at_the_desk(strat_home, tmp_path):
