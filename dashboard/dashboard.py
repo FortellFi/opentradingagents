@@ -85,7 +85,7 @@ def deactivate(strategy: str, symbol: str) -> Dict:
     return {"discarded": deployments.discard(strategy, symbol)}
 
 
-def set_trade_settings(strategy: str, symbol: str, connection: Optional[str], mode: str, source: str) -> Dict:
+def set_trade_settings(strategy: str, symbol: str, connection: Optional[str], mode: str, source: str, model: str = "") -> Dict:
     """Choose where and how a running strategy trades: the old spelling of promoting to
     live or switching it off.
 
@@ -122,7 +122,8 @@ def set_trade_settings(strategy: str, symbol: str, connection: Optional[str], mo
     t = (w or {}).get("trade") or {}
     conn = trader.Trader.__new__(trader.Trader).connections().get(t.get("connection")) or {}
     trader._journal("trade_settings", strategy=strategy, symbol=symbol, connection=t.get("connection"),
-                    mode=t.get("mode"), source=source, testnet=conn.get("testnet"))
+                    mode=t.get("mode"), source=source, testnet=conn.get("testnet"),
+                    **({"model": model} if model else {}))
     return {"ok": True, "strategy": strategy, "symbol": symbol, "connection": t.get("connection"),
             "mode": t.get("mode"), "trades": (w or {}).get("trades", []),
             "exchange": conn.get("exchange"), "real_money": (not conn.get("testnet")) if conn else None}
