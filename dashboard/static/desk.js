@@ -446,7 +446,9 @@ export function paintNav(){
   // strategy totals live in the Desk and Library page headers instead). Connections keeps only its
   // "connect" prompt when nothing is connected (that needs attention: nothing can trade); once a
   // venue is connected, the static connected-count earns no badge.
-  setNavCount("n-desk", open ? String(open) : "", open || live ? `${live} live · ${open} open` : "");
+  // the Desk badge counted open positions, not desk items, so it is gone; Positions already shows the
+  // open count, and the live/open figures stay as the nav item's hover title
+  setNavCount("n-desk", "", open || live ? `${live} live · ${open} open` : "");
   setNavCount("n-activity", unread ? String(unread) : "", unread ? `${unread} unread` : "");
   setNavCount("n-library", "", "");
   setNavCount("n-connections", connected ? "" : '<span class="nv-connect">connect</span>', connected ? `${connected} connected` : "none connected yet");
