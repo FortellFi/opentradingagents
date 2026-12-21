@@ -1342,7 +1342,7 @@ class _Handler(BaseHTTPRequestHandler):
                     if k == "notes":
                         state.set_profile(notes=v)
                     else:
-                        state.answer(k, v)
+                        state.answer(k, v, from_dashboard=True)
                 return self._json(200, state.onboarding())
             elif u.path == "/api/rules":
                 # Editing a rule re-decides every strategy that has a run on record, which
