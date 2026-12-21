@@ -1921,9 +1921,27 @@ export function claudeType(e){
   return "other";
 }
 export const claudeKey = e => `${e.at || 0}|${e.event || ""}|${e.event_kind || e.kind || ""}|${e.strategy || ""}|${e.symbol || ""}`;
-const CP_TYPES = ["all", "build", "backtest", "paper", "live", "trade settings", "limits", "kill"];
+// two filter chips only: "Everything", and "Risk changes" (the limit, live and kill actions that
+// change what can trade or how much it can lose). The old eight per-type chips were noise.
+const CP_CHIPS = [["all", "Everything"], ["risk", "Risk changes"]];
+const CP_RISK = new Set(["limits", "live", "kill"]);
 export function claudeActionItems(){
   return (tr().journal || []).filter(isClaudeAction).map(e => ({e, ts: (e.at || 0) * 1000, type: claudeType(e)}));
+}
+// collapse a bulk flip: several "Mode" changes to the same mode within five minutes become one row
+// ("Set 40 markets to AUTO"). Expects items newest-first.
+function cpCollapse(items){
+  const out = [], WIN = 5 * 60 * 1000;
+  for (const it of items){
+    const prev = out[out.length - 1];
+    if (it.type === "trade settings" && prev && prev.type === "trade settings"
+        && (prev.e.mode || "") === (it.e.mode || "") && Math.abs(prev.ts - it.ts) <= WIN){
+      prev.bulk = (prev.bulk || [prev.e.symbol]).concat(it.e.symbol);
+      continue;
+    }
+    out.push({...it});
+  }
+  return out;
 }
 function cpInWindow(ts){
   const w = DV.cp.when;
@@ -1934,7 +1952,7 @@ function cpInWindow(ts){
 }
 function cpMatch(it){
   if (!cpInWindow(it.ts)) return false;
-  if (DV.cp.type !== "all" && it.type !== DV.cp.type) return false;
+  if (DV.cp.type === "risk" && !CP_RISK.has(it.type)) return false;
   const q = (DV.cp.q || "").trim().toLowerCase();
   if (!q) return true;
   const e = it.e;
@@ -2013,9 +2031,6 @@ function agentRoster(){
   const card = a => {
     const n = a.events.length, connected = n > 0, soon = !!a.unavailable && !connected;
     const last = n ? Math.max(...a.events.map(e => (e.at || 0) * 1000)) : 0;
-    const withModel = a.events.filter(e => e.model).sort((x, y) => (y.at || 0) - (x.at || 0))[0];
-    const model = withModel ? withModel.model : "";
-    const modelTip = model ? "self-reported" : "Set OPENTRADINGAGENTS_MODEL to show it";
     const stWord = soon ? "Not available yet" : connected ? "Connected" : "Not connected";
     const stCls = soon ? "soon" : connected ? "on" : "off";
     const btn = soon ? "Why not yet" : connected ? "How it connects" : "Connect";
@@ -2025,7 +2040,6 @@ function agentRoster(){
         <span class="agent-st ${stCls}" title="${esc(stWord)}"><i class="agent-dot" aria-hidden="true"></i><span class="agent-stw">${esc(stWord)}</span></span></div>
       <div class="agent-ns">
         <div class="agent-n"><span>Last seen</span><b>${connected ? esc(ago(last)) : "not yet"}</b></div>
-        <div class="agent-n"><span>Model</span><b title="${esc(modelTip)}">${model ? esc(model) : "not reported"}</b></div>
         <div class="agent-n"><span>Actions</span><b>${n}</b></div></div>
       <button class="agent-conn" data-agentmodal="${esc(a.key)}">${btn}</button></div>`;
   };
@@ -2056,22 +2070,29 @@ function agentConnectModal(){
 }
 function claudePage(){
   const all = claudeActionItems().sort((a, b) => b.ts - a.ts);
-  const items = all.filter(cpMatch);
-  const counts = all.reduce((m, x) => { m[x.type] = (m[x.type] || 0) + 1; return m; }, {});
-  const chips = CP_TYPES.map(t => `<button class="d3-chip${DV.cp.type === t ? " on" : ""}" data-cpfilter="${esc(t)}" aria-pressed="${DV.cp.type === t}">${t === "all" ? "All" : esc(t)}${t !== "all" && counts[t] ? ` ${counts[t]}` : ""}</button>`).join("");
+  if (!["all", "risk"].includes(DV.cp.type)) DV.cp.type = "all";   // normalise an old per-type filter
+  const items = cpCollapse(all.filter(cpMatch));
+  const chips = CP_CHIPS.map(([k, l]) => `<button class="d3-chip${DV.cp.type === k ? " on" : ""}" data-cpfilter="${esc(k)}" aria-pressed="${DV.cp.type === k}">${esc(l)}</button>`).join("");
   const whenChips = [["all", "All"], ["today", "Today"], ["7d", "7d"], ["30d", "30d"]].map(([k, l]) => `<button class="d3-chip${DV.cp.when === k ? " on" : ""}" data-cpwhen="${k}" aria-pressed="${DV.cp.when === k}">${l}</button>`).join("");
+  // pin the recent limit and kill changes at the top: they matter most and are easy to lose in the
+  // timeline. Shown only on the "Everything" view (the Risk-changes view is already just these).
+  const risk = items.filter(x => x.type === "limits" || x.type === "kill").slice(0, 4);
+  const pinned = (DV.cp.type === "all" && risk.length)
+    ? `<div class="ap-pinned"><div class="ap-pinh">Pinned · risk changes</div>${risk.map(claudeRowHTML).join("")}</div>` : "";
   const days = []; let cur = null;
   items.forEach(x => { const key = new Date(x.ts).toDateString();
     if (!cur || cur.key !== key){ cur = {key, label: dayLabel(x.ts), items: []}; days.push(cur); } cur.items.push(x); });
   const body = days.length ? days.map(d => `<section class="ap-day"><div class="ap-dayh">${esc(d.label)}</div>${d.items.map(claudeRowHTML).join("")}</section>`).join("")
     : emptyState(EMPTY_ICONS.search, "No matching actions", "No agent actions match these filters.");
   return `<div class="ap-wrap pagepad">
-    <div class="ap-top ap-metaonly"><span class="ap-count">${items.length === all.length ? `${all.length}` : `${items.length} of ${all.length}`} action${all.length === 1 ? "" : "s"}</span></div>
     ${agentRoster()}
-    <div class="ar-h"><h2>Actions</h2><span class="ar-sub">Every change an agent made, newest first.</span></div>
-    <div class="ap-filters"><label class="tb-search ap-search">${SEARCH_ICON}<input type="search" placeholder="Search actions" data-cpsearch value="${esc(DV.cp.q || "")}" aria-label="Search agent actions"></label></div>
+    <div class="ar-h"><h2>Actions</h2><span class="ar-sub">Every change an agent made at the command line, newest first. Changes you make in this dashboard are not listed here.</span></div>
     <div class="ap-chips">${chips}</div>
-    <div class="ap-time"><span class="ap-timel">When</span>${whenChips}</div>
+    <div class="ap-controls quiet">
+      <label class="tb-search ap-search">${SEARCH_ICON}<input type="search" placeholder="Search actions" data-cpsearch value="${esc(DV.cp.q || "")}" aria-label="Search agent actions"></label>
+      <div class="ap-time"><span class="ap-timel">When</span>${whenChips}</div>
+    </div>
+    ${pinned}
     <div class="ap-timeline">${body}</div>
     ${DV.agentModal ? agentConnectModal() : ""}</div>`;
 }
@@ -2139,6 +2160,14 @@ function cpMeta(e){
 }
 function claudeRowHTML(x){
   const e = x.e, t = x.type;
+  // a collapsed bulk flip: one row for many same-mode changes made together ("Set 40 markets to AUTO")
+  if (x.bulk && x.bulk.length > 1){
+    const mode = String(e.mode || "").toUpperCase(), c = e.mode === "auto" ? "good" : e.mode === "ask" ? "warn" : "mut";
+    return `<button class="ap-item cp-row" data-claudeact="${esc(claudeKey(e))}">
+      ${cpNode(e, t)}
+      <div class="ap-tx"><div class="ap-line"><b class="cp-verb">Set</b> ${x.bulk.length} markets to <span class="cp-badge ${c}">${esc(mode)}</span></div></div>
+      <div class="ap-right"><span class="ap-tm">${esc(fmtClock(x.ts))}</span></div></button>`;
+  }
   return `<button class="ap-item cp-row" data-claudeact="${esc(claudeKey(e))}">
     ${cpNode(e, t)}
     <div class="ap-tx"><div class="ap-line">${cpTitle(e, t)}${cpBadges(e)}</div>${cpMeta(e)}</div>

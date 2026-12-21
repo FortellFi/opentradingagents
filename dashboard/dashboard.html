@@ -1588,6 +1588,16 @@ body.cx-open{overflow:hidden}
 .ap-sel{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
 .ap-chips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px}
 .ap-time{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-bottom:12px}
+/* the search and When filters are demoted: a quiet secondary row, muted, smaller than the chips */
+.ap-controls.quiet{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:12px;opacity:.78}
+.ap-controls.quiet .ap-search{flex:0 1 240px;min-width:160px}
+.ap-controls.quiet .ap-time{margin-bottom:0}
+.ap-controls.quiet .d3-chip{font-size:11px;padding:3px 9px}
+/* pinned risk changes: the limit and kill actions kept at the top so they are never lost in the list */
+.ap-pinned{border:1px solid color-mix(in srgb,var(--warn) 35%,var(--line));border-radius:12px;background:color-mix(in srgb,var(--warn) 6%,transparent);padding:6px 10px 8px;margin-bottom:14px}
+.ap-pinh{font-size:10.5px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--warn);padding:4px 4px 6px}
+/* the per-row agent badge is demoted: smaller and dimmer, so the action reads first */
+.cp-row .cp-agent{opacity:.7;transform:scale(.88)}
 .ap-timel{font-size:11px;letter-spacing:.05em;text-transform:uppercase;color:var(--text-3);margin-right:2px}
 /* the date-range picker: a themed button that opens a calendar popover */
 .ap-cal{position:relative;display:inline-flex;align-items:center;gap:4px;margin-left:4px}
