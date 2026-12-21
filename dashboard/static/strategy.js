@@ -13,14 +13,14 @@ import {accountLabel, conns, positions, stakesTag} from "./trading.js";
 
 /* What page is open and what the server said about it. The symbol, when the route carries
    one, highlights that market in "Where it runs" and nothing else. */
-export const STRAT = {name: "", symbol: "", data: null, err: null, busy: false};
+export const STRAT = {name: "", symbol: "", data: null, err: null, errStatus: 0, busy: false};
 
 /** Open the page for a strategy (optionally highlighting one market). Called from the hash
     router; the hash is the source of truth, so this only sets state and paints. */
 export function stratOpen(name, symbol){
   symbol = String(symbol || "").toUpperCase();
   if (STRAT.name !== name || STRAT.symbol !== symbol){
-    STRAT.name = name; STRAT.symbol = symbol; STRAT.data = null; STRAT.err = null;
+    STRAT.name = name; STRAT.symbol = symbol; STRAT.data = null; STRAT.err = null; STRAT.errStatus = 0;
   }
 }
 
@@ -36,7 +36,7 @@ export async function stratLoad(){
       D.stages === null ? deskLoad() : Promise.resolve(),
     ]);
     if (STRAT.name === name) STRAT.data = data;      // ignore a stale response after navigation
-  } catch (e){ if (STRAT.name === name) STRAT.err = e.message; }
+  } catch (e){ if (STRAT.name === name){ STRAT.err = e.message; STRAT.errStatus = e.status || 0; } }
   STRAT.busy = false; paintStrategy(true);
 }
 
@@ -315,9 +315,12 @@ export function paintStrategy(force){
   if (!STRAT.data && !STRAT.err && !STRAT.busy) stratLoad();
   const html = STRAT.err
     ? `<div class="ldetail det"><div><button class="dbtn" data-stratback="1">← Back</button></div>
-        <div class="dcard"><div class="dempty">Could not read it: ${esc(STRAT.err)}<br>
-        <span class="dnote">The dashboard is still running; this is the server not answering.
-        Nothing has been changed.</span></div></div></div>`
+        <div class="dcard"><div class="dempty">${STRAT.errStatus === 404
+          ? `No strategy called <b>${esc(STRAT.name)}</b> was found. It may have been renamed or removed.<br>
+            <span class="dnote">Pick one from the Desk, or ask your agent to write it.</span>`
+          : `Could not read it: ${esc(STRAT.err)}<br>
+            <span class="dnote">The dashboard is still running; this is the server not answering.
+            Nothing has been changed.</span>`}</div></div></div>`
     : !STRAT.data ? `<div class="ldetail det"><div class="dcard"><div class="dempty">Opening…</div></div></div>`
     : strategyHTML(STRAT.data);
   if (force) el._h = null;

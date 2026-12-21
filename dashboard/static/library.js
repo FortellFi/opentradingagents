@@ -40,7 +40,7 @@ export async function libOpen(slug){
   L.item = {loading: true}; paintLibrary(true);
   const kind = L.kind;
   try { L.item = {kind, ...await getJSON(`/api/library/item?kind=${encodeURIComponent(kind)}&slug=${encodeURIComponent(slug)}`)}; }
-  catch (e){ L.item = {error: e.message}; }
+  catch (e){ L.item = {error: e.message, status: e.status || 0}; }
   paintLibrary(true); scrollTo(0, 0);
 }
 
@@ -357,7 +357,11 @@ function conceptThumbs(list){
 function libDetail(){
   const it = L.item;
   if (it.loading) return `<div class="dcard"><div class="dempty">Opening…</div></div>`;
-  if (it.error) return `<div class="dcard"><div class="dempty">${esc(it.error)}</div></div>`;
+  if (it.error) return `<div class="dcard"><div class="dempty">${it.status === 404
+    ? `This library item was not found. It may have been renamed or removed.<br>
+      <span class="dnote"><button class="lnk" data-libback="1">← Back to the library</button></span>`
+    : `Could not open it: ${esc(it.error)}<br>
+      <span class="dnote">The dashboard is still running; this is the server not answering. Nothing has been changed.</span>`}</div></div>`;
   const isConcept = it.kind === "concepts";
   const ask = isConcept ? `Build me a strategy that uses ${it.name}.`
     : `Build me a strategy around ${it.name}.`;
