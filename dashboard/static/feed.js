@@ -115,66 +115,6 @@ export function paintClock(){
     ? `Live prices from ${((ws && ws.sources) || ["the market"]).join(", ")}: ${watching.join(", ")}`
     : "Live prices start when you activate a strategy.") + polledNote;
   paintSideState(s, txt, watching.length);
-  paintMarquee();
-}
-
-/* The topbar live ticker, split into two halves so the dashboard reads as alive at a glance:
-   the LEFT half is open positions (symbol, side, live P&L); the RIGHT half is what is running now
-   (any backtest in progress with its phase, then the live/paper strategies and what each is doing).
-   Each item is clickable and opens its page. Real data only; rebuilt only when the text changes so
-   the slow scroll never jumps. On a phone only the positions half shows. */
-const _mqSym = s => String(s || "").replace(/(USDT|USDC|USD|PERP)$/i, "") || String(s || "");
-function mqPositions(){
-  const pos = (S.data && S.data.trading && S.data.trading.positions) || [];
-  const out = pos.map(p => {
-    const sym = _mqSym(p.symbol); if (!sym) return null;
-    const live = p.live || {}, pnl = isNum(live.unrealized_pnl) ? live.unrealized_pnl : null;
-    const money = pnl != null ? ` <b class="${pnl >= 0 ? "up" : "down"}">${pnl >= 0 ? "+" : "−"}${esc(fmtUsd(Math.abs(pnl)))}</b>` : "";
-    const sideCls = p.side === "long" ? "up" : p.side === "short" ? "down" : "mut";
-    return {id: p.strategy ? idOf(p.strategy, p.symbol) : "", goto: "desk",
-      html: `${esc(sym)}${p.side ? ` <b class="${sideCls}">${esc(p.side)}</b>` : ""}${money}`};
-  }).filter(Boolean);
-  if (out.length) return out;
-  const ws = S.data && S.data.ws, watch = [...((ws && ws.streams) || []), ...((ws && ws.polled) || [])];
-  return watch.map(s => ({goto: "desk", html: esc(_mqSym(s))}));
-}
-function mqRunning(){
-  const out = [];
-  // a backtest in progress, with its phase, when the snapshot carries one
-  const running = (S.data && S.data.running) || (S.data && S.data.ws && S.data.ws.running) || [];
-  for (const r of running){
-    const sym = _mqSym(r.symbol || ""), ph = esc(r.phase || "running");
-    out.push({goto: "library", html: `${esc(r.strategy || sym || "backtest")}${sym ? " " + esc(sym) : ""} <b class="warn">${ph}</b>`});
-  }
-  // the live / paper strategies and what each is doing right now
-  for (const a of active()){
-    const sym = _mqSym(a.symbol); if (!sym) continue;
-    const st = a.state || "watching";
-    const cls = /long/i.test(st) ? "up" : /short/i.test(st) ? "down" : "mut";
-    out.push({id: a.id || (a.strategy ? idOf(a.strategy, a.symbol) : ""), goto: "desk",
-      html: `${esc(sym)} <b class="${cls}">${esc(st)}</b>`});
-  }
-  return out;
-}
-function mqHalfHTML(items, idle){
-  if (!items.length) return `<span class="tm-idle">${esc(idle)}</span>`;
-  const seg = items.map(it => {
-    const attr = it.id ? ` data-id="${esc(it.id)}"` : it.goto ? ` data-goto="${esc(it.goto)}"` : "";
-    return `<button class="tm-item" type="button"${attr}>${it.html}</button>`;
-  }).join('<span class="tm-dot">·</span>');
-  return `<div class="tm-track"><span class="tm-seg">${seg}</span><span class="tm-seg" aria-hidden="true">${seg}</span></div>`;
-}
-function paintMarquee(){
-  const el = $("#marquee");
-  if (!el) return;
-  const pos = mqPositions(), run = mqRunning();
-  const key = JSON.stringify([pos.map(p => p.html), run.map(r => r.html)]);
-  if (el.dataset.k === key) return;              // nothing changed: leave the scroll running
-  el.dataset.k = key;
-  el.innerHTML = `<div class="tm-half tm-pos">${mqHalfHTML(pos, "No open positions")}</div>`
-    + `<span class="tm-split" aria-hidden="true"></span>`
-    + `<div class="tm-half tm-run">${mqHalfHTML(run, "Nothing running")}</div>`;
-  el.classList.add("on");
 }
 
 /* The rail's "Live data" card says the same thing as the topbar, in a sentence. */

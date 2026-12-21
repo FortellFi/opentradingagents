@@ -88,7 +88,7 @@ export function openFirstRun(){
   $("#firstrun").hidden = false;
   document.body.classList.add("fr-open");
   const sub = $("#frSub");
-  if (sub) sub.textContent = `Local desk · ${location.host}`;
+  if (sub) sub.textContent = "Runs on your computer";
   paintFirstRun();
 }
 

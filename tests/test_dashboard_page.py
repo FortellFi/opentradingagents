@@ -404,23 +404,16 @@ def test_positions_card_has_no_venue_dropdown_of_its_own():
     assert 'class="pp-mi' not in src and "data-posvenue=" not in src
 
 
-def test_header_has_a_two_half_live_marquee():
-    """The topbar ticker is split into two halves: open positions (symbol, side, live P&L) and what
-    is running now (backtests in progress, then the live/paper strategies and their state). Items are
-    clickable, each half pauses on hover, and reduced motion stills it. On a phone only the positions
-    half shows."""
+def test_the_topbar_ticker_is_gone():
+    """Review step 4 (Chrome): the scrolling topbar ticker was truncated, unlabelled, duplicated the
+    data on every page and was already hidden on mobile, so it is cut. No marquee element, no ticker
+    CSS, and no marquee code in feed.js."""
     html = PAGE.read_text()
-    assert re.search(r'<div class="topmarq" id="marquee" aria-label=', html)   # accessible, not decorative
+    assert 'id="marquee"' not in html and "topmarq" not in html
     css = "".join(re.findall(r"<style[^>]*>(.*?)</style>", html, re.S))
-    assert ".tm-half" in css and ".tm-split" in css and ".tm-item" in css
-    assert ".tm-half:hover .tm-track" in css and "animation-play-state:paused" in css
-    assert re.search(r"@media \(prefers-reduced-motion:reduce\)\{\.tm-track\{animation:none\}", css)
-    assert ".tm-run,.tm-split{display:none}" in css                            # phone shows one half
+    assert ".tm-half" not in css and ".tm-track" not in css
     feed = (STATIC / "feed.js").read_text()
-    assert "function paintMarquee" in feed and "paintMarquee()" in feed
-    assert "function mqPositions" in feed and "function mqRunning" in feed
-    assert "trading.positions" in feed and "unrealized_pnl" in feed            # real P&L, not invented
-    assert 'class="tm-item"' in feed and '"No open positions"' in feed and '"Nothing running"' in feed
+    assert "paintMarquee" not in feed and "mqPositions" not in feed and "mqRunning" not in feed
 
 
 def test_the_chart_crosshair_is_wired():
@@ -534,7 +527,6 @@ def test_desk_v3_has_a_mobile_pass():
     assert ".d3-nums{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))" in css   # 2x2 overview
     assert ".d3-modalbox{width:100%;height:100%" in css                    # full-screen modal sheet
     assert ".d3-pipe{display:grid;grid-template-columns:1fr 1fr" in css     # 2x2 stage-tile grid
-    assert ".topmarq{display:none}" in css                                 # position ticker hidden on phones
     assert ".htip{display:none}" in css                                    # structured hover dropped from layout
     assert ".has-tip.tip-open>.htip" in css                                # tap-toggled hover card
     desk = (STATIC / "desk.js").read_text()

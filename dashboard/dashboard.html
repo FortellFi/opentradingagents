@@ -156,7 +156,10 @@ h1,h2,h3,p{margin:0}
 .colhead{position:sticky;top:0;z-index:1;display:flex;align-items:baseline;justify-content:space-between;gap:8px;
   padding:12px 16px 8px;background:var(--bg-sub);font-size:12px;font-weight:600;color:var(--text)}
 .colhead .aux{font-weight:400;color:var(--text-3);font-size:11.5px}
-.foot{border-top:1px solid var(--line);padding:6px 16px;color:var(--text-3);font-size:11.5px;background:var(--bg)}
+/* the legal disclaimer is about hypothetical backtest numbers and real-money venues, so it shows only
+   where those are read (Library, a strategy's backtest, Connections), not on every calm page */
+.foot{border-top:1px solid var(--line);padding:6px 16px;color:var(--text-3);font-size:11.5px;background:var(--bg);display:none}
+body[data-page="library"] .foot,body[data-page="strategy"] .foot,body[data-page="connections"] .foot{display:block}
 
 /* ── shared bits ───────────────────────── */
 .up{color:var(--up)}.down{color:var(--down)}.mut{color:var(--text-2)}.faint{color:var(--text-3)}
@@ -2284,25 +2287,6 @@ body.cx-open{overflow:hidden}
       background:var(--bg);position:sticky;top:0;z-index:5}
 .topbar h1{font-size:15px;margin:0;font-weight:600;letter-spacing:-.01em;flex:none}
 .topbar .right{margin-left:auto;display:flex;align-items:center;gap:12px}
-/* a quiet live ticker between the title and the Live pill: real open-position / watched-market
-   data, scrolling slowly and low-contrast, paused on hover, stilled when motion is reduced */
-.topmarq{flex:1;min-width:0;margin:0 18px;display:flex;align-items:center}
-.topmarq:not(.on){display:none}
-.tm-half{flex:1 1 50%;min-width:0;overflow:hidden;-webkit-mask-image:linear-gradient(90deg,transparent,#000 7%,#000 93%,transparent);mask-image:linear-gradient(90deg,transparent,#000 7%,#000 93%,transparent)}
-.tm-split{width:1px;height:20px;background:var(--line-strong);flex:none;margin:0 16px}
-.tm-track{display:inline-flex;white-space:nowrap;will-change:transform;animation:tmscroll 52s linear infinite}
-.tm-half:hover .tm-track,.tm-half:focus-within .tm-track{animation-play-state:paused}
-.tm-seg{padding-right:48px;font-size:12px}
-.tm-idle{font-size:12px;color:var(--text-3)}
-.tm-item{font:inherit;font-size:12px;background:none;border:0;padding:0;color:var(--text-3);cursor:pointer;font-variant-numeric:tabular-nums}
-.tm-item:hover{color:var(--text)}
-.tm-item b{font-weight:600}
-.tm-item .up{color:var(--up)}.tm-item .down{color:var(--down)}.tm-item .warn{color:var(--warn)}.tm-item .mut{color:var(--text-3)}
-.tm-dot{margin:0 13px;color:var(--line-strong)}
-@keyframes tmscroll{from{transform:translateX(0)}to{transform:translateX(-50%)}}
-@media (prefers-reduced-motion:reduce){.tm-track{animation:none}}
-/* on a phone, show only the open-positions half */
-@media (max-width:760px){.tm-run,.tm-split{display:none}.tm-half.tm-pos{flex-basis:100%}}
 .iconbtn{width:30px;height:30px;border-radius:7px;border:1px solid var(--line);display:grid;place-items:center;
       color:var(--ink-2);background:var(--surface);cursor:pointer}
 .iconbtn:hover{color:var(--ink);border-color:var(--line-strong)}
@@ -2345,8 +2329,6 @@ body.cx-open{overflow:hidden}
   .side .nav .count .nv-dot,.side .nav .count .nv-connect{display:none}
   .main{min-height:0;padding-bottom:60px}
   .topbar{padding:0 14px;height:48px}
-  /* on phones the position ticker is hidden so it never runs into the page title or clips */
-  .topmarq{display:none}
   /* overview stats in a 2x2 grid; the pipeline steps stack into a 2x2 grid (no sideways scroll) */
   .d3-nums{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 18px}
   .d3-hero{padding:18px 18px;gap:14px}
@@ -2640,7 +2622,7 @@ a.wline:hover .mxgo,a.wline:focus-visible .mxgo{opacity:1;transform:none}
 <div class="firstrun" id="firstrun" hidden>
   <div class="fr-inner">
     <div class="fr-brand"><div class="mark">OTA</div>
-      <div><b>Open Trading Agents</b><small id="frSub">Local desk</small></div></div>
+      <div><b>Open Trading Agents</b><small id="frSub">Runs on your computer</small></div></div>
     <h1 class="fr-title">Let's set up your desk.</h1>
     <p class="fr-sub">Six short questions. Your agent already answered some of them from your chat -
       look them over and change anything that is not right.</p>
@@ -2652,7 +2634,7 @@ a.wline:hover .mxgo,a.wline:focus-visible .mxgo{opacity:1;transform:none}
   <aside class="side">
     <div class="brand">
       <div class="brand-mk"><div class="mark">OTA</div><span class="brand-ver" id="brandVer"></span></div>
-      <div class="brand-tx"><div class="brand-top"><b>Open Trading Agents</b></div><small id="brandSub">Local desk · 127.0.0.1:8765</small><small class="brand-stat" id="brandStat"></small></div>
+      <div class="brand-tx"><div class="brand-top"><b>Open Trading Agents</b></div><small class="brand-stat" id="brandStat"></small></div>
     </div>
     <nav class="nav" aria-label="Views">
       <button data-view="overview" aria-current="true"><svg viewBox="0 0 24 24"><path d="M4 4h7v7H4zM13 4h7v5h-7zM13 13h7v7h-7zM4 15h7v5H4z"/></svg>Overview</button>
@@ -2668,7 +2650,6 @@ a.wline:hover .mxgo,a.wline:focus-visible .mxgo{opacity:1;transform:none}
   <div class="main">
     <header class="topbar">
       <h1 id="pageTitle">Desk</h1>
-      <div class="topmarq" id="marquee" aria-label="Open positions and what is running now"></div>
       <div class="right">
         <div class="conn" id="conn" data-s="wait" role="status">
           <span id="conn-text">Connecting</span>

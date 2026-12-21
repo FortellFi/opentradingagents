@@ -126,6 +126,9 @@ export function paint(){
   if (!S.data){ return; }
   if (TIP.el && !TIP.el.isConnected) setTimeout(() => { if (TIP.el && !TIP.el.isConnected) hideTip(true); }, 0);
   normalize();
+  // the current view rides on <body> so chrome can follow it in CSS (the legal footer shows only where
+  // hypothetical backtest numbers or real-money connections are read: Library, a strategy and Connections)
+  if (document.body) document.body.setAttribute("data-page", S.view);
   document.querySelectorAll(".nav button").forEach(b => b.setAttribute("aria-current", String((b.dataset.view || b.dataset.goto) === S.view)));
   paintNav();
   const TITLES = {overview: "Overview", desk: "Desk", positions: "Positions", activity: "Activity", agents: "Agents", library: "Library",
