@@ -64,6 +64,22 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   only trades closed today. Per connection it uses the worse of today's closed trades and how
   far the account has moved since 00:00 UTC (`day_equity.json`). When the account cannot be
   read, closed trades count as before. `trading` shows the number under `today`.
+- An entry whose outcome is unknown is never sent again, and is tracked. Several adapters
+  turned "the account does not show the position yet" (or a lost reply) into `NoFillError`,
+  which the engine retries with a new order: a slow account view could open the position
+  twice. Now only the venue saying plainly that nothing filled is a `NoFillError`; an order the
+  venue took with no position showing yet, a reply lost to a timeout, a 5xx or an unreadable
+  body, or a position read that fails after the order raises the existing
+  `UnknownOrderError` (now with the order's ID). The engine records it as a provisional
+  position (signal, stop, target, the size asked for): it counts against the position, risk
+  and orders-per-hour limits, exits and the kill switch cover it, and reconcile settles it,
+  filling in the real entry and size when the venue shows it (`open_confirmed`) or dropping it
+  with no P&L after two reads in a row do not (`open_not_filled`). Before, an
+  `UnknownOrderError` was journalled as failed and the position, if it existed, was not
+  tracked at all. Covered: Fortell, Bullet, Pacifica, Phoenix (landed but not shown),
+  Jupiter Perps (request landed, no keeper fill yet), Imperial (order taken, no position)
+  and CCXT (no final order record and no position). A failed stop read-back after a real
+  fill no longer loses the fill.
 
 ### Added
 - Pooled backtests: `backtest <name> --symbols A,B,C`, `--universe <list>` or `--all-markets`

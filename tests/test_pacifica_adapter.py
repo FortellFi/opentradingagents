@@ -9,7 +9,7 @@ import json
 
 import pytest
 
-from dashboard.adapters import AdapterError, NoFillError, ProtectionError, build
+from dashboard.adapters import AdapterError, NoFillError, ProtectionError, UnknownOrderError, build
 from dashboard.adapters import pacifica as pf
 from dashboard.adapters.phoenix import b58encode
 
@@ -201,7 +201,9 @@ def test_open_closes_the_position_if_no_stop_can_be_placed(monkeypatch):
     assert real.positions == []             # the unprotected position was closed
 
 
-def test_open_raises_nofill_when_nothing_opens(monkeypatch):
+def test_an_order_taken_with_no_position_showing_is_unknown_never_a_nofill(monkeypatch):
+    """An acknowledged order with no position in the account view (yet) is not the venue
+    saying nothing filled: a NoFill here was retried with a new order. Unknown, never retried."""
     a = make(monkeypatch)
 
     def no_fill(method, path, params=None, body=None):
@@ -209,9 +211,10 @@ def test_open_raises_nofill_when_nothing_opens(monkeypatch):
             return {"order_id": 1}          # order acknowledged but no position results
         return FakeAPI()(method, path, params, body)
     a._api = no_fill
-    with pytest.raises(NoFillError):
+    with pytest.raises(UnknownOrderError) as e:
         a.open("BTCUSDT", "long", 0.01, stop=48000, target=None, leverage=5,
                margin_mode="isolated", max_slippage_pct=0.3)
+    assert not isinstance(e.value, NoFillError) and e.value.order_id
 
 
 def test_open_refuses_to_add_to_an_existing_position(monkeypatch):

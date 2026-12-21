@@ -269,7 +269,13 @@ stop distance) toward the stop, or more than the chase limit
 (`execution.max_favourable_drift`, default 1× the stop distance) your way, which would be
 chasing. If nothing fills within `execution.max_slippage_pct`, the entry is retried with a
 fresh price up to `execution.nofill_retries` times (default 2), re-checking the setup each
-time, then given up.
+time, then given up. That retry happens only when the venue says plainly that nothing filled.
+When the outcome is unknown (the reply was lost, or the venue took the order but the account
+does not show the position yet), the entry is **never sent again**: the journal shows
+**Fill unknown (`open_unknown`)** and your agent tracks it as a provisional position with its
+stop and target, counted against the limits and covered by exits and the kill switch, until
+the venue shows it (`open_confirmed`, with the real entry and size) or two reads in a row show
+it is not there (`open_not_filled`, nothing booked).
 
 A **close** is never given up. If the venue refuses one (a server fault, a rate limit, a
 refusal on price), the position is marked as waiting to close and its stop-loss stays at the
