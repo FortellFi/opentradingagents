@@ -647,23 +647,23 @@ def test_the_activity_card_is_calm_and_links_out_not_expands(page, d, tmp_path):
     assert "slots in use" in html or "held by" in html            # the calm skip reason, not generic
 
 
-def test_each_stage_has_a_search_and_sort_toolbar(page, d, tmp_path):
+def test_each_stage_has_a_demoted_sort_and_no_search(page, d, tmp_path):
+    """Review step 4 (Desk): the per-stage search box is cut (few cards, and the stage tiles already
+    filter). Sort stays but is demoted to a quiet control on the right -- no search input, no N-of-M
+    count bar."""
     out = render(page, d, tmp_path)
     stages = {
-        "idea": ["Name", "Timeframe", "Has code"],
         "backtest": ["Steadiness", "Return", "Worst drop", "Trades", "Newest"],
         "paper": ["Closest to verdict", "Win rate", "Return", "Days"],
         "live": ["Nearest stop", "P&amp;L", "At risk", "Name"],
     }
     for stage, opts in stages.items():
         html = out[stage]
-        assert 'class="d3-toolbar"' in html and f'data-tsel="sort.{stage}"' in html   # themed select
-        assert "data-search" in html and 'data-tbcount' in html        # a search box and the N-of-M slot
+        assert 'class="d3-toolbar quiet"' in html and f'data-tsel="sort.{stage}"' in html   # demoted themed sort
+        assert 'type="search"' not in html and 'data-tbcount' not in html   # the search box and count are gone
         assert "<select" not in html                                    # no raw native select
         for o in opts:
-            assert f">{o}</div>" in html, (stage, o)                    # the option label in a themed menu
-    # the cards carry searchable text (name, market, description)
-    assert 'data-search="ma-envelope-reversion vvvusdt' in out["live"]
+            assert f">{o}</div>" in html, (stage, o)                    # the sort option label in a themed menu
 
 
 def test_the_pipeline_header_counts_real_stages_and_filters(page, d, tmp_path):
@@ -839,7 +839,9 @@ def test_live_stage_shows_a_card_per_strategy_with_a_sparkline(page, d, tmp_path
     assert html.count('class="d3-gcard') == 4
     assert "coppock-curve-turn" in html and "ma-envelope-reversion" in html and "donchian-breakout" in html
     assert "+$1.50" in html and "−$0.40" in html            # live P&L per strategy
-    assert 'class="hchart"' in html and "gtrack2" not in html     # the per-card sparkline, not the old journey bars
+    # the four-segment journey bars are gone; the per-card sparkline is gated to 5+ points, so these
+    # sparse live cards (a couple of closed trades each) show numbers only, no noisy two-point line
+    assert "gtrack2" not in html
 
 
 def test_paper_stage_compares_live_to_the_backtest_expectation(page, d, tmp_path):
@@ -903,10 +905,12 @@ def test_strategy_cards_show_a_sparkline_and_the_journey_moves_to_detail(page, d
     import re
     html = render(page, d, tmp_path)["live"]
     assert 'class="gstep' not in html and "gtrack2" not in html       # the journey bars are gone from the cards
-    assert 'class="hchart"' in html                                   # each card shows a sparkline instead
     assert "backtest passed" in html or "without a passing backtest" in html   # stage status is not silent
-    # the journey track is retained for the detail drawer, labelled and coloured by outcome
+    # the per-card sparkline replaces the journey bars, but is gated to 5+ points so a sparse card is
+    # not a noisy two-point line
     src = (STATIC / "desk-v3.js").read_text()
+    assert "pts.length < 5" in src and "function cardSpark" in src
+    # the journey track is retained for the detail drawer, labelled and coloured by outcome
     jt = re.search(r"function journeyTrack.*?\n\}", src, re.S).group(0)
     assert 'class="gstep ${st.outcome}' in jt and "aria-label=" in jt
     assert '<div class="ld-journey">${journeyTrack(' in src           # used by the live detail drawer
@@ -1019,12 +1023,16 @@ def test_card_sparkline_end_matches_the_card_headline(page, d, tmp_path):
         m = re.search(r'data-chart="([^"]+)"', html[i:])
         assert m, "no sparkline after " + anchor
         return json.loads(urllib.parse.unquote(m.group(1)))["v"][-1]
-    # backtest coppock: equity curve 10000 -> 11800 is +18%, equal to the headline "+18%"
+    # backtest coppock: a 40-point equity curve (10000 -> 11800, +18%) clears the 5-point gate, so its
+    # sparkline shows and its end equals the card's return
     bt = out["backtest"]
     assert round(end_val(bt, "coppock-curve-turn")) == 18 and "+18%" in bt
-    # paper coppock: recent +2.1, -1.0, +3.4 cumulate to +4.5%, equal to the shown return
+    # paper coppock has only three recent points, below the 5-point gate, so its sparkline is hidden;
+    # the return headline still agrees with that series (+4.5%)
     pa = out["paper"]
-    assert round(end_val(pa, "coppock-curve-turn"), 1) == 4.5 and "4.5%" in pa
+    i = pa.index("coppock-curve-turn")
+    assert "data-chart" not in pa[i:i + 600]       # the sparse paper sparkline is hidden by the gate
+    assert "4.5%" in pa
 
 
 def test_the_overview_agents_card_is_limit_changes_only(page, d, tmp_path):

@@ -1013,9 +1013,11 @@ body.cx-open{overflow:hidden}
 .d3-gcard .gc-i .cmark{width:20px;height:20px;border-radius:5px;font-size:9px}
 .d3-gcard .gc-i .cmark-logo{padding:2px}
 .d3-gcard .gc-nm{color:var(--text-2);font-family:var(--num);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:0 1 auto}
-.d3-gcard .gc-mode{flex:none;font-weight:600;font-size:10px;letter-spacing:.03em;text-transform:uppercase;padding:1px 6px;border-radius:999px;border:1px solid var(--line-strong);color:var(--text-2)}
-.d3-gcard .gc-mode.m-auto{color:var(--up);border-color:color-mix(in srgb,var(--up) 45%,transparent)}
-.d3-gcard .gc-mode.m-ask{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 45%,transparent)}
+/* the mode is a read-only status word, not a control, so it is plain text (no pill, no border) with
+   just a colour cue. The Off/Ask/Auto switch lives on the strategy's detail page, which the card opens. */
+.d3-gcard .gc-mode{flex:none;font-weight:600;font-size:10.5px;letter-spacing:.02em;color:var(--text-2)}
+.d3-gcard .gc-mode.m-auto{color:var(--up)}
+.d3-gcard .gc-mode.m-ask{color:var(--warn)}
 .d3-gcard .gc-money{flex:none;font-size:10px;letter-spacing:.02em}
 .d3-gcard .gc-money.real{color:var(--down)}
 .d3-gcard .gc-money.eval{color:var(--warn)}
