@@ -535,30 +535,47 @@ def test_an_answer_given_in_the_chat_shows_up_here(strat_home, tmp_path):
     assert "2 still unanswered" not in html  # four left, not two
 
 
-def test_the_money_questions_take_a_number(strat_home, tmp_path):
+def test_the_money_questions_link_to_the_connections_limits(strat_home, tmp_path):
+    """Review step 4 (Profile): the risk-per-trade and loss-floor inputs are not edited here (that
+    would be a second editor that can disagree with the one on Connections). The Profile shows the
+    current value and links to the Connections limits, where the loosen confirm lives."""
     from dashboard import state
     state.answer("max_total_loss_usd", 250)
     html = render_profile(state.onboarding(), tmp_path)
-    assert 'data-profmoney="max_total_loss_usd"' in html
-    assert 'value="250"' in html      # JSON 250.0 is a JS number, so String() drops the .0
+    assert 'data-profmoney="max_total_loss_usd"' not in html        # not edited here any more
+    assert "$250" in html                                           # the current value is shown
+    assert 'data-view="connections"' in html and "Set your limits on Connections" in html
 
 
-def test_the_pass_rules_are_editable_here_too_and_point_at_the_desk(strat_home, tmp_path):
-    """Step 2 and this page read and write the same four values, so they cannot disagree."""
+def test_the_pass_rules_link_to_the_desk(strat_home, tmp_path):
+    """Review step 4 (Profile): the pass-rules editor was a duplicate of the Desk step 2 editor, so the
+    Profile links to the Desk instead of editing them here."""
     from dashboard import state
     html = render_profile(state.onboarding(), tmp_path)
-    assert 'data-rule="sharpe_min"' in html
-    assert "Steadiness" in html and "Sharpe ratio" in html
-    assert "Also on step 2 of the Desk" in html
+    assert 'data-rule="sharpe_min"' not in html                     # no duplicate editor here
+    assert 'data-view="desk"' in html and "Set the pass rules on the Desk" in html
 
 
-def test_several_venues_can_be_chosen(strat_home, tmp_path):
+def test_the_venues_link_to_connections(strat_home, tmp_path):
+    """Review step 4 (Profile): the venues wish-list is merged into Connections, where a venue is
+    actually connected; the Profile shows the chosen venues and links there."""
     from dashboard import state
     state.answer("venues", ["binance", "fortell"])
     html = render_profile(state.onboarding(), tmp_path)
-    assert html.count('aria-pressed="true"') >= 2
-    assert "Pick as many as you like" in html
-    assert "with your own login" in html
+    assert "Binance" in html and "Fortell" in html                  # the chosen venues are shown
+    assert "Add a venue on Connections" in html and 'data-view="connections"' in html
+
+
+def test_a_venues_answer_is_escaped_not_run(strat_home, tmp_path):
+    """Profile answers can be written from the CLI (profile --set), so a planted value must render as
+    text, never as HTML, on the one page where only the user may loosen limits or switch trading on."""
+    from dashboard import state
+    # plant the value straight into the file the way a CLI write (or a tampered file) could, bypassing
+    # the answer() validator, so the test proves the RENDER escapes it rather than the writer
+    state.write_json("profile.json", {"venues": ["<img src=x onerror=alert(1)>"], "answered": ["venues"]})
+    html = render_profile(state.onboarding(), tmp_path)
+    assert "<img src=x onerror=alert(1)>" not in html               # never raw markup
+    assert "&lt;img src=x onerror=alert(1)&gt;" in html             # shown as escaped text
 
 
 def test_the_page_says_the_answers_never_leave_the_machine(strat_home, tmp_path):

@@ -81,22 +81,42 @@ export function paintProfile(force){
   else if (!d) html = `<div class="dcard"><div class="dempty">Loading…</div></div>`;
   else {
     const missing = d.missing || [];
-    html = `<p class="lsay">Your answers shape how your agent talks to you and how cautious it is
-        with your money. <b>Change anything here or just tell your agent in the chat</b> - these
-        are the same six questions, so both stay in step.</p>
+    // the risk per-trade, loss floor, pass rules and venues are edited where they take effect (your
+    // limits on Connections, the pass rules on the Desk, a venue on Connections). The Profile only
+    // edits the two questions that are about you -- experience and trader type -- and links out for the
+    // rest, so there is one place for each, not two editors that can disagree.
+    const EDIT_AT = {
+      rules: {view: "desk", lab: "Set the pass rules on the Desk"},
+      venues: {view: "connections", lab: "Add a venue on Connections"},
+      risk_per_trade_usd: {view: "connections", lab: "Set your limits on Connections"},
+      max_total_loss_usd: {view: "connections", lab: "Set your limits on Connections"},
+    };
+    // summary() is interpolated into innerHTML, and profile answers can be written from the CLI
+    // (profile --set), so every value must be escaped exactly once -- an unknown venue value is
+    // attacker-controlled text, not markup.
+    const summary = (q, answer) => {
+      if (q.key === "venues") return Array.isArray(answer) && answer.length
+        ? answer.map(v => { const o = (q.options || []).find(x => x[0] === v); return esc(o ? o[1] : String(v)); }).join(", ") : "none chosen";
+      if (q.key === "rules") return answer && typeof answer === "object" ? "set" : "not set";
+      return answer == null || answer === "" ? "not set" : `$${esc(String(answer))}`;
+    };
+    html = `<p class="lsay">Your answers shape how your agent talks to you and how careful it is with
+        your money - change them here or just tell your agent.</p>
       ${missing.length ? `<div class="guard"><div><b>${missing.length} still unanswered.</b>
           Your agent will ask about ${missing.length === 1 ? "it" : "those"} and nothing else -
           it never re-asks something you have already told it.</div></div>` : ""}
       ${P.msg ? `<div class="guard" ${P.msg.startsWith("Not saved") ? 'style="border-color:var(--down)"' : ""}>
           <div>${esc(P.msg)}</div><button class="dbtn" data-profmsg="x">Dismiss</button></div>` : ""}
-      <div class="dcard">${d.questions.map((q, i) => {
+      <div class="dcard">${d.questions.map((q) => {
         const answer = d.answers[q.key];
         const unanswered = missing.includes(q.key);
-        return `<div class="profq">
-          <div class="qh"><h3>${q.step} · ${esc(q.ask)}</h3>
-            ${unanswered ? `<span class="unset">not answered</span>` : ""}</div>
-          <p class="help">${esc(q.why)}</p>
-          ${profControl(q, answer)}</div>`;
+        const why = `<button type="button" class="qwhy" title="${esc(q.why)}" aria-label="Why this is asked: ${esc(q.why)}">i</button>`;
+        const head = `<div class="qh"><h3>${q.step} · ${esc(q.ask)}</h3>${why}${unanswered ? `<span class="unset">not answered</span>` : ""}</div>`;
+        const dest = EDIT_AT[q.key];
+        if (dest) return `<div class="profq">${head}
+          <div class="proflink"><span class="profval">${summary(q, answer)}</span>
+            <a class="dbtn" data-view="${dest.view}" role="button" tabindex="0">${esc(dest.lab)} →</a></div></div>`;
+        return `<div class="profq compact">${head}${profControl(q, answer)}</div>`;
       }).join("")}</div>
       <div class="dcard"><div class="profq">
         <div class="qh"><h3>Appearance</h3></div>

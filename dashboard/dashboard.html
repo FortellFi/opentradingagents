@@ -2223,6 +2223,14 @@ body.cx-open{overflow:hidden}
 .profq h3{font-size:14.5px;margin:0;flex:1;min-width:220px}
 .profq .help{color:var(--text-2);font-size:12.5px;margin:5px 0 12px;max-width:62ch;line-height:1.5}
 .opts{display:grid;grid-template-columns:repeat(auto-fit,minmax(168px,1fr));gap:9px}
+/* a small "why" info marker; the full reason is its tooltip, so the six prose "why" lines are gone */
+.qwhy{width:16px;height:16px;flex:none;border-radius:50%;border:1px solid var(--line-strong);background:none;
+  color:var(--text-3);font-size:10px;font-weight:700;font-style:italic;line-height:1;cursor:help;display:inline-flex;align-items:center;justify-content:center}
+.qwhy:hover{color:var(--text);border-color:var(--text-3)}
+/* experience + trader type stay as radios, a touch more compact; the rest link out to one editor */
+.profq.compact .opt{padding:11px 13px}
+.proflink{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:10px}
+.proflink .profval{font-size:13px;color:var(--text);font-variant-numeric:tabular-nums}
 .opt{border:1px solid var(--line);border-radius:12px;padding:14px 15px;text-align:left;display:flex;
      flex-direction:column;gap:4px;background:var(--surface);font:inherit;color:inherit;cursor:pointer}
 .opt b{font-weight:600;font-size:13px}
