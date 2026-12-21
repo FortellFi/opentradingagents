@@ -763,8 +763,10 @@ def test_sidebar_counts_are_only_attention_items_and_strategy_totals_moved():
     dv = (STATIC / "desk-v3.js").read_text()
     m = re.search(r"export function renderDeskV3.*?d3-top", dv, re.S)
     assert m and "(D.stages || []).length" in m.group(0) and "filter(s => s.built)" in m.group(0)
+    # the Library header's "N strategies · N built" line is cut (review step 4): it is a strategy count,
+    # not a fact about the library, and it contradicted the Desk counts. The strategy totals live on the Desk.
     lib = (STATIC / "library.js").read_text()
-    assert "lib-strats" in lib and "s.built" in lib and "D.stages" in lib
+    assert "lib-strats" not in lib
 
 def test_the_loss_floor_is_drawn_on_the_equity_chart():
     """Round 8 keeps the loss-floor idea: the floor is a dashed, labelled horizontal line on the real

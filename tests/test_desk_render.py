@@ -427,23 +427,25 @@ def test_the_schematic_is_chosen_by_family_and_is_marked_as_an_illustration(lib_
     assert schem["structure"] == "structure"
     assert schem["glyph"] == "glyph"            # a family with no schematic gets the default
     assert out["fn"]["schemHasTitle"]           # title + desc, so it is not read as real data
-    # a concept has no image, so its hero is the schematic illustration
-    assert 'class="lheromedia schem"' in out["detail"]
-    assert "Illustration" in out["detail"]
+    # review step 4: the generic schematic is no longer drawn in the detail (real image when present,
+    # else nothing), so a concept hero carries no illustration figure
+    assert 'class="lheromedia schem"' not in out["detail"]
+    assert "not real data" not in out["detail"]
 
 
-def test_the_map_does_not_show_a_node_identical_to_the_centre(lib_payloads, tmp_path):
-    """The 1-2-3 Reversal indicator implements the 1-2-3 Reversal concept: the two must not
-    appear as two identical labels; the twin is prefixed with its kind."""
+def test_the_radial_relationship_map_is_cut(lib_payloads, tmp_path):
+    """Review step 4 (Library): the radial relationship map is a decorative graph, not a tool, so it is
+    cut from the detail. A concept keeps the real implementations it links to as thumbnails."""
     from dashboard import library
     item = {"kind": "indicators", **library.get("indicators", "1-2-3-reversal")}
     out = render_library({**lib_payloads["state"], "kind": "indicators"}, item, tmp_path)
     d = out["detail"]
-    assert "Concept: 1-2-3 Reversal" in d                         # the twin, kind-prefixed
-    # no map node (a button) repeats the centre's bare name
-    assert "<span>1-2-3 Reversal</span></button>" not in d
-    assert 'title="1-2-3 Reversal"' in d                          # the twin still shows its full name
-    assert 'title="Smart Money Concepts (SMC)"' in d              # a long label keeps its full name on hover
+    assert 'class="relmap"' not in d and "How it connects" not in d   # the radial map is gone
+    # a concept detail still shows where it is used (real implementation thumbnails)
+    cstate = {**lib_payloads["state"], "kind": "concepts"}
+    citem = {"kind": "concepts", **library.get("concepts", "value-area")}
+    cd = render_library(cstate, citem, tmp_path)["detail"]
+    assert "Where it is used" in cd or "No article ships" in cd
 
 
 def test_an_empty_search_teaches_instead_of_going_blank(lib_payloads, tmp_path):
@@ -682,15 +684,16 @@ def test_nothing_in_a_scrolling_pane_is_allowed_to_shrink():
     assert "#desk > *,#library > *,#profile > *{flex:0 0 auto}" in PAGE.read_text()
 
 
-def test_an_indicator_card_credits_and_dates_it(lib_payloads, tmp_path):
-    """The author row the design has: a mark, who made it, and when - not the family, which
-    is already a filter above the grid."""
+def test_an_indicator_card_credits_it_and_has_one_labelled_action(lib_payloads, tmp_path):
+    """Review step 4 (Library): the card credits who made it, but the date is cut (not what you pick a
+    tool by), the whole card is the link (no separate "View indicator" button), and the one action is
+    labelled "Ask my agent", not a bare "+"."""
     grid = render_library(lib_payloads["state"], lib_payloads["item"], tmp_path)["grid"]
-    assert 'class="indcard"' in grid
+    assert 'class="indcard"' in grid and 'role="button"' in grid     # the whole card is clickable
     assert '<span class="lux">LuxAlgo</span>' in grid
-    assert re.search(r"<span>[A-Z][a-z]{2} \d{1,2}, \d{4}</span>", grid), "no date on the card"
-    assert "View indicator" in grid
-    assert 'class="addbtn"' in grid           # the one action: hand it to Claude
+    assert not re.search(r"<span>[A-Z][a-z]{2} \d{1,2}, \d{4}</span>", grid), "the date should be cut"
+    assert "View indicator" not in grid                              # no separate button; the card opens it
+    assert 'class="addbtn"' in grid and "Ask my agent" in grid       # the one action, labelled
 
 
 def test_a_concept_card_says_how_many_tools_use_it(lib_payloads, tmp_path):
@@ -729,9 +732,11 @@ def test_concepts_get_their_own_family_counts(lib_payloads, tmp_path):
     state = {**lib_payloads["state"], "kind": "concepts",
              "data": library.search(kind="concepts", limit=6)}
     grid = render_library(state, lib_payloads["item"], tmp_path)["grid"]
-    assert "Implementations" in grid                  # the filter that ranks a concept
-    assert 'data-libimpl="5"' in grid
+    # the Implementations filter is cut (review step 4); the per-card foot still says how many tools use
+    # a concept, and the concept family counts are their own
+    assert "data-libimpl" not in grid and ">Implementations<" not in grid
     assert "Relevant" not in grid                     # sorting by chart-adds means nothing here
+    assert "implementation" in grid or "Reference entry" in grid   # the per-card usage count stays
 
 
 def test_the_desk_and_the_library_use_the_width_they_are_given():

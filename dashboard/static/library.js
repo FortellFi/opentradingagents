@@ -118,17 +118,16 @@ export function libCard(i){
       <h3>${esc(i.name)}</h3><p>${esc(i.says || "")}</p>
       <div class="cardfoot"><span>${i.source === "community" ? srcBadge(i) : esc(foot)}</span>${ARROW}</div></article>`;
   }
-  return `<article class="indcard" data-libopen="${esc(i.slug)}">
+  // the whole card is the link (data-libopen), so there is no separate "View indicator" button, and
+  // the date is cut (it is not what you pick a tool by). The one action is labelled, not a bare "+".
+  return `<article class="indcard" data-libopen="${esc(i.slug)}" tabindex="0" role="button">
     ${i.image ? `<div class="thumb"><img src="${esc(i.image)}" alt="${esc(i.name)} on a chart" loading="lazy" onerror="this.closest('.thumb,.th,.lheromedia')?.classList.add('imgfail');this.remove()"></div>` : ""}
     <div class="cardin">
-      <div class="meta">${i.source === "community"
-        ? srcBadge(i)
-        : `<span class="lux">${esc(i.by || "LuxAlgo")}</span>·<span>${esc(libDate(i.date))}</span>`}</div>
+      <div class="meta">${i.source === "community" ? srcBadge(i) : `<span class="lux">${esc(i.by || "LuxAlgo")}</span>`}</div>
       <h3>${esc(i.name)}</h3><p>${esc(i.says || "")}</p>
       <div class="cardfoot">
-        <button class="lnk" data-libopen="${esc(i.slug)}">View indicator ${ARROW}</button>
         <button class="addbtn" data-libask="Build me a strategy around ${esc(i.name)}."
-          title="Hand it to your agent" aria-label="Hand ${esc(i.name)} to your agent">${PLUS}</button>
+          title="Hand it to your agent" aria-label="Ask my agent to build a strategy around ${esc(i.name)}">${PLUS} Ask my agent</button>
       </div></div></article>`;
 }
 
@@ -297,15 +296,14 @@ export function artSections(md){
 function howItReads(art, schemFig){
   const secs = art.sections.filter(s => s.bullets.length || s.text).slice(0, 6);
   if (!secs.length && !schemFig) return "";
+  // the regex-derived chips are cut (bold terms / numbers pulled out by pattern read as noise and
+  // sometimes misleading); the one-line takeaway per section stays, in the article's own words.
   const cards = secs.map(s => {
     const take = sectionTakeaway(s);
-    const chips = sectionChips(s);
-    if (!take && !chips.length) return "";
+    if (!take) return "";
     return `<div class="iccard"><div class="ichd">${sico(sectionIcon(s.title))}
       <h4>${esc(s.title)}</h4></div>
-      ${take ? `<p class="ictake">${inline(esc(take))}</p>` : ""}
-      ${chips.length ? `<div class="icchips">${chips.map(c =>
-        `<span class="icchip">${esc(c)}</span>`).join("")}</div>` : ""}</div>`;
+      <p class="ictake">${inline(esc(take))}</p></div>`;
   }).filter(Boolean).join("");
   return `<section class="dcard"><div class="dbody">
     <div class="eyebrow">How it reads</div>
@@ -407,22 +405,18 @@ function libDetail(){
   const moreN = nb.length - shown.length;
 
   // the hero is always visual: the indicator's real chart where there is one, otherwise a
-  // generic family schematic (which is also the concept hero, since concepts have no image)
+  // show the real chart image when the item has one, else nothing. The generic family schematic is cut
+  // (it is a drawing of the idea, not this item's data, so it taught nothing and read as real).
   const media = (!isConcept && it.image)
     ? `<figure class="lheromedia"><img src="${esc(it.image)}" alt="${esc(it.name)} shown on a chart"
          loading="lazy" onerror="this.closest('.thumb,.th,.lheromedia')?.classList.add('imgfail');this.remove()"><figcaption>Chart by ${esc(it.by || "LuxAlgo")}</figcaption></figure>`
-    : illo(it, "lheromedia schem");
+    : "";
   const topRow = isConcept ? breadcrumb(it) : `<span class="dtag">${esc(famWord(it.family))}</span>`;
   const openLink = it.url ? `<a class="dbtn ghost" href="${esc(it.url)}" target="_blank"
       rel="noopener noreferrer">Open on luxalgo.com ↗</a>` : "";
-  const tiles = (isConcept
-    ? [statTile("Implementations", (it.implemented_by || []).length || it.used_by),
-       statTile("Related ideas", (it.related_items || []).length),
-       statTile("Cluster", it.cluster)]
-    : [statTile("Chart adds", it.chart_adds != null ? libStars(it.chart_adds) : null),
-       statTile("Added", libDate(it.date)),
-       statTile("Concepts", (it.concepts || []).length),
-       statTile("Related", (it.related_items || []).length)]).join("");
+  // the stat tiles (implementations / related / cluster / chart-adds / added) are cut: they are trivia,
+  // not what you build a strategy from. What matters -- what it is and how to use it -- is the lead and
+  // the "For agents" text.
   const guard = `<div class="guard"><div>
     <b>Ask your agent for it in the chat.</b> Say: "${esc(ask)}" - it writes the rules, tests
     them, and the result lands in step 2 of the Desk.
@@ -430,12 +424,11 @@ function libDetail(){
       that is ${esc(it.code_licence)}, by ${esc(it.by)}.</span>` : ""}
     </div><button class="dbtn primary" data-libask="${esc(ask)}">Copy</button></div>`;
 
-  const relHTML = relMap(it, shown);
+  // the radial relationship map is cut (a decorative graph, not a tool); for a concept the real
+  // implementations it links to are kept as thumbnails ("Where it is used").
   const thumbs = isConcept ? conceptThumbs(it.implemented_by || []) : "";
-  const relSection = (relHTML || thumbs) ? `<section class="dcard"><div class="dbody">
-      <div class="eyebrow">${isConcept ? "Where it is used" : "How it connects"}</div>
-      ${relHTML}
-      ${moreN > 0 ? `<p class="dnote centre">+${moreN} more in the list below.</p>` : ""}
+  const relSection = thumbs ? `<section class="dcard"><div class="dbody">
+      <div class="eyebrow">Where it is used</div>
       ${thumbs}</div></section>` : "";
 
   const forAgents = `<details class="dcard agents">
@@ -462,11 +455,10 @@ function libDetail(){
         <div class="lherotop">${topRow}${openLink}</div>
         <h2>${esc(it.name)}</h2>
         ${it.says ? `<p class="llead">${esc(it.says)}</p>` : ""}
-        ${tiles ? `<div class="statrow">${tiles}</div>` : ""}
         ${guard}
       </div>
     </section>
-    ${howItReads(art, (!isConcept && it.image) ? illo(it, "howschem") : "")}
+    ${howItReads(art, "")}
     ${relSection}
     ${forAgents}</div>`;
 }
@@ -526,9 +518,9 @@ export function paintLibrary(force){
     const shown = d ? d.items.length : 0;
     // your strategy totals, the same source as `opentradingagents list` (D.stages is spec.discover()).
     // The library below is the ingredients (indicators, concepts) to build more from.
-    const st = D.stages || [], nStrat = st.length, nBuilt = st.filter(s => s.built).length;
-    const stratLine = nStrat ? `<div class="lib-strats">${nStrat} strateg${nStrat === 1 ? "y" : "ies"} · ${nBuilt} built</div>` : "";
-    html = `<div class="libhead">${stratLine}<label class="lsearch">
+    // the "N strategies · N built" line is cut: it is your strategy count, not a fact about the library
+    // (the ingredients to build from), and it contradicted the counts shown on the Desk.
+    html = `<div class="libhead"><label class="lsearch">
         <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
         <input id="libq" type="search" value="${esc(L.q)}" autocomplete="off"
           placeholder="Search the library - SMC, liquidity, RSI divergence, supertrend…"></label></div>
@@ -538,11 +530,6 @@ export function paintLibrary(force){
         ${termHTML()}
       </div>
       ${libFamilies()}
-      ${L.kind === "concepts" ? `<div class="implrow">
-        <span class="eyebrow">Implementations</span>
-        <div class="lseg sm">${[[0, "Any"], [1, "1+"], [2, "2+"], [5, "5+"]].map(([n, label]) =>
-          `<button data-libimpl="${n}" aria-pressed="${L.minImpl === n}">${label}</button>`).join("")}</div>
-        </div>` : ""}
       <div class="countbar"><i></i>
         <span class="eyebrow">${L.err ? "could not load" : L.loading ? "loading"
           : `${total.toLocaleString("en-US")} ${L.kind.replace(/s$/, "")}${total === 1 ? "" : "s"}`}</span>
