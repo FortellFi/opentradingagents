@@ -110,6 +110,7 @@ def run(
     oos_gap_bars=0,
     wf_blocks: int = 5,
     wf_min_gap_bars: int = 1,
+    keep_curve: bool = False,
 ) -> Dict:
     """``exits`` are the extra exits to apply (``exits.effective`` for a strategy under a
     config). None means the strategy's own ``exits:`` block alone, without a config default.
@@ -127,6 +128,10 @@ def run(
     untouched: the usual in/out-of-sample split runs on the bars before it, and the carved
     tail is reported separately under ``holdout``. The two never share a traded bar, and the
     main run never sees the tail, so it cannot look ahead into it. Default 0 changes nothing.
+
+    ``keep_curve`` adds ``curve``, the full ``[[ts, equity], ...]`` curve over the traded
+    bars, unrounded and not downsampled, for a caller that combines several runs (the pooled
+    backtest in ``pooled.py``). Off by default, so the result is otherwise unchanged.
     """
     if holdout_fraction and holdout_fraction > 0:
         return _run_with_holdout(
@@ -347,6 +352,8 @@ def run(
             trades, curve, traded, tf_ms, blocks=wf_blocks,
             min_gap_bars=wf_min_gap_bars, starting_equity=starting_equity)
     _attach_deflated(result, curve, trials, trial_variance)
+    if keep_curve:
+        result["curve"] = [[c["ts"], v] for c, v in zip(traded, curve)]
     return result
 
 
