@@ -292,12 +292,27 @@ function standingNote(stats){
    toggle. All -> the real accounts aggregated into one set of four numbers, with a Real | Paper toggle
    at the top right. The Paper side sums the paper tracks' equity, P&L and unrealised and shows "no
    floor" for room. No per-account breakdown list, no "totals are real accounts" caption. ── */
+// step 5: the paper-only account before anything is connected or run. Shows the practice notional you
+// start with, a calm $0 P&L, no floor, and the single next step (describe a strategy, or connect a venue).
+function paperEmptyHero(){
+  return `<div class="d3-hero"><div class="d3-herohd"><span class="d3-herottl">Paper</span></div>
+    <div class="d3-nums">
+      <div class="d3-n"><span class="k">Account value</span><span class="v">${fmtUsd(PAPER_NOTIONAL, 0)}</span></div>
+      <div class="d3-n"><span class="k">Profit / loss</span><span class="v flat">${fmtUsdS(0, 0)}</span></div>
+      <div class="d3-n"><span class="k">Open P&L</span><span class="v na">n/a</span></div>
+      <div class="d3-n"><span class="k">Room left</span><span class="v na">no floor</span></div></div>
+    <div class="hv-sub2">Paper only · ${fmtUsd(PAPER_NOTIONAL, 0)} to practice with · no real money yet.
+      <a data-view="desk" role="button" tabindex="0">Describe a strategy</a> to start, or connect a venue on
+      <a data-view="connections" role="button" tabindex="0">Connections</a>.</div></div>`;
+}
 function heroHTML(pos){
   pos = pos || scopedPositions();
   const pt = paperTotals();
   const cs = gvConns();
   if (DV.gv !== "all" && cs.length) return heroSingle(venueStats(cs[0], pos), pos);
-  if (!cs.length && !pt) return `<div class="d3-hero"><div class="d3-nums"><div class="d3-n"><span class="k">Account</span><span class="v">No account yet</span></div></div></div>`;
+  // step 5: with no venue connected and no paper track yet, show the paper account you already have
+  // (the practice notional), not a dead "No account yet"; it gives one clear next step.
+  if (!cs.length && !pt) return paperEmptyHero();
   return heroAll(cs.map(c => venueStats(c, pos)), pos, pt);
 }
 // the "All" account card: one aggregated set of four numbers, with the Real | Paper toggle. Real sums
@@ -2331,7 +2346,6 @@ function limitBreachAlerts(pos){
 function limitsCard(pos){
   const limits = tr().limits || {};
   const cs = gvConns().filter(c => stakesTag(c).cls !== "t-paper");   // the real venues in scope, no paper
-  if (!cs.length) return "";
   const dayLoss = (((D.scores || {}).today_closed) || []).reduce((a, t) => a + (isNum(t.pnl) && t.pnl < 0 ? t.pnl : 0), 0);
   const maxPos = num(limits.max_open_positions);
   const rptPct = num(limits.risk_per_trade_pct) ?? num(limits.risk_per_trade), rptUsd = num(limits.max_risk_per_trade_usd);
@@ -2342,6 +2356,15 @@ function limitsCard(pos){
   if (rptPct != null) globalRows.push(["Risk per trade", `${rptPct}%`]); else if (rptUsd != null) globalRows.push(["Risk per trade", fmtUsd(rptUsd)]);
   if (cap != null) globalRows.push(["Position cap", fmtUsd(cap, 0)]);
   if (dayCap != null) globalRows.push(["Daily loss used", `${fmtUsd(Math.abs(dayLoss))} / ${fmtUsd(dayCap, 0)}`]);
+  // step 5: no real venue connected means no per-venue floor or room, but the global caps still bound
+  // every strategy (paper included), so show them in a plain card instead of hiding the limits entirely.
+  if (!cs.length){
+    const hasCaps = maxPos != null || rptPct != null || rptUsd != null || cap != null || dayCap != null;
+    if (!hasCaps) return "";
+    const head = `<div class="d3-acth"><h2>Limits</h2><span class="d3-limsub">apply to every strategy, paper included</span></div>`;
+    return `<div class="d3-lim">${head}<div class="d3-limrows">${globalRows.map(([l, val]) =>
+      `<div class="d3-limrow"><span class="lab">${esc(l)}</span><span class="val">${esc(val)}</span></div>`).join("")}</div></div>`;
+  }
   const stats = cs.map(c => venueStats(c, pos));
   const hasVenue = stats.some(v => v.room != null || v.floor != null);
   if (!globalRows.length && !hasVenue) return "";
