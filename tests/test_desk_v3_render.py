@@ -4,6 +4,7 @@ Runs the real render function from the page's own module against the payloads th
 serve, so a renamed field breaks the test, not just the live page. Reuses test_desk_render's
 helpers (module/fmt_source) so the formatters are the real ones.
 """
+import copy
 import json
 import shutil
 import subprocess
@@ -239,6 +240,36 @@ def page():
 
 
 # ── structure ──────────────────────────────────────────────────────────────
+
+def test_a_venue_over_its_room_to_the_floor_is_an_alert(page, d, tmp_path):
+    """Item B: a venue whose open stop risk exceeds its room to the loss floor gets a toned
+    alert on the Overview, judged per venue (never on a sum across venues). The fixture risks
+    $6.60 at the stops against $3.60 of room, so the breach must be stated in those numbers."""
+    html = render(page, d, tmp_path)["live"]
+    assert 'class="d3-breaches"' in html and 'role="alert"' in html
+    assert "open stop risk" in html and "$6.60" in html and "$3.60" in html
+    assert "Fortell" in html
+
+
+def test_open_positions_over_the_cap_is_an_alert(page, d, tmp_path):
+    """Item B: more open positions than the cap is an alert worded as the review asked, not a
+    neutral stat. Lower the cap below the two open positions."""
+    p = copy.deepcopy(page)
+    p["trading"]["limits"]["max_open_positions"] = 1
+    html = render(p, d, tmp_path)["live"]
+    assert "2 of 1 positions" in html and "1 over your cap" in html
+    assert "No new entries until it is 1 or fewer" in html
+
+
+def test_no_breach_means_no_alert(page, d, tmp_path):
+    """Within every limit, the Overview shows no breach alert at all."""
+    p = copy.deepcopy(page)
+    p["trading"]["limits"]["max_open_positions"] = 6
+    p["trading"]["limits"]["max_total_loss_usd"] = 90    # floor far below value: plenty of room
+    p["trading"]["limits"]["max_daily_loss_usd"] = 1000
+    html = render(p, d, tmp_path)["live"]
+    assert 'class="d3-breaches"' not in html
+
 
 def test_option_c_renders_its_core_sections(page, d, tmp_path):
     html = render(page, d, tmp_path)["live"]

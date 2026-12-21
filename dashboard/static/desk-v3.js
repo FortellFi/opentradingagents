@@ -2269,6 +2269,41 @@ function claudeCard(){
     <div class="d3-ca">${body}</div></div>`;
 }
 
+/* item B: a breached hard limit is an alert, not a neutral stat. When any global cap is over its
+   limit (open positions, daily loss) or a venue's own open stop risk is past its room to the loss
+   floor, a toned alert states the breach in numbers and what it blocks, and sits FIRST on the
+   Overview. Per-venue room is judged per venue, never on a sum across venues. Returns "" when all
+   is within limits. */
+function limitBreachAlerts(pos){
+  const limits = tr().limits || {};
+  const all = openPositions();   // caps are global, so count every open position, not the scoped set
+  const rows = [];
+  const maxPos = num(limits.max_open_positions);
+  if (maxPos != null && all.length > maxPos){
+    const over = all.length - maxPos;
+    rows.push(`<b>${all.length} of ${maxPos} positions</b>, ${over} over your cap. No new entries until it is ${maxPos} or fewer.`);
+  }
+  const dayCap = num(limits.max_daily_loss_usd);
+  const dayLoss = (((D.scores || {}).today_closed) || []).reduce((a, t) => a + (isNum(t.pnl) && t.pnl < 0 ? t.pnl : 0), 0);
+  if (dayCap != null && Math.abs(dayLoss) > dayCap){
+    rows.push(`<b>Daily loss ${fmtUsd(Math.abs(dayLoss))} of ${fmtUsd(dayCap, 0)}</b>, ${fmtUsd(Math.abs(dayLoss) - dayCap)} over. No new orders until the day resets.`);
+  }
+  // per venue: open stop risk past the room to the loss floor (the user's floor, or the venue's own
+  // loss room when that is tighter). Each venue stands alone -- never a sum across venues.
+  gvConns().filter(c => stakesTag(c).cls !== "t-paper").forEach(c => {
+    const v = venueStats(c, all);
+    if (!(v.atRisk > 0)) return;
+    if (isNum(v.room) && v.atRisk > v.room)
+      rows.push(`<b>${esc(v.brand)}: open stop risk ${fmtUsd(v.atRisk)}</b> is past the ${fmtUsd(v.room)} room to your loss floor. A full stop-out would breach it.`);
+    else if (isNum(v.venueRoom) && v.atRisk > v.venueRoom)
+      rows.push(`<b>${esc(v.brand)}: open stop risk ${fmtUsd(v.atRisk)}</b> is past the venue's ${fmtUsd(v.venueRoom)} loss room. A full stop-out would end the account.`);
+  });
+  if (!rows.length) return "";
+  const warn = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l9 16H3z"/><path d="M12 9v4M12 16h.01"/></svg>`;
+  return `<div class="d3-breaches" role="alert">${rows.map(r =>
+    `<div class="d3-breach">${warn}<span>${r}</span></div>`).join("")}</div>`;
+}
+
 /* item A: the Limits card follows the global venue selector. The global caps (open-position cap, risk
    per trade, position cap, daily loss) apply across the whole desk; the floor and room are per venue,
    from each venue's own baseline. A single venue in scope lists that venue's floor/room plus the
@@ -2352,6 +2387,7 @@ export function renderDeskV3(){
     <div class="d3-bar"><span class="d3-meta" data-livecount="${liveN}">${esc(meta)}</span>
       <div class="d3-topctl">${gvBar()}</div></div>
     <section class="d3-sub d3-ov"${overview ? "" : " hidden"} aria-label="Overview">
+      ${limitBreachAlerts(pos)}
       <div class="d3-toprow">${heroHTML(pos)}${positionsPanel(pos)}</div>
       <div class="d3-body ov"><div class="d3-right wide">${activityCard(pos)}${claudeCard()}${limitsCard(pos)}</div></div>
     </section>
