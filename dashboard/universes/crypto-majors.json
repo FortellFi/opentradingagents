@@ -1,0 +1,22 @@
+{
+  "name": "crypto-majors",
+  "description": "Large, long-listed crypto spot pairs quoted in USDT.",
+  "symbols": [
+    "BTCUSDT",
+    "ETHUSDT",
+    "BNBUSDT",
+    "XRPUSDT",
+    "ADAUSDT",
+    "SOLUSDT",
+    "DOGEUSDT",
+    "LTCUSDT",
+    "LINKUSDT",
+    "DOTUSDT",
+    "AVAXUSDT",
+    "TRXUSDT"
+  ],
+  "source_hint": "binance",
+  "timeframe_hint": "1d",
+  "as_of": "2026-12-21",
+  "note": "These are today's members. Markets that closed or were dropped before today are not in the list, so a backtest over it carries survivorship bias: it can look better than trading the list as it stood at the time would have. Crypto markets move together a lot, so twelve of them act like far fewer independent markets."
+}

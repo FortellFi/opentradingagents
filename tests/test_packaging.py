@@ -30,6 +30,9 @@ def test_the_page_its_scripts_and_the_library_are_declared_as_data():
     # the files a served dashboard reads but setuptools would never guess at
     assert (REPO / "dashboard" / "dashboard.html").exists()
     assert '"dashboard.html", "static/*"' in PYPROJECT
+    # the named lists of markets for a pooled backtest are JSON beside the code
+    assert list((REPO / "dashboard" / "universes").glob("*.json"))
+    assert '"universes/*.json"' in PYPROJECT, "dashboard/universes/*.json would be missing from an install"
     for folder in ("indicators", "concepts", "code"):
         assert (REPO / "library" / folder).is_dir()
         assert f'"library.{folder}"' in PYPROJECT, f"library/{folder} would be missing from an install"

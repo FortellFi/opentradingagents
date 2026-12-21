@@ -1,0 +1,23 @@
+{
+  "name": "us-asset-class-etfs",
+  "description": "Broad US-listed ETFs across asset classes: US and foreign stocks, Treasuries, credit, gold, silver, a commodity basket and real estate.",
+  "symbols": [
+    "SPY",
+    "QQQ",
+    "IWM",
+    "EFA",
+    "EEM",
+    "TLT",
+    "IEF",
+    "LQD",
+    "HYG",
+    "GLD",
+    "SLV",
+    "DBC",
+    "VNQ"
+  ],
+  "source_hint": "yahoo",
+  "timeframe_hint": "1d",
+  "as_of": "2026-12-21",
+  "note": "These are today's members. Markets that closed or were dropped before today are not in the list, so a backtest over it carries survivorship bias: it can look better than trading the list as it stood at the time would have."
+}
