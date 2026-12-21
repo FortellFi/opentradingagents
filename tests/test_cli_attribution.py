@@ -50,5 +50,5 @@ def test_an_explicit_agent_name_wins(monkeypatch):
     monkeypatch.setenv("OPENTRADINGAGENTS_AGENT", "codex")
     monkeypatch.delenv("OPENTRADINGAGENTS_MODEL", raising=False)
     monkeypatch.delenv("ANTHROPIC_MODEL", raising=False)
-    cli.cmd_limits(types.SimpleNamespace(set=["max_open_positions=4"]))
+    cli.cmd_limits(types.SimpleNamespace(set=["max_open_positions=2"]))
     assert _limit_entry()["source"] == "codex"
