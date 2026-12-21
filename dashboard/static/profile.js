@@ -3,7 +3,7 @@ import {$, esc, setHTML} from "./util.js";
 import {getJSON, post} from "./app.js";
 import {RULE_ROWS} from "./desk.js";
 import {connect} from "./live.js";
-import {fmtUsd, now} from "./state.js";
+import {S, fmtUsd, now} from "./state.js";
 import {askConfirm} from "./trading.js";
 
 /* ── your profile ───────────────────────────────────────────────────────────
@@ -105,6 +105,7 @@ export function paintProfile(force){
         <button class="opt" data-themetoggle style="max-width:260px">
           <b>${themeIsLight() ? "Switch to dark" : "Switch to light"}</b>
           <small>Theme is currently ${themeIsLight() ? "light" : "dark"}</small></button>
+        ${(typeof S !== "undefined" && S.data && S.data.version) ? `<p class="help prof-ver">Open Trading Agents v${esc(S.data.version)} · runs on this computer</p>` : ""}
       </div></div>
       <p class="dnote">Nothing here is sent anywhere. It lives on this computer, next to your
         strategies, and only your agent running on this machine can read it.</p>`;

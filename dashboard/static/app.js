@@ -71,7 +71,17 @@ export function readHash(){
 }
 addEventListener("hashchange", () => { readHash(); render(); });
 
+// the phone "More" sheet (Activity, Library, Agents, Profile reachable at 360). A plain body-class
+// toggle; any nav choice or an outside tap closes it.
+function setMore(open){
+  document.body.classList.toggle("more-open", open);
+  const sh = $("#moreSheet"); if (sh) sh.hidden = !open;
+  const btn = document.querySelector("[data-more]"); if (btn) btn.setAttribute("aria-expanded", String(open));
+}
 document.addEventListener("click", e => {
+  const moreBtn = e.target.closest("[data-more]");
+  if (moreBtn){ setMore(!document.body.classList.contains("more-open")); return; }
+  if (document.body.classList.contains("more-open") && !e.target.closest("#moreSheet")) setMore(false);
   const pt = e.target.closest("[data-postab]");
   if (pt){ DV.posTab = pt.dataset.postab; writeHash(); render(); return; }
   const t = e.target.closest("[data-view],[data-goto],[data-id],[data-act],[data-idea],[data-itag],[data-sigopen],[data-connectven],[data-claudeact]");

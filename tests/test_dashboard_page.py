@@ -404,6 +404,33 @@ def test_positions_card_has_no_venue_dropdown_of_its_own():
     assert 'class="pp-mi' not in src and "data-posvenue=" not in src
 
 
+def test_phone_more_menu_reaches_agents_and_profile():
+    """Review step 4 (Chrome): on a phone the bottom bar is five tabs plus a 'More' sheet so Activity,
+    Library, Agents and Profile stay reachable at 360, instead of Agents/Profile being hidden with no
+    way back."""
+    html = PAGE.read_text()
+    assert "data-more" in html and 'id="moreSheet"' in html
+    sheet = html[html.index('id="moreSheet"'):html.index("</div>", html.index('id="moreSheet"'))]
+    assert 'data-goto="agents"' in sheet and 'data-view="profile"' in sheet   # both reachable
+    css = "".join(re.findall(r"<style[^>]*>(.*?)</style>", html, re.S))
+    assert ".nav-more{display:none}" in css                                   # desktop keeps the full rail
+    assert "body.more-open .more-sheet{display:flex}" in css                  # the sheet opens on a tap
+    app = (STATIC / "app.js").read_text()
+    assert "more-open" in app and "data-more" in app                          # the toggle is wired
+
+
+def test_activity_badge_is_approvals_only_and_bell_is_the_unread_counter():
+    """Review step 4 (Chrome): the Activity nav badge and the bell no longer show the same unread with
+    different caps. The bell keeps the unread count; the Activity badge carries only the actionable
+    'N waiting' approvals count."""
+    desk = (STATIC / "desk.js").read_text()
+    assert "pendingApprovals().length" in desk and 'class="nv-wait"' in desk and "waiting" in desk
+    m = re.search(r'setNavCount\("n-activity".*', desk)
+    assert m and "unread ? String(unread)" not in m.group(0)                  # no duplicated unread number
+    al = (STATIC / "alerts.js").read_text()
+    assert "albadge" in al and "unreadCount" in al                            # the bell is the unread counter
+
+
 def test_the_topbar_ticker_is_gone():
     """Review step 4 (Chrome): the scrolling topbar ticker was truncated, unlabelled, duplicated the
     data on every page and was already hidden on mobile, so it is cut. No marquee element, no ticker

@@ -5,7 +5,7 @@ import {feedHTML} from "./feed.js";
 import {L, famWord} from "./library.js";
 import {loadState} from "./live.js";
 import {S, ago, fmtClock, fmtDT, fmtP, fmtUsd, fmtUsdS, render} from "./state.js";
-import {EXP_TAG, accountLabel, askConfirm, conns, exName, markHTML, positions, priceFeed, stakesTag, trading, venueOf} from "./trading.js";
+import {EXP_TAG, accountLabel, askConfirm, conns, exName, markHTML, pendingApprovals, positions, priceFeed, stakesTag, trading, venueOf} from "./trading.js";
 import {DET, closeDetail, detailHTML, detailLoad, openDetail} from "./detail.js";
 import {DV, applySearch, paintActivity, paintClaude, renderDeskV3, repaintPositions} from "./desk-v3.js";
 import {recentAlerts, unreadCount} from "./alerts.js";
@@ -441,15 +441,16 @@ export function paintNav(){
   const open = positions().length, connected = conns().length;
   let unread = 0;
   try { unread = unreadCount(recentAlerts()); } catch (e) { /* alerts not ready yet */ }
-  // counts stay only for live things that need attention: Desk open positions and new Activity.
-  // Library is the indicator/concept library, not a strategy count, so its badge is gone (the
-  // strategy totals live in the Desk and Library page headers instead). Connections keeps only its
-  // "connect" prompt when nothing is connected (that needs attention: nothing can trade); once a
-  // venue is connected, the static connected-count earns no badge.
-  // the Desk badge counted open positions, not desk items, so it is gone; Positions already shows the
-  // open count, and the live/open figures stay as the nav item's hover title
+  let waiting = 0;
+  try { waiting = pendingApprovals().length; } catch (e) { /* trading not ready yet */ }
+  // the unread counter is merged into one place -- the alerts bell in the top bar -- so the Activity
+  // nav item no longer repeats it. The Activity badge now carries only the actionable count: orders
+  // waiting on your approval, as a distinct "N waiting" badge, never the generic unread. Library's
+  // badge is gone (it is the indicator/concept library, not a strategy count); the Desk badge counted
+  // open positions, not desk items, so it is gone too (Positions shows that count).
   setNavCount("n-desk", "", open || live ? `${live} live · ${open} open` : "");
-  setNavCount("n-activity", unread ? String(unread) : "", unread ? `${unread} unread` : "");
+  setNavCount("n-activity", waiting ? `<span class="nv-wait">${waiting} waiting</span>` : "",
+    waiting ? `${waiting} order${waiting === 1 ? "" : "s"} waiting for your approval` : (unread ? `${unread} unread on the alerts bell` : ""));
   setNavCount("n-library", "", "");
   setNavCount("n-connections", connected ? "" : '<span class="nv-connect">connect</span>', connected ? `${connected} connected` : "none connected yet");
 }
