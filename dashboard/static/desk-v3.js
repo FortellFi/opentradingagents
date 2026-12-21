@@ -815,11 +815,15 @@ function posPanelRow(p){
   const near = isNum(p.distPct) && p.distPct <= 1.5, mid = isNum(p.distPct) && p.distPct <= 7;
   const barCls = near ? "down" : mid ? "warn" : "ok";
   const prox = isNum(p.distPct) ? clamp(100 - Math.min(p.distPct, 10) / 10 * 100) : 0;
+  // the venue rides on the strategy line so two otherwise-identical positions on different
+  // venues (same market, side, strategy) are never mistaken for one duplicated row (item h)
+  const ven = p.connection ? venueTabName(p.connection) : "";
   const title = [isNum(p.entry) ? `entry ${fmtP(p.entry)}` : "", isNum(p.stop) ? `stop ${fmtP(p.stop)}` : "",
-                 isNum(p.target) ? `target ${fmtP(p.target)}` : "", p.openedAt ? `opened ${ago(p.openedAt)}` : ""].filter(Boolean).join(" · ");
+                 isNum(p.target) ? `target ${fmtP(p.target)}` : "", ven ? `on ${ven}` : "",
+                 p.openedAt ? `opened ${ago(p.openedAt)}` : ""].filter(Boolean).join(" · ");
   const dist = isNum(p.distPct) ? `${p.distPct.toFixed(1)}%` : "";
   return `<div class="pp-row" title="${esc(title)}">
-    <div class="pp-mkt"><span class="pp-sym">${esc(shortSym(p.symbol))}</span><span class="pp-side ${p.side === "short" ? "s" : "l"}">${esc(p.side || "")}</span><span class="pp-strat">${esc(p.strategy)}</span></div>
+    <div class="pp-mkt"><span class="pp-sym">${esc(shortSym(p.symbol))}</span><span class="pp-side ${p.side === "short" ? "s" : "l"}">${esc(p.side || "")}</span><span class="pp-strat">${esc(p.strategy)}${ven ? ` · ${esc(ven)}` : ""}</span></div>
     <div class="pp-stop" title="${dist ? dist + " to stop" : "no stop distance"}"><div class="pp-bar ${barCls}"><i style="width:${prox.toFixed(0)}%"></i></div><span class="pp-dist">${dist || "n/a"}</span></div>
     <div class="pp-rt"><span class="pp-pnl ${toneOf(p.openPnl)}">${isNum(p.openPnl) ? fmtUsdS(p.openPnl) : "n/a"}</span>${isNum(p.riskUsd) ? `<span class="pp-risk">${fmtUsd(p.riskUsd)}</span>` : ""}</div></div>`;
 }
@@ -1593,8 +1597,10 @@ function activityCard(pos){
   const shown = all.slice(0, 6);
   const body = shown.length ? shown.map(x => {
     const tt = evTitle(x);
+    // the venue is shown so two fills/closes on different venues are not read as one duplicate (item h)
+    const ven = x.venue ? `<span class="ev-ven">${esc(venueTabName(x.venue))}</span>` : "";
     return `<div class="d3-ev"${tt ? ` title="${esc(tt)}"` : ""}><span class="eglyph ${x.type}" title="${esc(EV_WORD[x.type] || x.type)}">${EV_GLYPH[x.type] || ""}</span>
-      <div class="etx">${evLine(x)}</div>${evPnl(x)}<span class="etm">${esc(ago(x.ts))}</span></div>`;
+      <div class="etx">${evLine(x)}${ven}</div>${evPnl(x)}<span class="etm">${esc(ago(x.ts))}</span></div>`;
   }).join("")
     : emptyState(EMPTY_ICONS.feed, "No activity yet", "Fills, closes and alerts appear here as they happen.");
   // item 6: the "all activity" link sits at the card's top right, the same style as the Agents card's
