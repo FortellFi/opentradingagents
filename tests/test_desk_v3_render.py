@@ -374,26 +374,40 @@ def test_positions_past_tab_unknown_reason_reads_closed_at_the_exchange(page, d,
     assert ">stop<" not in html and ">target<" not in html         # nothing inferred
 
 
-def test_agents_roster_is_generic_and_maps_legacy_claude(page, d, tmp_path):
-    """Round 9: the Agents roster lists Claude Code, Codex, Gemini CLI, GrokBot (not available yet) and
-    Other agent; the chat Claude and ChatGPT cards are gone. Any agent that can run this desk's
-    commands can drive it. Model shows 'not reported' with a hint when missing. Legacy journal source
-    'claude' displays as Claude Code."""
+def test_agents_roster_lists_only_agents_that_acted(page, d, tmp_path):
+    """User decision: the Agents roster shows only agents that have actually driven this desk, plus one
+    "Connect another agent" link. No empty "not connected" cards and no "not available yet" placeholder.
+    The fixture journal has one claude-sourced action, so only Claude Code is listed; the others are
+    reachable through the connect link, not as empty cards. A bare command line ("cli") is not an agent,
+    so it is never a roster card (its actions still show in the log)."""
     out = render(page, d, tmp_path)
     html = out["agents"]
-    for name in ("Claude Code", "Codex", "Gemini CLI", "GrokBot", "Other agent"):
-        assert name in html, name
+    assert "Claude Code" in html                                  # the agent that acted (claude -> Claude Code)
+    assert 'data-agentmodal="claudecode"' in html                 # its "How it connects"
+    for gone in ("Codex", "Gemini CLI", "GrokBot", "Other agent"):
+        assert gone not in html, gone                             # no empty placeholder cards
+    assert "Not available yet" not in html and "Not connected" not in html
     assert "ChatGPT" not in html
     assert 'data-agentmodal="claude"' not in html                 # the chat Claude card is removed
-    assert 'data-agentmodal="claudecode"' in html
-    assert "Not available yet" in html                            # GrokBot card
-    assert "Any agent that can run this desk's commands" in html
+    # one link opens the existing connect help
+    assert "Connect another agent" in html and 'data-agentmodal="other"' in html
+    assert "Any agent that can run this desk's commands" in html   # agent-agnostic wording kept
     assert "coding agent" not in html.lower() and "local agent" not in html.lower()
-    # the Model row is cut (it was empty in every row); the roster keeps Last seen and Actions
-    assert ">Model<" not in html and "Set OPENTRADINGAGENTS_MODEL to show it" not in html
-    assert ">Last seen<" in html and ">Actions<" in html
-    # legacy source "claude" (and a missing source) reads as Claude Code
+    # "cli" never appears as a roster agent
+    assert ">Command line<" not in html
+    assert ">Last seen<" in html and ">Actions<" in html          # the kept compact fields
+    # legacy source "claude" (and a missing source) still reads as Claude Code
     assert out["brandClaude"] == "Claude Code" and out["brandClaudeCode"] == "Claude Code"
+
+
+def test_agents_roster_empty_state_carries_a_connect_link(page, d, tmp_path):
+    """With no agent action logged, the roster shows one clear empty state with the connect link, not a
+    grid of empty cards."""
+    pg = json.loads(json.dumps(page)); pg["trading"]["journal"] = []
+    html = render(pg, d, tmp_path)["agents"]
+    assert "No agent has driven this desk yet" in html
+    assert 'data-agentmodal="other"' in html and "Connect an agent" in html
+    assert 'class="agent-card' not in html                        # no cards at all when nobody has acted
 
 
 def test_agents_page_has_two_chips_a_true_title_and_pins_risk_changes(page, d, tmp_path):
