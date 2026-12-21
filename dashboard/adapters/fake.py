@@ -92,9 +92,9 @@ class FakeAdapter(BaseAdapter):
         return before - len(BOOK["orders"])
 
     def close(self, symbol):
-        self.cleanup(symbol)
         pos = BOOK["positions"].pop(symbol, None)
         if not pos:
-            return {}
+            return {}   # nothing seen: the engine confirms it gone before anything is cancelled
+        self.cleanup(symbol)
         BOOK["orders"].append(("close", symbol, pos["qty"]))
         return {"order_id": f"c{len(BOOK['orders'])}", "price": self.price(symbol), "qty": pos["qty"]}

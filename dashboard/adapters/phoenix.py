@@ -1315,8 +1315,7 @@ class Adapter(BaseAdapter):
     def close(self, symbol: str) -> Dict:
         f = self._find(symbol)
         if f is None:
-            self.cleanup(symbol)
-            return {}
+            return {}   # one read: the engine confirms it gone before anything is cancelled
         m = self._market(symbol)
         lots = int(abs(float(f["row"]["basePositionLots"])))
         long = float(f["row"]["basePositionLots"]) > 0
@@ -1334,6 +1333,7 @@ class Adapter(BaseAdapter):
         if self._settle(symbol, want_open=False) is not None:
             # leave the stop in place: the engine keeps tracking a position that is still open
             raise AdapterError(f"the close of {phoenix_symbol(symbol)} did not fully fill; it is still open")
+        self.confirm_closed(symbol, lambda: self._find(symbol))
         self.cleanup(symbol)
         rows = [r for r in self._fills(symbol) if r.get("signature") == txid]
         q = sum(abs(_amt(r.get("baseLotsDelta")) or 0.0) for r in rows)

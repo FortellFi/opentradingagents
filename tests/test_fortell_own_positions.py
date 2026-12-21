@@ -40,14 +40,19 @@ def _adapter(monkeypatch, positions=None, trades=None, stops=None):
     """An adapter whose venue holds ``positions`` open and ``trades`` in its trade list."""
     a = fortell.Adapter({"ledger": "challenge"}, {"api_key": "fk_live_test"})
     calls = []
+    held = list(positions or [])
 
     def fake_call(method, path, params=None, body=None):
         calls.append((method, path, dict(params or {}), dict(body or {})))
         if path == "/perps/positions" and "closed" in (params or {}):
             return {"trades": list(trades or []), "more": False}
         if path == "/perps/positions":
-            return {"challenge": {"equityUsd": 100.0, "positions": list(positions or []),
+            return {"challenge": {"equityUsd": 100.0, "positions": list(held),
                                   "stopAndTakeOrders": list(stops or [])}}
+        if path == "/perps/close":
+            # the venue closes this app's position in that market, as it would
+            mid = (body or {}).get("marketId")
+            held[:] = [p for p in held if not (p.get("marketId") == mid and p.get("openTag") == TAG)]
         return {"ok": True}
 
     monkeypatch.setattr(a, "_call", fake_call)

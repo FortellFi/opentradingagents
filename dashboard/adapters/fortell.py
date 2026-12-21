@@ -112,6 +112,11 @@ def _num(row: Dict, *keys, default=None):
 #: refused close leaves the position open, including the kill switch's closes. Getting out at the
 #: widest allowed band is still the point of a close.
 MAX_SLIPPAGE_BPS = 300
+#: After a close order, the account is read up to this many times, CLOSE_SETTLE_WAIT seconds
+#: apart, until the position no longer shows; then one more read must agree before the stop
+#: and target are cancelled.
+CLOSE_SETTLE_READS = 5
+CLOSE_SETTLE_WAIT = 1.0
 
 
 class Adapter(BaseAdapter):
@@ -628,9 +633,11 @@ class Adapter(BaseAdapter):
 
     def close(self, symbol: str) -> Dict:
         """Close this app's position in ``symbol``. Another agent's position in the same market
-        is never closed: there is nothing of ours to close, so the answer is {}."""
+        is never closed: there is nothing of ours to close, so the answer is {}. One read that
+        does not show it is only that: nothing is cancelled here, the engine confirms it gone.
+        After the close order the position must leave the account, and one more read agree,
+        before its stop and target are cancelled; until then it raises and the stop stays."""
         if self.position(symbol) is None:
-            self.cleanup(symbol)
             return {}
         body = {"marketId": market_id(symbol), "fraction": 1, "ledger": self.ledger,
                 "slippageBps": MAX_SLIPPAGE_BPS, "tag": TAG,
@@ -645,10 +652,43 @@ class Adapter(BaseAdapter):
                 raise
             body.pop("tag")
             res = self._call("POST", "/perps/close", body=body)
+        # What the reply calls a refusal is only a hint: a close that worked may carry a reason
+        # too. The account decides; a refusal hint is not waited on, it is checked once.
+        refused = _refusal(res)
+        left = True
+        for i in range(CLOSE_SETTLE_READS):
+            if i:
+                time.sleep(CLOSE_SETTLE_WAIT)
+            self.forget_cached_reads()
+            if self.position(symbol) is None:
+                left = False
+                break
+            if refused:
+                raise AdapterError(f"Fortell refused the close of {symbol} ({refused}); it is still open "
+                                   f"and its stop-loss was kept")
+        if left:
+            raise AdapterError(f"the close of {symbol} has not shown in the account yet; it is still open "
+                               f"and its stop-loss was kept")
+        self.confirm_closed(symbol)
         self.cleanup(symbol)
         return {"order_id": res.get("orderId") or res.get("tradeId"),
                 "price": _num(res, "exitUsd", "exitPriceUsd", "price"),
                 "qty": _num(res, "baseQty", "qty", default=0.0)}
+
+
+def _refusal(res: Dict) -> Optional[str]:
+    """Why a 200 reply to an order may be a refusal, or None: a named ``reason`` or
+    ``refused``, an explicit ``ok: false``, or a rejected status. Only a hint: the account read
+    after it decides."""
+    named = res.get("reason") or res.get("refused")
+    if named:
+        return str(named)
+    if res.get("ok") is False:
+        return str(res.get("message") or "ok: false")
+    status = str(res.get("status") or "").lower()
+    if status in ("rejected", "refused", "failed", "cancelled", "canceled"):
+        return status
+    return None
 
 
 def _client_id(symbol: str, side: str, qty: float, stop: float) -> str:

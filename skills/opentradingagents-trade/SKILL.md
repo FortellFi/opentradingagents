@@ -271,6 +271,13 @@ three minutes, each one in the journal. After that the journal shows **Could not
 stop or target closes the position. The same happens to a close by the kill switch. If you see
 `close_failed`, tell the user the position is still open and ask them to check it on the venue.
 
+One account read that does not show a position is never taken as "already closed": a close
+then cancels nothing, keeps the position with its stop, and tries again, and the position is
+booked closed (and its leftover stop or target cancelled) only once two separate reads in a
+row miss it with no stop or target of it still active, the same check the position monitor
+uses. After a close order, its stop is cancelled only when one more fresh read agrees that the
+position is gone.
+
 ## Reporting (read-only commands you may run)
 
 ```

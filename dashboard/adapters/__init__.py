@@ -9,7 +9,8 @@ Symbols are opentradingagents symbols such as ``BTCUSDT``. Quantities are in the
 (BTC), never in exchange contracts; the adapter converts.
 """
 import importlib.util
-from typing import Dict, List, Optional
+import time
+from typing import Any, Callable, Dict, List, Optional
 
 from .. import state
 
@@ -93,6 +94,9 @@ class BaseAdapter:
     #: have fired). A venue that runs stops on its own server and counts every call against
     #: a budget can ask for less often; the user's ``execution.reconcile_seconds`` overrides.
     reconcile_every = 15.0
+    #: After a close order the adapter saw the position gone: one more fresh read, this many
+    #: seconds later, must agree before any stop or target is cancelled (``confirm_closed``).
+    ABSENT_GAP_SECONDS = 2.0
 
     def __init__(self, connection: Dict, secret: Dict[str, str]):
         self.connection = connection
@@ -250,9 +254,33 @@ class BaseAdapter:
         ``cleanup()``. A close that is refused, or leaves the position open, raises AdapterError
         with the stop still resting at the venue: the engine retries the close, and the position
         is never left open without its stop.
-        Returns {"order_id", "price", "qty"} or {} if there was nothing to close (then cleanup
-        anyway: a leftover stop or target must not hit a future position)."""
+        Returns {"order_id", "price", "qty"}, or {} when the read before the close did not show
+        the position. Then do NOT cancel anything: one read can miss a position that is still
+        open, and the engine confirms it gone with its own reads (two in a row, no stop or
+        target still active) before it books the close and cancels the leftover orders.
+        Before ``cleanup()`` after a close order, call ``confirm_closed``."""
         raise NotImplementedError
+
+    def _absence_sleep(self, seconds: float) -> None:
+        time.sleep(seconds)
+
+    def confirm_closed(self, symbol: str, read: Optional[Callable[[], Any]] = None) -> None:
+        """After a close order, once the adapter's own wait saw the position gone: one more
+        fresh read (``forget_cached_reads`` first), ``ABSENT_GAP_SECONDS`` later, must agree
+        before any stop or target is cancelled. Raises AdapterError if it shows again or the
+        read fails, so the stop is kept and the engine tries the close again. ``read``
+        defaults to ``position(symbol)``; an adapter may pass its own raw read."""
+        read = read or (lambda: self.position(symbol))
+        self._absence_sleep(self.ABSENT_GAP_SECONDS)
+        self.forget_cached_reads()
+        try:
+            still = read()
+        except Exception as e:  # noqa: BLE001 - cannot tell: keep the stop, try again
+            raise AdapterError(f"{self.label}: {symbol} could not be read again after the close ({e}); "
+                               f"its stop-loss was kept and the close will be tried again") from e
+        if still is not None:
+            raise AdapterError(f"{self.label}: {symbol} still shows in the account after the close; its "
+                               f"stop-loss was kept and the close will be tried again")
 
     # ---- optional capabilities
     def move_stop(self, symbol: str, side: str, price: float,

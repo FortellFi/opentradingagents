@@ -637,9 +637,24 @@ class Trader:
                 res = self.adapter(pos["connection"]).close(pos["symbol"])
             except Exception as e:  # noqa: BLE001 - refused, keys missing, venue down: all retried
                 return self._close_refused(key, pos, why, e)
-            # {} = nothing was open: the venue's stop or target closed it first, so record that
-            # close (its real fill and cause), not an exit signal at no price.
-            return self._finalize_close(key, pos, why if res else None, res or None) or {}
+            if not res:
+                return self._close_unseen(key, pos, why)
+            return self._finalize_close(key, pos, why, res) or {}
+
+    def _close_unseen(self, key: str, pos: Dict, why: str) -> Dict:
+        """The venue's read before our close did not show the position ({} from ``close``).
+        One read is not enough (it can miss a position that is still open), so this counts as
+        one miss in reconcile's own check (``_confirm_missing``: two fresh reads in a row, no
+        stop or target still active). Confirmed gone: its stop or target closed it first, so
+        that close is recorded (its real fill and cause, not an exit at no price) and the
+        leftover orders are cancelled. Not yet: nothing is cancelled, the position stays on the
+        books with its stop, and the close is tried again like a refused one."""
+        verdict = self._confirm_missing(key, pos, time.time())
+        if verdict in ("confirmed", "protected_timeout"):
+            return self._finalize_close(key, pos, None, None) or {}
+        return self._close_refused(key, pos, why, adapters.AdapterError(
+            f"the venue's read did not show {pos['symbol']}, and one read is not enough to call it "
+            f"closed; its stop-loss was kept and the close will be tried again"))
 
     def _close_refused(self, key: str, pos: Dict, why: str, err: Exception) -> Dict:
         """The venue refused our close: mark the position ``pending_close`` so reconcile tries
@@ -856,6 +871,8 @@ class Trader:
         retried = False
         for key, pos in p.items():  # refused closes whose next try is due, whatever the read pace
             pending = pos.get("pending_close")
+            if pending and self._missing_for(key, pos):
+                continue   # the venue did not show it: the reads below settle that first
             if pending and now >= float(pending.get("next_try") or 0):
                 self._close(key, pending.get("reason") or "retrying a refused close", expect=pos)
                 retried = True
