@@ -115,8 +115,8 @@ for (const k of ["pacifica", "imperial", "bullet", "jupiter-perps"]){
      `the ${k} group no longer repeats the Experimental tag`);
 }
 const expPage = connectionsHTML([], tr);
-ok(/<h2>Experimental<\/h2>/.test(expPage) && /built and tested offline/.test(expPage),
-   "the page has one Experimental section with a one-line explanation");
+ok(/Experimental venues/.test(expPage) && /built and tested offline/.test(expPage),
+   "the page has one collapsed Experimental section with a one-line explanation");
 ok((expPage.match(/Experimental/g) || []).length <= 2,
    "Experimental appears once as the heading (and its note), not on every brand and row");
 /* the long brand description moved into the "i" info modal; the group header no longer carries it,
@@ -253,7 +253,7 @@ ok(liveStand.includes("$1,300") && !liveStand.includes("$1,241"),
    "the value prefers the live balance over the baseline-plus-pnl estimate");
 ok(!liveStand.includes("Value (estimate)") && liveStand.includes("as of"),
    "a live read is not labelled an estimate and shows an as-of time");
-ok(liveStand.includes("to your floor"), "and the room to the user's floor is shown");
+ok(liveStand.includes("left before this account stops"), "and the room to the floor leads in bold");
 ok(accountStanding(real, liveTr).live === true && accountStanding(real, liveTr).value === 1300,
    "accountStanding reports the live value when a live balance is present");
 
@@ -262,7 +262,7 @@ const evalLive = {name: "eval-xyz", exchange: null, kind: "fortell", testnet: tr
 const evalTr = {...tr, live_accounts: {"eval-xyz": {balance: 96.01, loss_room: 2.01, as_of: 1765000000, error: null}}};
 const evalStand = standingLineHTML(evalLive, evalTr);
 ok(evalStand.includes("venue loss room"), "the venue's own loss room is shown and labelled as the venue's");
-ok(evalStand.includes("to your floor"), "and the room to the user's floor is shown alongside it");
+ok(evalStand.includes("left before this account stops"), "and the room to the floor leads in bold alongside it");
 
 /* a failed live read falls back to the estimate, clearly labelled, and says it could not read */
 const errTr = {...tr, live_accounts: {"binance-live": {balance: null, loss_room: null, as_of: 1765000000, error: "rate limited"}}};

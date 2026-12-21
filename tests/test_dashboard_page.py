@@ -800,11 +800,13 @@ def test_hint_elements_show_a_structured_tooltip():
 
 
 def test_connections_header_renamed_and_brand_info_modal():
-    """The section title is 'Exchanges / Brokers / Venues'. The long per-brand description is replaced
-    by an 'i' button that opens an info modal built only from facts the venue data holds."""
+    """Review step 4: connected accounts come first (a 'Connected accounts' card), and the catalogue
+    folds into one collapsed 'Add a connection' picker. The long per-brand description is replaced by
+    an 'i' button that opens an info modal built only from facts the venue data holds."""
     tr = (STATIC / "trading.js").read_text()
     conn = re.search(r"export function connectionsHTML.*?\n\}", tr, re.S).group(0)
-    assert '"Exchanges / Brokers / Venues"' in conn and '"Your venues"' not in conn
+    assert '"Connected accounts"' in conn and "Add a connection" in conn and '"Your venues"' not in conn
+    assert 'class="addconn"' in conn                               # the collapsed picker
     bg = re.search(r"export function brandGroupHTML.*?\n\}", tr, re.S).group(0)
     assert 'class="vinfo"' in bg and 'data-tr="veninfo"' in bg and "esc(brand.say)" not in bg
     vib = re.search(r"export function venueInfoBody.*?\n\}", tr, re.S).group(0)

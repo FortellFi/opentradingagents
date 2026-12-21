@@ -619,15 +619,18 @@ export function accountStanding(c, tr){
 export function standingLineHTML(c, tr){
   const st = accountStanding(c, tr);
   if (!isNum(st.value) && !isNum(st.venueRoom)) return "";
+  // the standing leads in bold with the one number that matters -- how much this account can still lose
+  // before it stops -- then the value it is read from and the venue's own loss room.
+  const lead = isNum(st.roomToFloor) ? `<b class="stand-lead">${fmtUsd(st.roomToFloor)} left before this account stops</b>` : "";
   const parts = [];
   if (isNum(st.value)) parts.push(`${st.live ? "Value" : "Value (estimate)"} ${fmtUsd(st.value)}`);
-  if (isNum(st.roomToFloor)) parts.push(`${fmtUsd(st.roomToFloor)} to your floor`);
   if (isNum(st.venueRoom)) parts.push(`venue loss room ${fmtUsd(st.venueRoom)}`);
   let tail;
-  if (st.live && isNum(st.asOf)) tail = ` · as of ${ago(tsMs(st.asOf))}`;
-  else if (st.error) tail = ` · could not read the live account, showing an estimate`;
-  else tail = ` · estimate, live account not read yet`;
-  return `<small class="mut" title="Prefers the venue's own balance and loss room; falls back to an estimate that misses fees and funding.">${parts.join(" · ")}${tail}</small>`;
+  if (st.live && isNum(st.asOf)) tail = `as of ${ago(tsMs(st.asOf))}`;
+  else if (st.error) tail = `could not read the live account, showing an estimate`;
+  else tail = `estimate, live account not read yet`;
+  const rest = [...parts, tail].filter(Boolean).join(" · ");
+  return `<small class="mut stand" title="Prefers the venue's own balance and loss room; falls back to an estimate that misses fees and funding.">${lead}${lead && rest ? "<br>" : ""}${rest}</small>`;
 }
 /* One connected account, nested under its brand. The brand header carries the logo and name,
    so the child row stays short: a twig off the guide line, the account's own label, its
@@ -650,8 +653,10 @@ export function connRowHTML(c, tr){
   // the account's own facts only. The hard limits (loss floor, max risk per trade, max open
   // positions) are one global set, not per account, so they are shown once for the whole page (see
   // pageLimitsHTML) instead of being repeated on every row where they would read as per-account.
+  // leverage is shown only when it is above 1x (where it adds risk); 1x (no borrowing) is the quiet
+  // default and earns no chip
   const acctKvs = kv("Mode", esc(mode))
-    + kv("Leverage", isNum(lev) && lev > 1 ? `${lev}×` : "1× (no borrowing)")
+    + (isNum(lev) && lev > 1 ? kv("Leverage", `${lev}×`) : "")
     + kv("Size", isNum(size) && size > 0 ? esc(fmtUsd(size)) : "not recorded");
   const acts = `<span class="acts"><button class="dbtn" data-tr="conn-setup" data-name="${esc(c.name)}">${tradesHere(c.name) ? "Review limits" : "Finish setup"}</button><button class="dbtn" data-tr="conn-test" data-name="${esc(c.name)}" ${busy ? "disabled" : ""}>${busy === "test" ? "Testing…" : "Test"}</button><button class="dbtn danger" data-tr="conn-remove" data-name="${esc(c.name)}" ${busy ? "disabled" : ""}>${busy === "remove" ? "Removing…" : "Remove"}</button></span>`;
   // the live standing line (real balance + the venue's own loss room, "as of") from PR #79
@@ -715,13 +720,16 @@ export function brokerRowHTML(v, cs, tr){
   const word = isEvaluation(null, v) ? "evaluation" : "account";
   const another = `<div class="badd"><button class="dbtn ghost" data-tr="connect-venue" data-v="${v.k}">+ Connect another ${esc(word)}</button></div>`;
   if (mine.length) return mine.map(c => connRowHTML(c, tr)).join("") + another;
+  // a real-money venue's Connect looks different from a paper one and says so, so "live · Real money ·
+  // Connect" never reads the same as "demo · Paper · Connect"; the click then asks before the form opens
+  const realMoney = !v.testnet && !isEvaluation(null, v);
   const tag = isEvaluation(null, v) ? EVAL_TAG
     : v.testnet ? `<span class="dtag good">Paper</span>`
     : `<span class="dtag bad" title="Orders here spend your actual funds.">Real money</span>`;
-  return `<div class="brow child">
+  return `<div class="brow child${realMoney ? " real" : ""}">
     <span class="nm"><b>${esc(v.env || v.name)}</b></span>
     ${tag}
-    <span class="acts"><button class="dbtn" data-tr="connect-venue" data-v="${v.k}">Connect</button></span></div>`;
+    <span class="acts"><button class="dbtn${realMoney ? " danger" : ""}" data-tr="connect-venue" data-v="${v.k}" ${realMoney ? 'title="Spends real money - asks before the form opens"' : ""}>Connect</button></span></div>`;
 }
 /* A brand and everything under it: the logo and one calm line up top (for Pacifica that line
    is the withdraw/2FA warning, kept in view right above its Connect), its environments and
@@ -862,16 +870,28 @@ export function connectionsHTML(cs, tr){
   // the badge on every brand and every account row
   const isExp = b => b.venues.every(v => v.experimental);
   const brands = brandsOf();
-  const groups = brands.filter(b => !isExp(b)).map(b => brandGroupHTML(b, cs, tr)).join("")
+  // connected accounts come first, each brand that holds one shown as a card. Every other venue folds
+  // into one collapsed "Add a connection" picker, so the 13-venue catalogue no longer fills the page.
+  const isConn = b => cs.some(c => b.venues.includes(venueOf(c)));
+  const nonExp = brands.filter(b => !isExp(b));
+  const connectedGroups = nonExp.filter(isConn).map(b => brandGroupHTML(b, cs, tr)).join("")
     + (rest.length ? `<div class="bgroup" role="group" aria-label="Other connections"><div class="bghead"><span class="cmark" aria-hidden="true"><span class="cmark-txt">··</span></span><span class="nm"><b>Other connections</b><small>Local adapters and venues no longer offered.</small></span></div><div class="bgkids">${rest.map(c => connRowHTML(c, tr)).join("")}</div></div>` : "");
+  const addGroups = nonExp.filter(b => !isConn(b)).map(b => brandGroupHTML(b, cs, tr)).join("");
   const expGroups = brands.filter(isExp).map(b => brandGroupHTML(b, cs, tr)).join("");
   const n = cs.length;
+  // the picker is open by default when nothing is connected yet (the one next step), collapsed once an
+  // account exists so the connected cards and limits lead
+  const addPicker = `<div class="dcard"><details class="addconn"${n ? "" : " open"}>
+      <summary class="dhead"><h2>Add a connection</h2><span class="dnote">${n ? "connect another venue" : "connect your first venue"}</span></summary>
+      <div class="addconn-body">${addGroups}
+        ${expGroups ? `<details class="addexp"><summary><b>Experimental venues</b> <span class="dnote">built and tested offline, not yet verified with a live order - use only money you can lose</span></summary>${expGroups}</details>` : ""}</div>
+    </details></div>`;
   return `<div class="cwrap">
     <div class="guard" role="note"><div><b>Your keys stay on this computer.</b> Type them only on this page, never into the chat. They are stored in ${esc(tr.keys_stored_in || "a private store")}, and your agent only ever sees "connected" or "not connected".</div></div>
     ${T.formMsg && T.formMsg.ok ? `<div class="guard" role="status" style="border-color:var(--up)"><div><b>${esc(T.formMsg.text)}</b> Next: set a strategy's trading mode under Trading.</div></div>` : ""}
-    ${card("Exchanges / Brokers / Venues", groups, `<span class="dnote">${n ? `${n} connected` : "Nothing connected yet, so nothing can trade"}</span>`)}
+    ${n ? card("Connected accounts", connectedGroups, `<span class="dnote">${n} connected</span>`) : `<div class="guard" role="note"><div><b>Nothing connected yet, so nothing can trade.</b> Add a venue below to trade on real or demo money, or keep testing on paper.</div></div>`}
     ${n ? card("Your limits", pageLimitsHTML(tr), `<span class="dnote">apply to every account</span>`) : ""}
-    ${expGroups ? card("Experimental", `<p class="exp-note">Newer venues, built and tested offline but not yet verified with a live order. Connect one only with money you can lose.</p>${expGroups}`, `<span class="dnote">use with care</span>`) : ""}
+    ${addPicker}
     ${card("What your agent can and cannot do", `<div class="dbody">${canDoHTML()}</div>`)}
   </div>`;
 }
@@ -1226,8 +1246,18 @@ document.addEventListener("click", e => {
   if (a === "ex-reload") return void loadExchanges(true);
   if (a === "connect-venue"){
     const v = VENUES.find(x => x.k === t.dataset.v);
-    if (v){ Object.assign(f, {kind: v.kind, exchange: v.exchange, dex: v.dex || "", testnet: v.testnet, adapter: "", q: "", confirm: false, adv: false}); autoName(); }
-    T.formMsg = null; T.formOpen = true; paint(); return;
+    const openForm = () => {
+      if (v){ Object.assign(f, {kind: v.kind, exchange: v.exchange, dex: v.dex || "", testnet: v.testnet, adapter: "", q: "", confirm: false, adv: false}); autoName(); }
+      T.formMsg = null; T.formOpen = true; paint();
+    };
+    // a real-money venue (not a paper testnet, not an evaluation) asks before even opening the connect
+    // form, so the real-money path is never one careless click from the key field
+    if (v && !v.testnet && !isEvaluation(null, v)){
+      return askConfirm({title: "Connect a real-money account?", ok: "Continue", danger: true,
+        body: `<p><b>${esc(v.env || v.name)} spends your actual funds.</b> You will type your own key on the next screen - your agent never sees it, and nothing trades until you switch it on yourself.</p>`,
+        onOk: openForm});
+    }
+    openForm(); return;
   }
   if (a === "cx-bg"){ if (e.target !== t) return; T.formOpen = false; T.formMsg = null; paint(); return; }
   if (a === "adv"){ return; }   // <details> keeps its own state; the next paint reads it
