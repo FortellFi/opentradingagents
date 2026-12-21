@@ -63,6 +63,13 @@ def for_strategy(strategy: str, symbol: Optional[str] = None) -> List[Dict]:
             if d["strategy"] == strategy and (symbol is None or d["symbol"] == symbol.upper())]
 
 
+def universe_refusal(strategy: str) -> str:
+    """The plain reason a strategy that ranks markets against each other cannot be sent to
+    paper or live, or asked for a signal: only its backtest exists so far."""
+    return (f"{strategy} ranks markets against each other, and paper, live trading and signals "
+            f"cannot run that kind of strategy yet. You can backtest it with --symbols.")
+
+
 def send_to_paper(strategy: str, symbol: str) -> Dict:
     """Start forward-testing on live prices with pretend money. Nothing to connect, nothing
     at risk, so this asks the user for nothing.
@@ -71,6 +78,8 @@ def send_to_paper(strategy: str, symbol: str) -> Dict:
     on pretend money are the same act, so there is nothing else to switch on."""
     from . import spec
     s = spec.get(strategy)                      # validates the name
+    if s.is_universe:
+        raise ValueError(universe_refusal(strategy))
     if not s.built:
         raise ValueError(f"{strategy} is an idea with no code yet, so there is nothing to run. "
                          f"Ask Claude to write it first.")
