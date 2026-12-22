@@ -109,6 +109,11 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   the latest stored report. New config block `review` in `state.DEFAULT_CONFIG`. Changing the
   schedule is read-only, so it is allowed from the CLI.
 
+### Fixed
+- The review schedule reads an unquoted `every: off` as off. PyYAML reads that word as
+  false, which the schedule refused, and a config written without PyYAML had it unquoted.
+  The built-in parser now reads and writes `on` and `off` the way PyYAML does.
+
 ### Changed
 - `backtest --symbols` on a single-market strategy used to be ignored silently; it now runs
   a pooled test. Strategies that rank markets against each other keep their `--symbols`.
