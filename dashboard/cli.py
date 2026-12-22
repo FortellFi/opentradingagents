@@ -420,7 +420,7 @@ def cmd_promote(args) -> None:
             raise SystemExit("--venue is needed for real money: which exchange or broker it trades on")
         paper.check_ready(args.name, args.symbol, state.load_config(), args.anyway)
         res = deployments.go_live(args.name, args.symbol, args.venue, args.account, args.approval,
-                                  switch_off=_pairs(args.switch_off) or None)
+                                  switch_off=_pairs(args.switch_off) or None, source=state.agent_source())
     _print({"promoted": res, "running": deployments.for_strategy(args.name, args.symbol)})
 
 
@@ -431,7 +431,7 @@ def cmd_stop(args) -> None:
 
 
 def cmd_discard(args) -> None:
-    _print({"discarded": deployments.discard(args.name, args.symbol, source="claude")})
+    _print({"discarded": deployments.discard(args.name, args.symbol, source=state.agent_source())})
 
 
 def cmd_deployments(args) -> None:
@@ -672,7 +672,7 @@ def cmd_switch_off(args) -> None:
             raise ValueError("say which strategy and market: switch-off <strategy> --symbol <SYMBOL> --set ...")
         if changes and args.clear:
             raise ValueError("give --set or --clear, not both")
-        res = switchoff.set_rule(args.name, args.symbol, args.connection, changes, source="claude",
+        res = switchoff.set_rule(args.name, args.symbol, args.connection, changes, source=state.agent_source(),
                                  clear=args.clear)
         _print({"switch_off": res, "rules": switchoff.overview()})
         return
@@ -713,7 +713,7 @@ def cmd_trade(args) -> None:
             _print({"error": "--remove needs --connection: say which connection to take off the strategy"})
             sys.exit(2)
         _print({"removed": deployments.remove_from_entry(args.name, args.symbol, args.connection,
-                                                         source="claude")})
+                                                         source=state.agent_source())})
         return
     if not args.mode:
         _print({"error": "give --mode off|ask|auto, or --remove --connection <name>"})
@@ -757,7 +757,7 @@ def cmd_activate(args) -> None:
 def cmd_deactivate(args) -> None:
     """The old name for discarding. A real position it holds is left to its stop at the
     exchange, because nothing is deciding for it any more."""
-    _print({"discarded": deployments.discard(args.name, args.symbol, source="claude")})
+    _print({"discarded": deployments.discard(args.name, args.symbol, source=state.agent_source())})
 
 
 def cmd_active(args) -> None:

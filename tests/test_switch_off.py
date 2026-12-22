@@ -336,7 +336,8 @@ def test_no_defaults_ship():
 
 # ------------------------------------------------------------------ CLI
 
-def test_cli_sets_shows_and_clears_the_rule(live, capsys):
+def test_cli_sets_shows_and_clears_the_rule(live, capsys, monkeypatch):
+    monkeypatch.setenv("OPENTRADINGAGENTS_AGENT", "codex")   # the CLI's actions carry the agent's name
     cli.main(["switch-off", "s1", "--symbol", "BTCUSDT", "--set", "max_drawdown_usd=50",
               "--set", "max_losing_streak=4"])
     out = json.loads(capsys.readouterr().out)
@@ -363,7 +364,7 @@ def test_cli_sets_shows_and_clears_the_rule(live, capsys):
     cli.main(["switch-off"])
     assert json.loads(capsys.readouterr().out)["rules"] == []
     assert [e["source"] for e in trader.journal(50) if e["event"] == "switch_off_rule"] == [
-        "dashboard", "dashboard", "claude"]   # newest first
+        "dashboard", "dashboard", "codex"]   # newest first
 
 
 def test_promote_can_set_the_rule_with_going_live(live):
@@ -585,3 +586,38 @@ def test_rows_without_a_rule_are_removed_as_before(live):
     assert not any(d["mode"] == "live" for d in deployments.load())
     deployments.discard("s1", "BTCUSDT")
     assert deployments.load() == []
+
+
+# ------------------------------------------------------------------ the CLI never passes as the user
+
+@pytest.mark.parametrize("name", ["dashboard", "Dashboard", "rule", "switch_off_rule"])
+def test_an_agent_cannot_name_itself_the_dashboard_or_the_rule(monkeypatch, name):
+    """The CLI's journal source comes from the environment. A name that means the user at the
+    dashboard (who alone may loosen a rule or switch a fired one back on) or the rule itself is
+    recorded as the command line."""
+    monkeypatch.setenv("OPENTRADINGAGENTS_AGENT", name)
+    assert state.agent_source() == "cli"
+    assert state.agent_tags()["source"] == "cli"
+
+
+@pytest.mark.parametrize("argv", [
+    ["trade", "s1", "--symbol", "BTCUSDT", "--mode", "ask", "--connection", "test"],
+    ["trade", "s1", "--symbol", "BTCUSDT", "--remove", "--connection", "test"],
+    ["discard", "s1", "--symbol", "BTCUSDT"],
+])
+def test_naming_the_agent_dashboard_does_not_open_the_users_door(live, capsys, monkeypatch, argv):
+    _fire(live)
+    before = deployments.load()
+    monkeypatch.setenv("OPENTRADINGAGENTS_AGENT", "dashboard")
+    with pytest.raises(SystemExit) as ex:
+        cli.main(argv)
+    assert ex.value.code == 2 and "switched off by its rule" in json.loads(capsys.readouterr().out)["error"]
+    assert deployments.load() == before
+
+
+def test_naming_the_agent_dashboard_cannot_loosen_a_rule(live, capsys, monkeypatch):
+    switchoff.set_rule("s1", "BTCUSDT", None, {"max_losing_streak": 4})
+    monkeypatch.setenv("OPENTRADINGAGENTS_AGENT", "dashboard")
+    with pytest.raises(SystemExit):
+        cli.main(["switch-off", "s1", "--symbol", "BTCUSDT", "--set", "max_losing_streak=9"])
+    assert row()["switch_off"]["max_losing_streak"] == 4

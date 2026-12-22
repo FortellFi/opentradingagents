@@ -689,6 +689,11 @@ def journal(event: str, **fields: Any) -> dict:
 
 # ----------------------------------------------------------- agent attribution
 
+#: Journal sources that are the dashboard's user or this app acting on its own (a switch-off
+#: rule firing), never an agent driving the CLI.
+NOT_AGENT_SOURCES = ("dashboard", "rule", "switch_off_rule")
+
+
 def agent_source() -> str:
     """Which agent is driving the CLI, for the journal's ``source``. Any agent that can run commands on
     this computer can drive the desk, so an explicit OPENTRADINGAGENTS_AGENT always wins. Otherwise we
@@ -698,7 +703,10 @@ def agent_source() -> str:
     mapped to "claude-code" only when displaying.)"""
     explicit = (os.environ.get("OPENTRADINGAGENTS_AGENT") or "").strip()
     if explicit:
-        return explicit
+        # a name that means the dashboard's user or this app itself is never an agent's: only the
+        # user at the dashboard may loosen a switch-off rule, and no agent action may leave the
+        # Agents feed by taking such a name
+        return "cli" if explicit.lower() in NOT_AGENT_SOURCES else explicit
     if (os.environ.get("CLAUDECODE") or "").strip() == "1":
         return "claude-code"
     return "cli"
