@@ -16,6 +16,10 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   open. Each position is now tried on its own, one that cannot be closed is retried like any
   refused close, and the page names what is still open instead of counting it as closed. The
   reply of `kill` keeps `closed` for closes that went through and adds `failed`.
+- Two approval requests for one market can no longer open two positions. Approving a second
+  request from the same strategy placed a second order and overwrote the first position's
+  record. A newer signal now replaces the older waiting request, and an approval is refused
+  while that market already has a position on the connection.
 
 ### Added
 - `opentradingagents review`: an honest review of your own trading journal over a window
