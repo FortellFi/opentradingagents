@@ -41,6 +41,10 @@ MISS_CONFIRM_SECONDS = 5.0
 # the position has been missing for this long without a break, it is booked closed anyway and
 # its leftover orders are cancelled.
 MISS_PROTECTED_MAX_SECONDS = 600.0
+# Misses count as one run only while the reads go on: when more than this many seconds (or three
+# of the connection's reconcile intervals, if longer) pass between two reads that miss it (the
+# computer slept, the venue or the network was down), the count and the clock above start over.
+MISS_GAP_SECONDS = 120.0
 # A close the venue made is labelled a stop or a target hit only when its exit price is within
 # this fraction of the entry-to-stop distance of that level; otherwise "closed at the exchange".
 LABEL_TOLERANCE = 0.25
@@ -1171,12 +1175,18 @@ class Trader:
         "protected_timeout" once it has been missing for ``MISS_PROTECTED_MAX_SECONDS`` without
         a break although a stop or target stayed active. Until then the position stays on the
         books, its exits and the kill switch still act on it. A read that shows it again drops
-        this record (``reconcile``), so every count and clock starts over."""
+        this record (``reconcile``), so every count and clock starts over; so does a gap of more
+        than ``MISS_GAP_SECONDS`` between two reads that miss it, since nothing was read then."""
         miss = self._missing_for(key, pos)
+        gap = max(MISS_GAP_SECONDS, 3 * self._reconcile_every(pos["connection"]))
+        warned = bool(miss and miss["warned"])   # the user was told once already
+        if miss is not None and now - miss.get("seen_at", now) > gap:
+            miss = None   # the reads stopped meanwhile: the misses before the gap say nothing now
         if miss is None:
             miss = {"order_id": pos.get("order_id"), "opened_at": pos.get("opened_at"),
-                    "reads": 0, "last_at": 0.0, "since": now, "warned": False}
+                    "reads": 0, "last_at": 0.0, "since": now, "warned": warned}
             self._missing[key] = miss
+        miss["seen_at"] = now
         if not miss["reads"] or now - miss["last_at"] >= MISS_CONFIRM_SECONDS:
             miss["reads"] += 1  # a separate read, not one too soon after the last miss
             miss["last_at"] = now
