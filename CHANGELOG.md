@@ -10,6 +10,12 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 
 ## [Unreleased]
 
+### Fixed
+- The daily loss limit (`limits.max_daily_loss_usd`) counts open trades, fees and funding, not
+  only trades closed today. Per connection it uses the worse of today's closed trades and how
+  far the account has moved since 00:00 UTC (`day_equity.json`). When the account cannot be
+  read, closed trades count as before. `trading` shows the number under `today`.
+
 ### Added
 - `opentradingagents review`: an honest review of your own trading journal over a window
   (default last 7 days; `--days N`, `--since YYYY-MM-DD`, `--connection`, `--strategy`). It
