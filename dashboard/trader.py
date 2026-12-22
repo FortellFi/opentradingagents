@@ -490,6 +490,12 @@ class Trader:
                     return self._close(key, "exit signal")
                 return None
             want = signals.side(sig)
+            if want == "short" and not strategy_risk.get("allow_short", True):
+                # As in the backtest: a short this strategy may not take means "flat". It closes
+                # this strategy's position on the market, and opens nothing.
+                if pos and pos["strategy"] == sig["strategy"]:
+                    return self._close(key, "exit signal (the strategy turned short, and it does not short)")
+                return self._no_short(sig, settings)
             if pos and pos["strategy"] != sig["strategy"]:
                 return self._reject(sig, settings, [f"{sig['symbol']} already has a position from {pos['strategy']}"])
             if pos and pos["side"] == want:
@@ -524,6 +530,8 @@ class Trader:
                           reason="the signal expired before it could be placed")
             self.publish("trade", ev)
             return ev
+        if signals.side(sig) == "short" and not strategy_risk.get("allow_short", True):
+            return self._no_short(sig, settings)   # e.g. an approval asked before this was enforced
         order = self._size(sig, settings, strategy_risk)
         self._cap_qty(order, cap_qty)
         broken = self._setup_invalid(sig, order["price"])
@@ -550,6 +558,12 @@ class Trader:
         if mode == "ask":
             return self._ask(sig, settings, order, strategy_risk)
         return self._open(sig, settings, order, strategy_risk, cap_qty)
+
+    def _no_short(self, sig: Dict, settings: Dict) -> Dict:
+        ev = _journal("skipped", signal=sig["id"], connection=settings["connection"], strategy=sig["strategy"],
+                      symbol=sig["symbol"], reason="this strategy does not trade short (allow_short: false)")
+        self.publish("trade", ev)
+        return ev
 
     @staticmethod
     def _cap_qty(order: Dict, cap_qty: Optional[float]) -> Dict:
@@ -633,6 +647,9 @@ class Trader:
         slip = float(self.cfg["execution"].get("max_slippage_pct", 0.2))
         cap = ad.max_notional(sig["symbol"], max(free, 0.0), conn["leverage"], slip)
         qty = min(qty, min(cap, lim["max_notional_usd"]) / price)
+        if strategy_risk.get("max_leverage") is not None:
+            # the strategy's own cap, as in the backtest: never more than max_leverage x equity
+            qty = min(qty, max(bal, 0.0) * float(strategy_risk["max_leverage"]) / price)
         wanted = qty
         qty = ad.round_qty(sig["symbol"], qty)
         mkt = markets.resolve(sig["symbol"], ad, conn.get("exchange") or conn.get("kind"))
