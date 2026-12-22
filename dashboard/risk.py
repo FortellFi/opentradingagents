@@ -280,7 +280,9 @@ def _room_checks(order: Dict, ctx: Dict, lim: Dict) -> List[str]:
 
 def check(order: Dict, ctx: Dict, cfg: Dict) -> List[str]:
     """order: {"symbol","side","qty","price","stop","risk_usd"}
-    ctx: {"kill": bool, "open_positions": int, "pnl_today": float, "orders_last_hour": int,
+    ctx: {"kill": bool, "open_positions": int, "orders_last_hour": int,
+          "pnl_today": float,               # Trader.today: open trades and fees included
+          "pnl_today_from_account": bool,   # the account's own movement gave that number
           "account_loss": float | None,     # lost on this connection since it was added
           "venue_loss_room": float | None,  # what the exchange itself will close the account at
           "open_risk_usd": float,           # every open position's loss if its stop is hit
@@ -316,7 +318,11 @@ def check(order: Dict, ctx: Dict, cfg: Dict) -> List[str]:
     if ctx.get("open_positions", 0) >= lim["max_open_positions"]:
         v.append(f"{ctx['open_positions']} positions are already open (your max is {lim['max_open_positions']})")
     if ctx.get("pnl_today", 0.0) <= -abs(lim["max_daily_loss_usd"]):
-        v.append(f"today's loss ${-ctx['pnl_today']:,.2f} reached your daily max ${lim['max_daily_loss_usd']:,.2f}")
+        said = f"today's loss ${-ctx['pnl_today']:,.2f} reached your daily max ${lim['max_daily_loss_usd']:,.2f}"
+        if ctx.get("pnl_today_from_account"):
+            said += (" (open trades and fees included; if you moved money out today, connect the "
+                     "account again in the dashboard to measure from its new balance)")
+        v.append(said)
     floor = lim.get("max_total_loss_usd")
     lost = ctx.get("account_loss")
     if floor is None:
