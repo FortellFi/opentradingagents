@@ -149,6 +149,9 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   up; Imperial checks the position and Jupiter Perps the transaction signature. Found: the stop
   goes on as usual. Not found: the error stands. Cannot tell: a new `UnknownOrderError`, never
   retried.
+- Plain error messages: an expired API key is no longer shown as an expired signal, a venue
+  that has paused new trades is no longer called a server fault that will be retried, and an
+  amount such as $49.80 keeps its cents.
 ### Added
 - Two optional hard limits on what is open as a whole: `max_open_risk_usd` (the most lost if
   every open stop hits, the new entry included) and `max_same_side_positions` (the most
