@@ -624,7 +624,9 @@ class Trader:
         price = ad.price(sig["symbol"])
         bal = ad.balance(sig["symbol"])
         free = ad.free_margin(sig["symbol"])
-        lim = self.cfg["limits"]
+        # a limit that is not a number sizes to nothing, and risk.check then refuses it by name
+        lim = {k: v if _finite(v) else 0.0 for k, v in self.cfg["limits"].items()
+               if k in ("max_risk_per_trade_usd", "max_notional_usd")}
         stop = sig["stop"]
         risk_usd = min(bal * float(strategy_risk.get("risk_per_trade_pct", 1.0)) / 100, lim["max_risk_per_trade_usd"])
         dist = abs(price - stop) if stop is not None else 0.0

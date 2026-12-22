@@ -83,7 +83,8 @@ def _write_limits(**over):
     state.config_path().write_text(txt)
 
 
-@pytest.mark.parametrize("key", ["max_risk_per_trade_usd", "max_daily_loss_usd", "max_total_loss_usd"])
+@pytest.mark.parametrize("key", ["max_risk_per_trade_usd", "max_notional_usd", "max_daily_loss_usd",
+                                 "max_total_loss_usd"])
 def test_a_hand_written_nan_limit_in_config_yaml_refuses_the_entry(t, key):
     _write_limits(**{key: ".nan"})
     sig = signals.make("s1", "0.1.0", "BTCUSDT", 60_000, "1m", (int(time.time()) - 30) * 1000,
@@ -115,4 +116,13 @@ def test_a_loss_room_that_is_nan_refuses_the_entry(t, monkeypatch):
     monkeypatch.setattr(type(t.adapter("test")), "loss_room", lambda self: NAN)
     ev = _enter(t)
     assert ev["event"] == "rejected" and any("venue_loss_room" in r for r in ev["reasons"])
+    assert fake.BOOK["orders"] == []
+
+
+@pytest.mark.parametrize("key", ["max_risk_per_trade_usd", "max_notional_usd"])
+def test_a_limit_read_as_text_refuses_the_entry_by_name(t, key):
+    """Without PyYAML the small config reader keeps ``.nan`` as text."""
+    _write_limits(**{key: "lots"})
+    ev = _enter(t)
+    assert ev["event"] == "rejected" and any(key in r and "not a number" in r for r in ev["reasons"])
     assert fake.BOOK["orders"] == []
