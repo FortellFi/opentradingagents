@@ -288,11 +288,16 @@ def load_config() -> Dict[str, Any]:
     return _deep_merge(DEFAULT_CONFIG, user or {})
 
 
+#: The config sections ``init --force`` keeps from the file it replaces: each one guards trading.
+KEPT_ON_RESET = ("limits", "promotion", "rules", "execution")
+
+
 def init_config(force: bool = False) -> Path:
     """Write config.yaml with the shipped defaults. With ``force`` over an existing file, the
-    hard limits found in it are kept: a reset must never loosen a limit the user chose (it is
-    an ordinary CLI command, and the CLI may only tighten). A file that cannot be read is left
-    as it is rather than replaced, since its limits could not be kept."""
+    hard limits, the paper gate (``promotion``), the pass rules and the execution guards found
+    in it are kept: a reset must never loosen one the user chose (it is an ordinary CLI command,
+    and the CLI may only tighten). A file that cannot be read is left as it is rather than
+    replaced, since what it holds could not be kept."""
     p = config_path()
     if p.exists() and not force:
         return p
@@ -306,10 +311,12 @@ def init_config(force: bool = False) -> Path:
         if user is not None and not isinstance(user, dict):
             raise ValueError(f"{p} is not a mapping, so --force would lose the limits in it; fix the "
                              f"file, or change the limits in the dashboard")
-        kept = (user or {}).get("limits")
-        if kept is not None and not isinstance(kept, dict):
-            raise ValueError(f"the limits in {p} are not a mapping; fix them in the dashboard")
-        cfg["limits"] = _deep_merge(DEFAULT_CONFIG["limits"], kept or {})
+        for section in KEPT_ON_RESET:
+            kept = (user or {}).get(section)
+            if kept is not None and not isinstance(kept, dict):
+                raise ValueError(f"the {section} in {p} are not a mapping, so --force would lose them; "
+                                 f"fix them in the file or the dashboard")
+            cfg[section] = _deep_merge(DEFAULT_CONFIG[section], kept or {})
     tmp = p.with_suffix(".tmp")
     tmp.write_text("# opentradingagents config. Hard limits here override every strategy.\n"
                    + yaml.safe_dump(cfg, sort_keys=False))
