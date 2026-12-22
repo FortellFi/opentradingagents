@@ -235,6 +235,21 @@ def test_entry_is_refused_when_the_rule_was_crossed_while_nothing_checked(live):
     assert row()["approval"] == "off"
 
 
+
+def test_closes_by_the_kill_switch_and_a_caught_up_exit_count_too(live):
+    switchoff.set_rule("s1", "BTCUSDT", None, {"max_losing_streak": 2})
+    live.handle_signal(sig(), AUTO, RISK)
+    fake.BOOK["prices"]["BTCUSDT"] = 59_800.0
+    assert [e["pnl"] < 0 for e in live.kill(True)["closed"]] == [True]
+    assert row()["approval"] == "auto"                          # one loss of the two
+    live.kill(False)
+    fake.BOOK["prices"]["BTCUSDT"] = 60_000.0
+    assert live.handle_signal(sig(stop=59_300.0), AUTO, RISK)["event"] == "opened"
+    pos = live.positions()["test:BTCUSDT"]
+    fake.BOOK["prices"]["BTCUSDT"] = 59_800.0
+    assert live.catch_up_exit("test:BTCUSDT", pos, {"exit_ts": 1_700_000_000_000}, "missed")["pnl"] < 0
+    assert row()["approval"] == "off" and len(fired_events()) == 1
+
 # ------------------------------------------------------------------ restarts, repeats, re-arm
 
 def test_persists_across_a_restart_and_fires_once(live, events):
