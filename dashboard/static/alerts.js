@@ -71,7 +71,7 @@ export function recentAlerts(){
     const GK = {opened: ["fill", "Opened", "k-fill"], closed: ["close", "Closed", e.pnl >= 0 ? "k-up" : "k-down"],
                 rejected: ["refused", "rejected", "k-down"], failed: ["refused", "failed", "k-down"],
                 close_failed: ["refused", "close", "k-down"], nofill: ["refused", "No fill", "k-down"],
-                skipped: ["skipped", "Skipped", "k-skip"]};
+                skipped: ["skipped", "Skipped", "k-skip"], switched_off: ["risk", "Switched off", "k-down"]};
     const [glyph, key, ktone] = GK[e.event] || ["signal", "", ""];
     out.push({ts: tsMs(e.at) || 0, title: tradeTitle(e),
       sub: [e.strategy, e.connection, reason].filter(Boolean).join(" · "),
