@@ -64,6 +64,11 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   only trades closed today. Per connection it uses the worse of today's closed trades and how
   far the account has moved since 00:00 UTC (`day_equity.json`). When the account cannot be
   read, closed trades count as before. `trading` shows the number under `today`.
+- The redesigned dashboard's Activity shows every warning the engine writes: a position kept
+  open while the exchange does not list it, one booked closed after going missing, and a missed
+  exit being caught up. An event the page does not know is shown with its message. A failed
+  close reads `close failed`, not `order refused`. Actions from the command line and from any
+  agent are listed, under `Agent`. A loss floor keeps its cents (`$94.50`, not `$95`).
 
 ### Added
 - Pooled backtests: `backtest <name> --symbols A,B,C`, `--universe <list>` or `--all-markets`
