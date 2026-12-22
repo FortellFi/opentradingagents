@@ -628,7 +628,7 @@ class Trader:
                 return {}
             try:
                 res = self.adapter(pos["connection"]).close(pos["symbol"])
-            except adapters.AdapterError as e:
+            except Exception as e:  # noqa: BLE001 - refused, keys missing, venue down: all retried
                 return self._close_refused(key, pos, why, e)
             # {} = nothing was open: the venue's stop or target closed it first, so record that
             # close (its real fill and cause), not an exit signal at no price.
@@ -1015,19 +1015,38 @@ class Trader:
             return 15.0
 
     def kill(self, on: bool, source: str = "user") -> Dict:
+        """Stop (or resume) all trading. Stopping skips every waiting approval and closes every
+        position this app opened. Each one is tried on its own: a connection that cannot be
+        reached never keeps the others open. Returns the closes that went through in ``closed``
+        and the ones that did not in ``failed``; reconcile keeps trying those."""
         state.write_json("kill.json", {"on": on, "at": int(time.time())})
         # who flipped it is recorded so the Desk can show "Claude turned the kill switch on"
         # apart from the user doing it themselves; it never changes what the switch does
         _journal("kill_switch", on=on, source=source)
-        closed = []
+        closed, failed = [], []
         if on:
             with self.lock:
-                for a in self.approvals():
-                    self.decide(a["id"], False)
-                for key in list(self.positions()):
-                    closed.append(self._close(key, "kill switch"))
-        self.publish("trade", {"event": "kill_switch", "on": on, "closed": len(closed)})
-        return {"kill_switch": on, "closed": closed}
+                try:
+                    for a in self.approvals():
+                        try:
+                            self.decide(a["id"], False)
+                        except TradeError:
+                            pass  # it expired just now, so it cannot be approved either
+                except Exception as e:  # noqa: BLE001 - nothing opens while the switch is on; go on to the closes
+                    self.publish("trade", _journal("failed", action="skip_approvals", error=str(e)))
+                for key, pos in list(self.positions().items()):
+                    try:
+                        ev = self._close(key, "kill switch", expect=pos)
+                    except Exception as e:  # noqa: BLE001 - one position must never stop the rest
+                        ev = _journal("failed", connection=pos.get("connection"), symbol=pos.get("symbol"),
+                                      action="close", reason="kill switch", error=str(e))
+                        self.publish("trade", ev)
+                    if ev.get("event") == "closed":
+                        closed.append(ev)
+                    elif ev.get("event") == "failed":
+                        failed.append(ev)
+        self.publish("trade", {"event": "kill_switch", "on": on, "closed": len(closed), "failed": len(failed)})
+        return {"kill_switch": on, "closed": closed, "failed": failed}
 
     def rebaseline(self, connection: str) -> Dict:
         """Measure the total-loss floor from the account's equity NOW. Needed after a deposit
