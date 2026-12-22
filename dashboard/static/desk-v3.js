@@ -1781,7 +1781,10 @@ function apTimeRow(){
   </div>`;
 }
 function activityPage(){
-  const all = activityItems(openPositions(), true).filter(x => isNum(x.ts)).sort((a, b) => b.ts - a.ts);
+  // builds and backtests are research, not trading: the Agents page lists them, and hundreds of
+  // them here would bury the trades
+  const research = x => x.type === "claude" && ["built", "backtest"].includes((x.ev || {}).event);
+  const all = activityItems(openPositions(), true).filter(x => isNum(x.ts) && !research(x)).sort((a, b) => b.ts - a.ts);
   const items = all.filter(apMatch);
   const days = [];
   let cur = null;

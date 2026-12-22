@@ -1507,3 +1507,12 @@ def test_card_says_passed_earlier_when_the_latest_run_failed(tmp_path):
     assert "Passed earlier" in html                       # the card pill, not a clean Passed
     assert 'rpill yes">Passed<' not in html               # no clean "Passed" pill on the card
     assert "Latest run failed" in html and "20k bars" in html
+
+def test_builds_and_backtests_do_not_bury_the_trades_on_activity(page, d, tmp_path):
+    """They are listed on the Agents page. An agent action that changes trading stays here."""
+    journal = [{"at": NOW - 3, "event": "backtest", "source": "claude-code", "strategy": "s1", "symbol": "AAAUSDT"},
+               {"at": NOW - 4, "event": "built", "source": "claude-code", "strategy": "s1"},
+               {"at": NOW - 5, "event": "limits_set", "source": "claude-code", "changed": {}}]
+    ap, _ = _activity_journal(page, d, journal, tmp_path)
+    assert "backtest" not in ap and "built" not in ap and "AAA" not in ap
+    assert "limits_set" in ap
