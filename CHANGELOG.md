@@ -122,6 +122,11 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   in the code, so a new limit has to declare its own. The dashboard endpoint is unchanged
   and can still loosen. This is a guard rail on the supported agent path, not a sandbox: an
   agent with shell access could still edit the config file by hand.
+### Fixed
+- Yahoo candles: a stock split no longer reads as a crash. Yahoo re-adjusts its whole
+  history after a split, and the cache joined the new prices onto the old ones. When a day
+  held by both has a close more than 0.5% apart, the cache is dropped and fetched again.
+
 ### Added
 - `backtest --funding-bps PER_8H`: perpetual funding as a backtest cost, charged on position notional and pro-rated by bar duration (positive means longs pay shorts). Off by default. Reported in `costs`, per trade and as `funding_usd`, with a line in `says` when it moves the return by more than a tenth.
 ### Added
