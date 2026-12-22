@@ -19,13 +19,13 @@ idea from backtest to paper to live, and a Library of indicators and techniques 
 <table>
 <tr><th width="33%">Overview</th><th width="33%">Desk</th><th width="33%">Library</th></tr>
 <tr>
-<td width="33%"><a href="docs/images/dashboard-overview.png"><img src="docs/images/dashboard-overview.png" alt="Overview: account value, profit and loss, open positions and your limits."></a></td>
+<td width="33%"><a href="docs/images/dashboard-overview.png"><img src="docs/images/dashboard-overview.png" alt="Overview: account value, profit and loss, open positions, recent activity, what your agent changed and your limits."></a></td>
 <td width="33%"><a href="docs/images/dashboard-desk.png"><img src="docs/images/dashboard-desk.png" alt="Desk: strategies with their backtest results, moving through the describe, backtest, paper and live steps."></a></td>
 <td width="33%"><a href="docs/images/dashboard-library.png"><img src="docs/images/dashboard-library.png" alt="Library: a searchable grid of indicators and techniques, each with a chart preview."></a></td>
 </tr>
 </table>
 
-<sub>Click a picture to see it full size. Demo data: backtests with fees, and paper trading replayed on past prices. Not a promise of results.</sub>
+<sub>Click a picture to see it full size. Demo data: a made-up account filled with the strategies' own backtest trades, fees included. Not a promise of results.</sub>
 
 ## Start
 
