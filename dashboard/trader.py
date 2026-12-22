@@ -438,7 +438,8 @@ class Trader:
         for r in journal(1_000_000) if rows is None else rows:
             if r["event"] == "closed" and r["at"] >= day:
                 name = r.get("connection") or ""
-                closed[name] = closed.get(name, 0.0) + (r.get("pnl") or 0)
+                pnl = r.get("pnl")   # one that is not a number is unknown, like None: never summed
+                closed[name] = closed.get(name, 0.0) + (pnl if _finite(pnl) else 0)
         moved = {k: round(r["last"] - r["start"], 6) for k, r in self._day_rows().items() if r.get("day") == day}
         out = {}
         for name in sorted(set(closed) | set(moved)):
@@ -632,6 +633,10 @@ class Trader:
         # position may use is the venue's rule (fees, reserves), so the adapter says
         slip = float(self.cfg["execution"].get("max_slippage_pct", 0.2))
         cap = ad.max_notional(sig["symbol"], max(free, 0.0), conn["leverage"], slip)
+        for what, x in (("price", price), ("balance", bal), ("free margin", free), ("size cap", cap)):
+            if not _finite(x):   # min() drops a NaN, and a cap with it: refuse as if it were not read
+                raise adapters.AdapterError(f"the exchange's {what} for {sig['symbol']} is {x!r}, not a number, "
+                                            f"so nothing is placed")
         qty = min(qty, min(cap, lim["max_notional_usd"]) / price)
         wanted = qty
         qty = ad.round_qty(sig["symbol"], qty)
@@ -888,19 +893,25 @@ class Trader:
                     self.publish("trade", _journal("failed", connection=pos["connection"], symbol=pos["symbol"],
                                                    error=f"could not cancel leftover orders: {e}", action="cleanup"))
             exit_px, fee, estimated, venue_pnl = (res or {}).get("price"), 0.0, False, None
+            if not (_finite(exit_px) and exit_px > 0):   # never a price that is not a number
+                exit_px = None
             fills = None
             if not exit_px:  # the venue closed it, or took our close without a price: read its record
                 try:
                     fills = ad.exit_fills(pos["symbol"], pos["side"], int(pos["opened_at"]) * 1000)
                 except Exception:  # noqa: BLE001
                     fills = None
-                if fills:
-                    exit_px, fee = fills["price"], fills.get("fee") or 0.0
-                    venue_pnl = fills.get("pnl")  # the venue's own net result, when it reports one
+                if fills and _finite(fills.get("price")) and fills["price"] > 0:
+                    exit_px = fills["price"]
+                    fee = fills.get("fee") if _finite(fills.get("fee")) else 0.0
+                    # the venue's own net result, when it reports one as a number
+                    venue_pnl = fills.get("pnl") if _finite(fills.get("pnl")) else None
                 else:  # the venue cannot tell us: estimate from the current price
                     try:
                         exit_px = ad.price(pos["symbol"])
                     except Exception:  # noqa: BLE001
+                        exit_px = None
+                    if not (_finite(exit_px) and exit_px > 0):
                         exit_px = None
                     estimated = True
             if why is None:  # the venue closed it: its own record says why, else a marked guess
