@@ -30,6 +30,9 @@ MODES = ("off", "ask", "auto")
 # for as long as the position is open. The record is never dropped; its stop stays at the venue.
 CLOSE_RETRY_DELAYS = (15, 15, 30, 60, 60)
 CLOSE_RETRY_SLOW = 120
+# On a venue that lists its closed deals, the deals since a position opened must cover at least
+# this share of it to prove it closed: a part taken off earlier is not the close of the rest.
+DEAL_COVERS = 0.9
 # A venue read that does not show an open position is not enough to book it closed: one read
 # can miss positions that are still open (seen live while the user closed other positions by
 # hand). Reconcile books the close only after MISS_CONFIRM_READS reads in a row miss it, each
@@ -814,12 +817,14 @@ class Trader:
         """The venue's read before our close did not show the position ({} from ``close``).
         One read is not enough (it can miss a position that is still open), so this counts as
         one miss in reconcile's own check (``_confirm_missing``: two fresh reads in a row, no
-        stop or target still active). Confirmed gone: its stop or target closed it first, so
+        stop or target still active, and its deal listed where the venue lists deals). Confirmed gone: its stop or target closed it first, so
         that close is recorded (its real fill and cause, not an exit at no price) and the
         leftover orders are cancelled. Not yet: nothing is cancelled, the position stays on the
         books with its stop, and the close is tried again like a refused one."""
         verdict = self._confirm_missing(key, pos, time.time())
-        if verdict in ("confirmed", "protected_timeout"):
+        if verdict == "no_deal_timeout":
+            return self._booked_without_proof(key, pos) or {}
+        if verdict:
             return self._finalize_close(key, pos, None, None) or {}
         return self._close_refused(key, pos, why, adapters.AdapterError(
             f"the venue's read did not show {pos['symbol']}, and one read is not enough to call it "
@@ -879,6 +884,7 @@ class Trader:
             p.pop(key)
             self._save_positions(p)
             self._live.pop(key, None)
+            seen = (self._missing_for(key, pos) or {}).get("fills")   # read while confirming the miss
             self._missing.pop(key, None)
             ad = self.adapter(pos["connection"])
             if res is None:
@@ -891,7 +897,7 @@ class Trader:
             fills = None
             if not exit_px:  # the venue closed it, or took our close without a price: read its record
                 try:
-                    fills = ad.exit_fills(pos["symbol"], pos["side"], int(pos["opened_at"]) * 1000)
+                    fills = seen or ad.exit_fills(pos["symbol"], pos["side"], int(pos["opened_at"]) * 1000)
                 except Exception:  # noqa: BLE001
                     fills = None
                 if fills:
@@ -1096,6 +1102,8 @@ class Trader:
                                     f"is booked closed and its leftover orders were cancelled."))
                 elif verdict == "confirmed":
                     self._finalize_close(key, pos, None, None)
+                elif verdict == "no_deal_timeout":
+                    self._booked_without_proof(key, pos)
                 else:  # not confirmed gone: still ours to manage, shown with the last read of it
                     out.append({**pos, "live": self._live.get(key), "missing_at_venue": True})
             else:
@@ -1169,7 +1177,9 @@ class Trader:
         "confirmed" once the read missed it ``MISS_CONFIRM_READS`` times in a row, at least
         ``MISS_CONFIRM_SECONDS`` apart, with no stop or target of it reported active, and
         "protected_timeout" once it has been missing for ``MISS_PROTECTED_MAX_SECONDS`` without
-        a break although a stop or target stayed active. Until then the position stays on the
+        a break although a stop or target stayed active. On a venue that lists its closed deals
+        (``LISTS_DEALS``) the reads alone are not proof: it is "confirmed" only once its deal is
+        listed, and "no_deal_timeout" after the same wait without one. Until then the position stays on the
         books, its exits and the kill switch still act on it. A read that shows it again drops
         this record (``reconcile``), so every count and clock starts over."""
         miss = self._missing_for(key, pos)
@@ -1198,7 +1208,50 @@ class Trader:
             if miss["reads"] >= MISS_CONFIRM_READS and now - miss["since"] >= MISS_PROTECTED_MAX_SECONDS:
                 return "protected_timeout"
             return None
-        return "confirmed" if miss["reads"] >= MISS_CONFIRM_READS else None
+        if miss["reads"] < MISS_CONFIRM_READS:
+            return None
+        if self._close_listed(pos, miss):
+            return "confirmed"
+        if now - miss["since"] >= MISS_PROTECTED_MAX_SECONDS:
+            return "no_deal_timeout"
+        if not miss.get("no_deal_said"):
+            miss["no_deal_said"] = True
+            self.publish("trade", _journal(
+                "missing_no_close_shown", connection=pos["connection"], strategy=pos["strategy"],
+                symbol=pos["symbol"], side=pos["side"], qty=pos["qty"],
+                message=f"The venue no longer shows the {pos['side']} {pos['symbol']}, but its list of closed "
+                        f"trades does not show it closed either, so it is kept as open: its exits, the kill "
+                        f"switch and the limits still cover it. Check it on the venue."))
+        return None
+
+    def _close_listed(self, pos: Dict, miss: Dict) -> bool:
+        """Whether the venue's own list shows ``pos`` closed. True on a venue that cannot list
+        its deals: there the reads decide, as before. A list that cannot be read proves
+        nothing. The deals found are kept in ``miss``, so booking them needs no second read."""
+        ad = self.adapter(pos["connection"])
+        if not getattr(ad, "LISTS_DEALS", False):
+            return True
+        try:
+            fills = ad.exit_fills(pos["symbol"], pos["side"], int(pos["opened_at"]) * 1000)
+        except Exception:  # noqa: BLE001 - unreadable is not "no deal", and not proof either
+            return False
+        if not fills or not (_finite(fills.get("qty")) and fills["qty"] >= DEAL_COVERS * float(pos["qty"])):
+            return False
+        miss["fills"] = fills
+        return True
+
+    def _booked_without_proof(self, key: str, pos: Dict) -> Optional[Dict]:
+        """Book a position the venue showed neither open nor closed for the whole wait, and say
+        plainly that this is an estimate to check."""
+        ev = self._finalize_close(key, pos, None, None)
+        if ev:
+            self.publish("trade", _journal(
+                "closed_without_proof", connection=pos["connection"], strategy=pos["strategy"],
+                symbol=pos["symbol"], side=pos["side"], qty=pos["qty"], pnl=ev.get("pnl"),
+                message=f"For {MISS_PROTECTED_MAX_SECONDS / 60:.0f} minutes the venue showed neither the "
+                        f"{pos['side']} {pos['symbol']} nor its close, so it is booked closed at an estimate. "
+                        f"Check on the venue that it is really closed."))
+        return ev
 
     def _reconcile_every(self, connection: str) -> float:
         """Seconds between checks that this connection's positions are still open. The user's
