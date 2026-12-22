@@ -323,6 +323,10 @@ def check(order: Dict, ctx: Dict, cfg: Dict) -> List[str]:
             said += (" (open trades and fees included; if you moved money out today, connect the "
                      "account again in the dashboard to measure from its new balance)")
         v.append(said)
+    if ctx.get("pnl_today_uncounted"):
+        v.append("a line of today's trade journal cannot be read and an account's balance today is not "
+                 "known, so today's loss cannot be counted in full; nothing new is placed until the "
+                 "account can be read")
     floor = lim.get("max_total_loss_usd")
     lost = ctx.get("account_loss")
     if floor is None:
