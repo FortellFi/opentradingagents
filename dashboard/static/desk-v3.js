@@ -180,10 +180,17 @@ function venueStats(c, allPos){
   const value = live ? st.value : estValue;
   const room = live && isNum(st.roomToFloor) ? st.roomToFloor : estRoom;
   const atRisk = mine.reduce((a, p) => a + (p.riskUsd || 0), 0);
-  return {c, tag: stakesTag(c), brand: venueLabel(c),
+  // the floor stopped this account: reached, or its loss cannot be measured until it is re-measured.
+  // Either way your agent places nothing new here, so no room is shown as money left.
+  const stopped = (t.floor_latched || {})[c.name] ? "floor reached" : c.remeasure && isNum(maxLoss) ? "not measured" : "";
+  return {c, tag: stakesTag(c), brand: venueLabel(c), stopped,
           baseline, haveBase, openPnl, realised, totalPnl, value, floor, room, atRisk, inTrade: mine.length, positions: mine, maxLoss,
           live, asOf: st.asOf != null ? st.asOf : null, venueRoom: isNum(st.venueRoom) ? st.venueRoom : null, stError: st.error || null};
 }
+/* The Room left cell of one venue: "floor reached" or "not measured" when the floor stopped it,
+   else its room in dollars, else null. Tone: down when stopped or at or past the floor. */
+const roomText = v => v.stopped || (v.room != null ? fmtUsd(v.room) : null);
+const roomTone = v => v.stopped || (v.room != null && v.room <= 0) ? "down" : "";
 // one display name per venue, used by the selector, the hero header and the chart legend so they
 // always agree. An all-lowercase fallback (a raw exchange id like "binance") is title-cased; a real
 // brand name ("Fortell", "Binance") is kept as it is.
@@ -335,12 +342,12 @@ function heroAll(stats, pos, pt){
   const value = stats.reduce((a, v) => a + (v.value || 0), 0);
   const totalPnl = stats.reduce((a, v) => a + v.totalPnl, 0);
   const openPnl = stats.reduce((a, v) => a + v.openPnl, 0);
-  const rooms = stats.filter(v => v.room != null);
+  const rooms = stats.filter(v => v.room != null || v.stopped);
   // Room left is NEVER summed across venues: one venue's room cannot pay for another's loss. With two
   // or more floored venues the single headline would hide a venue near its floor, so it is dropped and
   // each venue's own room is carried on its Limits-card row and in the per-venue breach alert. With a
   // single floored venue the figure is that venue's own room, so it is honest and kept.
-  const room = rooms.length === 1 ? rooms[0].room : null;
+  const room = rooms.length === 1 ? rooms[0].room : null, roomV = rooms.length === 1 ? rooms[0] : null;
   const summedRooms = rooms.length >= 2;
   const atRisk = stats.reduce((a, v) => a + v.atRisk, 0);
   const brkKv = pos.filter(p => isNum(p.openPnl)).sort((a, b) => Math.abs(b.openPnl) - Math.abs(a.openPnl))
@@ -350,7 +357,7 @@ function heroAll(stats, pos, pt){
     <div class="d3-n"><span class="k">Account value</span><span class="v">${fmtUsd(value)}</span></div>
     <div class="d3-n"><span class="k">Profit / loss</span><span class="v ${toneOf(totalPnl)}">${fmtUsdS(totalPnl)}</span></div>
     ${openStat}
-    ${summedRooms ? "" : `<div class="d3-n"><span class="k">Room left</span><span class="v ${room != null && room <= 0 ? "down" : ""}">${room != null ? fmtUsd(room) : "n/a"}</span></div>`}`
+    ${summedRooms ? "" : `<div class="d3-n"><span class="k">Room left</span><span class="v ${roomV ? roomTone(roomV) : ""}">${(roomV && roomText(roomV)) || "n/a"}</span></div>`}`
     : `<div class="d3-n"><span class="k">Account</span><span class="v">No account yet</span></div>`;
   // the loss floor shown with the (single floored venue's) room, so the two never disagree
   const h = {atRisk, roomToFloor: room, floor: rooms.length === 1 ? rooms[0].floor : null, venueRoom: null, venueName: "", value};
@@ -372,7 +379,7 @@ function heroSingle(v, pos){
     <div class="d3-n"><span class="k">Account value</span><span class="v">${fmtUsd(v.value)}</span></div>
     <div class="d3-n"><span class="k">Profit / loss</span><span class="v ${toneOf(v.totalPnl)}">${fmtUsdS(v.totalPnl)}</span></div>
     ${openStat}
-    <div class="d3-n"><span class="k">Room left</span><span class="v ${v.room != null && v.room <= 0 ? "down" : ""}">${v.room != null ? fmtUsd(v.room) : "n/a"}</span></div>`
+    <div class="d3-n"><span class="k">Room left</span><span class="v ${roomTone(v)}">${roomText(v) || "n/a"}</span></div>`
     : `<div class="d3-n"><span class="k">Account</span><span class="v">No account yet</span></div>`;
   const h = {atRisk: v.atRisk, roomToFloor: v.room, floor: v.floor, venueRoom: num(c.venue_loss_room) ?? num(c.fail_line_room_usd),
              venueName: venueLabel(c) || "venue", value: v.value};
@@ -1607,6 +1614,13 @@ function activityItems(pos, withClaude){
                 sub: sk ? skipReason(e, sk) : friendlyError(e), raw: reasonsOf(e)[0] || ""});
     }
     else if (e.event === "close_failed") out.push({...base, type: "risk", title: "close failed", sub: friendlyError(e), raw: reasonsOf(e)[0] || ""});
+    // the loss floor on a connection: reached (your agent closes what it opened there) and cleared
+    else if (e.event === "floor_reached") out.push({...base, type: "risk", word: "Loss floor reached",
+      sub: "closing what your agent opened, nothing new until you act",
+      det: [isNum(e.loss) ? ["Down", fmtUsd(e.loss)] : null, isNum(e.floor) ? ["Floor", fmtUsd(e.floor)] : null].filter(Boolean)});
+    else if (e.event === "floor_released") out.push({...base, type: "risk", word: "Loss floor cleared", tone: "k-up", sub: e.reason || "trading may resume"});
+    else if (e.event === "floor_rebaselined") out.push({...base, type: "risk", word: "Loss floor re-measured", sub: "the floor counts from this value",
+      det: isNum(e.equity) ? [["New start", fmtUsd(e.equity)]] : []});
     else if (withClaude && e.source === "claude") out.push({...base, type: "claude", title: "", sub: "", ev: e});
   });
   // Activity is a record of things that happened (signals, fills, closes, refusals). A position
@@ -1638,7 +1652,8 @@ function evLine(x){
   const sym = esc(shortSym(x.symbol || "")), cnt = x.count > 1 && x.type !== "skipped" ? ` <span class="d3-xn">×${x.count}</span>` : "";
   const sub = x.sub ? ` · ${esc2(x.sub)}` : "";
   let txt;   // colour only the verb/outcome word; the P&L is shown on the right, not inline
-  if (x.type === "signal") txt = `${sym} ${esc(x.title)} ${kword("signal", "signal")}${sub}`;
+  if (x.word) txt = `${[sym, esc(x.title || "")].filter(Boolean).join(" ")} ${kword(x.type, esc(x.word), x.tone)}${sub}`.trim();   // an event with its own word, coloured
+  else if (x.type === "signal") txt = `${sym} ${esc(x.title)} ${kword("signal", "signal")}${sub}`;
   else if (x.type === "fill") txt = `${sym} ${esc(x.title)} ${kword("fill", "filled")}${sub}`;
   else if (x.type === "close") txt = `${sym}${x.title ? " " + esc(x.title) : ""} ${kword("close", "closed", isNum(x.pnl) ? (x.pnl >= 0 ? "k-up" : "k-down") : "")}${x.sub ? ` at ${esc2(x.sub)}` : ""}`;
   else if (x.type === "skipped") txt = x.count > 1 ? `${x.count} strategies ${kword("skipped", "skipped")}${sub}` : `${sym} ${kword("skipped", "skipped")}${sub}`;
@@ -1771,7 +1786,10 @@ function activityPage(){
   const row = x => {
     const sym = x.symbol ? `<span class="ap-sym">${esc(shortSym(x.symbol))}</span>` : "";
     const strat = x.strategy ? `<a class="ap-strat" href="${stratHref(x.strategy, x.symbol)}">${esc(x.strategy)}</a>` : "";
-    const meta = strat || sym ? `<div class="ap-meta">${strat}${strat && sym ? " · " : ""}${sym}${x.venue ? ` · ${esc(venueTabName(x.venue))}` : ""}</div>` : "";
+    // an account-wide event (the loss floor) has no strategy or market: its venue alone says where
+    const ven = x.venue ? esc(venueTabName(x.venue)) : "";
+    const meta = strat || sym ? `<div class="ap-meta">${strat}${strat && sym ? " · " : ""}${sym}${ven ? ` · ${ven}` : ""}</div>`
+      : ven ? `<div class="ap-meta">${ven}</div>` : "";
     const det = (x.det && x.det.length) ? `<div class="ap-det">${x.det.map(([k, v]) =>
       `<span class="ap-dkv"><span class="ap-dk">${esc(k)}</span><span class="ap-dv">${esc(String(v))}</span></span>`).join("")}</div>` : "";
     const tt = evTitle(x);
@@ -2333,6 +2351,9 @@ function limitBreachAlerts(pos){
   const limits = tr().limits || {};
   const all = openPositions();   // caps are global, so count every open position, not the scoped set
   const rows = [];
+  // the loss floor was reached on a connection and nothing new is placed there until the user acts
+  Object.entries(tr().floor_latched || {}).forEach(([name, f]) => rows.push(
+    `<b>${esc(name)} reached its loss floor</b>${f && isNum(f.loss) ? `, down ${fmtUsd(f.loss)}` : ""}. Your agent closed what it opened there and places nothing new until you raise the floor or re-measure the account on Connections.`));
   const maxPos = num(limits.max_open_positions);
   if (maxPos != null && all.length > maxPos){
     const over = all.length - maxPos;
@@ -2395,14 +2416,14 @@ function limitsCard(pos){
       `<div class="d3-limrow"><span class="lab">${esc(l)}</span><span class="val">${esc(val)}</span></div>`).join("")}</div></div>`;
   }
   const stats = cs.map(c => venueStats(c, pos));
-  const hasVenue = stats.some(v => v.room != null || v.floor != null);
+  const hasVenue = stats.some(v => roomText(v) != null || v.floor != null);
   if (!globalRows.length && !hasVenue) return "";
   const head = `<div class="d3-acth"><h2>Limits</h2><span class="d3-limsub">your hard stops</span></div>`;
   const ktag = k => `<span class="lim-k ${k}">${k === "venue" ? "per venue" : "global"}</span>`;
   // a single venue in scope: a plain list of that venue's floor/room, then the global caps
   if (cs.length === 1){
     const v = stats[0], rows = [];
-    if (v.room != null) rows.push(["Room left", fmtUsd(v.room), "venue"]);
+    if (roomText(v) != null) rows.push(["Room left", roomText(v), "venue"]);
     if (v.floor != null) rows.push(["Loss floor", fmtUsd(v.floor, 0), "venue"]);
     if (v.venueRoom != null) rows.push([`${v.brand} loss room`, fmtUsd(v.venueRoom), "venue"]);
     globalRows.forEach(([l, val]) => rows.push([l, val, "global"]));
@@ -2413,7 +2434,7 @@ function limitsCard(pos){
   // stacked below under a sub-heading. The global caps are not a column, so the table is only Limit +
   // the venue columns and fits the card at every width -- no clipping, no horizontal scroll.
   const venueRows = [
-    ["Room left", stats.map(v => v.room != null ? fmtUsd(v.room) : "–")],
+    ["Room left", stats.map(v => roomText(v) || "–")],
     ["Loss floor", stats.map(v => v.floor != null ? fmtUsd(v.floor, 0) : "–")],
     ["Loss room", stats.map(v => v.venueRoom != null ? fmtUsd(v.venueRoom) : "–")],
   ].filter(r => r[1].some(x => x !== "–"));

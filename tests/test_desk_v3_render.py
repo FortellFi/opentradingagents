@@ -1397,3 +1397,75 @@ def test_card_says_passed_earlier_when_the_latest_run_failed(tmp_path):
     assert "Passed earlier" in html                       # the card pill, not a clean Passed
     assert 'rpill yes">Passed<' not in html               # no clean "Passed" pill on the card
     assert "Latest run failed" in html and "20k bars" in html
+
+# ── the loss floor (reached, latched, cleared) ─────────────────────────────
+
+def test_a_reached_loss_floor_is_the_first_breach_on_the_overview(page, d, tmp_path):
+    """A connection latched at its loss floor is stated in the Overview's breach alert, before the
+    other rows, with what your agent did and how the user clears it. No latch, no such row."""
+    p = copy.deepcopy(page)
+    p["trading"]["floor_latched"] = {"fortell-eval": {"floor": 5.5, "loss": 5.75, "equity": 94.25, "baseline": 100}}
+    html = render(p, d, tmp_path)["live"]
+    assert 'class="d3-breaches"' in html
+    i = html.index("reached its loss floor")
+    assert html.index("open stop risk") > i                       # the latch row comes first
+    assert "down $5.75" in html and "Your agent closed what it opened there" in html
+    assert "re-measure the account on Connections" in html
+    assert "reached its loss floor" not in render(page, d, tmp_path)["live"]
+
+
+def test_an_account_stopped_by_its_floor_shows_no_money_left_on_the_overview(page, d, tmp_path):
+    """Latched at its floor, or with a loss that cannot be measured, an account places nothing new,
+    so its Room left reads "floor reached" or "not measured" in the hero and the Limits card, never an
+    amount. In the two-venue table only that venue's column says so."""
+    p = copy.deepcopy(page)
+    p["trading"]["floor_latched"] = {"fortell-eval": {"floor": 5.5, "loss": 5.75, "equity": 94.25, "baseline": 100}}
+    html = render(p, d, tmp_path)["live"]
+    assert '<span class="k">Room left</span><span class="v down">floor reached</span>' in html
+    assert '<span class="val">floor reached</span>' in html               # the Limits card's row
+    assert '<span class="k">Room left</span><span class="v ">$3.60</span>' not in html
+    q = copy.deepcopy(page)
+    q["trading"]["connections"][0]["remeasure"] = True
+    html = render(q, d, tmp_path)["live"]
+    assert '<span class="k">Room left</span><span class="v down">not measured</span>' in html
+    assert '<span class="val">not measured</span>' in html
+    # two venues, one latched: the table column of that venue says so, the other keeps its amount
+    p["trading"]["connections"] = p["trading"]["connections"] + [
+        {"name": "binance-main", "kind": "ccxt", "exchange": "binanceusdm", "baseline_equity": 500,
+         "capital_usd": 500, "testnet": False}]
+    allview = render(p, d, tmp_path)["heroall"]
+    tbl = allview[allview.index("d3-limtbl"):allview.index("</table>", allview.index("d3-limtbl"))]
+    assert '<td class="num">floor reached</td>' in tbl and '<td class="num">$5.50</td>' in tbl
+    # an account that is not stopped keeps its amount
+    assert '<span class="v ">$3.60</span>' in render(page, d, tmp_path)["live"]
+
+
+def test_a_re_measured_floor_reads_plainly_in_activity(page, d, tmp_path):
+    """floor_rebaselined is a Risk event with the new starting value as detail and the account named."""
+    p = copy.deepcopy(page)
+    p["trading"]["journal"].append({"at": NOW - 5, "event": "floor_rebaselined", "connection": "fortell-eval", "equity": 96.4})
+    act = render(p, d, tmp_path)["activity"]
+    assert '<span class="ev-k k-risk">Loss floor re-measured</span> · the floor counts from this value' in act
+    assert ">New start<" in act and "$96.40" in act
+    assert '<div class="ap-meta">Fortell</div>' in act
+
+
+def test_floor_events_read_plainly_in_activity(page, d, tmp_path):
+    """floor_reached and floor_released are Risk events on the Activity page and card, with the
+    key words coloured and the loss and floor as detail."""
+    p = copy.deepcopy(page)
+    p["trading"]["journal"] += [
+        {"at": NOW - 20, "event": "floor_reached", "connection": "fortell-eval", "floor": 5.5, "loss": 5.75,
+         "equity": 94.25, "baseline": 100, "positions": 2, "message": "down $5.75"},
+        {"at": NOW - 10, "event": "floor_released", "connection": "fortell-eval",
+         "reason": "the account was re-measured in the dashboard"},
+    ]
+    out = render(p, d, tmp_path)
+    act = out["activity"]
+    assert '<span class="ev-k k-risk">Loss floor reached</span>' in act
+    assert "closing what your agent opened, nothing new until you act" in act
+    assert ">Down<" in act and "$5.75" in act and ">Floor<" in act
+    assert '<span class="ev-k k-up">Loss floor cleared</span>' in act
+    assert "the account was re-measured in the dashboard" in act
+    assert act.count('<div class="ap-meta">Fortell</div>') == 2   # which account, with no strategy
+    assert "Loss floor reached" in out["live"]                    # the Overview's activity card too

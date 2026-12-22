@@ -620,11 +620,15 @@ export function accountStanding(c, tr){
    room, and either an "as of" time (live) or a plain "estimate" note when the venue was not
    read. Venue-agnostic: a venue with no loss room simply omits that part. */
 export function standingLineHTML(c, tr){
-  const st = accountStanding(c, tr);
-  if (!isNum(st.value) && !isNum(st.venueRoom)) return "";
+  const st = accountStanding(c, tr), stop = floorStopped(c, tr);
+  // stopped by the floor: no amount is left to lose here, so the lead says it stopped, never a room
+  const stopLead = stop === "floor" ? `<b class="stand-lead down">Stopped at its loss floor</b>`
+    : stop === "unmeasured" ? `<b class="stand-lead down">Stopped: loss not measured</b>` : "";
+  if (!isNum(st.value) && !isNum(st.venueRoom))
+    return stopLead ? `<small class="mut stand">${stopLead}</small>` : "";
   // the standing leads in bold with the one number that matters -- how much this account can still lose
   // before it stops -- then the value it is read from and the venue's own loss room.
-  const lead = isNum(st.roomToFloor) ? `<b class="stand-lead">${fmtUsd(st.roomToFloor)} left before this account stops</b>` : "";
+  const lead = stopLead || (isNum(st.roomToFloor) ? `<b class="stand-lead">${fmtUsd(st.roomToFloor)} left before this account stops</b>` : "");
   const parts = [];
   if (isNum(st.value)) parts.push(`${st.live ? "Value" : "Value (estimate)"} ${fmtUsd(st.value)}`);
   if (isNum(st.venueRoom)) parts.push(`venue loss room ${fmtUsd(st.venueRoom)}`);
@@ -680,9 +684,15 @@ export function connRowHTML(c, tr){
 /* The loss floor was reached on this connection: your agent closed what it opened there and
    places nothing new until you raise the floor (Review limits) or re-measure the account. */
 export function floorOf(c, tr){ return ((tr || trading() || {}).floor_latched || {})[c.name] || null; }
+/* Whether your agent places nothing new on this connection because of the floor: "floor" when it
+   was reached, "unmeasured" when its loss cannot be measured until you re-measure it, else "". */
+export function floorStopped(c, tr){
+  if (floorOf(c, tr)) return "floor";
+  return c.remeasure && isNum(((tr || trading() || {}).limits || {}).max_total_loss_usd) ? "unmeasured" : "";
+}
 export function floorNoteHTML(c, tr){
   const f = floorOf(c, tr);
-  if (!f && c.remeasure && isNum(((tr || trading() || {}).limits || {}).max_total_loss_usd))
+  if (!f && floorStopped(c, tr) === "unmeasured")
     return `<span class="msg down floornote" role="status">Your agent cannot measure this account's loss against your floor, so it places nothing new here. Re-measure the account to count the floor from its value now.</span>`;
   if (!f) return "";
   return `<span class="msg down floornote" role="status">Loss floor reached${isNum(f.loss) ? `: down ${fmtUsd(f.loss)}` : ""}${isNum(f.floor) ? ` of your ${fmtUsd(f.floor)} floor` : ""}. Your agent closed what it opened here and places nothing new until you raise the floor or re-measure the account.</span>`;
