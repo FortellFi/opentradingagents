@@ -101,6 +101,29 @@ def test_an_order_block_is_the_last_opposite_candle_before_the_break():
     assert obs[0]["i"] == 4 and obs[0]["top"] == 5 and obs[0]["bottom"] == 2
 
 
+def _two_breaks():
+    """A swing high at bar 2 broken at bar 5 by a close that stays above it; then a newer
+    swing high at bar 5, confirmed at bar 7, broken at bar 8. The only down candle before both
+    breaks is bar 4."""
+    return series((1, 2, 1, 1), (1, 3, 1, 1), (1, 9, 1, 2), (1, 4, 1, 2),
+                  (5, 5, 2, 3),                 # the down candle both moves started from
+                  (3, 11, 3, 10),               # breaks the swing high at 9
+                  (10, 10.5, 9.5, 10.2), (10.2, 10.4, 10, 10.3),   # still above 9: no new break
+                  (10.3, 13, 10.3, 12))         # breaks the newer swing high at 11
+
+
+def test_a_broken_swing_is_used_up():
+    """A swing breaks once. Closes that stay beyond it are not a new break: the next event
+    needs a newer swing, as the Library's break-of-structure article says (re-anchor after)."""
+    ev = ind.structure(_two_breaks())
+    assert [(e["i"], e["direction"], e["level"]) for e in ev] == [(5, "up", 9), (8, "up", 11)]
+
+
+def test_one_order_block_per_candle():
+    obs = ind.order_blocks(_two_breaks())
+    assert [(o["i"], o["kind"], o["broke_at_i"]) for o in obs] == [(4, "bullish", 5)]
+
+
 # ----------------------------------------------------------------- liquidity
 
 def test_equal_highs_become_one_level_with_its_touches():

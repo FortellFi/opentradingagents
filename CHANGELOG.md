@@ -144,6 +144,9 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   the dashboard, computed in the background and cached so it never blocks the page. Report
   only: it changes no limit and names no single number as the answer.
 ### Fixed
+- `indicators.structure` reports a broken swing once. The same break used to come back on
+  every bar that closed beyond the level. `order_blocks` lists a candle once, even when two
+  breaks start from it.
 - An order whose reply is lost (a timeout or a dropped connection) is no longer taken as "not
   placed". CCXT exchanges and Hyperliquid send a client order ID made before sending and look it
   up; Imperial checks the position and Jupiter Perps the transaction signature. Found: the stop
