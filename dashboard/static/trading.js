@@ -157,8 +157,10 @@ export async function setKill(on){
   try {
     const j = await post("/api/kill", {on});
     if (S.data && S.data.trading) S.data.trading.kill_switch = j.kill_switch != null ? !!j.kill_switch : on;
-    const n = (j.closed || []).length;
-    if (on) notice(`Trading stopped.${n ? ` ${n} position${n === 1 ? " was" : "s were"} closed.` : " There were no open positions to close."}`);
+    const n = (j.closed || []).length, bad = j.failed || [];
+    const done = n ? ` ${n} position${n === 1 ? " was" : "s were"} closed.` : "";
+    if (on && bad.length) notice(`<b>Trading stopped, but ${bad.length} position${bad.length === 1 ? " is" : "s are"} still open:</b> ${bad.map(e => `${esc(e.symbol || "?")} on ${esc(e.connection || "?")}`).join(", ")}.${done} Your agent keeps trying to close ${bad.length === 1 ? "it" : "them"}. Check on the exchange itself.`, "bad");
+    else if (on) notice(`Trading stopped.${done || " There were no open positions to close."}`);
     else notice("Trading resumed. Strategies set to Ask me or Auto can place orders again.");
   } catch (e){ notice(`<b>${on ? "Could not stop trading." : "Could not resume."}</b> ${esc(e.message)}${on ? " Close your positions on the exchange itself if you need to." : ""}`, "bad"); }
   T.killBusy = false; await loadState(); paint();

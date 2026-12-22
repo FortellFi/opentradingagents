@@ -10,6 +10,13 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 
 ## [Unreleased]
 
+### Fixed
+- Stop all trading no longer gives up at the first connection it cannot use. Missing keys, or
+  any error other than an adapter's own, stopped the loop and left every position after it
+  open. Each position is now tried on its own, one that cannot be closed is retried like any
+  refused close, and the page names what is still open instead of counting it as closed. The
+  reply of `kill` keeps `closed` for closes that went through and adds `failed`.
+
 ### Added
 - `opentradingagents review`: an honest review of your own trading journal over a window
   (default last 7 days; `--days N`, `--since YYYY-MM-DD`, `--connection`, `--strategy`). It

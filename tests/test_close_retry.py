@@ -128,7 +128,7 @@ def test_a_refused_kill_switch_close_is_retried(t, monkeypatch):
     clock = Clock(monkeypatch)
     Refusing(monkeypatch, 1)
     res = t.kill(True)
-    assert res["closed"][0]["event"] == "failed"
+    assert res["closed"] == [] and res["failed"][0]["event"] == "failed"   # never counted as closed
     assert t.positions()["test:BTCUSDT"]["pending_close"]["reason"] == "kill switch"
     clock.advance(trader.CLOSE_RETRY_DELAYS[0])
     t.reconcile()
