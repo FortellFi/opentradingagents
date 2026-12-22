@@ -1234,7 +1234,8 @@ class Adapter(BaseAdapter):
             warnings.append(f"part fill: {pos['qty']:g} of {from_lots(lots, m):g}")
         legs = self._legs(symbol, f["subaccount"])
         if not any(leg["kind"] == "sl" for leg in legs):
-            legs = self._place_stop(symbol, f, long, stop)
+            legs = self._place_stop(symbol, f, long, stop, {"qty": pos["qty"], "price": pos["entry"],
+                                                              "order_id": txid})
         if target is not None and not any(leg["kind"] == "tp" for leg in legs):
             warnings.append("take-profit not placed on Phoenix; the stop-loss is")
         sl = next(leg for leg in legs if leg["kind"] == "sl")
@@ -1244,9 +1245,11 @@ class Adapter(BaseAdapter):
                 "target_order_id": (tp["id"] or f"phoenix-tp-{f['sub']}") if tp else None,
                 "warnings": warnings}
 
-    def _place_stop(self, symbol: str, f: Dict, long: bool, stop: float) -> List[Dict]:
+    def _place_stop(self, symbol: str, f: Dict, long: bool, stop: float,
+                    filled: Optional[Dict] = None) -> List[Dict]:
         """The entry carries its stop. If the stop is not on the account after all, place it
-        alone; if that fails too, close the position: it must never stay open unprotected."""
+        alone; if that fails too, close the position: it must never stay open unprotected.
+        ``filled`` (qty, price, order_id) is what the error carries if that close fails too."""
         err = None
         try:
             want = {"market": self._market(symbol), "sub": f["sub"], "long": long, "sl": stop,
@@ -1267,9 +1270,10 @@ class Adapter(BaseAdapter):
         why = f" ({err})" if err else ""
         try:
             self.close(symbol)
-        except AdapterError as e:
+        except Exception as e:  # noqa: BLE001 - never report a close that did not happen
             raise ProtectionError(f"Phoenix did not take the stop-loss{why}, and closing failed ({e}): "
-                                  f"the position is OPEN WITHOUT A STOP. Close it on phoenix.trade") from None
+                                  f"the position is OPEN WITHOUT A STOP. Close it on phoenix.trade",
+                                  still_open=filled or {}) from None
         raise ProtectionError(f"Phoenix did not take the stop-loss{why}; the position was closed")
 
     def cleanup(self, symbol: str) -> int:

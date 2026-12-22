@@ -11,6 +11,11 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 ## [Unreleased]
 
 ### Fixed
+- A position whose stop was refused and whose emergency close failed too is no longer lost.
+  Some adapters said it was closed, and the app journalled a plain failure with no record, so
+  nothing tried the close again and the kill switch could not see it. It is now kept as open
+  without a stop, said plainly, and closed as soon as the exchange allows it. Its risk counts as
+  unmeasured until then.
 - Stop all trading no longer gives up at the first connection it cannot use. Missing keys, or
   any error other than an adapter's own, stopped the loop and left every position after it
   open. Each position is now tried on its own, one that cannot be closed is retried like any
