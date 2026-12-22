@@ -8,9 +8,10 @@ Exits of positions opentradingagents opened are always placed immediately (ask a
 stop-loss sits on the exchange from the moment the position opens.
 
 Files in ~/.opentradingagents: connections.json (no keys), positions.json (what opentradingagents opened),
-approvals.json, trades.jsonl (append-only journal), kill.json.
+approvals.json, trades.jsonl (append-only journal), kill.json, day_equity.json.
 """
 import json
+import math
 import threading
 import time
 from typing import Callable, Dict, List, Optional, Tuple
@@ -43,6 +44,15 @@ MISS_PROTECTED_MAX_SECONDS = 600.0
 # A close the venue made is labelled a stop or a target hit only when its exit price is within
 # this fraction of the entry-to-stop distance of that level; otherwise "closed at the exchange".
 LABEL_TOLERANCE = 0.25
+# The daily loss (limits.max_daily_loss_usd) is what each account is worth now against what it
+# was worth when the UTC day began, so fees, funding and open trades count, not only closed
+# trades. Kept here per connection: {"day", "start", "start_at", "last", "last_at"}.
+DAY_EQUITY = "day_equity.json"
+DAY_EQUITY_SAVE_SECONDS = 60.0   # an unchanged reading is written again only this often
+
+
+def _finite(x) -> bool:
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
 
 
 class TradeError(RuntimeError):
@@ -283,6 +293,7 @@ class Trader:
         # and step 4 can label it ("Eval $100 · #9XYV") without ever calling the venue again.
         self._store_account_label(conn, result)
         secrets.save(name, secret)
+        self._reset_day(name, result.get("balance"))
         all_ = self.connections()
         all_[name] = conn
         state.write_json(CONNECTIONS, all_)
@@ -299,6 +310,7 @@ class Trader:
         state.write_json(CONNECTIONS, all_)
         secrets.delete(name)
         self._adapters.pop(name, None)
+        self._reset_day(name, None)
         _journal("connection_removed", connection=name)
 
     def adapter(self, name: str) -> adapters.BaseAdapter:
@@ -361,21 +373,86 @@ class Trader:
         """What this connection has lost since it was added, and how close the exchange's
         own floor is. Both None when they cannot be read: the gate then says so."""
         conn = self.connections().get(connection) or {}
-        out = {"account_loss": None, "venue_loss_room": None, "baseline_equity": conn.get("baseline_equity")}
+        out = {"account_loss": None, "venue_loss_room": None, "baseline_equity": conn.get("baseline_equity"),
+               "equity": None}
         try:
             ad = self.adapter(connection)
             out["venue_loss_room"] = ad.loss_room()
+            out["equity"] = ad.balance("")
             base = conn.get("baseline_equity")
             if base is not None:
-                out["account_loss"] = round(float(base) - ad.balance(""), 6)
+                out["account_loss"] = round(float(base) - out["equity"], 6)
         except (adapters.AdapterError, TradeError, KeyError):
             pass
         return out
 
-    def _ctx(self, connection: Optional[str] = None) -> Dict:
+    def _day_rows(self) -> Dict[str, Dict]:
+        try:
+            rows = state.read_json(DAY_EQUITY, {})
+        except ValueError:   # cut off mid-write: closed trades still count, and it is written afresh
+            return {}
+        return {k: r for k, r in rows.items() if isinstance(r, dict) and _finite(r.get("start"))
+                and _finite(r.get("last")) and _finite(r.get("last_at"))} if isinstance(rows, dict) else {}
+
+    def _note_equity(self, connection: str, equity, now: Optional[float] = None) -> None:
+        """Remember an equity reading for the daily loss. The day starts from the reading closest
+        to 00:00 UTC: the last one before it or the first one after it, so a loss overnight while
+        this was not running still counts. An unreadable number is ignored."""
+        if not (_finite(equity) and equity > 0):
+            return
+        now = time.time() if now is None else now
+        day = risk.utc_day_start(now)
+        with self.lock:
+            rows = self._day_rows()
+            row = rows.get(connection)
+            if row is None or row.get("day") != day:
+                start, start_at = float(equity), now
+                if row is not None and 0 <= day - row["last_at"] <= now - day:
+                    start, start_at = row["last"], row["last_at"]
+                row = {"day": day, "start": start, "start_at": start_at}
+            elif row["last"] == equity and now - row["last_at"] < DAY_EQUITY_SAVE_SECONDS:
+                return
+            rows[connection] = {**row, "last": float(equity), "last_at": now}
+            state.write_json(DAY_EQUITY, rows)
+
+    def _reset_day(self, connection: str, equity) -> None:
+        """Start the day again from ``equity`` (None: forget it). Only when the user connects,
+        removes or re-measures an account in the dashboard, since money moved in or out is not a
+        profit or a loss. Trades closed today still count."""
+        with self.lock:
+            rows = self._day_rows()
+            had = rows.pop(connection, None)
+            if had is not None:
+                state.write_json(DAY_EQUITY, rows)
+            self._note_equity(connection, equity)
+
+    def today(self, rows: Optional[List[Dict]] = None) -> Dict:
+        """Today's result (UTC) as the daily loss limit counts it, from what is already on disk.
+
+        Per connection it is the worse of two: the trades closed today, and how far the account
+        has moved since the day began. The second includes fees, funding and open trades. The
+        first still holds when the account cannot be read, or a deposit hides a loss.
+        Returns {"pnl", "from_account", "connections": {name: {"pnl", "closed", "account"}}}."""
         day = risk.utc_day_start()
-        rows = journal(2000)
+        closed: Dict[str, float] = {}
+        for r in journal(1_000_000) if rows is None else rows:
+            if r["event"] == "closed" and r["at"] >= day:
+                name = r.get("connection") or ""
+                closed[name] = closed.get(name, 0.0) + (r.get("pnl") or 0)
+        moved = {k: round(r["last"] - r["start"], 6) for k, r in self._day_rows().items() if r.get("day") == day}
+        out = {}
+        for name in sorted(set(closed) | set(moved)):
+            c, m = closed.get(name, 0.0), moved.get(name)
+            out[name] = {"pnl": round(c if m is None else min(c, m), 6), "closed": round(c, 6), "account": m}
+        return {"pnl": round(sum(r["pnl"] for r in out.values()), 6), "connections": out,
+                "from_account": any(r["account"] is not None and r["account"] < r["closed"] for r in out.values())}
+
+    def _ctx(self, connection: Optional[str] = None) -> Dict:
+        rows = journal(1_000_000)
         acct = self.account_state(connection) if connection else {}
+        if connection:
+            self._note_equity(connection, acct.get("equity"))
+        today = self.today(rows)
         held = list(self.positions().values())
         # the floors are per account, so the room check counts this connection's stops only
         mine = risk.exposure([p for p in held if p.get("connection") == connection])
@@ -383,7 +460,7 @@ class Trader:
                 "account_open_risk_usd": mine["open_risk_usd"],
                 "account_open_risk_unmeasured": mine["open_risk_unmeasured"],
                 "account_loss": acct.get("account_loss"), "venue_loss_room": acct.get("venue_loss_room"),
-                "pnl_today": sum(r.get("pnl") or 0 for r in rows if r["event"] == "closed" and r["at"] >= day),
+                "pnl_today": today["pnl"], "pnl_today_from_account": today["from_account"],
                 "orders_last_hour": sum(1 for r in rows if r["event"] == "opened" and r["at"] >= time.time() - 3600)}
 
     # ------------------------------------------------------------ signals
@@ -988,6 +1065,11 @@ class Trader:
                     self.adapter(c).forget_cached_reads()
                 except Exception:  # noqa: BLE001 - the read below reports a broken connection
                     pass
+        for c in due & held:  # what the account is worth, for the daily loss
+            try:
+                self._note_equity(c, self.adapter(c).balance(""), now)
+            except Exception:  # noqa: BLE001 - unreadable: the last reading and closed trades still count
+                pass
         for key, pos in p.items():
             if pos["connection"] not in due:  # read recently: show what that read said
                 out.append({**pos, "live": self._live.get(key)})
@@ -1174,6 +1256,7 @@ class Trader:
         conns[connection]["baseline_at"] = int(time.time())
         state.write_json(CONNECTIONS, conns)
         _journal("floor_rebaselined", connection=connection, equity=conns[connection]["baseline_equity"])
+        self._reset_day(connection, conns[connection]["baseline_equity"])   # money moved in or out is not today's profit or loss
         return {"ok": True, "connection": connection, "baseline_equity": conns[connection]["baseline_equity"]}
 
     def floors(self) -> Dict:
@@ -1201,7 +1284,7 @@ class Trader:
         return {"kill_switch": self.kill_on(), "keys_stored_in": secrets.backend(),
                 "connections": [{"name": n, **{k: v for k, v in c.items()}} for n, c in self.connections().items()],
                 "positions": list(self.positions().values()), "approvals": self.approvals(),
-                "checks": self.checks(),
+                "checks": self.checks(), "today": self.today(),
                 "journal": journal(200),
                 "limits": dict(self.cfg["limits"]), "limits_are_default": state.limits_are_default(),
                 # what the open-risk and same-side limits measure, so a status read shows the room left
