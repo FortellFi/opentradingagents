@@ -12,16 +12,15 @@ live dashboard where you can watch it decide.
 
 ## What you get
 
-Install the plugin and your AI coding agent gives you this dashboard, running locally on your
-own computer — a Desk that walks each idea from backtest to paper to live, a Library of
-indicators and techniques to build from, and a Connections page for the exchanges you can
-trade on.
+Install the plugin and your agent gives you this dashboard, running locally on your own
+computer: an Overview of what is running and what it has made or lost, a Desk that walks each
+idea from backtest to paper to live, and a Library of indicators and techniques to build from.
 
-![The Desk: strategies with their backtest results, moving through the describe, backtest, paper and live steps.](docs/images/dashboard-desk.png)
+| Overview | Desk | Library |
+|---|---|---|
+| [![Overview: account value, profit and loss, open positions and your limits.](docs/images/dashboard-overview.png)](docs/images/dashboard-overview.png) | [![Desk: strategies with their backtest results, moving through the describe, backtest, paper and live steps.](docs/images/dashboard-desk.png)](docs/images/dashboard-desk.png) | [![Library: a searchable grid of indicators and techniques, each with a chart preview.](docs/images/dashboard-library.png)](docs/images/dashboard-library.png) |
 
-![The Library: a searchable grid of indicators and techniques, each with a chart preview.](docs/images/dashboard-library.png)
-
-![Connections: the catalogue of exchanges and brokers you can connect, with nothing connected yet.](docs/images/dashboard-connections.png)
+<sub>Click a picture to see it full size. Demo data: backtests with fees, and paper trading replayed on past prices. Not a promise of results.</sub>
 
 ## Start
 
