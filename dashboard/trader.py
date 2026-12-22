@@ -381,11 +381,15 @@ class Trader:
         # Positions are keyed connection:symbol, so a second strategy opening the same market
         # would overwrite the first one's record and leave it open at the exchange with
         # nothing tracking it. handle_signal checks this when the signal arrives; an approval
-        # is decided later, by which time another strategy may have taken the market.
+        # is decided later, by which time the market may be taken: by another strategy, or by
+        # another request of this same one that was approved first. Either way this entry is
+        # refused. (A reversal never gets here with a position: handle_signal closes it first.)
         held = self.positions().get(f"{settings['connection']}:{sig['symbol']}")
-        if held and held["strategy"] != sig["strategy"]:
-            return self._reject(sig, settings,
-                                [f"{sig['symbol']} already has a position from {held['strategy']}"])
+        if held:
+            return self._reject(sig, settings, [
+                f"{sig['symbol']} already has a position from {held['strategy']}"
+                if held["strategy"] != sig["strategy"] else
+                f"{sig['symbol']} already has a {held['side']} open from this strategy, so a second one was not opened"])
         problems = risk.check(order, self._ctx(settings["connection"]), self.cfg)
         if problems:
             return self._reject(sig, settings, problems)
@@ -490,6 +494,9 @@ class Trader:
         return e
 
     def _ask(self, sig, settings, order, strategy_risk=None) -> Dict:
+        # one waiting request per strategy, market and connection: a newer signal replaces the
+        # older one, so the two cannot both be approved
+        expire_pending_for(sig["strategy"], sig["symbol"], settings["connection"], "replaced by a newer signal")
         all_ = state.read_json(APPROVALS, {})
         # The id carries the connection: the same signal on two connections is two separate
         # approvals, each decided on its own, not one overwriting the other.

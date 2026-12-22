@@ -10,6 +10,12 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 
 ## [Unreleased]
 
+### Fixed
+- Two approval requests for one market can no longer open two positions. Approving a second
+  request from the same strategy placed a second order and overwrote the first position's
+  record. A newer signal now replaces the older waiting request, and an approval is refused
+  while that market already has a position on the connection.
+
 ### Added
 - `opentradingagents review`: an honest review of your own trading journal over a window
   (default last 7 days; `--days N`, `--since YYYY-MM-DD`, `--connection`, `--strategy`). It
