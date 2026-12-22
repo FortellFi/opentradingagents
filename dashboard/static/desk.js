@@ -85,10 +85,12 @@ export function askNotReady(err, what, trade){
   const d = err && err.data;
   if (!d || !d.not_ready) return false;
   const c = conns().find(x => x.name === what.venue), need = missingWords(d.missing);
+  // no days or trades are missing: say the server's own reason, without its "Not yet - "
+  const why = need ? "" : String(d.says || "").replace(/^Not yet - ./, x => x.slice(-1).toUpperCase());
   askConfirm({title: "Not ready for real money yet", danger: !c || c.testnet !== true,
     ok: "Trade it anyway", cancel: "Not yet",
     body: `<p><b>${esc(what.strategy)}</b> on ${esc(what.symbol)} has not finished its practice run${need ? `: it needs ${esc(need)}` : ""}.
-      Until then there is little to say it works on anything but luck.</p>
+      ${why ? `${esc(why)} ` : ""}Until then there is little to say it works on anything but luck.</p>
       <p>If you trade it now, it can lose real money. Your agent will still ask you before each order.</p>`,
     onOk: trade});
   return true;

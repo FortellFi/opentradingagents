@@ -114,6 +114,10 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   a pooled test. Strategies that rank markets against each other keep their `--symbols`.
 - Paper, live and `signal` refuse a strategy that ranks markets against each other with a
   plain sentence, instead of failing with a confusing error.
+- Paper is never "Ready for real money" on results that miss part of its run. When a track
+  has run longer than the prices on hand, its figures cover only the latest part, while its
+  day count ran from the start, so one that lost money earlier could read as ready. It now
+  says how much of the run the prices still cover.
 - `opentradingagents limits --set` can now only hold a hard limit the same or make it
   stricter: a smaller money or count cap, a shorter allow-list of symbols, or a lower
   total-loss floor. A change that loosens a limit, or that sets the floor for the first
