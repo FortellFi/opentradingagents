@@ -10,6 +10,17 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 
 ## [Unreleased]
 
+### Changed
+- Backtests, the strategy card and paper charge the costs of the venue you trade on, not of the
+  source the prices come from. Pick the venue once: the one a strategy is set to trade on, else
+  `execution.venue` in the config, else your only connected venue, else the one picked during
+  setup. `backtest --venue <name>` tests another. Costs you type (`--fee-bps`, `--slippage-bps`,
+  or `execution` in the config) always win. With no venue, or one whose costs are not known, a
+  typical 10 + 5 bps per side is charged and the result warns that it is an assumption. Every
+  result keeps where its costs came from. **Backtests run without cost flags, and strategy cards,
+  charged nothing before, so they will now read lower;** `--fee-bps 0 --slippage-bps 0` still
+  runs free. Results already saved are not changed.
+
 ### Fixed
 - A position whose stop was refused and whose emergency close failed too is no longer lost.
   Some adapters said it was closed, and the app journalled a plain failure with no record, so

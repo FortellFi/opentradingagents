@@ -83,10 +83,13 @@ DEFAULT_CONFIG = {
         # If nothing fills within max_slippage_pct, try again this many more times with a fresh
         # price (re-checking the setup is still valid each time) before giving up.
         "nofill_retries": 2,
-        # Fee and slippage, per side, in basis points. 0 or unset means the forward (paper)
-        # test charges a realistic default for the venue its prices come from (Fortell ~3.5,
-        # Binance ~10, else 10 bps fee + 5 bps slippage), so a paper return is never the
-        # costless best case. Set a positive number here to pin your own for every run.
+        # The venue whose costs backtests and paper charge when a strategy is not set to trade
+        # anywhere yet: a venue name or one of your connections. Unset = your only connected
+        # venue, else a typical cost with a warning (see dashboard/costs.py).
+        "venue": None,
+        # Fee and slippage, per side, in basis points. 0 or unset means the usual cost of the
+        # venue above, so a result is never the costless best case. Set a positive number here
+        # to pin your own for every run.
         "fee_bps": 0.0,
         "slippage_bps": 0.0,
         "intent_ttl_minutes": 15,

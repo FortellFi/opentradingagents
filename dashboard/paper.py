@@ -27,7 +27,7 @@ the available history.
 import time
 from typing import Dict, List, Optional
 
-from . import backtest, data, deployments, exits, spec, state, stats
+from . import backtest, costs as costs_mod, data, deployments, exits, spec, state, stats
 
 DAY = 86_400.0
 #: A backtest needs a minimum of bars before its numbers mean anything.
@@ -46,8 +46,8 @@ def _candles_for(s: spec.Strategy, strategy: str, symbol: str, cfg: Dict) -> Lis
 
 def _source_for(s: spec.Strategy, strategy: str, symbol: str, cfg: Dict) -> str:
     """Where this strategy's paper prices come from -- the same source the live card reads
-    (an explicit ``data:``, else the venue it trades on, else the config default). It also
-    decides which venue's costs the forward test is charged."""
+    (an explicit ``data:``, else the venue it trades on, else the config default). It does
+    not decide the costs: those follow the venue, see costs.py."""
     from .dashboard import _entry_for, strategy_source  # lazy: dashboard imports paper
     return strategy_source(s, cfg, _entry_for(strategy, symbol))
 
@@ -59,11 +59,10 @@ def track(strategy: str, symbol: str, cfg: Dict, candles: Optional[List[dict]] =
     if d is None:
         raise ValueError(f"{strategy} is not running on paper on {symbol.upper()}")
     s = spec.get(strategy)
-    ex = cfg["execution"]
     # Forward tests are never costless: charge the user's pinned fee/slippage when they set one,
-    # otherwise a realistic default for the venue these prices come from. A paper return with no
+    # otherwise the usual cost of the venue this trades on (costs.py). A paper return with no
     # costs flatters the result (one BTC strategy: +14.9% costless vs -66.6% with real costs).
-    costs = data.resolve_costs(ex, _source_for(s, strategy, symbol, cfg))
+    costs = costs_mod.charge(cfg, strategy, symbol)
     since = d["since"]
     days = (time.time() - since) / DAY
     if candles is None:
@@ -81,7 +80,8 @@ def track(strategy: str, symbol: str, cfg: Dict, candles: Optional[List[dict]] =
             "from_ts": window[0]["ts"] if window else None, "warmup_bars": len(warm),
             # What the numbers below are after, so the dashboard and user can see the return is
             # net of costs rather than the best case.
-            "fee_bps": costs["fee_bps"], "slippage_bps": costs["slippage_bps"]}
+            "fee_bps": costs["fee_bps"], "slippage_bps": costs["slippage_bps"],
+            "costs": costs}
     res = None
     if window and len(warm) + len(window) >= MIN_BARS:
         res = backtest.run(s, warm + window, fee_bps=costs["fee_bps"], slippage_bps=costs["slippage_bps"],

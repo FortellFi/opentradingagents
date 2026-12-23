@@ -416,11 +416,11 @@ export function posTip(t){
 
 
 /* A paper return is always net of trading costs, so the row says so: the numbers beside it
-   are after the venue's fee and slippage, not the costless best case. */
+   are after a fee and slippage, not the costless best case. */
 export function afterCosts(t){
   const fee = +t.fee_bps || 0, slip = +t.slippage_bps || 0;
   if (!fee && !slip) return "";
-  return ` · <span class="jar" data-tip="The return, steadiness and worst drop beside this are after ${fee} bps fee and ${slip} bps slippage a side - the realistic cost on this venue, not a costless best case. Pin execution.fee_bps / slippage_bps in config to change it.">after costs</span>`;
+  return ` · <span class="jar" data-tip="The return, steadiness and worst drop beside this are after ${fee} bps fee and ${slip} bps slippage a side. ${esc((t.costs || {}).says || "")}">after costs</span>`;
 }
 
 

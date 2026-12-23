@@ -1083,15 +1083,27 @@ def test_the_run_picker_is_the_themed_select_not_a_native_one(payloads, details,
     assert 'data-tsel="det.try"' in bt               # the themed one, wired to the det.try route
 
 
-def test_costs_name_the_price_source_venue(payloads, details, tmp_path):
-    """Costs are charged from the price-source venue (the candles' venue), not a live trading
-    venue. The backtest detail names that source and the hover says so plainly."""
-    details["bt_detail"]["data"]["data_source"] = "Binance"
-    details["bt_detail"]["data"]["costs"] = {"fee_bps": 4, "slippage_bps": 2}
-    bt = render(**payloads, **details, tmp_path=tmp_path)["bt_detail"]
-    assert "Binance price source" in bt
-    assert "charged from the price source" in bt          # the clarity hover
-    assert "sets its own fees" in bt                      # the live-venue line
+def test_costs_name_whose_they_are_never_the_price_source(payloads, details, tmp_path):
+    """The backtest page names the venue whose costs were charged, warns when they were assumed,
+    and guesses nothing for a run from before that was written down."""
+    def page(**costs):
+        details["bt_detail"]["data"]["data_source"] = "Binance"
+        details["bt_detail"]["data"]["costs"] = {"fee_bps": 4, "slippage_bps": 2, **costs}
+        return render(**payloads, **details, tmp_path=tmp_path)["bt_detail"]
+    venue = page(venue="fortell", assumed=False, says="SAYS-VENUE",
+                 **{"from": {"fee_bps": "fortell, your connected venue", "slippage_bps": "fortell, your connected venue"}})
+    assert "fortell costs" in venue and "SAYS-VENUE" in venue and "Costs on" in venue
+    guess = page(venue=None, assumed=True, says="SAYS-GUESS",
+                 **{"from": {"fee_bps": "assumed", "slippage_bps": "assumed"}})
+    assert "Costs assumed" in guess and "SAYS-GUESS" in guess
+    free = page(fee_bps=0, slippage_bps=0)
+    assert "costs off" in free and "no costs charged" in free and "Costs on" not in free
+    typed = page(venue=None, assumed=False, says="SAYS-TYPED",
+                 **{"from": {"fee_bps": "--fee-bps", "slippage_bps": "--slippage-bps"}})
+    assert "set by you" in typed
+    old = page()
+    assert "before the venue behind its costs was written down" in old
+    assert not any("Binance price source" in x or "Binance costs" in x for x in (venue, guess, typed, old))
 
 
 def test_the_equity_chart_has_a_hover_crosshair(payloads, details, tmp_path):
