@@ -806,7 +806,7 @@ function btTradeTable(trades, tf, limit, expand){
   const rows = expand && DET.allTrades ? rev : rev.slice(0, limit);
   return `<table class="btv-trades"><thead><tr><th>#</th><th>Opened</th><th>Side</th><th class="num">Entry</th><th class="num">Exit</th><th>Closed by</th><th class="num">R</th><th class="num">P/L</th><th class="num">Bars held</th></tr></thead>
     <tbody>${rows.map((t, i) => { const bh = barsHeld(t, tf);
-      return `<tr><td class="mut">${trades.length - i}</td><td class="mut">${isNum(t.entry_ts) ? fmtDay(t.entry_ts, true) : ""}</td>
+      return `<tr><td class="mut">${trades.length - i}</td><td class="mut"${isNum(t.entry_ts) ? ` title="${esc(fmtDT(t.entry_ts))}"` : ""}>${isNum(t.entry_ts) ? fmtDay(t.entry_ts, true) : ""}</td>
         <td><span class="tag ${t.side === "short" ? "short" : "long"}">${esc(t.side || "")}</span></td>
         <td class="num">${isNum(t.entry) ? fmtP(t.entry) : "n/a"}</td><td class="num">${isNum(t.exit) ? fmtP(t.exit) : "n/a"}</td>
         <td class="mut">${esc(CLOSE_LABEL[t.exit_reason] || REASON[t.exit_reason] || t.exit_reason || "")}</td>

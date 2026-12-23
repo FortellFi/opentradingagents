@@ -1025,6 +1025,7 @@ def test_paper_trades_name_every_exit_in_plain_words(payloads, details, tmp_path
     d["paper_detail"]["data"]["closed"][-1]["exit_reason"] = "trailing_stop"
     p = render(**pl, **d, tmp_path=tmp_path)["paper_detail"]
     assert "trailing stop" in p and "trailing_stop" not in p
+    assert '<td class="mut" title="' in p                  # the opening time stays, as the date's hover
 
 
 def test_paper_does_not_claim_no_costs_when_the_run_never_recorded_them(payloads, details, tmp_path):
