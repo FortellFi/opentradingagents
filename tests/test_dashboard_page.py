@@ -1043,8 +1043,9 @@ def test_agent_of_maps_sources(tmp_path):
     r = subprocess.run(["node", str(f)], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
     out = json.loads(r.stdout)
-    assert out[0]["mark"] == "C" and out[0]["name"] == "Claude"
+    assert out[0]["mark"] == "C" and out[0]["name"] == "Claude Code"   # legacy "claude" reads as Claude Code
     assert out[1]["mark"] == "O" and out[2]["mark"] == "O"      # codex / chatgpt
-    assert out[3]["mark"] == "X" and out[4]["mark"] == "X"      # grok / xai
+    assert out[3]["mark"] == "X" and out[3]["name"] == "GrokBot"  # grok
+    assert out[4]["mark"] == "X" and out[4]["name"] == "GrokBot"  # xai, same name
     assert out[5]["mark"] == "A" and out[5]["name"] == "some-new-agent"   # unknown: generic mark + raw name
-    assert out[6]["name"] == "Claude"                          # missing source -> the convention
+    assert out[6]["name"] == "Not recorded"                    # missing source: credited to no one, never Claude

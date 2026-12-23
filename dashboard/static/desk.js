@@ -206,22 +206,25 @@ function limitPhrase(k, v){
 }
 /** One plain-words line for a journal entry Claude made. The strategy, where there is one,
     rides along as a quiet tag; the symbol is in the sentence itself. */
-/** The journal entries that are actions (Claude's or yours), as opposed to the exchange's own
-    trade events (opened/closed/rejected/failed). trade_settings, limits_set and kill_switch carry
-    source "claude"; deployment entries (paper/live/stopped/discarded/removed) are tagged by kind,
-    not source, and were being dropped before. Strategy builds and backtests are not journaled at
-    all (they go to runs.jsonl / stages with no wall-clock time), so they cannot appear here. */
-export const isClaudeAction = e => !!e && ((!!e.source && e.source !== "dashboard") || e.event === "deployment");
+/** The journal entries that are actions in the agents list, as opposed to the exchange's own
+    trade events (opened/closed/rejected/failed). An agent action carries a source that is not
+    "dashboard"; a change you make in the dashboard carries source "dashboard" and is NOT listed
+    here (the page says so). A legacy deployment entry with no source at all is kept visible, but
+    is credited to no one. Strategy builds and backtests are not journaled at all (they go to
+    runs.jsonl / stages with no wall-clock time), so they cannot appear here. */
+export const isClaudeAction = e => !!e && e.source !== "dashboard" && (!!e.source || e.event === "deployment");
 /* The repo is generic: any agent can drive the CLI, and the journal's "source" says which. Map it to a
    name, a tone and a short mark. We use lettermarks (C / O / X / A), not sourced brand logos, since we
-   cannot ship those cleanly. A deployment event carries no source, so it reads as the default agent. */
+   cannot ship those cleanly. A missing source is never credited to an agent: it reads "Not recorded",
+   never Claude. The legacy literal "claude" still reads as Claude Code. */
 export function agentOf(src){
-  const s = String(src || "claude").toLowerCase();
-  if (s === "claude") return {name: "Claude", mark: "C", tone: "accent"};
+  const s = String(src || "").toLowerCase();
+  if (!s) return {name: "Not recorded", mark: "?", tone: "mut"};   // no source: credited to no one, never Claude
+  if (s === "claude" || s === "claude-code") return {name: "Claude Code", mark: "C", tone: "accent"};
   if (/codex|chatgpt|openai|gpt/.test(s)) return {name: "Codex", mark: "O", tone: "up"};
-  if (/grok|xai/.test(s)) return {name: "Grok", mark: "X", tone: "down"};
+  if (/grok|xai/.test(s)) return {name: "GrokBot", mark: "X", tone: "down"};
   if (s === "cli") return {name: "Command line", mark: ">", tone: "mut"};   // no marker: cannot tell who ran it
-  return {name: src || "Agent", mark: "A", tone: "mut"};   // unknown source: generic mark + the raw name
+  return {name: src, mark: "A", tone: "mut"};   // unknown source: generic mark + the raw name
 }
 export function agentIcon(src){
   const a = agentOf(src);

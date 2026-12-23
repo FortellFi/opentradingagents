@@ -29,12 +29,13 @@ const stepLive = () => '<div class="mxblock" role="radiogroup">live controls, St
 const itip = text => text ? ('<button type="button" class="itip" aria-label="More information" data-tip="' + text + '"></button>') : "";
 // the real Claude line is in desk.js; the stub echoes the fields so the test can read them
 const claudeLine = e => (e && e.event === "trade_settings") ? ("Switched " + (e.symbol||"") + " to " + (e.mode||"")) : ("Claude " + (e&&e.event||""));
-const isClaudeAction = e => !!e && ((!!e.source && e.source !== "dashboard") || e.event === "deployment");
-const agentOf = src => { const s = String(src||"claude").toLowerCase();
-  if (s==="claude") return {name:"Claude",mark:"C",tone:"accent"};
+const isClaudeAction = e => !!e && e.source !== "dashboard" && (!!e.source || e.event === "deployment");
+const agentOf = src => { const s = String(src||"").toLowerCase();
+  if (!s) return {name:"Not recorded",mark:"?",tone:"mut"};
+  if (s==="claude"||s==="claude-code") return {name:"Claude Code",mark:"C",tone:"accent"};
   if (/codex|chatgpt|openai|gpt/.test(s)) return {name:"Codex",mark:"O",tone:"up"};
-  if (/grok|xai/.test(s)) return {name:"Grok",mark:"X",tone:"down"};
-  return {name:src||"Agent",mark:"A",tone:"mut"}; };
+  if (/grok|xai/.test(s)) return {name:"GrokBot",mark:"X",tone:"down"};
+  return {name:src,mark:"A",tone:"mut"}; };
 const agentIcon = src => { const a = agentOf(src); return `<span class="ag-ic tone-${a.tone}" title="${a.name}">${a.mark}</span>`; };
 // connection helpers live in trading.js; faithful stubs so the live cards can render venues
 const conns = () => (S.data && S.data.trading && S.data.trading.connections) || [];
@@ -461,6 +462,74 @@ def test_agents_roster_lists_only_agents_that_acted(page, d, tmp_path):
     assert ">Last seen<" in html and ">Actions<" in html          # the kept compact fields
     # legacy source "claude" (and a missing source) still reads as Claude Code
     assert out["brandClaude"] == "Claude Code" and out["brandClaudeCode"] == "Claude Code"
+
+
+def test_grokbot_is_a_real_card_once_it_acts(page, d, tmp_path):
+    """GrokBot is a supported agent now, not a 'not available yet' placeholder. Once it has driven
+    the desk it is a connected card with its own 'How it connects', beside its real actions. Two
+    legacy deployment rows with no source sit in the same journal: they are credited to no one, so
+    they are never a second card and never read as Claude."""
+    pg = json.loads(json.dumps(page))
+    pg["trading"]["journal"] = [
+        {"at": NOW - 10, "event": "deployment", "event_kind": "paper", "source": "grokbot",
+         "strategy": "coppock-curve-turn", "symbol": "ONDOUSDT"},
+        {"at": NOW - 900, "event": "deployment", "event_kind": "paper",
+         "strategy": "donchian-breakout", "symbol": "SOLUSDT"},        # legacy, no source
+        {"at": NOW - 1000, "event": "deployment", "event_kind": "live",
+         "strategy": "ma-envelope-reversion", "symbol": "VVVUSDT"},    # legacy, no source
+    ]
+    out = render(pg, d, tmp_path)
+    roster = out["agents"]
+    assert "GrokBot" in roster and 'data-agentmodal="grokbot"' in roster
+    assert ">Connected<" in roster
+    assert roster.count('class="agent-card') == 1          # only GrokBot; the no-source rows are no one's
+    assert "Claude Code" not in roster
+    assert "Not available yet" not in roster               # no placeholder path left
+    cp = out["claudepage"]
+    assert "GrokBot" in cp and "Not recorded" in cp        # both the grok row and the uncredited rows show
+    assert "Claude Code" not in cp
+
+
+def test_grokbot_connect_modal_has_real_steps(page, d, tmp_path):
+    """The 'How it connects' modal for GrokBot is numbered Connect steps (not an 'About' placeholder),
+    including the `opentradingagents agent --set grokbot` command."""
+    src = (STATIC / "desk-v3.js").read_text()
+    assert "opentradingagents agent --set grokbot" in src
+    assert "unavailable" not in src                         # the flag and its code path are gone
+    assert "acm-plain" not in src and "const soon" not in src and "verb = soon" not in src
+
+
+def test_a_missing_source_is_never_credited_and_never_claude(page, d, tmp_path):
+    """A journal of only no-source deployment rows: no agent drove the desk, so the roster is its
+    empty state with no cards and never a Claude card. The rows still show in the Actions list, as
+    'Not recorded', credited to no one."""
+    pg = json.loads(json.dumps(page))
+    pg["trading"]["journal"] = [
+        {"at": NOW - 900, "event": "deployment", "event_kind": "paper",
+         "strategy": "donchian-breakout", "symbol": "SOLUSDT"},
+        {"at": NOW - 1000, "event": "deployment", "event_kind": "live",
+         "strategy": "ma-envelope-reversion", "symbol": "VVVUSDT"},
+    ]
+    out = render(pg, d, tmp_path)
+    roster = out["agents"]
+    assert "No agent has driven this desk yet" in roster
+    assert 'class="agent-card' not in roster and "Claude Code" not in roster
+    cp = out["claudepage"]
+    assert "Not recorded" in cp and "Claude Code" not in cp
+    assert "No agent actions yet" not in cp                # there ARE actions, just uncredited
+
+
+def test_a_dashboard_change_is_not_an_agent_action(page, d, tmp_path):
+    """A deployment made in the dashboard carries source 'dashboard'. The page says 'Changes you make
+    in this dashboard are not listed here', so it is neither a roster card nor an Actions row."""
+    pg = json.loads(json.dumps(page))
+    pg["trading"]["journal"] = [
+        {"at": NOW - 10, "event": "deployment", "event_kind": "paper", "source": "dashboard",
+         "strategy": "coppock-curve-turn", "symbol": "ONDOUSDT"},
+    ]
+    out = render(pg, d, tmp_path)
+    assert "No agent has driven this desk yet" in out["agents"]
+    assert "No agent actions yet" in out["claudepage"]
 
 
 def test_agents_log_distinguishes_no_actions_from_a_filter_miss(page, d, tmp_path):

@@ -1995,8 +1995,8 @@ const SI_GROKBOT = `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="tr
 // Other agent: the lucide "plug" mark from Fortell's connect page (data-brand="unknown").
 const LOGO_PLUG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></svg>`;
 // Antigravity (Google): the official brand mark from antigravity.google (its /favicon.svg), inlined
-// with its original colours. The agent is not rendered in the roster yet (unavailable), but the
-// def carries the real logo so it appears correctly when a local path is verified.
+// with its original colours. Kept ready so the def can carry the real logo if Antigravity is added
+// to the roster later.
 const LOGO_ANTIGRAV = `<svg viewBox="0 0 136 136" fill="none" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><circle cx="68" cy="68" r="65" fill="#FFFFFF"/><g transform="translate(12 10)"><path d="M89.6992 93.695C94.3659 97.195 101.366 94.8617 94.9492 88.445C75.6992 69.7783 79.7825 18.445 55.8659 18.445C31.9492 18.445 36.0325 69.7783 16.7825 88.445C9.78251 95.445 17.3658 97.195 22.0325 93.695C40.1159 81.445 38.9492 59.8617 55.8659 59.8617C72.7825 59.8617 71.6159 81.445 89.6992 93.695Z" fill="#3186FF"/><mask id="ag_fav_m" style="mask-type:alpha" maskUnits="userSpaceOnUse" x="13" y="18" width="85" height="78"><path d="M89.6992 93.695C94.3659 97.195 101.366 94.8617 94.9492 88.445C75.6992 69.7783 79.7825 18.445 55.8659 18.445C31.9492 18.445 36.0325 69.7783 16.7825 88.445C9.78251 95.445 17.3658 97.195 22.0325 93.695C40.1159 81.445 38.9492 59.8617 55.8659 59.8617C72.7825 59.8617 71.6159 81.445 89.6992 93.695Z" fill="black"/></mask><g mask="url(#ag_fav_m)"><g filter="url(#ag_fav_f0)"><ellipse cx="22.7873" cy="26.8098" rx="22.7873" ry="26.8098" transform="matrix(-0.112784 0.99362 -0.99362 -0.112781 66.2473 -15.5344)" fill="#FFE432"/></g><g filter="url(#ag_fav_f1)"><ellipse cx="96.491" cy="35.1231" rx="29.5007" ry="30.1492" transform="rotate(76.9243 96.491 35.1231)" fill="#FC413D"/></g><g filter="url(#ag_fav_f2)"><ellipse cx="9.02988" cy="41.6647" rx="30.832" ry="39.9417" transform="rotate(74.1257 9.02988 41.6647)" fill="#00B95C"/></g><g filter="url(#ag_fav_f3)"><ellipse cx="11.2212" cy="42.8915" rx="30.22" ry="33.2695" transform="rotate(45.6065 11.2212 42.8915)" fill="#00B95C"/></g><g filter="url(#ag_fav_f4)"><ellipse cx="75.7546" cy="104.822" rx="29.0177" ry="27.943" transform="rotate(76.9243 75.7546 104.822)" fill="#3186FF"/></g><g filter="url(#ag_fav_f5)"><ellipse cx="33.5661" cy="35.4043" rx="33.5661" ry="35.4043" transform="matrix(-0.409539 0.912293 -0.912294 -0.409537 101.25 -15.1674)" fill="#FBBC04"/></g><g filter="url(#ag_fav_f6)"><path d="M2.56802 149.695C-15.8116 142.48 15.5987 83.1163 23.4093 63.2203C31.22 43.3244 52.4514 33.0447 70.831 40.26C89.2107 47.4753 110.996 87.2162 103.185 107.112C95.3742 127.008 20.9477 156.91 2.56802 149.695Z" fill="#3186FF"/></g><g filter="url(#ag_fav_f7)"><path d="M113.934 75.8079C109.013 81.5509 96.1724 78.6224 85.253 69.2667C74.3335 59.911 69.4704 47.6711 74.391 41.928C79.3116 36.185 92.1525 39.1136 103.072 48.4692C113.991 57.8249 118.855 70.0648 113.934 75.8079Z" fill="#749BFF"/></g><g filter="url(#ag_fav_f8)"><ellipse cx="92.611" cy="23.7962" rx="44.2411" ry="27.5016" transform="rotate(34.0763 92.611 23.7962)" fill="#FC413D"/></g><g filter="url(#ag_fav_f9)"><ellipse cx="23.4949" cy="29.5887" rx="23.7071" ry="13.7869" transform="rotate(112.516 23.4949 29.5887)" fill="#FFEE48"/></g></g></g><defs><filter id="ag_fav_f0" x="2.49348" y="-26.5423" width="69.0899" height="61.2525" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="3.89034"/></filter><filter id="ag_fav_f1" x="28.7524" y="-32.0333" width="135.477" height="134.313" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="18.8078"/></filter><filter id="ag_fav_f2" x="-62.2884" y="-21.9253" width="142.637" height="127.18" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="15.9884"/></filter><filter id="ag_fav_f3" x="-52.5697" y="-20.8346" width="127.582" height="127.452" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="15.9884"/></filter><filter id="ag_fav_f4" x="17.3619" y="45.4646" width="116.786" height="118.715" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="15.1937"/></filter><filter id="ag_fav_f5" x="-7.44765" y="-60.4737" width="125.303" height="122.858" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="13.7698"/></filter><filter id="ag_fav_f6" x="-27.7086" y="13.3597" width="157.119" height="162.029" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="12.297"/></filter><filter id="ag_fav_f7" x="50.4638" y="16.981" width="87.3973" height="83.7738" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="11.0036"/></filter><filter id="ag_fav_f8" x="34.2604" y="-28.457" width="116.701" height="104.506" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="9.29385"/></filter><filter id="ag_fav_f9" x="-15.1522" y="-15.9493" width="77.2941" height="91.076" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="11.5027"/></filter></defs></svg>`;
 const LOGO_AGENT = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="5" y="8" width="14" height="10" rx="2.6"/><path d="M12 8V5M9.6 13h.01M14.4 13h.01"/></svg>`;
 // Gemini (Google): a generic four-point spark, drawn monochrome in the current text colour
@@ -2009,16 +2009,16 @@ const STEP_IC = {
   chip: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M10 3v2M14 3v2M10 19v2M14 19v2M3 10h2M3 14h2M19 10h2M19 14h2"/></svg>',
   chat: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v10H9.5L5 19v-4H4z"/></svg>',
 };
-// each install step: an icon, a short line, and (where there is one) a copyable command
+// each install step: an icon, a short line, and (where there is one) a copyable command. A saved name
+// (`agent --set`) survives a fresh shell, where an exported variable does not, so it is the simpler step.
 const AGENT_HOW_GENERIC = [
   {ic: "folder", text: "Copy the skills into your agent's own skills folder.", cmd: "cp -r skills <your-agent-skills-folder>"},
-  {ic: "tag", text: "Attribute its actions to it when you run it.", cmd: "export OPENTRADINGAGENTS_AGENT=<name>"},
+  {ic: "tag", text: "Save its name so its actions are credited to it.", cmd: "opentradingagents agent --set <name>"},
   {ic: "chip", text: "Optionally show the model it runs on.", cmd: "export OPENTRADINGAGENTS_MODEL=<model>"},
 ];
 // The roster: any agent that can run this desk's commands can drive it. Each journal source maps to
 // the first entry whose `re` matches, so specific entries precede the "other" catch-all. The legacy
-// journal value "claude" (and a missing source) maps to Claude Code. GrokBot is kept as a card marked
-// "not available yet", with no claim about how it will connect.
+// journal value "claude" maps to Claude Code; a missing source is credited to no one, never Claude.
 const AGENT_DEFS = [
   {key: "claudecode", name: "Claude Code", by: "Anthropic", re: /claude|anthropic/, color: "#d97757", logo: SI_CLAUDE,
    how: [{ic: "install", text: "Add the opentradingagents plugin from Claude Code's plugin menu.", cmd: "/plugin"},
@@ -2026,14 +2026,16 @@ const AGENT_DEFS = [
          {ic: "chat", text: "Ask it to build or backtest a strategy; its actions show here."}]},
   {key: "codex", name: "Codex", by: "OpenAI", re: /codex/, color: "", mono: true, logo: SI_OPENAI,
    how: [{ic: "folder", text: "Copy the skills into the folder Codex reads (its skills or AGENTS.md directory).", cmd: "cp -r skills <codex-skills-dir>"},
-         {ic: "tag", text: "Attribute its actions to Codex when you run it.", cmd: "export OPENTRADINGAGENTS_AGENT=codex"},
+         {ic: "tag", text: "Save its name so its actions are credited to Codex.", cmd: "opentradingagents agent --set codex"},
          {ic: "chip", text: "Optionally report the model it runs on.", cmd: "export OPENTRADINGAGENTS_MODEL=<model>"}]},
   {key: "gemini-cli", name: "Gemini CLI", by: "Google", re: /gemini/, color: "", mono: true, logo: LOGO_GEMINI,
    how: [{ic: "folder", text: "Copy the skills into the folder Gemini CLI reads for its context.", cmd: "cp -r skills <gemini-context-dir>"},
-         {ic: "tag", text: "Attribute its actions to Gemini CLI when you run it.", cmd: "export OPENTRADINGAGENTS_AGENT=gemini-cli"},
+         {ic: "tag", text: "Save its name so its actions are credited to Gemini CLI.", cmd: "opentradingagents agent --set gemini-cli"},
          {ic: "chip", text: "Optionally report the model it runs on.", cmd: "export OPENTRADINGAGENTS_MODEL=<model>"}]},
-  {key: "grokbot", name: "GrokBot", by: "xAI", re: /grok|xai/, color: "", mono: true, logo: SI_GROKBOT, unavailable: true,
-   how: [{ic: "chip", text: "GrokBot is not available to drive this desk yet."}]},
+  {key: "grokbot", name: "GrokBot", by: "xAI", re: /grok|xai/, color: "", mono: true, logo: SI_GROKBOT,
+   how: [{ic: "folder", text: "Ask GrokBot to clone this repo and read AGENTS.md.", cmd: "git clone https://github.com/FortellFi/opentradingagents.git"},
+         {ic: "tag", text: "Name it once so its actions are credited to GrokBot.", cmd: "opentradingagents agent --set grokbot"},
+         {ic: "chat", text: "GrokBot runs on its own cloud computer, so to see its dashboard from your own browser follow \"See the dashboard from another device\" in INSTALL.md."}]},
   // a command typed with no agent marker: we cannot tell whether a person or an agent ran it, so it
   // reads "Command line", never a named agent
   {key: "cli", name: "Command line", by: "", re: /^cli$/, color: "", mono: true, logo: LOGO_AGENT, how: AGENT_HOW_GENERIC},
@@ -2041,13 +2043,18 @@ const AGENT_DEFS = [
 ];
 const AGENT_GENERIC = {key: "other", name: "Agent", by: "", color: "", mono: true, logo: LOGO_AGENT, how: AGENT_HOW_GENERIC};
 // map a journal source to its brand definition (or a generic agent), for marks, badges and the modal.
-// A missing or legacy "claude" source reads as Claude Code.
-function agentBrand(src){ const s = String(src || "claude").toLowerCase(); return AGENT_DEFS.find(d => d.re.test(s)) || {...AGENT_GENERIC, name: src || "Agent"}; }
+// A missing source is credited to no one: it reads "Not recorded", never Claude. The legacy literal
+// "claude" still reads as Claude Code (its def's `re` matches).
+function agentBrand(src){ const s = String(src || "").toLowerCase();
+  if (!s) return {...AGENT_GENERIC, name: "Not recorded", logo: LOGO_PLUG};
+  return AGENT_DEFS.find(d => d.re.test(s)) || {...AGENT_GENERIC, name: src}; }
 function agentRoster(){
   const journal = (tr().journal || []).filter(isClaudeAction);
   const rows = AGENT_DEFS.map(d => ({...d, events: []}));
-  // each source maps to the first matching def; the "other" catch-all collects anything unrecognised
-  journal.forEach(e => { const src = String(e.source || "claude").toLowerCase();
+  // each source maps to the first matching def; the "other" catch-all collects anything unrecognised.
+  // an entry with no source (a legacy deployment row) is credited to no one, so it is never a card.
+  journal.forEach(e => { const src = String(e.source || "").toLowerCase();
+    if (!src) return;
     const d = rows.find(x => x.re.test(src)); if (d) d.events.push(e);
   });
   // only agents that have actually driven this desk are listed -- no empty "not connected" cards and no
@@ -2085,18 +2092,15 @@ function agentConnectModal(){
   // the "Connect another agent" link opens this generic help; it reads "Connect an agent", not the
   // catch-all's "Other agent"
   const name = a.key === "other" ? "an agent" : a.name;
-  // an unavailable (cloud-only) agent gets honest points, not numbered install "Steps", and the modal
-  // reads "About", not "Connect"
-  const soon = !!a.unavailable, verb = soon ? "About" : "Connect";
   const steps = (a.how || []).map((s, i) => `<li class="acm-step">
       <span class="acm-ic">${STEP_IC[s.ic] || AGENT_STEP_ICON}</span>
-      <div class="acm-sb">${soon ? "" : `<div class="acm-n">Step ${i + 1}</div>`}<div class="acm-tx">${esc(s.text)}</div>
+      <div class="acm-sb"><div class="acm-n">Step ${i + 1}</div><div class="acm-tx">${esc(s.text)}</div>
         ${s.cmd ? `<div class="acm-cmd"><code>${esc(s.cmd)}</code><button class="acm-copy" data-copy="${esc(s.cmd)}" title="Copy" aria-label="Copy command">${COPY_ICON}</button></div>` : ""}</div></li>`).join("");
-  return `<div class="d3-modal acm-modal" role="dialog" aria-modal="true" aria-label="${verb} ${esc(name)}">
+  return `<div class="d3-modal acm-modal" role="dialog" aria-modal="true" aria-label="Connect ${esc(name)}">
     <div class="d3-modalbox acm-box" tabindex="-1">
       <div class="d3-modalhd"><span class="acm-logo" style="color:${a.color || "var(--text-2)"}">${a.logo}</span>
-        <h2>${verb} ${esc(name)}</h2><button class="d3-modalx" data-agentclose aria-label="Close">${esc("✕")}</button></div>
-      <div class="d3-modalbody"><ol class="acm-steps${soon ? " acm-plain" : ""}">${steps}</ol>
+        <h2>Connect ${esc(name)}</h2><button class="d3-modalx" data-agentclose aria-label="Close">${esc("✕")}</button></div>
+      <div class="d3-modalbody"><ol class="acm-steps">${steps}</ol>
         <div class="acm-info">${ACM_INFO}<span>Connecting an agent never needs an API key. If one asks you to paste a key, do not.</span></div></div>
     </div></div>`;
 }
