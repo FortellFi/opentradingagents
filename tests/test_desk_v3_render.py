@@ -1412,3 +1412,65 @@ def test_card_says_passed_earlier_when_the_latest_run_failed(tmp_path):
     assert "Passed earlier" in html                       # the card pill, not a clean Passed
     assert 'rpill yes">Passed<' not in html               # no clean "Passed" pill on the card
     assert "Latest run failed" in html and "20k bars" in html
+
+# ── a card says which run its numbers came from, and whether costs were charged ──
+
+_PG_EMPTY = {"active": [], "signal_log": [], "deployments": [],
+             "trading": {"connections": [], "limits": {}, "positions": [], "journal": []}}
+
+
+def _costed_run():
+    # a run that paid real costs: lower sharpe/return, a full 6-point curve so its sparkline draws
+    return {"strategy": "s1", "n": 1, "verdict": "pass", "symbols": ["BTCUSDT"], "timeframe": "1h",
+            "costs": {"fee_bps": 4.5, "slippage_bps": 3},
+            "equity_curve": [[1, 10000], [2, 10050], [3, 9990], [4, 10120], [5, 10080], [6, 10200]],
+            "metrics": {"return_pct": 2.0, "sharpe": 1.10, "max_drawdown_pct": 9.0, "trades": 100, "win_rate": 0.45}}
+
+
+def _nocost_run():
+    # the newer, rosier run that charged no costs, and used to win the card on Sharpe. A one-point
+    # curve, so if the card ever reads it the sparkline silently vanishes -- a visible tell.
+    return {"strategy": "s1", "n": 2, "verdict": "pass", "symbols": ["BTCUSDT"], "timeframe": "1h",
+            "costs": {"fee_bps": 0, "slippage_bps": 0},
+            "equity_curve": [[1, 10000]],
+            "metrics": {"return_pct": 40.0, "sharpe": 1.80, "max_drawdown_pct": 4.0, "trades": 50, "win_rate": 0.70}}
+
+
+def _rank_dd(runs):
+    return {"stages": [{"strategy": "s1", "stage": "backtest", "runs": len(runs), "built": True,
+                        "markets": ["BTCUSDT"], "timeframe": "1h", "latest_run": runs[-1]}],
+            "runs": {"runs": runs}, "paper": [], "deps": [],
+            "scores": {"strategies": {}, "equity": [], "today_closed": [], "totals": {}}}
+
+
+def test_card_prefers_the_run_that_charged_costs_over_a_rosier_no_cost_run(tmp_path):
+    """A no-cost run with a higher Sharpe used to become the headline. Now a run that charged real
+    costs ranks first, so the number, the sparkline, the verdict and the which-run line all name it."""
+    out = render(_PG_EMPTY, _rank_dd([_costed_run(), _nocost_run()]), tmp_path)
+    bt = out["backtest"]
+    assert "+2%" in bt and "1.10" in bt and ">100<" in bt          # the costed run's figures
+    assert "+40%" not in bt and "1.80" not in bt                   # never the no-cost run's
+    assert "costs 4.5 + 3 bps" in bt                               # the line names the costs charged
+    assert "Try 1 of 2" in bt and "best with costs" in bt          # it is the older run, picked for costs
+    idea = out["idea"]
+    assert "+2%" in idea and "1.10" in idea                        # the idea card reads the same run
+    assert "+40%" not in idea and "1.80" not in idea
+    assert 'class="spark' in idea                                  # from the costed run's 6-point curve
+    assert "costs 4.5 + 3 bps" in idea and "Try 1 of 2" in idea
+
+
+def test_card_line_flags_a_run_that_charged_no_costs_in_amber(tmp_path):
+    out = render(_PG_EMPTY, _rank_dd([_nocost_run()]), tmp_path)
+    bt = out["backtest"]
+    assert 'class="btrun"' in bt
+    assert "no costs charged" in bt and 'class="amber"' in bt      # the warning, not a plain number
+    assert "Latest try" in bt
+
+
+def test_card_line_says_costs_not_recorded_for_an_older_run_without_costs(tmp_path):
+    older = {"strategy": "s1", "n": 1, "verdict": "pass", "symbols": ["BTCUSDT"], "timeframe": "1h",
+             "equity_curve": [[1, 10000], [2, 10100]],
+             "metrics": {"return_pct": 5.0, "sharpe": 1.2, "max_drawdown_pct": 7.0, "trades": 40}}
+    bt = render(_PG_EMPTY, _rank_dd([older]), tmp_path)["backtest"]
+    assert 'class="btrun"' in bt and "costs not recorded" in bt
+    assert 'class="amber"' not in bt                               # "not recorded" is neutral, not amber

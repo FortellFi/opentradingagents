@@ -944,8 +944,39 @@ function paperClass(t){
 /** Real stage state for one strategy: which of Idea/Backtest/Paper/Live it has reached, each
  *  step's outcome (good/warn/bad, or "" when not reached), a one-line fact for the tooltip,
  *  the furthest step reached, the best saved run, and the plain next step. Real data only. */
+/** A run "charged costs" when it recorded a fee or slippage above zero. A run that recorded
+ *  its costs as zero (none charged) or that has no costs field at all (an older run) did not.
+ *  A no-cost result is the best case, not the likely one, so it never becomes a card's headline
+ *  while a run that paid real costs exists. */
+const costed = r => { const c = r && r.costs; return !!c && ((+c.fee_bps || 0) > 0 || (+c.slippage_bps || 0) > 0); };
+const bps = n => String(+n || 0);
 const bestRunOf = list => list.length ? list.slice().sort((a, b) =>
-  ((b.verdict === "pass") - (a.verdict === "pass")) || (((b.metrics || {}).sharpe ?? -99) - ((a.metrics || {}).sharpe ?? -99)))[0] : null;
+  (costed(b) - costed(a)) || ((b.verdict === "pass") - (a.verdict === "pass")) || (((b.metrics || {}).sharpe ?? -99) - ((a.metrics || {}).sharpe ?? -99)))[0] : null;
+/** The one quiet line a card shows under its numbers: which saved run the figures come from, and
+ *  whether that run charged costs. Full detail lives in the card's hover. `runsAll` is the saved
+ *  runs for the strategy (the newest has the highest n); `btRun` is the run the card actually shows,
+ *  so the number, the sparkline, the verdict and this line always name the same run. */
+function runInfo(btRun, runsAll){
+  if (!btRun) return null;
+  const saved = (runsAll || []).filter(r => isNum(r.n));
+  const tries = saved.length;
+  const newestN = tries ? Math.max(...saved.map(r => r.n)) : null;
+  const isLatest = !isNum(btRun.n) || btRun.n === newestN || tries <= 1;
+  let which;
+  if (isLatest){
+    which = "Latest try";
+  } else {
+    const rank = saved.filter(r => r.n <= btRun.n).length;
+    const newest = saved.find(r => r.n === newestN);
+    which = `Try ${rank} of ${tries}` + (costed(btRun) && newest && !costed(newest) ? " · best with costs" : "");
+  }
+  const c = btRun.costs;
+  let cost, amber = false;
+  if (costed(btRun)) cost = `costs ${bps(c.fee_bps)} + ${bps(c.slippage_bps)} bps`;
+  else if (c){ cost = "no costs charged"; amber = true; }
+  else cost = "costs not recorded";
+  return {which, cost, amber};
+}
 const upper = x => String(x || "").toUpperCase();
 /** The connections a strategy is live on: one entry per distinct venue it is switched on at,
  *  with the connection object, its approval mode and the markets it covers. Real data only. */
@@ -986,6 +1017,7 @@ function stageState(s, pos){
   const onMkt = pool.filter(r => (r.symbols || []).some(x => liveMkts.has(upper(x))));
   const btRun = bestRunOf(onMkt) || bestRunOf(pool);
   const hasBt = !!btRun;
+  const ri = runInfo(btRun, runsAll);     // which run the card shows, and whether it charged costs
   const btPass = !!btRun && btRun.verdict === "pass";
   const btSyms = ((btRun && btRun.symbols) || []).filter(Boolean);
   const btOnMkt = liveMkts.size === 0 || btSyms.some(x => liveMkts.has(upper(x)));
@@ -1012,7 +1044,9 @@ function stageState(s, pos){
     btKv = [["Return", isNum(m.return_pct) ? pctInt(m.return_pct) : null],
             ["Steadiness", isNum(m.sharpe) ? m.sharpe.toFixed(2) : null],
             ["Trades", isNum(m.trades) ? String(m.trades) : null],
-            ["Market", btSyms.length ? `${btSyms.slice(0, 2).map(shortSym).join(", ")}${tf ? " " + tf : ""}` : null]];
+            ["Market", btSyms.length ? `${btSyms.slice(0, 2).map(shortSym).join(", ")}${tf ? " " + tf : ""}` : null],
+            ["From", ri ? ri.which : null],
+            ["Costs", btRun.costs ? (costed(btRun) ? `${bps(btRun.costs.fee_bps)} + ${bps(btRun.costs.slippage_bps)} bps${btRun.costs.venue ? ` · ${btRun.costs.venue}` : btRun.costs.assumed ? " · assumed" : ""}` : "none charged") : "not recorded"]];
     btNote = !btPass && reason ? reason : (!btOnMkt && liveMkts.size ? "Tested on another market" : "");
   }
   // paper
@@ -1067,7 +1101,7 @@ function stageState(s, pos){
   // the equity curve for the card's sparkline: from btRun when it carries one, else from the best
   // saved run (btRun may be the normalised latest_run, which has no curve). Same run as the headline.
   const btCurve = (btRun && btRun.equity_curve) || (bestRunOf(runsAll.filter(r => r.equity_curve)) || {}).equity_curve || null;
-  return {steps, next, best, btRun, btCurve, btPass, btOnMkt, hasBt, outOfOrder, latestFail, cs, lr, tracks, liveOn, mine, refusal, nearest};
+  return {steps, next, best, btRun, btCurve, btPass, btOnMkt, hasBt, runInfo: ri, outOfOrder, latestFail, cs, lr, tracks, liveOn, mine, refusal, nearest};
 }
 let gpopN = 0;
 /** One shared, structured hover card used everywhere. A title line with a status pill, a compact
@@ -1279,6 +1313,9 @@ function backtestCards(pos){
 /* A single amber note when a strategy is on paper or live without a passing backtest, so the
    journey never implies a step it skipped. */
 const barsShort = n => isNum(n) ? (n >= 1000 ? `${Math.round(n / 1000)}k bars` : `${n} bars`) : "";
+/* The quiet one-line "which run · costs" caption under a card's numbers. Amber only when no costs
+   were charged, so a best-case result is never read as a real one. Full detail is in the hover. */
+const runLine = ri => ri ? `<div class="btrun">${esc(ri.which)} · <span class="${ri.amber ? "amber" : ""}">${esc(ri.cost)}</span></div>` : "";
 const oooNote = st => st.outOfOrder
   ? `<div class="goo">${st.outOfOrder === "live" ? "live" : "on paper"} without a passing backtest</div>`
   : st.latestFail
@@ -1329,7 +1366,7 @@ function backtestCard(s, st){
       ${stat(isNum(m.trades) ? String(m.trades) : "n/a", "trades")}
     </div>
     <div class="btverdict"><span class="rpill ${st.latestFail ? "warn" : pass ? "yes" : "no"}">${st.latestFail ? "Passed earlier" : pass ? "Passed" : "Failed"}</span>${!pass && reason ? `<span class="btreason">${esc(reason)}</span>` : ""}${marketNote ? `<span class="btmkt">${marketNote}</span>` : ""}<span class="bttries">${s.runs} saved tr${s.runs === 1 ? "y" : "ies"}</span></div>
-    ${oooNote(st)}${cardSpark(cardSeries("bt", st.btCurve))}${gnext(st.next)}</div>`;
+    ${runLine(st.runInfo)}${oooNote(st)}${cardSpark(cardSeries("bt", st.btCurve))}${gnext(st.next)}</div>`;
 }
 /* A tiny equity line from a run's saved curve, no axes, coloured by whether it ended up. */
 function sparkline(curve){
@@ -1400,13 +1437,14 @@ function ideaCards(pos){
     const chips = `<span class="ichip">${esc(s.timeframe || "no timeframe")}</span>`
       + mk.slice(0, 3).map(m => `<span class="ichip">${esc(shortSym(m))}</span>`).join("")
       + (mk.length > 3 ? `<span class="ichip mut">+${mk.length - 3}</span>` : "");
-    const runs = ((D.runs || {}).runs || []).filter(r => r.strategy === s.strategy && r.metrics);
-    const best = bestRunOf(runs), st = stageState(s, pos);
+    // the idea card reads the same run the Desk and Backtest cards do (st.btRun / st.btCurve), so its
+    // number, sparkline and the "which run" line below never come from a different, rosier try
+    const st = stageState(s, pos), best = st.btRun;
     let body;
     if (best && best.metrics){
       const m = best.metrics, stat = (v, l) => `<span class="istat"><b>${v}</b><i>${esc(l)}</i></span>`;
-      body = `${sparkline(best.equity_curve) ? `<div class="ispark">${sparkline(best.equity_curve)}</div>` : ""}
-        <div class="istats">${stat(isNum(m.return_pct) ? pctInt(m.return_pct) : "n/a", "best return")}${stat(isNum(m.sharpe) ? m.sharpe.toFixed(2) : "n/a", "steadiness")}${stat(isNum(m.trades) ? String(m.trades) : "n/a", "trades")}</div>`;
+      body = `${sparkline(st.btCurve) ? `<div class="ispark">${sparkline(st.btCurve)}</div>` : ""}
+        <div class="istats">${stat(isNum(m.return_pct) ? pctInt(m.return_pct) : "n/a", "best return")}${stat(isNum(m.sharpe) ? m.sharpe.toFixed(2) : "n/a", "steadiness")}${stat(isNum(m.trades) ? String(m.trades) : "n/a", "trades")}</div>${runLine(st.runInfo)}`;
     } else {
       body = `<div class="inotest">not tested yet</div>`;
     }
@@ -1422,7 +1460,9 @@ function expectedFor(strategy, symbol){
   const runs = ((D.runs || {}).runs || []).filter(r => r.strategy === strategy && r.metrics);
   if (!runs.length) return null;
   const match = runs.filter(r => (r.symbols || []).includes(symbol));
-  return (match.length ? match : runs).slice().sort((a, b) => (b.n || 0) - (a.n || 0))[0].metrics;
+  // a costed run first (paper is compared against the realistic backtest, not a no-cost best case),
+  // then today's rule: the newest run. Keeps the paper comparison on the same run the card shows.
+  return (match.length ? match : runs).slice().sort((a, b) => (costed(b) - costed(a)) || ((b.n || 0) - (a.n || 0)))[0].metrics;
 }
 const tsMs = t => isNum(t) ? (t < 1e12 ? t * 1000 : t) : Date.now();
 const sharedCosts = tracks => { const s = new Set(tracks.filter(t => isNum(t.fee_bps) || isNum(t.slippage_bps)).map(t => `${+t.fee_bps || 0}+${+t.slippage_bps || 0} bps`)); return s.size === 1 ? [...s][0] : ""; };

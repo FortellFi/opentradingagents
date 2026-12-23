@@ -942,11 +942,18 @@ export function paperDetail(t, run, cmp){
 
 /* ── the page ─────────────────────────────────────────────────────────────── */
 
+/** A run "charged costs" when it recorded a fee or slippage above zero. One that recorded zero,
+ *  or that has no costs field (an older run), did not, and ranks below one that did. Same rule as
+ *  the Desk's picker, so a card and its detail page name the same run. */
+const costed = r => { const c = r && r.costs; return !!c && ((+c.fee_bps || 0) > 0 || (+c.slippage_bps || 0) > 0); };
 /** The backtest a paper track is the forward test of. Nothing records which run a
- *  deployment came from, so it is the last one that passed, or simply the last one. */
+ *  deployment came from, so it is a run that charged costs over one that did not, then the last
+ *  one that passed, or simply the last one. */
 function pickRun(runs){
-  const passed = runs.filter(x => x.verdict === "pass");
-  return (passed.length ? passed : runs).slice(-1)[0] || null;
+  const pool = runs.filter(costed);
+  const base = pool.length ? pool : runs;
+  const passed = base.filter(x => x.verdict === "pass");
+  return (passed.length ? passed : base).slice(-1)[0] || null;
 }
 
 export function detailHTML(){

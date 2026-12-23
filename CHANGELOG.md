@@ -11,6 +11,15 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 ## [Unreleased]
 
 ### Changed
+- A strategy card now says which saved run its numbers come from and whether that run charged
+  costs. One quiet line under the figures reads, for example, "Try 1 of 2 · best with costs ·
+  costs 4.5 + 3 bps", or "Latest try · no costs charged" in amber, or "costs not recorded" for an
+  older run. When several runs exist, a run that charged real costs is now picked over one that
+  charged none or did not record them, so a no-cost best case never becomes the headline while a
+  costed run exists. A no-cost run is used only when nothing else exists. The number, the
+  sparkline, the verdict and the line always name the same run, and the paper page is compared
+  against the costed backtest. Pass rules and saved results are unchanged.
+
 - Backtests, the strategy card and paper charge the costs of the venue you trade on, not of the
   source the prices come from. Pick the venue once: the one a strategy is set to trade on, else
   `execution.venue` in the config, else your only connected venue, else the one picked during
