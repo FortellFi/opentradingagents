@@ -146,11 +146,20 @@ def detail(strategy: str, symbol: str, cfg: Dict) -> Dict:
     return t
 
 
-def _pick_run(runs: List[dict]) -> Optional[dict]:
-    """The backtest this paper track is the forward test of: the last run that passed, else
-    the last one. Nothing records which run a deployment came from, so this mirrors the
-    dashboard's own choice so the two never disagree about which backtest paper is read
+def _charged_costs(run: dict) -> bool:
+    c = run.get("costs") or {}
+    return (c.get("fee_bps") or 0) > 0 or (c.get("slippage_bps") or 0) > 0
+
+
+def _pick_run(runs: List[dict], symbol: str) -> Optional[dict]:
+    """The backtest this paper track is the forward test of: runs on its own market when there
+    are any, then runs that charged costs, then the last one that passed, else the last one.
+    Nothing records which run a deployment came from, so this mirrors the dashboard's own
+    choice (pickRun in detail.js) so the two never disagree about which backtest paper is read
     against."""
+    want = symbol.upper()
+    runs = [r for r in runs if want in [str(x).upper() for x in r.get("symbols") or []]] or runs
+    runs = [r for r in runs if _charged_costs(r)] or runs
     ordered = sorted(runs, key=lambda r: r.get("n", 0))
     passed = [r for r in ordered if r.get("verdict") == "pass"]
     return (passed or ordered)[-1] if ordered else None
@@ -165,7 +174,7 @@ def _vs_backtest(strategy: str, t: Dict) -> Optional[Dict]:
     wins = m.get("wins")
     if not n or wins is None:
         return None
-    run = _pick_run(state.read_runs(strategy))
+    run = _pick_run(state.read_runs(strategy), t.get("symbol") or "")
     backtest_rate = ((run or {}).get("metrics") or {}).get("win_rate")
     cmp = stats.compare_to_backtest(wins, n, backtest_rate)
     if cmp is None:

@@ -398,3 +398,17 @@ def test_the_page_gets_a_structured_not_ready_answer(papered, monkeypatch):
 def test_the_page_goes_live_when_the_person_says_anyway(papered, monkeypatch):
     status, body, went = _promote({"anyway": True}, monkeypatch, papered)
     assert status == 200 and body["promoted"] == {"mode": "live"} and len(went) == 1
+
+
+def test_paper_is_judged_against_the_same_backtest_the_page_names(home, monkeypatch):
+    """The page compares paper with a run that charged costs, on paper's own market when there is
+    one. The server's win rate verdict has to read the same run, or the page contradicts itself."""
+    def run(n, sym, fee, win, verdict="pass"):
+        return {"n": n, "symbols": [sym], "costs": {"fee_bps": fee, "slippage_bps": 0},
+                "verdict": verdict, "metrics": {"win_rate": win}}
+    runs = [run(1, "BTCUSDT", 4.5, 0.41), run(2, "BTCUSDT", 0, 0.70), run(3, "ETHUSDT", 4.5, 0.55)]
+    monkeypatch.setattr(state, "read_runs", lambda strategy=None: runs)
+    t = {"symbol": "BTCUSDT", "metrics": {"trades": 20, "wins": 8}}
+    assert paper._vs_backtest("s", t)["run_n"] == 1                  # not the free one, not ETH
+    assert paper._pick_run(runs[1:2], "BTCUSDT")["n"] == 2          # a free run only when alone
+    assert paper._pick_run(runs, "SOLUSDT")["n"] == 3               # no run on this market: last costed pass
