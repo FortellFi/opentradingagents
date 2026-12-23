@@ -132,6 +132,13 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   The built-in parser now reads and writes `on` and `off` the way PyYAML does.
 
 ### Changed
+- The Sharpe of a market that closes is no longer too high. It was annualised with 365 days of
+  bars on every market, so daily US stocks, which print about 252 bars a year, read about 20%
+  high and a true 0.84 passed the 1.0 rule as 1.01. The rate now comes from the data's own bar
+  times (`backtest.bars_per_year`), holidays included, for single-market, holdout, universe and
+  pooled runs, and is kept with each result. **Sharpe figures on stocks, ETFs and other markets
+  with closing hours will read lower;** markets open every day are unchanged. Saved results are
+  not rewritten, and the deflated Sharpe reads each one back at the rate it was made with.
 - `backtest --symbols` on a single-market strategy used to be ignored silently; it now runs
   a pooled test. Strategies that rank markets against each other keep their `--symbols`.
 - Paper, live and `signal` refuse a strategy that ranks markets against each other with a
