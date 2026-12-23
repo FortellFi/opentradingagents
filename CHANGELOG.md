@@ -58,6 +58,11 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   now waits for the position to leave, and a refusal named in a 200 reply counts only while
   the position still shows. Covers CCXT (and Hyperliquid), Bullet, Imperial, Jupiter Perps,
   Pacifica, Phoenix and Fortell.
+- One number that is not a number (NaN) no longer switches a limit off. Every comparison with
+  NaN is false, so a single NaN P&L from an exchange let entries past the daily loss limit until
+  midnight UTC, and a hand-written `.nan` or `.inf` limit in config.yaml did the same. An entry
+  is now refused, naming the number, when a limit, the order or the account holds one; a close
+  is never booked with one.
 - Exits are no longer lost to a late or sleeping dashboard. An exit signal for a position
   your agent holds for that strategy never expires now (entries still do), and the live loop
   catches up an exit it never sent: if the dashboard was asleep or stopped on the exit bar,

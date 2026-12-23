@@ -90,3 +90,12 @@ def test_the_endpoint_serves_the_same_shape_from_a_real_journal(strat_home):
     sc = out["strategies"]["s"]
     assert sc["trades"] == 2 and sc["wins"] == 1 and sc["losses"] == 1
     assert sc["realised_pnl"] == 1.0
+
+
+def test_a_nan_pnl_never_reaches_a_sum_or_the_page():
+    assert desk_stats._is_num(float("nan")) is False and desk_stats._is_num(float("inf")) is False
+    rows = [{"at": 1, "event": "closed", "connection": "c", "strategy": "s", "symbol": "A", "pnl": 10.0},
+            {"at": 2, "event": "closed", "connection": "c", "strategy": "s", "symbol": "A", "pnl": float("nan")},
+            {"at": 3, "event": "closed", "connection": "c", "strategy": "s", "symbol": "A", "pnl": 3.0}]
+    out = desk_stats.scorecards(rows, now=86_400)
+    json.dumps(out, allow_nan=False)   # NaN is not valid JSON: this raises if one got through
