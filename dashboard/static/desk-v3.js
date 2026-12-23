@@ -2034,7 +2034,7 @@ const AGENT_DEFS = [
          {ic: "chip", text: "Optionally report the model it runs on.", cmd: "export OPENTRADINGAGENTS_MODEL=<model>"}]},
   {key: "grokbot", name: "GrokBot", by: "xAI", re: /grok|xai/, color: "", mono: true, logo: SI_GROKBOT,
    how: [{ic: "folder", text: "Ask GrokBot to clone this repo and read AGENTS.md.", cmd: "git clone https://github.com/FortellFi/opentradingagents.git"},
-         {ic: "tag", text: "Name it once so its actions are credited to GrokBot.", cmd: "opentradingagents agent --set grokbot"},
+         {ic: "tag", text: "Name it once so its actions are credited to GrokBot.", cmd: "python3 bin/opentradingagents agent --set grokbot"},
          {ic: "chat", text: "GrokBot runs on its own cloud computer, so to see its dashboard from your own browser follow \"See the dashboard from another device\" in INSTALL.md."}]},
   // a command typed with no agent marker: we cannot tell whether a person or an agent ran it, so it
   // reads "Command line", never a named agent
