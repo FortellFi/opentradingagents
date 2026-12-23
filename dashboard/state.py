@@ -7,10 +7,10 @@ import copy
 import json
 import math
 import os
-import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
+from threading import RLock
 from typing import Any, Dict, Iterator, List, Optional
 
 try:
@@ -615,7 +615,7 @@ def set_config_paths(values: Dict[str, Any]) -> Dict[str, Any]:
     return load_config()
 
 
-_config_mutex = threading.RLock()
+_config_mutex = RLock()
 
 
 @contextmanager
