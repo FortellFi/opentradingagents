@@ -18,8 +18,8 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   and prints the link. `access-code` prints the 8-digit code, which changes every 10 minutes.
   5 wrong codes pause code entry for 15 minutes. A browser stays signed in for 12 hours, with
   Sign out and `remote --end-sessions`. What the link may do is a setting, checked by the
-  server on every request: `view` (see everything and press Stop all trading, the default) or
-  `full` (all but keys), and keys over the link, off unless switched on with `full`. Loosening
+  server on every request: `read` (see everything, change nothing), `view` (the same, and press
+  Stop all trading, the default) or `full` (all but keys), and keys over the link, off unless switched on with `full`. Loosening
   either from the CLI needs `--confirm-full` or `--confirm-keys`. Remote pages update every few
   seconds and say which mode they are in. New skill `opentradingagents-remote`, and GrokBot in
   INSTALL.md.

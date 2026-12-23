@@ -24,7 +24,7 @@ function readRemote(){
   try { const m = document.querySelector('meta[name="opentradingagents-remote"]'); return m ? JSON.parse(m.content) : null; }
   catch (e){ return null; }
 }
-export const remoteCan = need => !S.remote || (need === "keys" ? !!S.remote.allow_keys : S.remote.access === "full");
+export const remoteCan = need => !S.remote || (need === "stop" ? S.remote.access !== "read" : need === "keys" ? !!S.remote.allow_keys : S.remote.access === "full");
 export const START_EQUITY = 10000;
 
 /* ── formatting ─────────────────────────── */

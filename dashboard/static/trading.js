@@ -122,7 +122,7 @@ export function paintBar(){
   if (tz) setHTML(tz, T.notices.map(n => `<div class="toast ${n.kind}" role="${n.kind === "bad" ? "alert" : "status"}">
       <div class="tmsg">${n.text}</div>
       <button class="tx" data-tr="notice-x" data-k="${n.id}" aria-label="Dismiss"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>`).join(""));
-  const killBtn = conns().length && !kill ? `<button class="topstop" data-tr="kill" aria-label="Stop all trading" title="Emergency stop: closes the positions Open Trading Agents opened and stops placing orders."><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1.5"/></svg><span class="topstop-lab">Stop all trading</span></button>` : "";
+  const killBtn = conns().length && !kill && remoteCan("stop") ? `<button class="topstop" data-tr="kill" aria-label="Stop all trading" title="Emergency stop: closes the positions Open Trading Agents opened and stops placing orders."><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1.5"/></svg><span class="topstop-lab">Stop all trading</span></button>` : "";
   setHTML($("#topkill"), killBtn);
   // the first-run overlay can cover the top bar, so mirror the same stop button into the overlay: the
   // one control that stops trading is always reachable, even mid-onboarding with a position open.
@@ -546,7 +546,7 @@ export function overviewHTML(){
     <div class="sec"><h3>Recent activity</h3><span class="aux">${log.length ? `<a class="link" href="#trading/activity">View all activity →</a>` : ""}</span></div>
     ${log.length ? `<div class="jlist">${log.slice(0, 5).map(e => journalHTML(e)).join("")}</div>` : `<p class="note" style="padding-top:0">Nothing yet.</p>`}
     ${cs.length || kill ? `<div class="sec"><h3>Emergency stop${itip("Stops everything at once: closes the positions Open Trading Agents opened, skips pending approval requests, and places no new orders until you resume.")}</h3></div><div class="trow">
-      ${kill ? (remoteCan("full") ? `<button class="btn primary" data-tr="resume" ${T.killBusy ? "disabled" : ""}>Resume trading</button>` : `<span class="dnote">Resume on the computer that runs the dashboard.</span>`) : `<button class="btn stop" data-tr="kill" ${T.killBusy ? "disabled" : ""}>Stop all trading</button>`}</div>` : ""}`;
+      ${kill ? (remoteCan("full") ? `<button class="btn primary" data-tr="resume" ${T.killBusy ? "disabled" : ""}>Resume trading</button>` : `<span class="dnote">Resume on the computer that runs the dashboard.</span>`) : remoteCan("stop") ? `<button class="btn stop" data-tr="kill" ${T.killBusy ? "disabled" : ""}>Stop all trading</button>` : `<span class="dnote">This link is read only. Stop trading on the computer that runs the dashboard.</span>`}</div>` : ""}`;
 }
 export function activityHTML(){
   const all = journal(), f = T.actFilter, list = all.filter(e => jIn(e, f)), shown = list.slice(0, T.actShow);

@@ -831,14 +831,15 @@ def cmd_remote(args) -> None:
     from . import remote
     if args.end_sessions:
         _print({"ended_sessions": remote.end_all_sessions(),
-                "note": "every browser signed in over the remote link must enter a new code"})
+                "note": "every browser signed in over the remote link must enter a new code, and codes given out before now no longer work"})
         return
     if args.access is None and args.keys is None:
         _print(remote.status())
         return
     try:
         remote.set_rights(args.access, None if args.keys is None else args.keys == "on",
-                          confirm_full=args.confirm_full, confirm_keys=args.confirm_keys)
+                          confirm_full=args.confirm_full, confirm_keys=args.confirm_keys,
+                          confirm_stop=args.confirm_stop)
     except remote.RemoteError as e:
         _print({"error": str(e)})
         sys.exit(2)
@@ -1069,9 +1070,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     add("access-code", cmd_access_code, "the current access code for the remote link, and when it changes")
     sp = add("remote", cmd_remote, "what the remote link may do: view (and stop) or full; keys over the link")
-    sp.add_argument("--access", choices=["view", "full"],
-                    help="view: see everything and press Stop all trading | full: everything but keys")
+    sp.add_argument("--access", choices=["read", "view", "full"],
+                    help="read: see everything, change nothing | view: see everything and press Stop all trading | full: everything but keys")
     sp.add_argument("--keys", choices=["on", "off"], help="allow exchange keys to be entered over the link (needs full)")
+    sp.add_argument("--confirm-stop", dest="confirm_stop", action="store_true",
+                    help="required for going from read to view, after the user confirmed")
     sp.add_argument("--confirm-full", dest="confirm_full", action="store_true",
                     help="required for --access full, after the user confirmed")
     sp.add_argument("--confirm-keys", dest="confirm_keys", action="store_true",

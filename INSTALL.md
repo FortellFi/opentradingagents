@@ -397,7 +397,7 @@ through a private link. Your own operating system does not matter.
    > that skill step by step to give me a private link to the dashboard.
 
    GrokBot clones the repo, checks Python, and asks you two questions, one at a time: what
-   the link may do (view and stop, or full control; even view lets anyone with the link and a
+   the link may do (read only, view and stop, or full control; even view lets anyone with the link and a
    code press Stop all trading, which closes every open position at once), and, only if you chose full control,
    whether exchange keys may be entered through it. It then sends the link and the access
    code in two separate messages.

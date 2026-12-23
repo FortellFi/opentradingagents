@@ -7,6 +7,7 @@ import copy
 import json
 import math
 import os
+import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -16,6 +17,11 @@ try:
     import yaml
 except ImportError:  # zero-dependency fallback
     from . import miniyaml as yaml  # type: ignore
+
+try:
+    import fcntl   # a lock across processes: the dashboard and the CLI both write config.yaml
+except ImportError:  # Windows: only this process's own writers wait for each other
+    fcntl = None  # type: ignore
 
 DEFAULT_CONFIG = {
     "data": {"source": "binance"},
@@ -301,8 +307,9 @@ def load_config() -> Dict[str, Any]:
     return _deep_merge(DEFAULT_CONFIG, user or {})
 
 
-#: The config sections ``init --force`` keeps from the file it replaces: each one guards trading.
-KEPT_ON_RESET = ("limits", "promotion", "rules", "execution")
+#: The config sections ``init --force`` keeps from the file it replaces: each one guards trading, or
+#: says what the remote link may do.
+KEPT_ON_RESET = ("limits", "promotion", "rules", "execution", "remote")
 
 
 def init_config(force: bool = False) -> Path:
@@ -314,6 +321,11 @@ def init_config(force: bool = False) -> Path:
     p = config_path()
     if p.exists() and not force:
         return p
+    with _config_lock():
+        return _write_defaults(p)
+
+
+def _write_defaults(p: Path) -> Path:
     cfg = copy.deepcopy(DEFAULT_CONFIG)
     if p.exists():
         try:
@@ -572,20 +584,44 @@ def _config_path(cfg: Dict, path: str) -> Any:
 
 def set_config_path(path: str, value) -> Dict[str, Any]:
     """Change one value in config.yaml by dotted path, keeping everything else."""
+    return set_config_paths({path: value})
+
+
+def set_config_paths(values: Dict[str, Any]) -> Dict[str, Any]:
+    """Change several values in config.yaml in one write, keeping everything else.
+
+    One writer at a time, in this process and across processes: the dashboard and the CLI both
+    write this file, and a writer holding an older copy would put back what the other changed (a
+    limit just tightened, for one)."""
     p = config_path()
-    user = (yaml.safe_load(p.read_text()) if p.exists() else {}) or {}
-    node = user
-    parts = path.split(".")
-    for part in parts[:-1]:
-        node = node.setdefault(part, {})
-    node[parts[-1]] = value
-    # Written whole, then swapped in: a running engine re-reads this before every order, and
-    # a half-written file would read as "no limits" -- the shipped defaults.
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text("# opentradingagents config. Hard limits here override every strategy.\n"
-                   + yaml.safe_dump(_deep_merge(DEFAULT_CONFIG, user), sort_keys=False))
-    tmp.replace(p)
+    with _config_lock():
+        user = (yaml.safe_load(p.read_text()) if p.exists() else {}) or {}
+        for path, value in values.items():
+            node = user
+            parts = path.split(".")
+            for part in parts[:-1]:
+                node = node.setdefault(part, {})
+            node[parts[-1]] = value
+        # Written whole, then swapped in: a running engine re-reads this before every order, and
+        # a half-written file would read as "no limits" -- the shipped defaults.
+        tmp = p.with_suffix(".tmp")
+        tmp.write_text("# opentradingagents config. Hard limits here override every strategy.\n"
+                       + yaml.safe_dump(_deep_merge(DEFAULT_CONFIG, user), sort_keys=False))
+        tmp.replace(p)
     return load_config()
+
+
+_config_mutex = threading.RLock()
+
+
+@contextmanager
+def _config_lock() -> Iterator[None]:
+    """Hold while config.yaml is read, changed and written back."""
+    with _config_mutex:
+        with open(home() / ".config.lock", "a") as f:
+            if fcntl:
+                fcntl.flock(f, fcntl.LOCK_EX)
+            yield   # closing the file lets the lock go
 
 
 def set_limit(key: str, value) -> Dict[str, Any]:

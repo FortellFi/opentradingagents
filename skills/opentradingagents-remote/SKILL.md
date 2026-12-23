@@ -54,6 +54,9 @@ Ask the first, wait for the answer, then ask the second only if the answer was f
 > trading closes every open position at once and skips orders waiting for your approval. They
 > cannot place or approve orders, change limits, resume trading, or touch keys.
 >
+> **Read only.** The same, without Stop all trading: nothing can be changed from the link. To stop
+> trading while away, tell your agent.
+>
 > **Full control.** Anyone with the link and a current code can do everything the dashboard
 > can: place and approve orders, send a strategy to real money, change limits, resume trading
 > after a stop, and press Stop all trading, which closes every open position at once. The code changes every 10 minutes and 5 wrong tries pause code entry
@@ -72,7 +75,8 @@ Ask the first, wait for the answer, then ask the second only if the answer was f
 Then apply the answers. Tightening never needs a flag; loosening does:
 
 ```
-$CLI remote --access view
+$CLI remote --access read
+$CLI remote --access view                                         # from read it needs --confirm-stop
 $CLI remote --access full --confirm-full                          # only after a yes to full
 $CLI remote --access full --confirm-full --keys on --confirm-keys # only after a yes to both
 ```
@@ -114,9 +118,11 @@ curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8766/api/state   # 401
 
 ## Step 5: check it from outside, through the link
 
-Use the public link (`LINK` below means it written out). A brand new quick-tunnel link can
-take a few seconds before it opens: if the first try cannot find it, wait 10 seconds and try
-again before you call it broken.
+Use the public link (`LINK` below means it written out). A brand new quick-tunnel link often
+does not open at once: Cloudflare has to publish its name first, which takes seconds on a good
+day and several minutes on a bad one (cloudflare/cloudflared issue 1835). If the name is not
+found, wait and try again every 20 seconds for up to 15 minutes. Do not restart meanwhile: that
+makes a new link and the wait starts over. Never send the user a link you have not opened.
 
 1. `curl -s LINK/ | grep -c "Enter your access code"` gives 1: only the code page shows.
 2. `curl -s -o /dev/null -w "%{http_code}\n" LINK/api/state` gives 401.
@@ -154,7 +160,7 @@ quick-tunnel link changes each time the tunnel starts again.
   running, start it again (step 3), check it again (steps 4 and 5) and send the new link: a
   quick-tunnel link changes on every start. The settings and the sign-in pause are kept, so
   full control or keys stay on after a restart: say which is in force when you send the link.
-- **Sign everyone out:** `$CLI remote --end-sessions`.
+- **Sign everyone out:** `$CLI remote --end-sessions`. Codes given out before that stop working too.
 - **Tighten** whenever the user asks, without asking again. **Loosen** only after asking
   again, with the risk note.
 - **Stop remote access:** stop the dashboard process you started, then start it again

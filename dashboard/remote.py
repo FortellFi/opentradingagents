@@ -13,6 +13,7 @@ script, API data or page token.
 What a signed-in session may do is read from the config on EVERY request, so tightening it
 applies at once to sessions already open:
 
+- ``remote.access: read``: see everything, change nothing.
 - ``remote.access: view`` (the default): see everything, and switch the kill switch ON.
   Every other action is refused.
 - ``remote.access: full``: everything the local page can do, except entering keys.
@@ -74,7 +75,7 @@ SIGNED_BODY_DEADLINE = 60.0     # seconds a signed-in request has for its body
 SETUP_CACHE_SECONDS = 30.0      # the Finish setup card reads a balance from the venue: once per 30 s
 POLL_SNAPSHOT_SECONDS = 2.0     # remote pages poll; one snapshot serves them all this long
 
-ACCESS_LEVELS = ("view", "full")
+ACCESS_LEVELS = ("read", "view", "full")
 
 # ------------------------------------------------------------------ route rights
 #
@@ -130,12 +131,14 @@ GET_RIGHTS: Dict[str, str] = {
     "/api/events": "never",
 }
 
-SAYS = {"view": "Remote: view and stop", "full": "Remote: full control",
+SAYS = {"read": "Remote: read only", "view": "Remote: view and stop", "full": "Remote: full control",
         "keys": "Remote: full control and keys"}
 
 REFUSED_VIEW = ("The remote link is set to view and stop: you can see everything and press "
                 "Stop all trading, nothing else. To do more from here, ask your agent to switch "
                 "the remote link to full control.")
+REFUSED_READ = ("The remote link is read only: you can see everything and change nothing. To stop trading, "
+                "use the computer that runs the dashboard, or tell your agent to stop everything.")
 REFUSED_RESUME = ("The remote link can stop trading but not resume it. Resume on the computer "
                   "that runs the dashboard, or ask your agent to switch the remote link to full control.")
 REFUSED_KEYS = ("Exchange keys cannot be entered through the remote link. Type them into the "
@@ -217,7 +220,8 @@ def settings(cfg: Optional[Dict] = None) -> Dict:
     r = cfg.get("remote") or {}
     if not isinstance(r, dict):
         r = {}
-    access = r.get("access") if r.get("access") in ACCESS_LEVELS else "view"
+    access = r.get("access", "view")
+    access = access if access in ACCESS_LEVELS else "read"
     keys = access == "full" and r.get("allow_keys") is True
     try:
         port = int(r.get("port") or DEFAULT_PORT)
@@ -239,13 +243,16 @@ CONFIRM_FULL = ("Full control lets anyone with the link and a current code do ev
                 "dashboard can do: place and approve orders, send strategies to real money, change "
                 "limits and resume trading. Even view lets them press Stop all trading, which closes "
                 "every open position at once. Confirm with the user in the chat, then re-run with --confirm-full.")
+CONFIRM_VIEW = ("View lets anyone with the link and a current code press Stop all trading, which closes every "
+                "open position at once. Confirm with the user in the chat, then re-run with --confirm-stop.")
 CONFIRM_KEYS = ("Keys over the link lets anyone with the link and a current code type exchange keys "
                 "into the page. The keys pass through the tunnel company's servers on the way, and "
                 "are stored on this computer. Confirm with the user in the chat, then re-run with --confirm-keys.")
 
 
 def set_rights(access: Optional[str] = None, allow_keys: Optional[bool] = None,
-               confirm_full: bool = False, confirm_keys: bool = False) -> Dict:
+               confirm_full: bool = False, confirm_keys: bool = False,
+               confirm_stop: bool = False) -> Dict:
     """Change what a remote session may do. Loosening needs its confirm flag; tightening never
     does. Going back to view also switches keys off, so a later switch to full never brings
     keys back on by itself."""
@@ -254,7 +261,9 @@ def set_rights(access: Optional[str] = None, allow_keys: Optional[bool] = None,
         raise RemoteError(f"access must be one of {', '.join(ACCESS_LEVELS)}")
     new_access = access or cur["access"]
     new_keys = cur["allow_keys"] if allow_keys is None else bool(allow_keys)
-    if new_access == "view":
+    if new_access == "view" and cur["access"] == "read" and not confirm_stop:
+        raise RemoteError(CONFIRM_VIEW)
+    if new_access != "full":
         if allow_keys:
             raise RemoteError("Keys over the link need full control first. Ask the user about "
                               "full control, then set --access full --confirm-full with --keys on.")
@@ -263,8 +272,8 @@ def set_rights(access: Optional[str] = None, allow_keys: Optional[bool] = None,
         raise RemoteError(CONFIRM_FULL)
     if new_keys and not cur["allow_keys"] and not confirm_keys:
         raise RemoteError(CONFIRM_KEYS)
-    state.set_config_path("remote.access", new_access)
-    state.set_config_path("remote.allow_keys", new_keys)
+    # both in one write, so no reader ever sees a new level with the old answer about keys
+    state.set_config_paths({"remote.access": new_access, "remote.allow_keys": new_keys})
     return settings()
 
 
@@ -404,10 +413,12 @@ def end_session(nonce: str) -> None:
 
 def end_all_sessions() -> int:
     """Sign out every browser. The signing key is replaced too, so every cookie made before
-    this is dead even if a racing write brings an old list of sessions back."""
+    this is dead even if a racing write brings an old list of sessions back. So is the secret
+    behind the codes: a code handed out before this cannot sign anyone back in."""
     with _sessions_lock():
         n = len([v for v in _sessions().values() if v > time.time()])
         _write_private(folder() / "cookie-key", pysecrets.token_bytes(32).hex())
+        _write_private(folder() / "code-secret", pysecrets.token_bytes(32).hex())
         _write_private(folder() / "sessions.json", "{}")
     return n
 
@@ -512,6 +523,8 @@ def post_allowed(path: str, body: Dict, s: Dict) -> Tuple[bool, str]:
         return False, REFUSED_CODE
     if right is None or right == "never":
         return False, REFUSED_UNKNOWN
+    if lvl == "read":
+        return False, REFUSED_READ
     if right == "stop":
         if lvl != "view" or (isinstance(body, dict) and body.get("on") is True):
             return True, ""

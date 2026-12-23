@@ -175,7 +175,7 @@ def test_off_by_default_and_the_defaults_are_the_strictest():
 def test_unexpected_values_in_the_config_read_as_the_strictest():
     state.set_config_path("remote.access", "admin")
     state.set_config_path("remote.allow_keys", "yes")
-    assert remote.settings()["access"] == "view" and remote.settings()["allow_keys"] is False
+    assert remote.settings()["access"] == "read" and remote.settings()["allow_keys"] is False
     state.set_config_path("remote.access", "view")
     state.set_config_path("remote.allow_keys", True)    # keys without full is never on
     assert remote.settings()["allow_keys"] is False
@@ -1059,3 +1059,72 @@ def test_a_kept_alive_signed_in_connection_can_still_ask_without_a_session(signe
         assert r.status == 200 and b"url=/?r=1" in r.read()
     finally:
         c.close()
+
+
+# ------------------------------------------------------------------ read only
+
+def test_read_only_refuses_every_action_the_stop_button_included():
+    s = {"access": "read", "allow_keys": False}
+    assert remote.says(s) == "Remote: read only"
+    for path in remote.POST_RIGHTS:
+        for body in ({}, {"on": True}, {"on": False}):
+            ok, why = remote.post_allowed(path, body, s)
+            assert not ok and why, path
+    assert remote.get_allowed("/api/state")[0]
+
+
+def test_read_only_is_free_to_set_and_needs_a_yes_to_leave():
+    remote.set_rights("read")
+    assert remote.settings()["access"] == "read"
+    with pytest.raises(remote.RemoteError, match="closes every"):
+        remote.set_rights("view")
+    with pytest.raises(remote.RemoteError):
+        remote.set_rights("full")
+    with pytest.raises(remote.RemoteError):
+        remote.set_rights("read", allow_keys=True)
+    assert remote.settings()["access"] == "read" and remote.settings()["allow_keys"] is False
+    remote.set_rights("view", confirm_stop=True)
+    assert remote.settings()["access"] == "view"
+
+
+def test_a_config_reset_keeps_what_the_link_may_do():
+    remote.set_rights("read")
+    state.init_config(force=True)
+    assert remote.settings()["access"] == "read"      # the shipped default, view, would be looser
+
+
+# ------------------------------------------------------------------ signing out, and key text
+
+def test_signing_everyone_out_also_ends_the_codes_already_given_out():
+    code = remote.code_info()["code"]
+    assert remote.check_code(code)
+    remote.end_all_sessions()
+    assert not remote.check_code(code)
+    assert remote.check_code(remote.code_info()["code"])
+
+
+def test_a_venue_error_on_the_page_never_repeats_a_stored_key(no_keychain):
+    from dashboard.live_accounts import LiveAccountReader
+    no_keychain["ex"] = {"api_key": "AKIA-very-secret-1"}
+
+    class T:
+        def connections(self): return {"ex": {}}
+        def adapter(self, name): raise RuntimeError("bad key AKIA-very-secret-1")
+    r = LiveAccountReader(T())
+    r.refresh_due()
+    err = r.public_snapshot()["ex"]["error"]
+    assert "AKIA" not in err and "[hidden]" in err
+
+
+def test_two_writers_of_the_config_never_undo_each_other():
+    """A limit tightened while another setting is being saved must not come back loose."""
+    import threading
+    keys = [f"k{i}" for i in range(8)]
+
+    def write(k):
+        for n in range(10):
+            state.set_config_path(f"review.{k}", n)
+    ts = [threading.Thread(target=write, args=(k,)) for k in keys]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert {k: state.load_config()["review"].get(k) for k in keys} == {k: 9 for k in keys}
