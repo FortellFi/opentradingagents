@@ -169,7 +169,7 @@ function heldToggle(strategy, symbol, step, key){
   if (row.none) return `<div class="nc-held dnote">Nothing to compare yet.</div>`;
   const nums = isNum(row.return_pct)
     ? ` · ${row.trades} trade${row.trades === 1 ? "" : "s"} over ${row.days} day${row.days === 1 ? "" : "s"}` : "";
-  return `<div class="nc-held">${esc(row.says || "")}${esc(nums)}</div>`;
+  return `<div class="nc-held">${esc(nums ? String(row.says || "").replace(/\.$/, "") : row.says || "")}${esc(nums)}</div>`;
 }
 
 /* The whole "News check" card for a strategy's own page, one block per market that matters, most
@@ -180,7 +180,9 @@ function detailNote(conf){
   const before = (conf && conf.before) || [];
   const steps = before.filter(x => x === "paper" || x === "live").map(x => `before ${x}`);
   const when = steps.length ? steps.join(" and ") : "on this strategy";
-  const youDecide = conf && conf.decide === "user" ? ". You answer a concern." : "";
+  // before live the answer is always the user's; before paper it is only when the strategy says so
+  const youDecide = conf && conf.decide === "user" ? ". You answer a concern."
+    : before.includes("live") ? ". Before live, you answer a concern." : "";
   return `looked at ${when}${youDecide}`;
 }
 
@@ -277,7 +279,9 @@ export async function newsHeld(strategy, symbol, step){
 export function goToNewsHold(err){
   const st = (err && err.data && err.data.status) || {};
   if (!st.strategy) return;
-  NEWS.err = {key: nkey(st.strategy, st.symbol, st.step), msg: err.message};
+  // the card already says why and what to do, so this only says what did not happen
+  NEWS.err = {key: nkey(st.strategy, st.symbol, st.step),
+    msg: st.step === "live" ? "Live was not switched on. The news check comes first." : "Paper was not started. The news check comes first."};
   S.view = "strategy"; stratOpen(st.strategy, st.symbol); setPane("list"); writeHash(); paint();
   setTimeout(() => {
     const el = document.getElementById("newscard");

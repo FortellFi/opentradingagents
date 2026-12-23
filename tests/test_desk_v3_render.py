@@ -1643,7 +1643,7 @@ def test_the_detail_subtitle_follows_the_setting(tmp_path):
     """The subtitle names the steps the check guards, and says when the user answers a concern."""
     both = render_news([_row("needed")], tmp_path)["detail"]          # default conf: paper and live, agent decides
     assert "looked at before paper and before live" in both
-    assert "You answer a concern" not in both
+    assert "Before live, you answer a concern." in both              # always the user's at that step
     one = render_news([_row("needed")], tmp_path,
                       news_check={"before": ["paper"], "decide": "user", "max_age_hours": 24})["detail"]
     assert "looked at before paper." in one and "before live" not in one
