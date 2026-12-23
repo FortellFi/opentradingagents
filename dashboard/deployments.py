@@ -143,10 +143,7 @@ def go_live(strategy: str, symbol: str, venue: str, account: Optional[str] = Non
 
 def _news_check(strategy: str) -> Dict:
     from . import spec
-    try:
-        return spec.get(strategy).news_check
-    except spec.SpecError:
-        return {}   # the other doors say what is wrong with the strategy itself
+    return spec.get(strategy).news_check   # one that cannot be read is refused, never waved through
 
 
 def _cannot_trail(strategy: str, venue: str, conn: Dict, cfg: Dict) -> Optional[str]:

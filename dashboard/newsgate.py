@@ -37,11 +37,19 @@ can be compared later with what it would have done (``held_back``).
 """
 import json
 import re
+import secrets as pysecrets
+import threading
 import time
-from typing import Any, Dict, List, Optional
+from contextlib import contextmanager
+from typing import Any, Dict, Iterator, List, Optional
 from urllib.parse import urlsplit
 
 from . import state
+
+try:
+    import fcntl   # one writer at a time across processes: the command line and the dashboard
+except ImportError:  # Windows: only this process's own writers wait for each other
+    fcntl = None  # type: ignore
 
 FILE = "news_checks.jsonl"
 STEPS = ("paper", "live")
@@ -132,7 +140,22 @@ def read(strategy: Optional[str] = None, symbol: Optional[str] = None,
     return out
 
 
+_mutex = threading.Lock()
+
+
+@contextmanager
+def _one_at_a_time() -> Iterator[None]:
+    """Hold while the last check is read and the next line is written, so an answer and a new check
+    cannot cross."""
+    with _mutex:
+        with open(state.home() / (FILE + ".lock"), "a") as f:
+            if fcntl:
+                fcntl.flock(f, fcntl.LOCK_EX)
+            yield   # closing the file lets the lock go
+
+
 def _append(entry: Dict) -> Dict:
+    entry = {"id": pysecrets.token_hex(6), **entry}
     p = state.home() / FILE
     # A line cut short by a crash has no newline of its own; start a fresh one, so this answer is
     # never glued to it and lost with it.
@@ -257,6 +280,13 @@ def record(conf: Dict, strategy: str, symbol: str, step: str, result: str,
            recheck_hours: Optional[float] = None, backtest: Optional[Dict] = None,
            tags: Optional[Dict] = None) -> Dict:
     """Store what an agent found, and its decision when the decision is the agent's to make."""
+    with _one_at_a_time():
+        return _record(conf, strategy, symbol, step, result, decision, reason, sources,
+                       recheck_hours, backtest, tags)
+
+
+def _record(conf, strategy, symbol, step, result, decision, reason, sources, recheck_hours,
+            backtest, tags) -> Dict:
     if not conf or step not in conf["before"]:
         raise ValueError(f"{strategy} has no news check before {step}, so there is nothing to record.")
     if result not in RESULTS:
@@ -296,15 +326,19 @@ def record(conf: Dict, strategy: str, symbol: str, step: str, result: str,
         entry["recheck_at"] = int(entry["at"] + hours * 3600)
     if backtest:
         entry["backtest"] = {k: backtest.get(k) for k in ("n", "verdict")}
-    _append(entry)
+    entry = _append(entry)
     state.journal("news_check", strategy=strategy, symbol=entry["symbol"], step=step, result=result,
                   decision=decision, reason=reason, sources=len(sources), **(tags or {}))
     return entry
 
 
-def answer(conf: Dict, strategy: str, symbol: str, step: str, choice: str, reason: str = "") -> Dict:
+def answer(conf: Dict, strategy: str, symbol: str, step: str, choice: str, reason: str = "",
+           *, about: Optional[str]) -> Dict:
     """What the user chose in the dashboard. There is no command for this on purpose: it is the
     one thing here an agent cannot do for them.
+
+    ``about`` is the id of the check they were looking at, None when there was none. If another check
+    came in meanwhile the answer is refused, so a yes never covers news they did not see.
 
     ``go`` with no check on record is allowed. It is their account, and skipping the check is then
     written down as their choice."""
@@ -312,7 +346,15 @@ def answer(conf: Dict, strategy: str, symbol: str, step: str, choice: str, reaso
         raise ValueError(f"{strategy} has no news check before {step}, so there is nothing to answer.")
     if choice not in ANSWERS:
         raise ValueError(f"answer must be one of: {', '.join(ANSWERS)}")
-    last = status(conf, strategy, symbol, step)["check"] or {}
+    with _one_at_a_time():
+        return _answer(conf, strategy, symbol, step, choice, reason, about)
+
+
+def _answer(conf, strategy, symbol, step, choice, reason, about) -> Dict:
+    st = status(conf, strategy, symbol, step)
+    last = st["check"] or {}
+    if last.get("id") != about:
+        raise Hold("The news check changed since this page was drawn. Read it again, then answer.", st)
     seen = choice != "recheck" and bool(last)
     entry = {"at": int(time.time()), "strategy": strategy, "symbol": symbol.upper(), "step": step,
              # what they answered, so the page can still show the headlines behind the choice
@@ -322,7 +364,7 @@ def answer(conf: Dict, strategy: str, symbol: str, step: str, choice: str, reaso
              "decision": choice, "by": "user", "reason": _plain(reason, MAX_REASON)}
     if entry["result"] == "clear":       # their own yes, not the agent's clear check repeated
         entry["result"] = None
-    _append(entry)
+    entry = _append(entry)
     state.journal("news_answer", strategy=strategy, symbol=entry["symbol"], step=step, decision=choice,
                   source="dashboard")
     return entry
@@ -395,7 +437,11 @@ def rows(s: Any, runs: List[Dict], deps: List[Dict], records: List[Dict]) -> Lis
     paper = {d["symbol"] for d in mine if d["mode"] == "paper"}
     live = {d["symbol"] for d in mine if d["mode"] == "live" and d.get("approval") != "off"}
     run = runs and max(runs, key=lambda r: r.get("n", 0))
-    tested = {str(x).upper() for x in (run.get("symbols") or [] if run else []) if x}
+    # A market is "needs a check before paper" only when its newest backtest passed: a market that
+    # has not passed is not ready for paper, so asking about its news would only be noise. A market
+    # with a check on file is still shown, whatever the run said, so an answer is never lost.
+    tested = ({str(x).upper() for x in (run.get("symbols") or []) if x}
+              if run and run.get("verdict") == "pass" else set())
     seen = {r["symbol"] for r in records if r.get("strategy") == s.name and r.get("symbol")}
     out = []
     for sym in sorted(paper | tested | seen):

@@ -52,6 +52,12 @@ def clear(s, step="paper"):
     return newsgate.record(s.news_check, s.name, "BTCUSDT", step, "clear", None, "", [newsgate.parse_source(SRC)])
 
 
+def say(s, choice, step="paper"):
+    """The user's answer to what the page shows now."""
+    shown = newsgate.status(s.news_check, s.name, "BTCUSDT", step)["check"]
+    return newsgate.answer(s.news_check, s.name, "BTCUSDT", step, choice, about=shown and shown["id"])
+
+
 # ----------------------------------------------------------------- opt in
 
 def test_a_strategy_without_it_is_never_held(built):
@@ -136,17 +142,17 @@ def test_with_decide_user_a_concern_waits_for_them(gated):
     assert st["state"] == "waiting_user" and not st["ok"]
     with pytest.raises(ValueError, match="waiting for the user"):
         clear(s)                            # an agent cannot make its own warning go away
-    newsgate.answer(s.news_check, s.name, "BTCUSDT", "paper", "go")
+    say(s, "go", "paper")
     assert deployments.send_to_paper(s.name, "BTCUSDT")
 
 
 def test_an_agent_cannot_undo_the_users_no(gated):
     s = gated()
-    newsgate.answer(s.news_check, s.name, "BTCUSDT", "paper", "reject")
+    say(s, "reject", "paper")
     for again in (lambda: clear(s), lambda: concern(s, decision="go")):
         with pytest.raises(ValueError, match="the user said no"):
             again()
-    newsgate.answer(s.news_check, s.name, "BTCUSDT", "paper", "recheck")
+    say(s, "recheck", "paper")
     assert newsgate.status(s.news_check, s.name, "BTCUSDT", "paper")["state"] == "needed"
     clear(s)
     assert deployments.send_to_paper(s.name, "BTCUSDT")
@@ -155,7 +161,7 @@ def test_an_agent_cannot_undo_the_users_no(gated):
 def test_the_users_answer_keeps_the_headlines_it_was_about(gated):
     s = gated("{decide: user}")
     concern(s)
-    a = newsgate.answer(s.news_check, s.name, "BTCUSDT", "paper", "reject")
+    a = say(s, "reject", "paper")
     assert a["found"] == "Delisting on Friday." and a["sources"][0]["title"] == "Exchange notice"
 
 
@@ -187,7 +193,7 @@ def test_before_live_a_concern_is_always_the_users(gated, connected):
     concern(s, "live")
     with pytest.raises(newsgate.Hold):
         deployments.go_live(s.name, "BTCUSDT", connected)
-    newsgate.answer(s.news_check, s.name, "BTCUSDT", "live", "go")
+    say(s, "go", "live")
     assert deployments.go_live(s.name, "BTCUSDT", connected)
 
 
@@ -251,7 +257,7 @@ def test_a_line_cut_short_is_skipped_and_the_next_answer_is_not_lost_with_it(gat
     clear(s)
     with open(strat_home / newsgate.FILE, "a") as f:
         f.write('{"strategy": "' + s.name)
-    newsgate.answer(s.news_check, s.name, "BTCUSDT", "paper", "reject")
+    say(s, "reject", "paper")
     assert newsgate.status(s.news_check, s.name, "BTCUSDT", "paper")["state"] == "rejected"
 
 
@@ -342,3 +348,39 @@ def test_the_desk_is_told_the_next_step_of_each_market(gated, connected):
     clear(s, "live")
     deployments.go_live(s.name, "BTCUSDT", connected)
     assert row() == []
+
+
+def test_a_market_that_did_not_pass_is_not_asked_about_the_news(gated):
+    """A market whose newest backtest did not pass is not ready for paper, so the desk does not say
+    it needs a news check. A market with a check already on file is still shown."""
+    s = gated()
+    passed(s.name, "BTCUSDT", verdict="fail")
+    row = lambda: next(r for r in deployments.stages() if r["strategy"] == s.name)["news"]
+    assert row() == []                                       # a failed backtest is not news-check noise
+    concern(s, decision="reject")                            # but a recorded check is never dropped
+    assert [(r["symbol"], r["step"], r["state"]) for r in row()] == [("BTCUSDT", "paper", "rejected")]
+
+
+# ----------------------------------------------------------------- crossing and broken files
+
+def test_a_yes_never_covers_news_the_user_did_not_see(gated):
+    s = gated()
+    old = concern(s, decision="wait")
+    new = concern(s, decision="reject")
+    assert old["id"] != new["id"]
+    for about in (old["id"], None):
+        with pytest.raises(newsgate.Hold, match="changed since"):
+            newsgate.answer(s.news_check, s.name, "BTCUSDT", "paper", "go", about=about)
+    assert newsgate.status(s.news_check, s.name, "BTCUSDT", "paper")["state"] == "rejected"
+    newsgate.answer(s.news_check, s.name, "BTCUSDT", "paper", "go", about=new["id"])
+
+
+def test_a_strategy_file_that_cannot_be_read_never_opens_the_live_step(gated, connected):
+    s = gated()
+    clear(s)
+    deployments.send_to_paper(s.name, "BTCUSDT")
+    concern(s, "live")
+    (s.path / "strategy.md").write_text("no settings here")
+    with pytest.raises(ValueError):
+        deployments.go_live(s.name, "BTCUSDT", connected, approval="auto")
+    assert [d["mode"] for d in deployments.load()] == ["paper"]

@@ -608,6 +608,7 @@ class Live:
         self._streams_key = ""
         self._poll: Dict[Tuple[str, str, str], Dict] = {}   # pairs whose source has no stream
         self._active_mtime = 0.0
+        self._news_mtime = (0.0, 0)   # (mtime, size) of the news-checks file, watched for CLI changes
         self._last_tick: Dict[str, float] = {}
         # Which (connection, strategy, symbol, action) was last dispatched, and on which bar,
         # so a signal reaches each connection once per bar without depending on the display
@@ -1117,16 +1118,32 @@ class Live:
         return st
 
     def watch_active_file(self) -> None:
-        path = state.home() / deployments.FILE
         while True:
             try:
-                m = path.stat().st_mtime if path.exists() else 0.0
-                if m != self._active_mtime:
-                    self._active_mtime = m
-                    self.sync_active()
+                self._poll_watched_files()
             except Exception:  # noqa: BLE001
                 traceback.print_exc()
             time.sleep(2)
+
+    def _poll_watched_files(self) -> None:
+        """One pass over the files an open page must hear about: the deployments file (what is
+        watched) and the news-checks file (a check recorded from the command line). A change to the
+        news file publishes a fresh snapshot, so the Activity feed, the waiting count and the alert
+        all appear without a reload; the page re-reads the stages from that snapshot's news events."""
+        dep = state.home() / deployments.FILE
+        m = dep.stat().st_mtime if dep.exists() else 0.0
+        if m != self._active_mtime:
+            self._active_mtime = m
+            self.sync_active()
+        news = state.home() / newsgate.FILE
+        try:
+            st = news.stat()
+            nm = (st.st_mtime, st.st_size)   # size too: two appends in one second still differ
+        except OSError:
+            nm = (0.0, 0)
+        if nm != self._news_mtime:
+            self._news_mtime = nm
+            self.publish("state", self.snapshot())
 
     def stream_loop(self) -> None:
         backoff = 1
@@ -1455,7 +1472,7 @@ class _Handler(BaseHTTPRequestHandler):
                 # the CLI can record what an agent found, never answer for the user.
                 s, symbol, step = spec.get(body["strategy"]), str(body["symbol"]).upper(), body.get("step")
                 res = newsgate.answer(s.news_check, s.name, symbol, step, body.get("answer"),
-                                      body.get("reason") or "")
+                                      body.get("reason") or "", about=body["check"])
                 started = None
                 if body.get("answer") == "go" and step == "paper" and body.get("start"):
                     started = deployments.send_to_paper(s.name, symbol)
