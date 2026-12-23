@@ -299,6 +299,51 @@ def test_the_connection_cards_render():
     assert r.returncode == 0, r.stdout + r.stderr
 
 
+def test_the_kill_switch_stays_reachable_over_the_first_run_overlay():
+    """Item 5: the first-run overlay used to cover the kill switch with no way out. The overlay now
+    carries its own stop slot (#frKill, mirrored by paintBar), and the confirm dialog sits above the
+    overlay, so the one control that stops trading is always reachable."""
+    page = PAGE.read_text()
+    # the stop slot lives inside the #firstrun overlay
+    fr = page[page.index('id="firstrun"'):]
+    assert 'id="frKill"' in fr[:400], "the overlay has no stop slot"
+    # paintBar fills that slot with the same stop button as the top bar
+    trading = (STATIC / "trading.js").read_text()
+    assert '$("#frKill")' in trading and "frk" in trading
+    # the confirm dialog must stack ABOVE the overlay, or the stop's confirmation would be hidden,
+    # but ONLY while the overlay is open: raising the base .modal globally would bury toasts.
+    fr_z = int(re.search(r"\.firstrun\{[^}]*z-index:(\d+)", page).group(1))
+    base_modal_z = int(re.search(r"\.modal\{[^}]*z-index:(\d+)", page).group(1))
+    open_modal_z = int(re.search(r"body\.fr-open \.modal\{[^}]*z-index:(\d+)", page).group(1))
+    assert open_modal_z > fr_z, f"confirm dialog z-index {open_modal_z} is not above the overlay {fr_z}"
+    assert base_modal_z <= fr_z, "the base .modal z-index should only be raised while the overlay is open"
+
+
+def test_the_first_run_overlay_opens_when_a_question_is_missing_unless_set_up():
+    """Gating on "nothing answered yet" would be wrong. A genuine new user answers
+    experience/trader type/capital in the chat first, so only the chat-unanswerable loss floor is
+    still missing by the time the desk loads, and that gate would never show them the wizard. The
+    gate opens whenever a question is missing UNLESS the user is clearly set up (a
+    connection exists or a position is open); set-up users keep the Profile nudge instead."""
+    onboard = (STATIC / "onboard.js").read_text()
+    # the old "only when nothing is answered" gate is gone
+    assert "missing.length === questions.length" not in onboard
+    # the decision is a pure, testable function and the gate reads a connection/position
+    assert "export function shouldOpenFirstRun(" in onboard
+    assert "conns().length" in onboard and "positions().length" in onboard
+    assert "clearlySetUp()" in onboard
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node is needed to run the gate")
+def test_the_first_run_gate_logic_both_ways():
+    """The lifted gate opens for a new user with a missing question and no setup,
+    and stays shut for a set-up user with the same missing question."""
+    r = subprocess.run(["node", str(ROOT / "tests" / "onboard_gate.mjs")],
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr + r.stdout
+    assert "ok" in r.stdout
+
+
 def test_no_em_dash_anywhere_on_the_branch():
     """Em dashes (U+2014) were swept from the dashboard UI and must not creep back: they read
     as a stylistic tell, and the design uses a comma, a colon, a period or " · " instead.
@@ -797,6 +842,18 @@ def test_hint_elements_show_a_structured_tooltip():
     tipz = int(re.search(r"#tipbox\{[^}]*z-index:(\d+)", css).group(1))
     toastz = int(re.search(r"#toasts\{[^}]*z-index:(\d+)", css).group(1))
     assert tipz > toastz, f"tooltip z-index {tipz} must sit above toasts {toastz}"
+
+
+def test_a_toast_shows_above_the_first_run_overlay_and_its_confirm_dialog():
+    """A failed stop or close is a toast. The first-run overlay raises the confirm
+    dialog to z-index 320, so a toast must sit above BOTH the overlay and that raised dialog, or the one
+    message telling the user the stop failed would be hidden behind the very dialog that stopped them."""
+    css = "".join(re.findall(r"<style[^>]*>(.*?)</style>", PAGE.read_text(), re.S))
+    toastz = int(re.search(r"#toasts\{[^}]*z-index:(\d+)", css).group(1))
+    overlayz = int(re.search(r"\.firstrun\{[^}]*z-index:(\d+)", css).group(1))
+    open_modal_z = int(re.search(r"body\.fr-open \.modal\{[^}]*z-index:(\d+)", css).group(1))
+    assert toastz > overlayz, f"toast z-index {toastz} must sit above the overlay {overlayz}"
+    assert toastz > open_modal_z, f"toast z-index {toastz} must sit above the raised dialog {open_modal_z}"
 
 
 def test_connections_header_renamed_and_brand_info_modal():

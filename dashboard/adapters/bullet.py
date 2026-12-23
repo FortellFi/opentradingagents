@@ -303,8 +303,12 @@ class Adapter(BaseAdapter):
             # the entry carried no stop: do not leave a bare position
             try:
                 self.close(symbol)
-            finally:
-                raise ProtectionError("no stop-loss could be attached, so the position was closed")
+            except Exception as ce:  # noqa: BLE001 - never report a close that did not happen
+                raise ProtectionError(f"no stop-loss could be attached, and closing failed ({ce}): the "
+                                      f"position is OPEN WITHOUT A STOP. Close it on Bullet",
+                                      still_open={"qty": pos["qty"], "price": pos["entry"],
+                                                  "order_id": f"bullet:{bullet_symbol(symbol)}"}) from None
+            raise ProtectionError("no stop-loss could be attached, so the position was closed")
         warnings: List[str] = []
         if not self._has_stop(symbol):
             warnings.append("Bullet shows no resting stop-loss yet; the exchange places it after "

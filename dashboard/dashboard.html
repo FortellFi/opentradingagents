@@ -336,7 +336,7 @@ button.frow:hover{background:var(--bg-hover)}
 .itip::before{content:"i"}
 .itip:hover,.itip:focus-visible,.itip[aria-expanded=true]{color:var(--accent);border-color:var(--accent)}
 .itip:focus-visible{outline-offset:1px;border-radius:50%}
-#tipbox{position:fixed;z-index:210;max-width:280px;padding:8px 10px;background:var(--bg);border:1px solid var(--line-2);border-radius:6px;box-shadow:var(--shadow);
+#tipbox{position:fixed;z-index:380;max-width:280px;padding:8px 10px;background:var(--bg);border:1px solid var(--line-2);border-radius:6px;box-shadow:var(--shadow);
   color:var(--text-2);font-size:12px;line-height:1.45;font-weight:400;white-space:pre-line;pointer-events:none}
 
 /* ── trading ───────────────────────────── */
@@ -555,6 +555,10 @@ td.acts{text-align:right}
 td.acts .btn{height:24px;padding:0 8px;font-size:12px;margin-left:4px}
 td.wrap{white-space:normal}
 .modal{position:fixed;inset:0;z-index:20;display:grid;place-items:center;background:rgba(0,0,0,.4);padding:16px}
+/* The first-run overlay (z-index 80) is the only full-screen layer above a confirm dialog, so the
+   dialog is raised above it ONLY while the overlay is open. Raising the base .modal globally would
+   bury the toasts, and a failed stop or close is a toast that must stay visible. */
+body.fr-open .modal{z-index:320}
 /* Connecting a broker has an order to it -- which one, then its keys, then the money it is
    allowed to lose -- so it is one card of questions, not a page of labelled boxes. The two
    answers with a safe default sit behind "more", because a first connection should be three
@@ -2060,6 +2064,7 @@ body.cx-open{overflow:hidden}
 .btv-chips{display:flex;flex-wrap:wrap;gap:8px}
 .btv-chip{font-size:11.5px;color:var(--text-2);background:var(--bg-sub);border:1px solid var(--line);border-radius:999px;padding:4px 11px;font-family:var(--num)}
 .btv-chip.ok{color:var(--up);border-color:color-mix(in srgb,var(--up) 40%,transparent)}
+.btv-chip.warn{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 40%,transparent)}
 .btv-tiles{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:14px;overflow:hidden}
 @media (max-width:900px){.btv-tiles{grid-template-columns:repeat(3,1fr)}}
 @media (max-width:560px){.btv-tiles{grid-template-columns:repeat(2,1fr)}}
@@ -2594,6 +2599,10 @@ details.agents[open]>summary{border-bottom:1px solid var(--line)}
 .firstrun{position:fixed;inset:0;z-index:80;background:var(--bg);overflow:auto;
   display:flex;align-items:center;justify-content:center;padding:40px 20px}
 .firstrun[hidden]{display:none}
+/* the kill switch stays reachable above the first-run overlay: the overlay never hides the one
+   control that stops trading. Empty (nothing to stop) it collapses. */
+.fr-kill{position:absolute;top:16px;right:16px;z-index:1}
+.fr-kill:empty{display:none}
 body.fr-open{overflow:hidden}
 .fr-inner{width:min(720px,100%);display:flex;flex-direction:column;gap:14px}
 .fr-brand{display:flex;align-items:center;gap:10px;margin-bottom:10px}
@@ -2648,7 +2657,7 @@ body.fr-open{overflow:hidden}
 #reload-toast .rt-x{display:inline-flex;background:none;border:0;color:var(--text-3);cursor:pointer;padding:4px;border-radius:50%;flex:none}
 #reload-toast .rt-x:hover{color:var(--text);background:var(--bg-hover)}
 #reload-toast .rt-x svg{width:15px;height:15px;stroke:currentColor;stroke-width:2;fill:none}
-#toasts{position:fixed;right:20px;bottom:44px;z-index:60;display:flex;flex-direction:column-reverse;gap:10px;
+#toasts{position:fixed;right:20px;bottom:44px;z-index:360;display:flex;flex-direction:column-reverse;gap:10px;
   width:min(380px,calc(100vw - 40px));pointer-events:none}
 .toast{pointer-events:auto;display:flex;align-items:flex-start;gap:12px;padding:12px 12px 12px 16px;
   background:var(--surface);border:1px solid var(--line-strong);border-radius:12px;box-shadow:var(--shadow);
@@ -2683,6 +2692,7 @@ a.wline:hover .mxgo,a.wline:focus-visible .mxgo{opacity:1;transform:none}
 </head>
 <body data-pane="list">
 <div class="firstrun" id="firstrun" hidden>
+  <div class="topkill fr-kill" id="frKill"></div>
   <div class="fr-inner">
     <div class="fr-brand"><div class="mark">OTA</div>
       <div><b>Open Trading Agents</b><small id="frSub">Runs on your computer</small></div></div>
@@ -2690,7 +2700,7 @@ a.wline:hover .mxgo,a.wline:focus-visible .mxgo{opacity:1;transform:none}
     <p class="fr-sub">Six short questions. Your agent already answered some of them from your chat -
       look them over and change anything that is not right.</p>
     <div class="onb" style="max-width:none"><div class="card" id="frCard"></div></div>
-    <p class="fr-foot"><svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg>Nothing is connected and nothing can trade until you say so.</p>
+    <p class="fr-foot" id="frFoot"><svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg>Nothing is connected and nothing can trade until you say so.</p>
   </div>
 </div>
 <div class="app">

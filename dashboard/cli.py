@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 from typing import List, Optional
 
-from . import (__version__, backtest, dashboard, data, deployments, exits, floor_odds,
+from . import (__version__, backtest, costs as costs_mod, dashboard, data, deployments, exits, floor_odds,
                library, markets, paper, pooled, random_entry, review, risk, share, spec, state,
                switchoff, trader, universes, variants)
 
@@ -169,6 +169,12 @@ def _exits(args, s: spec.Strategy, cfg: dict) -> dict:
     return rules
 
 
+def _costs(args, cfg: dict, s: spec.Strategy, symbol: Optional[str] = None) -> dict:
+    """The costs this backtest charges and where they came from (see costs.py)."""
+    return costs_mod.charge(cfg, s.name, symbol, venue=args.venue, fee_bps=args.fee_bps,
+                            slippage_bps=args.slippage_bps)
+
+
 def _trial_inputs(args, s, pooled_symbols: Optional[List[str]] = None):
     """Inputs for the Deflated Sharpe Ratio: how many ideas were tried, and the spread of
     their Sharpes.
@@ -210,10 +216,14 @@ def _trial_inputs(args, s, pooled_symbols: Optional[List[str]] = None):
         tf = r.get("timeframe")
         if sh is None or not tf:
             continue
-        try:
-            bpy = backtest.YEAR_MS / data.timeframe_ms(tf)
-        except Exception:  # noqa: BLE001
-            continue
+        # the rate this run's Sharpe was annualised with; a run recorded before that was
+        # kept used 365 days a year on every market
+        bpy = r.get("bars_per_year")
+        if not bpy:
+            try:
+                bpy = backtest.YEAR_MS / data.timeframe_ms(tf)
+            except Exception:  # noqa: BLE001
+                continue
         sharpes.append(sh / math.sqrt(bpy))
     trial_variance = None
     variance_source = "fallback: zero-edge dispersion 1/(T-1)"
@@ -261,15 +271,17 @@ def _backtest_pooled(args, s: spec.Strategy, cfg: dict, source: str) -> None:
     if source.startswith("csv:") and "{symbol}" not in source:
         raise SystemExit("A pooled run reads one file per market: put {symbol} in the path, "
                          "e.g. csv:data/{symbol}.csv")
+    charged = _costs(args, cfg, s)
     candles, skipped = data.load_many(source, wanted, s.timeframe, args.bars)
     trials, trial_variance, trials_source, variance_source = _trial_inputs(args, s, list(candles))
     res = pooled.run_pooled(
-        s, candles, params=_params(args.param), fee_bps=args.fee_bps,
-        slippage_bps=args.slippage_bps, exits=_exits(args, s, cfg), funding_bps=args.funding_bps,
+        s, candles, params=_params(args.param), fee_bps=charged["fee_bps"],
+        slippage_bps=charged["slippage_bps"], exits=_exits(args, s, cfg), funding_bps=args.funding_bps,
         trials=trials, trial_variance=trial_variance, oos_gap_bars=args.oos_gap,
         wf_blocks=0 if args.no_walk_forward else args.wf_blocks, wf_min_gap_bars=args.wf_min_gap,
         max_open_positions=cfg["limits"].get("max_open_positions"),
         universe=ulist["name"] if ulist else None, skipped=skipped)
+    res["costs"].update(charged)
     pooled_says = res.pop("says")
     if ulist:
         res["pooled"]["note"] = ulist.get("note")
@@ -297,21 +309,22 @@ def cmd_backtest(args) -> None:
     if s.is_universe and (getattr(args, "universe", None) or getattr(args, "all_markets", False)):
         raise SystemExit(f"{s.name} ranks markets against each other; give it its markets with "
                          f"--symbols A,B,C. --universe and --all-markets are for single-market rules.")
+    symbol = None if s.is_universe else args.symbol or s.markets[0]
+    charged = _costs(args, cfg, s, symbol)
     trials, trial_variance, trials_source, variance_source = _trial_inputs(args, s)
     if s.is_universe:
         symbols = _universe_symbols(args, s)
         candles = {sym: data.load(source, sym, s.timeframe, args.bars) for sym in symbols}
-        res = backtest.run_universe(s, candles, params=_params(args.param), fee_bps=args.fee_bps,
-                                    slippage_bps=args.slippage_bps, funding_bps=args.funding_bps,
+        res = backtest.run_universe(s, candles, params=_params(args.param), fee_bps=charged["fee_bps"],
+                                    slippage_bps=charged["slippage_bps"], funding_bps=args.funding_bps,
                                     trials=trials, trial_variance=trial_variance)
         # A dynamic universe names an index; nothing resolves one to its members yet, so a
         # run over a handful of symbols must not read as a run over the whole index.
         res["universe_resolved"] = s.universe.get("kind") != "dynamic"
     else:
-        symbol = args.symbol or s.markets[0]
         candles = data.load(source, symbol, s.timeframe, args.bars)
-        res = backtest.run(s, candles, params=_params(args.param), fee_bps=args.fee_bps,
-                           slippage_bps=args.slippage_bps, exits=_exits(args, s, cfg),
+        res = backtest.run(s, candles, params=_params(args.param), fee_bps=charged["fee_bps"],
+                           slippage_bps=charged["slippage_bps"], exits=_exits(args, s, cfg),
                            funding_bps=args.funding_bps,
                            trials=trials, trial_variance=trial_variance,
                            holdout_fraction=(args.holdout or 0.0) / 100.0,
@@ -319,13 +332,14 @@ def cmd_backtest(args) -> None:
                            wf_blocks=0 if args.no_walk_forward else args.wf_blocks,
                            wf_min_gap_bars=args.wf_min_gap)
         res["symbol"] = symbol
+    res["costs"].update(charged)
     random_entry_fn = None
     # Report-only: the random-entry baseline never touches the verdict or the pass rules.
     if getattr(args, "random_entry", None) and not s.is_universe:
         def random_entry_fn(res):
             return random_entry.baseline(
                 res.get("trades") or [], candles, s.risk, s.timeframe,
-                fee_bps=args.fee_bps, slippage_bps=args.slippage_bps,
+                fee_bps=charged["fee_bps"], slippage_bps=charged["slippage_bps"],
                 runs=args.random_entry, seed=args.random_entry_seed,
                 real_return_pct=res["all"].get("return_pct"),
                 real_profit_factor=res["all"].get("profit_factor"))
@@ -344,6 +358,9 @@ def _finish_backtest(args, s, res, cfg, source, trials_source, variance_source,
     res.update(backtest.verdict(res["all"], cfg_rules))
     if random_entry_fn is not None:
         res["random_entry"] = random_entry_fn(res)
+    res["says"].append(res["costs"]["says"])
+    if res["costs"]["assumed"]:
+        res.setdefault("warnings", []).append(res["costs"]["says"])
     res["says"].extend(extra_says)
     note = backtest.funding_note(res)
     if note:
@@ -370,6 +387,7 @@ def _finish_backtest(args, s, res, cfg, source, trials_source, variance_source,
             # different test from the one the verdict was passed on.
             trades=res.get("trades"), from_ts=res.get("from_ts"), to_ts=res.get("to_ts"),
             skipped_entries=res.get("skipped_entries"), version=s.version,
+            bars_per_year=res.get("bars_per_year"),
             verdict=res["verdict"], missed=res["missed"], says=res["says"],
             rules=dict(cfg_rules), data_source=source, exits=res.get("exits"),
             walk_forward=res.get("walk_forward"),
@@ -853,8 +871,13 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--bars", type=int, default=3000)
     sp.add_argument("--data", help="a source name (see `opentradingagents list --sources`), csv:<path> or -")
     sp.add_argument("--param", action="append", help="override a param, e.g. --param fast=12")
-    sp.add_argument("--fee-bps", type=float, default=0.0)
-    sp.add_argument("--slippage-bps", type=float, default=0.0)
+    sp.add_argument("--venue", help="charge this venue's usual costs: a venue name or one of your "
+                                    "connections (default: the venue it trades on, else execution.venue, "
+                                    "else your only connected venue)")
+    sp.add_argument("--fee-bps", type=float, default=None,
+                    help="fee per side in bps, in place of the venue's. 0 runs with no fee")
+    sp.add_argument("--slippage-bps", type=float, default=None,
+                    help="slippage per side in bps, in place of the venue's. 0 runs with none")
     sp.add_argument("--funding-bps", type=float, default=0.0,
                     help="perpetual funding in bps per 8 hours on position notional; positive means "
                          "longs pay shorts. Pro-rated by bar duration. Leave 0 for spot markets")

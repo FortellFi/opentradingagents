@@ -10,11 +10,14 @@ A ``closed`` record carries: ``at`` (unix seconds), ``strategy``, ``symbol``, ``
 was never known), ``connection``. We count every close as a round trip; a close with a
 numeric ``pnl`` also counts toward wins/losses and the realised total and the equity curve.
 """
+import math
 from typing import Dict, List, Optional
 
 
 def _is_num(v) -> bool:
-    return isinstance(v, (int, float)) and not isinstance(v, bool)
+    # A finite number only: one NaN would turn every sum it reaches into NaN, and the page's JSON
+    # cannot carry it.
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
 
 
 def utc_day_start(now: float) -> float:

@@ -466,11 +466,14 @@ function changedCard(r, runs){
         <span class="dnote">When your agent re-runs it, what it changed is written down here.</span></div>`}</div>`;
 }
 
-/* Costs are charged from the price-source venue (the one the candles come from), not from a
-   live trading venue, which sets its own fees. Say so, without inventing a live-venue number. */
-function costsSourceTip(source){
-  return `The costs above are charged from the price source${source ? ` (${source})` : ""}, the venue the`
-    + ` candles come from. A live venue sets its own fees and slippage, which can differ from these.`;
+/* Whose costs a run was charged, from what the backend recorded with it (dashboard/costs.py).
+   A run from before that was written down gets no label rather than a guess. */
+function costsFrom(c){
+  const from = Object.values((c && c.from) || {});
+  if (!from.length) return {label: "", tip: "This run was made before the venue behind its costs was written down."};
+  const own = from.every(f => /^(--|execution\.)/.test(f));
+  return {label: c.assumed ? "typical costs, assumed" : own ? "set by you" : `${c.venue} costs`,
+          tip: c.says || "", assumed: !!c.assumed};
 }
 function testedCard(r){
   const c = r.costs || {}, fee = +c.fee_bps || 0, slip = +c.slippage_bps || 0;
@@ -483,7 +486,7 @@ function testedCard(r){
       : `<span class="jar" data-tip="This run was made before the window was written down. The candle count beside it still stands.">not recorded</span>`],
     ["Unseen from", isNum(o.from_ts) ? esc(fmtDay(o.from_ts, true)) : DASH],
     ["Costs charged", fee || slip
-      ? `<span class="jar" data-tip="${esc(costsSourceTip(r.data_source))}">${(fee / 100).toFixed(2)}% fee + ${(slip / 100).toFixed(2)}% slippage per side <span class="dnote">(${fee} + ${slip} bps${r.data_source ? ` · ${esc(r.data_source)} price source` : ""})</span></span>`
+      ? `<span class="jar" data-tip="${esc(costsFrom(c).tip)}">${(fee / 100).toFixed(2)}% fee + ${(slip / 100).toFixed(2)}% slippage per side <span class="dnote">(${fee} + ${slip} bps${costsFrom(c).label ? ` · ${esc(costsFrom(c).label)}` : ""})</span></span>`
       : `<span class="jar" data-tip="A result with no costs is the best case, not the likely one. Ask your agent to re-run it with fees.">no fees or slippage</span>`],
     ["Starting money", `${esc(fmtUsd(PRACTICE_USD, 0))}, the practice account`],
     ["Entries skipped", isNum(r.skipped_entries)
@@ -539,7 +542,7 @@ export function btDetail(r, runs){
   const pfOk = m.profit_factor == null ? true : (isNum(m.profit_factor) && isNum(rules.profit_factor_min) ? m.profit_factor >= rules.profit_factor_min : null);
   const trOk = isNum(m.trades) && isNum(rules.trades_min) ? m.trades >= rules.trades_min : null;
   const tiles = `<div class="btv-tiles">
-    ${tile("Return (full)", isNum(m.return_pct) ? fmtPct(m.return_pct, 1) : "n/a", toneOf(m.return_pct), "net of costs")}
+    ${tile("Return (full)", isNum(m.return_pct) ? fmtPct(m.return_pct, 1) : "n/a", toneOf(m.return_pct), costs.fee_bps || costs.slippage_bps ? "net of costs" : "no costs charged")}
     ${tile("Max drawdown", isNum(m.max_drawdown_pct) ? `${m.max_drawdown_pct.toFixed(1)}%` : "n/a", "", isNum(rules.max_drawdown_pct) ? `limit ${rules.max_drawdown_pct}%${want(ddOk)}` : "")}
     ${tile("Steadiness (Sharpe)", isNum(m.sharpe) ? m.sharpe.toFixed(2) : "n/a", shOk === false ? "down" : "", isNum(rules.sharpe_min) ? `want ≥ ${rules.sharpe_min}${want(shOk)}` : "")}
     ${tile("Profit factor", m.profit_factor == null ? "no losses" : isNum(m.profit_factor) ? m.profit_factor.toFixed(2) : "n/a", pfOk === false ? "down" : "", isNum(rules.profit_factor_min) ? `want ≥ ${rules.profit_factor_min}${want(pfOk)}` : "")}
@@ -549,8 +552,9 @@ export function btDetail(r, runs){
   // chips: honesty first
   const windowSay = curve.length ? `${fmtDay(curve[0][0], true)} → ${fmtDay(curve[curve.length - 1][0], true)}` : (isNum(r.from_ts) && isNum(r.to_ts) ? `${fmtDay(r.from_ts * (r.from_ts < 1e12 ? 1000 : 1), true)} → ${fmtDay(r.to_ts * (r.to_ts < 1e12 ? 1000 : 1), true)}` : "");
   const chips = [
-    isNum(costs.fee_bps) ? `<span class="btv-chip ok">✓ Costs on</span>` : `<span class="btv-chip">costs off</span>`,
-    (isNum(costs.fee_bps) || isNum(costs.slippage_bps)) ? `<span class="btv-chip jar" data-tip="${esc(costsSourceTip(r.data_source))}">fee ${costs.fee_bps} bps · slippage ${costs.slippage_bps} bps${r.data_source ? ` · ${esc(r.data_source)} price source` : ""}</span>` : "",
+    !(costs.fee_bps || costs.slippage_bps) ? `<span class="btv-chip">costs off</span>`
+      : costsFrom(costs).assumed ? `<span class="btv-chip warn">Costs assumed</span>` : `<span class="btv-chip ok">✓ Costs on</span>`,
+    (isNum(costs.fee_bps) || isNum(costs.slippage_bps)) ? `<span class="btv-chip jar" data-tip="${esc(costsFrom(costs).tip)}">fee ${costs.fee_bps} bps · slippage ${costs.slippage_bps} bps${costsFrom(costs).label && !costsFrom(costs).assumed ? ` · ${esc(costsFrom(costs).label)}` : ""}</span>` : "",
     `<span class="btv-chip">${esc([r.data_source, tf].filter(Boolean).join(" "))} candles</span>`,
     windowSay ? `<span class="btv-chip">${esc(windowSay)}</span>` : "",
     isNum(r.bars) ? `<span class="btv-chip">${r.bars.toLocaleString("en-US")} bars</span>` : "",
@@ -856,7 +860,7 @@ function behavingCard(t, run, cmp){
         ${metric("Paper P&L", isNum(p.return_pct) ? fmtUsdS(PRACTICE_USD * p.return_pct / 100, 0) : DASH, b && isNum(b.return_pct) ? `backtest ${fmtUsdS(PRACTICE_USD * b.return_pct / 100, 0)}` : "")}
         ${metric("Average R", rMult(p.avg_r), b && isNum(b.avg_r) ? `backtest ${rMult(b.avg_r)}` : "per dollar risked")}
         ${metric("Trades a week", tpw != null ? tpw.toFixed(1) : DASH, isNum(t.trades) ? `${t.trades} in ${t.days} days` : "")}
-        ${metric("Costs charged", fee || slip ? `${fee}+${slip} bps` : "none", `<span class="jar" data-tip="${esc(costsSourceTip(run && run.data_source))}">${run && run.data_source ? `${esc(run.data_source)} price source` : "fee + slippage, a side"}</span>`)}
+        ${metric("Costs charged", fee || slip ? `${fee}+${slip} bps` : "none", `<span class="jar" data-tip="${esc(costsFrom(t.costs).tip)}">${esc(costsFrom(t.costs).label || "fee + slippage, a side")}</span>`)}
       </div>
       ${note}
     </div></div>`;
@@ -930,7 +934,7 @@ export function paperDetail(t, run, cmp){
 
   <div class="dcard">${closed.length
     ? tradeTable(closed, {title: "Simulated fills (fees & slippage applied)",
-                          note: (+t.fee_bps || 0) || (+t.slippage_bps || 0) ? `each fill is charged ${(+t.fee_bps || 0)} bps fee + ${(+t.slippage_bps || 0)} bps slippage a side, from the ${run && run.data_source ? esc(run.data_source) + " " : ""}price source, not a live venue` : "no costs charged on this run"})
+                          note: (+t.fee_bps || 0) || (+t.slippage_bps || 0) ? `each fill is charged ${(+t.fee_bps || 0)} bps fee + ${(+t.slippage_bps || 0)} bps slippage a side${costsFrom(t.costs).label ? ` (${costsFrom(t.costs).label})` : ""}` : "no costs charged on this run"})
     : `<div class="dhead"><h2>Simulated fills (fees & slippage applied)</h2><span class="dnote">none yet</span></div>
        <div class="dempty">No trade has opened and closed yet.<br><span class="dnote">The strategy is
        watching every ${esc(t.timeframe || "")} candle. The first fill appears when its rules fire.</span></div>`}</div>`;

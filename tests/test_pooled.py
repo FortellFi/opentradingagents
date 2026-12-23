@@ -401,7 +401,8 @@ def test_cli_all_markets_and_a_named_list(make_strategy, tmp_path, capsys):
     res = _cli(capsys, "backtest", s.name, "--universe", "two", "--data", src)
     assert res["pooled"]["universe"] == "two"
     assert [x["symbol"] for x in res["pooled"]["skipped"]] == ["ZZZ"]
-    assert res["warnings"] == [f"The two list is meant for yahoo data; this run used {src}."]
+    assert f"The two list is meant for yahoo data; this run used {src}." in res["warnings"]
+    assert res["costs"]["assumed"] is True and res["costs"]["says"] in res["warnings"]
     assert any("survivorship" in x for x in res["says"])
     assert state.read_runs(s.name)[-1]["pooled"]["universe"] == "two"
 

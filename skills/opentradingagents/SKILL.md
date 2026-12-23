@@ -421,8 +421,11 @@ say that a built-in list is today's members, so the result carries survivorship 
 
 Explain results honestly: return, worst drawdown, win rate, number of trades, and the
 "untuned period" (the most recent 30% of data, a fairer test). Backtests are hypothetical.
-Fees and slippage are off unless `--fee-bps` / `--slippage-bps` (or `execution` in the config)
-set them; the result's `costs` says which, and with them off real results would be lower.
+Fees and slippage follow the venue the strategy trades on, never the price source: the one it
+is set to trade on, else `execution.venue`, else the only connected venue. `--venue <name>`
+tests another one, and `--fee-bps` / `--slippage-bps` replace the numbers (0 runs free). The
+result's `costs` says what was charged and why. When `costs.assumed` is true no venue was known:
+say so, and ask where the user plans to trade before calling the result good.
 Never present them as a promise.
 
 ## Share a result — including the ones that failed

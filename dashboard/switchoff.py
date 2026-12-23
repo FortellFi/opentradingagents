@@ -27,7 +27,6 @@ already off is never switched off again.
 When the user switches a deployment that the rule turned off back on, counting starts again
 from that moment, so the old trades cannot turn it straight back off.
 """
-import json
 import math
 import time
 from typing import Dict, List, Optional, Tuple
@@ -38,7 +37,6 @@ KEYS = ("max_drawdown_usd", "max_losing_streak", "min_win_rate_pct", "min_win_ra
 #: The same four as a default for every live deployment, under ``limits`` in config.yaml.
 CONFIG_PREFIX = "switch_off_"
 CONFIG_KEYS = tuple(CONFIG_PREFIX + k for k in KEYS)
-TRADES = "trades.jsonl"
 
 
 # ------------------------------------------------------------------ validation
@@ -178,18 +176,10 @@ def keeps_window(old: Dict, new: Dict) -> bool:
 # ------------------------------------------------------------------ counting
 
 def _closed_trades() -> List[Dict]:
-    """Every ``closed`` entry in the trade journal, oldest first."""
-    p = state.home() / TRADES
-    if not p.exists():
-        return []
-    out = []
-    for line in p.read_text().splitlines():
-        if not line.strip():
-            continue
-        e = json.loads(line)
-        if e.get("event") == "closed":
-            out.append(e)
-    return out
+    """Every ``closed`` entry in the trade journal, oldest first. A line cut off by a crash is
+    skipped, as everywhere else: it must not refuse every entry from then on."""
+    from . import trader
+    return [e for e in trader._journal_rows()[0] if e["event"] == "closed"]
 
 
 def window_start(row: Dict) -> int:
@@ -206,7 +196,8 @@ def own_trades(row: Dict, closed: List[Dict]) -> List[Dict]:
     return [e for e in closed
             if e.get("strategy") == row.get("strategy") and (e.get("symbol") or "").upper() == sym
             and e.get("connection") == row.get("venue") and int(e.get("at") or 0) >= start
-            and isinstance(e.get("pnl"), (int, float)) and not isinstance(e.get("pnl"), bool)]
+            and isinstance(e.get("pnl"), (int, float)) and not isinstance(e.get("pnl"), bool)
+            and math.isfinite(e["pnl"])]
 
 
 def stats(pnls: List[float]) -> Dict:

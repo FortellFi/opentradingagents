@@ -236,6 +236,25 @@ def test_entry_is_refused_when_the_rule_was_crossed_while_nothing_checked(live):
 
 
 
+def test_a_journal_line_cut_off_by_a_crash_neither_blocks_entries_nor_hides_losses(live):
+    switchoff.set_rule("s1", "BTCUSDT", "test", {"max_losing_streak": 2})
+    closed(-1.0)
+    with open(state.home() / trader.JOURNAL, "a") as f:
+        f.write('{"at": 1, "event": "clo\n')
+    assert live.handle_signal(sig(), AUTO, RISK)["event"] == "opened"
+    closed(-1.0)
+    live.check_switch_off()
+    assert row()["approval"] == "off"
+
+
+def test_a_result_that_is_not_a_number_never_switches_the_rule_off(live):
+    switchoff.set_rule("s1", "BTCUSDT", "test", {"max_drawdown_usd": 5.0})
+    closed(float("nan"))
+    closed(-6.0)
+    live.check_switch_off()
+    assert row()["approval"] == "off"
+
+
 def test_closes_by_the_kill_switch_and_a_caught_up_exit_count_too(live):
     switchoff.set_rule("s1", "BTCUSDT", None, {"max_losing_streak": 2})
     live.handle_signal(sig(), AUTO, RISK)

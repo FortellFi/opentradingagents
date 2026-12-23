@@ -213,8 +213,10 @@ def run_pooled(
     on_cal = [{**t, "entry_ts": bucket(t["entry_ts"]), "exit_ts": bucket(t["exit_ts"])}
               for t in trades]
 
-    bars_per_year = backtest.YEAR_MS / tf_ms
-    all_metrics = backtest._metrics(trades, curve, starting_equity, bars_per_year)
+    # the pooled curve's own calendar: a list of stocks is a weekday calendar, and one that
+    # mixes in a market open every day is a 7-day one, which is what its curve then is
+    bpy = backtest.bars_per_year(stamps, tf)
+    all_metrics = backtest._metrics(trades, curve, starting_equity, bpy)
 
     split_idx = min(int(len(stamps) * (1 - oos_fraction)), len(stamps) - 1)
     split_ts = stamps[split_idx]
@@ -280,6 +282,7 @@ def run_pooled(
         "funding_usd": round(sum(t["funding_usd"] for t in trades), 2),
         "exits": first["exits"],
         "skipped_entries": sum(r["skipped_entries"] for r in runs.values()),
+        "bars_per_year": round(bpy, 2),
         "pooled": {"sizing": "equal_capital", "capital_per_market": round(share, 2),
                    "universe": universe, "symbols": symbols, "skipped": skipped},
         "all": all_metrics,

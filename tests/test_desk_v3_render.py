@@ -119,6 +119,11 @@ out.fe = {
   // the real journal shape: a `reasons` list, read straight from the event
   reasonsList: friendlyError({event: "rejected", reasons: ["6 positions are already open (your max is 6)"]}),
   wrongSide: friendlyError({reasons: ["the stop 40.918 is on the wrong side of the price 40.9", "6 positions are already open (your max is 6)"]}),
+  keyExpired: friendlyError('{"retCode":33004,"retMsg":"Your api key has expired."}'),
+  signalExpired: friendlyError("signal expired before it could be traded"),
+  closeOnly: friendlyError("Symbol is unavailable for new positions (close only)"),
+  entriesPaused: friendlyError({event: "rejected", reasons: ["Perps entries are paused"], code: "entries_stopped"}),
+  cents: friendlyError("this trade could lose $49.80 at its stop; with a 20% allowance for stops filling late that is $59.76, but only $50.00 is left before your floor"),
 };
 console.log(JSON.stringify(out));
 """
@@ -1218,6 +1223,16 @@ def test_friendly_error_maps_known_cases(page, d, tmp_path):
     # the real journal shape: a `reasons` list, read from the first reason
     assert fe["reasonsList"] == "Position limit reached (6 of 6)"
     assert fe["wrongSide"] == "Stop on the wrong side of the price"
+    # an expired API KEY is not an expired signal: it needs the key reconnected, not a shrug
+    assert fe["keyExpired"] == "The venue key has expired; reconnect it in the dashboard"
+    assert fe["signalExpired"] == "Signal expired before it could trade"
+    # "close only" and a paused venue are NOT a server fault, and entries are never retried: say the
+    # venue takes no new trades now, open ones can still be closed, and nothing was placed
+    for k in ("closeOnly", "entriesPaused"):
+        assert fe[k] == ("Venue is not taking new trades now; open positions can still be "
+                         "closed. The order was not placed"), fe[k]
+    # a dollar amount keeps its cents: "$49.80" is never cut to "$49"
+    assert "$49.80" in fe["cents"] and "$49 " not in fe["cents"], fe["cents"]
 
 
 def test_a_full_slots_skip_is_calm_not_an_attention_fault(page, d, tmp_path):

@@ -65,6 +65,12 @@ export function friendlyError(text){
     return "Position limit reached";
   if (low.includes("429") || low.includes("rate limit") || low.includes("too many requests"))
     return "Rate limited, waiting";
+  // A venue that has paused new entries (or is "close only") is NOT a server fault and is never
+  // retried: say the venue takes no new trades now, open ones can still be closed, nothing was placed.
+  if (low.includes("entries_stopped") || low.includes("entries are paused") || low.includes("entries paused")
+      || low.includes("close only") || low.includes("close-only")
+      || (low.includes("new positions") && low.includes("close")))
+    return "Venue is not taking new trades now; open positions can still be closed. The order was not placed";
   if (/\b50\d\b/.test(low) || low.includes("unavailable") || low.includes("server error")
       || low.includes("bad gateway") || low.includes("gateway timeout") || low.includes("timeout") || low.includes("timed out"))
     return "Exchange server fault, will retry";
@@ -73,7 +79,13 @@ export function friendlyError(text){
   if (low.includes("insufficient") || low.includes("not enough balance") || low.includes("not enough funds"))
     return "Not enough balance";
   if (low.includes("you skipped")) return "You skipped it";
-  if (low.includes("expired")) return "Signal expired before it could trade";
+  if (low.includes("expired")){
+    // a signal that went stale before it could trade vs a venue key that has expired: the first is
+    // normal, the second needs the key reconnected in the dashboard. Never conflate the two.
+    if (!low.includes("signal") && /\bapi[-\s]?key\b|\bkey\b|credential|token|auth/.test(low))
+      return "The venue key has expired; reconnect it in the dashboard";
+    return "Signal expired before it could trade";
+  }
   if (low.includes("no fill") || low.includes("nofill")) return "No fill at the limit price";
   // lift the venue's own human sentence out of a JSON body, else strip the HTTP envelope
   let plain = "";
@@ -81,7 +93,8 @@ export function friendlyError(text){
   if (mm) plain = mm[1];
   else plain = s.replace(/^[A-Za-z]+\s+\/\S*\s*(?:failed|error)?\s*(?:\(\d{3}\))?\s*:?/i, "")
                 .replace(/\{[\s\S]*\}/, "").replace(/\(\d{3}\)/, "").trim();
-  plain = (plain || s).split(/[.;\n]/)[0].trim();
+  // split on a sentence end, not on the dot inside a number: "lose $49.80 at its stop" keeps its cents
+  plain = (plain || s).split(/[;\n]|\.(?=\s|$)/)[0].trim();
   if (!plain) return "The order was refused";
   plain = plain.charAt(0).toUpperCase() + plain.slice(1);
   return plain.length > 80 ? plain.slice(0, 77) + "…" : plain;
