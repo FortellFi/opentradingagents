@@ -271,6 +271,14 @@ def strategies_on_source(source: Optional[str], rules: Dict) -> List[Dict]:
     return out
 
 
+def _stored_values(name: str) -> List[str]:
+    """A connection's stored key values, only to hide them in error text. Never returned."""
+    try:
+        return [str(v) for v in (secrets.load(name) or {}).values()]
+    except Exception:  # noqa: BLE001 - an unreadable store has nothing to hide
+        return []
+
+
 def finish_setup(T: "trader.Trader", name: str, cfg: Dict) -> Dict:
     """Everything the "Finish setup" step needs for one connection, in one read: the
     account(s) behind it with a recommended set of limits for each, what the user could set
@@ -291,7 +299,7 @@ def finish_setup(T: "trader.Trader", name: str, cfg: Dict) -> Dict:
                 continue
             accounts.append({**a, "recommended": risk.recommend_limits(a)})
     except Exception as e:  # noqa: BLE001 - a venue that cannot answer leaves the card empty
-        account_error = str(e)
+        account_error = secrets.redact(str(e), _stored_values(name))
     rules = cfg["rules"]
     passed = strategies_on_source(source, rules)
     active = [{"strategy": a["strategy"], "symbol": a["symbol"],
@@ -1380,7 +1388,7 @@ class _Handler(BaseHTTPRequestHandler):
             try:
                 self._json(200, finish_setup(self.live.trader, q["name"], self.live.cfg))
             except Exception as e:  # noqa: BLE001
-                self._json(400, {"error": str(e)})
+                self._json(400, {"error": secrets.redact(str(e), _stored_values(q.get("name", "")))})
         elif u.path == "/api/events":
             self._events()
         else:

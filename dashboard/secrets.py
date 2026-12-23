@@ -27,11 +27,24 @@ class SecretStoreError(RuntimeError):
     """A fixed message that never contains the key."""
 
 
+def name_ok(name: str) -> bool:
+    """The characters a connection name may have (``Trader.add_connection`` uses the same rule).
+    The name becomes a file name on Linux and Windows, so nothing else is ever let through."""
+    return bool(name) and all(c.isalnum() or c in "-_ " for c in name)
+
+
+def _check_name(name: str) -> None:
+    if not isinstance(name, str) or not name_ok(name):
+        raise SecretStoreError("that connection name cannot be used for keys: use letters, numbers, "
+                               "spaces, - or _")
+
+
 def backend() -> str:
     return "macOS Keychain" if platform.system() == "Darwin" else "private file (~/.opentradingagents/secrets, owner-only)"
 
 
 def save(name: str, secret: Dict[str, str]) -> None:
+    _check_name(name)
     blob = json.dumps(secret)
     if platform.system() == "Darwin":
         if any(c in name for c in '"\\\n\r'):
@@ -72,6 +85,7 @@ def _parse(text: str) -> Dict[str, str]:
 
 
 def load(name: str) -> Optional[Dict[str, str]]:
+    _check_name(name)
     if platform.system() == "Darwin":
         r = subprocess.run(["security", "find-generic-password", "-s", SERVICE, "-a", name, "-w"],
                            capture_output=True, text=True)
@@ -81,6 +95,7 @@ def load(name: str) -> Optional[Dict[str, str]]:
 
 
 def delete(name: str) -> None:
+    _check_name(name)
     if platform.system() == "Darwin":
         subprocess.run(["security", "delete-generic-password", "-s", SERVICE, "-a", name], capture_output=True)
         return
