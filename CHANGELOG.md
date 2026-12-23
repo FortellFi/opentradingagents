@@ -150,6 +150,11 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 
 ### Added
 - `backtest --funding-bps PER_8H`: perpetual funding as a backtest cost, charged on position notional and pro-rated by bar duration (positive means longs pay shorts). Off by default. Reported in `costs`, per trade and as `funding_usd`, with a line in `says` when it moves the return by more than a tenth.
+### Fixed
+- Library pictures are fetched only over https and only from the hosts the library uses. A
+  card's `imageUrl` was opened as it stood, so a `file://` address read a local file and an
+  `http://` one could reach the local network. A redirect to any other host is refused.
+
 ### Added
 - Deflated Sharpe Ratio on every backtest (`dashboard/deflated.py`, pure standard library):
   `deflated_sharpe` (0 to 1) and `trials` report the chance the edge is real once the number

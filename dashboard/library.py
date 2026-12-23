@@ -368,7 +368,10 @@ def image_path(kind: str, slug: str) -> Path:
     cache.mkdir(parents=True, exist_ok=True)
     local = cache / f"{kind}-{slug}.png"
     if not local.exists():
-        with urllib.request.urlopen(safe_url(r["imageUrl"]), timeout=20) as resp:
+        url = image_url_ok(r["imageUrl"])
+        with urllib.request.urlopen(url, timeout=20) as resp:
+            if urllib.parse.urlsplit(resp.geturl()).hostname not in IMAGE_HOSTS:   # a redirect elsewhere
+                raise ValueError(f"the image for {slug!r} moved off the library's image host")
             body = resp.read()
         if not body:
             raise ValueError(f"empty image for {slug!r}")
@@ -376,6 +379,22 @@ def image_path(kind: str, slug: str) -> Path:
         tmp.write_bytes(body)
         tmp.replace(local)          # never leave a half-written file that reads as cached
     return local
+
+
+#: The only hosts a library card's picture is fetched from: those the library's own data uses
+#: (Lux Algo's S3 buckets). Over https only; anything else is refused before a request is made.
+IMAGE_HOSTS = ("luxalgo-production.s3.amazonaws.com", "luxalgo-images-production.s3.amazonaws.com",
+               "luxalgo-images-production.s3.us-east-1.amazonaws.com")
+
+
+def image_url_ok(url: str) -> str:
+    """``url`` made safe to fetch (``safe_url``), or ValueError when it is not https on one of
+    ``IMAGE_HOSTS``: never a file, another scheme, an address on this network, or a host the
+    library does not use. Also refused: a user name or password, or a port, in the address."""
+    u = urllib.parse.urlsplit(str(url or ""))
+    if u.scheme != "https" or u.hostname not in IMAGE_HOSTS or u.username or u.password or u.port:
+        raise ValueError("this picture is not on the library's image host, so it is not fetched")
+    return safe_url(url)
 
 
 def safe_url(url: str) -> str:
