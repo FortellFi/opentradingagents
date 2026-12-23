@@ -444,9 +444,16 @@ TUNNEL_DIED = ("The tunnel stopped, so the old link no longer works: start remot
                "with `opentradingagents dashboard --remote` for a new link.")
 
 
-def _listener_answers(listener) -> bool:
-    """True only when the remote listener itself answers on this computer: a request without a
-    session gets its own 401. A process ID alone proves nothing after a restart."""
+BUSY = "busy, try again in a moment"
+NOT_ANSWERING = ("Remote access is running but did not answer just now, so treat the link as open. "
+                 "Check again in a moment.")
+
+
+def _listener_answers(listener) -> Optional[bool]:
+    """True when the remote listener itself answers on this computer: a request without a session
+    gets its own 401, or its own 503 when every visitor slot is taken. False when nothing listens
+    there or something else answers: a process ID alone proves nothing after a restart. None when
+    it took the connection but gave no answer, which must never be reported as "not running"."""
     m = re.fullmatch(r"http://127\.0\.0\.1:(\d{1,5})", listener or "")
     if not m:
         return False
@@ -455,9 +462,12 @@ def _listener_answers(listener) -> bool:
     try:
         c.request("GET", "/api/state", headers={"Host": f"127.0.0.1:{port}"})
         r = c.getresponse()
-        return r.status == 401 and b"sign in first" in r.read(200)
-    except (OSError, http.client.HTTPException):
+        body = r.read(200)
+        return (r.status == 401 and b"sign in first" in body) or (r.status == 503 and BUSY.encode() in body)
+    except ConnectionRefusedError:
         return False
+    except (OSError, http.client.HTTPException):
+        return None
     finally:
         c.close()
 
@@ -471,7 +481,8 @@ def status() -> Dict:
     if isinstance(pid, int) and pid > 0:
         try:
             os.kill(pid, 0)
-            running = _listener_answers(d.get("listener"))
+            answered = _listener_answers(d.get("listener"))
+            running = answered is not False
         except (OSError, ProcessLookupError):
             running = False
     ours = d.get("tunnel") == "cloudflared"
@@ -486,6 +497,8 @@ def status() -> Dict:
            "code_entry_paused_until": _iso(lk["locked_until"]) if lk["locked_until"] else None}
     if tunnel_running is False:
         out["note"] = TUNNEL_DIED
+    elif running and answered is None:
+        out["note"] = NOT_ANSWERING
     return out
 
 
@@ -574,6 +587,7 @@ LOGIN_CSP = ("default-src 'none'; style-src 'unsafe-inline'; form-action 'self';
 # ------------------------------------------------------------------ the listener
 
 SETUP_CACHE: Dict[str, Tuple[float, int, Dict]] = {}
+SETUP_LOCKS: Dict[str, threading.Lock] = {}
 _setup_lock = threading.Lock()
 
 
@@ -647,7 +661,7 @@ def make_handler(base, live, port: int, public_host: Optional[str]):
                 self._holds_anon = self.server.anon_slot()
                 if self._holds_anon:
                     return True
-            return self._refuse(503, "busy, try again in a moment")
+            return self._refuse(503, BUSY)
 
         # ---- framing: refuse anything a proxy and this server could read differently
         def _frame_ok(self, method: str) -> bool:
@@ -823,19 +837,21 @@ def make_handler(base, live, port: int, public_host: Optional[str]):
             """The Finish setup card, at most once per 30 seconds per connection: each read asks
             the venue for a balance, and a view session must not be able to spend its rate limit."""
             from . import dashboard as d
-            now = time.time()
+            if name not in self.live.trader.connections():
+                return self._json(400, {"error": "no connection with that name"})   # never cached
             with _setup_lock:
-                hit = SETUP_CACHE.get(name)
-            if hit and now - hit[0] < SETUP_CACHE_SECONDS:
-                return self._json(hit[1], hit[2])
-            try:
-                code, obj = 200, d.finish_setup(self.live.trader, name, self.live.cfg)
-            except Exception as e:  # noqa: BLE001
-                code, obj = 400, {"error": d.secrets.redact(str(e), d._stored_values(name))}
-            with _setup_lock:
-                if len(SETUP_CACHE) >= 32:
-                    SETUP_CACHE.clear()
-                SETUP_CACHE[name] = (now, code, obj)
+                one = SETUP_LOCKS.setdefault(name, threading.Lock())
+            with one:   # requests at the same moment share one read of the venue
+                with _setup_lock:
+                    hit = SETUP_CACHE.get(name)
+                if hit and time.time() - hit[0] < SETUP_CACHE_SECONDS:
+                    return self._json(hit[1], hit[2])
+                try:
+                    code, obj = 200, d.finish_setup(self.live.trader, name, self.live.cfg)
+                except Exception as e:  # noqa: BLE001
+                    code, obj = 400, {"error": d.secrets.redact(str(e), d._stored_values(name))}
+                with _setup_lock:
+                    SETUP_CACHE[name] = (time.time(), code, obj)
             return self._json(code, obj)
 
         # ---- POST
@@ -875,8 +891,9 @@ def make_handler(base, live, port: int, public_host: Optional[str]):
             type(self)._snap[:] = [0.0, None]
             super().do_POST()
             type(self)._snap[:] = [0.0, None]
-            with _setup_lock:
-                SETUP_CACHE.clear()   # something changed: the next setup read is fresh
+            if path != "/api/kill":   # view may press Stop as often as it likes: that must not reset the limit
+                with _setup_lock:
+                    SETUP_CACHE.clear()   # something changed: the next setup read is fresh
 
         def _login(self):
             # One code check at a time, for everyone: parallel guesses cannot slip past the count.

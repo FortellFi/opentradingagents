@@ -13,6 +13,7 @@ import stat
 import subprocess
 import sys
 import textwrap
+import threading
 import time
 
 import pytest
@@ -871,26 +872,88 @@ def test_a_private_network_must_forward_https():
         assert "tailscale serve --bg 8766" in text and "plain http" in text.lower()
 
 
-def test_the_setup_read_is_cached_on_the_remote_listener(signed_in, monkeypatch):
+def _two_connections(runner, monkeypatch, read):
+    monkeypatch.setattr(runner.handler.live.trader, "connections", lambda: {"c1": {}, "c2": {}})
+    monkeypatch.setattr(dash, "finish_setup", read)
+
+
+def test_the_setup_read_is_cached_on_the_remote_listener(runner, signed_in, monkeypatch):
     calls = []
-    monkeypatch.setattr(dash, "finish_setup", lambda T, name, cfg: calls.append(name) or {"connection": name})
+    _two_connections(runner, monkeypatch, lambda T, name, cfg: calls.append(name) or {"connection": name})
     for _ in range(3):
         assert signed_in.get("/api/connections/setup?name=c1").json() == {"connection": "c1"}
     assert calls == ["c1"]
     signed_in.get("/api/connections/setup?name=c2")
     assert calls == ["c1", "c2"]
-    assert signed_in.post("/api/kill", {"on": True}).status == 200      # a POST that went through
+    # a view session may press Stop as often as it likes: that must not reset the limit
+    assert signed_in.post("/api/kill", {"on": True}).status == 200
+    signed_in.get("/api/connections/setup?name=c1")
+    assert calls == ["c1", "c2"]
+    # made-up names never reach the venue and never push a real answer out
+    for i in range(40):
+        assert signed_in.get(f"/api/connections/setup?name=none{i}").status == 400
+    signed_in.get("/api/connections/setup?name=c1")
+    assert calls == ["c1", "c2"] and set(remote.SETUP_CACHE) == {"c1", "c2"}
+    # a change that went through makes the next read fresh, and so does time
+    set_level("full")
+    signed_in.post("/api/rules", {"rules": {}})
     signed_in.get("/api/connections/setup?name=c1")
     assert calls == ["c1", "c2", "c1"]
-    cache = signed_in_cache(signed_in)
-    for k in list(cache):
-        cache[k] = (cache[k][0] - remote.SETUP_CACHE_SECONDS - 1,) + tuple(cache[k][1:])
+    for k, v in list(remote.SETUP_CACHE.items()):
+        remote.SETUP_CACHE[k] = (v[0] - remote.SETUP_CACHE_SECONDS - 1,) + tuple(v[1:])
     signed_in.get("/api/connections/setup?name=c1")
     assert calls == ["c1", "c2", "c1", "c1"]
 
 
-def signed_in_cache(session):
-    return remote.SETUP_CACHE
+def test_setup_reads_at_the_same_moment_ask_the_venue_once(runner, signed_in, monkeypatch):
+    calls = []
+
+    def slow(T, name, cfg):
+        calls.append(name)
+        time.sleep(0.3)
+        return {"connection": name}
+
+    _two_connections(runner, monkeypatch, slow)
+    ts = [threading.Thread(target=signed_in.get, args=("/api/connections/setup?name=c1",)) for _ in range(6)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert calls == ["c1"]
+
+
+def _one_answer(reply):
+    """A listener that takes connections and sends ``reply`` (None: takes them and says nothing)."""
+    srv = socket.create_server(("127.0.0.1", 0))
+
+    def serve():
+        held = []
+        while True:
+            try:
+                c, _ = srv.accept()
+            except OSError:
+                return
+            if reply is None:
+                held.append(c)
+                continue
+            c.recv(2000)
+            c.sendall(reply)
+            c.close()
+
+    threading.Thread(target=serve, daemon=True).start()
+    return srv, f"http://127.0.0.1:{srv.getsockname()[1]}"
+
+
+def test_a_busy_or_silent_listener_is_never_reported_as_not_running():
+    body = json.dumps({"error": remote.BUSY}).encode()
+    busy = b"HTTP/1.1 503 x\r\nContent-Length: %d\r\n\r\n" % len(body) + body
+    for reply, noted in ((busy, False), (None, True)):
+        srv, url = _one_answer(reply)
+        try:
+            remote.write_status(listener=url, link="https://x.example.com", tunnel="yours")
+            st = remote.status()
+            assert st["running"] is True and st["link"] == "https://x.example.com"
+            assert (st.get("note") == remote.NOT_ANSWERING) is noted
+        finally:
+            srv.close()
 
 
 def test_connections_add_refuses_code_adapters_at_every_level(signed_in):
