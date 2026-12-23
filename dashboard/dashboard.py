@@ -1619,12 +1619,22 @@ def serve(cfg: Dict, host: str, port: int, open_browser: bool, remote_opts: Opti
         if threading.current_thread() is threading.main_thread():
             # a plain `kill` must still stop the tunnel this process started
             signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
-        out["remote"] = runner.start()
+        # The tunnel can take up to a minute to connect (two tries): the local page answers
+        # all that time, and the start line is printed once the link is known.
+        local = threading.Thread(target=server.serve_forever, daemon=True)
+        local.start()
+        try:
+            out["remote"] = runner.start()
+            print(json.dumps(out), flush=True)
+            if open_browser:
+                webbrowser.open(url)
+            while local.is_alive():
+                local.join(1)
+        finally:
+            runner.stop()
+            server.shutdown()
+        return
     print(json.dumps(out), flush=True)
     if open_browser:
         webbrowser.open(url)
-    try:
-        server.serve_forever()
-    finally:
-        if runner is not None:
-            runner.stop()
+    server.serve_forever()

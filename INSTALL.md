@@ -397,7 +397,8 @@ through a private link. Your own operating system does not matter.
    > that skill step by step to give me a private link to the dashboard.
 
    GrokBot clones the repo, checks Python, and asks you two questions, one at a time: what
-   the link may do (view and stop, or full control), and, only if you chose full control,
+   the link may do (view and stop, or full control; even view lets anyone with the link and a
+   code press Stop all trading, which closes every open position at once), and, only if you chose full control,
    whether exchange keys may be entered through it. It then sends the link and the access
    code in two separate messages.
 2. **Who is acting:** so the dashboard credits GrokBot for what it does, it runs
@@ -462,9 +463,17 @@ opentradingagents access-code                   # the current code, when it chan
   `opentradingagents remote --end-sessions` signs everyone out.
 - **The tunnel.** When `cloudflared` is installed, `--remote` starts a free Cloudflare quick
   tunnel itself and prints its link; it stops when the dashboard stops. Its link changes each
-  time it starts. Nothing is downloaded for you. With a private network such as Tailscale, or
-  any other HTTPS tunnel, point it at `http://127.0.0.1:8766` and start with
-  `--public-host <its host name>`; `--no-tunnel` never starts cloudflared.
+  time it starts, the start line can take up to about a minute while it connects (the local
+  page answers meanwhile), and a brand new link can take a few seconds before it opens.
+  Nothing is downloaded for you. `opentradingagents remote` says whether the listener answers
+  (`running`) and whether the tunnel is still up (`tunnel_running`).
+- **Your own tunnel or a private network.** It must give an HTTPS address and forward it to
+  `http://127.0.0.1:8766`; then start with `--public-host <its host name>` (`--no-tunnel`
+  never starts cloudflared). Plain http or the computer's network IP will not work: the
+  sign-in cookie is sent only over HTTPS, and the listener answers only on its own computer.
+  With Tailscale, `tailscale serve --bg 8766` does this once HTTPS certificates are on for the
+  tailnet (see [Tailscale Serve](https://tailscale.com/kb/1242/tailscale-serve) for the current
+  syntax); `tailscale serve reset` turns it off.
 - **Updates.** Remote pages check for news every few seconds, so they also work through
   tunnels that hold back a live stream.
 
@@ -473,7 +482,7 @@ What a remote session may do is set in the config (`remote` in
 
 | Setting | Values | Default | Means |
 |---------|--------|---------|-------|
-| `remote.access` | `view`, `full` | `view` | view: see everything and press Stop all trading. full: everything the local page can do, except keys |
+| `remote.access` | `view`, `full` | `view` | view: see everything and press Stop all trading, which closes every open position at once. full: everything the local page can do, except keys |
 | `remote.allow_keys` | `true`, `false` | `false` | exchange keys may be entered through the link; only together with `full` |
 | `remote.port` | a port | `8766` | the remote listener's loopback port |
 | `remote.public_host` | a host name | none | the host name of your own tunnel or private network |

@@ -31,18 +31,26 @@ import gzip
 import hashlib
 import hmac
 import html
+import http.client
 import json
 import os
 import re
 import secrets as pysecrets
 import shutil
+import socket
 import struct
 import subprocess
 import threading
 import time
 import urllib.parse
+from contextlib import contextmanager
 from http.server import ThreadingHTTPServer
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, Iterator, List, Optional, Tuple
+
+try:
+    import fcntl   # a lock across processes: the dashboard and the CLI both write sessions.json
+except ImportError:  # Windows: one writer at a time is not enforced, the key change below still is
+    fcntl = None  # type: ignore
 
 from . import state
 
@@ -59,6 +67,11 @@ LOGIN_BODY_MAX = 512            # bytes a request without a session may send
 BODY_MAX = 256 * 1024           # bytes a signed-in request may send
 TIMEOUT_SECONDS = 20            # a socket that sends nothing for this long is closed
 MAX_CONNECTIONS = 64            # open connections at once on the remote port
+RESERVED_FOR_SESSIONS = 16      # of those, kept for signed-in browsers: visitors without one get the rest
+HEADER_DEADLINE = 15.0          # seconds to send a whole request (headers and, without a session, body)
+RESERVE_HEADER_DEADLINE = 3.0   # the same on a reserved slot, which only a signed-in request may keep
+SIGNED_BODY_DEADLINE = 60.0     # seconds a signed-in request has for its body
+SETUP_CACHE_SECONDS = 30.0      # the Finish setup card reads a balance from the venue: once per 30 s
 POLL_SNAPSHOT_SECONDS = 2.0     # remote pages poll; one snapshot serves them all this long
 
 ACCESS_LEVELS = ("view", "full")
@@ -128,6 +141,9 @@ REFUSED_RESUME = ("The remote link can stop trading but not resume it. Resume on
 REFUSED_KEYS = ("Exchange keys cannot be entered through the remote link. Type them into the "
                 "dashboard on the computer that runs it. Ask your agent for the safe ways to do that.")
 REFUSED_UNKNOWN = "This action is not available through the remote link."
+REFUSED_CODE = ("A local adapter is code, so it is added on the computer that runs the dashboard, "
+                "never through the remote link.")
+CODE_KINDS = ("local", "fake")   # connection kinds that run code from a file
 REFUSED_STREAM = "The live stream is off on the remote link. The page checks for news every few seconds instead."
 
 
@@ -221,7 +237,8 @@ def says(s: Dict) -> str:
 
 CONFIRM_FULL = ("Full control lets anyone with the link and a current code do everything this "
                 "dashboard can do: place and approve orders, send strategies to real money, change "
-                "limits and resume trading. Confirm with the user in the chat, then re-run with --confirm-full.")
+                "limits and resume trading. Even view lets them press Stop all trading, which closes "
+                "every open position at once. Confirm with the user in the chat, then re-run with --confirm-full.")
 CONFIRM_KEYS = ("Keys over the link lets anyone with the link and a current code type exchange keys "
                 "into the page. The keys pass through the tunnel company's servers on the way, and "
                 "are stored on this computer. Confirm with the user in the chat, then re-run with --confirm-keys.")
@@ -321,6 +338,21 @@ def clear_fails() -> None:
 
 # ------------------------------------------------------------------ sessions
 
+@contextmanager
+def _sessions_lock() -> Iterator[None]:
+    with _lock:
+        if fcntl is None:
+            yield
+            return
+        fd = os.open(str(folder() / "sessions.lock"), os.O_WRONLY | os.O_CREAT, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            yield
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+            os.close(fd)
+
+
 def _sessions() -> Dict[str, int]:
     d = _read("sessions.json", {})
     if not isinstance(d, dict):
@@ -337,13 +369,13 @@ def new_session(now: Optional[float] = None) -> str:
     now = int(time.time() if now is None else now)
     exp = now + SESSION_SECONDS
     nonce = pysecrets.token_urlsafe(18)
-    with _lock:
+    with _sessions_lock():
         live = {k: v for k, v in _sessions().items() if v > now}
         live[nonce] = exp
         if len(live) > MAX_SESSIONS:
             live = dict(sorted(live.items(), key=lambda kv: kv[1])[-MAX_SESSIONS:])
         _write_private(folder() / "sessions.json", json.dumps(live))
-    return f"v1.{exp}.{nonce}.{_sign(exp, nonce)}"
+        return f"v1.{exp}.{nonce}.{_sign(exp, nonce)}"
 
 
 _COOKIE_RE = re.compile(r"v1\.(\d{1,12})\.([A-Za-z0-9_-]{16,64})\.([0-9a-f]{64})")
@@ -364,15 +396,18 @@ def session_nonce(value: str, now: Optional[float] = None) -> Optional[str]:
 
 
 def end_session(nonce: str) -> None:
-    with _lock:
+    with _sessions_lock():
         live = _sessions()
         live.pop(nonce, None)
         _write_private(folder() / "sessions.json", json.dumps(live))
 
 
 def end_all_sessions() -> int:
-    with _lock:
+    """Sign out every browser. The signing key is replaced too, so every cookie made before
+    this is dead even if a racing write brings an old list of sessions back."""
+    with _sessions_lock():
         n = len([v for v in _sessions().values() if v > time.time()])
+        _write_private(folder() / "cookie-key", pysecrets.token_bytes(32).hex())
         _write_private(folder() / "sessions.json", "{}")
     return n
 
@@ -388,6 +423,14 @@ def write_status(**fields) -> None:
     _write_private(folder() / "status.json", json.dumps({**fields, "pid": os.getpid()}))
 
 
+def update_status(**fields) -> None:
+    """Change fields of this process's own status file; another process's file is left alone."""
+    with _lock:
+        d = _read("status.json", {}) or {}
+        if d.get("pid") == os.getpid():
+            _write_private(folder() / "status.json", json.dumps({**d, **fields}))
+
+
 def clear_status() -> None:
     try:
         d = _read("status.json", {}) or {}
@@ -395,6 +438,28 @@ def clear_status() -> None:
             (folder() / "status.json").unlink()
     except OSError:
         pass
+
+
+TUNNEL_DIED = ("The tunnel stopped, so the old link no longer works: start remote access again "
+               "with `opentradingagents dashboard --remote` for a new link.")
+
+
+def _listener_answers(listener) -> bool:
+    """True only when the remote listener itself answers on this computer: a request without a
+    session gets its own 401. A process ID alone proves nothing after a restart."""
+    m = re.fullmatch(r"http://127\.0\.0\.1:(\d{1,5})", listener or "")
+    if not m:
+        return False
+    port = int(m.group(1))
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=1)
+    try:
+        c.request("GET", "/api/state", headers={"Host": f"127.0.0.1:{port}"})
+        r = c.getresponse()
+        return r.status == 401 and b"sign in first" in r.read(200)
+    except (OSError, http.client.HTTPException):
+        return False
+    finally:
+        c.close()
 
 
 def status() -> Dict:
@@ -406,15 +471,22 @@ def status() -> Dict:
     if isinstance(pid, int) and pid > 0:
         try:
             os.kill(pid, 0)
-            running = True
+            running = _listener_answers(d.get("listener"))
         except (OSError, ProcessLookupError):
             running = False
+    ours = d.get("tunnel") == "cloudflared"
+    tunnel_running = (d.get("tunnel_running") is True) if (running and ours) else None
+    link = d.get("link") if running and tunnel_running is not False else None
     lk = lock_state()
-    return {"running": running, "link": d.get("link") if running else None,
-            "listener": d.get("listener") if running else None,
-            "access": s["access"], "allow_keys": s["allow_keys"], "says": says(s),
-            "open_sessions": open_sessions(),
-            "code_entry_paused_until": _iso(lk["locked_until"]) if lk["locked_until"] else None}
+    out = {"running": running, "link": link,
+           "listener": d.get("listener") if running else None,
+           "tunnel_running": tunnel_running,
+           "access": s["access"], "allow_keys": s["allow_keys"], "says": says(s),
+           "open_sessions": open_sessions(),
+           "code_entry_paused_until": _iso(lk["locked_until"]) if lk["locked_until"] else None}
+    if tunnel_running is False:
+        out["note"] = TUNNEL_DIED
+    return out
 
 
 # ------------------------------------------------------------------ rights check
@@ -422,6 +494,9 @@ def status() -> Dict:
 def post_allowed(path: str, body: Dict, s: Dict) -> Tuple[bool, str]:
     right = POST_RIGHTS.get(path)
     lvl = level(s)
+    if path == "/api/connections/add" and isinstance(body, dict) and \
+            str(body.get("kind") or "").strip().lower() in CODE_KINDS:
+        return False, REFUSED_CODE
     if right is None or right == "never":
         return False, REFUSED_UNKNOWN
     if right == "stop":
@@ -498,6 +573,10 @@ LOGIN_CSP = ("default-src 'none'; style-src 'unsafe-inline'; form-action 'self';
 
 # ------------------------------------------------------------------ the listener
 
+SETUP_CACHE: Dict[str, Tuple[float, int, Dict]] = {}
+_setup_lock = threading.Lock()
+
+
 def make_handler(base, live, port: int, public_host: Optional[str]):
     """The remote handler: the dashboard's own handler behind the session gate."""
 
@@ -506,6 +585,69 @@ def make_handler(base, live, port: int, public_host: Optional[str]):
         remote = True
         _snap = [0.0, None]
         _snap_lock = threading.Lock()
+
+        # ---- slots and deadlines: a slow visitor never blocks a signed-in Stop all trading
+        def setup(self):
+            super().setup()
+            self._signed, self._timer = False, None
+            self._holds_anon = self.server.anon_slot()
+
+        def finish(self):
+            try:
+                super().finish()
+            finally:
+                self._disarm()
+                self._release_anon()
+
+        def _release_anon(self):
+            if getattr(self, "_holds_anon", False):
+                self._holds_anon = False
+                self.server.release_anon()
+
+        def handle_one_request(self):
+            # The read timeout is per read; this is for the whole request, however it trickles in.
+            self._arm(HEADER_DEADLINE if (self._holds_anon or self._signed) else RESERVE_HEADER_DEADLINE)
+            try:
+                super().handle_one_request()
+            finally:
+                self._disarm()
+
+        def _arm(self, seconds: float) -> None:
+            self._disarm()
+            t = threading.Timer(seconds, self._cut)
+            t.daemon = True
+            t.start()
+            self._timer = t
+
+        def _disarm(self) -> None:
+            t, self._timer = getattr(self, "_timer", None), None
+            if t is not None:
+                t.cancel()
+
+        def _cut(self) -> None:
+            self.close_connection = True
+            try:
+                self.connection.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+        def _gate(self, nonce: Optional[str]) -> bool:
+            """A signed-in request frees its visitor slot; on a reserved slot, a request without a
+            session is turned away at once."""
+            if nonce:
+                self._signed = True
+                self._release_anon()
+                return True
+            if self._holds_anon:
+                return True
+            if self._signed:
+                # a kept-alive connection that was signed in now asks without a session (a link
+                # opened from another site sends no strict cookie): it needs a visitor slot again
+                self._signed = False
+                self._holds_anon = self.server.anon_slot()
+                if self._holds_anon:
+                    return True
+            return self._refuse(503, "busy, try again in a moment")
 
         # ---- framing: refuse anything a proxy and this server could read differently
         def _frame_ok(self, method: str) -> bool:
@@ -641,17 +783,24 @@ def make_handler(base, live, port: int, public_host: Optional[str]):
         def do_GET(self):
             if not self._frame_ok("GET"):
                 return
+            self._disarm()   # a GET has no body: the whole request is in
             if not self._host_ok():
                 return self._refuse(403, "forbidden")
-            path = urllib.parse.urlparse(self.path).path
-            if self._session() is None:
+            u = urllib.parse.urlparse(self.path)
+            path = u.path
+            nonce = self._session()
+            if not self._gate(nonce):
+                return
+            if nonce is None:
                 if path == "/":
-                    if (self.headers.get("Sec-Fetch-Site") or "") == "cross-site":
+                    again = "r" in urllib.parse.parse_qs(u.query, keep_blank_values=True)
+                    if (self.headers.get("Sec-Fetch-Site") or "") == "cross-site" and not again:
                         # Opened from a link in another site or app: a strict cookie is not
                         # sent on that first visit. Reload once from this page itself, which
                         # does send it, so a signed-in browser is not asked for a new code.
+                        # Once only: the reload asks for /?r=1, which always shows the code page.
                         self._csp_sent = True
-                        return self._send(200, b'<!DOCTYPE html><meta http-equiv="refresh" content="0">',
+                        return self._send(200, b'<!DOCTYPE html><meta http-equiv="refresh" content="0;url=/?r=1">',
                                           "text/html; charset=utf-8",
                                           [("Content-Security-Policy", LOGIN_CSP)])
                     return self._login_page(200)
@@ -666,7 +815,28 @@ def make_handler(base, live, port: int, public_host: Optional[str]):
                         cls._snap[:] = [time.time(), self.live.snapshot()]
                     snap = cls._snap[1]
                 return self._json(200, {**snap, "remote": self._remote_info()})
+            if path == "/api/connections/setup":
+                return self._setup(urllib.parse.parse_qs(u.query).get("name", [""])[0])
             return super().do_GET()
+
+        def _setup(self, name: str):
+            """The Finish setup card, at most once per 30 seconds per connection: each read asks
+            the venue for a balance, and a view session must not be able to spend its rate limit."""
+            from . import dashboard as d
+            now = time.time()
+            with _setup_lock:
+                hit = SETUP_CACHE.get(name)
+            if hit and now - hit[0] < SETUP_CACHE_SECONDS:
+                return self._json(hit[1], hit[2])
+            try:
+                code, obj = 200, d.finish_setup(self.live.trader, name, self.live.cfg)
+            except Exception as e:  # noqa: BLE001
+                code, obj = 400, {"error": d.secrets.redact(str(e), d._stored_values(name))}
+            with _setup_lock:
+                if len(SETUP_CACHE) >= 32:
+                    SETUP_CACHE.clear()
+                SETUP_CACHE[name] = (now, code, obj)
+            return self._json(code, obj)
 
         # ---- POST
         def do_POST(self):
@@ -676,8 +846,13 @@ def make_handler(base, live, port: int, public_host: Optional[str]):
                 return self._refuse(403, "forbidden")
             path = urllib.parse.urlparse(self.path).path
             nonce = self._session()
+            if not self._gate(nonce):
+                return
+            if nonce:
+                self._arm(SIGNED_BODY_DEADLINE)
             if not self._read_body(BODY_MAX if nonce else LOGIN_BODY_MAX):
                 return
+            self._disarm()
             if path == "/login":
                 return self._login()
             if nonce is None:
@@ -700,6 +875,8 @@ def make_handler(base, live, port: int, public_host: Optional[str]):
             type(self)._snap[:] = [0.0, None]
             super().do_POST()
             type(self)._snap[:] = [0.0, None]
+            with _setup_lock:
+                SETUP_CACHE.clear()   # something changed: the next setup read is fresh
 
         def _login(self):
             # One code check at a time, for everyone: parallel guesses cannot slip past the count.
@@ -750,7 +927,16 @@ class RemoteServer(ThreadingHTTPServer):
 
     def __init__(self, addr, handler):
         self._slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
+        # visitors without a session may hold only part of the slots; the rest stay free for
+        # signed-in browsers, and a reserved slot is let go at once unless its request is signed in
+        self._anon = threading.BoundedSemaphore(max(1, MAX_CONNECTIONS - RESERVED_FOR_SESSIONS))
         super().__init__(addr, handler)
+
+    def anon_slot(self) -> bool:
+        return self._anon.acquire(blocking=False)
+
+    def release_anon(self) -> None:
+        self._anon.release()
 
     def process_request(self, request, client_address):
         if not self._slots.acquire(blocking=False):
@@ -871,6 +1057,9 @@ class Runner:
         self.want_tunnel = tunnel and not public_host
         self.tunnel_wait = 25.0   # seconds to wait for each cloudflared attempt to connect
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self._stopping = False
+        with _setup_lock:
+            SETUP_CACHE.clear()
 
     def start(self) -> Dict:
         self.thread.start()
@@ -901,14 +1090,28 @@ class Runner:
         s = settings()
         out.update({"link": link, "access": s["access"], "allow_keys": s["allow_keys"], "says": says(s),
                     "get_code": "opentradingagents access-code"})
-        write_status(listener=self.listener, link=link, started_at=int(time.time()))
+        proc = self.tunnel.proc if (self.tunnel and out.get("tunnel") == "cloudflared") else None
+        write_status(listener=self.listener, link=link, started_at=int(time.time()),
+                     tunnel=out["tunnel"], tunnel_pid=proc.pid if proc else None,
+                     tunnel_running=True if proc else None)
+        if proc is not None:
+            threading.Thread(target=self._watch_tunnel, args=(proc,), daemon=True).start()
         return out
 
+    def _watch_tunnel(self, proc) -> None:
+        """This process holds the tunnel, so it notices the exit itself and says so in the status
+        file. It is not started again on its own: a new tunnel is a new link to hand over."""
+        proc.wait()
+        if not self._stopping:
+            update_status(tunnel_running=False, link=None)
+
     def stop(self) -> None:
+        self._stopping = True
         if self.tunnel:
             self.tunnel.stop()
         try:
-            self.server.shutdown()
+            if self.thread.is_alive():
+                self.server.shutdown()
             self.server.server_close()
         except Exception:  # noqa: BLE001 - stopping must never raise on the way out
             pass

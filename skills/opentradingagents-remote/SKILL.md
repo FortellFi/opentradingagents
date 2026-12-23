@@ -45,12 +45,13 @@ Ask the first, wait for the answer, then ask the second only if the answer was f
 **Question 1: what may the remote link do?**
 
 > **View and stop (recommended).** Anyone with the link and a current code can see your
-> strategies, positions, balances and history, and can press Stop all trading. They cannot
-> place or approve orders, change limits, resume trading, or touch keys.
+> strategies, positions, balances and history, and can press Stop all trading. Stop all
+> trading closes every open position at once and skips orders waiting for your approval. They
+> cannot place or approve orders, change limits, resume trading, or touch keys.
 >
 > **Full control.** Anyone with the link and a current code can do everything the dashboard
-> can: place and approve orders, send a strategy to real money, change limits, and resume
-> trading after a stop. The code changes every 10 minutes and 5 wrong tries pause code entry
+> can: place and approve orders, send a strategy to real money, change limits, resume trading
+> after a stop, and press Stop all trading, which closes every open position at once. The code changes every 10 minutes and 5 wrong tries pause code entry
 > for 15 minutes, but a browser that signed in stays signed in for 12 hours: anyone who uses
 > that phone or laptop in that time has the same control. All of it travels through the
 > tunnel company's servers.
@@ -83,10 +84,16 @@ nohup $CLI dashboard --remote > ~/ota-dashboard.log 2>&1 &
 echo $!
 ```
 
-With your own tunnel or private network instead of cloudflared, point it at
-`http://127.0.0.1:8766` and add `--public-host <the host name it gives you>`.
+With your own tunnel or private network instead of cloudflared, it must give an HTTPS address
+and forward it to `http://127.0.0.1:8766`, then add `--public-host <the host name it gives
+you>`. Plain http or the computer's network IP will not work: the sign-in cookie is sent only
+over HTTPS, and the listener answers only on this computer. With Tailscale,
+`tailscale serve --bg 8766` does this once HTTPS certificates are on for the tailnet (check
+Tailscale's own serve docs for the current syntax); `tailscale serve reset` turns it off.
 
-The first line of the log is JSON. `remote.link` is the public link; `remote.says` is what
+Wait for the first line of the log before you go on. With cloudflared it can take up to about
+a minute, because a tunnel that does not connect is tried a second time another way. The local
+dashboard answers all that time. The first line of the log is JSON. `remote.link` is the public link; `remote.says` is what
 the link may do; `remote.note` explains any problem in one sentence. The log never holds
 the code.
 
@@ -102,7 +109,9 @@ curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8766/api/state   # 401
 
 ## Step 5: check it from outside, through the link
 
-Use the public link (`LINK` below means it written out):
+Use the public link (`LINK` below means it written out). A brand new quick-tunnel link can
+take a few seconds before it opens: if the first try cannot find it, wait 10 seconds and try
+again before you call it broken.
 
 1. `curl -s LINK/ | grep -c "Enter your access code"` gives 1: only the code page shows.
 2. `curl -s -o /dev/null -w "%{http_code}\n" LINK/api/state` gives 401.
@@ -132,8 +141,10 @@ quick-tunnel link changes each time the tunnel starts again.
 
 - **A new code:** `$CLI access-code`. If it shows `code_entry_paused_until`, too many wrong
   codes were tried: wait until then. Anyone already signed in keeps working.
-- **Is it still running?** `$CLI remote` says `running` and the current `link`. Check the
-  processes too: `pgrep -fl "opentradingagents dashboard"` and `pgrep -fl cloudflared`.
+- **Is it still running?** `$CLI remote` says `running` (true only when the remote listener
+  itself answers) and the current `link`. `tunnel_running` false means the tunnel stopped while
+  the dashboard kept going: the old link is dead, and `note` says to start again. It is never
+  started again on its own, because a new tunnel is a new link to hand over.
 - **After a restart, or when the link stops working:** run `$CLI remote`. If it is not
   running, start it again (step 3), check it again (steps 4 and 5) and send the new link: a
   quick-tunnel link changes on every start. The settings and the sign-in pause are kept.

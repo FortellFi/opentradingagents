@@ -119,7 +119,7 @@ export function paintClock(){
 }
 
 const REMOTE_TIP = {
-  view: "You are on the remote link.\nYou can: see everything, and press Stop all trading.\nEverything else: on the computer that runs the dashboard.",
+  view: "You are on the remote link.\nYou can: see everything, and press Stop all trading, which closes every open position at once.\nEverything else: on the computer that runs the dashboard.",
   full: "You are on the remote link.\nYou can: everything except entering exchange keys.\nUpdates: every few seconds.",
   keys: "You are on the remote link.\nYou can: everything, keys included.\nKeys typed here pass through the tunnel company's servers.",
 };

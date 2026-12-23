@@ -730,3 +730,238 @@ def test_remote_pages_poll_with_a_steady_status_and_say_their_mode():
     assert "<b>Your keys stay on this computer.</b>" in trading
     for text in remote.SAYS.values():
         assert "\u2014" not in text
+
+
+# ------------------------------------------------------------------ review fixes
+
+def _free_port():
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    p = s.getsockname()[1]
+    s.close()
+    return p
+
+
+def test_status_is_running_only_when_the_listener_answers():
+    """A process ID alone is not proof: after a restart a low PID is reused. Here the PID is
+    alive (this test's own) but nothing listens, and then something else listens."""
+    port = _free_port()
+    remote.write_status(listener=f"http://127.0.0.1:{port}", link="https://old.example.test",
+                        started_at=1, tunnel="cloudflared", tunnel_running=True)
+    st = remote.status()
+    assert st["running"] is False and st["link"] is None
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    import threading
+
+    class Other(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+        def log_message(self, *a):
+            pass
+
+    srv = ThreadingHTTPServer(("127.0.0.1", port), Other)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        assert remote.status()["running"] is False    # it answers, but not as the remote listener
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_status_is_running_with_a_real_listener(runner):
+    st = remote.status()
+    assert st["running"] is True and st["link"] == f"https://{PUBLIC}"
+    assert st["tunnel_running"] is None            # the user's own tunnel: not ours to watch
+
+
+def test_a_dead_tunnel_is_noticed_and_reported(fake_cloudflared):
+    live = dash.Live(state.load_config())
+    r = remote.Runner(live, dash._Handler, 0, tunnel=True)
+    r.tunnel_wait = 2.0
+    r.start()
+    try:
+        st = remote.status()
+        assert st["running"] and st["tunnel_running"] is True and st["link"]
+        saved = json.loads((state.home() / "remote" / "status.json").read_text())
+        assert saved["tunnel_pid"] == r.tunnel.proc.pid
+        r.tunnel.proc.terminate()                  # the tunnel dies, the dashboard lives
+        deadline = time.time() + 5
+        while time.time() < deadline and remote.status()["tunnel_running"] is not False:
+            time.sleep(0.1)
+        st = remote.status()
+        assert st["running"] is True and st["tunnel_running"] is False and st["link"] is None
+        assert "start" in st["note"] and st["note"].count(". ") == 0
+    finally:
+        r.stop()
+
+
+def test_the_cross_site_reload_happens_once_and_never_loops(runner):
+    p = runner.port
+    first = call(p, "GET", "/", headers={"Sec-Fetch-Site": "cross-site"})
+    assert first.status == 200 and b"url=/?r=1" in first.body
+    again = call(p, "GET", "/?r=1", headers={"Sec-Fetch-Site": "cross-site"})
+    assert again.status == 200 and b"Enter your access code" in again.body
+
+
+def test_ending_every_session_survives_a_racing_login_write():
+    """A login in the dashboard process can write sessions.json from a copy it read just before
+    the CLI emptied it. The old cookies must stay dead whatever the file says."""
+    old = remote.new_session()
+    nonce = old.split(".")[2]
+    stale = json.loads((state.home() / "remote" / "sessions.json").read_text())
+    assert remote.session_nonce(old) == nonce
+    remote.end_all_sessions()
+    (state.home() / "remote" / "sessions.json").write_text(json.dumps(stale))   # the racing write
+    assert remote.session_nonce(old) is None
+    fresh = remote.new_session()
+    assert remote.session_nonce(fresh)
+
+
+def test_the_view_risk_note_says_stop_closes_every_position():
+    root = dash.HTML.parents[1]
+    skill = (root / "skills" / "opentradingagents-remote" / "SKILL.md").read_text()
+    install = (root / "INSTALL.md").read_text()
+    feed = (dash.STATIC / "feed.js").read_text()
+    for text in (skill, install, remote.CONFIRM_FULL, feed):
+        assert "closes every open position" in text
+
+
+def test_the_local_page_answers_while_the_tunnel_is_still_trying(monkeypatch):
+    import threading
+    started, release = threading.Event(), threading.Event()
+    servers = []
+
+    class Recording(dash.ThreadingHTTPServer):
+        def __init__(self, *a, **k):
+            super().__init__(*a, **k)
+            servers.append(self)
+
+    def slow_start(self):
+        started.set()
+        release.wait(10)
+        return {"listener": self.listener, "link": None}
+
+    monkeypatch.setattr(dash, "ThreadingHTTPServer", Recording)
+    monkeypatch.setattr(dash.Live, "start", lambda self: None)
+    monkeypatch.setattr(remote.Runner, "start", slow_start)
+    port, rport = _free_port(), _free_port()
+    t = threading.Thread(target=dash.serve, args=(state.load_config(), "127.0.0.1", port, False,
+                                                  {"port": rport, "tunnel": True}), daemon=True)
+    t.start()
+    try:
+        assert started.wait(10)
+        r = call(port, "GET", "/api/profile")
+        assert r.status == 200, "the local dashboard must answer while the tunnel is tried"
+    finally:
+        release.set()
+        time.sleep(0.2)
+        for s in servers:
+            s.shutdown()
+        t.join(10)
+
+
+def test_a_private_network_must_forward_https():
+    root = dash.HTML.parents[1]
+    for text in ((root / "INSTALL.md").read_text(),
+                 (root / "skills" / "opentradingagents-remote" / "SKILL.md").read_text()):
+        assert "tailscale serve --bg 8766" in text and "plain http" in text.lower()
+
+
+def test_the_setup_read_is_cached_on_the_remote_listener(signed_in, monkeypatch):
+    calls = []
+    monkeypatch.setattr(dash, "finish_setup", lambda T, name, cfg: calls.append(name) or {"connection": name})
+    for _ in range(3):
+        assert signed_in.get("/api/connections/setup?name=c1").json() == {"connection": "c1"}
+    assert calls == ["c1"]
+    signed_in.get("/api/connections/setup?name=c2")
+    assert calls == ["c1", "c2"]
+    assert signed_in.post("/api/kill", {"on": True}).status == 200      # a POST that went through
+    signed_in.get("/api/connections/setup?name=c1")
+    assert calls == ["c1", "c2", "c1"]
+    cache = signed_in_cache(signed_in)
+    for k in list(cache):
+        cache[k] = (cache[k][0] - remote.SETUP_CACHE_SECONDS - 1,) + tuple(cache[k][1:])
+    signed_in.get("/api/connections/setup?name=c1")
+    assert calls == ["c1", "c2", "c1", "c1"]
+
+
+def signed_in_cache(session):
+    return remote.SETUP_CACHE
+
+
+def test_connections_add_refuses_code_adapters_at_every_level(signed_in):
+    for lvl in ("view", "full", "keys"):
+        set_level(lvl)
+        for kind in ("local", "fake", "LOCAL", " local "):
+            r = signed_in.post("/api/connections/add", {"name": "x", "kind": kind, "adapter": "mine"})
+            assert refused(r), (lvl, kind)
+            assert "computer that runs the dashboard" in r.json()["error"]
+
+
+def _slow(port, n):
+    socks = []
+    for _ in range(n):
+        s = socket.create_connection(("127.0.0.1", port))
+        s.sendall(b"GET / HTTP/1.1\r\n")
+        socks.append(s)
+    return socks
+
+
+def test_a_slow_sender_is_cut_off_at_an_absolute_deadline(runner, monkeypatch):
+    monkeypatch.setattr(remote, "HEADER_DEADLINE", 1.5)
+    s = socket.create_connection(("127.0.0.1", runner.port), timeout=10)
+    t = time.time()
+    try:
+        s.sendall(b"GET / HTTP/1.1\r\n")
+        closed = False
+        while time.time() - t < 6:
+            try:
+                s.sendall(b"X-a: b\r\n")      # one header line at a time, each within the read timeout
+            except OSError:
+                closed = True
+                break
+            time.sleep(0.3)
+        assert closed and time.time() - t < 4
+    finally:
+        s.close()
+
+
+def test_slow_visitors_never_block_a_signed_in_stop(monkeypatch):
+    monkeypatch.setattr(remote, "MAX_CONNECTIONS", 6)
+    monkeypatch.setattr(remote, "RESERVED_FOR_SESSIONS", 3)
+    monkeypatch.setattr(remote, "RESERVE_HEADER_DEADLINE", 1.0)
+    live = dash.Live(state.load_config())
+    r = remote.Runner(live, dash._Handler, 0, tunnel=False)
+    r.start()
+    held = []
+    try:
+        cookie = cookie_of(login(r.port))
+        held = _slow(r.port, 6)                     # every slot, by visitors who never finish
+        time.sleep(1.5)                             # the reserve deadline passes for the late ones
+        res = Session(r.port, cookie).post("/api/kill", {"on": True})
+        assert res.status == 200, res.status
+    finally:
+        for s in held:
+            s.close()
+        r.stop()
+
+
+def test_a_kept_alive_signed_in_connection_can_still_ask_without_a_session(signed_in):
+    """A browser reuses its connection for a link opened from another site, which carries no
+    strict cookie. That request is a visitor's, not a refusal."""
+    c = http.client.HTTPConnection("127.0.0.1", signed_in.port, timeout=10)
+    h = {"Host": f"127.0.0.1:{signed_in.port}"}
+    try:
+        c.request("GET", "/api/state", headers={**h, "Cookie": f"{remote.COOKIE}={signed_in.cookie}"})
+        r = c.getresponse()
+        r.read()
+        assert r.status == 200
+        c.request("GET", "/", headers={**h, "Sec-Fetch-Site": "cross-site"})
+        r = c.getresponse()
+        assert r.status == 200 and b"url=/?r=1" in r.read()
+    finally:
+        c.close()
