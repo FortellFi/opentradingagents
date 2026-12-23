@@ -259,6 +259,9 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   Order of precedence: `OPENTRADINGAGENTS_AGENT`, then a confirmed host marker (`CLAUDECODE=1`),
   then the saved name, then `cli`. The name is only a label and grants no right; reserved words
   such as `dashboard` are refused. GrokBot is now a supported agent in the dashboard's Agents page.
+- The Actions list shows each agent's own mark in a clearer badge, and a question mark when no
+  agent was recorded. A stopped deployment reads "Stopped" and a discarded one "Removed", where
+  they read "Live" and "Paper" before.
 - The Agents page's "Connect an agent" window now lets you pick your agent at the top (Claude
   Code, Codex, Cursor, Gemini CLI, GitHub Copilot, Windsurf, GrokBot, or any other) and shows
   that agent's own true steps in place, matching `INSTALL.md`: clone and open it (or, for Claude

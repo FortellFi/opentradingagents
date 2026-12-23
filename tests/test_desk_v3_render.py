@@ -1646,3 +1646,28 @@ def test_card_says_passed_earlier_when_the_latest_run_failed(tmp_path):
     assert "Passed earlier" in html                       # the card pill, not a clean Passed
     assert 'rpill yes">Passed<' not in html               # no clean "Passed" pill on the card
     assert "Latest run failed" in html and "20k bars" in html
+
+
+def test_each_action_shows_its_own_agents_mark_and_the_right_word(page, d, tmp_path):
+    """The small badge is the acting agent's mark; a row nobody was recorded for gets the question
+    mark, not an agent's. Stopping and removing are named as such, never "Live" and "Paper"."""
+    src = (STATIC / "desk-v3.js").read_text()
+    pg = json.loads(json.dumps(page))
+    rows = [("claude-code", "live", "Claude Code", "Live"), ("codex", "paper", "Codex", "Paper"),
+            ("grokbot", "stopped", "GrokBot", "Stopped"), ("gemini-cli", "discarded", "Gemini CLI", "Removed"),
+            ("my-own-bot", "paper", "Other agent", "Paper"), ("cli", "paper", "Command line", "Paper"),
+            (None, "paper", "Not recorded", "Paper")]
+    pg["trading"]["journal"] = [
+        {"at": NOW - i, "event": "deployment", "event_kind": kind, "strategy": f"s{i}", "symbol": "BTCUSDT",
+         **({"source": who} if who else {})} for i, (who, kind, _, _) in enumerate(rows)]
+    html = render(pg, d, tmp_path)["claudepage"].split('<div class="ap-timeline">')[1]
+    items = html.split('data-claudeact="')[1:]
+    assert len(items) == len(rows)
+    logos = set()
+    for item, (_, _, name, word) in zip(items, rows):
+        badge = item.split('class="cp-agent"')[1].split("</span>")[0]
+        assert f'title="{name}"' in badge, name
+        assert f'<b class="cp-verb">{word}</b>' in item, name
+        logos.add(badge.split("<svg")[1])
+    assert len(logos) == len(rows)                       # no two of them look the same
+    assert "const LOGO_NONE" in src
