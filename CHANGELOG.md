@@ -112,6 +112,10 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 ### Changed
 - `backtest --symbols` on a single-market strategy used to be ignored silently; it now runs
   a pooled test. Strategies that rank markets against each other keep their `--symbols`.
+- The first-run screen no longer covers the stop button. "Stop all trading" shows on it
+  whenever an exchange is connected, its confirm dialog and any failed-close message appear
+  above it, and it does not open by itself for someone who already has a connection or an
+  open position.
 - Paper, live and `signal` refuse a strategy that ranks markets against each other with a
   plain sentence, instead of failing with a confusing error.
 - `opentradingagents limits --set` can now only hold a hard limit the same or make it
