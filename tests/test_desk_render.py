@@ -9,6 +9,7 @@ So this feeds the step renderers the shapes the API actually serves -- computed 
 calling the same functions the endpoints call -- and fails if one of them throws or stops
 saying what it is for.
 """
+import copy
 import json
 import re
 import shutil
@@ -843,18 +844,56 @@ def test_a_run_made_before_trades_were_kept_says_so(payloads, details, tmp_path)
     assert "trade list was not kept" in bt
 
 
-def test_the_paper_detail_reads_paper_against_the_backtest(payloads, details, tmp_path):
-    """The comparison is the only reason paper runs at all, so it is the centre of the page
-    rather than a footnote."""
-    p = render(**payloads, **details, tmp_path=tmp_path)["paper_detail"]
+def paper_set(details, payloads, **over):
+    """A deep copy of the detail fixtures with the paper track overridden, so one state's
+    test cannot leak into another's."""
+    d = copy.deepcopy(details)
+    d["paper_detail"]["data"].update(over)
+    return d, copy.deepcopy(payloads)
+
+
+def test_the_paper_detail_reads_like_the_backtest_page(payloads, details, tmp_path):
+    """The paper page is the backtest page's twin now: the same header banner, chip row, six
+    tiles, and the two-column comparison, so the two read as one system."""
+    d, pl = paper_set(details, payloads, fee_bps=4, slippage_bps=2,
+                      costs={"venue": "binanceusdm", "fee_bps": 4, "slippage_bps": 2,
+                             "from": {"fee_bps": "binanceusdm, taker", "slippage_bps": "binanceusdm, typical"},
+                             "assumed": False, "says": "binanceusdm taker fee and typical slippage."},
+                      data_source="binance")
+    d["paper_detail"]["data"]["metrics"] = {**d["paper_detail"]["data"]["metrics"],
+                                            "final_equity": 10640.0, "win_rate": 0.57,
+                                            "profit_factor": 1.3, "avg_r": 0.4}
+    p = render(**pl, **d, tmp_path=tmp_path)["paper_detail"]
     assert not p.startswith("THREW:"), p
-    assert ">Desk<" in p                                  # the way back to the Desk
-    assert "Paper against the backtest" in p
-    assert "Is it behaving like the backtest?" in p          # the paper-v2 headline card
+    assert ">Desk<" in p                                     # the way back to the Desk
+    # 1 · the shared header banner with the one answer, and the strategy link + market
+    assert 'class="btv-head"' in p and 'class="btv-verdict' in p
+    assert 'class="stratlink"' in p and 'class="btv-sym">BTC · 1h' in p
+    # 2 · the chip row, honesty first
+    assert 'class="btv-chips"' in p and "Costs on" in p
+    assert "fee 4 bps · slippage 2 bps" in p and "on paper since" in p
+    # 3 · the same six tiles, each against the backtest's own number
+    assert 'class="btv-tiles"' in p
+    for label in ("Return", "Max drawdown", "Steadiness (Sharpe)", "Profit factor", "Trades", "Win rate"):
+        assert f">{label}</div>" in p, label
+    assert "on $10,000, now" in p                            # Return shows equity, not a $ vs backtest
+    # 4 · what it holds now, and the readiness checklist (no button of its own here)
     assert "Holding right now" in p and "Last closed trade" in p
-    assert "Ready to trade?" in p                            # the ready-to-trade checklist
-    assert "Where it came from" in p                     # and the run it is a forward test of
-    assert "Simulated fills" in p and "<table>" in p     # the fills list, costs applied
+    assert "Ready to trade?" in p and "Run long enough" in p and "Making money on paper" in p
+    # 5 · equity curve, backtest-page style
+    assert "Equity curve" in p and 'class="chartwrap"' in p
+    # 6 · the two-column comparison, in the Tuned-vs-untuned style
+    assert "Paper vs backtest" in p
+    assert "dcard btv-split" in p
+    assert "Trades a week" in p
+    # 7 · the fills table, in the backtest trade-table style, costs said once
+    assert "Every paper trade" in p and 'class="btv-trades"' in p
+    assert "each fill is charged 4 bps fee + 2 bps slippage a side" in p
+    assert p.count("slippage a side") == 1                   # the costs are said once, not per row
+    # 8 · the slim row naming the backtest it is the forward test of
+    assert "Forward test of" in p and "try #2" in p and "See the backtest" in p
+    # exactly one Go live button on the whole page
+    assert p.count("data-golive=") == 1
 
 
 def test_the_paper_detail_waits_rather_than_inventing_numbers(payloads, details, tmp_path):
@@ -865,10 +904,13 @@ def test_the_paper_detail_waits_rather_than_inventing_numbers(payloads, details,
     d["bars"], d["bars_need"], d["timeframe"] = 11, 50, "4h"
     d["says"] = "Started yesterday. Too early to say anything yet."
     p = render(**payloads, **details, tmp_path=tmp_path)["paper_detail"]
+    assert not p.startswith("THREW:"), p
+    assert "Too early to say" in p                        # the one answer in the banner
     assert "Too early to say anything yet." in p
     assert "11 / 50 candles" in p
     assert "about 7 more days" in p                      # 39 candles x 4 hours
     assert "Nothing to compare yet" in p
+    assert p.count("data-golive=") == 1                  # still exactly one Go live button
 
 
 def test_a_paper_track_longer_than_the_price_history_says_where_it_starts(payloads, details, tmp_path):
@@ -878,6 +920,109 @@ def test_a_paper_track_longer_than_the_price_history_says_where_it_starts(payloa
     p = render(**payloads, **details, tmp_path=tmp_path)["paper_detail"]
     assert "part of the run" in p
     assert "no price history on hand" in p
+
+
+def test_paper_ready_shows_one_enabled_go_live_in_the_banner(payloads, details, tmp_path):
+    """Ready means a single, enabled Go live button -- in the banner, nowhere else."""
+    d, pl = paper_set(details, payloads,
+                      readiness={"ready": True, "says": "Ready for real money.", "days": 60,
+                                 "days_need": 30, "trades": 60, "trades_need": 43, "profit_need": 0})
+    p = render(**pl, **d, tmp_path=tmp_path)["paper_detail"]
+    assert "Ready for real money" in p
+    assert p.count("data-golive=") == 1
+    assert 'data-golive="a-real-one|BTCUSDT"' in p
+    assert "disabled>Go live" not in p                       # the one button is enabled
+
+
+def test_paper_already_live_keeps_the_control_and_drops_the_button(payloads, details, tmp_path):
+    """When it is already live the page says so and offers no Go live button at all."""
+    d, pl = paper_set(details, payloads, also_live_on=["demo"])
+    p = render(**pl, **d, tmp_path=tmp_path)["paper_detail"]
+    assert "Live on demo" in p and "Live · paper continues" in p
+    assert "Paper keeps running here as the control." in p
+    assert p.count("data-golive=") == 0                      # no Go live button when already live
+
+
+def test_paper_losing_reads_behind_the_backtest(payloads, details, tmp_path):
+    """A paper run in the red leads with the honest headline, not the readiness gate."""
+    d, pl = paper_set(details, payloads)
+    d["paper_detail"]["data"]["metrics"] = {**d["paper_detail"]["data"]["metrics"], "return_pct": -8.2}
+    p = render(**pl, **d, tmp_path=tmp_path)["paper_detail"]
+    assert "Behind the backtest" in p
+    assert 'class="btv-verdict bad"' in p
+
+
+def test_paper_drifting_reads_from_the_win_rate_gap(payloads, details, tmp_path):
+    """A wide win-rate gap with a positive return is drift, not failure."""
+    d, pl = paper_set(details, payloads)
+    d["paper_detail"]["data"]["metrics"] = {**d["paper_detail"]["data"]["metrics"],
+                                            "return_pct": 2.0, "win_rate": 0.30}
+    pl["runs"]["runs"][-1]["metrics"]["win_rate"] = 0.60
+    p = render(**pl, **d, tmp_path=tmp_path)["paper_detail"]
+    assert "Drifting from the backtest" in p
+    assert 'class="btv-verdict warn"' in p
+
+
+def test_paper_with_no_costs_charged_warns_everywhere_it_matters(payloads, details, tmp_path):
+    """A costless forward test is the best case, not the likely one: the chip warns and the
+    fills row says so."""
+    d, pl = paper_set(details, payloads, fee_bps=0, slippage_bps=0, costs={})
+    p = render(**pl, **d, tmp_path=tmp_path)["paper_detail"]
+    assert "no costs charged" in p
+    assert "no costs charged on this run" in p
+
+
+def test_paper_with_no_backtest_says_so_without_inventing_one(payloads, details, tmp_path):
+    """No saved run means the comparison, the tiles and the slim row all say there is nothing
+    to compare, rather than borrowing another run's numbers."""
+    d, pl = paper_set(details, payloads)
+    pl["runs"]["runs"] = []                                  # the Desk has no runs for this strategy
+    p = render(**pl, **d, tmp_path=tmp_path)["paper_detail"]
+    assert "No backtest on record for this strategy" in p    # the slim row
+    assert "No backtest on record to compare with." in p     # the comparison card
+    assert "no backtest" in p                                # a tile sub-line
+
+
+def test_paper_against_a_backtest_on_another_market_names_it(payloads, details, tmp_path):
+    """When the only saved run is on a different market, the comparison says which, and does
+    not pretend it is like for like."""
+    d, pl = paper_set(details, payloads)
+    for r in pl["runs"]["runs"]:
+        r["symbols"] = ["ETHUSDT"]
+    p = render(**pl, **d, tmp_path=tmp_path)["paper_detail"]
+    assert "No backtest on" in p and "ETHUSDT" in p
+    assert "like-for-like" in p
+
+
+def test_paper_with_no_closed_trades_shows_an_empty_fills_table(payloads, details, tmp_path):
+    d, pl = paper_set(details, payloads, closed=[])
+    p = render(**pl, **d, tmp_path=tmp_path)["paper_detail"]
+    assert "No trade has opened and closed yet." in p
+    assert "Every paper trade" in p
+
+
+def test_paper_errored_track_says_it_plainly(payloads, details, tmp_path):
+    """A track the server could not build is a one-line message, not a crash or a blank."""
+    d = copy.deepcopy(details)
+    d["paper_detail"]["data"] = {"strategy": "a-real-one", "symbol": "BTCUSDT",
+                                 "error": "price source is unreachable"}
+    p = render(**payloads, **d, tmp_path=tmp_path)["paper_detail"]
+    assert not p.startswith("THREW:"), p
+    assert "Could not read this paper track" in p and "price source is unreachable" in p
+
+
+def test_paper_detail_never_prints_a_number_three_times(payloads, details, tmp_path):
+    """The old page showed profit and win rate three times each. The redesign shows each paper
+    headline once in the tiles; the comparison column is the one allowed echo."""
+    d, pl = paper_set(details, payloads, fee_bps=4, slippage_bps=2)
+    d["paper_detail"]["data"]["metrics"] = {**d["paper_detail"]["data"]["metrics"],
+                                            "win_rate": 0.57, "profit_factor": 1.3,
+                                            "avg_r": 0.4, "final_equity": 10640.0}
+    p = render(**pl, **d, tmp_path=tmp_path)["paper_detail"]
+    # win rate 57.0% appears in its tile and once more in the comparison column: at most twice
+    assert p.count("57.0%") <= 2
+    # the paper return headline (6.4%) shows once; the backtest return is not echoed as a $ line
+    assert p.count(">6.4%<") <= 2
 
 
 # ------------------------------------------------- a strategy that is not ready asks first
@@ -1172,3 +1317,5 @@ def test_loosening_either_money_answer_asks_first_and_tightening_does_not(tmp_pa
         assert save_money(tmp_path, {key: 5}, key, "4") == [["saved", key, "4"]], key
         # a first choice has nothing to loosen
         assert save_money(tmp_path, {key: None}, key, "10") == [["saved", key, "10"]], key
+
+

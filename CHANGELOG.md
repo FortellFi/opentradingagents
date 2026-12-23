@@ -11,6 +11,13 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 ## [Unreleased]
 
 ### Changed
+- The paper detail page now reads as the twin of the backtest detail page: one header banner with
+  the single answer to "how is it doing?" (ready, not ready yet with the plain reason, drifting,
+  behind the backtest, or too early) and the single Go live button, a chip row, the same six tiles
+  (each paper number against the backtest's), one card for what it holds now beside the readiness
+  checklist, the equity curve, a two-column "Paper vs backtest" in the Tuned-vs-untuned style, the
+  fills in the backtest trade-table style, and a slim row naming the backtest it is the forward
+  test of. No number is shown three times any more, and there is only one Go live button.
 - Backtests, the strategy card and paper charge the costs of the venue you trade on, not of the
   source the prices come from. Pick the venue once: the one a strategy is set to trade on, else
   `execution.venue` in the config, else your only connected venue, else the one picked during
