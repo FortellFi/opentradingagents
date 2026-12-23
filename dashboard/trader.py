@@ -12,6 +12,7 @@ approvals.json, trades.jsonl (append-only journal), kill.json, day_equity.json.
 """
 import json
 import math
+import os
 import threading
 import time
 from typing import Callable, Dict, List, Optional, Tuple
@@ -140,17 +141,56 @@ def missed_exit(pos: Dict, strategy: str, symbol: str, timeframe: str, candle_ts
 
 
 def _journal(event: str, **fields) -> Dict:
+    """Append one entry. One write call on a file opened for appending, so entries from two
+    processes never interleave; and if the last entry was cut off (a crash mid-write), a new
+    line is started first, so the next entry is never glued onto the torn one."""
     entry = {"at": int(time.time()), "event": event, **fields}
-    with open(state.home() / JOURNAL, "a") as f:
-        f.write(json.dumps(entry, sort_keys=True, default=str) + "\n")
+    data = (json.dumps(entry, sort_keys=True, default=str) + "\n").encode()
+    fd = os.open(str(state.home() / JOURNAL), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+    try:
+        end = os.lseek(fd, 0, os.SEEK_END)
+        if end:
+            with open(state.home() / JOURNAL, "rb") as f:
+                f.seek(end - 1)
+                if f.read(1) != b"\n":
+                    data = b"\n" + data
+        os.write(fd, data)
+    finally:
+        os.close(fd)
     return entry
 
 
-def journal(limit: int = 100) -> List[Dict]:
+def _journal_rows() -> Tuple[List[Dict], List[Optional[int]]]:
+    """Every readable entry, oldest first, and for each line that cannot be read (cut off by a
+    crash, or not an entry) the time of the next readable entry: the latest it can have been
+    written (None when it is after the last one, so it may be from now). Unreadable lines are
+    skipped, never fatal."""
     p = state.home() / JOURNAL
     if not p.exists():
-        return []
-    return [json.loads(l) for l in p.read_text().splitlines() if l.strip()][-limit:][::-1]
+        return [], []
+    rows: List[Dict] = []
+    torn: List[Optional[int]] = []
+    waiting = 0   # unreadable lines not yet followed by a readable entry
+    for line in p.read_text(errors="replace").splitlines():
+        if not line.strip():
+            continue
+        try:
+            r = json.loads(line)
+        except ValueError:
+            r = None
+        if isinstance(r, dict) and isinstance(r.get("event"), str) and _finite(r.get("at")):
+            rows.append(r)
+            torn += [int(r["at"])] * waiting
+            waiting = 0
+        else:
+            waiting += 1
+    return rows, torn + [None] * waiting
+
+
+def journal(limit: int = 100) -> List[Dict]:
+    """The newest ``limit`` readable entries, newest first. Lines that cannot be read are
+    skipped (``Trader._ctx`` counts them, reports them once and keeps the limits safe)."""
+    return _journal_rows()[0][-limit:][::-1]
 
 
 def expire_pending_for(strategy: str, symbol: str, connection: str, reason: str) -> int:
@@ -433,16 +473,23 @@ class Trader:
                 state.write_json(DAY_EQUITY, rows)
             self._note_equity(connection, equity)
 
-    def today(self, rows: Optional[List[Dict]] = None) -> Dict:
+    def today(self, rows: Optional[List[Dict]] = None, torn: Optional[List[Optional[int]]] = None) -> Dict:
         """Today's result (UTC) as the daily loss limit counts it, from what is already on disk.
 
         Per connection it is the worse of two: the trades closed today, and how far the account
         has moved since the day began. The second includes fees, funding and open trades. The
         first still holds when the account cannot be read, or a deposit hides a loss.
-        Returns {"pnl", "from_account", "connections": {name: {"pnl", "closed", "account"}}}."""
+        A journal line that cannot be read and may be from today could be a closed trade. Its
+        loss is then still counted by any account whose movement today is known; ``uncounted``
+        is True when one connection's is not, so ``risk.check`` refuses entries rather than
+        count less than was lost.
+        Returns {"pnl", "from_account", "connections": {name: {"pnl", "closed", "account"}},
+        "unreadable", "uncounted"}."""
         day = risk.utc_day_start()
         closed: Dict[str, float] = {}
-        for r in journal(1_000_000) if rows is None else rows:
+        if rows is None:
+            rows, torn = _journal_rows()
+        for r in rows:
             if r["event"] == "closed" and r["at"] >= day:
                 name = r.get("connection") or ""
                 closed[name] = closed.get(name, 0.0) + (r.get("pnl") or 0)
@@ -451,15 +498,20 @@ class Trader:
         for name in sorted(set(closed) | set(moved)):
             c, m = closed.get(name, 0.0), moved.get(name)
             out[name] = {"pnl": round(c if m is None else min(c, m), 6), "closed": round(c, 6), "account": m}
+        unreadable = sum(1 for at in torn or [] if at is None or at >= day)   # may be from today
         return {"pnl": round(sum(r["pnl"] for r in out.values()), 6), "connections": out,
-                "from_account": any(r["account"] is not None and r["account"] < r["closed"] for r in out.values())}
+                "from_account": any(r["account"] is not None and r["account"] < r["closed"] for r in out.values()),
+                "unreadable": unreadable,
+                "uncounted": bool(unreadable) and any(moved.get(n) is None for n in self.connections())}
 
     def _ctx(self, connection: Optional[str] = None) -> Dict:
-        rows = journal(1_000_000)
+        rows, torn = _journal_rows()
+        self._report_unreadable(rows, torn)
         acct = self.account_state(connection) if connection else {}
         if connection:
             self._note_equity(connection, acct.get("equity"))
-        today = self.today(rows)
+        today = self.today(rows, torn)
+        hour = time.time() - 3600
         held = list(self.positions().values())
         # the floors are per account, so the room check counts this connection's stops only
         mine = risk.exposure([p for p in held if p.get("connection") == connection])
@@ -468,7 +520,26 @@ class Trader:
                 "account_open_risk_unmeasured": mine["open_risk_unmeasured"],
                 "account_loss": acct.get("account_loss"), "venue_loss_room": acct.get("venue_loss_room"),
                 "pnl_today": today["pnl"], "pnl_today_from_account": today["from_account"],
-                "orders_last_hour": sum(1 for r in rows if r["event"] == "opened" and r["at"] >= time.time() - 3600)}
+                "pnl_today_uncounted": today["uncounted"],
+                # an unreadable line that may be from the last hour counts as one order: never fewer
+                "orders_last_hour": sum(1 for r in rows if r["event"] == "opened" and r["at"] >= hour)
+                                    + sum(1 for at in torn if at is None or at >= hour)}
+
+    def _report_unreadable(self, rows: List[Dict], torn: List[Optional[int]]) -> None:
+        """Say once that journal lines could not be read: a new entry only when the count
+        differs from the one last reported (so not on every check, and not again after a
+        restart for the same lines)."""
+        if not torn:
+            return
+        last = next((r for r in reversed(rows) if r["event"] == "journal_unreadable"), None)
+        if last and last.get("count") == len(torn):
+            return
+        self.publish("trade", _journal(
+            "journal_unreadable", count=len(torn),
+            message=f"{len(torn)} line{'s' if len(torn) != 1 else ''} of the trade journal could not be read "
+                    f"(cut off, most likely by a crash while it was written) and {'are' if len(torn) != 1 else 'is'} "
+                    f"skipped. The daily loss and orders per hour count {'them' if len(torn) != 1 else 'it'} on "
+                    f"the safe side."))
 
     # ------------------------------------------------------------ signals
     def handle_signal(self, sig: Dict, settings: Optional[Dict], strategy_risk: Dict) -> Optional[Dict]:

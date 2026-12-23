@@ -20,6 +20,10 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   request from the same strategy placed a second order and overwrote the first position's
   record. A newer signal now replaces the older waiting request, and an approval is refused
   while that market already has a position on the connection.
+- One line of the trade journal cut off by a crash no longer stops every entry until the file is
+  repaired by hand. The line is skipped, reported once, and counted on the safe side: as one order
+  if it may be from the last hour, and as an unknown loss if it may be from today, which refuses
+  entries when an account's balance today is not known either.
 
 - On an exchange that lists its closed trades, a position is no longer booked closed only because
   a few reads did not show it. The app waits until the exchange lists the close, and books that
