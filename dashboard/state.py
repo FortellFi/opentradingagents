@@ -341,6 +341,8 @@ def _write_defaults(p: Path) -> Path:
             if kept is not None and not isinstance(kept, dict):
                 raise ValueError(f"the {section} in {p} are not a mapping, so --force would lose them; "
                                  f"fix them in the file or the dashboard")
+            if section == "remote" and kept is None and section in (user or {}):
+                kept = {"access": "read"}   # an emptied block is in force as read only: keep it so
             cfg[section] = _deep_merge(DEFAULT_CONFIG[section], kept or {})
     tmp = p.with_suffix(".tmp")
     tmp.write_text("# opentradingagents config. Hard limits here override every strategy.\n"

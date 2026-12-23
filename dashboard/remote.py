@@ -375,16 +375,27 @@ def _sign(exp: int, nonce: str) -> str:
 
 def new_session(now: Optional[float] = None) -> str:
     """Start a session and return its cookie value: expiry and nonce, signed."""
+    with _sessions_lock():
+        return _add_session(now)
+
+
+def sign_in(entered: str, now: Optional[float] = None) -> Optional[str]:
+    """The cookie for a right code, None for a wrong one. The check and the new session are one
+    step under the lock, so signing everyone out in between cannot let an old code through."""
+    with _sessions_lock():
+        return _add_session(now) if check_code(entered, now) else None
+
+
+def _add_session(now: Optional[float]) -> str:
     now = int(time.time() if now is None else now)
     exp = now + SESSION_SECONDS
     nonce = pysecrets.token_urlsafe(18)
-    with _sessions_lock():
-        live = {k: v for k, v in _sessions().items() if v > now}
-        live[nonce] = exp
-        if len(live) > MAX_SESSIONS:
-            live = dict(sorted(live.items(), key=lambda kv: kv[1])[-MAX_SESSIONS:])
-        _write_private(folder() / "sessions.json", json.dumps(live))
-        return f"v1.{exp}.{nonce}.{_sign(exp, nonce)}"
+    live = {k: v for k, v in _sessions().items() if v > now}
+    live[nonce] = exp
+    if len(live) > MAX_SESSIONS:
+        live = dict(sorted(live.items(), key=lambda kv: kv[1])[-MAX_SESSIONS:])
+    _write_private(folder() / "sessions.json", json.dumps(live))
+    return f"v1.{exp}.{nonce}.{_sign(exp, nonce)}"
 
 
 _COOKIE_RE = re.compile(r"v1\.(\d{1,12})\.([A-Za-z0-9_-]{16,64})\.([0-9a-f]{64})")
@@ -549,6 +560,36 @@ def get_allowed(path: str) -> Tuple[bool, str]:
     return False, REFUSED_UNKNOWN
 
 
+class KeyValues:
+    """Every key value this process has seen stored, only to take them out of what the link sends.
+
+    Read again when a connection or a key changes, and once a minute. A value once seen is hidden
+    for as long as the dashboard runs: a key that was replaced can still be in an old log line. A
+    store that cannot be read right now (a locked keychain) is tried again soon, and what was
+    known stays hidden meanwhile."""
+
+    def __init__(self, read=None):
+        self._read = read or keystore.load
+        self._lock = threading.Lock()
+        self._seen: Dict[str, None] = {}
+        self._for, self._next = None, 0.0
+
+    def values(self, names) -> List[str]:
+        want = (tuple(sorted(names)), keystore.changes)
+        with self._lock:
+            if want != self._for or time.time() >= self._next:
+                whole = True
+                for n in want[0]:
+                    try:
+                        stored = self._read(n)
+                    except Exception:  # noqa: BLE001 - unreadable now: keep what is known, try again
+                        stored = None
+                    whole = whole and bool(stored)
+                    self._seen.update(dict.fromkeys(str(v) for v in (stored or {}).values()))
+                self._for, self._next = want, time.time() + (60 if whole else 5)
+            return list(self._seen)
+
+
 def hide_in(obj, values: List[str]):
     """``obj`` with every key value taken out of its text. Field names are left alone."""
     if isinstance(obj, str):
@@ -623,7 +664,7 @@ def make_handler(base, live, port: int, public_host: Optional[str]):
         remote = True
         _snap = [0.0, None]
         _snap_lock = threading.Lock()
-        _keys = (0.0, None, [])   # when read, for which connections, their stored values
+        _keys = KeyValues()
 
         # ---- slots and deadlines: a slow visitor never blocks a signed-in Stop all trading
         def setup(self):
@@ -800,15 +841,7 @@ def make_handler(base, live, port: int, public_host: Optional[str]):
             self._send(code, body, ctype)
 
         def _hidden(self) -> List[str]:
-            """The stored keys of every connection, only to take them out of what is sent. Read
-            again when the connections change, and at least once a minute."""
-            from . import dashboard as d
-            cls, names = type(self), tuple(sorted(self.live.trader.connections()))
-            at, known, values = cls._keys
-            if known != names or time.time() - at > 60:
-                values = [v for n in names for v in d._stored_values(n)]
-                cls._keys = (time.time(), names, values)
-            return values
+            return type(self)._keys.values(self.live.trader.connections())
 
         def _json(self, code: int, obj) -> None:
             # Every answer over the link, whatever wrote it: a venue can repeat the key it refused,
@@ -954,9 +987,9 @@ def make_handler(base, live, port: int, public_host: Optional[str]):
             except ValueError:
                 form = {}
             entered = (form.get("code") or [""])[0]
-            if check_code(entered, now):
+            cookie = sign_in(entered, now)
+            if cookie:
                 clear_fails()
-                cookie = new_session(now)
                 self._csp_sent = True
                 return self._send(303, b"", "text/plain", [
                     ("Location", "/"),

@@ -1148,3 +1148,54 @@ def test_nothing_sent_over_the_link_ever_holds_a_stored_key(runner, signed_in, n
     res = signed_in.get("/api/state")
     assert res.status == 200 and key not in str(res.body)
     assert "[hidden]" in str(res.body)
+
+
+def test_a_reset_keeps_an_emptied_remote_block_read_only():
+    state.set_config_path("remote", None)
+    assert remote.settings()["access"] == "read"
+    state.init_config(force=True)
+    assert remote.settings()["access"] == "read"
+
+
+def test_signing_everyone_out_while_a_code_is_being_entered(monkeypatch):
+    """The code is right when checked, then everyone is signed out: no session may be left over."""
+    code, check, done = remote.code_info()["code"], remote.check_code, threading.Event()
+
+    def slow(entered, now=None):
+        ok = check(entered, now)
+        threading.Thread(target=lambda: (remote.end_all_sessions(), done.set()), daemon=True).start()
+        time.sleep(0.2)      # without the lock the sign-out runs here, between check and session
+        return ok
+    monkeypatch.setattr(remote, "check_code", slow)
+    cookie = remote.sign_in(code)
+    assert cookie and done.wait(5)
+    assert remote.session_nonce(cookie) is None and remote._sessions() == {}
+
+
+def test_a_replaced_key_and_one_that_cannot_be_read_now_stay_hidden(monkeypatch):
+    from dashboard import secrets as store
+    keys, reads = {"ex": {"api_key": "AKIA-first-key"}}, []
+
+    def read(name):
+        reads.append(name)
+        if keys["ex"] is None:
+            raise RuntimeError("locked")
+        return keys["ex"]
+    kv = remote.KeyValues(read)
+    assert kv.values(["ex"]) == ["AKIA-first-key"] and kv.values(["ex"]) and len(reads) == 1
+    keys["ex"] = {"api_key": "AKIA-second-key"}
+    monkeypatch.setattr(store, "changes", store.changes + 1)       # what save() and delete() do
+    assert kv.values(["ex"]) == ["AKIA-first-key", "AKIA-second-key"]
+    keys["ex"] = None
+    monkeypatch.setattr(store, "changes", store.changes + 1)
+    assert len(kv.values(["ex"])) == 2 and kv._next - time.time() < 10   # and it tries again soon
+
+
+@pytest.mark.real_secrets
+def test_storing_and_removing_a_key_are_both_noticed(monkeypatch):
+    from dashboard import secrets as store
+    monkeypatch.setattr(store.platform, "system", lambda: "Linux")
+    n = store.changes
+    store.save("ex", {"api_key": "k"})
+    store.delete("ex")
+    assert store.changes == n + 2

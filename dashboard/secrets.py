@@ -43,8 +43,19 @@ def backend() -> str:
     return "macOS Keychain" if platform.system() == "Darwin" else "private file (~/.opentradingagents/secrets, owner-only)"
 
 
+#: Goes up whenever this process stores or removes a key, so a copy kept to hide key values in
+#: text (see ``remote.py``) is read again at once.
+changes = 0
+
+
+def _changed() -> None:
+    global changes
+    changes += 1
+
+
 def save(name: str, secret: Dict[str, str]) -> None:
     _check_name(name)
+    _changed()
     blob = json.dumps(secret)
     if platform.system() == "Darwin":
         if any(c in name for c in '"\\\n\r'):
@@ -96,6 +107,7 @@ def load(name: str) -> Optional[Dict[str, str]]:
 
 def delete(name: str) -> None:
     _check_name(name)
+    _changed()
     if platform.system() == "Darwin":
         subprocess.run(["security", "delete-generic-password", "-s", SERVICE, "-a", name], capture_output=True)
         return
