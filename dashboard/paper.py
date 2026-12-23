@@ -190,6 +190,11 @@ def readiness(t: Dict, cfg: Dict) -> Dict:
     third plain condition: the net result after costs must not be a loss (``paper_profit_min_pct``,
     0.0 by default). The pass rules did the skill-from-luck job for the backtest; these three
     do it for the forward test.
+
+    And all three must be read over the whole run. When paper has run longer than the prices
+    on hand (``complete`` False), the figures cover only the latest part of it, and a run that
+    lost money before that window could read as a winner. So it is never ready then, and says
+    how much of the run the prices still cover.
     """
     need = cfg["promotion"]
     trades = t["trades"] or 0          # None means not counted yet, which is not yet enough
@@ -201,10 +206,11 @@ def readiness(t: Dict, cfg: Dict) -> Dict:
     days_short = max(0, need["paper_days_min"] - int(t["days"]))
     trades_short = max(0, need["paper_trades_min"] - trades)
     unprofitable = ret is not None and ret < profit_min
+    partial = t.get("complete") is False
     have = {"days": int(t["days"]), "days_need": need["paper_days_min"],
             "trades": trades, "trades_need": need["paper_trades_min"],
-            "return_pct": ret, "profit_need": profit_min}
-    if not days_short and not trades_short and not unprofitable:
+            "return_pct": ret, "profit_need": profit_min, "covers_whole_run": not partial}
+    if not days_short and not trades_short and not unprofitable and not partial:
         return {"ready": True, "says": "Ready for real money.", **have}
     missing = []
     if days_short:
@@ -217,7 +223,21 @@ def readiness(t: Dict, cfg: Dict) -> Dict:
     if unprofitable:
         parts.append(f"lost {abs(ret)}% on paper" if ret < 0
                      else f"only made {ret}% on paper, under the {profit_min}% needed")
+    if partial:
+        covered = t["days"]
+        if t.get("from_ts") and t.get("since"):
+            covered = max(0.0, t["days"] - (t["from_ts"] / 1000 - t["since"]) / DAY)
+        parts.append(f"the prices on hand cover only the last {_days(covered)} of the "
+                     f"{_days(t['days'])} it has run, so the whole run cannot be checked")
     return {"ready": False, "says": "Not yet - " + ", and ".join(parts) + ".", **have}
+
+
+def _days(d: float) -> str:
+    if d < 1:
+        n = int(d * 24)
+        return f"{n} hour" + ("" if n == 1 else "s")
+    n = int(d)
+    return f"{n} day" + ("" if n == 1 else "s")
 
 
 class NotReady(ValueError):

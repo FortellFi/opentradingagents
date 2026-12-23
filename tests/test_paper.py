@@ -176,6 +176,34 @@ def test_paper_running_longer_than_the_candles_says_it_is_incomplete(papered):
     assert t["days"] >= 399
 
 
+def test_paper_that_outran_its_prices_is_never_ready(papered):
+    """A track that has run longer than the prices on hand is judged on its latest part only.
+    It passes days, trades and profit there, and still must not read as ready for real money."""
+    # in after a down bar, out after the two up bars that follow it: a steady winner here
+    s = papered(days=400, body=(
+        "c = candles\n    up = [x['close'] > x['open'] for x in c[-2:]]\n    "
+        "if position == 'flat' and not up[-1]:\n        "
+        "return {'action': 'long', 'stop': c[-1]['close'] * 0.97}\n    "
+        "return {'action': 'flat'} if position == 'long' and all(up) else {'action': 'hold'}"))
+    t = paper.track(s.name, "BTCUSDT", state.load_config(), candles=daily(200))
+    assert t["complete"] is False
+    assert t["trades"] >= 20 and t["metrics"]["return_pct"] > 0
+    r = paper.readiness(t, state.DEFAULT_CONFIG)
+    assert r["ready"] is False and r["covers_whole_run"] is False
+    assert r["says"].startswith("Not yet - the prices on hand cover only the last ")
+    assert "days of the 400 days it has run, so the whole run cannot be checked." in r["says"]
+
+
+def test_a_short_window_reads_in_hours():
+    t = {"days": 30.0, "trades": 40, "metrics": {"return_pct": 5.0}, "complete": False,
+         "since": 1_000_000, "from_ts": (1_000_000 + int(29.5 * 86_400)) * 1000}
+    r = paper.readiness(t, state.DEFAULT_CONFIG)
+    assert r["says"] == ("Not yet - the prices on hand cover only the last 12 hours of the "
+                         "30 days it has run, so the whole run cannot be checked.")
+    # the same track covering its whole run is ready, as before
+    assert paper.readiness({**t, "complete": True}, state.DEFAULT_CONFIG)["ready"] is True
+
+
 def test_paper_charges_the_venue_cost_by_default(papered):
     """A forward test on the default config is never costless: the same candles, run with the
     venue's default fee and slippage, come out lower than with no costs at all. A paper BTC
