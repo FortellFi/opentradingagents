@@ -845,6 +845,8 @@ class Trader:
                 if problems:
                     return self._reject(sig, settings, problems)
             except adapters.AdapterError as e:  # ProtectionError and any other: never retried
+                if isinstance(e, adapters.ProtectionError) and e.still_open is not None:
+                    return self._record_unprotected(sig, settings, order, e)
                 ev = _journal("failed", signal=sig["id"], connection=settings["connection"],
                               strategy=sig["strategy"], symbol=sig["symbol"], error=str(e),
                               protection=isinstance(e, adapters.ProtectionError))
@@ -879,6 +881,36 @@ class Trader:
             message=f"{pos['strategy']} left this {pos['side']} {pos['symbol']} at {exit_at}, but the exit was "
                     f"not sent then. Your agent is closing it now."))
         return self._close(key, f"exit signal missed at {exit_at}, caught up", expect=pos)
+
+    def _record_unprotected(self, sig: Dict, settings: Dict, order: Dict, err: Exception) -> Dict:
+        """The entry filled, the venue refused its stop-loss, and the adapter's own close failed
+        too: the position is open with no stop. It stays on the books with what filled, marked
+        ``unprotected`` (its risk counts as unmeasured, not as if a stop held it) and
+        ``pending_close``, so reconcile retries the close on the usual backoff and the kill
+        switch covers it. Never journalled as a plain failure."""
+        got = getattr(err, "still_open", None) or {}
+        qty = got.get("qty") if _finite(got.get("qty")) and got["qty"] > 0 else order["qty"]
+        qty = min(qty, order["qty"])   # some venues read it off the whole position: never more than was asked
+        price = got.get("price") if _finite(got.get("price")) and got["price"] > 0 else order["price"]
+        now = int(time.time())
+        key = f"{settings['connection']}:{sig['symbol']}"
+        pos = {"connection": settings["connection"], "strategy": sig["strategy"], "symbol": sig["symbol"],
+               "side": order["side"], "qty": float(qty), "entry": float(price), "stop": order["stop"],
+               "target": order["target"], "order_id": got.get("order_id") or f"unprotected:{sig['id']}",
+               "stop_order_id": None, "target_order_id": None, "signal": sig["id"], "opened_at": now,
+               "expected_price": order["price"], "timeframe": sig.get("timeframe"),
+               "initial_stop": order["stop"], "trailed": False, "unprotected": True}
+        with self.lock:
+            p = self.positions()
+            p[key] = pos
+            self._save_positions(p)
+        ev = _journal("open_unprotected", **pos, error=str(err),
+                      message=f"The {order['side']} {sig['symbol']} opened, but the venue refused its stop-loss and "
+                              f"the close that followed failed too. It is OPEN WITHOUT A STOP. Your agent keeps "
+                              f"trying to close it. Close it on the venue now if you can.")
+        self.publish("trade", ev)
+        self._close_refused(key, pos, "its stop-loss was refused", err)
+        return ev
 
     def _close(self, key: str, why: str, expect: Optional[Dict] = None) -> Dict:
         """Close the position at ``key``. With ``expect``, only if it is still that position: a
@@ -937,7 +969,9 @@ class Trader:
                 "close_failed", connection=pos["connection"], strategy=pos["strategy"], symbol=pos["symbol"],
                 side=pos["side"], qty=pos["qty"], reason=why, attempts=attempts, error=str(err),
                 message=f"{pos['symbol']} is still open: the venue refused {attempts} closes in a row. "
-                        f"Still trying every {CLOSE_RETRY_SLOW} s; its stop-loss stays at the exchange. "
+                        f"Still trying every {CLOSE_RETRY_SLOW} s; "
+                        + ("it has NO stop-loss at the exchange. " if pos.get("unprotected") else
+                           "its stop-loss stays at the exchange. ") +
                         f"Check the position on the venue."))
         return ev
 

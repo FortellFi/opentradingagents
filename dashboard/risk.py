@@ -133,9 +133,10 @@ def validate_limit(key: str, value):
 
 def position_risk(pos: Dict) -> Optional[float]:
     """What one open position loses if its stop is hit: |entry - stop| x qty, never below zero
-    (a stop already past the entry has locked in a gain). None when it has no stop to measure."""
+    (a stop already past the entry has locked in a gain). None when it has no stop to measure,
+    or when the venue refused its stop (``unprotected``): then nothing caps what it can lose."""
     try:
-        if pos.get("stop") is None:
+        if pos.get("stop") is None or pos.get("unprotected"):
             return None
         d = 1 if pos.get("side") == "long" else -1
         return max(0.0, (float(pos["entry"]) - float(pos["stop"])) * d * float(pos["qty"]))

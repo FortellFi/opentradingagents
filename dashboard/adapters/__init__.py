@@ -74,7 +74,14 @@ class NoFillError(AdapterError):
 
 
 class ProtectionError(AdapterError):
-    """The stop-loss could not be placed; the adapter has already closed the position."""
+    """The stop-loss could not be placed, so the adapter tried to close the position. When
+    that close worked, ``still_open`` is None. When it failed too, the position is OPEN WITHOUT
+    A STOP and ``still_open`` says what filled: {"qty", "price", "order_id"}. The engine then
+    keeps it on its books, marked for closing, and tells the user plainly."""
+
+    def __init__(self, message: str, still_open: Optional[Dict] = None):
+        super().__init__(message)
+        self.still_open = still_open
 
 
 #: Why a position closed, in words every venue maps its own record to (``exit_fills``):
@@ -242,7 +249,8 @@ class BaseAdapter:
         if nothing fills), plus reduce-only stop (and target) ON THE EXCHANGE for the filled qty.
 
         Returns {"order_id", "price", "qty", "stop_order_id", "target_order_id", "warnings": [...]}.
-        If the stop cannot be placed the adapter must close the position and raise ProtectionError.
+        If the stop cannot be placed the adapter must close the position and raise ProtectionError,
+        with ``still_open`` set when that close failed too (never a "closed" it did not see).
         """
         raise NotImplementedError
 
