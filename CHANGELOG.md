@@ -10,17 +10,46 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 
 ## [Unreleased]
 
+### Changed
+- Backtests, the strategy card and paper charge the costs of the venue you trade on, not of the
+  source the prices come from. Pick the venue once: the one a strategy is set to trade on, else
+  `execution.venue` in the config, else your only connected venue, else the one picked during
+  setup. `backtest --venue <name>` tests another. Costs you type (`--fee-bps`, `--slippage-bps`,
+  or `execution` in the config) always win. With no venue, or one whose costs are not known, a
+  typical 10 + 5 bps per side is charged and the result warns that it is an assumption. Every
+  result keeps where its costs came from. **Backtests run without cost flags, and strategy cards,
+  charged nothing before, so they will now read lower;** `--fee-bps 0 --slippage-bps 0` still
+  runs free. Results already saved are not changed.
+
 ### Fixed
+- A position whose stop was refused and whose emergency close failed too is no longer lost.
+  Some adapters said it was closed, and the app journalled a plain failure with no record, so
+  nothing tried the close again and the kill switch could not see it. It is now kept as open
+  without a stop, said plainly, and closed as soon as the exchange allows it. Its risk counts as
+  unmeasured until then.
 - Stop all trading no longer gives up at the first connection it cannot use. Missing keys, or
   any error other than an adapter's own, stopped the loop and left every position after it
   open. Each position is now tried on its own, one that cannot be closed is retried like any
   refused close, and the page names what is still open instead of counting it as closed. The
   reply of `kill` keeps `closed` for closes that went through and adds `failed`.
+- Live trading now honours a strategy's `allow_short` and `max_leverage`, as the backtest does.
+  Live ignored both: a long-only strategy could open a short, and one capped at 1x its equity
+  could open several times that. A short signal from a strategy that does not short closes its
+  long and opens nothing. A strategy that sets no `max_leverage` has the default, 1.0, so its
+  live positions are now held to 1x the account's equity, the size its backtest used.
 - Two approval requests for one market can no longer open two positions. Approving a second
   request from the same strategy placed a second order and overwrote the first position's
   record. A newer signal now replaces the older waiting request, and an approval is refused
   while that market already has a position on the connection.
+- One line of the trade journal cut off by a crash no longer stops every entry until the file is
+  repaired by hand. The line is skipped, reported once, and counted on the safe side: as one order
+  if it may be from the last hour, and as an unknown loss if it may be from today, which refuses
+  entries when an account's balance today is not known either.
 
+- On an exchange that lists its closed trades, a position is no longer booked closed only because
+  a few reads did not show it. The app waits until the exchange lists the close, and books that
+  figure. Until then it stays covered by its exits, the kill switch and the limits. After ten
+  minutes with neither the position nor its close, it is booked as an estimate, and says so.
 - `opentradingagents profile --set` is no longer a side door around the tighten-only
   limits. Its two money answers (risk per trade and the loss floor) land in the hard limits
   and were written with no direction check, no finite check and no journal entry, so
@@ -31,6 +60,10 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   nothing and is not marked answered. The dashboard's profile page keeps its own path and can
   still set or raise them. Money answers must be finite everywhere. `init --force` keeps the
   limits already in config.yaml and refuses to replace a file it cannot read.
+- A position whose reads fail to show it is no longer booked closed across a gap in the reads.
+  The clock ran from the first miss for ever, so one miss, ten minutes of sleep and one more
+  miss booked a live position closed and cancelled its stop. A gap longer than two minutes (or
+  three check intervals) now starts the count and the clock over.
 - A close never trusts one empty read, and never cancels protection before the position is
   confirmed gone. An adapter's `close()` took one position read that did not show the position
   as "nothing to close": it cancelled the position's stop and target and returned `{}`, which
@@ -46,6 +79,11 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   now waits for the position to leave, and a refusal named in a 200 reply counts only while
   the position still shows. Covers CCXT (and Hyperliquid), Bullet, Imperial, Jupiter Perps,
   Pacifica, Phoenix and Fortell.
+- One number that is not a number (NaN) no longer switches a limit off. Every comparison with
+  NaN is false, so a single NaN P&L from an exchange let entries past the daily loss limit until
+  midnight UTC, and a hand-written `.nan` or `.inf` limit in config.yaml did the same. An entry
+  is now refused, naming the number, when a limit, the order or the account holds one; a close
+  is never booked with one.
 - Exits are no longer lost to a late or sleeping dashboard. An exit signal for a position
   your agent holds for that strategy never expires now (entries still do), and the live loop
   catches up an exit it never sent: if the dashboard was asleep or stopped on the exit bar,
@@ -60,6 +98,11 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   bar), and a time limit (`manage_exits` already counts bars from the live position's own
   open, also after a sleep). New positions record their timeframe; one whose timeframe no
   longer matches the strategy is left alone.
+- macOS: an exchange key is no longer put on a command line, where other programs could read it
+  while it was saved, and never shows in an error. A failed Keychain write put the whole key in
+  the message the page shows. The key now goes to `security` on stdin, a failed write gives a
+  fixed message, and key values are hidden in an exchange's error text when connecting or
+  testing.
 - The daily loss limit (`limits.max_daily_loss_usd`) counts open trades, fees and funding, not
   only trades closed today. Per connection it uses the worse of today's closed trades and how
   far the account has moved since 00:00 UTC (`day_equity.json`). When the account cannot be
@@ -125,11 +168,31 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   the latest stored report. New config block `review` in `state.DEFAULT_CONFIG`. Changing the
   schedule is read-only, so it is allowed from the CLI.
 
+### Fixed
+- The review schedule reads an unquoted `every: off` as off. PyYAML reads that word as
+  false, which the schedule refused, and a config written without PyYAML had it unquoted.
+  The built-in parser now reads and writes `on` and `off` the way PyYAML does.
+
 ### Changed
+- The Sharpe of a market that closes is no longer too high. It was annualised with 365 days of
+  bars on every market, so daily US stocks, which print about 252 bars a year, read about 20%
+  high and a true 0.84 passed the 1.0 rule as 1.01. The rate now comes from the data's own bar
+  times (`backtest.bars_per_year`), holidays included, for single-market, holdout, universe and
+  pooled runs, and is kept with each result. **Sharpe figures on stocks, ETFs and other markets
+  with closing hours will read lower;** markets open every day are unchanged. Saved results are
+  not rewritten, and the deflated Sharpe reads each one back at the rate it was made with.
 - `backtest --symbols` on a single-market strategy used to be ignored silently; it now runs
   a pooled test. Strategies that rank markets against each other keep their `--symbols`.
+- The first-run screen no longer covers the stop button. "Stop all trading" shows on it
+  whenever an exchange is connected, its confirm dialog and any failed-close message appear
+  above it, and it does not open by itself for someone who already has a connection or an
+  open position.
 - Paper, live and `signal` refuse a strategy that ranks markets against each other with a
   plain sentence, instead of failing with a confusing error.
+- Paper is never "Ready for real money" on results that miss part of its run. When a track
+  has run longer than the prices on hand, its figures cover only the latest part, while its
+  day count ran from the start, so one that lost money earlier could read as ready. It now
+  says how much of the run the prices still cover.
 - `opentradingagents limits --set` can now only hold a hard limit the same or make it
   stricter: a smaller money or count cap, a shorter allow-list of symbols, or a lower
   total-loss floor. A change that loosens a limit, or that sets the floor for the first
@@ -138,8 +201,18 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   in the code, so a new limit has to declare its own. The dashboard endpoint is unchanged
   and can still loosen. This is a guard rail on the supported agent path, not a sandbox: an
   agent with shell access could still edit the config file by hand.
+### Fixed
+- Yahoo candles: a stock split no longer reads as a crash. Yahoo re-adjusts its whole
+  history after a split, and the cache joined the new prices onto the old ones. When a day
+  held by both has a close more than 0.5% apart, the cache is dropped and fetched again.
+
 ### Added
 - `backtest --funding-bps PER_8H`: perpetual funding as a backtest cost, charged on position notional and pro-rated by bar duration (positive means longs pay shorts). Off by default. Reported in `costs`, per trade and as `funding_usd`, with a line in `says` when it moves the return by more than a tenth.
+### Fixed
+- Library pictures are fetched only over https and only from the hosts the library uses. A
+  card's `imageUrl` was opened as it stood, so a `file://` address read a local file and an
+  `http://` one could reach the local network. A redirect to any other host is refused.
+
 ### Added
 - Deflated Sharpe Ratio on every backtest (`dashboard/deflated.py`, pure standard library):
   `deflated_sharpe` (0 to 1) and `trials` report the chance the edge is real once the number
@@ -152,6 +225,11 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 - `opentradingagents backtest --holdout PCT` carves the last PCT of bars off first as an
   untouched final slice, reported separately under `holdout`; the usual in/out-of-sample
   split runs on the rest. Default off, so existing results are unchanged.
+### Fixed
+- `init --force` keeps the paper gate (`promotion`), the pass rules (`rules`) and the
+  execution guards (`execution`), as it already kept the hard limits. It used to reset them
+  to the shipped values without saying so, which could loosen a gate the user had set.
+
 ### Added
 - Floor-hit odds: how likely an account is to reach its loss floor, from the room left and
   how the deployed strategies actually trade. A fixed-seed Monte Carlo over the next N trades,
@@ -160,11 +238,17 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   the dashboard, computed in the background and cached so it never blocks the page. Report
   only: it changes no limit and names no single number as the answer.
 ### Fixed
+- `indicators.structure` reports a broken swing once. The same break used to come back on
+  every bar that closed beyond the level. `order_blocks` lists a candle once, even when two
+  breaks start from it.
 - An order whose reply is lost (a timeout or a dropped connection) is no longer taken as "not
   placed". CCXT exchanges and Hyperliquid send a client order ID made before sending and look it
   up; Imperial checks the position and Jupiter Perps the transaction signature. Found: the stop
   goes on as usual. Not found: the error stands. Cannot tell: a new `UnknownOrderError`, never
   retried.
+- Plain error messages: an expired API key is no longer shown as an expired signal, a venue
+  that has paused new trades is no longer called a server fault that will be retried, and an
+  amount such as $49.80 keeps its cents.
 ### Added
 - Two optional hard limits on what is open as a whole: `max_open_risk_usd` (the most lost if
   every open stop hits, the new entry included) and `max_same_side_positions` (the most

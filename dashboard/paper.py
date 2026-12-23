@@ -27,7 +27,7 @@ the available history.
 import time
 from typing import Dict, List, Optional
 
-from . import backtest, data, deployments, exits, spec, state, stats
+from . import backtest, costs as costs_mod, data, deployments, exits, spec, state, stats
 
 DAY = 86_400.0
 #: A backtest needs a minimum of bars before its numbers mean anything.
@@ -46,8 +46,8 @@ def _candles_for(s: spec.Strategy, strategy: str, symbol: str, cfg: Dict) -> Lis
 
 def _source_for(s: spec.Strategy, strategy: str, symbol: str, cfg: Dict) -> str:
     """Where this strategy's paper prices come from -- the same source the live card reads
-    (an explicit ``data:``, else the venue it trades on, else the config default). It also
-    decides which venue's costs the forward test is charged."""
+    (an explicit ``data:``, else the venue it trades on, else the config default). It does
+    not decide the costs: those follow the venue, see costs.py."""
     from .dashboard import _entry_for, strategy_source  # lazy: dashboard imports paper
     return strategy_source(s, cfg, _entry_for(strategy, symbol))
 
@@ -59,11 +59,10 @@ def track(strategy: str, symbol: str, cfg: Dict, candles: Optional[List[dict]] =
     if d is None:
         raise ValueError(f"{strategy} is not running on paper on {symbol.upper()}")
     s = spec.get(strategy)
-    ex = cfg["execution"]
     # Forward tests are never costless: charge the user's pinned fee/slippage when they set one,
-    # otherwise a realistic default for the venue these prices come from. A paper return with no
+    # otherwise the usual cost of the venue this trades on (costs.py). A paper return with no
     # costs flatters the result (one BTC strategy: +14.9% costless vs -66.6% with real costs).
-    costs = data.resolve_costs(ex, _source_for(s, strategy, symbol, cfg))
+    costs = costs_mod.charge(cfg, strategy, symbol)
     since = d["since"]
     days = (time.time() - since) / DAY
     if candles is None:
@@ -81,7 +80,8 @@ def track(strategy: str, symbol: str, cfg: Dict, candles: Optional[List[dict]] =
             "from_ts": window[0]["ts"] if window else None, "warmup_bars": len(warm),
             # What the numbers below are after, so the dashboard and user can see the return is
             # net of costs rather than the best case.
-            "fee_bps": costs["fee_bps"], "slippage_bps": costs["slippage_bps"]}
+            "fee_bps": costs["fee_bps"], "slippage_bps": costs["slippage_bps"],
+            "costs": costs}
     res = None
     if window and len(warm) + len(window) >= MIN_BARS:
         res = backtest.run(s, warm + window, fee_bps=costs["fee_bps"], slippage_bps=costs["slippage_bps"],
@@ -190,6 +190,11 @@ def readiness(t: Dict, cfg: Dict) -> Dict:
     third plain condition: the net result after costs must not be a loss (``paper_profit_min_pct``,
     0.0 by default). The pass rules did the skill-from-luck job for the backtest; these three
     do it for the forward test.
+
+    And all three must be read over the whole run. When paper has run longer than the prices
+    on hand (``complete`` False), the figures cover only the latest part of it, and a run that
+    lost money before that window could read as a winner. So it is never ready then, and says
+    how much of the run the prices still cover.
     """
     need = cfg["promotion"]
     trades = t["trades"] or 0          # None means not counted yet, which is not yet enough
@@ -201,10 +206,11 @@ def readiness(t: Dict, cfg: Dict) -> Dict:
     days_short = max(0, need["paper_days_min"] - int(t["days"]))
     trades_short = max(0, need["paper_trades_min"] - trades)
     unprofitable = ret is not None and ret < profit_min
+    partial = t.get("complete") is False
     have = {"days": int(t["days"]), "days_need": need["paper_days_min"],
             "trades": trades, "trades_need": need["paper_trades_min"],
-            "return_pct": ret, "profit_need": profit_min}
-    if not days_short and not trades_short and not unprofitable:
+            "return_pct": ret, "profit_need": profit_min, "covers_whole_run": not partial}
+    if not days_short and not trades_short and not unprofitable and not partial:
         return {"ready": True, "says": "Ready for real money.", **have}
     missing = []
     if days_short:
@@ -217,7 +223,21 @@ def readiness(t: Dict, cfg: Dict) -> Dict:
     if unprofitable:
         parts.append(f"lost {abs(ret)}% on paper" if ret < 0
                      else f"only made {ret}% on paper, under the {profit_min}% needed")
+    if partial:
+        covered = t["days"]
+        if t.get("from_ts") and t.get("since"):
+            covered = max(0.0, t["days"] - (t["from_ts"] / 1000 - t["since"]) / DAY)
+        parts.append(f"the prices on hand cover only the last {_days(covered)} of the "
+                     f"{_days(t['days'])} it has run, so the whole run cannot be checked")
     return {"ready": False, "says": "Not yet - " + ", and ".join(parts) + ".", **have}
+
+
+def _days(d: float) -> str:
+    if d < 1:
+        n = int(d * 24)
+        return f"{n} hour" + ("" if n == 1 else "s")
+    n = int(d)
+    return f"{n} day" + ("" if n == 1 else "s")
 
 
 class NotReady(ValueError):

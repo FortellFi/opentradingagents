@@ -2,6 +2,13 @@
 import {$, esc} from "./util.js";
 import {RULE_ROWS} from "./desk.js";
 import {P, profLoad, profAnswer, profControl} from "./profile.js";
+import {conns, positions} from "./trading.js";
+import {loadState} from "./live.js";
+
+// "Clearly set up" means the user has gone past onboarding: a connection exists, or a position
+// is open. Those users are never trapped behind the blocking wizard when a new, chat-unanswerable
+// question (the loss floor) appears later; the Profile page carries the nudge for them instead.
+const clearlySetUp = () => conns().length > 0 || positions().length > 0;
 
 /* The profile page and this screen ask the same six questions, from the same
    backend list. Only the shape differs: a first run has an order, a revisit
@@ -89,6 +96,10 @@ export function openFirstRun(){
   document.body.classList.add("fr-open");
   const sub = $("#frSub");
   if (sub) sub.textContent = "Runs on your computer";
+  // The "nothing is connected and nothing can trade" line is only true when it is: hide it once a
+  // connection exists or a position is open, so the overlay never states a falsehood over live money.
+  const foot = $("#frFoot");
+  if (foot) foot.hidden = clearlySetUp();
   paintFirstRun();
 }
 
@@ -110,6 +121,18 @@ document.addEventListener("click", async e => {
 // shipped-number inputs never show a stale answer
 document.addEventListener("profile-saved", paintFirstRun);
 
-/* The gate: unanswered questions, and the desk waits. Answered, and it never
-   appears again - the backend remembers, so a reload does not re-interview. */
-profLoad().then(() => { if (P.data && (P.data.missing || []).length) openFirstRun(); });
+/* The gate. A genuine new user answers experience, trader type and capital in the chat first, so by
+   the time the desk loads only the chat-unanswerable questions (the loss floor) are still missing:
+   gating on "nothing answered yet" would never show the wizard to the people who need it. So open it
+   whenever a question is missing, UNLESS the user is clearly set up (a connection exists or a position
+   is open) - those users are never trapped behind the blocking overlay, and their Profile page carries
+   the "still unanswered" nudge instead. The stop button stays reachable either way. */
+export function shouldOpenFirstRun(data, setUp){
+  const missing = (data && data.missing) || [];
+  return missing.length > 0 && !setUp;
+}
+// Wait for the trading state too, so "clearly set up" is read from a loaded snapshot, not a race.
+Promise.all([profLoad(), loadState().catch(() => {})]).then(() => {
+  if (!P.data) return;
+  if (shouldOpenFirstRun(P.data, clearlySetUp())) openFirstRun();
+});

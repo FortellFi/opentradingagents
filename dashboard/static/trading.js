@@ -122,7 +122,12 @@ export function paintBar(){
   if (tz) setHTML(tz, T.notices.map(n => `<div class="toast ${n.kind}" role="${n.kind === "bad" ? "alert" : "status"}">
       <div class="tmsg">${n.text}</div>
       <button class="tx" data-tr="notice-x" data-k="${n.id}" aria-label="Dismiss"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>`).join(""));
-  setHTML($("#topkill"), conns().length && !kill ? `<button class="topstop" data-tr="kill" aria-label="Stop all trading" title="Emergency stop: closes the positions Open Trading Agents opened and stops placing orders."><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1.5"/></svg><span class="topstop-lab">Stop all trading</span></button>` : "");
+  const killBtn = conns().length && !kill ? `<button class="topstop" data-tr="kill" aria-label="Stop all trading" title="Emergency stop: closes the positions Open Trading Agents opened and stops placing orders."><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1.5"/></svg><span class="topstop-lab">Stop all trading</span></button>` : "";
+  setHTML($("#topkill"), killBtn);
+  // the first-run overlay can cover the top bar, so mirror the same stop button into the overlay: the
+  // one control that stops trading is always reachable, even mid-onboarding with a position open.
+  const frk = $("#frKill");
+  if (frk) setHTML(frk, killBtn);
   const np = positions().length, nt = $("#n-trading");   // Trading has no rail seat at the moment
   if (nt) nt.textContent = np ? np : "";
   // n-connections and the other nav badges are owned by paintNav (sidebar), not set here
@@ -242,6 +247,7 @@ export function journalHTML(e, timeOnly){
     case "open_unknown": t = `<span class="down">Fill unknown</span> for ${side}${sym}${on}: tracked as open, not sent again`; break;
     case "open_confirmed": t = `Fill confirmed: ${side}${sym}${isNum(e.qty) ? ` · ${fmtQty(e.qty)}` : ""}${isNum(e.entry) ? ` at ${fmtP(e.entry)}` : ""}${on}`; break;
     case "open_not_filled": t = `Did not fill: ${side}${sym}${on}, nothing booked`; break;
+    case "open_unprotected": t = `<span class="down">Open without a stop</span>: ${side}${sym}${on}. The stop was refused and the close failed; still trying to close it`; break;
     case "skipped": t = `Skipped ${side}${sym}${on}`; break;
     case "nofill": t = `No fill for ${side}${sym}${on}${isNum(e.attempt) && isNum(e.of) ? ` · try ${e.attempt} of ${e.of}` : ""}`; break;
     case "approval_requested": t = `Asked for your approval: ${side}${sym}${on}`; break;
@@ -481,7 +487,7 @@ export function connectModalHTML(){
 const say_err = t => `<p class="cxsay warn">The install did not finish: ${esc(t)}</p>`;
 export const journal = () => (trading().journal || []).slice().sort((x, y) => (tsMs(y.at) || 0) - (tsMs(x.at) || 0));   // newest first, whatever order it arrives in
 export const TSUBS = [["overview", "Overview"], ["activity", "Activity"], ["limits", "Limits"]];
-export const JCAT = {opened: "trades", closed: "trades", approval_requested: "trades", rejected: "problems", failed: "problems", close_failed: "problems", skipped: "problems", nofill: "problems", exit_caught_up: "trades",
+export const JCAT = {opened: "trades", closed: "trades", approval_requested: "trades", rejected: "problems", failed: "problems", close_failed: "problems", open_unprotected: "problems", skipped: "problems", nofill: "problems", exit_caught_up: "trades",
   open_unknown: "problems", open_confirmed: "trades", open_not_filled: "trades",
   trade_settings: "settings", kill_switch: "settings", connection_added: "settings", connection_removed: "settings"};
 export const jIn = (e, f) => f === "all" || JCAT[e.event] === f;
@@ -1324,6 +1330,7 @@ export function onTrade(ev){
   if (ev.event === "opened") notice(`<b>Order placed.</b> Opened ${side}${sym}${isNum(ev.qty) ? ` · ${fmtQty(ev.qty)}` : ""}${isNum(ev.entry) ? ` at ${fmtP(ev.entry)}` : ""}${ev.connection ? ` on ${esc(ev.connection)}` : ""}.`);
   else if (ev.event === "closed") notice(`<b>Position closed.</b> ${side}${sym}${isNum(ev.exit) ? ` at ${fmtP(ev.exit)}` : ""}${isNum(ev.pnl) ? ` · <span class="${cls(ev.pnl)}">${fmtUsdS(ev.pnl)}</span>` : ""}.`);
   else if (ev.event === "failed") notice(`<b>Order failed</b> for ${side}${sym}. ${why}`, "bad");
+  else if (ev.event === "open_unprotected") notice(`<b>${side}${sym} is open without a stop.</b> ${esc(ev.message || why)}`, "bad");
   else if (ev.event === "close_failed") notice(`<b>Could not close ${side}${sym}.</b> ${esc(ev.message || why)}`, "bad");
   else if (ev.event === "open_unknown") notice(`<b>Fill unknown</b> for ${side}${sym}. ${esc(ev.message || "")}`, "bad");
   else if (ev.event === "rejected") notice(`<b>Order rejected</b> for ${side}${sym}. ${why}`, "bad");

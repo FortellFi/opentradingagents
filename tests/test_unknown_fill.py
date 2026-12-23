@@ -186,8 +186,11 @@ def no_keychain(monkeypatch):
     return store
 
 
-@pytest.fixture
-def t(no_keychain):
+@pytest.fixture(params=[False, True], ids=["no-deal-list", "lists-deals"])
+def t(no_keychain, monkeypatch, request):
+    """Every rule here holds on both kinds of venue: an order that never filled has no closed
+    deal, so a venue that lists its deals must not keep it on the books waiting for one."""
+    monkeypatch.setattr(fake.FakeAdapter, "LISTS_DEALS", request.param, raising=False)
     fake.reset(balance=10_000, prices={"BTCUSDT": 60_000.0, "ETHUSDT": 3_000.0})
     tr = trader.Trader(state.load_config())
     tr.add_connection("test", {"kind": "fake", "testnet": True}, {"api_key": "k", "secret": "s"})

@@ -33,6 +33,27 @@ def no_absence_waits(monkeypatch):
     monkeypatch.setattr(BaseAdapter, "_absence_sleep", lambda self, seconds: None)
 
 
+def pytest_configure(config):
+    config.addinivalue_line("markers", "real_secrets: run the real secrets functions (with a fake "
+                                       "`security` tool of the test's own); every other test gets an "
+                                       "in-memory key store")
+
+
+@pytest.fixture(autouse=True)
+def no_keychain(request, monkeypatch):
+    """No test ever reaches the macOS Keychain or a key file: secrets.save, load and delete
+    are an in-memory store for every test. A test that checks those functions themselves is
+    marked ``real_secrets`` and replaces ``subprocess.run`` with its own fake instead."""
+    from dashboard import secrets
+    if request.node.get_closest_marker("real_secrets"):
+        return {}
+    store = {}
+    monkeypatch.setattr(secrets, "save", lambda n, s: store.__setitem__(n, dict(s)))
+    monkeypatch.setattr(secrets, "load", lambda n: dict(store[n]) if n in store else None)
+    monkeypatch.setattr(secrets, "delete", lambda n: store.pop(n, None))
+    return store
+
+
 @pytest.fixture(autouse=True)
 def strat_home(tmp_path, monkeypatch):
     home = tmp_path / ".opentradingagents"

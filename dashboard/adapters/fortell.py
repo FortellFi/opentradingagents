@@ -125,6 +125,7 @@ OPEN_CONFIRM_WAIT = 1.0
 
 class Adapter(BaseAdapter):
     label = "Fortell"
+    LISTS_DEALS = True   # GET /perps/trades has one row per closing deal
     # Stops, targets and the auto-close run on Fortell's server, so a position needs no
     # 15-second watch from here; every read counts against the key's daily budget (6,000
     # calls a day on evaluations), and a 15-second check alone would spend ~5,800 of it.

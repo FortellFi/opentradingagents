@@ -164,6 +164,67 @@ def test_full_load_merges_with_existing_cache(monkeypatch):
     assert len(got) == 20
 
 
+def _split(rows, ratio):
+    """The same rows on the new basis after a ``ratio``-for-1 split."""
+    return [(r[0], r[1] / ratio, r[2] / ratio, r[3] / ratio, r[4] / ratio, r[5] * ratio)
+            for r in rows]
+
+
+def test_a_split_after_caching_refetches_instead_of_mixing(monkeypatch):
+    """Cached at 400, then a 4-for-1 split: Yahoo now serves every bar, old ones included, at
+    about 100. Merging the tail into the old cache would show a fake 75% crash."""
+    base = int(time.time()) - 40 * 86_400
+    before = [(r[0], 400.0 + r[1], 401.0 + r[1], 399.0 + r[1], 400.5 + r[1], r[5])
+              for r in _series(30, base)]
+    cache = yahoo._cache_path("AAPL")
+    yahoo._write_cache(cache, yahoo.parse_chart(_chart(before)))
+    old = time.time() - yahoo.CACHE_TTL - 10
+    os.utime(cache, (old, old))
+    newer = _series(2, before[-1][0] + 86_400)
+    after = _split(before, 4) + [(r[0], 103.0, 104.0, 102.0, 103.5, r[5]) for r in newer]
+    calls = []
+
+    def fake_fetch(ysym, period1, period2):
+        calls.append(period1)
+        return _chart([r for r in after if r[0] >= period1])
+
+    monkeypatch.setattr(yahoo, "_fetch", fake_fetch)
+    got = yahoo.candles("AAPL", "1d", 10)
+    assert len(calls) == 2                              # the tail, then a full refetch
+    assert len(got) == 10
+    assert all(c["close"] < 110 for c in got)           # no bar left on the old basis
+    assert all(c["close"] < 110 for c in yahoo._read_cache(cache))
+
+
+def test_a_split_on_the_full_load_path_drops_the_old_cache(monkeypatch):
+    base = int(time.time()) - 400 * 86_400
+    cache = yahoo._cache_path("AAPL")
+    old_rows = [(r[0], r[1] * 4, r[2] * 4, r[3] * 4, r[4] * 4, r[5]) for r in _series(5, base - 60 * 86_400)]
+    yahoo._write_cache(cache, yahoo.parse_chart(_chart(old_rows)))
+    old = time.time() - yahoo.CACHE_TTL - 10
+    os.utime(cache, (old, old))
+    full = _split(old_rows, 4)[-2:] + _series(40, base)
+    monkeypatch.setattr(yahoo, "_fetch", lambda *a, **k: _chart(full))
+    got = yahoo.candles("AAPL", "1d", 60)
+    assert {c["ts"] for c in got} == {r[0] * 1000 for r in full}   # the three older bars are gone
+    assert all(c["close"] < 60 for c in got)
+
+
+def test_a_tiny_correction_still_merges_the_tail(monkeypatch):
+    base = int(time.time()) - 400 * 86_400
+    rows = _series(30, base)
+    cache = yahoo._cache_path("AAPL")
+    yahoo._write_cache(cache, yahoo.parse_chart(_chart(rows)))
+    old = time.time() - yahoo.CACHE_TTL - 10
+    os.utime(cache, (old, old))
+    last = rows[-1]
+    tail = [(last[0], last[1], last[2], last[3], last[4] * 1.001, last[5])] + _series(2, last[0] + 86_400)
+    calls = []
+    monkeypatch.setattr(yahoo, "_fetch", lambda *a, **k: calls.append(1) or _chart(tail))
+    got = yahoo.candles("AAPL", "1d", 10)
+    assert len(calls) == 1 and len(got) == 10
+
+
 # --------------------------------------------------------------------------- 429 back-off
 
 def _http_429(retry_after=None, body=b'{"error":"rate_limited"}'):

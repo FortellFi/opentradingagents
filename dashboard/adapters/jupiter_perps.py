@@ -1028,7 +1028,8 @@ class Adapter(BaseAdapter):
             warnings.append("Jupiter perps opened here are isolated")
         sl = next((t for t in p.get("tpslRequests") or [] if str(t.get("requestType")).lower() == "sl"), None)
         if sl is None:
-            sl = self._place_stop(symbol, side_i, stop)
+            sl = self._place_stop(symbol, side_i, stop, {"qty": pos_view["qty"], "price": pos_view["entry"],
+                                                          "order_id": txid})
         tp = next((t for t in self._find(symbol).get("tpslRequests") or []
                    if str(t.get("requestType")).lower() == "tp"), None)
         if target is not None and tp is None:
@@ -1053,9 +1054,10 @@ class Adapter(BaseAdapter):
                                f"has {from_base(have, in_dec):g}. Fund the dedicated wallet with "
                                f"{what} for this side.")
 
-    def _place_stop(self, symbol: str, side_i: int, stop: float) -> Dict:
+    def _place_stop(self, symbol: str, side_i: int, stop: float, filled: Optional[Dict] = None) -> Dict:
         """The entry should carry its stop. If it did not, place it alone; if that also fails,
-        close the position -- it must never stay open unprotected."""
+        close the position -- it must never stay open unprotected. ``filled`` (qty, price,
+        order_id) is what the error carries if that close fails too."""
         name = market_symbol(symbol)
         p = self._find(symbol)
         err = None
@@ -1084,9 +1086,10 @@ class Adapter(BaseAdapter):
         why = f" ({err})" if err else ""
         try:
             self.close(symbol)
-        except AdapterError as e:
+        except Exception as e:  # noqa: BLE001 - never report a close that did not happen
             raise ProtectionError(f"Jupiter did not take the stop-loss{why}, and closing failed ({e}): the "
-                                  f"position is OPEN WITHOUT A STOP. Close it on jup.ag") from None
+                                  f"position is OPEN WITHOUT A STOP. Close it on jup.ag",
+                                  still_open=filled or {}) from None
         raise ProtectionError(f"Jupiter did not take the stop-loss{why}; the position was closed")
 
     def cleanup(self, symbol: str) -> int:

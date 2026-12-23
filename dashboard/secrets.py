@@ -3,16 +3,28 @@
 macOS: the login Keychain (``security`` command, service "opentradingagents").
 Elsewhere: ``~/.opentradingagents/secrets/<name>.json`` with owner-only permissions (0600), and
 the dashboard says so.
+
+No key ever goes into an exception message, a log, the journal or a dashboard reply. On macOS
+the key is never a command-line argument either: other programs on the Mac can read those.
+``security -i`` reads its command from stdin instead (see ``man security``), and the key
+goes in as hexadecimal (``-X``), so it needs no quoting.
 """
 import json
 import os
 import platform
 import subprocess
-from typing import Dict, Optional
+from typing import Dict, Iterable, Optional
 
 from . import state
 
 SERVICE = "opentradingagents"
+# ``security -i`` reads one command line of at most about 4095 characters; a longer one is
+# cut and the rest run as a second command. Stay well below that.
+_MAX_LINE = 4000
+
+
+class SecretStoreError(RuntimeError):
+    """A fixed message that never contains the key."""
 
 
 def backend() -> str:
@@ -22,8 +34,20 @@ def backend() -> str:
 def save(name: str, secret: Dict[str, str]) -> None:
     blob = json.dumps(secret)
     if platform.system() == "Darwin":
-        subprocess.run(["security", "add-generic-password", "-U", "-s", SERVICE, "-a", name, "-w", blob],
-                       check=True, capture_output=True)
+        if any(c in name for c in '"\\\n\r'):
+            raise SecretStoreError("the connection name cannot contain quotes, backslashes or line breaks")
+        line = (f'add-generic-password -U -s "{SERVICE}" -a "{name}" '
+                f'-X {blob.encode("utf-8").hex()}\n')
+        if len(line) > _MAX_LINE:
+            raise SecretStoreError("these keys are too long for the macOS Keychain. Nothing was saved")
+        try:
+            r = subprocess.run(["security", "-i"], input=line, capture_output=True, text=True)
+        except OSError:
+            raise SecretStoreError("could not run the macOS Keychain tool. Nothing was saved") from None
+        if r.returncode != 0:
+            # stdout and stderr are left out on purpose: never echo anything near the key
+            raise SecretStoreError(f"the macOS Keychain did not save the keys (code {r.returncode}). "
+                                   "Nothing was saved")
         return
     d = state.home() / "secrets"
     d.mkdir(mode=0o700, exist_ok=True)
@@ -33,13 +57,27 @@ def save(name: str, secret: Dict[str, str]) -> None:
         f.write(blob)
 
 
+def _parse(text: str) -> Dict[str, str]:
+    """The stored JSON. ``find-generic-password -w`` may print stored data as hexadecimal,
+    so that form is read too. A parse error never carries the text it failed on."""
+    text = text.strip()
+    try:
+        return json.loads(text)
+    except ValueError:
+        pass
+    try:
+        return json.loads(bytes.fromhex(text).decode("utf-8"))
+    except ValueError:
+        raise SecretStoreError("the stored keys for this connection are damaged; connect it again") from None
+
+
 def load(name: str) -> Optional[Dict[str, str]]:
     if platform.system() == "Darwin":
         r = subprocess.run(["security", "find-generic-password", "-s", SERVICE, "-a", name, "-w"],
                            capture_output=True, text=True)
-        return json.loads(r.stdout) if r.returncode == 0 and r.stdout.strip() else None
+        return _parse(r.stdout) if r.returncode == 0 and r.stdout.strip() else None
     p = state.home() / "secrets" / f"{name}.json"
-    return json.loads(p.read_text()) if p.exists() else None
+    return _parse(p.read_text()) if p.exists() else None
 
 
 def delete(name: str) -> None:
@@ -49,3 +87,11 @@ def delete(name: str) -> None:
     p = state.home() / "secrets" / f"{name}.json"
     if p.exists():
         p.unlink()
+
+
+def redact(text: str, secret_values: Iterable[str]) -> str:
+    """``text`` with every key value in it replaced, for error text that came from a venue."""
+    for v in sorted((str(v) for v in secret_values if v), key=len, reverse=True):
+        if len(v) >= 6:
+            text = text.replace(v, "[hidden]")
+    return text

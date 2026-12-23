@@ -362,9 +362,13 @@ class Adapter(BaseAdapter):
             # lost reply counts as not placed too: the close cancels a stop that did land.
             try:
                 self.close(symbol)
-            finally:
-                raise ProtectionError(f"opened but could not place the stop-loss, so the position "
-                                      f"was closed again: {e}") from None
+            except Exception as ce:  # noqa: BLE001 - never report a close that did not happen
+                raise ProtectionError(f"opened but could not place the stop-loss ({e}), and closing failed "
+                                      f"({ce}): the position is OPEN WITHOUT A STOP. Close it on Imperial",
+                                      still_open={"qty": pos["qty"], "price": pos["entry"],
+                                                  "order_id": pos.get("positionPda")}) from None
+            raise ProtectionError(f"opened but could not place the stop-loss, so the position "
+                                  f"was closed again: {e}") from None
         target_id = None
         if target is not None:
             try:
