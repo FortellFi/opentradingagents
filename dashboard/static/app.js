@@ -78,6 +78,10 @@ function setMore(open){
   const sh = $("#moreSheet"); if (sh) sh.hidden = !open;
   const btn = document.querySelector("[data-more]"); if (btn) btn.setAttribute("aria-expanded", String(open));
 }
+document.addEventListener("click", async e => {
+  const out = e.target.closest && e.target.closest("[data-remote=logout]");
+  if (out){ try { await post("/logout", {}); } catch (err){ /* signed out or not, the code page follows */ } location.replace("/"); }
+});
 document.addEventListener("click", e => {
   const moreBtn = e.target.closest("[data-more]");
   if (moreBtn){ setMore(!document.body.classList.contains("more-open")); return; }

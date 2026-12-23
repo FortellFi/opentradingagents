@@ -12,7 +12,7 @@ import {deactivate, getJSON, post} from "./app.js";
 import {L} from "./library.js";
 import {connect, loadState} from "./live.js";
 import {P} from "./profile.js";
-import {S, active, ago, byId, fmtClock, fmtDT, fmtDay, fmtP, fmtUsd, fmtUsdS, human, idOf, itip, now, p2, paint, render, sideHTML} from "./state.js";
+import {S, remoteCan, active, ago, byId, fmtClock, fmtDT, fmtDay, fmtP, fmtUsd, fmtUsdS, human, idOf, itip, now, p2, paint, render, sideHTML} from "./state.js";
 
 /* ── trading ────────────────────────────── */
 export const T = {
@@ -114,7 +114,7 @@ export function paintBar(){
   if (!T.ex && (T.formOpen || conns().some(c => c.kind !== "local"))) loadExchanges();   // for the exchanges' display names
   setHTML($("#bar"),
     (kill ? `<div class="banner kill" role="alert"><div class="grow"><b>All trading is stopped.</b> The kill switch is on: no orders are placed and new approval requests are skipped. Your strategies keep showing signals.</div>
-      <button class="btn" data-tr="resume" ${T.killBusy ? "disabled" : ""}>${T.killBusy ? "Resuming…" : "Resume trading"}</button></div>` : "") +
+      ${remoteCan("full") ? `<button class="btn" data-tr="resume" ${T.killBusy ? "disabled" : ""}>${T.killBusy ? "Resuming…" : "Resume trading"}</button>` : `<span class="dnote">Resume on the computer that runs the dashboard.</span>`}</div>` : "") +
     pendingApprovals().map(approvalHTML).join(""));
   // passing notices are toasts at the bottom right; the kill banner and approvals stay on top,
   // because they ask for something and must not slide away
@@ -459,7 +459,11 @@ export function connectModalHTML(){
   const f = T.form, cc = ccxtState();
   const v = VENUES.find(x => x.kind === f.kind && x.exchange === f.exchange && x.testnet === !!f.testnet && (x.dex || "") === (f.dex || ""));
   const needsCcxt = f.kind === "ccxt" && !cc.installed;
-  const body = needsCcxt
+  const noKeys = !remoteCan("keys");   // the remote link refuses keys unless the owner allowed them
+  const body = noKeys
+    ? `<section class="cxq"><h4>Not over the remote link</h4>
+       <p class="help">Exchange keys cannot be entered through the remote link. Type them into the dashboard on the computer that runs it, so they never cross the internet. Ask your agent for the safe ways to do that.</p></section>`
+    : needsCcxt
     ? `<section class="cxq"><h4>One-time setup</h4>
        <p class="help">${esc(v ? v.name : "This broker")} needs exchange support: a download of about 60 MB, around a minute. Fortell needs none of it.</p>
        ${cc.installing ? `<p class="cxsay">Installing… you can keep using the rest of the dashboard.</p>`
@@ -475,10 +479,10 @@ export function connectModalHTML(){
         <button type="button" class="iconbtn" data-tr="form-close" aria-label="Close">✕</button>
         ${sub}</div>
       ${body}
-      <div class="cxfoot"><span class="msg">${T.formMsg && !T.formMsg.ok ? `<span class="bad">${esc(T.formMsg.text)}</span>`
+      <div class="cxfoot"><span class="msg">${noKeys ? "Nothing is sent from here." : T.formMsg && !T.formMsg.ok ? `<span class="bad">${esc(T.formMsg.text)}</span>`
         : `Checks the keys by reading your balance. Nothing is bought or sold.`}</span>
         <span class="right"><button type="button" class="dbtn" data-tr="form-close">Cancel</button>
-          <button class="dbtn primary" type="submit" ${T.formBusy || needsCcxt ? "disabled" : ""}>${T.formBusy ? "Testing your keys…" : "Connect &amp; test"}</button></span></div>
+          <button class="dbtn primary" type="submit" ${T.formBusy || needsCcxt || noKeys ? "disabled" : ""}>${T.formBusy ? "Testing your keys…" : "Connect &amp; test"}</button></span></div>
     </form></div></div>`;
 }
 const say_err = t => `<p class="cxsay warn">The install did not finish: ${esc(t)}</p>`;
@@ -542,7 +546,7 @@ export function overviewHTML(){
     <div class="sec"><h3>Recent activity</h3><span class="aux">${log.length ? `<a class="link" href="#trading/activity">View all activity →</a>` : ""}</span></div>
     ${log.length ? `<div class="jlist">${log.slice(0, 5).map(e => journalHTML(e)).join("")}</div>` : `<p class="note" style="padding-top:0">Nothing yet.</p>`}
     ${cs.length || kill ? `<div class="sec"><h3>Emergency stop${itip("Stops everything at once: closes the positions Open Trading Agents opened, skips pending approval requests, and places no new orders until you resume.")}</h3></div><div class="trow">
-      ${kill ? `<button class="btn primary" data-tr="resume" ${T.killBusy ? "disabled" : ""}>Resume trading</button>` : `<button class="btn stop" data-tr="kill" ${T.killBusy ? "disabled" : ""}>Stop all trading</button>`}</div>` : ""}`;
+      ${kill ? (remoteCan("full") ? `<button class="btn primary" data-tr="resume" ${T.killBusy ? "disabled" : ""}>Resume trading</button>` : `<span class="dnote">Resume on the computer that runs the dashboard.</span>`) : `<button class="btn stop" data-tr="kill" ${T.killBusy ? "disabled" : ""}>Stop all trading</button>`}</div>` : ""}`;
 }
 export function activityHTML(){
   const all = journal(), f = T.actFilter, list = all.filter(e => jIn(e, f)), shown = list.slice(0, T.actShow);
@@ -905,7 +909,11 @@ export function paintConnections(){
   const tr = trading(), cs = conns(), cc = ccxtState();
   if (cc.installed && !(T.ex && (T.ex.exchanges || []).length) && !T.exAfter){ T.exAfter = true; loadExchanges(true); }
   else if (!T.ex) loadExchanges();
-  setHTML($("#tr-conn"), connectionsHTML(cs, tr));
+  let page = connectionsHTML(cs, tr);
+  // on a remote link that refuses keys, the page must not invite them: say where they go instead
+  if (!remoteCan("keys")) page = page.replace(/<b>Your keys stay on this computer\.<\/b>[^<]*/,
+    "<b>Keys are not entered over the remote link.</b> Connect an exchange on the computer that runs the dashboard, so its keys never cross the internet. Never type a key into the chat.");
+  setHTML($("#tr-conn"), page);
   paintConnectModal();
 }
 export function paintConnectModal(){

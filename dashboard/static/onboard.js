@@ -4,6 +4,7 @@ import {RULE_ROWS} from "./desk.js";
 import {P, profLoad, profAnswer, profControl} from "./profile.js";
 import {conns, positions} from "./trading.js";
 import {loadState} from "./live.js";
+import {S} from "./state.js";
 
 // "Clearly set up" means the user has gone past onboarding: a connection exists, or a position
 // is open. Those users are never trapped behind the blocking wizard when a new, chat-unanswerable
@@ -133,6 +134,7 @@ export function shouldOpenFirstRun(data, setUp){
 }
 // Wait for the trading state too, so "clearly set up" is read from a loaded snapshot, not a race.
 Promise.all([profLoad(), loadState().catch(() => {})]).then(() => {
-  if (!P.data) return;
+  // a view-only remote session cannot answer the questions, so it is never stopped by them
+  if (!P.data || (S.remote && S.remote.access !== "full")) return;
   if (shouldOpenFirstRun(P.data, clearlySetUp())) openFirstRun();
 });
