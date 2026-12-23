@@ -400,7 +400,7 @@ def test_the_page_goes_live_when_the_person_says_anyway(papered, monkeypatch):
     assert status == 200 and body["promoted"] == {"mode": "live"} and len(went) == 1
 
 
-def test_paper_is_judged_against_the_same_backtest_the_page_names(home, monkeypatch):
+def test_paper_is_judged_against_the_same_backtest_the_page_names(monkeypatch):
     """The page compares paper with a run that charged costs, on paper's own market when there is
     one. The server's win rate verdict has to read the same run, or the page contradicts itself."""
     def run(n, sym, fee, win, verdict="pass"):
