@@ -906,7 +906,8 @@ def test_the_paper_detail_waits_rather_than_inventing_numbers(payloads, details,
     p = render(**payloads, **details, tmp_path=tmp_path)["paper_detail"]
     assert not p.startswith("THREW:"), p
     assert "Too early to say" in p                        # the one answer in the banner
-    assert "Too early to say anything yet." in p
+    assert "11 of 50 candles so far." in p               # the reason, not the title said again
+    assert "Too early to say anything yet." not in p
     assert "11 / 50 candles" in p
     assert "about 7 more days" in p                      # 39 candles x 4 hours
     assert "Nothing to compare yet" in p
@@ -938,7 +939,7 @@ def test_paper_already_live_keeps_the_control_and_drops_the_button(payloads, det
     """When it is already live the page says so and offers no Go live button at all."""
     d, pl = paper_set(details, payloads, also_live_on=["demo"])
     p = render(**pl, **d, tmp_path=tmp_path)["paper_detail"]
-    assert "Live on demo" in p and "Live · paper continues" in p
+    assert "Live on demo" in p and 'data-step="3"' in p and "See live" in p
     assert "Paper keeps running here as the control." in p
     assert p.count("data-golive=") == 0                      # no Go live button when already live
 
@@ -999,6 +1000,39 @@ def test_paper_with_no_closed_trades_shows_an_empty_fills_table(payloads, detail
     p = render(**pl, **d, tmp_path=tmp_path)["paper_detail"]
     assert "No trade has opened and closed yet." in p
     assert "Every paper trade" in p
+
+
+def test_paper_warming_up_with_trades_does_not_say_there_were_none(payloads, details, tmp_path):
+    """Trades can close before there are enough candles to score. The list is kept back until
+    then, and the page must say so instead of claiming nothing has closed."""
+    d, pl = paper_set(details, payloads, metrics=None, trades=2, closed=[], equity_curve=[],
+                      bars=10, bars_need=50)
+    p = render(**pl, **d, tmp_path=tmp_path)["paper_detail"]
+    assert "2 trades so far." in p and "listed once 50 candles have passed" in p
+    assert "No trade has opened and closed yet." not in p
+
+
+def test_paper_equity_starts_at_the_practice_amount(payloads, details, tmp_path):
+    """The curve's first point is already one candle in, so it is not the starting amount."""
+    ts = 1_700_000_000_000
+    d, pl = paper_set(details, payloads, equity_curve=[[ts, 10_035], [ts + 3_600_000, 10_200]])
+    p = render(**pl, **d, tmp_path=tmp_path)["paper_detail"]
+    assert "$10,000 start" in p and "$10,035 start" not in p
+
+
+def test_paper_trades_name_every_exit_in_plain_words(payloads, details, tmp_path):
+    d, pl = paper_set(details, payloads)
+    d["paper_detail"]["data"]["closed"][-1]["exit_reason"] = "trailing_stop"
+    p = render(**pl, **d, tmp_path=tmp_path)["paper_detail"]
+    assert "trailing stop" in p and "trailing_stop" not in p
+
+
+def test_paper_does_not_claim_no_costs_when_the_run_never_recorded_them(payloads, details, tmp_path):
+    d, pl = paper_set(details, payloads)
+    for r in pl["runs"]["runs"]:
+        r.pop("costs", None)
+    p = render(**pl, **d, tmp_path=tmp_path)["paper_detail"]
+    assert "costs not recorded" in p
 
 
 def test_paper_errored_track_says_it_plainly(payloads, details, tmp_path):

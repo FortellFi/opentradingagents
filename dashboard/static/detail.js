@@ -650,7 +650,7 @@ const shortSymSafe = s => String(s || "").replace(/(USDT|USDC|USD|PERP)$/i, "") 
 const srcLabel = s => {
   s = String(s || ""); if (!s) return "";
   const l = s.toLowerCase();
-  if (l.startsWith("http")){ const m = s.match(/^https?:\/\/([^/]+)/i); return m ? m[1] : "a data feed"; }
+  if (l.startsWith("http")){ const m = s.match(/^https?:\/\/(?:[^/@]*@)?([^/:?#]+)/i); return m ? m[1] : "a data feed"; }
   if (l.startsWith("csv:") || l.startsWith("file:") || /[\\/]/.test(s)) return (l.includes("csv") || l.endsWith(".csv")) ? "csv file" : "a local file";
   return s;
 };
@@ -728,9 +728,8 @@ function notReadyReason(t, r){
  *  of its own for each state. Display only: driftVerdict and readiness.says are unchanged. */
 function paperAnswer(t, run){
   const r = t.readiness || {}, live = t.also_live_on || [], p = t.metrics;
-  if (t.error) return {cls: "bad", vic: "✕", title: "Could not read this track", says: esc(String(t.error))};
   if (!p) return {cls: "", vic: "…", title: "Too early to say",
-    says: esc(t.says || "Not enough candles have passed yet.")};
+    says: isNum(t.bars) ? `${t.bars} of ${t.bars_need || 50} candles so far.` : "Not enough candles have passed yet."};
   const dv = driftVerdict(t, run);
   const ret = isNum(p.return_pct) ? p.return_pct : null;
   const pw = isNum(p.win_rate) ? Math.round(p.win_rate * 100) : null;
@@ -810,7 +809,7 @@ function btTradeTable(trades, tf, limit, expand){
       return `<tr><td class="mut">${trades.length - i}</td><td class="mut">${isNum(t.entry_ts) ? fmtDay(t.entry_ts, true) : ""}</td>
         <td><span class="tag ${t.side === "short" ? "short" : "long"}">${esc(t.side || "")}</span></td>
         <td class="num">${isNum(t.entry) ? fmtP(t.entry) : "n/a"}</td><td class="num">${isNum(t.exit) ? fmtP(t.exit) : "n/a"}</td>
-        <td class="mut">${esc(CLOSE_LABEL[t.exit_reason] || t.exit_reason || "")}</td>
+        <td class="mut">${esc(CLOSE_LABEL[t.exit_reason] || REASON[t.exit_reason] || t.exit_reason || "")}</td>
         <td class="num ${toneOf(t.r)}">${isNum(t.r) ? (t.r >= 0 ? "+" : "") + t.r.toFixed(1) : "n/a"}</td>
         <td class="num ${toneOf(t.pnl)}">${isNum(t.pnl) ? fmtUsdS(t.pnl, 0) : "n/a"}</td><td class="num mut">${bh != null ? bh : "n/a"}</td></tr>`;
     }).join("")}</tbody></table>`;
@@ -862,7 +861,7 @@ function fromRow(run){
     esc((run.symbols || []).filter(Boolean).join(", ")),
     esc(run.timeframe || ""),
     costed(run) ? `costs ${+run.costs.fee_bps || 0} + ${+run.costs.slippage_bps || 0} bps`
-                : `<b style="color:var(--warn)">no costs charged</b>`,
+      : run.costs ? `<b style="color:var(--warn)">no costs charged</b>` : "costs not recorded",
   ].filter(Boolean);
   return `<div class="dcard"><div class="dbody pd-from">
     <span class="dnote">${bits.join(" · ")}</span>
@@ -883,7 +882,7 @@ export function paperDetail(t, run, cmp){
   const ans = paperAnswer(t, run);
   const stageRow = (D.stages || []).find(s => s.strategy === t.strategy) || {};
   const goLive = live.length
-    ? `<button class="dbtn done" data-step="3" title="Open the Live step">Live · paper continues</button>`
+    ? `<button class="dbtn" data-step="3" title="Open the Live step">See live</button>`
     : `<button class="dbtn ${r.ready ? "primary" : ""}" data-golive="${esc(t.strategy)}|${esc(t.symbol)}" ${r.ready ? "" : "disabled"} title="Only you can switch an exchange on">Go live</button>`;
   const head = `<div class="btv-head">
     <div class="btv-who"><h1><a class="stratlink" href="${stratHref(t.strategy, t.symbol)}" title="Open the ${esc(t.strategy)} strategy page">${esc(t.strategy)}<span class="mxgo" aria-hidden="true">→</span></a>
@@ -937,10 +936,10 @@ export function paperDetail(t, run, cmp){
   </div></div>`;
 
   // 5 · the equity curve, in the backtest page's style
-  const startEq = curve.length ? curve[0][1] : PRACTICE_USD;
+  // the account starts at the practice amount; the curve's first point is already one candle later
   const endEq = t.metrics && isNum(p.final_equity) ? p.final_equity : (curve.length ? curve[curve.length - 1][1] : null);
   const eqCard = `<div class="dcard"><div class="dhead"><h2>Equity curve</h2>
-      <span class="dnote">${esc(fmtUsd(startEq, 0))} start${isNum(endEq) ? ` → ${esc(fmtUsd(endEq, 0))}` : ""}${partial ? " · shaded = before the price history" : ""}</span></div>
+      <span class="dnote">${esc(fmtUsd(PRACTICE_USD, 0))} start${isNum(endEq) ? ` → ${esc(fmtUsd(endEq, 0))}` : ""}${partial ? " · shaded = before the price history" : ""}</span></div>
     ${curve.length > 1 ? `<div class="dbody">
       <div class="legend"><span><i class="ln"></i>equity</span>
         <span><i class="ds"></i>${esc(fmtUsd(PRACTICE_USD, 0))} start</span>
@@ -960,9 +959,11 @@ export function paperDetail(t, run, cmp){
     ? `<button class="dbtn" data-detallt style="margin:12px 4px 0">Show all ${closed.length}</button>`
     : `<p class="dnote" style="margin:8px 4px 0">Showing ${DET.allTrades ? `all ${closed.length}` : `${Math.min(14, closed.length)} of ${closed.length}`}, most recent first.</p>`;
   const fills = `<div class="dcard"><div class="dhead"><h2>Every paper trade</h2>
-      <span class="dnote">${closed.length ? costNote : "none yet"}</span></div>
+      <span class="dnote">${closed.length ? costNote : t.trades ? "" : "none yet"}</span></div>
     <div class="dbody" style="overflow-x:auto">${closed.length
       ? `${btTradeTable(closed, t.timeframe, 14, true)}${foot}`
+      : !t.metrics && t.trades ? `<div class="dempty">${t.trades} trade${t.trades === 1 ? "" : "s"} so far.<br>
+          <span class="dnote">They are listed once ${t.bars_need || 50} candles have passed.</span></div>`
       : `<div class="dempty">No trade has opened and closed yet.<br><span class="dnote">The strategy is
          watching every ${esc(t.timeframe || "")} candle. The first fill appears when its rules fire.</span></div>`}</div></div>`;
 
