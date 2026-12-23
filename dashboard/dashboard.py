@@ -1470,6 +1470,10 @@ class _Handler(BaseHTTPRequestHandler):
             elif u.path == "/api/news-check/answer":
                 # The user's own answer to a news check. The page is the only place to give it:
                 # the CLI can record what an agent found, never answer for the user.
+                # A browser always sends one of these headers with a POST, a script does not. It stops an
+                # agent answering by habit; a program that forges a browser is beyond any local check.
+                if not (self.headers.get("Origin") or self.headers.get("Sec-Fetch-Site")):
+                    return self._json(403, {"error": "the news answer is the user's own: give it on the dashboard page"})
                 s, symbol, step = spec.get(body["strategy"]), str(body["symbol"]).upper(), body.get("step")
                 res = newsgate.answer(s.news_check, s.name, symbol, step, body.get("answer"),
                                       body.get("reason") or "", about=body["check"])

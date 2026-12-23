@@ -334,8 +334,8 @@ def _record(conf, strategy, symbol, step, result, decision, reason, sources, rec
 
 def answer(conf: Dict, strategy: str, symbol: str, step: str, choice: str, reason: str = "",
            *, about: Optional[str]) -> Dict:
-    """What the user chose in the dashboard. There is no command for this on purpose: it is the
-    one thing here an agent cannot do for them.
+    """What the user chose in the dashboard. There is no command for this on purpose, and the
+    dashboard takes it only from a browser page: an agent is not meant to give it for them.
 
     ``about`` is the id of the check they were looking at, None when there was none. If another check
     came in meanwhile the answer is refused, so a yes never covers news they did not see.

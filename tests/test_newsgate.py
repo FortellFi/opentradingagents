@@ -384,3 +384,34 @@ def test_a_strategy_file_that_cannot_be_read_never_opens_the_live_step(gated, co
     with pytest.raises(ValueError):
         deployments.go_live(s.name, "BTCUSDT", connected, approval="auto")
     assert [d["mode"] for d in deployments.load()] == ["paper"]
+
+
+@pytest.mark.parametrize("headers, code", [({}, 403), ({"Sec-Fetch-Site": "same-origin"}, 200)])
+def test_the_answer_is_taken_from_the_page_and_not_from_a_script(strategy_factory, headers, code):
+    """Holding the page's token is not enough: a script that read it is not the user."""
+    import json
+    import threading
+    import urllib.error
+    import urllib.request
+    from http.server import ThreadingHTTPServer
+
+    from dashboard import dashboard as dash
+    s = strategy_factory(name="asks-for-news")
+    md = s.path / "strategy.md"
+    md.write_text(md.read_text().replace("---\n", "---\nnews_check: true\n", 1))
+    handler = type("H", (dash._Handler,), {"live": dash.Live(state.load_config()), "token": "tok", "port": 0})
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    handler.port = srv.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    body = {"strategy": s.name, "symbol": "BTCUSDT", "step": "live", "answer": "go", "check": None}
+    req = urllib.request.Request(f"http://127.0.0.1:{handler.port}/api/news-check/answer", json.dumps(body).encode(),
+                                 method="POST", headers={"X-Opentradingagents-Token": "tok", **headers})
+    try:
+        with urllib.request.urlopen(req) as r:
+            got = r.status
+    except urllib.error.HTTPError as e:
+        got = e.code
+    finally:
+        srv.shutdown()
+    assert got == code
+    assert len(newsgate.read(s.name)) == (1 if code == 200 else 0)
