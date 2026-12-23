@@ -22,6 +22,7 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   a file path or a feed URL never reaches the page. On a phone each trade row is two lines and the
   page never scrolls sideways. No number is shown three times any more, and there is only one Go
   live button.
+- On a phone, the Connections tab no longer shows a blank blue dot when nothing is connected yet.
 - Backtests, the strategy card and paper charge the costs of the venue you trade on, not of the
   source the prices come from. Pick the venue once: the one a strategy is set to trade on, else
   `execution.venue` in the config, else your only connected venue, else the one picked during

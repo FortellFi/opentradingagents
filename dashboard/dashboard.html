@@ -2377,7 +2377,9 @@ body.cx-open{overflow:hidden}
   .side .nav .count{position:absolute;top:4px;right:26%;margin:0;min-width:16px;height:16px;padding:0 4px;border-radius:999px;
         background:var(--accent);color:#fff;font-size:9.5px;display:inline-flex;align-items:center;justify-content:center;line-height:1}
   .side .nav .count:empty{display:none}
-  .side .nav .count .nv-dot,.side .nav .count .nv-connect{display:none}
+  .side .nav .count .nv-dot{display:none}
+  /* the word "connect" does not fit a phone tab, and the bubble without it is only a blank blue dot */
+  .side .nav #n-connections{display:none}
   .main{min-height:0;padding-bottom:60px}
   .topbar{padding:0 14px;height:48px}
   /* overview stats in a 2x2 grid; the pipeline steps stack into a 2x2 grid (no sideways scroll) */
