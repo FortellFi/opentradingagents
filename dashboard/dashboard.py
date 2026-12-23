@@ -31,6 +31,7 @@ from . import (backtest, data, deployments, desk_stats, effective_bets as effbet
                floor_odds, library, live_accounts, paper, review, risk, signals, spec, state,
                strategy_page, trader, variants)
 from .providers import hyperliquid
+from . import secrets
 from .wsclient import WebSocket
 
 HTML = Path(__file__).with_name("dashboard.html")
@@ -1386,6 +1387,7 @@ class _Handler(BaseHTTPRequestHandler):
             return self._json(403, {"error": "this page is out of date. Reload the dashboard page and try again"})
         u = urllib.parse.urlparse(self.path)
         T = self.live.trader
+        hide: List[str] = []
         try:
             body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
             if u.path == "/api/activate":
@@ -1395,6 +1397,7 @@ class _Handler(BaseHTTPRequestHandler):
             elif u.path == "/api/connections/add":
                 secret = {k: body[k] for k in ("api_key", "secret", "password", "wallet_address", "private_key")
                           if body.get(k)}
+                hide = list(secret.values())   # a venue's error text must never show them back
                 res = T.add_connection(body.get("name", ""), body, secret)
                 floor = body.get("max_total_loss_usd")
                 if floor is not None:   # chosen while connecting: the only moment the size is known
@@ -1402,7 +1405,14 @@ class _Handler(BaseHTTPRequestHandler):
                     res["max_total_loss_usd"] = float(floor)
                 return self._json(200, res)
             elif u.path == "/api/connections/test":
-                return self._json(200, T.test_connection(body["name"]))
+                try:
+                    return self._json(200, T.test_connection(body["name"]))
+                except Exception:
+                    try:
+                        hide = list((secrets.load(body["name"]) or {}).values())
+                    except Exception:  # noqa: BLE001 - the original error is the one to show
+                        pass
+                    raise
             elif u.path == "/api/connections/remove":
                 T.remove_connection(body["name"])
                 return self._json(200, {"ok": True})
@@ -1478,7 +1488,7 @@ class _Handler(BaseHTTPRequestHandler):
             threading.Thread(target=self.live.sync_active, daemon=True).start()
             self._json(200, {"ok": True, "watching": watched()})
         except Exception as e:  # noqa: BLE001
-            self._json(400, {"error": str(e)})
+            self._json(400, {"error": secrets.redact(str(e), hide)})
 
     def _events(self):
         q: queue.Queue = queue.Queue(maxsize=500)

@@ -64,6 +64,11 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   bar), and a time limit (`manage_exits` already counts bars from the live position's own
   open, also after a sleep). New positions record their timeframe; one whose timeframe no
   longer matches the strategy is left alone.
+- macOS: an exchange key is no longer put on a command line, where other programs could read it
+  while it was saved, and never shows in an error. A failed Keychain write put the whole key in
+  the message the page shows. The key now goes to `security` on stdin, a failed write gives a
+  fixed message, and key values are hidden in an exchange's error text when connecting or
+  testing.
 - The daily loss limit (`limits.max_daily_loss_usd`) counts open trades, fees and funding, not
   only trades closed today. Per connection it uses the worse of today's closed trades and how
   far the account has moved since 00:00 UTC (`day_equity.json`). When the account cannot be
