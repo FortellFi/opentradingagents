@@ -167,8 +167,12 @@ def generate(candles, params, position):
 ```
 opentradingagents validate my-strategy                                   # does generate() run at all
 opentradingagents backtest my-strategy --symbol BTCUSDT --trades         # does it do what you meant
-opentradingagents backtest my-strategy --symbol BTCUSDT --fee-bps 10 --slippage-bps 5   # with costs
+opentradingagents backtest my-strategy --symbol BTCUSDT --venue binance  # at that venue's costs
 ```
+
+Costs are on by default and follow the venue the user trades on, not the price source. Name it
+with `--venue` when nothing is connected yet; `--fee-bps` / `--slippage-bps` replace the numbers.
+If the result warns that costs were assumed, say so and ask where the user plans to trade.
 
 For a strategy that holds for days on a perpetual market, add `--funding-bps PER_8H` (positive means longs pay shorts, pro-rated by bar duration); leave it at 0 for spot, since the backtester does not know the instrument type.
 

@@ -27,7 +27,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from . import (backtest, data, deployments, desk_stats, effective_bets as effbets, exits,
+from . import (backtest, costs, data, deployments, desk_stats, effective_bets as effbets, exits,
                floor_odds, library, live_accounts, paper, review, risk, signals, spec, state,
                strategy_page, trader, variants)
 from .providers import hyperliquid
@@ -442,8 +442,8 @@ def _entry_for(strategy: str, symbol: str) -> Optional[Dict]:
 def evaluate(s: spec.Strategy, symbol: str, candles: List[dict], cfg: Dict, log: bool = True,
              source: Optional[str] = None) -> Tuple[Dict, Optional[Dict]]:
     """Backtest + current signal for one strategy x market. Returns (item, new_signal_or_None)."""
-    ex = cfg["execution"]
-    bt = backtest.run(s, candles, fee_bps=ex["fee_bps"], slippage_bps=ex["slippage_bps"],
+    charged = costs.charge(cfg, s.name, symbol)   # the same costs a backtest and paper charge
+    bt = backtest.run(s, candles, fee_bps=charged["fee_bps"], slippage_bps=charged["slippage_bps"],
                       exits=exits.effective(s, cfg))
     trades = bt["trades"]
     open_trade = trades[-1] if trades and trades[-1]["exit_reason"] == "end" else None
@@ -474,6 +474,7 @@ def evaluate(s: spec.Strategy, symbol: str, candles: List[dict], cfg: Dict, log:
         "price": last["close"], "price_ts": last["ts"] + data.timeframe_ms(s.timeframe) - 1, "candle": None,
         "state": label, "fresh_signal": fresh, "signal": sig,
         "open_trade": None,
+        "costs": charged,
         "metrics": bt["all"], "out_of_sample": bt["out_of_sample"], "equity_curve": bt["equity_curve"],
         "trades": [t for t in trades if t["exit_reason"] != "end"][-100:][::-1],
         "bars": bt["bars"], "from_ts": bt["from_ts"], "to_ts": bt["to_ts"],
