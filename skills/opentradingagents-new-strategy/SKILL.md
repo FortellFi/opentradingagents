@@ -85,6 +85,8 @@ lookback: 200              # closed bars passed to generate(); enough for the sl
 params: {fast: 12, slow: 26}
 risk:
   risk_per_trade_pct: 1.0  # % of equity lost if the stop is hit, max 5 (the user's limits still win)
+  max_leverage: 1.0        # most a position may be worth, times equity (backtest and live)
+  allow_short: true        # false: a short signal only closes a long (backtest and live)
 exits:                     # optional; off unless set
   time_limit: 48           # close after 48 bars in the trade (or "2d", "36h") if neither stop nor target hit
   trailing_stop:           # R = the entry's stop distance, the unit the trade was sized on

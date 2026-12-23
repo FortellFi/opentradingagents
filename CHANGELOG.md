@@ -32,6 +32,11 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   open. Each position is now tried on its own, one that cannot be closed is retried like any
   refused close, and the page names what is still open instead of counting it as closed. The
   reply of `kill` keeps `closed` for closes that went through and adds `failed`.
+- Live trading now honours a strategy's `allow_short` and `max_leverage`, as the backtest does.
+  Live ignored both: a long-only strategy could open a short, and one capped at 1x its equity
+  could open several times that. A short signal from a strategy that does not short closes its
+  long and opens nothing. A strategy that sets no `max_leverage` has the default, 1.0, so its
+  live positions are now held to 1x the account's equity, the size its backtest used.
 - Two approval requests for one market can no longer open two positions. Approving a second
   request from the same strategy placed a second order and overwrote the first position's
   record. A newer signal now replaces the older waiting request, and an approval is refused
