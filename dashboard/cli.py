@@ -210,10 +210,14 @@ def _trial_inputs(args, s, pooled_symbols: Optional[List[str]] = None):
         tf = r.get("timeframe")
         if sh is None or not tf:
             continue
-        try:
-            bpy = backtest.YEAR_MS / data.timeframe_ms(tf)
-        except Exception:  # noqa: BLE001
-            continue
+        # the rate this run's Sharpe was annualised with; a run recorded before that was
+        # kept used 365 days a year on every market
+        bpy = r.get("bars_per_year")
+        if not bpy:
+            try:
+                bpy = backtest.YEAR_MS / data.timeframe_ms(tf)
+            except Exception:  # noqa: BLE001
+                continue
         sharpes.append(sh / math.sqrt(bpy))
     trial_variance = None
     variance_source = "fallback: zero-edge dispersion 1/(T-1)"
@@ -370,6 +374,7 @@ def _finish_backtest(args, s, res, cfg, source, trials_source, variance_source,
             # different test from the one the verdict was passed on.
             trades=res.get("trades"), from_ts=res.get("from_ts"), to_ts=res.get("to_ts"),
             skipped_entries=res.get("skipped_entries"), version=s.version,
+            bars_per_year=res.get("bars_per_year"),
             verdict=res["verdict"], missed=res["missed"], says=res["says"],
             rules=dict(cfg_rules), data_source=source, exits=res.get("exits"),
             walk_forward=res.get("walk_forward"),
