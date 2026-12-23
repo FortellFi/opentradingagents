@@ -31,6 +31,10 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   nothing and is not marked answered. The dashboard's profile page keeps its own path and can
   still set or raise them. Money answers must be finite everywhere. `init --force` keeps the
   limits already in config.yaml and refuses to replace a file it cannot read.
+- A position whose reads fail to show it is no longer booked closed across a gap in the reads.
+  The clock ran from the first miss for ever, so one miss, ten minutes of sleep and one more
+  miss booked a live position closed and cancelled its stop. A gap longer than two minutes (or
+  three check intervals) now starts the count and the clock over.
 - A close never trusts one empty read, and never cancels protection before the position is
   confirmed gone. An adapter's `close()` took one position read that did not show the position
   as "nothing to close": it cancelled the position's stop and target and returned `{}`, which
