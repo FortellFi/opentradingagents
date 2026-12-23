@@ -1462,6 +1462,13 @@ def test_card_prefers_the_run_that_charged_costs_over_a_rosier_no_cost_run(tmp_p
     assert "costs 4.5 + 3 bps" in idea and "Try 1 of 2" in idea
 
 
+def test_card_says_why_an_older_run_leads_when_the_newest_also_charged_costs(tmp_path):
+    newer = {**_nocost_run(), "costs": {"fee_bps": 4.5, "slippage_bps": 3}}
+    newer["metrics"] = {**newer["metrics"], "return_pct": 1.0, "sharpe": 1.01}
+    bt = render(_PG_EMPTY, _rank_dd([_costed_run(), newer]), tmp_path)["backtest"]
+    assert "Try 1 of 2 · best with costs" in bt
+
+
 def test_card_line_flags_a_run_that_charged_no_costs_in_amber(tmp_path):
     out = render(_PG_EMPTY, _rank_dd([_nocost_run()]), tmp_path)
     bt = out["backtest"]

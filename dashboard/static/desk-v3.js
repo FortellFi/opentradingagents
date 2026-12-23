@@ -964,8 +964,7 @@ function runInfo(btRun, runsAll){
     which = "Latest try";
   } else {
     const rank = saved.filter(r => r.n <= btRun.n).length;
-    const newest = saved.find(r => r.n === newestN);
-    which = `Try ${rank} of ${tries}` + (costed(btRun) && newest && !costed(newest) ? " · best with costs" : "");
+    which = `Try ${rank} of ${tries}` + (costed(btRun) ? " · best with costs" : "");
   }
   const c = btRun.costs;
   let cost, amber = false;
