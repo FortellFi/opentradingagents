@@ -979,12 +979,36 @@ class RemoteServer(ThreadingHTTPServer):
 
 # ------------------------------------------------------------------ the tunnel
 
-MISSING_TUNNEL = ("cloudflared is not installed, so no public link was made: install it from "
+MISSING_TUNNEL = ("cloudflared was not found, so no public link was made: if a copy is already on this computer, "
+                  "start again with --cloudflared <its full path>, or install it from "
                   "https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/downloads/ "
                   "and start again, or point any other HTTPS tunnel or a private network such as "
                   "Tailscale at {listener} and start again with --public-host <its host name>.")
 
 _URL_RE = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
+
+# Where installers put programs. A shell an agent starts often has a shorter PATH than these.
+# Download folders are left out on purpose: a program found there is only run when named.
+INSTALL_DIRS = ("/usr/local/bin", "/usr/bin", "/opt/homebrew/bin", "/home/linuxbrew/.linuxbrew/bin",
+                "/snap/bin", "~/.local/bin", "~/bin")
+
+
+def find_cloudflared(path: Optional[str] = None) -> Optional[str]:
+    """The cloudflared to run: the one named, else the one on PATH, else one in a usual install
+    folder. A named one that cannot be run is an error, never swapped for another."""
+    if path:
+        full = os.path.abspath(os.path.expanduser(path))
+        if not (os.path.isfile(full) and os.access(full, os.X_OK)):
+            raise RemoteError(f"--cloudflared {path}: no program that can be run is there")
+        return full
+    found = shutil.which("cloudflared")
+    if found:
+        return found
+    for folder_ in INSTALL_DIRS:
+        full = os.path.join(os.path.expanduser(folder_), "cloudflared")
+        if os.path.isfile(full) and os.access(full, os.X_OK):
+            return full
+    return None
 
 
 class Tunnel:
@@ -993,7 +1017,7 @@ class Tunnel:
 
     def __init__(self, port: int, exe: Optional[str] = None, wait: float = 25.0):
         self.port, self.wait = port, wait
-        self.exe = exe or shutil.which("cloudflared")
+        self.exe = find_cloudflared(exe)
         self.proc: Optional[subprocess.Popen] = None
         self.url: Optional[str] = None
         self.protocol: Optional[str] = None
@@ -1062,8 +1086,9 @@ class Runner:
     """The remote listener and its tunnel, for the life of one dashboard process."""
 
     def __init__(self, live, base_handler, port: int, public_host: Optional[str] = None,
-                 tunnel: bool = True):
+                 tunnel: bool = True, cloudflared: Optional[str] = None):
         self.port = port
+        self.cloudflared = cloudflared
         self.listener = f"http://127.0.0.1:{port}"
         self.handler = make_handler(base_handler, live, port, clean_public_host(public_host))
         self.server = RemoteServer(("127.0.0.1", port), self.handler)
@@ -1086,7 +1111,7 @@ class Runner:
             link = f"https://{self.handler.public_host}"
             out["tunnel"] = "yours"
         elif self.want_tunnel:
-            self.tunnel = Tunnel(self.port, wait=self.tunnel_wait)
+            self.tunnel = Tunnel(self.port, exe=self.cloudflared, wait=self.tunnel_wait)
             if not self.tunnel.exe:
                 out["tunnel"] = "none"
                 out["note"] = MISSING_TUNNEL.format(listener=self.listener)
@@ -1104,9 +1129,9 @@ class Runner:
                                    f"or point another HTTPS tunnel at {self.listener} and use --public-host.")
         else:
             out["tunnel"] = "none"
-        s = settings()
-        out.update({"link": link, "access": s["access"], "allow_keys": s["allow_keys"], "says": says(s),
-                    "get_code": "opentradingagents access-code"})
+        # What the link may do is left out: it can change while this runs, and this line stays in a log.
+        out.update({"link": link, "get_code": "opentradingagents access-code",
+                    "get_rights": "opentradingagents remote"})
         proc = self.tunnel.proc if (self.tunnel and out.get("tunnel") == "cloudflared") else None
         write_status(listener=self.listener, link=link, started_at=int(time.time()),
                      tunnel=out["tunnel"], tunnel_pid=proc.pid if proc else None,

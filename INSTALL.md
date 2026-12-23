@@ -465,7 +465,8 @@ opentradingagents access-code                   # the current code, when it chan
   tunnel itself and prints its link; it stops when the dashboard stops. Its link changes each
   time it starts, the start line can take up to about a minute while it connects (the local
   page answers meanwhile), and a brand new link can take a few seconds before it opens.
-  Nothing is downloaded for you. `opentradingagents remote` says whether the listener answers
+  Nothing is downloaded for you. When `cloudflared` is somewhere unusual, name it with
+  `--cloudflared <its full path>`. `opentradingagents remote` says whether the listener answers
   (`running`) and whether the tunnel is still up (`tunnel_running`).
 - **Your own tunnel or a private network.** It must give an HTTPS address and forward it to
   `http://127.0.0.1:8766`; then start with `--public-host <its host name>` (`--no-tunnel`

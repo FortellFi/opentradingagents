@@ -1,4 +1,5 @@
 import math
+import os
 import textwrap
 
 import pytest
@@ -31,6 +32,23 @@ def no_absence_waits(monkeypatch):
     tests; only the real wait is skipped. tests/test_close_confirm.py checks it is asked for."""
     from dashboard.adapters import BaseAdapter
     monkeypatch.setattr(BaseAdapter, "_absence_sleep", lambda self, seconds: None)
+
+
+@pytest.fixture(autouse=True)
+def no_real_tunnel(monkeypatch, tmp_path_factory):
+    """No test ever opens a public tunnel: the usual install folders are not searched, and a
+    cloudflared outside the tests' own temporary folder is an error instead of being started."""
+    from dashboard import remote
+    base = os.path.realpath(str(tmp_path_factory.getbasetemp()))
+    real = remote.Tunnel._try
+
+    def only_a_stand_in(self, protocol):
+        if not os.path.realpath(self.exe).startswith(base + os.sep):
+            raise AssertionError(f"a test tried to start the real {self.exe}")
+        return real(self, protocol)
+
+    monkeypatch.setattr(remote, "INSTALL_DIRS", ())
+    monkeypatch.setattr(remote.Tunnel, "_try", only_a_stand_in)
 
 
 def pytest_configure(config):

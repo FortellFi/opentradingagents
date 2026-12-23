@@ -572,6 +572,32 @@ def test_the_start_line_has_the_link_and_never_the_code(no_keychain):
         r.stop()
     assert line["link"] == f"https://{PUBLIC}" and line["get_code"] == "opentradingagents access-code"
     assert remote.code_info()["code"] not in json.dumps(line)
+    # what the link may do can change while it runs, so a line kept in a log must not state it
+    assert not {"says", "access", "allow_keys"} & set(line)
+    assert line["get_rights"] == "opentradingagents remote"
+
+
+def test_cloudflared_is_found_off_path_and_a_named_one_is_never_swapped(tmp_path, monkeypatch):
+    def program(folder):
+        folder.mkdir()
+        exe = folder / "cloudflared"
+        exe.write_text("#!/bin/sh\n")
+        exe.chmod(0o755)
+        return exe
+
+    monkeypatch.setenv("PATH", str(tmp_path / "nothing"))
+    monkeypatch.setattr(remote, "INSTALL_DIRS", (str(tmp_path / "usual"),))
+    assert remote.find_cloudflared() is None
+    usual, own = program(tmp_path / "usual"), program(tmp_path / "own")
+    assert remote.find_cloudflared() == str(usual)
+    assert remote.find_cloudflared(str(own)) == str(own)
+    own.chmod(0o644)
+    for bad in (own, tmp_path, tmp_path / "gone"):
+        with pytest.raises(remote.RemoteError):
+            remote.find_cloudflared(str(bad))
+    path = program(tmp_path / "onpath")
+    monkeypatch.setenv("PATH", str(path.parent))
+    assert remote.find_cloudflared() == str(path)
 
 
 # ------------------------------------------------------------------ the CLI
@@ -705,6 +731,11 @@ def test_without_cloudflared_one_plain_sentence_says_what_to_do(tmp_path, monkey
     note = out["note"]
     assert note.count(". ") == 0 and "--public-host" in note and "Tailscale" in note
     assert r.listener in note
+
+
+def test_no_test_can_start_a_real_tunnel():
+    with pytest.raises(AssertionError, match="real"):
+        remote.Tunnel(1, exe="/bin/sh", wait=0.1).start()
 
 
 def test_public_host_is_cleaned_and_checked():

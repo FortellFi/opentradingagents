@@ -1592,7 +1592,8 @@ def serve(cfg: Dict, host: str, port: int, open_browser: bool, remote_opts: Opti
         from . import remote
         try:
             runner = remote.Runner(live, _Handler, remote_opts["port"], remote_opts.get("public_host"),
-                                   tunnel=remote_opts.get("tunnel", True))
+                                   tunnel=remote_opts.get("tunnel", True),
+                                   cloudflared=remote_opts.get("cloudflared"))
         except OSError:
             server.server_close()
             raise OSError(f"port {remote_opts['port']} is in use, so remote access cannot start. Stop "

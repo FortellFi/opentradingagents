@@ -807,7 +807,8 @@ def cmd_dashboard(args) -> None:
             _print({"error": "--remote-port must differ from --port: the remote link has its own listener"})
             sys.exit(2)
         remote_opts = {"port": port, "public_host": remote.clean_public_host(args.public_host or rs["public_host"]),
-                       "tunnel": not args.no_tunnel}
+                       "tunnel": not args.no_tunnel,
+                       "cloudflared": remote.find_cloudflared(args.cloudflared) if args.cloudflared else None}
     dashboard.serve(cfg, args.host, args.port, args.open, remote_opts)
 
 
@@ -1061,6 +1062,8 @@ def build_parser() -> argparse.ArgumentParser:
                     help="the remote listener's loopback port (default 8766); a tunnel points here")
     sp.add_argument("--public-host", dest="public_host",
                     help="the host name of your own HTTPS tunnel or private network; no cloudflared is started")
+    sp.add_argument("--cloudflared", metavar="PATH",
+                    help="the cloudflared to run, when it is not on PATH or in a usual install folder")
     sp.add_argument("--no-tunnel", dest="no_tunnel", action="store_true",
                     help="do not start cloudflared even when it is installed")
 

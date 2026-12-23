@@ -33,10 +33,15 @@ write it out in every call, never store it in a shell variable.
    that command is not there yet, put `export OPENTRADINGAGENTS_AGENT=<your name>` in front
    of each command instead.
 4. `$CLI validate` must pass.
-5. `cloudflared --version`. If it answers, the dashboard starts the tunnel itself. If it is
-   missing, tell the user in one sentence and ask which they prefer: install cloudflared from
-   Cloudflare's own downloads page, use a private network such as Tailscale, or use another
-   HTTPS tunnel they trust. Install nothing without their yes.
+5. `cloudflared --version`. If it answers, the dashboard starts the tunnel itself. If it does
+   not, it may still be on this computer without being on PATH. The dashboard looks in the usual
+   install folders by itself; look for a copy anywhere else with
+   `find ~ /opt /tmp -name "cloudflared*" -type f 2>/dev/null`. Use one only if you know it came
+   from Cloudflare (you or the user put it there): `<its full path> --version` must answer, then
+   add `--cloudflared <its full path>` in step 3. If there is none, tell the user in one
+   sentence and ask which they prefer: install cloudflared from Cloudflare's own downloads page,
+   use a private network such as Tailscale, or use another HTTPS tunnel they trust. Install
+   nothing without their yes.
 
 ## Step 2: ask the two questions, one at a time
 
@@ -93,9 +98,9 @@ Tailscale's own serve docs for the current syntax); `tailscale serve reset` turn
 
 Wait for the first line of the log before you go on. With cloudflared it can take up to about
 a minute, because a tunnel that does not connect is tried a second time another way. The local
-dashboard answers all that time. The first line of the log is JSON. `remote.link` is the public link; `remote.says` is what
-the link may do; `remote.note` explains any problem in one sentence. The log never holds
-the code.
+dashboard answers all that time. The first line of the log is JSON. `remote.link` is the public
+link; `remote.note` explains any problem in one sentence. The log never holds the code, or what
+the link may do, because that can change later: `$CLI remote` always says what is in force now.
 
 If the log says `already_running`, a dashboard without remote access is running already.
 Stop that one only if you started it, then start again with `--remote`.
@@ -128,7 +133,7 @@ If a check fails, fix it before you hand anything over.
 
 ## Step 6: hand it over
 
-Message 1: the link, and what it may do (`says`, in plain words).
+Message 1: the link, and what it may do (`says` from `$CLI remote`, in plain words).
 
 Message 2: the code from `$CLI access-code`, and until when it works (`works_until`, in the
 user's time zone). Tell them to ask you for a new code whenever they need one: it changes
@@ -147,7 +152,8 @@ quick-tunnel link changes each time the tunnel starts again.
   started again on its own, because a new tunnel is a new link to hand over.
 - **After a restart, or when the link stops working:** run `$CLI remote`. If it is not
   running, start it again (step 3), check it again (steps 4 and 5) and send the new link: a
-  quick-tunnel link changes on every start. The settings and the sign-in pause are kept.
+  quick-tunnel link changes on every start. The settings and the sign-in pause are kept, so
+  full control or keys stay on after a restart: say which is in force when you send the link.
 - **Sign everyone out:** `$CLI remote --end-sessions`.
 - **Tighten** whenever the user asks, without asking again. **Loosen** only after asking
   again, with the risk note.
