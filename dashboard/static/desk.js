@@ -608,8 +608,31 @@ if (typeof document !== "undefined" && typeof MutationObserver !== "undefined"){
     requestAnimationFrame(() => { _hxPending = false; markScrollCards(); });
   }).observe(document.documentElement, {childList: true, subtree: true});
 }
+// the agent Connect modal lives inside the painted page (not a body-level clone), so focus and the
+// tab-list keys are handled here against .acm-modal. focusAgentTab re-homes focus on the selected
+// chooser chip after each repaint, so Left/Right stay on the row and the choice is always visible.
+function focusAgentTab(){ const el = document.querySelector('.acm-tab[aria-selected="true"]'); if (el) el.focus(); }
 document.addEventListener("keydown", e => {
-  if (DV.agentModal && e.key === "Escape"){ e.preventDefault(); DV.agentModal = null; paintClaude(); return; }
+  if (!DV.agentModal) return;
+  if (e.key === "Escape"){ e.preventDefault(); DV.agentModal = null; paintClaude(); return; }
+  // Left/Right/Home/End move the selected agent along the chooser row (a standard tab list)
+  const tab = e.target.closest && e.target.closest(".acm-tab");
+  if (tab){
+    const tabs = [...document.querySelectorAll(".acm-tab")]; const i = tabs.indexOf(tab); let j = -1;
+    if (e.key === "ArrowRight" || e.key === "ArrowDown") j = (i + 1) % tabs.length;
+    else if (e.key === "ArrowLeft" || e.key === "ArrowUp") j = (i - 1 + tabs.length) % tabs.length;
+    else if (e.key === "Home") j = 0;
+    else if (e.key === "End") j = tabs.length - 1;
+    if (j >= 0){ e.preventDefault(); DV.agentModal = tabs[j].dataset.agenttab; paintClaude(); focusAgentTab(); return; }
+  }
+  // keep Tab inside the modal, so focus never falls back to the page underneath
+  if (e.key === "Tab"){
+    const box = document.querySelector(".acm-modal .d3-modalbox"); if (!box) return;
+    const f = [...box.querySelectorAll('a[href],button:not([tabindex="-1"]),[tabindex="0"]')].filter(x => !x.disabled && x.offsetParent !== null);
+    if (!f.length) return; const first = f[0], last = f[f.length - 1];
+    if (e.shiftKey && document.activeElement === first){ e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last){ e.preventDefault(); first.focus(); }
+  }
 });
 document.addEventListener("keydown", e => {
   const t = e.target.closest(".tsel"); if (!t) return;
@@ -695,7 +718,7 @@ document.addEventListener("click", async e => {
   if (e.target.closest("a[href^='#strategy']")) return;
   const t = e.target.closest("[data-step],[data-topaper],[data-golive],[data-venue],[data-mx],[data-mxadd],[data-deskmsg]"
     + ",[data-detopen],[data-detback],[data-detbt],[data-detfilter]"
-    + ",[data-gv],[data-gvmenu],[data-heromode],[data-eqrange],[data-actfilter],[data-possort],[data-rowtoggle],[data-actshowall],[data-stage],[data-apfilter],[data-apwhen],[data-cpfilter],[data-cpwhen],[data-cpback],[data-agentmodal],[data-agentclose],[data-copy]");
+    + ",[data-gv],[data-gvmenu],[data-heromode],[data-eqrange],[data-actfilter],[data-possort],[data-rowtoggle],[data-actshowall],[data-stage],[data-apfilter],[data-apwhen],[data-cpfilter],[data-cpwhen],[data-cpback],[data-agentmodal],[data-agenttab],[data-agentclose],[data-copy]");
   if (!t) return;
   // ── the v3 Desk's own controls: filter chips, sort, venue scope, toggles. Each just sets state and
   // repaints; none touches a trade.
@@ -720,7 +743,9 @@ document.addEventListener("click", async e => {
   if (t.dataset.cpfilter !== undefined){ DV.cp.type = t.dataset.cpfilter; paintClaude(); return; }
   if (t.dataset.cpwhen !== undefined){ DV.cp.when = t.dataset.cpwhen; paintClaude(); return; }
   if (t.dataset.cpback !== undefined){ DV.cpSel = null; paintClaude(); return; }
-  if (t.dataset.agentmodal !== undefined){ DV.agentModal = t.dataset.agentmodal; paintClaude(); return; }
+  if (t.dataset.agentmodal !== undefined){ DV.agentModal = t.dataset.agentmodal; paintClaude(); focusAgentTab(); return; }
+  // the chooser row swaps the agent in place: repaint, then move focus to the now-selected tab
+  if (t.dataset.agenttab !== undefined){ DV.agentModal = t.dataset.agenttab; paintClaude(); focusAgentTab(); return; }
   if (t.dataset.agentclose !== undefined){ DV.agentModal = null; paintClaude(); return; }
   if (t.dataset.copy !== undefined){ copyWithFeedback(t, t.dataset.copy); return; }
   if (t.dataset.deskmsg !== undefined){ deskSay(null); return; }

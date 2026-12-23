@@ -1730,10 +1730,23 @@ body.cx-open{overflow:hidden}
 .agent-conn:hover{background:var(--surface-3);color:var(--text)}
 /* item 6: the Connect / How it connects modal */
 .acm-box{width:min(520px,calc(100vw - 32px));height:auto;max-height:min(85vh,640px);display:flex;flex-direction:column}
+/* anchor the window near the top so swapping to an agent with more or fewer steps grows or shrinks it
+   downward and its top never moves. On a phone it is a full-screen sheet, so this only runs on desktop. */
+.acm-modal{align-items:flex-start}
+@media (min-width:761px){.acm-box{margin-top:7vh}}
 .acm-box .d3-modalhd{display:flex;align-items:center;gap:11px;padding:18px 24px}
 .acm-logo{display:inline-flex;width:26px;height:26px;flex:none}
 .acm-logo svg{width:26px;height:26px}
 .acm-box .d3-modalhd h2{flex:1;font-size:16px;font-weight:650;margin:0}
+/* the chooser row: compact chips that wrap on desktop. flex:none keeps each chip its own width so a
+   long name never squeezes another, and flex-wrap keeps the row inside the window (no page scroll). */
+.acm-tabs{display:flex;flex-wrap:wrap;gap:6px;padding:12px 24px 2px;border-bottom:1px solid var(--line)}
+.acm-tab{display:inline-flex;align-items:center;gap:7px;flex:none;padding:6px 11px 7px;border:1px solid var(--line);border-radius:999px;background:var(--surface-2);color:var(--text-2);font:inherit;font-size:12px;font-weight:600;white-space:nowrap;cursor:pointer}
+.acm-tab:hover{background:var(--surface-3);color:var(--text)}
+.acm-tab.on{border-color:color-mix(in srgb,var(--accent) 55%,var(--line));background:color-mix(in srgb,var(--accent) 12%,transparent);color:var(--text)}
+.acm-tab:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.acm-tlogo{display:inline-flex;width:16px;height:16px;flex:none}
+.acm-tlogo svg{width:16px;height:16px}
 .acm-box .d3-modalbody{overflow:auto;padding:20px 24px 24px}
 .acm-steps{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:14px}
 .acm-step{display:flex;gap:12px}
@@ -1747,7 +1760,10 @@ body.cx-open{overflow:hidden}
 .acm-copy{flex:none;width:26px;height:26px;border-radius:7px;display:inline-flex;align-items:center;justify-content:center;color:var(--text-3)}
 .acm-copy:hover{background:var(--surface-3);color:var(--text)}
 .acm-copy svg{width:14px;height:14px}
-.acm-info{display:flex;align-items:flex-start;gap:8px;margin-top:18px;padding:11px 12px;border-radius:10px;background:color-mix(in srgb,var(--accent) 8%,transparent);color:var(--text-2);font-size:12px;line-height:1.5}
+.acm-note{font-size:11.5px;color:var(--text-3);margin-top:6px;line-height:1.45}
+.acm-model{font-size:12px;color:var(--text-3);margin-top:16px;line-height:1.5}
+.acm-model code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;color:var(--text-2)}
+.acm-info{display:flex;align-items:flex-start;gap:8px;margin-top:14px;padding:11px 12px;border-radius:10px;background:color-mix(in srgb,var(--accent) 8%,transparent);color:var(--text-2);font-size:12px;line-height:1.5}
 .acm-info svg{width:16px;height:16px;flex:none;margin-top:1px;color:var(--accent)}
 /* item 6: the Describe stage (the first pipeline step) - same inner padding as the other stage bodies
    (the .d3-ggrid grids use 16px 20px), so the heading and recent-ideas are not flush to the edge */

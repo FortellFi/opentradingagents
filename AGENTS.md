@@ -65,6 +65,9 @@ marker (Claude Code sets `CLAUDECODE=1`), then the saved name, then `cli`. Prefe
 over exporting `OPENTRADINGAGENTS_AGENT` when you run each command in a new shell. The name is
 only a label: it grants no rights, and reserved words such as `dashboard` are refused.
 
+One name is saved per computer. If two agents run on one computer, the saved name would credit
+both to it, so set `OPENTRADINGAGENTS_AGENT` for each agent instead; it wins over the saved name.
+
 ## Hard rules when trading
 
 1. Exchanges are connected and trading is switched on **only in the dashboard** by the user.

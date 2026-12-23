@@ -259,6 +259,12 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   Order of precedence: `OPENTRADINGAGENTS_AGENT`, then a confirmed host marker (`CLAUDECODE=1`),
   then the saved name, then `cli`. The name is only a label and grants no right; reserved words
   such as `dashboard` are refused. GrokBot is now a supported agent in the dashboard's Agents page.
+- The Agents page's "Connect an agent" window now lets you pick your agent at the top (Claude
+  Code, Codex, Cursor, Gemini CLI, GitHub Copilot, Windsurf, GrokBot, or any other) and shows
+  that agent's own true steps in place, matching `INSTALL.md`: clone and open it (or, for Claude
+  Code, add and install the plugin), name it with `agent --set`, and ask "what can
+  opentradingagents do?" to confirm. No step tells you to copy skills into a vague folder. Cursor,
+  GitHub Copilot and Windsurf are supported agents too, each with its own card and mark.
 
 ### Fixed
 - Every journalled action now records who did it, so the Agents page stops crediting actions to
