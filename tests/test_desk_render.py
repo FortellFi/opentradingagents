@@ -1319,3 +1319,49 @@ def test_loosening_either_money_answer_asks_first_and_tightening_does_not(tmp_pa
         assert save_money(tmp_path, {key: None}, key, "10") == [["saved", key, "10"]], key
 
 
+
+
+def _closed_trades(n):
+    """n closed paper trades, newest last, each with a distinct entry price so a test can see
+    which rows the collapsed table keeps and which it hides."""
+    base = 1_700_000_000
+    out = []
+    for i in range(n):
+        out.append({"entry_ts": (base + i * 3600) * 1000, "side": "long" if i % 2 else "short",
+                    "entry": 100.0 + i, "exit": 101.0 + i, "exit_reason": "take_profit" if i % 3 else "stop",
+                    "r": 0.5 if i % 2 else -0.4, "pnl": 12.0 if i % 2 else -9.0})
+    return out
+
+
+def test_paper_trades_table_keeps_every_trade_behind_a_show_all(payloads, details, tmp_path):
+    """The old table stopped at a fixed cut and lost the rest. The new one shows the first 14
+    most-recent rows and a single Show all button that reveals all 60; no trade is dropped."""
+    d, pl = paper_set(details, payloads, closed=_closed_trades(60))
+    p = render(**pl, **d, tmp_path=tmp_path)["paper_detail"]
+    assert not p.startswith("THREW:"), p
+    assert "Show all 60" in p                               # one button reveals the rest
+    assert "data-detallt" in p                              # wired to the Desk's toggle
+    # collapsed: 14 rows, newest first. The side tag marks one row each, in the fills table only.
+    assert p.count('<span class="tag ') == 14
+    assert ">60</td>" in p and ">47</td>" in p              # newest 14 kept (60 down to 47)
+    assert ">46</td>" not in p                              # the 15th is behind the button
+
+
+def test_paper_price_source_chip_never_leaks_a_file_path(payloads, details, tmp_path):
+    """A csv: source carries a user's disk layout. The chip shows a safe label, never the path."""
+    d, pl = paper_set(details, payloads, data_source="csv:/private/tmp/home/secret/BTCUSDT-1h.csv")
+    p = render(**pl, **d, tmp_path=tmp_path)["paper_detail"]
+    assert not p.startswith("THREW:"), p
+    assert "/private/tmp/home/secret" not in p             # the path is nowhere on the page
+    assert "csv file" in p                                  # the safe label is shown instead
+
+
+def test_source_label_cleans_paths_and_urls_server_side():
+    """The server labels the source before it leaves paper.py, so nothing downstream sees a raw
+    path or a full feed URL."""
+    from dashboard.paper import _source_label
+    assert _source_label("csv:/Users/someone/data/BTCUSDT.csv") == "csv file"
+    assert _source_label("/Users/someone/feeds/eth.csv") == "csv file"
+    assert _source_label("https://api.example.com/v3/klines?x=1") == "api.example.com"
+    assert _source_label("binanceusdm") == "binanceusdm"
+    assert _source_label("") == ""

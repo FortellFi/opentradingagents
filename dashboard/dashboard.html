@@ -1427,28 +1427,37 @@ body.cx-open{overflow:hidden}
 /* phones: the backtest-detail trades table and the "every trade" table stack the same way, so the
    detail views never scroll sideways either */
 @media (max-width:760px){
-  .tw table,.tw table tbody,.tw table tr,.tw table td,
-  .btv-trades,.btv-trades tbody,.btv-trades tr,.btv-trades td{display:block}
-  .tw table thead,.btv-trades thead{display:none}
-  .tw table,.btv-trades{width:100%;min-width:0;font-size:12.5px}
-  .tw table tr,.btv-trades tr{border:1px solid var(--line);border-radius:10px;padding:5px 11px;margin:0 0 8px}
-  .tw table td,.btv-trades td{display:flex;justify-content:space-between;align-items:center;gap:14px;padding:5px 0;border:0;border-bottom:1px solid var(--line);white-space:normal;text-align:right;min-width:0}
-  .tw table tr td:last-child,.btv-trades tr td:last-child{border-bottom:0}
-  .tw table td::before,.btv-trades td::before{color:var(--text-3);font-size:10px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;text-align:left;white-space:nowrap;flex:none}
-  .btv-trades td:nth-child(1)::before{content:"#"}
-  .btv-trades td:nth-child(2)::before{content:"Opened"}
-  .btv-trades td:nth-child(3)::before{content:"Side"}
-  .btv-trades td:nth-child(4)::before{content:"Entry"}
-  .btv-trades td:nth-child(5)::before{content:"Exit"}
-  .btv-trades td:nth-child(6)::before{content:"Closed by"}
-  .btv-trades td:nth-child(7)::before{content:"R"}
-  .btv-trades td:nth-child(8)::before{content:"P/L"}
-  .btv-trades td:nth-child(9)::before{content:"Bars held"}
+  .tw table,.tw table tbody,.tw table tr,.tw table td{display:block}
+  .tw table thead{display:none}
+  .tw table{width:100%;min-width:0;font-size:12.5px}
+  .tw table tr{border:1px solid var(--line);border-radius:10px;padding:5px 11px;margin:0 0 8px}
+  .tw table td{display:flex;justify-content:space-between;align-items:center;gap:14px;padding:5px 0;border:0;border-bottom:1px solid var(--line);white-space:normal;text-align:right;min-width:0}
+  .tw table tr td:last-child{border-bottom:0}
+  .tw table td::before{color:var(--text-3);font-size:10px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;text-align:left;white-space:nowrap;flex:none}
   .tw table td:nth-child(1)::before{content:"Opened"}
   .tw table td:nth-child(2)::before{content:"Side"}
   .tw table td:nth-child(3)::before{content:"In \2192 out"}
   .tw table td:nth-child(5)::before{content:"Ended on"}
   .tw table td:nth-child(6)::before{content:"Made"}
+  /* compact two-line trade rows (both detail pages): line 1 side / date / P&L,
+     line 2 entry -> exit / closed by / R. Keeps the page short and never scrolls sideways. */
+  .btv-trades{display:block;width:100%;min-width:0;font-size:12px}
+  .btv-trades thead{display:none}
+  .btv-trades tbody{display:block}
+  .btv-trades tr{display:grid;grid-template-columns:auto auto 1fr auto;align-items:baseline;gap:2px 10px;border:1px solid var(--line);border-radius:10px;padding:8px 11px;margin:0 0 8px}
+  .btv-trades td{display:block;border:0;padding:0;white-space:nowrap;min-width:0}
+  .btv-trades td::before{display:none}
+  /* line 1: side / date / P&L.  line 2: entry -> exit / closed by.  The # , R and bars-held
+     columns stay on the desktop table; two lines keep the phone row short and tidy. */
+  .btv-trades td:nth-child(1),.btv-trades td:nth-child(7),.btv-trades td:nth-child(9){display:none}
+  .btv-trades td:nth-child(3){grid-column:1;grid-row:1}
+  .btv-trades td:nth-child(2){grid-column:2/4;grid-row:1;color:var(--text-3);text-align:left}
+  .btv-trades td:nth-child(8){grid-column:4;grid-row:1;text-align:right;font-weight:600}
+  .btv-trades td:nth-child(4){grid-column:1;grid-row:2}
+  .btv-trades td:nth-child(5){grid-column:2;grid-row:2;text-align:left}
+  .btv-trades td:nth-child(5)::before{content:"\2192 ";display:inline;color:var(--text-3)}
+  /* the reason takes the rest of line 2, and truncates rather than widening the row */
+  .btv-trades td:nth-child(6){grid-column:3/5;grid-row:2;color:var(--text-3);overflow:hidden;text-overflow:ellipsis}
 }
 /* item C: the Positions page (four tabs over positions + journal) */
 .pos-wrap{max-width:1180px;margin:0 auto;width:100%}
@@ -2030,19 +2039,28 @@ body.cx-open{overflow:hidden}
 .btv-who .mxgo{color:var(--text-3);font-size:15px;margin-left:3px}
 .btv-sym{font-family:var(--num);color:var(--text-3);font-size:14px;font-weight:400}
 .btv-desc{font-size:13px;color:var(--text-2);line-height:1.5;margin:8px 0 0;max-width:72ch}
-.btv-verdict{display:flex;align-items:flex-start;gap:12px;border:1px solid var(--line);border-radius:12px;padding:14px 16px;max-width:520px;flex:1 1 360px}
+.btv-verdict{display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap;border:1px solid var(--line);border-radius:12px;padding:14px 16px;max-width:520px;flex:1 1 360px}
 .btv-verdict.ok{border-color:color-mix(in srgb,var(--up) 45%,transparent);background:color-mix(in srgb,var(--up) 8%,transparent)}
 .btv-verdict.bad{border-color:color-mix(in srgb,var(--down) 45%,transparent);background:color-mix(in srgb,var(--down) 8%,transparent)}
 .btv-verdict.warn{border-color:color-mix(in srgb,var(--warn) 45%,transparent);background:color-mix(in srgb,var(--warn) 8%,transparent)}
 .btv-vic{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-size:13px;font-weight:700;flex:none;color:#fff;background:var(--text-3)}
 .btv-verdict.ok .btv-vic{background:var(--up)}.btv-verdict.bad .btv-vic{background:var(--down)}.btv-verdict.warn .btv-vic{background:var(--warn)}
 /* paper detail: the one answer, with the single Go live button stacked under the verdict */
-.pd-answer{display:flex;flex-direction:column;gap:10px;align-items:flex-end;flex:1 1 360px;max-width:520px}
-.pd-answer .btv-verdict{flex:none;max-width:none;width:100%}
-.pd-act{display:flex;flex-direction:column;align-items:flex-end;gap:4px}
-.pd-act .dnote{text-align:right;max-width:34ch;margin:0}
+/* paper banner: the glyph, the title + one-line reason, and the single Go live button, all in
+   one box. The button sits on the right on wide screens and wraps below the text on a phone. */
+.btv-vtext{flex:1 1 170px;min-width:0}
+.pd-go{margin-left:auto;align-self:center}
+.pd-go .dbtn{white-space:nowrap}
+@media (max-width:560px){.pd-go{margin-left:0;flex:1 1 100%}.pd-go .dbtn{width:100%}}
 .pd-from{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .pd-from .dnote{margin:0}
+/* three equal columns: holding now / last closed / readiness, with full-height dividers */
+.pd-now3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+.pd-now3 .pd-col{padding:16px 18px;min-width:0}
+.pd-now3 .pd-col + .pd-col{border-left:1px solid var(--line)}
+.pd-ckhead{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px}
+.pd-ckhead h2{font-size:14px;font-weight:600;margin:0}
+@media (max-width:760px){.pd-now3{grid-template-columns:1fr}.pd-now3 .pd-col + .pd-col{border-left:0;border-top:1px solid var(--line)}}
 .btv-vt{font-size:14px;font-weight:600;color:var(--text)}
 .btv-vs{font-size:12.5px;color:var(--text-2);margin-top:3px;line-height:1.45}
 .btv-chips{display:flex;flex-wrap:wrap;gap:8px}
@@ -2100,9 +2118,11 @@ body.cx-open{overflow:hidden}
 .btv-mo .v{font-size:15px;font-weight:600;margin-top:3px;font-variant-numeric:tabular-nums}
 .btv-mo .v.up{color:var(--up)}.btv-mo .v.down{color:var(--down)}
 .btv-trades{width:100%;border-collapse:collapse;font-size:12.5px}
-.btv-trades th{text-align:left;font-size:10.5px;font-weight:600;letter-spacing:.03em;text-transform:uppercase;color:var(--text-3);padding:0 12px 9px 0;white-space:nowrap}
+.btv-trades th{text-align:left;font-size:10.5px;font-weight:600;letter-spacing:.03em;text-transform:uppercase;color:var(--text-3);padding:0 16px 9px 0;white-space:nowrap}
 .btv-trades th.num,.btv-trades td.num{text-align:right;font-family:var(--num);font-variant-numeric:tabular-nums}
-.btv-trades td{padding:9px 12px 9px 0;border-top:1px solid var(--line);white-space:nowrap}
+/* right padding so a right-aligned value never touches the next column (e.g. Exit / Closed by) */
+.btv-trades td{padding:9px 16px 9px 0;border-top:1px solid var(--line);white-space:nowrap}
+.btv-trades th:last-child,.btv-trades td:last-child{padding-right:0}
 .btv-trades td.mut{color:var(--text-3)}
 .btv-trades td.up{color:var(--up)}.btv-trades td.down{color:var(--down)}
 .btv-trades .tag{font-size:9.5px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;padding:1px 6px;border-radius:4px}

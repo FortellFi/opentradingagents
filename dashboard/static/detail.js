@@ -8,19 +8,19 @@
  */
 import {DASH, esc, fmtPct, isNum, pct1} from "./util.js";
 import {getJSON} from "./app.js";
-import {D, PRACTICE_USD, RULE_ROWS, stratHref} from "./desk.js";
+import {D, PRACTICE_USD, RULE_ROWS, costed, stratHref} from "./desk.js";
 import {S, ago, fmtDay, fmtDT, fmtP, fmtUsd, fmtUsdS} from "./state.js";
 import {liveDetail, runningBannerFor, themedSelect} from "./desk-v3.js";
 
 /* What is open, and what the server said about it. Kept beside D rather than in it so a
    Desk reload does not drop the page the user is reading. */
 export const DET = {kind: null, strategy: "", symbol: "", n: null,
-                    data: null, err: null, busy: false, filter: "all"};
+                    data: null, err: null, busy: false, filter: "all", allTrades: false};
 
 export function openDetail(kind, strategy, key){
   const same = DET.kind === kind && DET.strategy === strategy
             && String((kind === "paper" || kind === "live") ? DET.symbol : DET.n) === String(key);
-  DET.kind = kind; DET.strategy = strategy; DET.filter = "all";
+  DET.kind = kind; DET.strategy = strategy; DET.filter = "all"; DET.allTrades = false;
   if (kind === "paper" || kind === "live"){ DET.symbol = String(key || "").toUpperCase(); DET.n = null; }
   else { DET.n = key == null ? null : +key; DET.symbol = ""; }
   if (!same){ DET.data = null; DET.err = null; }
@@ -555,7 +555,7 @@ export function btDetail(r, runs){
     !(costs.fee_bps || costs.slippage_bps) ? `<span class="btv-chip">costs off</span>`
       : costsFrom(costs).assumed ? `<span class="btv-chip warn">Costs assumed</span>` : `<span class="btv-chip ok">✓ Costs on</span>`,
     (isNum(costs.fee_bps) || isNum(costs.slippage_bps)) ? `<span class="btv-chip jar" data-tip="${esc(costsFrom(costs).tip)}">fee ${costs.fee_bps} bps · slippage ${costs.slippage_bps} bps${costsFrom(costs).label && !costsFrom(costs).assumed ? ` · ${esc(costsFrom(costs).label)}` : ""}</span>` : "",
-    `<span class="btv-chip">${esc([r.data_source, tf].filter(Boolean).join(" "))} candles</span>`,
+    `<span class="btv-chip">${esc([srcLabel(r.data_source), tf].filter(Boolean).join(" "))} candles</span>`,
     windowSay ? `<span class="btv-chip">${esc(windowSay)}</span>` : "",
     isNum(r.bars) ? `<span class="btv-chip">${r.bars.toLocaleString("en-US")} bars</span>` : "",
     isNum(r.skipped_entries) ? `<span class="btv-chip">${r.skipped_entries} entries skipped</span>` : "",
@@ -644,6 +644,16 @@ export function btDetail(r, runs){
   <div class="dcard"><div class="dhead"><h2>Trade list</h2></div><div class="dbody" style="overflow-x:auto">${tl}</div></div>`;
 }
 const shortSymSafe = s => String(s || "").replace(/(USDT|USDC|USD|PERP)$/i, "") || String(s || "");
+/* A short, safe name for a price source, so a file path or a feed URL (which carry a disk
+   layout or a private endpoint) never reach the page. The server labels the paper track; this
+   is the backtest page's guard for runs saved with a raw source string. */
+const srcLabel = s => {
+  s = String(s || ""); if (!s) return "";
+  const l = s.toLowerCase();
+  if (l.startsWith("http")){ const m = s.match(/^https?:\/\/([^/]+)/i); return m ? m[1] : "a data feed"; }
+  if (l.startsWith("csv:") || l.startsWith("file:") || /[\\/]/.test(s)) return (l.includes("csv") || l.endsWith(".csv")) ? "csv file" : "a local file";
+  return s;
+};
 
 /* ── the paper page ───────────────────────────────────────────────────────── */
 
@@ -652,9 +662,8 @@ function liveRow(t){
   return rows.find(x => x.strategy === t.strategy && x.symbol === t.symbol) || null;
 }
 
-/** The candles paper is still waiting for. Five dashes under five labels cannot be told from
- *  a broken data source, and for a 4-hour strategy the wait is days, which is the one thing
- *  this state has to say. */
+/** The candles paper is still waiting for. The banner already carries the "too early" line, so
+ *  this keeps only the progress bar and one short note around it. */
 const TF_MS = {m: 60e3, h: 36e5, d: 864e5, w: 6048e5};
 export function warmUp(t){
   const need = t.bars_need || 50, have = t.bars || 0;
@@ -662,14 +671,12 @@ export function warmUp(t){
   const ms = m ? +m[1] * TF_MS[m[2]] * Math.max(0, need - have) : 0;
   const when = !ms ? "" : ms < 36e5 ? `about ${Math.round(ms / 6e4)} more minutes`
     : ms < 864e5 ? `about ${Math.round(ms / 36e5)} more hours` : `about ${Math.round(ms / 864e5)} more days`;
-  return `<div style="padding:28px 20px 24px;text-align:center">
-    <div style="color:var(--text);font-size:14px;font-weight:500">${esc(t.says || "Too early to say anything yet.")}</div>
-    <div class="gates big" style="max-width:360px;margin:16px auto 0"><div class="gate">
+  return `<div style="padding:22px 20px 20px;text-align:center">
+    <div class="gates big" style="max-width:360px;margin:0 auto"><div class="gate">
       <span>${have} / ${need} candles${when ? `<small>${esc(when)}</small>` : ""}</span>
       <i><b style="width:${Math.min(100, have / need * 100).toFixed(1)}%"></b></i></div></div>
     <p class="dnote" style="margin:14px auto 0;max-width:52ch">Paper keeps every number back until
-      ${need} candles have passed. A return computed from ${have} would be a claim, not a result -
-      and the first few days of any strategy look like luck either way.</p></div>`;
+      ${need} candles have passed; a return from ${have} would be a claim, not a result.</p></div>`;
 }
 
 /** One honest line about the win rate gap: is paper inside the range the backtest implies for
@@ -717,52 +724,63 @@ function notReadyReason(t, r){
 }
 
 /** The single answer to "how is it doing?", folding the health verdict and the readiness
- *  gates into one banner. Health leads when it is off; otherwise the readiness state does. */
+ *  gates into one banner: a title, a one-line reason that never repeats the title, and a glyph
+ *  of its own for each state. Display only: driftVerdict and readiness.says are unchanged. */
 function paperAnswer(t, run){
-  const r = t.readiness || {}, live = t.also_live_on || [];
-  if (t.error) return {cls: "bad", vic: CROSS, title: "Could not read this track", says: esc(String(t.error))};
-  if (!t.metrics) return {cls: "", vic: "", title: "Too early to say",
-    says: esc(t.says || "Not enough candles have passed to say anything yet.")};
+  const r = t.readiness || {}, live = t.also_live_on || [], p = t.metrics;
+  if (t.error) return {cls: "bad", vic: "✕", title: "Could not read this track", says: esc(String(t.error))};
+  if (!p) return {cls: "", vic: "…", title: "Too early to say",
+    says: esc(t.says || "Not enough candles have passed yet.")};
   const dv = driftVerdict(t, run);
+  const ret = isNum(p.return_pct) ? p.return_pct : null;
+  const pw = isNum(p.win_rate) ? Math.round(p.win_rate * 100) : null;
+  const ew = run && run.metrics && isNum(run.metrics.win_rate) ? Math.round(run.metrics.win_rate * 100) : null;
+  const behindSay = ret != null ? `Down ${pct1(Math.abs(ret))} on paper after costs.` : "Behind the backtest after costs.";
+  const driftSay = (pw != null && ew != null) ? `${pw}% of paper trades won against ${ew}% in the backtest.`
+    : "The live market looks thinner than the tuned data.";
   if (live.length){
-    const off = dv.cls === "bad" || dv.cls === "warn";
-    return {cls: off ? dv.cls : "ok", vic: off ? "!" : TICK, title: `Live on ${esc(live.join(", "))}`,
-      says: `Paper keeps running here as the control.${dv.text ? " " + esc(dv.text) : ""}`};
+    const off = dv.cls === "bad" ? behindSay : dv.cls === "warn" ? driftSay : "";
+    return {cls: dv.cls === "bad" || dv.cls === "warn" ? dv.cls : "ok",
+      vic: dv.cls === "bad" ? "✕" : dv.cls === "warn" ? "!" : "✓",
+      title: `Live on ${esc(live.join(", "))}`,
+      says: `Paper keeps running here as the control.${off ? " " + off : ""}`};
   }
-  if (dv.cls === "bad") return {cls: "bad", vic: CROSS, title: "Behind the backtest", says: esc(dv.text)};
-  if (dv.cls === "warn") return {cls: "warn", vic: "!", title: "Drifting from the backtest", says: esc(dv.text)};
-  if (r.ready) return {cls: "ok", vic: TICK, title: "Ready for real money",
-    says: esc(dv.text || r.says || "Ready for real money.")};
-  return {cls: "", vic: "", title: "Not ready yet", says: esc(r.says || notReadyReason(t, r))};
+  if (dv.cls === "bad") return {cls: "bad", vic: "✕", title: "Behind the backtest", says: behindSay};
+  if (dv.cls === "warn") return {cls: "warn", vic: "!", title: "Drifting from the backtest", says: driftSay};
+  if (r.ready) return {cls: "ok", vic: "✓", title: "Ready for real money",
+    says: run ? "Tracking the backtest so far." : "The checks are all met."};
+  return {cls: "", vic: "•", title: "Not ready yet", says: esc(notReadyReason(t, r))};
 }
 
-/** What it holds right now and what finished last, condensed. The open position lives in the
- *  live state the Desk holds; the track knows only the trades it has closed. */
-function nowInline(t){
-  const r = liveRow(t), o = (r && r.open_trade) || t.position || null, lt = t.last_trade;
+/** What it holds right now; the open position lives in the live state the Desk holds. */
+function holdingCell(t){
+  const r = liveRow(t), o = (r && r.open_trade) || t.position || null;
   const side = o ? String(o.side).toUpperCase() : "";
-  return `<div class="now2">
-    <div><div class="nowline"><i class="${o ? (o.side === "short" ? "short" : "on") : ""}"></i>Holding right now</div>
-      <div class="nowbig ${o ? (o.side === "short" ? "down" : "up") : ""}">${o
-        ? `${esc(side)}<small>from ${isNum(o.entry) ? esc(fmtP(o.entry)) : DASH}</small>`
-        : `<span class="flat faint">${r ? "Nothing" : "Not reporting"}</span>`}</div>
-      <div class="nowsub">${o
-        ? `Opened ${esc(ago(o.entry_ts))}${isNum(o.unrealized_pct)
-            ? ` · <b class="${o.unrealized_pct >= 0 ? "up" : "down"}">${esc(fmtPct(o.unrealized_pct, 2))}</b> so far, not counted yet.` : ", not counted yet."}`
-        : r ? `${esc(r.state || "Watching")}, last price ${isNum(r.price) ? esc(fmtP(r.price)) : DASH}.`
-            : `Nothing is reporting on this one right now.`}</div></div>
-    <div><div class="nowline"><i></i>Last closed trade</div>
-      <div class="nowbig ${lt ? (lt.pnl >= 0 ? "up" : "down") : ""}">${lt
-        ? `${esc(fmtUsdS(lt.pnl, 0))}<small>${esc(fmtPct(lt.pnl_pct, 1))} · ${isNum(lt.r) ? esc((lt.r > 0 ? "+" : "−") + Math.abs(lt.r).toFixed(1) + "R") : DASH}</small>`
-        : `<span class="flat faint">None yet</span>`}</div>
-      <div class="nowsub">${lt
-        ? `A ${esc(lt.side)}, closed ${esc(ago(lt.exit_ts))} on <b>${esc(REASON[lt.exit_reason] || lt.exit_reason)}</b>.`
-        : `Nothing has closed since this went on paper.`}</div></div>
-  </div>`;
+  return `<div class="nowline"><i class="${o ? (o.side === "short" ? "short" : "on") : ""}"></i>Holding right now</div>
+    <div class="nowbig ${o ? (o.side === "short" ? "down" : "up") : ""}">${o
+      ? `${esc(side)}<small>from ${isNum(o.entry) ? esc(fmtP(o.entry)) : DASH}</small>`
+      : `<span class="flat faint">${r ? "Nothing" : "Not reporting"}</span>`}</div>
+    <div class="nowsub">${o
+      ? `Opened ${esc(ago(o.entry_ts))}${isNum(o.unrealized_pct)
+          ? ` · <b class="${o.unrealized_pct >= 0 ? "up" : "down"}">${esc(fmtPct(o.unrealized_pct, 2))}</b> so far, not counted yet.` : ", not counted yet."}`
+      : r ? `${esc(r.state || "Watching")}, last price ${isNum(r.price) ? esc(fmtP(r.price)) : DASH}.`
+          : `Nothing is reporting on this one right now.`}</div>`;
 }
 
-/** Ready-to-trade, as a pass / soft / fail checklist. No Go live button of its own: the one
- *  button lives in the header banner. */
+/** The last round trip that actually closed. */
+function lastClosedCell(t){
+  const lt = t.last_trade;
+  return `<div class="nowline"><i></i>Last closed trade</div>
+    <div class="nowbig ${lt ? (lt.pnl >= 0 ? "up" : "down") : ""}">${lt
+      ? `${esc(fmtUsdS(lt.pnl, 0))}<small>${esc(fmtPct(lt.pnl_pct, 1))} · ${isNum(lt.r) ? esc((lt.r > 0 ? "+" : "−") + Math.abs(lt.r).toFixed(1) + "R") : DASH}</small>`
+      : `<span class="flat faint">None yet</span>`}</div>
+    <div class="nowsub">${lt
+      ? `A ${esc(lt.side)}, closed ${esc(ago(lt.exit_ts))} on <b>${esc(REASON[lt.exit_reason] || lt.exit_reason)}</b>.`
+      : `Nothing has closed since this went on paper.`}</div>`;
+}
+
+/** Ready-to-trade, as a pass / soft / fail checklist. No Go live button and no repeated reason:
+ *  the one button and the one reason live in the header banner. */
 function checkRows(t){
   const r = t.readiness || {};
   if (!isNum(r.days_need)) return `<p class="dnote" style="margin:0">${esc(r.says || "Readiness is not scored for this track yet.")}</p>`;
@@ -775,18 +793,21 @@ function checkRows(t){
       ${row(grade(r.days, r.days_need), "Run long enough", `${r.days || 0} of ${r.days_need} day${r.days_need === 1 ? "" : "s"}`)}
       ${row(isNum(t.trades) ? grade(t.trades, r.trades_need) : "fail", "Enough trades", `${isNum(t.trades) ? t.trades : "n/a"} of ${r.trades_need} trades`)}
       ${row(pGrade, "Making money on paper", ret == null ? "not scored yet" : `${fmtPct(ret, 1)} on paper, need ${need}% or better`)}
-    </div>
-    <p class="dnote" style="margin-top:12px">${esc(r.says || (r.ready ? "Ready for real money." : ""))} A soft ∼ is close; a cross ✕ is not there yet.</p>`;
+    </div>`;
 }
 
-/** The backtest trade table, in the one style both detail pages share. */
-function btTradeTable(trades, tf, limit){
+/** The backtest trade table, in the one style both detail pages share. With `expand`, the
+ *  caller shows the first `limit` rows and a "Show all" button flips DET.allTrades, which
+ *  survives the Desk's live re-renders the way the other toggles do. */
+function btTradeTable(trades, tf, limit, expand){
   trades = trades || [];
   if (!trades.length) return `<div class="dempty">The trade list was not kept. Run it again and every trade is kept.</div>`;
   limit = limit || 14;
+  const rev = trades.slice().reverse();
+  const rows = expand && DET.allTrades ? rev : rev.slice(0, limit);
   return `<table class="btv-trades"><thead><tr><th>#</th><th>Opened</th><th>Side</th><th class="num">Entry</th><th class="num">Exit</th><th>Closed by</th><th class="num">R</th><th class="num">P/L</th><th class="num">Bars held</th></tr></thead>
-    <tbody>${trades.slice().reverse().slice(0, limit).map((t, i) => { const bh = barsHeld(t, tf);
-      return `<tr><td class="mut">${trades.length - i}</td><td class="num mut">${isNum(t.entry_ts) ? fmtDay(t.entry_ts, true) : ""}</td>
+    <tbody>${rows.map((t, i) => { const bh = barsHeld(t, tf);
+      return `<tr><td class="mut">${trades.length - i}</td><td class="mut">${isNum(t.entry_ts) ? fmtDay(t.entry_ts, true) : ""}</td>
         <td><span class="tag ${t.side === "short" ? "short" : "long"}">${esc(t.side || "")}</span></td>
         <td class="num">${isNum(t.entry) ? fmtP(t.entry) : "n/a"}</td><td class="num">${isNum(t.exit) ? fmtP(t.exit) : "n/a"}</td>
         <td class="mut">${esc(CLOSE_LABEL[t.exit_reason] || t.exit_reason || "")}</td>
@@ -796,16 +817,16 @@ function btTradeTable(trades, tf, limit){
 }
 
 /** Paper against the backtest, the only reason paper runs at all, in the backtest page's
- *  two-column style. Only the measures that do not depend on how long it ran: how long the
- *  dollar return has had to compound is not a fair fight, so it is kept to the tiles. */
+ *  two-column style. Only the measures that do not depend on how long it ran: the dollar
+ *  return has not had the same time to compound, so it is kept to the tiles. */
 function paperSplit(t, run, cmp){
   const p = t.metrics, b = run && run.metrics;
   const head = `<div class="dhead"><h2>Paper vs backtest</h2>
-      <span class="dnote">same rules, same engine, today's prices</span></div>`;
+      <span class="dnote jar" data-tip="These measures do not depend on how long each ran, so they are a fair comparison. Paper behind the backtest on them is the first sign the edge was fitted to the past.">same rules, same engine, today's prices</span></div>`;
   if (!p || !b) return `<div class="dcard btv-split">${head}
     <div class="dempty">${!b ? "No backtest on record to compare with." : "Nothing to compare yet."}<br>
       <span class="dnote">${!b ? "Ask your agent to backtest this strategy and the two sit side by side here."
-        : "Once enough trades have closed, paper's numbers appear next to the backtest's, line for line."}</span></div></div>`;
+        : `Once ${t.bars_need || 50} candles have passed, paper's numbers appear next to the backtest's, line for line.`}</span></div></div>`;
   const pw = isNum(p.win_rate) ? p.win_rate * 100 : null, bw = isNum(b.win_rate) ? b.win_rate * 100 : null;
   const tpw = isNum(t.days) && t.days > 0 && isNum(t.trades) ? t.trades / (t.days / 7) : null;
   const bWeeks = isNum(run.from_ts) && isNum(run.to_ts) && run.to_ts > run.from_ts
@@ -827,9 +848,6 @@ function paperSplit(t, run, cmp){
       ${col("Backtest", "var(--warn)", b, bw, btpw, b.win_rate_says)}
     </div>
     ${vsBacktestVerdict(t.vs_backtest)}
-    <p class="dnote" style="margin-top:4px">These measures do not depend on how long each ran, so they
-      are a fair comparison. Paper behind the backtest on them is the first sign the edge was fitted
-      to the past.</p>
     ${note}</div></div>`;
 }
 
@@ -837,12 +855,17 @@ function paperSplit(t, run, cmp){
 function fromRow(run){
   if (!run) return `<div class="dcard"><div class="dbody"><p class="dnote" style="margin:0">No backtest on record for this strategy yet. Ask your agent to backtest it.</p></div></div>`;
   const pass = run.verdict === "pass";
-  const c = run.costs || {}, fee = +c.fee_bps || 0, slip = +c.slippage_bps || 0;
-  const costTxt = fee || slip ? `costs ${fee} + ${slip} bps` : "no costs charged";
+  const bits = [
+    `Forward test of <b style="color:var(--text)">try #${run.n}</b>`,
+    isNum(run.started_at) ? `tested ${esc(fmtDay(run.started_at * 1000, true))}` : "",
+    pass ? `<b class="up">passed</b>` : `<b class="down">failed</b>`,
+    esc((run.symbols || []).filter(Boolean).join(", ")),
+    esc(run.timeframe || ""),
+    costed(run) ? `costs ${+run.costs.fee_bps || 0} + ${+run.costs.slippage_bps || 0} bps`
+                : `<b style="color:var(--warn)">no costs charged</b>`,
+  ].filter(Boolean);
   return `<div class="dcard"><div class="dbody pd-from">
-    <span class="dnote">Forward test of <b style="color:var(--text)">try #${run.n}</b>${isNum(run.started_at) ? ` · tested ${esc(fmtDay(run.started_at * 1000, true))}` : ""}
-      · ${pass ? `<b class="up">passed</b>` : `<b class="down">failed</b>`}
-      · ${esc((run.symbols || []).filter(Boolean).join(", ") || DASH)} · ${esc(run.timeframe || "")} · ${esc(costTxt)}</span>
+    <span class="dnote">${bits.join(" · ")}</span>
     <button class="dbtn" data-detbt="${esc(run.strategy)}|${run.n}">See the backtest</button></div></div>`;
 }
 
@@ -856,41 +879,39 @@ export function paperDetail(t, run, cmp){
       <span class="dnote">The dashboard is still running; this is the server not answering. Nothing
       has been changed.</span></div></div>`;
 
-  // 1 · header + the one answer, with the single Go live button
+  // 1 · header + the one answer, with the single Go live button inside the banner
   const ans = paperAnswer(t, run);
   const stageRow = (D.stages || []).find(s => s.strategy === t.strategy) || {};
-  // the banner already carries the reason it is not ready, so the note under the button stays
-  // generic rather than repeating that sentence a second time right beside it.
   const goLive = live.length
-    ? `<button class="dbtn done">Live · paper continues</button>`
-    : `<button class="dbtn ${r.ready ? "primary" : ""}" data-golive="${esc(t.strategy)}|${esc(t.symbol)}" ${r.ready ? "" : "disabled"}>Go live</button>
-       <p class="dnote">${r.ready ? "Only you can switch an exchange on." : "Unlocks when the checklist passes. Only you can switch an exchange on."}</p>`;
+    ? `<button class="dbtn done" data-step="3" title="Open the Live step">Live · paper continues</button>`
+    : `<button class="dbtn ${r.ready ? "primary" : ""}" data-golive="${esc(t.strategy)}|${esc(t.symbol)}" ${r.ready ? "" : "disabled"} title="Only you can switch an exchange on">Go live</button>`;
   const head = `<div class="btv-head">
     <div class="btv-who"><h1><a class="stratlink" href="${stratHref(t.strategy, t.symbol)}" title="Open the ${esc(t.strategy)} strategy page">${esc(t.strategy)}<span class="mxgo" aria-hidden="true">→</span></a>
       <span class="btv-sym">${esc(shortSymSafe(t.symbol))}${t.timeframe ? " · " + esc(t.timeframe) : ""}</span></h1>
       ${stageRow.description ? `<p class="btv-desc">${esc(stageRow.description)}</p>` : ""}</div>
-    <div class="pd-answer">
-      <div class="btv-verdict ${ans.cls}"><span class="btv-vic">${ans.vic}</span><div><div class="btv-vt">${ans.title}</div><div class="btv-vs">${ans.says}</div></div></div>
-      <div class="pd-act">${goLive}</div></div>
+    <div class="btv-verdict ${ans.cls}">
+      <span class="btv-vic">${ans.vic}</span>
+      <div class="btv-vtext"><div class="btv-vt">${ans.title}</div><div class="btv-vs">${ans.says}</div></div>
+      <div class="pd-go">${goLive}</div></div>
   </div>`;
 
   // 2 · the chip row: honesty first
-  const fee = +t.fee_bps || 0, slip = +t.slippage_bps || 0, cf = costsFrom(t.costs || {});
+  const fee = +t.fee_bps || 0, slip = +t.slippage_bps || 0, cf = costsFrom(t.costs || {}), on = costed(t);
   const chips = [
-    !(fee || slip) ? `<span class="btv-chip warn">no costs charged</span>`
+    !on ? `<span class="btv-chip warn">no costs charged</span>`
       : cf.assumed ? `<span class="btv-chip warn">Costs assumed</span>` : `<span class="btv-chip ok">✓ Costs on</span>`,
-    (fee || slip) ? `<span class="btv-chip jar" data-tip="${esc(cf.tip)}">fee ${fee} bps · slippage ${slip} bps${cf.label && !cf.assumed ? ` · ${esc(cf.label)}` : ""}</span>` : "",
-    t.data_source ? `<span class="btv-chip">${esc([t.data_source, t.timeframe].filter(Boolean).join(" "))} candles</span>` : "",
+    on ? `<span class="btv-chip jar" data-tip="${esc(cf.tip)}">fee ${fee} bps · slippage ${slip} bps${cf.label && !cf.assumed ? ` · ${esc(cf.label)}` : ""}</span>` : "",
+    t.data_source ? `<span class="btv-chip">${esc([srcLabel(t.data_source), t.timeframe].filter(Boolean).join(" "))} candles</span>` : "",
     `<span class="btv-chip">on paper since ${esc(fmtDay(t.since * 1000, true))} · ${esc(String(t.days))} day${t.days === 1 ? "" : "s"}</span>`,
     isNum(t.bars) ? `<span class="btv-chip">${t.bars.toLocaleString("en-US")} bars</span>` : "",
     partial ? `<span class="btv-chip jar" data-tip="Paper has been running longer than the price history on hand, so these figures start later than the day it began.">measured from ${esc(fmtDay(t.from_ts))} · part of the run</span>` : "",
   ].filter(Boolean).join("");
 
   // 3 · the six tiles, each against the backtest's own number
-  const p = t.metrics || {}, b = (run && run.metrics) || {};
+  const p = t.metrics || {}, b = (run && run.metrics) || {}, hasRun = !!(run && run.metrics);
   const win = isNum(p.win_rate) ? p.win_rate * 100 : null, bWin = isNum(b.win_rate) ? b.win_rate * 100 : null;
   const earlySharpe = isNum(t.trades) && t.trades < 20;
-  const btSub = v => v == null ? "no backtest" : `backtest ${v}`;
+  const btSub = v => v == null ? (hasRun ? "backtest n/a" : "no backtest") : `backtest ${v}`;
   const tile = (label, big, bigTone, sub) => `<div class="btv-tile"><div class="btv-tl">${esc(label)}</div><div class="btv-tb ${bigTone || ""}">${big}</div><div class="btv-ts">${sub}</div></div>`;
   const nowEq = t.metrics && isNum(p.final_equity) ? fmtUsd(p.final_equity, 0) : null;
   const pf = !t.metrics ? "n/a" : p.profit_factor == null ? "no losses" : isNum(p.profit_factor) ? p.profit_factor.toFixed(2) : "n/a";
@@ -900,26 +921,29 @@ export function paperDetail(t, run, cmp){
   const tiles = `<div class="btv-tiles">
     ${tile("Return", isNum(p.return_pct) ? fmtPct(p.return_pct, 1) : "n/a", toneOf(p.return_pct), nowEq ? `on ${esc(fmtUsd(PRACTICE_USD, 0))}, now ${esc(nowEq)}` : "too early to say")}
     ${tile("Max drawdown", isNum(p.max_drawdown_pct) ? `${p.max_drawdown_pct.toFixed(1)}%` : "n/a", "", btSub(isNum(b.max_drawdown_pct) ? `${b.max_drawdown_pct.toFixed(1)}%` : null))}
-    ${tile("Steadiness (Sharpe)", isNum(p.sharpe) ? p.sharpe.toFixed(2) : "n/a", "", isNum(p.sharpe) && earlySharpe ? `early, ${t.trades} trade${t.trades === 1 ? "" : "s"} · ${shSub}` : shSub)}
+    ${tile("Steadiness (Sharpe)", isNum(p.sharpe) ? p.sharpe.toFixed(2) : "n/a", "", isNum(p.sharpe) && earlySharpe ? `early · ${shSub}` : shSub)}
     ${tile("Profit factor", pf, "", btSub(isNum(b.profit_factor) ? b.profit_factor.toFixed(2) : null))}
     ${tile("Trades", isNum(t.trades) ? String(t.trades) : "n/a", "", isNum(r.trades_need) ? `need ${r.trades_need}` : btSub(isNum(b.trades) ? String(b.trades) : null))}
     ${tile("Win rate", winBig, "", btSub(bWin != null ? `${bWin.toFixed(1)}%` : null))}
   </div>`;
 
-  // 4 · what it is doing now, and the readiness checklist
-  const nowAndChecks = `<div class="dcard"><div class="g2">
-    <div>${nowInline(t)}</div>
-    <div class="dbody"><div class="dhead" style="padding:0 0 8px"><h2>Ready to trade?</h2>
+  // 4 · three columns: what it holds now / last closed / the readiness checklist
+  const now3 = `<div class="dcard"><div class="pd-now3">
+    <div class="pd-col">${holdingCell(t)}</div>
+    <div class="pd-col">${lastClosedCell(t)}</div>
+    <div class="pd-col"><div class="pd-ckhead"><h2>Ready to trade?</h2>
         ${r.ready ? `<span class="dtag good">ready</span>` : `<span class="dtag">not yet</span>`}</div>
       ${checkRows(t)}</div>
   </div></div>`;
 
   // 5 · the equity curve, in the backtest page's style
+  const startEq = curve.length ? curve[0][1] : PRACTICE_USD;
+  const endEq = t.metrics && isNum(p.final_equity) ? p.final_equity : (curve.length ? curve[curve.length - 1][1] : null);
   const eqCard = `<div class="dcard"><div class="dhead"><h2>Equity curve</h2>
-      <span class="dnote">${esc(fmtUsd(PRACTICE_USD, 0))} to start${partial ? " · shaded = before the price history" : ""}</span></div>
+      <span class="dnote">${esc(fmtUsd(startEq, 0))} start${isNum(endEq) ? ` → ${esc(fmtUsd(endEq, 0))}` : ""}${partial ? " · shaded = before the price history" : ""}</span></div>
     ${curve.length > 1 ? `<div class="dbody">
-      <div class="legend"><span><i class="ln"></i>practice account</span>
-        <span><i class="ds"></i>${esc(fmtUsd(PRACTICE_USD, 0))} to start</span>
+      <div class="legend"><span><i class="ln"></i>equity</span>
+        <span><i class="ds"></i>${esc(fmtUsd(PRACTICE_USD, 0))} start</span>
         ${partial ? `<span><i class="bd"></i>before ${esc(fmtDay(t.from_ts))}, no price history on hand</span>` : ""}</div>
       ${eqChart(curve, {w: W, from: partial ? t.since * 1000 : null,
                         band: partial ? [t.since * 1000, curve[0][0]] : null, bandFill: "var(--band)"})}
@@ -928,12 +952,17 @@ export function paperDetail(t, run, cmp){
         number of candles and paper has outrun them.` : ""}</p></div>`
       : t.metrics ? `<div class="dempty">No curve for this run yet.</div>` : `<div class="dbody">${warmUp(t)}</div>`}</div>`;
 
-  // 7 · every paper trade, the costs said once
-  const costNote = (fee || slip) ? `each fill is charged ${fee} bps fee + ${slip} bps slippage a side${cf.label ? ` (${esc(cf.label)})` : ""}` : "no costs charged on this run";
+  // 7 · every paper trade, the costs said once (here), with a Show all toggle
+  const costNote = on ? `each fill is charged ${fee} bps fee + ${slip} bps slippage a side${cf.label ? ` (${esc(cf.label)})` : ""}`
+    : `<span style="color:var(--warn)">no costs charged on this run</span>`;
+  const more = !DET.allTrades && closed.length > 14;
+  const foot = !closed.length ? "" : more
+    ? `<button class="dbtn" data-detallt style="margin:12px 4px 0">Show all ${closed.length}</button>`
+    : `<p class="dnote" style="margin:8px 4px 0">Showing ${DET.allTrades ? `all ${closed.length}` : `${Math.min(14, closed.length)} of ${closed.length}`}, most recent first.</p>`;
   const fills = `<div class="dcard"><div class="dhead"><h2>Every paper trade</h2>
       <span class="dnote">${closed.length ? costNote : "none yet"}</span></div>
     <div class="dbody" style="overflow-x:auto">${closed.length
-      ? `${btTradeTable(closed, t.timeframe, 20)}<p class="dnote" style="margin:8px 4px 0">Showing ${Math.min(20, closed.length)} of ${closed.length}, most recent first. Fees and slippage are taken out of each fill.</p>`
+      ? `${btTradeTable(closed, t.timeframe, 14, true)}${foot}`
       : `<div class="dempty">No trade has opened and closed yet.<br><span class="dnote">The strategy is
          watching every ${esc(t.timeframe || "")} candle. The first fill appears when its rules fire.</span></div>`}</div></div>`;
 
@@ -941,7 +970,7 @@ export function paperDetail(t, run, cmp){
   ${head}
   <div class="btv-chips">${chips}</div>
   ${tiles}
-  ${nowAndChecks}
+  ${now3}
   ${eqCard}
   ${paperSplit(t, run, cmp)}
   ${fills}
