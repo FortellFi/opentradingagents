@@ -64,16 +64,15 @@ def timeframe_ms(tf: str) -> int:
 
 BUILTIN = ("binance", "fortell", "phoenix", "pacifica", "jupiter-perps", "yahoo") + tuple(hyperliquid.DEXES)
 
-#: Realistic trading cost, per side, in basis points, for each candle source. Used when the
-#: user has NOT pinned ``execution.fee_bps`` / ``slippage_bps`` in their config, so a forward
-#: (paper) test is charged the cost of the venue its prices come from instead of running for
-#: free. A costless forward test flatters every result: the same BTC strategy that showed
+#: Realistic trading cost, per side, in basis points, for each venue. ``costs.py`` decides
+#: which venue applies (the one a strategy trades on, never the one its prices come from) and
+#: uses these when the user has not typed costs of their own. A costless forward test flatters every result: the same BTC strategy that showed
 #: +14.9% with no costs was -66.6% once realistic fees and slippage were applied.
 #:
 #: Each entry is a conservative taker fee plus a modest slippage allowance a side. The two
 #: anchored numbers come from the skill's venue table (Fortell ~3.5 bps a side, Binance ~10
 #: bps a side); the Phoenix figure matches the adapter's own 0.1% taker default. Anything not
-#: listed -- a CSV, stdin, or a user-written source -- falls back to ``DEFAULT_COSTS``.
+#: listed falls back to ``DEFAULT_COSTS``.
 DEFAULT_COSTS: Dict[str, float] = {"fee_bps": 10.0, "slippage_bps": 5.0}
 VENUE_COSTS: Dict[str, Dict[str, float]] = {
     "fortell": {"fee_bps": 3.5, "slippage_bps": 2.0},
@@ -92,28 +91,10 @@ VENUE_COSTS: Dict[str, Dict[str, float]] = {
 
 
 def venue_costs(source: Optional[str]) -> Dict[str, float]:
-    """The default per-side fee and slippage (bps) for a candle source. ``csv:<path>`` and
-    any unknown source fall back to ``DEFAULT_COSTS`` -- never free."""
+    """The usual per-side fee and slippage (bps) of a venue. An unknown name (``csv:<path>``,
+    a user-written source) falls back to ``DEFAULT_COSTS`` -- never free."""
     key = (source or "").split(":", 1)[0]  # csv:<path> -> csv -> fallback
     return dict(VENUE_COSTS.get(key, DEFAULT_COSTS))
-
-
-def resolve_costs(execution: Dict, source: Optional[str]) -> Dict[str, float]:
-    """The fee and slippage a forward test should charge.
-
-    A positive ``execution`` value is the user's own choice and wins. A value that is unset,
-    null or 0 -- which is the shipped default, and so what almost everyone has -- means "use a
-    realistic default for the venue these prices come from" rather than "run for free". There
-    is deliberately no way to make a paper track costless, because a costless forward test is
-    the exact thing this guards against; the one-off backtest on the strategy card and the
-    ``--fee-bps`` CLI flag keep their own (costless) defaults for an idealised view.
-    """
-    base = venue_costs(source)
-    out: Dict[str, float] = {}
-    for k in ("fee_bps", "slippage_bps"):
-        v = execution.get(k)
-        out[k] = float(v) if v else base[k]  # unset / null / 0 -> venue default
-    return out
 
 
 def sources() -> List[str]:

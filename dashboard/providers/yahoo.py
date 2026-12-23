@@ -11,7 +11,9 @@ Public, no key, no cookie and no captcha for the daily chart endpoint. Only ``1d
 served; any other timeframe is refused. History is downloaded once and cached on disk under
 ``state.home()/cache/yahoo-<SYM>-1d.csv``; a later call that finds the cache fresh (built
 within a day) does not touch the network, and a stale cache is refreshed by fetching only
-the tail since the newest cached candle. One request at a time, a polite User-Agent, and a
+the tail since the newest cached candle. If a bar both hold has a different close (Yahoo
+re-adjusted its history for a split), the cache is dropped and rebuilt from a full fetch,
+so old and adjusted prices never mix. One request at a time, a polite User-Agent, and a
 persisted 429 back-off reused from ``ratelimit`` so a block stops every symbol calling until
 it recovers.
 
@@ -194,11 +196,16 @@ def candles(symbol: str, timeframe: str, bars: int) -> List[dict]:
         # stale cache: fetch only the tail since the newest candle and merge
         period1 = have[-1]["ts"] // 1000 - _DAY_MS // 1000
         fresh = parse_chart(_fetch(ysym, period1, int(time.time()) + 86_400))
-        merged = _merge(have, fresh)
-        if len(merged) >= bars:
-            _write_cache(cache, merged)
-            return merged[-bars:]
+        if not _agrees(have, fresh):
+            have = []     # Yahoo re-adjusted its history (a split): rebuild from a full fetch
+        else:
+            merged = _merge(have, fresh)
+            if len(merged) >= bars:
+                _write_cache(cache, merged)
+                return merged[-bars:]
     full = parse_chart(_fetch(ysym, _period_for(bars), int(time.time()) + 86_400))
+    if not _agrees(have, full):
+        have = []
     merged = _merge(have, full)
     _write_cache(cache, merged)
     return merged[-bars:]
@@ -239,6 +246,24 @@ def _write_cache(path, candles_: List[dict]) -> None:
         return
     from .. import data
     data.write_csv(path, closed[-CACHE_KEEP:])
+
+
+#: How far a bar's close may move between the cache and a fresh fetch before the cache is
+#: treated as priced on an older basis. A split moves every older bar by its ratio (at least
+#: 20% for any real split); a late correction to one day's close is far smaller.
+REBASE_TOLERANCE = 0.005
+
+
+def _agrees(cached: List[dict], fresh: List[dict]) -> bool:
+    """Whether the bars both lists hold have the same close. Yahoo adjusts its whole history
+    for a split, so after one the cached bars sit on the old basis and the fresh ones on the
+    new: merging them would put a fake crash (or jump) where the cache ends."""
+    old = {c["ts"]: c["close"] for c in cached}
+    for c in fresh:
+        was = old.get(c["ts"])
+        if was and abs(c["close"] - was) > REBASE_TOLERANCE * abs(was):
+            return False
+    return True
 
 
 def _merge(a: List[dict], b: List[dict]) -> List[dict]:

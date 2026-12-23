@@ -55,6 +55,63 @@ from .spec import Strategy
 
 YEAR_MS = 365 * 86_400_000
 FUNDING_PERIOD_MS = 8 * 3_600_000
+DAY_MS = 86_400_000
+WEEK_MS = 7 * DAY_MS
+#: Trading days a year on a weekday-only market (US stocks: 252). Used only when the data is
+#: too short to measure its own week.
+SESSION_DAYS_PER_YEAR = 252
+
+
+def _window_counts(stamps: List[int], width: int, half_bar: int) -> List[int]:
+    """How many bars fall in ``[t, t + width)`` for every bar ``t`` whose window ends inside
+    the data. Half a bar of slack keeps the same bar one window later (shifted an hour by a
+    clock change) out of the count."""
+    end = stamps[-1] + 2 * half_bar
+    out, j = [], 0
+    for i, t in enumerate(stamps):
+        if t + width > end:
+            break
+        j = max(j, i)
+        while j < len(stamps) and stamps[j] < t + width - half_bar:
+            j += 1
+        out.append(j - i)
+    return out
+
+
+def bars_per_year(stamps: List[int], timeframe: str) -> float:
+    """How many bars of ``timeframe`` this market prints in a year, read from its own bar
+    times, for annualising the Sharpe.
+
+    A market open every hour of every day (crypto) gets ``365 days / bar``, exactly as before.
+    A session market gets fewer: daily stock bars about 252, 1h US-session bars about 7 a
+    day on about 252 days. It counts the bars in every 7-day window, then averages the
+    windows that hold at least half the usual count, so holidays lower it a little, as they
+    should, while a gap in the data or a few missing bars do not. Under a week of data, an
+    intraday market that trades only part of each day is taken to trade
+    ``SESSION_DAYS_PER_YEAR`` days a year. Weekly and longer bars, and anything too short
+    to read, keep ``365 days / bar``. Within 3% of the round-the-clock count reads as
+    round-the-clock, so a few missing bars never move a 24/7 market's Sharpe.
+    """
+    bar = timeframe_ms(timeframe)
+    nominal = YEAR_MS / bar
+    stamps = sorted(set(stamps))
+    if bar >= WEEK_MS or len(stamps) < 2:
+        return nominal
+    span = stamps[-1] + bar - stamps[0]
+    if span >= WEEK_MS:
+        counts = _window_counts(stamps, WEEK_MS, bar // 2)
+        usual = sorted(counts)[len(counts) // 2]
+        kept = [c for c in counts if 2 * c >= usual]
+        per_year = sum(kept) / len(kept) * YEAR_MS / WEEK_MS
+    elif bar < DAY_MS and span >= DAY_MS:
+        counts = sorted(_window_counts(stamps, DAY_MS, bar // 2))
+        per_day = counts[len(counts) // 2]
+        if per_day >= 0.97 * DAY_MS / bar:
+            return nominal
+        per_year = per_day * SESSION_DAYS_PER_YEAR
+    else:
+        return nominal
+    return nominal if per_year >= 0.97 * nominal else per_year
 
 
 def _returns(curve: List[float]) -> List[float]:
@@ -288,11 +345,13 @@ def run(
         close(candles[-1]["close"], candles[-1]["ts"], "end")
         curve[-1] = equity
 
-    bars_per_year = YEAR_MS / timeframe_ms(strategy.timeframe)
     tf_ms = timeframe_ms(strategy.timeframe)
+    # read off every bar handed in, warm-up included: the calendar is the same, and more of it
+    # reads truer
+    bpy = bars_per_year([c["ts"] for c in candles], strategy.timeframe)
     # warm-up bars were flat at the starting equity; measuring them would only dilute
     curve = curve[first:]
-    all_metrics = _metrics(trades, curve, starting_equity, bars_per_year)
+    all_metrics = _metrics(trades, curve, starting_equity, bpy)
 
     # Out-of-sample split, with an optional embargo gap in front of it. The split index is
     # unchanged from before; the gap only pushes the out-of-sample START later, so with
@@ -331,6 +390,7 @@ def run(
         "funding_usd": round(sum(t["funding_usd"] for t in trades), 2),
         "exits": rules,
         "skipped_entries": skipped,
+        "bars_per_year": round(bpy, 2),
         "all": all_metrics,
         "out_of_sample": {
             "from_ts": oos_from_ts,
@@ -587,7 +647,7 @@ def run_universe(
     if curve:
         curve[-1] = cash
 
-    bars_per_year = YEAR_MS / timeframe_ms(strategy.timeframe)
+    bpy = bars_per_year(stamps, strategy.timeframe)
     result = {
         "strategy": strategy.name,
         "version": strategy.version,
@@ -602,7 +662,8 @@ def run_universe(
         "costs": {"fee_bps": fee_bps, "slippage_bps": slippage_bps, "funding_bps": funding_bps},
         "funding_usd": round(sum(t["funding_usd"] for t in trades), 2),
         "skipped_entries": 0,
-        "all": _metrics(trades, curve, starting_equity, bars_per_year),
+        "bars_per_year": round(bpy, 2),
+        "all": _metrics(trades, curve, starting_equity, bpy),
         # Report-only edge checks (see edge.py). A buy-and-hold baseline is a single-market
         # idea, so it is left out for a universe; the other two read off the trade list.
         "break_even": edge_mod.break_even(trades, fee_bps, slippage_bps),

@@ -1448,7 +1448,7 @@ function paperView(){
   const costs = sharedCosts(tracks);
   const byStrat = {}; (D.stages || []).forEach(s => { byStrat[s.strategy] = s; });
   const pos = openPositions();
-  return stageHint(`Forward test, is each market behaving like its backtest?${costs ? ` Returns are after ${esc(costs)}.` : ""}`)
+  return stageHint(`Forward test, is each market behaving like its backtest?${costs ? ` Returns are after ${esc(costs)}${tracks.some(t => (t.costs || {}).assumed) ? ", assumed for lack of a known venue cost" : ""}.` : ""}`)
     + toolbar("paper") + `<div class="d3-ggrid">${models.map(r => paperCard(r, byStrat, pos)).join("")}</div>`;
 }
 /* One paper track's real state: progress toward a verdict (the slower of days and trades), the

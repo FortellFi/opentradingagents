@@ -12,6 +12,7 @@ approvals.json, trades.jsonl (append-only journal), kill.json, day_equity.json.
 """
 import json
 import math
+import os
 import threading
 import time
 from typing import Callable, Dict, List, Optional, Tuple
@@ -30,6 +31,9 @@ MODES = ("off", "ask", "auto")
 # for as long as the position is open. The record is never dropped; its stop stays at the venue.
 CLOSE_RETRY_DELAYS = (15, 15, 30, 60, 60)
 CLOSE_RETRY_SLOW = 120
+# On a venue that lists its closed deals, the deals since a position opened must cover at least
+# this share of it to prove it closed: a part taken off earlier is not the close of the rest.
+DEAL_COVERS = 0.9
 # A venue read that does not show an open position is not enough to book it closed: one read
 # can miss positions that are still open (seen live while the user closed other positions by
 # hand). Reconcile books the close only after MISS_CONFIRM_READS reads in a row miss it, each
@@ -41,6 +45,10 @@ MISS_CONFIRM_SECONDS = 5.0
 # the position has been missing for this long without a break, it is booked closed anyway and
 # its leftover orders are cancelled.
 MISS_PROTECTED_MAX_SECONDS = 600.0
+# Misses count as one run only while the reads go on: when more than this many seconds (or three
+# of the connection's reconcile intervals, if longer) pass between two reads that miss it (the
+# computer slept, the venue or the network was down), the count and the clock above start over.
+MISS_GAP_SECONDS = 120.0
 # A close the venue made is labelled a stop or a target hit only when its exit price is within
 # this fraction of the entry-to-stop distance of that level; otherwise "closed at the exchange".
 LABEL_TOLERANCE = 0.25
@@ -133,17 +141,56 @@ def missed_exit(pos: Dict, strategy: str, symbol: str, timeframe: str, candle_ts
 
 
 def _journal(event: str, **fields) -> Dict:
+    """Append one entry. One write call on a file opened for appending, so entries from two
+    processes never interleave; and if the last entry was cut off (a crash mid-write), a new
+    line is started first, so the next entry is never glued onto the torn one."""
     entry = {"at": int(time.time()), "event": event, **fields}
-    with open(state.home() / JOURNAL, "a") as f:
-        f.write(json.dumps(entry, sort_keys=True, default=str) + "\n")
+    data = (json.dumps(entry, sort_keys=True, default=str) + "\n").encode()
+    fd = os.open(str(state.home() / JOURNAL), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+    try:
+        end = os.lseek(fd, 0, os.SEEK_END)
+        if end:
+            with open(state.home() / JOURNAL, "rb") as f:
+                f.seek(end - 1)
+                if f.read(1) != b"\n":
+                    data = b"\n" + data
+        os.write(fd, data)
+    finally:
+        os.close(fd)
     return entry
 
 
-def journal(limit: int = 100) -> List[Dict]:
+def _journal_rows() -> Tuple[List[Dict], List[Optional[int]]]:
+    """Every readable entry, oldest first, and for each line that cannot be read (cut off by a
+    crash, or not an entry) the time of the next readable entry: the latest it can have been
+    written (None when it is after the last one, so it may be from now). Unreadable lines are
+    skipped, never fatal."""
     p = state.home() / JOURNAL
     if not p.exists():
-        return []
-    return [json.loads(l) for l in p.read_text().splitlines() if l.strip()][-limit:][::-1]
+        return [], []
+    rows: List[Dict] = []
+    torn: List[Optional[int]] = []
+    waiting = 0   # unreadable lines not yet followed by a readable entry
+    for line in p.read_text(errors="replace").splitlines():
+        if not line.strip():
+            continue
+        try:
+            r = json.loads(line)
+        except ValueError:
+            r = None
+        if isinstance(r, dict) and isinstance(r.get("event"), str) and _finite(r.get("at")):
+            rows.append(r)
+            torn += [int(r["at"])] * waiting
+            waiting = 0
+        else:
+            waiting += 1
+    return rows, torn + [None] * waiting
+
+
+def journal(limit: int = 100) -> List[Dict]:
+    """The newest ``limit`` readable entries, newest first. Lines that cannot be read are
+    skipped (``Trader._ctx`` counts them, reports them once and keeps the limits safe)."""
+    return _journal_rows()[0][-limit:][::-1]
 
 
 def expire_pending_for(strategy: str, symbol: str, connection: str, reason: str) -> int:
@@ -426,33 +473,46 @@ class Trader:
                 state.write_json(DAY_EQUITY, rows)
             self._note_equity(connection, equity)
 
-    def today(self, rows: Optional[List[Dict]] = None) -> Dict:
+    def today(self, rows: Optional[List[Dict]] = None, torn: Optional[List[Optional[int]]] = None) -> Dict:
         """Today's result (UTC) as the daily loss limit counts it, from what is already on disk.
 
         Per connection it is the worse of two: the trades closed today, and how far the account
         has moved since the day began. The second includes fees, funding and open trades. The
         first still holds when the account cannot be read, or a deposit hides a loss.
-        Returns {"pnl", "from_account", "connections": {name: {"pnl", "closed", "account"}}}."""
+        A journal line that cannot be read and may be from today could be a closed trade. Its
+        loss is then still counted by any account whose movement today is known; ``uncounted``
+        is True when one connection's is not, so ``risk.check`` refuses entries rather than
+        count less than was lost.
+        Returns {"pnl", "from_account", "connections": {name: {"pnl", "closed", "account"}},
+        "unreadable", "uncounted"}."""
         day = risk.utc_day_start()
         closed: Dict[str, float] = {}
-        for r in journal(1_000_000) if rows is None else rows:
+        if rows is None:
+            rows, torn = _journal_rows()
+        for r in rows:
             if r["event"] == "closed" and r["at"] >= day:
                 name = r.get("connection") or ""
-                closed[name] = closed.get(name, 0.0) + (r.get("pnl") or 0)
+                pnl = r.get("pnl")   # one that is not a number is unknown, like None: never summed
+                closed[name] = closed.get(name, 0.0) + (pnl if _finite(pnl) else 0)
         moved = {k: round(r["last"] - r["start"], 6) for k, r in self._day_rows().items() if r.get("day") == day}
         out = {}
         for name in sorted(set(closed) | set(moved)):
             c, m = closed.get(name, 0.0), moved.get(name)
             out[name] = {"pnl": round(c if m is None else min(c, m), 6), "closed": round(c, 6), "account": m}
+        unreadable = sum(1 for at in torn or [] if at is None or at >= day)   # may be from today
         return {"pnl": round(sum(r["pnl"] for r in out.values()), 6), "connections": out,
-                "from_account": any(r["account"] is not None and r["account"] < r["closed"] for r in out.values())}
+                "from_account": any(r["account"] is not None and r["account"] < r["closed"] for r in out.values()),
+                "unreadable": unreadable,
+                "uncounted": bool(unreadable) and any(moved.get(n) is None for n in self.connections())}
 
     def _ctx(self, connection: Optional[str] = None) -> Dict:
-        rows = journal(1_000_000)
+        rows, torn = _journal_rows()
+        self._report_unreadable(rows, torn)
         acct = self.account_state(connection) if connection else {}
         if connection:
             self._note_equity(connection, acct.get("equity"))
-        today = self.today(rows)
+        today = self.today(rows, torn)
+        hour = time.time() - 3600
         held = list(self.positions().values())
         # the floors are per account, so the room check counts this connection's stops only
         mine = risk.exposure([p for p in held if p.get("connection") == connection])
@@ -461,7 +521,26 @@ class Trader:
                 "account_open_risk_unmeasured": mine["open_risk_unmeasured"],
                 "account_loss": acct.get("account_loss"), "venue_loss_room": acct.get("venue_loss_room"),
                 "pnl_today": today["pnl"], "pnl_today_from_account": today["from_account"],
-                "orders_last_hour": sum(1 for r in rows if r["event"] == "opened" and r["at"] >= time.time() - 3600)}
+                "pnl_today_uncounted": today["uncounted"],
+                # an unreadable line that may be from the last hour counts as one order: never fewer
+                "orders_last_hour": sum(1 for r in rows if r["event"] == "opened" and r["at"] >= hour)
+                                    + sum(1 for at in torn if at is None or at >= hour)}
+
+    def _report_unreadable(self, rows: List[Dict], torn: List[Optional[int]]) -> None:
+        """Say once that journal lines could not be read: a new entry only when the count
+        differs from the one last reported (so not on every check, and not again after a
+        restart for the same lines)."""
+        if not torn:
+            return
+        last = next((r for r in reversed(rows) if r["event"] == "journal_unreadable"), None)
+        if last and last.get("count") == len(torn):
+            return
+        self.publish("trade", _journal(
+            "journal_unreadable", count=len(torn),
+            message=f"{len(torn)} line{'s' if len(torn) != 1 else ''} of the trade journal could not be read "
+                    f"(cut off, most likely by a crash while it was written) and {'are' if len(torn) != 1 else 'is'} "
+                    f"skipped. The daily loss and orders per hour count {'them' if len(torn) != 1 else 'it'} on "
+                    f"the safe side."))
 
     # ------------------------------------------------------------ signals
     def handle_signal(self, sig: Dict, settings: Optional[Dict], strategy_risk: Dict) -> Optional[Dict]:
@@ -490,6 +569,12 @@ class Trader:
                     return self._close(key, "exit signal")
                 return None
             want = signals.side(sig)
+            if want == "short" and not strategy_risk.get("allow_short", True):
+                # As in the backtest: a short this strategy may not take means "flat". It closes
+                # this strategy's position on the market, and opens nothing.
+                if pos and pos["strategy"] == sig["strategy"]:
+                    return self._close(key, "exit signal (the strategy turned short, and it does not short)")
+                return self._no_short(sig, settings)
             if pos and pos["strategy"] != sig["strategy"]:
                 return self._reject(sig, settings, [f"{sig['symbol']} already has a position from {pos['strategy']}"])
             if pos and pos["side"] == want:
@@ -524,6 +609,8 @@ class Trader:
                           reason="the signal expired before it could be placed")
             self.publish("trade", ev)
             return ev
+        if signals.side(sig) == "short" and not strategy_risk.get("allow_short", True):
+            return self._no_short(sig, settings)   # e.g. an approval asked before this was enforced
         order = self._size(sig, settings, strategy_risk)
         self._cap_qty(order, cap_qty)
         broken = self._setup_invalid(sig, order["price"])
@@ -550,6 +637,12 @@ class Trader:
         if mode == "ask":
             return self._ask(sig, settings, order, strategy_risk)
         return self._open(sig, settings, order, strategy_risk, cap_qty)
+
+    def _no_short(self, sig: Dict, settings: Dict) -> Dict:
+        ev = _journal("skipped", signal=sig["id"], connection=settings["connection"], strategy=sig["strategy"],
+                      symbol=sig["symbol"], reason="this strategy does not trade short (allow_short: false)")
+        self.publish("trade", ev)
+        return ev
 
     @staticmethod
     def _cap_qty(order: Dict, cap_qty: Optional[float]) -> Dict:
@@ -623,7 +716,9 @@ class Trader:
         price = ad.price(sig["symbol"])
         bal = ad.balance(sig["symbol"])
         free = ad.free_margin(sig["symbol"])
-        lim = self.cfg["limits"]
+        # a limit that is not a number sizes to nothing, and risk.check then refuses it by name
+        lim = {k: v if _finite(v) else 0.0 for k, v in self.cfg["limits"].items()
+               if k in ("max_risk_per_trade_usd", "max_notional_usd")}
         stop = sig["stop"]
         risk_usd = min(bal * float(strategy_risk.get("risk_per_trade_pct", 1.0)) / 100, lim["max_risk_per_trade_usd"])
         dist = abs(price - stop) if stop is not None else 0.0
@@ -632,7 +727,14 @@ class Trader:
         # position may use is the venue's rule (fees, reserves), so the adapter says
         slip = float(self.cfg["execution"].get("max_slippage_pct", 0.2))
         cap = ad.max_notional(sig["symbol"], max(free, 0.0), conn["leverage"], slip)
+        for what, x in (("price", price), ("balance", bal), ("free margin", free), ("size cap", cap)):
+            if not _finite(x):   # min() drops a NaN, and a cap with it: refuse as if it were not read
+                raise adapters.AdapterError(f"the exchange's {what} for {sig['symbol']} is {x!r}, not a number, "
+                                            f"so nothing is placed")
         qty = min(qty, min(cap, lim["max_notional_usd"]) / price)
+        if strategy_risk.get("max_leverage") is not None:
+            # the strategy's own cap, as in the backtest: never more than max_leverage x equity
+            qty = min(qty, max(bal, 0.0) * float(strategy_risk["max_leverage"]) / price)
         wanted = qty
         qty = ad.round_qty(sig["symbol"], qty)
         mkt = markets.resolve(sig["symbol"], ad, conn.get("exchange") or conn.get("kind"))
@@ -760,6 +862,8 @@ class Trader:
                 if problems:
                     return self._reject(sig, settings, problems)
             except adapters.AdapterError as e:  # ProtectionError and any other: never retried
+                if isinstance(e, adapters.ProtectionError) and e.still_open is not None:
+                    return self._record_unprotected(sig, settings, order, e)
                 ev = _journal("failed", signal=sig["id"], connection=settings["connection"],
                               strategy=sig["strategy"], symbol=sig["symbol"], error=str(e),
                               protection=isinstance(e, adapters.ProtectionError))
@@ -795,6 +899,36 @@ class Trader:
                     f"not sent then. Your agent is closing it now."))
         return self._close(key, f"exit signal missed at {exit_at}, caught up", expect=pos)
 
+    def _record_unprotected(self, sig: Dict, settings: Dict, order: Dict, err: Exception) -> Dict:
+        """The entry filled, the venue refused its stop-loss, and the adapter's own close failed
+        too: the position is open with no stop. It stays on the books with what filled, marked
+        ``unprotected`` (its risk counts as unmeasured, not as if a stop held it) and
+        ``pending_close``, so reconcile retries the close on the usual backoff and the kill
+        switch covers it. Never journalled as a plain failure."""
+        got = getattr(err, "still_open", None) or {}
+        qty = got.get("qty") if _finite(got.get("qty")) and got["qty"] > 0 else order["qty"]
+        qty = min(qty, order["qty"])   # some venues read it off the whole position: never more than was asked
+        price = got.get("price") if _finite(got.get("price")) and got["price"] > 0 else order["price"]
+        now = int(time.time())
+        key = f"{settings['connection']}:{sig['symbol']}"
+        pos = {"connection": settings["connection"], "strategy": sig["strategy"], "symbol": sig["symbol"],
+               "side": order["side"], "qty": float(qty), "entry": float(price), "stop": order["stop"],
+               "target": order["target"], "order_id": got.get("order_id") or f"unprotected:{sig['id']}",
+               "stop_order_id": None, "target_order_id": None, "signal": sig["id"], "opened_at": now,
+               "expected_price": order["price"], "timeframe": sig.get("timeframe"),
+               "initial_stop": order["stop"], "trailed": False, "unprotected": True}
+        with self.lock:
+            p = self.positions()
+            p[key] = pos
+            self._save_positions(p)
+        ev = _journal("open_unprotected", **pos, error=str(err),
+                      message=f"The {order['side']} {sig['symbol']} opened, but the venue refused its stop-loss and "
+                              f"the close that followed failed too. It is OPEN WITHOUT A STOP. Your agent keeps "
+                              f"trying to close it. Close it on the venue now if you can.")
+        self.publish("trade", ev)
+        self._close_refused(key, pos, "its stop-loss was refused", err)
+        return ev
+
     def _close(self, key: str, why: str, expect: Optional[Dict] = None) -> Dict:
         """Close the position at ``key``. With ``expect``, only if it is still that position: a
         retry from an older snapshot never closes one that has since replaced it."""
@@ -814,12 +948,14 @@ class Trader:
         """The venue's read before our close did not show the position ({} from ``close``).
         One read is not enough (it can miss a position that is still open), so this counts as
         one miss in reconcile's own check (``_confirm_missing``: two fresh reads in a row, no
-        stop or target still active). Confirmed gone: its stop or target closed it first, so
+        stop or target still active, and its deal listed where the venue lists deals). Confirmed gone: its stop or target closed it first, so
         that close is recorded (its real fill and cause, not an exit at no price) and the
         leftover orders are cancelled. Not yet: nothing is cancelled, the position stays on the
         books with its stop, and the close is tried again like a refused one."""
         verdict = self._confirm_missing(key, pos, time.time())
-        if verdict in ("confirmed", "protected_timeout"):
+        if verdict == "no_deal_timeout":
+            return self._booked_without_proof(key, pos) or {}
+        if verdict:
             return self._finalize_close(key, pos, None, None) or {}
         return self._close_refused(key, pos, why, adapters.AdapterError(
             f"the venue's read did not show {pos['symbol']}, and one read is not enough to call it "
@@ -850,7 +986,9 @@ class Trader:
                 "close_failed", connection=pos["connection"], strategy=pos["strategy"], symbol=pos["symbol"],
                 side=pos["side"], qty=pos["qty"], reason=why, attempts=attempts, error=str(err),
                 message=f"{pos['symbol']} is still open: the venue refused {attempts} closes in a row. "
-                        f"Still trying every {CLOSE_RETRY_SLOW} s; its stop-loss stays at the exchange. "
+                        f"Still trying every {CLOSE_RETRY_SLOW} s; "
+                        + ("it has NO stop-loss at the exchange. " if pos.get("unprotected") else
+                           "its stop-loss stays at the exchange. ") +
                         f"Check the position on the venue."))
         return ev
 
@@ -879,6 +1017,7 @@ class Trader:
             p.pop(key)
             self._save_positions(p)
             self._live.pop(key, None)
+            seen = (self._missing_for(key, pos) or {}).get("fills")   # read while confirming the miss
             self._missing.pop(key, None)
             ad = self.adapter(pos["connection"])
             if res is None:
@@ -888,19 +1027,25 @@ class Trader:
                     self.publish("trade", _journal("failed", connection=pos["connection"], symbol=pos["symbol"],
                                                    error=f"could not cancel leftover orders: {e}", action="cleanup"))
             exit_px, fee, estimated, venue_pnl = (res or {}).get("price"), 0.0, False, None
+            if not (_finite(exit_px) and exit_px > 0):   # never a price that is not a number
+                exit_px = None
             fills = None
             if not exit_px:  # the venue closed it, or took our close without a price: read its record
                 try:
-                    fills = ad.exit_fills(pos["symbol"], pos["side"], int(pos["opened_at"]) * 1000)
+                    fills = seen or ad.exit_fills(pos["symbol"], pos["side"], int(pos["opened_at"]) * 1000)
                 except Exception:  # noqa: BLE001
                     fills = None
-                if fills:
-                    exit_px, fee = fills["price"], fills.get("fee") or 0.0
-                    venue_pnl = fills.get("pnl")  # the venue's own net result, when it reports one
+                if fills and _finite(fills.get("price")) and fills["price"] > 0:
+                    exit_px = fills["price"]
+                    fee = fills.get("fee") if _finite(fills.get("fee")) else 0.0
+                    # the venue's own net result, when it reports one as a number
+                    venue_pnl = fills.get("pnl") if _finite(fills.get("pnl")) else None
                 else:  # the venue cannot tell us: estimate from the current price
                     try:
                         exit_px = ad.price(pos["symbol"])
                     except Exception:  # noqa: BLE001
+                        exit_px = None
+                    if not (_finite(exit_px) and exit_px > 0):
                         exit_px = None
                     estimated = True
             if why is None:  # the venue closed it: its own record says why, else a marked guess
@@ -1096,6 +1241,8 @@ class Trader:
                                     f"is booked closed and its leftover orders were cancelled."))
                 elif verdict == "confirmed":
                     self._finalize_close(key, pos, None, None)
+                elif verdict == "no_deal_timeout":
+                    self._booked_without_proof(key, pos)
                 else:  # not confirmed gone: still ours to manage, shown with the last read of it
                     out.append({**pos, "live": self._live.get(key), "missing_at_venue": True})
             else:
@@ -1169,14 +1316,22 @@ class Trader:
         "confirmed" once the read missed it ``MISS_CONFIRM_READS`` times in a row, at least
         ``MISS_CONFIRM_SECONDS`` apart, with no stop or target of it reported active, and
         "protected_timeout" once it has been missing for ``MISS_PROTECTED_MAX_SECONDS`` without
-        a break although a stop or target stayed active. Until then the position stays on the
+        a break although a stop or target stayed active. On a venue that lists its closed deals
+        (``LISTS_DEALS``) the reads alone are not proof: it is "confirmed" only once its deal is
+        listed, and "no_deal_timeout" after the same wait without one. Until then the position stays on the
         books, its exits and the kill switch still act on it. A read that shows it again drops
-        this record (``reconcile``), so every count and clock starts over."""
+        this record (``reconcile``), so every count and clock starts over; so does a gap of more
+        than ``MISS_GAP_SECONDS`` between two reads that miss it, since nothing was read then."""
         miss = self._missing_for(key, pos)
+        gap = max(MISS_GAP_SECONDS, 3 * self._reconcile_every(pos["connection"]))
+        warned = bool(miss and miss["warned"])   # the user was told once already
+        if miss is not None and now - miss.get("seen_at", now) > gap:
+            miss = None   # the reads stopped meanwhile: the misses before the gap say nothing now
         if miss is None:
             miss = {"order_id": pos.get("order_id"), "opened_at": pos.get("opened_at"),
-                    "reads": 0, "last_at": 0.0, "since": now, "warned": False}
+                    "reads": 0, "last_at": 0.0, "since": now, "warned": warned}
             self._missing[key] = miss
+        miss["seen_at"] = now
         if not miss["reads"] or now - miss["last_at"] >= MISS_CONFIRM_SECONDS:
             miss["reads"] += 1  # a separate read, not one too soon after the last miss
             miss["last_at"] = now
@@ -1198,7 +1353,50 @@ class Trader:
             if miss["reads"] >= MISS_CONFIRM_READS and now - miss["since"] >= MISS_PROTECTED_MAX_SECONDS:
                 return "protected_timeout"
             return None
-        return "confirmed" if miss["reads"] >= MISS_CONFIRM_READS else None
+        if miss["reads"] < MISS_CONFIRM_READS:
+            return None
+        if self._close_listed(pos, miss):
+            return "confirmed"
+        if now - miss["since"] >= MISS_PROTECTED_MAX_SECONDS:
+            return "no_deal_timeout"
+        if not miss.get("no_deal_said"):
+            miss["no_deal_said"] = True
+            self.publish("trade", _journal(
+                "missing_no_close_shown", connection=pos["connection"], strategy=pos["strategy"],
+                symbol=pos["symbol"], side=pos["side"], qty=pos["qty"],
+                message=f"The venue no longer shows the {pos['side']} {pos['symbol']}, but its list of closed "
+                        f"trades does not show it closed either, so it is kept as open: its exits, the kill "
+                        f"switch and the limits still cover it. Check it on the venue."))
+        return None
+
+    def _close_listed(self, pos: Dict, miss: Dict) -> bool:
+        """Whether the venue's own list shows ``pos`` closed. True on a venue that cannot list
+        its deals: there the reads decide, as before. A list that cannot be read proves
+        nothing. The deals found are kept in ``miss``, so booking them needs no second read."""
+        ad = self.adapter(pos["connection"])
+        if not getattr(ad, "LISTS_DEALS", False):
+            return True
+        try:
+            fills = ad.exit_fills(pos["symbol"], pos["side"], int(pos["opened_at"]) * 1000)
+        except Exception:  # noqa: BLE001 - unreadable is not "no deal", and not proof either
+            return False
+        if not fills or not (_finite(fills.get("qty")) and fills["qty"] >= DEAL_COVERS * float(pos["qty"])):
+            return False
+        miss["fills"] = fills
+        return True
+
+    def _booked_without_proof(self, key: str, pos: Dict) -> Optional[Dict]:
+        """Book a position the venue showed neither open nor closed for the whole wait, and say
+        plainly that this is an estimate to check."""
+        ev = self._finalize_close(key, pos, None, None)
+        if ev:
+            self.publish("trade", _journal(
+                "closed_without_proof", connection=pos["connection"], strategy=pos["strategy"],
+                symbol=pos["symbol"], side=pos["side"], qty=pos["qty"], pnl=ev.get("pnl"),
+                message=f"For {MISS_PROTECTED_MAX_SECONDS / 60:.0f} minutes the venue showed neither the "
+                        f"{pos['side']} {pos['symbol']} nor its close, so it is booked closed at an estimate. "
+                        f"Check on the venue that it is really closed."))
+        return ev
 
     def _reconcile_every(self, connection: str) -> float:
         """Seconds between checks that this connection's positions are still open. The user's

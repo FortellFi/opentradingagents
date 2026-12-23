@@ -380,16 +380,18 @@ class Adapter(BaseAdapter):
         if got < amount:
             warnings.append(f"part fill: {float(got):g} of {float(amount):g}")
         if not self._has_stop(symbol, long):
-            self._place_stop(symbol, long, stop)       # raises ProtectionError if it cannot be placed
+            self._place_stop(symbol, long, stop, {"qty": pos["qty"], "price": pos["entry"],   # raises
+                                                  "order_id": data["client_order_id"]})  # if not placed
         # the take-profit is best-effort (it rides on the entry); the stop is the one that must be there
         return {"order_id": data["client_order_id"], "price": pos["entry"], "qty": pos["qty"],
                 "stop_order_id": f"pacifica-sl-{name}",
                 "target_order_id": f"pacifica-tp-{name}" if target is not None else None,
                 "warnings": warnings}
 
-    def _place_stop(self, symbol: str, long: bool, stop: float) -> None:
+    def _place_stop(self, symbol: str, long: bool, stop: float, filled: Optional[Dict] = None) -> None:
         """Place the stop alone if the entry did not carry it. If it still cannot be placed,
-        close the position: it must never stay open without a stop on the venue."""
+        close the position: it must never stay open without a stop on the venue. ``filled``
+        (qty, price, order_id) is what the error carries if that close fails too."""
         m = self._market(symbol)
         name = pacifica_symbol(symbol)
         err = None
@@ -409,9 +411,10 @@ class Adapter(BaseAdapter):
         why = f" ({err})" if err else ""
         try:
             self.close(symbol)
-        except AdapterError as e:
+        except Exception as e:  # noqa: BLE001 - never report a close that did not happen
             raise ProtectionError(f"Pacifica did not take the stop-loss{why}, and closing failed ({e}): the "
-                                  f"position is OPEN WITHOUT A STOP. Close it on pacifica.fi") from None
+                                  f"position is OPEN WITHOUT A STOP. Close it on pacifica.fi",
+                                  still_open=filled or {}) from None
         raise ProtectionError(f"Pacifica did not take the stop-loss{why}; the position was closed")
 
     def cleanup(self, symbol: str) -> int:
