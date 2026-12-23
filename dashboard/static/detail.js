@@ -8,7 +8,7 @@
  */
 import {DASH, esc, fmtPct, isNum, pct1} from "./util.js";
 import {getJSON} from "./app.js";
-import {BT_STATS, D, PAPER_STATS, PRACTICE_USD, RULE_ROWS, afterCosts, statStrip, stratHref, testedOn} from "./desk.js";
+import {BT_STATS, D, PAPER_STATS, PRACTICE_USD, RULE_ROWS, afterCosts, costed, statStrip, stratHref, testedOn} from "./desk.js";
 import {S, ago, fmtDay, fmtDT, fmtP, fmtUsd, fmtUsdS} from "./state.js";
 import {liveDetail, runningBannerFor, themedSelect} from "./desk-v3.js";
 
@@ -942,10 +942,6 @@ export function paperDetail(t, run, cmp){
 
 /* ── the page ─────────────────────────────────────────────────────────────── */
 
-/** A run "charged costs" when it recorded a fee or slippage above zero. One that recorded zero,
- *  or that has no costs field (an older run), did not, and ranks below one that did. Same rule as
- *  the Desk's picker, so a card and its detail page name the same run. */
-const costed = r => { const c = r && r.costs; return !!c && ((+c.fee_bps || 0) > 0 || (+c.slippage_bps || 0) > 0); };
 /** The backtest a paper track is the forward test of. Nothing records which run a
  *  deployment came from, so it is a run that charged costs over one that did not, then the last
  *  one that passed, or simply the last one. */

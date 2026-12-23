@@ -271,6 +271,10 @@ export function claudeLine(e){
     row means a dollar on another, and the step's lead line says so once. */
 export const PRACTICE_USD = 10000;
 
+/* A run "charged costs" when it recorded a fee or slippage above zero. A run that recorded
+   its costs as zero (none charged) or that has no costs field (an older run) did not. */
+export const costed = r => { const c = r && r.costs; return !!c && ((+c.fee_bps || 0) > 0 || (+c.slippage_bps || 0) > 0); };
+
 export const BT_STATS = [
   // dollars, not percent: "made $1,262" is read; "+12.6%" has to be converted first
   ["return_pct", "return", null,
