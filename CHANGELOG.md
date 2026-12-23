@@ -10,6 +10,20 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 
 ## [Unreleased]
 
+### Added
+- See the dashboard from another device, behind a rotating access code. Off by default; the
+  local dashboard does not change. `dashboard --remote` adds a second listener on its own
+  loopback port (8766) where every request needs a session, starts a Cloudflare quick tunnel
+  when `cloudflared` is installed (or takes `--public-host` for your own tunnel or Tailscale),
+  and prints the link. `access-code` prints the 8-digit code, which changes every 10 minutes.
+  5 wrong codes pause code entry for 15 minutes. A browser stays signed in for 12 hours, with
+  Sign out and `remote --end-sessions`. What the link may do is a setting, checked by the
+  server on every request: `view` (see everything and press Stop all trading, the default) or
+  `full` (all but keys), and keys over the link, off unless switched on with `full`. Loosening
+  either from the CLI needs `--confirm-full` or `--confirm-keys`. Remote pages update every few
+  seconds and say which mode they are in. New skill `opentradingagents-remote`, and GrokBot in
+  INSTALL.md.
+
 ### Changed
 - Backtests, the strategy card and paper charge the costs of the venue you trade on, not of the
   source the prices come from. Pick the venue once: the one a strategy is set to trade on, else

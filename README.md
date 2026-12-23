@@ -35,6 +35,7 @@ Install it for your agent and operating system — exact steps are in
 - **Claude Code** (terminal, desktop app, VS Code / JetBrains) — [install as a plugin](INSTALL.md#claude-code)
 - **macOS** · **Windows** · **Linux** — the same guide covers all three
 - **Codex, Cursor, Gemini CLI, GitHub Copilot, Windsurf, or any other agent** — [point it at this repo](INSTALL.md#pick-your-agent-and-operating-system)
+- **GrokBot**, or any agent on its own cloud computer: [install it there](INSTALL.md#grokbot), then [see the dashboard from another device](INSTALL.md#see-the-dashboard-from-another-device)
 
 For Claude Code, an install is done only when the skills load in a **new** conversation (they
 load at conversation start). Start a new conversation, then say:

@@ -32,6 +32,7 @@ exactly:
 | **Gemini CLI** | [Gemini CLI](#gemini-cli) | [Gemini CLI](#gemini-cli) | [Gemini CLI](#gemini-cli) |
 | **GitHub Copilot** (VS Code) | [GitHub Copilot](#github-copilot-vs-code) | [GitHub Copilot](#github-copilot-vs-code) | [GitHub Copilot](#github-copilot-vs-code) |
 | **Windsurf** | [Windsurf](#windsurf) | [Windsurf](#windsurf) | [Windsurf](#windsurf) |
+| **GrokBot** (Linux, its own cloud computer) | [GrokBot](#grokbot) | [GrokBot](#grokbot) | [GrokBot](#grokbot) |
 | **Any other agent or LLM** | [Any other agent](#any-other-agent-or-llm) | [Any other agent](#any-other-agent-or-llm) | [Any other agent](#any-other-agent-or-llm) |
 
 Claude Code is the only agent whose steps change a lot between operating systems (settings
@@ -381,6 +382,40 @@ needed**.
 
 ---
 
+## GrokBot
+
+GrokBot has its own computer in the cloud, can use skills, and can save a workflow as a
+routine that runs again on its own ([introducing GrokBot](https://grok.com/news/introducing-grok-bot),
+[best practices for team bots](https://grok.com/guides/bot/best-practices-for-building-team-bots)).
+So opentradingagents runs on GrokBot's computer, not on yours, and you open the dashboard
+through a private link. Your own operating system does not matter.
+
+1. **Paste this one sentence to GrokBot:**
+
+   > Install opentradingagents from https://github.com/FortellFi/opentradingagents on your
+   > computer, read its AGENTS.md and skills/opentradingagents-remote/SKILL.md, then follow
+   > that skill step by step to give me a private link to the dashboard.
+
+   GrokBot clones the repo, checks Python, and asks you two questions, one at a time: what
+   the link may do (view and stop, or full control), and, only if you chose full control,
+   whether exchange keys may be entered through it. It then sends the link and the access
+   code in two separate messages.
+2. **Who is acting:** so the dashboard credits GrokBot for what it does, it runs
+   `opentradingagents agent --set grokbot` once (or puts `export OPENTRADINGAGENTS_AGENT=grokbot`
+   in front of each command).
+3. **A new code** whenever you need one: ask GrokBot "give me a new dashboard code".
+4. **Between chats:** whether GrokBot's files and running programs are still there in a later
+   chat is not documented. To check, ask GrokBot to run `opentradingagents remote` (it says
+   whether remote access is running, and its link). To start it again, ask "start the
+   opentradingagents dashboard with remote access again and send me the new link". A routine
+   that runs that check and starts it again when it is not running is one way to keep it up.
+5. **Keys:** see [exchange keys on a cloud computer](#exchange-keys-on-a-cloud-computer) before
+   you connect any exchange there.
+6. **Remove it:** ask GrokBot to stop the dashboard it started and delete the cloned folder
+   and `~/.opentradingagents`.
+
+---
+
 ## Any other agent or LLM
 
 Anything that can read files in a repo and run a shell command can use opentradingagents.
@@ -402,6 +437,64 @@ Anything that can read files in a repo and run a shell command can use opentradi
 4. **Is it working?** The agent can answer "what can opentradingagents do?" from `AGENTS.md`,
    and `python3 bin/opentradingagents list` runs without error.
 5. **Remove it:** delete the cloned folder.
+
+---
+
+## See the dashboard from another device
+
+Off by default: the dashboard answers only on the computer that runs it
+(`http://127.0.0.1:8765`). This is for when your agent runs on another computer, such as a
+cloud computer, or you want the dashboard on your phone. It works the same with every agent,
+and the [remote skill](skills/opentradingagents-remote/SKILL.md) walks your agent through it.
+
+```bash
+opentradingagents remote --access view          # what the link may do (the default)
+opentradingagents dashboard --remote            # local dashboard plus the remote listener
+opentradingagents access-code                   # the current code, when it changes, until when it works
+```
+
+- **A separate listener.** `--remote` adds a second listener on its own loopback port, 8766
+  (`--remote-port`). The local one on 8765 does not change. A tunnel points at 8766, never at
+  8765. Every request on 8766 needs a signed-in session, even one that looks local.
+- **The code.** 8 digits, a new one every 10 minutes; the current and the previous code work.
+  5 wrong codes in 10 minutes pause code entry for 15 minutes, for everyone; anyone already
+  signed in keeps working. A browser stays signed in for 12 hours, until Sign out, or until
+  `opentradingagents remote --end-sessions` signs everyone out.
+- **The tunnel.** When `cloudflared` is installed, `--remote` starts a free Cloudflare quick
+  tunnel itself and prints its link; it stops when the dashboard stops. Its link changes each
+  time it starts. Nothing is downloaded for you. With a private network such as Tailscale, or
+  any other HTTPS tunnel, point it at `http://127.0.0.1:8766` and start with
+  `--public-host <its host name>`; `--no-tunnel` never starts cloudflared.
+- **Updates.** Remote pages check for news every few seconds, so they also work through
+  tunnels that hold back a live stream.
+
+What a remote session may do is set in the config (`remote` in
+`~/.opentradingagents/config.yaml`) and applies at once, also to browsers already signed in:
+
+| Setting | Values | Default | Means |
+|---------|--------|---------|-------|
+| `remote.access` | `view`, `full` | `view` | view: see everything and press Stop all trading. full: everything the local page can do, except keys |
+| `remote.allow_keys` | `true`, `false` | `false` | exchange keys may be entered through the link; only together with `full` |
+| `remote.port` | a port | `8766` | the remote listener's loopback port |
+| `remote.public_host` | a host name | none | the host name of your own tunnel or private network |
+
+From the command line, tightening is always allowed. Loosening needs a confirm flag, after you
+said yes in the chat: `opentradingagents remote --access full --confirm-full`, and
+`--keys on --confirm-keys`. Going back to `view` also switches keys off.
+
+### Exchange keys on a cloud computer
+
+Never in the chat. Safest first:
+
+1. **Keep live trading on your own computer.** Use the cloud computer for watching and paper.
+2. **Type the key into the dashboard on the cloud computer itself**, in its own desktop or
+   browser if it has one. The key then never crosses the tunnel or the chat.
+3. **Through the remote link**, only if keys over the link are switched on. The tunnel
+   company can technically see the key on the way.
+
+In every case the key is **stored on the cloud computer**, in an owner-only file (there is no
+Keychain there). Make a trade-only key: withdrawals off, an IP allow-list where the exchange
+offers one, and revoke it when you are done.
 
 ---
 
@@ -435,6 +528,10 @@ Checked 2026-12-16.
 - <https://docs.github.com/en/copilot/how-tos/copilot-in-your-ide/customize-copilot/configure-custom-instructions/add-repository-instructions-in-your-ide> (`.github/copilot-instructions.md`, References check)
 - <https://code.visualstudio.com/docs/agent-customization/custom-instructions> (AGENTS.md / instruction files)
 
+**GrokBot** (checked 2026-12-23):
+- <https://grok.com/news/introducing-grok-bot> (its own computer in the cloud; routines)
+- <https://grok.com/guides/bot/best-practices-for-building-team-bots> (skills; routines)
+
 **Windsurf:**
 - <https://docs.windsurf.com/windsurf/cascade/memories> (redirects to `docs.devin.ai`; AGENTS.md + legacy `.windsurf/rules` as always-on rules)
 
@@ -452,6 +549,8 @@ Checked 2026-12-16.
   setting key that governs native `AGENTS.md` discovery (the documented, setting-free path is
   `.github/copilot-instructions.md`).
 - A documented **disable/remove toggle for Windsurf rules** (remove the file instead).
+- Whether **GrokBot** keeps files and running programs from one chat to the next, and
+  whether its computer has a desktop or browser you can use yourself (checked 2026-12-23).
 - **Cursor** docs host: `cursor.com/docs/context/rules` currently 308-redirects to a
   Grok-branded docs mirror; the quoted wording is the official Cursor content as surfaced on
   this date.
