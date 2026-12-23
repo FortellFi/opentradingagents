@@ -16,6 +16,7 @@ import random
 import re
 import queue
 import socket
+import sys
 import secrets as pysecrets
 import hashlib
 import threading
@@ -1235,6 +1236,17 @@ class _Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+    def _page_html(self) -> bytes:
+        """The dashboard page, with this listener's action token in it."""
+        page = HTML.read_text().replace(
+            "</head>", f'<meta name="opentradingagents-token" content="{self.token}">\n</head>', 1)
+        page = page.replace('src="/static/app.js"', f'src="/static/app.js?v={_static_stamp()}"')
+        return page.encode()
+
+    def _body_bytes(self) -> bytes:
+        """A POST's body. The remote listener reads and checks it first, then hands it here."""
+        return self.rfile.read(int(self.headers.get("Content-Length") or 0))
+
     def _bytes(self, code: int, body: bytes, ctype: str) -> None:
         self.send_response(code)
         self.send_header("Content-Type", ctype)
@@ -1258,16 +1270,7 @@ class _Handler(BaseHTTPRequestHandler):
         u = urllib.parse.urlparse(self.path)
         q = dict(urllib.parse.parse_qsl(u.query))
         if u.path in ("/", "/index.html"):
-            page = HTML.read_text().replace(
-                "</head>", f'<meta name="opentradingagents-token" content="{self.token}">\n</head>', 1)
-            page = page.replace('src="/static/app.js"', f'src="/static/app.js?v={_static_stamp()}"')
-            body = page.encode()
-            self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            self.wfile.write(body)
+            self._bytes(200, self._page_html(), "text/html; charset=utf-8")
         elif u.path == "/manifest.webmanifest":
             # lets a browser install this as a desktop app: its own window, its own icon in
             # the Dock, and the desktop alerts it already sends stop depending on a tab
@@ -1390,7 +1393,7 @@ class _Handler(BaseHTTPRequestHandler):
         T = self.live.trader
         hide: List[str] = []
         try:
-            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+            body = json.loads(self._body_bytes() or b"{}")
             if u.path == "/api/activate":
                 deployments.send_to_paper(body["strategy"], body["symbol"])
             elif u.path == "/api/deactivate":
@@ -1554,7 +1557,10 @@ def _page_token() -> str:
     return token
 
 
-def serve(cfg: Dict, host: str, port: int, open_browser: bool) -> None:
+def serve(cfg: Dict, host: str, port: int, open_browser: bool, remote_opts: Optional[Dict] = None) -> None:
+    """Run the dashboard. ``remote_opts`` (from ``dashboard --remote``) adds the remote listener
+    on its own loopback port, behind the access code; see dashboard/remote.py. Without it,
+    nothing here differs from a plain local run."""
     shown = "127.0.0.1" if host in ("0.0.0.0", "::") else host
     url = f"http://{shown}:{port}"
     live = Live(cfg)
@@ -1563,11 +1569,26 @@ def serve(cfg: Dict, host: str, port: int, open_browser: bool) -> None:
     try:
         server = ThreadingHTTPServer((host, port), handler)
     except OSError:  # already running: just show it
-        print(json.dumps({"dashboard": url, "already_running": True}), flush=True)
+        msg = {"dashboard": url, "already_running": True}
+        if remote_opts is not None:
+            msg["remote"] = {"started": False,
+                             "note": "a dashboard already runs here, so remote access was not added to it. "
+                                     "Stop that one, then start again with --remote."}
+        print(json.dumps(msg), flush=True)
         if open_browser:
             webbrowser.open(url)
         return
     server.daemon_threads = True
+    runner = None
+    if remote_opts is not None:
+        from . import remote
+        try:
+            runner = remote.Runner(live, _Handler, remote_opts["port"], remote_opts.get("public_host"),
+                                   tunnel=remote_opts.get("tunnel", True))
+        except OSError:
+            server.server_close()
+            raise OSError(f"port {remote_opts['port']} is in use, so remote access cannot start. Stop "
+                          f"what uses it, or pick another with --remote-port") from None
     if host not in ("127.0.0.1", "localhost", "::1"):
         print(json.dumps({"warning": "this dashboard is reachable from your network, not just "
                                      "this computer. Anyone who can open the page can stop "
@@ -1584,7 +1605,18 @@ def serve(cfg: Dict, host: str, port: int, open_browser: bool) -> None:
 
     server.handle_error = quiet_errors
     live.start()
-    print(json.dumps({"dashboard": url, "watching": watched()}), flush=True)
+    out = {"dashboard": url, "watching": watched()}
+    if runner is not None:
+        import signal
+        if threading.current_thread() is threading.main_thread():
+            # a plain `kill` must still stop the tunnel this process started
+            signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+        out["remote"] = runner.start()
+    print(json.dumps(out), flush=True)
     if open_browser:
         webbrowser.open(url)
-    server.serve_forever()
+    try:
+        server.serve_forever()
+    finally:
+        if runner is not None:
+            runner.stop()

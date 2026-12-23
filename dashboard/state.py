@@ -115,6 +115,16 @@ DEFAULT_CONFIG = {
         "days": 7,               # how many days back each review looks
         "keep": 30,              # how many stored reports to keep
     },
+    # Seeing the dashboard from another device (``dashboard --remote``, see dashboard/remote.py).
+    # Nothing here is used unless remote access is started. What a remote session may do is read
+    # on every request, so a change applies at once to browsers already signed in. Loosening
+    # either one from the CLI needs its confirm flag (``remote --access full --confirm-full``).
+    "remote": {
+        "access": "view",        # view: see everything and press Stop all trading | full: all but keys
+        "allow_keys": False,     # true: exchange keys may be entered over the link (needs full)
+        "port": 8766,            # the remote listener's own loopback port; the tunnel points here
+        "public_host": None,     # the host name your own tunnel or private network uses, if any
+    },
 }
 
 

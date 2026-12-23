@@ -797,7 +797,51 @@ def cmd_review(args) -> None:
 
 def cmd_dashboard(args) -> None:
     state.init_config()
-    dashboard.serve(state.load_config(), args.host, args.port, args.open)
+    cfg = state.load_config()
+    remote_opts = None
+    if args.remote:
+        from . import remote
+        rs = remote.settings(cfg)
+        port = args.remote_port or rs["port"]
+        if port == args.port:
+            _print({"error": "--remote-port must differ from --port: the remote link has its own listener"})
+            sys.exit(2)
+        remote_opts = {"port": port, "public_host": remote.clean_public_host(args.public_host or rs["public_host"]),
+                       "tunnel": not args.no_tunnel}
+    dashboard.serve(cfg, args.host, args.port, args.open, remote_opts)
+
+
+def cmd_access_code(args) -> None:
+    """The current access code for the remote link, when it changes and until when it works.
+    Printed here and nowhere else: never in a log, a URL or the journal."""
+    from . import remote
+    st = remote.status()
+    out = {"link": st["link"], **remote.code_info(), "says": st["says"]}
+    if not st["running"]:
+        out["note"] = "remote access is not running. Start it with `opentradingagents dashboard --remote`."
+    if st["code_entry_paused_until"]:
+        out["code_entry_paused_until"] = st["code_entry_paused_until"]
+    _print(out)
+
+
+def cmd_remote(args) -> None:
+    """What a remote session may do, or change it. Loosening needs a confirm flag; tightening
+    never does."""
+    from . import remote
+    if args.end_sessions:
+        _print({"ended_sessions": remote.end_all_sessions(),
+                "note": "every browser signed in over the remote link must enter a new code"})
+        return
+    if args.access is None and args.keys is None:
+        _print(remote.status())
+        return
+    try:
+        remote.set_rights(args.access, None if args.keys is None else args.keys == "on",
+                          confirm_full=args.confirm_full, confirm_keys=args.confirm_keys)
+    except remote.RemoteError as e:
+        _print({"error": str(e)})
+        sys.exit(2)
+    _print({**remote.status(), "note": "applies at once, also to browsers already signed in"})
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1011,6 +1055,26 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--port", type=int, default=8765)
     sp.add_argument("--host", default="127.0.0.1")
     sp.add_argument("--open", action="store_true", help="open the browser")
+    sp.add_argument("--remote", action="store_true",
+                    help="also serve a remote link behind a rotating access code (off by default)")
+    sp.add_argument("--remote-port", dest="remote_port", type=int,
+                    help="the remote listener's loopback port (default 8766); a tunnel points here")
+    sp.add_argument("--public-host", dest="public_host",
+                    help="the host name of your own HTTPS tunnel or private network; no cloudflared is started")
+    sp.add_argument("--no-tunnel", dest="no_tunnel", action="store_true",
+                    help="do not start cloudflared even when it is installed")
+
+    add("access-code", cmd_access_code, "the current access code for the remote link, and when it changes")
+    sp = add("remote", cmd_remote, "what the remote link may do: view (and stop) or full; keys over the link")
+    sp.add_argument("--access", choices=["view", "full"],
+                    help="view: see everything and press Stop all trading | full: everything but keys")
+    sp.add_argument("--keys", choices=["on", "off"], help="allow exchange keys to be entered over the link (needs full)")
+    sp.add_argument("--confirm-full", dest="confirm_full", action="store_true",
+                    help="required for --access full, after the user confirmed")
+    sp.add_argument("--confirm-keys", dest="confirm_keys", action="store_true",
+                    help="required for --keys on, after the user confirmed")
+    sp.add_argument("--end-sessions", dest="end_sessions", action="store_true",
+                    help="sign out every browser signed in over the remote link")
     return p
 
 
