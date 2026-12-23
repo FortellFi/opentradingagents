@@ -189,6 +189,11 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 - `opentradingagents backtest --holdout PCT` carves the last PCT of bars off first as an
   untouched final slice, reported separately under `holdout`; the usual in/out-of-sample
   split runs on the rest. Default off, so existing results are unchanged.
+### Fixed
+- `init --force` keeps the paper gate (`promotion`), the pass rules (`rules`) and the
+  execution guards (`execution`), as it already kept the hard limits. It used to reset them
+  to the shipped values without saying so, which could loosen a gate the user had set.
+
 ### Added
 - Floor-hit odds: how likely an account is to reach its loss floor, from the room left and
   how the deployed strategies actually trade. A fixed-seed Monte Carlo over the next N trades,
