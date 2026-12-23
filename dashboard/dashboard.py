@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from . import (backtest, costs, data, deployments, desk_stats, effective_bets as effbets, exits,
-               floor_odds, library, live_accounts, paper, review, risk, signals, spec, state,
+               floor_odds, library, live_accounts, newsgate, paper, review, risk, signals, spec, state,
                strategy_page, trader, variants)
 from .providers import hyperliquid
 from . import secrets
@@ -1351,6 +1351,12 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json(404, {"error": str(e)})
             except Exception as e:  # noqa: BLE001
                 self._json(400, {"error": str(e)})
+        elif u.path == "/api/news-checks":
+            # what was held back, and what it would have done since. Reads prices, so on request only
+            try:
+                self._json(200, {"held_back": newsgate.held_back(self.live.cfg)})
+            except Exception as e:  # noqa: BLE001
+                self._json(400, {"error": str(e)})
         elif u.path == "/api/stages":
             self._json(200, {"stages": deployments.stages(), "steps": list(deployments.STAGES)})
         elif u.path == "/api/runs":
@@ -1444,6 +1450,19 @@ class _Handler(BaseHTTPRequestHandler):
                     res = deployments.send_to_paper(body["strategy"], body["symbol"])
                 self.live.publish("state", self.live.snapshot())
                 return self._json(200, {"promoted": res, "deployments": deployments.summary()})
+            elif u.path == "/api/news-check/answer":
+                # The user's own answer to a news check. The page is the only place to give it:
+                # the CLI can record what an agent found, never answer for the user.
+                s, symbol, step = spec.get(body["strategy"]), str(body["symbol"]).upper(), body.get("step")
+                res = newsgate.answer(s.news_check, s.name, symbol, step, body.get("answer"),
+                                      body.get("reason") or "")
+                started = None
+                if body.get("answer") == "go" and step == "paper" and body.get("start"):
+                    started = deployments.send_to_paper(s.name, symbol)
+                    threading.Thread(target=self.live.sync_active, daemon=True).start()
+                self.live.publish("state", self.live.snapshot())
+                return self._json(200, {"answer": res, "started": started,
+                                        "status": newsgate.status(s.news_check, s.name, symbol, step)})
             elif u.path == "/api/stop":
                 res = deployments.stop_live(body["strategy"], body["symbol"], body.get("venue"))
                 self.live.publish("state", self.live.snapshot())
@@ -1488,6 +1507,9 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._json(404, {"error": "not found"})
             threading.Thread(target=self.live.sync_active, daemon=True).start()
             self._json(200, {"ok": True, "watching": watched()})
+        except newsgate.Hold as e:
+            # Not a failure either: the page shows what was found and asks the person.
+            self._json(409, {"error": str(e), "news_hold": True, "status": e.status})
         except Exception as e:  # noqa: BLE001
             self._json(400, {"error": secrets.redact(str(e), hide)})
 

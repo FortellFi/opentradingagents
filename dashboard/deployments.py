@@ -38,7 +38,7 @@ import threading
 import time
 from typing import Dict, List, Optional
 
-from . import state
+from . import newsgate, state
 
 FILE = "deployments.json"
 MODES = ("paper", "live")
@@ -89,6 +89,7 @@ def send_to_paper(strategy: str, symbol: str) -> Dict:
     found = next((d for d in items if _same(d, want)), None)
     if found:
         return found
+    newsgate.hold(s.news_check, strategy, symbol, "paper")
     entry = {**want, "since": int(time.time())}
     items.append(entry)
     _save(items)
@@ -124,6 +125,10 @@ def go_live(strategy: str, symbol: str, venue: str, account: Optional[str] = Non
             "account": account}
     items = load()
     found = next((d for d in items if _same(d, want)), None)
+    if not found or found.get("approval") == "off":
+        # Only when it starts trading. One already trading is not stopped by old news, and
+        # switching it between ask and auto is not a new step.
+        newsgate.hold(_news_check(strategy), strategy, symbol, "live")
     if found:
         found["approval"] = approval
     else:
@@ -134,6 +139,14 @@ def go_live(strategy: str, symbol: str, venue: str, account: Optional[str] = Non
                   venue=venue, account=account, approval=approval,
                   testnet=conns[venue].get("testnet"))
     return found
+
+
+def _news_check(strategy: str) -> Dict:
+    from . import spec
+    try:
+        return spec.get(strategy).news_check
+    except spec.SpecError:
+        return {}   # the other doors say what is wrong with the strategy itself
 
 
 def _cannot_trail(strategy: str, venue: str, conn: Dict, cfg: Dict) -> Optional[str]:
@@ -215,6 +228,7 @@ def stages() -> List[Dict]:
     # One definition of what step a strategy is on, taken from summary(), so a venue
     # switched off cannot read as live here and as paper there.
     running = {r["strategy"]: r["stage"] for r in summary()}
+    deps, checks = load(), newsgate.read()
     out = []
     for name, path in sorted(spec.discover().items()):
         s = spec.load_strategy(path)
@@ -226,6 +240,8 @@ def stages() -> List[Dict]:
             "description": s.description, "timeframe": s.timeframe, "markets": s.markets,
             "universe": s.universe.get("kind"),
             "runs": len(mine),
+            # the optional news check: who decides, and where each market stands on its next step
+            "news_check": s.news_check or None, "news": newsgate.rows(s, mine, deps, checks),
             # what the run was actually tested on: an idea lists several markets, a run
             # tests one, and "passed" only means something for the one it tested
             "latest_run": {"n": latest["n"], "verdict": latest.get("verdict"),
