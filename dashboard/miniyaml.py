@@ -88,9 +88,9 @@ def _scalar(s: str) -> Any:
     if len(s) >= 2 and s[0] == s[-1] and s[0] in "\"'":
         return json.loads(s) if s[0] == '"' else s[1:-1]
     low = s.lower()
-    if low in ("true", "yes"):
+    if low in ("true", "yes", "on"):     # as PyYAML reads them, so both parsers agree
         return True
-    if low in ("false", "no"):
+    if low in ("false", "no", "off"):
         return False
     if low in ("null", "~", ""):
         return None
@@ -151,6 +151,6 @@ def _dump_scalar(v: Any) -> str:
     if isinstance(v, dict):
         return "{" + ", ".join(f"{k}: {_dump_scalar(x)}" for k, x in v.items()) + "}"
     s = str(v)
-    if re.match(r"^[A-Za-z_][\w .\-/]*$", s) and s.lower() not in ("true", "false", "yes", "no", "null"):
+    if re.match(r"^[A-Za-z_][\w .\-/]*$", s) and s.lower() not in ("true", "false", "yes", "no", "on", "off", "null"):
         return s
     return json.dumps(s)

@@ -27,10 +27,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from . import (backtest, data, deployments, desk_stats, effective_bets as effbets, exits,
+from . import (backtest, costs, data, deployments, desk_stats, effective_bets as effbets, exits,
                floor_odds, library, live_accounts, paper, review, risk, signals, spec, state,
                strategy_page, trader, variants)
 from .providers import hyperliquid
+from . import secrets
 from .wsclient import WebSocket
 
 HTML = Path(__file__).with_name("dashboard.html")
@@ -454,8 +455,8 @@ def _entry_for(strategy: str, symbol: str) -> Optional[Dict]:
 def evaluate(s: spec.Strategy, symbol: str, candles: List[dict], cfg: Dict, log: bool = True,
              source: Optional[str] = None) -> Tuple[Dict, Optional[Dict]]:
     """Backtest + current signal for one strategy x market. Returns (item, new_signal_or_None)."""
-    ex = cfg["execution"]
-    bt = backtest.run(s, candles, fee_bps=ex["fee_bps"], slippage_bps=ex["slippage_bps"],
+    charged = costs.charge(cfg, s.name, symbol)   # the same costs a backtest and paper charge
+    bt = backtest.run(s, candles, fee_bps=charged["fee_bps"], slippage_bps=charged["slippage_bps"],
                       exits=exits.effective(s, cfg))
     trades = bt["trades"]
     open_trade = trades[-1] if trades and trades[-1]["exit_reason"] == "end" else None
@@ -486,6 +487,7 @@ def evaluate(s: spec.Strategy, symbol: str, candles: List[dict], cfg: Dict, log:
         "price": last["close"], "price_ts": last["ts"] + data.timeframe_ms(s.timeframe) - 1, "candle": None,
         "state": label, "fresh_signal": fresh, "signal": sig,
         "open_trade": None,
+        "costs": charged,
         "metrics": bt["all"], "out_of_sample": bt["out_of_sample"], "equity_curve": bt["equity_curve"],
         "trades": [t for t in trades if t["exit_reason"] != "end"][-100:][::-1],
         "bars": bt["bars"], "from_ts": bt["from_ts"], "to_ts": bt["to_ts"],
@@ -1398,6 +1400,7 @@ class _Handler(BaseHTTPRequestHandler):
             return self._json(403, {"error": "this page is out of date. Reload the dashboard page and try again"})
         u = urllib.parse.urlparse(self.path)
         T = self.live.trader
+        hide: List[str] = []
         try:
             body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
             if u.path == "/api/activate":
@@ -1407,6 +1410,7 @@ class _Handler(BaseHTTPRequestHandler):
             elif u.path == "/api/connections/add":
                 secret = {k: body[k] for k in ("api_key", "secret", "password", "wallet_address", "private_key")
                           if body.get(k)}
+                hide = list(secret.values())   # a venue's error text must never show them back
                 res = T.add_connection(body.get("name", ""), body, secret)
                 floor = body.get("max_total_loss_usd")
                 if floor is not None:   # chosen while connecting: the only moment the size is known
@@ -1414,7 +1418,14 @@ class _Handler(BaseHTTPRequestHandler):
                     res["max_total_loss_usd"] = float(floor)
                 return self._json(200, res)
             elif u.path == "/api/connections/test":
-                return self._json(200, T.test_connection(body["name"]))
+                try:
+                    return self._json(200, T.test_connection(body["name"]))
+                except Exception:
+                    try:
+                        hide = list((secrets.load(body["name"]) or {}).values())
+                    except Exception:  # noqa: BLE001 - the original error is the one to show
+                        pass
+                    raise
             elif u.path == "/api/connections/rebaseline":
                 # Re-measure the loss floor's baseline from the account's equity now (after a
                 # deposit or withdrawal, or to trade again after the floor was reached). The
@@ -1497,7 +1508,7 @@ class _Handler(BaseHTTPRequestHandler):
             threading.Thread(target=self.live.sync_active, daemon=True).start()
             self._json(200, {"ok": True, "watching": watched()})
         except Exception as e:  # noqa: BLE001
-            self._json(400, {"error": str(e)})
+            self._json(400, {"error": secrets.redact(str(e), hide)})
 
     def _events(self):
         q: queue.Queue = queue.Queue(maxsize=500)

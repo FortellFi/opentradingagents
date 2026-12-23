@@ -880,6 +880,8 @@ def validate_schedule(review: Dict[str, Any]) -> Dict[str, Any]:
         r["at"] = f"{hu:02d}:00"
     r.pop("hour_utc", None)
 
+    if r["every"] is False:     # YAML reads an unquoted `every: off` as false
+        r["every"] = "off"
     if r["every"] not in ("off", "daily", "weekly", "days"):
         raise ValueError("review.every must be off, daily, weekly or days")
     for key in ("interval_days", "weekday", "days", "keep"):

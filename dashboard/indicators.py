@@ -186,19 +186,22 @@ def structure(candles: Sequence[dict], left: int = 2, right: int = 2) -> List[di
     reverses it (**change of character**) depending on which way the trend was already
     going. The distinction is the whole point: a break in the direction you were already
     facing is confirmation, the other one is a warning.
+
+    A swing breaks once. After that it is used up: the next event on that side needs a newer
+    swing to confirm first, so a close that stays beyond the level is not reported again.
     """
     piv = swings(candles, left, right)
     events: List[dict] = []
     trend = 0            # +1 up, -1 down, 0 not yet established
     last_high = last_low = None
+    k = 0                # the next pivot not yet confirmed
     for i, bar in enumerate(candles):
-        for s in piv:                      # only pivots already confirmed by bar i
-            if s["i"] + right > i:
-                break
-            if s["kind"] == "high":
-                last_high = s
+        while k < len(piv) and piv[k]["i"] + right <= i:   # pivots newly confirmed by bar i
+            if piv[k]["kind"] == "high":
+                last_high = piv[k]
             else:
-                last_low = s
+                last_low = piv[k]
+            k += 1
         close = bar["close"]
         if last_high and close > last_high["price"]:
             kind = "choch" if trend < 0 else "bos"
@@ -218,14 +221,17 @@ def order_blocks(candles: Sequence[dict], left: int = 2, right: int = 2) -> List
 
     The idea is that the move began from there, so price returning to it is returning to
     where the imbalance started. ``mitigated_i`` is when price traded back into the zone.
+    Each candle is one block: a later break that starts from the same candle adds nothing.
     """
     out: List[dict] = []
+    seen = set()
     for ev in structure(candles, left, right):
         want_down = ev["direction"] == "up"       # a bullish move starts from a down candle
         j = next((k for k in range(ev["i"], max(ev["i"] - 20, -1), -1)
                   if (candles[k]["close"] < candles[k]["open"]) == want_down), None)
-        if j is None:
+        if j is None or (j, want_down) in seen:
             continue
+        seen.add((j, want_down))
         out.append({"i": j, "ts": candles[j]["ts"],
                     "kind": "bullish" if want_down else "bearish",
                     "bottom": candles[j]["low"], "top": candles[j]["high"],

@@ -389,8 +389,13 @@ class CCXTAdapter(BaseAdapter):
         except Exception as e:  # noqa: BLE001 - no stop on the exchange = not allowed: get out
             try:
                 self.close(symbol)
-            finally:
-                raise ProtectionError(f"{self.label} rejected the stop-loss ({e}); the position was closed") from e
+            except Exception as ce:  # noqa: BLE001 - never report a close that did not happen
+                raise ProtectionError(
+                    f"{self.label} rejected the stop-loss ({e}), and closing failed ({ce}): the position is "
+                    f"OPEN WITHOUT A STOP. Close it on {self.label}",
+                    still_open={"qty": filled_qty, "price": fill,
+                                "order_id": order.get("id")}) from e
+            raise ProtectionError(f"{self.label} rejected the stop-loss ({e}); the position was closed") from e
         tp_id = None
         if target is not None:
             try:

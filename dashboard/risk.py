@@ -122,7 +122,7 @@ def validate_limit(key: str, value):
     if key not in EXPOSURE_LIMITS or value is None:
         return value
     whole = key == "max_same_side_positions"
-    ok = isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0
+    ok = isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value > 0
     if ok and whole:
         ok = float(value) == int(value)
     if not ok:
@@ -133,9 +133,10 @@ def validate_limit(key: str, value):
 
 def position_risk(pos: Dict) -> Optional[float]:
     """What one open position loses if its stop is hit: |entry - stop| x qty, never below zero
-    (a stop already past the entry has locked in a gain). None when it has no stop to measure."""
+    (a stop already past the entry has locked in a gain). None when it has no stop to measure,
+    or when the venue refused its stop (``unprotected``): then nothing caps what it can lose."""
     try:
-        if pos.get("stop") is None:
+        if pos.get("stop") is None or pos.get("unprotected"):
             return None
         d = 1 if pos.get("side") == "long" else -1
         return max(0.0, (float(pos["entry"]) - float(pos["stop"])) * d * float(pos["qty"]))
@@ -278,6 +279,44 @@ def _room_checks(order: Dict, ctx: Dict, lim: Dict) -> List[str]:
     return [f"{said}, but {left} {where}"]
 
 
+def _num_ok(x) -> bool:
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+
+
+#: The limits every entry is checked against, and the numbers a check reads from the order and
+#: the account. Each must be a finite number: NaN compares False with everything, so one NaN
+#: would pass every check it reaches (and infinity would switch a limit off).
+_LIMIT_KEYS = ("max_notional_usd", "max_risk_per_trade_usd", "max_open_positions", "max_daily_loss_usd",
+               "max_orders_per_hour")
+_ORDER_KEYS = ("qty", "price", "risk_usd")
+_CTX_KEYS = ("pnl_today", "account_loss", "venue_loss_room", "open_risk_usd", "account_open_risk_usd")
+
+
+def _unreadable(order: Dict, ctx: Dict, lim: Dict) -> List[str]:
+    """Every number this check needs that is not a finite number: limits from config.yaml (a
+    hand-written ``.nan`` or ``.inf`` included), and the order's and account's numbers as the
+    venue gave them. Optional ones may be None; nothing else passes."""
+    v = []
+    for k in _LIMIT_KEYS:
+        if not _num_ok(lim.get(k)):
+            v.append(f"{k} in config.yaml is {lim.get(k)!r}, not a number: fix it before trading")
+    floor = lim.get("max_total_loss_usd")
+    if floor is not None and not _num_ok(floor):
+        v.append(f"the total loss limit (max_total_loss_usd) is {floor!r}, not a number: fix it "
+                 f"before trading")
+    for k in _ORDER_KEYS:
+        if not _num_ok(order.get(k, 0)):
+            v.append(f"the order's {k} came out as {order.get(k)!r}, not a number, so nothing is placed")
+    for k in ("stop", "target"):
+        if order.get(k) is not None and not _num_ok(order[k]):
+            v.append(f"the order's {k} is {order[k]!r}, not a number, so nothing is placed")
+    for k in _CTX_KEYS:
+        if ctx.get(k) is not None and not _num_ok(ctx[k]):
+            v.append(f"{k} read back as {ctx[k]!r}, not a number, so the limits cannot be checked; "
+                     f"nothing is placed")
+    return v
+
+
 def check(order: Dict, ctx: Dict, cfg: Dict) -> List[str]:
     """order: {"symbol","side","qty","price","stop","risk_usd"}
     ctx: {"kill": bool, "open_positions": int, "orders_last_hour": int,
@@ -297,6 +336,9 @@ def check(order: Dict, ctx: Dict, cfg: Dict) -> List[str]:
     v: List[str] = []
     if ctx.get("kill"):
         v.append("the kill switch is on")
+    bad = _unreadable(order, ctx, lim)
+    if bad:   # fail closed: a check on a number that is not one would pass where it must refuse
+        return v + bad
     allowed = [s.upper() for s in lim.get("allowed_symbols") or []]
     if allowed and order["symbol"].upper() not in allowed:
         v.append(f"{order['symbol']} is not in your allowed symbols")
@@ -325,6 +367,10 @@ def check(order: Dict, ctx: Dict, cfg: Dict) -> List[str]:
             said += (" (open trades and fees included; if you moved money out today, connect the "
                      "account again in the dashboard to measure from its new balance)")
         v.append(said)
+    if ctx.get("pnl_today_uncounted"):
+        v.append("a line of today's trade journal cannot be read and an account's balance today is not "
+                 "known, so today's loss cannot be counted in full; nothing new is placed until the "
+                 "account can be read")
     floor = lim.get("max_total_loss_usd")
     lost = ctx.get("account_loss")
     if floor is None:
