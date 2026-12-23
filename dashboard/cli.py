@@ -432,27 +432,45 @@ def _finish_backtest(args, s, res, cfg, source, trials_source, variance_source,
 def cmd_promote(args) -> None:
     """Move a strategy a step along: on to paper, or on to real money at one venue."""
     if args.to == "paper":
-        res = deployments.send_to_paper(args.name, args.symbol)
+        res = deployments.send_to_paper(args.name, args.symbol, tags=state.agent_tags())
     else:
         if not args.venue:
             raise SystemExit("--venue is needed for real money: which exchange or broker it trades on")
         paper.check_ready(args.name, args.symbol, state.load_config(), args.anyway)
-        res = deployments.go_live(args.name, args.symbol, args.venue, args.account, args.approval)
+        res = deployments.go_live(args.name, args.symbol, args.venue, args.account, args.approval,
+                                  tags=state.agent_tags())
     _print({"promoted": res, "running": deployments.for_strategy(args.name, args.symbol)})
 
 
 def cmd_stop(args) -> None:
     """Stop real-money trading. Paper carries on, so the next live run is comparable."""
-    _print({"stopped": deployments.stop_live(args.name, args.symbol, args.venue),
+    _print({"stopped": deployments.stop_live(args.name, args.symbol, args.venue, tags=state.agent_tags()),
             "still_running": deployments.for_strategy(args.name, args.symbol)})
 
 
 def cmd_discard(args) -> None:
-    _print({"discarded": deployments.discard(args.name, args.symbol)})
+    _print({"discarded": deployments.discard(args.name, args.symbol, tags=state.agent_tags())})
 
 
 def cmd_deployments(args) -> None:
     _print({"deployments": deployments.summary()})
+
+
+def cmd_agent(args) -> None:
+    """Show, save or clear the agent label this desk credits actions to.
+
+    An agent often runs each command in a fresh shell, so an exported OPENTRADINGAGENTS_AGENT is
+    lost between commands. A saved name survives. It is only a label for the journal: it grants no
+    right, and a reserved word (such as "dashboard") is refused."""
+    if args.clear:
+        removed = state.clear_saved_agent_name()
+        _print({"cleared": removed, **state.agent_source_detail()})
+        return
+    if args.set:
+        saved = state.set_saved_agent_name(args.set)
+        _print({"set": saved, **state.agent_source_detail()})
+        return
+    _print({**state.agent_source_detail(), "saved_name": state.saved_agent_name() or None})
 
 
 def cmd_library(args) -> None:
@@ -695,7 +713,8 @@ def cmd_trade(args) -> None:
         if not args.connection:
             _print({"error": "--remove needs --connection: say which connection to take off the strategy"})
             sys.exit(2)
-        _print({"removed": deployments.remove_from_entry(args.name, args.symbol, args.connection)})
+        _print({"removed": deployments.remove_from_entry(args.name, args.symbol, args.connection,
+                                                         tags=state.agent_tags())})
         return
     if not args.mode:
         _print({"error": "give --mode off|ask|auto, or --remove --connection <name>"})
@@ -733,13 +752,13 @@ def cmd_scan(args) -> None:
 
 def cmd_activate(args) -> None:
     """The old name for sending a strategy to paper, kept so older instructions still work."""
-    _print({"promoted": deployments.send_to_paper(args.name, args.symbol)})
+    _print({"promoted": deployments.send_to_paper(args.name, args.symbol, tags=state.agent_tags())})
 
 
 def cmd_deactivate(args) -> None:
     """The old name for discarding. A real position it holds is left to its stop at the
     exchange, because nothing is deciding for it any more."""
-    _print({"discarded": deployments.discard(args.name, args.symbol)})
+    _print({"discarded": deployments.discard(args.name, args.symbol, tags=state.agent_tags())})
 
 
 def cmd_active(args) -> None:
@@ -927,6 +946,11 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--symbol")
 
     sp = add("deployments", cmd_deployments, "what is running: paper, live, or both")
+
+    sp = add("agent", cmd_agent, "show, save or clear the agent name this desk credits actions to")
+    sp.add_argument("--set", metavar="NAME",
+                    help="save the agent label (letters, digits, dash, dot, underscore; e.g. grokbot)")
+    sp.add_argument("--clear", action="store_true", help="remove the saved agent label")
 
     sp = add("library", cmd_library, "indicators and concepts to build a strategy from (by LuxAlgo)")
     sp.add_argument("--kind", choices=list(library.KINDS), default="indicators")
