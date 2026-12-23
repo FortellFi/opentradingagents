@@ -21,6 +21,10 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   record. A newer signal now replaces the older waiting request, and an approval is refused
   while that market already has a position on the connection.
 
+- On an exchange that lists its closed trades, a position is no longer booked closed only because
+  a few reads did not show it. The app waits until the exchange lists the close, and books that
+  figure. Until then it stays covered by its exits, the kill switch and the limits. After ten
+  minutes with neither the position nor its close, it is booked as an estimate, and says so.
 - `opentradingagents profile --set` is no longer a side door around the tighten-only
   limits. Its two money answers (risk per trade and the loss floor) land in the hard limits
   and were written with no direction check, no finite check and no journal entry, so

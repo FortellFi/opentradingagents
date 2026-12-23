@@ -97,6 +97,10 @@ class BaseAdapter:
     #: After a close order the adapter saw the position gone: one more fresh read, this many
     #: seconds later, must agree before any stop or target is cancelled (``confirm_closed``).
     ABSENT_GAP_SECONDS = 2.0
+    #: True when ``exit_fills`` lists every deal that closed a position soon after it closes.
+    #: Then a position the reads stop showing is booked closed only once its deal is listed, or
+    #: after ``MISS_PROTECTED_MAX_SECONDS`` (``Trader._confirm_missing``).
+    LISTS_DEALS = False
 
     def __init__(self, connection: Dict, secret: Dict[str, str]):
         self.connection = connection
