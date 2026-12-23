@@ -600,7 +600,9 @@ def set_config_paths(values: Dict[str, Any]) -> Dict[str, Any]:
             node = user
             parts = path.split(".")
             for part in parts[:-1]:
-                node = node.setdefault(part, {})
+                if not isinstance(node.get(part), dict):   # missing, emptied, or not a block
+                    node[part] = {}
+                node = node[part]
             node[parts[-1]] = value
         # Written whole, then swapped in: a running engine re-reads this before every order, and
         # a half-written file would read as "no limits" -- the shipped defaults.

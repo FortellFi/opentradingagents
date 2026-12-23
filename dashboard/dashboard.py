@@ -1400,7 +1400,6 @@ class _Handler(BaseHTTPRequestHandler):
         u = urllib.parse.urlparse(self.path)
         T = self.live.trader
         hide: List[str] = []
-        body: Dict = {}
         try:
             body = json.loads(self._body_bytes() or b"{}")
             if u.path == "/api/activate":
@@ -1501,9 +1500,8 @@ class _Handler(BaseHTTPRequestHandler):
             threading.Thread(target=self.live.sync_active, daemon=True).start()
             self._json(200, {"ok": True, "watching": watched()})
         except Exception as e:  # noqa: BLE001
-            # Whatever the route, a venue's words never show a key of the connection it names.
-            named = [body.get(k) for k in ("name", "connection", "venue")] if isinstance(body, dict) else []
-            hide = hide + [v for n in named if n for v in _stored_values(str(n))]
+            # Whatever the route and whatever it names, a venue's words never show a stored key.
+            hide = hide + [v for n in T.connections() for v in _stored_values(n)]
             self._json(400, {"error": secrets.redact(str(e), hide)})
 
     def _events(self):

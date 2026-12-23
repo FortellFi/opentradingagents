@@ -53,7 +53,7 @@ try:
 except ImportError:  # Windows: one writer at a time is not enforced, the key change below still is
     fcntl = None  # type: ignore
 
-from . import state
+from . import secrets as keystore, state
 
 DEFAULT_PORT = 8766
 WINDOW_SECONDS = 600            # the code changes every 10 minutes
@@ -217,9 +217,9 @@ def _read(name: str, default):
 def settings(cfg: Optional[Dict] = None) -> Dict:
     """The rights in force now. Anything unexpected in the file reads as the strictest."""
     cfg = cfg if cfg is not None else state.load_config()
-    r = cfg.get("remote") or {}
-    if not isinstance(r, dict):
-        r = {}
+    r = cfg.get("remote")
+    if not isinstance(r, dict):   # `remote: read`, or an emptied block: never read it as the default
+        r = {"access": "read"}
     access = r.get("access", "view")
     access = access if access in ACCESS_LEVELS else "read"
     keys = access == "full" and r.get("allow_keys") is True
@@ -549,6 +549,17 @@ def get_allowed(path: str) -> Tuple[bool, str]:
     return False, REFUSED_UNKNOWN
 
 
+def hide_in(obj, values: List[str]):
+    """``obj`` with every key value taken out of its text. Field names are left alone."""
+    if isinstance(obj, str):
+        return keystore.redact(obj, values)
+    if isinstance(obj, dict):
+        return {k: hide_in(v, values) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [hide_in(v, values) for v in obj]
+    return obj
+
+
 # ------------------------------------------------------------------ the code page
 
 def login_page(message: str = "", tone: str = "") -> bytes:
@@ -612,6 +623,7 @@ def make_handler(base, live, port: int, public_host: Optional[str]):
         remote = True
         _snap = [0.0, None]
         _snap_lock = threading.Lock()
+        _keys = (0.0, None, [])   # when read, for which connections, their stored values
 
         # ---- slots and deadlines: a slow visitor never blocks a signed-in Stop all trading
         def setup(self):
@@ -787,7 +799,23 @@ def make_handler(base, live, port: int, public_host: Optional[str]):
         def _bytes(self, code: int, body: bytes, ctype: str) -> None:
             self._send(code, body, ctype)
 
+        def _hidden(self) -> List[str]:
+            """The stored keys of every connection, only to take them out of what is sent. Read
+            again when the connections change, and at least once a minute."""
+            from . import dashboard as d
+            cls, names = type(self), tuple(sorted(self.live.trader.connections()))
+            at, known, values = cls._keys
+            if known != names or time.time() - at > 60:
+                values = [v for n in names for v in d._stored_values(n)]
+                cls._keys = (time.time(), names, values)
+            return values
+
         def _json(self, code: int, obj) -> None:
+            # Every answer over the link, whatever wrote it: a venue can repeat the key it refused,
+            # and that text can reach the page through a journal line as well as an error.
+            hide = self._hidden()
+            if hide:
+                obj = hide_in(obj, hide)
             self._send(code, json.dumps(obj, default=str).encode(), "application/json")
 
         def _login_page(self, code: int, message: str = "", tone: str = "", extra=None) -> None:

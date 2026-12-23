@@ -19,7 +19,7 @@ import time
 import pytest
 
 from dashboard import dashboard as dash
-from dashboard import remote, state
+from dashboard import remote, state, trader
 
 PUBLIC = "box.example.test"
 
@@ -1128,3 +1128,23 @@ def test_two_writers_of_the_config_never_undo_each_other():
     [t.start() for t in ts]
     [t.join() for t in ts]
     assert {k: state.load_config()["review"].get(k) for k in keys} == {k: 9 for k in keys}
+
+
+@pytest.mark.parametrize("raw", ["read", [], "full", True])
+def test_a_remote_setting_that_is_not_a_block_reads_as_read_only(raw):
+    state.set_config_path("remote", raw)
+    assert remote.settings()["access"] == "read" and remote.settings()["allow_keys"] is False
+    remote.set_rights("view", confirm_stop=True)      # and it can still be set properly again
+    assert remote.settings()["access"] == "view"
+
+
+def test_nothing_sent_over_the_link_ever_holds_a_stored_key(runner, signed_in, no_keychain):
+    """Whatever wrote it: here a journal line, which no error handler ever sees."""
+    key = "AKIA-very-secret-2"
+    no_keychain["ex"] = {"api_key": key}
+    state.write_json(trader.CONNECTIONS, {"ex": {"kind": "fake", "exchange": "binanceusdm", "testnet": True}})
+    state.journal("failed", source="cli", strategy="s", symbol="BTCUSDT", error=f"bad key {key}")
+    assert remote.hide_in({"a": [f"x {key}"], "n": 1}, [key]) == {"a": ["x [hidden]"], "n": 1}
+    res = signed_in.get("/api/state")
+    assert res.status == 200 and key not in str(res.body)
+    assert "[hidden]" in str(res.body)
