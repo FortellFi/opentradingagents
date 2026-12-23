@@ -1,0 +1,732 @@
+"""Remote access, tested over real HTTP against the remote listener on a random port.
+
+The remote listener can place orders and store keys once signed in, so every rule here is a
+request a stranger could send through a tunnel: no session, a spoofed Host, a forged cookie,
+a smuggled body, a route nobody classified."""
+import ast
+import http.client
+import inspect
+import json
+import os
+import socket
+import stat
+import subprocess
+import sys
+import textwrap
+import time
+
+import pytest
+
+from dashboard import dashboard as dash
+from dashboard import remote, state
+
+PUBLIC = "box.example.test"
+
+
+# ------------------------------------------------------------------ helpers
+
+def _is_upath(node) -> bool:
+    return (isinstance(node, ast.Attribute) and node.attr == "path"
+            and isinstance(node.value, ast.Name) and node.value.id == "u")
+
+
+def handler_routes(fn):
+    """Every path the dashboard's own handler answers, read from its source, so a route added
+    later shows up here without anyone remembering to list it."""
+    tree = ast.parse(textwrap.dedent(inspect.getsource(fn)))
+    out = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Compare) and _is_upath(node.left):
+            for c in node.comparators:
+                if isinstance(c, ast.Constant) and isinstance(c.value, str):
+                    out.add(c.value)
+                elif isinstance(c, (ast.Tuple, ast.List, ast.Set)):
+                    out |= {e.value for e in c.elts if isinstance(e, ast.Constant)}
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "startswith" and _is_upath(node.func.value)):
+            out.add(node.args[0].value)
+    return out
+
+
+GET_ROUTES = handler_routes(dash._Handler.do_GET)
+POST_ROUTES = handler_routes(dash._Handler.do_POST)
+
+
+def _concrete(path):
+    return "/static/app.js" if path == "/static/" else path
+
+
+class Res:
+    def __init__(self, status, headers, body):
+        self.status, self.headers, self.body = status, headers, body
+
+    def json(self):
+        return json.loads(self.body or b"{}")
+
+    def header(self, name):
+        return [v for k, v in self.headers if k.lower() == name.lower()]
+
+
+def call(port, method, path, body=None, headers=None, host=None):
+    h = {"Host": host if host is not None else f"127.0.0.1:{port}"}
+    h.update(headers or {})
+    if isinstance(body, (dict, list)):
+        body = json.dumps(body).encode()
+        h.setdefault("Content-Type", "application/json")
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    try:
+        c.request(method, path, body=body, headers=h)
+        r = c.getresponse()
+        return Res(r.status, r.getheaders(), r.read())
+    except (http.client.RemoteDisconnected, ConnectionResetError):
+        return Res(0, [], b"")
+    finally:
+        c.close()
+
+
+def raw(port, data: bytes, wait=3.0) -> bytes:
+    s = socket.create_connection(("127.0.0.1", port), timeout=wait)
+    try:
+        s.sendall(data)
+        out = b""
+        while True:
+            try:
+                chunk = s.recv(65536)
+            except socket.timeout:
+                break
+            except ConnectionResetError:   # closed on us: that is the answer
+                break
+            if not chunk:
+                break
+            out += chunk
+        return out
+    finally:
+        s.close()
+
+
+def login(port, code=None, host=None, headers=None):
+    code = code if code is not None else remote.code_info()["code"]
+    return call(port, "POST", "/login", body=f"code={code}".encode(),
+                headers={"Content-Type": "application/x-www-form-urlencoded", **(headers or {})}, host=host)
+
+
+def cookie_of(res) -> str:
+    for v in res.header("Set-Cookie"):
+        if v.startswith(remote.COOKIE + "="):
+            return v.split(";", 1)[0].split("=", 1)[1]
+    raise AssertionError("no session cookie set")
+
+
+class Session:
+    def __init__(self, port, cookie):
+        self.port, self.cookie = port, cookie
+
+    def get(self, path, **kw):
+        return call(self.port, "GET", path, headers={"Cookie": f"{remote.COOKIE}={self.cookie}"}, **kw)
+
+    def post(self, path, body=None, token=True, **kw):
+        h = {"Cookie": f"{remote.COOKIE}={self.cookie}"}
+        if token:
+            h["X-Opentradingagents-Token"] = remote.page_token()
+        return call(self.port, "POST", path, body=body if body is not None else {}, headers=h, **kw)
+
+
+@pytest.fixture
+def runner():
+    live = dash.Live(state.load_config())
+    live.install_ccxt = lambda: None   # never run a real install from a test
+    r = remote.Runner(live, dash._Handler, 0, public_host=PUBLIC, tunnel=False)
+    r.start()
+    yield r
+    r.stop()
+
+
+@pytest.fixture
+def signed_in(runner):
+    res = login(runner.port)
+    assert res.status == 303, res.body
+    return Session(runner.port, cookie_of(res))
+
+
+def set_level(lvl):
+    if lvl == "view":
+        remote.set_rights("view")
+    elif lvl == "full":
+        remote.set_rights("full", False, confirm_full=True)
+    else:
+        remote.set_rights("full", True, confirm_full=True, confirm_keys=True)
+
+
+def refused(res) -> bool:
+    return res.status == 403 and res.json().get("remote_refused") is True
+
+
+# ------------------------------------------------------------------ off by default
+
+def test_off_by_default_and_the_defaults_are_the_strictest():
+    s = remote.settings()
+    assert s == {"access": "view", "allow_keys": False, "port": 8766, "public_host": None}
+    from dashboard import cli
+    a = cli.build_parser().parse_args(["dashboard"])
+    assert a.remote is False and a.port == 8765
+
+
+def test_unexpected_values_in_the_config_read_as_the_strictest():
+    state.set_config_path("remote.access", "admin")
+    state.set_config_path("remote.allow_keys", "yes")
+    assert remote.settings()["access"] == "view" and remote.settings()["allow_keys"] is False
+    state.set_config_path("remote.access", "view")
+    state.set_config_path("remote.allow_keys", True)    # keys without full is never on
+    assert remote.settings()["allow_keys"] is False
+
+
+# ------------------------------------------------------------------ nothing before the code
+
+def test_every_route_without_a_session_is_the_code_page_or_401(runner):
+    p = runner.port
+    for path in sorted(GET_ROUTES) + ["/api/not-a-route", "/static/state.js", "/favicon.ico"]:
+        res = call(p, "GET", _concrete(path))
+        if path == "/":
+            assert res.status == 200 and b"Enter your access code" in res.body
+        else:
+            assert res.status == 401 and res.json() == {"error": "sign in first"}, path
+    for path in sorted(POST_ROUTES) + ["/logout", "/api/not-a-route"]:
+        res = call(p, "POST", path, body={"on": True},
+                   headers={"X-Opentradingagents-Token": remote.page_token()})
+        assert res.status == 401, path
+
+
+def test_the_code_page_carries_nothing_of_the_dashboard(runner):
+    res = call(runner.port, "GET", "/")
+    body = res.body.decode()
+    assert "opentradingagents-token" not in body and "/static/" not in body and "<script" not in body
+    assert remote.page_token() not in body and dash._page_token() not in body
+    csp = res.header("Content-Security-Policy")[0]
+    assert "default-src 'none'" in csp and "frame-ancestors 'none'" in csp
+    assert res.header("X-Frame-Options") == ["DENY"]
+
+
+def test_a_host_spoofed_to_loopback_still_needs_a_code(runner):
+    """A tunnel delivers from 127.0.0.1 and may rewrite Host: looking local opens nothing."""
+    p = runner.port
+    for host in (f"127.0.0.1:{p}", f"localhost:{p}", f"[::1]:{p}", PUBLIC):
+        assert call(p, "GET", "/api/state", host=host).status == 401
+        r = call(p, "GET", "/", host=host)
+        assert r.status == 200 and b"opentradingagents-token" not in r.body
+        assert call(p, "POST", "/api/kill", body={"on": False}, host=host,
+                    headers={"X-Forwarded-For": "127.0.0.1"}).status == 401
+
+
+def test_only_the_named_public_host_and_loopback_are_answered(runner):
+    p = runner.port
+    for host in ("evil.example.com", f"evil.example.com:{p}", "127.0.0.1:8765", f"{PUBLIC}.evil.com",
+                 f"127.0.0.1:{p}@evil", ""):
+        assert call(p, "GET", "/", host=host).status in (400, 403), host
+    # two Host headers: refused, whichever one a proxy would read
+    out = raw(p, f"GET / HTTP/1.1\r\nHost: {PUBLIC}\r\nHost: evil.example.com\r\n\r\n".encode())
+    assert out.startswith(b"HTTP/1.1 403")
+
+
+def test_the_local_listener_is_not_changed(api):
+    """The 8765 handler still has no code, no cookie and its own token."""
+    assert api("/api/state")[0] == 200
+    assert not hasattr(dash._Handler, "_session")
+
+
+# ------------------------------------------------------------------ the code
+
+def test_code_windows_current_and_previous_only(monkeypatch):
+    secret = b"k" * 32
+    monkeypatch.setattr(remote, "_secret", lambda name: secret)
+    t = 1_000_000 * remote.WINDOW_SECONDS + 5
+    w = int(t // remote.WINDOW_SECONDS)
+    cur, prev, old, nxt = (remote.code_for(x, secret) for x in (w, w - 1, w - 2, w + 1))
+    assert len(cur) == 8 and cur.isdigit()
+    assert remote.check_code(cur, t) and remote.check_code(prev, t)
+    assert not remote.check_code(old, t) and not remote.check_code(nxt, t)
+    assert remote.check_code(cur[:4] + " " + cur[4:], t)       # spaces are forgiven
+    for bad in ("", cur[:7], cur + "0", "abcdefgh", cur[:7] + "x"):
+        assert not remote.check_code(bad, t)
+    info = remote.code_info(t)
+    assert info["changes_in_seconds"] == remote.WINDOW_SECONDS - 5
+    assert info["works_until"] == remote._iso((w + 2) * remote.WINDOW_SECONDS)
+
+
+def test_both_windows_are_compared_every_time(monkeypatch):
+    seen = []
+    real = remote.hmac.compare_digest
+    monkeypatch.setattr(remote.hmac, "compare_digest", lambda a, b: seen.append(1) or real(a, b))
+    remote.check_code(remote.code_info()["code"])
+    assert len(seen) == 2
+
+
+def test_secrets_are_owner_only_files():
+    remote.code_info()
+    remote.new_session()
+    d = state.home() / "remote"
+    assert stat.S_IMODE(d.stat().st_mode) == 0o700
+    for name in ("code-secret", "cookie-key", "sessions.json"):
+        assert stat.S_IMODE((d / name).stat().st_mode) == 0o600, name
+
+
+# ------------------------------------------------------------------ signing in
+
+def test_a_wrong_code_is_refused_and_the_right_one_signs_in(runner):
+    p = runner.port
+    good = remote.code_info()["code"]
+    bad = str((int(good) + 1) % 10 ** 8).zfill(8)
+    r = login(p, bad)
+    assert r.status == 401 and b"That code did not work" in r.body and not r.header("Set-Cookie")
+    r = login(p)
+    assert r.status == 303 and r.header("Location") == ["/"]
+    attrs = [a.strip() for a in r.header("Set-Cookie")[0].split(";")]
+    assert attrs[0].startswith("__Host-ota_session=")
+    assert {"Path=/", "HttpOnly", "Secure", "SameSite=Strict", f"Max-Age={12 * 3600}"} <= set(attrs)
+    assert not any(a.lower().startswith("domain") for a in attrs)
+    s = Session(p, cookie_of(r))
+    page = s.get("/")
+    assert page.status == 200 and b"opentradingagents-remote" in page.body
+    assert remote.page_token().encode() in page.body
+    assert dash._page_token().encode() not in page.body      # never the local page's token
+    st = s.get("/api/state").json()
+    assert st["remote"]["says"] == "Remote: view and stop"
+
+
+def test_the_login_checks_origin_where_a_browser_sends_one(runner):
+    p = runner.port
+    assert login(p, headers={"Origin": "https://evil.example.com"}).status == 403
+    assert login(p, headers={"Origin": "null"}).status == 403
+    assert login(p, headers={"Sec-Fetch-Site": "cross-site"}).status == 403
+    assert login(p, headers={"Origin": f"https://{PUBLIC}"}, host=PUBLIC).status == 303
+    assert login(p, headers={"Origin": f"http://127.0.0.1:{p}"}).status == 303
+
+
+def test_a_link_opened_from_another_app_reloads_once_to_send_the_cookie(signed_in):
+    r = call(signed_in.port, "GET", "/", headers={"Sec-Fetch-Site": "cross-site"})
+    assert r.status == 200 and b'http-equiv="refresh"' in r.body and b"token" not in r.body
+
+
+def test_logout_and_ending_every_session(runner):
+    p = runner.port
+    a, b = (Session(p, cookie_of(login(p))) for _ in range(2))
+    assert a.post("/logout", token=False).status == 403          # the page token is needed
+    r = a.post("/logout")
+    assert r.status == 200 and "Max-Age=0" in r.header("Set-Cookie")[0]
+    assert a.get("/api/state").status == 401 and b.get("/api/state").status == 200
+    assert remote.end_all_sessions() == 1
+    assert b.get("/api/state").status == 401
+
+
+# ------------------------------------------------------------------ cookies
+
+def test_forged_expired_and_tampered_cookies_are_refused(signed_in):
+    p, good = signed_in.port, signed_in.cookie
+    assert Session(p, good).get("/api/state").status == 200
+    _, exp, nonce, sig = good.split(".")
+    now = int(time.time())
+    past = now - 10
+    far = now + 30 * 24 * 3600
+    other_key = __import__("hmac").new(b"x" * 32, f"v1.{exp}.{nonce}".encode(), "sha256").hexdigest()
+    bad = [
+        "", "v1", good + "0", good[:-1] + ("0" if good[-1] != "0" else "1"),
+        f"v1.{int(exp) + 3600}.{nonce}.{sig}",                       # longer life, same signature
+        f"v1.{past}.{nonce}.{remote._sign(past, nonce)}",            # expired, correctly signed
+        f"v1.{far}.{nonce}.{remote._sign(far, nonce)}",              # far future, correctly signed
+        f"v1.{exp}.{'A' * 24}.{remote._sign(int(exp), 'A' * 24)}",   # signed, never issued
+        f"v1.{exp}.{nonce}.{other_key}",                             # another key
+        f"v2.{exp}.{nonce}.{sig}",
+    ]
+    for c in bad:
+        assert Session(p, c).get("/api/state").status == 401, c
+        assert Session(p, c).post("/api/kill", {"on": True}).status == 401, c
+
+
+# ------------------------------------------------------------------ rights
+
+def test_every_route_is_classified():
+    """A route the dashboard answers and nobody classified would be refused on the remote
+    link at every level. This fails until it is given a right on purpose."""
+    missing_post = sorted(POST_ROUTES - set(remote.POST_RIGHTS))
+    missing_get = sorted(GET_ROUTES - set(remote.GET_RIGHTS))
+    assert not missing_post, f"classify these POST routes in remote.POST_RIGHTS: {missing_post}"
+    assert not missing_get, f"classify these GET routes in remote.GET_RIGHTS: {missing_get}"
+    assert not set(remote.POST_RIGHTS) - POST_ROUTES, "a classified POST route no longer exists"
+    assert set(remote.POST_RIGHTS.values()) <= {"stop", "full", "keys", "never"}
+    # everything that accepts or stores a credential needs keys
+    src = inspect.getsource(dash._Handler.do_POST)
+    assert "secret = {" in src and remote.POST_RIGHTS["/api/connections/add"] == "keys"
+
+
+EXPECT = {   # level -> routes that must get through; everything else must be refused
+    "view": {"/api/kill"},
+    "full": {r for r, v in remote.POST_RIGHTS.items() if v in ("stop", "full")},
+    "keys": {r for r, v in remote.POST_RIGHTS.items() if v in ("stop", "full", "keys")},
+}
+
+
+@pytest.mark.parametrize("lvl", ["view", "full", "keys"])
+def test_the_whole_post_route_list_at_each_level(signed_in, lvl):
+    set_level(lvl)
+    for path in sorted(POST_ROUTES) + ["/api/brand-new-route"]:
+        body = {"on": True, "name": "nope", "strategy": "nope", "symbol": "X", "id": "nope"}
+        res = signed_in.post(path, body)
+        if path in EXPECT[lvl]:
+            assert not refused(res), (lvl, path, res.body)
+        else:
+            assert refused(res), (lvl, path, res.status, res.body)
+            assert res.json()["error"].endswith(".")
+
+
+def test_view_may_only_switch_the_kill_switch_on(signed_in):
+    kill = state.home() / "kill.json"
+    for body in ({"on": False}, {}, {"on": "true"}, {"on": 1}, {"on": None}):
+        r = signed_in.post("/api/kill", body)
+        assert refused(r) and "not resume" in r.json()["error"], body
+        assert not kill.exists()
+    # a body that says on twice is read the same way by the check and by the handler
+    r = signed_in.post("/api/kill", b'{"on": true, "on": false}')
+    assert refused(r)
+    r = signed_in.post("/api/kill", {"on": True})
+    assert r.status == 200 and json.loads(kill.read_text())["on"] is True
+
+
+def test_full_without_keys_refuses_every_credential_route(signed_in):
+    set_level("full")
+    r = signed_in.post("/api/connections/add", {"name": "x", "exchange": "binance", "api_key": "AKAK", "secret": "SSSS"})
+    assert refused(r) and "keys" in r.json()["error"]
+    assert refused(signed_in.post("/api/ccxt/install"))
+    assert not (state.home() / "connections.json").exists()
+
+
+def test_tightening_applies_at_once_to_open_sessions(signed_in):
+    set_level("keys")
+    add = {"name": "", "exchange": "binance", "api_key": "AKAK", "secret": "SSSS"}
+    assert not refused(signed_in.post("/api/connections/add", add))
+    remote.set_rights(allow_keys=False)
+    assert refused(signed_in.post("/api/connections/add", add))
+    assert not refused(signed_in.post("/api/rules", {"rules": {"sharpe_min": 1.0}}))
+    remote.set_rights("view")
+    assert refused(signed_in.post("/api/rules", {"rules": {"sharpe_min": 1.0}}))
+    assert signed_in.get("/api/state").json()["remote"]["access"] == "view"
+    assert remote.settings()["allow_keys"] is False       # view also switched keys off
+
+
+def test_get_routes_change_nothing_and_leak_no_secret(signed_in, no_keychain):
+    """Every GET a view session may make, with a stored key in place: none changes a file
+    in the app home, and no answer contains the key."""
+    from dashboard import secrets as sec
+    state.write_json("connections.json", {"c1": {"kind": "ccxt", "exchange": "binance", "testnet": True,
+                                                 "leverage": 1, "added_at": 1}})
+    sec.save("c1", {"api_key": "KEYKEYKEY123", "secret": "SECRETSECRET456"})
+
+    def snapshot():
+        out = {}
+        for f in state.home().rglob("*"):
+            if f.is_file() and "remote" not in f.parts and "cache" not in str(f):
+                out[str(f)] = f.read_bytes()
+        return out
+
+    before = snapshot()
+    queries = {"/api/library/item": "?slug=x", "/api/paper/detail": "?strategy=x&symbol=X",
+               "/api/strategy": "?name=x", "/api/connections/setup": "?name=c1",
+               "/api/library/image": "?slug=x"}
+    for path in sorted(GET_ROUTES):
+        if path == "/api/library/image":
+            continue   # fetches a picture from the web on first view; covered by its own tests
+        r = signed_in.get(_concrete(path) + queries.get(path, ""))
+        assert b"KEYKEYKEY123" not in r.body and b"SECRETSECRET456" not in r.body, path
+        if path == "/api/events":
+            assert refused(r)
+    after = snapshot()
+    changed = [k for k in after if before.get(k) != after[k] and not k.endswith(".lock")]
+    assert not changed, changed
+
+
+# ------------------------------------------------------------------ lockout
+
+def test_five_wrong_codes_lock_code_entry_for_everyone_and_survive_a_restart(runner):
+    p = runner.port
+    keep = Session(p, cookie_of(login(p)))
+    good = remote.code_info()["code"]
+    bad = str((int(good) + 7) % 10 ** 8).zfill(8)
+    for i in range(4):
+        r = login(p, bad, headers={"X-Forwarded-For": f"10.0.0.{i}"})
+        assert r.status == 401 and f"{4 - i} more" in r.body.decode()
+    assert login(p, bad).status == 429
+    r = login(p)                        # even the right code, while paused
+    assert r.status == 429 and not r.header("Set-Cookie") and b"paused" in r.body
+    assert keep.get("/api/state").status == 200      # an open session keeps working
+    # a restart keeps the pause: a new listener on the same home
+    runner.stop()
+    live = dash.Live(state.load_config())
+    r2 = remote.Runner(live, dash._Handler, 0, public_host=PUBLIC, tunnel=False)
+    r2.start()
+    try:
+        assert login(r2.port).status == 429
+        assert remote.status()["code_entry_paused_until"]
+        d = json.loads((state.home() / "remote" / "lockout.json").read_text())
+        d["locked_until"] = time.time() - 1          # fifteen minutes later
+        (state.home() / "remote" / "lockout.json").write_text(json.dumps(d))
+        assert login(r2.port).status == 303
+    finally:
+        r2.stop()
+
+
+def test_an_unreadable_lockout_file_reads_as_locked(runner):
+    (state.home() / "remote").mkdir(exist_ok=True)
+    (state.home() / "remote" / "lockout.json").write_text("{not json")
+    assert login(runner.port).status == 429
+
+
+def test_parallel_guesses_cannot_pass_the_count(runner):
+    import threading
+    p = runner.port
+    good = remote.code_info()["code"]
+    bad = str((int(good) + 3) % 10 ** 8).zfill(8)
+    codes = []
+    ts = [threading.Thread(target=lambda: codes.append(login(p, bad).status)) for _ in range(20)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    # four guesses are checked, then everyone is paused; a connection the OS turned away (0)
+    # was never a guess at all
+    assert codes.count(401) == 4 and codes.count(429) >= 1
+    assert set(codes) <= {401, 429, 0}
+
+
+# ------------------------------------------------------------------ framing and size
+
+def test_request_smuggling_basics(runner, signed_in):
+    p = runner.port
+    h = f"Host: 127.0.0.1:{p}\r\n"
+    for req in (
+        f"POST /login HTTP/1.1\r\n{h}Content-Length: 4\r\nContent-Length: 30\r\n\r\ncode",
+        f"POST /login HTTP/1.1\r\n{h}Content-Length: abc\r\n\r\n",
+        f"POST /login HTTP/1.1\r\n{h}Content-Length: -1\r\n\r\n",
+        f"POST /login HTTP/1.1\r\n{h}Transfer-Encoding: chunked\r\n\r\n4\r\ncode\r\n0\r\n\r\n",
+        f"GET /api/state HTTP/1.1\r\n{h}Content-Length: 40\r\n\r\nGET /api/state HTTP/1.1\r\n{h}\r\n",
+    ):
+        out = raw(p, req.encode())
+        assert out.startswith(b"HTTP/1.1 400"), (req, out[:60])
+        assert out.count(b"HTTP/1.1 ") == 1, "a second request was read from the body"
+    # too large without a session: refused before it is read
+    out = raw(p, f"POST /login HTTP/1.1\r\n{h}Content-Length: 100000\r\n\r\n".encode() + b"c" * 1000)
+    assert out.startswith(b"HTTP/1.1 413")
+    # too large with a session
+    big = b'{"x": "' + b"a" * (remote.BODY_MAX + 10) + b'"}'
+    r = signed_in.post("/api/rules", big)
+    assert r.status in (0, 413)
+
+
+def test_a_silent_connection_is_closed(runner):
+    runner.handler.timeout = 1
+    s = socket.create_connection(("127.0.0.1", runner.port), timeout=5)
+    try:
+        s.sendall(b"GET / HTTP/1.1\r\n")    # and then nothing
+        t = time.time()
+        assert s.recv(100) == b"" and time.time() - t < 4
+    finally:
+        s.close()
+
+
+def test_connections_are_capped(monkeypatch):
+    monkeypatch.setattr(remote, "MAX_CONNECTIONS", 2)
+    live = dash.Live(state.load_config())
+    r = remote.Runner(live, dash._Handler, 0, tunnel=False)
+    r.handler.timeout = 3
+    r.start()
+    held = [socket.create_connection(("127.0.0.1", r.port)) for _ in range(2)]
+    try:
+        time.sleep(0.2)
+        assert raw(r.port, f"GET / HTTP/1.1\r\nHost: 127.0.0.1:{r.port}\r\n\r\n".encode(), 2) == b""
+    finally:
+        [s.close() for s in held]
+        r.stop()
+
+
+# ------------------------------------------------------------------ never in logs
+
+def test_the_code_is_never_in_output_files_or_the_journal(runner, capfd):
+    p = runner.port
+    info = remote.code_info()
+    code = info["code"]
+    s = Session(p, cookie_of(login(p)))
+    login(p, "00000000")
+    s.post("/api/kill", {"on": True})
+    s.post("/api/rules", {"rules": {}})
+    status_text = (state.home() / "remote" / "status.json").read_text()
+    assert code not in status_text and "code" not in json.loads(status_text)
+    for f in state.home().rglob("*"):
+        if f.is_file() and f.name != "code-secret":
+            assert code.encode() not in f.read_bytes(), f
+    captured = capfd.readouterr()
+    assert code not in captured.out and code not in captured.err
+
+
+def test_the_start_line_has_the_link_and_never_the_code(no_keychain):
+    live = dash.Live(state.load_config())
+    r = remote.Runner(live, dash._Handler, 0, public_host=PUBLIC, tunnel=False)
+    try:
+        line = r.start()
+    finally:
+        r.stop()
+    assert line["link"] == f"https://{PUBLIC}" and line["get_code"] == "opentradingagents access-code"
+    assert remote.code_info()["code"] not in json.dumps(line)
+
+
+# ------------------------------------------------------------------ the CLI
+
+def run_cli(capsys, *argv):
+    from dashboard import cli
+    code = 0
+    try:
+        cli.main(list(argv))
+    except SystemExit as e:
+        code = e.code
+    return code, json.loads(capsys.readouterr().out)
+
+
+def test_loosening_needs_its_confirm_flag_and_tightening_never(capsys):
+    code, out = run_cli(capsys, "remote", "--access", "full")
+    assert code == 2 and "--confirm-full" in out["error"] and remote.settings()["access"] == "view"
+    code, out = run_cli(capsys, "remote", "--keys", "on")
+    assert code == 2 and "full control first" in out["error"]
+    code, out = run_cli(capsys, "remote", "--access", "full", "--confirm-full")
+    assert code == 0 and out["access"] == "full"
+    code, out = run_cli(capsys, "remote", "--keys", "on")
+    assert code == 2 and "--confirm-keys" in out["error"] and remote.settings()["allow_keys"] is False
+    code, out = run_cli(capsys, "remote", "--keys", "on", "--confirm-keys")
+    assert code == 0 and out["allow_keys"] is True and out["says"] == "Remote: full control and keys"
+    code, out = run_cli(capsys, "remote", "--keys", "off")
+    assert code == 0 and out["allow_keys"] is False
+    code, out = run_cli(capsys, "remote", "--access", "view")
+    assert code == 0 and out["access"] == "view"
+    # back to full: keys stay off until asked again
+    run_cli(capsys, "remote", "--access", "full", "--confirm-full")
+    assert remote.settings()["allow_keys"] is False
+
+
+def test_access_code_prints_code_change_time_and_end(capsys):
+    code, out = run_cli(capsys, "access-code")
+    assert code == 0 and len(out["code"]) == 8 and out["code"].isdigit()
+    assert out["changes_at"].endswith("Z") and out["works_until"] > out["changes_at"]
+    assert "not running" in out["note"]
+
+
+def test_end_sessions_from_the_cli(capsys):
+    remote.new_session()
+    code, out = run_cli(capsys, "remote", "--end-sessions")
+    assert code == 0 and out["ended_sessions"] == 1 and remote.open_sessions() == 0
+
+
+def test_the_remote_port_must_differ(capsys):
+    code, out = run_cli(capsys, "dashboard", "--remote", "--port", "8861", "--remote-port", "8861")
+    assert code == 2 and "--remote-port" in out["error"]
+
+
+# ------------------------------------------------------------------ the tunnel (a fake cloudflared)
+
+FAKE = """#!{py}
+import os, sys, time
+open(os.environ["FAKE_CF_LOG"], "a").write(" ".join(sys.argv[1:]) + "\\n")
+mode = os.environ.get("FAKE_CF_MODE", "ok")
+url = "https://quiet-river-1234.trycloudflare.com"
+sys.stderr.write("INF Requesting new quick Tunnel on trycloudflare.com...\\n")
+sys.stderr.write("INF |  " + url + "  |\\n"); sys.stderr.flush()
+if mode == "ok" or (mode == "quicfail" and "--protocol" in sys.argv):
+    sys.stderr.write("INF Registered tunnel connection connIndex=0\\n")
+else:
+    sys.stderr.write("ERR Failed to dial a quic connection error=timeout\\n")
+sys.stderr.flush()
+while True:
+    time.sleep(1)
+"""
+
+
+@pytest.fixture
+def fake_cloudflared(tmp_path, monkeypatch):
+    d = tmp_path / "bin"
+    d.mkdir()
+    exe = d / "cloudflared"
+    exe.write_text(FAKE.format(py=sys.executable))
+    exe.chmod(0o755)
+    log = tmp_path / "cf.log"
+    monkeypatch.setenv("FAKE_CF_LOG", str(log))
+    monkeypatch.setenv("PATH", str(d))
+    return exe, log
+
+
+def test_the_tunnel_falls_back_to_http2_and_stops_on_exit(fake_cloudflared, monkeypatch):
+    exe, log = fake_cloudflared
+    monkeypatch.setenv("FAKE_CF_MODE", "quicfail")
+    live = dash.Live(state.load_config())
+    r = remote.Runner(live, dash._Handler, 0, tunnel=True)
+    r.tunnel_wait = 2.0
+    out = r.start()
+    try:
+        assert out["link"] == "https://quiet-river-1234.trycloudflare.com"
+        assert out["tunnel"] == "cloudflared" and out["tunnel_protocol"] == "http2"
+        runs = log.read_text().splitlines()
+        assert len(runs) == 2 and "--protocol" not in runs[0] and "--protocol http2" in runs[1]
+        assert all("--no-autoupdate" in x and f"--url http://127.0.0.1:{r.port}" in x for x in runs)
+        assert r.handler.public_host == "quiet-river-1234.trycloudflare.com"
+        assert call(r.port, "GET", "/", host="quiet-river-1234.trycloudflare.com").status == 200
+        proc = r.tunnel.proc
+        assert proc.poll() is None
+    finally:
+        r.stop()
+    assert proc.poll() is not None
+    assert not (state.home() / "remote" / "status.json").exists()
+
+
+def test_only_a_tunnel_we_started_is_ever_stopped(fake_cloudflared, monkeypatch):
+    exe, _ = fake_cloudflared
+    other = subprocess.Popen([str(exe)], stderr=subprocess.DEVNULL)   # someone else's
+    try:
+        t = remote.Tunnel(1, exe=str(exe), wait=2.0)
+        assert t.start()
+        t.stop()
+        t.stop()   # twice is harmless
+        assert other.poll() is None
+    finally:
+        other.kill()
+        other.wait()
+
+
+def test_without_cloudflared_one_plain_sentence_says_what_to_do(tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", str(tmp_path))
+    live = dash.Live(state.load_config())
+    r = remote.Runner(live, dash._Handler, 0, tunnel=True)
+    try:
+        out = r.start()
+    finally:
+        r.stop()
+    assert out["tunnel"] == "none" and out["link"] is None
+    note = out["note"]
+    assert note.count(". ") == 0 and "--public-host" in note and "Tailscale" in note
+    assert r.listener in note
+
+
+def test_public_host_is_cleaned_and_checked():
+    assert remote.clean_public_host("https://Box.Example.TS.net/") == "box.example.ts.net"
+    for bad in ("box/evil", "a b", "box?x=1"):
+        with pytest.raises(remote.RemoteError):
+            remote.clean_public_host(bad)
+
+
+# ------------------------------------------------------------------ the page
+
+def test_remote_pages_poll_with_a_steady_status_and_say_their_mode():
+    static = dash.STATIC
+    live = (static / "live.js").read_text()
+    assert "if (S.remote) return poll();" in live and "_misses >= 3" in live
+    assert 'location.replace("/")' in live           # a session that ended goes to the code page
+    feed = (static / "feed.js").read_text()
+    assert "export function paintRemote()" in feed and "paintRemote();" in feed
+    page = dash.HTML.read_text()
+    assert 'id="remote" hidden' in page and 'data-remote="logout"' in page
+    trading = (static / "trading.js").read_text()
+    assert 'remoteCan("keys")' in trading and 'remoteCan("full")' in trading
+    # the replaced sentence must still exist, or the remote page would invite keys again
+    assert "<b>Your keys stay on this computer.</b>" in trading
+    for text in remote.SAYS.values():
+        assert "\u2014" not in text
