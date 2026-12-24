@@ -401,8 +401,7 @@ def _finish_backtest(args, s, res, cfg, source, trials_source, variance_source,
                      random_entry_fn=None, nearby_fn=None, extra_says=(), record_extra=None) -> None:
     """Verdict, sentences, the run record and the printout: the same for every kind of run."""
     # A short, non-blocking code-check block: the same mistakes `validate` reports, shown so a
-    # backtest that looks good is not trusted while the code still reaches outside or looks
-    # ahead. It never changes the verdict or blocks a run that worked before.
+    # backtest that looks good is not trusted while the code still reaches outside. It never changes the verdict or blocks a run that worked before.
     try:
         # Static checks only here (execute=False): a backtest already runs the strategy, so there
         # is no need to run it again in a child process. This surfaces reach-outside imports and

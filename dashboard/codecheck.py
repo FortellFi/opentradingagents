@@ -24,15 +24,18 @@ Every message says what, where (the line), why it matters and how to fix it, in 
 """
 import ast
 import copy
+import io
 import importlib
 import json
 import math
 import os
+import re
 import shutil
 import signal as signal_mod
 import subprocess
 import sys
 import tempfile
+import tokenize
 from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
 
@@ -115,7 +118,8 @@ DYNAMIC_BUILTINS = {"getattr", "setattr", "delattr", "globals", "locals", "vars"
 #: dunder or run arbitrary code even without importing anything dangerous. Using one blocks the
 #: run (fails closed), e.g. operator.attrgetter("__subclasses__")(object)().
 ESCAPE_ATTRS = {"attrgetter", "methodcaller", "FunctionType", "CodeType", "get_type_hints",
-                "ForwardRef", "LambdaType", "MethodType"}
+                "ForwardRef", "evaluate_forward_ref", "LambdaType", "MethodType",
+                "Formatter", "get_field", "make_dataclass"}
 
 #: Any dunder attribute (``__subclasses__``, ``__globals__``, ``__class__`` ...) is used to climb
 #: out to the interpreter internals; ``_is_dunder`` recognises them, so no fixed list is needed.
@@ -153,9 +157,23 @@ def check(strategy, execute: bool = True) -> Dict:
     if not path.exists():
         return _result(errors, warnings)  # an idea with no code yet; nothing to check
 
-    src = path.read_text()
+    raw = path.read_bytes()
+    try:
+        # Read it the way Python will. A file that declares another encoding can say one thing to
+        # a reader and another to the interpreter, so only UTF-8 is accepted.
+        encoding = tokenize.detect_encoding(io.BytesIO(raw).readline)[0]
+        src = raw.decode("utf-8-sig")
+    except (SyntaxError, UnicodeDecodeError):
+        encoding, src = "", ""
+    if encoding not in ("utf-8", "utf-8-sig"):
+        errors.append(_fmt(1, "the file is not plain UTF-8 text, so what is read here may differ from "
+                              "what runs. Save it as UTF-8 and remove any 'coding:' line."))
+        return _result(errors, warnings)
     try:
         tree = ast.parse(src)
+    except ValueError as e:   # a NUL byte
+        errors.append(_fmt(1, f"the code will not parse ({e}). Save it as plain UTF-8 text."))
+        return _result(errors, warnings)
     except SyntaxError as e:
         errors.append(_fmt(e.lineno, f"the code will not parse ({e.msg}). Fix the Python syntax; "
                                      f"validate cannot run the strategy until it parses."))
@@ -178,7 +196,7 @@ def check(strategy, execute: bool = True) -> Dict:
                                    f"outside the calculation ({not_run}). Nothing was executed; fix the "
                                    f"above and validate will run it."))
     else:
-        beh_errors, beh_warnings = _run_behaviour_sandboxed(strategy)
+        beh_errors, beh_warnings, not_run = _run_behaviour_sandboxed(strategy, raw)
         errors += beh_errors
         warnings += beh_warnings
 
@@ -250,6 +268,8 @@ def _classify_import(fullname: str) -> Tuple[str, str]:
 
 
 _MISSING = object()
+#: A dunder name inside a string: "__class__", and "{0.__class__}" or "0.__globals__[os]".
+_DUNDER_IN_TEXT = re.compile(r"__[a-zA-Z]\w*__")
 
 
 def _check_from_names(base: str, aliases, lineno: int, add, bindings) -> None:
@@ -273,6 +293,11 @@ def _check_from_names(base: str, aliases, lineno: int, add, bindings) -> None:
             add("error", _fmt(lineno, f"imports the private name {name!r} from {base}. Private names reach "
                                       f"past the public interface; use a public one."),
                 block=f"imports private {base}.{name}")
+        elif name in ESCAPE_ATTRS or name in CLOCK_ATTRS:
+            # by its real name, so ``import attrgetter as g`` does not hide it
+            add("warn", _fmt(lineno, f"imports {name} from {base}, which can build a callable from a string, "
+                                     f"turn data into code or read the clock. Do the lookup directly."),
+                block=f"imports {base}.{name}")
         elif _ismodule(obj):
             full = getattr(obj, "__name__", name)
             if _module_is_safe(full):
@@ -414,7 +439,7 @@ def _static_scan(tree: ast.AST) -> Tuple[List[str], List[str], List[str]]:
             # `r = random`, `f(json)`, `[math]`: once a module travels under another name, what is
             # reached through it can no longer be checked. Only `module.name` can.
             add("warn", _fmt(node.lineno, HANDED_ON.format(name=node.id)), block=f"hands on the module {node.id}")
-        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and _is_dunder(node.value):
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and _DUNDER_IN_TEXT.search(node.value):
             add("warn", _fmt(node.lineno, f"has the string {node.value!r}, a dunder name. Dunder names are "
                                           f"used to climb to the interpreter internals; a strategy has no "
                                           f"need for one."), block=f"string {node.value!r}")
@@ -558,17 +583,35 @@ def _scan_builtin_names(tree: ast.AST, add) -> None:
     builtin -- not where an enclosing function (parameter, assignment, for/with/except target)
     has bound that name to something of its own. Module and class bodies never shadow, and a name
     declared ``global`` is never a local shadow."""
+    # A name any function declares ``global`` is looked up at the top there, so it never counts
+    # as somebody's local variable.
+    global_names = {n for node in ast.walk(tree) if isinstance(node, ast.Global) for n in node.names}
+
     def visit(node, scopes: List[Set[str]]):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
-            inner = scopes + [_function_bound_names(node)]
+            # Only the body is inside the function. Decorators, defaults and annotations are
+            # worked out outside it: in ``def f(open=open)`` the second ``open`` is the builtin.
+            body = [node.body] if isinstance(node, ast.Lambda) else node.body
+            inner = scopes + [_function_bound_names(node) - global_names]
+            inside = {id(n) for n in body}
             for child in ast.iter_child_nodes(node):
-                visit(child, inner)
+                visit(child, inner if id(child) in inside else scopes)
             return
         if isinstance(node, _SCOPE_EXPR) and not isinstance(node, ast.Lambda):
-            inner = scopes + [_comp_targets(node)]
+            inner = scopes + [_comp_targets(node) - global_names]
+            visit(node.generators[0].iter, scopes)   # the first list is read outside, as Python does
             for child in ast.iter_child_nodes(node):
-                visit(child, inner)
+                if child is node.generators[0]:
+                    for part in [child.target, *child.ifs]:
+                        visit(part, inner)
+                else:
+                    visit(child, inner)
             return
+        if isinstance(node, (ast.arg, ast.Name)):
+            name = node.arg if isinstance(node, ast.arg) else node.id
+            if _is_dunder(name) or name in _DUNDER_NAMES:   # bound or read, in any scope
+                add("error", _fmt(node.lineno, f"uses {name}, an interpreter internal a strategy never "
+                                               f"needs. Remove it."), block=f"uses {name}")
         if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
             if any(node.id in s for s in scopes):
                 pass  # a local variable of that name, not the builtin
@@ -580,9 +623,6 @@ def _scan_builtin_names(tree: ast.AST, add) -> None:
                 add("warn", _fmt(node.lineno, f"uses {node.id}, dynamic access to names or attributes by "
                                               f"string, an easy way to reach things a strategy should not. "
                                               f"Access the value you want directly."), block=f"uses {node.id}")
-            elif _is_dunder(node.id) or node.id in _DUNDER_NAMES:
-                add("error", _fmt(node.lineno, f"uses {node.id}, an interpreter internal a strategy never "
-                                               f"needs. Remove it."), block=f"uses {node.id}")
         for child in ast.iter_child_nodes(node):
             visit(child, scopes)
 
@@ -828,10 +868,13 @@ with open(outpath, "w") as _f:
 """
 
 
-def _run_behaviour_sandboxed(strategy) -> Tuple[List[str], List[str]]:
+def _run_behaviour_sandboxed(strategy, raw: bytes) -> Tuple[List[str], List[str], Optional[str]]:
     """Run the behaviour checks in a separate, isolated Python process: a cleared environment, a
     throwaway folder as home and working directory, and a time limit so a strategy that loops for
     ever fails with a plain message instead of hanging validate. The result comes back as JSON.
+    What runs is ``raw``, the very bytes that were scanned, written to a fresh folder: not the
+    file again (it may have changed) and never a cached ``.pyc`` beside it. The third value says
+    why nothing was checked, when nothing was.
 
     This is not a sandbox: a determined piece of code can still do damage in its own process. It
     keeps an accidental mistake away from the real home folder and stops a hang; it does not make
@@ -854,14 +897,19 @@ def _run_behaviour_sandboxed(strategy) -> Tuple[List[str], List[str]]:
     if hasattr(os, "setsid"):
         popen_kwargs["start_new_session"] = True
     try:
-        folder = str(Path(strategy.path).resolve())
+        run_dir = Path(home) / "strategy" / Path(strategy.path).name
+        run_dir.mkdir(parents=True)
+        (run_dir / "signal.py").write_bytes(raw)
+        shutil.copyfile(strategy.path / "strategy.md", run_dir / "strategy.md")
+        folder = str(run_dir)
         try:
             proc = subprocess.Popen(
                 [sys.executable, "-I", "-c", _CHILD_DRIVER, toolkit_parent, folder, outpath],
                 cwd=home, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **popen_kwargs)
         except (OSError, ValueError) as e:  # a separate process could not be started here
             return ([], [_fmt(line, f"the behaviour checks were skipped: a separate Python process could "
-                                    f"not be started ({type(e).__name__}). The static checks still ran.")])
+                                    f"not be started ({type(e).__name__}). The static checks still ran.")],
+                    "a separate Python process could not be started")
         try:
             proc.communicate(timeout=BEHAVIOUR_TIMEOUT_S)
         except subprocess.TimeoutExpired:
@@ -869,17 +917,18 @@ def _run_behaviour_sandboxed(strategy) -> Tuple[List[str], List[str]]:
             proc.communicate()
             return ([_fmt(line, f"the strategy did not finish within {BEHAVIOUR_TIMEOUT_S} seconds, so it "
                                 f"was stopped. generate must return quickly; look for an unbounded loop "
-                                f"or something it waits on.")], [])
+                                f"or something it waits on.")], [], None)
         try:
             with open(outpath) as f:
                 data = json.load(f)
         except (OSError, ValueError):
             return ([], [_fmt(line, "the behaviour checks were skipped: the check process returned no "
-                                    "result. The static checks still ran.")])
+                                    "result. The static checks still ran.")],
+                    "the check process returned no result")
         if data.get("fatal"):
             return ([], [_fmt(line, f"the behaviour checks were skipped: {data['fatal']}. The static "
-                                    f"checks still ran.")])
-        return list(data.get("errors") or []), list(data.get("warnings") or [])
+                                    f"checks still ran.")], "the check process stopped early")
+        return list(data.get("errors") or []), list(data.get("warnings") or []), None
     finally:
         shutil.rmtree(home, ignore_errors=True)
 

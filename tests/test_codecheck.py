@@ -589,3 +589,45 @@ def test_plain_use_of_modules_and_submodules_still_runs(tmp_path, monkeypatch):
             "    return {'action': 'hold', 'stop': None, 'target': None, 'reason': str(ok)}\n")
     out = codecheck.check(build(tmp_path, monkeypatch, code))
     assert not out["errors"] and not any("not run" in w for w in out["warnings"]), out
+
+
+@pytest.mark.parametrize("line", [
+    "def h(open=open):\n    return open",
+    "h = lambda open=open: open",
+    "@open\ndef h(open):\n    return open",
+    "def h(open) -> open:\n    return 1",
+    "def h(__import__=__import__):\n    return __import__",
+    "def h(__import__):\n    return __import__",
+    "x = [open for open in [open]]",
+    "def h():\n    open = 1\n    def g():\n        global open\n        return open\n    return g",
+    "from operator import attrgetter as g",
+    "from types import FunctionType",
+    "from string import Formatter as F",
+    "x = '{0.__class__}'",
+])
+def test_ways_round_the_scan_are_not_run(tmp_path, monkeypatch, line):
+    code = f"{line}\ndef generate(candles, params, position):\n    raise RuntimeError('it ran')\n"
+    out = codecheck.check(build(tmp_path, monkeypatch, code))
+    assert any("not run" in w for w in out["warnings"]), out
+    assert not any("it ran" in m for m in out["errors"] + out["warnings"])
+
+
+def test_a_file_in_another_encoding_is_refused_not_run(tmp_path, monkeypatch):
+    s = build(tmp_path, monkeypatch, GOOD)
+    (s.path / "signal.py").write_bytes(b"# coding: utf-7\n" + (s.path / "signal.py").read_bytes())
+    out = codecheck.check(s)
+    assert "UTF-8" in out["errors"][0] and len(out["errors"]) == 1
+
+
+def test_what_runs_is_what_was_scanned(tmp_path, monkeypatch):
+    s = build(tmp_path, monkeypatch, GOOD)
+    raw = (s.path / "signal.py").read_bytes()
+    (s.path / "signal.py").write_text("raise RuntimeError('changed after the scan')\n")
+    errors, warnings, not_run = codecheck._run_behaviour_sandboxed(s, raw)
+    assert not errors and not_run is None, (errors, warnings)
+
+
+def test_a_check_that_could_not_run_is_not_called_ok(tmp_path, monkeypatch):
+    s = build(tmp_path, monkeypatch, GOOD)
+    monkeypatch.setattr(codecheck, "_CHILD_DRIVER", "raise SystemExit(3)")
+    assert codecheck.check(s)["says"].startswith("not fully checked")
