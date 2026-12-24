@@ -1752,6 +1752,50 @@ body.cx-open{overflow:hidden}
 .agent-connectlink:hover{text-decoration:underline;text-underline-offset:3px}
 .agent-empty{display:flex;flex-direction:column;align-items:center;gap:10px;padding:8px 0 4px}
 .agent-conn:hover{background:var(--surface-3);color:var(--text)}
+/* ── Lessons card: a short, editable list read before the next strategy (static/lessons.js) ── */
+.lessons-card{border:1px solid var(--line);border-radius:14px;background:var(--surface);padding:15px 16px;margin:14px 0}
+.lessons-card .lc-h{display:flex;align-items:center;gap:10px}
+.lessons-card .lc-h h2{font-size:14px;font-weight:650;margin:0}
+.lc-count{font-size:12px;color:var(--text-3);font-variant-numeric:tabular-nums}
+.lc-add{margin-left:auto;font:inherit;font-size:12.5px;font-weight:600;color:var(--ink);background:var(--surface-2);border:1px solid var(--line);border-radius:8px;padding:4px 11px;cursor:pointer}
+.lc-add:hover:not(:disabled){background:var(--bg-hover);color:var(--text)}
+.lc-add:disabled{opacity:.45;cursor:not-allowed}
+.lc-notice{margin:8px 0 0;font-size:11.5px;line-height:1.4;color:var(--text-3)}
+.lc-filenote{margin:8px 0 0;font-size:12px;color:var(--warn);background:var(--warn-bg);border-radius:8px;padding:7px 10px}
+.lc-list{list-style:none;margin:10px 0 0;padding:0}
+.lc-item{border-top:1px solid var(--line);padding:10px 0}
+.lc-item:last-child{padding-bottom:2px}
+.lc-text{font-size:13px;line-height:1.45;color:var(--text)}
+.lc-about,.lc-strat{font-size:11px;font-weight:600;border-radius:5px;padding:1px 7px}
+.lc-about{color:var(--text-2);background:var(--surface-2)}
+.lc-strat{color:var(--accent);background:var(--accent-bg)}
+.lc-result{display:flex;flex-wrap:wrap;align-items:baseline;gap:3px 10px;margin-top:5px;font-variant-numeric:tabular-nums}
+.lc-rmkt{font-size:11px;font-weight:600;color:var(--text-2)}
+.lc-rn{font-size:11px;color:var(--text-2)}
+.lc-rn i{font-style:normal;color:var(--text-3);margin-right:3px;font-size:10px;text-transform:uppercase;letter-spacing:.03em}
+.lc-rn.up{color:var(--up)}
+.lc-rn.down{color:var(--down)}
+.lc-foot{display:flex;flex-wrap:wrap;align-items:center;gap:4px 7px;margin-top:5px}
+.lc-by{font-size:11px;color:var(--text-3)}
+.lc-acts{margin-left:auto;display:flex;gap:4px}
+.lc-link{font:inherit;font-size:12px;font-weight:600;color:var(--text-2);background:none;border:0;padding:3px 7px;border-radius:6px;cursor:pointer}
+.lc-link:hover{background:var(--bg-hover);color:var(--text)}
+.lc-link.lc-danger:hover{color:var(--down)}
+.lc-empty{margin-top:12px;font-size:12.5px;line-height:1.5;color:var(--text-3);text-align:center;padding:18px 14px}
+.lc-emptyerr{color:var(--down)}
+.lc-full{margin:10px 0 0;font-size:11.5px;color:var(--text-3)}
+.lc-all{margin:6px 0 -4px -7px}
+.lc-form{display:flex;flex-direction:column;gap:8px}
+.lc-flabel{font-size:12px;font-weight:600;color:var(--text-2)}
+.lc-ta,.lc-in{font:inherit;font-size:13px;color:var(--text);background:var(--bg);border:1px solid var(--line-2);border-radius:8px;padding:8px 10px;width:100%;box-sizing:border-box;resize:vertical}
+.lc-ta:focus,.lc-in:focus{border-color:var(--accent);outline:none}
+.lc-count2{font-size:10.5px;color:var(--text-3);text-align:right;margin-top:-4px}
+.lc-frow{display:flex;gap:8px;flex-wrap:wrap}
+.lc-frow .lc-in{flex:1 1 150px}
+.lc-err{font-size:12px;color:var(--down);background:var(--down-bg);border-radius:8px;padding:7px 10px;line-height:1.4}
+.lc-formacts{display:flex;justify-content:flex-end;gap:8px}
+.lc-btn{height:32px;padding:0 14px;font-size:12.5px}
+@media(max-width:420px){.lc-frow .lc-in{flex:1 1 100%}}
 /* item 6: the Connect / How it connects modal */
 .acm-box{width:min(520px,calc(100vw - 32px));height:auto;max-height:min(85vh,640px);display:flex;flex-direction:column}
 /* anchor the window near the top so swapping to an agent with more or fewer steps grows or shrinks it

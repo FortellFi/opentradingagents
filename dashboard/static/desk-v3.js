@@ -15,6 +15,7 @@ import {S, active, ago, fmtClock, fmtDT, fmtP, fmtUsd, fmtUsdS, itip, sigLog} fr
 import {D, agentIcon, agentOf, claudeLine, costed, isClaudeAction, paperReady, stratHref} from "./desk.js";
 import {newsActivityLine, newsCardLine} from "./newscheck.js";
 import {accountLabel, accountStanding, brandsOf, conns, exName, markHTML, stakesTag, venueOf} from "./trading.js";
+import {lessonsCardHTML, lessonsEnsure, lessonsKeepForm} from "./lessons.js";
 
 /* The classic step view has been removed: the v3 Desk is the only Desk. */
 
@@ -2042,6 +2043,7 @@ export function claudeType(e){
   if (e.event === "trade_settings") return "trade settings";
   if (e.event === "limits_set") return "limits";
   if (e.event === "kill_switch") return "kill";
+  if (typeof e.event === "string" && e.event.indexOf("lesson") === 0) return "lesson";
   if (e.event === "news_check") return "news";
   return "other";
 }
@@ -2278,6 +2280,7 @@ function claudePage(){
       : emptyState(EMPTY_ICONS.search, "No matching actions", "No agent actions match these filters.");
   return `<div class="ap-wrap pagepad">
     ${agentRoster()}
+    ${lessonsCardHTML()}
     <div class="ar-h"><h2>Actions</h2><span class="ar-sub">Every change an agent made at the command line, newest first. Changes you make in this dashboard are not listed here.</span></div>
     <div class="ap-chips">${chips}</div>
     <div class="ap-controls quiet">
@@ -2293,7 +2296,7 @@ function claudePage(){
    in the node's corner, not the main mark. Titles are clean: a verb plus the strategy and a market
    chip, never the same "backtest ETHUSDT strategy" twice in title and subtitle. */
 const CP_WORD = {build: "Built", backtest: "Backtest", paper: "Paper", live: "Live",
-  "trade settings": "Mode", limits: "Limits", kill: "Kill switch", news: "News check", other: "Change"};
+  "trade settings": "Mode", limits: "Limits", kill: "Kill switch", news: "News check", lesson: "Lesson", other: "Change"};
 // what a deployment did: stopping and removing are not "Live" and "Paper", they are the end of them
 const cpEnd = e => { const k = e.event === "deployment" ? (e.event_kind || e.kind) : ""; return k === "stopped" || k === "discarded" ? k : ""; };
 const cpWord = (e, t) => ({stopped: "Stopped", discarded: "Removed"})[cpEnd(e)] || CP_WORD[t] || t;
@@ -2307,6 +2310,7 @@ const CP_GLYPH = {
   "trade settings": _g('<path d="M2.5 5h4M8.5 5h3M2.5 9h3M7.5 9h4"/><circle cx="7.5" cy="5" r="1.4"/><circle cx="6.5" cy="9" r="1.4"/>'),  // sliders
   limits: _g('<path d="M7 2.3 11 3.8v3.4c0 2.4-1.7 3.7-4 4.6-2.3-.9-4-2.2-4-4.6V3.8z"/>'),  // shield
   kill: _g('<path d="M7 2.3v4.3"/><path d="M4 4.4a4.6 4.6 0 1 0 6 0"/>'),  // power
+  lesson: _g('<path d="M4 2.5h6v9l-3-1.8-3 1.8z"/>'),  // a bookmark
   news: _g('<rect x="2" y="2.5" width="10" height="9" rx="1.3"/><path d="M4 5.3h6M4 7.3h6M4 9.3h3.5"/>'),  // a notice
 };
 function cpTone(e, t){
@@ -2317,6 +2321,7 @@ function cpTone(e, t){
   if (t === "live") return "down";   // live spends real money: the attention colour, as the Desk card uses
   if (t === "news") return (e.result === "clear" || e.decision === "go") ? "up" : e.decision === "reject" ? "down" : "warn";
   if (t === "build" || t === "paper" || t === "limits") return "accent";
+  if (t === "lesson") return e.event === "lesson_removed" ? "mut" : "accent";
   return "mut";
 }
 // the action node, tinted by outcome, with the agent's real brand mark as a small corner badge on a
@@ -2424,8 +2429,11 @@ function claudeDetail(key){
     </div></div>`;
 }
 export function paintClaude(){
+  const putFormBack = lessonsKeepForm();   // a lesson being typed survives the repaint
   const el = document.getElementById("v-agents");
   if (el) el.innerHTML = DV.cpSel ? claudeDetail(DV.cpSel) : claudePage();
+  putFormBack();
+  lessonsEnsure();   // loads the list, and again now and then so an agent's new lesson shows
 }
 /* The live detail page for one strategy: its open positions, where it trades (venue, mode, what
    is at stake), its risk against the account room, the journey, and its recent fills, closes,
