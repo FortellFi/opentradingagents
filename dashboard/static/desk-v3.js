@@ -828,7 +828,7 @@ function modalRows(pos){
     const prox = isNum(p.distPct) ? clamp(100 - Math.min(p.distPct, 10) / 10 * 100) : 0;
     return `<tr${DV.hilite && p.symbol === DV.hilite ? ' class="hl"' : ""}>
       <td class="pm-mkt" data-label="Market">${esc(shortSym(p.symbol))}</td>
-      <td data-label="Side"><span class="pp-side ${p.side === "short" ? "s" : "l"}">${esc(p.side || "")}</span></td>
+      <td data-label="Side"><span class="pp-side ${p.side === "short" ? "s" : "l"}">${esc(p.side || "")}</span>${fillUnknownTag(p)}</td>
       <td data-label="Strategy"><a class="pm-strat" href="${stratHref(p.strategy, p.symbol)}">${esc(p.strategy)}</a></td>
       <td class="mut" data-label="Venue">${esc(venueTabName(p.connection || "") || "n/a")}</td>
       <td class="num" data-label="Entry">${isNum(p.entry) ? fmtP(p.entry) : "n/a"}</td>
@@ -853,6 +853,9 @@ export function repaintPositions(){
   const pv = document.getElementById("v-positions");
   if (pv && !pv.hidden) paintPositions();
 }
+/* A position whose entry order's outcome was unknown: tracked as open, but the venue has not shown it
+   yet, so its entry and size are only what was asked for. A short tag in the side badge's style. */
+const fillUnknownTag = p => p && p.provisional ? `<span class="pp-side u" title="Not yet seen at the venue. Entry and size are as asked.">fill unknown</span>` : "";
 function posPanelRow(p){
   const near = isNum(p.distPct) && p.distPct <= 1.5, mid = isNum(p.distPct) && p.distPct <= 7;
   const barCls = near ? "down" : mid ? "warn" : "ok";
@@ -865,7 +868,7 @@ function posPanelRow(p){
                  p.openedAt ? `opened ${ago(p.openedAt)}` : ""].filter(Boolean).join(" · ");
   const dist = isNum(p.distPct) ? `${p.distPct.toFixed(1)}%` : "";
   return `<div class="pp-row" title="${esc(title)}">
-    <div class="pp-mkt"><span class="pp-sym">${esc(shortSym(p.symbol))}</span><span class="pp-side ${p.side === "short" ? "s" : "l"}">${esc(p.side || "")}</span><span class="pp-strat">${esc(p.strategy)}${ven ? ` · ${esc(ven)}` : ""}</span></div>
+    <div class="pp-mkt"><span class="pp-sym">${esc(shortSym(p.symbol))}</span><span class="pp-side ${p.side === "short" ? "s" : "l"}">${esc(p.side || "")}</span>${fillUnknownTag(p)}<span class="pp-strat">${esc(p.strategy)}${ven ? ` · ${esc(ven)}` : ""}</span></div>
     <div class="pp-stop" title="${dist ? dist + " to stop" : "no stop distance"}"><div class="pp-bar ${barCls}"><i style="width:${prox.toFixed(0)}%"></i></div><span class="pp-dist">${dist || "n/a"}</span></div>
     <div class="pp-rt"><span class="pp-pnl ${toneOf(p.openPnl)}">${isNum(p.openPnl) ? fmtUsdS(p.openPnl) : "n/a"}</span>${isNum(p.riskUsd) ? `<span class="pp-risk">${fmtUsd(p.riskUsd)}</span>` : ""}</div></div>`;
 }
@@ -1608,6 +1611,14 @@ function activityItems(pos, withClaude){
                 sub: sk ? skipReason(e, sk) : friendlyError(e), raw: reasonsOf(e)[0] || ""});
     }
     else if (e.event === "close_failed") out.push({...base, type: "risk", title: "close failed", sub: friendlyError(e), raw: reasonsOf(e)[0] || ""});
+    // an entry whose fill is unknown: tracked as open and never sent again, then confirmed or dropped.
+    // Its entry is only the price it was sized at until the venue shows it, so it is not called Entry.
+    else if (e.event === "open_unknown") out.push({...base, type: "risk", title: e.side || "", word: "fill unknown", sub: "tracked as open, not sent again",
+      det: [isNum(e.qty) ? ["Asked size", fmtQty(e.qty)] : null, isNum(e.entry) ? ["Sized at", fmtP(e.entry)] : null,
+            isNum(e.stop) ? ["Stop", fmtP(e.stop)] : null, isNum(e.target) ? ["Target", fmtP(e.target)] : null].filter(Boolean)});
+    else if (e.event === "open_confirmed") out.push({...base, type: "fill", title: e.side || "", word: "fill confirmed",
+      sub: `${isNum(e.qty) ? fmtQty(e.qty) + " " : ""}@ ${isNum(e.entry) ? fmtP(e.entry) : "?"}${e.stop_seen === false ? " · no stop found at the venue" : ""}`});
+    else if (e.event === "open_not_filled") out.push({...base, type: "risk", title: e.side || "", word: "did not fill", tone: "k-skip", sub: "nothing booked", det: []});
     else if (withClaude && e.source === "claude") out.push({...base, type: "claude", title: "", sub: "", ev: e});
   });
   // Activity is a record of things that happened (signals, fills, closes, refusals). A position
@@ -1639,7 +1650,8 @@ function evLine(x){
   const sym = esc(shortSym(x.symbol || "")), cnt = x.count > 1 && x.type !== "skipped" ? ` <span class="d3-xn">×${x.count}</span>` : "";
   const sub = x.sub ? ` · ${esc2(x.sub)}` : "";
   let txt;   // colour only the verb/outcome word; the P&L is shown on the right, not inline
-  if (x.type === "signal") txt = `${sym} ${esc(x.title)} ${kword("signal", "signal")}${sub}`;
+  if (x.word) txt = `${[sym, esc(x.title || "")].filter(Boolean).join(" ")} ${kword(x.type, esc(x.word), x.tone)}${sub}`.trim();   // an event with its own word, coloured
+  else if (x.type === "signal") txt = `${sym} ${esc(x.title)} ${kword("signal", "signal")}${sub}`;
   else if (x.type === "fill") txt = `${sym} ${esc(x.title)} ${kword("fill", "filled")}${sub}`;
   else if (x.type === "close") txt = `${sym}${x.title ? " " + esc(x.title) : ""} ${kword("close", "closed", isNum(x.pnl) ? (x.pnl >= 0 ? "k-up" : "k-down") : "")}${x.sub ? ` at ${esc2(x.sub)}` : ""}`;
   else if (x.type === "skipped") txt = x.count > 1 ? `${x.count} strategies ${kword("skipped", "skipped")}${sub}` : `${sym} ${kword("skipped", "skipped")}${sub}`;
@@ -1814,7 +1826,7 @@ function openPositionsTable(pos){
   if (!pos.length) return posEmpty("No open positions", "Nothing is open in this scope right now.");
   const sorted = pos.slice().sort((a, b) => (a.distPct ?? 1e9) - (b.distPct ?? 1e9));
   const cards = sorted.map(p => mcard(
-    `${esc(shortSym(p.symbol))} ${sideBadge(p.side)} <span class="pc-strat">${esc(p.strategy || "")}</span>`,
+    `${esc(shortSym(p.symbol))} ${sideBadge(p.side)}${fillUnknownTag(p)} <span class="pc-strat">${esc(p.strategy || "")}</span>`,
     `${isNum(p.entry) ? esc(fmtP(p.entry)) : "n/a"} → ${isNum(p.price) ? esc(fmtP(p.price)) : "n/a"} <span class="${toneOf(p.openPnl)}">${isNum(p.openPnl) ? esc(fmtUsdS(p.openPnl)) : "n/a"}</span>`,
     joinDot([isNum(p.stop) ? `stop ${fmtP(p.stop)}` : "", isNum(p.distPct) ? `${p.distPct.toFixed(1)}% to stop` : "", venueTabName(p.connection || "") || "", p.openedAt ? ago(p.openedAt) : ""])
   )).join("");
@@ -2284,7 +2296,7 @@ export function liveDetail(strategy){
       <th>Market</th><th>Side</th><th>Venue</th><th class="num">Entry</th><th class="num">Now</th><th class="num">Stop</th><th>To stop</th><th class="num">Risk</th><th class="num">P&amp;L</th><th class="num">Age</th></tr></thead>
     <tbody>${mine.map(p => {
       const near = isNum(p.distPct) && p.distPct <= 1.5, mid = isNum(p.distPct) && p.distPct <= 7, prox = isNum(p.distPct) ? clamp(100 - Math.min(p.distPct, 10) / 10 * 100) : 0;
-      return `<tr${hl && p.symbol === hl ? ' class="hl"' : ""}><td class="pm-mkt" data-label="Market">${esc(shortSym(p.symbol))}</td><td data-label="Side"><span class="pp-side ${p.side === "short" ? "s" : "l"}">${esc(p.side || "")}</span></td>
+      return `<tr${hl && p.symbol === hl ? ' class="hl"' : ""}><td class="pm-mkt" data-label="Market">${esc(shortSym(p.symbol))}</td><td data-label="Side"><span class="pp-side ${p.side === "short" ? "s" : "l"}">${esc(p.side || "")}</span>${fillUnknownTag(p)}</td>
         <td class="mut" data-label="Venue">${esc(venueTabName(p.connection || "") || "n/a")}</td>
         <td class="num" data-label="Entry">${isNum(p.entry) ? fmtP(p.entry) : "n/a"}</td><td class="num" data-label="Now">${isNum(p.price) ? fmtP(p.price) : "n/a"}</td><td class="num" data-label="Stop">${isNum(p.stop) ? fmtP(p.stop) : "n/a"}</td>
         <td class="pm-stopc" data-label="To stop"><div class="pp-bar ${near ? "down" : mid ? "warn" : "ok"}"><i style="width:${prox.toFixed(0)}%"></i></div><span class="pm-dist">${isNum(p.distPct) ? p.distPct.toFixed(1) + "%" : "n/a"}</span></td>

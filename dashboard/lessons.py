@@ -52,12 +52,21 @@ def _bad_char(s: str) -> Optional[str]:
     return None
 
 
+#: Key shapes found anywhere in the text, whatever is written around them.
+_KEYS = re.compile(r"0x[0-9a-f]{16,}|-----BEGIN|\b(?:sk|pk|rk|ghp|gho|github_pat|xox[a-z])[-_][-_a-z0-9]{12,}"
+                   r"|\b(?:akia|eyj)[-_a-z0-9]{12,}"
+                   r"|\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b", re.I)
+
+
 def _check_secret(s: str) -> None:
-    """Refuse a value that carries anything key-shaped, word by word (reuses review._looks_secret)."""
-    for word in s.split():
-        if review._looks_secret(word):
-            raise ValueError("That looks like it contains a key, address or secret. A lesson is a "
-                             "plain note; never put a key or secret in one.")
+    """Refuse anything key-shaped, also inside ``key=...``, quotes, brackets or before a full stop:
+    every run of letters and digits is checked on its own (with ``review._looks_secret``)."""
+    def odd(run: str) -> bool:   # no word or strategy name mixes all three in one long run
+        return (len(run) >= 16 and any(c.isdigit() for c in run) and any(c.isupper() for c in run)
+                and any(c.islower() for c in run))
+    if _KEYS.search(s) or any(review._looks_secret(r) or odd(r) for r in re.findall(r"[^\W_]+", s)):
+        raise ValueError("That looks like it contains a key, address or secret. A lesson is a "
+                         "plain note; never put a key or secret in one.")
 
 
 def _clean_text(raw: Any) -> str:

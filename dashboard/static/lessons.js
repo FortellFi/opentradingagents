@@ -108,8 +108,7 @@ function lessonHTML(l){
 function formHTML(id){
   const isNew = id === "new";
   const d = LS.draft, rem = MAXT - (d.text || "").length;
-  const errId = "lc-err-" + (isNew ? "new" : id);
-  return `<li class="lc-item lc-editing"><form class="lc-form" data-lsform ${LS.err ? `aria-describedby="${errId}"` : ""}>
+  return `<li class="lc-item lc-editing"><form class="lc-form" data-lsform ${LS.err ? `aria-describedby="lc-err"` : ""}>
     <label class="lc-flabel" for="lc-text">What did it teach? (one line)</label>
     <textarea id="lc-text" class="lc-ta" data-lsfield="text" rows="2" maxlength="${MAXT}"
       placeholder="Name the idea, the market, what happened and the number"
@@ -121,7 +120,7 @@ function formHTML(id){
       <input class="lc-in" data-lsfield="strategy" value="${esc(d.strategy || "")}"
         placeholder="Strategy, optional (attaches its latest run)" aria-label="Strategy, optional">
     </div>
-    ${LS.err ? `<div class="lc-err" id="${errId}" role="alert">${esc(LS.err)}</div>` : ""}
+    ${LS.err ? `<div class="lc-err" id="lc-err" role="alert">${esc(LS.err)}</div>` : ""}
     <div class="lc-formacts">
       <button type="button" class="btn lc-btn" data-lsact="cancel">Cancel</button>
       <button type="submit" class="btn primary lc-btn" data-lsact="save" ${LS.busy ? "disabled" : ""}>${isNew ? "Add lesson" : "Save"}</button>

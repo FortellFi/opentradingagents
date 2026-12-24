@@ -398,3 +398,25 @@ def test_a_label_without_a_change_is_refused_not_ignored():
     from types import SimpleNamespace
     with pytest.raises(ValueError):
         cli.cmd_lessons(SimpleNamespace(add=None, edit=None, remove=None, about="costs", strategy=None))
+
+
+_K = "aB3dE5fG7hJ9" + "kL1mN3pQ5rS7tU9v"      # made up here, never a real one
+
+
+@pytest.mark.parametrize("wrapped", ["key=" + _K, "'" + _K + "'", "(" + _K + ")", _K + ".", "secret:" + _K,
+                                     "sk-" + _K, "a_" + _K, "(0x" + "4f" * 20 + ")", "hex=" + "4f" * 20,
+                                     "12345678-90ab-cdef-1234-567890abcdef", _K[:16] + "-" + _K[16:] + "/" + _K])
+def test_a_key_is_refused_whatever_is_written_around_it(wrapped):
+    for kw in ({"text": f"note {wrapped} here"}, {"text": "a plain note", "about": wrapped}):
+        with pytest.raises(ValueError):
+            lessons.add(**kw)
+
+
+@pytest.mark.parametrize("text", [
+    "sample-breakout-frequency-balance-4h-crypto-v2 on BTCUSDT/ETHUSDT/SOLUSDT 4h: profit factor 1.26 on 376 trades",
+    "risk-adjusted entries: Sharpe 0.472, return +9.16%, drop 4.43% (out-of-sample +4.12%), costs 3.5/2 bps",
+    "skew-adjusted-momentum and skip-one-month-momentum were the same bet on 1d stocks",
+    "sk-learn style scaling did not help; task-based exits did, 2020-01-01 to 2026-12-24",
+])
+def test_an_ordinary_note_is_not_mistaken_for_a_key(text):
+    assert lessons.add(text)["lesson"]["text"] == text
