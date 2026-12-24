@@ -336,7 +336,19 @@ position is gone.
 ```
 $CLI trading      # connections (never keys), open positions, pending approvals, recent activity
 $CLI review       # an honest review of the recorded trades (see the main skill); --text to read
+$CLI order-delay  # how long live trades took from signal to order, and what the delay cost
 ```
+
+`order-delay` reads the journal only. It splits the time from the candle closing to the fill
+into **your computer** (the candle arriving, the decision, and sending the order), **waiting
+for you** (a person answering an approval, never counted as the machine's time) and **the
+exchange** (the order's round trip), and shows how far price moved from the signal price to the
+fill, for or against the user. It reports the middle value and the slowest per strategy and
+market and overall, and says plainly when there are too few trades to judge. Use it to tell a
+slow setup apart from a bad strategy. Read its `says` line out, with the same sample-size
+caveat as `review`. Paper has no order, so only real trades are counted. Add an optional
+strategy and `--symbol BTCUSDT` to narrow it. It is read-only and never places or changes
+anything.
 
 Explain positions and the activity log in plain words: what opened, what closed with what
 result, what was rejected and why. When the user asks how they are doing or what is going
