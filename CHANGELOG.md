@@ -40,6 +40,8 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   Choosing a pause does not count as choosing your money limits. Not modelled in backtests.
 
 ### Changed
+- `promote --to live --approval auto` now needs `--confirm-auto`, as `trade --mode auto` already did. Before, it
+  started trading without asking. `--approval ask` works as before.
 - A strategy card now says which saved run its numbers come from and whether that run charged
   costs. One quiet line under the figures reads, for example, "Try 1 of 2 · best with costs ·
   costs 4.5 + 3 bps", or "Latest try · no costs charged" in amber, or "costs not recorded" for an

@@ -204,7 +204,8 @@ $CLI trade <strategy> --symbol BTCUSDT --mode auto --confirm-auto [--connection 
 - **Auto needs an explicit yes in the chat first.** Before running it, tell the user which
   exchange it is and whether it is **real money or testnet/demo** (see `$CLI trading`),
   that orders will be placed without asking, and the risk limits that apply. Only after they
-  confirm, run it with `--confirm-auto`.
+  confirm, run it with `--confirm-auto`. `promote --to live --approval auto` needs the same yes and
+  the same flag; `--anyway` does not replace it.
 - The strategy must be active, and an exchange must already be connected in the dashboard.
 - A running dashboard shows the change within a couple of seconds, and the activity log
   records that it came from Claude.
