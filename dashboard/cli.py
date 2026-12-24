@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 from typing import List, Optional
 
-from . import (__version__, backtest, costs as costs_mod, dashboard, data, deployments, exits, floor_odds,
+from . import (__version__, backtest, costs as costs_mod, dashboard, data, deployments, exits, floor_odds, liquidation,
                library, markets, nearby, newsgate, paper, pauses, pooled, random_entry, review, risk, share, spec, state,
                trader, universes, variants)
 
@@ -815,6 +815,36 @@ def cmd_trading(args) -> None:
     _print({**summ, "floors": t.floors(), "effective_bets": bets})
 
 
+def cmd_liquidation(args) -> None:
+    """Would the exchange liquidate this entry before its stop? The same check the trader runs
+    before every entry (dashboard/liquidation.py), on numbers you give. Makes no venue call:
+    ``--connection`` only reads that connection's saved leverage and margin mode, so no venue
+    figure is used and an isolated entry is judged on the formula alone."""
+    cfg = state.load_config()
+    lev, mode, used = args.leverage, args.margin_mode, {}
+    if args.connection:
+        conn = trader.Trader(cfg).connections().get(args.connection)
+        if not conn:
+            _print({"error": f"no connection named {args.connection!r}; see `opentradingagents trading`"})
+            sys.exit(2)
+        if lev is None:
+            lev, used["leverage"] = conn.get("leverage"), f"connection {args.connection}"
+        if mode is None:
+            mode, used["margin_mode"] = conn.get("margin_mode"), f"connection {args.connection}"
+    if lev is None:
+        _print({"error": "give --leverage, or --connection to use its saved leverage"})
+        sys.exit(2)
+    buf = args.buffer
+    if buf is None:
+        buf, used["buffer_pct"] = (cfg["execution"].get("liquidation_buffer_pct", liquidation.DEFAULT_BUFFER_PCT),
+                                   "config.yaml execution.liquidation_buffer_pct")
+    venue = {"maintenance_margin_rate": args.mmr, "source": "you"} if args.mmr is not None else None
+    slip = args.slippage if args.slippage is not None else cfg["execution"].get("max_slippage_pct", 0.2)
+    res = liquidation.check(args.entry, args.stop, args.side, lev, mode or "isolated", buf,
+                            venue=venue, slippage_pct=slip)
+    _print({**res, "inputs_from": used, "slippage_pct": slip})
+
+
 def cmd_risk(args) -> None:
     """How likely each account is to reach its loss floor, given the room left and how the
     deployed strategies actually trade. Report-only: it changes no limit and names no single
@@ -1141,6 +1171,18 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("symbol")
     sp.add_argument("--connection", help="ask this exchange; without it, only the symbol is parsed")
     add("trading", cmd_trading, "trading status: connections (no keys), positions, approvals, journal")
+    sp = add("liquidation", cmd_liquidation, "would the exchange liquidate this entry before its stop? (no venue call)")
+    sp.add_argument("--side", required=True, choices=("long", "short"))
+    sp.add_argument("--entry", type=float, required=True, help="the price the entry is sized at")
+    sp.add_argument("--stop", type=float, required=True, help="the stop-loss price")
+    sp.add_argument("--leverage", type=float, help="leverage (default: the --connection's saved leverage)")
+    sp.add_argument("--margin-mode", choices=("isolated", "cross"), help="default: the --connection's, else isolated")
+    sp.add_argument("--connection", help="take the leverage and margin mode saved for this connection")
+    sp.add_argument("--mmr", type=float, help="the venue's maintenance margin rate as a fraction (0.005 = 0.5%%), "
+                                              "if you know it; without it the entry is judged on the farthest bound")
+    sp.add_argument("--buffer", type=float, help="percent of the stop distance the liquidation must sit past the "
+                                                 "stop (default: execution.liquidation_buffer_pct)")
+    sp.add_argument("--slippage", type=float, help="percent a fill may move past --entry (default: execution.max_slippage_pct)")
     sp = add("risk", cmd_risk, "odds of reaching each account's loss floor, at the current risk and smaller (report-only)")
     sp.add_argument("--trades", type=int, default=floor_odds.N_TRADES,
                     help=f"how many trades ahead to simulate (default {floor_odds.N_TRADES})")

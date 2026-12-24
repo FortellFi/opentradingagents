@@ -230,13 +230,14 @@ def check(entry, stop, side: str, leverage, margin_mode: str, buffer_pct=DEFAULT
         step = "use a closer stop or a lower leverage"
     if state == "before":
         reason = f"liquidation comes before the stop: {nums}. Next step: {step}"
-        says = f"Refused: the exchange would liquidate this {side} before its stop is reached ({nums}). Next step: {step}."
+        says = (f"Refused: the exchange would liquidate this {side} before its stop is reached. "
+                f"{nums[0].upper()}{nums[1:]}. Next step: {step}.")
     else:
         gap = (liq_dist - stop_dist) / stop_dist * 100
         reason = (f"liquidation is too close to the stop: {nums}, only {_pc(gap)}% of the stop distance "
                   f"past it, inside the {_pc(b)}% buffer. Next step: {step}")
         says = (f"Refused: the liquidation sits only {_pc(gap)}% of the stop distance past the stop, inside "
-                f"the {_pc(b)}% buffer ({nums}). Next step: {step}.")
+                f"the {_pc(b)}% buffer. {nums[0].upper()}{nums[1:]}. Next step: {step}.")
     out.update(state=state, checked=True, refuse=True, reason=reason, says=says, show=True)
     return out
 

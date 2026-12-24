@@ -179,3 +179,50 @@ def test_compare_live_states():
         assert L.compare_live(100, 94, "long", bad) is None
     said = L.compare_live(100, 94, "long", 95)["says"]
     assert "Nothing was closed" in said and math.isfinite(L.compare_live(100, 94, "long", "95")["liquidation"])
+
+
+# ------------------------------------------------------------------ the CLI
+
+def _cli(capsys, *argv):
+    import json
+    from dashboard import cli
+    cli.main(list(argv))
+    return json.loads(capsys.readouterr().out)
+
+
+def test_cli_refusal_has_a_plain_says(capsys):
+    r = _cli(capsys, "liquidation", "--side", "long", "--entry", "100", "--stop", "94", "--leverage", "20",
+             "--slippage", "0")
+    assert r["state"] == "before" and r["refuse"] and r["max_leverage"] == 13
+    assert r["says"] == ("Refused: the exchange would liquidate this long before its stop is reached. Liquidation "
+                         "about 95 (5% away), stop 94 (6% away), 20x isolated. Next step: lower the leverage to "
+                         "13x or less (less still if the venue holds back a maintenance margin), or use a closer stop.")
+    assert r["inputs_from"] == {"buffer_pct": "config.yaml execution.liquidation_buffer_pct"}
+
+
+def test_cli_known_mmr_and_cross(capsys):
+    r = _cli(capsys, "liquidation", "--side", "short", "--entry", "100", "--stop", "101", "--leverage", "20",
+             "--mmr", "0.005")
+    assert r["state"] == "ok" and r["checked"] and r["slippage_pct"] == 0.2
+    r = _cli(capsys, "liquidation", "--side", "long", "--entry", "100", "--stop", "99", "--leverage", "5",
+             "--margin-mode", "cross")
+    assert r["state"] == "unknown" and r["says"].startswith("Not checked")
+
+
+def test_cli_reads_the_connections_saved_leverage_without_a_venue_call(capsys):
+    from dashboard import state, trader
+    from dashboard.adapters import fake
+    fake.reset(prices={"ZEPHUSDT": 100.0})
+    trader.Trader(state.load_config()).add_connection(
+        "demo-exchange", {"kind": "fake", "testnet": True, "leverage": 25, "margin_mode": "isolated"}, {"api_key": "k"})
+    fake.BOOK.clear()                                   # any venue read would now fail loudly
+    r = _cli(capsys, "liquidation", "--side", "long", "--entry", "100", "--stop", "95.5", "--connection", "demo-exchange")
+    assert r["leverage"] == 25 and r["inputs_from"]["leverage"] == "connection demo-exchange"
+    assert r["state"] == "before"
+
+
+def test_cli_needs_a_leverage(capsys):
+    from dashboard import cli
+    with pytest.raises(SystemExit):
+        cli.main(["liquidation", "--side", "long", "--entry", "100", "--stop", "97"])
+    assert "--leverage" in capsys.readouterr().out
