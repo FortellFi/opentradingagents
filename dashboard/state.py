@@ -49,6 +49,19 @@ DEFAULT_CONFIG = {
         "switch_off_max_losing_streak": None,
         "switch_off_min_win_rate_pct": None,     # together with ...
         "switch_off_min_win_rate_after": None,   # ... the number of trades to judge it from
+        # Two OPTIONAL entry pauses, both off (null) until you switch them on. They refuse only
+        # NEW entries; exits, stops, targets and anything already open are never touched. See
+        # dashboard/pauses.py. Worked out from the trade journal each time, so they survive a restart.
+        # Pause after stops, per connection: this many stop-outs (1 or more) pause new entries. null = off.
+        "pause_after_stops": None,
+        # N stops within this many hours pause new entries for this many hours. Both finite and
+        # above 0. Ignored while pause_after_stops is null.
+        "pause_stops_window_hours": 24.0,
+        "pause_stops_hours": 24.0,
+        # Pause after a loss, per strategy, market, side and connection: a losing close pauses
+        # new entries on that side for this many candle closes (1 or more) of the strategy's
+        # timeframe. null = off.
+        "pause_after_loss_candles": None,
     },
     # Pass rules: what a backtest must clear before an idea is worth forward-testing. The
     # user moves these and watches strategies qualify or stop qualifying, which is how
@@ -141,18 +154,22 @@ DEFAULT_CONFIG = {
 #:               allowed; setting it when it is unset, or raising it, is refused and pointed at
 #:               the dashboard, which asks for it when a connection is made.
 #:   "optional_cap" -- a cap that is off while null (``max_open_risk_usd``,
-#:               ``max_same_side_positions``, ``switch_off_max_drawdown_usd``,
-#:               ``switch_off_max_losing_streak``, ``switch_off_min_win_rate_after``: for the
-#:               switch-off keys a smaller number switches a strategy off sooner). Null to a
-#:               number switches the cap on, which is stricter; a number to a smaller one is
-#:               stricter. A number back to null, or to a larger number, is a loosening.
+#:               ``max_same_side_positions``, ``pause_after_stops``: fewer stops before the
+#:               pause switches more entries off; ``switch_off_max_drawdown_usd``,
+#:               ``switch_off_max_losing_streak``, ``switch_off_min_win_rate_after``: a smaller
+#:               number switches a strategy off sooner). Null to a number switches the cap on,
+#:               which is stricter; a number to a smaller one is stricter. A number back to null,
+#:               or to a larger number, is a loosening.
 #:   "higher" -- a safety allowance where a bigger number is stricter (``stop_overshoot_pct``:
-#:               every open stop counts this many percent worse in the room check). Raising it
-#:               is allowed; lowering it, or 0 to switch the allowance off, is a loosening.
-#:   "optional_min" -- a minimum that is off while null (``switch_off_min_win_rate_pct``: a
-#:               higher win rate to stay on switches a strategy off sooner). Null to a number,
-#:               or a number to a larger one, is stricter. A number back to null, or to a
-#:               smaller one, is a loosening.
+#:               every open stop counts this many percent worse in the room check;
+#:               ``pause_stops_window_hours`` and ``pause_stops_hours``: a longer window or
+#:               pause switches more entries off). Raising it is allowed; lowering it, or 0 to
+#:               switch the allowance off, is a loosening.
+#:   "optional_min" -- a minimum that is off while null (``pause_after_loss_candles``: more
+#:               candles paused after a loss switches more entries off;
+#:               ``switch_off_min_win_rate_pct``: a higher win rate to stay on switches a
+#:               strategy off sooner). Null to a number, or a number to a larger one, is
+#:               stricter. A number back to null, or to a smaller one, is a loosening.
 #:
 #: Fail closed: a limit with no entry here, or with a direction this code does not know, is
 #: refused by the CLI and has to be changed in the dashboard. Every new hard limit must
@@ -173,7 +190,17 @@ LIMIT_DIRECTION = {
     "switch_off_max_losing_streak": "optional_cap",
     "switch_off_min_win_rate_pct": "optional_min",
     "switch_off_min_win_rate_after": "optional_cap",
+    "pause_after_stops": "optional_cap",
+    "pause_stops_window_hours": "higher",
+    "pause_stops_hours": "higher",
+    "pause_after_loss_candles": "optional_min",
 }
+
+#: The optional entry-pause limits (see dashboard/pauses.py). They refuse new entries after a
+#: run of stops or a loss; they are NOT money limits, so choosing a pause alone must not make
+#: the app read the user as having chosen their money limits (``limits_are_default`` skips them).
+PAUSE_LIMIT_KEYS = ("pause_after_stops", "pause_stops_window_hours", "pause_stops_hours",
+                    "pause_after_loss_candles")
 
 #: Limit keys whose consumer (``risk.check``) reads ``abs(value)``, so a stored negative
 #: reads as its magnitude. We compare a proposed change against ``abs(current)`` for these,
@@ -210,6 +237,12 @@ def limits_loosening_reason(proposed: Dict[str, Any], current: Dict[str, Any]) -
             # No declared direction: the CLI cannot tell tighter from looser, so it refuses.
             return f"{key} has no known safe direction, so the CLI cannot change it; {dash}"
         now = current.get(key)
+        # While the stops pause is currently off, its two hour settings do nothing, so changing
+        # them either way loosens no live limit: allow it, so an agent can set the stops pause and
+        # the user's own hours in one command. Judge by the CURRENT value only, never the proposed
+        # one in the same command. Once the pause is on, the "higher" rule below binds as usual.
+        if key in ("pause_stops_window_hours", "pause_stops_hours") and current.get("pause_after_stops") is None:
+            continue
         if direction == "lower":
             if not _is_number(new):
                 return f"{key} must be an amount; {dash}"
@@ -378,7 +411,10 @@ def limits_are_default() -> bool:
     if _answered_any("config:limits."):
         return False
     lim = load_config()["limits"]
-    return all(lim.get(k) == v for k, v in DEFAULT_CONFIG["limits"].items())
+    # The optional entry pauses are not money limits: switching one on is not the user choosing
+    # their risk numbers, so it must not flip this to "chosen" on its own.
+    return all(lim.get(k) == v for k, v in DEFAULT_CONFIG["limits"].items()
+               if k not in PAUSE_LIMIT_KEYS)
 
 
 def rules_are_default() -> bool:

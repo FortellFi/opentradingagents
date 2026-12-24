@@ -3,11 +3,12 @@ import argparse
 import json
 import math
 import sys
+import time
 from pathlib import Path
 from typing import List, Optional
 
 from . import (__version__, backtest, costs as costs_mod, dashboard, data, deployments, exits, floor_odds,
-               library, markets, paper, pooled, random_entry, review, risk, share, spec, state,
+               library, markets, paper, pauses, pooled, random_entry, review, risk, share, spec, state,
                switchoff, trader, universes, variants)
 
 
@@ -669,8 +670,13 @@ def cmd_limits(args) -> None:
         trader._journal("limits_set", changed=changed, **state.agent_tags())
         if any(k in switchoff.CONFIG_KEYS for k in changed):
             switchoff.sync_defaults()   # count from now for every deployment the default covers
+    # Show any pause running right now (so `limits --set` output can say whether a pause it just
+    # switched on is already pausing), through the same function the dashboard uses.
+    rows, torn = trader._journal_rows()
+    conns = list(state.read_json(trader.CONNECTIONS, {}))
     _print({"limits": cfg["limits"], "chosen_by_you": not state.limits_are_default(),
-            "config": str(state.config_path())})
+            "config": str(state.config_path()),
+            "pauses": pauses.snapshot(conns, rows, torn, cfg["limits"], time.time())})
 
 
 def cmd_market(args) -> None:
