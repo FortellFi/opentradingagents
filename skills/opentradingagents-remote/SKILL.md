@@ -7,7 +7,7 @@ description: See the opentradingagents dashboard from another device, behind a r
 
 The dashboard runs on the computer your agent uses. On that computer it is
 `http://127.0.0.1:8765`, which works nowhere else. This skill gives the user a private link
-they can open on another device, behind an 8-digit code that changes every 10 minutes.
+they can open on another device, behind a 10-digit code that changes every 10 minutes.
 
 The user is usually not a developer. Run every command yourself and answer in plain words.
 `$CLI` below means the full command for the CLI (`python3 <repo>/bin/opentradingagents`):
@@ -18,12 +18,15 @@ write it out in every call, never store it in a shell variable.
 1. **Never** connect a venue, enter a key, or start live trading for the user.
 2. **Never** take a key in the chat. If the user pastes one, tell them to revoke it at the
    exchange now and make a new one.
-3. **Never** switch on full control or keys over the link without a clear yes in this chat to
-   that exact question, asked with its risk note below. A yes to something else is not a yes.
-4. **Never** point a tunnel at port 8765, and never use `--host 0.0.0.0` for this. The tunnel
+3. **Never** ask for, accept or repeat the user's remote passphrase. If they paste it in the
+   chat, tell them it is no longer private and to change it on their dashboard page now.
+4. **Never** sign in to the remote link yourself, and never raise what it may do. Only the user
+   raises it, on their own dashboard page, with their passphrase. A yes in the chat is not enough,
+   and no command can do it. Lowering is always allowed, and you may do it when they ask.
+5. **Never** point a tunnel at port 8765, and never use `--host 0.0.0.0` for this. The tunnel
    points at the remote listener (port 8766), which asks for the code on every request.
-5. Send the link and the code in **two separate messages**.
-6. Stop only the processes you started yourself. Write down their process IDs.
+6. Send the link and the code in **two separate messages**.
+7. Stop only the processes you started yourself. Write down their process IDs.
 
 ## Step 1: install and check
 
@@ -43,46 +46,50 @@ write it out in every call, never store it in a shell variable.
    use a private network such as Tailscale, or use another HTTPS tunnel they trust. Install
    nothing without their yes.
 
-## Step 2: ask the two questions, one at a time
+## Step 2: ask what the link may do, then tell them how to set it
 
-Ask the first, wait for the answer, then ask the second only if the answer was full control.
+The link starts **read only**. Ask which level the user wants, with these notes, and wait:
 
-**Question 1: what may the remote link do?**
-
-> **View and stop (recommended).** Anyone with the link and a current code can see your
-> strategies, positions, balances and history, and can press Stop all trading. Stop all
-> trading closes every open position at once and skips orders waiting for your approval. They
-> cannot place or approve orders, change limits, resume trading, or touch keys.
+> **Read only (the start).** Anyone with the link and a current code can see your strategies,
+> positions, balances and history. Nothing can be changed from the link. To stop trading while
+> away, tell your agent.
 >
-> **Read only.** The same, without Stop all trading: nothing can be changed from the link. To stop
-> trading while away, tell your agent.
+> **View and stop.** The same, and anyone signed in can press Stop all trading. Stop all trading
+> closes every open position at once and skips orders waiting for your approval. They cannot
+> place or approve orders, change limits, resume trading, or touch keys.
 >
-> **Full control.** Anyone with the link and a current code can do everything the dashboard
+> **Full control.** A browser where you entered your passphrase can do everything the dashboard
 > can: place and approve orders, send a strategy to real money, change limits, resume trading
-> after a stop, and press Stop all trading, which closes every open position at once. The code changes every 10 minutes and 5 wrong tries pause code entry
-> for 15 minutes, but a browser that signed in stays signed in for 12 hours: anyone who uses
-> that phone or laptop in that time has the same control. All of it travels through the
-> tunnel company's servers.
-
-**Question 2 (only after "full control"): may exchange keys be entered through the link?**
-
-> **No (recommended).** Keys can only be typed on the computer that runs the dashboard.
+> after a stop, and press Stop all trading, which closes every open position at once. A browser
+> that only entered the code still gets view and stop at most. A browser that signed in stays
+> signed in for 12 hours: anyone who uses that phone or laptop in that time has the same
+> control. All of it travels through the tunnel company's servers.
 >
-> **Yes.** A key typed into the remote page travels through the tunnel company's servers
-> (for a Cloudflare quick tunnel, Cloudflare), which can technically read it. It is then
-> stored on the cloud computer, not on your device.
+> **Keys over the link (only with full control).** A key typed into the remote page travels
+> through the tunnel company's servers (for a Cloudflare quick tunnel, Cloudflare), which can
+> technically read it. It is then stored on this computer, not on your device. Safer: keys
+> only on the computer that runs the dashboard.
 
-Then apply the answers. Tightening never needs a flag; loosening does:
+If they want more than read only, tell them how to do it themselves. Do not do it for them:
+
+> Open the link and sign in with the code. On the page, set a passphrase that only you know (at
+> least 12 characters, typed twice), then raise the link to the level you want with it. Raising
+> to full control also unlocks that browser; another browser enters the passphrase once to unlock.
+> Never send me the passphrase.
+
+To lower it whenever they ask, without asking again (one command each):
 
 ```
-$CLI remote --access read
-$CLI remote --access view                                         # from read it needs --confirm-stop
-$CLI remote --access full --confirm-full                          # only after a yes to full
-$CLI remote --access full --confirm-full --keys on --confirm-keys # only after a yes to both
+$CLI remote --keys off           # no keys over the link
+$CLI remote --access view        # view and stop
+$CLI remote --access read        # read only
 ```
 
-`$CLI remote` shows what is in force. A change applies at once, also to browsers already
-signed in.
+`$CLI remote` shows what is in force (`says`), what a new sign-in gets (`new_sign_in_gets`), and
+whether a passphrase is set and when. A lower level applies at once, also to browsers already
+signed in, and ends every unlock. The command line cannot raise it: it refuses and says where the
+user does it. If `rights_note` says config.yaml asks for more than was approved, read it to the
+user: only what they approved on the page is in force.
 
 ## Step 3: start remote access
 
@@ -125,15 +132,10 @@ found, wait and try again every 20 seconds for up to 15 minutes. Do not restart 
 makes a new link and the wait starts over. Never send the user a link you have not opened.
 
 1. `curl -s LINK/ | grep -c "Enter your access code"` gives 1: only the code page shows.
-2. `curl -s -o /dev/null -w "%{http_code}\n" LINK/api/state` gives 401.
-3. One wrong code: `curl -s -o /dev/null -w "%{http_code}\n" -d code=00000000 LINK/login`
-   gives 401. Try this once only: 5 wrong codes pause code entry for everyone for 15 minutes.
-4. The right code: get it with `$CLI access-code`, then
-   `curl -s -c /tmp/ota-check -o /dev/null -w "%{http_code}\n" -d code=<code> LINK/login`
-   gives 303, and `curl -s -b /tmp/ota-check -o /dev/null -w "%{http_code}\n" LINK/api/state`
-   gives 200.
-5. Clean up: `rm /tmp/ota-check`, then `$CLI remote --end-sessions` so your own check is not
-   left signed in. Never print the cookie.
+2. `curl -s -o /dev/null -w "%{http_code}\n" LINK/api/state` gives 401: nothing without a session.
+
+That is the whole check. Do not sign in, do not keep a cookie, and do not try a wrong code: wrong
+codes slow down code entry for new browsers, which could hold up the user's own first sign-in.
 
 If a check fails, fix it before you hand anything over.
 
@@ -142,27 +144,34 @@ If a check fails, fix it before you hand anything over.
 Message 1: the link, and what it may do (`says` from `$CLI remote`, in plain words).
 
 Message 2: the code from `$CLI access-code`, and until when it works (`works_until`, in the
-user's time zone). Tell them to ask you for a new code whenever they need one: it changes
-every 10 minutes, and a browser that signed in stays signed in for 12 hours.
+user's time zone). It has 10 digits. Tell them to ask you for a new code whenever they need one:
+it changes every 10 minutes, and a browser that signed in stays signed in for 12 hours. If they
+want more than read only, remind them that they raise it on the page with their own passphrase.
 
 Also tell them: the page updates every few seconds; Sign out is in the top bar; a free
 quick-tunnel link changes each time the tunnel starts again.
 
 ## Later
 
-- **A new code:** `$CLI access-code`. If it shows `code_entry_paused_until`, too many wrong
-  codes were tried: wait until then. Anyone already signed in keeps working.
+- **A new code:** `$CLI access-code`. If it shows `new_browsers_wait_seconds`, someone tried wrong
+  codes: a browser that never signed in here waits that long between tries. A browser that signed
+  in before, and anyone already signed in, is not held up. If strangers keep at it, the link has
+  leaked: start the tunnel again for a new link (step 3).
 - **Is it still running?** `$CLI remote` says `running` (true only when the remote listener
   itself answers) and the current `link`. `tunnel_running` false means the tunnel stopped while
   the dashboard kept going: the old link is dead, and `note` says to start again. It is never
-  started again on its own, because a new tunnel is a new link to hand over.
+  started again on its own, because a new tunnel is a new link to hand over. The tunnel always
+  stops when the dashboard stops, also when the dashboard is killed.
 - **After a restart, or when the link stops working:** run `$CLI remote`. If it is not
   running, start it again (step 3), check it again (steps 4 and 5) and send the new link: a
-  quick-tunnel link changes on every start. The settings and the sign-in pause are kept, so
-  full control or keys stay on after a restart: say which is in force when you send the link.
+  quick-tunnel link changes on every start. What was approved and the passphrase are kept, so say
+  which level is in force when you send the link. Unlocks end with the dashboard: the user enters
+  their passphrase again in each browser.
 - **Sign everyone out:** `$CLI remote --end-sessions`. Codes given out before that stop working too.
-- **Tighten** whenever the user asks, without asking again. **Loosen** only after asking
-  again, with the risk note.
+- **Lower** whenever the user asks, without asking again. Never raise: the user does that on the page.
+- **A passphrase the user did not set:** `$CLI remote` and the code page show when it was set. If
+  the user did not set it then, or forgot theirs, `$CLI remote --clear-passphrase` removes it,
+  makes the link read only with keys off, and signs everyone out. They set a new one on the page.
 - **Stop remote access:** stop the dashboard process you started, then start it again
   without `--remote` if the user still wants it on this computer.
 

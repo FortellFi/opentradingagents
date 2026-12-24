@@ -10,23 +10,35 @@ traffic arrives from loopback and a tunnel can rewrite Host, so "looks local" ne
 code. Without a session only the code page and 401 answers are served: no dashboard HTML,
 script, API data or page token.
 
-What a signed-in session may do is read from the config on EVERY request, so tightening it
-applies at once to sessions already open:
+What the link may do (its ceiling) is ``read < view < full``, and keys on top of full:
 
-- ``remote.access: read``: see everything, change nothing.
-- ``remote.access: view`` (the default): see everything, and switch the kill switch ON.
-  Every other action is refused.
-- ``remote.access: full``: everything the local page can do, except entering keys.
-- ``remote.allow_keys: true`` (only together with ``full``): also connect an exchange with
-  its keys through the link.
+- ``read`` (the default): see everything, change nothing.
+- ``view``: see everything, and switch the kill switch ON. Every other action is refused.
+- ``full``: everything the local page can do, except entering keys.
+- ``keys``: also connect an exchange with its keys through the link.
+
+The ceiling is the lower of two records, read again on EVERY request: ``remote.access`` and
+``remote.allow_keys`` in config.yaml, and what a dashboard page last approved (``approved.json``,
+written only when a page raises the level with the user's passphrase). So a hand edit of
+config.yaml above what was approved changes nothing. The command line may only lower.
+
+Power is per session. The agent can read the code and sign in like anyone, so a session that
+signed in with a code gets at most view (and never more than the ceiling). Full control and keys
+apply only in a session where the passphrase was entered: it is unlocked for as long as that
+session lasts, and every unlock ends at once when the ceiling is lowered. The passphrase is set
+on a page, is stored only as a salted PBKDF2 hash, and no command sets, shows or takes it.
 
 Rights are an allowlist on the server (``POST_RIGHTS`` / ``GET_RIGHTS``). A route that is not
 listed there is refused at every level, so a route added to the dashboard later stays shut on
 the remote link until someone decides what it is.
 
-The code: 8 digits, HMAC-SHA256 over a 10-minute window with a random secret kept in an
+The code: 10 digits, HMAC-SHA256 over a 10-minute window with a random secret kept in an
 owner-only file. The current and the previous window are accepted. It is never written to a
 log, a URL, an error or the journal; ``opentradingagents access-code`` prints it.
+
+What this cannot do: an agent with a shell on this computer can always edit files or code. The
+aim is that no sanctioned command raises its own access, and that the user can see it if it
+happens (the journal, and when the passphrase was set).
 """
 import gzip
 import hashlib
@@ -38,18 +50,21 @@ import os
 import re
 import secrets as pysecrets
 import shutil
+import signal
 import socket
 import struct
 import subprocess
+import sys
 import threading
 import time
+import unicodedata
 import urllib.parse
 from contextlib import contextmanager
 from http.server import ThreadingHTTPServer
 from typing import Dict, Iterator, List, Optional, Tuple
 
 try:
-    import fcntl   # a lock across processes: the dashboard and the CLI both write sessions.json
+    import fcntl   # a lock across processes: the dashboard and the CLI both write these files
 except ImportError:  # Windows: one writer at a time is not enforced, the key change below still is
     fcntl = None  # type: ignore
 
@@ -57,13 +72,13 @@ from . import secrets as keystore, state
 
 DEFAULT_PORT = 8766
 WINDOW_SECONDS = 600            # the code changes every 10 minutes
-DIGITS = 8
+DIGITS = 10
 SESSION_SECONDS = 12 * 3600     # a signed-in browser stays signed in for 12 hours
-MAX_FAILS = 5                   # wrong codes allowed ...
-FAIL_WINDOW = 600               # ... within 10 minutes, counted for everyone at once
-LOCK_SECONDS = 900              # then code entry pauses for 15 minutes
 MAX_SESSIONS = 20               # the oldest session is ended past this many
 COOKIE = "__Host-ota_session"
+KNOWN_COOKIE = "__Host-ota_known"   # "this browser signed in before": it grants no right at all
+KNOWN_SECONDS = 90 * 24 * 3600
+MAX_KNOWN = 32                  # browsers remembered; the oldest is forgotten past this many
 LOGIN_BODY_MAX = 512            # bytes a request without a session may send
 BODY_MAX = 256 * 1024           # bytes a signed-in request may send
 TIMEOUT_SECONDS = 20            # a socket that sends nothing for this long is closed
@@ -75,12 +90,46 @@ SIGNED_BODY_DEADLINE = 60.0     # seconds a signed-in request has for its body
 SETUP_CACHE_SECONDS = 30.0      # the Finish setup card reads a balance from the venue: once per 30 s
 POLL_SNAPSHOT_SECONDS = 2.0     # remote pages poll; one snapshot serves them all this long
 
+# Guessing the code. At most 2 codes work at any moment (this window's and the one before), out
+# of 10**10. Every browser that never signed in here shares ONE pool of tries, whatever address
+# it claims (all tunnel traffic comes from loopback, and headers such as Cf-Connecting-Ip can be
+# forged by anything on this computer). That pool gets 5 free tries, then each wrong code doubles
+# the wait before the next one (2 s, 4 s, ...) up to 60 s. So it can check at most about
+# 5 + 86400 / 60 = 1445 codes a day, and the chance that one is right is at most
+# 1445 * 2 / 10**10, about 3 in 10 million a day (about 1 in 10,000 over a year of nonstop
+# guessing). With 8 digits the same pool would give about 1 in 35,000 a day, 1 in 100 a year,
+# which is why the code has 10. A browser that signed in before has a pool of its own with the
+# same numbers, so strangers never hold it up; at most MAX_KNOWN are kept, so even if every one
+# were stolen the total stays near 1 in 100,000 a day. Signed-in sessions never enter a code.
+# The limit, stated plainly: a browser that never signed in shares the strangers' pool, so while
+# someone keeps guessing it may wait up to 60 s between tries and can lose each try to them.
+# A known browser, a session already open, or a new link (start the tunnel again) gets around it.
+CODE_FREE_TRIES = 5
+CODE_BASE_WAIT = 2.0
+CODE_MAX_WAIT = 60.0
+CODE_FORGET_SECONDS = 3600      # a pool with no wrong code for an hour starts again
+CODE_LOG_EVERY = 600            # wrong codes are journalled at most once per 10 minutes per pool
+
+# The passphrase. Hashing is slow on purpose, so only a few checks run at once and the server
+# never stalls; wrong tries slow down per session (and on this computer's own page) and
+# overall, and never lock anyone out for good.
+PASS_MIN, PASS_MAX = 12, 200
+PBKDF2_DEFAULT_ROUNDS = 600_000  # not scrypt: macOS system Python 3.9 may not have it
+PBKDF2_ROUNDS = PBKDF2_DEFAULT_ROUNDS
+PASS_CHECKS_AT_ONCE = 2
+PASS_FREE_TRIES, PASS_BASE_WAIT, PASS_MAX_WAIT, PASS_FORGET = 3, 2.0, 300.0, 3600
+ALL_FREE_TRIES, ALL_BASE_WAIT, ALL_MAX_WAIT, ALL_FORGET = 10, 5.0, 900.0, 6 * 3600
+
 ACCESS_LEVELS = ("read", "view", "full")
+LEVELS = ("read", "view", "full", "keys")
+RANK = {lvl: i for i, lvl in enumerate(LEVELS)}
 
 # ------------------------------------------------------------------ route rights
 #
 # "view": any signed-in session.   "stop": view may only switch the kill switch ON.
-# "full": needs remote.access full.   "keys": needs full AND remote.allow_keys.
+# "full": needs a full ceiling AND an unlocked session.   "keys": the same with keys on.
+# "session": any signed-in session (lowering, which is always allowed).
+# "passphrase": any signed-in session may ask, but only the right passphrase makes it work.
 # "never": refused on the remote link at every level.
 # Anything not listed: refused at every level (fail closed).
 
@@ -103,7 +152,16 @@ POST_RIGHTS: Dict[str, str] = {
     "/api/connections/add": "keys",
     # installs exchange support, which is only ever needed to enter keys for a CCXT venue
     "/api/ccxt/install": "keys",
+    # the remote link's own settings
+    "/api/remote/lower": "session",
+    "/api/remote/passphrase": "passphrase",
+    "/api/remote/unlock": "passphrase",
+    "/api/remote/raise": "passphrase",
+    "/api/remote/end-sessions": "never",   # on this computer's own page, and the CLI
 }
+
+#: The routes that act on trading or settings: each one passed over the link is journalled.
+ACTION_RIGHTS = ("stop", "full", "keys")
 
 GET_RIGHTS: Dict[str, str] = {
     "/": "view",
@@ -135,14 +193,30 @@ GET_RIGHTS: Dict[str, str] = {
 
 SAYS = {"read": "Remote: read only", "view": "Remote: view and stop", "full": "Remote: full control",
         "keys": "Remote: full control and keys"}
+WORDS = {"read": "read only", "view": "view and stop", "full": "full control",
+         "keys": "full control and keys"}
 
-REFUSED_VIEW = ("The remote link is set to view and stop: you can see everything and press "
-                "Stop all trading, nothing else. To do more from here, ask your agent to switch "
-                "the remote link to full control.")
-REFUSED_READ = ("The remote link is read only: you can see everything and change nothing. To stop trading, "
-                "use the computer that runs the dashboard, or tell your agent to stop everything.")
-REFUSED_RESUME = ("The remote link can stop trading but not resume it. Resume on the computer "
-                  "that runs the dashboard, or ask your agent to switch the remote link to full control.")
+#: What each level lets someone with the link do, for the page that raises it.
+RISK = {
+    "read": "Anyone signed in can see your strategies, positions, balances and history. Nothing can be changed.",
+    "view": ("Anyone signed in can also press Stop all trading, which closes every open position at once "
+             "and skips orders waiting for your approval."),
+    "full": ("A browser where your passphrase was entered can do everything this dashboard can: place and "
+             "approve orders, send strategies to real money, change limits and resume trading."),
+    "keys": ("Exchange keys typed into the remote page pass through the tunnel company's servers, which can "
+             "technically read them, and are stored on this computer."),
+}
+
+REFUSED_READ = ("The remote link is read only: you can see everything and change nothing. To allow more, "
+                "raise it on this page with your passphrase.")
+REFUSED_VIEW = ("The remote link is set to view and stop: you can see everything and press Stop all trading, "
+                "nothing else. To allow more, raise it on this page with your passphrase.")
+REFUSED_LOCKED = ("This browser can see everything and press Stop all trading until you enter your passphrase "
+                  "on this page. Then it can do what the link allows.")
+REFUSED_RESUME = ("The remote link can stop trading but not resume it. Resume on the computer that runs the "
+                  "dashboard, or raise the link to full control on this page with your passphrase.")
+REFUSED_LOCKED_RESUME = ("This browser can stop trading but not resume it until you enter your passphrase "
+                         "on this page.")
 REFUSED_KEYS = ("Exchange keys cannot be entered through the remote link. Type them into the "
                 "dashboard on the computer that runs it. Ask your agent for the safe ways to do that.")
 REFUSED_UNKNOWN = "This action is not available through the remote link."
@@ -151,9 +225,19 @@ REFUSED_CODE = ("A local adapter is code, so it is added on the computer that ru
 CODE_KINDS = ("local", "fake")   # connection kinds that run code from a file
 REFUSED_STREAM = "The live stream is off on the remote link. The page checks for news every few seconds instead."
 
+RAISE_ON_PAGE = ("The command line can only lower what the remote link may do; to raise it, the user opens "
+                 "the dashboard page, signs in and enters their own passphrase there.")
+ABOVE_APPROVED = ("config.yaml says {cfg}, but only {ok} was approved on the dashboard page, so {ok} is in "
+                  "force. To allow more, raise it on the page with your passphrase.")
+BROWSER_ONLY = "The passphrase is the user's own: it is entered on the dashboard page, in a browser."
+
 
 class RemoteError(ValueError):
-    """A plain refusal the CLI prints as its error."""
+    """A plain refusal: the CLI prints it as its error, a page gets it with ``status``."""
+
+    def __init__(self, message: str, status: int = 400, **extra):
+        super().__init__(message)
+        self.status, self.extra = status, extra
 
 
 # ------------------------------------------------------------------ files
@@ -204,8 +288,14 @@ def page_token() -> str:
     return _secret("page-token").hex()
 
 
+def _path(name: str):
+    """A file in the remote folder, without making the folder: reading must change nothing on
+    disk, so a dashboard that never ran with --remote leaves no trace."""
+    return state.home() / "remote" / name
+
+
 def _read(name: str, default):
-    p = folder() / name
+    p = _path(name)
     try:
         return json.loads(p.read_text())
     except FileNotFoundError:
@@ -214,15 +304,61 @@ def _read(name: str, default):
         return None
 
 
-# ------------------------------------------------------------------ settings
+@contextmanager
+def _file_lock(name: str) -> Iterator[None]:
+    """One writer at a time, in this process and across processes (the dashboard and the CLI)."""
+    with _lock:
+        if fcntl is None:
+            yield
+            return
+        fd = os.open(str(folder() / name), os.O_WRONLY | os.O_CREAT, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            yield
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+            os.close(fd)
+
+
+def _iso(ts: float) -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(ts))
+
+
+def _label(nonce: Optional[str]) -> str:
+    """A short name for a session in the journal. Not the cookie, and nothing that rebuilds it."""
+    return hashlib.sha256(nonce.encode()).hexdigest()[:8] if nonce else "local"
+
+
+def _note(event: str, source: str = "remote", **fields) -> None:
+    """One journal line about the link. Never the code, a cookie, the passphrase or the link."""
+    try:
+        state.journal(f"remote_{event}", source=source, **fields)
+    except OSError:
+        pass
+
+
+# ------------------------------------------------------------------ levels
+
+def _lvl(access: str, keys: bool) -> str:
+    return "keys" if access == "full" and keys else access
+
+
+def _split(lvl: str) -> Tuple[str, bool]:
+    return ("full", True) if lvl == "keys" else (lvl, False)
+
+
+def _lowest(*lvls: str) -> str:
+    return min(lvls, key=lambda x: RANK[x])
+
 
 def settings(cfg: Optional[Dict] = None) -> Dict:
-    """The rights in force now. Anything unexpected in the file reads as the strictest."""
+    """What config.yaml says. Anything unexpected in the file reads as the strictest. This is only
+    half of the ceiling: see ``ceiling``."""
     cfg = cfg if cfg is not None else state.load_config()
     r = cfg.get("remote")
     if not isinstance(r, dict):   # `remote: read`, or an emptied block: never read it as the default
         r = {"access": "read"}
-    access = r.get("access", "view")
+    access = r.get("access", "read")
     access = access if access in ACCESS_LEVELS else "read"
     keys = access == "full" and r.get("allow_keys") is True
     try:
@@ -241,42 +377,99 @@ def says(s: Dict) -> str:
     return SAYS[level(s)]
 
 
-CONFIRM_FULL = ("Full control lets anyone with the link and a current code do everything this "
-                "dashboard can do: place and approve orders, send strategies to real money, change "
-                "limits and resume trading. Even view lets them press Stop all trading, which closes "
-                "every open position at once. Confirm with the user in the chat, then re-run with --confirm-full.")
-CONFIRM_VIEW = ("View lets anyone with the link and a current code press Stop all trading, which closes every "
-                "open position at once. Confirm with the user in the chat, then re-run with --confirm-stop.")
-CONFIRM_KEYS = ("Keys over the link lets anyone with the link and a current code type exchange keys "
-                "into the page. The keys pass through the tunnel company's servers on the way, and "
-                "are stored on this computer. Confirm with the user in the chat, then re-run with --confirm-keys.")
+# ------------------------------------------------------------------ what was approved
+
+APPROVED = "approved.json"
 
 
-def set_rights(access: Optional[str] = None, allow_keys: Optional[bool] = None,
-               confirm_full: bool = False, confirm_keys: bool = False,
-               confirm_stop: bool = False) -> Dict:
-    """Change what a remote session may do. Loosening needs its confirm flag; tightening never
-    does. Going back to view also switches keys off, so a later switch to full never brings
-    keys back on by itself."""
-    cur = settings()
-    if access is not None and access not in ACCESS_LEVELS:
-        raise RemoteError(f"access must be one of {', '.join(ACCESS_LEVELS)}")
-    new_access = access or cur["access"]
-    new_keys = cur["allow_keys"] if allow_keys is None else bool(allow_keys)
-    if new_access == "view" and cur["access"] == "read" and not confirm_stop:
-        raise RemoteError(CONFIRM_VIEW)
-    if new_access != "full":
-        if allow_keys:
-            raise RemoteError("Keys over the link need full control first. Ask the user about "
-                              "full control, then set --access full --confirm-full with --keys on.")
-        new_keys = False
-    if new_access == "full" and cur["access"] != "full" and not confirm_full:
-        raise RemoteError(CONFIRM_FULL)
-    if new_keys and not cur["allow_keys"] and not confirm_keys:
-        raise RemoteError(CONFIRM_KEYS)
-    # both in one write, so no reader ever sees a new level with the old answer about keys
-    state.set_config_paths({"remote.access": new_access, "remote.allow_keys": new_keys})
-    return settings()
+def _approval() -> Dict:
+    """What a dashboard page last approved, with the unlock generation. A missing or unreadable
+    file means read, and no unlock is valid against it."""
+    d = _read(APPROVED, None)
+    if (isinstance(d, dict) and d.get("level") in LEVELS and isinstance(d.get("gen"), str)
+            and re.fullmatch(r"[0-9a-f]{16,64}", d["gen"])):
+        at = d.get("at") if isinstance(d.get("at"), (int, float)) else None
+        return {"level": d["level"], "at": at, "gen": d["gen"]}
+    return {"level": "read", "at": None, "gen": None}
+
+
+def _write_approval(lvl: str, gen: Optional[str] = None) -> str:
+    gen = gen or pysecrets.token_hex(16)
+    _write_private(folder() / APPROVED, json.dumps({"level": lvl, "at": int(time.time()), "gen": gen}))
+    return gen
+
+
+def _rights(cfg: Optional[Dict] = None) -> Tuple[Dict, Optional[str]]:
+    s = settings(cfg)
+    conf = level(s)
+    appr = _approval()
+    eff = _lowest(conf, appr["level"])
+    a, k = _split(eff)
+    out = {"access": a, "allow_keys": k, "level": eff, "says": SAYS[eff],
+           "config_level": conf, "approved_level": appr["level"],
+           "approved_at": _iso(appr["at"]) if appr["at"] else None,
+           "above_approved": RANK[conf] > RANK[appr["level"]]}
+    if out["above_approved"]:
+        out["note"] = ABOVE_APPROVED.format(cfg=WORDS[conf], ok=WORDS[appr["level"]])
+    return out, appr["gen"]
+
+
+def ceiling(cfg: Optional[Dict] = None) -> Dict:
+    """The most the link may do now: the lower of config.yaml and what a page approved, worked
+    out again on every call so a hand edit of config.yaml can never raise it."""
+    return _rights(cfg)[0]
+
+
+# ------------------------------------------------------------------ unlocked sessions
+#
+# Kept in this process only, never in a file: a file can be edited, this cannot. Each unlock
+# holds the approval generation it was made under; lowering writes a new one, so every unlock
+# ends at once, also in a process that did not do the lowering.
+
+_unlocked: Dict[str, str] = {}
+_unlock_lock = threading.Lock()
+
+
+def _unlock(nonce: Optional[str]) -> None:
+    gen = _approval()["gen"]
+    if nonce and gen:
+        with _unlock_lock:
+            _unlocked[nonce] = gen
+    _counts_changed()
+
+
+def _forget_unlock(nonce: Optional[str] = None) -> None:
+    with _unlock_lock:
+        if nonce is None:
+            _unlocked.clear()
+        else:
+            _unlocked.pop(nonce, None)
+    _counts_changed()
+
+
+def unlocked_sessions() -> int:
+    gen, now = _approval()["gen"], time.time()
+    live = _sessions()
+    with _unlock_lock:
+        return len([n for n, g in _unlocked.items() if gen and g == gen and live.get(n, 0) > now])
+
+
+def _counts_changed() -> None:
+    update_status(unlocked_sessions=unlocked_sessions(), unlocked_gen=_approval()["gen"])
+
+
+def session_rights(nonce: Optional[str], cfg: Optional[Dict] = None) -> Dict:
+    """What one remote session may do now: the ceiling if it was unlocked with the passphrase
+    under the approval in force, else at most view."""
+    c, gen = _rights(cfg)
+    with _unlock_lock:
+        unlocked = bool(nonce) and gen is not None and _unlocked.get(nonce) == gen
+    lvl = c["level"] if unlocked else _lowest(c["level"], "view")
+    a, k = _split(lvl)
+    return {"access": a, "allow_keys": k, "level": lvl, "says": SAYS[lvl], "unlocked": unlocked,
+            "can_unlock": RANK[c["level"]] > RANK["view"] and not unlocked,
+            "ceiling": {kk: c[kk] for kk in ("access", "allow_keys", "level", "says")},
+            **({"note": c["note"]} if c.get("note") else {})}
 
 
 # ------------------------------------------------------------------ the code
@@ -285,7 +478,7 @@ def code_for(window: int, secret: Optional[bytes] = None) -> str:
     secret = secret if secret is not None else _secret("code-secret")
     mac = hmac.new(secret, struct.pack(">Q", window), hashlib.sha256).digest()
     off = mac[-1] & 0x0F
-    n = struct.unpack(">I", mac[off:off + 4])[0] & 0x7FFFFFFF
+    n = struct.unpack(">Q", mac[off:off + 8])[0] & 0x7FFFFFFFFFFFFFFF   # 63 bits: no bias worth naming
     return str(n % 10 ** DIGITS).zfill(DIGITS)
 
 
@@ -302,10 +495,6 @@ def check_code(entered: str, now: Optional[float] = None) -> bool:
     return ok and len(clean) == DIGITS
 
 
-def _iso(ts: float) -> str:
-    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(ts))
-
-
 def code_info(now: Optional[float] = None) -> Dict:
     now = time.time() if now is None else now
     w = int(now // WINDOW_SECONDS)
@@ -315,53 +504,128 @@ def code_info(now: Optional[float] = None) -> Dict:
             "works_until": _iso(changes + WINDOW_SECONDS)}
 
 
-# ------------------------------------------------------------------ wrong-code lockout
+# ------------------------------------------------------------------ tries: growing waits
 
-def lock_state(now: Optional[float] = None) -> Dict:
-    """Wrong codes so far and any pause. One count for every visitor: a tunnel can give one
-    visitor a new address on each request. A file that cannot be read reads as locked."""
+def _pool_wait(p: Dict, now: float, free: int, base: float, cap: float, forget: float) -> float:
+    """Seconds before the next try from this pool may be checked. Never forever."""
+    n = p.get("n", 0) if isinstance(p.get("n"), int) else 0
+    last = p.get("last", 0) if isinstance(p.get("last"), (int, float)) else 0
+    if now - last > forget or n < free:
+        return 0.0
+    return max(0.0, last + min(cap, base * 2 ** min(n - free, 30)) - now)   # 2**30: past any cap, no overflow
+
+
+def _pool_fail(p: Dict, now: float, forget: float) -> Dict:
+    n = p.get("n", 0) if isinstance(p.get("n"), int) else 0
+    last = p.get("last", 0) if isinstance(p.get("last"), (int, float)) else 0
+    if now - last > forget:
+        n = 0
+    return {**p, "n": n + 1, "last": now}
+
+
+CODE_TRIES = "code-tries.json"
+KNOWN = "known.json"
+
+
+def _code_wait(p: Dict, now: float) -> float:
+    return _pool_wait(p, now, CODE_FREE_TRIES, CODE_BASE_WAIT, CODE_MAX_WAIT, CODE_FORGET_SECONDS)
+
+
+def _new_pool() -> Dict:
+    d = _read(CODE_TRIES, {})
+    if not isinstance(d, dict) or not isinstance(d.get("new", {}), dict):
+        # unreadable: read as one long wait from now, never as no limit, and never forever
+        p = {"n": CODE_FREE_TRIES + 5, "last": time.time()}
+        with _lock:
+            _write_private(folder() / CODE_TRIES, json.dumps({"new": p}))
+        return p
+    return d.get("new", {})
+
+
+def _known_all() -> Dict[str, Dict]:
+    d = _read(KNOWN, {})
+    if not isinstance(d, dict):
+        return {}   # unreadable: no browser is known, so all of them share the strangers' pool
+    now = time.time()
+    return {k: v for k, v in d.items() if isinstance(v, dict) and isinstance(v.get("at"), (int, float))
+            and now - v["at"] < KNOWN_SECONDS}
+
+
+def _known_sign(kid: str) -> str:
+    return hmac.new(_secret("known-key"), f"k1.{kid}".encode(), hashlib.sha256).hexdigest()
+
+
+_KNOWN_RE = re.compile(r"k1\.([A-Za-z0-9_-]{16,64})\.([0-9a-f]{64})")
+
+
+def known_browser(values: List[str]) -> Optional[str]:
+    """The id of a browser that signed in here before, from its signed cookie, else None. Being
+    known grants nothing but a pool of code tries of its own."""
+    known = _known_all()
+    for v in values[:4]:
+        m = _KNOWN_RE.fullmatch(v or "")
+        if m and hmac.compare_digest(m.group(2), _known_sign(m.group(1))) and m.group(1) in known:
+            return m.group(1)
+    return None
+
+
+def _remember_browser(now: float) -> str:
+    kid = pysecrets.token_urlsafe(18)
+    known = _known_all()
+    known[kid] = {"at": int(now)}
+    if len(known) > MAX_KNOWN:
+        known = dict(sorted(known.items(), key=lambda kv: kv[1]["at"])[-MAX_KNOWN:])
+    _write_private(folder() / KNOWN, json.dumps(known))
+    return f"k1.{kid}.{_known_sign(kid)}"
+
+
+def code_wait(kid: Optional[str], now: Optional[float] = None) -> float:
     now = time.time() if now is None else now
-    d = _read("lockout.json", {"fails": [], "locked_until": 0})
-    if not isinstance(d, dict) or not isinstance(d.get("fails"), list):
-        d = {"fails": [], "locked_until": now + LOCK_SECONDS}
-        _write_private(folder() / "lockout.json", json.dumps(d))
-    fails = [f for f in d["fails"] if isinstance(f, (int, float)) and now - f < FAIL_WINDOW]
-    until = d.get("locked_until") if isinstance(d.get("locked_until"), (int, float)) else now + LOCK_SECONDS
-    return {"fails": fails, "locked_until": until if until > now else 0}
+    if kid:
+        return _code_wait(_known_all().get(kid, {}), now)
+    return _code_wait(_new_pool(), now)
 
 
-def record_fail(now: Optional[float] = None) -> Dict:
+def code_failed(kid: Optional[str], now: Optional[float] = None) -> float:
+    """Count a wrong code against its pool, journal it at most once per CODE_LOG_EVERY per pool,
+    and return the wait before that pool's next try."""
     now = time.time() if now is None else now
     with _lock:
-        s = lock_state(now)
-        fails = s["fails"] + [now]
-        until = s["locked_until"]
-        if len(fails) >= MAX_FAILS:
-            until, fails = now + LOCK_SECONDS, []
-        _write_private(folder() / "lockout.json", json.dumps({"fails": fails, "locked_until": until}))
-        return {"tries_left": MAX_FAILS - len(fails) if not until else 0, "locked_until": until}
+        if kid:
+            known = _known_all()
+            p = _pool_fail(known.get(kid, {"at": int(now)}), now, CODE_FORGET_SECONDS)
+        else:
+            p = _pool_fail(_new_pool(), now, CODE_FORGET_SECONDS)
+        p["since"] = p.get("since", 0) + 1 if isinstance(p.get("since", 0), int) else 1
+        who = "known" if kid else "new"
+        if now - (p.get("logged") or 0) >= CODE_LOG_EVERY:
+            _note("wrong_code", browser=who, tries=p["since"])
+            p["logged"], p["since"] = now, 0
+        wait = _code_wait(p, now)
+        if p["n"] == CODE_FREE_TRIES:   # the moment this pool starts to wait: once, not per try
+            _note("code_slowdown", browser=who, wait_seconds=int(round(wait)))
+        if kid:
+            known[kid] = p
+            _write_private(folder() / KNOWN, json.dumps(known))
+        else:
+            _write_private(folder() / CODE_TRIES, json.dumps({"new": p}))
+        return wait
 
 
-def clear_fails() -> None:
-    with _lock:
-        _write_private(folder() / "lockout.json", json.dumps({"fails": [], "locked_until": 0}))
+def _code_ok(kid: Optional[str]) -> None:
+    """A right code resets a known browser's own pool. The strangers' pool only forgets with time."""
+    if kid:
+        with _lock:
+            known = _known_all()
+            if kid in known:
+                known[kid] = {"at": known[kid]["at"]}
+                _write_private(folder() / KNOWN, json.dumps(known))
 
 
 # ------------------------------------------------------------------ sessions
 
-@contextmanager
-def _sessions_lock() -> Iterator[None]:
-    with _lock:
-        if fcntl is None:
-            yield
-            return
-        fd = os.open(str(folder() / "sessions.lock"), os.O_WRONLY | os.O_CREAT, 0o600)
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX)
-            yield
-        finally:
-            fcntl.flock(fd, fcntl.LOCK_UN)
-            os.close(fd)
+def _sessions_lock():
+    return _file_lock("sessions.lock")
 
 
 def _sessions() -> Dict[str, int]:
@@ -422,9 +686,10 @@ def end_session(nonce: str) -> None:
         live = _sessions()
         live.pop(nonce, None)
         _write_private(folder() / "sessions.json", json.dumps(live))
+    _forget_unlock(nonce)
 
 
-def end_all_sessions() -> int:
+def end_all_sessions(source: Optional[str] = None) -> int:
     """Sign out every browser. The signing key is replaced too, so every cookie made before
     this is dead even if a racing write brings an old list of sessions back. So is the secret
     behind the codes: a code handed out before this cannot sign anyone back in."""
@@ -433,12 +698,293 @@ def end_all_sessions() -> int:
         _write_private(folder() / "cookie-key", pysecrets.token_bytes(32).hex())
         _write_private(folder() / "code-secret", pysecrets.token_bytes(32).hex())
         _write_private(folder() / "sessions.json", "{}")
+    _forget_unlock()
+    if source:
+        _note("sessions_ended", source=source, count=n)
     return n
 
 
 def open_sessions() -> int:
     now = time.time()
     return len([v for v in _sessions().values() if v > now])
+
+
+# ------------------------------------------------------------------ the passphrase
+
+PASSPHRASE = "passphrase.json"
+PASS_TRIES = "passphrase-tries.json"
+_pass_slots = threading.BoundedSemaphore(PASS_CHECKS_AT_ONCE)
+_pass_lock = threading.Lock()
+
+BUSY_PASS = "The passphrase check is busy. Try again in a moment."
+WRONG_PASS = "That passphrase is not right."
+NO_PASS = "No passphrase is set yet. Set one on this page first."
+PASS_SHAPE = f"A passphrase has {PASS_MIN} to {PASS_MAX} characters."
+PASS_DIFFER = "The two passphrases you typed are not the same."
+PASS_OLD = "To change the passphrase, enter the one in use now."
+
+
+def _pass_record() -> Optional[Dict]:
+    """The stored hash, None when none is set. A file that cannot be read counts as set, and
+    matches nothing: clear it with ``remote --clear-passphrase``."""
+    d = _read(PASSPHRASE, None)
+    if d is None and not _path(PASSPHRASE).exists():
+        return None
+    if not isinstance(d, dict):
+        return {"broken": True}
+    if "hash" not in d:
+        return None if "cleared_at" in d else {"broken": True}
+    ok = (isinstance(d.get("salt"), str) and isinstance(d.get("hash"), str)
+          and isinstance(d.get("rounds"), int) and 1000 <= d["rounds"] <= 10_000_000)
+    return d if ok else {"broken": True, **{k: d[k] for k in ("set_at",) if k in d}}
+
+
+def passphrase_info() -> Dict:
+    """Whether a passphrase is set and when: times only, never anything about the passphrase."""
+    d = _read(PASSPHRASE, None)
+    d = d if isinstance(d, dict) else {}
+    rec = _pass_record()
+    at = d.get("set_at") if isinstance(d.get("set_at"), (int, float)) else None
+    cl = d.get("cleared_at") if isinstance(d.get("cleared_at"), (int, float)) else None
+    return {"set": rec is not None, "set_at": _iso(at) if (rec and at) else None,
+            "cleared_at": _iso(cl) if cl else None,
+            **({"unreadable": True} if rec and rec.get("broken") else {})}
+
+
+def _clean_pass(value) -> str:
+    if not isinstance(value, str):
+        raise RemoteError(PASS_SHAPE)
+    value = unicodedata.normalize("NFC", value)
+    if not PASS_MIN <= len(value) <= PASS_MAX:
+        raise RemoteError(PASS_SHAPE)
+    return value
+
+
+def _derive(value: str, salt: bytes, rounds: int) -> bytes:
+    return hashlib.pbkdf2_hmac("sha256", value.encode("utf-8"), salt, rounds)
+
+
+def _pass_key(nonce: Optional[str]) -> str:
+    return "s:" + _label(nonce) if nonce else "local"
+
+
+def _pass_tries() -> Dict:
+    d = _read(PASS_TRIES, {})
+    if not isinstance(d, dict):
+        # unreadable: one wait from now for everyone, never no limit and never forever
+        d = {"all": {"n": ALL_FREE_TRIES + 3, "last": time.time()}, "by": {}}
+        _write_private(folder() / PASS_TRIES, json.dumps(d))
+    by = d.get("by") if isinstance(d.get("by"), dict) else {}
+    return {"all": d.get("all") if isinstance(d.get("all"), dict) else {},
+            "by": {k: v for k, v in by.items() if isinstance(k, str) and isinstance(v, dict)}}
+
+
+def pass_wait(nonce: Optional[str], now: Optional[float] = None) -> float:
+    now = time.time() if now is None else now
+    t = _pass_tries()
+    mine = t["by"].get(_pass_key(nonce), {})
+    return max(_pool_wait(mine if isinstance(mine, dict) else {}, now, PASS_FREE_TRIES, PASS_BASE_WAIT,
+                          PASS_MAX_WAIT, PASS_FORGET),
+               _pool_wait(t["all"], now, ALL_FREE_TRIES, ALL_BASE_WAIT, ALL_MAX_WAIT, ALL_FORGET))
+
+
+def _check_pass(value, nonce: Optional[str], source: str) -> None:
+    """Raise unless ``value`` is the passphrase. Each try is counted BEFORE the slow hash, so
+    tries at the same moment cannot slip past the count; a right one takes its own count back."""
+    rec = _pass_record()
+    if rec is None:
+        raise RemoteError(NO_PASS, 409)
+    key = _pass_key(nonce)
+    with _pass_lock:
+        now = time.time()
+        wait = pass_wait(nonce, now)
+        if wait > 0:
+            secs = int(wait + 0.999)
+            raise RemoteError(f"Too many wrong passphrases. Try again in {secs} seconds.", 429,
+                              wait_seconds=secs)
+        t = _pass_tries()
+        t["all"] = _pool_fail(t["all"], now, ALL_FORGET)
+        t["by"][key] = _pool_fail(t["by"].get(key) or {}, now, PASS_FORGET)
+        if len(t["by"]) > 64:
+            t["by"] = dict(sorted(t["by"].items(), key=lambda kv: kv[1].get("last", 0))[-64:])
+        _write_private(folder() / PASS_TRIES, json.dumps(t))
+    ok = False
+    if not rec.get("broken"):
+        if not _pass_slots.acquire(timeout=3):
+            _give_back(key, reset=False)   # never checked: it was not a try
+            raise RemoteError(BUSY_PASS, 503)
+        try:
+            try:
+                value = _clean_pass(value)
+                want = bytes.fromhex(rec["hash"])
+                got = _derive(value, bytes.fromhex(rec["salt"]), rec["rounds"])
+                ok = hmac.compare_digest(got, want)
+            except (RemoteError, ValueError):
+                ok = False
+        finally:
+            _pass_slots.release()
+    if ok:
+        _give_back(key, reset=True)
+        return
+    n = (_pass_tries()["by"].get(key) or {}).get("n", 0)
+    _note("wrong_passphrase", source=source, session=_label(nonce), tries=n)
+    if n == PASS_FREE_TRIES:
+        _note("passphrase_slowdown", source=source, session=_label(nonce))
+    raise RemoteError(WRONG_PASS, 403)
+
+
+def _give_back(key: str, reset: bool) -> None:
+    """Take back the one try counted before the hash: a right passphrase, or one never checked.
+    A right one also clears its own session's count; tries by others stay counted."""
+    with _pass_lock:
+        t = _pass_tries()
+        a = t["all"]
+        if isinstance(a.get("n"), int) and a["n"] > 0:
+            a["n"] -= 1
+        mine = t["by"].get(key) or {}
+        if reset:
+            t["by"][key] = {}
+        elif isinstance(mine.get("n"), int) and mine["n"] > 0:
+            mine["n"] -= 1
+        _write_private(folder() / PASS_TRIES, json.dumps(t))
+
+
+def _store_pass(value: str) -> None:
+    salt = pysecrets.token_bytes(16)
+    rec = {"v": 1, "kdf": "pbkdf2-sha256", "rounds": PBKDF2_ROUNDS, "salt": salt.hex(),
+           "hash": _derive(value, salt, PBKDF2_ROUNDS).hex(), "set_at": int(time.time())}
+    old = _read(PASSPHRASE, None)
+    if isinstance(old, dict) and isinstance(old.get("cleared_at"), (int, float)):
+        rec["cleared_at"] = old["cleared_at"]
+    _write_private(folder() / PASSPHRASE, json.dumps(rec))
+
+
+def clear_passphrase(source: str) -> Dict:
+    """For a forgotten passphrase, from the command line: the passphrase is removed, the ceiling
+    drops to read with keys off, every session ends, and the journal says so."""
+    with _file_lock("rights.lock"):
+        had = _pass_record() is not None
+        _write_private(folder() / PASSPHRASE, json.dumps({"cleared_at": int(time.time())}))
+        _write_private(folder() / PASS_TRIES, "{}")
+        _write_approval("read")
+        state.set_config_paths({"remote.access": "read", "remote.allow_keys": False})
+    ended = end_all_sessions()
+    _note("passphrase_cleared", source=source, had_one=had, ended_sessions=ended)
+    return {"cleared": had, "ended_sessions": ended, **ceiling()}
+
+
+# ------------------------------------------------------------------ raising and lowering
+
+def _target(body: Dict) -> str:
+    lvl = body.get("level") if isinstance(body, dict) else None
+    if lvl not in LEVELS:
+        raise RemoteError(f"level must be one of {', '.join(LEVELS)}")
+    return lvl
+
+
+def _info(nonce: Optional[str], local: bool) -> Dict:
+    return link_info() if local else session_info(nonce)
+
+
+HIGHER_ON_PAGE = "That is higher than what is in force now: raise it with your passphrase instead."
+
+
+def lower(lvl: str, source: str, refusal: str = RAISE_ON_PAGE) -> Dict:
+    """Lower the ceiling to ``lvl``. Always allowed; never raises. The approval goes down with
+    it, so editing config.yaml back up later does not bring the old level back, and every
+    unlocked session is locked again at once."""
+    with _file_lock("rights.lock"):
+        c = ceiling()
+        if RANK[lvl] > RANK[c["level"]]:
+            raise RemoteError(refusal)
+        appr = _approval()["level"]
+        _write_approval(_lowest(appr, lvl))          # first: a crash here leaves the lower one in force
+        a, k = _split(lvl)
+        state.set_config_paths({"remote.access": a, "remote.allow_keys": k})
+    _forget_unlock()
+    if lvl != c["level"] or appr != _lowest(appr, lvl):
+        _note("lowered", source=source, **{"from": c["level"], "to": lvl})
+    return ceiling()
+
+
+def api_lower(body: Dict, nonce: Optional[str] = None, source: str = "dashboard", local: bool = True) -> Dict:
+    lower(_target(body), source, HIGHER_ON_PAGE)
+    return {"ok": True, **_info(nonce, local)}
+
+
+def api_raise(body: Dict, nonce: Optional[str] = None, source: str = "dashboard", local: bool = True) -> Dict:
+    """Raise the ceiling with the passphrase. Raising from a remote session unlocks that session."""
+    lvl = _target(body)
+    c = ceiling()
+    if RANK[lvl] < RANK[c["level"]]:
+        raise RemoteError("That is lower than what is in force now: lower it instead, which needs no passphrase.")
+    _check_pass(body.get("passphrase"), nonce, source)
+    with _file_lock("rights.lock"):
+        a, k = _split(lvl)
+        state.set_config_paths({"remote.access": a, "remote.allow_keys": k})   # first: alone it raises nothing
+        _write_approval(lvl, _approval()["gen"])
+    if nonce:
+        _unlock(nonce)
+    _note("raised", source=source, session=_label(nonce), **{"from": c["level"], "to": lvl})
+    return {"ok": True, **_info(nonce, local)}
+
+
+def api_unlock(body: Dict, nonce: Optional[str] = None, source: str = "remote", local: bool = False) -> Dict:
+    if local or not nonce:
+        raise RemoteError("There is nothing to unlock on this computer's own page: it can already do everything.")
+    _check_pass(body.get("passphrase") if isinstance(body, dict) else None, nonce, source)
+    _unlock(nonce)
+    _note("unlocked", source=source, session=_label(nonce))
+    return {"ok": True, **_info(nonce, local)}
+
+
+def api_set_passphrase(body: Dict, nonce: Optional[str] = None, source: str = "dashboard",
+                       local: bool = True) -> Dict:
+    """Set the passphrase (typed twice), or change it with the old one. Changing it locks every
+    other unlocked session; the one that changed it is unlocked."""
+    body = body if isinstance(body, dict) else {}
+    new, again = body.get("new"), body.get("again")
+    new = _clean_pass(new)
+    if not isinstance(again, str) or not hmac.compare_digest(
+            new.encode("utf-8"), unicodedata.normalize("NFC", again).encode("utf-8")):
+        raise RemoteError(PASS_DIFFER)
+    had = _pass_record() is not None
+    if had:
+        if not isinstance(body.get("old"), str) or not body.get("old"):
+            raise RemoteError(PASS_OLD)
+        _check_pass(body["old"], nonce, source)
+    with _file_lock("rights.lock"):
+        if not had and _pass_record() is not None:
+            raise RemoteError("A passphrase was set a moment ago. Reload the page.", 409)
+        _store_pass(new)
+        if had:
+            _write_approval(_approval()["level"])   # a new generation: other unlocks end
+    _forget_unlock()
+    if nonce:
+        _unlock(nonce)
+    _note("passphrase_changed" if had else "passphrase_set", source=source, session=_label(nonce))
+    return {"ok": True, **_info(nonce, local)}
+
+
+def api_end_sessions(body: Dict, nonce: Optional[str] = None, source: str = "dashboard",
+                     local: bool = True) -> Dict:
+    n = end_all_sessions(source)
+    return {"ok": True, "ended_sessions": n, **_info(nonce, local)}
+
+
+def lower_from_cli(access: Optional[str], keys: Optional[bool], source: str) -> Dict:
+    """``remote --access`` / ``--keys`` on the command line: lowering only."""
+    if access is not None and access not in ACCESS_LEVELS:
+        raise RemoteError(f"access must be one of {', '.join(ACCESS_LEVELS)}")
+    c = ceiling()
+    if keys is True and not c["allow_keys"]:
+        raise RemoteError(RAISE_ON_PAGE)
+    a = access or c["access"]
+    k = c["allow_keys"] if keys is None else bool(keys)
+    want = _lvl(a, k and a == "full")
+    if RANK[want] > RANK[c["level"]]:
+        raise RemoteError(RAISE_ON_PAGE)
+    return lower(want, source)
 
 
 # ------------------------------------------------------------------ status (no secrets)
@@ -496,11 +1042,27 @@ def _listener_answers(listener) -> Optional[bool]:
         c.close()
 
 
+def _rights_view() -> Dict:
+    """The ceiling and its two halves, the passphrase times and the code-entry wait: what both the
+    command line and the local page show. Never the code, a cookie or the passphrase."""
+    c = ceiling()
+    out = {"access": c["access"], "allow_keys": c["allow_keys"], "level": c["level"], "says": c["says"],
+           "new_sign_in_gets": SAYS[_lowest(c["level"], "view")],
+           "config": dict(zip(("access", "allow_keys"), _split(c["config_level"]))),
+           "approved": {"level": c["approved_level"], "at": c["approved_at"]},
+           "above_approved": c["above_approved"],
+           "open_sessions": open_sessions(),
+           "passphrase": passphrase_info(),
+           "new_browsers_wait_seconds": int(code_wait(None) + 0.999)}
+    if c.get("note"):
+        out["rights_note"] = c["note"]
+    return out
+
+
 def status() -> Dict:
     """Whether remote access is running now, its link and its rights. Never the code."""
-    s = settings()
     d = _read("status.json", {}) or {}
-    running = False
+    running, answered = False, None
     pid = d.get("pid")
     if isinstance(pid, int) and pid > 0:
         try:
@@ -512,13 +1074,12 @@ def status() -> Dict:
     ours = d.get("tunnel") == "cloudflared"
     tunnel_running = (d.get("tunnel_running") is True) if (running and ours) else None
     link = d.get("link") if running and tunnel_running is not False else None
-    lk = lock_state()
     out = {"running": running, "link": link,
            "listener": d.get("listener") if running else None,
-           "tunnel_running": tunnel_running,
-           "access": s["access"], "allow_keys": s["allow_keys"], "says": says(s),
-           "open_sessions": open_sessions(),
-           "code_entry_paused_until": _iso(lk["locked_until"]) if lk["locked_until"] else None}
+           "tunnel_running": tunnel_running, **_rights_view()}
+    # unlocked sessions live in the dashboard's memory; its count holds only under the same approval
+    n = d.get("unlocked_sessions") if running and d.get("unlocked_gen") == _approval()["gen"] else 0
+    out["unlocked_sessions"] = min(n if isinstance(n, int) else 0, out["open_sessions"])
     if tunnel_running is False:
         out["note"] = TUNNEL_DIED
     elif running and answered is None:
@@ -526,28 +1087,50 @@ def status() -> Dict:
     return out
 
 
+_RUNNER: List["Runner"] = []   # the remote link this process runs, if any
+
+
+def link_info() -> Dict:
+    """For this computer's own page (its banner): is the link on, what may it do, who is signed in."""
+    r = _RUNNER[0] if _RUNNER else None
+    tunnel = (r.tunnel.proc is not None and r.tunnel.proc.poll() is None) if (r and r.tunnel) else None
+    return {"on": r is not None, "link": (r.link if r else None) if tunnel is not False else None,
+            "tunnel_running": tunnel if (r and r.tunnel) else None,
+            **_rights_view(), "unlocked_sessions": unlocked_sessions(), "risk": RISK}
+
+
+def session_info(nonce: Optional[str]) -> Dict:
+    """For the remote page: what this session may do now, and what the link allows."""
+    return {**session_rights(nonce), "passphrase": passphrase_info(), "risk": RISK, "poll_seconds": 4}
+
+
 # ------------------------------------------------------------------ rights check
 
-def post_allowed(path: str, body: Dict, s: Dict) -> Tuple[bool, str]:
+def post_allowed(path: str, body: Dict, s: Dict, ceiling_level: Optional[str] = None) -> Tuple[bool, str]:
+    """``s`` is what the session may do now; ``ceiling_level`` what the link allows, so a refusal
+    can say whether the passphrase would help."""
     right = POST_RIGHTS.get(path)
     lvl = level(s)
+    locked = ceiling_level is not None and RANK[ceiling_level] > RANK[lvl]
     if path == "/api/connections/add" and isinstance(body, dict) and \
             str(body.get("kind") or "").strip().lower() in CODE_KINDS:
         return False, REFUSED_CODE
     if right is None or right == "never":
         return False, REFUSED_UNKNOWN
+    if right in ("session", "passphrase"):
+        return True, ""
     if lvl == "read":
         return False, REFUSED_READ
     if right == "stop":
         if lvl != "view" or (isinstance(body, dict) and body.get("on") is True):
             return True, ""
-        return False, REFUSED_RESUME
+        return False, REFUSED_LOCKED_RESUME if locked else REFUSED_RESUME
     if lvl == "view":
-        return False, REFUSED_VIEW
+        return False, REFUSED_LOCKED if locked else REFUSED_VIEW
     if right == "full":
         return True, ""
     if right == "keys":
-        return (True, "") if lvl == "keys" else (False, REFUSED_KEYS)
+        return (True, "") if lvl == "keys" else (False, REFUSED_LOCKED if locked else REFUSED_KEYS)
     return False, REFUSED_UNKNOWN
 
 
@@ -605,8 +1188,22 @@ def hide_in(obj, values: List[str]):
 
 # ------------------------------------------------------------------ the code page
 
+def _pass_line() -> str:
+    """When the passphrase was set, on the code page too: a user who never set one can see that
+    somebody did. Only the time, never anything about the passphrase itself."""
+    p = passphrase_info()
+    if p["set"] and p["set_at"]:
+        when = p["set_at"].replace("T", " ").replace("Z", " UTC")
+        return (f"A passphrase for full control was set on {when}. If you did not set it, ask your agent "
+                f"to run <code>opentradingagents remote --clear-passphrase</code>.")
+    if p["set"]:
+        return "A passphrase for full control is set."
+    return "No passphrase for full control is set yet. You set one on the dashboard page once you are in."
+
+
 def login_page(message: str = "", tone: str = "") -> bytes:
     note = f'<p class="msg {tone}" role="alert">{html.escape(message)}</p>' if message else ""
+    pass_line = _pass_line()
     return f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -631,19 +1228,22 @@ background:#5b8cff;color:#fff;cursor:pointer}}
 .msg.bad{{background:#2a1517;color:#ffb4b4}}
 .msg.wait{{background:#2a2312;color:#ffd98a}}
 .foot{{font-size:12.5px;color:#8b8b93;margin:16px 0 0}}
+code{{font:12px ui-monospace,SFMono-Regular,Menlo,monospace}}
 </style></head><body>
 <main class="card">
 <p class="brand">Open Trading Agents</p>
 <h1>Enter your access code</h1>
-<p>This dashboard is private. Ask your agent for the current code. It has 8 digits and changes every 10 minutes.</p>
+<p>This dashboard is private. Ask your agent for the current code. It has 10 digits and changes every 10 minutes.</p>
 {note}
 <form method="post" action="/login" autocomplete="off">
 <label for="code">Access code</label>
-<input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="12"
+<input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="16"
  pattern="[0-9 \\-]*" required autofocus aria-describedby="foot">
 <button type="submit">Open the dashboard</button>
 </form>
-<p class="foot" id="foot">Once you are in, this browser stays signed in for 12 hours.</p>
+<p class="foot" id="foot">Once you are in, this browser stays signed in for 12 hours. A browser that signs in
+can see everything and press Stop all trading; full control also needs your passphrase in that browser.</p>
+<p class="foot">{pass_line}</p>
 </main></body></html>""".encode()
 
 
@@ -664,6 +1264,7 @@ def make_handler(base, live, port: int, public_host: Optional[str]):
     class RemoteHandler(base):
         timeout = TIMEOUT_SECONDS
         remote = True
+        source = "remote"    # every action over the link is journalled as the link's, not the local page's
         _snap = [0.0, None]
         _snap_lock = threading.Lock()
         _keys = KeyValues()
@@ -796,12 +1397,12 @@ def make_handler(base, live, port: int, public_host: Optional[str]):
                 return False
             return (self.headers.get("Sec-Fetch-Site") or "same-origin") in ("same-origin", "none")
 
-        def _cookie_values(self) -> List[str]:
+        def _cookie_values(self, name: str = COOKIE) -> List[str]:
             out = []
             for header in self.headers.get_all("Cookie") or []:
                 for part in header.split(";"):
                     k, _, v = part.strip().partition("=")
-                    if k == COOKIE:
+                    if k == name:
                         out.append(v.strip())
             return out
 
@@ -811,6 +1412,10 @@ def make_handler(base, live, port: int, public_host: Optional[str]):
                 if n:
                     return n
             return None
+
+        def send_response(self, code, message=None):
+            self._status = code   # what each action over the link answered, for the journal
+            super().send_response(code, message)
 
         # ---- responses
         def end_headers(self):
@@ -859,15 +1464,13 @@ def make_handler(base, live, port: int, public_host: Optional[str]):
                        [("Content-Security-Policy", LOGIN_CSP)] + list(extra or []))
 
         def _page_html(self) -> bytes:
-            s = settings()
-            meta = html.escape(json.dumps({"access": s["access"], "allow_keys": s["allow_keys"], "says": says(s)}))
+            r = session_rights(getattr(self, "_nonce", None))
+            meta = html.escape(json.dumps({"access": r["access"], "allow_keys": r["allow_keys"], "says": r["says"]}))
             return super()._page_html().replace(
                 b"</head>", f'<meta name="opentradingagents-remote" content="{meta}">\n</head>'.encode(), 1)
 
         def _remote_info(self) -> Dict:
-            s = settings()
-            return {"access": s["access"], "allow_keys": s["allow_keys"], "says": says(s),
-                    "poll_seconds": 4}
+            return session_info(getattr(self, "_nonce", None))
 
         # ---- GET
         def do_GET(self):
@@ -879,6 +1482,7 @@ def make_handler(base, live, port: int, public_host: Optional[str]):
             u = urllib.parse.urlparse(self.path)
             path = u.path
             nonce = self._session()
+            self._nonce = nonce
             if not self._gate(nonce):
                 return
             if nonce is None:
@@ -902,7 +1506,9 @@ def make_handler(base, live, port: int, public_host: Optional[str]):
                 cls = type(self)
                 with cls._snap_lock:
                     if cls._snap[1] is None or time.time() - cls._snap[0] > POLL_SNAPSHOT_SECONDS:
-                        cls._snap[:] = [time.time(), self.live.snapshot()]
+                        snap = self.live.snapshot()
+                        snap.pop("remote_link", None)   # the local page's banner: not for the link
+                        cls._snap[:] = [time.time(), snap]
                     snap = cls._snap[1]
                 return self._json(200, {**snap, "remote": self._remote_info()})
             if path == "/api/connections/setup":
@@ -938,6 +1544,7 @@ def make_handler(base, live, port: int, public_host: Optional[str]):
                 return self._refuse(403, "forbidden")
             path = urllib.parse.urlparse(self.path).path
             nonce = self._session()
+            self._nonce = nonce
             if not self._gate(nonce):
                 return
             if nonce:
@@ -953,6 +1560,7 @@ def make_handler(base, live, port: int, public_host: Optional[str]):
                 if not self._token_ok():
                     return self._refuse(403, "this page is out of date. Reload it and try again")
                 end_session(nonce)
+                _note("signed_out", session=_label(nonce))
                 return self._send(200, b'{"ok": true}', "application/json",
                                   [("Set-Cookie", f"{COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict")])
             if not self._token_ok():
@@ -961,12 +1569,17 @@ def make_handler(base, live, port: int, public_host: Optional[str]):
                 body = json.loads(self._body or b"{}")
             except ValueError:
                 return self._json(400, {"error": "the request was not readable"})
-            ok, why = post_allowed(path, body, settings())
+            r = session_rights(nonce)
+            ok, why = post_allowed(path, body, r, r["ceiling"]["level"])
             if not ok:
                 return self._json(403, {"error": why, "remote_refused": True})
             type(self)._snap[:] = [0.0, None]
+            self._status = 0
             super().do_POST()
             type(self)._snap[:] = [0.0, None]
+            if POST_RIGHTS.get(path) in ACTION_RIGHTS:
+                # Every action over the link, whatever the route writes itself. Never its body.
+                _note("action", route=path, status=self._status, session=_label(nonce))
             if path != "/api/kill":   # view may press Stop as often as it likes: that must not reset the limit
                 with _setup_lock:
                     SETUP_CACHE.clear()   # something changed: the next setup read is fresh
@@ -978,12 +1591,14 @@ def make_handler(base, live, port: int, public_host: Optional[str]):
 
         def _login_locked(self):
             now = time.time()
-            lk = lock_state(now)["locked_until"]
-            if lk:
-                mins = max(1, int((lk - now + 59) // 60))
-                return self._login_page(429, f"Too many wrong codes. Code entry is paused for {mins} more "
-                                             f"minute{'s' if mins != 1 else ''}. Anyone already signed in keeps working.",
-                                        "wait")
+            kid = known_browser(self._cookie_values(KNOWN_COOKIE))
+            wait = code_wait(kid, now)
+            if wait > 0:
+                secs = int(wait + 0.999)
+                who = "this browser" if kid else "browsers that have not signed in here before"
+                return self._login_page(429, f"Too many wrong codes from {who}. Try again in {secs} "
+                                             f"second{'s' if secs != 1 else ''}. Anyone already signed in "
+                                             f"keeps working.", "wait")
             try:
                 form = urllib.parse.parse_qs(self._body.decode("utf-8", "replace"), max_num_fields=4)
             except ValueError:
@@ -991,19 +1606,20 @@ def make_handler(base, live, port: int, public_host: Optional[str]):
             entered = (form.get("code") or [""])[0]
             cookie = sign_in(entered, now)
             if cookie:
-                clear_fails()
+                extra = [("Location", "/"),
+                         ("Set-Cookie", f"{COOKIE}={cookie}; Path=/; Max-Age={SESSION_SECONDS}; "
+                                        f"HttpOnly; Secure; SameSite=Strict")]
+                if kid:
+                    _code_ok(kid)
+                else:
+                    extra.append(("Set-Cookie", f"{KNOWN_COOKIE}={_remember_browser(now)}; Path=/; "
+                                                f"Max-Age={KNOWN_SECONDS}; HttpOnly; Secure; SameSite=Strict"))
+                _note("signed_in", session=_label(cookie.split(".")[2]), browser="known" if kid else "new")
                 self._csp_sent = True
-                return self._send(303, b"", "text/plain", [
-                    ("Location", "/"),
-                    ("Set-Cookie", f"{COOKIE}={cookie}; Path=/; Max-Age={SESSION_SECONDS}; "
-                                   f"HttpOnly; Secure; SameSite=Strict")])
-            r = record_fail(now)
-            if r["locked_until"]:
-                return self._login_page(429, "Too many wrong codes. Code entry is paused for 15 minutes. "
-                                             "Anyone already signed in keeps working.", "wait")
-            left = r["tries_left"]
-            return self._login_page(401, f"That code did not work. {left} more tr{'ies' if left != 1 else 'y'} "
-                                         f"before code entry pauses for 15 minutes.", "bad")
+                return self._send(303, b"", "text/plain", extra)
+            wait = code_failed(kid, now)
+            more = (f" Wait {int(wait + 0.999)} seconds before the next try." if wait > 0 else "")
+            return self._login_page(401, f"That code did not work.{more}", "bad")
 
     RemoteHandler.live = live
     RemoteHandler.token = page_token()
@@ -1087,14 +1703,74 @@ def find_cloudflared(path: Optional[str] = None) -> Optional[str]:
     return None
 
 
+# The tunnel's guard: a tiny process between the dashboard and cloudflared. It holds the read end
+# of a pipe whose write end only the dashboard holds, so when the dashboard ends in any way, kill -9
+# included, the pipe closes and the guard stops cloudflared. If cloudflared ends, the guard ends,
+# and the dashboard sees it. If the guard itself is killed, the dashboard (still running) stops
+# cloudflared by its process ID; on Linux cloudflared also gets SIGTERM from the kernel when its
+# parent dies. On Windows the pipe works the same way; there is no kernel signal.
+GUARD = r"""
+import os, signal, subprocess, sys, threading, time
+kw = {}
+if sys.platform.startswith("linux"):
+    def _with_parent():
+        try:
+            import ctypes
+            ctypes.CDLL(None).prctl(1, signal.SIGTERM)   # PR_SET_PDEATHSIG: end with this guard
+        except Exception:
+            pass
+    kw["preexec_fn"] = _with_parent
+p = subprocess.Popen(sys.argv[1:], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, **kw)
+sys.stdout.write(str(p.pid) + "\n")
+sys.stdout.flush()
+done = threading.Event()
+for name in ("SIGTERM", "SIGINT", "SIGHUP"):
+    if hasattr(signal, name):
+        signal.signal(getattr(signal, name), lambda *_: done.set())
+def pipe():
+    try:
+        while os.read(0, 64):
+            pass
+    except OSError:
+        pass
+    done.set()
+threading.Thread(target=pipe, daemon=True).start()
+while not done.wait(0.2):
+    if p.poll() is not None:
+        os._exit(0)
+if p.poll() is None:
+    p.terminate()
+    for _ in range(50):
+        if p.poll() is not None:
+            break
+        time.sleep(0.1)
+    else:
+        p.kill()
+        p.wait()
+os._exit(0)
+"""
+
+
+def _alive(pid: Optional[int]) -> bool:
+    """POSIX only: on Windows ``os.kill(pid, 0)`` would end the process instead of asking."""
+    if not pid or os.name == "nt":
+        return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except (OSError, ProcessLookupError):
+        return False
+
+
 class Tunnel:
-    """A cloudflared quick tunnel this process started, and only that one. Nothing is ever
-    downloaded: an installed cloudflared is used, or none."""
+    """A cloudflared quick tunnel this process started, and only that one, behind its guard.
+    Nothing is ever downloaded: an installed cloudflared is used, or none."""
 
     def __init__(self, port: int, exe: Optional[str] = None, wait: float = 25.0):
         self.port, self.wait = port, wait
         self.exe = find_cloudflared(exe)
-        self.proc: Optional[subprocess.Popen] = None
+        self.proc: Optional[subprocess.Popen] = None   # the guard
+        self.child_pid: Optional[int] = None           # cloudflared itself
         self.url: Optional[str] = None
         self.protocol: Optional[str] = None
 
@@ -1113,8 +1789,12 @@ class Tunnel:
         if protocol:
             cmd += ["--protocol", protocol]
         cmd += ["--url", f"http://127.0.0.1:{self.port}"]
-        self.proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                     stderr=subprocess.PIPE, text=True, bufsize=1)
+        # stdin is the pipe the guard watches; nothing is ever written to it. Our end is not passed
+        # to any other program (Python opens it close-on-exec), so only this process holds it.
+        self.proc = subprocess.Popen([sys.executable, "-I", "-c", GUARD] + cmd, stdin=subprocess.PIPE,
+                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1)
+        line = self.proc.stdout.readline().strip()
+        self.child_pid = int(line) if line.isdigit() else None
         found: Dict[str, object] = {"url": None, "up": False}
         ready = threading.Event()
 
@@ -1136,16 +1816,36 @@ class Tunnel:
         self.stop()
         return None
 
+    def orphan_check(self, guard: Optional[subprocess.Popen] = None) -> None:
+        """After the guard ended: if it was killed, cloudflared may still run without it. End it."""
+        g = guard or self.proc
+        if g is None or g.returncode is None or g.returncode == 0 or not self.child_pid:
+            return
+        if os.name == "nt" or _alive(self.child_pid):
+            try:
+                os.kill(self.child_pid, signal.SIGTERM)
+            except OSError:
+                pass
+
     def stop(self) -> None:
         p, self.proc = self.proc, None
-        if p is None or p.poll() is not None:
+        if p is None:
             return
-        p.terminate()
-        try:
-            p.wait(5)
-        except subprocess.TimeoutExpired:
-            p.kill()
-            p.wait(5)
+        if p.poll() is None:
+            try:
+                p.stdin.close()   # the guard sees the pipe close and stops cloudflared
+            except OSError:
+                pass
+            try:
+                p.wait(8)
+            except subprocess.TimeoutExpired:
+                p.terminate()
+                try:
+                    p.wait(5)
+                except subprocess.TimeoutExpired:
+                    p.kill()
+                    p.wait(5)
+        self.orphan_check(p)
 
 
 def clean_public_host(value: Optional[str]) -> Optional[str]:
@@ -1176,6 +1876,7 @@ class Runner:
         self.tunnel_wait = 25.0   # seconds to wait for each cloudflared attempt to connect
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self._stopping = False
+        self.link: Optional[str] = None
         with _setup_lock:
             SETUP_CACHE.clear()
 
@@ -1209,24 +1910,39 @@ class Runner:
         out.update({"link": link, "get_code": "opentradingagents access-code",
                     "get_rights": "opentradingagents remote"})
         proc = self.tunnel.proc if (self.tunnel and out.get("tunnel") == "cloudflared") else None
+        self.link = link
         write_status(listener=self.listener, link=link, started_at=int(time.time()),
-                     tunnel=out["tunnel"], tunnel_pid=proc.pid if proc else None,
+                     tunnel=out["tunnel"], tunnel_pid=self.tunnel.child_pid if proc else None,
+                     guard_pid=proc.pid if proc else None,
                      tunnel_running=True if proc else None)
         if proc is not None:
             threading.Thread(target=self._watch_tunnel, args=(proc,), daemon=True).start()
+        if self not in _RUNNER:
+            _RUNNER[:] = [self]
+        _counts_changed()
+        _note("link_started", tunnel=out["tunnel"], level=ceiling()["level"])   # never the link itself
         return out
 
     def _watch_tunnel(self, proc) -> None:
         """This process holds the tunnel, so it notices the exit itself and says so in the status
         file. It is not started again on its own: a new tunnel is a new link to hand over."""
         proc.wait()
+        if self.tunnel is not None:
+            self.tunnel.orphan_check(proc)   # the guard was killed: cloudflared must not outlive it
         if not self._stopping:
+            self.link = None
             update_status(tunnel_running=False, link=None)
+            _note("tunnel_stopped")
 
     def stop(self) -> None:
+        if self._stopping:
+            return
         self._stopping = True
         if self.tunnel:
             self.tunnel.stop()
+        if self in _RUNNER:
+            _RUNNER[:] = []
+            _note("link_stopped")
         try:
             if self.thread.is_alive():
                 self.server.shutdown()

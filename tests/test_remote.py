@@ -125,11 +125,49 @@ class Session:
     def get(self, path, **kw):
         return call(self.port, "GET", path, headers={"Cookie": f"{remote.COOKIE}={self.cookie}"}, **kw)
 
-    def post(self, path, body=None, token=True, **kw):
+    def post(self, path, body=None, token=True, browser=True, **kw):
         h = {"Cookie": f"{remote.COOKIE}={self.cookie}"}
         if token:
             h["X-Opentradingagents-Token"] = remote.page_token()
+        if browser:
+            h["Sec-Fetch-Site"] = "same-origin"   # what a browser sends with every POST from the page
         return call(self.port, "POST", path, body=body if body is not None else {}, headers=h, **kw)
+
+    def unlock(self, passphrase=None):
+        r = self.post("/api/remote/unlock", {"passphrase": passphrase or PASS})
+        assert r.status == 200, r.body
+        return r
+
+
+PASS = "correct horse battery staple"
+
+
+@pytest.fixture(autouse=True)
+def quick_hash_and_clean_memory(monkeypatch):
+    """The real 600,000 rounds take a few tenths of a second each; the tests use fewer (the
+    rounds used are stored with each hash). What this process remembers is cleared too."""
+    monkeypatch.setattr(remote, "PBKDF2_ROUNDS", 1000)
+    remote._unlocked.clear()
+    remote._RUNNER[:] = []
+    yield
+    remote._unlocked.clear()
+    remote._RUNNER[:] = []
+
+
+def approve(lvl, passphrase=PASS):
+    """What the user does on this computer's own page: set the passphrase once, then raise."""
+    if not remote.passphrase_info()["set"]:
+        remote.api_set_passphrase({"new": passphrase, "again": passphrase})
+    remote.api_raise({"level": lvl, "passphrase": passphrase})
+
+
+def wrong_code(good):
+    return str((int(good) + 7) % 10 ** remote.DIGITS).zfill(remote.DIGITS)
+
+
+def journal(event=None):
+    rows = state.read_journal()
+    return [e for e in rows if event is None or e.get("event") == event]
 
 
 @pytest.fixture
@@ -149,13 +187,11 @@ def signed_in(runner):
     return Session(runner.port, cookie_of(res))
 
 
-def set_level(lvl):
-    if lvl == "view":
-        remote.set_rights("view")
-    elif lvl == "full":
-        remote.set_rights("full", False, confirm_full=True)
-    else:
-        remote.set_rights("full", True, confirm_full=True, confirm_keys=True)
+def set_level(lvl, session=None):
+    """Raise the link to ``lvl`` on the local page, and unlock ``session`` with the passphrase."""
+    approve(lvl)
+    if session is not None:
+        session.unlock()
 
 
 def refused(res) -> bool:
@@ -166,7 +202,9 @@ def refused(res) -> bool:
 
 def test_off_by_default_and_the_defaults_are_the_strictest():
     s = remote.settings()
-    assert s == {"access": "view", "allow_keys": False, "port": 8766, "public_host": None}
+    assert s == {"access": "read", "allow_keys": False, "port": 8766, "public_host": None}
+    assert remote.ceiling()["level"] == "read"
+    assert state.DEFAULT_CONFIG["remote"]["access"] == "read"
     from dashboard import cli
     a = cli.build_parser().parse_args(["dashboard"])
     assert a.remote is False and a.port == 8765
@@ -242,7 +280,7 @@ def test_code_windows_current_and_previous_only(monkeypatch):
     t = 1_000_000 * remote.WINDOW_SECONDS + 5
     w = int(t // remote.WINDOW_SECONDS)
     cur, prev, old, nxt = (remote.code_for(x, secret) for x in (w, w - 1, w - 2, w + 1))
-    assert len(cur) == 8 and cur.isdigit()
+    assert len(cur) == remote.DIGITS and cur.isdigit()
     assert remote.check_code(cur, t) and remote.check_code(prev, t)
     assert not remote.check_code(old, t) and not remote.check_code(nxt, t)
     assert remote.check_code(cur[:4] + " " + cur[4:], t)       # spaces are forgiven
@@ -275,12 +313,14 @@ def test_secrets_are_owner_only_files():
 def test_a_wrong_code_is_refused_and_the_right_one_signs_in(runner):
     p = runner.port
     good = remote.code_info()["code"]
-    bad = str((int(good) + 1) % 10 ** 8).zfill(8)
-    r = login(p, bad)
+    r = login(p, wrong_code(good))
     assert r.status == 401 and b"That code did not work" in r.body and not r.header("Set-Cookie")
     r = login(p)
     assert r.status == 303 and r.header("Location") == ["/"]
     attrs = [a.strip() for a in r.header("Set-Cookie")[0].split(";")]
+    known = [a.strip() for a in r.header("Set-Cookie")[1].split(";")]
+    assert known[0].startswith(remote.KNOWN_COOKIE + "=")
+    assert {"Path=/", "HttpOnly", "Secure", "SameSite=Strict"} <= set(known)
     assert attrs[0].startswith("__Host-ota_session=")
     assert {"Path=/", "HttpOnly", "Secure", "SameSite=Strict", f"Max-Age={12 * 3600}"} <= set(attrs)
     assert not any(a.lower().startswith("domain") for a in attrs)
@@ -290,7 +330,7 @@ def test_a_wrong_code_is_refused_and_the_right_one_signs_in(runner):
     assert remote.page_token().encode() in page.body
     assert dash._page_token().encode() not in page.body      # never the local page's token
     st = s.get("/api/state").json()
-    assert st["remote"]["says"] == "Remote: view and stop"
+    assert st["remote"]["says"] == "Remote: read only" and "remote_link" not in st
 
 
 def test_the_login_checks_origin_where_a_browser_sends_one(runner):
@@ -352,22 +392,24 @@ def test_every_route_is_classified():
     assert not missing_post, f"classify these POST routes in remote.POST_RIGHTS: {missing_post}"
     assert not missing_get, f"classify these GET routes in remote.GET_RIGHTS: {missing_get}"
     assert not set(remote.POST_RIGHTS) - POST_ROUTES, "a classified POST route no longer exists"
-    assert set(remote.POST_RIGHTS.values()) <= {"stop", "full", "keys", "never"}
+    assert set(remote.POST_RIGHTS.values()) <= {"stop", "full", "keys", "never", "session", "passphrase"}
     # everything that accepts or stores a credential needs keys
     src = inspect.getsource(dash._Handler.do_POST)
     assert "secret = {" in src and remote.POST_RIGHTS["/api/connections/add"] == "keys"
 
 
+OWN = {r for r, v in remote.POST_RIGHTS.items() if v in ("session", "passphrase")}
 EXPECT = {   # level -> routes that must get through; everything else must be refused
-    "view": {"/api/kill"},
-    "full": {r for r, v in remote.POST_RIGHTS.items() if v in ("stop", "full")},
-    "keys": {r for r, v in remote.POST_RIGHTS.items() if v in ("stop", "full", "keys")},
+    "read": OWN,
+    "view": {"/api/kill"} | OWN,
+    "full": {r for r, v in remote.POST_RIGHTS.items() if v in ("stop", "full")} | OWN,
+    "keys": {r for r, v in remote.POST_RIGHTS.items() if v in ("stop", "full", "keys")} | OWN,
 }
 
 
-@pytest.mark.parametrize("lvl", ["view", "full", "keys"])
+@pytest.mark.parametrize("lvl", ["read", "view", "full", "keys"])
 def test_the_whole_post_route_list_at_each_level(signed_in, lvl):
-    set_level(lvl)
+    set_level(lvl, signed_in if lvl != "read" else None)
     for path in sorted(POST_ROUTES) + ["/api/brand-new-route"]:
         body = {"on": True, "name": "nope", "strategy": "nope", "symbol": "X", "id": "nope"}
         res = signed_in.post(path, body)
@@ -379,6 +421,7 @@ def test_the_whole_post_route_list_at_each_level(signed_in, lvl):
 
 
 def test_view_may_only_switch_the_kill_switch_on(signed_in):
+    approve("view")
     kill = state.home() / "kill.json"
     for body in ({"on": False}, {}, {"on": "true"}, {"on": 1}, {"on": None}):
         r = signed_in.post("/api/kill", body)
@@ -392,7 +435,7 @@ def test_view_may_only_switch_the_kill_switch_on(signed_in):
 
 
 def test_full_without_keys_refuses_every_credential_route(signed_in):
-    set_level("full")
+    set_level("full", signed_in)
     r = signed_in.post("/api/connections/add", {"name": "x", "exchange": "binance", "api_key": "AKAK", "secret": "SSSS"})
     assert refused(r) and "keys" in r.json()["error"]
     assert refused(signed_in.post("/api/ccxt/install"))
@@ -400,13 +443,16 @@ def test_full_without_keys_refuses_every_credential_route(signed_in):
 
 
 def test_tightening_applies_at_once_to_open_sessions(signed_in):
-    set_level("keys")
+    set_level("keys", signed_in)
     add = {"name": "", "exchange": "binance", "api_key": "AKAK", "secret": "SSSS"}
     assert not refused(signed_in.post("/api/connections/add", add))
-    remote.set_rights(allow_keys=False)
+    remote.lower_from_cli(None, False, "cli")
     assert refused(signed_in.post("/api/connections/add", add))
+    # lowering ended the unlock too: full control needs the passphrase again
+    assert refused(signed_in.post("/api/rules", {"rules": {"sharpe_min": 1.0}}))
+    signed_in.unlock()
     assert not refused(signed_in.post("/api/rules", {"rules": {"sharpe_min": 1.0}}))
-    remote.set_rights("view")
+    remote.lower_from_cli("view", None, "cli")
     assert refused(signed_in.post("/api/rules", {"rules": {"sharpe_min": 1.0}}))
     assert signed_in.get("/api/state").json()["remote"]["access"] == "view"
     assert remote.settings()["allow_keys"] is False       # view also switched keys off
@@ -441,57 +487,6 @@ def test_get_routes_change_nothing_and_leak_no_secret(signed_in, no_keychain):
     after = snapshot()
     changed = [k for k in after if before.get(k) != after[k] and not k.endswith(".lock")]
     assert not changed, changed
-
-
-# ------------------------------------------------------------------ lockout
-
-def test_five_wrong_codes_lock_code_entry_for_everyone_and_survive_a_restart(runner):
-    p = runner.port
-    keep = Session(p, cookie_of(login(p)))
-    good = remote.code_info()["code"]
-    bad = str((int(good) + 7) % 10 ** 8).zfill(8)
-    for i in range(4):
-        r = login(p, bad, headers={"X-Forwarded-For": f"10.0.0.{i}"})
-        assert r.status == 401 and f"{4 - i} more" in r.body.decode()
-    assert login(p, bad).status == 429
-    r = login(p)                        # even the right code, while paused
-    assert r.status == 429 and not r.header("Set-Cookie") and b"paused" in r.body
-    assert keep.get("/api/state").status == 200      # an open session keeps working
-    # a restart keeps the pause: a new listener on the same home
-    runner.stop()
-    live = dash.Live(state.load_config())
-    r2 = remote.Runner(live, dash._Handler, 0, public_host=PUBLIC, tunnel=False)
-    r2.start()
-    try:
-        assert login(r2.port).status == 429
-        assert remote.status()["code_entry_paused_until"]
-        d = json.loads((state.home() / "remote" / "lockout.json").read_text())
-        d["locked_until"] = time.time() - 1          # fifteen minutes later
-        (state.home() / "remote" / "lockout.json").write_text(json.dumps(d))
-        assert login(r2.port).status == 303
-    finally:
-        r2.stop()
-
-
-def test_an_unreadable_lockout_file_reads_as_locked(runner):
-    (state.home() / "remote").mkdir(exist_ok=True)
-    (state.home() / "remote" / "lockout.json").write_text("{not json")
-    assert login(runner.port).status == 429
-
-
-def test_parallel_guesses_cannot_pass_the_count(runner):
-    import threading
-    p = runner.port
-    good = remote.code_info()["code"]
-    bad = str((int(good) + 3) % 10 ** 8).zfill(8)
-    codes = []
-    ts = [threading.Thread(target=lambda: codes.append(login(p, bad).status)) for _ in range(20)]
-    [t.start() for t in ts]
-    [t.join() for t in ts]
-    # four guesses are checked, then everyone is paused; a connection the OS turned away (0)
-    # was never a guess at all
-    assert codes.count(401) == 4 and codes.count(429) >= 1
-    assert set(codes) <= {401, 429, 0}
 
 
 # ------------------------------------------------------------------ framing and size
@@ -612,29 +607,21 @@ def run_cli(capsys, *argv):
     return code, json.loads(capsys.readouterr().out)
 
 
-def test_loosening_needs_its_confirm_flag_and_tightening_never(capsys):
-    code, out = run_cli(capsys, "remote", "--access", "full")
-    assert code == 2 and "--confirm-full" in out["error"] and remote.settings()["access"] == "view"
-    code, out = run_cli(capsys, "remote", "--keys", "on")
-    assert code == 2 and "full control first" in out["error"]
-    code, out = run_cli(capsys, "remote", "--access", "full", "--confirm-full")
-    assert code == 0 and out["access"] == "full"
-    code, out = run_cli(capsys, "remote", "--keys", "on")
-    assert code == 2 and "--confirm-keys" in out["error"] and remote.settings()["allow_keys"] is False
-    code, out = run_cli(capsys, "remote", "--keys", "on", "--confirm-keys")
-    assert code == 0 and out["allow_keys"] is True and out["says"] == "Remote: full control and keys"
+def test_the_cli_lowers_step_by_step(capsys):
+    approve("keys")
     code, out = run_cli(capsys, "remote", "--keys", "off")
-    assert code == 0 and out["allow_keys"] is False
+    assert code == 0 and out["level"] == "full" and out["allow_keys"] is False
     code, out = run_cli(capsys, "remote", "--access", "view")
-    assert code == 0 and out["access"] == "view"
-    # back to full: keys stay off until asked again
-    run_cli(capsys, "remote", "--access", "full", "--confirm-full")
-    assert remote.settings()["allow_keys"] is False
+    assert code == 0 and out["level"] == "view"
+    code, out = run_cli(capsys, "remote", "--access", "read")
+    assert code == 0 and out["level"] == "read"
+    code, out = run_cli(capsys, "remote", "--access", "read")      # the same level again is fine
+    assert code == 0 and out["level"] == "read"
 
 
 def test_access_code_prints_code_change_time_and_end(capsys):
     code, out = run_cli(capsys, "access-code")
-    assert code == 0 and len(out["code"]) == 8 and out["code"].isdigit()
+    assert code == 0 and len(out["code"]) == remote.DIGITS == 10 and out["code"].isdigit()
     assert out["changes_at"].endswith("Z") and out["works_until"] > out["changes_at"]
     assert "not running" in out["note"]
 
@@ -819,7 +806,7 @@ def test_a_dead_tunnel_is_noticed_and_reported(fake_cloudflared):
         st = remote.status()
         assert st["running"] and st["tunnel_running"] is True and st["link"]
         saved = json.loads((state.home() / "remote" / "status.json").read_text())
-        assert saved["tunnel_pid"] == r.tunnel.proc.pid
+        assert saved["tunnel_pid"] == r.tunnel.child_pid and saved["guard_pid"] == r.tunnel.proc.pid
         r.tunnel.proc.terminate()                  # the tunnel dies, the dashboard lives
         deadline = time.time() + 5
         while time.time() < deadline and remote.status()["tunnel_running"] is not False:
@@ -858,7 +845,7 @@ def test_the_view_risk_note_says_stop_closes_every_position():
     skill = (root / "skills" / "opentradingagents-remote" / "SKILL.md").read_text()
     install = (root / "INSTALL.md").read_text()
     feed = (dash.STATIC / "feed.js").read_text()
-    for text in (skill, install, remote.CONFIRM_FULL, feed):
+    for text in (skill, install, remote.RISK["view"], feed):
         assert "closes every open position" in text
 
 
@@ -909,6 +896,7 @@ def _two_connections(runner, monkeypatch, read):
 
 
 def test_the_setup_read_is_cached_on_the_remote_listener(runner, signed_in, monkeypatch):
+    approve("view")
     calls = []
     _two_connections(runner, monkeypatch, lambda T, name, cfg: calls.append(name) or {"connection": name})
     for _ in range(3):
@@ -926,7 +914,7 @@ def test_the_setup_read_is_cached_on_the_remote_listener(runner, signed_in, monk
     signed_in.get("/api/connections/setup?name=c1")
     assert calls == ["c1", "c2"] and set(remote.SETUP_CACHE) == {"c1", "c2"}
     # a change that went through makes the next read fresh, and so does time
-    set_level("full")
+    set_level("full", signed_in)
     signed_in.post("/api/rules", {"rules": {}})
     signed_in.get("/api/connections/setup?name=c1")
     assert calls == ["c1", "c2", "c1"]
@@ -989,7 +977,7 @@ def test_a_busy_or_silent_listener_is_never_reported_as_not_running():
 
 def test_connections_add_refuses_code_adapters_at_every_level(signed_in):
     for lvl in ("view", "full", "keys"):
-        set_level(lvl)
+        set_level(lvl, signed_in)
         for kind in ("local", "fake", "LOCAL", " local "):
             r = signed_in.post("/api/connections/add", {"name": "x", "kind": kind, "adapter": "mine"})
             assert refused(r), (lvl, kind)
@@ -1031,6 +1019,7 @@ def test_slow_visitors_never_block_a_signed_in_stop(monkeypatch):
     live = dash.Live(state.load_config())
     r = remote.Runner(live, dash._Handler, 0, tunnel=False)
     r.start()
+    approve("view")
     held = []
     try:
         cookie = cookie_of(login(r.port))
@@ -1067,30 +1056,30 @@ def test_read_only_refuses_every_action_the_stop_button_included():
     s = {"access": "read", "allow_keys": False}
     assert remote.says(s) == "Remote: read only"
     for path in remote.POST_RIGHTS:
+        if remote.POST_RIGHTS[path] in ("session", "passphrase"):
+            continue   # the link's own settings: lowering, and what only the passphrase makes work
         for body in ({}, {"on": True}, {"on": False}):
             ok, why = remote.post_allowed(path, body, s)
             assert not ok and why, path
     assert remote.get_allowed("/api/state")[0]
 
 
-def test_read_only_is_free_to_set_and_needs_a_yes_to_leave():
-    remote.set_rights("read")
-    assert remote.settings()["access"] == "read"
-    with pytest.raises(remote.RemoteError, match="closes every"):
-        remote.set_rights("view")
-    with pytest.raises(remote.RemoteError):
-        remote.set_rights("full")
-    with pytest.raises(remote.RemoteError):
-        remote.set_rights("read", allow_keys=True)
-    assert remote.settings()["access"] == "read" and remote.settings()["allow_keys"] is False
-    remote.set_rights("view", confirm_stop=True)
-    assert remote.settings()["access"] == "view"
+def test_read_only_is_free_to_set_and_only_the_page_leaves_it():
+    remote.lower_from_cli("read", None, "cli")
+    assert remote.ceiling()["level"] == "read"
+    for access, keys in (("view", None), ("full", None), ("read", True), ("full", True)):
+        with pytest.raises(remote.RemoteError, match="dashboard page"):
+            remote.lower_from_cli(access, keys, "cli")
+    assert remote.ceiling()["level"] == "read" and remote.settings()["allow_keys"] is False
+    approve("view")
+    assert remote.ceiling()["level"] == "view"
 
 
 def test_a_config_reset_keeps_what_the_link_may_do():
-    remote.set_rights("read")
+    approve("full")
+    remote.lower_from_cli("view", None, "cli")
     state.init_config(force=True)
-    assert remote.settings()["access"] == "read"      # the shipped default, view, would be looser
+    assert remote.settings()["access"] == "view" and remote.ceiling()["level"] == "view"
 
 
 # ------------------------------------------------------------------ signing out, and key text
@@ -1134,8 +1123,8 @@ def test_two_writers_of_the_config_never_undo_each_other():
 def test_a_remote_setting_that_is_not_a_block_reads_as_read_only(raw):
     state.set_config_path("remote", raw)
     assert remote.settings()["access"] == "read" and remote.settings()["allow_keys"] is False
-    remote.set_rights("view", confirm_stop=True)      # and it can still be set properly again
-    assert remote.settings()["access"] == "view"
+    approve("view")      # and it can still be set properly again, on the page
+    assert remote.settings()["access"] == "view" and remote.ceiling()["level"] == "view"
 
 
 def test_nothing_sent_over_the_link_ever_holds_a_stored_key(runner, signed_in, no_keychain):
@@ -1199,3 +1188,582 @@ def test_storing_and_removing_a_key_are_both_noticed(monkeypatch):
     store.save("ex", {"api_key": "k"})
     store.delete("ex")
     assert store.changes == n + 2
+
+
+# ------------------------------------------------------------------ who may raise (the review, items 1 to 4)
+
+ACTIONS = {   # what a stolen or agent-made session would want most, with bodies the handler can read
+    "approve": ("/api/approvals/decide", {"id": "nope", "approve": True}),
+    "resume": ("/api/kill", {"on": False}),
+    "go live": ("/api/promote", {"strategy": "nope", "symbol": "BTCUSDT", "to": "live", "venue": "x"}),
+    "loosen limits": ("/api/connections/limits", {"limits": {"max_total_loss_usd": 1000000}}),
+    "add a connection": ("/api/connections/add", {"name": "x", "exchange": "binance", "api_key": "AK", "secret": "SS"}),
+}
+
+
+def _cli_raw(argv):
+    """The CLI's exit code and whatever it printed, JSON or argparse's own words."""
+    import contextlib
+    import io
+    from dashboard import cli
+    out, err, code = io.StringIO(), io.StringIO(), 0
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        try:
+            cli.main(list(argv))
+        except SystemExit as e:
+            code = e.code
+    return code, out.getvalue() + err.getvalue()
+
+
+def test_the_cli_cannot_raise_in_any_way():
+    tries = [["remote", "--access", "view"], ["remote", "--access", "full"], ["remote", "--keys", "on"],
+             ["remote", "--access", "full", "--keys", "on"],
+             ["remote", "--access", "full", "--confirm-full"], ["remote", "--keys", "on", "--confirm-keys"],
+             ["remote", "--access", "view", "--confirm-stop"], ["init", "--force"]]
+    for argv in tries:
+        code, text = _cli_raw(argv)
+        assert remote.ceiling()["level"] == "read", argv
+        assert not (state.home() / "remote" / "approved.json").exists(), argv
+        if argv[0] == "remote" and not any(a.startswith("--confirm") for a in argv):
+            assert code == 2 and "dashboard page" in json.loads(text)["error"], argv
+    # nothing the CLI offers takes a passphrase, or a flag to confirm with
+    from dashboard import cli
+    flags = [o for a in cli.build_parser()._subparsers._group_actions[0].choices["remote"]._actions
+             for o in a.option_strings]
+    assert not [f for f in flags if "confirm" in f]
+    assert [f for f in flags if "pass" in f] == ["--clear-passphrase"]
+    # from full, keys cannot be switched on from the CLI either, and lowering still works
+    approve("full")
+    code, text = _cli_raw(["remote", "--keys", "on"])
+    assert code == 2 and remote.ceiling()["level"] == "full"
+    code, text = _cli_raw(["remote", "--access", "full"])        # the same level: nothing to do
+    assert code == 0 and remote.ceiling()["level"] == "full"
+
+
+def test_a_code_session_after_full_still_cannot_act(runner):
+    approve("keys")
+    s = Session(runner.port, cookie_of(login(runner.port)))
+    st = s.get("/api/state").json()["remote"]
+    assert st["level"] == "view" and st["ceiling"]["level"] == "keys" and st["can_unlock"] is True
+    assert b'"access": "view"' in s.get("/").body.replace(b"&quot;", b'"')   # the page is told too
+    for what, (path, body) in ACTIONS.items():
+        r = s.post(path, body)
+        assert refused(r), what
+        assert "passphrase" in r.json()["error"], what
+    assert not (state.home() / "connections.json").exists()
+    assert s.post("/api/kill", {"on": True}).status == 200       # Stop all trading still works
+
+
+def test_unlocking_gives_that_session_the_ceiling_and_no_other(runner):
+    approve("keys")
+    a = Session(runner.port, cookie_of(login(runner.port)))
+    b = Session(runner.port, cookie_of(login(runner.port)))
+    r = a.post("/api/remote/unlock", {"passphrase": "not the right one at all"})
+    assert r.status == 403 and r.json()["error"] == remote.WRONG_PASS
+    a.unlock()
+    assert a.get("/api/state").json()["remote"]["level"] == "keys"
+    assert b.get("/api/state").json()["remote"]["level"] == "view"
+    for what, (path, body) in ACTIONS.items():
+        assert not refused(a.post(path, body)), what
+        assert refused(b.post(path, body)), what
+    assert remote.unlocked_sessions() == 1
+    # without a browser's own headers the passphrase is not taken at all
+    r = b.post("/api/remote/unlock", {"passphrase": PASS}, browser=False)
+    assert r.status == 403 and r.json()["error"] == remote.BROWSER_ONLY
+    assert b.get("/api/state").json()["remote"]["unlocked"] is False
+
+
+def test_lowering_ends_every_unlock_at_once(runner):
+    approve("keys")
+    a = Session(runner.port, cookie_of(login(runner.port)))
+    a.unlock()
+    rules = ("/api/rules", {"rules": {"sharpe_min": 1.0}})
+    assert not refused(a.post(*rules))
+    remote.lower("full", "cli")                                   # only keys off
+    assert refused(a.post(*rules)) and remote.unlocked_sessions() == 0
+    approve("keys")                                               # raised again elsewhere
+    assert refused(a.post(*rules)), "an old unlock must not come back"
+    # lowering from the session itself works without a passphrase, and also ends its unlock
+    a.unlock()
+    r = a.post("/api/remote/lower", {"level": "view"})
+    assert r.status == 200 and r.json()["level"] == "view" and r.json()["unlocked"] is False
+    assert remote.ceiling()["level"] == "view"
+    r = a.post("/api/remote/lower", {"level": "full"})            # lower cannot raise
+    assert r.status == 400 and "passphrase" in r.json()["error"]
+
+
+def test_raising_from_a_session_unlocks_that_session(runner):
+    s = Session(runner.port, cookie_of(login(runner.port)))
+    assert s.post("/api/remote/raise", {"level": "full", "passphrase": PASS}).status == 409   # none set yet
+    r = s.post("/api/remote/passphrase", {"new": PASS, "again": PASS})
+    assert r.status == 200 and r.json()["passphrase"]["set"] is True
+    r = s.post("/api/remote/raise", {"level": "full", "passphrase": PASS})
+    assert r.status == 200 and r.json()["level"] == "full" and r.json()["unlocked"] is True
+    assert not refused(s.post("/api/rules", {"rules": {"sharpe_min": 1.0}}))
+    assert s.post("/api/remote/raise", {"level": "view", "passphrase": PASS}).status == 400   # lower instead
+
+
+def test_a_hand_edited_config_raises_nothing(runner, capsys):
+    approve("view")
+    s = Session(runner.port, cookie_of(login(runner.port)))
+    state.set_config_paths({"remote.access": "full", "remote.allow_keys": True})
+    c = remote.ceiling()
+    assert c["level"] == "view" and c["config_level"] == "keys" and c["above_approved"] is True
+    assert "full control and keys" in c["note"] and "view and stop" in c["note"]
+    assert s.post("/api/remote/unlock", {"passphrase": PASS}).status == 200
+    assert refused(s.post("/api/rules", {"rules": {"sharpe_min": 1.0}}))
+    code, out = run_cli(capsys, "remote")
+    assert out["level"] == "view" and out["above_approved"] is True and "view and stop" in out["rights_note"]
+    # lowering lowers the approval too: editing the config back up later brings nothing back
+    remote.lower("read", "cli")
+    state.set_config_paths({"remote.access": "view"})
+    assert remote.ceiling()["level"] == "read"
+
+
+@pytest.mark.parametrize("damage", ["missing", "garbage", "bad level", "no gen"])
+def test_a_missing_or_unreadable_approval_means_read(damage):
+    approve("full")
+    f = state.home() / "remote" / "approved.json"
+    if damage == "missing":
+        f.unlink()
+    elif damage == "garbage":
+        f.write_text("{not json")
+    elif damage == "bad level":
+        f.write_text(json.dumps({"level": "admin", "gen": "a" * 32, "at": 1}))
+    else:
+        f.write_text(json.dumps({"level": "full", "at": 1}))
+    c = remote.ceiling()
+    assert c["level"] == "read" and c["config_level"] == "full" and "read only" in c["note"]
+
+
+def test_an_existing_install_set_to_view_starts_at_read_with_a_note():
+    state.set_config_paths({"remote.access": "view"})      # the old default, written by an old version
+    c = remote.ceiling()
+    assert c["level"] == "read" and c["above_approved"] and c["note"].startswith("config.yaml says view and stop")
+
+
+def test_the_default_is_read_and_read_cannot_stop_trading(signed_in):
+    st = signed_in.get("/api/state").json()["remote"]
+    assert st["level"] == "read" and st["can_unlock"] is False
+    r = signed_in.post("/api/kill", {"on": True})
+    assert refused(r) and "read only" in r.json()["error"]
+    assert not (state.home() / "kill.json").exists()
+
+
+# ------------------------------------------------------------------ the passphrase
+
+def test_passphrase_rules_and_storage():
+    for bad in ("short", "x" * 201, None, 12345678901234):
+        with pytest.raises(remote.RemoteError, match="12 to 200"):
+            remote.api_set_passphrase({"new": bad, "again": bad})
+    with pytest.raises(remote.RemoteError, match="not the same"):
+        remote.api_set_passphrase({"new": PASS, "again": PASS + "!"})
+    assert remote.passphrase_info() == {"set": False, "set_at": None, "cleared_at": None}
+    remote.api_set_passphrase({"new": PASS, "again": PASS})
+    f = state.home() / "remote" / "passphrase.json"
+    assert stat.S_IMODE(f.stat().st_mode) == 0o600
+    rec = json.loads(f.read_text())
+    assert rec["kdf"] == "pbkdf2-sha256" and len(bytes.fromhex(rec["salt"])) == 16
+    assert PASS not in f.read_text()
+    info = remote.passphrase_info()
+    assert info["set"] is True and info["set_at"].endswith("Z")
+    # changing it needs the old one
+    other = "another long passphrase"
+    with pytest.raises(remote.RemoteError, match="the one in use"):
+        remote.api_set_passphrase({"new": other, "again": other})
+    with pytest.raises(remote.RemoteError) as e:
+        remote.api_set_passphrase({"new": other, "again": other, "old": "wrong wrong wrong"})
+    assert e.value.status == 403
+    remote.api_set_passphrase({"new": other, "again": other, "old": PASS})
+    remote.api_raise({"level": "view", "passphrase": other})
+    with pytest.raises(remote.RemoteError):
+        remote.api_raise({"level": "full", "passphrase": PASS})
+    assert remote.PBKDF2_DEFAULT_ROUNDS == 600_000
+
+
+def test_the_real_rounds_are_used_outside_the_tests(monkeypatch):
+    monkeypatch.setattr(remote, "PBKDF2_ROUNDS", remote.PBKDF2_DEFAULT_ROUNDS)
+    remote.api_set_passphrase({"new": PASS, "again": PASS})
+    assert json.loads((state.home() / "remote" / "passphrase.json").read_text())["rounds"] == 600_000
+    remote.api_raise({"level": "view", "passphrase": PASS})
+    assert remote.ceiling()["level"] == "view"
+
+
+def test_the_passphrase_is_never_in_a_file_output_journal_or_answer(runner, capfd):
+    secret_one, secret_two = "purple-otter-lighthouse-42", "a second phrase for the test"
+    answers = []
+    s = Session(runner.port, cookie_of(login(runner.port)))
+    for path, body in (("/api/remote/passphrase", {"new": secret_one, "again": secret_one}),
+                       ("/api/remote/raise", {"level": "keys", "passphrase": secret_one}),
+                       ("/api/remote/unlock", {"passphrase": secret_one + "x"}),
+                       ("/api/remote/unlock", {"passphrase": secret_one}),
+                       ("/api/remote/passphrase", {"new": secret_two, "again": secret_two, "old": secret_one}),
+                       ("/api/remote/passphrase", {"new": secret_one, "again": secret_two, "old": secret_two}),
+                       ("/api/remote/raise", {"level": "keys", "passphrase": secret_one})):
+        answers.append(s.post(path, body).body)
+    answers += [s.get("/api/state").body, s.get("/").body, call(runner.port, "GET", "/").body]
+    from dashboard import cli
+    for argv in (["remote"], ["access-code"], ["remote", "--access", "view"], ["remote", "--clear-passphrase"]):
+        try:
+            cli.main(argv)
+        except SystemExit:
+            pass
+    out = capfd.readouterr()
+    for secret in (secret_one, secret_two):
+        for a in answers:
+            assert secret.encode() not in a
+        assert secret not in out.out and secret not in out.err
+        for f in state.home().rglob("*"):
+            if f.is_file():
+                assert secret.encode() not in f.read_bytes(), f
+    assert journal("remote_wrong_passphrase") and journal("remote_passphrase_changed")
+
+
+def test_wrong_passphrases_slow_down_but_the_right_one_still_works(runner):
+    approve("full")
+    s = Session(runner.port, cookie_of(login(runner.port)))
+    other = Session(runner.port, cookie_of(login(runner.port)))
+    for i in range(remote.PASS_FREE_TRIES):
+        assert s.post("/api/remote/unlock", {"passphrase": f"wrong guess number {i}"}).status == 403
+    r = s.post("/api/remote/unlock", {"passphrase": PASS})        # right, but too soon
+    assert r.status == 429 and r.json()["wait_seconds"] >= 1 and "Try again in" in r.json()["error"]
+    other.unlock()                                                 # another session is not held up
+    # time passes: the wait ends, it never locks for good
+    f = state.home() / "remote" / remote.PASS_TRIES
+    d = json.loads(f.read_text())
+    for p in [d["all"], *d["by"].values()]:
+        if p.get("last"):
+            p["last"] -= remote.PASS_MAX_WAIT + 1
+    f.write_text(json.dumps(d))
+    assert s.post("/api/remote/unlock", {"passphrase": PASS}).status == 200
+    assert len(journal("remote_wrong_passphrase")) == remote.PASS_FREE_TRIES
+    assert journal("remote_passphrase_slowdown")
+    # past the overall allowance every session waits, but only for a while
+    assert remote._pool_wait({"n": 10 ** 6, "last": 0}, 10 ** 9, 1, 1.0, 900.0, 10 ** 12) <= 900.0
+
+
+def test_hash_checks_are_bounded_and_a_busy_check_is_not_a_try(monkeypatch):
+    approve("view")
+    monkeypatch.setattr(remote, "_pass_slots", threading.BoundedSemaphore(1))
+    remote._pass_slots.acquire()            # every slot taken
+    t = time.time()
+    with pytest.raises(remote.RemoteError) as e:
+        remote.api_raise({"level": "full", "passphrase": PASS})
+    assert e.value.status == 503 and time.time() - t < 5
+    remote._pass_slots.release()
+    assert remote.pass_wait(None) == 0 and not journal("remote_wrong_passphrase")
+    remote.api_raise({"level": "full", "passphrase": PASS})
+
+
+def test_a_forgotten_passphrase_is_cleared_from_the_cli(runner, capsys):
+    approve("keys")
+    s = Session(runner.port, cookie_of(login(runner.port)))
+    s.unlock()
+    code, out = run_cli(capsys, "remote", "--clear-passphrase")
+    assert code == 0 and out["passphrase_cleared"] is True and out["ended_sessions"] == 1
+    assert out["says"] == "Remote: read only" and PASS not in json.dumps(out)
+    info = remote.passphrase_info()
+    assert info["set"] is False and info["cleared_at"]
+    assert remote.ceiling()["level"] == "read" and remote.settings()["allow_keys"] is False
+    assert s.get("/api/state").status == 401
+    assert journal("remote_passphrase_cleared")[-1]["source"] == state.agent_source()
+    # a new passphrase can then be set on a page; the old one opens nothing
+    remote.api_set_passphrase({"new": "a brand new passphrase", "again": "a brand new passphrase"})
+    with pytest.raises(remote.RemoteError):
+        remote.api_raise({"level": "view", "passphrase": PASS})
+    p = remote.passphrase_info()
+    assert p["set"] and p["cleared_at"]                           # both times stay visible
+    assert b"passphrase for full control was set on" in call(runner.port, "GET", "/").body
+
+
+def test_the_code_page_says_whether_a_passphrase_is_set(runner):
+    assert b"No passphrase for full control is set yet" in call(runner.port, "GET", "/").body
+    remote.api_set_passphrase({"new": PASS, "again": PASS})
+    body = call(runner.port, "GET", "/").body.decode()
+    assert "was set on " + remote.passphrase_info()["set_at"][:10] in body and "clear-passphrase" in body
+
+
+# ------------------------------------------------------------------ the code: slowing guesses (item 7)
+
+def test_strangers_cannot_block_sessions_or_a_known_browser(runner):
+    p = runner.port
+    keep = Session(p, cookie_of(login(p)))
+    first = login(p)                                    # a browser that signed in before: it keeps its mark
+    known = [v.split(";", 1)[0] for v in first.header("Set-Cookie") if v.startswith(remote.KNOWN_COOKIE)][0]
+    Session(p, cookie_of(first)).post("/logout")
+    bad = wrong_code(remote.code_info()["code"])
+    codes = [login(p, bad, headers={"X-Forwarded-For": f"10.0.0.{i}", "Cf-Connecting-Ip": f"10.1.0.{i}"}).status
+             for i in range(12)]
+    assert codes[:remote.CODE_FREE_TRIES] == [401] * remote.CODE_FREE_TRIES and set(codes[remote.CODE_FREE_TRIES:]) == {429}
+    assert keep.get("/api/state").status == 200 and keep.post("/logout").status == 200   # never ended
+    r = login(p, headers={"Cookie": known})
+    assert r.status == 303, "a known browser is not held up by strangers"
+    # forged or unknown marks are strangers
+    for c in (f"{remote.KNOWN_COOKIE}=k1.{'A' * 24}.{'0' * 64}", known.replace("k1.", "k2.")):
+        assert login(p, headers={"Cookie": c}).status == 429
+    # the limit, as stated: a brand-new browser waits while strangers keep guessing
+    r = login(p)
+    assert r.status == 429 and b"Try again in" in r.body and b"keeps working" in r.body
+    st = remote.status()
+    assert 0 < st["new_browsers_wait_seconds"] <= remote.CODE_MAX_WAIT
+
+
+def test_the_wait_grows_and_ends(runner):
+    p = runner.port
+    bad = wrong_code(remote.code_info()["code"])
+    waits = []
+    f = state.home() / "remote" / remote.CODE_TRIES
+    for _ in range(remote.CODE_FREE_TRIES + 8):
+        r = login(p, bad)
+        assert r.status == 401
+        d = json.loads(f.read_text())
+        waits.append(remote._code_wait(d["new"], d["new"]["last"]))
+        d["new"]["last"] -= remote.CODE_MAX_WAIT + 1         # the wait passes
+        f.write_text(json.dumps(d))
+    assert waits[:remote.CODE_FREE_TRIES - 1] == [0.0] * (remote.CODE_FREE_TRIES - 1)
+    grown = waits[remote.CODE_FREE_TRIES - 1:]
+    assert grown == sorted(grown) and grown[0] == remote.CODE_BASE_WAIT and grown[-1] == remote.CODE_MAX_WAIT
+    assert login(p).status == 303                              # the right code works once the wait is over
+
+
+def test_parallel_guesses_cannot_pass_the_count(runner):
+    p = runner.port
+    bad = wrong_code(remote.code_info()["code"])
+    codes = []
+    ts = [threading.Thread(target=lambda: codes.append(login(p, bad).status)) for _ in range(20)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    # the free tries are checked, then everyone waits; a connection the OS turned away (0) was never a guess
+    assert codes.count(401) == remote.CODE_FREE_TRIES and codes.count(429) >= 1
+    assert set(codes) <= {401, 429, 0}
+
+
+def test_an_unreadable_tries_file_reads_as_a_wait_that_ends(runner):
+    f = state.home() / "remote" / remote.CODE_TRIES
+    f.parent.mkdir(exist_ok=True)
+    f.write_text("{not json")
+    assert login(runner.port).status == 429
+    d = json.loads(f.read_text())
+    assert 0 < remote._code_wait(d["new"], time.time()) <= remote.CODE_MAX_WAIT
+
+
+def test_wrong_codes_are_journalled_without_flooding(runner):
+    p = runner.port
+    bad = wrong_code(remote.code_info()["code"])
+    f = state.home() / "remote" / remote.CODE_TRIES
+    for _ in range(30):
+        login(p, bad)
+        d = json.loads(f.read_text())
+        d["new"]["last"] -= remote.CODE_MAX_WAIT + 1           # each one is a real, checked guess
+        f.write_text(json.dumps(d))
+    assert len(journal("remote_wrong_code")) == 1 and len(journal("remote_code_slowdown")) == 1
+    code = remote.code_info()["code"]
+    for e in journal():
+        assert code not in json.dumps(e) and bad not in json.dumps(e)
+
+
+# ------------------------------------------------------------------ the journal and the source (item 5)
+
+def test_the_link_is_journalled_and_never_with_a_secret(runner):
+    p = runner.port
+    r = login(p)
+    cookie = cookie_of(r)
+    s = Session(p, cookie)
+    s.post("/api/remote/passphrase", {"new": PASS, "again": PASS})
+    s.post("/api/remote/raise", {"level": "full", "passphrase": PASS})
+    s.post("/api/remote/lower", {"level": "view"})
+    s.post("/logout")
+    runner.stop()
+    events = [e["event"] for e in journal()]
+    for ev in ("remote_link_started", "remote_signed_in", "remote_passphrase_set", "remote_raised",
+               "remote_lowered", "remote_signed_out", "remote_link_stopped"):
+        assert ev in events, ev
+    text = json.dumps(journal())
+    assert cookie not in text and cookie.split(".")[2] not in text and PUBLIC not in text
+    assert all(e["source"] == "remote" for e in journal() if e["event"].startswith("remote_"))
+
+
+def test_every_action_over_the_link_carries_source_remote(runner, strategy_factory, no_keychain, monkeypatch):
+    from dashboard import deployments
+    built = strategy_factory(name="asks-for-news", extra_front="news_check: {before: [live]}\n")
+    approve("keys")
+    s = Session(runner.port, cookie_of(login(runner.port)))
+    s.unlock()
+    # a connection the venue accepts, so that adding and removing really happen
+    monkeypatch.setattr(trader.adapters, "build", lambda conn, secret: type("A", (), {"check": lambda self: {"balance": 100.0}})())
+    monkeypatch.setattr(dash, "finish_setup", lambda *a, **k: {})
+    sym = built.markets[0]
+    steps = [
+        ("/api/activate", {"strategy": built.name, "symbol": sym}),
+        ("/api/promote", {"strategy": built.name, "symbol": sym, "to": "paper"}),
+        ("/api/connections/add", {"name": "c1", "exchange": "binanceusdm", "testnet": True, "api_key": "AK", "secret": "SS"}),
+        ("/api/connections/limits", {"limits": {"max_total_loss_usd": 50}}),
+        ("/api/connections/test", {"name": "c1"}),
+        ("/api/news-check/answer", {"strategy": built.name, "symbol": sym, "step": "live", "answer": "go", "check": None}),
+        ("/api/trade-settings", {"strategy": built.name, "symbol": sym, "connection": "c1", "mode": "ask"}),
+        ("/api/stop", {"strategy": built.name, "symbol": sym, "venue": "c1"}),
+        ("/api/rules", {"rules": {"sharpe_min": 1.0}}),
+        ("/api/profile", {"answers": {"notes": "from the phone"}}),
+        ("/api/approvals/decide", {"id": "nope", "approve": False}),
+        ("/api/ccxt/install", {}),
+        ("/api/discard", {"strategy": built.name, "symbol": sym}),
+        ("/api/deactivate", {"strategy": built.name, "symbol": sym}),
+        ("/api/connections/remove", {"name": "c1"}),
+        ("/api/kill", {"on": True}),
+        ("/api/kill", {"on": False}),
+    ]
+    assert {p for p, _ in steps} == {r for r, v in remote.POST_RIGHTS.items() if v in remote.ACTION_RIGHTS}
+    before_state, before_trades = len(journal()), len(trader.journal(10 ** 6))
+    for path, body in steps:
+        r = s.post(path, body)
+        assert not refused(r), (path, r.body)
+    new_state = journal()[before_state:]
+    new_trades = trader.journal(10 ** 6)[::-1][before_trades:]
+    acted = {e["route"] for e in new_state if e["event"] == "remote_action"}
+    assert acted == {p for p, _ in steps}
+    for e in new_state + new_trades:
+        assert e.get("source") in (None, "remote"), e
+    own = {e["event"] for e in new_state + new_trades if e.get("source") == "remote"}
+    statuses = {e["route"]: e["status"] for e in new_state if e["event"] == "remote_action"}
+    for route in ("/api/activate", "/api/news-check/answer", "/api/trade-settings", "/api/stop", "/api/discard",
+                  "/api/connections/add", "/api/connections/remove", "/api/kill", "/api/connections/limits"):
+        assert statuses[route] == 200, (route, statuses)
+    for ev in ("deployment", "connection_added", "connection_removed", "limits_set", "trade_settings",
+               "news_answer", "kill_switch"):
+        assert ev in own, ev
+    assert deployments.DASHBOARD == {"source": "dashboard"}   # the local page's own words are unchanged
+
+
+def test_the_local_page_keeps_source_dashboard(api, built):
+    st, _ = api("/api/activate", {"strategy": built.name, "symbol": built.markets[0]})
+    assert st == 200
+    api("/api/kill", {"on": True})
+    assert journal("deployment")[-1]["source"] == "dashboard"
+    assert trader.journal(5)[0]["source"] == "dashboard"
+
+
+def test_remote_is_a_reserved_name_and_never_an_agent():
+    assert "remote" in state.RESERVED_AGENT_NAMES and state.valid_agent_name("Remote") is None
+    desk = (dash.STATIC / "desk.js").read_text()
+    assert 'e.source !== "remote"' in desk.split("export const isClaudeAction", 1)[1].split("\n", 1)[0]
+    assert 'if (s === "remote") return {name: "Remote link"' in desk
+
+
+# ------------------------------------------------------------------ the local page (item 6)
+
+def _local(api_port_token, path, body, browser=True):
+    port, token = api_port_token
+    h = {"X-Opentradingagents-Token": token}
+    if browser:
+        h["Origin"] = f"http://127.0.0.1:{port}"
+    return call(port, "POST", path, body=body, headers=h)
+
+
+@pytest.fixture
+def local():
+    from http.server import ThreadingHTTPServer
+    live = dash.Live(state.load_config())
+    handler = type("H", (dash._Handler,), {"live": live, "token": "tok", "port": 0, "bind_host": "127.0.0.1"})
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    handler.port = srv.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield (handler.port, "tok")
+    srv.shutdown()
+    srv.server_close()
+
+
+def test_the_local_page_sets_raises_lowers_and_ends_sessions(local, runner):
+    port, _ = local
+    st = call(port, "GET", "/api/state").json()["remote_link"]
+    assert st["on"] is True and st["level"] == "read" and st["passphrase"]["set"] is False
+    assert {"open_sessions", "unlocked_sessions", "above_approved", "config", "approved", "link", "risk",
+            "new_browsers_wait_seconds"} <= set(st)
+    assert _local(local, "/api/remote/passphrase", {"new": PASS, "again": PASS}, browser=False).status == 403
+    assert _local(local, "/api/remote/passphrase", {"new": PASS, "again": PASS}).status == 200
+    assert call(port, "POST", "/api/remote/raise", body={"level": "full", "passphrase": PASS},
+                headers={"Origin": "x"}).status == 403                # the page token is still needed
+    r = _local(local, "/api/remote/raise", {"level": "full", "passphrase": PASS})
+    assert r.status == 200 and r.json()["level"] == "full" and "unlocked" not in r.json()
+    assert _local(local, "/api/remote/unlock", {"passphrase": PASS}).status == 400
+    s = Session(runner.port, cookie_of(login(runner.port)))
+    s.unlock()
+    st = call(port, "GET", "/api/state").json()["remote_link"]
+    assert st["open_sessions"] == 1 and st["unlocked_sessions"] == 1
+    r = _local(local, "/api/remote/lower", {"level": "view"}, browser=False)
+    assert r.status == 200 and r.json()["level"] == "view" and r.json()["unlocked_sessions"] == 0
+    r = _local(local, "/api/remote/end-sessions", {}, browser=False)
+    assert r.status == 200 and r.json()["ended_sessions"] == 1 and s.get("/api/state").status == 401
+    assert journal("remote_sessions_ended")[-1]["source"] == "dashboard"
+    assert journal("remote_raised")[-1]["source"] == "dashboard"
+
+
+def test_without_remote_the_local_state_changes_nothing_on_disk(local):
+    st = call(local[0], "GET", "/api/state").json()["remote_link"]
+    assert st["on"] is False and st["level"] == "read"
+    assert not (state.home() / "remote").exists()
+
+
+# ------------------------------------------------------------------ the tunnel dies with the dashboard (item 9)
+
+KEEPER = """
+import sys, time
+sys.path.insert(0, {repo!r})
+from dashboard import remote
+t = remote.Tunnel(1, exe=sys.argv[1], wait=10)
+assert t.start()
+print(t.proc.pid, t.child_pid, flush=True)
+time.sleep(120)
+"""
+
+
+def _gone(pid, seconds=10.0):
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        if not remote._alive(pid):
+            return True
+        time.sleep(0.1)
+    return False
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="kill -9 is a POSIX signal")
+def test_the_tunnel_stops_when_the_dashboard_is_killed_with_sigkill(fake_cloudflared, tmp_path):
+    import signal
+    exe, _ = fake_cloudflared
+    script = tmp_path / "keeper.py"
+    script.write_text(KEEPER.format(repo=str(dash.HTML.parents[1])))
+    p = subprocess.Popen([sys.executable, str(script), str(exe)], stdout=subprocess.PIPE, text=True)
+    guard = child = None
+    try:
+        guard, child = (int(x) for x in p.stdout.readline().split())
+        assert remote._alive(guard) and remote._alive(child)
+        os.kill(p.pid, signal.SIGKILL)                       # the dashboard dies with no chance to clean up
+        p.wait(5)
+        assert _gone(child), "cloudflared outlived a SIGKILLed dashboard"
+        assert _gone(guard)
+    finally:
+        for pid in (child, guard):
+            if pid and remote._alive(pid):
+                os.kill(pid, signal.SIGKILL)
+        if p.poll() is None:
+            p.kill()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="kill -9 is a POSIX signal")
+def test_the_tunnel_stops_when_its_guard_is_killed_and_the_guard_when_the_tunnel_ends(fake_cloudflared):
+    import signal
+    for victim in ("guard", "tunnel"):
+        live = dash.Live(state.load_config())
+        r = remote.Runner(live, dash._Handler, 0, tunnel=True)
+        r.tunnel_wait = 5.0
+        r.start()
+        try:
+            guard, child = r.tunnel.proc.pid, r.tunnel.child_pid
+            os.kill(guard if victim == "guard" else child, signal.SIGKILL)
+            assert _gone(child), victim
+            deadline = time.time() + 5
+            while time.time() < deadline and remote.status()["tunnel_running"] is not False:
+                time.sleep(0.1)
+            assert remote.status()["tunnel_running"] is False, victim
+            assert r.tunnel.proc.poll() is not None, victim
+        finally:
+            r.stop()

@@ -421,15 +421,16 @@ through a private link. Your own operating system does not matter.
    > computer, read its AGENTS.md and skills/opentradingagents-remote/SKILL.md, then follow
    > that skill step by step to give me a private link to the dashboard.
 
-   GrokBot clones the repo, checks Python, and asks you two questions, one at a time: what
-   the link may do (read only, view and stop, or full control; even view lets anyone with the link and a
-   code press Stop all trading, which closes every open position at once), and, only if you chose full control,
-   whether exchange keys may be entered through it. It then sends the link and the access
-   code in two separate messages.
+   GrokBot clones the repo, checks Python, asks what the link should be able to do (read only,
+   view and stop, or full control; view lets anyone with the link and a code press Stop all
+   trading, which closes every open position at once), and sends the link and the access code in
+   two separate messages. The link starts read only. You raise it yourself on the page, with a
+   passphrase only you know; GrokBot cannot raise it, and never asks for the passphrase.
 2. **Who is acting:** so the dashboard credits GrokBot for what it does, it runs
    `opentradingagents agent --set grokbot` once (or puts `export OPENTRADINGAGENTS_AGENT=grokbot`
    in front of each command).
 3. **A new code** whenever you need one: ask GrokBot "give me a new dashboard code".
+   **More control:** on the page, set your passphrase once, then raise the link with it.
 4. **Between chats:** whether GrokBot's files and running programs are still there in a later
    chat is not documented. To check, ask GrokBot to run `opentradingagents remote` (it says
    whether remote access is running, and its link). To start it again, ask "start the
@@ -479,25 +480,27 @@ cloud computer, or you want the dashboard on your phone. It works the same with 
 and the [remote skill](skills/opentradingagents-remote/SKILL.md) walks your agent through it.
 
 ```bash
-opentradingagents remote --access view          # what the link may do (the default)
 opentradingagents dashboard --remote            # local dashboard plus the remote listener
 opentradingagents access-code                   # the current code, when it changes, until when it works
+opentradingagents remote                        # what the link may do now, and who is signed in
+opentradingagents remote --access read          # lower it (the command line can only lower)
 ```
 
 - **A separate listener.** `--remote` adds a second listener on its own loopback port, 8766
   (`--remote-port`). The local one on 8765 does not change. A tunnel points at 8766, never at
   8765. Every request on 8766 needs a signed-in session, even one that looks local.
-- **The code.** 8 digits, a new one every 10 minutes; the current and the previous code work.
-  5 wrong codes in 10 minutes pause code entry for 15 minutes, for everyone; anyone already
-  signed in keeps working. A browser stays signed in for 12 hours, until Sign out, or until
-  `opentradingagents remote --end-sessions` signs everyone out.
+- **The code.** 10 digits, a new one every 10 minutes; the current and the previous code work.
+  After 5 wrong codes, each wrong one makes the next try wait longer, up to a minute, so guessing
+  stays hopeless. A browser that signed in before has its own count, so strangers never hold it
+  up, and anyone already signed in keeps working. A browser stays signed in for 12 hours, until
+  Sign out, or until `opentradingagents remote --end-sessions` signs everyone out.
 - **The tunnel.** When `cloudflared` is installed, `--remote` starts a free Cloudflare quick
-  tunnel itself and prints its link; it stops when the dashboard stops. Its link changes each
-  time it starts, the start line can take up to about a minute while it connects (the local
-  page answers meanwhile), and a brand new link can take a few seconds before it opens.
-  Nothing is downloaded for you. When `cloudflared` is somewhere unusual, name it with
-  `--cloudflared <its full path>`. `opentradingagents remote` says whether the listener answers
-  (`running`) and whether the tunnel is still up (`tunnel_running`).
+  tunnel itself and prints its link; it stops when the dashboard stops, in any way, also when the
+  dashboard is killed. Its link changes each time it starts, the start line can take up to about
+  a minute while it connects (the local page answers meanwhile), and a brand new link can take a
+  few seconds before it opens. Nothing is downloaded for you. When `cloudflared` is somewhere
+  unusual, name it with `--cloudflared <its full path>`. `opentradingagents remote` says whether
+  the listener answers (`running`) and whether the tunnel is still up (`tunnel_running`).
 - **Your own tunnel or a private network.** It must give an HTTPS address and forward it to
   `http://127.0.0.1:8766`; then start with `--public-host <its host name>` (`--no-tunnel`
   never starts cloudflared). Plain http or the computer's network IP will not work: the
@@ -507,20 +510,49 @@ opentradingagents access-code                   # the current code, when it chan
   syntax); `tailscale serve reset` turns it off.
 - **Updates.** Remote pages check for news every few seconds, so they also work through
   tunnels that hold back a live stream.
+- **The journal.** Sign-ins, sign-outs, wrong codes, slow-downs, unlocks, wrong passphrases, the
+  passphrase set or changed, every raise and lower, and the link starting and stopping are
+  journalled. So is every action taken over the link, marked `remote`, apart from your own clicks
+  on this computer. Never the code, a cookie, the passphrase or the link.
 
-What a remote session may do is set in the config (`remote` in
-`~/.opentradingagents/config.yaml`) and applies at once, also to browsers already signed in:
+### What the link may do
+
+| Level | Anyone signed in with the code | A browser where your passphrase was entered |
+|-------|-------------------------------|---------------------------------------------|
+| read (the start) | sees everything, changes nothing | the same |
+| view | also presses Stop all trading, which closes every open position at once | the same |
+| full | view and stop only | everything the local page can do, except keys |
+| keys | view and stop only | also enters exchange keys, which pass through the tunnel company's servers |
+
+- **Raising** is done only on a dashboard page, with a passphrase only you know: the remote page
+  once you are signed in, or this computer's own page. Set it once on the page (12 to 200
+  characters, typed twice); changing it needs the old one. It is stored only as a salted hash.
+  Raising from a browser unlocks that browser; another browser enters the passphrase once to
+  unlock. An unlock lasts as long as that browser's session. Wrong passphrases slow down, they
+  never lock you out for good. No command sets, shows or takes the passphrase, and your agent
+  must never ask for it.
+- **Lowering** is always allowed, from the page or the command line (`remote --access view`,
+  `--access read`, `--keys off`). It applies at once, also to browsers already signed in, and
+  ends every unlock: full control needs the passphrase again.
+- **config.yaml** (`remote` in `~/.opentradingagents/config.yaml`) holds the most the link may
+  do, but only what you approved on the page is in force. If the file says more, for example
+  after a hand edit, the lower one wins and `opentradingagents remote` says so, naming both.
+  An install that never approved anything starts at read.
+- **A forgotten passphrase:** `opentradingagents remote --clear-passphrase` removes it, makes the
+  link read only with keys off, signs everyone out and writes it in the journal. The code page and
+  `opentradingagents remote` always show when a passphrase was set, so if one was set that you did
+  not set, you can see it.
 
 | Setting | Values | Default | Means |
 |---------|--------|---------|-------|
-| `remote.access` | `view`, `full` | `view` | view: see everything and press Stop all trading, which closes every open position at once. full: everything the local page can do, except keys |
-| `remote.allow_keys` | `true`, `false` | `false` | exchange keys may be entered through the link; only together with `full` |
+| `remote.access` | `read`, `view`, `full` | `read` | the most the link may do; what is in force is also limited by what you approved on the page |
+| `remote.allow_keys` | `true`, `false` | `false` | the most: keys over the link; only together with `full` |
 | `remote.port` | a port | `8766` | the remote listener's loopback port |
 | `remote.public_host` | a host name | none | the host name of your own tunnel or private network |
 
-From the command line, tightening is always allowed. Loosening needs a confirm flag, after you
-said yes in the chat: `opentradingagents remote --access full --confirm-full`, and
-`--keys on --confirm-keys`. Going back to `view` also switches keys off.
+An agent with a shell on the same computer can always edit files or code, so no setting can lock
+it out for good; the aim is that no command it is given raises its own access, and that you can
+see it in the journal and on the page if that happens anyway.
 
 ### Exchange keys on a cloud computer
 

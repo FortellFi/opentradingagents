@@ -333,7 +333,7 @@ def _record(conf, strategy, symbol, step, result, decision, reason, sources, rec
 
 
 def answer(conf: Dict, strategy: str, symbol: str, step: str, choice: str, reason: str = "",
-           *, about: Optional[str]) -> Dict:
+           *, about: Optional[str], source: str = "dashboard") -> Dict:
     """What the user chose in the dashboard. There is no command for this on purpose, and the
     dashboard takes it only from a browser page: an agent is not meant to give it for them.
 
@@ -347,10 +347,10 @@ def answer(conf: Dict, strategy: str, symbol: str, step: str, choice: str, reaso
     if choice not in ANSWERS:
         raise ValueError(f"answer must be one of: {', '.join(ANSWERS)}")
     with _one_at_a_time():
-        return _answer(conf, strategy, symbol, step, choice, reason, about)
+        return _answer(conf, strategy, symbol, step, choice, reason, about, source)
 
 
-def _answer(conf, strategy, symbol, step, choice, reason, about) -> Dict:
+def _answer(conf, strategy, symbol, step, choice, reason, about, source) -> Dict:
     st = status(conf, strategy, symbol, step)
     last = st["check"] or {}
     if last.get("id") != about:
@@ -365,8 +365,9 @@ def _answer(conf, strategy, symbol, step, choice, reason, about) -> Dict:
     if entry["result"] == "clear":       # their own yes, not the agent's clear check repeated
         entry["result"] = None
     entry = _append(entry)
+    # "dashboard" from this computer's page, "remote" over the remote link
     state.journal("news_answer", strategy=strategy, symbol=entry["symbol"], step=step, decision=choice,
-                  source="dashboard")
+                  source=source)
     return entry
 
 

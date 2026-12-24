@@ -15,12 +15,22 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   local dashboard does not change. `dashboard --remote` adds a second listener on its own
   loopback port (8766) where every request needs a session, starts a Cloudflare quick tunnel
   when `cloudflared` is installed (or takes `--public-host` for your own tunnel or Tailscale),
-  and prints the link. `access-code` prints the 8-digit code, which changes every 10 minutes.
-  5 wrong codes pause code entry for 15 minutes. A browser stays signed in for 12 hours, with
-  Sign out and `remote --end-sessions`. What the link may do is a setting, checked by the
-  server on every request: `read` (see everything, change nothing), `view` (the same, and press
-  Stop all trading, the default) or `full` (all but keys), and keys over the link, off unless switched on with `full`. Loosening
-  either from the CLI needs `--confirm-full` or `--confirm-keys`. Remote pages update every few
+  and prints the link. `access-code` prints the 10-digit code, which changes every 10 minutes.
+  Wrong codes slow down rather than pause: after 5, each one makes the next try wait longer, up
+  to a minute, and a browser that signed in before has its own count, so a stranger with the link
+  cannot block the owner. A browser stays signed in for 12 hours, with Sign out and
+  `remote --end-sessions`. What the link may do is checked by the server on every request:
+  `read` (see everything, change nothing, the default), `view` (also press Stop all trading),
+  `full` (all but keys) and keys over the link. Only the user raises it, on a dashboard page,
+  with a passphrase only they know (stored as a salted PBKDF2 hash, never shown by any command);
+  the command line can only lower. What is in force is the lower of config.yaml and what a page
+  approved, so a hand edit of config.yaml raises nothing. Power is per browser: one that only
+  entered the code gets view and stop at most; full control and keys need the passphrase in that
+  browser, and lowering ends every unlock at once. `remote --clear-passphrase` is for a forgotten
+  one. Sign-ins, wrong codes, unlocks, raises and lowers are journalled, and every action over the
+  link is marked `remote`, never `dashboard`. The local page's state carries the link's status
+  for a banner, with routes to end every session, set the passphrase, raise and lower. The tunnel
+  stops with the dashboard, also when the dashboard is killed. Remote pages update every few
   seconds and say which mode they are in. New skill `opentradingagents-remote`, and GrokBot in
   INSTALL.md.
 - `backtest --nearby`: a report-only robustness check for your settings. It nudges each numeric

@@ -954,29 +954,36 @@ def cmd_access_code(args) -> None:
     Printed here and nowhere else: never in a log, a URL or the journal."""
     from . import remote
     st = remote.status()
-    out = {"link": st["link"], **remote.code_info(), "says": st["says"]}
+    out = {"link": st["link"], **remote.code_info(), "says": st["says"],
+           "new_sign_in_gets": st["new_sign_in_gets"]}
     if not st["running"]:
         out["note"] = "remote access is not running. Start it with `opentradingagents dashboard --remote`."
-    if st["code_entry_paused_until"]:
-        out["code_entry_paused_until"] = st["code_entry_paused_until"]
+    if st["new_browsers_wait_seconds"]:
+        out["new_browsers_wait_seconds"] = st["new_browsers_wait_seconds"]
     _print(out)
 
 
 def cmd_remote(args) -> None:
-    """What a remote session may do, or change it. Loosening needs a confirm flag; tightening
-    never does."""
+    """What the remote link may do, or lower it. The command line can only lower: raising is done
+    by the user on the dashboard page with their own passphrase, which no command takes."""
     from . import remote
+    who = state.agent_source()
+    if args.clear_passphrase:
+        out = remote.clear_passphrase(who)
+        _print({"passphrase_cleared": out["cleared"], "ended_sessions": out["ended_sessions"],
+                "says": out["says"],
+                "note": "the passphrase is gone, the link is read only with keys off, and everyone was signed "
+                        "out. The user sets a new passphrase on the dashboard page."})
+        return
     if args.end_sessions:
-        _print({"ended_sessions": remote.end_all_sessions(),
+        _print({"ended_sessions": remote.end_all_sessions(who),
                 "note": "every browser signed in over the remote link must enter a new code, and codes given out before now no longer work"})
         return
     if args.access is None and args.keys is None:
         _print(remote.status())
         return
     try:
-        remote.set_rights(args.access, None if args.keys is None else args.keys == "on",
-                          confirm_full=args.confirm_full, confirm_keys=args.confirm_keys,
-                          confirm_stop=args.confirm_stop)
+        remote.lower_from_cli(args.access, None if args.keys is None else args.keys == "on", who)
     except remote.RemoteError as e:
         _print({"error": str(e)})
         sys.exit(2)
@@ -1237,18 +1244,14 @@ def build_parser() -> argparse.ArgumentParser:
                     help="do not start cloudflared even when it is installed")
 
     add("access-code", cmd_access_code, "the current access code for the remote link, and when it changes")
-    sp = add("remote", cmd_remote, "what the remote link may do: view (and stop) or full; keys over the link")
+    sp = add("remote", cmd_remote, "what the remote link may do, or lower it (raising is done on the dashboard page)")
     sp.add_argument("--access", choices=["read", "view", "full"],
-                    help="read: see everything, change nothing | view: see everything and press Stop all trading | full: everything but keys")
-    sp.add_argument("--keys", choices=["on", "off"], help="allow exchange keys to be entered over the link (needs full)")
-    sp.add_argument("--confirm-stop", dest="confirm_stop", action="store_true",
-                    help="required for going from read to view, after the user confirmed")
-    sp.add_argument("--confirm-full", dest="confirm_full", action="store_true",
-                    help="required for --access full, after the user confirmed")
-    sp.add_argument("--confirm-keys", dest="confirm_keys", action="store_true",
-                    help="required for --keys on, after the user confirmed")
+                    help="lower only. read: see everything, change nothing | view: also press Stop all trading | full: everything but keys")
+    sp.add_argument("--keys", choices=["on", "off"], help="off: no exchange keys over the link (on is set on the dashboard page)")
     sp.add_argument("--end-sessions", dest="end_sessions", action="store_true",
                     help="sign out every browser signed in over the remote link")
+    sp.add_argument("--clear-passphrase", dest="clear_passphrase", action="store_true",
+                    help="for a forgotten passphrase: remove it, make the link read only and sign everyone out")
     return p
 
 
