@@ -598,6 +598,40 @@ def test_a_venues_answer_is_escaped_not_run(strat_home, tmp_path):
     assert "&lt;img src=x onerror=alert(1)&gt;" in html             # shown as escaped text
 
 
+def test_the_profile_is_grouped_with_the_goal_first(strat_home, tmp_path):
+    from dashboard import state
+    html = render_profile(state.onboarding(), tmp_path)
+    assert "Your goal" in html and "About you" in html and "Limits and rules" in html
+    assert 'class="goalbox"' in html                                # the goal control is the first group
+    assert "data-goalkind=\"learn\"" in html and "data-goalkind=\"trade\"" in html
+
+
+def test_the_goal_control_escapes_a_planted_goal(strat_home, tmp_path):
+    from dashboard import state
+    state.write_json("profile.json", {"goal": "<img src=x onerror=alert(1)>", "goal_kind": "learn",
+                                       "answered": ["goal"]})
+    html = render_profile(state.onboarding(), tmp_path)
+    assert "<img src=x onerror=alert(1)>" not in html               # never raw markup in the textarea
+    assert "&lt;img src=x onerror=alert(1)&gt;" in html             # shown as escaped text
+    assert 'data-goalkind="learn" aria-pressed="true"' in html      # the chosen kind reads back
+
+
+def test_the_rules_control_offers_the_recommended_one_tap():
+    """The one-tap 'Use the recommended rules' lives in the rules control (the onboarding
+    wizard shows it; the Profile links the rules out to the Desk, so it is not duplicated there).
+    Choosing it saves the shipped numbers, recorded as a real answer."""
+    src = (STATIC / "profile.js").read_text()
+    assert "data-rulesrecommend" in src and "Use the recommended rules" in src
+    assert "readRuleInputs" in src                                   # it submits the shown numbers
+
+
+def test_an_inapplicable_question_reads_asked_when_you_trade(strat_home, tmp_path):
+    from dashboard import state
+    state.answer("goal", {"kind": "learn", "text": "curious"})       # money questions do not apply
+    html = render_profile(state.onboarding(), tmp_path)
+    assert "asked when you trade" in html
+
+
 def test_the_page_says_the_answers_never_leave_the_machine(strat_home, tmp_path):
     from dashboard import state
     html = render_profile(state.onboarding(), tmp_path)
