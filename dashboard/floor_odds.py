@@ -24,7 +24,7 @@ reader knows which was used: live trades, then paper trades, then backtests.
 """
 import random
 import statistics
-from typing import Dict, List, Optional, Sequence
+from typing import Dict, List, Optional, Sequence, Tuple
 
 #: A fixed seed so the same inputs always give the same table. Not a setting: a report that
 #: moved every time it was read would not be a report.
@@ -66,8 +66,20 @@ def _match_open(opens: List[Dict], closed: Dict) -> Optional[Dict]:
     return None
 
 
+def _day(ts) -> Optional[int]:
+    """The UTC day number of a time in seconds or milliseconds, None without one."""
+    if not isinstance(ts, (int, float)) or isinstance(ts, bool) or ts <= 0:
+        return None
+    return int((ts / 1000 if ts >= 1e11 else ts) // 86_400)
+
+
 def live_r_multiples(rows: Sequence[Dict], strategies: Optional[set] = None) -> List[float]:
-    """R multiples of closed live trades, oldest first.
+    """The results of ``live_r_dated`` without their days."""
+    return [r for r, _ in live_r_dated(rows, strategies)]
+
+
+def live_r_dated(rows: Sequence[Dict], strategies: Optional[set] = None) -> List[Tuple[float, Optional[int]]]:
+    """``(R multiple, UTC day it closed on)`` of closed live trades, oldest first.
 
     ``rows`` is the trade journal (``trader.journal``). R is the realised P&L divided by the
     risk at entry (``|entry - stop| * qty``). Trades with no stop, no P&L, or no matching open
@@ -77,7 +89,7 @@ def live_r_multiples(rows: Sequence[Dict], strategies: Optional[set] = None) -> 
     its close on the same second) to join each close to the position it finishes, whatever
     order the caller passes them in."""
     opens: List[Dict] = []
-    out: List[float] = []
+    out: List[Tuple[float, Optional[int]]] = []
     ordered = sorted(rows, key=lambda e: (e.get("at", 0), 0 if e.get("event") == "opened" else 1))
     for e in ordered:
         if strategies is not None and e.get("strategy") not in strategies:
@@ -95,13 +107,18 @@ def live_r_multiples(rows: Sequence[Dict], strategies: Optional[set] = None) -> 
             risk = abs(float(entry) - float(stop)) * float(qty)
             if risk <= 0:
                 continue
-            out.append(float(e["pnl"]) / risk)
+            out.append((float(e["pnl"]) / risk, _day(e.get("at"))))
     return out
 
 
 def trade_r_multiples(trades: Optional[Sequence[Dict]]) -> List[float]:
-    """R multiples from paper or backtest trades, which already carry an ``r`` field (P&L over
-    the risk at entry). Trades still open (no round trip) are skipped."""
+    """The results of ``trade_r_dated`` without their days."""
+    return [r for r, _ in trade_r_dated(trades)]
+
+
+def trade_r_dated(trades: Optional[Sequence[Dict]]) -> List[Tuple[float, Optional[int]]]:
+    """``(R multiple, UTC day it closed on)`` of paper or backtest trades, which already carry an
+    ``r`` field (P&L over the risk at entry). Trades still open (no round trip) are skipped."""
     if not trades:
         return []
     out = []
@@ -110,7 +127,7 @@ def trade_r_multiples(trades: Optional[Sequence[Dict]]) -> List[float]:
             continue
         r = t.get("r")
         if isinstance(r, (int, float)):
-            out.append(float(r))
+            out.append((float(r), _day(t.get("exit_ts"))))
     return out
 
 
@@ -240,64 +257,69 @@ def account_report(*, room_to_floor: Optional[float], venue_loss_room: Optional[
 
 def collect_r_multiples(cfg: Dict, trader_obj) -> Dict:
     """Read the R-multiple pool for the deployed strategies from the live state, trying each
-    source in turn. Each source is guarded: one unreachable data source (a paper track whose
-    candles will not load offline, say) must not hide the others or raise."""
-    from . import deployments, trader as trader_mod
+    source in turn: live trades, then paper, then backtests. Each source is guarded: one
+    unreachable data source (a paper track whose candles will not load offline, say) must not
+    hide the others or raise.
+
+    ``groups`` holds the same results with the day each closed on, one list per strategy (and per
+    market on paper), for ``odds``. A pooled backtest counts there only for the markets the
+    strategy runs on, else its pace would be that of the whole list."""
+    from . import deployments, state, trader as trader_mod
     deployed = deployments.summary()
-    strategies = {row["strategy"] for row in deployed}
+    markets: Dict[str, set] = {}
+    for row in deployed:
+        markets.setdefault(row["strategy"], set()).add(row.get("symbol"))
 
-    live: List[float] = []
+    def done(source: str, groups: List[List], r: List[float]) -> Dict:
+        return {**gather_r_multiples(*(r if s == source else [] for s in ("live", "paper", "backtest"))),
+                "groups": groups}
+
+    live: List = []
     try:
-        live = live_r_multiples(trader_mod.journal(5000), strategies or None)
+        live = live_r_dated(trader_mod.journal(5000), set(markets) or None)
     except Exception:  # noqa: BLE001
-        live = []
-
-    def _paper() -> List[float]:
-        from . import paper
-        out: List[float] = []
-        for row in deployed:
-            if not row.get("paper"):
-                continue
-            try:
-                t = paper.track(row["strategy"], row["symbol"], cfg, with_trades=True)
-                out.extend(trade_r_multiples(t.get("closed") or t.get("trades")))
-            except Exception:  # noqa: BLE001
-                continue
-        return out
-
-    def _backtest() -> List[float]:
-        from . import state
-        out: List[float] = []
-        for name in strategies:
-            runs = state.read_runs(name)
-            if not runs:
-                continue
-            latest = max(runs, key=lambda r: r.get("n", 0))
-            out.extend(trade_r_multiples(latest.get("trades")))
-        return out
-
-    # live is already in hand; only compute the next source if the one before falls short.
+        pass
     if len(live) >= MIN_TRADES:
-        return gather_r_multiples(live, [], [])
-    paper_r = _paper()
-    if len(paper_r) >= MIN_TRADES:
-        return gather_r_multiples(live, paper_r, [])
-    return gather_r_multiples(live, paper_r, _backtest())
+        return done("live", [live], [r for r, _ in live])
+
+    from . import paper
+    groups = []
+    for row in deployed:
+        if not row.get("paper"):
+            continue
+        try:
+            t = paper.track(row["strategy"], row["symbol"], cfg, with_trades=True)
+            groups.append(trade_r_dated(t.get("closed") or t.get("trades")))
+        except Exception:  # noqa: BLE001
+            continue
+    if sum(map(len, groups)) >= MIN_TRADES:
+        return done("paper", groups, [r for g in groups for r, _ in g])
+
+    groups, every = [], []
+    for name in markets:
+        runs = state.read_runs(name)
+        if not runs:
+            continue
+        trades = max(runs, key=lambda r: r.get("n", 0)).get("trades") or []
+        here = [t for t in trades if t.get("symbol") in markets[name]] or trades
+        groups.append(trade_r_dated(here))
+        every += trade_r_multiples(trades)
+    return done("backtest", groups, every)
 
 
 def reports(cfg: Dict, trader_obj, *, n_trades: int = N_TRADES, paths: int = PATHS,
-            seed: int = SEED, fractions: Sequence[float] = RISK_FRACTIONS) -> Dict:
+            seed: int = SEED, fractions: Sequence[float] = RISK_FRACTIONS,
+            pool: Optional[Dict] = None, floors: Optional[Dict] = None) -> Dict:
     """One report per connection, read from the live trader and the deployed strategies.
 
     This is the only part that touches the account (through ``trader_obj.floors()``, the same
     read the trading status already does) and the strategy history. The maths it hands off to
-    ``account_report`` is pure."""
-    pool = collect_r_multiples(cfg, trader_obj)
+    ``account_report`` is pure. ``pool`` and ``floors``, when the caller has them, are not read again."""
+    pool = collect_r_multiples(cfg, trader_obj) if pool is None else pool
     limits = cfg.get("limits") or {}
     max_risk = limits.get("max_risk_per_trade_usd")
-    floors = {}
     try:
-        floors = trader_obj.floors()
+        floors = trader_obj.floors() if floors is None else floors
     except Exception:  # noqa: BLE001
         floors = {}
     out: Dict[str, Dict] = {}

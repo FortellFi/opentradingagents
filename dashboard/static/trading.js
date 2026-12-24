@@ -388,6 +388,29 @@ export function floorOddsHTML(name){
   const cls = pct >= 50 ? "down" : pct >= 20 ? "warn" : "";
   return `<span class="jar floorodds ${cls}" data-tip="${esc(tip)}">Floor in ${r.n_trades}: ~${pct}%</span>`;
 }
+/* One connection's chances, computed in the same background thread (dashboard/odds.py). */
+export const rulesOdds = name => ((trading().floor_odds || {}).odds || {})[name] || null;
+/* The chance to pass the account's rules, or to be in profit, beside the same number with no edge.
+   Muted on purpose: it is a report, and it never calls one size the best. */
+export function rulesOddsHTML(name){
+  const r = rulesOdds(name);
+  if (!r) return "";
+  if (!r.ok) return `<span class="jar floorodds" data-tip="${esc(r.says)}">Chances: ${esc(r.short)}</span>`;
+  const q = r.question, c = r.rules, p = x => `${Math.round(x * 100)}%`, now = r.rows[0], y = now.yours;
+  const ends = q !== "pass" ? "" : [["loss limit", y.total_loss], ["daily loss", c.daily_loss ? y.daily_loss : null],
+    ["deadline", isNum(c.days) ? y.deadline : null], ["undecided", isNum(c.days) ? null : y.undecided]]
+    .filter(x => isNum(x[1])).map(x => `${x[0]} ${p(x[1])}`).join(" · ");
+  const tip = [
+    `Likely range: ${p(r.range.low)} to ${p(r.range.high)}${r.could_be_luck ? ", could be luck" : ""}`,
+    q === "pass" ? `Goal: +${fmtUsd(c.target)} before -${fmtUsd(c.max_loss)}, ${r.days_ahead} days` : null,
+    q === "pass" ? `Else: ${ends}` : null,
+    q === "profit" && isNum(y.touch_loss) ? `Touches -${fmtUsd(c.max_loss)}: ${p(y.touch_loss)}` : null,
+    ...r.rows.map((x, i) => `${fmtUsd(x.risk_per_trade_usd)} a trade${i ? "" : " (now)"}: ${p(x.yours[q])}, no edge ${p(x.no_edge[q])}`),
+    `From: ${r.trades_used} ${r.source} trades${isNum(r.trades_per_day) ? `, ${r.trades_per_day} a day` : ""}${r.source === "backtest" ? ", which flatter" : ""}`,
+  ].filter(Boolean).join("\n");
+  const label = q === "pass" ? "Pass" : `Profit in ${r.trades_ahead}`;
+  return `<span class="jar floorodds" data-tip="${esc(tip)}">${label}: ~${p(y[q])}, no edge ~${p(now.no_edge[q])}</span>`;
+}
 /* Plain words lead and the jargon follows quietly, so each block asks one thing and says
    what it costs. Leverage, margin and the label have safe defaults and live behind "more". */
 /* What key a venue needs, whether it can withdraw, and where to make it. One source for the connect
@@ -677,7 +700,7 @@ export function connRowHTML(c, tr){
   const acts = `<span class="acts"><button class="dbtn" data-tr="conn-setup" data-name="${esc(c.name)}">${tradesHere(c.name) ? "Review limits" : "Finish setup"}</button><button class="dbtn" data-tr="conn-test" data-name="${esc(c.name)}" ${busy ? "disabled" : ""}>${busy === "test" ? "Testing…" : "Test"}</button><button class="dbtn danger" data-tr="conn-remove" data-name="${esc(c.name)}" ${busy ? "disabled" : ""}>${busy === "remove" ? "Removing…" : "Remove"}</button></span>`;
   // the live standing line (real balance + the venue's own loss room, "as of") from PR #79
   return `<div class="brow child acct">
-    <span class="nm"><b>${esc(c.name)}</b>${id}${standingLineHTML(c, tr)}${floorOddsHTML(c.name)}${checkHTML((tr.checks || {})[c.name])}</span>
+    <span class="nm"><b>${esc(c.name)}</b>${id}${standingLineHTML(c, tr)}<span class="oddsrow">${floorOddsHTML(c.name)}${rulesOddsHTML(c.name)}</span>${checkHTML((tr.checks || {})[c.name])}</span>
 
     ${isEval ? EVAL_TAG : isLive(c) ? `<span class="dtag bad" title="Orders on this connection use your actual funds.">LIVE · real money</span>`
       : `<span class="dtag good" title="Practice money.">Paper</span>`}

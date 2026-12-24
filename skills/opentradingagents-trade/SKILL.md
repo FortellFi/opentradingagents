@@ -336,7 +336,12 @@ position is gone.
 ```
 $CLI trading      # connections (never keys), open positions, pending approvals, recent activity
 $CLI review       # an honest review of the recorded trades (see the main skill); --text to read
+$CLI odds         # report only: the chance to pass an evaluation, or to be in profit, beside no edge
+                  # no account yet: --strategy NAME --target 8 --max-loss 5 --days 30
 ```
+
+When you report odds, always give all three: the chance, its likely range, and the no-edge number.
+Never call one trade size the best: that is the user's decision.
 
 Explain positions and the activity log in plain words: what opened, what closed with what
 result, what was rejected and why. When the user asks how they are doing or what is going
