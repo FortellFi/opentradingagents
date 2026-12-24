@@ -266,6 +266,11 @@ needed** — this repo already ships one at its root. There is no plugin to inst
 4. **Remove it:** delete the cloned folder. (Codex has no global entry to clean up unless you
    created `~/.codex/AGENTS.md` yourself.)
 
+**Name it once** so the desk credits its actions to this agent, not to no one:
+`python3 bin/opentradingagents agent --set codex`. One name is saved per computer; to run two
+agents on one computer, set `OPENTRADINGAGENTS_AGENT` for each instead (it wins over the saved
+name).
+
 Codex discovers `AGENTS.md` at the project root and in directories on the path to the file it
 is working on, and also reads a global `~/.codex/AGENTS.md` if you have one. Per-OS, only the
 Python command differs (`python3` vs `py`).
@@ -290,6 +295,11 @@ way. This repo ships both, so **no extra file is needed**.
    there. A reply that names the skills and CLI means it was read.
 4. **Remove it:** delete the cloned folder. If you later add project rules under
    `.cursor/rules/*.mdc`, remove those too.
+
+**Name it once** so the desk credits its actions to this agent, not to no one:
+`python3 bin/opentradingagents agent --set cursor`. One name is saved per computer; to run two
+agents on one computer, set `OPENTRADINGAGENTS_AGENT` for each instead (it wins over the saved
+name).
 
 Per-OS, only the Python command differs. (Cursor's docs at `cursor.com/docs/context/rules`
 currently redirect to a Grok-branded docs mirror; the AGENTS.md wording above is quoted from
@@ -319,6 +329,11 @@ CLI to [`AGENTS.md`](AGENTS.md), so it works out of the box.
    there.
 4. **Remove it:** delete the cloned folder, or delete `GEMINI.md` and run `/memory refresh`
    (some builds name it `/memory reload`).
+
+**Name it once** so the desk credits its actions to this agent, not to no one:
+`python3 bin/opentradingagents agent --set gemini-cli`. One name is saved per computer; to run
+two agents on one computer, set `OPENTRADINGAGENTS_AGENT` for each instead (it wins over the
+saved name).
 
 Instead of the `GEMINI.md` pointer you can set `context.fileName` in your Gemini settings to
 include `AGENTS.md` (e.g. `{ "context": { "fileName": ["AGENTS.md", "GEMINI.md"] } }`).
@@ -353,6 +368,11 @@ newer, setting-gated behaviour.)
    A per-user file at `~/.copilot/copilot-instructions.md` applies across projects if you ever
    add one.
 
+**Name it once** so the desk credits its actions to this agent, not to no one:
+`python3 bin/opentradingagents agent --set copilot`. One name is saved per computer; to run two
+agents on one computer, set `OPENTRADINGAGENTS_AGENT` for each instead (it wins over the saved
+name).
+
 Per-OS, only the Python command differs; the instruction file path is the same on all three.
 
 ---
@@ -373,6 +393,11 @@ needed**.
    **Customize → Rules** tab, which lists what the agent has loaded; `AGENTS.md` should be
    there. A reply naming the skills and CLI confirms it.
 4. **Remove it:** delete the cloned folder.
+
+**Name it once** so the desk credits its actions to this agent, not to no one:
+`python3 bin/opentradingagents agent --set windsurf`. One name is saved per computer; to run two
+agents on one computer, set `OPENTRADINGAGENTS_AGENT` for each instead (it wins over the saved
+name).
 
 > **Note (checked 2026-12-16):** `docs.windsurf.com` currently redirects to `docs.devin.ai`
 > (the successor Devin Desktop docs), where the project-rules directory is named
@@ -438,6 +463,11 @@ Anything that can read files in a repo and run a shell command can use opentradi
 4. **Is it working?** The agent can answer "what can opentradingagents do?" from `AGENTS.md`,
    and `python3 bin/opentradingagents list` runs without error.
 5. **Remove it:** delete the cloned folder.
+
+**Name it once** so the desk credits its actions to this agent, not to no one:
+`python3 bin/opentradingagents agent --set <name>` (fill in a short name). One name is saved per
+computer; to run two agents on one computer, set `OPENTRADINGAGENTS_AGENT` for each instead (it
+wins over the saved name).
 
 ---
 
