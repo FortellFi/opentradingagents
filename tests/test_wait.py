@@ -4,6 +4,7 @@ import ast
 import glob
 import json
 import os
+import shlex
 import threading
 import time
 from pathlib import Path
@@ -353,3 +354,12 @@ def test_no_connection_or_a_broken_checks_file_cannot_tell(home):
     assert "Cannot tell" in run(home, ["any"])["warnings"][0]
     (home / waiting.CHECKS).write_text("{not json")
     assert "Cannot tell" in run(home, ["any"])["warnings"][0]
+
+
+@pytest.mark.parametrize("value", ["ZEPHUSDT", "a'; touch hacked; '", "$(touch hacked)", "--timeout", "two words"])
+def test_the_next_command_is_safe_to_run_whatever_the_filter_holds(home, value):
+    line = run(home, ["closed"], symbol=value)["next"][-1]
+    argv = shlex.split(line)
+    assert argv[0] == "opentradingagents"
+    args = cli.build_parser().parse_args(argv[1:])
+    assert args.symbol == value and args.kinds == ["closed"] and args.since

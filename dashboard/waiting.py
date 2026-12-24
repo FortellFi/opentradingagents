@@ -22,6 +22,7 @@ import json
 import math
 import os
 import re
+import shlex
 import time
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Optional, Set, Tuple
@@ -532,7 +533,8 @@ def _next_command(kinds: List[str], strategy, symbol, connection, cursor_text: s
     parts = ["opentradingagents wait --for " + " ".join(kinds)]
     for flag, v in (("--strategy", strategy), ("--symbol", symbol), ("--connection", connection)):
         if v:
-            parts.append(f"{flag} {v}" if re.fullmatch(r"[A-Za-z0-9._-]+", v) else f"{flag} '{v}'")
+            # quoted for a shell, and joined with "=" so a value that starts with a dash stays a value
+            parts.append(f"{flag}={shlex.quote(v)}")
     parts.append(f"--since {cursor_text}")
     return " ".join(parts)
 
