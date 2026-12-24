@@ -743,7 +743,7 @@ document.addEventListener("click", async e => {
   if (t.dataset.possort !== undefined){ DV.posSort = t.dataset.possort; paintDesk(true); return; }
   if (t.dataset.rowtoggle !== undefined){ const k = t.dataset.rowtoggle; if (DV.open[k]) delete DV.open[k]; else DV.open[k] = true; paintDesk(true); return; }
   if (t.dataset.actshowall !== undefined){ DV.actShowAll = t.dataset.actshowall === "1"; paintDesk(true); return; }
-  if (t.dataset.stage !== undefined){ DV.stageFilter = t.dataset.stage; DV.search = ""; paintDesk(true); return; }
+  if (t.dataset.stage !== undefined){ DV.stagePicked = true; DV.stageFilter = t.dataset.stage; DV.search = ""; paintDesk(true); return; }
   // the positions selector lives both in the card panel and in the expand modal; a click is scoped
   // to the surface it came from, so the modal's dropdown never opens the card's underneath (or vice versa)
   if (t.dataset.apfilter !== undefined){ DV.ap.type = t.dataset.apfilter; paintActivity(); return; }

@@ -89,3 +89,13 @@ def test_the_state_snapshot_carries_the_next_hint(api):
     status, out = api("/api/state")
     assert status == 200 and out["next"] is not None
     assert out["next"]["goal_kind"] == "learn"
+
+
+def test_the_goal_question_names_no_exchange_and_no_account_program():
+    """An evaluation, a funded account and the like belong to the exchange that has them: their
+    examples come from its own catalog goals, never from OTA's question."""
+    from dashboard import state
+    q = next(x for x in state.ONBOARDING if x["key"] == "goal")
+    text = repr(q).lower()
+    for word in ("fortell", "binance", "evaluation", "funded", "prop"):
+        assert word not in text, word

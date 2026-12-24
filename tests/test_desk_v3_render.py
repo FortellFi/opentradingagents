@@ -6,6 +6,7 @@ helpers (module/fmt_source) so the formatters are the real ones.
 """
 import copy
 import json
+from pathlib import Path
 import shutil
 import subprocess
 import time
@@ -1249,6 +1250,22 @@ def test_the_overview_goal_card_gives_way_to_a_live_line_once_live(page, d, tmp_
     assert "Live and watching for the next signal" in lv
     assert 'class="ov-dot' not in lv                                             # the path row is gone once live
     assert "Finish setup" not in lv                                              # no action button once live
+
+
+def test_the_desk_opens_on_the_step_the_user_is_on_once():
+    """An empty desk starts at Describe, not at an empty Live; after that the user's own pick stays."""
+    import shutil
+    import subprocess
+    if not shutil.which("node"):
+        import pytest
+        pytest.skip("node is needed")
+    src = (Path(__file__).resolve().parents[1] / "dashboard" / "static" / "desk-v3.js").read_text()
+    a = src.index("const STAGE_OF_STEP"); b = src.index("function stageContent")
+    js = ("const DV = {stageFilter: 'live'}; let N = null; const deskNext = () => N;" + src[a:b] +
+          "const out = []; startStage(); out.push(DV.stageFilter); N = {step: 'describe'}; startStage(); out.push(DV.stageFilter);"
+          "DV.stageFilter = 'paper'; startStage(); out.push(DV.stageFilter); console.log(out.join(','));")
+    got = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=30)
+    assert got.stdout.strip() == "live,idea,paper", got.stderr
 
 
 def test_the_describe_goal_header_quotes_the_goal_as_data(page, d, tmp_path):

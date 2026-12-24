@@ -1172,6 +1172,15 @@ function emptyState(ic, title, line, action){
 }
 function stageEmpty(title, line, action){ return `<div class="d3-stageempty">${emptyState(EMPTY_ICONS.cards, title, line, action)}</div>`; }
 function stageHint(txt){ return `<div class="d3-stagehint">${esc(txt)}</div>`; }
+/* The Desk opens on the step the user is on (the server's "what is next"), once:
+   an empty desk starts at Describe, not at an empty Live. */
+const STAGE_OF_STEP = {setup: "idea", describe: "idea", backtest: "backtest", paper: "paper", live: "live"};
+function startStage(){
+  const n = deskNext();
+  if (DV.stagePicked || !n || !STAGE_OF_STEP[n.step]) return;
+  DV.stageFilter = STAGE_OF_STEP[n.step];
+  DV.stagePicked = true;   // once per visit: a later change never moves the Desk under the user
+}
 function stageContent(pos){
   if (DV.stageFilter === "paper") return paperView();
   if (DV.stageFilter === "backtest") return backtestCards(pos);
@@ -1270,7 +1279,7 @@ function overviewGoalCard(){
     const s = goalSentence("find", kind, goal);
     btn = `<button class="dbtn ov-cta" data-copy="${esc(s)}" title="Copy the sentence to say to your agent">Copy what to say</button>`;
   }
-  const nextLine = `<div class="ov-next"><span class="ov-nextlab ${n.actor === "you" ? "you" : "agent"}">${n.actor === "you" ? "Your move" : "Next"}</span>
+  const nextLine = `<div class="ov-next"><span class="ov-nextlab ${n.actor === "you" ? "you" : "agent"}">${n.actor === "you" ? "Your move" : n.step === "paper" || n.step === "live" ? "Now" : "Next"}</span>
       <span class="ov-nexttx">${esc(n.says)}</span>${btn}</div>`;
   return `<div class="dcard ovgoal">${head}${goalTx}${pathRow}${nextLine}${journeysSection()}</div>`;
 }
@@ -2737,6 +2746,7 @@ export function renderDeskV3(){
   // repeated what the stage tiles already say. The data-livecount attribute stays (it keeps the Live
   // tile and this count in step in a test) but carries no visible text. nStrat/nBuilt still feed it.
   const meta = "";
+  startStage();
   return `<div id="deskv3" class="pagepad ${overview ? "d3-overview" : "d3-pipeline"}">
     <div class="d3-bar"><span class="d3-meta" data-livecount="${liveN}">${esc(meta)}</span>
       <div class="d3-topctl">${gvBar()}${heroToggle(!!paperTotals())}</div></div>

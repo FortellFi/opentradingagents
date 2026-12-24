@@ -1878,7 +1878,9 @@ body.cx-open{overflow:hidden}
 /* the Overview goal card: a narrow card directly under Limits, same width and card style */
 .ov-limcol{display:flex;flex-direction:column;gap:22px;flex:1 1 320px;min-width:0}
 .ovgoal{display:flex;flex-direction:column;gap:11px;padding:14px 16px}
-.ovgoal .dh{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
+/* Limits keeps the column's full width next to it */
+#deskv3 .ov-limcol>.d3-lim{align-self:stretch;flex:none}
+.ovgoal .dh{font-size:13.5px;font-weight:600;color:var(--text);display:flex;align-items:baseline;justify-content:space-between;gap:10px}
 .ov-goalchg{font-size:11.5px;font-weight:600;color:var(--accent);cursor:pointer;background:none}
 .ov-goalchg:hover{text-decoration:underline;text-underline-offset:3px}
 .ovg-tx{font-size:14px;font-weight:650;color:var(--text);line-height:1.4;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}

@@ -481,7 +481,6 @@ ONBOARDING = (
      # the kind it stands for, so a tap fills the words and picks the kind in one move. OTA's own
      # examples name no single exchange; a venue's own example arrives through its catalog goals.
      "examples": (("Grow an account", "Grow a small account slowly and carefully.", "trade"),
-                  ("Pass an evaluation", "Trade a funded evaluation and try to pass it.", "trade"),
                   ("Test an idea", "Test whether my moving-average crossover idea actually works.", "test"),
                   ("Just show me", "Just show me how all of this works.", "learn"))},
     {"key": "experience", "step": 2, "from_chat": True, "kind": "one",
@@ -495,7 +494,7 @@ ONBOARDING = (
      "writes": "profile:trader_type",
      "ask": "What kind of trader are you, or want to be?",
      "why": "Your agent uses this to pick timeframes and suggest sensible ideas. Not sure? Let "
-            "your agent decide from your goal -- that is a real choice, and it is recorded.",
+            "your agent decide from your goal. That is a real choice, and it is recorded.",
      "options": (("scalp", "Scalper", "Many quick trades, minutes at a time."),
                  ("day", "Day trader", "In and out within the session."),
                  ("swing", "Swing trader", "Holding for days to weeks."),
