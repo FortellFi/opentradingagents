@@ -13,6 +13,12 @@ import {S, ago, fmtDay, fmtDT, fmtP, fmtUsd, fmtUsdS} from "./state.js";
 import {liveDetail, runningBannerFor, themedSelect} from "./desk-v3.js";
 import {nearbyCard} from "./nearby.js";
 
+/** Whether Go live may be offered: the paper track is ready AND it is not already live. The one
+ *  rule the page's Go live button and the practice dialog's Go live button both use, so the two
+ *  cannot drift (the page would never enable Go live while the practice dialog offered a bright
+ *  one). */
+export function canGoLive(ready, isLive){ return !!ready && !isLive; }
+
 /* What is open, and what the server said about it. Kept beside D rather than in it so a
    Desk reload does not drop the page the user is reading. */
 export const DET = {kind: null, strategy: "", symbol: "", n: null,
@@ -882,9 +888,22 @@ export function paperDetail(t, run, cmp){
   // 1 · header + the one answer, with the single Go live button inside the banner
   const ans = paperAnswer(t, run);
   const stageRow = (D.stages || []).find(s => s.strategy === t.strategy) || {};
+  // a quiet Practice run button beside Go live: the exact order the real account would place
+  // for the next signal, and every check it goes through, with nothing sent. Offered before a
+  // strategy is live, when there is a connection to check against. The hover is the shared
+  // structured card (keyboard-focusable and on hover); the dialog's strip covers touch.
+  const hasConn = ((S.data && S.data.trading && S.data.trading.connections) || []).length > 0;
+  const practiceTip = `<span class="htip" role="tooltip">
+      <span class="tip-note"><b>Paper:</b> pretend trades over weeks. Does it make money?</span>
+      <span class="tip-note"><b>Practice run:</b> your real account, seconds. Would the next order go through?</span>
+      <span class="tip-next">Nothing is sent.</span></span>`;
+  const practiceBtn = (!live.length && hasConn)
+    ? `<button class="dbtn has-tip prun-btn" data-practice="${esc(t.strategy)}|${esc(t.symbol)}" aria-label="Practice run: the exact order the real account would place now, nothing sent">Practice run${practiceTip}</button>`
+    : "";
+  const allowLive = canGoLive(r.ready, live.length);
   const goLive = live.length
     ? `<button class="dbtn" data-step="3" title="Open the Live step">See live</button>`
-    : `<button class="dbtn ${r.ready ? "primary" : ""}" data-golive="${esc(t.strategy)}|${esc(t.symbol)}" ${r.ready ? "" : "disabled"} title="Only you can switch an exchange on">Go live</button>`;
+    : `<button class="dbtn ${allowLive ? "primary" : ""}" data-golive="${esc(t.strategy)}|${esc(t.symbol)}" ${allowLive ? "" : "disabled"} title="Only you can switch an exchange on">Go live</button>`;
   const head = `<div class="btv-head">
     <div class="btv-who"><h1><a class="stratlink" href="${stratHref(t.strategy, t.symbol)}" title="Open the ${esc(t.strategy)} strategy page">${esc(t.strategy)}<span class="mxgo" aria-hidden="true">→</span></a>
       <span class="btv-sym">${esc(shortSymSafe(t.symbol))}${t.timeframe ? " · " + esc(t.timeframe) : ""}</span></h1>
@@ -892,7 +911,7 @@ export function paperDetail(t, run, cmp){
     <div class="btv-verdict ${ans.cls}">
       <span class="btv-vic">${ans.vic}</span>
       <div class="btv-vtext"><div class="btv-vt">${ans.title}</div><div class="btv-vs">${ans.says}</div></div>
-      <div class="pd-go">${goLive}</div></div>
+      <div class="pd-go">${practiceBtn}${goLive}</div></div>
   </div>`;
 
   // 2 · the chip row: honesty first

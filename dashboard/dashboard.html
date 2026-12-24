@@ -2111,7 +2111,7 @@ body.cx-open{overflow:hidden}
 /* paper banner: the glyph, the title + one-line reason, and the single Go live button, all in
    one box. The button sits on the right on wide screens and wraps below the text on a phone. */
 .btv-vtext{flex:1 1 170px;min-width:0}
-.pd-go{margin-left:auto;align-self:center}
+.pd-go{margin-left:auto;align-self:center;display:flex;gap:10px}
 .pd-go .dbtn{white-space:nowrap}
 @media (max-width:560px){.pd-go{margin-left:0;flex:1 1 100%}.pd-go .dbtn{width:100%}}
 .pd-from{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
@@ -2788,6 +2788,97 @@ a.wline:hover .mxgo,a.wline:focus-visible .mxgo{opacity:1;transform:none}
 .nc-err{font-size:12px;color:var(--down);margin-top:6px}
 @keyframes nc-flash-k{0%,100%{box-shadow:0 0 0 1px transparent}30%{box-shadow:0 0 0 2px var(--warn)}}
 #newscard.nc-flash{animation:nc-flash-k 1.4s ease}
+/* ── Practice run dialog ─────────────────────────────────────────────────── */
+/* a fixed header and footer with only the middle scrolling, so the title and the buttons are
+   always in view however long the checks run */
+#practiceModal .dialog{width:min(460px,calc(100vw - 32px));max-height:calc(100vh - 32px);
+  display:flex;flex-direction:column;overflow:hidden;padding:0}
+.prundlg{outline:none}
+.prun-head{flex:0 0 auto;padding:22px 22px 12px;border-bottom:1px solid var(--line)}
+.prun-body{flex:1 1 auto;min-height:0;overflow-y:auto;padding:4px 22px 8px}
+.prundlg .acts{flex:0 0 auto;padding:14px 22px;border-top:1px solid var(--line);margin-top:0}
+.prun-top{display:flex;align-items:center;gap:10px}
+.prun-top h3{flex:1;font-size:15px;font-weight:650;margin:0}
+.prun-badge{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;font-size:10.5px;font-weight:600;color:var(--text-2);background:var(--surface-3);white-space:nowrap}
+.prun-badge i{width:5px;height:5px;border-radius:50%;background:var(--up)}
+.prun-who{font-size:12.5px;color:var(--text-2);margin-top:6px}
+.prun-who b{color:var(--text);font-weight:600}
+.prun-load,.prun-err{margin-top:16px;font-size:13px;color:var(--text-2);line-height:1.5}
+.prun-err{color:var(--text)}
+/* the three-step guide: Paper -> Practice run (here) -> Go live */
+.prun-strip{display:flex;align-items:stretch;gap:6px;margin-top:12px;padding:10px;border:1px solid var(--line);border-radius:12px;background:var(--bg-sub)}
+/* all three steps share one padding and align at the top, so the highlighted one does not look
+   cramped against its border or sit lower than the others */
+.prun-step{flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:3px;padding:8px 10px;border-radius:8px;align-self:flex-start}
+.prun-step.cur{background:var(--accent-bg);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 35%,transparent)}
+.prun-stepn{font-size:10.5px;font-weight:700;letter-spacing:.03em;text-transform:uppercase;color:var(--text-3)}
+.prun-step.cur .prun-stepn{color:var(--accent)}
+.prun-stepq{font-size:12px;font-weight:600;color:var(--text);line-height:1.3}
+.prun-stepsub{font-size:11px;color:var(--text-3);font-variant-numeric:tabular-nums}
+.prun-stepsub.ok{color:var(--up)}
+.prun-stepar{align-self:center;color:var(--text-3);font-size:14px;flex:0 0 auto}
+.prun-sec{font-size:10.5px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--text-3);margin:18px 0 8px}
+.prun-order{font-size:20px;font-weight:600;letter-spacing:-.015em;font-variant-numeric:tabular-nums}
+.prun-order small{font-size:13px;font-weight:400;color:var(--text-2);margin-left:6px}
+.prun-pg{margin-top:12px}
+.prun-pg .btv-pcell .v small{font-weight:500}
+.prun-pg .btv-pcell .v small.up{color:var(--up)}
+.prun-pg .btv-pcell .v small.down{color:var(--down)}
+.prun-risk{margin-top:10px;background:var(--surface-2);border:1px solid var(--line-2);border-radius:10px;padding:11px 13px}
+.prun-risk-main{font-size:13px;color:var(--text)}
+.prun-risk-main b{font-weight:700;font-variant-numeric:tabular-nums}
+.prun-risk-main span{color:var(--text-2)}
+.prun-risk-sub{font-size:12px;color:var(--text-3);margin-top:4px;font-variant-numeric:tabular-nums}
+.prun-notes{margin-top:16px;display:flex;flex-direction:column;gap:7px}
+.prun-notes .dnote{line-height:1.5;margin:0}
+/* the one-line answer, same shape in every state; tone sets the colour */
+.prun-bnr{margin-top:14px;border:1px solid var(--line-2);background:var(--surface-2);border-radius:10px;padding:11px 13px}
+.prun-bnr-head{display:flex;align-items:center;gap:10px}
+.prun-bnr-head b{font-size:13.5px;font-weight:600;color:var(--text)}
+.prun-bnr-reason{font-size:12.5px;color:var(--text-2);font-weight:400}
+.prun-bnr-ic{width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:700;flex:none;color:#fff;background:var(--text-3)}
+.prun-bnr-sig{font-size:11.5px;color:var(--text-3);margin-top:5px;padding-left:32px;line-height:1.45}
+.prun-bnr.ok{border-color:color-mix(in srgb,var(--up) 45%,transparent);background:color-mix(in srgb,var(--up) 8%,transparent)}
+.prun-bnr.ok .prun-bnr-ic{background:var(--up)}
+.prun-bnr.warn{border-color:color-mix(in srgb,var(--warn) 45%,transparent);background:color-mix(in srgb,var(--warn) 8%,transparent)}
+.prun-bnr.warn .prun-bnr-ic{background:var(--warn)}
+.prun-bnr.muted .prun-bnr-ic{background:var(--text-3)}
+/* the dialog's own checklist (the .det .ck rules are scoped to the detail page) */
+.prundlg .ck{display:flex;flex-direction:column;gap:10px}
+.prundlg .ck-row{display:flex;align-items:flex-start;gap:10px;font-size:13px}
+.prundlg .ck-ic{width:18px;height:18px;flex:none;border-radius:50%;display:grid;place-items:center;font-size:11px;font-weight:700;margin-top:1px}
+.prundlg .ck-row.pass .ck-ic{background:var(--up-bg);color:var(--up)}
+.prundlg .ck-row.soft .ck-ic{background:var(--warn-bg);color:var(--warn)}
+.prundlg .ck-row.block .ck-ic{background:var(--warn-bg);color:var(--warn)}
+.prundlg .ck-l small{display:block;font-size:11.5px;color:var(--text-3);margin-top:1px}
+.prundlg .ck-row.block .ck-l{color:var(--warn);font-weight:600}
+.prundlg .ck-row.block .ck-l small{color:var(--text-2);font-weight:400}
+.prundlg .ck-row.soft .ck-l{color:var(--text-2)}
+.prun-body .prun-strip{margin-top:6px}
+.prun-body .prun-sec:first-child{margin-top:6px}
+/* the passed checks, folded into one line that opens on click */
+.prun-passes{margin-top:2px}
+.prun-passes>summary{cursor:pointer;list-style:none;font-size:12.5px;color:var(--text-3);padding:4px 0}
+.prun-passes>summary::-webkit-details-marker{display:none}
+.prun-passes>summary::before{content:"▸ ";color:var(--text-3)}
+.prun-passes[open]>summary::before{content:"▾ "}
+.prun-passes[open]>summary{margin-bottom:10px}
+.prun-passes .ck-row{margin-bottom:10px}
+/* on a phone the dialog fills the screen with its buttons fixed at the bottom, over the tab bar
+   (the tab bar is z-index 60), and the middle scrolls on its own */
+@media (max-width:760px){
+  #practiceModal .modal{z-index:70;padding:0;place-items:stretch}
+  #practiceModal .dialog{width:100vw;max-width:none;height:100dvh;max-height:none;border-radius:0}
+  #practiceModal .prundlg .acts{padding-bottom:calc(14px + env(safe-area-inset-bottom,0))}
+}
+/* on a phone each price gets its own row so nothing wraps, and the strip stacks; no sideways scroll */
+@media (max-width:430px){
+  .prun-pg{grid-template-columns:1fr}
+  .prun-strip{flex-direction:column;align-items:stretch;gap:6px}
+  .prun-strip .prun-stepar{display:none}
+  .prun-step{flex-direction:row;flex-wrap:wrap;align-items:baseline;gap:4px 8px}
+}
+@media (prefers-reduced-motion:reduce){.prun-strip,.prundlg{transition:none}}
 </style>
 </head>
 <body data-pane="list">
@@ -2881,6 +2972,7 @@ a.wline:hover .mxgo,a.wline:focus-visible .mxgo{opacity:1;transform:none}
   </div>
 </div>
 <div id="modal"></div>
+<div id="practiceModal"></div>
 <div id="reload-toast" role="status" hidden><span class="rt-txt">New changes are live. Refresh to see them.</span><button class="rt-go" data-reload="refresh">Refresh</button><button class="rt-x" data-reload="dismiss" aria-label="Dismiss"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
 <div id="tipbox" role="tooltip" hidden></div>
 <div id="charttip" role="tooltip" hidden></div>

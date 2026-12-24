@@ -9,6 +9,7 @@ import {S, ago, fmtClock, fmtDT, fmtP, fmtUsd, fmtUsdS, render} from "./state.js
 import {EXP_TAG, accountLabel, askConfirm, conns, exName, markHTML, pendingApprovals, positions, priceFeed, stakesTag, trading, venueOf} from "./trading.js";
 import {DET, closeDetail, detailHTML, detailLoad, openDetail} from "./detail.js";
 import {DV, applySearch, paintActivity, paintClaude, renderDeskV3, repaintPositions} from "./desk-v3.js";
+import {openPractice} from "./practice.js";
 import {recentAlerts, unreadCount} from "./alerts.js";
 
 /* ── the Desk ───────────────────────────────────────────────────────────────
@@ -724,7 +725,7 @@ document.addEventListener("click", async e => {
   // a strategy name is an anchor to #strategy/<name>: let the browser navigate (which pushes
   // a history entry, so Back returns here) rather than opening the row's own screen under it
   if (e.target.closest("a[href^='#strategy']")) return;
-  const t = e.target.closest("[data-step],[data-topaper],[data-golive],[data-venue],[data-mx],[data-mxadd],[data-deskmsg]"
+  const t = e.target.closest("[data-step],[data-topaper],[data-golive],[data-practice],[data-venue],[data-mx],[data-mxadd],[data-deskmsg]"
     + ",[data-detopen],[data-detback],[data-detbt],[data-detfilter],[data-detallt]"
     + ",[data-gv],[data-gvmenu],[data-heromode],[data-eqrange],[data-actfilter],[data-possort],[data-rowtoggle],[data-actshowall],[data-stage],[data-apfilter],[data-apwhen],[data-cpfilter],[data-cpwhen],[data-cpback],[data-agentmodal],[data-agenttab],[data-agentclose],[data-copy]");
   if (!t) return;
@@ -763,6 +764,11 @@ document.addEventListener("click", async e => {
   if (t.dataset.detbt !== undefined){
     const [strategy, n] = t.dataset.detbt.split("|");
     return goDetail("bt", strategy, n);
+  }
+  if (t.dataset.practice !== undefined){
+    const [strategy, symbol] = t.dataset.practice.split("|");
+    openPractice(strategy, symbol);   // opens a dialog; sends nothing
+    return;
   }
   if (t.dataset.detopen !== undefined && !e.target.closest("button:not(.rowopen),select,input,a,.tsel")){
     const [kind, strategy, symbol] = t.dataset.detopen.split("|");

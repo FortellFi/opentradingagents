@@ -416,14 +416,17 @@ class Trader:
     def kill_on(self) -> bool:
         return bool(state.read_json("kill.json", {}).get("on"))
 
-    def account_state(self, connection: str) -> Dict:
+    def account_state(self, connection: str, ad=None) -> Dict:
         """What this connection has lost since it was added, and how close the exchange's
-        own floor is. Both None when they cannot be read: the gate then says so."""
+        own floor is. Both None when they cannot be read: the gate then says so.
+
+        ``ad`` lets a practice run read through a read-only wrapper; the default builds the
+        real adapter. This method only reads, so it is safe on either."""
         conn = self.connections().get(connection) or {}
         out = {"account_loss": None, "venue_loss_room": None, "baseline_equity": conn.get("baseline_equity"),
                "equity": None}
         try:
-            ad = self.adapter(connection)
+            ad = ad if ad is not None else self.adapter(connection)
             out["venue_loss_room"] = ad.loss_room()
             out["equity"] = ad.balance("")
             base = conn.get("baseline_equity")
@@ -511,6 +514,20 @@ class Trader:
         acct = self.account_state(connection) if connection else {}
         if connection:
             self._note_equity(connection, acct.get("equity"))
+        return self._ctx_from(connection, acct, rows, torn)
+
+    def practice_ctx(self, connection: str, ad) -> Dict:
+        """The same ctx ``risk.check`` reads for a real entry, but built WITHOUT the two side
+        effects ``_ctx`` has: it never records today's equity (``_note_equity``) and never
+        journals an unreadable-lines notice (``_report_unreadable``). It reads the account
+        through ``ad``, a read-only wrapper, so a practice run changes nothing on disk or at
+        the venue. The dict is assembled by the very same ``_ctx_from`` the live path uses, so
+        the two cannot drift."""
+        rows, torn = _journal_rows()
+        return self._ctx_from(connection, self.account_state(connection, ad=ad), rows, torn)
+
+    def _ctx_from(self, connection: Optional[str], acct: Dict, rows: List[Dict],
+                  torn: List[Optional[int]]) -> Dict:
         today = self.today(rows, torn)
         hour = time.time() - 3600
         held = list(self.positions().values())
@@ -547,6 +564,26 @@ class Trader:
                     f"the safe side."))
 
     # ------------------------------------------------------------ signals
+    def entry_conflict(self, connection: str, symbol: str, strategy: str, want: str):
+        """How a position already open on ``connection:symbol`` blocks or changes a NEW entry,
+        in the engine's own words. Shared by ``handle_signal`` and a practice run so the two
+        cannot drift. Returns ``(kind, message)``:
+
+        * ``"other"``  another strategy holds this market: the entry is refused.
+        * ``"same"``   this strategy already holds this side: nothing new is opened.
+        * ``"flip"``   this strategy holds the opposite side: it would close first, then enter.
+        * ``(None, None)``  the market is free.
+        """
+        pos = self.positions().get(f"{connection}:{symbol}")
+        if not pos:
+            return None, None
+        if pos["strategy"] != strategy:
+            return "other", f"{symbol} already has a position from {pos['strategy']}"
+        if pos["side"] == want:
+            return "same", (f"{symbol} already has a {pos['side']} open from this strategy, so a "
+                            f"second one was not opened")
+        return "flip", f"{symbol} has a {pos['side']} open from this strategy; a new signal would close it first"
+
     def handle_signal(self, sig: Dict, settings: Optional[Dict], strategy_risk: Dict) -> Optional[Dict]:
         """Called once per NEW signal. settings = {"connection", "mode": off|ask|auto}."""
         if not settings or not settings.get("connection"):
@@ -579,11 +616,12 @@ class Trader:
                 if pos and pos["strategy"] == sig["strategy"]:
                     return self._close(key, "exit signal (the strategy turned short, and it does not short)")
                 return self._no_short(sig, settings)
-            if pos and pos["strategy"] != sig["strategy"]:
-                return self._reject(sig, settings, [f"{sig['symbol']} already has a position from {pos['strategy']}"])
-            if pos and pos["side"] == want:
+            kind, msg = self.entry_conflict(settings["connection"], sig["symbol"], sig["strategy"], want)
+            if kind == "other":
+                return self._reject(sig, settings, [msg])
+            if kind == "same":
                 return None  # already in it
-            if pos:  # opposite signal from the same strategy: flip = close now, then enter
+            if kind == "flip":  # opposite signal from the same strategy: flip = close now, then enter
                 closed = self._close(key, "reversed by a new signal")
                 if closed.get("event") != "closed":
                     return closed  # still open: entering now would overwrite its record
@@ -714,8 +752,10 @@ class Trader:
                 "favourable": (drift * d) > 0, "capped": order["qty"] < raw_qty - 1e-12,
                 "invalid": self._setup_invalid(sig, price)}
 
-    def _size(self, sig: Dict, settings: Dict, strategy_risk: Dict) -> Dict:
-        ad = self.adapter(settings["connection"])
+    def _size(self, sig: Dict, settings: Dict, strategy_risk: Dict, ad=None) -> Dict:
+        # ``ad`` lets a caller (a practice run) size through a read-only wrapper over the real
+        # adapter; the default is the real one, so a live entry is sized exactly as before.
+        ad = ad if ad is not None else self.adapter(settings["connection"])
         conn = self.connections()[settings["connection"]]
         price = ad.price(sig["symbol"])
         bal = ad.balance(sig["symbol"])
@@ -735,7 +775,8 @@ class Trader:
             if not _finite(x):   # min() drops a NaN, and a cap with it: refuse as if it were not read
                 raise adapters.AdapterError(f"the exchange's {what} for {sig['symbol']} is {x!r}, not a number, "
                                             f"so nothing is placed")
-        qty = min(qty, min(cap, lim["max_notional_usd"]) / price)
+        notional_cap = min(cap, lim["max_notional_usd"])   # the venue's free-margin cap or your own ceiling
+        qty = min(qty, notional_cap / price)
         if strategy_risk.get("max_leverage") is not None:
             # the strategy's own cap, as in the backtest: never more than max_leverage x equity
             qty = min(qty, max(bal, 0.0) * float(strategy_risk["max_leverage"]) / price)
@@ -746,6 +787,9 @@ class Trader:
                 # the entry pauses (risk.check) read these to find this strategy's own losing closes
                 "strategy": sig["strategy"], "timeframe": sig.get("timeframe"),
                 "market": mkt.as_dict(), "wanted_qty": wanted,
+                # the notional ceiling (free margin / max_notional_usd), so a practice run can say
+                # in plain words what actually held the size down. Read-only extra, never a write.
+                "size_cap_usd": notional_cap,
                 "target": sig["target"], "risk_usd": round(dist * qty, 2), "balance": bal, "free_margin": free,
                 "leverage": conn["leverage"], "margin_mode": conn["margin_mode"]}
 
