@@ -56,6 +56,7 @@ const themedSelect = (name, value, opts, aria) => `<div class="tsel" data-tsel="
   + opts.map(([v, l]) => `<div class="tsel-opt${v === value ? " on" : ""}" data-tselval="${v}">${l}</div>`).join("") + `</div>`;
 // the backtest detail asks desk-v3 for the strategy's running banner; none in these fixtures
 const runningBannerFor = () => "";
+__NEARBY__
 __DESK__
 __DETAIL__
 Object.assign(D, __STATE__);
@@ -164,6 +165,7 @@ def render(stages, runs, paper, deps, state, tmp_path, feed="", teaser=None, err
     # plain replacement, not %-formatting: the harness is JavaScript and full of % and `
     src = (HARNESS
            .replace("__DESK__", desk_source())
+           .replace("__NEARBY__", module("nearby"))
            .replace("__DETAIL__", detail_source())
            .replace("__BT_DETAIL__", json.dumps(bt_detail) if bt_detail else "null")
            .replace("__PAPER_DETAIL__", json.dumps(paper_detail) if paper_detail else "null")

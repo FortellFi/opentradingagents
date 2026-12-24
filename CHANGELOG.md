@@ -10,6 +10,21 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 
 ## [Unreleased]
 
+### Added
+- `backtest --nearby`: a report-only robustness check for your settings. It nudges each numeric
+  parameter one at a time by about -20%, -10%, +10% and +20% (an integer setting moves by at
+  least one, and two steps that land on the same whole number merge, so each row shows the real
+  change next to the value it tried), re-runs the same backtest (same candles, costs, exits and
+  funding; only that one parameter changes), and reports how many of those nearby settings still
+  make money with at least half the base steadiness. It labels the result
+  steady, mixed or fragile, names the weakest setting when something fails, and adds one plain
+  sentence to the result. It is a check, not an optimiser: it never names or ranks a best
+  setting, never changes the pass or fail verdict, and its neighbour runs are not recorded as
+  runs or counted as tried variants. Works on single-market, ranking and pooled runs; with
+  `--holdout` the neighbours never see the held-back tail. The backtest detail page shows it as
+  a "Do nearby settings work too?" card in "Is the edge real?". Runs saved before this existed
+  are unaffected, and without the flag the output is byte-for-byte as before.
+
 ### Changed
 - Backtests, the strategy card and paper charge the costs of the venue you trade on, not of the
   source the prices come from. Pick the venue once: the one a strategy is set to trade on, else
@@ -22,6 +37,8 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   runs free. Results already saved are not changed.
 
 ### Fixed
+- Sharing a backtest report no longer crashes. The "Is the edge real?" block of the report was
+  built and then not returned, so any run saved with those checks could not be shared.
 - A position whose stop was refused and whose emergency close failed too is no longer lost.
   Some adapters said it was closed, and the app journalled a plain failure with no record, so
   nothing tried the close again and the kill switch could not see it. It is now kept as open
