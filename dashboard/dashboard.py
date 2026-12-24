@@ -658,10 +658,24 @@ class Live:
                                "connections": a.get("trades") or entry_trades(a)})
             ws = dict(self.ws)
         ws["phoenix_rpm"] = round(data.phoenix.requests_per_minute(), 1)
-        from . import __version__
+        from . import __version__, next_step
+        summ = deployments.summary()
+        # "What is next": the one derivation of where the user is on the path, so the Overview
+        # and the Desk cannot disagree with the CLI. Read-only; the post-Live journeys come from
+        # the last cached account read, never a fresh venue call (see live_accounts).
+        try:
+            acct = self.accounts.public_snapshot()
+            journeys = [{"connection": name, "steps": e["journey"]}
+                        for name, e in acct.items() if e.get("journey")]
+            conns = self.trader.connections()
+            positions = list(self.trader.positions().values())
+            nxt = next_step.compute(state.onboarding(), deployments.stages(), summ,
+                                    conns, positions, journeys)
+        except Exception:  # noqa: BLE001 - the next hint is a nicety; never fail the snapshot for it
+            nxt = None
         return {"server_time": int(time.time()), "ws": ws, "active": active, "version": __version__,
                 "ui_build": ui_fingerprint(),
-                "deployments": deployments.summary(),
+                "deployments": summ, "next": nxt,
                 "signal_log": signal_log(), "trading": self.trading_snapshot()}
 
     # ---- evaluation

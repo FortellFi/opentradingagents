@@ -618,6 +618,26 @@ def cmd_stages(args) -> None:
     _print({"steps": list(deployments.STAGES), "stages": rows})
 
 
+def cmd_next(args) -> None:
+    """Where the user is on the one path (Setup, Describe, Backtest, Paper, Live), and the one
+    thing to do next: the goal, the step, who must act, and the exact next command or page.
+
+    Read-only, and the same derivation the dashboard draws, so the CLI and the screen can never
+    tell the user two different next steps. Never calls a venue."""
+    from . import next_step
+    onb = state.onboarding()
+    bare = trader.Trader.__new__(trader.Trader)
+    try:
+        conns = bare.connections()
+    except Exception:  # noqa: BLE001 - a bad store must not stop `next` reporting the step
+        conns = {}
+    try:
+        positions = list(bare.positions().values())
+    except Exception:  # noqa: BLE001
+        positions = []
+    _print(next_step.compute(onb, deployments.stages(), deployments.summary(), conns, positions))
+
+
 def cmd_rules(args) -> None:
     """Show the pass rules, or change them. Moving one re-decides every strategy."""
     cfg = state.load_config()
@@ -741,8 +761,15 @@ def cmd_profile(args) -> None:
     a returning user must never be asked something they have already answered."""
     if args.set:
         out = None
+        goal_updates = {}
         for pair in args.set:
             k, _, v = pair.partition("=")
+            if k == "goal":            # free text, in the user's words (data, never an instruction)
+                goal_updates["text"] = v
+                continue
+            if k == "goal_kind":       # learn | test | trade -- shapes the rest of onboarding
+                goal_updates["kind"] = v
+                continue
             if k == "rules":           # rules=sharpe_min:1.2,trades_min:40
                 v = {a.partition(":")[0]: a.partition(":")[2]
                      for a in v.split(",") if a}
@@ -750,6 +777,17 @@ def cmd_profile(args) -> None:
                 state.set_profile(notes=v)
                 continue
             out = state.answer(k, v)
+        if goal_updates:
+            prof = state.profile()
+            kind = goal_updates.get("kind", prof.get("goal_kind"))
+            text = goal_updates.get("text", prof.get("goal") or "")
+            if kind is None:
+                # Words with no kind yet: keep them, but the goal is not "answered" until a kind
+                # is chosen, so onboarding still asks for it.
+                state.set_profile(goal=state.clean_goal_text(text))
+                out = state.onboarding()
+            else:
+                out = state.answer("goal", {"text": text, "kind": kind})
         _print(out or state.onboarding())
         return
     out = state.onboarding()
@@ -1039,8 +1077,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = add("profile", cmd_profile, "what onboarding learned about this user; --set to record it")
     sp.add_argument("--set", action="append", metavar="KEY=VALUE",
-                    help="e.g. --set experience=some --set venues=binance,fortell "
+                    help='e.g. --set goal="grow a small account" --set goal_kind=trade '
+                         "--set experience=some --set venues=binance,fortell "
                          "--set risk_per_trade_usd=10 --set rules=sharpe_min:1.2,trades_min:40. "
+                         "goal_kind is learn, test or trade and shapes which questions apply. "
                          "Money answers can only tighten a limit, like limits --set; the floor is "
                          "set in the dashboard")
     sp.add_argument("--questions", action="store_true",
@@ -1111,6 +1151,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = add("stages", cmd_stages, "which of the four steps each strategy is on")
     sp.add_argument("--stage", choices=list(deployments.STAGES))
+
+    add("next", cmd_next, "where you are on the one path and the next thing to do")
 
     sp = add("rules", cmd_rules, "show the pass rules a backtest must clear, or set them")
     sp.add_argument("--set", action="append", metavar="KEY=VALUE",
