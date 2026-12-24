@@ -253,7 +253,8 @@ never touched, and paper tracking is not affected.
 - **Pause after stops** (per connection): after a number of stop-outs within a window, new
   entries on that connection are paused for a while. `pause_after_stops` is the number of
   stops (null is off); `pause_stops_window_hours` and `pause_stops_hours` are the window and
-  the pause length.
+  the pause length. A losing close by the exchange itself (a liquidation), or one it gave no
+  reason for, counts as a stop.
 - **Pause after a loss** (per strategy, market, side and connection): after a losing close,
   new entries on that side are paused for a number of candle closes of the strategy's
   timeframe. `pause_after_loss_candles` is that number (null is off). The other side stays

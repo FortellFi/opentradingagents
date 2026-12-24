@@ -26,9 +26,11 @@ _DURATION_RE = re.compile(r"^(\d+)([mhdw])$")
 #: Minute, hour and day candles do align to the epoch, so they need no offset.
 _WEEK_ANCHOR_MS = 345_600_000
 
-#: close_reason values that count as a stop for the stops pause. A liquidation is the venue
-#: closing a losing position, so it counts too, but only while it is a reason the adapters know.
-_STOP_KINDS = ("stop_loss", "trailing_stop", "liquidation")
+#: close_reason values (from ``adapters.CLOSE_REASONS``) that count as a stop for the stops pause.
+#: "system" is the venue closing the position itself: a liquidation, an auto-close or a loss rail.
+_STOP_KINDS = ("stop_loss", "trailing_stop", "system")
+#: The words on a close nobody could explain: the venue said nothing and the price fits no level.
+_UNEXPLAINED = "closed at the exchange"
 
 
 def _num(x) -> bool:
@@ -54,26 +56,20 @@ def _candle_open_ms(index: int, tf_ms: int, weekly: bool) -> int:
     return index * tf_ms + base
 
 
-def _stop_kinds() -> set:
-    """The close reasons that count as a stop, keeping to the ones the adapters actually know
-    (so ``liquidation`` counts only if it is a real reason)."""
-    from .adapters import CLOSE_REASONS
-    return {k for k in _STOP_KINDS if k in CLOSE_REASONS}
-
-
-def _stop_labels() -> set:
-    """The human reason wording for each stop kind, for the older journal entries that were
-    written before ``close_reason`` and carry only the ``reason`` sentence."""
+def _close_is_stop(row: Dict) -> bool:
+    """Whether this close was a stop, or may have been one. Older entries have no
+    ``close_reason`` and are read by their words; the venue's own close can carry who did it
+    after them ("closed by the exchange (...)"). A close at the exchange that nobody could
+    explain counts too: it may be a stop or a liquidation, and a pause never counts fewer."""
     from .trader import CLOSE_LABELS
-    return {CLOSE_LABELS[k] for k in _STOP_KINDS if k in CLOSE_LABELS}
-
-
-def _close_is_stop(row: Dict, kinds: set, labels: set) -> bool:
     kind = row.get("close_reason")
     if kind is not None:
-        return kind in kinds
-    reason = row.get("reason")   # older entries: no close_reason, fall back to the wording
-    return isinstance(reason, str) and reason in labels
+        return kind in _STOP_KINDS
+    reason = row.get("reason")
+    if not isinstance(reason, str):
+        return False
+    return (reason == _UNEXPLAINED or reason.startswith(CLOSE_LABELS["system"])
+            or reason in {CLOSE_LABELS[k] for k in _STOP_KINDS})
 
 
 def _losing_or_unknown(pnl) -> bool:
@@ -86,7 +82,7 @@ def _losing_or_unknown(pnl) -> bool:
     return pnl < 0
 
 
-def _loss_decision(row: Dict, kinds: set, labels: set) -> Optional[str]:
+def _loss_decision(row: Dict) -> Optional[str]:
     """Whether one closed trade counts as a loss, a win or neither, for the loss pause.
 
     A loss: pnl below 0, or a stop whose pnl is unknown. A win (which clears the pause): a
@@ -94,7 +90,7 @@ def _loss_decision(row: Dict, kinds: set, labels: set) -> Optional[str]:
     pnl = row.get("pnl")
     if _num(pnl):
         return "loss" if pnl < 0 else "win"
-    if _close_is_stop(row, kinds, labels):
+    if _close_is_stop(row):
         return "loss"
     return None
 
@@ -123,8 +119,7 @@ def _bad_setting(lim: Dict, keys) -> Optional[str]:
 
 # --------------------------------------------------------------- pause after stops
 
-def _stop_times(rows: List[Dict], torn: List[Optional[int]], connection, now: float,
-                kinds: set, labels: set) -> List[float]:
+def _stop_times(rows: List[Dict], torn: List[Optional[int]], connection, now: float) -> List[float]:
     """The time of every stop on this connection, newest need not matter. A journal line that
     cannot be read counts as one possible stop on whatever connection is being checked (its
     connection is unknown, so the safe reading is "it could be this one"), placed at the latest
@@ -133,7 +128,7 @@ def _stop_times(rows: List[Dict], torn: List[Optional[int]], connection, now: fl
     times: List[float] = []
     for r in rows:
         if (r.get("event") == "closed" and r.get("connection") == connection
-                and _num(r.get("at")) and _close_is_stop(r, kinds, labels)
+                and _num(r.get("at")) and _close_is_stop(r)
                 and _losing_or_unknown(r.get("pnl"))):
             times.append(float(r["at"]))
     for at in (torn or []):
@@ -167,7 +162,7 @@ def stops_pause(rows: List[Dict], torn: List[Optional[int]], connection, lim: Di
     # than now - pause - window. Anything older cannot matter, so it is dropped before the pairwise
     # count (which keeps a status poll from comparing every stop ever recorded).
     cutoff = now - window_s - pause_s
-    times = sorted(t for t in _stop_times(rows, torn, connection, now, _stop_kinds(), _stop_labels())
+    times = sorted(t for t in _stop_times(rows, torn, connection, now)
                    if t >= cutoff)
     until: Optional[float] = None
     count = 0
@@ -216,7 +211,9 @@ def loss_pause(rows: List[Dict], strategy, symbol, side, connection, timeframe, 
     own last loss. None (off or clear), a refusal string (bad setting), or an active-pause dict.
 
     A later winning close on the same strategy, market, side and connection clears it; the other
-    side is never affected."""
+    side is never affected. Counted in the timeframe the losing trade was in; ``timeframe`` (the
+    new signal's) is used only when that was never recorded, so changing a strategy's timeframe
+    cannot cut a running pause short."""
     n = lim.get("pause_after_loss_candles")
     if n is None:
         return None
@@ -225,18 +222,17 @@ def loss_pause(rows: List[Dict], strategy, symbol, side, connection, timeframe, 
         return bad
     n = int(n)
     sym = (symbol or "").upper()
-    kinds, labels = _stop_kinds(), _stop_labels()
     last = None   # rows are oldest first, so the last match kept is the most recent close
     for r in rows:
         if (r.get("event") == "closed" and r.get("strategy") == strategy and r.get("side") == side
                 and (r.get("symbol") or "").upper() == sym and r.get("connection") == connection
                 and _num(r.get("at"))):
-            decision = _loss_decision(r, kinds, labels)
+            decision = _loss_decision(r)
             if decision is not None:
                 last = (r, decision)
     if last is None or last[1] != "loss":
         return None
-    return _loss_from_close(last[0], timeframe, n, now)
+    return _loss_from_close(last[0], _closed_timeframe(rows, last[0]) or timeframe, n, now)
 
 
 def loss_pause_reason(pause: Dict) -> str:
@@ -246,28 +242,27 @@ def loss_pause_reason(pause: Dict) -> str:
             f"until {_fmt_time(pause['until'])}")
 
 
-def _opened_timeframe(rows: List[Dict], strategy, symbol, connection) -> Optional[str]:
-    """The timeframe of the most recent ``opened`` for this strategy, market and connection, for a
-    closed line written before the timeframe was recorded on closes."""
-    sym = (symbol or "").upper()
+def _closed_timeframe(rows: List[Dict], row: Dict) -> Optional[str]:
+    """The timeframe the closed trade ``row`` was in: recorded on it, or for an older close, on
+    the last ``opened`` at or before it for the same strategy, market and connection."""
+    if row.get("timeframe"):
+        return row["timeframe"]
+    sym = (row.get("symbol") or "").upper()
     for r in reversed(rows):
-        if (r.get("event") == "opened" and r.get("strategy") == strategy
-                and (r.get("symbol") or "").upper() == sym and r.get("connection") == connection
-                and r.get("timeframe")):
-            return r.get("timeframe")
+        if (r.get("event") == "opened" and r.get("strategy") == row.get("strategy")
+                and (r.get("symbol") or "").upper() == sym and r.get("connection") == row.get("connection")
+                and r.get("timeframe") and _num(r.get("at")) and r["at"] <= row["at"]):
+            return r["timeframe"]
     return None
 
 
 def active_loss_pauses(rows: List[Dict], lim: Dict, now: float) -> List[Dict]:
     """Every loss pause still running, newest loss per strategy/market/side/connection, for the
-    status screen. Uses the timeframe recorded on the close, falling back to the most recent
-    ``opened`` for a close written before closes carried a timeframe, so the status list never
-    silently omits a pause the gate is enforcing."""
+    status screen. Counted in the same timeframe as the check (``_closed_timeframe``)."""
     n = lim.get("pause_after_loss_candles")
     if n is None or _bad_setting(lim, ("pause_after_loss_candles",)):
         return []
     n = int(n)
-    kinds, labels = _stop_kinds(), _stop_labels()
     out, seen = [], set()
     for r in reversed(rows):   # newest first: the first decisive close per group wins
         if r.get("event") != "closed" or not _num(r.get("at")):
@@ -275,14 +270,13 @@ def active_loss_pauses(rows: List[Dict], lim: Dict, now: float) -> List[Dict]:
         key = (r.get("strategy"), (r.get("symbol") or "").upper(), r.get("side"), r.get("connection"))
         if key in seen:
             continue
-        decision = _loss_decision(r, kinds, labels)
+        decision = _loss_decision(r)
         if decision is None:
             continue
         seen.add(key)
         if decision != "loss":
             continue
-        tf = r.get("timeframe") or _opened_timeframe(rows, r.get("strategy"), r.get("symbol"), r.get("connection"))
-        p = _loss_from_close(r, tf, n, now)
+        p = _loss_from_close(r, _closed_timeframe(rows, r), n, now)
         if isinstance(p, dict):
             p["reason"] = loss_pause_reason(p)
             out.append(p)

@@ -189,6 +189,53 @@ def test_a_later_win_clears_the_loss_pause():
     assert pauses.loss_pause([loss, win], "sample-trend", "BTCUSDT", "long", "test", "4h", LOSS_ON, 20) is None
 
 
+def test_every_stop_kind_is_a_reason_the_adapters_use():
+    from dashboard.adapters import CLOSE_REASONS
+    assert set(pauses._STOP_KINDS) <= set(CLOSE_REASONS)
+
+
+@pytest.mark.parametrize("row", [
+    {"close_reason": "system", "reason": "closed by the exchange (liquidation)"},
+    {"close_reason": None, "reason": "closed by the exchange (auto-close)"},                    # older entry
+    {"close_reason": None, "reason": "closed at the exchange", "reason_estimated": True},      # nobody could say why
+])
+def test_a_losing_close_by_the_exchange_counts_as_a_stop(row):
+    lim = {**STOPS_ON, "pause_after_stops": 1}
+    assert pauses.stops_pause([closed(0, **row)], [], "test", lim, 10)["count"] == 1
+    assert pauses.stops_pause([closed(0, pnl=None, **row)], [], "test", lim, 10)["count"] == 1
+    assert pauses.stops_pause([closed(0, pnl=2.0, **row)], [], "test", lim, 10) is None
+
+
+@pytest.mark.parametrize("kind,words", [("app", "exit signal"), ("elsewhere", "closed elsewhere (not by this app)"),
+                                        (None, "exit signal"), (None, "kill switch")])
+def test_a_losing_close_that_was_no_stop_is_not_counted(kind, words):
+    lim = {**STOPS_ON, "pause_after_stops": 1}
+    assert pauses.stops_pause([closed(0, close_reason=kind, reason=words)], [], "test", lim, 10) is None
+
+
+def test_the_labels_match_what_the_engine_writes_for_an_unexplained_close():
+    pos = {"side": "long", "entry": 100.0, "stop": 95.0, "target": 115.0}
+    words, fields = trader._close_reason(pos, None, 105.0)
+    assert words == pauses._UNEXPLAINED and fields["close_reason"] is None
+
+
+def test_changing_the_timeframe_does_not_cut_a_running_pause_short():
+    loss = closed(0, timeframe="1d")
+    at = 3 * HOUR                                                # a 1m strategy would be long past it
+    p = pauses.loss_pause([loss], "sample-trend", "BTCUSDT", "long", "test", "1m", LOSS_ON, at)
+    assert p["until"] == 48 * HOUR
+    assert pauses.active_loss_pauses([loss], LOSS_ON, at)[0]["until"] == p["until"]   # the page agrees
+
+
+def test_an_older_close_uses_the_timeframe_it_was_opened_in_not_a_later_one():
+    def opened(at, tf):
+        return {"event": "opened", "at": at, "connection": "test", "strategy": "sample-trend",
+                "symbol": "BTCUSDT", "side": "long", "timeframe": tf}
+    rows = [opened(0, "4h"), closed(HOUR, timeframe=None), opened(2 * HOUR, "1m")]
+    p = pauses.loss_pause(rows, "sample-trend", "BTCUSDT", "long", "test", "1m", LOSS_ON, 2 * HOUR + 1)
+    assert p["until"] == 8 * HOUR and pauses.active_loss_pauses(rows, LOSS_ON, 2 * HOUR + 1)[0]["until"] == 8 * HOUR
+
+
 def test_a_stop_with_unknown_pnl_pauses_the_side():
     loss = closed(0, pnl=None, close_reason="stop_loss", timeframe="4h")
     p = pauses.loss_pause([loss], "sample-trend", "BTCUSDT", "long", "test", "4h", LOSS_ON, 10)
