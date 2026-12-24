@@ -45,6 +45,13 @@ MODES = ("paper", "live")
 #: How a live deployment places orders. ``off`` keeps the venue but opens nothing new.
 APPROVALS = ("off", "ask", "auto")
 
+#: Who did it, stamped on every deployment journal entry. Each door is reached from the CLI and
+#: from the dashboard, so the caller says which: the CLI passes ``state.agent_tags()`` (the agent,
+#: or "cli"), the dashboard passes ``DASHBOARD``. We never guess it from the environment inside the
+#: dashboard process, which may itself have been started by an agent. A missing ``tags`` stamps no
+#: source, which reads as unknown and is never credited to anyone.
+DASHBOARD: Dict[str, str] = {"source": "dashboard"}
+
 
 def load() -> List[Dict]:
     return state.read_json(FILE, [])
@@ -70,7 +77,7 @@ def universe_refusal(strategy: str) -> str:
             f"cannot run that kind of strategy yet. You can backtest it with --symbols.")
 
 
-def send_to_paper(strategy: str, symbol: str) -> Dict:
+def send_to_paper(strategy: str, symbol: str, tags: Optional[Dict] = None) -> Dict:
     """Start forward-testing on live prices with pretend money. Nothing to connect, nothing
     at risk, so this asks the user for nothing.
 
@@ -92,12 +99,12 @@ def send_to_paper(strategy: str, symbol: str) -> Dict:
     entry = {**want, "since": int(time.time())}
     items.append(entry)
     _save(items)
-    state.journal("deployment", event_kind="paper", strategy=strategy, symbol=symbol)
+    state.journal("deployment", event_kind="paper", strategy=strategy, symbol=symbol, **(tags or {}))
     return entry
 
 
 def go_live(strategy: str, symbol: str, venue: str, account: Optional[str] = None,
-            approval: str = "ask") -> Dict:
+            approval: str = "ask", tags: Optional[Dict] = None) -> Dict:
     """Trade this strategy with real money on one venue, leaving paper running underneath.
 
     Every gate here already guards the trading engine; they are repeated at this door so a
@@ -132,7 +139,7 @@ def go_live(strategy: str, symbol: str, venue: str, account: Optional[str] = Non
     _save(items)
     state.journal("deployment", event_kind="live", strategy=strategy, symbol=symbol,
                   venue=venue, account=account, approval=approval,
-                  testnet=conns[venue].get("testnet"))
+                  testnet=conns[venue].get("testnet"), **(tags or {}))
     return found
 
 
@@ -160,7 +167,8 @@ def _cannot_trail(strategy: str, venue: str, conn: Dict, cfg: Dict) -> Optional[
             f"(exits: {{trailing_stop: null}} in its strategy.md).")
 
 
-def stop_live(strategy: str, symbol: str, venue: Optional[str] = None) -> List[Dict]:
+def stop_live(strategy: str, symbol: str, venue: Optional[str] = None,
+              tags: Optional[Dict] = None) -> List[Dict]:
     """Stop opening real trades. Paper carries on, because that is what makes the next live
     run comparable to this one.
 
@@ -180,11 +188,11 @@ def stop_live(strategy: str, symbol: str, venue: Optional[str] = None) -> List[D
     _save(items)
     for d in off:
         state.journal("deployment", event_kind="stopped", strategy=strategy, symbol=symbol,
-                      venue=d["venue"], account=d.get("account"))
+                      venue=d["venue"], account=d.get("account"), **(tags or {}))
     return off
 
 
-def discard(strategy: str, symbol: Optional[str] = None) -> List[Dict]:
+def discard(strategy: str, symbol: Optional[str] = None, tags: Optional[Dict] = None) -> List[Dict]:
     """The only way out. Paper has no stop of its own -- an idea that is not worth running is
     discarded, which says something, where a quietly paused one says nothing."""
     items = load()
@@ -194,7 +202,7 @@ def discard(strategy: str, symbol: Optional[str] = None) -> List[Dict]:
                          + (f" on {symbol.upper()}" if symbol else ""))
     _save([d for d in items if d not in gone])
     state.journal("deployment", event_kind="discarded", strategy=strategy,
-                  symbol=symbol.upper() if symbol else None, count=len(gone))
+                  symbol=symbol.upper() if symbol else None, count=len(gone), **(tags or {}))
     return gone
 
 
@@ -294,7 +302,8 @@ def watched() -> List[Dict]:
 _edit_lock = threading.RLock()
 
 
-def remove_from_entry(strategy: str, symbol: str, venue: str) -> List[Dict]:
+def remove_from_entry(strategy: str, symbol: str, venue: str,
+                      tags: Optional[Dict] = None) -> List[Dict]:
     """Take one connection off a strategy's entry. Refused while that connection holds a
     position on this market -- a listed-but-off connection is what keeps a held position's
     exit reaching the exchange, so it may only be dropped once nothing is open there.
@@ -321,5 +330,5 @@ def remove_from_entry(strategy: str, symbol: str, venue: str) -> List[Dict]:
                                               reason="the connection was removed before you answered")
         _save([d for d in items if d not in gone])
     state.journal("deployment", event_kind="removed", strategy=strategy, symbol=symbol,
-                  venue=venue, cancelled_approvals=cancelled)
+                  venue=venue, cancelled_approvals=cancelled, **(tags or {}))
     return gone

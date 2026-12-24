@@ -57,10 +57,11 @@ const fmtDT = ms => new Date(ms).toISOString().slice(0, 16).replace("T", " ");
 const sideOf = v => /short|sell/i.test(String(v || "")) ? "short" : "long";
 const vcSrc = /export const VENUE_COSTS = \{[\s\S]*?\};/.exec(src)[0].replace(/^export /, "");  // the info modal's cost rows
 const active = () => [];   // the cards read trade modes from the active set, not booted here
-const {connRowHTML, connectionsHTML, canDoHTML, brokerRowHTML, brandGroupHTML, brandsOf, markHTML, connCard, offCard, venueInfoBody, accountStanding, standingLineHTML, estimateValue, checkHTML} = new Function(
-  "esc", "isNum", "fmtUsd", "fmtDay", "fmtDT", "sideOf", "tsMs", "ago", "exName", "isLive", "T", "venueOf", "VENUES", "VENUE_LOGOS", "tradesHere", "active", "DASH", "floorOdds",
-  `${evalSrc}\n${expSrc}\n${vcSrc}\n${lift("markHTML")}\n${lift("venueKeyHelp")}\n${lift("estimateValue")}\n${lift("accountStanding")}\n${lift("standingLineHTML")}\n${lift("floorOddsHTML")}\n${lift("checkHTML")}\n${lift("connRowHTML")}\n${lift("canDoHTML")}\n${lift("brandsOf")}\n${lift("brokerRowHTML")}\n${lift("brandGroupHTML")}\n${lift("venueInfoBody")}\n${lift("connCard")}\n${lift("offCard")}\n${lift("pageLimitsHTML")}\n${lift("connectionsHTML")}\nreturn {connRowHTML, connectionsHTML, canDoHTML, brokerRowHTML, brandGroupHTML, brandsOf, markHTML, connCard, offCard, venueInfoBody, accountStanding, standingLineHTML, estimateValue, checkHTML};`
-)(esc, isNum, fmtUsd, fmtDay, fmtDT, sideOf, tsMs, ago, exName, isLive, T, venueOf, VENUES, VENUE_LOGOS, tradesHere, active, DASH, floorOdds);
+const itip = () => "";      // the info tooltip adds nothing to tag balance; its content is plain text
+const {connRowHTML, connectionsHTML, canDoHTML, brokerRowHTML, brandGroupHTML, brandsOf, markHTML, connCard, offCard, venueInfoBody, accountStanding, standingLineHTML, estimateValue, checkHTML, pausesHTML, seedPauses} = new Function(
+  "esc", "isNum", "fmtUsd", "fmtDay", "fmtDT", "sideOf", "tsMs", "ago", "exName", "isLive", "T", "venueOf", "VENUES", "VENUE_LOGOS", "tradesHere", "active", "DASH", "floorOdds", "itip",
+  `${evalSrc}\n${expSrc}\n${vcSrc}\n${lift("markHTML")}\n${lift("venueKeyHelp")}\n${lift("estimateValue")}\n${lift("accountStanding")}\n${lift("standingLineHTML")}\n${lift("floorOddsHTML")}\n${lift("checkHTML")}\n${lift("connRowHTML")}\n${lift("canDoHTML")}\n${lift("brandsOf")}\n${lift("brokerRowHTML")}\n${lift("brandGroupHTML")}\n${lift("venueInfoBody")}\n${lift("connCard")}\n${lift("offCard")}\n${lift("pageLimitsHTML")}\n${lift("seedPauses")}\n${lift("pauseDirty")}\n${lift("pausesHTML")}\n${lift("connectionsHTML")}\nreturn {connRowHTML, connectionsHTML, canDoHTML, brokerRowHTML, brandGroupHTML, brandsOf, markHTML, connCard, offCard, venueInfoBody, accountStanding, standingLineHTML, estimateValue, checkHTML, pausesHTML, seedPauses};`
+)(esc, isNum, fmtUsd, fmtDay, fmtDT, sideOf, tsMs, ago, exName, isLive, T, venueOf, VENUES, VENUE_LOGOS, tradesHere, active, DASH, floorOdds, itip);
 const connCardHTML = connRowHTML;
 
 const tr = {keys_stored_in: "the macOS keychain", limits: {max_total_loss_usd: 50}};
@@ -303,7 +304,6 @@ ok(Object.values(VENUE_LOGOS).every(f => existsSync(join(dirname(fileURLToPath(i
    "every logo file the lookup names exists on disk");
 
 /* ---- the connect form, which is where real money gets switched on ---- */
-const itip = () => "";
 const trading = () => ({keys_stored_in: "macOS Keychain", local_adapters: []});
 const ccxtState = () => ({installed: true});
 const connsOf = [];
@@ -396,6 +396,45 @@ ok(fh.includes("Positions opened elsewhere on this account: ARM long, SOL short"
    "positions opened elsewhere on the account are listed as a warning");
 ok(balanced(fh), "a row with a check and a warning balances");
 ok(!connCardHTML(paper, tr).includes("checked"), "no check status: the row says nothing about checks");
+
+/* ---- the optional entry-pause control (both off, both on, a pause running, hostile text) ---- */
+const seed = tr => { T.pauses = null; return pausesHTML(tr); };   // null so seedPauses rebuilds from these limits
+const offH = seed({limits: {}});
+ok(balanced(offH), "the pauses control (both off) has balanced tags");
+ok(/After stops/.test(offH) && /After a loss/.test(offH), "both pause rows are shown");
+ok(/role="switch"/.test(offH) && /aria-checked="false"/.test(offH), "a row off has an unchecked switch (role=switch)");
+ok(/aria-label="Pause after stops"/.test(offH) && /aria-label="Pause after a loss"/.test(offH), "each switch has a name for screen readers");
+ok(/New entries are never paused by stop-outs/.test(offH), "a row off says plainly it does nothing");
+ok(!/data-pf=/.test(offH), "a row off shows no number fields");
+const onH = seed({limits: {pause_after_stops: 3, pause_stops_window_hours: 24, pause_stops_hours: 24, pause_after_loss_candles: 2}});
+ok(balanced(onH), "the pauses control (both on) has balanced tags");
+ok((onH.match(/aria-checked="true"/g) || []).length === 2, "both rows on show checked switches");
+ok(/data-pf="stops.n"/.test(onH) && /data-pf="stops.win"/.test(onH) && /data-pf="stops.pause"/.test(onH) && /data-pf="loss.n"/.test(onH),
+   "an on row shows its number fields with labels");
+ok(/aria-label="/.test(onH), "the number fields carry aria-labels");
+// just seeded = nothing edited yet: Save is disabled and the "Not saved yet" note is hidden
+ok(/data-tr="pause-save" data-row="stops"[^>]*disabled/.test(onH), "Save is disabled when nothing changed");
+ok(/data-unsaved="stops"[^>]*hidden/.test(onH), "the Not saved yet note is hidden when nothing changed");
+// a row flipped but not saved: Save enabled and the note shows
+T.pauses = null; seed({limits: {pause_after_stops: 3, pause_stops_window_hours: 24, pause_stops_hours: 24}});
+T.pauses.stops.on = false;   // user switched the running pause off, has not saved
+const flipped = pausesHTML({limits: {pause_after_stops: 3, pause_stops_window_hours: 24, pause_stops_hours: 24}});
+ok(!/data-unsaved="stops"[^>]*hidden/.test(flipped), "a flipped-not-saved row shows the Not saved yet note");
+ok(!/data-tr="pause-save" data-row="stops"[^>]*disabled/.test(flipped), "a flipped-not-saved row enables Save");
+const runH = seed({limits: {pause_after_stops: 3}, pauses: {
+  stops: {"my-conn": {until: 1700000000, count: 4, window_hours: 24, reason: "x"}},
+  losses: [{strategy: "sample-trend", symbol: "ETHUSDT", side: "long", until: 1700000000, reason: "x"}]}});
+ok(/my-conn: new trades paused until/.test(runH), "a running stops pause shows the connection and its end time");
+ok(/4 stops within 24 hours/.test(runH), "the stops line carries how many stops, within how many hours");
+ok(/sample-trend, ETHUSDT long: paused until/.test(runH) && /after a loss/.test(runH),
+   "a running loss pause names the strategy, market and side");
+ok(!/·/.test(runH), "the running lines are not a chain of middle dots");
+const hostile = seed({limits: {pause_after_stops: 3}, pauses: {
+  stops: {"<script>x</script>": {until: 1700000000, count: 1, window_hours: 24}},
+  losses: [{strategy: "s", symbol: "<img src=x onerror=1>", side: "long", until: 1700000000}]}});
+ok(!/<script>/.test(hostile) && !/<img /.test(hostile), "hostile connection and market text is escaped");
+ok(/&lt;script&gt;/.test(hostile), "the hostile text survives as escaped characters");
+T.pauses = null;
 
 if (fail.length){
   console.error("\nFAILED:\n  " + fail.join("\n  "));

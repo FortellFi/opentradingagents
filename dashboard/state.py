@@ -7,6 +7,7 @@ import copy
 import json
 import math
 import os
+import re
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -41,6 +42,19 @@ DEFAULT_CONFIG = {
         # could lose more than the room left before your floor or the exchange's. Stops fill
         # past their price in fast moves, so each counts this many percent worse. 0 = no allowance.
         "stop_overshoot_pct": 20.0,
+        # Two OPTIONAL entry pauses, both off (null) until you switch them on. They refuse only
+        # NEW entries; exits, stops, targets and anything already open are never touched. See
+        # dashboard/pauses.py. Worked out from the trade journal each time, so they survive a restart.
+        # Pause after stops, per connection: this many stop-outs (1 or more) pause new entries. null = off.
+        "pause_after_stops": None,
+        # N stops within this many hours pause new entries for this many hours. Both finite and
+        # above 0. Ignored while pause_after_stops is null.
+        "pause_stops_window_hours": 24.0,
+        "pause_stops_hours": 24.0,
+        # Pause after a loss, per strategy, market, side and connection: a losing close pauses
+        # new entries on that side for this many candle closes (1 or more) of the strategy's
+        # timeframe. null = off.
+        "pause_after_loss_candles": None,
     },
     # Pass rules: what a backtest must clear before an idea is worth forward-testing. The
     # user moves these and watches strategies qualify or stop qualifying, which is how
@@ -133,12 +147,19 @@ DEFAULT_CONFIG = {
 #:               allowed; setting it when it is unset, or raising it, is refused and pointed at
 #:               the dashboard, which asks for it when a connection is made.
 #:   "optional_cap" -- a cap that is off while null (``max_open_risk_usd``,
-#:               ``max_same_side_positions``). Null to a number switches the cap on, which is
-#:               stricter; a number to a smaller one is stricter. A number back to null, or to
-#:               a larger number, is a loosening.
+#:               ``max_same_side_positions``, ``pause_after_stops``: fewer stops before the
+#:               pause switches more entries off). Null to a number switches the cap on, which
+#:               is stricter; a number to a smaller one is stricter. A number back to null, or
+#:               to a larger number, is a loosening.
 #:   "higher" -- a safety allowance where a bigger number is stricter (``stop_overshoot_pct``:
-#:               every open stop counts this many percent worse in the room check). Raising it
-#:               is allowed; lowering it, or 0 to switch the allowance off, is a loosening.
+#:               every open stop counts this many percent worse in the room check;
+#:               ``pause_stops_window_hours`` and ``pause_stops_hours``: a longer window or
+#:               pause switches more entries off). Raising it is allowed; lowering it, or 0 to
+#:               switch the allowance off, is a loosening.
+#:   "optional_min" -- a minimum that is off while null (``pause_after_loss_candles``: more
+#:               candles paused after a loss switches more entries off). Null to a number, or a
+#:               number to a larger one, is stricter. A number back to null, or to a smaller
+#:               one, is a loosening.
 #:
 #: Fail closed: a limit with no entry here, or with a direction this code does not know, is
 #: refused by the CLI and has to be changed in the dashboard. Every new hard limit must
@@ -155,7 +176,17 @@ LIMIT_DIRECTION = {
     "max_open_risk_usd": "optional_cap",
     "max_same_side_positions": "optional_cap",
     "stop_overshoot_pct": "higher",
+    "pause_after_stops": "optional_cap",
+    "pause_stops_window_hours": "higher",
+    "pause_stops_hours": "higher",
+    "pause_after_loss_candles": "optional_min",
 }
+
+#: The optional entry-pause limits (see dashboard/pauses.py). They refuse new entries after a
+#: run of stops or a loss; they are NOT money limits, so choosing a pause alone must not make
+#: the app read the user as having chosen their money limits (``limits_are_default`` skips them).
+PAUSE_LIMIT_KEYS = ("pause_after_stops", "pause_stops_window_hours", "pause_stops_hours",
+                    "pause_after_loss_candles")
 
 #: Limit keys whose consumer (``risk.check``) reads ``abs(value)``, so a stored negative
 #: reads as its magnitude. We compare a proposed change against ``abs(current)`` for these,
@@ -192,6 +223,12 @@ def limits_loosening_reason(proposed: Dict[str, Any], current: Dict[str, Any]) -
             # No declared direction: the CLI cannot tell tighter from looser, so it refuses.
             return f"{key} has no known safe direction, so the CLI cannot change it; {dash}"
         now = current.get(key)
+        # While the stops pause is currently off, its two hour settings do nothing, so changing
+        # them either way loosens no live limit: allow it, so an agent can set the stops pause and
+        # the user's own hours in one command. Judge by the CURRENT value only, never the proposed
+        # one in the same command. Once the pause is on, the "higher" rule below binds as usual.
+        if key in ("pause_stops_window_hours", "pause_stops_hours") and current.get("pause_after_stops") is None:
+            continue
         if direction == "lower":
             if not _is_number(new):
                 return f"{key} must be an amount; {dash}"
@@ -261,6 +298,23 @@ def limits_loosening_reason(proposed: Dict[str, Any], current: Dict[str, Any]) -
                 return f"{key} must be zero or more, not {_fmt_amount(new)}; {dash}"
             if new < ref:
                 return (f"lowering {key} from {_fmt_amount(ref)} to {_fmt_amount(new)} "
+                        f"loosens a limit; {dash}")
+        elif direction == "optional_min":
+            if now is not None and not _is_number(now):
+                return f"{key} is set to {now!r}, which is not a number; {dash}"
+            if new is None:
+                if now is not None:
+                    return (f"switching {key} off (it is {_fmt_amount(now)} now) loosens a "
+                            f"limit; {dash}")
+                continue  # already off: no change
+            if not _is_number(new):
+                return f"{key} must be an amount, or null; {dash}"
+            if not math.isfinite(new):
+                return f"{key} must be a finite amount, not {new}; {dash}"
+            if new <= 0:
+                return f"{key} must be more than zero, not {_fmt_amount(new)}; {dash}"
+            if now is not None and new < now:
+                return (f"lowering {key} from {_fmt_amount(now)} to {_fmt_amount(new)} "
                         f"loosens a limit; {dash}")
         else:
             # A direction this code does not handle: fail closed.
@@ -341,7 +395,10 @@ def limits_are_default() -> bool:
     if _answered_any("config:limits."):
         return False
     lim = load_config()["limits"]
-    return all(lim.get(k) == v for k, v in DEFAULT_CONFIG["limits"].items())
+    # The optional entry pauses are not money limits: switching one on is not the user choosing
+    # their risk numbers, so it must not flip this to "chosen" on its own.
+    return all(lim.get(k) == v for k, v in DEFAULT_CONFIG["limits"].items()
+               if k not in PAUSE_LIMIT_KEYS)
 
 
 def rules_are_default() -> bool:
@@ -662,19 +719,86 @@ def journal(event: str, **fields: Any) -> dict:
 
 # ----------------------------------------------------------- agent attribution
 
+#: The file in OPENTRADINGAGENTS_HOME that holds the saved agent label (``agent --set``).
+AGENT_NAME_FILE = "agent"
+#: Labels an agent may never claim, because each already means something the display trusts:
+#: "dashboard" is a change the user made with their own hand, "cli" is an unmarked shell, and
+#: "unknown" is a missing source. Matched case-insensitively. A label is only a tag and grants
+#: no right, so letting one of these through would let a tag read as one of those.
+RESERVED_AGENT_NAMES = frozenset({"dashboard", "cli", "unknown"})
+#: A short, plain label: a letter or digit first, then letters, digits, dash, dot, underscore,
+#: up to 32 characters. No spaces, no slashes, nothing that could read as a path or a key.
+_AGENT_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$")
+
+
+def valid_agent_name(name: Optional[str]) -> Optional[str]:
+    """The cleaned agent label, or ``None`` when it is not a usable one. A usable label is short
+    and plain (letters, digits, dash, dot, underscore) and is never a reserved word. It is only a
+    tag for the journal: it must never grant a right, and must never be able to read as a
+    privileged source such as "dashboard"."""
+    name = (name or "").strip()
+    if not _AGENT_NAME_RE.match(name):
+        return None
+    if name.lower() in RESERVED_AGENT_NAMES:
+        return None
+    return name
+
+
+def saved_agent_name() -> str:
+    """The agent label saved with ``opentradingagents agent --set``, or "" if none is saved. A
+    saved value that is not a valid label (hand-edited, or a now-reserved word) is ignored, never
+    trusted, so a stale file can never credit an action to something it should not."""
+    try:
+        raw = (home() / AGENT_NAME_FILE).read_text().strip()
+    except (FileNotFoundError, OSError):
+        return ""
+    return valid_agent_name(raw) or ""
+
+
+def set_saved_agent_name(name: str) -> str:
+    """Save the agent label, after validating it. Raises ``ValueError`` on a bad or reserved name."""
+    clean = valid_agent_name(name)
+    if not clean:
+        raise ValueError(
+            f"{name!r} is not a usable agent name. Use letters, digits, dash, dot or underscore "
+            f"(up to 32), and not a reserved word ({', '.join(sorted(RESERVED_AGENT_NAMES))}).")
+    (home() / AGENT_NAME_FILE).write_text(clean + "\n")
+    return clean
+
+
+def clear_saved_agent_name() -> bool:
+    """Remove the saved agent label. True if one was removed, False if none was saved."""
+    try:
+        (home() / AGENT_NAME_FILE).unlink()
+        return True
+    except FileNotFoundError:
+        return False
+
+
 def agent_source() -> str:
-    """Which agent is driving the CLI, for the journal's ``source``. Any agent that can run commands on
-    this computer can drive the desk, so an explicit OPENTRADINGAGENTS_AGENT always wins. Otherwise we
-    detect the host only from env markers we can confirm: CLAUDECODE=1 means Claude Code. When no
-    marker is present we cannot tell whether a person or an agent typed the command, so the source is
-    ``cli`` (shown as "Command line"), never a named agent. (The legacy journal value "claude" is
-    mapped to "claude-code" only when displaying.)"""
-    explicit = (os.environ.get("OPENTRADINGAGENTS_AGENT") or "").strip()
-    if explicit:
-        return explicit
+    """Which agent is driving the CLI, for the journal's ``source``. Any agent that can run commands
+    on this computer can drive the desk, so an explicit OPENTRADINGAGENTS_AGENT always wins. Then a
+    host marker we can confirm (CLAUDECODE=1 means Claude Code). Then the saved name, because an
+    agent often runs each command in a fresh shell and loses an exported variable. When nothing
+    says who is driving, the source is ``cli`` (shown as "Command line"), never a named agent.
+
+    A label from the environment or the saved file is validated the same way a ``--set`` name is, so
+    a reserved word such as "dashboard" can never read as the user's own hand, whichever way it
+    arrives. (The legacy journal value "claude" is mapped to "claude-code" only when displaying.)"""
+    return agent_source_detail()["source"]
+
+
+def agent_source_detail() -> Dict[str, str]:
+    """``agent_source()`` plus where it came from, for ``opentradingagents agent`` to show."""
+    env = valid_agent_name(os.environ.get("OPENTRADINGAGENTS_AGENT"))
+    if env:
+        return {"source": env, "from": "OPENTRADINGAGENTS_AGENT"}
     if (os.environ.get("CLAUDECODE") or "").strip() == "1":
-        return "claude-code"
-    return "cli"
+        return {"source": "claude-code", "from": "CLAUDECODE host marker"}
+    saved = saved_agent_name()
+    if saved:
+        return {"source": saved, "from": f"saved name ({AGENT_NAME_FILE})"}
+    return {"source": "cli", "from": "no agent marker"}
 
 
 def agent_model() -> str:
