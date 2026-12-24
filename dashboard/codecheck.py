@@ -22,16 +22,25 @@ Two kinds of check:
 
 Every message says what, where (the line), why it matters and how to fix it, in plain words.
 """
+import array
 import ast
+import collections
 import copy
-import io
+import datetime
+import decimal
+import enum
+import fractions
 import importlib
+import io
+import itertools
 import json
 import math
 import os
+import random
 import re
 import shutil
 import signal as signal_mod
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -119,13 +128,23 @@ DYNAMIC_BUILTINS = {"getattr", "setattr", "delattr", "globals", "locals", "vars"
 #: run (fails closed), e.g. operator.attrgetter("__subclasses__")(object)().
 ESCAPE_ATTRS = {"attrgetter", "methodcaller", "FunctionType", "CodeType", "get_type_hints",
                 "ForwardRef", "evaluate_forward_ref", "LambdaType", "MethodType",
-                "Formatter", "get_field", "make_dataclass"}
+                "Formatter", "get_field", "make_dataclass",
+                "singledispatch", "singledispatchmethod", "wraps", "update_wrapper"}
 
 #: Attributes of generators, coroutines, tracebacks and frames that lead to the interpreter's own
 #: names (``f_builtins``, ``f_globals``) without a dunder or a private name.
 FRAME_ATTRS = {"gi_frame", "gi_code", "gi_yieldfrom", "cr_frame", "cr_code", "cr_await", "cr_origin",
                "ag_frame", "ag_code", "ag_await", "tb_frame", "tb_next", "f_back", "f_builtins",
                "f_globals", "f_locals", "f_code"}
+
+#: Attribute names a strategy may read on its own values: the public ones of the plain data types
+#: it works with. A list of what is known to be fine, so a way round nobody thought of is not run.
+_PLAIN_TYPES = (str, bytes, int, float, complex, list, tuple, dict, set, frozenset, range, slice,
+                collections.deque, collections.Counter, collections.OrderedDict, collections.defaultdict,
+                datetime.datetime, datetime.date, datetime.time, datetime.timedelta, datetime.timezone,
+                decimal.Decimal, fractions.Fraction, random.Random, statistics.NormalDist, enum.Enum,
+                re.Pattern, re.Match, array.array, itertools.chain)
+PLAIN_ATTRS = {a for t in _PLAIN_TYPES for a in dir(t) if not a.startswith("_")} | {"name", "value"}
 
 #: Any dunder attribute (``__subclasses__``, ``__globals__``, ``__class__`` ...) is used to climb
 #: out to the interpreter internals; ``_is_dunder`` recognises them, so no fixed list is needed.
@@ -167,7 +186,9 @@ def check(strategy, execute: bool = True) -> Dict:
     try:
         # Read it the way Python will. A file that declares another encoding can say one thing to
         # a reader and another to the interpreter, so only UTF-8 is accepted.
-        encoding = tokenize.detect_encoding(io.BytesIO(raw).readline)[0]
+        # Python also ends a line at a lone \r, so that is made a plain newline before looking.
+        lines = raw.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+        encoding = tokenize.detect_encoding(io.BytesIO(lines).readline)[0]
         src = raw.decode("utf-8-sig")
     except (SyntaxError, UnicodeDecodeError):
         encoding, src = "", ""
@@ -176,7 +197,7 @@ def check(strategy, execute: bool = True) -> Dict:
                               "what runs. Save it as UTF-8 and remove any 'coding:' line."))
         return _result(errors, warnings)
     try:
-        tree = ast.parse(src)
+        tree = ast.parse(raw)   # the bytes that will run, not a decoded copy of them
     except ValueError as e:   # a NUL byte
         errors.append(_fmt(1, f"the code will not parse ({e}). Save it as plain UTF-8 text."))
         return _result(errors, warnings)
@@ -274,8 +295,8 @@ def _classify_import(fullname: str) -> Tuple[str, str]:
 
 
 _MISSING = object()
-#: A dunder name inside a string: "__class__", and "{0.__class__}" or "0.__globals__[os]".
-_DUNDER_IN_TEXT = re.compile(r"__[a-zA-Z]\w*__")
+#: An internal name inside a string: "__class__", "{0.__class__}", "0.__globals__[os]", "gi_frame".
+_REACHING_TEXT = re.compile(r"__[a-zA-Z]\w*__|\b(?:" + "|".join(sorted(FRAME_ATTRS)) + r")\b")
 
 
 def _check_from_names(base: str, aliases, lineno: int, add, bindings) -> None:
@@ -402,6 +423,16 @@ def _static_scan(tree: ast.AST) -> Tuple[List[str], List[str], List[str]]:
 
     # Pass 2: attributes and dunder string constants. ``owners``: what a dot follows directly.
     owners = {id(n.value) for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
+    # what the file's own classes define: self.x = ..., a field, a method
+    own_attrs = {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute) and isinstance(n.ctx, ast.Store)
+                 and isinstance(n.value, ast.Name) and n.value.id in ("self", "cls")}
+    for c in ast.walk(tree):
+        if isinstance(c, ast.ClassDef):
+            for n in c.body:
+                if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    own_attrs.add(n.name)
+                elif isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name):
+                    own_attrs.add(n.target.id)
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute):
             if node.attr in CLOCK_ATTRS:
@@ -443,21 +474,22 @@ def _static_scan(tree: ast.AST) -> Tuple[List[str], List[str], List[str]]:
                 add("warn", _fmt(node.lineno, f"reads the private attribute {node.attr!r}, which this check "
                                               f"cannot follow. Use the public value instead."),
                     block=f"reads the private attribute {node.attr!r}")
+            elif node.attr not in PLAIN_ATTRS and node.attr not in own_attrs:
+                add("warn", _fmt(node.lineno, f"reads .{node.attr}, which is not something plain data has, so "
+                                              f"this check cannot follow it."), block=f"reads .{node.attr}")
         elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and node.id in bindings \
                 and id(node) not in owners:
             # `r = random`, `f(json)`, `[math]`: once a module travels under another name, what is
             # reached through it can no longer be checked. Only `module.name` can.
             add("warn", _fmt(node.lineno, HANDED_ON.format(name=node.id)), block=f"hands on the module {node.id}")
         elif hasattr(ast, "MatchClass") and isinstance(node, ast.MatchClass):
-            # ``case object(name=x)`` reads the attribute ``name`` without a dot
-            for attr in node.kwd_attrs:
-                if attr.startswith("_") or attr in FRAME_ATTRS | ESCAPE_ATTRS | CLOCK_ATTRS:
-                    add("error", _fmt(node.lineno, f"reads {attr!r} through a match pattern. Remove it."),
-                        block=f"reads {attr!r} in a match pattern")
-        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and _DUNDER_IN_TEXT.search(node.value):
-            add("warn", _fmt(node.lineno, f"has the string {node.value!r}, a dunder name. Dunder names are "
-                                          f"used to climb to the interpreter internals; a strategy has no "
-                                          f"need for one."), block=f"string {node.value!r}")
+            # ``case X(name=y)`` and ``case X(y)`` read attributes without a dot
+            add("warn", _fmt(node.lineno, "matches on a class pattern, which reads attributes this check "
+                                          "cannot follow. Use a plain if."), block="matches on a class pattern")
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and _REACHING_TEXT.search(node.value):
+            add("warn", _fmt(node.lineno, f"has the text {node.value[:60]!r}, which names an interpreter "
+                                          f"internal. A strategy has no need for one."),
+                block=f"text {node.value[:60]!r}")
         elif isinstance(node, ast.ExceptHandler) and node.type is None:
             add("warn", _fmt(node.lineno, "uses a bare 'except:', which hides every error, including the "
                                           "bugs these checks look for. Catch the specific exception you "

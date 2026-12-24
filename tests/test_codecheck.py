@@ -604,9 +604,15 @@ def test_plain_use_of_modules_and_submodules_still_runs(tmp_path, monkeypatch):
     "def h():\n    open = 1\n    def g():\n        global open\n        return open\n    return g",
     "from operator import attrgetter as g",
     "from types import FunctionType",
+    "from functools import singledispatch",
     "from string import Formatter as F",
     "x = '{0.__class__}'",
     "x = (i for i in [1]).gi_frame.f_builtins",
+    "x = '{0.gi_frame.f_builtins}'",
+    "try:\n    x = 1\nexcept AttributeError as e:\n    x = e.obj",
+    "from functools import wraps",
+    pytest.param("match [1]:\n    case int(x):\n        pass",
+                 marks=pytest.mark.skipif(sys.version_info < (3, 10), reason="match needs Python 3.10")),
     pytest.param("match [1]:\n    case object(__class__=x):\n        pass",
                  marks=pytest.mark.skipif(sys.version_info < (3, 10), reason="match needs Python 3.10")),
 ])
@@ -617,9 +623,10 @@ def test_ways_round_the_scan_are_not_run(tmp_path, monkeypatch, line):
     assert not any("it ran" in m for m in out["errors"] + out["warnings"])
 
 
-def test_a_file_in_another_encoding_is_refused_not_run(tmp_path, monkeypatch):
+@pytest.mark.parametrize("head", [b"# coding: utf-7\n", b"# a\r# coding: utf-7\r"])
+def test_a_file_in_another_encoding_is_refused_not_run(tmp_path, monkeypatch, head):
     s = build(tmp_path, monkeypatch, GOOD)
-    (s.path / "signal.py").write_bytes(b"# coding: utf-7\n" + (s.path / "signal.py").read_bytes())
+    (s.path / "signal.py").write_bytes(head + (s.path / "signal.py").read_bytes())
     out = codecheck.check(s)
     assert "UTF-8" in out["errors"][0] and len(out["errors"]) == 1
 
@@ -636,3 +643,15 @@ def test_a_check_that_could_not_run_is_not_called_ok(tmp_path, monkeypatch):
     s = build(tmp_path, monkeypatch, GOOD)
     monkeypatch.setattr(codecheck, "_CHILD_DRIVER", "raise SystemExit(3)")
     assert codecheck.check(s)["says"].startswith("not fully checked")
+
+
+def test_a_strategys_own_small_class_still_runs(tmp_path, monkeypatch):
+    code = ("from collections import namedtuple\nfrom dataclasses import dataclass\n"
+            "@dataclass\nclass Level:\n    price: float\n    hits: int = 0\n"
+            "    def strong(self):\n        return self.hits > 2\n"
+            "def generate(candles, params, position):\n"
+            "    lv = Level(candles[-1]['close'])\n"
+            "    note = '{:.2f}'.format(lv.price) + str(lv.strong()).lower()\n"
+            "    return {'action': 'hold', 'stop': None, 'target': None, 'reason': note}\n")
+    out = codecheck.check(build(tmp_path, monkeypatch, code))
+    assert not out["errors"] and not any("not run" in w for w in out["warnings"]), out
