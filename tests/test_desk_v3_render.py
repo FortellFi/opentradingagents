@@ -71,6 +71,12 @@ const accountStanding = (c, tr) => { const la = ((tr && tr.live_accounts) || {})
   return {live:false, value:est, asOf: la?la.as_of:null, error: la?la.error:null, venueRoom, roomToFloor: (est!=null&&stopAt!=null)?est-stopAt:null}; };
 const D = __D__;
 const paperReady = () => D.paper !== null && D.paper !== undefined;   // paper loaded in these fixtures
+// the real news-check render helpers (card line, activity line, detail card), so the Desk's news
+// hooks run the shipped code, not a stub. Click handlers and actions are not exercised here.
+const post = async () => ({}), getJSON = async () => ({}), deskLoad = async () => {};
+const setPane = () => {}, writeHash = () => {}, stratOpen = () => {}, alertOnce = () => {};
+const STRAT = {name: ""};
+__NEWS__
 // the shared cost helper lives in desk.js (imported by desk-v3.js); mirror it here, as the harness
 // stubs desk.js rather than inlining it
 const costed = r => { const c = r && r.costs; return !!c && ((+c.fee_bps || 0) > 0 || (+c.slippage_bps || 0) > 0); };
@@ -140,8 +146,15 @@ console.log(JSON.stringify(out));
 """
 
 
+def news_source() -> str:
+    """The news-check module, without its own click listener (the harness has no real document)."""
+    src = module("newscheck")
+    return src[:src.index("document.addEventListener")]
+
+
 def render(page, d, tmp_path) -> dict:
     src = (HARNESS
+           .replace("__NEWS__", news_source())
            .replace("__DESKV3__", module("desk-v3"))
            .replace("__PAGE__", json.dumps(page))
            .replace("__D__", json.dumps(d))
@@ -1759,6 +1772,240 @@ def test_card_says_passed_earlier_when_the_latest_run_failed(tmp_path):
     assert "Passed earlier" in html                       # the card pill, not a clean Passed
     assert 'rpill yes">Passed<' not in html               # no clean "Passed" pill on the card
     assert "Latest run failed" in html and "20k bars" in html
+
+# ── the optional news check ──────────────────────────────────────────────────
+
+NEWS_HARNESS = """
+const document = {querySelector: () => null};
+__UTILSRC__
+__FMTSRC__
+const S = {offset: 0};
+const D = {stages: __STAGES__};
+// a faithful-enough agent name helper (the real one lives in desk.js); the card/detail/activity
+// renderers under test only read .name
+const agentOf = src => ({name: /codex|openai|gpt/i.test(src||"") ? "Codex" : /grok|xai/i.test(src||"") ? "Grok" : "Claude Code"});
+const post = async () => ({}), getJSON = async () => ({}), deskLoad = async () => {};
+const setPane = () => {}, writeHash = () => {}, stratOpen = () => {}, alertOnce = () => {}, paint = () => {};
+const STRAT = {name: ""};
+__NEWS__
+const s = D.stages[0];
+const out = {};
+try { out.card = newsCardLine(s); } catch (e){ out.card = "THREW: " + e.message; }
+try { out.detail = newsDetailCard(s); } catch (e){ out.detail = "THREW: " + e.message; }
+try { out.waiting = newsWaitingCount(); } catch (e){ out.waiting = "THREW: " + e.message; }
+for (const r of (s && s.news) || []) {
+  try { out["row_" + r.state] = newsRowCard(r); } catch (e){ out["row_" + r.state] = "THREW: " + e.message; }
+}
+out.actClear = newsActivityLine({event: "news_check", source: "codex", strategy: "sample-trend", symbol: "BTCUSDT", step: "paper", result: "clear"});
+out.actReject = newsActivityLine({event: "news_check", source: "claude-code", strategy: "x", symbol: "ETHUSDT", step: "live", result: "concern", decision: "reject"});
+out.actAnswer = newsActivityLine({event: "news_answer", strategy: "x", symbol: "ETHUSDT", step: "live", decision: "go"});
+console.log(JSON.stringify(out));
+"""
+
+NEWS_CONF = {"before": ["paper", "live"], "decide": "agent", "max_age_hours": 24}
+
+
+def render_news(news, tmp_path, news_check=NEWS_CONF) -> dict:
+    stage = {"strategy": "sample-trend", "news_check": news_check, "news": news}
+    src = (NEWS_HARNESS
+           .replace("__NEWS__", news_source())
+           .replace("__UTILSRC__", module("util"))
+           .replace("__FMTSRC__", fmt_source())
+           .replace("__STAGES__", json.dumps([stage])))
+    f = tmp_path / "news.js"
+    f.write_text(src)
+    r = subprocess.run(["node", str(f)], capture_output=True, text=True)
+    assert r.returncode == 0, f"the news render crashed:\n{r.stderr}"
+    out = json.loads(r.stdout)
+    for k, v in out.items():
+        assert not str(v).startswith("THREW:"), f"{k}: {v}"
+    return out
+
+
+def _check(cid="c1", **kw):
+    base = {"id": cid, "at": NOW, "result": None, "decision": None, "by": None, "reason": "",
+            "found": "", "sources": [], "source": "claude-code"}
+    return {**base, **kw}
+
+
+def _row(state, symbol="BTCUSDT", step="paper", says="", check=None):
+    return {"strategy": "sample-trend", "symbol": symbol, "step": step, "state": state,
+            "says": says or state, "decide": "agent", "check": check}
+
+
+def test_news_card_line_names_each_state(tmp_path):
+    """The one desk-card line: the exact words for each state that matters, and nothing for a clear
+    or cleared market."""
+    def line(state, **kw):
+        return render_news([_row(state, **kw)], tmp_path)["card"]
+    assert "News found: your answer needed" in line("waiting_user", check=_check(decision=None)) 
+    assert "nc-strong" in line("waiting_user", check=_check())        # the one that stands out
+    assert "Needs a news check" in line("needed")
+    assert "Held back over the news" in line("rejected", check=_check(decision="reject", reason="Delist"))
+    wait = line("wait", check=_check(decision="wait", recheck_at=NOW + 5 * 3600))
+    assert "Waiting on news, looks again" in wait and "in 5 hrs" in wait
+    # a clear or cleared market puts no line on the card at all
+    assert render_news([_row("clear", says="News checked, nothing in the way.")], tmp_path)["card"] == ""
+    assert render_news([_row("go")], tmp_path)["card"] == ""
+
+
+def test_news_card_shows_the_most_urgent_and_a_count(tmp_path):
+    """Several markets: the most urgent line, with a +N for the rest that also need something."""
+    rows = [_row("needed", "AAAUSDT"), _row("waiting_user", "BBBUSDT", check=_check()),
+            _row("rejected", "CCCUSDT", check=_check(decision="reject"))]
+    card = render_news(rows, tmp_path)["card"]
+    assert "News found: your answer needed" in card          # waiting_user is the most urgent
+    assert "+2" in card                                      # the other two markets
+
+
+def test_news_waiting_count_is_only_the_ones_waiting_on_the_user(tmp_path):
+    out = render_news([_row("waiting_user", "AAAUSDT", check=_check()),
+                       _row("needed", "BBBUSDT"), _row("waiting_user", "CCCUSDT", check=_check("c2"))], tmp_path)
+    assert out["waiting"] == 2
+
+
+def test_a_strategy_without_a_news_check_is_unchanged(tmp_path, page, d):
+    """No news_check: the detail card is empty, the desk-card line is empty, and the Desk's own cards
+    carry no news markup at all (the default fixture has no news check)."""
+    out = render_news([_row("needed")], tmp_path, news_check=None)
+    assert out["detail"] == "" and out["card"] == ""
+    for stage in ("live", "paper", "backtest"):
+        assert "nc-card" not in render(page, d, tmp_path)[stage]
+
+
+def test_news_detail_waiting_user_has_the_three_buttons_and_the_check_id(tmp_path):
+    """The user's own answer: Continue to paper, Reject, Check again, each carrying the id of the
+    check on screen so the server can refuse a stale answer. On paper, Continue also starts paper."""
+    ck = _check("abc123", result="concern", reason="Vote on Friday", decision=None,
+                sources=[{"url": "https://ex.example/n", "title": "Notice", "published": "2026-12-20"}])
+    html = render_news([_row("waiting_user", says="News found. Waiting for your answer before paper.", check=ck)], tmp_path)["detail"]
+    assert "News check" in html and "Your answer needed" in html
+    assert 'data-newsans="sample-trend|BTCUSDT|paper|go" data-newsid="abc123" data-newsstart="1">Continue to paper<' in html
+    assert 'data-newsans="sample-trend|BTCUSDT|paper|reject" data-newsid="abc123"' in html
+    assert 'data-newsans="sample-trend|BTCUSDT|paper|recheck" data-newsid="abc123"' in html
+    assert "Vote on Friday" in html                                 # the agent's reason
+    assert 'href="https://ex.example/n"' in html and "ex.example" in html
+
+
+def test_news_detail_needed_gives_a_copyable_command_and_a_quiet_continue(tmp_path):
+    html = render_news([_row("needed", says="Needs a news check before paper.")], tmp_path)["detail"]
+    assert "Ask your agent" in html
+    assert 'data-copy="Check the news for sample-trend on BTCUSDT before paper."' in html   # a plain sentence, no raw command
+    assert "opentradingagents news-check" not in html              # the raw command is gone from the page
+    assert "Start paper without a check" in html
+    assert 'data-newsstart="1"' in html                            # on paper, continuing starts paper
+
+
+def test_news_detail_live_continue_says_it_does_not_switch_trading_on(tmp_path):
+    """On the live step, Continue must never read as starting real trading, and must carry no start."""
+    ck = _check("live1", result="concern", reason="Earnings tonight", decision=None)
+    html = render_news([_row("waiting_user", step="live", check=ck)], tmp_path)["detail"]
+    assert "does not switch trading on" in html
+    assert "data-newsstart" not in html                            # live never starts trading from here
+
+
+def test_news_detail_rejected_and_wait_offer_continue_anyway_and_recheck(tmp_path):
+    rej = render_news([_row("rejected", check=_check(decision="reject", reason="Delisted"))], tmp_path)["detail"]
+    assert "Start paper anyway" in rej and "Check again" in rej
+    assert "What it would have done since" in rej                  # the held-back comparison, on click
+    wait = render_news([_row("wait", check=_check(decision="wait", recheck_at=NOW + 3600))], tmp_path)["detail"]
+    assert "Start paper anyway" in wait and "What it would have done since" in wait
+
+
+def test_news_detail_escapes_hostile_text_and_drops_a_javascript_link(tmp_path):
+    """Headlines, titles and reasons come from strangers. Everything is escaped, and a source whose
+    address is not http/https is shown as plain text, never as a link."""
+    ck = _check("x", result="concern", decision=None, reason="<script>alert(1)</script> delist",
+                sources=[{"url": "javascript:alert(1)", "title": "<img src=x onerror=alert(1)>"},
+                         {"url": "https://real.example/notice", "title": "Real notice", "published": "2026-12-20"}])
+    html = render_news([_row("waiting_user", check=ck)], tmp_path)["detail"]
+    assert "<script>" not in html and "&lt;script&gt;" in html     # the reason is escaped
+    assert "&lt;img" in html                                       # the hostile title is escaped
+    assert "javascript:" not in html                               # the javascript: link is dropped
+    assert 'href="https://real.example/notice" target="_blank" rel="noopener noreferrer"' in html
+
+
+def test_news_409_hold_content_is_the_card_not_a_raw_error(tmp_path):
+    """When a click to run on paper is held, the server's 409 carries one status object. The page
+    renders that object as the News check content (the says and the answer buttons), so the user sees
+    what to do rather than a raw error."""
+    status = _row("waiting_user", says="News found. Waiting for your answer before paper.",
+                  check=_check("h1", result="concern", reason="Halt possible", decision=None))
+    row = render_news([status], tmp_path)["row_waiting_user"]
+    assert "News found. Waiting for your answer before paper." in row
+    assert "Halt possible" in row and 'data-newsans="sample-trend|BTCUSDT|paper|go"' in row
+
+
+def test_news_activity_lines_read_in_plain_words(tmp_path):
+    out = render_news([], tmp_path)
+    assert "checked the news before paper: nothing in the way" in out["actClear"]
+    assert "checked the news before live: found news and held it back" in out["actReject"]
+    assert "Claude Code" in out["actReject"]                       # the acting agent, named
+    assert "You answered the news check: go on" in out["actAnswer"]
+
+
+def _news_journal(page, extra):
+    pg = json.loads(json.dumps(page))
+    pg["trading"]["journal"] = extra + pg["trading"]["journal"]
+    return pg
+
+
+def test_news_events_show_on_the_activity_page_under_their_own_filter(page, d, tmp_path):
+    """news_check and news_answer land on the Activity timeline, with a News check filter chip."""
+    pg = _news_journal(page, [
+        {"at": NOW - 40, "event": "news_check", "source": "codex", "strategy": "coppock-curve-turn",
+         "symbol": "ONDOUSDT", "step": "paper", "result": "clear", "sources": 2},
+        {"at": NOW - 20, "event": "news_answer", "source": "dashboard", "strategy": "coppock-curve-turn",
+         "symbol": "ONDOUSDT", "step": "live", "decision": "go"}])
+    html = render(pg, d, tmp_path)["activity"]
+    assert 'data-apfilter="news"' in html and "News check" in html  # the filter chip
+    assert "checked the news before paper: nothing in the way" in html   # the agent's check, in plain words
+    assert "ONDO" in html                                           # the market, in the line's own sub-line
+    assert "You answered the news check: go on" in html             # the user's answer
+
+
+def test_a_news_check_shows_in_the_agents_feed_with_its_agent(page, d, tmp_path):
+    """An agent's news_check is an agent action: it shows on the Agents page as "News check", with the
+    acting agent's own mark, the way other agent actions show it."""
+    pg = _news_journal(page, [
+        {"at": NOW - 30, "event": "news_check", "source": "codex", "strategy": "coppock-curve-turn",
+         "symbol": "ONDOUSDT", "step": "paper", "result": "concern", "decision": "wait", "sources": 1}])
+    html = render(pg, d, tmp_path)["claudepage"]
+    assert "News check" in html
+    assert "coppock-curve-turn" in html
+
+
+def test_only_the_waiting_user_line_keeps_a_filled_box(tmp_path):
+    """On the desk card, only the user-answer line keeps a filled box. The other three are one quiet
+    line: no box, a small coloured icon."""
+    waiting = render_news([_row("waiting_user", check=_check())], tmp_path)["card"]
+    assert "nc-card" in waiting and "nc-strong" in waiting           # the filled box
+    for state, kw in [("needed", {}), ("wait", {"check": _check(decision="wait", recheck_at=NOW + 3600)}),
+                      ("rejected", {"check": _check(decision="reject")})]:
+        line = render_news([_row(state, **kw)], tmp_path)["card"]
+        assert "nc-line" in line and "nc-card" not in line           # a quiet line, no box
+
+
+def test_the_detail_subtitle_follows_the_setting(tmp_path):
+    """The subtitle names the steps the check guards, and says when the user answers a concern."""
+    both = render_news([_row("needed")], tmp_path)["detail"]          # default conf: paper and live, agent decides
+    assert "looked at before paper and before live" in both
+    assert "Before live, you answer a concern." in both              # always the user's at that step
+    one = render_news([_row("needed")], tmp_path,
+                      news_check={"before": ["paper"], "decide": "user", "max_age_hours": 24})["detail"]
+    assert "looked at before paper." in one and "before live" not in one
+    assert "You answer a concern" in one                             # decide: user
+
+
+def test_a_user_answer_shows_the_agent_finding_from_found(tmp_path):
+    """When the user answered, check.reason is empty and the agent's finding is in check.found. The
+    card shows found, so the headlines keep their explanation, and the reason is not shown twice."""
+    ck = _check("u1", result="concern", decision="reject", by="user", reason="",
+                found="A token unlock lands on Friday.")
+    html = render_news([_row("rejected", check=ck)], tmp_path)["detail"]
+    assert "A token unlock lands on Friday." in html                 # found is shown
+    assert html.count("A token unlock lands on Friday.") == 1        # once, not twice
+
 
 # ── a card says which run its numbers came from, and whether costs were charged ──
 
