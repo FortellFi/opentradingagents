@@ -152,6 +152,21 @@ class BaseAdapter:
         even apply. See ``markets.from_dict``."""
         return None
 
+    def liquidation_terms(self, symbol: str, side: str, entry: float, leverage: float,
+                          margin_mode: str) -> Optional[Dict]:
+        """What this venue can tell about where a NEW position would be liquidated, before it
+        is opened, so an entry whose stop would come after the liquidation is refused
+        (``dashboard/liquidation.py``). OPTIONAL: None (the default) means this adapter cannot
+        tell, and the entry is then checked on the formula alone, or not checked at all.
+
+        Return one of, from data the adapter already reads (never a guessed venue rule):
+          {"liquidation": price}               the venue's own figure for this entry
+          {"maintenance_margin_rate": 0.005}   a fraction of the position value, for this
+                                               market and this size; add a closing fee to it
+        with an optional "source" in plain words. A venue's figure must not be farther from
+        the entry than the real one: when in doubt, return None."""
+        return None
+
     def loss_room(self) -> Optional[float]:
         """How much more this account may lose before the EXCHANGE closes it and stops it
         trading (a prop-firm drawdown rail, a margin floor). None when there is no such
