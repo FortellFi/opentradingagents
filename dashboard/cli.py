@@ -2,12 +2,13 @@
 import argparse
 import json
 import math
+import re
 import sys
 import time
 from pathlib import Path
 from typing import List, Optional
 
-from . import (__version__, backtest, costs as costs_mod, dashboard, data, deployments, exits, floor_odds,
+from . import (__version__, alerts, backtest, costs as costs_mod, dashboard, data, deployments, exits, floor_odds,
                library, markets, nearby, newsgate, paper, pauses, pooled, random_entry, review, risk, share, spec, state,
                trader, universes, variants)
 
@@ -848,6 +849,48 @@ def cmd_trade(args) -> None:
     _print(dashboard.set_trade_settings(args.name, args.symbol, args.connection, args.mode, **state.agent_tags()))
 
 
+def cmd_alerts(args) -> None:
+    """Away alerts: status, a test, a channel on or off, its levels, the daily time.
+
+    Nothing here takes an address or a token. They are secrets, set up by the user on the
+    dashboard page only (Connections > Away alerts); an argument would put them in front of an
+    agent and in the shell history. Every address shown is masked."""
+    act, name = args.action, args.name
+    if any("://" in str(x or "") or re.search(r"\d{5,}:[A-Za-z0-9_-]{20,}", str(x or "")) for x in (name, args.set)):
+        _print({"error": "That looks like an address or a token. Those are secrets and are never typed "
+                         f"here: the user adds a channel on {alerts.WHERE}. If one was pasted into a chat, "
+                         "make a new one at the service and remove the old."})
+        sys.exit(2)
+    if act == "status":
+        _print(alerts.status())
+        return
+    if act == "test":
+        res = alerts.send_test(name)
+        ok = sum(1 for t in res["tests"] if t["sent"])
+        _print({**res, "says": (f"Test sent to {ok} of {len(res['tests'])} channel(s)." if res["tests"]
+                                else f"No channels set up. The user adds one on {alerts.WHERE}.")})
+        return
+    if not name:
+        _print({"error": f"give the channel name: opentradingagents alerts {act} NAME"})
+        sys.exit(2)
+    if act in ("on", "off"):
+        res = alerts.set_channel(name, on=act == "on")
+    elif act == "levels":
+        if args.set is None:
+            _print({"error": "give the levels to keep on: --set urgent,decisions (from "
+                             + ", ".join(alerts.LEVELS) + "), or --set none"})
+            sys.exit(2)
+        want = {x.strip() for x in args.set.split(",") if x.strip() and x.strip() != "none"}
+        bad = want - set(alerts.LEVELS)
+        if bad:
+            _print({"error": f"unknown level: {', '.join(sorted(bad))}. Use {', '.join(alerts.LEVELS)}"})
+            sys.exit(2)
+        res = alerts.set_channel(name, levels={lv: lv in want for lv in alerts.LEVELS})
+    elif act == "daily":
+        res = alerts.set_daily(name)
+    _print(res)
+
+
 def cmd_kill(args) -> None:
     _print(trader.Trader(state.load_config()).kill(True, **state.agent_tags()))
 
@@ -1148,6 +1191,13 @@ def build_parser() -> argparse.ArgumentParser:
                     help=f"how many Monte Carlo paths (default {floor_odds.PATHS})")
     add("kill", cmd_kill, "kill switch ON: skip pending approvals, close every position opentradingagents opened")
     add("unkill", cmd_unkill, "kill switch OFF")
+    sp = add("alerts", cmd_alerts, "away alerts: status, test, a channel on/off, its levels, the daily "
+                                   "time. Channels are added on the dashboard page only")
+    sp.add_argument("action", nargs="?", default="status",
+                    choices=("status", "test", "on", "off", "levels", "daily"))
+    sp.add_argument("name", nargs="?", help="the channel's name (for daily: the time, HH:MM local)")
+    sp.add_argument("--set", metavar="LEVELS",
+                    help="for levels: the ones to keep on, e.g. urgent,decisions (or none)")
 
     sp = add("activate", cmd_activate, "the old name for promote --to paper")
     sp.add_argument("name")

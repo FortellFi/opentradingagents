@@ -66,6 +66,9 @@ That part is deliberately slow.
 - **Every trade gets a stop-loss placed at the exchange**, so it is protected even if this
   software stops running.
 - **One button stops everything** and closes what it opened.
+- **Optional alerts on your phone** for the few things that matter (a position without a stop,
+  a close that failed, the loss limit, an approval waiting), through Slack, Discord, Telegram,
+  ntfy or any webhook. Off until you add one in the dashboard; nothing is sent anywhere before.
 
 You can start on a paper account, where fills are simulated but the mistakes are free.
 
