@@ -69,6 +69,10 @@ That part is deliberately slow.
 
 You can start on a paper account, where fills are simulated but the mistakes are free.
 
+Once a strategy has traded for real, `opentradingagents live-check <name>` replays the same
+backtest over the same dates and lines the trades up side by side, so you can see whether the
+backtest numbers you chose it by are holding up on your venue. It only reports.
+
 ## Where the strategies come from
 
 There is no catalog of ready-made strategies here, because a strategy that fits you is not

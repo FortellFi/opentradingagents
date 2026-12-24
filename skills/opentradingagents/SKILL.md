@@ -426,6 +426,26 @@ $CLI review --latest             # print the most recent stored report
 The running dashboard writes each due report into `reviews/` in the desk's home folder and
 records a `review_ready` journal event. `--days` is the look-back window, not the cadence.
 
+When the user asks whether a strategy's backtest can be trusted, or why live is doing worse
+than the backtest, run `live-check` (report-only; it changes nothing):
+
+```
+$CLI live-check <name>                       # every market this strategy traded live
+$CLI live-check <name> --symbol BTCUSDT --connection demo-exchange
+$CLI live-check                              # a short summary over every pair with live trades
+```
+
+It replays the same backtest over the same dates, costs and exits and lines the trades up:
+matched, extra live trades, misses (each with its recorded reason or "no record of why"),
+trades live took a candle or two late, trades the backtest still holds, positions still open
+live, and trades before the live window or while trading was off. Read the `says` line to the
+user and always quote the sample size: with fewer than ten trades it says so itself, and the R
+gap only means something when its 95% interval is clear of zero ("beyond what luck explains").
+Compare in R, never money (live sizing differs). If the replay prices are not the venue's own,
+the entry gap is a cross-venue difference and is not judged. If the measured slippage is clearly
+above the backtest's, it prints the exact `--slippage-bps N` flag to re-run the backtest at the
+measured rate; suggest it, do not run it on your own.
+
 ## "Which strategies work?" / "Tell me about X"
 
 ```

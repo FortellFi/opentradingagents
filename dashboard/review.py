@@ -165,7 +165,12 @@ class Trip:
 
     __slots__ = ("connection", "strategy", "symbol", "side", "qty", "entry", "exit", "pnl",
                  "fee", "opened_at", "closed_at", "stop", "target", "close_reason", "reason",
-                 "reason_estimated")
+                 "reason_estimated",
+                 # carried from the ``opened`` event for the live-vs-backtest check (live_check.py):
+                 # the entry signal id (its bar time is the matching key), the order price the
+                 # entry was placed at (for measured slippage), the stop it opened with (1R for
+                 # R, undefined once a trailing stop has moved ``stop``), and its timeframe.
+                 "signal", "expected_price", "initial_stop", "timeframe")
 
     def __init__(self, **kw):
         for k in self.__slots__:
@@ -196,13 +201,18 @@ def build_trips(trade_log: List[dict]) -> List[Trip]:
     Positions are keyed ``connection:symbol`` on the desk and there is only ever one open per
     key at a time, so pairing is a simple per-key handover: an ``opened`` is remembered, the
     next ``closed`` on the same key claims it. Order ids are not used (the closed event
-    carries the close order's id, not the open's), so no id leaves this join."""
+    carries the close order's id, not the open's), so no id leaves this join.
+
+    A provisional entry (``open_unknown``, a fill the venue did not confirm) carries the same
+    fields as ``opened`` (the signal, the stop, the order price); it is remembered as an open
+    too, so its later close pairs with it instead of coming back with nothing. Without this a
+    whole provisional round trip read as a close with no open."""
     events = sorted(trade_log, key=lambda e: (e.get("at") or 0))
     open_by_key: Dict[Tuple[Any, Any], dict] = {}
     trips: List[Trip] = []
     for e in events:
         ev = e.get("event")
-        if ev == "opened":
+        if ev in ("opened", "open_unknown"):
             key = (e.get("connection"), e.get("symbol"))
             open_by_key[key] = e
         elif ev == "closed":
@@ -220,6 +230,11 @@ def build_trips(trade_log: List[dict]) -> List[Trip]:
                 target=op.get("target") if op else None,
                 close_reason=e.get("close_reason"), reason=e.get("reason"),
                 reason_estimated=e.get("reason_estimated"),
+                signal=op.get("signal") if op else None,
+                expected_price=op.get("expected_price") if op else None,
+                initial_stop=(op.get("initial_stop") if op.get("initial_stop") is not None
+                              else op.get("stop")) if op else None,
+                timeframe=(op.get("timeframe") if op else None) or e.get("timeframe"),
             ))
     return trips
 

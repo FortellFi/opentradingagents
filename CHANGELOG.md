@@ -11,6 +11,31 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 ## [Unreleased]
 
 ### Added
+- `live-check <strategy> [--symbol X] [--connection NAME]`: live vs backtest, report-only. For a
+  strategy and market that has traded on a connection, it replays the same backtest engine over
+  the same dates, with the same candles source, exits and venue costs, and lines the two up trade
+  by trade: did live take the trades the backtest took, at what price and with what result? It
+  matches a live trade to a backtest trade by strategy, market, side and the signal bar in the
+  signal id (the bar before the backtest trade's fill), never by nearest date, and splits the
+  trades into matched (including trades the backtest still holds, and positions still open live),
+  live only, trades live took a candle or two late, and backtest only. A backtest-only trade is a
+  miss only inside the live window and while the connection was on, with the reason the journal
+  recorded (skipped, rejected with its reasons, a failed order's message, no fill, a pause, the
+  kill switch, an expired approval) or "no record of why"; trades before the strategy went live,
+  or while it was off, are not misses. The live window starts at the earlier of the deployment's
+  start and the first live trade, and off stretches are read from both the deployment journal and
+  the trade_settings rows. For matched trades it shows the entry difference in bps (signed so
+  positive is worse for you; not judged when the replay prices are a different venue's), the
+  result in R in both and the gap, with a 95% interval of the mean gap to say what luck explains,
+  comparing in R rather than money because live sizing differs. It measures the entry
+  slippage against `expected_price` and reads it against the `slippage_bps` the backtest assumed,
+  with count, mean, median and range, and keeps the delay from the signal bar's close separate.
+  With fewer than ten trades it says the sample is too small and still shows the numbers, and it
+  only states a difference from the assumption when it is more than noise. When the measured
+  slippage is clearly above the assumption it shows the exact `--slippage-bps N` flag to re-run
+  the backtest at the measured rate, as a suggestion only. The live detail page shows it as a
+  "Live vs backtest" section, computed on demand when the page opens. It changes nothing: not a
+  setting, not a mode, not a cost.
 - `backtest --nearby`: a report-only robustness check for your settings. It nudges each numeric
   parameter one at a time by about -20%, -10%, +10% and +20% (an integer setting moves by at
   least one, and two steps that land on the same whole number merge, so each row shows the real

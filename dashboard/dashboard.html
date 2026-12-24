@@ -1905,6 +1905,64 @@ body.cx-open{overflow:hidden}
 .ld .ld-evl .up{color:var(--up)}.ld .ld-evl .down{color:var(--down)}
 .ld .ld-evm{font-size:11px;color:var(--text-3);margin-top:2px}
 .ld .ld-evtm{flex:none;font-size:11px;color:var(--text-3);white-space:nowrap}
+/* Live vs backtest (live_check.py): one card, one block per market/connection pair. Reuses
+   ld-card, pm-table, tones and the num font; the few extras here are the stat chips, the
+   says line and the pair heading. Calm, numbers over prose, stacks under 560px. */
+.ld .lc-card{margin-top:0}
+.ld .lc-card .lc-tag{margin-left:auto;font-size:9px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--text-3);border:1px solid var(--line-strong);border-radius:999px;padding:1px 7px}
+.ld .lc-pair{padding-top:14px;margin-top:14px;border-top:1px solid var(--line)}
+.ld .lc-pair:first-of-type{padding-top:0;margin-top:0;border-top:0}
+.ld .lc-head{display:flex;align-items:baseline;gap:8px;font-size:14px;font-weight:600;color:var(--text);margin-bottom:6px}
+.ld .lc-head .mut{font-size:12px;font-weight:500}
+.ld .lc-src{font-size:12px;margin:-2px 0 8px}
+.ld .lc-says{font-size:13px;color:var(--text-2);line-height:1.5;margin-bottom:12px}
+.ld .lc-overall{padding:12px;margin-bottom:16px;border:1px solid var(--line);border-radius:12px;background:var(--bg-sub)}
+.ld .lc-overall .lc-osays{font-size:13px;color:var(--text);font-weight:500}
+.ld .lc-overall .lc-stats{margin-bottom:0}
+.ld .lc-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:14px}
+.ld .lc-stat{display:flex;flex-direction:column;gap:2px;padding:9px 11px;border:1px solid var(--line);border-radius:10px;background:var(--bg-sub);min-width:0}
+.ld .lc-overall .lc-stat{background:var(--surface)}
+.ld .lc-stat span{font-size:10px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--text-3)}
+.ld .lc-stat b{font-family:var(--num);font-weight:600;font-size:15px;color:var(--text);white-space:nowrap}
+.ld .lc-stat b.up{color:var(--up)}.ld .lc-stat b.down{color:var(--down)}.ld .lc-stat b.flat{color:var(--text)}
+.ld .lc-stat .lc-sub{font-size:11px;font-weight:500;color:var(--text-3);font-family:var(--num);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ld .lc-table td.num{font-size:12px}
+.ld .lc-table .lc-diff{color:var(--text-3);font-size:11px}
+.ld .lc-table td.lc-exit{max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ld .lc-notes{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
+.ld .lc-chip{font-size:11px;color:var(--text-2);border:1px solid var(--line);border-radius:999px;padding:2px 9px}
+.ld .lc-evs{margin-top:10px;display:flex;flex-direction:column;gap:4px}
+.ld .lc-ev{display:flex;align-items:baseline;gap:8px;font-size:12px;color:var(--text-2);line-height:1.45}
+.ld .lc-ev .lc-evd{font-family:var(--num);color:var(--text-3);min-width:46px}
+.ld .lc-ev .pp-side{flex:none}
+.ld .lc-ev .lc-evmiss{color:var(--text-2)}
+.ld .lc-suggest,.ld .lc-note{font-size:12px;line-height:1.5;margin-top:12px;color:var(--text-2)}
+/* Phone: two lines per matched trade, not seven. Row 1 date / side / gap, row 2 live /
+   backtest / entry diff; the exit text moves to the row's hover. */
+@media (max-width:560px){
+  .ld .lc-stats{grid-template-columns:1fr 1fr}
+  .ld .lc-stats .lc-stat:last-child:nth-child(odd){grid-column:1/-1}
+  .ld .lc-table{width:100%}
+  .ld .lc-table thead{display:none}
+  .ld .lc-table .ld-scroll{overflow:visible}
+  .ld .lc-table tbody tr{display:grid;grid-template-columns:1fr 1fr 1fr;column-gap:8px;row-gap:2px;
+    padding:8px 11px;border-bottom:1px solid var(--line)}
+  .ld .lc-table td{display:block;padding:0;border:0;font-size:12px}
+  .ld .lc-table td::before{content:none !important}
+  .ld .lc-table td[data-label="Date"]{grid-column:1;grid-row:1;text-align:left}
+  .ld .lc-table td[data-label="Side"]{grid-column:2;grid-row:1;text-align:center}
+  .ld .lc-table td[data-label="Gap"]{grid-column:3;grid-row:1;text-align:right}
+  .ld .lc-table td[data-label="Live"]{grid-column:1;grid-row:2;text-align:left}
+  .ld .lc-table td[data-label="Backtest"]{grid-column:2;grid-row:2;text-align:center}
+  .ld .lc-table td[data-label="Entry"]{grid-column:3;grid-row:2;text-align:right}
+  .ld .lc-table td.lc-exit{display:none}
+  .ld .lc-table td[data-label="Live"]::after{content:" live";color:var(--text-3);font-size:10px}
+  .ld .lc-table td[data-label="Backtest"]::after{content:" backtest";color:var(--text-3);font-size:10px}
+  .ld .lc-table td[data-label="Gap"]::after{content:" gap";color:var(--text-3);font-size:10px}
+  .ld .lc-table td[data-label="Entry"]::after{content:" entry";color:var(--text-3);font-size:10px}
+}
+.ld .lc-suggest{padding:9px 11px;border:1px solid var(--line);border-radius:10px;background:var(--bg-sub)}
+.ld .lc-suggest code{font-family:var(--num);background:var(--surface-3);padding:1px 5px;border-radius:5px;color:var(--text)}
 .d3-emptyfeed{padding:22px 18px;color:var(--text-3);font-size:12.5px;line-height:1.5}
 .d3-chips{display:flex;flex-wrap:wrap;gap:5px;padding:2px 18px 12px}
 .d3-chip{padding:3px 9px;border-radius:999px;border:1px solid var(--line-2);background:none;color:var(--text-2);font:inherit;font-size:11px;font-weight:600;cursor:pointer}

@@ -32,11 +32,20 @@ export function closeDetail(){ DET.kind = null; DET.data = null; DET.err = null;
  *  took, and the Desk polls its lists every minute. */
 export async function detailLoad(repaint){
   if (DET.busy) return;
-  // the live detail reads the live state the Desk already holds; nothing to fetch
-  if (DET.kind === "live"){ DET.data = {live: true}; DET.err = null; if (repaint) repaint(); return; }
   DET.busy = true; DET.err = null;
   try {
-    if (DET.kind === "paper"){
+    if (DET.kind === "live"){
+      // The page's live state comes from the Desk payload the poll already holds, so it paints
+      // at once. The live-vs-backtest comparison is the one thing fetched here, on demand, never
+      // on the 2-second poll: show its loading state, then fill it in.
+      DET.data = {live: true};
+      DET.liveCheck = null; DET.liveCheckErr = null; DET.liveCheckBusy = true;
+      if (repaint) repaint();
+      try {
+        DET.liveCheck = await getJSON(`/api/live-check?strategy=${encodeURIComponent(DET.strategy)}`);
+      } catch (e){ DET.liveCheckErr = e.message; }
+      DET.liveCheckBusy = false;
+    } else if (DET.kind === "paper"){
       // fetch the saved backtests for this strategy here too, so the "is it behaving like the
       // backtest?" comparison always has the runs to compare against, not only when the Desk
       // happened to have loaded D.runs already.
@@ -993,7 +1002,7 @@ function pickRun(runs){
 
 export function detailHTML(){
   if (!DET.kind) return "";
-  if (DET.kind === "live") return liveDetail(DET.strategy);
+  if (DET.kind === "live") return liveDetail(DET.strategy, DET);
   const step = DET.kind === "paper" ? 2 : 1;
   const back = crumb(0, "Desk");
   if (DET.err) return `<div class="det">${back}<div class="dcard"><div class="dempty">Could not read it:

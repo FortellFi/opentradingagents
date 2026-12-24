@@ -28,8 +28,8 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from . import (backtest, costs, data, deployments, desk_stats, effective_bets as effbets, exits,
-               floor_odds, library, live_accounts, newsgate, paper, review, risk, signals, spec, state,
-               strategy_page, trader, variants)
+               floor_odds, library, live_accounts, live_check, newsgate, paper, review, risk, signals, spec,
+               state, strategy_page, trader, variants)
 from .providers import hyperliquid
 from . import secrets
 from .wsclient import WebSocket
@@ -377,6 +377,44 @@ def _load_candles(source: str, symbol: str, timeframe: str, max_age: float = 30.
         candles = data.load(source, symbol, timeframe, BARS)
         _candle_cache[key] = (now, candles)
         return list(candles)
+
+
+# Live-vs-backtest, computed on demand and cached by (last journal row, bar). Keyed by the
+# query so each pair caches on its own. The "bar" term is a coarse wall-clock slot: a new
+# journal row OR the next slot recomputes, so the detail page is fresh without ever riding
+# the 2-second state poll. Replays run under this lock one after another, never in parallel,
+# and never touch a trading lock.
+_live_check_cache: Dict = {}
+_live_check_lock = threading.Lock()
+#: How long one live-vs-backtest result is reused when no new trade has landed (seconds).
+_LIVE_CHECK_TTL = 30.0
+
+
+def _journal_signature() -> Tuple[int, Optional[int]]:
+    """A cheap fingerprint of the trade journal: its size in bytes and last-modified time, so a
+    new row recomputes the comparison without re-reading every line here."""
+    p = state.home() / trader.JOURNAL
+    try:
+        st = p.stat()
+        return (st.st_size, int(st.st_mtime))
+    except OSError:
+        return (0, None)
+
+
+def _live_check_cached(cfg: Dict, strategy: Optional[str], symbol: Optional[str],
+                       connection: Optional[str]) -> Dict:
+    now = time.time()
+    sig = _journal_signature()
+    slot = int(now // _LIVE_CHECK_TTL)
+    key = (strategy, (symbol or "").upper() or None, connection, sig, slot)
+    with _live_check_lock:
+        hit = _live_check_cache.get(key)
+        if hit is not None:
+            return hit
+        result = live_check.report(cfg, strategy, symbol, connection, now=now)
+        _live_check_cache.clear()   # one pair in flight at a time; keep only the newest
+        _live_check_cache[key] = result
+        return result
 
 
 # Effective-number-of-independent-bets, report only. Computed from the same candle providers
@@ -1359,6 +1397,16 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(200, {"paper": paper.tracks(self.live.cfg)})
         elif u.path == "/api/paper/detail":
             self._json(200, paper.detail(q["strategy"], q["symbol"], self.live.cfg))
+        elif u.path == "/api/live-check":
+            # Live vs backtest, computed ON DEMAND when the detail page opens, never on the
+            # 2-second state poll. Cached by (last journal row, bar) so a page reopen is free
+            # and a new trade or candle recomputes. It reads the journal file and the shared
+            # candle cache; it never holds a trading lock or blocks the trading threads.
+            try:
+                self._json(200, _live_check_cached(self.live.cfg, q.get("strategy") or None,
+                                                   q.get("symbol") or None, q.get("connection") or None))
+            except Exception as e:  # noqa: BLE001 - a replay fault is the page's error state, not a 500 page
+                self._json(400, {"error": str(e)})
         elif u.path == "/api/review/latest":
             # The most recent stored journal review, or an empty marker. Read-only.
             self._json(200, review.latest() or {"review": None})
