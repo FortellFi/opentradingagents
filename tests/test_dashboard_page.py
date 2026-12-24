@@ -995,6 +995,14 @@ def test_views_scroll_inside_the_fixed_main_area():
     assert m and "overflow-y:auto" in m.group(1) and "flex:1" in m.group(1)
 
 
+def test_phone_tab_bar_never_draws_an_empty_connections_bubble():
+    """On a phone the word "connect" was hidden but its bubble was not, leaving a blank blue dot
+    over the Connections icon. The whole badge goes, not only its text."""
+    page = (ROOT / "dashboard" / "dashboard.html").read_text(encoding="utf-8")
+    assert ".side .nav #n-connections{display:none}" in page
+    assert ".nav .count .nv-connect{display:none}" not in page
+
+
 def test_scrolling_table_cards_get_a_fullscreen_button():
     """Any horizontally-scrolling table card (.tw / .ld-scroll / .btv-trades) gets a full-screen button
     when its content overflows, opening a shared focus-trapped modal with the full, unclipped view; the

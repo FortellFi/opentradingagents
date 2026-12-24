@@ -271,6 +271,9 @@ export function claudeLine(e){
 /** Every backtest and every paper track runs the same practice account, so a dollar on one
     row means a dollar on another, and the step's lead line says so once. */
 export const PRACTICE_USD = 10000;
+/* A run "charged costs" when it recorded a fee or slippage above zero. A run that recorded
+   its costs as zero (none charged) or that has no costs field (an older run) did not. */
+export const costed = r => { const c = r && r.costs; return !!c && ((+c.fee_bps || 0) > 0 || (+c.slippage_bps || 0) > 0); };
 
 export const BT_STATS = [
   // dollars, not percent: "made $1,262" is read; "+12.6%" has to be converted first
@@ -692,7 +695,7 @@ document.addEventListener("click", async e => {
   // a history entry, so Back returns here) rather than opening the row's own screen under it
   if (e.target.closest("a[href^='#strategy']")) return;
   const t = e.target.closest("[data-step],[data-topaper],[data-golive],[data-venue],[data-mx],[data-mxadd],[data-deskmsg]"
-    + ",[data-detopen],[data-detback],[data-detbt],[data-detfilter]"
+    + ",[data-detopen],[data-detback],[data-detbt],[data-detfilter],[data-detallt]"
     + ",[data-gv],[data-gvmenu],[data-heromode],[data-eqrange],[data-actfilter],[data-possort],[data-rowtoggle],[data-actshowall],[data-stage],[data-apfilter],[data-apwhen],[data-cpfilter],[data-cpwhen],[data-cpback],[data-agentmodal],[data-agentclose],[data-copy]");
   if (!t) return;
   // ── the v3 Desk's own controls: filter chips, sort, venue scope, toggles. Each just sets state and
@@ -723,6 +726,7 @@ document.addEventListener("click", async e => {
   if (t.dataset.copy !== undefined){ copyWithFeedback(t, t.dataset.copy); return; }
   if (t.dataset.deskmsg !== undefined){ deskSay(null); return; }
   if (t.dataset.detfilter !== undefined){ DET.filter = t.dataset.detfilter; paintDesk(true); return; }
+  if (t.dataset.detallt !== undefined){ DET.allTrades = !DET.allTrades; paintDesk(true); return; }
   if (t.dataset.detback !== undefined){ goStep(+t.dataset.detback); return; }
   if (t.dataset.detbt !== undefined){
     const [strategy, n] = t.dataset.detbt.split("|");

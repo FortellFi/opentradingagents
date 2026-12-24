@@ -246,6 +246,9 @@ export function journalHTML(e, timeOnly){
     case "exit_caught_up": t = `Missed exit caught up: closing ${side}${sym}${on}`; break;
     case "missing_but_protected": t = `<span class="down">Not shown, but its stop is live</span>: ${side}${sym}${on}; kept open`; break;
     case "closed_after_missing": t = `<span class="down">Closed after missing</span>: ${side}${sym}${on} was not shown for a while; leftover orders cancelled`; break;
+    case "open_unknown": t = `<span class="down">Fill unknown</span> for ${side}${sym}${on}: tracked as open, not sent again`; break;
+    case "open_confirmed": t = `Fill confirmed: ${side}${sym}${isNum(e.qty) ? ` · ${fmtQty(e.qty)}` : ""}${isNum(e.entry) ? ` at ${fmtP(e.entry)}` : ""}${on}`; break;
+    case "open_not_filled": t = `Did not fill: ${side}${sym}${on}, nothing booked`; break;
     case "open_unprotected": t = `<span class="down">Open without a stop</span>: ${side}${sym}${on}. The stop was refused and the close failed; still trying to close it`; break;
     case "skipped": t = `Skipped ${side}${sym}${on}`; break;
     case "nofill": t = `No fill for ${side}${sym}${on}${isNum(e.attempt) && isNum(e.of) ? ` · try ${e.attempt} of ${e.of}` : ""}`; break;
@@ -488,6 +491,7 @@ export const journal = () => (trading().journal || []).slice().sort((x, y) => (t
 export const TSUBS = [["overview", "Overview"], ["activity", "Activity"], ["limits", "Limits"]];
 export const JCAT = {opened: "trades", closed: "trades", approval_requested: "trades", rejected: "problems", failed: "problems", close_failed: "problems", open_unprotected: "problems", skipped: "problems", nofill: "problems", exit_caught_up: "trades",
   missing_but_protected: "problems", closed_after_missing: "problems",
+  open_unknown: "problems", open_confirmed: "trades", open_not_filled: "trades",
   trade_settings: "settings", kill_switch: "settings", connection_added: "settings", connection_removed: "settings"};
 export const jIn = (e, f) => f === "all" || JCAT[e.event] === f;
 export function dayLabel(ms){
@@ -871,6 +875,139 @@ export function pageLimitsHTML(tr){
     + (isNum(L.max_daily_loss_usd) ? kv("Daily loss", esc(fmtUsd(L.max_daily_loss_usd))) : "");
   return `<div class="pl-kvs">${rows}</div>`;
 }
+/* The two OPTIONAL entry pauses (see dashboard/pauses.py). They are the one set of limits a
+   user could not edit on this page before. Both ship off; switching them on and picking the
+   numbers is the user's choice. They refuse only NEW entries; open trades are never touched.
+   Loosening or switching one off asks first (askConfirm); tightening saves straight away.
+   Saved through /api/connections/limits, the same path the CLI's limits --set uses. */
+export function seedPauses(L){
+  L = L || {};
+  const sig = [L.pause_after_stops, L.pause_stops_window_hours, L.pause_stops_hours, L.pause_after_loss_candles].join("|");
+  if (T.pauses && T.pauses._sig === sig) return T.pauses;   // keep the user's unsaved edits between polls
+  T.pauses = {_sig: sig, err: {}, busy: {},
+    stops: {on: L.pause_after_stops != null, n: L.pause_after_stops != null ? L.pause_after_stops : 3,
+            win: isNum(L.pause_stops_window_hours) ? L.pause_stops_window_hours : 24,
+            pause: isNum(L.pause_stops_hours) ? L.pause_stops_hours : 24},
+    loss: {on: L.pause_after_loss_candles != null, n: L.pause_after_loss_candles != null ? L.pause_after_loss_candles : 1}};
+  return T.pauses;
+}
+function stopsLoosens(L, s){
+  if (!s.on) return L.pause_after_stops != null;    // switching off
+  if (L.pause_after_stops == null) return false;    // off -> on is never a loosening, whatever the hours
+  if (Number(s.n) > L.pause_after_stops) return true;   // more stops before the pause
+  if (isNum(L.pause_stops_window_hours) && Number(s.win) < L.pause_stops_window_hours) return true;   // shorter window
+  if (isNum(L.pause_stops_hours) && Number(s.pause) < L.pause_stops_hours) return true;                // shorter pause
+  return false;
+}
+function lossLoosens(L, s){
+  if (!s.on) return L.pause_after_loss_candles != null;
+  if (L.pause_after_loss_candles == null) return false;   // off -> on is never a loosening
+  return Number(s.n) < L.pause_after_loss_candles;        // fewer candles
+}
+// whether a row's edited values differ from what is saved, so Save can disable when nothing changed
+// and a "Not saved yet" note can appear when they do
+export function pauseDirty(L, P, row){
+  if (row === "stops"){
+    const s = P.stops;
+    if (s.on !== (L.pause_after_stops != null)) return true;
+    if (!s.on) return false;
+    return Number(s.n) !== Number(L.pause_after_stops) || Number(s.win) !== Number(L.pause_stops_window_hours)
+        || Number(s.pause) !== Number(L.pause_stops_hours);
+  }
+  const s = P.loss;
+  if (s.on !== (L.pause_after_loss_candles != null)) return true;
+  if (!s.on) return false;
+  return Number(s.n) !== Number(L.pause_after_loss_candles);
+}
+// update the Save button and the "Not saved yet" note for one row without a re-render, so typing
+// in a field never loses focus (the 60s poll re-render is handled by seedPauses keeping the edits)
+export function refreshPauseRow(row){
+  const P = T.pauses; if (!P) return;
+  const dirty = pauseDirty(trading().limits || {}, P, row);
+  const btn = document.querySelector(`#tr-conn [data-tr="pause-save"][data-row="${row}"]`);
+  const tag = document.querySelector(`#tr-conn [data-unsaved="${row}"]`);
+  if (btn && !P.busy[row]) btn.disabled = !dirty;
+  if (tag) tag.hidden = !dirty;
+  const old = btn && btn.closest(".prow").querySelector(".pf-err");
+  if (old && !P.err[row]) old.remove();   // the value it was about has just been edited
+}
+export function pausesHTML(tr){
+  const L = tr.limits || {}, P = seedPauses(L), pz = tr.pauses || {};
+  const NUMF = (pf, val, lab) => `<input class="pf-num" type="number" min="1" step="1" inputmode="numeric" data-pf="${pf}" value="${esc(String(val))}" aria-label="${esc(lab)}">`;
+  const sw = (row, on) => `<button type="button" class="pswitch" role="switch" aria-label="${row === "stops" ? "Pause after stops" : "Pause after a loss"}" aria-checked="${on}" data-tr="pause-toggle" data-row="${row}"><span class="psw-dot"></span></button>`;
+  const err = row => P.err[row] ? `<p class="pf-err" role="alert">${esc(P.err[row])}</p>` : "";
+  const save = (row, dirty) => `<span class="pf-saverow"><span class="pf-unsaved" data-unsaved="${row}" ${dirty && !P.busy[row] ? "" : "hidden"}>Not saved yet</span>`
+    + `<button class="dbtn primary pf-save" data-tr="pause-save" data-row="${row}" ${(!dirty || P.busy[row]) ? "disabled" : ""}>${P.busy[row] ? "Saving…" : "Save"}</button></span>`;
+  // running right now: one calm line per pause, built from the structured fields in the page's own
+  // local time (the server also sends a UTC reason for the CLI and journal). Everything made by a
+  // venue or strategy is escaped.
+  const until = u => isNum(u) ? esc(fmtDT(u * 1000)) : "";
+  const line = (main, sub) => `<div class="prun-row"><span class="prun-main">${main}</span>${sub ? `<span class="prun-sub">${sub}</span>` : ""}</div>`;
+  const run = [];
+  for (const [name, p] of Object.entries(pz.stops || {})){
+    if (p && p.error) run.push(line(`${esc(name)}: ${esc(p.error)}`, ""));
+    else if (p && isNum(p.until)) run.push(line(`${esc(name)}: new trades paused until ${until(p.until)}`,
+                                                `${esc(String(p.count))} stops within ${esc(String(p.window_hours))} hours`));
+  }
+  for (const p of (pz.losses || [])) if (p && isNum(p.until))
+    run.push(line(`${esc(p.strategy || "")}, ${esc(p.symbol || "")} ${esc(p.side || "")}: paused until ${until(p.until)}`, "after a loss"));
+  const running = run.length ? `<div class="prun" role="status">${run.join("")}</div>` : "";
+  const stopsTip = "Pauses new entries on a connection after a run of stop-outs. Open trades are never touched; exits, stops and targets still work.";
+  const lossTip = "Pauses new entries for one strategy, market and side for a few candles after a losing close. Open trades are never touched.";
+  const rowHTML = (row, on, tip, inner, title) => `<div class="prow${on ? "" : " off"}">
+    <div class="prow-head">${sw(row, on)}<span class="prow-t">${title}${itip(tip)}</span>${save(row, pauseDirty(L, P, row))}</div>
+    <div class="prow-body" ${on ? "" : "aria-hidden=\"true\""}>${inner}</div>${err(row)}</div>`;
+  const stopsInner = `<div class="pf-line">Pause after ${NUMF("stops.n", P.stops.n, "stops before the pause")} stop${P.stops.n == 1 ? "" : "s"} within ${NUMF("stops.win", P.stops.win, "window in hours")} hours, for ${NUMF("stops.pause", P.stops.pause, "pause length in hours")} hours.</div>`;
+  const lossInner = `<div class="pf-line">Pause that side for ${NUMF("loss.n", P.loss.n, "candles paused after a loss")} candle${P.loss.n == 1 ? "" : "s"} after a losing close.</div>`;
+  return `<div class="sec" style="padding-top:18px"><h3>Pauses${itip("Two optional brakes on NEW entries. Off until you switch them on. Open trades are never affected.")}</h3><span class="aux">off by default</span></div>
+    ${running}
+    <div class="prows">
+      ${rowHTML("stops", P.stops.on, stopsTip, (P.stops.on ? stopsInner : `<span class="pf-off">Off. New entries are never paused by stop-outs.</span>`), "After stops")}
+      ${rowHTML("loss", P.loss.on, lossTip, (P.loss.on ? lossInner : `<span class="pf-off">Off. New entries are never paused after a loss.</span>`), "After a loss")}
+    </div>`;
+}
+export async function savePauseRow(row){
+  const P = seedPauses((trading().limits || {})), L = trading().limits || {};
+  let limits;
+  if (row === "stops"){
+    const s = P.stops;
+    if (!s.on) limits = {pause_after_stops: null};
+    else {
+      const n = Number(s.n), win = Number(s.win), pau = Number(s.pause);
+      if (!(Number.isInteger(n) && n >= 1)){ P.err.stops = "Stops must be a whole number, 1 or more."; return paint(); }
+      if (!(win > 0)){ P.err.stops = "The window must be more than 0 hours."; return paint(); }
+      if (!(pau > 0)){ P.err.stops = "The pause must be more than 0 hours."; return paint(); }
+      limits = {pause_after_stops: n, pause_stops_window_hours: win, pause_stops_hours: pau};
+    }
+  } else {
+    const s = P.loss;
+    if (!s.on) limits = {pause_after_loss_candles: null};
+    else {
+      const n = Number(s.n);
+      if (!(Number.isInteger(n) && n >= 1)){ P.err.loss = "Candles must be a whole number, 1 or more."; return paint(); }
+      limits = {pause_after_loss_candles: n};
+    }
+  }
+  P.err[row] = null;
+  const go = async () => {
+    P.busy[row] = true; paint();
+    try {
+      const j = await post("/api/connections/limits", {limits});
+      if (S.data && S.data.trading){ S.data.trading.limits = j.limits; S.data.trading.limits_chosen_by_you = j.chosen_by_you; }
+      T.pauses = null;   // reseed from the saved values
+      await loadState();   // what is paused right now follows the new settings
+    } catch (e){ P.err[row] = friendlyError(e.message || String(e)); }
+    finally { P.busy[row] = false; paint(); }
+  };
+  const loosens = row === "stops" ? stopsLoosens(L, P.stops) : lossLoosens(L, P.loss);
+  const off = !(row === "stops" ? P.stops.on : P.loss.on);
+  if (loosens){
+    askConfirm({title: off ? "Switch this pause off?" : "Loosen this pause?", danger: true,
+      ok: off ? "Switch it off" : "Loosen it", cancel: "Keep it",
+      body: `<p>This lets more new entries through than before. Open trades are never affected either way.</p>`,
+      onOk: go});
+  } else go();
+}
 export function connectionsHTML(cs, tr){
   const card = (title, body, aside) => `<div class="dcard"><div class="dhead"><h2>${title}</h2>${aside || ""}</div>${body}</div>`;
   const known = new Set(VENUES);
@@ -899,7 +1036,7 @@ export function connectionsHTML(cs, tr){
     <div class="guard" role="note"><div><b>Your keys stay on this computer.</b> Type them only on this page, never into the chat. They are stored in ${esc(tr.keys_stored_in || "a private store")}, and your agent only ever sees "connected" or "not connected".</div></div>
     ${T.formMsg && T.formMsg.ok ? `<div class="guard" role="status" style="border-color:var(--up)"><div><b>${esc(T.formMsg.text)}</b> Next: set a strategy's trading mode under Trading.</div></div>` : ""}
     ${n ? card("Connected accounts", connectedGroups, `<span class="dnote">${n} connected</span>`) : `<div class="guard" role="note"><div><b>Nothing connected yet, so nothing can trade.</b> Add a venue below to trade on real or demo money, or keep testing on paper.</div></div>`}
-    ${n ? card("Your limits", pageLimitsHTML(tr), `<span class="dnote">apply to every account</span>`) : ""}
+    ${n ? card("Your limits", pageLimitsHTML(tr) + pausesHTML(tr), `<span class="dnote">apply to every account</span>`) : ""}
     ${addPicker}
     ${card("What your agent can and cannot do", `<div class="dbody">${canDoHTML()}</div>`)}
   </div>`;
@@ -908,7 +1045,12 @@ export function paintConnections(){
   const tr = trading(), cs = conns(), cc = ccxtState();
   if (cc.installed && !(T.ex && (T.ex.exchanges || []).length) && !T.exAfter){ T.exAfter = true; loadExchanges(true); }
   else if (!T.ex) loadExchanges();
+  // keep a pause number field usable across the 60s state polls: note which one has focus (and
+  // the caret), then restore it after the re-render so typing is not interrupted
+  const a0 = document.activeElement, pf = a0 && a0.dataset ? a0.dataset.pf : null;
+  let caret = null; try { caret = pf ? a0.selectionStart : null; } catch (e){ /* not applicable */ }
   setHTML($("#tr-conn"), connectionsHTML(cs, tr));
+  if (pf){ const n2 = document.querySelector(`#tr-conn [data-pf="${CSS.escape(pf)}"]`); if (n2){ n2.focus(); try { if (caret != null) n2.setSelectionRange(caret, caret); } catch (e){ /* ignore */ } } }
   paintConnectModal();
 }
 export function paintConnectModal(){
@@ -1245,6 +1387,9 @@ document.addEventListener("click", e => {
   if (a === "setup-pick") return void setupPick(t.dataset.strategy, t.dataset.symbol);
   if (a === "setup-mode") return setupMode(t.dataset.v);
   if (a === "setup-acct"){ if (T.setup){ T.setup.acct = Number(t.dataset.i) || 0; T.setup.edits = {}; T.setup.limitsDone = false; } return void paintSetup(); }
+  if (a === "pause-toggle"){ const r = t.dataset.row, P = seedPauses(trading().limits || {}); P[r].on = !P[r].on; P.err[r] = null; paint();
+    const sw = document.querySelector(`#tr-conn .pswitch[data-row="${CSS.escape(r)}"]`); if (sw) sw.focus(); return; }   // the re-render must not lose the keyboard's place
+  if (a === "pause-save") return void savePauseRow(t.dataset.row);
   if (a === "conn-test") return void connAction(t.dataset.name, "test");
   if (a === "conn-remove"){
     const c = connBy(t.dataset.name), name = t.dataset.name;
@@ -1289,6 +1434,8 @@ document.addEventListener("toggle", e => {
   if (e.target && e.target.classList && e.target.classList.contains("cxmore")) T.form.adv = e.target.open;
 }, true);
 document.addEventListener("input", e => {
+  const pf = e.target.dataset && e.target.dataset.pf;
+  if (pf){ const [row, field] = pf.split("."); const P = seedPauses(trading().limits || {}); P[row][field] = e.target.value; P.err[row] = null; refreshPauseRow(row); return; }
   const sf = e.target.dataset && e.target.dataset.sf;
   if (sf && T.setup){ T.setup.edits[sf] = e.target.value; if (T.setup.limitsDone){ T.setup.limitsDone = false; paintSetup(); } return; }
   const k = e.target.dataset && e.target.dataset.ff; if (!k) return;
@@ -1333,6 +1480,7 @@ export function onTrade(ev){
   else if (ev.event === "close_failed") notice(`<b>Could not close ${side}${sym}.</b> ${esc(ev.message || why)}`, "bad");
   else if (ev.event === "missing_but_protected") notice(`<b>Not shown, but its stop is live.</b> ${esc(ev.message || "")}`, "bad");
   else if (ev.event === "closed_after_missing") notice(`<b>Closed after missing.</b> ${esc(ev.message || "")}`, "bad");
+  else if (ev.event === "open_unknown") notice(`<b>Fill unknown</b> for ${side}${sym}. ${esc(ev.message || "")}`, "bad");
   else if (ev.event === "rejected") notice(`<b>Order rejected</b> for ${side}${sym}. ${why}`, "bad");
   else if (ev.event === "stop_moved") notice(`<b>Stop moved.</b> ${side}${sym}${isNum(ev.stop_to) ? ` to ${fmtP(ev.stop_to)}` : ""} (trailing stop).`);
   S.lastMsg = Date.now(); render(); loadState();
