@@ -30,6 +30,7 @@ The engine diffs the targets against what is held and trades the difference, so 
 that rebalances weekly simply returns the same weights in between and nothing is traded.
 Symbols left out of the dict are flattened.
 """
+import hashlib
 import importlib.util
 import os
 import re
@@ -98,6 +99,9 @@ class Strategy:
     #: Non-fatal problems found while loading, e.g. a built_from slug the Library does not
     #: know. Kept rather than raised so a typo never stops a strategy from running.
     warnings: List[str] = field(default_factory=list)
+    #: The id of this exact version (``fingerprint.py``), filled in by ``versions.py`` when it
+    #: loads a running strategy. None for one read straight from its folder.
+    fingerprint: Optional[str] = None
     _generate: Optional[Callable] = field(default=None, repr=False)
     _generate_universe: Optional[Callable] = field(default=None, repr=False)
 
@@ -200,7 +204,10 @@ def _opt_float(v: Any) -> Optional[float]:
 def _load_generate(path: Path, name: str, fn_name: str = "generate") -> Callable:
     if not path.exists():
         raise SpecError(f"{name}: missing signal.py")
-    mod_name = "opentradingagents_signal_" + name.replace("-", "_")
+    # One module name per file: two versions of one strategy (its folder and a locked copy, or
+    # two locked copies) are loaded side by side in one process and must never be one module.
+    where = hashlib.sha256(str(Path(path).resolve()).encode("utf-8")).hexdigest()[:12]
+    mod_name = "opentradingagents_signal_" + name.replace("-", "_") + "_" + where
     spec = importlib.util.spec_from_file_location(mod_name, path)
     module = importlib.util.module_from_spec(spec)
     assert spec.loader is not None
