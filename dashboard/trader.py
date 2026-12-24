@@ -15,12 +15,46 @@ import math
 import os
 import threading
 import time
+from contextlib import contextmanager
 from typing import Callable, Dict, List, Optional, Tuple
+
+try:
+    import fcntl   # one writer at a time across processes: the CLI and the dashboard are separate
+except ImportError:  # pragma: no cover - not on this platform
+    fcntl = None  # type: ignore
 
 from . import adapters, exits, markets, pauses, risk, secrets, signals, state
 
 CONNECTIONS, POSITIONS, APPROVALS, JOURNAL = "connections.json", "positions.json", "approvals.json", "trades.jsonl"
 CHECKS = "checks.json"   # per connection: when its positions were last read at the venue, and how it went
+# The "stop new trades" switch (account-wide): open nothing new, but keep every open position
+# running with its stop, target, trailing stop, time limit and exit signals. A separate file, like
+# kill.json, so the CLI and the dashboard (separate processes) read the same state after a restart.
+STOP_ENTRIES = "stop_entries.json"
+#: Records the last self-resume so a passed end time is journalled once, without rewriting the
+#: switch (which a concurrent new stop could otherwise overwrite).
+STOP_ENTRIES_RESUMED = "stop_entries_resumed.json"
+#: A duration for the switch must be a real length between these bounds. Anything else is refused,
+#: so a bad value can never quietly shorten the stop to nothing.
+STOP_ENTRIES_MIN_SECONDS = 60
+STOP_ENTRIES_MAX_SECONDS = 30 * 86_400
+_STOP_ENTRIES_MUTEX = threading.RLock()   # reentrant: a read inside a write must never self-deadlock
+
+
+def _fmt_utc(ts) -> str:
+    """A user-facing UTC time with its date, as the rest of the app writes times."""
+    return time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(int(round(ts))))
+
+
+@contextmanager
+def _stop_entries_lock():
+    """Hold while the switch is read and written, so a flip and a self-resume cannot cross, across
+    processes as well as threads (the CLI and the dashboard are separate)."""
+    with _STOP_ENTRIES_MUTEX:
+        with open(state.home() / (STOP_ENTRIES + ".lock"), "a") as f:
+            if fcntl:
+                fcntl.flock(f, fcntl.LOCK_EX)
+            yield   # closing the file lets the lock go
 #: A connection with nothing of ours open is still read (for positions opened elsewhere on the
 #: account), but no more often than this: every read counts against a metered key.
 IDLE_CHECK_EVERY = 300.0
@@ -416,6 +450,125 @@ class Trader:
     def kill_on(self) -> bool:
         return bool(state.read_json("kill.json", {}).get("on"))
 
+    # --------------------------------------------------- stop new trades
+    def _stop_entries_raw(self) -> Dict:
+        """The switch file as it is on disk. A file that cannot be read, or is not an object,
+        fails safe to ON: new trades are stopped, with a plain message, until it is cleared."""
+        try:
+            d = state.read_json(STOP_ENTRIES, {})
+        except (ValueError, OSError):
+            d = None
+        if not isinstance(d, dict):
+            return {"on": True, "until": None, "corrupt": True,
+                    "message": "the stop-new-trades setting could not be read, so new trades are stopped to be "
+                               "safe. Allow new trades to clear it."}
+        return d
+
+    @staticmethod
+    def _effective(raw: Dict, now: float) -> Tuple[bool, Optional[int]]:
+        """Resolve a switch record to (on, until) with no side effect: a passed end reads as off."""
+        if not isinstance(raw, dict) or not raw.get("on"):
+            return False, None
+        until = raw.get("until")
+        until = int(until) if _finite(until) else None
+        if until is not None and now >= until:
+            return False, None
+        return True, until
+
+    def stop_entries_state(self) -> Dict:
+        """Whether new entries are stopped right now. Read fresh every time, because the CLI and
+        the dashboard are separate processes: a flip in one is seen by the other, and it survives
+        a restart. A passed end time already means off; it is journalled once, without rewriting the
+        switch (so a new stop written at the same moment is never overwritten).
+        Returns {"on", "until", "corrupt"?, "message"?}."""
+        d = self._stop_entries_raw()
+        if d.get("corrupt"):
+            return {"on": True, "until": None, "corrupt": True, "message": d["message"]}
+        on, until = self._effective(d, time.time())
+        if bool(d.get("on")) and not on and _finite(d.get("until")):
+            self._announce_resume(int(d["until"]))   # the end just passed: say so once (not under a lock here)
+        return {"on": on, "until": until}
+
+    def entries_stopped(self) -> bool:
+        return bool(self.stop_entries_state().get("on"))
+
+    def _announce_resume(self, until: int) -> None:
+        """A set end time has passed, so entries are on again. Say so in the journal exactly once
+        for that end, keyed by the end itself in a marker file. The switch is NOT rewritten here: a
+        passed end already reads as off, and rewriting could clobber a fresh stop another process
+        just wrote. The marker and the journal line are written under the cross-process lock."""
+        with _stop_entries_lock():
+            try:
+                marker = state.read_json(STOP_ENTRIES_RESUMED, {})
+            except (ValueError, OSError):
+                marker = {}
+            if isinstance(marker, dict) and marker.get("until") == until:
+                return
+            # only if the switch really still carries this passed end (not a newer stop)
+            raw = self._stop_entries_raw()
+            if not (raw.get("on") and raw.get("until") == until):
+                return
+            state.write_json(STOP_ENTRIES_RESUMED, {"until": until, "at": int(time.time())})
+            ev = _journal("stop_entries", on=False, source="schedule", until=until,
+                          reason="the time you set passed, so new trades can open again")
+        self.publish("trade", ev)
+
+    def set_stop_entries(self, on: bool, duration_s: Optional[float] = None,
+                         source: str = "user", model: str = "") -> Dict:
+        """Turn the stop-new-trades switch on or off. It never touches exits, stops, reconcile, the
+        kill switch or the loss floor: every open position keeps running.
+
+        ``duration_s`` sets an end after which entries resume on their own (only when turning on;
+        None means until switched off). Turning on NEVER makes an existing stop end sooner: a shorter
+        or earlier end is refused and the later end is kept (so a tiny duration can never be used to
+        allow new trades without the explicit resume). Who flipped it is journalled.
+        Returns {"stop_entries", "until", "kept"}."""
+        now = int(time.time())
+        if on and duration_s is not None:
+            d = float(duration_s)
+            if not math.isfinite(d) or d < STOP_ENTRIES_MIN_SECONDS or d > STOP_ENTRIES_MAX_SECONDS:
+                raise TradeError(f"a stop-new-trades duration must be between {STOP_ENTRIES_MIN_SECONDS} seconds "
+                                 f"and {STOP_ENTRIES_MAX_SECONDS // 86400} days")
+            new_until: Optional[int] = now + int(d)
+        else:
+            new_until = None
+        with _stop_entries_lock():
+            raw = self._stop_entries_raw()
+            # a file that cannot be read already stops new trades with no end, so a short stop must not end it
+            cur_on, cur_until = (True, None) if raw.get("corrupt") else self._effective(raw, now)
+            cur = {"on": cur_on, "until": cur_until}   # effective: a passed end reads as off, no side effect
+            kept = False
+            if on and cur["on"]:
+                cur_until = cur["until"]
+                if cur_until is None:
+                    # already open-ended: any end is sooner, so keep open-ended
+                    kept = new_until is not None
+                    new_until = None
+                elif new_until is None or new_until > cur_until:
+                    pass   # extending (to open-ended, or later): allow
+                else:
+                    kept = True   # shorter or equal: keep the later end
+                    new_until = cur_until
+            changed = bool(raw.get("corrupt")) or not (on and cur["on"] and cur["until"] == new_until)
+            rec = {"on": bool(on), "at": now}
+            if new_until is not None:
+                rec["until"] = new_until
+            state.write_json(STOP_ENTRIES, rec)
+            if on:
+                # a fresh stop starts a fresh self-resume; forget the last announced end
+                state.write_json(STOP_ENTRIES_RESUMED, {})
+            ev = None
+            if changed:
+                fields = {"on": bool(on), "source": source}
+                if new_until is not None:
+                    fields["until"] = new_until
+                if model:
+                    fields["model"] = model
+                ev = _journal("stop_entries", **fields)
+        if ev is not None:
+            self.publish("trade", ev)
+        return {"stop_entries": bool(on), "until": new_until, "kept": kept}
+
     def account_state(self, connection: str) -> Dict:
         """What this connection has lost since it was added, and how close the exchange's
         own floor is. Both None when they cannot be read: the gate then says so."""
@@ -516,7 +669,8 @@ class Trader:
         held = list(self.positions().values())
         # the floors are per account, so the room check counts this connection's stops only
         mine = risk.exposure([p for p in held if p.get("connection") == connection])
-        return {"kill": self.kill_on(), "open_positions": len(held), **risk.exposure(held),
+        return {"kill": self.kill_on(), "stop_entries": self.stop_entries_state(),
+                "open_positions": len(held), **risk.exposure(held),
                 # the journal, now and connection the entry pauses are worked out from (risk.check)
                 "connection": connection, "now": time.time(), "journal_rows": rows, "journal_torn": torn,
                 "account_open_risk_usd": mine["open_risk_usd"],
@@ -802,6 +956,15 @@ class Trader:
                 state.write_json(APPROVALS, all_)
                 raise TradeError("this request expired: the signal is too old to trade")
             sig = a["signal"]
+            if approve and self.entries_stopped():
+                # The stop-new-trades switch is on. A waiting approval stays visible but cannot be
+                # approved, because approving opens a NEW position. It is not skipped or expired by
+                # this: it keeps waiting (and still expires on its own), so it can be approved once
+                # new trades are allowed again. Exits, stops and the kill switch are untouched.
+                st = self.stop_entries_state()
+                when = (" until " + _fmt_utc(st["until"])) if st.get("until") else ""
+                raise TradeError(f"new trades are stopped{when}, so this order cannot be approved. "
+                                 f"Allow new trades first.")
             if approve and a.get("managed") and not self._connection_still_trades(
                     sig["strategy"], sig["symbol"], a["connection"]):
                 # The connection was switched off or removed from this entry while the request
@@ -1617,7 +1780,8 @@ class Trader:
 
     def summary(self) -> Dict:
         self._refresh_config()  # the snapshot shows the limits on disk now, not those loaded at startup
-        return {"kill_switch": self.kill_on(), "keys_stored_in": secrets.backend(),
+        return {"kill_switch": self.kill_on(), "stop_entries": self.stop_entries_state(),
+                "keys_stored_in": secrets.backend(),
                 "pauses": self._pauses_snapshot(),
                 "connections": [{"name": n, **{k: v for k, v in c.items()}} for n, c in self.connections().items()],
                 "positions": list(self.positions().values()), "approvals": self.approvals(),

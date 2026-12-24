@@ -251,6 +251,9 @@ export function claudeLine(e){
   if (e.event === "kill_switch")
     return e.on ? caIcon("down") + `Turned the ${caKw("kill switch", "down")} on - stopped everything`
                 : caIcon("up") + `Turned the ${caKw("kill switch", "up")} off`;
+  if (e.event === "stop_entries")
+    return e.on ? caIcon("warn") + `${caKw("Stopped new trades", "warn")} - open positions keep running`
+                : caIcon("up") + `${caKw("Allowed new trades", "up")} again`;
   if (e.event === "limits_set"){
     const parts = Object.entries(e.changed || {}).map(([k, v]) => limitPhrase(k, v));
     return caIcon("accent") + (parts.length ? `${caKw("Limits", "accent")}: ` + parts.join("; ") : `Set the ${caKw("hard limits", "accent")}`);

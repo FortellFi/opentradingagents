@@ -2042,6 +2042,7 @@ export function claudeType(e){
   if (e.event === "trade_settings") return "trade settings";
   if (e.event === "limits_set") return "limits";
   if (e.event === "kill_switch") return "kill";
+  if (e.event === "stop_entries") return "entries";
   if (e.event === "news_check") return "news";
   return "other";
 }
@@ -2049,7 +2050,7 @@ export const claudeKey = e => `${e.at || 0}|${e.event || ""}|${e.event_kind || e
 // two filter chips only: "Everything", and "Risk changes" (the limit, live and kill actions that
 // change what can trade or how much it can lose). The old eight per-type chips were noise.
 const CP_CHIPS = [["all", "Everything"], ["risk", "Risk changes"]];
-const CP_RISK = new Set(["limits", "live", "kill"]);
+const CP_RISK = new Set(["limits", "live", "kill", "entries"]);
 export function claudeActionItems(){
   return (tr().journal || []).filter(isClaudeAction).map(e => ({e, ts: (e.at || 0) * 1000, type: claudeType(e)}));
 }
@@ -2293,7 +2294,7 @@ function claudePage(){
    in the node's corner, not the main mark. Titles are clean: a verb plus the strategy and a market
    chip, never the same "backtest ETHUSDT strategy" twice in title and subtitle. */
 const CP_WORD = {build: "Built", backtest: "Backtest", paper: "Paper", live: "Live",
-  "trade settings": "Mode", limits: "Limits", kill: "Kill switch", news: "News check", other: "Change"};
+  "trade settings": "Mode", limits: "Limits", kill: "Kill switch", entries: "New trades", news: "News check", other: "Change"};
 // what a deployment did: stopping and removing are not "Live" and "Paper", they are the end of them
 const cpEnd = e => { const k = e.event === "deployment" ? (e.event_kind || e.kind) : ""; return k === "stopped" || k === "discarded" ? k : ""; };
 const cpWord = (e, t) => ({stopped: "Stopped", discarded: "Removed"})[cpEnd(e)] || CP_WORD[t] || t;
@@ -2307,6 +2308,7 @@ const CP_GLYPH = {
   "trade settings": _g('<path d="M2.5 5h4M8.5 5h3M2.5 9h3M7.5 9h4"/><circle cx="7.5" cy="5" r="1.4"/><circle cx="6.5" cy="9" r="1.4"/>'),  // sliders
   limits: _g('<path d="M7 2.3 11 3.8v3.4c0 2.4-1.7 3.7-4 4.6-2.3-.9-4-2.2-4-4.6V3.8z"/>'),  // shield
   kill: _g('<path d="M7 2.3v4.3"/><path d="M4 4.4a4.6 4.6 0 1 0 6 0"/>'),  // power
+  entries: _g('<rect x="3.6" y="2.8" width="2.4" height="8.4" rx="0.8"/><rect x="8" y="2.8" width="2.4" height="8.4" rx="0.8"/>'),  // pause
   news: _g('<rect x="2" y="2.5" width="10" height="9" rx="1.3"/><path d="M4 5.3h6M4 7.3h6M4 9.3h3.5"/>'),  // a notice
 };
 function cpTone(e, t){
@@ -2314,6 +2316,7 @@ function cpTone(e, t){
   if (t === "backtest"){ return e.verdict ? (e.verdict === "pass" ? "up" : "down") : "accent"; }
   if (t === "trade settings") return e.mode === "auto" ? "up" : e.mode === "ask" ? "warn" : "mut";
   if (t === "kill") return e.on ? "down" : "up";
+  if (t === "entries") return e.on ? "warn" : "up";
   if (t === "live") return "down";   // live spends real money: the attention colour, as the Desk card uses
   if (t === "news") return (e.result === "clear" || e.decision === "go") ? "up" : e.decision === "reject" ? "down" : "warn";
   if (t === "build" || t === "paper" || t === "limits") return "accent";
