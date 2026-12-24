@@ -8,8 +8,8 @@ from pathlib import Path
 from typing import List, Optional
 
 from . import (__version__, backtest, costs as costs_mod, dashboard, data, deployments, exits, floor_odds,
-               library, markets, nearby, newsgate, paper, pauses, pooled, random_entry, review, risk, share, spec, state,
-               trader, universes, variants)
+               library, losing_streak, markets, nearby, newsgate, paper, pauses, pooled, random_entry, review, risk,
+               share, spec, state, trader, universes, variants)
 
 
 def _print(obj) -> None:
@@ -487,6 +487,14 @@ def _finish_backtest(args, s, res, cfg, source, trials_source, variance_source,
     }
     all_runs = state.read_runs(s.name) + ([] if not args.no_record else [this_run])
     res["variants"] = variants.for_run(all_runs, this_run)
+    # A small, report-only losing-streak block when there are enough trades: how long a run of
+    # losses in a row is normal from this backtest, and what the long end costs at the risk
+    # limit. It never touches the verdict or the pass rules.
+    _rr = floor_odds.trade_r_multiples(res.get("trades"))
+    if len(_rr) >= losing_streak.MIN_TRADES:
+        res["losing_streak"] = losing_streak.streak_report(
+            r_multiples=_rr, source="backtest",
+            risk_per_trade_usd=(cfg.get("limits") or {}).get("max_risk_per_trade_usd"))
     if args.write:
         (s.path / "backtest.json").write_text(
             json.dumps({k: v for k, v in res.items() if k not in ("trades", "equity_curve")}, indent=2) + "\n")
@@ -825,6 +833,20 @@ def cmd_risk(args) -> None:
     _print(floor_odds.reports(cfg, t, n_trades=args.trades, paths=args.paths))
 
 
+def cmd_streak(args) -> None:
+    """How long a losing streak is normal for one strategy, and what the long end of it costs
+    at the risk per trade. Report-only: it changes no limit and switches nothing off. It reads
+    the strategy's own trades (live, then paper, then backtest), not a venue."""
+    s = spec.get(args.name)
+    cfg = state.load_config()
+    symbol = args.symbol   # none given: every market it trades, and the longest run now is named
+    rep = losing_streak.for_strategy(s.name, symbol, cfg, risk_per_trade_usd=args.risk)
+    if not rep.get("ok"):
+        rep["next"] = (f"Backtest it first: opentradingagents backtest {s.name}"
+                       + (f" --symbol {symbol or s.markets[0]}" if symbol or (s.markets and not s.is_universe) else ""))
+    _print(rep)
+
+
 def cmd_trade(args) -> None:
     """Set how a running strategy trades. Keys and connections are dashboard-only."""
     if args.remove:
@@ -1146,6 +1168,12 @@ def build_parser() -> argparse.ArgumentParser:
                     help=f"how many trades ahead to simulate (default {floor_odds.N_TRADES})")
     sp.add_argument("--paths", type=int, default=floor_odds.PATHS,
                     help=f"how many Monte Carlo paths (default {floor_odds.PATHS})")
+    sp = add("streak", cmd_streak,
+             "how long a losing streak is normal for a strategy, and what it costs (report-only)")
+    sp.add_argument("name")
+    sp.add_argument("--symbol")
+    sp.add_argument("--risk", type=float, default=None,
+                    help="risk per trade in USD for the cost (default: your max_risk_per_trade_usd limit)")
     add("kill", cmd_kill, "kill switch ON: skip pending approvals, close every position opentradingagents opened")
     add("unkill", cmd_unkill, "kill switch OFF")
 

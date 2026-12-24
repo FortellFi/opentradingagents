@@ -898,6 +898,36 @@ def test_the_paper_detail_reads_like_the_backtest_page(payloads, details, tmp_pa
     assert p.count("data-golive=") == 1
 
 
+def test_the_paper_detail_shows_the_normal_losing_streak(payloads, details, tmp_path):
+    """The Ready-to-trade card carries one compact row: how long a run of losses in a row is
+    normal, with the detail in its hover. When the run it is on now has gone past normal, the
+    row says so in amber instead."""
+    ok = {"ok": True, "source": "backtest", "typical": 6, "normal_up_to": 9, "worst_seen": 7,
+          "current_run": 4, "past_normal": False, "cost_usd": 47.10, "risk_per_trade_usd": 5.0}
+    d, pl = paper_set(details, payloads, losing_streak=ok)
+    p = render(**pl, **d, tmp_path=tmp_path)["paper_detail"]
+    assert not p.startswith("THREW:"), p
+    # within normal, with a run now: both numbers show
+    assert "Losses in a row" in p and "4 now, normal up to <b>9</b>" in p
+    # the structured hover: one fact a line (typical, the 1-in-20, the worst seen, the cost)
+    assert "Typical</span><span class=\"tip-v\">6" in p
+    assert "1 in 20 goes past</span><span class=\"tip-v\">9" in p
+    assert "Worst in the backtest</span><span class=\"tip-v\">7" in p
+    assert "about $47" in p
+    assert "more than normal" not in p and "normal is up to" not in p
+
+    past = {**ok, "current_run": 11, "past_normal": True}
+    d2, pl2 = paper_set(details, payloads, losing_streak=past)
+    p2 = render(**pl2, **d2, tmp_path=tmp_path)["paper_detail"]
+    assert '<b class="warn">11 in a row now, normal is up to 9</b>' in p2
+
+    # too few trades: the row says so rather than inventing a number
+    few = {"ok": False, "source": None, "says": "Not enough trades to say. Backtest it first."}
+    d3, pl3 = paper_set(details, payloads, losing_streak=few)
+    p3 = render(**pl3, **d3, tmp_path=tmp_path)["paper_detail"]
+    assert "Losses in a row" in p3 and "not enough trades to say yet" in p3
+
+
 def test_the_paper_detail_waits_rather_than_inventing_numbers(payloads, details, tmp_path):
     """Before 50 candles the track has no metrics at all. Five dashes and a drawn curve
     would both be claims; the page says what it is waiting for instead."""

@@ -28,8 +28,8 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from . import (backtest, costs, data, deployments, desk_stats, effective_bets as effbets, exits,
-               floor_odds, library, live_accounts, newsgate, paper, review, risk, signals, spec, state,
-               strategy_page, trader, variants)
+               floor_odds, library, live_accounts, losing_streak, newsgate, paper, review, risk, signals,
+               spec, state, strategy_page, trader, variants)
 from .providers import hyperliquid
 from . import secrets
 from .wsclient import WebSocket
@@ -1359,6 +1359,12 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(200, {"paper": paper.tracks(self.live.cfg)})
         elif u.path == "/api/paper/detail":
             self._json(200, paper.detail(q["strategy"], q["symbol"], self.live.cfg))
+        elif u.path == "/api/streak":
+            # How long a losing streak is normal for one strategy, report-only. The live page
+            # asks for this with no exchange call: journal and saved runs only (include_paper
+            # off), and the Monte Carlo is cached by the trades it used.
+            self._json(200, losing_streak.for_strategy(
+                q["strategy"], q.get("symbol") or None, self.live.cfg, include_paper=False))
         elif u.path == "/api/review/latest":
             # The most recent stored journal review, or an empty marker. Read-only.
             self._json(200, review.latest() or {"review": None})

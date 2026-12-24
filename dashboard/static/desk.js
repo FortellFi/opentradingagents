@@ -7,7 +7,7 @@ import {L, famWord} from "./library.js";
 import {loadState} from "./live.js";
 import {S, ago, fmtClock, fmtDT, fmtP, fmtUsd, fmtUsdS, render} from "./state.js";
 import {EXP_TAG, accountLabel, askConfirm, conns, exName, markHTML, pendingApprovals, positions, priceFeed, stakesTag, trading, venueOf} from "./trading.js";
-import {DET, closeDetail, detailHTML, detailLoad, openDetail} from "./detail.js";
+import {DET, closeDetail, detailHTML, detailLoad, openDetail, streakSentence} from "./detail.js";
 import {DV, applySearch, paintActivity, paintClaude, renderDeskV3, repaintPositions} from "./desk-v3.js";
 import {recentAlerts, unreadCount} from "./alerts.js";
 
@@ -782,8 +782,9 @@ document.addEventListener("click", async e => {
       const conns = (S.data && S.data.trading && S.data.trading.connections) || [];
       if (!conns.length) throw new Error("connect an exchange first, on the Connections page");
       D.step = 3;
+      const lsLine = DET.data && DET.data.losing_streak ? streakSentence(DET.data.losing_streak) : "";
       deskSay(`${strategy} is ready for real money. Switch on an exchange below to start -
-               nothing trades until you do.`);
+               nothing trades until you do.${lsLine ? " " + lsLine : ""}`);
     } else if (t.dataset.venue){
       const [strategy, symbol, venue] = t.dataset.venue.split("|");
       const on = t.getAttribute("aria-checked") === "true";
