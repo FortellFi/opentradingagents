@@ -107,11 +107,15 @@ def test_a_named_refusal_is_a_nofill_and_never_reads_a_position(monkeypatch):
         a.open("BTCUSDT", "short", 0.0002, 46760.0, None, 1, "isolated")
 
 
-def test_no_position_after_the_call_is_a_nofill(monkeypatch):
+def test_no_position_after_the_call_is_unknown_never_a_nofill(monkeypatch):
+    """A read that misses a fill is not the venue saying nothing filled: a NoFill here was
+    retried with a new order. It is an unknown outcome, which is never retried."""
     a = fortell.Adapter({"ledger": "challenge"}, {"api_key": "fk_live_test"})
     _opened(monkeypatch, a, {"ok": True}, None)
-    with pytest.raises(fortell.NoFillError):
+    monkeypatch.setattr(fortell.time, "sleep", lambda s: None)
+    with pytest.raises(fortell.UnknownOrderError) as e:
         a.open("BTCUSDT", "short", 0.0002, 46760.0, None, 1, "isolated")
+    assert not isinstance(e.value, fortell.NoFillError) and e.value.order_id
 
 
 # ---- how much of the margin a position may use: Fortell's own rule, not a 5% reserve

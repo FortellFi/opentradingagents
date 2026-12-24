@@ -10,6 +10,18 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 
 ## [Unreleased]
 
+### Added
+- Two optional entry pauses, both off until you switch them on, under `limits` in the config
+  (and on the Connections page, Your limits). They refuse only NEW entries; exits, stops,
+  targets, trailing stops, the kill switch and anything already open are never touched, and
+  paper tracking is not affected. **Pause after stops** (per connection): `pause_after_stops`
+  stop-outs within `pause_stops_window_hours` pause new entries for `pause_stops_hours`.
+  **Pause after a loss** (per strategy, market, side and connection): a losing close pauses
+  new entries on that side for `pause_after_loss_candles` candle closes of the strategy's
+  timeframe; the other side stays open and a later winning close clears it. The CLI can switch
+  a pause on or make it stricter; switching one off or loosening it is done in the dashboard.
+  Choosing a pause does not count as choosing your money limits. Not modelled in backtests.
+
 ### Changed
 - A strategy card now says which saved run its numbers come from and whether that run charged
   costs. One quiet line under the figures reads, for example, "Try 1 of 2 · best with costs ·
@@ -19,7 +31,18 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   costed run exists. A no-cost run is used only when nothing else exists. The number, the
   sparkline, the verdict and the line always name the same run, and the paper page is compared
   against the costed backtest. Pass rules and saved results are unchanged.
-
+- The paper detail page now reads as the twin of the backtest detail page: one header banner with
+  the single answer to "how is it doing?" (ready, not ready yet with the plain reason, drifting,
+  behind the backtest, or too early), its own glyph for each state, and the single Go live button
+  inside the banner; a chip row; the same six tiles (each paper number against the backtest's);
+  three columns for what it holds now, the last closed trade, and the readiness checklist; the
+  equity curve; a two-column "Paper vs backtest" in the Tuned-vs-untuned style; the fills in the
+  backtest trade-table style with every closed trade kept behind a "Show all" button; and a slim
+  row naming the backtest it is the forward test of. The price source is shown as a safe label, so
+  a file path or a feed URL never reaches the page. On a phone each trade row is two lines and the
+  page never scrolls sideways. No number is shown three times any more, and there is only one Go
+  live button.
+- On a phone, the Connections tab no longer shows a blank blue dot when nothing is connected yet.
 - Backtests, the strategy card and paper charge the costs of the venue you trade on, not of the
   source the prices come from. Pick the venue once: the one a strategy is set to trade on, else
   `execution.venue` in the config, else your only connected venue, else the one picked during
@@ -116,6 +139,27 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   only trades closed today. Per connection it uses the worse of today's closed trades and how
   far the account has moved since 00:00 UTC (`day_equity.json`). When the account cannot be
   read, closed trades count as before. `trading` shows the number under `today`.
+- The redesigned dashboard's Activity shows every warning the engine writes: a position kept
+  open while the exchange does not list it, one booked closed after going missing, and a missed
+  exit being caught up. An event the page does not know is shown with its message. A failed
+  close reads `close failed`, not `order refused`. Actions from the command line and from any
+  agent are listed, under `Agent`. A loss floor keeps its cents (`$94.50`, not `$95`).
+- An entry whose outcome is unknown is never sent again, and is tracked. Several adapters
+  turned "the account does not show the position yet" (or a lost reply) into `NoFillError`,
+  which the engine retries with a new order: a slow account view could open the position
+  twice. Now only the venue saying plainly that nothing filled is a `NoFillError`; an order the
+  venue took with no position showing yet, a reply lost to a timeout, a 5xx or an unreadable
+  body, or a position read that fails after the order raises the existing
+  `UnknownOrderError` (now with the order's ID). The engine records it as a provisional
+  position (signal, stop, target, the size asked for): it counts against the position, risk
+  and orders-per-hour limits, exits and the kill switch cover it, and reconcile settles it,
+  filling in the real entry and size when the venue shows it (`open_confirmed`) or dropping it
+  with no P&L after two reads in a row do not (`open_not_filled`). Before, an
+  `UnknownOrderError` was journalled as failed and the position, if it existed, was not
+  tracked at all. Covered: Fortell, Bullet, Pacifica, Phoenix (landed but not shown),
+  Jupiter Perps (request landed, no keeper fill yet), Imperial (order taken, no position)
+  and CCXT (no final order record and no position). A failed stop read-back after a real
+  fill no longer loses the fill.
 
 ### Added
 - Pooled backtests: `backtest <name> --symbols A,B,C`, `--universe <list>` or `--all-markets`
@@ -260,6 +304,30 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   `max_open_risk_usd` or `max_same_side_positions` on or lower them, and may raise
   `stop_overshoot_pct`. Switching a cap off, raising it, or lowering the allowance is done in
   the dashboard. A limit with no declared direction is now refused by the CLI, not accepted.
+
+### Added
+- `opentradingagents agent` saves the name the desk credits your actions to, so a name survives
+  a fresh shell where an exported `OPENTRADINGAGENTS_AGENT` would be lost: `agent --set <name>`
+  saves it, `agent` shows the name in force and where it comes from, `agent --clear` removes it.
+  Order of precedence: `OPENTRADINGAGENTS_AGENT`, then a confirmed host marker (`CLAUDECODE=1`),
+  then the saved name, then `cli`. The name is only a label and grants no right; reserved words
+  such as `dashboard` are refused. GrokBot is now a supported agent in the dashboard's Agents page.
+- The Actions list shows each agent's own mark in a clearer badge, and a question mark when no
+  agent was recorded. A stopped deployment reads "Stopped" and a discarded one "Removed", where
+  they read "Live" and "Paper" before.
+- The Agents page's "Connect an agent" window now lets you pick your agent at the top (Claude
+  Code, Codex, Cursor, Gemini CLI, GitHub Copilot, Windsurf, GrokBot, or any other) and shows
+  that agent's own true steps in place, matching `INSTALL.md`: clone and open it (or, for Claude
+  Code, add and install the plugin), name it with `agent --set`, and ask "what can
+  opentradingagents do?" to confirm. No step tells you to copy skills into a vague folder. Cursor,
+  GitHub Copilot and Windsurf are supported agents too, each with its own card and mark.
+
+### Fixed
+- Every journalled action now records who did it, so the Agents page stops crediting actions to
+  Claude that Claude never took. Starting, going live, stopping, discarding or removing a
+  deployment, from the command line, stamps the acting agent (or `cli`); the same change made in
+  the dashboard is stamped `dashboard` and is not listed as an agent action. An entry with no
+  recorded source reads as unknown ("Not recorded"), never as Claude, and is credited to no one.
 
 ## [0.2.0] - 2026-12-16
 

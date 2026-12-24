@@ -995,6 +995,14 @@ def test_views_scroll_inside_the_fixed_main_area():
     assert m and "overflow-y:auto" in m.group(1) and "flex:1" in m.group(1)
 
 
+def test_phone_tab_bar_never_draws_an_empty_connections_bubble():
+    """On a phone the word "connect" was hidden but its bubble was not, leaving a blank blue dot
+    over the Connections icon. The whole badge goes, not only its text."""
+    page = (ROOT / "dashboard" / "dashboard.html").read_text(encoding="utf-8")
+    assert ".side .nav #n-connections{display:none}" in page
+    assert ".nav .count .nv-connect{display:none}" not in page
+
+
 def test_scrolling_table_cards_get_a_fullscreen_button():
     """Any horizontally-scrolling table card (.tw / .ld-scroll / .btv-trades) gets a full-screen button
     when its content overflows, opening a shared focus-trapped modal with the full, unclipped view; the
@@ -1037,14 +1045,17 @@ def test_agents_rename_and_source_icons():
 def test_agent_of_maps_sources(tmp_path):
     desk = (STATIC / "desk.js").read_text()
     fn = re.search(r"export function agentOf\(src\)\{.*?\n\}", desk, re.S).group(0).replace("export ", "")
-    srcs = ["claude", "codex", "chatgpt", "grok", "xai", "some-new-agent", None]
+    srcs = ["claude", "codex", "chatgpt", "grok", "xai", "some-new-agent", None, "claude-code"]
     harness = fn + "\nconsole.log(JSON.stringify(%s.map(s => agentOf(s))));" % json.dumps(srcs)
     f = tmp_path / "ag.js"; f.write_text(harness)
     r = subprocess.run(["node", str(f)], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
     out = json.loads(r.stdout)
-    assert out[0]["mark"] == "C" and out[0]["name"] == "Claude"
+    assert out[0]["mark"] == "C" and out[0]["name"] == "Claude Code"   # legacy "claude" reads as Claude Code
     assert out[1]["mark"] == "O" and out[2]["mark"] == "O"      # codex / chatgpt
-    assert out[3]["mark"] == "X" and out[4]["mark"] == "X"      # grok / xai
+    assert out[3]["mark"] == "X" and out[3]["name"] == "GrokBot"  # grok
+    assert out[4]["mark"] == "X" and out[4]["name"] == "GrokBot"  # xai, same name
     assert out[5]["mark"] == "A" and out[5]["name"] == "some-new-agent"   # unknown: generic mark + raw name
-    assert out[6]["name"] == "Claude"                          # missing source -> the convention
+    assert out[6]["name"] == "Not recorded"                    # missing source: credited to no one, never Claude
+    # the CLI writes "claude-code", not "claude": it must still read as Claude Code, never a raw name
+    assert out[7]["mark"] == "C" and out[7]["name"] == "Claude Code"

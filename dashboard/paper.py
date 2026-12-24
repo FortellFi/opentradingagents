@@ -52,6 +52,22 @@ def _source_for(s: spec.Strategy, strategy: str, symbol: str, cfg: Dict) -> str:
     return strategy_source(s, cfg, _entry_for(strategy, symbol))
 
 
+def _source_label(src: str) -> str:
+    """A short, safe name for a price source. A file path or a feed URL carries a user's disk
+    layout or a private endpoint, so neither ever reaches the page: a file becomes "csv file",
+    a URL becomes its host, and a plain venue name is left as it is."""
+    s = str(src or "").strip()
+    if not s:
+        return ""
+    low = s.lower()
+    if low.startswith(("http://", "https://")):
+        from urllib.parse import urlparse
+        return urlparse(s).hostname or "a data feed"
+    if low.startswith(("csv:", "file:")) or "/" in s or "\\" in s:
+        return "csv file" if "csv" in low or low.endswith(".csv") else "a local file"
+    return s
+
+
 def track(strategy: str, symbol: str, cfg: Dict, candles: Optional[List[dict]] = None,
           with_trades: bool = False) -> Dict:
     """What the paper deployment of one strategy and market has done since it started."""
@@ -75,8 +91,16 @@ def track(strategy: str, symbol: str, cfg: Dict, candles: Optional[List[dict]] =
     if not complete:
         start = min(s.lookback, len(candles))
     window, warm = candles[start:], candles[max(0, start - s.lookback):start]
+    # Where the prices come from, so the detail page can name the source the same way the
+    # backtest page does. Derived, not stored, and never fatal to the track if it cannot be read.
+    # Labelled, so a file path or a feed URL never reaches the page.
+    try:
+        data_source = _source_label(_source_for(s, strategy, symbol, cfg))
+    except Exception:  # noqa: BLE001
+        data_source = ""
     base = {"strategy": strategy, "symbol": symbol.upper(), "since": since,
             "days": round(days, 1), "timeframe": s.timeframe, "complete": complete,
+            "data_source": data_source,
             "from_ts": window[0]["ts"] if window else None, "warmup_bars": len(warm),
             # What the numbers below are after, so the dashboard and user can see the return is
             # net of costs rather than the best case.
