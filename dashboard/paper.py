@@ -171,7 +171,20 @@ def detail(strategy: str, symbol: str, cfg: Dict) -> Dict:
     t["also_live_on"] = [d["venue"] for d in (row or {}).get("live", [])]
     t["vs_backtest"] = _vs_backtest(strategy, t)
     t.setdefault("closed", [])
+    t["losing_streak"] = _losing_streak(strategy, symbol, t, cfg)
     return t
+
+
+def _losing_streak(strategy: str, symbol: str, t: Dict, cfg: Dict) -> Dict:
+    """How long a run of losses in a row is normal for this track, report-only. Uses the one
+    shared reader so the page, the CLI and the live page never disagree; it passes the paper
+    trades already in hand so no extra backtest runs, and the Monte Carlo is cached by the
+    trades it used. Room to the floor is account level and not read here, so the page stays
+    offline and fast; the cost in dollars still shows against the risk-per-trade limit."""
+    from . import floor_odds, losing_streak
+    paper_r = floor_odds.trade_r_multiples(t.get("closed") or [])
+    return losing_streak.for_strategy(
+        strategy, symbol, cfg, paper_sequences={symbol.upper(): paper_r} if paper_r else {})
 
 
 def _charged_costs(run: dict) -> bool:

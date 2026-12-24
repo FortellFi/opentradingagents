@@ -32,8 +32,17 @@ export function closeDetail(){ DET.kind = null; DET.data = null; DET.err = null;
  *  took, and the Desk polls its lists every minute. */
 export async function detailLoad(repaint){
   if (DET.busy) return;
-  // the live detail reads the live state the Desk already holds; nothing to fetch
-  if (DET.kind === "live"){ DET.data = {live: true}; DET.err = null; if (repaint) repaint(); return; }
+  // the live detail reads the live state the Desk already holds; the only thing it fetches is the
+  // normal-streak, once per open, from the journal and saved runs (no venue call). It never blocks
+  // the page: the row simply appears when it arrives.
+  if (DET.kind === "live"){
+    DET.data = {live: true}; DET.err = null; if (repaint) repaint();
+    getJSON(`/api/streak?strategy=${encodeURIComponent(DET.strategy)}`)
+      .then(k => { if (DET.kind === "live" && DET.strategy === k.strategy) {
+        DET.data = {live: true, losing_streak: k}; if (repaint) repaint(); } })
+      .catch(() => {});
+    return;
+  }
   DET.busy = true; DET.err = null;
   try {
     if (DET.kind === "paper"){
@@ -796,6 +805,51 @@ function checkRows(t){
     </div>`;
 }
 
+/** The short, structured hover: one fact a line, at most four, in the shared tooltip style.
+ *  On the live page, past normal, it adds the one calming line that nothing was switched off. */
+function streakHover(k, live){
+  const worst = k.source === "backtest" ? "Worst in the backtest"
+    : k.source === "paper" ? "Worst in paper" : "Worst live run";
+  const kv = [["Typical", k.typical], ["1 in 20 goes past", k.normal_up_to],
+    isNum(k.worst_seen) ? [worst, k.worst_seen] : null,
+    isNum(k.cost_usd) ? [`${k.normal_up_to} in a row`, "about " + fmtUsd(k.cost_usd, 0)] : null]
+    .filter(Boolean)
+    .map(([a, b]) => `<span class="tip-k">${esc(a)}</span><span class="tip-v">${esc(String(b))}</span>`).join("");
+  const note = live && k.past_normal ? `<span class="tip-note">Worth a look. Nothing was switched off.</span>` : "";
+  return `<span class="htip" role="tooltip"><span class="tip-kv">${kv}</span>${note}</span>`;
+}
+
+/** How long a run of losses in a row is normal for this track, report-only, as one compact row
+ *  beside the readiness checks. Numbers over prose; the detail lives in the hover. Amber when the
+ *  run it is on now has gone past normal. Nothing here changes a limit or switches anything off. */
+function streakRow(k, live){
+  if (!k) return "";                                        // older payloads: nothing to show
+  if (!k.ok || !isNum(k.normal_up_to))                      // too few trades: say so, never a number
+    return `<div class="ck-row ls-row">
+      <span class="ck-ic">•</span>
+      <span class="ck-l">Losses in a row<small>${isNum(k.current_run) && k.current_run > 0
+        ? `${k.current_run} now, too few trades to say what is normal` : "not enough trades to say yet"}</small></span></div>`;
+  const at = live && !k.symbol && k.current_market ? ` on ${esc(k.current_market)}` : "";   // several markets: say which
+  const norm = k.normal_up_to, cur = k.current_run, past = k.past_normal;
+  const value = past
+    ? `<b class="warn">${cur} in a row now${at}, normal is up to ${norm}</b>`
+    : isNum(cur) && cur > 0
+      ? `${cur} now${at}, normal up to <b>${norm}</b>`
+      : `normal up to <b>${norm}</b>`;
+  return `<div class="ck-row ls-row has-tip ${past ? "soft" : ""}" tabindex="0" aria-label="Losses in a row">
+    <span class="ck-ic">${past ? "!" : "•"}</span>
+    <span class="ck-l">Losses in a row<small>${value}</small></span>
+    ${streakHover(k, live)}</div>`;
+}
+export {streakRow};
+
+/** The same fact in one plain sentence, for the banner that asks the user to go live. */
+export function streakSentence(k){
+  if (!k || !k.ok || !isNum(k.normal_up_to)) return "";
+  const base = `Up to ${k.normal_up_to} losses in a row is normal here (typical ${k.typical})`;
+  return isNum(k.cost_usd) ? `${base}, about ${fmtUsd(k.cost_usd, 0)} at your $${(k.risk_per_trade_usd || 0).toFixed(2)} limit a trade.` : `${base}.`;
+}
+
 /** The backtest trade table, in the one style both detail pages share. With `expand`, the
  *  caller shows the first `limit` rows and a "Show all" button flips DET.allTrades, which
  *  survives the Desk's live re-renders the way the other toggles do. */
@@ -933,7 +987,8 @@ export function paperDetail(t, run, cmp){
     <div class="pd-col">${lastClosedCell(t)}</div>
     <div class="pd-col"><div class="pd-ckhead"><h2>Ready to trade?</h2>
         ${r.ready ? `<span class="dtag good">ready</span>` : `<span class="dtag">not yet</span>`}</div>
-      ${checkRows(t)}</div>
+      ${checkRows(t)}
+      ${streakRow(t.losing_streak)}</div>
   </div></div>`;
 
   // 5 · the equity curve, in the backtest page's style
@@ -993,7 +1048,7 @@ function pickRun(runs){
 
 export function detailHTML(){
   if (!DET.kind) return "";
-  if (DET.kind === "live") return liveDetail(DET.strategy);
+  if (DET.kind === "live") return liveDetail(DET.strategy, streakRow(DET.data && DET.data.losing_streak, true));
   const step = DET.kind === "paper" ? 2 : 1;
   const back = crumb(0, "Desk");
   if (DET.err) return `<div class="det">${back}<div class="dcard"><div class="dempty">Could not read it:

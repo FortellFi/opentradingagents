@@ -2430,7 +2430,7 @@ export function paintClaude(){
 /* The live detail page for one strategy: its open positions, where it trades (venue, mode, what
    is at stake), its risk against the account room, the journey, and its recent fills, closes,
    refusals and skips. Built entirely from the live state, real data only. */
-export function liveDetail(strategy){
+export function liveDetail(strategy, streakRowHTML){
   const hl = DV.hilite; DV.hilite = "";   // one-shot: a notification can ask to flag one market's row
   const pos = openPositions();
   const mine = pos.filter(p => p.strategy === strategy).slice().sort((a, b) => (a.distPct ?? 1e9) - (b.distPct ?? 1e9));
@@ -2467,6 +2467,7 @@ export function liveDetail(strategy){
           ${room != null ? `<div class="ld-stat"><span>Account room</span><b class="${room <= 0 ? "down" : ""}">${fmtUsd(room)}</b></div>` : ""}</div>
         <div class="ld-card"><div class="ld-ct">Trading mode</div><div class="ld-hint">Set how this strategy places orders on each venue here: Off, Ask or Auto. Auto asks you to confirm.</div>${modeControlsFor(strategy, "") || '<div class="ld-empty">Not switched on anywhere.</div>'}</div>
         <div class="ld-card"><div class="ld-ct">Journey</div><div class="ld-journey">${journeyTrack(st.steps, st.next)}${gnext(st.next)}</div></div>
+        ${streakRowHTML ? `<div class="ld-card"><div class="ck">${streakRowHTML}</div></div>` : ""}
       </div>
     </div>
     <div class="ld-grid two">

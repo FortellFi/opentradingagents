@@ -11,6 +11,9 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 ## [Unreleased]
 
 ### Added
+- `streak <strategy>`: report-only, how long a run of losses in a row is normal over the next 50
+  and 100 trades (plain and block resampled, the longer kept) and what the 1-in-20 run costs at
+  your risk. Shows on the Ready-to-trade card, the go-live banner, and the `backtest` output.
 - `backtest --nearby`: a report-only robustness check for your settings. It nudges each numeric
   parameter one at a time by about -20%, -10%, +10% and +20% (an integer setting moves by at
   least one, and two steps that land on the same whole number merge, so each row shows the real
