@@ -20,7 +20,8 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   Cross margin is "not checked" unless the venue gives a figure (new optional
   `BaseAdapter.liquidation_terms`, default None). After a fill, the venue's own liquidation is
   compared with the stop once and one `liquidation_before_stop` alert is raised when it comes
-  first; nothing is closed. Shown in the approval box and on the position only when useful, and
+  first; nothing is closed. Shown in the approval box when useful, on a position only when the
+  venue's figure is before or near the stop, and
   from the CLI as `opentradingagents liquidation` (JSON with `says`, no venue call).
 - `backtest --nearby`: a report-only robustness check for your settings. It nudges each numeric
   parameter one at a time by about -20%, -10%, +10% and +20% (an integer setting moves by at

@@ -99,10 +99,11 @@ export function liqApprovalHTML(L){
   if (isNum(L.liquidation_distance_pct)) parts.push(`${far ? "at most " : ""}${pc(L.liquidation_distance_pct)} away`);
   if (isNum(L.stop_distance_pct)) parts.push(`stop ${pc(L.stop_distance_pct)} away`);
   if (bad && isNum(L.max_leverage) && L.max_leverage >= 1) parts.push(`max ${L.max_leverage}x`);
+  if (bad) parts.push("would be refused");
   const tip = [isNum(L.liquidation) ? `Liquidation: ${far ? `${fmtP(L.liquidation)} or closer (no maintenance margin given)` : `about ${fmtP(L.liquidation)}`}` : "",
                isNum(L.leverage) ? `Leverage: ${L.leverage}x ${L.margin_mode || ""}` : "",
                isNum(L.buffer_pct) ? `Buffer: ${L.buffer_pct}% of the stop distance` : "",
-               L.why ? `Why: ${L.why}` : "", bad ? "Approving now would be refused" : "Not refused, not called safe"].filter(Boolean).join("\n");
+               L.why ? `Why: ${L.why}` : "", bad ? "" : "Not refused, not called safe"].filter(Boolean).join("\n");
   return `<div class="why liqln" title="${esc(tip)}">${parts.join(" · ")}</div>`;
 }
 export function approvalHTML(a){

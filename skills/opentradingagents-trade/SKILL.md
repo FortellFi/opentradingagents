@@ -322,7 +322,7 @@ retry) is checked at the price then: it is **refused** when the exchange would l
 before its stop, or less than `execution.liquidation_buffer_pct` (default 20% of the stop
 distance) past it, and the refusal names the highest leverage at which that stop still works.
 Cross margin, or isolated margin on a venue that gives no maintenance margin, often cannot be
-told: then the entry is not refused, and the order and position say **not checked** and why.
+told: then the entry is not refused, and the approval box says **not checked** and why.
 Never tell the user such an entry is safe. To check numbers before an entry, run
 `opentradingagents liquidation --side long --entry 100 --stop 95 --leverage 10` (or
 `--connection <name>` for its saved leverage); it makes no venue call and prints JSON with a

@@ -861,22 +861,14 @@ export function repaintPositions(){
 /* A position whose entry order's outcome was unknown: tracked as open, but the venue has not shown it
    yet, so its entry and size are only what was asked for. A short tag in the side badge's style. */
 const fillUnknownTag = p => p && p.provisional ? `<span class="pp-side u" title="Not yet seen at the venue. Entry and size are as asked.">fill unknown</span>` : "";
-/* The liquidation check, shown on a position only when it is useful: the venue's own figure
-   comes first or sits close to the stop, or (with no venue figure yet) the entry check could
-   not tell above 1x. A short tag with a structured hover; numbers come from the engine. */
+/* The venue's own liquidation figure against the stop, on a position only when it comes first or
+   sits close. "Not checked" is not a tag: it would sit on most positions with leverage and say
+   nothing to act on (the approval box and the CLI say it). */
 function liqPosTag(p){
-  const v = p && p.liq_compared, c = p && p.liquidation_check;
-  let word = "", cls = "u", rows = [];
-  if (v && (v.state === "before" || v.state === "near")){
-    word = v.state === "before" ? "liq before stop" : "liq near stop"; cls = "lqd";
-    rows = [`Liquidation: ${fmtP(v.liquidation)} (venue)`, `Stop: ${fmtP(v.stop)}`, "Nothing is closed for you"];
-  } else if (!v && c && c.show && c.state === "unknown"){
-    word = "liq not checked";
-    rows = [isNum(c.liquidation_distance_pct) ? `Liquidation: at most ${c.liquidation_distance_pct.toFixed(1)}% away` : "Liquidation: unknown",
-            isNum(c.stop_distance_pct) ? `Stop: ${c.stop_distance_pct.toFixed(1)}% away` : "",
-            isNum(c.leverage) ? `Leverage: ${c.leverage}x ${c.margin_mode || ""}` : "", c.why ? `Why: ${c.why}` : ""].filter(Boolean);
-  } else return "";
-  return `<span class="pp-side ${cls}" title="${esc(rows.join("\n"))}">${word}</span>`;
+  const v = p && p.liq_compared;
+  if (!v || (v.state !== "before" && v.state !== "near")) return "";
+  const rows = [`Liquidation: ${fmtP(v.liquidation)} (venue)`, `Stop: ${fmtP(v.stop)}`, "Nothing is closed for you"];
+  return `<span class="pp-side lqd" title="${esc(rows.join("\n"))}">${v.state === "before" ? "liq before stop" : "liq near stop"}</span>`;
 }
 function posPanelRow(p){
   const near = isNum(p.distPct) && p.distPct <= 1.5, mid = isNum(p.distPct) && p.distPct <= 7;

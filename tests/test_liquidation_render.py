@@ -55,9 +55,9 @@ def test_approval_line_only_when_useful():
     cross = L.check(60_000, 59_400, "long", 5, "cross")
     short_1x = L.check(60_000, 63_000, "short", 1, "isolated")        # unknown, but 1x: not shown
     a, b, c, d, e = _approval([before, unknown, ok_1x, cross, short_1x])
-    assert "Liquidation <b class=\"down\">before the stop</b> · at most 5% away · stop 6% away · max 13x" in a
+    assert "Liquidation <b class=\"down\">before the stop</b> · at most 5% away · stop 6% away · max 13x · would be refused" in a
     assert "Liquidation: 57000 or closer" in a
-    assert "Approving now would be refused" in a
+    assert "would be refused" not in b and "would be refused" not in d
     assert "Liquidation <b>not checked</b> · at most 5% away · stop 1% away" in b and "max" not in b.split("title")[0]
     assert "Not refused, not called safe" in b and "Why: the venue does not give its maintenance margin" in b
     assert c == "" and e == ""
@@ -66,7 +66,7 @@ def test_approval_line_only_when_useful():
         assert "\u2014" not in html
 
 
-def test_position_tag_prefers_the_venue_figure():
+def test_position_tag_only_for_the_venue_figure():
     unknown = L.check(60_000, 59_400, "long", 20, "isolated")
     kept = {k: unknown[k] for k in ("state", "basis", "liquidation", "leverage", "margin_mode", "buffer_pct",
                                     "stop_distance_pct", "liquidation_distance_pct", "max_leverage", "show",
@@ -77,6 +77,6 @@ def test_position_tag_prefers_the_venue_figure():
                         {"liquidation_check": kept, "liq_compared": venue_before},
                         {"liquidation_check": kept, "liq_compared": venue_ok},
                         {}])
-    assert 'class="pp-side u"' in a and ">liq not checked<" in a and "at most 5.0% away" in a
+    assert a == ""   # "not checked" is not a tag on a position
     assert 'class="pp-side lqd"' in b and ">liq before stop<" in b and "Nothing is closed for you" in b
     assert c == "" and d == ""
