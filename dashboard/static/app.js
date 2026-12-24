@@ -11,6 +11,7 @@ import {STRAT, stratOpen} from "./strategy.js";
 import {connect, loadState} from "./live.js";
 import {S, active, idOf, paint, render} from "./state.js";
 import {T, askStopWatching} from "./trading.js";
+import {goToNewsHold} from "./newscheck.js";
 
 /* ── navigation ─────────────────────────── */
 export function setPane(p){ document.body.dataset.pane = p; }
@@ -151,7 +152,12 @@ export async function activate(strategy, symbol){
     await post("/api/activate", {strategy, symbol});
     S.sel = id; S.pending = {id, until: Date.now() + 15000}; openStrategy(id); setPane("list");
     await loadState();
-  } catch (e){ S.err = {id, msg: `Could not activate: ${e.message}`}; }
+  } catch (e){
+    S.busy = null;
+    // held by the news check: show that strategy's News check card, not a raw "could not activate"
+    if (e.data && e.data.news_hold){ goToNewsHold(e); return; }
+    S.err = {id, msg: `Could not activate: ${e.message}`};
+  }
   S.busy = null; paint(); writeHash();
 }
 export async function deactivate(strategy, symbol){

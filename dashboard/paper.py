@@ -69,17 +69,21 @@ def _source_label(src: str) -> str:
 
 
 def track(strategy: str, symbol: str, cfg: Dict, candles: Optional[List[dict]] = None,
-          with_trades: bool = False) -> Dict:
-    """What the paper deployment of one strategy and market has done since it started."""
-    d = next((x for x in deployments.for_strategy(strategy, symbol) if x["mode"] == "paper"), None)
-    if d is None:
-        raise ValueError(f"{strategy} is not running on paper on {symbol.upper()}")
+          with_trades: bool = False, since: Optional[int] = None) -> Dict:
+    """What the paper deployment of one strategy and market has done since it started.
+
+    ``since`` measures from a moment of the caller's own instead, for a strategy that is not on
+    paper: what it would have done from there (see ``newsgate.held_back``)."""
+    if since is None:
+        d = next((x for x in deployments.for_strategy(strategy, symbol) if x["mode"] == "paper"), None)
+        if d is None:
+            raise ValueError(f"{strategy} is not running on paper on {symbol.upper()}")
+        since = d["since"]
     s = spec.get(strategy)
     # Forward tests are never costless: charge the user's pinned fee/slippage when they set one,
     # otherwise the usual cost of the venue this trades on (costs.py). A paper return with no
     # costs flatters the result (one BTC strategy: +14.9% costless vs -66.6% with real costs).
     costs = costs_mod.charge(cfg, strategy, symbol)
-    since = d["since"]
     days = (time.time() - since) / DAY
     if candles is None:
         candles = _candles_for(s, strategy, symbol, cfg)

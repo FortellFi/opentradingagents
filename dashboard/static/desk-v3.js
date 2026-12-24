@@ -13,6 +13,7 @@
 import {esc, friendlyError, fmtPct, isNum, setHTML} from "./util.js";
 import {S, active, ago, fmtClock, fmtDT, fmtP, fmtUsd, fmtUsdS, itip, sigLog} from "./state.js";
 import {D, agentIcon, agentOf, claudeLine, costed, isClaudeAction, paperReady, stratHref} from "./desk.js";
+import {newsActivityLine, newsCardLine} from "./newscheck.js";
 import {accountLabel, accountStanding, brandsOf, conns, exName, markHTML, stakesTag, venueOf} from "./trading.js";
 import {lessonsCardHTML, lessonsEnsure, lessonsKeepForm} from "./lessons.js";
 
@@ -1308,7 +1309,7 @@ function liveCard(x){
     <div class="gh"><a class="snm" href="${stratHref(strat)}" title="Open the ${esc(strat)} strategy page">${esc(strat)}</a>${syms.length ? `<span class="sy">${esc(symLabel)}</span>` : ""}</div>
     <div class="gp ${bigTone}"${pnlBreak ? ` title="${esc(pnlBreak)}"` : ""}>${big}</div>
     <div class="gsub" title="${esc(sub)}">${esc(sub)}</div>
-    ${liveConnLine(strat, mine)}${nextCheckLine(strat, syms)}
+    ${liveConnLine(strat, mine)}${nextCheckLine(strat, syms)}${newsCardLine(s)}
     ${oooNote(st)}${cardSpark(cardSeries("live", strat, mine), inTrade ? (toneOf(openPnl) === "down" ? "down" : "up") : undefined)}${gnext(st.next)}</div>`;
 }
 function backtestCards(pos){
@@ -1384,7 +1385,7 @@ function backtestCard(s, st){
       ${stat(isNum(m.trades) ? String(m.trades) : "n/a", "trades")}
     </div>
     <div class="btverdict"><span class="rpill ${st.latestFail ? "warn" : pass ? "yes" : "no"}">${st.latestFail ? "Passed earlier" : pass ? "Passed" : "Failed"}</span>${!pass && reason ? `<span class="btreason">${esc(reason)}</span>` : ""}${marketNote ? `<span class="btmkt">${marketNote}</span>` : ""}<span class="bttries">${s.runs} saved tr${s.runs === 1 ? "y" : "ies"}</span></div>
-    ${runLine(st.runInfo)}${oooNote(st)}${cardSpark(cardSeries("bt", st.btCurve))}${gnext(st.next)}</div>`;
+    ${runLine(st.runInfo)}${newsCardLine(s)}${oooNote(st)}${cardSpark(cardSeries("bt", st.btCurve))}${gnext(st.next)}</div>`;
 }
 /* A tiny equity line from a run's saved curve, no axes, coloured by whether it ended up. */
 function sparkline(curve){
@@ -1583,7 +1584,7 @@ function paperCard(r, byStrat, pos){
     <div class="gh"><a class="snm" href="${stratHref(r.strategy, r.symbol)}">${esc(r.strategy)}</a> <span class="sy">${esc(shortSym(r.symbol))}</span><span class="rpill ${pcls} has-tip tip-r pc-pill">${pw}${pillTip}</span></div>
     <div class="pr-prog has-tip"><div class="pbar"><i style="width:${r.fill.toFixed(0)}%"></i></div><div class="pr-progl">${esc(prog)}</div>${progTip}</div>
     ${dotsRow || hold || ref ? `<div class="pc-foot">${dotsRow}${hold}${ref}</div>` : ""}
-    ${nums}${cardSpark(ps)}
+    ${nums}${newsCardLine(byStrat[r.strategy])}${cardSpark(ps)}
   </div>`;
 }
 
@@ -1629,7 +1630,7 @@ function skipReason(e, skip){
   if (skip.kind === "held") return `${shortSym(skip.symbol || "")} held by ${skip.by}`;
   return "skipped";
 }
-const EV_WORD = {signal: "Signal", fill: "Fill", close: "Close", skipped: "Skipped", refused: "Refused", risk: "Risk", claude: "Agent"};
+const EV_WORD = {signal: "Signal", fill: "Fill", close: "Close", skipped: "Skipped", refused: "Refused", risk: "Risk", claude: "Agent", news: "News check"};
 const evTitle = x => (x.who && x.who.length > 1) ? x.who.join(", ") : (x.raw ? String(x.raw) : "");
 // a glyph per event type, shown in a tinted circle (the type's colour comes from CSS). Calm,
 // single-stroke marks at 14px so the timeline reads at a glance without shouting.
@@ -1642,9 +1643,10 @@ export const EV_GLYPH = {
   refused: _g('<circle cx="7" cy="7" r="4.5"/><path d="M4 4l6 6"/>'),  // blocked
   risk: _g('<path d="M7 2.5 12 11H2z"/><path d="M7 6v2.2"/><path d="M7 9.6v.1"/>'), // alert
   claude: _g('<path d="M7 2.5 8 6l3.5 1-3.5 1-1 3.5-1-3.5L2.5 7 6 6z"/>'),         // a spark
+  news: _g('<rect x="2" y="2.5" width="10" height="9" rx="1.3"/><path d="M4 5.3h6M4 7.3h6M4 9.3h3.5"/>'),  // a notice
 };
 // the one word in each line that carries the meaning; only this is coloured, the rest stays calm
-const EV_TONE = {signal: "k-sig", fill: "k-fill", close: "k-close", skipped: "k-skip", refused: "k-ref", risk: "k-risk", claude: "k-cl"};
+const EV_TONE = {signal: "k-sig", fill: "k-fill", close: "k-close", skipped: "k-skip", refused: "k-ref", risk: "k-risk", claude: "k-cl", news: "k-cl"};
 const kword = (type, word, tone) => `<span class="ev-k ${tone || EV_TONE[type] || ""}">${word}</span>`;
 const evPnl = x => x.type === "close" && isNum(x.pnl) ? `<span class="ev-pnl ${x.pnl >= 0 ? "up" : "down"}">${fmtUsdS(x.pnl)}</span>` : "";
 /* A redacted-safe short form of an order id: only the last few characters. */
@@ -1683,6 +1685,7 @@ function activityItems(pos, withClaude){
                 sub: sk ? skipReason(e, sk) : friendlyError(e), raw: reasonsOf(e)[0] || ""});
     }
     else if (e.event === "close_failed") out.push({...base, type: "risk", title: "close failed", sub: friendlyError(e), raw: reasonsOf(e)[0] || ""});
+    else if (withClaude && (e.event === "news_check" || e.event === "news_answer")) out.push({...base, type: "news", title: "", sub: "", ev: e});
     // an entry whose fill is unknown: tracked as open and never sent again, then confirmed or dropped.
     // Its entry is only the price it was sized at until the venue shows it, so it is not called Entry.
     else if (e.event === "open_unknown") out.push({...base, type: "risk", title: e.side || "", word: "fill unknown", sub: "tracked as open, not sent again",
@@ -1739,6 +1742,7 @@ function evLine(x){
   else if (x.type === "skipped") txt = x.count > 1 ? `${x.count} strategies ${kword("skipped", "skipped")}${sub}` : `${sym} ${kword("skipped", "skipped")}${sub}`;
   else if (x.type === "refused") txt = `${sym} order ${kword("refused", "refused")}${sub}`;
   else if (x.type === "claude") txt = claudeLine(x.ev);
+  else if (x.type === "news") txt = newsActivityLine(x.ev);
   else txt = `${sym} ${esc2(x.title)}${sub}`;
   return txt + cnt;
 }
@@ -1792,7 +1796,7 @@ function apMatch(x){
   return !q || `${x.strategy || ""} ${x.symbol || ""} ${x.sub || ""} ${x.title || ""}`.toLowerCase().includes(q);
 }
 function apFilters(all){
-  const types = ["all", "signal", "fill", "close", "skipped", "refused", "risk", "claude"];
+  const types = ["all", "signal", "fill", "close", "skipped", "refused", "risk", "news", "claude"];
   const counts = all.reduce((m, x) => { m[x.type] = (m[x.type] || 0) + 1; return m; }, {});
   const uniq = key => [...new Set(all.map(x => x[key]).filter(Boolean))].sort();
   const sel = (name, cur, opts, label, fmt) => opts.length ? `<div class="ap-sel"><span class="tb-sortl">${label}</span>${themedSelect("ap." + name, cur, [["", "All"], ...opts.map(o => [o, fmt ? fmt(o) : o])], label)}</div>` : "";
@@ -2040,6 +2044,7 @@ export function claudeType(e){
   if (e.event === "limits_set") return "limits";
   if (e.event === "kill_switch") return "kill";
   if (typeof e.event === "string" && e.event.indexOf("lesson") === 0) return "lesson";
+  if (e.event === "news_check") return "news";
   return "other";
 }
 export const claudeKey = e => `${e.at || 0}|${e.event || ""}|${e.event_kind || e.kind || ""}|${e.strategy || ""}|${e.symbol || ""}`;
@@ -2291,7 +2296,7 @@ function claudePage(){
    in the node's corner, not the main mark. Titles are clean: a verb plus the strategy and a market
    chip, never the same "backtest ETHUSDT strategy" twice in title and subtitle. */
 const CP_WORD = {build: "Built", backtest: "Backtest", paper: "Paper", live: "Live",
-  "trade settings": "Mode", limits: "Limits", kill: "Kill switch", lesson: "Lesson", other: "Change"};
+  "trade settings": "Mode", limits: "Limits", kill: "Kill switch", news: "News check", lesson: "Lesson", other: "Change"};
 // what a deployment did: stopping and removing are not "Live" and "Paper", they are the end of them
 const cpEnd = e => { const k = e.event === "deployment" ? (e.event_kind || e.kind) : ""; return k === "stopped" || k === "discarded" ? k : ""; };
 const cpWord = (e, t) => ({stopped: "Stopped", discarded: "Removed"})[cpEnd(e)] || CP_WORD[t] || t;
@@ -2306,6 +2311,7 @@ const CP_GLYPH = {
   limits: _g('<path d="M7 2.3 11 3.8v3.4c0 2.4-1.7 3.7-4 4.6-2.3-.9-4-2.2-4-4.6V3.8z"/>'),  // shield
   kill: _g('<path d="M7 2.3v4.3"/><path d="M4 4.4a4.6 4.6 0 1 0 6 0"/>'),  // power
   lesson: _g('<path d="M4 2.5h6v9l-3-1.8-3 1.8z"/>'),  // a bookmark
+  news: _g('<rect x="2" y="2.5" width="10" height="9" rx="1.3"/><path d="M4 5.3h6M4 7.3h6M4 9.3h3.5"/>'),  // a notice
 };
 function cpTone(e, t){
   if (cpEnd(e)) return "mut";
@@ -2313,6 +2319,7 @@ function cpTone(e, t){
   if (t === "trade settings") return e.mode === "auto" ? "up" : e.mode === "ask" ? "warn" : "mut";
   if (t === "kill") return e.on ? "down" : "up";
   if (t === "live") return "down";   // live spends real money: the attention colour, as the Desk card uses
+  if (t === "news") return (e.result === "clear" || e.decision === "go") ? "up" : e.decision === "reject" ? "down" : "warn";
   if (t === "build" || t === "paper" || t === "limits") return "accent";
   if (t === "lesson") return e.event === "lesson_removed" ? "mut" : "accent";
   return "mut";
@@ -2325,7 +2332,7 @@ function cpNode(e, t){
 }
 // a mode change reads like a backtest: verb + strategy + market chip + one mode badge, e.g.
 // "Mode coppock-curve-turn ONDO AUTO" (not "Switched ONDOUSDT to auto coppock-curve-turn AUTO")
-const CP_STRAT_TYPES = new Set(["build", "backtest", "paper", "live", "trade settings"]);
+const CP_STRAT_TYPES = new Set(["build", "backtest", "paper", "live", "trade settings", "news"]);
 // the clean title: a verb plus strategy + market chip for a strategy action; for the settings / limits
 // / kill events (no strategy) keep claudeLine's own readable sentence instead of a bare verb
 function cpTitle(e, t){
@@ -2343,6 +2350,11 @@ function cpBadges(e){
   if (t === "backtest"){
     if (e.verdict) out.push(`<span class="cp-badge ${e.verdict === "pass" ? "good" : "bad"}">${esc(e.verdict)}</span>`);
     if (isNum(e.return_pct)) out.push(`<span class="cp-ret ${e.return_pct >= 0 ? "up" : "down"}">${e.return_pct >= 0 ? "+" : ""}${e.return_pct}%</span>`);
+  }
+  if (t === "news"){
+    const word = e.result === "clear" ? "clear" : (e.decision || "concern");
+    const c = (e.result === "clear" || e.decision === "go") ? "good" : e.decision === "reject" ? "bad" : "warn";
+    out.push(`<span class="cp-badge ${c}">${esc(word)}</span>`);
   }
   return out.length ? `<span class="cp-badges">${out.join("")}</span>` : "";
 }
