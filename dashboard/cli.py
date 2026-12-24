@@ -3,11 +3,12 @@ import argparse
 import json
 import math
 import sys
+import time
 from pathlib import Path
 from typing import List, Optional
 
 from . import (__version__, backtest, costs as costs_mod, dashboard, data, deployments, exits, floor_odds,
-               library, markets, newsgate, paper, pooled, random_entry, review, risk, share, spec, state,
+               library, markets, nearby, newsgate, paper, pauses, pooled, random_entry, review, risk, share, spec, state,
                trader, universes, variants)
 
 
@@ -292,8 +293,23 @@ def _backtest_pooled(args, s: spec.Strategy, cfg: dict, source: str) -> None:
             res.setdefault("warnings", []).append(
                 f"The {ulist['name']} list is meant for {hint} data; this run used {source}.")
             pooled_says.append(res["warnings"][-1])
+    nearby_fn = None
+    if getattr(args, "nearby", False):
+        exits_used = _exits(args, s, cfg)
+
+        def _run_nearby(p):
+            r = pooled.run_pooled(
+                s, candles, params=p, fee_bps=charged["fee_bps"],
+                slippage_bps=charged["slippage_bps"], exits=exits_used,
+                funding_bps=args.funding_bps, trials=1, wf_blocks=0,
+                max_open_positions=cfg["limits"].get("max_open_positions"),
+                universe=ulist["name"] if ulist else None)
+            return r["all"]
+
+        def nearby_fn(res):
+            return nearby.check(res["params"], res["all"], _run_nearby, cfg["rules"])
     _finish_backtest(args, s, res, cfg, source, trials_source, variance_source,
-                     extra_says=pooled_says,
+                     nearby_fn=nearby_fn, extra_says=pooled_says,
                      record_extra={"pooled": {
                          "sizing": "equal_capital", "universe": res["pooled"]["universe"],
                          "skipped": res["pooled"]["skipped"], "per_symbol": res["per_symbol"],
@@ -343,12 +359,47 @@ def cmd_backtest(args) -> None:
                 runs=args.random_entry, seed=args.random_entry_seed,
                 real_return_pct=res["all"].get("return_pct"),
                 real_profit_factor=res["all"].get("profit_factor"))
+    nearby_fn = None
+    if getattr(args, "nearby", False):
+        exits_used = _exits(args, s, cfg)
+        if s.is_universe:
+            def _run_nearby(p):
+                r = backtest.run_universe(
+                    s, candles, params=p, fee_bps=charged["fee_bps"],
+                    slippage_bps=charged["slippage_bps"], funding_bps=args.funding_bps,
+                    trials=1, trial_variance=None)
+                return r["all"]
+        else:
+            # Neighbours must reproduce exactly the run the verdict was passed on, changing only
+            # one parameter. Two things make the holdout run different from a plain run, and the
+            # neighbours copy both: it runs on the pre-holdout bars only (never the held-back
+            # tail), and -- because backtest._run_with_holdout does not forward funding_bps to
+            # that in-sample run (an existing bug we do not fix here) -- its metrics carry no
+            # funding. So under --holdout the neighbours run on candles[:cut] with funding 0, to
+            # stay the same test; without it they use the real candles and funding.
+            nb_candles = candles
+            nb_funding = args.funding_bps
+            if args.holdout:
+                n = len(candles)
+                cut = n - int(n * (args.holdout / 100.0))
+                nb_candles = candles[:cut]
+                nb_funding = 0.0
+
+            def _run_nearby(p):
+                r = backtest.run(
+                    s, nb_candles, params=p, fee_bps=charged["fee_bps"],
+                    slippage_bps=charged["slippage_bps"], exits=exits_used,
+                    funding_bps=nb_funding, trials=1, wf_blocks=0)
+                return r["all"]
+
+        def nearby_fn(res):
+            return nearby.check(res["params"], res["all"], _run_nearby, cfg["rules"])
     _finish_backtest(args, s, res, cfg, source, trials_source, variance_source,
-                     random_entry_fn=random_entry_fn)
+                     random_entry_fn=random_entry_fn, nearby_fn=nearby_fn)
 
 
 def _finish_backtest(args, s, res, cfg, source, trials_source, variance_source,
-                     random_entry_fn=None, extra_says=(), record_extra=None) -> None:
+                     random_entry_fn=None, nearby_fn=None, extra_says=(), record_extra=None) -> None:
     """Verdict, sentences, the run record and the printout: the same for every kind of run."""
     if res.get("deflated"):
         res["deflated"]["trials_source"] = trials_source
@@ -358,6 +409,11 @@ def _finish_backtest(args, s, res, cfg, source, trials_source, variance_source,
     res.update(backtest.verdict(res["all"], cfg_rules))
     if random_entry_fn is not None:
         res["random_entry"] = random_entry_fn(res)
+    # Report-only: the nearby-settings check never touches the verdict or the pass rules, and
+    # its neighbour backtests are NOT recorded as runs and are NOT counted as tried variants
+    # (a neighbour is never chosen, only measured for robustness).
+    if nearby_fn is not None:
+        res["nearby"] = nearby_fn(res)
     res["says"].append(res["costs"]["says"])
     if res["costs"]["assumed"]:
         res.setdefault("warnings", []).append(res["costs"]["says"])
@@ -392,6 +448,8 @@ def _finish_backtest(args, s, res, cfg, source, trials_source, variance_source,
             rules=dict(cfg_rules), data_source=source, exits=res.get("exits"),
             walk_forward=res.get("walk_forward"),
             changed_from_previous=list(args.changed or []),
+            # only when --nearby ran, so a run saved without it is byte-for-byte as before
+            **({"nearby": res["nearby"]} if res.get("nearby") else {}),
             **(record_extra or {}),
         )
         res["run"] = run["n"]
@@ -412,6 +470,12 @@ def _finish_backtest(args, s, res, cfg, source, trials_source, variance_source,
                       return_pct=_m.get("return_pct"), max_drawdown_pct=_m.get("max_drawdown_pct"),
                       oos_return_pct=_oos.get("return_pct"), oos_trades=_oos.get("trades"),
                       run=run["n"])
+    # The nearby sentence is for THIS run's output, not the saved run: the shared report reads a
+    # run's recorded `says`, and nothing from the robustness check (it can name a parameter, e.g.
+    # the weakest one) belongs in a share. So it is added to the printed says only here, after the
+    # run was recorded without it. The full result still rides under res["nearby"] for the page.
+    if res.get("nearby", {}).get("says"):
+        res["says"].append(res["nearby"]["says"])
     # How many distinct variants (params + code version + market/timeframe) have been tried,
     # and -- on a pass that was the best of many -- a plain caution that it is weaker evidence.
     # Computed even with --no-record, from the history plus this run, so the warning still
@@ -435,12 +499,13 @@ def _finish_backtest(args, s, res, cfg, source, trials_source, variance_source,
 def cmd_promote(args) -> None:
     """Move a strategy a step along: on to paper, or on to real money at one venue."""
     if args.to == "paper":
-        res = deployments.send_to_paper(args.name, args.symbol)
+        res = deployments.send_to_paper(args.name, args.symbol, tags=state.agent_tags())
     else:
         if not args.venue:
             raise SystemExit("--venue is needed for real money: which exchange or broker it trades on")
         paper.check_ready(args.name, args.symbol, state.load_config(), args.anyway)
-        res = deployments.go_live(args.name, args.symbol, args.venue, args.account, args.approval)
+        res = deployments.go_live(args.name, args.symbol, args.venue, args.account, args.approval,
+                                  tags=state.agent_tags())
     _print({"promoted": res, "running": deployments.for_strategy(args.name, args.symbol)})
 
 
@@ -492,16 +557,33 @@ def cmd_news_checks(args) -> None:
 
 def cmd_stop(args) -> None:
     """Stop real-money trading. Paper carries on, so the next live run is comparable."""
-    _print({"stopped": deployments.stop_live(args.name, args.symbol, args.venue),
+    _print({"stopped": deployments.stop_live(args.name, args.symbol, args.venue, tags=state.agent_tags()),
             "still_running": deployments.for_strategy(args.name, args.symbol)})
 
 
 def cmd_discard(args) -> None:
-    _print({"discarded": deployments.discard(args.name, args.symbol)})
+    _print({"discarded": deployments.discard(args.name, args.symbol, tags=state.agent_tags())})
 
 
 def cmd_deployments(args) -> None:
     _print({"deployments": deployments.summary()})
+
+
+def cmd_agent(args) -> None:
+    """Show, save or clear the agent label this desk credits actions to.
+
+    An agent often runs each command in a fresh shell, so an exported OPENTRADINGAGENTS_AGENT is
+    lost between commands. A saved name survives. It is only a label for the journal: it grants no
+    right, and a reserved word (such as "dashboard") is refused."""
+    if args.clear:
+        removed = state.clear_saved_agent_name()
+        _print({"cleared": removed, **state.agent_source_detail()})
+        return
+    if args.set:
+        saved = state.set_saved_agent_name(args.set)
+        _print({"set": saved, **state.agent_source_detail()})
+        return
+    _print({**state.agent_source_detail(), "saved_name": state.saved_agent_name() or None})
 
 
 def cmd_library(args) -> None:
@@ -706,8 +788,13 @@ def cmd_limits(args) -> None:
         # record which agent set these, so the Desk's recent-actions panel can say so (a person
         # typing the command themselves is attributed to "agent", not to any named agent)
         trader._journal("limits_set", changed=changed, **state.agent_tags())
+    # Show any pause running right now (so `limits --set` output can say whether a pause it just
+    # switched on is already pausing), through the same function the dashboard uses.
+    rows, torn = trader._journal_rows()
+    conns = list(state.read_json(trader.CONNECTIONS, {}))
     _print({"limits": cfg["limits"], "chosen_by_you": not state.limits_are_default(),
-            "config": str(state.config_path())})
+            "config": str(state.config_path()),
+            "pauses": pauses.snapshot(conns, rows, torn, cfg["limits"], time.time())})
 
 
 def cmd_market(args) -> None:
@@ -744,7 +831,8 @@ def cmd_trade(args) -> None:
         if not args.connection:
             _print({"error": "--remove needs --connection: say which connection to take off the strategy"})
             sys.exit(2)
-        _print({"removed": deployments.remove_from_entry(args.name, args.symbol, args.connection)})
+        _print({"removed": deployments.remove_from_entry(args.name, args.symbol, args.connection,
+                                                         tags=state.agent_tags())})
         return
     if not args.mode:
         _print({"error": "give --mode off|ask|auto, or --remove --connection <name>"})
@@ -782,13 +870,13 @@ def cmd_scan(args) -> None:
 
 def cmd_activate(args) -> None:
     """The old name for sending a strategy to paper, kept so older instructions still work."""
-    _print({"promoted": deployments.send_to_paper(args.name, args.symbol)})
+    _print({"promoted": deployments.send_to_paper(args.name, args.symbol, tags=state.agent_tags())})
 
 
 def cmd_deactivate(args) -> None:
     """The old name for discarding. A real position it holds is left to its stop at the
     exchange, because nothing is deciding for it any more."""
-    _print({"discarded": deployments.discard(args.name, args.symbol)})
+    _print({"discarded": deployments.discard(args.name, args.symbol, tags=state.agent_tags())})
 
 
 def cmd_active(args) -> None:
@@ -913,6 +1001,11 @@ def build_parser() -> argparse.ArgumentParser:
                          "entry signal adds anything beyond the stops, holding times and costs")
     sp.add_argument("--random-entry-seed", type=int, default=0,
                     help="seed for the random-entry baseline so it is reproducible (default 0)")
+    sp.add_argument("--nearby", action="store_true",
+                    help="also check nearby settings: nudge each numeric parameter by -20/-10/+10/+20%% "
+                         "one at a time and report how many neighbours still make money at half the "
+                         "steadiness or better. Report-only robustness check, not an optimiser; it "
+                         "never names a best setting and never changes the verdict")
     sp.add_argument("--trail", metavar="ACTIVATION_R:DISTANCE_R",
                     help="trail the stop DISTANCE_R stop-distances behind the best close once the trade is "
                          "ACTIVATION_R in profit, e.g. 1.0:0.5; 'off' switches the strategy's own trail off")
@@ -997,6 +1090,11 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--symbol")
 
     sp = add("deployments", cmd_deployments, "what is running: paper, live, or both")
+
+    sp = add("agent", cmd_agent, "show, save or clear the agent name this desk credits actions to")
+    sp.add_argument("--set", metavar="NAME",
+                    help="save the agent label (letters, digits, dash, dot, underscore; e.g. grokbot)")
+    sp.add_argument("--clear", action="store_true", help="remove the saved agent label")
 
     sp = add("library", cmd_library, "indicators and concepts to build a strategy from (by LuxAlgo)")
     sp.add_argument("--kind", choices=list(library.KINDS), default="indicators")

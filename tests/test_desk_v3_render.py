@@ -14,6 +14,8 @@ import pytest
 
 from test_desk_render import PAGE, STATIC, fmt_source, module  # the real helpers
 
+from dashboard import state  # the CLI's own agent-name check, so the window's keys stay accepted
+
 pytestmark = pytest.mark.skipif(not shutil.which("node"),
                                 reason="node is needed to run the page's render functions")
 
@@ -29,12 +31,13 @@ const stepLive = () => '<div class="mxblock" role="radiogroup">live controls, St
 const itip = text => text ? ('<button type="button" class="itip" aria-label="More information" data-tip="' + text + '"></button>') : "";
 // the real Claude line is in desk.js; the stub echoes the fields so the test can read them
 const claudeLine = e => (e && e.event === "trade_settings") ? ("Switched " + (e.symbol||"") + " to " + (e.mode||"")) : ("Claude " + (e&&e.event||""));
-const isClaudeAction = e => !!e && ((!!e.source && e.source !== "dashboard") || e.event === "deployment");
-const agentOf = src => { const s = String(src||"claude").toLowerCase();
-  if (s==="claude") return {name:"Claude",mark:"C",tone:"accent"};
+const isClaudeAction = e => !!e && e.source !== "dashboard" && (!!e.source || e.event === "deployment");
+const agentOf = src => { const s = String(src||"").toLowerCase();
+  if (!s) return {name:"Not recorded",mark:"?",tone:"mut"};
+  if (s==="claude"||s==="claude-code") return {name:"Claude Code",mark:"C",tone:"accent"};
   if (/codex|chatgpt|openai|gpt/.test(s)) return {name:"Codex",mark:"O",tone:"up"};
-  if (/grok|xai/.test(s)) return {name:"Grok",mark:"X",tone:"down"};
-  return {name:src||"Agent",mark:"A",tone:"mut"}; };
+  if (/grok|xai/.test(s)) return {name:"GrokBot",mark:"X",tone:"down"};
+  return {name:src,mark:"A",tone:"mut"}; };
 const agentIcon = src => { const a = agentOf(src); return `<span class="ag-ic tone-${a.tone}" title="${a.name}">${a.mark}</span>`; };
 // connection helpers live in trading.js; faithful stubs so the live cards can render venues
 const conns = () => (S.data && S.data.trading && S.data.trading.connections) || [];
@@ -74,6 +77,9 @@ const post = async () => ({}), getJSON = async () => ({}), deskLoad = async () =
 const setPane = () => {}, writeHash = () => {}, stratOpen = () => {}, alertOnce = () => {};
 const STRAT = {name: ""};
 __NEWS__
+// the shared cost helper lives in desk.js (imported by desk-v3.js); mirror it here, as the harness
+// stubs desk.js rather than inlining it
+const costed = r => { const c = r && r.costs; return !!c && ((+c.fee_bps || 0) > 0 || (+c.slippage_bps || 0) > 0); };
 __DESKV3__
 const out = {};
 // Items 2/4: with paper tracks present, the default "all" scope shows a card per account (venue +
@@ -117,6 +123,12 @@ try { out.claudepage = claudePage(); } catch (e){ out.claudepage = "THREW: " + e
 try { out.dottip = dotTipHTML({n: 5, net: 12.5, t: Date.now(), est: true, mem: [{s: "AAA", d: "long", p: 5, g: "Target", e: false}, {s: "BBB", d: "short", p: 4, g: "Stop", e: true}, {s: "CCC", d: "long", p: 3.5, g: "Signal", e: false}]}); } catch (e){ out.dottip = "THREW: " + e.message; }
 out.brandClaude = agentBrand("claude").name;
 out.brandClaudeCode = agentBrand("claude-code").name;
+// Item 6 redux: the Connect window with its agent chooser. Render it for every choice plus an
+// unknown key, so the tests can read the chosen tab, its steps and the tab roles.
+const _modal = k => { DV.agentModal = k; try { return agentConnectModal(); } catch (e){ return "THREW: " + e.message + "\\n" + (e.stack||""); } };
+out.modal = {};
+["claudecode", "codex", "cursor", "gemini-cli", "copilot", "windsurf", "grokbot", "other", "totally-unknown-xyz"].forEach(k => { out.modal[k] = _modal(k); });
+DV.agentModal = null;
 out.fe = {
   tier: friendlyError('Fortell POST /perps/open failed (422): {"error":"This size needs more margin than the evaluation can post.","code":"tier_limit"}'),
   poslimit: friendlyError("6 of 6 positions already open"),
@@ -335,7 +347,8 @@ def test_daily_loss_over_the_cap_still_alerts(page, d, tmp_path):
 
 def test_the_loss_floor_stat_matches_the_room_not_none(page, d, tmp_path):
     """The LOSS FLOOR figure on the account card must not read 'none' when a floor is exactly what
-    produces the room. baseline 100, floor 5.5 -> loss floor $95 (shown with the $3.60 room)."""
+    produces the room. baseline 100, loss limit 5.5 -> loss floor $94.50 (shown with the $3.60 room):
+    a floor with cents keeps its cents and is not rounded to a whole dollar."""
     html = render(page, d, tmp_path)["live"]
     i = html.index('class="d3-eq"')
     eq = html[i:html.index("</section>", i)]
@@ -343,7 +356,7 @@ def test_the_loss_floor_stat_matches_the_room_not_none(page, d, tmp_path):
     import re as _re
     m = _re.search(r'loss floor</span><span class="rk2-v[^"]*">([^<]+)</span>', eq)
     assert m and m.group(1).strip() not in ("none", "n/a"), f"loss floor reads {m and m.group(1)!r}"
-    assert "$95" in m.group(1)                                   # baseline 100 - floor 5.5, rounded
+    assert "$94.50" in m.group(1)                                # baseline 100 - loss 5.5, cents kept
 
 
 def test_option_c_renders_its_core_sections(page, d, tmp_path):
@@ -465,8 +478,8 @@ def test_agents_roster_lists_only_agents_that_acted(page, d, tmp_path):
     assert "Not available yet" not in html and "Not connected" not in html
     assert "ChatGPT" not in html
     assert 'data-agentmodal="claude"' not in html                 # the chat Claude card is removed
-    # one link opens the existing connect help
-    assert "Connect another agent" in html and 'data-agentmodal="other"' in html
+    # one link opens the connect window on the first choice (Claude Code), with the full agent row
+    assert 'data-agentmodal="claudecode">+ Connect another agent' in html
     assert "Any agent that can run this desk's commands" in html   # agent-agnostic wording kept
     assert "coding agent" not in html.lower() and "local agent" not in html.lower()
     # "cli" never appears as a roster agent
@@ -474,6 +487,229 @@ def test_agents_roster_lists_only_agents_that_acted(page, d, tmp_path):
     assert ">Last seen<" in html and ">Actions<" in html          # the kept compact fields
     # legacy source "claude" (and a missing source) still reads as Claude Code
     assert out["brandClaude"] == "Claude Code" and out["brandClaudeCode"] == "Claude Code"
+
+
+def test_grokbot_is_a_real_card_once_it_acts(page, d, tmp_path):
+    """GrokBot is a supported agent now, not a 'not available yet' placeholder. Once it has driven
+    the desk it is a connected card with its own 'How it connects', beside its real actions. Two
+    legacy deployment rows with no source sit in the same journal: they are credited to no one, so
+    they are never a second card and never read as Claude."""
+    pg = json.loads(json.dumps(page))
+    pg["trading"]["journal"] = [
+        {"at": NOW - 10, "event": "deployment", "event_kind": "paper", "source": "grokbot",
+         "strategy": "coppock-curve-turn", "symbol": "ONDOUSDT"},
+        {"at": NOW - 900, "event": "deployment", "event_kind": "paper",
+         "strategy": "donchian-breakout", "symbol": "SOLUSDT"},        # legacy, no source
+        {"at": NOW - 1000, "event": "deployment", "event_kind": "live",
+         "strategy": "ma-envelope-reversion", "symbol": "VVVUSDT"},    # legacy, no source
+    ]
+    out = render(pg, d, tmp_path)
+    roster = out["agents"]
+    assert "GrokBot" in roster and 'data-agentmodal="grokbot"' in roster
+    assert ">Connected<" in roster
+    assert roster.count('class="agent-card') == 1          # only GrokBot; the no-source rows are no one's
+    assert "Claude Code" not in roster
+    assert "Not available yet" not in roster               # no placeholder path left
+    cp = out["claudepage"]
+    assert "GrokBot" in cp and "Not recorded" in cp        # both the grok row and the uncredited rows show
+    assert "Claude Code" not in cp
+
+
+def test_grokbot_connect_modal_has_real_steps(page, d, tmp_path):
+    """The 'How it connects' modal for GrokBot is numbered Connect steps (not an 'About' placeholder),
+    including the `opentradingagents agent --set grokbot` command."""
+    src = (STATIC / "desk-v3.js").read_text()
+    assert "opentradingagents agent --set grokbot" in src
+    assert "unavailable" not in src                         # the flag and its code path are gone
+    assert "acm-plain" not in src and "const soon" not in src and "verb = soon" not in src
+
+
+# ── the Connect window's agent chooser ───────────────────────────────────────
+
+# the agents offered in the chooser row, in order, with the --set name each one's steps use (Claude
+# Code is named for itself, so it has no --set step; "other" fills a name in, so its command keeps the
+# <name> placeholder). The key is also what a card's "How it connects" passes to open the window.
+WINDOW_AGENTS = [
+    ("claudecode", "Claude Code", None),
+    ("codex", "Codex", "codex"),
+    ("cursor", "Cursor", "cursor"),
+    ("gemini-cli", "Gemini CLI", "gemini-cli"),
+    ("copilot", "GitHub Copilot", "copilot"),
+    ("windsurf", "Windsurf", "windsurf"),
+    ("grokbot", "GrokBot", "grokbot"),
+    ("other", "Other agent", None),
+]
+
+
+def _copy_cmds(modal_html):
+    """Every copyable command in a modal (the data-copy values), HTML-unescaped."""
+    import html as _html
+    import re
+    return [_html.unescape(m) for m in re.findall(r'data-copy="([^"]*)"', modal_html)]
+
+
+def _selected_tab_key(modal_html):
+    """The chooser key whose tab is aria-selected in this modal. A tab button renders
+    aria-selected="true|false" ahead of its own data-agenttab, with no '>' between, so the pair
+    identifies the selected chip."""
+    import re
+    m = re.search(r'aria-selected="true"[^>]*?data-agenttab="([^"]+)"', modal_html)
+    return m.group(1) if m else None
+
+
+def test_connect_window_lists_every_agent_in_a_tablist(page, d, tmp_path):
+    """The window opens with a chooser row of all eight agents, built as a real tab list (role
+    tablist/tab/tabpanel), so a user can pick one and read its steps. The bare command line is not an
+    agent and is never offered."""
+    html = render(page, d, tmp_path)["modal"]["claudecode"]
+    assert 'role="tablist"' in html and 'role="tabpanel"' in html
+    assert html.count('role="tab"') == len(WINDOW_AGENTS)         # one tab per agent, no more
+    for key, name, _ in WINDOW_AGENTS:
+        assert f'data-agenttab="{key}"' in html, key
+        assert f">{name}</span>" in html, name
+    assert 'data-agenttab="cli"' not in html and ">Command line</span>" not in html
+
+
+def test_the_default_open_and_card_open_select_the_right_agent(page, d, tmp_path):
+    """"+ Connect an agent" opens on Claude Code; a card's "How it connects" opens on that agent. The
+    selected key is what the roster card passes as data-agentmodal, so opening from a card selects it."""
+    out = render(page, d, tmp_path)
+    assert _selected_tab_key(out["modal"]["other"]) == "other"    # the connect link opens "Other agent"
+    for key, _, _ in WINDOW_AGENTS:
+        assert _selected_tab_key(out["modal"][key]) == key, key
+    # the Claude Code tab carries its own aria-selected; the others are not selected in that modal
+    cc = out["modal"]["claudecode"]
+    assert 'aria-selected="true"' in cc and cc.count('aria-selected="true"') == 1
+
+
+def test_an_unknown_agent_opens_on_other(page, d, tmp_path):
+    """An agent we have no def for (an unknown key) opens the window on 'Other agent', never blank."""
+    html = render(page, d, tmp_path)["modal"]["totally-unknown-xyz"]
+    assert _selected_tab_key(html) == "other"
+    assert "Connect an agent" in html                             # the Other header, not a raw key
+
+
+def test_each_agent_shows_its_own_true_steps(page, d, tmp_path):
+    """Each agent's steps match INSTALL.md: Claude Code uses the two plugin commands then a new
+    conversation; the others clone and read their own instruction file (nothing copies skills)."""
+    out = render(page, d, tmp_path)["modal"]
+    cc = out["claudecode"]
+    assert "/plugin marketplace add FortellFi/opentradingagents" in cc
+    assert "/plugin install opentradingagents@opentradingagents" in cc
+    assert "new conversation" in cc
+    assert "--set" not in cc                                       # Claude Code is named for itself
+    clone = "git clone https://github.com/FortellFi/opentradingagents.git"
+    for key in ("codex", "cursor", "gemini-cli", "copilot", "windsurf", "grokbot", "other"):
+        assert clone in out[key], key                             # every other agent clones the repo
+    assert "GEMINI.md" in out["gemini-cli"]
+    assert ".github/copilot-instructions.md" in out["copilot"]
+    assert "AGENTS.md" in out["cursor"] and "AGENTS.md" in out["codex"]
+    assert "See the dashboard from another device" in out["grokbot"]   # its cloud-computer pointer stays
+    # no step anywhere tells a user to copy skills into a vague folder
+    for key, _, _ in WINDOW_AGENTS:
+        assert "cp -r skills" not in out[key], key
+    assert "cp -r skills" not in (STATIC / "desk-v3.js").read_text()
+
+
+def test_named_agents_use_the_clone_friendly_name_command(page, d, tmp_path):
+    """The others are named with `python3 bin/opentradingagents agent --set <key>`, the form that works
+    right after a clone (the bare `opentradingagents` is not installed yet). The one-per-computer note
+    sits with the naming step."""
+    out = render(page, d, tmp_path)["modal"]
+    for key, _, setname in WINDOW_AGENTS:
+        if setname is None:
+            continue
+        assert f"python3 bin/opentradingagents agent --set {setname}" in out[key], key
+        # the one-per-computer caveat sits with the naming step for every agent that shares a computer
+        # with others. GrokBot runs on its own cloud computer, so it is the one place it does not apply.
+        if key != "grokbot":
+            assert "One name is saved per computer" in out[key], key  # the OPENTRADINGAGENTS_AGENT caveat
+    assert "One name is saved per computer" not in out["grokbot"]
+
+
+def test_no_placeholder_in_a_copyable_command_except_other(page, d, tmp_path):
+    """No command a user can copy carries a <...> placeholder, except the "Other agent" steps, where a
+    name must be filled in. The model line is a quiet note, never a copyable command, so its
+    OPENTRADINGAGENTS_MODEL placeholder is not in any copy button."""
+    out = render(page, d, tmp_path)["modal"]
+    for key, _, _ in WINDOW_AGENTS:
+        for cmd in _copy_cmds(out[key]):
+            if key == "other":
+                continue
+            assert "<" not in cmd and ">" not in cmd, (key, cmd)
+    # the "Other agent" placeholder is exactly the name to fill in, and nothing else
+    assert any("--set <name>" in c for c in _copy_cmds(out["other"]))
+    # the model line shows the var name but is never a copyable command (no <model> placeholder anywhere)
+    for key, _, _ in WINDOW_AGENTS:
+        assert 'class="acm-model"' in out[key] and "OPENTRADINGAGENTS_MODEL" in out[key], key
+        assert "OPENTRADINGAGENTS_MODEL" not in " ".join(_copy_cmds(out[key])), key
+        assert "<model>" not in out[key], key
+
+
+def test_the_chooser_tabs_carry_proper_roles_and_keyboard_affordances(page, d, tmp_path):
+    """A proper tab list: role tablist on the row, role tab with aria-selected and a roving tabindex on
+    each chip, and a role tabpanel for the steps. The selected chip is the only one in the tab order."""
+    import re
+    html = render(page, d, tmp_path)["modal"]["codex"]
+    assert 'role="tablist"' in html
+    tabs = re.findall(r'<button class="acm-tab[^"]*"[^>]*>', html)
+    assert len(tabs) == len(WINDOW_AGENTS)
+    for b in tabs:
+        assert 'role="tab"' in b and "aria-selected=" in b and "tabindex=" in b
+    assert sum('tabindex="0"' in b for b in tabs) == 1            # one chip in the tab order (roving)
+    assert sum('aria-selected="true"' in b for b in tabs) == 1
+    panel = re.search(r'role="tabpanel"[^>]*', html).group(0)
+    assert "aria-labelledby=" in panel
+
+
+def test_every_window_agent_key_is_accepted_by_the_cli_name_check(strat_home):
+    """Every key the window offers, and every name its steps save with `agent --set`, is a name the
+    CLI accepts (state.valid_agent_name), so the credit actually lands on that agent. Read straight
+    from the module source, so a new agent cannot drift away from the check."""
+    import re
+    src = (STATIC / "desk-v3.js").read_text()
+    # the chooser keys, from the AGENT_TAB_DEFS the window renders
+    keys = [k for k, _, _ in WINDOW_AGENTS if k != "other"]
+    for key in keys:
+        assert state.valid_agent_name(key) == key, key
+    # every --set name used in a step (the "other" placeholder <name> is not a real name)
+    names = re.findall(r'opentradingagents agent --set ([^\s"<]+)', src)
+    for setname in names:
+        assert state.valid_agent_name(setname) == setname, setname
+    assert {"codex", "cursor", "gemini-cli", "copilot", "windsurf", "grokbot"} <= set(names)
+
+
+def test_a_missing_source_is_never_credited_and_never_claude(page, d, tmp_path):
+    """A journal of only no-source deployment rows: no agent drove the desk, so the roster is its
+    empty state with no cards and never a Claude card. The rows still show in the Actions list, as
+    'Not recorded', credited to no one."""
+    pg = json.loads(json.dumps(page))
+    pg["trading"]["journal"] = [
+        {"at": NOW - 900, "event": "deployment", "event_kind": "paper",
+         "strategy": "donchian-breakout", "symbol": "SOLUSDT"},
+        {"at": NOW - 1000, "event": "deployment", "event_kind": "live",
+         "strategy": "ma-envelope-reversion", "symbol": "VVVUSDT"},
+    ]
+    out = render(pg, d, tmp_path)
+    roster = out["agents"]
+    assert "No agent has driven this desk yet" in roster
+    assert 'class="agent-card' not in roster and "Claude Code" not in roster
+    cp = out["claudepage"]
+    assert "Not recorded" in cp and "Claude Code" not in cp
+    assert "No agent actions yet" not in cp                # there ARE actions, just uncredited
+
+
+def test_a_dashboard_change_is_not_an_agent_action(page, d, tmp_path):
+    """A deployment made in the dashboard carries source 'dashboard'. The page says 'Changes you make
+    in this dashboard are not listed here', so it is neither a roster card nor an Actions row."""
+    pg = json.loads(json.dumps(page))
+    pg["trading"]["journal"] = [
+        {"at": NOW - 10, "event": "deployment", "event_kind": "paper", "source": "dashboard",
+         "strategy": "coppock-curve-turn", "symbol": "ONDOUSDT"},
+    ]
+    out = render(pg, d, tmp_path)
+    assert "No agent has driven this desk yet" in out["agents"]
+    assert "No agent actions yet" in out["claudepage"]
 
 
 def test_agents_log_distinguishes_no_actions_from_a_filter_miss(page, d, tmp_path):
@@ -493,7 +729,9 @@ def test_agents_roster_empty_state_carries_a_connect_link(page, d, tmp_path):
     pg = json.loads(json.dumps(page)); pg["trading"]["journal"] = []
     html = render(pg, d, tmp_path)["agents"]
     assert "No agent has driven this desk yet" in html
-    assert 'data-agentmodal="other"' in html and "Connect an agent" in html
+    # the empty-state link opens the window on the first choice (Claude Code), not on "Other agent"
+    assert 'data-agentmodal="claudecode">+ Connect an agent' in html
+    assert 'data-agentmodal="other"' not in html                  # the generic link is no longer "other"
     assert 'class="agent-card' not in html                        # no cards at all when nobody has acted
 
 
@@ -765,6 +1003,115 @@ def test_the_activity_card_is_calm_and_links_out_not_expands(page, d, tmp_path):
     assert "slots in use" in html or "held by" in html            # the calm skip reason, not generic
 
 
+def _activity_journal(page, d, journal, tmp_path):
+    """Render the Activity page and the Overview feed over a synthetic journal (demo data only)."""
+    pg = json.loads(json.dumps(page))
+    pg["trading"]["journal"] = journal
+    out = render(pg, d, tmp_path)
+    return out["activity"], out["live"]
+
+
+def test_activity_shows_the_miss_and_exit_warnings(page, d, tmp_path):
+    """The v3 Activity dropped the engine's position-tracking warnings, so a position kept open with
+    its stop still live, one booked closed after going missing, or a missed exit being caught up were
+    invisible. Each now renders as a warning (risk glyph), with short calm text and the side."""
+    journal = [
+        {"at": NOW - 10, "event": "missing_but_protected", "symbol": "AAAUSDT", "side": "long",
+         "connection": "fortell-eval", "message": "The venue's read did not show it, but its stop is live."},
+        {"at": NOW - 20, "event": "closed_after_missing", "symbol": "BBBUSDT", "side": "short",
+         "connection": "fortell-eval", "message": "Booked closed; leftover orders cancelled."},
+        {"at": NOW - 30, "event": "exit_caught_up", "symbol": "CCCUSDT", "side": "long",
+         "connection": "fortell-eval", "message": "The exit was not sent then. Your agent is closing it now."},
+    ]
+    ap, _ = _activity_journal(page, d, journal, tmp_path)
+    assert "not shown, stop live" in ap and "kept open" in ap            # missing_but_protected
+    assert "closed after missing" in ap and "leftover orders cancelled" in ap
+    assert "exit caught up" in ap and "closing it now" in ap
+    # each is a warning (risk glyph), not a close and not a refused order
+    assert ap.count('class="ap-ic risk"') >= 3
+    assert "AAA" in ap and "BBB" in ap and "CCC" in ap
+
+
+def test_activity_shows_an_unknown_event_that_carries_a_message(page, d, tmp_path):
+    """The generic fallback: an event the page does not name but that carries a `message` is shown with
+    that message instead of being dropped, on both the Activity page and the Overview feed, so a future
+    engine event is never invisible. The message is escaped like every other row."""
+    msg = "Venue said <b>halt</b> & retry"
+    journal = [{"at": NOW - 3, "event": "some_future_engine_event", "symbol": "ZZZUSDT", "side": "long",
+                "connection": "fortell-eval", "message": msg}]
+    ap, live = _activity_journal(page, d, journal, tmp_path)
+    for html in (ap, live):
+        assert "Venue said" in html and "retry" in html                  # the message is shown, not dropped
+        assert "&lt;b&gt;halt&lt;/b&gt;" in html and "&amp;" in html      # and escaped, not live markup
+        assert "<b>halt</b>" not in html
+
+
+def test_an_agent_action_with_a_message_is_never_a_warning_on_the_overview(page, d, tmp_path):
+    """The Overview feed leaves agent actions out. One that carries a message must not come back
+    through the fallback as an engine warning."""
+    journal = [{"at": NOW - 3, "event": "some_agent_action", "source": "claude-code",
+                "message": "agent note zzz"}]
+    _, live = _activity_journal(page, d, journal, tmp_path)
+    assert "agent note zzz" not in live
+
+
+def test_a_failed_close_reads_close_failed_not_order_refused(page, d, tmp_path):
+    """A failed CLOSE means the position is STILL OPEN and the close is retried; it must not read as a
+    refused order (which sounds as if nothing opened). It keeps the refused style/colour but says
+    'close failed · trying again', with the side when known."""
+    journal = [{"at": NOW - 5, "event": "failed", "action": "close", "symbol": "SOLUSDT", "side": "long",
+                "connection": "fortell-eval", "attempt": 2, "reason": "venue timeout", "error": "503"}]
+    ap, _ = _activity_journal(page, d, journal, tmp_path)
+    assert "close failed" in ap and "trying again" in ap
+    assert "SOL" in ap
+    # the row is not worded as a refused order
+    i = ap.index("close failed")
+    assert "order refused" not in ap[max(0, i - 80):i + 80]
+
+
+def test_an_agent_action_from_the_cli_shows_on_activity(page, d, tmp_path):
+    """The CLI stamps `source: "claude-code"` (and a bare command line "cli"), not "claude". The
+    Activity feed matched only source === "claude", so an agent's own actions were dropped. They now
+    show through the shared isClaudeAction helper, and the legacy "claude" rows still work."""
+    journal = [
+        {"at": NOW - 4, "event": "limits_set", "source": "claude-code", "changed": {"max_total_loss_usd": 5.5}},
+        {"at": NOW - 6, "event": "kill_switch", "source": "cli", "on": True},
+        {"at": NOW - 8, "event": "trade_settings", "source": "claude", "mode": "auto",
+         "symbol": "ONDOUSDT", "strategy": "coppock-curve-turn"},
+    ]
+    ap, _ = _activity_journal(page, d, journal, tmp_path)
+    assert "Claude limits_set" in ap                                     # claude-code agent action shown
+    assert "Claude kill_switch" in ap                                    # cli agent action shown
+    assert "Switched" in ap or "to auto" in ap                           # legacy "claude" row still works
+
+
+def test_no_user_facing_journal_event_is_dropped_by_activity(page, d, tmp_path):
+    """Collect every event the engine journals with a human `message` from trader.py (those are written
+    for the user to read) and assert none is dropped by the Activity feed: each renders a row that
+    carries its market, through a named branch or the generic message fallback."""
+    import re
+    trader = (STATIC.parent / "trader.py").read_text()
+    events, cur = set(), None
+    for line in trader.splitlines():
+        m = re.search(r'_journal\(\s*"(\w+)"', line)
+        if m:
+            cur = m.group(1)
+        elif line.rstrip().endswith("_journal("):
+            cur = "__NEXT__"
+        elif cur == "__NEXT__":
+            m2 = re.match(r'\s*"(\w+)"', line)
+            if m2:
+                cur = m2.group(1)
+        if "message=" in line and cur and cur != "__NEXT__":
+            events.add(cur)
+    assert events, "expected message-bearing journal events in trader.py"
+    for ev in sorted(events):
+        journal = [{"at": NOW - 5, "event": ev, "symbol": "QQQUSDT", "side": "long",
+                    "connection": "fortell-eval", "message": f"demo message for {ev}"}]
+        ap, _ = _activity_journal(page, d, journal, tmp_path)
+        assert "QQQ" in ap, f"{ev}: a user-facing journal event is dropped by Activity"
+
+
 def test_each_stage_has_a_demoted_sort_and_no_search(page, d, tmp_path):
     """Review step 4 (Desk): the per-stage search box is cut (few cards, and the stage tiles already
     filter). Sort stays but is demoted to a quiet control on the right -- no search input, no N-of-M
@@ -1023,7 +1370,7 @@ def test_idea_cards_show_a_sparkline_numbers_and_chips_not_the_description(page,
     assert 'class="ichip"' in html and ">1h<" in html and ">ONDO<" in html
     # a best-backtest sparkline plus the key numbers
     assert 'class="spark up"' in html                                # coppock's curve ends up
-    assert "best return" in html and "steadiness" in html and "trades" in html
+    assert ">return<" in html and "steadiness" in html and "trades" in html   # label is "return", not "best return"
     assert "+18%" in html and "1.62" in html and ">214<" in html
     # an idea with no saved run reads a calm "not tested yet"
     assert "not tested yet" in html                                  # donchian-breakout has no run
@@ -1658,3 +2005,217 @@ def test_a_user_answer_shows_the_agent_finding_from_found(tmp_path):
     html = render_news([_row("rejected", check=ck)], tmp_path)["detail"]
     assert "A token unlock lands on Friday." in html                 # found is shown
     assert html.count("A token unlock lands on Friday.") == 1        # once, not twice
+
+
+# ── a card says which run its numbers came from, and whether costs were charged ──
+
+_PG_EMPTY = {"active": [], "signal_log": [], "deployments": [],
+             "trading": {"connections": [], "limits": {}, "positions": [], "journal": []}}
+
+
+def _costed_run():
+    # a run that paid real costs: lower sharpe/return, a full 6-point curve so its sparkline draws
+    return {"strategy": "s1", "n": 1, "verdict": "pass", "symbols": ["BTCUSDT"], "timeframe": "1h",
+            "costs": {"fee_bps": 4.5, "slippage_bps": 3},
+            "equity_curve": [[1, 10000], [2, 10050], [3, 9990], [4, 10120], [5, 10080], [6, 10200]],
+            "metrics": {"return_pct": 2.0, "sharpe": 1.10, "max_drawdown_pct": 9.0, "trades": 100, "win_rate": 0.45}}
+
+
+def _nocost_run():
+    # the newer, rosier run that charged no costs, and used to win the card on Sharpe. A one-point
+    # curve, so if the card ever reads it the sparkline silently vanishes -- a visible tell.
+    return {"strategy": "s1", "n": 2, "verdict": "pass", "symbols": ["BTCUSDT"], "timeframe": "1h",
+            "costs": {"fee_bps": 0, "slippage_bps": 0},
+            "equity_curve": [[1, 10000]],
+            "metrics": {"return_pct": 40.0, "sharpe": 1.80, "max_drawdown_pct": 4.0, "trades": 50, "win_rate": 0.70}}
+
+
+def _rank_dd(runs):
+    return {"stages": [{"strategy": "s1", "stage": "backtest", "runs": len(runs), "built": True,
+                        "markets": ["BTCUSDT"], "timeframe": "1h", "latest_run": runs[-1]}],
+            "runs": {"runs": runs}, "paper": [], "deps": [],
+            "scores": {"strategies": {}, "equity": [], "today_closed": [], "totals": {}}}
+
+
+def test_card_prefers_the_run_that_charged_costs_over_a_rosier_no_cost_run(tmp_path):
+    """A no-cost run with a higher Sharpe used to become the headline. Now a run that charged real
+    costs ranks first, so the number, the sparkline, the verdict and the which-run line all name it."""
+    out = render(_PG_EMPTY, _rank_dd([_costed_run(), _nocost_run()]), tmp_path)
+    bt = out["backtest"]
+    assert "+2%" in bt and "1.10" in bt and ">100<" in bt          # the costed run's figures
+    assert "+40%" not in bt and "1.80" not in bt                   # never the no-cost run's
+    assert "costs 4.5 + 3 bps" in bt                               # the line names the costs charged
+    assert "Try 1 of 2" in bt and "best with costs" in bt          # it is the older run, picked for costs
+    idea = out["idea"]
+    assert "+2%" in idea and "1.10" in idea                        # the idea card reads the same run
+    assert "+40%" not in idea and "1.80" not in idea
+    assert 'class="spark' in idea                                  # from the costed run's 6-point curve
+    assert "costs 4.5 + 3 bps" in idea and "Try 1 of 2" in idea
+
+
+def test_card_says_why_an_older_run_leads_when_the_newest_also_charged_costs(tmp_path):
+    newer = {**_nocost_run(), "costs": {"fee_bps": 4.5, "slippage_bps": 3}}
+    newer["metrics"] = {**newer["metrics"], "return_pct": 1.0, "sharpe": 1.01}
+    bt = render(_PG_EMPTY, _rank_dd([_costed_run(), newer]), tmp_path)["backtest"]
+    assert "Try 1 of 2 · best with costs" in bt
+
+
+def test_card_line_flags_a_run_that_charged_no_costs_in_amber(tmp_path):
+    out = render(_PG_EMPTY, _rank_dd([_nocost_run()]), tmp_path)
+    bt = out["backtest"]
+    assert 'class="btrun"' in bt
+    assert "no costs charged" in bt and 'class="amber"' in bt      # the warning, not a plain number
+    assert "Latest try" in bt
+
+
+def test_card_line_says_costs_not_recorded_for_an_older_run_without_costs(tmp_path):
+    older = {"strategy": "s1", "n": 1, "verdict": "pass", "symbols": ["BTCUSDT"], "timeframe": "1h",
+             "equity_curve": [[1, 10000], [2, 10100]],
+             "metrics": {"return_pct": 5.0, "sharpe": 1.2, "max_drawdown_pct": 7.0, "trades": 40}}
+    bt = render(_PG_EMPTY, _rank_dd([older]), tmp_path)["backtest"]
+    assert 'class="btrun"' in bt and "costs not recorded" in bt
+    assert 'class="amber"' not in bt                               # "not recorded" is neutral, not amber
+
+
+# ── round 2: resolve the shown run, never borrow a curve, shared paper picker, honest counts ──
+
+def test_card_does_not_borrow_another_runs_curve(tmp_path):
+    """The shown run (newest, given through latest_run and carrying no curve) must not borrow an
+    older run's curve for its sparkline. The old code fell back to the best run that had a curve."""
+    older = {"strategy": "s1", "n": 1, "verdict": "pass", "symbols": ["BTCUSDT"], "timeframe": "1h",
+             "costs": {"fee_bps": 4.5, "slippage_bps": 3}, "metrics": {"return_pct": 5.0, "sharpe": 1.1, "trades": 70},
+             "equity_curve": [[1, 10000], [2, 10200], [3, 10400], [4, 10600], [5, 10800], [6, 11000]]}
+    newer = {"strategy": "s1", "n": 2, "verdict": "pass", "symbols": ["BTCUSDT"], "timeframe": "1h",
+             "costs": {"fee_bps": 4.5, "slippage_bps": 3}, "metrics": {"return_pct": 9.0, "sharpe": 1.6, "trades": 77}}
+    lr = {k: newer[k] for k in ("verdict", "symbols", "timeframe", "costs", "metrics")}   # latest_run: no n, no curve
+    dd = {"stages": [{"strategy": "s1", "stage": "backtest", "runs": 2, "built": True, "markets": ["BTCUSDT"],
+                      "timeframe": "1h", "latest_run": lr}],
+          "runs": {"runs": [older, newer]}, "paper": [], "deps": [],
+          "scores": {"strategies": {}, "equity": [], "today_closed": [], "totals": {}}}
+    out = render(_PG_EMPTY, dd, tmp_path)
+    idea = out["idea"]
+    assert "+9%" in idea and "1.60" in idea              # the shown run is the newest (n=2)
+    assert 'class="spark' not in idea                    # its own curve is missing, so no borrowed line
+    assert "Latest try" in idea                          # resolved to the newest saved run
+
+
+def test_backtest_passed_count_matches_the_picked_runs(tmp_path):
+    """The Backtest tile counted latest_run; cards show the picked run. When the latest failed but an
+    older costed run passed, the card reads "Passed earlier" and the tile must count it as passed."""
+    passed = {"strategy": "s1", "n": 1, "verdict": "pass", "symbols": ["BTCUSDT"], "timeframe": "1h",
+              "costs": {"fee_bps": 4.5, "slippage_bps": 3}, "metrics": {"return_pct": 8.0, "sharpe": 1.2, "trades": 100},
+              "equity_curve": [[1, 10000], [2, 10100], [3, 10250], [4, 10200], [5, 10400], [6, 10800]]}
+    failed = {"strategy": "s1", "n": 2, "verdict": "fail", "symbols": ["BTCUSDT"], "timeframe": "1h", "bars": 20000,
+              "costs": {"fee_bps": 4.5, "slippage_bps": 3}, "metrics": {"return_pct": -10.0, "sharpe": 0.4, "trades": 50}}
+    dd = {"stages": [{"strategy": "s1", "stage": "backtest", "runs": 2, "built": True, "markets": ["BTCUSDT"],
+                      "timeframe": "1h", "latest_run": failed}],
+          "runs": {"runs": [passed, failed]}, "paper": [], "deps": [],
+          "scores": {"strategies": {}, "equity": [], "today_closed": [], "totals": {}}}
+    bt = render(_PG_EMPTY, dd, tmp_path)["backtest"]
+    assert "1 tested · 1 passed" in bt                   # the tile counts the picked (passed) run
+    assert "Passed earlier" in bt                        # and the card agrees
+
+
+def _paper_dd():
+    costed_run = {"strategy": "s1", "n": 1, "verdict": "pass", "symbols": ["BTCUSDT"], "timeframe": "1h",
+                  "costs": {"fee_bps": 3.5, "slippage_bps": 2}, "metrics": {"win_rate": 0.55, "return_pct": 6.0, "sharpe": 1.1, "trades": 90}}
+    nocost_run = {"strategy": "s1", "n": 2, "verdict": "pass", "symbols": ["BTCUSDT"], "timeframe": "1h",
+                  "costs": {"fee_bps": 0, "slippage_bps": 0}, "metrics": {"win_rate": 0.70, "return_pct": 20.0, "sharpe": 1.5, "trades": 40}}
+    track = {"strategy": "s1", "symbol": "BTCUSDT", "timeframe": "1h", "days": 20, "trades": 12,
+             "fee_bps": 3.5, "slippage_bps": 2, "metrics": {"return_pct": 1.5, "win_rate": 0.5},
+             "recent": [{"w": True, "pct": 1.0}, {"w": False, "pct": -0.5}, {"w": True, "pct": 0.8}],
+             "position": None,
+             "readiness": {"ready": False, "days": 20, "days_need": 30, "trades": 12, "trades_need": 20, "return_pct": 1.5, "profit_need": 0}}
+    return {"stages": [{"strategy": "s1", "stage": "paper", "runs": 2, "built": True, "markets": ["BTCUSDT"],
+                        "timeframe": "1h", "latest_run": nocost_run}],
+            "runs": {"runs": [costed_run, nocost_run]}, "paper": [track], "deps": [],
+            "scores": {"strategies": {}, "equity": [], "today_closed": [], "totals": {}}}
+
+
+def test_paper_card_hover_names_the_compared_run_and_costs(tmp_path):
+    """The paper card's hover names the run paper is measured against and its costs, using the same
+    picker as the paper detail page (costed first). The old card carried no such line."""
+    paper = render(_PG_EMPTY, _paper_dd(), tmp_path)["paper"]
+    assert "Compared with" in paper
+    assert "try 1 · 3.5 + 2 bps" in paper                # the costed run, not the newer no-cost run
+
+
+def test_each_action_shows_its_own_agents_mark_and_the_right_word(page, d, tmp_path):
+    """The small badge is the acting agent's mark; a row nobody was recorded for gets the question
+    mark, not an agent's. Stopping and removing are named as such, never "Live" and "Paper"."""
+    src = (STATIC / "desk-v3.js").read_text()
+    pg = json.loads(json.dumps(page))
+    rows = [("claude-code", "live", "Claude Code", "Live"), ("codex", "paper", "Codex", "Paper"),
+            ("grokbot", "stopped", "GrokBot", "Stopped"), ("gemini-cli", "discarded", "Gemini CLI", "Removed"),
+            ("my-own-bot", "paper", "Other agent", "Paper"), ("cli", "paper", "Command line", "Paper"),
+            (None, "paper", "Not recorded", "Paper")]
+    pg["trading"]["journal"] = [
+        {"at": NOW - i, "event": "deployment", "event_kind": kind, "strategy": f"s{i}", "symbol": "BTCUSDT",
+         **({"source": who} if who else {})} for i, (who, kind, _, _) in enumerate(rows)]
+    html = render(pg, d, tmp_path)["claudepage"].split('<div class="ap-timeline">')[1]
+    items = html.split('data-claudeact="')[1:]
+    assert len(items) == len(rows)
+    logos = set()
+    for item, (_, _, name, word) in zip(items, rows):
+        badge = item.split('class="cp-agent"')[1].split("</span>")[0]
+        assert f'title="{name}"' in badge, name
+        assert f'<b class="cp-verb">{word}</b>' in item, name
+        logos.add(badge.split("<svg")[1])
+    assert len(logos) == len(rows)                       # no two of them look the same
+    assert "const LOGO_NONE" in src
+
+
+def test_builds_and_backtests_do_not_bury_the_trades_on_activity(page, d, tmp_path):
+    """They are listed on the Agents page. An agent action that changes trading stays here."""
+    journal = [{"at": NOW - 3, "event": "backtest", "source": "claude-code", "strategy": "s1", "symbol": "AAAUSDT"},
+               {"at": NOW - 4, "event": "built", "source": "claude-code", "strategy": "s1"},
+               {"at": NOW - 5, "event": "limits_set", "source": "claude-code", "changed": {}}]
+    ap, _ = _activity_journal(page, d, journal, tmp_path)
+    assert "backtest" not in ap and "built" not in ap and "AAA" not in ap
+    assert "limits_set" in ap
+
+
+# ── an entry whose fill is unknown (tracked, then confirmed or dropped) ────
+
+def test_a_provisional_position_is_tagged_fill_unknown_wherever_it_is_listed(page, d, tmp_path):
+    """A position booked while its entry order's outcome was unknown carries a short "fill unknown"
+    tag on the Overview's open positions, the Positions page and the live detail, so its entry and
+    size never read as confirmed. A confirmed position has no such tag."""
+    p = copy.deepcopy(page)
+    held = [x for x in p["trading"]["positions"] if x["strategy"] == "ma-envelope-reversion"][0]
+    held["provisional"] = {"since": NOW - 60, "reason": "the venue's answer did not say"}
+    out = render(p, d, tmp_path)
+    tag = '<span class="pp-side u" title="Not yet seen at the venue. Entry and size are as asked.">fill unknown</span>'
+    # the Positions page has a desktop table and phone cards: the tag is in both. The live detail's
+    # table stacks into cards on a phone itself, so its one tag serves both widths.
+    assert out["posopen"].count(tag) == 2
+    cards = out["posopen"][out["posopen"].index('class="pos-mcards"'):]
+    assert cards.count(tag) == 1
+    for view in ("live", "livedetail"):
+        assert out[view].count(tag) == 1, view
+    plain = render(page, d, tmp_path)
+    assert all("fill unknown</span>" not in plain[v] for v in ("live", "posopen", "livedetail"))
+
+
+def test_unknown_fill_events_read_plainly_in_activity(page, d, tmp_path):
+    """open_unknown is a Risk event that says it is tracked and not sent again, with the size
+    asked and the price it was sized at (never called its entry); open_confirmed is a fill with
+    the real entry, and says when no stop was found; open_not_filled says nothing was booked."""
+    p = copy.deepcopy(page)
+    p["trading"]["journal"] += [
+        {"at": NOW - 25, "event": "open_unknown", "connection": "fortell-eval", "strategy": "donchian-breakout",
+         "symbol": "SOLUSDT", "side": "long", "qty": 0.5, "entry": 140.0, "stop": 136.0, "target": 150.0,
+         "order_id": "unknown:sig-1"},
+        {"at": NOW - 15, "event": "open_confirmed", "connection": "fortell-eval", "strategy": "donchian-breakout",
+         "symbol": "SOLUSDT", "side": "long", "qty": 0.49, "entry": 140.2, "stop_seen": False},
+        {"at": NOW - 5, "event": "open_not_filled", "connection": "fortell-eval", "strategy": "range-rotation-fade",
+         "symbol": "VVVUSDT", "side": "short", "reason": "not at the venue on two reads"},
+    ]
+    out = render(p, d, tmp_path)
+    act = out["activity"]
+    assert 'SOL long <span class="ev-k k-risk">fill unknown</span> · tracked as open, not sent again' in act
+    assert ">Asked size<" in act and ">Sized at<" in act and "140" in act
+    assert 'SOL long <span class="ev-k k-fill">fill confirmed</span> · 0.49 @ 140.2' in act
+    assert "no stop found at the venue" in act
+    assert '<span class="ev-k k-skip">did not fill</span> · nothing booked' in act
+    assert "fill unknown" in out["live"]                          # the Overview's activity card too

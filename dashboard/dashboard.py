@@ -77,13 +77,13 @@ def watched() -> List[Dict]:
 def activate(strategy: str, symbol: str) -> Dict:
     """The old name for sending a strategy to paper. Kept so that an agent working from
     older instructions, or the page before it is replaced, still does the right thing."""
-    return deployments.send_to_paper(strategy, symbol)
+    return deployments.send_to_paper(strategy, symbol, tags=deployments.DASHBOARD)
 
 
 def deactivate(strategy: str, symbol: str) -> Dict:
     """The old name for discarding. Stopping watching was always the same as giving up on a
     strategy; a position it holds is left to its stop-loss at the exchange."""
-    return {"discarded": deployments.discard(strategy, symbol)}
+    return {"discarded": deployments.discard(strategy, symbol, tags=deployments.DASHBOARD)}
 
 
 def set_trade_settings(strategy: str, symbol: str, connection: Optional[str], mode: str, source: str, model: str = "") -> Dict:
@@ -96,6 +96,9 @@ def set_trade_settings(strategy: str, symbol: str, connection: Optional[str], mo
     """
     if mode not in trader.MODES:
         raise ValueError(f"mode must be one of: {', '.join(trader.MODES)}")
+    # The caller already resolved who is acting (the CLI its agent tags, the dashboard route
+    # "dashboard"); carry it onto the deployment entry too, not just the trade_settings entry.
+    tags = {"source": source, **({"model": model} if model else {})}
     symbol = symbol.upper()
     if not deployments.for_strategy(strategy, symbol):
         raise ValueError(f"{strategy} on {symbol} is not running. Send it to paper first.")
@@ -107,7 +110,7 @@ def set_trade_settings(strategy: str, symbol: str, connection: Optional[str], mo
                 if d["mode"] == "live" and d.get("approval") != "off"
                 and (connection is None or d["venue"] == connection)]
         if live:
-            deployments.stop_live(strategy, symbol, venue=connection)
+            deployments.stop_live(strategy, symbol, venue=connection, tags=tags)
     else:
         conns = trader.Trader.__new__(trader.Trader).connections()
         if connection is None:   # keep the venue it already had, or the only one there is
@@ -118,7 +121,7 @@ def set_trade_settings(strategy: str, symbol: str, connection: Optional[str], mo
             raise ValueError("no exchange is connected. Connect one in the dashboard (Trading tab) first.")
         if connection not in conns:
             raise ValueError(f"choose a connection: {', '.join(conns)}")
-        deployments.go_live(strategy, symbol, connection, approval=mode)
+        deployments.go_live(strategy, symbol, connection, approval=mode, tags=tags)
     w = next((x for x in watched() if x["strategy"] == strategy and x["symbol"] == symbol), None)
     t = (w or {}).get("trade") or {}
     conn = trader.Trader.__new__(trader.Trader).connections().get(t.get("connection")) or {}
@@ -1415,9 +1418,9 @@ class _Handler(BaseHTTPRequestHandler):
         try:
             body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
             if u.path == "/api/activate":
-                deployments.send_to_paper(body["strategy"], body["symbol"])
+                deployments.send_to_paper(body["strategy"], body["symbol"], tags=deployments.DASHBOARD)
             elif u.path == "/api/deactivate":
-                deployments.discard(body["strategy"], body["symbol"])
+                deployments.discard(body["strategy"], body["symbol"], tags=deployments.DASHBOARD)
             elif u.path == "/api/connections/add":
                 secret = {k: body[k] for k in ("api_key", "secret", "password", "wallet_address", "private_key")
                           if body.get(k)}
@@ -1462,9 +1465,11 @@ class _Handler(BaseHTTPRequestHandler):
                                                 "not_ready": True, "says": e.says, "missing": e.missing,
                                                 "strategy": body["strategy"], "symbol": str(body["symbol"]).upper()})
                     res = deployments.go_live(body["strategy"], body["symbol"], body["venue"],
-                                              body.get("account"), body.get("approval", "ask"))
+                                              body.get("account"), body.get("approval", "ask"),
+                                              tags=deployments.DASHBOARD)
                 else:
-                    res = deployments.send_to_paper(body["strategy"], body["symbol"])
+                    res = deployments.send_to_paper(body["strategy"], body["symbol"],
+                                                    tags=deployments.DASHBOARD)
                 self.live.publish("state", self.live.snapshot())
                 return self._json(200, {"promoted": res, "deployments": deployments.summary()})
             elif u.path == "/api/news-check/answer":
@@ -1485,11 +1490,12 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._json(200, {"answer": res, "started": started,
                                         "status": newsgate.status(s.news_check, s.name, symbol, step)})
             elif u.path == "/api/stop":
-                res = deployments.stop_live(body["strategy"], body["symbol"], body.get("venue"))
+                res = deployments.stop_live(body["strategy"], body["symbol"], body.get("venue"),
+                                            tags=deployments.DASHBOARD)
                 self.live.publish("state", self.live.snapshot())
                 return self._json(200, {"stopped": res, "deployments": deployments.summary()})
             elif u.path == "/api/discard":
-                res = deployments.discard(body["strategy"], body.get("symbol"))
+                res = deployments.discard(body["strategy"], body.get("symbol"), tags=deployments.DASHBOARD)
                 self.live.publish("state", self.live.snapshot())
                 return self._json(200, {"discarded": res, "deployments": deployments.summary()})
             elif u.path == "/api/profile":

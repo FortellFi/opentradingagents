@@ -249,6 +249,40 @@ Stops fill past their price in fast moves, so every stop counts `stop_overshoot_
 may risk now. When entries keep being refused for room, say so plainly; your agent may suggest
 closing a position or a smaller risk per trade, never a looser floor.
 
+### Optional entry pauses
+
+Two brakes on **new entries**, both off until the user switches them on. They refuse only new
+entries; exits, stops, targets, trailing stops, the kill switch and anything already open are
+never touched, and paper tracking is not affected.
+
+- **Pause after stops** (per connection): after a number of stop-outs within a window, new
+  entries on that connection are paused for a while. `pause_after_stops` is the number of
+  stops (null is off); `pause_stops_window_hours` and `pause_stops_hours` are the window and
+  the pause length. A losing close by the exchange itself (a liquidation), or one it gave no
+  reason for, counts as a stop.
+- **Pause after a loss** (per strategy, market, side and connection): after a losing close,
+  new entries on that side are paused for a number of candle closes of the strategy's
+  timeframe. `pause_after_loss_candles` is that number (null is off). The other side stays
+  allowed, and a later winning close on the same strategy, market, side and connection clears
+  it.
+
+```
+$CLI limits --set pause_after_stops=3 --set pause_stops_window_hours=24 --set pause_stops_hours=24
+$CLI limits --set pause_after_loss_candles=1
+```
+
+The CLI can switch a pause on or make it stricter (fewer stops, a longer window or pause, more
+candles); switching one off or loosening it is done in the dashboard, where the user is.
+`$CLI trading` and `limits --set` show whether a pause is running right now. Choosing a pause
+is not choosing the money limits, so it never flips `limits_are_default`.
+
+Offer these only when the user asks for them or talks about a run of losses or a losing streak,
+and never pick the numbers for them silently: say what each does and let the user choose. They
+are not modelled in backtests or paper. Try them knowing: in one past-data test of 180 strategy
+and market pairs on 4h crypto, pausing after 3 stops in 24 hours made the worst drop somewhat
+smaller with no reliable gain in profit, and pausing a strategy after each loss did not improve
+results. That is one test, not a promise.
+
 A strategy with a **time limit** (`exits: {time_limit: ...}` in its strategy.md, or a default
 in `execution.exits`) is closed at market just after the candle that uses up its time, if
 neither its stop nor its target was hit first, whatever its trading mode. The activity log
@@ -274,7 +308,13 @@ stop distance) toward the stop, or more than the chase limit
 (`execution.max_favourable_drift`, default 1× the stop distance) your way, which would be
 chasing. If nothing fills within `execution.max_slippage_pct`, the entry is retried with a
 fresh price up to `execution.nofill_retries` times (default 2), re-checking the setup each
-time, then given up.
+time, then given up. That retry happens only when the venue says plainly that nothing filled.
+When the outcome is unknown (the reply was lost, or the venue took the order but the account
+does not show the position yet), the entry is **never sent again**: the journal shows
+**Fill unknown (`open_unknown`)** and your agent tracks it as a provisional position with its
+stop and target, counted against the limits and covered by exits and the kill switch, until
+the venue shows it (`open_confirmed`, with the real entry and size) or two reads in a row show
+it is not there (`open_not_filled`, nothing booked).
 
 A **close** is never given up. If the venue refuses one (a server fault, a rate limit, a
 refusal on price), the position is marked as waiting to close and its stop-loss stays at the

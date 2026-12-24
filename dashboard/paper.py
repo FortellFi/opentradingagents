@@ -52,6 +52,22 @@ def _source_for(s: spec.Strategy, strategy: str, symbol: str, cfg: Dict) -> str:
     return strategy_source(s, cfg, _entry_for(strategy, symbol))
 
 
+def _source_label(src: str) -> str:
+    """A short, safe name for a price source. A file path or a feed URL carries a user's disk
+    layout or a private endpoint, so neither ever reaches the page: a file becomes "csv file",
+    a URL becomes its host, and a plain venue name is left as it is."""
+    s = str(src or "").strip()
+    if not s:
+        return ""
+    low = s.lower()
+    if low.startswith(("http://", "https://")):
+        from urllib.parse import urlparse
+        return urlparse(s).hostname or "a data feed"
+    if low.startswith(("csv:", "file:")) or "/" in s or "\\" in s:
+        return "csv file" if "csv" in low or low.endswith(".csv") else "a local file"
+    return s
+
+
 def track(strategy: str, symbol: str, cfg: Dict, candles: Optional[List[dict]] = None,
           with_trades: bool = False, since: Optional[int] = None) -> Dict:
     """What the paper deployment of one strategy and market has done since it started.
@@ -79,8 +95,16 @@ def track(strategy: str, symbol: str, cfg: Dict, candles: Optional[List[dict]] =
     if not complete:
         start = min(s.lookback, len(candles))
     window, warm = candles[start:], candles[max(0, start - s.lookback):start]
+    # Where the prices come from, so the detail page can name the source the same way the
+    # backtest page does. Derived, not stored, and never fatal to the track if it cannot be read.
+    # Labelled, so a file path or a feed URL never reaches the page.
+    try:
+        data_source = _source_label(_source_for(s, strategy, symbol, cfg))
+    except Exception:  # noqa: BLE001
+        data_source = ""
     base = {"strategy": strategy, "symbol": symbol.upper(), "since": since,
             "days": round(days, 1), "timeframe": s.timeframe, "complete": complete,
+            "data_source": data_source,
             "from_ts": window[0]["ts"] if window else None, "warmup_bars": len(warm),
             # What the numbers below are after, so the dashboard and user can see the return is
             # net of costs rather than the best case.
@@ -150,11 +174,20 @@ def detail(strategy: str, symbol: str, cfg: Dict) -> Dict:
     return t
 
 
-def _pick_run(runs: List[dict]) -> Optional[dict]:
-    """The backtest this paper track is the forward test of: the last run that passed, else
-    the last one. Nothing records which run a deployment came from, so this mirrors the
-    dashboard's own choice so the two never disagree about which backtest paper is read
+def _charged_costs(run: dict) -> bool:
+    c = run.get("costs") or {}
+    return (c.get("fee_bps") or 0) > 0 or (c.get("slippage_bps") or 0) > 0
+
+
+def _pick_run(runs: List[dict], symbol: str) -> Optional[dict]:
+    """The backtest this paper track is the forward test of: runs on its own market when there
+    are any, then runs that charged costs, then the last one that passed, else the last one.
+    Nothing records which run a deployment came from, so this mirrors the dashboard's own
+    choice (pickRun in detail.js) so the two never disagree about which backtest paper is read
     against."""
+    want = symbol.upper()
+    runs = [r for r in runs if want in [str(x).upper() for x in r.get("symbols") or []]] or runs
+    runs = [r for r in runs if _charged_costs(r)] or runs
     ordered = sorted(runs, key=lambda r: r.get("n", 0))
     passed = [r for r in ordered if r.get("verdict") == "pass"]
     return (passed or ordered)[-1] if ordered else None
@@ -169,7 +202,7 @@ def _vs_backtest(strategy: str, t: Dict) -> Optional[Dict]:
     wins = m.get("wins")
     if not n or wins is None:
         return None
-    run = _pick_run(state.read_runs(strategy))
+    run = _pick_run(state.read_runs(strategy), t.get("symbol") or "")
     backtest_rate = ((run or {}).get("metrics") or {}).get("win_rate")
     cmp = stats.compare_to_backtest(wins, n, backtest_rate)
     if cmp is None:

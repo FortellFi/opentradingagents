@@ -7,6 +7,8 @@ import math
 import time
 from typing import Dict, List, Optional
 
+from . import pauses
+
 
 def _r(x: float, places: int = 2) -> float:
     """Round to cents, then drop a pointless trailing .0 so a whole-dollar limit reads like one."""
@@ -105,13 +107,45 @@ EXPOSURE_LIMITS = ("max_open_risk_usd", "max_same_side_positions")
 STOP_OVERSHOOT_PCT = 20.0
 
 
+#: The optional entry-pause limits (see dashboard/pauses.py), validated here too. The two
+#: counts are off while null or a whole number 1 or more; the two windows are always a number
+#: of hours above zero (they are ignored while the stops pause is off, never switched off here).
+#: Each is capped so a wild value (e.g. a hand-typed 1e300) cannot overflow ``time.gmtime`` and
+#: break the status page or the check: such a value fails closed like any other bad one.
+PAUSE_COUNT_LIMITS = ("pause_after_stops", "pause_after_loss_candles")
+PAUSE_HOUR_LIMITS = ("pause_stops_window_hours", "pause_stops_hours")
+MAX_PAUSE_COUNT = 1000      # stops before the pause, or candles paused after a loss
+MAX_PAUSE_HOURS = 8760.0    # one year of hours: a window or pause length above this is a mistake
+
+
 def validate_limit(key: str, value):
-    """Check a value for one of ``EXPOSURE_LIMITS`` (or ``stop_overshoot_pct``) before it is
-    written; returns it, cleaned.
+    """Check a value for one of ``EXPOSURE_LIMITS`` (or ``stop_overshoot_pct``, or a pause
+    limit) before it is written; returns it, cleaned.
 
     None switches an exposure limit off. Anything else must be a positive number (a whole number
     of positions for ``max_same_side_positions``). ``stop_overshoot_pct`` is always on: a percent,
-    0 or more, where 0 switches the allowance off. Raises ValueError with a plain sentence."""
+    0 or more, where 0 switches the allowance off. The pause counts are a whole number 1 or more,
+    or null to switch off; the pause windows are a number of hours above zero. Raises ValueError
+    with a plain sentence."""
+    if key in PAUSE_COUNT_LIMITS:
+        if value is None:
+            return None
+        ok = (isinstance(value, (int, float)) and not isinstance(value, bool)
+              and math.isfinite(value) and value > 0 and float(value) == int(value))
+        if not ok:
+            raise ValueError(f"{key} must be a whole number of 1 or more, or null to switch it "
+                             f"off (got {value!r})")
+        if value > MAX_PAUSE_COUNT:
+            raise ValueError(f"{key} must be {MAX_PAUSE_COUNT} or fewer (got {value!r})")
+        return int(value)
+    if key in PAUSE_HOUR_LIMITS:
+        ok = (isinstance(value, (int, float)) and not isinstance(value, bool)
+              and math.isfinite(value) and value > 0)
+        if not ok:
+            raise ValueError(f"{key} must be a number of hours above zero (got {value!r})")
+        if value > MAX_PAUSE_HOURS:
+            raise ValueError(f"{key} must be at most {MAX_PAUSE_HOURS:g} hours (got {value!r})")
+        return float(value)
     if key == "stop_overshoot_pct":
         ok = (isinstance(value, (int, float)) and not isinstance(value, bool)
               and math.isfinite(value) and value >= 0)
@@ -383,6 +417,7 @@ def check(order: Dict, ctx: Dict, cfg: Dict) -> List[str]:
         v.append(f"you reached your max of {lim['max_orders_per_hour']} orders per hour")
     v.extend(_exposure_checks(order, ctx, lim))
     v.extend(_room_checks(order, ctx, lim))
+    v.extend(pauses.check(order, ctx, lim))
     return v
 
 

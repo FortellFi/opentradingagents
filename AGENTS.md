@@ -49,6 +49,25 @@ Read the matching skill before acting:
 - Writing a new strategy: `skills/opentradingagents-new-strategy/SKILL.md`
 - Porting from Pine Script, freqtrade and others: `skills/opentradingagents-port-strategy/SKILL.md`
 
+## Naming your agent
+
+The desk credits each journalled action to whoever ran it. Set a name so your actions are
+credited to your agent, not left unrecorded:
+
+```
+opentradingagents agent --set grokbot   # save the name (survives a fresh shell)
+opentradingagents agent                 # show the name in force and where it comes from
+opentradingagents agent --clear         # remove the saved name
+```
+
+Order of precedence: the `OPENTRADINGAGENTS_AGENT` environment variable, then a confirmed host
+marker (Claude Code sets `CLAUDECODE=1`), then the saved name, then `cli`. Prefer `agent --set`
+over exporting `OPENTRADINGAGENTS_AGENT` when you run each command in a new shell. The name is
+only a label: it grants no rights, and reserved words such as `dashboard` are refused.
+
+One name is saved per computer. If two agents run on one computer, the saved name would credit
+both to it, so set `OPENTRADINGAGENTS_AGENT` for each agent instead; it wins over the saved name.
+
 ## Hard rules when trading
 
 1. Exchanges are connected and trading is switched on **only in the dashboard** by the user.
