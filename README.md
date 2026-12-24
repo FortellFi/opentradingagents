@@ -41,8 +41,8 @@ load at conversation start). Start a new conversation, then say:
 
 > **"I just installed this. What can I do?"**
 
-It asks a few short questions, picks an idea that suits your answers, tests it, and opens a
-dashboard. No account, no keys, no money.
+It starts by asking what you want to do here - in your own words - then picks an idea that
+suits your goal, tests it, and opens a dashboard. No account, no keys, no money.
 
 ## Then just talk to it
 

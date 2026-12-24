@@ -21,9 +21,19 @@ money.
 # Writing a opentradingagents strategy
 
 <HARD-GATE>
-Do NOT write signal.py until you have asked the questions below and the user has answered
-them. This applies however simple the idea sounds. A strategy written from an incomplete
-description backtests fine and loses real money, because the gaps were filled silently.
+Do NOT write signal.py until every rule below is settled. "Settled" means decided on purpose
+and written down, not filled in silently - a strategy written from an incomplete description
+backtests fine and loses real money, because the gaps were filled quietly.
+
+A rule may be settled in one of two ways:
+- **by the user**, who answered it; or
+- **by you**, when the user is a beginner, said "you choose" (or picked "let your agent
+  decide" for the trader type), or arrived with a goal and no rules. Then you propose ALL the
+  missing rules AT ONCE, say plainly that these are your choices, write them into strategy.md,
+  and ask for a single yes before writing code - not one question at a time.
+
+Either way, **a stop is always required** (it sizes the position; the risk gate refuses an
+entry without one), and you never invent the user's money limits or their loss floor.
 </HARD-GATE>
 
 ## 0. Is the idea already written down?
@@ -36,10 +46,13 @@ leaves open (usually the stop), and write `signal.py`.
 
 The questions below are for a new idea that exists only in the user's head.
 
-## 1. Settle the rules first — one question at a time
+## 1. Settle the rules first
 
-Ask about each missing piece below, **one question per message, waiting for the answer**.
-Skip anything the user already said. Prefer a multiple choice over an open question.
+Work through each missing piece below. If the user is answering, ask **one question per
+message, waiting for the answer**, and prefer a multiple choice over an open question. If you
+are settling them (a beginner, a "you choose", or a goal with no rules), do not drip-feed
+questions: decide every missing rule from the goal and profile, then propose them all at once
+(see the end of this section). Skip anything the user already said.
 
 1. **What closes a losing trade?** Every entry needs a `stop` — it sets the position size,
    and an entry without one is refused by the risk gate. A strategy with no stop cannot run.
@@ -54,8 +67,14 @@ Skip anything the user already said. Prefer a multiple choice over an open quest
 6. **When should it NOT trade?** Chop, news, thin volume, the weekend.
 
 Then read the rules back in two or three sentences and get a yes before writing any code.
-If the user does not know an answer, propose a default, **say it is your choice**, and
-write it into strategy.md so nothing invented is invisible.
+
+**When you are settling the rules yourself** (beginner, "you choose", or a goal with no
+rules): choose every missing one from the goal and the profile, then say them back all at
+once in plain words - "here is what I will use, because your goal is X: enter on..., stop
+at..., exit on..., long only, ETH on the 4h." Say plainly **these are your choices**, write
+each into strategy.md under "Decisions made while writing this", and ask for a **single yes**.
+A stop is always one of them. Never choose the user's per-trade risk or their loss floor -
+those are their money limits, not strategy rules.
 
 ## 2. The folder
 
