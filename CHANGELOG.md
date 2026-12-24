@@ -10,6 +10,18 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 
 ## [Unreleased]
 
+### Added
+- Two optional entry pauses, both off until you switch them on, under `limits` in the config
+  (and on the Connections page, Your limits). They refuse only NEW entries; exits, stops,
+  targets, trailing stops, the kill switch and anything already open are never touched, and
+  paper tracking is not affected. **Pause after stops** (per connection): `pause_after_stops`
+  stop-outs within `pause_stops_window_hours` pause new entries for `pause_stops_hours`.
+  **Pause after a loss** (per strategy, market, side and connection): a losing close pauses
+  new entries on that side for `pause_after_loss_candles` candle closes of the strategy's
+  timeframe; the other side stays open and a later winning close clears it. The CLI can switch
+  a pause on or make it stricter; switching one off or loosening it is done in the dashboard.
+  Choosing a pause does not count as choosing your money limits. Not modelled in backtests.
+
 ### Changed
 - Backtests, the strategy card and paper charge the costs of the venue you trade on, not of the
   source the prices come from. Pick the venue once: the one a strategy is set to trade on, else

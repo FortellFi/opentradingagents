@@ -17,7 +17,7 @@ import threading
 import time
 from typing import Callable, Dict, List, Optional, Tuple
 
-from . import adapters, exits, markets, risk, secrets, signals, state
+from . import adapters, exits, markets, pauses, risk, secrets, signals, state
 
 CONNECTIONS, POSITIONS, APPROVALS, JOURNAL = "connections.json", "positions.json", "approvals.json", "trades.jsonl"
 CHECKS = "checks.json"   # per connection: when its positions were last read at the venue, and how it went
@@ -517,6 +517,8 @@ class Trader:
         # the floors are per account, so the room check counts this connection's stops only
         mine = risk.exposure([p for p in held if p.get("connection") == connection])
         return {"kill": self.kill_on(), "open_positions": len(held), **risk.exposure(held),
+                # the journal, now and connection the entry pauses are worked out from (risk.check)
+                "connection": connection, "now": time.time(), "journal_rows": rows, "journal_torn": torn,
                 "account_open_risk_usd": mine["open_risk_usd"],
                 "account_open_risk_unmeasured": mine["open_risk_unmeasured"],
                 "account_loss": acct.get("account_loss"), "venue_loss_room": acct.get("venue_loss_room"),
@@ -739,6 +741,8 @@ class Trader:
         qty = ad.round_qty(sig["symbol"], qty)
         mkt = markets.resolve(sig["symbol"], ad, conn.get("exchange") or conn.get("kind"))
         return {"symbol": sig["symbol"], "side": signals.side(sig), "qty": qty, "price": price, "stop": stop,
+                # the entry pauses (risk.check) read these to find this strategy's own losing closes
+                "strategy": sig["strategy"], "timeframe": sig.get("timeframe"),
                 "market": mkt.as_dict(), "wanted_qty": wanted,
                 "target": sig["target"], "risk_usd": round(dist * qty, 2), "balance": bal, "free_margin": free,
                 "leverage": conn["leverage"], "margin_mode": conn["margin_mode"]}
@@ -1058,6 +1062,8 @@ class Trader:
                 pnl = round(float(venue_pnl), 4)
             ev = _journal("closed", connection=pos["connection"], strategy=pos["strategy"], symbol=pos["symbol"],
                           side=pos["side"], qty=pos["qty"], entry=pos["entry"], exit=exit_px, pnl=pnl, fee=fee,
+                          # the timeframe the loss pause counts its candles in, so the status screen reads it back
+                          timeframe=pos.get("timeframe"),
                           reason=why, estimated=estimated, order_id=(res or {}).get("order_id"), **why_fields)
             self.publish("trade", ev)
             return ev
@@ -1477,9 +1483,17 @@ class Trader:
                          **risk.loss_room(ctx, lim, over)}
         return out
 
+    def _pauses_snapshot(self) -> Dict:
+        """The entry pauses running right now, through ``pauses.snapshot`` (the same functions the
+        check uses, and the same the CLI's ``limits --set`` uses), so the screen, the CLI and the
+        gate cannot disagree."""
+        rows, torn = _journal_rows()
+        return pauses.snapshot(list(self.connections()), rows, torn, self.cfg["limits"], time.time())
+
     def summary(self) -> Dict:
         self._refresh_config()  # the snapshot shows the limits on disk now, not those loaded at startup
         return {"kill_switch": self.kill_on(), "keys_stored_in": secrets.backend(),
+                "pauses": self._pauses_snapshot(),
                 "connections": [{"name": n, **{k: v for k, v in c.items()}} for n, c in self.connections().items()],
                 "positions": list(self.positions().values()), "approvals": self.approvals(),
                 "checks": self.checks(), "today": self.today(),

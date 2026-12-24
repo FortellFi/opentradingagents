@@ -498,6 +498,33 @@ select.in{width:auto;max-width:280px;font-size:12.5px}
 .pl-k{font-size:9px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--text-3)}
 .pl-v{font-size:14px;color:var(--text);font-variant-numeric:tabular-nums}
 .pl-v.down{color:var(--down)}
+/* the optional entry-pause control (Connections > Your limits) */
+.prun{margin:0 18px 10px;padding:9px 12px;border:1px solid var(--line);border-radius:9px;background:var(--surface-2)}
+.prun-row{display:flex;flex-direction:column;gap:1px;margin:4px 0}
+.prun-main{font-size:12.5px;color:var(--text-2)}
+.prun-sub{font-size:11px;color:var(--text-3)}
+.prows{display:flex;flex-direction:column;gap:10px;padding:2px 18px 18px}
+.prow{border:1px solid var(--line);border-radius:11px;padding:12px 13px;background:var(--surface-2)}
+.prow.off{opacity:.82}
+.prow-head{display:flex;align-items:center;gap:10px}
+.prow-t{font-size:13px;font-weight:600;color:var(--text);flex:1;display:inline-flex;align-items:center}
+.prow-body{margin-top:9px}
+.pf-line{font-size:12.5px;color:var(--text-2);line-height:2.5}
+.pf-off{font-size:12px;color:var(--text-3)}
+.pf-num{width:52px;height:28px;padding:0 6px;margin:3px 4px;border:1px solid var(--line-strong,var(--line));border-radius:7px;
+  background:var(--bg,var(--surface));color:var(--text);font-size:13px;font-variant-numeric:tabular-nums;text-align:center}
+.pf-num:focus{outline:2px solid var(--accent);outline-offset:1px}
+.pf-saverow{display:inline-flex;align-items:center;gap:10px}
+.pf-unsaved{font-size:11.5px;color:var(--text-3)}
+.pf-save{height:28px;padding:0 12px}
+.pf-save:disabled{opacity:.5}
+.pf-err{font-size:12px;color:var(--down);margin:8px 0 0}
+.pswitch{flex:none;width:36px;height:20px;border-radius:999px;border:1px solid var(--line-strong,var(--line));background:var(--surface-3);
+  padding:0;position:relative;cursor:pointer;transition:background .12s}
+.pswitch[aria-checked=true]{background:var(--accent);border-color:var(--accent)}
+.pswitch .psw-dot{position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#fff;transition:left .12s;box-shadow:0 1px 2px rgba(0,0,0,.3)}
+.pswitch[aria-checked=true] .psw-dot{left:18px}
+.pswitch:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .bgkids .brow.acct .bk-ov .acts{align-self:flex-end;flex:none}
 .badd{padding:7px 2px 9px 10px}
 .badd .dbtn.ghost{height:30px;padding:0 11px;border-style:dashed;border-color:var(--line-2);background:transparent;color:var(--text-2);font-size:12.5px;font-weight:500}
