@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import List, Optional
 
 from . import (__version__, backtest, costs as costs_mod, dashboard, data, deployments, exits, floor_odds,
-               library, markets, nearby, newsgate, paper, pauses, pooled, random_entry, review, risk, share, spec, state,
+               fewtrades, library, markets, nearby, newsgate, paper, pauses, pooled, random_entry, review, risk, share, spec, state,
                trader, universes, variants)
 
 
@@ -308,8 +308,18 @@ def _backtest_pooled(args, s: spec.Strategy, cfg: dict, source: str) -> None:
 
         def nearby_fn(res):
             return nearby.check(res["params"], res["all"], _run_nearby, cfg["rules"])
+    why_few_fn = None
+    if getattr(args, "why_few", False):
+        def why_few_fn(res):
+            block = fewtrades.analyze_pooled(
+                s, candles, res.get("trades") or [],
+                skipped_entries_total=res.get("skipped_entries") or 0,
+                params=_params(args.param),
+                slippage_bps=res["costs"].get("slippage_bps", 0.0))
+            block["available"] = True
+            return block
     _finish_backtest(args, s, res, cfg, source, trials_source, variance_source,
-                     nearby_fn=nearby_fn, extra_says=pooled_says,
+                     nearby_fn=nearby_fn, why_few_fn=why_few_fn, extra_says=pooled_says,
                      record_extra={"pooled": {
                          "sizing": "equal_capital", "universe": res["pooled"]["universe"],
                          "skipped": res["pooled"]["skipped"], "per_symbol": res["per_symbol"],
@@ -394,12 +404,37 @@ def cmd_backtest(args) -> None:
 
         def nearby_fn(res):
             return nearby.check(res["params"], res["all"], _run_nearby, cfg["rules"])
+    why_few_fn = None
+    if getattr(args, "why_few", False):
+        if s.is_universe:
+            def why_few_fn(res):
+                return {"available": False,
+                        "says": "The why-few-trades funnel is for a single-market rule. This "
+                                "strategy ranks markets against each other, so there is no per-bar "
+                                "entry signal to count. Backtest one of its markets on its own with "
+                                "--symbol to use it."}
+        else:
+            # Count only the main part under --holdout: never the held-back tail. res["trades"]
+            # already belongs to that main part, so the candle slice must match it.
+            wf_candles = candles
+            if args.holdout:
+                n = len(candles)
+                wf_candles = candles[: n - int(n * (args.holdout / 100.0))]
+
+            def why_few_fn(res):
+                block = fewtrades.analyze(
+                    s, wf_candles, res.get("trades") or [], res.get("skipped_entries") or 0,
+                    params=_params(args.param),
+                    slippage_bps=res["costs"].get("slippage_bps", 0.0))
+                block["available"] = True
+                return block
     _finish_backtest(args, s, res, cfg, source, trials_source, variance_source,
-                     random_entry_fn=random_entry_fn, nearby_fn=nearby_fn)
+                     random_entry_fn=random_entry_fn, nearby_fn=nearby_fn, why_few_fn=why_few_fn)
 
 
 def _finish_backtest(args, s, res, cfg, source, trials_source, variance_source,
-                     random_entry_fn=None, nearby_fn=None, extra_says=(), record_extra=None) -> None:
+                     random_entry_fn=None, nearby_fn=None, why_few_fn=None,
+                     extra_says=(), record_extra=None) -> None:
     """Verdict, sentences, the run record and the printout: the same for every kind of run."""
     if res.get("deflated"):
         res["deflated"]["trials_source"] = trials_source
@@ -414,6 +449,10 @@ def _finish_backtest(args, s, res, cfg, source, trials_source, variance_source,
     # (a neighbour is never chosen, only measured for robustness).
     if nearby_fn is not None:
         res["nearby"] = nearby_fn(res)
+    # Report-only: the why-few funnel never touches the verdict, the pass rules or the tries
+    # counted, and runs no recorded extra backtest.
+    if why_few_fn is not None:
+        res["why_few"] = why_few_fn(res)
     res["says"].append(res["costs"]["says"])
     if res["costs"]["assumed"]:
         res.setdefault("warnings", []).append(res["costs"]["says"])
@@ -450,6 +489,8 @@ def _finish_backtest(args, s, res, cfg, source, trials_source, variance_source,
             changed_from_previous=list(args.changed or []),
             # only when --nearby ran, so a run saved without it is byte-for-byte as before
             **({"nearby": res["nearby"]} if res.get("nearby") else {}),
+            # likewise for --why-few
+            **({"why_few": res["why_few"]} if res.get("why_few") else {}),
             **(record_extra or {}),
         )
         res["run"] = run["n"]
@@ -476,6 +517,17 @@ def _finish_backtest(args, s, res, cfg, source, trials_source, variance_source,
     # run was recorded without it. The full result still rides under res["nearby"] for the page.
     if res.get("nearby", {}).get("says"):
         res["says"].append(res["nearby"]["says"])
+    # The why-few funnel's sentence is for THIS printout only, not the saved run's says (same
+    # reasoning as the nearby sentence above). When the funnel was NOT asked for but the run
+    # missed the trade-count rule on a single market, name the flag in one sentence instead of
+    # building the funnel by default: measured, it makes the backtest clearly slower, so it
+    # is opt-in. A rank-strategy run has no such funnel, so it is never pointed at the flag.
+    if res.get("why_few", {}).get("says"):
+        res["says"].append(res["why_few"]["says"])
+    elif (not res.get("why_few") and "trades_min" in (res.get("missed") or [])
+          and not s.is_universe):
+        res["says"].append(f"To see where the candles went instead of guessing at a filter, run "
+                            f"this backtest again with --why-few.")
     # How many distinct variants (params + code version + market/timeframe) have been tried,
     # and -- on a pass that was the best of many -- a plain caution that it is weaker evidence.
     # Computed even with --no-record, from the history plus this run, so the warning still
@@ -1006,6 +1058,12 @@ def build_parser() -> argparse.ArgumentParser:
                          "one at a time and report how many neighbours still make money at half the "
                          "steadiness or better. Report-only robustness check, not an optimiser; it "
                          "never names a best setting and never changes the verdict")
+    sp.add_argument("--why-few", action="store_true",
+                    help="also show a report-only funnel of where the candles went: how many were "
+                         "warm-up or the final bar, spent in a trade, flat and held, and of the entry "
+                         "signals that came, how many became a trade or were refused and why. It never "
+                         "changes the verdict and records no extra run; off by default because it makes "
+                         "the backtest slower")
     sp.add_argument("--trail", metavar="ACTIVATION_R:DISTANCE_R",
                     help="trail the stop DISTANCE_R stop-distances behind the best close once the trade is "
                          "ACTIVATION_R in profit, e.g. 1.0:0.5; 'off' switches the strategy's own trail off")
