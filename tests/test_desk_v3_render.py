@@ -1412,3 +1412,48 @@ def test_card_says_passed_earlier_when_the_latest_run_failed(tmp_path):
     assert "Passed earlier" in html                       # the card pill, not a clean Passed
     assert 'rpill yes">Passed<' not in html               # no clean "Passed" pill on the card
     assert "Latest run failed" in html and "20k bars" in html
+
+# ── an entry whose fill is unknown (tracked, then confirmed or dropped) ────
+
+def test_a_provisional_position_is_tagged_fill_unknown_wherever_it_is_listed(page, d, tmp_path):
+    """A position booked while its entry order's outcome was unknown carries a short "fill unknown"
+    tag on the Overview's open positions, the Positions page and the live detail, so its entry and
+    size never read as confirmed. A confirmed position has no such tag."""
+    p = copy.deepcopy(page)
+    held = [x for x in p["trading"]["positions"] if x["strategy"] == "ma-envelope-reversion"][0]
+    held["provisional"] = {"since": NOW - 60, "reason": "the venue's answer did not say"}
+    out = render(p, d, tmp_path)
+    tag = '<span class="pp-side u" title="Not yet seen at the venue. Entry and size are as asked.">fill unknown</span>'
+    # the Positions page has a desktop table and phone cards: the tag is in both. The live detail's
+    # table stacks into cards on a phone itself, so its one tag serves both widths.
+    assert out["posopen"].count(tag) == 2
+    cards = out["posopen"][out["posopen"].index('class="pos-mcards"'):]
+    assert cards.count(tag) == 1
+    for view in ("live", "livedetail"):
+        assert out[view].count(tag) == 1, view
+    plain = render(page, d, tmp_path)
+    assert all("fill unknown</span>" not in plain[v] for v in ("live", "posopen", "livedetail"))
+
+
+def test_unknown_fill_events_read_plainly_in_activity(page, d, tmp_path):
+    """open_unknown is a Risk event that says it is tracked and not sent again, with the size
+    asked and the price it was sized at (never called its entry); open_confirmed is a fill with
+    the real entry, and says when no stop was found; open_not_filled says nothing was booked."""
+    p = copy.deepcopy(page)
+    p["trading"]["journal"] += [
+        {"at": NOW - 25, "event": "open_unknown", "connection": "fortell-eval", "strategy": "donchian-breakout",
+         "symbol": "SOLUSDT", "side": "long", "qty": 0.5, "entry": 140.0, "stop": 136.0, "target": 150.0,
+         "order_id": "unknown:sig-1"},
+        {"at": NOW - 15, "event": "open_confirmed", "connection": "fortell-eval", "strategy": "donchian-breakout",
+         "symbol": "SOLUSDT", "side": "long", "qty": 0.49, "entry": 140.2, "stop_seen": False},
+        {"at": NOW - 5, "event": "open_not_filled", "connection": "fortell-eval", "strategy": "range-rotation-fade",
+         "symbol": "VVVUSDT", "side": "short", "reason": "not at the venue on two reads"},
+    ]
+    out = render(p, d, tmp_path)
+    act = out["activity"]
+    assert 'SOL long <span class="ev-k k-risk">fill unknown</span> · tracked as open, not sent again' in act
+    assert ">Asked size<" in act and ">Sized at<" in act and "140" in act
+    assert 'SOL long <span class="ev-k k-fill">fill confirmed</span> · 0.49 @ 140.2' in act
+    assert "no stop found at the venue" in act
+    assert '<span class="ev-k k-skip">did not fill</span> · nothing booked' in act
+    assert "fill unknown" in out["live"]                          # the Overview's activity card too

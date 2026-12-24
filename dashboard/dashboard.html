@@ -1425,6 +1425,7 @@ body.cx-open{overflow:hidden}
 .pm-table .pp-side{font-size:9px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;padding:1px 5px;border-radius:4px}
 .pm-table .pp-side.l{color:var(--up);background:var(--up-bg)}
 .pm-table .pp-side.s{color:var(--down);background:var(--down-bg)}
+.d3-pospanel .pp-side.u,.pm-table .pp-side.u{color:var(--warn);background:var(--warn-bg);margin-left:4px;text-transform:none;letter-spacing:0;cursor:help}
 /* phones: the wide positions table stacks into one card per row (label + value), so no table is ever
    wider than the screen and nothing scrolls sideways */
 @media (max-width:760px){
@@ -1488,6 +1489,7 @@ body.cx-open{overflow:hidden}
 /* the compact 3-line card per row, shown on phones in place of the wide table */
 .pos-card{padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--surface);margin-bottom:10px}
 .pos-card .pc-l1{display:flex;align-items:center;gap:8px;font-weight:600;font-size:14px}
+.pos-card .pp-side.u{color:var(--warn);background:var(--warn-bg);font-size:11px;font-weight:600;padding:1px 6px;border-radius:4px;cursor:help}
 .pos-card .pc-l1 .pc-strat{font-weight:500;color:var(--text-2);font-size:13px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pos-card .pc-l2{font-family:var(--num);font-size:13px;margin-top:5px;color:var(--text)}
 .pos-card .pc-l3{font-size:12px;color:var(--text-3);margin-top:5px}
