@@ -316,6 +316,20 @@ stop and target, counted against the limits and covered by exits and the kill sw
 the venue shows it (`open_confirmed`, with the real entry and size) or two reads in a row show
 it is not there (`open_not_filled`, nothing booked).
 
+**Liquidation before the stop.** With leverage the stop can sit beyond the liquidation price,
+and then the venue closes the position first. Every entry (signal, approval and missed-fill
+retry) is checked at the price then: it is **refused** when the exchange would liquidate it
+before its stop, or less than `execution.liquidation_buffer_pct` (default 20% of the stop
+distance) past it, and the refusal names the highest leverage at which that stop still works.
+Cross margin, or isolated margin on a venue that gives no maintenance margin, often cannot be
+told: then the entry is not refused, and the order and position say **not checked** and why.
+Never tell the user such an entry is safe. To check numbers before an entry, run
+`opentradingagents liquidation --side long --entry 100 --stop 95 --leverage 10` (or
+`--connection <name>` for its saved leverage); it makes no venue call and prints JSON with a
+plain `says`. After a fill, the venue's own liquidation figure is compared with the stop once;
+if it comes first, the journal shows **Liquidation before the stop
+(`liquidation_before_stop`)**. Nothing is closed for the user: tell them, and let them decide.
+
 A **close** is never given up. If the venue refuses one (a server fault, a rate limit, a
 refusal on price), the position is marked as waiting to close and its stop-loss stays at the
 exchange. The close is tried again about every 15 s, then 30 s, then 60 s: six tries in about
