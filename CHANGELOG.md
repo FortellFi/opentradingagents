@@ -21,6 +21,23 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   trading modes, permissions or any hard rule. Text is plain only: anything key-shaped, or with
   invisible or direction-changing characters, is refused. The dashboard's Agents page gets a
   compact Lessons card to add, edit and remove them, and add/edit/remove are journalled.
+- `backtest --nearby`: a report-only robustness check for your settings. It nudges each numeric
+  parameter one at a time by about -20%, -10%, +10% and +20% (an integer setting moves by at
+  least one, and two steps that land on the same whole number merge, so each row shows the real
+  change next to the value it tried), re-runs the same backtest (same candles, costs, exits and
+  funding; only that one parameter changes), and reports how many of those nearby settings still
+  make money with at least half the base steadiness. It labels the result steady, mixed or
+  fragile: steady needs both 80% or more holding overall AND no single setting that broke on
+  half or more of its own steps, so one setting that falls apart makes the whole thing mixed and
+  is named plainly. A step whose numbers come back exactly equal to the base run changed nothing,
+  so it is marked "no effect" and kept out of the counts rather than padding the score. It names
+  the weakest setting when something fails, and adds one plain sentence to the result. It is a
+  check, not an optimiser: it never names or ranks a best
+  setting, never changes the pass or fail verdict, and its neighbour runs are not recorded as
+  runs or counted as tried variants. Works on single-market, ranking and pooled runs; with
+  `--holdout` the neighbours never see the held-back tail. The backtest detail page shows it as
+  a "Do nearby settings work too?" card in "Is the edge real?". Runs saved before this existed
+  are unaffected, and without the flag the output is byte-for-byte as before.
 - Two optional entry pauses, both off until you switch them on, under `limits` in the config
   (and on the Connections page, Your limits). They refuse only NEW entries; exits, stops,
   targets, trailing stops, the kill switch and anything already open are never touched, and
@@ -33,6 +50,14 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   Choosing a pause does not count as choosing your money limits. Not modelled in backtests.
 
 ### Changed
+- A strategy card now says which saved run its numbers come from and whether that run charged
+  costs. One quiet line under the figures reads, for example, "Try 1 of 2 · best with costs ·
+  costs 4.5 + 3 bps", or "Latest try · no costs charged" in amber, or "costs not recorded" for an
+  older run. When several runs exist, a run that charged real costs is now picked over one that
+  charged none or did not record them, so a no-cost best case never becomes the headline while a
+  costed run exists. A no-cost run is used only when nothing else exists. The number, the
+  sparkline, the verdict and the line always name the same run, and the paper page is compared
+  against the costed backtest. Pass rules and saved results are unchanged.
 - The paper detail page now reads as the twin of the backtest detail page: one header banner with
   the single answer to "how is it doing?" (ready, not ready yet with the plain reason, drifting,
   behind the backtest, or too early), its own glyph for each state, and the single Go live button
@@ -56,6 +81,8 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   runs free. Results already saved are not changed.
 
 ### Fixed
+- Sharing a backtest report no longer crashes. The "Is the edge real?" block of the report was
+  built and then not returned, so any run saved with those checks could not be shared.
 - A position whose stop was refused and whose emergency close failed too is no longer lost.
   Some adapters said it was closed, and the app journalled a plain failure with no record, so
   nothing tried the close again and the kill switch could not see it. It is now kept as open

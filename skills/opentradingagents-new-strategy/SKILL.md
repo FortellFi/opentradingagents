@@ -182,6 +182,7 @@ def generate(candles, params, position):
 opentradingagents validate my-strategy                                   # does generate() run at all
 opentradingagents backtest my-strategy --symbol BTCUSDT --trades         # does it do what you meant
 opentradingagents backtest my-strategy --symbol BTCUSDT --venue binance  # at that venue's costs
+opentradingagents backtest my-strategy --symbol BTCUSDT --nearby          # do nearby settings work too
 ```
 
 Costs are on by default and follow the venue the user trades on, not the price source. Name it
@@ -201,12 +202,20 @@ Read the result and check each of these. Every one is a real bug that passes `va
 | `exit_reason` is mostly `time_limit` | the time limit is shorter than the idea needs; the trades never get the chance to reach the target |
 | `exit_reason` is almost never `stop` | the stop is so wide it never binds; the size is then wrong too |
 | out-of-sample much worse than `all` | the parameters fit the past, not the market |
-| the result changes a lot with `--param x=<nearby value>` | fragile; a real edge survives small changes |
+| the result changes a lot at a nearby setting (run `backtest --nearby`) | fragile; a real edge survives small changes |
 | `deflated_sharpe` low after many ideas | the Sharpe is probably the luckiest of the many you tried, not a real edge |
 
 Then report honestly, **quoting the numbers you just ran, including out-of-sample and with
 costs on**. Do not tune parameters until the rules are right: a strategy that only works at
-one exact setting does not work.
+one exact setting does not work. To check that in one step, run `backtest --nearby`: it nudges
+each numeric parameter a little (about -20% to +20%, at least one step for an integer) one at a
+time, re-runs the same backtest, and reports how many nearby settings still hold up (steady,
+mixed or fragile), showing the real change it tried next to each value. Steady means both 80% or
+more held overall AND no single setting broke on half or more of its own steps, so one setting
+that falls apart makes it mixed and the sentence names that setting; a step that comes back
+exactly equal to the base run is marked "no effect" and left out of the counts. It is a
+robustness check, not an optimiser; it never picks a best setting and never changes the verdict.
+Quote the plain sentence it adds to `says`.
 
 **Report the deflated figure, and never hide how many ideas you tried.** Every backtest now
 prints `deflated_sharpe` (0 to 1) and `trials`: the chance the edge is real once you account
