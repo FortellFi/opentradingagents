@@ -27,7 +27,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from . import (backtest, costs, data, deployments, desk_stats, effective_bets as effbets, exits,
+from . import (alerts, backtest, costs, data, deployments, desk_stats, effective_bets as effbets, exits,
                floor_odds, library, live_accounts, newsgate, paper, review, risk, signals, spec, state,
                strategy_page, trader, variants)
 from .providers import hyperliquid
@@ -840,6 +840,10 @@ class Live:
         summ["effective_bets"] = self._bets   # warmed by reconcile_loop; never fetched here
         # Read-only, non-blocking: whatever the background thread last computed, or None.
         summ["floor_odds"] = self._floor_odds
+        try:   # masked forms only: an alert's address or token never leaves alerts.py
+            summ["alerts"] = alerts.status()
+        except Exception:  # noqa: BLE001 - a status card is never worth breaking the snapshot
+            summ["alerts"] = None
         # The agent's own actions (builds, backtests, deployments) are written to the STATE journal, not
         # the trade journal -- the trade journal must stay trades only, because the risk gate counts
         # today's closes and this hour's opens from its last rows. Merge those agent actions in here,
@@ -906,6 +910,8 @@ class Live:
                 else:
                     self.live_positions = []
                     self._bets = None
+                # a round that really finished: the still-alive ping goes only while these come
+                alerts.beat("reconcile")
             except Exception:  # noqa: BLE001
                 traceback.print_exc()
             time.sleep(15)
@@ -1048,6 +1054,7 @@ class Live:
                 with self.lock:
                     if pair in self._poll:
                         self._poll[pair] = st
+            alerts.beat("poll")   # this round's reads finished (none hung)
             time.sleep(2)
 
     def _pair_has_open(self, source: str, symbol: str, tf: str) -> bool:
@@ -1215,6 +1222,7 @@ class Live:
         threading.Thread(target=self.accounts_loop, daemon=True).start()
         threading.Thread(target=self.floor_odds_loop, daemon=True).start()
         threading.Thread(target=self.review_loop, daemon=True).start()
+        alerts.start_if_needed()   # away alerts: no thread at all unless the user set one up
 
 
 # ----------------------------------------------------------------- HTTP
@@ -1371,6 +1379,8 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json(404, {"error": str(e)})
             except Exception as e:  # noqa: BLE001
                 self._json(400, {"error": str(e)})
+        elif u.path == "/api/alerts":
+            self._json(200, alerts.status())
         elif u.path == "/api/news-checks":
             # what was held back, and what it would have done since. Reads prices, so on request only
             try:
@@ -1489,6 +1499,32 @@ class _Handler(BaseHTTPRequestHandler):
                 self.live.publish("state", self.live.snapshot())
                 return self._json(200, {"answer": res, "started": started,
                                         "status": newsgate.status(s.news_check, s.name, symbol, step)})
+            elif u.path.startswith("/api/alerts/"):
+                # Away alerts are set up on the page only: an address or a bot token is a secret,
+                # and a command-line argument would put it in front of an agent and in shell history.
+                # Same guard as the news answer: a browser sends one of these headers, a script does not.
+                if not (self.headers.get("Origin") or self.headers.get("Sec-Fetch-Site")):
+                    return self._json(403, {"error": "away alerts are set up on the dashboard page only"})
+                hide = [str(body.get(k)) for k in ("url", "token", "chat_id") if body.get(k)]
+                act = u.path[len("/api/alerts/"):]
+                if act == "add":
+                    res = alerts.add_channel(body, tags=deployments.DASHBOARD)
+                elif act == "remove":
+                    res = alerts.remove_channel(str(body.get("name") or ""), tags=deployments.DASHBOARD)
+                elif act == "set":
+                    res = alerts.set_channel(str(body.get("name") or ""), on=body.get("on"),
+                                             levels=body.get("levels"), amounts=body.get("amounts"),
+                                             tags=deployments.DASHBOARD)
+                elif act == "test":
+                    res = {**alerts.send_test(str(body.get("name") or "") or None), **alerts.status()}
+                elif act == "daily":
+                    res = alerts.set_daily(str(body.get("at") or ""))
+                elif act == "ping":
+                    res = (alerts.remove_ping(deployments.DASHBOARD) if body.get("remove")
+                           else alerts.set_ping(body, deployments.DASHBOARD))
+                else:
+                    return self._json(404, {"error": "not found"})
+                return self._json(200, res)
             elif u.path == "/api/stop":
                 res = deployments.stop_live(body["strategy"], body["symbol"], body.get("venue"),
                                             tags=deployments.DASHBOARD)

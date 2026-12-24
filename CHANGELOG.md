@@ -11,6 +11,12 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 ## [Unreleased]
 
 ### Added
+- Away alerts, optional and off by default: a message on your phone through Slack, Discord, Telegram,
+  ntfy or any webhook when something needs you. Per channel you choose urgent problems, decisions
+  waiting, trades and a daily summary. A still-alive ping lets an outside monitor warn you when the
+  computer sleeps or the engine hangs. You add a channel on the Connections page only; its address is
+  kept like an API key and shown masked. Messages hold no keys, account numbers or links, and no money
+  amounts unless you switch them on. `alerts` shows the status; no command takes an address.
 - `backtest --nearby`: a report-only robustness check for your settings. It nudges each numeric
   parameter one at a time by about -20%, -10%, +10% and +20% (an integer setting moves by at
   least one, and two steps that land on the same whole number merge, so each row shows the real

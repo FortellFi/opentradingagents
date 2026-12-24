@@ -8,6 +8,7 @@ function whySpan(parts){
   return raw ? `<span class="jar" data-tip="${esc(raw)}">${esc(friendlyError(raw))}</span>` : "";
 }
 import {alertOnce} from "./alerts.js";
+import {paintAway} from "./away.js";
 import {deactivate, getJSON, post} from "./app.js";
 import {L} from "./library.js";
 import {connect, loadState} from "./live.js";
@@ -1040,6 +1041,7 @@ export function connectionsHTML(cs, tr){
     ${T.formMsg && T.formMsg.ok ? `<div class="guard" role="status" style="border-color:var(--up)"><div><b>${esc(T.formMsg.text)}</b> Next: set a strategy's trading mode under Trading.</div></div>` : ""}
     ${n ? card("Connected accounts", connectedGroups, `<span class="dnote">${n} connected</span>`) : `<div class="guard" role="note"><div><b>Nothing connected yet, so nothing can trade.</b> Add a venue below to trade on real or demo money, or keep testing on paper.</div></div>`}
     ${n ? card("Your limits", pageLimitsHTML(tr) + pausesHTML(tr), `<span class="dnote">apply to every account</span>`) : ""}
+    <div id="tr-away"></div>
     ${addPicker}
     ${card("What your agent can and cannot do", `<div class="dbody">${canDoHTML()}</div>`)}
   </div>`;
@@ -1055,6 +1057,7 @@ export function paintConnections(){
   setHTML($("#tr-conn"), connectionsHTML(cs, tr));
   if (pf){ const n2 = document.querySelector(`#tr-conn [data-pf="${CSS.escape(pf)}"]`); if (n2){ n2.focus(); try { if (caret != null) n2.setSelectionRange(caret, caret); } catch (e){ /* ignore */ } } }
   paintConnectModal();
+  paintAway();   // the away alerts card fills its slot; it keeps its own state between polls
 }
 export function paintConnectModal(){
   const el = $("#cxmodal"); if (!el) return;

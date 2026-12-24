@@ -498,6 +498,29 @@ select.in{width:auto;max-width:280px;font-size:12.5px}
 .pl-k{font-size:9px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--text-3)}
 .pl-v{font-size:14px;color:var(--text);font-variant-numeric:tabular-nums}
 .pl-v.down{color:var(--down)}
+/* away alerts (Connections > Away alerts): reuses .prow, .pl-kv, .seg and the connect dialog */
+.aw-row .prow-head{flex-wrap:wrap}
+.aw-t{gap:8px;min-width:0}
+.aw-t b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.aw-kvs{padding:0 0 10px;gap:8px 26px}
+.aw-kvs .pl-v{font-size:12.5px;overflow-wrap:anywhere}
+.aw-lv{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap;margin-bottom:10px}
+.aw-lv .seg button{height:26px;padding:0 10px;font-size:12px}
+.aw-flag{font-size:11.5px;color:var(--text-3)}
+.aw-row .msg{display:block;margin-top:8px;font-size:12px}
+.aw-daily{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12.5px;color:var(--text-2);padding:2px 2px 0}
+.aw-daily .aw-time{width:120px;text-align:left}
+.aw-empty{display:flex;flex-direction:column;gap:6px;padding:14px 18px 6px}
+.aw-err{padding:0 18px 14px}
+.aw-lvh{color:var(--text-3);font-size:11.5px;font-weight:400}
+.aw-svc{flex-wrap:wrap}
+#away-card .dhead{flex-wrap:wrap;align-items:center}
+#away-card .dhead h2{white-space:nowrap;margin:0;padding:0}
+.aw-lv .seg{flex-wrap:wrap;background:var(--bg-sub)}
+.aw-lv .seg button[aria-pressed=true]{background:var(--accent-bg);color:var(--accent);box-shadow:none}
+.aw-row .vc-acts .dbtn{height:30px;padding:0 12px;font-size:12.5px}
+#awmodal .cxwrap{z-index:70}
+@media(max-width:480px){#away-card .dhead{flex-wrap:nowrap}#away-card .dhead .dnote{display:none}}
 /* the optional entry-pause control (Connections > Your limits) */
 .prun{margin:0 18px 10px;padding:9px 12px;border:1px solid var(--line);border-radius:9px;background:var(--surface-2)}
 .prun-row{display:flex;flex-direction:column;gap:1px;margin:4px 0}
@@ -2875,6 +2898,7 @@ a.wline:hover .mxgo,a.wline:focus-visible .mxgo{opacity:1;transform:none}
   </div></section>
 </main>
 <div id="cxmodal"></div>
+<div id="awmodal"></div>
 <div id="setupmodal"></div>
     <footer class="foot">Backtests are hypothetical; each one says whether it charged fees and
       slippage. Past results do not predict future ones. Nothing here is financial advice.</footer>
