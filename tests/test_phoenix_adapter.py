@@ -513,6 +513,17 @@ def test_a_slow_account_view_is_waited_for_not_called_no_fill(ad, venue):
     assert r["qty"] == pytest.approx(0.5)
 
 
+def test_a_landed_entry_the_account_never_shows_is_unknown_never_a_nofill(ad, venue):
+    """It executed on chain; an account view that has not caught up is not "nothing filled",
+    which the engine would retry with a second order."""
+    from dashboard.adapters import UnknownOrderError
+    venue.lag = 10_000
+    with pytest.raises(UnknownOrderError) as e:
+        ad.open("SOL", "long", 0.5, 95.0, None, 1, "isolated")
+    assert not isinstance(e.value, NoFillError) and e.value.order_id
+    assert paths(venue).count("/v1/ix/place-isolated-market-order") == 1
+
+
 def test_an_existing_position_is_never_added_to(ad, venue):
     ad.open("SOL", "long", 0.5, 95.0, None, 1, "isolated")
     with pytest.raises(AdapterError, match="already a Phoenix position"):

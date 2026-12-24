@@ -71,7 +71,10 @@ class AdapterError(RuntimeError):
 
 
 class NoFillError(AdapterError):
-    """Nothing filled within the allowed slippage: no position was opened."""
+    """The venue said plainly that nothing filled: no position was opened. The engine retries
+    it with a new order, so never raise it on a guess: an account read that shows nothing yet,
+    or a send whose reply was lost, is not the venue saying nothing filled. Raise
+    ``UnknownOrderError`` for those."""
 
 
 class ProtectionError(AdapterError):
@@ -91,8 +94,15 @@ class ProtectionError(AdapterError):
 #: somewhere else (by hand, or by another agent on the same account).
 CLOSE_REASONS = ("stop_loss", "take_profit", "trailing_stop", "app", "system", "elsewhere")
 class UnknownOrderError(AdapterError):
-    """An order was sent, its reply was lost, and the venue could not be asked whether it took
-    it. It may be live (an entry: with no stop). Never retried: check the venue."""
+    """An order was sent and whether it was carried out is unknown: its reply was lost and the
+    venue could not be asked, or the account read afterwards did not show the position yet. It
+    may be live (an entry: perhaps with no stop). Never retried. For an entry the engine books
+    a provisional position that reconcile, exits and the kill switch cover until the venue
+    settles it. ``order_id`` is the client order ID it was sent with, when there is one."""
+
+    def __init__(self, message: str = "", order_id: Optional[str] = None):
+        super().__init__(message)
+        self.order_id = order_id
 
 
 class BaseAdapter:

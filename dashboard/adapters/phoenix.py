@@ -46,7 +46,7 @@ from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 from functools import lru_cache
 from typing import Dict, List, Optional, Tuple
 
-from dashboard.adapters import AdapterError, BaseAdapter, NoFillError, ProtectionError
+from dashboard.adapters import AdapterError, BaseAdapter, NoFillError, ProtectionError, UnknownOrderError
 from dashboard.providers.phoenix import market as phoenix_symbol
 
 API = "https://perp-api.phoenix.trade"
@@ -1006,8 +1006,9 @@ class Adapter(BaseAdapter):
             if st is None and int(self._rpc("getBlockHeight", [{"commitment": "confirmed"}]) or 0) > last_valid:
                 return False
             self._sleep(1.0)
-        raise AdapterError(f"Solana did not confirm transaction {txid} in time, and it may still "
-                           f"land. Check the position on phoenix.trade")
+        # neither landed nor expired: unknown, never "not placed" (an entry is then tracked)
+        raise UnknownOrderError(f"Solana did not confirm transaction {txid} in time, and it may still "
+                                f"land. Check the position on phoenix.trade", order_id=txid)
 
     def _settle(self, symbol: str, want_open: bool) -> Optional[Dict]:
         """Phoenix's account view trails the chain by a moment: wait for it to catch up."""
@@ -1218,11 +1219,22 @@ class Adapter(BaseAdapter):
             why = f": {e}"
         # The account is what counts, never the reply: a slow account view must not turn a
         # live position into "nothing filled".
-        f = self._settle(symbol, want_open=True) if landed else self._find(symbol)
+        try:
+            f = self._settle(symbol, want_open=True) if landed else self._find(symbol)
+        except AdapterError as e:
+            if not landed:
+                raise
+            raise UnknownOrderError(f"the entry landed (transaction {txid}) but the position could not be "
+                                    f"read ({e}). It may be live: it was not sent again", order_id=txid) from e
         if f is None:
-            if landed and any(r.get("signature") == txid for r in self._fills(symbol)):
-                raise AdapterError(f"the entry filled (transaction {txid}) but Phoenix does not show "
-                                   f"the position yet. Check it on phoenix.trade")
+            if landed:
+                # it executed on chain; an account view that does not show it yet is not "nothing
+                # filled", which would send the order again. Unknown: the engine tracks it.
+                filled = any(r.get("signature") == txid for r in self._fills(symbol))
+                raise UnknownOrderError(
+                    f"the entry {'filled' if filled else 'landed'} (transaction {txid}) but Phoenix does not "
+                    f"show the position yet. It was not sent again; check it on phoenix.trade", order_id=txid)
+            # refused on chain, or expired without landing: it can never execute
             raise NoFillError(f"nothing filled within {max_slippage_pct}% of {mark:g}{why}")
         pos = self.position(symbol)
         warnings = []
