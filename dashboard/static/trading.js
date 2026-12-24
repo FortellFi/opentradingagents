@@ -87,6 +87,24 @@ export function driftHTML(q){
     : "Re-sized at the price now to keep your risk within its limit.";
   return `<div class="why">Price has moved <b class="${up ? "up" : "down"}">${sign}${q.drift_pct.toFixed(2)}%</b> ${up ? "your way" : "against you"} since the signal${ofStop}. ${note}</div>`;
 }
+/* One short line in the approval box, only when it is useful: the liquidation check would refuse
+   this entry at the price now, or cannot tell above 1x. Numbers first, the rest in the hover. */
+export function liqApprovalHTML(L){
+  if (!L || !L.show) return "";
+  const pc = x => isNum(x) ? `${Number(x.toFixed(2))}%` : "?";
+  const word = {before: "before the stop", near: "close to the stop", unknown: "not checked", error: "check cannot run"}[L.state] || "not checked";
+  const bad = L.state === "before" || L.state === "near" || L.state === "error";
+  const far = L.basis === "farthest";
+  const parts = [`Liquidation <b${bad ? ' class="down"' : ""}>${word}</b>`];
+  if (isNum(L.liquidation_distance_pct)) parts.push(`${far ? "at most " : ""}${pc(L.liquidation_distance_pct)} away`);
+  if (isNum(L.stop_distance_pct)) parts.push(`stop ${pc(L.stop_distance_pct)} away`);
+  if (bad && isNum(L.max_leverage) && L.max_leverage >= 1) parts.push(`max ${L.max_leverage}x`);
+  const tip = [isNum(L.liquidation) ? `Liquidation: ${far ? `${fmtP(L.liquidation)} or closer (no maintenance margin given)` : `about ${fmtP(L.liquidation)}`}` : "",
+               isNum(L.leverage) ? `Leverage: ${L.leverage}x ${L.margin_mode || ""}` : "",
+               isNum(L.buffer_pct) ? `Buffer: ${L.buffer_pct}% of the stop distance` : "",
+               L.why ? `Why: ${L.why}` : "", bad ? "Approving now would be refused" : "Not refused, not called safe"].filter(Boolean).join("\n");
+  return `<div class="why liqln" title="${esc(tip)}">${parts.join(" · ")}</div>`;
+}
 export function approvalHTML(a){
   const sg = a.signal || {}, o = a.order || {}, q = a.quote || null, c = connBy(a.connection), side = sideOf(sg.action || o.side), busy = !!T.apprBusy[a.id];
   // The card shows the trade you would actually get now (re-priced), not the signal-time numbers:
@@ -102,6 +120,7 @@ export function approvalHTML(a){
       isNum(risk) ? `<span title="What this trade loses if the stop is hit, at the price now.">At risk <b>${fmtUsd(risk)}</b></span>` : ""}${isNum(o.leverage) ? num("Leverage", `${o.leverage}× ${esc(o.margin_mode || "")}`) : ""}</div>
     ${driftHTML(q)}
     ${q && q.invalid ? `<div class="why down">This can no longer be placed: ${esc(q.invalid)}</div>` : ""}
+    ${liqApprovalHTML((q && q.liquidation) || o.liquidation)}
     ${sg.reason ? `<div class="why">Why: ${esc(sg.reason)}</div>` : ""}
     <div class="do"><span class="left" data-exp="${tsMs(a.expires_at) || ""}"></span>
       <button class="btn primary" data-tr="approve" data-k="${esc(a.id)}" ${busy ? "disabled" : ""}>${busy ? "Sending…" : "Approve order"}</button>
@@ -247,6 +266,7 @@ export function journalHTML(e, timeOnly){
     case "missing_but_protected": t = `<span class="down">Not shown, but its stop is live</span>: ${side}${sym}${on}; kept open`; break;
     case "closed_after_missing": t = `<span class="down">Closed after missing</span>: ${side}${sym}${on} was not shown for a while; leftover orders cancelled`; break;
     case "open_unknown": t = `<span class="down">Fill unknown</span> for ${side}${sym}${on}: tracked as open, not sent again`; break;
+    case "liquidation_before_stop": t = `<span class="down">Liquidation before the stop</span>: ${side}${sym}${on}${isNum(e.liquidation) ? ` · liquidation ${fmtP(e.liquidation)}` : ""}${isNum(e.stop) ? ` · stop ${fmtP(e.stop)}` : ""}; nothing closed`; break;
     case "open_confirmed": t = `Fill confirmed: ${side}${sym}${isNum(e.qty) ? ` · ${fmtQty(e.qty)}` : ""}${isNum(e.entry) ? ` at ${fmtP(e.entry)}` : ""}${on}`; break;
     case "open_not_filled": t = `Did not fill: ${side}${sym}${on}, nothing booked`; break;
     case "open_unprotected": t = `<span class="down">Open without a stop</span>: ${side}${sym}${on}. The stop was refused and the close failed; still trying to close it`; break;
@@ -492,7 +512,7 @@ const say_err = t => `<p class="cxsay warn">The install did not finish: ${esc(t)
 export const journal = () => (trading().journal || []).slice().sort((x, y) => (tsMs(y.at) || 0) - (tsMs(x.at) || 0));   // newest first, whatever order it arrives in
 export const TSUBS = [["overview", "Overview"], ["activity", "Activity"], ["limits", "Limits"]];
 export const JCAT = {opened: "trades", closed: "trades", approval_requested: "trades", rejected: "problems", failed: "problems", close_failed: "problems", open_unprotected: "problems", skipped: "problems", nofill: "problems", exit_caught_up: "trades",
-  missing_but_protected: "problems", closed_after_missing: "problems",
+  missing_but_protected: "problems", closed_after_missing: "problems", liquidation_before_stop: "problems",
   open_unknown: "problems", open_confirmed: "trades", open_not_filled: "trades",
   trade_settings: "settings", kill_switch: "settings", connection_added: "settings", connection_removed: "settings",
   news_check: "settings", news_answer: "settings"};
@@ -587,6 +607,7 @@ export function limitsHTML(){
     ["Max slippage", isNum(X.max_slippage_pct) ? `${X.max_slippage_pct}%` : na, "An entry only fills within this distance of the current price; whatever does not fill is cancelled."],
     ["Adverse limit", isNum(X.max_adverse_drift) ? `${Math.round(X.max_adverse_drift * 100)}% of the stop distance` : na, "A late signal is re-sized at the current price and placed, never at a larger size than you approved. But if price has already moved this far toward the stop since the signal, the setup is too far gone and the entry is refused."],
     ["Chase limit", isNum(X.max_favourable_drift) ? `${Math.round(X.max_favourable_drift * 100)}% of the stop distance` : na, "The other side of the same idea: if price has already run this far your way since the signal, entering now would be chasing, so it is refused."],
+    ["Liquidation buffer", isNum(X.liquidation_buffer_pct) ? `${X.liquidation_buffer_pct}% of the stop distance` : na, "An entry is refused when the exchange would liquidate it before its stop, or less than this far past the stop."],
     ["Missed-fill retries", isNum(X.nofill_retries) ? String(X.nofill_retries) : na, "If nothing fills within the max slippage, how many more times to try with a fresh price before giving up."],
   ];
   return `<div class="sec"><h3>Hard limits${itip("Checked before every order, for every strategy. They cannot be changed from this page.")}</h3></div>
@@ -1483,6 +1504,7 @@ export function onTrade(ev){
   else if (ev.event === "close_failed") notice(`<b>Could not close ${side}${sym}.</b> ${esc(ev.message || why)}`, "bad");
   else if (ev.event === "missing_but_protected") notice(`<b>Not shown, but its stop is live.</b> ${esc(ev.message || "")}`, "bad");
   else if (ev.event === "closed_after_missing") notice(`<b>Closed after missing.</b> ${esc(ev.message || "")}`, "bad");
+  else if (ev.event === "liquidation_before_stop") notice(`<b>Liquidation before the stop</b> for ${side}${sym}. ${esc(ev.message || "")}`, "bad");
   else if (ev.event === "open_unknown") notice(`<b>Fill unknown</b> for ${side}${sym}. ${esc(ev.message || "")}`, "bad");
   else if (ev.event === "rejected") notice(`<b>Order rejected</b> for ${side}${sym}. ${why}`, "bad");
   else if (ev.event === "stop_moved") notice(`<b>Stop moved.</b> ${side}${sym}${isNum(ev.stop_to) ? ` to ${fmtP(ev.stop_to)}` : ""} (trailing stop).`);
