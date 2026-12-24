@@ -3,11 +3,12 @@ import argparse
 import json
 import math
 import sys
+import time
 from pathlib import Path
 from typing import List, Optional
 
 from . import (__version__, backtest, costs as costs_mod, dashboard, data, deployments, exits, floor_odds,
-               library, markets, paper, pooled, random_entry, review, risk, share, spec, state,
+               library, markets, paper, pauses, pooled, random_entry, review, risk, share, spec, state,
                trader, universes, variants)
 
 
@@ -675,8 +676,13 @@ def cmd_limits(args) -> None:
         # record which agent set these, so the Desk's recent-actions panel can say so (a person
         # typing the command themselves is attributed to "agent", not to any named agent)
         trader._journal("limits_set", changed=changed, **state.agent_tags())
+    # Show any pause running right now (so `limits --set` output can say whether a pause it just
+    # switched on is already pausing), through the same function the dashboard uses.
+    rows, torn = trader._journal_rows()
+    conns = list(state.read_json(trader.CONNECTIONS, {}))
     _print({"limits": cfg["limits"], "chosen_by_you": not state.limits_are_default(),
-            "config": str(state.config_path())})
+            "config": str(state.config_path()),
+            "pauses": pauses.snapshot(conns, rows, torn, cfg["limits"], time.time())})
 
 
 def cmd_market(args) -> None:
