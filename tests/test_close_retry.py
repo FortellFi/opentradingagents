@@ -109,6 +109,7 @@ def test_after_the_fast_retries_it_fails_loudly_and_keeps_trying_slowly(t, monke
     loud = events("close_failed")
     assert len(loud) == 1 and loud[0]["attempts"] == fast and loud[0]["symbol"] == "BTCUSDT"
     assert "still open" in loud[0]["message"]
+    assert loud[0]["unprotected"] is False
     clock.advance(trader.CLOSE_RETRY_DELAYS[-1])     # the slow pace now: not yet
     t.reconcile()
     assert venue.calls == fast

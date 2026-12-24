@@ -705,3 +705,86 @@ def test_every_change_to_a_channel_says_who_made_it(receiver, monkeypatch):
     rows = [json.loads(x) for x in (state.home() / "journal.jsonl").read_text().splitlines()]
     mine = [r for r in rows if r["event"] == "alerts_channel" and r["action"] in ("off", "levels")]
     assert [r["action"] for r in mine] == ["off", "levels"] and all(r["source"] == "grokbot" for r in mine)
+
+
+def test_an_overlong_line_is_passed_over_and_said_not_a_dead_end(receiver, monkeypatch):
+    monkeypatch.setattr(alerts, "READ_LIMIT", 600)
+    _add(receiver)
+    _start_cursors()
+    _event("failed", error="x" * 2000)          # more than three rounds long
+    _event("open_unprotected", symbol="ZEPH")
+    for _ in range(8):
+        alerts.Worker().tick()                  # also across restarts
+    texts = _texts(receiver)
+    assert len(texts) == 2
+    assert any("could not be read" in t for t in texts) and any("without a stop" in t for t in texts)
+
+
+@pytest.mark.parametrize("tail", [b"", b"x"], ids=["ends-with-the-round", "ends-later"])
+def test_a_line_of_about_one_round_loses_nothing_after_it(receiver, monkeypatch, tail):
+    monkeypatch.setattr(alerts, "READ_LIMIT", 400)
+    _add(receiver)
+    _start_cursors()
+    with open(state.home() / "trades.jsonl", "ab") as f:
+        f.write(b"y" * 400 + tail + b"\n")
+    _event()
+    w = alerts.Worker()
+    for _ in range(5):
+        w.tick()
+    assert sum("Everything stopped" in t for t in _texts(receiver)) == 1
+
+
+def test_the_mask_never_gives_a_short_secret_away():
+    assert alerts._mask("ntfy.sh", "/mytopic") == "ntfy.sh"
+    assert alerts._mask("receiver.example", "/hooks/incoming/abc123") == "receiver.example"
+    assert alerts._mask("receiver.example", "") == "receiver.example"
+    assert alerts._mask("hooks.slack.com", "/services/T0/B0/" + "a" * 20 + "WXYZ") == "hooks.slack.com …WXYZ"
+    assert "zq81kf03mdla92hf" not in alerts._mask("zq81kf03mdla92hfx.receiver.example", "/")
+
+
+@pytest.mark.parametrize("start,delivered", [(b"HTTP/1.1 ", False), (b"HTTP/1.1 200 OK\r\nX: ", True)],
+                         ids=["before-the-answer", "after-the-answer"])
+def test_a_receiver_that_drips_is_cut_off(monkeypatch, start, delivered):
+    monkeypatch.setattr(alerts, "TOTAL_TIMEOUT", 0.8)
+    srv = socket.create_server(("127.0.0.1", 0))
+
+    def drip():
+        c, _ = srv.accept()
+        try:
+            c.sendall(start)
+            for _ in range(100):               # always inside the read timeout, never finished
+                c.sendall(b"a")
+                time.sleep(0.1)
+        except OSError:
+            pass
+    threading.Thread(target=drip, daemon=True).start()
+    t0 = time.time()
+    url = f"https://127.0.0.1:{srv.getsockname()[1]}/x"
+    if delivered:
+        alerts._send(url, b"{}", {}, True)     # it said 200: sending again would repeat the message
+    else:
+        with pytest.raises(alerts._Delivery) as e:
+            alerts._send(url, b"{}", {}, True)
+        assert e.value.retry and "in time" in e.value.words
+    srv.close()
+    assert time.time() - t0 < 3
+
+
+def test_one_bad_receiver_gets_one_try_a_round(receiver, monkeypatch):
+    _add(receiver, "bad")
+    w = _start_cursors()
+    receiver["mode"], n, real = "500", [], alerts._send
+    monkeypatch.setattr(alerts, "_send", lambda *a, **k: (n.append(1), real(*a, **k)))
+    for i in range(5):
+        _event("open_unprotected", symbol=f"M{i}")
+    w.tick()
+    assert len(n) == 1 and len(w.st["queue"]) == 5
+
+
+@pytest.mark.parametrize("bare,has,hasnt", [(True, "NO stop", "stays"), (False, "stays at the venue", "NO stop"),
+                                            (None, "Check it and its stop", "stays")])
+def test_a_failed_close_never_claims_a_stop_that_is_not_there(bare, has, hasnt):
+    row = {"at": int(time.time()), "event": "close_failed", "symbol": "ZEPH", "attempts": 6,
+           **({} if bare is None else {"unprotected": bare})}
+    text = " ".join(alerts.classify("trades.jsonl", row, "x")["lines"])
+    assert has in text and hasnt not in text

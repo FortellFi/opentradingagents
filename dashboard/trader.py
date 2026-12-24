@@ -1074,6 +1074,7 @@ class Trader:
             self.publish("trade", _journal(
                 "close_failed", connection=pos["connection"], strategy=pos["strategy"], symbol=pos["symbol"],
                 side=pos["side"], qty=pos["qty"], reason=why, attempts=attempts, error=str(err),
+                unprotected=bool(pos.get("unprotected")),
                 message=f"{pos['symbol']} is still open: the venue refused {attempts} closes in a row. "
                         f"Still trying every {CLOSE_RETRY_SLOW} s; "
                         + ("it has NO stop-loss at the exchange. " if pos.get("unprotected") else

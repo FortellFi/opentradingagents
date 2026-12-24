@@ -60,12 +60,14 @@ _RANK = {lv: i for i, lv in enumerate(LEVELS)}
 
 TICK = 3.0               # seconds between rounds of the worker
 TIMEOUT = 8.0            # seconds for each connect and each read of one request
+TOTAL_TIMEOUT = 15.0     # seconds for one whole request, however slowly the receiver answers
 RETRY_WAITS = (5, 20, 60)  # waits before the 2nd, 3rd and 4th try; then the message is given up
 CAP_PER_MINUTE = 6       # per channel; the rest become one "and N more"
 MAX_QUEUE = 200          # messages waiting, all channels together
 LATE_AFTER = 120         # a message sent this many seconds after its event shows its own time
 MAX_AGE = 3600           # older than this: dropped, never sent
 READ_LIMIT = 256 * 1024  # bytes read from one journal file in one round
+UNREADABLE = "too_long_to_read"   # stands for a journal line longer than that
 SENT_KEPT = 1000         # ids of sent messages remembered, so a restart sends none twice
 PING_EVERY = 300         # seconds between still-alive calls
 BEAT_FRESH = 180         # each engine loop must have finished a round this recently for a ping
@@ -140,7 +142,11 @@ PING_SECRET = "alerts.ping"
 
 
 def _mask(host: str, secret: str) -> str:
-    return f"{host} …{secret[-4:]}" if len(secret) >= 8 else host
+    """The host, and the last 4 characters of a long secret part (a path or a token, never the host's
+    own letters). A short one is not shown at all: 4 characters would be too much of it."""
+    host = ".".join(p if len(p) <= 16 else p[:3] + "…" for p in host.split("."))   # some hosts are a secret
+    last = re.split(r"[/?&=:]", secret)[-1]
+    return f"{host} …{last[-4:]}" if len(last) >= 16 else host
 
 
 def _secret_values(sec: Optional[Dict]) -> List[str]:
@@ -218,7 +224,8 @@ class _PinnedHTTPS(http.client.HTTPSConnection):
 
     def connect(self):
         sock = socket.create_connection((self._addr[0], self._addr[1]), self.timeout)
-        self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
+        self.sock = self._context.wrap_socket(sock, server_hostname=self.host, do_handshake_on_connect=False)
+        self.sock.do_handshake()   # after ``self.sock`` is set, so ``_send`` can cut it off too
 
 
 def _connection(host: str, port: int, addr: Tuple, timeout: float):
@@ -232,36 +239,52 @@ def _send(url: str, body: Optional[bytes], headers: Dict[str, str], allow_local:
         host, port, path = _parts(url)
     except AlertError as e:
         raise _Delivery(str(e), False) from None
-    conn = None
+    conn, live, late = None, [], threading.Event()
+
+    def cut() -> None:
+        """A receiver that sends one byte at a time never hits a read timeout: end it from outside."""
+        late.set()
+        for s in live + [getattr(conn, "sock", None)]:
+            try:
+                socket.socket.shutdown(s, socket.SHUT_RDWR)
+            except (OSError, TypeError):
+                pass
+    timer = threading.Timer(TOTAL_TIMEOUT, cut)
+    timer.daemon = True
+    timer.start()
     try:
         addrs = _resolve(host, port, allow_local)[:3]
         for i, addr in enumerate(addrs):      # an IPv6 address first, on a network without IPv6
             conn = _connection(host, port, addr, TIMEOUT)
             try:
                 conn.connect()
+                live.append(conn.sock)
                 break
             except ssl.SSLError:
                 raise
             except OSError:
                 conn.close()
-                if i == len(addrs) - 1:
+                if i == len(addrs) - 1 or late.is_set():
                     raise
+        if late.is_set():
+            raise socket.timeout()
         conn.request(method, path, body=body, headers={"User-Agent": "opentradingagents-alerts",
                                                         "Connection": "close", **headers})
-        r = conn.getresponse()
-        r.read(4096)
-        code = r.status
+        code = conn.getresponse().status   # the body is not read: nothing in it is used
     except socket.timeout:
         raise _Delivery("the receiver did not answer in time", True) from None
     except ssl.SSLCertVerificationError:
         raise _Delivery("the receiver's certificate is not trusted", False) from None
     except ssl.SSLError:
-        raise _Delivery("the secure connection to the receiver failed", True) from None
+        raise _Delivery("the receiver did not answer in time" if late.is_set()
+                        else "the secure connection to the receiver failed", True) from None
     except ConnectionRefusedError:
         raise _Delivery("the receiver refused the connection", True) from None
     except (OSError, http.client.HTTPException, ValueError):
-        raise _Delivery("the connection to the receiver failed", True) from None
+        raise _Delivery("the receiver did not answer in time" if late.is_set()
+                        else "the connection to the receiver failed", True) from None
     finally:
+        timer.cancel()
         if conn is not None:
             conn.close()
     if 300 <= code < 400:
@@ -377,6 +400,9 @@ def classify(source: str, row: Dict, mid: str, rows_for_r=None) -> Optional[Dict
                         [f"{data(row.get('strategy'))} on {data(row.get('symbol'), 24)}, before {step}",
                          "Answer it on the dashboard."])
         return None
+    if ev == UNREADABLE:
+        return _msg(mid, at, "urgent", "unreadable", "An event could not be read",
+                    ["One entry was too long for an alert. See the dashboard."])
     if ev == "open_unprotected":
         return _msg(mid, at, "urgent", "no_stop", "Open without a stop",
                     [_what(row), "The venue refused its stop and the close after it. Close it at the venue now."])
@@ -384,10 +410,12 @@ def classify(source: str, row: Dict, mid: str, rows_for_r=None) -> Optional[Dict
         return _msg(mid, at, "urgent", "no_stop", "No stop found at the venue",
                     [_what(row), "Its fill is now known, but no stop-loss was found. Check it at the venue."])
     if ev == "close_failed":
-        n = row.get("attempts")
+        n, bare = row.get("attempts"), row.get("unprotected")
         return _msg(mid, at, "urgent", "close_failed", "Close failed, still open",
                     [_what(row), (f"{int(n)} closes refused in a row. " if isinstance(n, int) else "")
-                     + "Your agent keeps trying; its stop stays at the venue."])
+                     + ("It has NO stop at the venue. Close it there now." if bare else
+                        "Still trying. Its stop stays at the venue." if bare is False else
+                        "Still trying. Check it and its stop at the venue.")])
     if ev == "open_unknown":
         return _msg(mid, at, "urgent", "unknown", "Order result unknown",
                     [_what(row), "Sent, but the venue did not say if it filled. Tracked as open until it does."])
@@ -399,7 +427,7 @@ def classify(source: str, row: Dict, mid: str, rows_for_r=None) -> Optional[Dict
                 return _msg(f"loss:{data(row.get('connection'))}:{which}:{day}", at, "urgent", "loss_limit",
                             "Loss limit reached",
                             [f"{data(row.get('connection'), 32)}: {'daily' if which == 'daily' else 'total'} loss limit reached",
-                             "No new entries are placed. Open trades keep their stops."])
+                             "No new entries are placed."])
         return None
     if ev == "kill_switch":
         if row.get("on") is False:
@@ -554,9 +582,22 @@ class Worker:
             f.seek(pos)
             chunk = f.read(READ_LIMIT)
         end = chunk.rfind(b"\n")
+        skip = bool(cur.get("skip"))
         if end < 0:
-            return []     # a line still being written
+            if skip or len(chunk) >= READ_LIMIT:   # one line longer than a round reads: pass over it
+                self.st["cursor"][source] = {"ino": stt.st_ino, "pos": pos + len(chunk), "skip": True}
+                self._dirty = True
+            return []     # else a line still being written
         out = []
+        if skip:          # the end of that long line: it could have been anything, so say so
+            out.append((hashlib.sha256(f"{source}|long|{pos}".encode()).hexdigest()[:20],
+                        {"at": int(time.time()), "event": UNREADABLE}))
+            first = chunk.find(b"\n") + 1
+            pos, chunk, end = pos + first, chunk[first:], end - first
+        if end < 0:       # nothing but that end
+            self.st["cursor"][source] = {"ino": stt.st_ino, "pos": pos}
+            self._dirty = True
+            return out
         for raw in chunk[:end].split(b"\n"):
             try:
                 row = json.loads(raw)
@@ -627,7 +668,7 @@ class Worker:
                     self.enqueue(_msg(f"venue:{data(conn)}:{int(since)}", now, "urgent", "venue_down",
                                       "Venue not answering",
                                       [f"{data(conn, 32)}: positions could not be read for "
-                                       f"{int((now - since) // 60)} min. Stops stay at the venue."]), conf)
+                                       f"{int((now - since) // 60)} min. Check your trades at the venue."]), conf)
             elif c.get("ok") is True:
                 if v.get("told"):
                     self.enqueue(_msg(f"venue-ok:{data(conn)}:{int(v.get('since') or 0)}", now, "urgent",
@@ -684,7 +725,7 @@ class Worker:
     # -- sending
     def deliver(self, conf: Dict, now: float) -> None:
         q = sorted(self.st["queue"], key=lambda x: (_RANK.get(x["level"], 9), x["at"]))
-        keep = []
+        keep, failed = [], set()
         for item in q:
             name = item["ch"]
             c = conf["channels"].get(name)
@@ -700,6 +741,9 @@ class Worker:
             if item["next"] > now:
                 keep.append(item)
                 continue
+            if name in failed:                # one try a round for a bad receiver: the others come first
+                keep.append(item)
+                continue
             win = [t for t in self.window.get(name, []) if now - t < 60]
             self.window[name] = win
             if len(win) >= CAP_PER_MINUTE:
@@ -707,7 +751,7 @@ class Worker:
                 self._dirty = True
                 continue
             if not self._try(name, c, item, now, keep):
-                continue
+                failed.add(name)
         # one "and N more" per channel once the minute has room again
         for name, c in conf["channels"].items():
             st = self.st["channels"].get(name) or {}
@@ -860,7 +904,7 @@ def _secret_from(service: str, body: Dict) -> Tuple[Dict[str, str], str, str]:
         return {"token": token, "chat_id": chat}, "https://api.telegram.org/", token
     url = str(body.get("url") or "").strip()
     _parts(url)
-    return {"url": url}, url, url
+    return {"url": url}, url, _parts(url)[2]
 
 
 def add_channel(body: Dict, tags: Optional[Dict] = None) -> Dict:
@@ -949,7 +993,7 @@ def set_daily(at: str) -> Dict:
 
 def set_ping(body: Dict, tags: Optional[Dict] = None) -> Dict:
     url = str(body.get("url") or "").strip()
-    host, port, _ = _parts(url)
+    host, port, path = _parts(url)
     allow_local = body.get("allow_local") is True
     try:
         _resolve(host, port, allow_local)
@@ -957,7 +1001,7 @@ def set_ping(body: Dict, tags: Optional[Dict] = None) -> Dict:
         raise AlertError(e.words) from None
     secrets.save(PING_SECRET, {"url": url})
     conf = _conf()
-    conf["ping"] = {"masked": _mask(host, url), "allow_local": allow_local, "every": PING_EVERY,
+    conf["ping"] = {"masked": _mask(host, path), "allow_local": allow_local, "every": PING_EVERY,
                     "added_at": int(time.time())}
     _save_conf(conf)
     state.journal("alerts_ping", action="set", **(tags or state.agent_tags()))
