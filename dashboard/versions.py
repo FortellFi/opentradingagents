@@ -252,7 +252,8 @@ def _key(d: Dict) -> Tuple:
 
 def _journal_lock(d: Dict, fp: str, origin: str, tags: Optional[Dict]) -> None:
     state.journal("deployment", event_kind="locked", strategy=d["strategy"], symbol=d["symbol"],
-                  mode=d["mode"], venue=d.get("venue"), fingerprint=fp, origin=origin, **(tags or {}))
+                  mode=d["mode"], venue=d.get("venue"), fingerprint=fp, origin=origin,
+                  **{k: d[k] for k in ("paper_record_from", "paper_record_to") if k in d}, **(tags or {}))
 
 
 def ensure_locked(tags: Optional[Dict] = None) -> List[Dict]:
@@ -265,6 +266,12 @@ def ensure_locked(tags: Optional[Dict] = None) -> List[Dict]:
     done: List[Dict] = []
     with edit_lock():
         items = deployments.load()
+        if any("follows_files" in d for d in items) and enabled():
+            # The yes to follow the files was for the time the lock was off. It ends when the lock
+            # is on again, also when config.yaml was changed by hand, so it can never come back.
+            for d in items:
+                d.pop("follows_files", None)
+            deployments._save(items)
         todo = [d for d in items if not d.get("fingerprint")]
         if not todo:
             return []
@@ -824,7 +831,9 @@ def set_lock(on: bool, confirmed: bool = False, tags: Optional[Dict] = None) -> 
     Off: paper rows follow the files again. Live rows follow them only with ``confirmed`` (the
     user's yes), and then each live row there is now is marked to follow; without it, the lock
     cannot be switched off while anything runs live. On: every row that was following the files
-    is locked to them as they are now, so what it runs does not change at that moment."""
+    is locked to them as they are now, so what it runs does not change at that moment. A paper
+    row whose files changed meanwhile starts its record again, as a switch does. With the lock
+    already on this changes no version: an edit reaches a locked row only through ``switch``."""
     from . import deployments
     items = deployments.load()
     lives = [d for d in items if d["mode"] == "live"]
@@ -846,17 +855,26 @@ def set_lock(on: bool, confirmed: bool = False, tags: Optional[Dict] = None) -> 
                 "says": "The lock is off: paper follows the files" + (", and so do the live rows now running."
                                                                     if lives else ".")}
     relocked = []
+    cfg = state.load_config()
+    if enabled(cfg):
+        ensure_locked(tags)
+        return {"lock_version": True, "relocked": [],
+                "says": "The lock was already on. Nothing changed; an edited strategy moves with version-switch."}
     with edit_lock():
         items = deployments.load()
         now = int(time.time())
         for d in items:
-            if d["mode"] == "paper" or d.get("follows_files"):
+            if follows(d, cfg):
                 fp, s, _ = current(d["strategy"])
                 if s is not None and fp and fp != d.get("fingerprint"):
                     save(s)
                     d.update(lock_fields(fp, "relock", now, d.get("versions")))
-                    relocked.append({"strategy": d["strategy"], "symbol": d["symbol"], "mode": d["mode"],
-                                     "venue": d.get("venue"), "fingerprint": fp})
+                    r = {"strategy": d["strategy"], "symbol": d["symbol"], "mode": d["mode"],
+                         "venue": d.get("venue"), "fingerprint": fp}
+                    if d["mode"] == "paper":   # the old record was not all made by these rules
+                        r.update(paper_record_from=d.get("since"), paper_record_to=now)
+                        d["since"] = now
+                    relocked.append(r)
             d.pop("follows_files", None)
         deployments._save(items)
     state.set_config_path("execution.lock_version", True)
@@ -864,7 +882,9 @@ def set_lock(on: bool, confirmed: bool = False, tags: Optional[Dict] = None) -> 
         _journal_lock(x, x["fingerprint"], "relock", tags)
     state.journal("version_lock", on=True, relocked=len(relocked), **(tags or {}))
     return {"lock_version": True, "relocked": relocked,
-            "says": f"The lock is on. {len(relocked)} row{'s' if len(relocked) != 1 else ''} locked to the files as they are now."}
+            "says": f"The lock is on. {len(relocked)} row{'s' if len(relocked) != 1 else ''} moved to the edited files"
+                    + (", and the paper record of those starts again from now." if any(
+                        "paper_record_from" in x for x in relocked) else ".")}
 
 
 # ------------------------------------------------------------------ tidying

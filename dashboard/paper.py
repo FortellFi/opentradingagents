@@ -291,13 +291,26 @@ class NotReady(ValueError):
         self.says, self.missing = says, missing
 
 
-def check_ready(strategy: str, symbol: str, cfg: Dict, anyway: bool = False) -> Dict:
+def check_ready(strategy: str, symbol: str, cfg: Dict, anyway: bool = False,
+                venue: Optional[str] = None) -> Dict:
     """Refuse to take a strategy live before its forward test says anything.
 
     This lives at the doors rather than inside ``go_live`` because it needs candles, and the
     gates that guard the engine itself must not depend on a data source being reachable.
     ``anyway`` is the escape hatch for someone who has read the number and decided.
+
+    A live row already on record at ``venue`` trades its own locked version, so a paper record
+    made by another version says nothing about it and does not count.
     """
+    live = versions.row_for(strategy, symbol, "live", venue) if venue else None
+    row = versions.row_for(strategy, symbol, "paper")
+    a, b = (live or {}).get("fingerprint"), (row or {}).get("fingerprint")
+    if a and b and a != b and not anyway:
+        says = (f"Live trading at {venue} uses another version ({versions.short(a)}) than paper "
+                f"({versions.short(b)}), so the paper record says nothing about it.")
+        raise NotReady(f"{strategy} on {symbol.upper()} is not ready for real money. {says} Switch it with "
+                       f"version-switch --venue {venue}, or pass --anyway to go on with its old version.",
+                       says, {"days": 0, "trades": 0})
     t = track(strategy, symbol, cfg)
     r = readiness(t, cfg)
     if not r["ready"] and not anyway:

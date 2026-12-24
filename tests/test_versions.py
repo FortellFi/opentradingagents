@@ -532,3 +532,97 @@ def test_the_list_of_what_is_watched_does_not_print_the_rows_twice(strat, capsys
     cli.main(["active"])
     out = json.loads(capsys.readouterr().out)
     assert out[0]["strategy"] == NAME and "rows" not in out[0]
+
+
+# ------------------------------------------------------------------ 9. the lock cannot be worked around by accident
+
+def test_turning_on_a_lock_that_is_on_moves_nothing(strat, conn):
+    deployments.send_to_paper(NAME, SYM)
+    before = _row()
+    _write(strat, d=2)                                   # edited, and the user did not switch it
+    res = versions.set_lock(True)
+    assert res["relocked"] == [] and _row() == before
+
+
+def test_locking_a_paper_row_that_followed_an_edit_starts_its_record_again(strat, monkeypatch):
+    deployments.send_to_paper(NAME, SYM)
+    items = deployments.load()
+    items[0]["since"] = old = items[0]["since"] - 40 * 86400
+    deployments._save(items)
+    versions.set_lock(False, confirmed=True)
+    _write(strat, d=2)
+    versions.set_lock(True)
+    assert _row()["since"] > old                         # the 40 days were not all these rules
+    log = [json.loads(x) for x in (state.home() / "journal.jsonl").read_text().splitlines()]
+    assert any(e.get("paper_record_from") == old for e in log)
+
+    since = _row()["since"]                              # off and on with no edit: the record goes on
+    versions.set_lock(False, confirmed=True)
+    versions.set_lock(True)
+    assert _row()["since"] == since
+
+
+def test_an_old_yes_to_follow_the_files_does_not_come_back(strat, conn):
+    deployments.send_to_paper(NAME, SYM)
+    deployments.go_live(NAME, SYM, conn, approval="ask")
+    versions.set_lock(False, confirmed=True)
+    state.set_config_path("execution.lock_version", True)     # switched back on by hand, not by the command
+    versions.ensure_locked()                                  # what the dashboard does at every sync
+    assert not any(d.get("follows_files") for d in deployments.load())
+    state.set_config_path("execution.lock_version", False)
+    _write(strat, d=2)
+    assert versions.for_row(_row("live"), state.load_config())["strategy"].params["d"] == 5
+
+
+def test_switching_a_live_row_on_again_is_checked_for_its_own_version(strat, conn, monkeypatch):
+    deployments.send_to_paper(NAME, SYM)
+    deployments.go_live(NAME, SYM, conn, approval="ask")
+    deployments.stop_live(NAME, SYM, conn)
+    _write(strat, d=2)
+    versions.switch(NAME, SYM, "paper", confirmed=True)
+    monkeypatch.setattr(paper, "track", lambda *a, **k: {"fingerprint": _row()["fingerprint"]})
+    monkeypatch.setattr(paper, "readiness", lambda *a, **k: {"ready": True, "says": "", "days": 40, "days_need": 30,
+                                                             "trades": 30, "trades_need": 20})
+    cfg = state.load_config()
+    with pytest.raises(paper.NotReady, match="another version"):
+        paper.check_ready(NAME, SYM, cfg, venue=conn)          # paper's record is of the edit, live holds the old one
+    assert paper.check_ready(NAME, SYM, cfg, anyway=True, venue=conn)
+    assert paper.check_ready(NAME, SYM, cfg, venue="another-exchange")["ready"]   # a new row takes paper's version
+
+
+def test_going_live_refuses_when_paper_was_switched_after_the_check(strat, conn):
+    deployments.send_to_paper(NAME, SYM)
+    checked = _row()["fingerprint"]
+    _write(strat, d=2)
+    versions.switch(NAME, SYM, "paper", confirmed=True)
+    with pytest.raises(ValueError, match="while it was being checked"):
+        deployments.go_live(NAME, SYM, conn, approval="ask", checked=checked)
+    assert _row("live") is None
+
+
+@pytest.mark.parametrize("where", ["top", "inside"])
+def test_a_helper_file_is_never_shared_between_two_versions(strat, where):
+    def body(imp_top, imp_in):
+        return (f"import os, sys\nsys.path.insert(0, os.path.dirname(__file__))\n{imp_top}\n"
+                f"def generate(candles, params, position):\n{imp_in}"
+                f"    return {{'action': 'long', 'stop': candles[-1]['close'] - sizes.D, 'reason': 'x'}}\n")
+    code = body("import sizes", "") if where == "top" else body("", "    import sizes\n")
+    (strat / "sizes.py").write_text("D = 5\n")
+    _write(strat, body=code)
+    path = list(sys.path)
+    deployments.send_to_paper(NAME, SYM)
+    locked = versions.for_row(_row(), state.load_config())["strategy"]
+    (strat / "sizes.py").write_text("D = 25\n")
+    edited = spec.get(NAME)
+    c = CANDLES[-1]["close"]
+    stop = lambda s: round(c - s.generate(CANDLES[-60:], "flat")["stop"], 6)  # noqa: E731
+    assert [stop(edited), stop(locked), stop(edited), stop(locked)] == [25, 5, 25, 5]
+    assert "sizes" not in sys.modules and sys.path == path
+
+
+def test_a_helper_named_like_a_python_module_never_replaces_it(strat):
+    (strat / "json.py").write_text("dumps = None\n")
+    _write(strat, body="import json\ndef generate(candles, params, position):\n"
+                       "    return {'action': 'hold', 'reason': json.dumps(1)}\n")
+    assert spec.get(NAME).generate(CANDLES[-60:], "flat")["action"] == "hold"
+    assert sys.modules["json"] is json

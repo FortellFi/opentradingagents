@@ -117,8 +117,11 @@ def send_to_paper(strategy: str, symbol: str, tags: Optional[Dict] = None) -> Di
 
 
 def go_live(strategy: str, symbol: str, venue: str, account: Optional[str] = None,
-            approval: str = "ask", tags: Optional[Dict] = None) -> Dict:
+            approval: str = "ask", tags: Optional[Dict] = None, checked: Optional[str] = None) -> Dict:
     """Trade this strategy with real money on one venue, leaving paper running underneath.
+
+    ``checked`` is the version whose paper record was just checked (``paper.check_ready``): a new
+    live row that would start on another one, because paper was switched meanwhile, is refused.
 
     Every gate here already guards the trading engine; they are repeated at this door so a
     strategy cannot reach a venue through it that it could not reach through the engine."""
@@ -148,6 +151,9 @@ def go_live(strategy: str, symbol: str, venue: str, account: Optional[str] = Non
         tested = None
         if not found:
             tested = _paper_version(strategy, symbol, cfg)
+            if checked and tested.fingerprint != checked:
+                raise ValueError(f"{strategy} on {symbol} was switched to another version while it was being "
+                                 f"checked. Nothing was started; try again.")
         runs = tested if tested is not None else versions.for_row(found, cfg)["strategy"]
         refused = _cannot_trail(strategy, venue, conns[venue], cfg, s=runs)
         if refused:

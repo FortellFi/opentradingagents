@@ -503,9 +503,9 @@ def cmd_promote(args) -> None:
     else:
         if not args.venue:
             raise SystemExit("--venue is needed for real money: which exchange or broker it trades on")
-        paper.check_ready(args.name, args.symbol, state.load_config(), args.anyway)
+        ready = paper.check_ready(args.name, args.symbol, state.load_config(), args.anyway, venue=args.venue)
         res = deployments.go_live(args.name, args.symbol, args.venue, args.account, args.approval,
-                                  tags=state.agent_tags())
+                                  tags=state.agent_tags(), checked=ready["track"].get("fingerprint"))
     st = versions.status(res)
     _print({"promoted": res, "running": deployments.for_strategy(args.name, args.symbol), "version": st,
             "says": (f"It runs version {st['short']}, the rules it was "

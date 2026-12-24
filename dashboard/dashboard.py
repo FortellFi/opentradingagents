@@ -1550,8 +1550,8 @@ class _Handler(BaseHTTPRequestHandler):
                 # live adds a deployment; the paper one is left running underneath it.
                 if body.get("to") == "live":
                     try:
-                        paper.check_ready(body["strategy"], body["symbol"], self.live.cfg,
-                                          bool(body.get("anyway")))
+                        ready = paper.check_ready(body["strategy"], body["symbol"], self.live.cfg,
+                                                  bool(body.get("anyway")), venue=body["venue"])
                     except paper.NotReady as e:
                         # Not a failure: the page asks the person, and posts again with
                         # anyway if they have read it. The CLI's --anyway is the same choice.
@@ -1561,7 +1561,8 @@ class _Handler(BaseHTTPRequestHandler):
                                                 "strategy": body["strategy"], "symbol": str(body["symbol"]).upper()})
                     res = deployments.go_live(body["strategy"], body["symbol"], body["venue"],
                                               body.get("account"), body.get("approval", "ask"),
-                                              tags=deployments.DASHBOARD)
+                                              tags=deployments.DASHBOARD,
+                                              checked=ready["track"].get("fingerprint"))
                 else:
                     res = deployments.send_to_paper(body["strategy"], body["symbol"],
                                                     tags=deployments.DASHBOARD)
