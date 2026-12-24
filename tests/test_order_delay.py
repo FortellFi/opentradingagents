@@ -45,20 +45,22 @@ def test_auto_entry_records_machine_and_exchange_but_no_person_wait(t):
     assert b["waiting"] is None     # an automated entry never books "waiting for you"
 
 
-def test_ai_filter_time_counts_as_machine_not_waiting(t):
-    # An AI filter / agent deciding to go is automated work: its time is part of the machine leg
-    # (place_s), and a trade nobody was asked to approve has no "waiting for you" at all.
-    real_open = t.adapter("test").open
-
-    def slow_open(*a, **k):      # stand in for an AI filter answering before the order goes out
-        time.sleep(0.01)
-        return real_open(*a, **k)
-
-    t.adapter("test").open = slow_open
+def test_the_price_move_is_measured_from_the_signal_not_from_just_before_the_send(t):
+    fake.BOOK["prices"]["BTCUSDT"] = 60_060.0   # moved 0.1% up between the candle close and the order
     ev = t.handle_signal(sig(), {"connection": "test", "mode": "auto"}, RISK)
+    assert ev["event"] == "opened" and ev["timing"]["signal_price"] == 60_000.0
+    assert ev["expected_price"] == pytest.approx(60_060.0)
     b = leadtime.buckets(ev)
-    assert b["waiting"] is None
-    assert b["machine"] is not None
+    assert b["move_pct"] == pytest.approx(0.1) and b["against"] is True
+
+
+def test_damaged_marks_read_as_unknown_and_never_raise():
+    for bad in ("x", None, float("nan"), float("inf"), [], True):
+        row = {"event": "opened", "side": "long", "entry": 1.0, "strategy": "s1", "symbol": "ZEPH",
+               "timing": {k: bad for k in ("candle_close", "decided", "place_s", "venue_s", "retries", "signal_price")}}
+        b = leadtime.buckets(row)
+        assert b["total"] is None and b["move_pct"] is None and b["retries"] == 0
+        assert leadtime.summary([row])["overall"]["trades"] == 1
 
 
 def test_ask_entry_keeps_the_person_wait_out_of_the_machine(t):
@@ -126,7 +128,7 @@ def _entry(strategy="s1", symbol="BTCUSDT", machine=(1.0, 0.2), venue=0.5, expec
     if wait is not None:
         tm["wait_asked"], tm["wait_given"] = 2000.0, 2000.0 + wait
     return {"event": "opened", "strategy": strategy, "symbol": symbol, "side": side,
-            "expected_price": expected, "entry": entry, "timing": tm}
+            "expected_price": expected, "entry": entry, "timing": {**tm, "signal_price": expected}}
 
 
 def test_old_rows_without_timing_still_work():

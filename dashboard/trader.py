@@ -193,12 +193,15 @@ def journal(limit: int = 100) -> List[Dict]:
     return _journal_rows()[0][-limit:][::-1]
 
 
-def _timing_marks(sig: Dict, decided_mono: float, wait_asked=None, wait_given=None) -> Dict:
-    """The wall marks for a trade's delay (candle close and when the decision was made), plus a
-    private monotonic start (``_decided_mono``) the order path measures its in-process legs from.
+def _timing_marks(sig: Dict, decided_mono: float, wait_asked=None, wait_given=None, decided=None) -> Dict:
+    """The wall marks for a trade's delay (candle close and when the decision was made), the
+    signal's own price, plus a private monotonic start (``_decided_mono``) the order path measures
+    its in-process legs from. ``decided`` is the moment the signal reached the trader; without it,
+    the signal's own ``created_at`` (whole seconds).
     Recording these must never be able to fail or slow an order, so it only reads the signal."""
-    m = {"candle_close": signals.candle_close(sig), "decided": sig.get("created_at"),
-         "_decided_mono": decided_mono}
+    m = {"candle_close": signals.candle_close(sig), "decided": sig.get("created_at") if decided is None else decided,
+         # what the backtest fills at; the position's expected_price is the price just before the send
+         "signal_price": sig.get("ref_price"), "_decided_mono": decided_mono}
     if wait_asked is not None:
         m["wait_asked"] = wait_asked
     if wait_given is not None:
@@ -575,7 +578,7 @@ class Trader:
     # ------------------------------------------------------------ signals
     def handle_signal(self, sig: Dict, settings: Optional[Dict], strategy_risk: Dict) -> Optional[Dict]:
         """Called once per NEW signal. settings = {"connection", "mode": off|ask|auto}."""
-        decided_mono = time.perf_counter()   # the clock the in-process legs are measured from
+        decided, decided_mono = time.time(), time.perf_counter()   # the in-process legs are measured from the second
         if not settings or not settings.get("connection"):
             return None
         self._refresh_config()  # size and check against the limits on disk right now
@@ -595,7 +598,7 @@ class Trader:
         with self.lock:
             key = f"{settings['connection']}:{sig['symbol']}"
             pos = self.positions().get(key)
-            exit_tmg = _timing_marks(sig, decided_mono)
+            exit_tmg = _timing_marks(sig, decided_mono, decided=round(decided, 3))
             if sig["action"] == "exit":
                 if pos and pos["strategy"] == sig["strategy"]:
                     return self._close(key, "exit signal", timing=exit_tmg)
@@ -624,7 +627,7 @@ class Trader:
             # signal-time qty is the ceiling: a later adverse re-price may lower the size, never
             # raise it past what was sized (and, in ask, approved) here.
             return self._place(sig, settings, strategy_risk, settings["mode"], cap_qty=order["qty"],
-                               timing=_timing_marks(sig, decided_mono))
+                               timing=_timing_marks(sig, decided_mono, decided=round(decided, 3)))
 
     def _place(self, sig: Dict, settings: Dict, strategy_risk: Dict, mode: str,
                cap_qty: Optional[float] = None, timing: Optional[Dict] = None) -> Dict:

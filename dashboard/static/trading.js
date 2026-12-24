@@ -242,8 +242,8 @@ function delayLine(e){
   if (d.waiting != null) parts.push(`waiting for you ${dsecs(d.waiting)}`);
   parts.push(`the exchange ${dsecs(d.exchange)}`);
   if (d.retries) parts.push(`${d.retries} retr${d.retries === 1 ? "y" : "ies"}`);
-  if (d.move_pct != null) parts.push(`price ${Math.abs(d.move_pct).toFixed(2)}% ${d.against ? "against" : "for"} you`);
-  return ` <span class="jdelay" data-tip="${esc(parts.join(" · "))}">${dsecs(d.total)} to fill</span>`;
+  if (d.move_pct != null) parts.push(`price ${Math.abs(d.move_pct).toFixed(2)}% ${d.against == null ? "moved" : d.against ? "against you" : "for you"}`);
+  return ` <span class="jdelay" data-tip="${esc(parts.join("\n"))}">${dsecs(d.total)} to fill</span>`;
 }
 
 export function journalHTML(e, timeOnly){

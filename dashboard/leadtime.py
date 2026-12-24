@@ -21,6 +21,7 @@ Time a person spent deciding (waiting for you) is never folded into the machine'
 
 Nothing here touches a venue, a key or the order path. It only reads what was already written.
 """
+import math
 from typing import Dict, List, Optional, Tuple
 
 #: Below this many timed trades the numbers are too noisy to trust, so the summary says so
@@ -29,14 +30,16 @@ MIN_TRADES = 5
 
 
 def _finite(x) -> bool:
-    try:
-        return x == x and x not in (float("inf"), float("-inf"))
-    except (TypeError, ValueError):
-        return False
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
 
 
 def _num(x) -> Optional[float]:
     return float(x) if _finite(x) else None
+
+
+def _count(x) -> int:
+    n = _num(x)
+    return int(n) if n is not None and n > 0 else 0
 
 
 def _wall_leg(later, earlier) -> Optional[float]:
@@ -74,7 +77,9 @@ def buckets(row: Dict) -> Optional[Dict]:
     * ``exchange`` ("the exchange"): the round trip of the order that filled.
     * ``total``: the three together, or ``None`` if any needed part is unknown.
 
-    Price move (entry rows only): ``move_pct`` is how far the fill landed from the signal price,
+    Price move (entry rows only): ``move_pct`` is how far the fill landed from the signal's own
+    price (``signal_price``, where a backtest fills; not the position's ``expected_price``, which
+    is read just before the order goes out and so leaves the delay's cost out),
     signed so that a positive number is *against* you (you paid worse) and a negative one is in
     your favour. ``against`` is ``True``/``False``/``None`` to match.
     """
@@ -108,17 +113,17 @@ def buckets(row: Dict) -> Optional[Dict]:
 
     move_pct, against = None, None
     if row.get("event") == "opened":
-        expected, entry = _num(row.get("expected_price")), _num(row.get("entry"))
+        expected, entry = _num(t.get("signal_price")), _num(row.get("entry"))
         if expected is not None and entry is not None and expected > 0:
             raw = (entry - expected) / expected * 100.0
             signed = raw if row.get("side") == "long" else -raw
             move_pct = round(signed, 4)
-            against = move_pct > 0 if move_pct != 0 else False
+            against = move_pct > 0 if move_pct != 0 else None
 
     return {
         "kind": "entry" if row.get("event") == "opened" else "exit",
         "machine": machine, "waiting": waiting, "exchange": exchange, "total": total,
-        "retries": int(t.get("retries") or 0),
+        "retries": _count(t.get("retries")),
         "move_pct": move_pct, "against": against,
     }
 
@@ -165,7 +170,7 @@ def _group(rows: List[Dict]) -> Dict:
         "price_move_pct": {
             "median": round(_median(moves), 4) if moves else None,
             "worst_against": round(max(moves), 4) if moves else None,
-            "n": len(moves), "against": against_n, "for_you": len(moves) - against_n,
+            "n": len(moves), "against": against_n, "for_you": sum(1 for m in moves if m < 0),
         },
         "retried": retried,
     }
@@ -190,14 +195,14 @@ def _says(g: Dict, label: str) -> str:
     tot, comp, exch = g["total"], g["your_computer"], g["the_exchange"]
     detail = f"your computer {_secs(comp['median'])}, the exchange {_secs(exch['median'])}"
     if g["waiting_for_you"]["n"]:
-        detail += f", waiting for you {_secs(g['waiting_for_you']['median'])}"
+        detail += f", waiting for you {_secs(g['waiting_for_you']['median'])} on {g['waiting_for_you']['n']} of them"
     sentences = [f"{head}: typically {_secs(tot['median'])} from signal to fill ({detail})"]
     if tot["slowest"] is not None:
         sentences.append(f"Slowest {_secs(tot['slowest'])}")
     pm = g["price_move_pct"]
     if pm["median"] is not None:
-        side = "against you" if pm["median"] > 0 else "in your favour"
-        sentences.append(f"Price moved {_pct(abs(pm['median']))} {side} on the way in")
+        side = " against you" if pm["median"] > 0 else " in your favour" if pm["median"] < 0 else ""
+        sentences.append(f"Price typically moved {_pct(abs(pm['median']))}{side} on the way in")
     return ". ".join(sentences) + "."
 
 

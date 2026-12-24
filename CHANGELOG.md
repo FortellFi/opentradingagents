@@ -12,7 +12,7 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 
 ### Added
 - `order-delay`: a read-only report of how long each live trade took from the signal to the
-  order, and what that delay cost. A backtest fills at the candle close; live, time passes first.
+  order, and what that delay cost, measured from the signal's own price. A backtest fills at the candle close; live, time passes first.
   The live engine now writes timing marks on each live entry and signal exit (candle close, when
   the decision was made, an approval asked and answered when one was used, the order sent and the
   venue's answer), reduced to three plain buckets: "your computer" (the candle arriving and the

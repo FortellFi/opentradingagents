@@ -257,14 +257,14 @@ function leadTimeCard(it){
   const lt = it.lead_time || {}, g = lt.overall;
   if (!g || !g.trades) return "";   // nothing live yet: show nothing, never a card of zeros
   const head = `<div class="dhead"><h2>Signal to order</h2>
-    <span class="dnote">how long live trades took to fill, and what the delay cost</span></div>`;
+    <span class="dnote">live trades, candle close to fill</span></div>`;
   if (g.too_few) return `<section class="dcard">${head}
     <div class="dempty">Only ${g.trades} live trade${g.trades === 1 ? "" : "s"} so far, too few to judge
       <span class="dnote">(need at least ${lt.min_trades || 5})</span>.</div></section>`;
   const tot = g.total, yc = g.your_computer, wy = g.waiting_for_you, ex = g.the_exchange, pm = g.price_move_pct;
   const moveTile = pm && pm.median != null
-    ? `<div class="statile"><span class="sv ${pm.median > 0 ? "down" : "up"}">${Math.abs(pm.median).toFixed(2)}%</span>
-        <span class="sl">price to fill</span></div>` : "";
+    ? `<div class="statile"><span class="sv ${pm.median > 0 ? "down" : pm.median < 0 ? "up" : ""}">${Math.abs(pm.median).toFixed(2)}%</span>
+        <span class="sl">price ${pm.median > 0 ? "against you" : pm.median < 0 ? "for you" : "moved"}</span></div>` : "";
   const tiles = [
     statTile("typically", fmtSecs(tot.median)),
     statTile("your computer", fmtSecs(yc.median)),
@@ -274,11 +274,13 @@ function leadTimeCard(it){
   ].filter(Boolean).join("");
   const slow = tot.slowest != null ? ` Slowest ${fmtSecs(tot.slowest)}.` : "";
   const moveSay = pm && pm.median != null
-    ? ` Price moved ${Math.abs(pm.median).toFixed(2)}% ${pm.median > 0 ? "against" : "for"} you on the way in`
-      + ` (${pm.against} against, ${pm.for_you} for you).` : "";
+    ? ` Price: ${pm.against} against you, ${pm.for_you} for you.` : "";
+  const asked = wy && wy.n ? ` You were asked on ${wy.n}.` : "";
   return `<section class="dcard">${head}
-    <div class="ltiles" title="Your computer: the candle arriving and the decision, plus sending the order. Waiting for you: a person answering an approval, never counted as the machine's time. The exchange: the order's round trip.">${tiles}</div>
-    <p class="dnote" style="padding:0 16px 12px">Over ${g.trades} live trade${g.trades === 1 ? "" : "s"}.${slow}${moveSay}</p>
+    <div class="ltiles" title="Your computer: candle, decision, sending
+Waiting for you: your approval, counted apart
+The exchange: its answer to the order">${tiles}</div>
+    <p class="dnote" style="padding:0 16px 12px">Over ${g.trades} live trade${g.trades === 1 ? "" : "s"}.${asked}${slow}${moveSay}</p>
   </section>`;
 }
 
