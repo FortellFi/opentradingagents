@@ -11,6 +11,9 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 ## [Unreleased]
 
 ### Added
+- `odds`: the chance to pass an account's rules (profit target, loss limits, deadline), or to be in
+  profit after N trades, beside the same number with no edge and a likely range. Report only. Also on
+  the connection card; `--strategy` works from a saved backtest without a connection.
 - `backtest --nearby`: a report-only robustness check for your settings. It nudges each numeric
   parameter one at a time by about -20%, -10%, +10% and +20% (an integer setting moves by at
   least one, and two steps that land on the same whole number merge, so each row shows the real
