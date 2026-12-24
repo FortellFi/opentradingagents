@@ -806,6 +806,19 @@ def cmd_market(args) -> None:
     _print(markets.resolve(args.symbol, ad, args.connection).as_dict())
 
 
+def cmd_wait(args) -> None:
+    """Block quietly until something the user cares about happens, then answer once. Read-only:
+    it reads local files only (see dashboard/waiting.py)."""
+    from . import waiting
+    try:
+        out = waiting.wait(waiting.home_dir(), args.kinds, strategy=args.strategy, symbol=args.symbol,
+                           connection=args.connection, timeout_min=args.timeout, since=args.since)
+    except ValueError as e:   # a bad cursor, kind or timeout is wrong usage
+        _print({"error": str(e)})
+        sys.exit(2)
+    _print(out)
+
+
 def cmd_trading(args) -> None:
     """Read-only trading status. Connecting exchanges and entering keys happens ONLY in the dashboard."""
     cfg = state.load_config()
@@ -1090,6 +1103,18 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--symbol")
 
     sp = add("deployments", cmd_deployments, "what is running: paper, live, or both")
+
+    sp = add("wait", cmd_wait, "wait quietly for a signal, a trade, an approval or a problem, then answer once")
+    sp.add_argument("--for", dest="kinds", nargs="+", required=True, metavar="KIND",
+                    choices=["signal", "opened", "closed", "approval", "problem", "stopped", "any"],
+                    help="what to wait for: signal opened closed approval problem stopped any")
+    sp.add_argument("--strategy")
+    sp.add_argument("--symbol")
+    sp.add_argument("--connection")
+    sp.add_argument("--timeout", type=float, default=30.0, metavar="MINUTES",
+                    help="minutes to wait, default 30, at most 1440; 0 looks once and returns")
+    sp.add_argument("--since", metavar="CURSOR",
+                    help="the cursor from the last answer: continue exactly after it (default: from now)")
 
     sp = add("agent", cmd_agent, "show, save or clear the agent name this desk credits actions to")
     sp.add_argument("--set", metavar="NAME",

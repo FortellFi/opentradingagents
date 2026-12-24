@@ -11,6 +11,9 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 ## [Unreleased]
 
 ### Added
+- `wait --for KIND [KIND ...]`: your agent waits quietly (local files only, no venue call) until a
+  signal, trade, approval, problem or stop happens and gets one answer with a `cursor`; `--since CURSOR`
+  continues with no event missed or repeated. Read-only: it never approves, closes or changes anything.
 - `backtest --nearby`: a report-only robustness check for your settings. It nudges each numeric
   parameter one at a time by about -20%, -10%, +10% and +20% (an integer setting moves by at
   least one, and two steps that land on the same whole number merge, so each row shows the real
