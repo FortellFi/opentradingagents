@@ -33,7 +33,33 @@ export async function profAnswer(key, value){
   document.dispatchEvent(new CustomEvent("profile-saved"));
 }
 
+// The goal in the user's own words plus a kind. The text is escaped on the way in (it is
+// data, never markup and never an instruction), capped to match state.GOAL_MAX_LEN, and the
+// example chips fill the box. A kind must be picked for the goal to count as answered.
+export const GOAL_MAX = 280;
+export function goalControl(q, answer){
+  const a = answer || {}, kind = a.kind || "", text = a.text || "";
+  const kinds = (q.kinds || []).map(([v, label, note]) => `
+    <button class="opt goalkind" data-goalkind="${esc(v)}" aria-pressed="${kind === v}">
+      <b>${esc(label)}</b><small>${esc(note)}</small></button>`).join("");
+  const chips = (q.examples || []).map(ex => `
+    <button type="button" class="goalchip" data-goalex="${esc(ex)}" title="Use this as a starting point">${esc(ex)}</button>`).join("");
+  // chips a connected venue offers for the goal box (dormant until a venue populates them). The
+  // label and example are the venue's own words, escaped as data.
+  const vg = (typeof S !== "undefined" && S.data && S.data.next && S.data.next.venue_goals) || [];
+  const venueChips = vg.flatMap(v => (v.goals || []).map(g => `
+    <button type="button" class="goalchip venue" data-goalex="${esc(g.example)}" title="From ${esc(v.venue)}">${esc(g.label)}</button>`)).join("");
+  return `<div class="goalbox">
+      <textarea class="goaltext" data-goaltext maxlength="${GOAL_MAX}" rows="2"
+        placeholder="In your own words, what do you want to do here?"
+        aria-label="Your goal, in your own words">${esc(text)}</textarea>
+      ${chips || venueChips ? `<div class="goalchips">${chips}${venueChips}</div>` : ""}
+      <div class="opts goalkinds">${kinds}</div>
+      <p class="dnote" style="margin-top:7px">Pick the closest fit to save. Your agent reads your goal before it builds anything.</p>
+    </div>`;
+}
 export function profControl(q, answer){
+  if (q.kind === "goal") return goalControl(q, answer);
   if (q.kind === "one")
     return `<div class="opts">${q.options.map(([v, label, note]) => `
       <button class="opt" data-prof="${esc(q.key)}" data-val="${esc(v)}" aria-pressed="${answer === v}">
@@ -59,8 +85,10 @@ export function profControl(q, answer){
           <small><span class="jar" data-tip="${esc(tip)}">${esc(tip.split(" - ")[0])}</span></small></div>
         <div class="critval"><input type="number" data-rule="${k}" value="${esc(String(r[k]))}"
           step="${step}" min="0" aria-label="${esc(label)}">${esc(unit)}</div></div>`).join("")}
-      <p class="dnote" style="margin:10px 0 0 16px">Also on step 2 of the Desk, where you can
-        watch a strategy stop qualifying as you move one.</p>`;
+      <button type="button" class="dbtn" data-rulesrecommend style="margin-top:10px">Use the recommended rules</button>
+      <p class="dnote" style="margin:10px 0 0 16px">Not sure? One tap keeps the shipped numbers;
+        that is a real choice and it is recorded. You can also move any of them on step 2 of the
+        Desk and watch a strategy stop qualifying as you do.</p>`;
   }
   return "";
 }
@@ -100,26 +128,43 @@ export function paintProfile(force){
       if (q.key === "rules") return answer && typeof answer === "object" ? "set" : "not set";
       return answer == null || answer === "" ? "not set" : `$${esc(String(answer))}`;
     };
-    html = `<p class="lsay">Your answers shape how your agent talks to you and how careful it is with
-        your money - change them here or just tell your agent.</p>
+    // A question applies (``applies !== false``) when the current goal needs it. For a learn or
+    // test goal the money and venue questions do not apply yet, so they read "asked when you
+    // trade" rather than nag as "not answered". ``missing`` already counts only applicable ones.
+    const applies = q => q.applies !== false;
+    const byKey = {}; d.questions.forEach(q => { byKey[q.key] = q; });
+    const tagFor = q => !applies(q) ? `<span class="dnote profwhen">asked when you trade</span>`
+      : missing.includes(q.key) ? `<span class="unset">not answered</span>` : "";
+    const renderQ = q => {
+      const answer = d.answers[q.key];
+      const why = `<button type="button" class="qwhy" title="${esc(q.why)}" aria-label="Why this is asked: ${esc(q.why)}">i</button>`;
+      const head = `<div class="qh"><h3>${esc(q.ask)}</h3>${why}${tagFor(q)}</div>`;
+      // the limits editor lives with a connected account ("Review limits"); until one exists
+      // there is nothing to open there, so the answer stays editable here
+      const dest = q.kind === "money" && !conns().length ? null : EDIT_AT[q.key];
+      if (dest) return `<div class="profq">${head}
+        <div class="proflink"><span class="profval">${summary(q, answer)}</span>
+          <a class="dbtn" data-view="${dest.view}" role="button" tabindex="0">${esc(dest.lab)} →</a></div></div>`;
+      return `<div class="profq compact">${head}${profControl(q, answer)}</div>`;
+    };
+    const group = (title, keys, note) => {
+      const qs = keys.map(k => byKey[k]).filter(Boolean);
+      if (!qs.length) return "";
+      return `<div class="dcard"><div class="profgrp">${esc(title)}</div>
+        ${note ? `<p class="help">${esc(note)}</p>` : ""}${qs.map(renderQ).join("")}</div>`;
+    };
+    html = `<p class="lsay">Your goal shapes everything your agent does; the rest shapes how it
+        talks to you and how careful it is with your money. Change any of it here, or just tell
+        your agent.</p>
       ${missing.length ? `<div class="guard"><div><b>${missing.length} still unanswered.</b>
           Your agent will ask about ${missing.length === 1 ? "it" : "those"} and nothing else -
           it never re-asks something you have already told it.</div></div>` : ""}
       ${P.msg ? `<div class="guard" ${P.msg.startsWith("Not saved") ? 'style="border-color:var(--down)"' : ""}>
           <div>${esc(P.msg)}</div><button class="dbtn" data-profmsg="x">Dismiss</button></div>` : ""}
-      <div class="dcard">${d.questions.map((q) => {
-        const answer = d.answers[q.key];
-        const unanswered = missing.includes(q.key);
-        const why = `<button type="button" class="qwhy" title="${esc(q.why)}" aria-label="Why this is asked: ${esc(q.why)}">i</button>`;
-        const head = `<div class="qh"><h3>${q.step} · ${esc(q.ask)}</h3>${why}${unanswered ? `<span class="unset">not answered</span>` : ""}</div>`;
-        // the limits editor lives with a connected account ("Review limits"); until one exists
-        // there is nothing to open there, so the answer stays editable here
-        const dest = q.kind === "money" && !conns().length ? null : EDIT_AT[q.key];
-        if (dest) return `<div class="profq">${head}
-          <div class="proflink"><span class="profval">${summary(q, answer)}</span>
-            <a class="dbtn" data-view="${dest.view}" role="button" tabindex="0">${esc(dest.lab)} →</a></div></div>`;
-        return `<div class="profq compact">${head}${profControl(q, answer)}</div>`;
-      }).join("")}</div>
+      ${group("Your goal", ["goal"])}
+      ${group("About you", ["experience", "trader_type"])}
+      ${group("Where you trade", ["venues"])}
+      ${group("Limits and rules", ["rules", "risk_per_trade_usd", "max_total_loss_usd"])}
       <div class="dcard"><div class="profq">
         <div class="qh"><h3>Appearance</h3></div>
         <p class="help">Dark is the design; light is here for anyone who prefers it, and is
@@ -146,6 +191,33 @@ document.addEventListener("click", e => {
   const next = now.includes(val) ? now.filter(x => x !== val) : [...now, val];
   if (!next.length){ P.msg = "Pick at least one - choose \"Decide later\" if you have not."; paintProfile(true); return; }
   profAnswer(key, next);
+});
+/* The goal control: example chips fill the box; picking a kind saves {kind, text}; editing the
+   text re-saves once a kind is picked. The text is never read as anything but data. The rules
+   one-tap saves the shipped numbers currently shown, recorded as a real choice. */
+export function goalSave(box, kind){
+  const ta = box && box.querySelector("[data-goaltext]");
+  profAnswer("goal", {kind, text: ta ? ta.value : ""});
+}
+export function readRuleInputs(scope){
+  const r = {};
+  for (const [k] of RULE_ROWS){ const el = (scope || document).querySelector(`input[data-rule="${k}"]`); if (el) r[k] = el.value; }
+  return r;
+}
+document.addEventListener("click", e => {
+  const chip = e.target.closest("[data-goalex]");
+  if (chip){ const ta = chip.closest(".goalbox") && chip.closest(".goalbox").querySelector("[data-goaltext]");
+    if (ta){ ta.value = chip.dataset.goalex; ta.focus(); } return; }
+  const k = e.target.closest("[data-goalkind]");
+  if (k){ goalSave(k.closest(".goalbox"), k.dataset.goalkind); return; }
+  const rr = e.target.closest("[data-rulesrecommend]");
+  if (rr){ profAnswer("rules", readRuleInputs(rr.closest(".profq") || document)); return; }
+});
+document.addEventListener("change", e => {
+  const ta = e.target.closest && e.target.closest("[data-goaltext]");
+  if (!ta) return;
+  const box = ta.closest(".goalbox"), sel = box && box.querySelector("[data-goalkind][aria-pressed='true']");
+  if (sel) profAnswer("goal", {kind: sel.dataset.goalkind, text: ta.value});   // only persist once a kind is chosen
 });
 /* Any change that LOOSENS a hard limit or the loss floor from the dashboard asks first, with a
    "was X, now Y" dialog and what it allows. These two money questions both write config limits and

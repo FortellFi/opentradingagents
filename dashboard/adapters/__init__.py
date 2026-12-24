@@ -125,6 +125,17 @@ def sanitize_goals(value: Any) -> Optional[List[Dict]]:
     return out or None
 
 
+def catalog_goals_for_kind(kind: Any) -> Optional[List[Dict]]:
+    """The optional goal chips a native exchange's catalog entry carries, sanitised. These fill
+    the goal box with venue-specific examples when that exchange is picked or connected. No real
+    venue populates ``goals`` yet; a later change will, which is why this reads a per-entry key
+    rather than hard-coding anything."""
+    for e in NATIVE_EXCHANGES:
+        if e.get("kind") == kind:
+            return sanitize_goals(e.get("goals"))
+    return None
+
+
 class AdapterError(RuntimeError):
     pass
 

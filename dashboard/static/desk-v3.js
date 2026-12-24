@@ -308,8 +308,17 @@ function paperEmptyHero(){
       <div class="d3-n"><span class="k">Open P&L</span><span class="v na">n/a</span></div>
       <div class="d3-n"><span class="k">Room left</span><span class="v na">no floor</span></div></div>
     <div class="hv-sub2">Paper only · ${fmtUsd(PAPER_NOTIONAL, 0)} to practice with · no real money yet.
-      <a data-view="desk" role="button" tabindex="0">Describe a strategy</a> to start, or connect a venue on
-      <a data-view="connections" role="button" tabindex="0">Connections</a>.</div></div>`;
+      ${paperEmptyNext()}</div></div>`;
+}
+// the empty paper hero points to the one next step rather than giving its own advice, so it
+// cannot contradict the goal line and the Desk
+function paperEmptyNext(){
+  const n = deskNext();
+  if (n && n.says){
+    const toDesk = n.step !== "setup";
+    return `${esc(n.says)} <a data-view="${toDesk ? "desk" : "overview"}" role="button" tabindex="0">${toDesk ? "Go to the Desk" : "Start with your goal"}</a>`;
+  }
+  return `<a data-view="desk" role="button" tabindex="0">Describe a strategy</a> to start, or connect a venue on <a data-view="connections" role="button" tabindex="0">Connections</a>.`;
 }
 function heroHTML(pos){
   pos = pos || scopedPositions();
@@ -1187,6 +1196,85 @@ const DS_NEXT = [
 // the three starter ideas (item 14) reuse the library teaser; a small family-word helper, inlined so
 // desk-v3 needs no new import
 const DS_FAMWORD = f => String(f || "").replace(/-/g, " ").replace(/\b\w/g, c => c.toUpperCase());
+// the "what is next" hint the server derived (goal, goal kind, the step, who acts). One source,
+// shared with the Overview and the CLI, so the Desk can never disagree with them.
+function deskNext(){ return (S.data && S.data.next) || null; }
+// The one line to say to your agent, built from the goal. "find": let the agent choose an idea
+// for the goal; "idea": the user has their own rules. The goal text is the user's words and is
+// only ever quoted as data (escaped into the copy attribute, never run).
+function goalSentence(kind, goalKind, goal){
+  const g = String(goal || "").trim();
+  if (kind === "find")
+    return g
+      ? `Using opentradingagents, find a strategy for my goal: "${g}". Pick the market, timeframe and style yourself, say each choice in one line, backtest it with costs, and tell me honestly if nothing passes.`
+      : "Using opentradingagents, find a strategy for me. Pick the market, timeframe and style, say each choice in one line, backtest it with costs, and tell me honestly if nothing passes.";
+  // "idea"
+  return g
+    ? `Using opentradingagents, I have a trading idea for my goal ("${g}"): [describe your entry, exit and stop]. Write it up, backtest it with costs, and tell me honestly how it does.`
+    : "Using opentradingagents, I have a trading idea: [describe your entry, exit and stop]. Write it up, backtest it with costs, and tell me honestly how it does.";
+}
+const GOAL_KIND_WORD = {learn: "See how it works", test: "Test an idea", trade: "Trade an account"};
+function describeGoalHead(){
+  const n = deskNext(), goal = (n && n.goal) || "", kind = n && n.goal_kind;
+  if (!goal && !kind)
+    return `<div class="ds-goal none"><span class="ds-goallab">No goal yet</span>
+      <span class="ds-goaltx mut">Tell your agent what you want to do here.</span>
+      <a class="ds-goalchg" data-view="profile" role="button" tabindex="0">Set a goal</a></div>`;
+  const shown = goal || (GOAL_KIND_WORD[kind] || "");
+  return `<div class="ds-goal"><span class="ds-goallab">Your goal</span>
+    <span class="ds-goaltx">${esc(shown)}</span>
+    <a class="ds-goalchg" data-view="profile" role="button" tabindex="0">Change</a></div>`;
+}
+// the two ways into the one path: let the agent find an idea for the goal, or bring your own.
+// Each carries the exact sentence to paste into the chat, with a copy button.
+function describeWays(){
+  const n = deskNext(), kind = n && n.goal_kind, goal = (n && n.goal) || "";
+  const sayRow = s => `<div class="ds-say"><span class="ds-saytx">${esc(s)}</span><button class="ds-copy" data-copy="${esc(s)}" title="Copy" aria-label="Copy the sentence to say">${COPY_ICON}</button></div>`;
+  return `<div class="ds-ways">
+    <div class="ds-way"><h3>Let your agent find ideas for this goal</h3>
+      <p>Your agent picks the market, timeframe and style, writes a strategy and backtests it honestly.</p>
+      ${sayRow(goalSentence("find", kind, goal))}</div>
+    <div class="ds-way"><h3>I have an idea</h3>
+      <p>Describe your own rules in the chat and your agent writes them up, then tests them.</p>
+      ${sayRow(goalSentence("idea", kind, goal))}</div>
+  </div>`;
+}
+// The slim goal line at the top of the Overview: the goal, the one path as small named dots,
+// and the next action with one button only when the user must act. Once something trades live
+// it collapses to a single quiet line. Reads the server's "what is next", so it agrees with the
+// Desk and the CLI. Returns "" only when the snapshot has no next hint at all.
+function overviewGoalLine(){
+  const n = deskNext();
+  if (!n) return "";
+  const goal = n.goal || "", kind = n.goal_kind;
+  const changeLink = `<a class="ov-goalchg" data-view="profile" role="button" tabindex="0">${goal || kind ? "Change" : "Set a goal"}</a>`;
+  if (n.trading)
+    return `<div class="ov-goal quiet"><span class="ov-goallab">Goal</span>
+      <span class="ov-goaltx">${esc(goal || GOAL_KIND_WORD[kind] || "Your goal")}</span>
+      <span class="ov-live">${esc(n.says)}</span>${changeLink}</div>`;
+  const dots = (n.steps || []).map(s => `<span class="ov-dot st-${esc(s.state)}"><i></i>${esc(s.label)}</span>`).join(`<span class="ov-dotsep"></span>`);
+  let btn = "";
+  if (n.actor === "you"){
+    if (n.cta) btn = `<a class="dbtn primary ov-cta" data-view="${esc(n.cta.view)}" role="button">${esc(n.cta.label)}</a>`;
+    else if (n.step === "setup") btn = `<a class="dbtn primary ov-cta" data-view="profile" role="button">Finish setup</a>`;
+  }
+  return `<div class="ov-goal">
+    <div class="ov-goaltop"><span class="ov-goallab">Goal</span>
+      <span class="ov-goaltx">${esc(goal || GOAL_KIND_WORD[kind] || "Not set yet")}</span>${changeLink}</div>
+    <div class="ov-path">${dots}</div>
+    <div class="ov-next"><span class="ov-nextlab ${n.actor === "you" ? "you" : "agent"}">${n.actor === "you" ? "Your move" : "Next"}</span>
+      <span class="ov-nexttx">${esc(n.says)}</span>${btn}</div></div>`;
+}
+function connDisplay(name){ const c = conns().find(x => x.name === name); return c ? (accountLabel(c) || name) : name; }
+// The extra steps an account has after Live, drawn only from what the venue returned (saved in
+// the last account read) and under that account's name. The core knows nothing else about them.
+function journeysSection(){
+  const n = deskNext(), js = (n && n.journeys) || [];
+  if (!js.length) return "";
+  return `<div class="ds-journeys"><div class="ds-jch">After Live, on your account</div>${js.map(j => `
+    <div class="ds-journey"><div class="ds-jh">${esc(connDisplay(j.connection))}</div>
+      <ol class="ds-jsteps">${(j.steps || []).map(s => `<li class="js-${esc(s.state)}"><span class="js-nm">${esc(s.name)}</span>${s.says ? `<span class="js-say">${esc(s.says)}</span>` : ""}</li>`).join("")}</ol></div>`).join("")}</div>`;
+}
 function describeStage(){
   const promptRow = p => `<div class="ds-prompt"><span class="ds-pt">${esc(p)}</span><button class="ds-copy" data-copy="${esc(p)}" title="Copy" aria-label="Copy prompt">${COPY_ICON}</button></div>`;
   // item 14: three starter ideas from the library, each opening its own page (what it does + the exact
@@ -1200,7 +1288,9 @@ function describeStage(){
     : D.teaser ? `<p class="ds-seednote">The library could not be read. It ships with this repository.</p>`
       : `<p class="ds-seednote">Loading the library…</p>`;
   return `<div class="ds-wrap">
-    <div class="ds-intro"><h2>Describe an idea</h2><p>Tell your agent what to trade, in your own words, in the chat (not here). No money is involved until you switch it on.</p></div>
+    ${describeGoalHead()}
+    <div class="ds-intro"><h2>From your goal to a first strategy</h2><p>This is where the path starts. Pick one of the two ways in, say it to your agent in the chat, and it takes it from there. No money is involved until you switch it on.</p></div>
+    ${describeWays()}
     <div class="ds-cols">
       <div class="ds-card"><div class="ds-ch">Example prompts<span class="ds-chn">copy one and tweak it</span></div>${DS_PROMPTS.map(promptRow).join("")}</div>
       <div class="ds-card"><div class="ds-ch">What happens next</div><ol class="ds-steps">${DS_NEXT.map(([t, d], i) => `<li><span class="ds-sn">${i + 1}</span><div class="ds-sb"><b>${esc(t)}</b><span>${esc(d)}</span></div></li>`).join("")}</ol></div>
@@ -1210,7 +1300,7 @@ function describeStage(){
 }
 function liveCards(pos){
   const strats = liveStrategies();
-  if (!strats.length) return stageEmpty("No live strategies", "Take a strategy live from its paper track once it has proved itself.");
+  if (!strats.length) return stageEmpty("No live strategies", "Take a strategy live from its paper track once it has proved itself.") + journeysSection();
   const byStrat = {}; (D.stages || []).forEach(s => { byStrat[s.strategy] = s; });
   const sums = strats.map(strat => {
     const s = byStrat[strat] || {strategy: strat};
@@ -1229,7 +1319,7 @@ function liveCards(pos){
   sums.sort((a, b) => (b.attn - a.attn) || (liveSort[DV.sort.live] || liveSort.stop)(a, b));
   // the "N strategies live · N positions open" line is already in the Desk meta row, so the Live stage
   // does not repeat it (round 5 follow-up); the search/sort toolbar leads straight into the cards.
-  return toolbar("live") + `<div class="d3-ggrid">${sums.map(liveCard).join("")}</div>`;
+  return toolbar("live") + `<div class="d3-ggrid">${sums.map(liveCard).join("")}</div>` + journeysSection();
 }
 /* The venue(s) a live strategy trades on: one chip per connection with the logo, account label,
    Auto/Ask/Off mode, what is at stake, and that connection's own state (its open P&L, or waiting).
@@ -2635,6 +2725,7 @@ export function renderDeskV3(){
     <div class="d3-bar"><span class="d3-meta" data-livecount="${liveN}">${esc(meta)}</span>
       <div class="d3-topctl">${gvBar()}${heroToggle(!!paperTotals())}</div></div>
     <section class="d3-sub d3-ov"${overview ? "" : " hidden"} aria-label="Overview">
+      ${overviewGoalLine()}
       ${limitBreachAlerts(pos)}
       <div class="d3-toprow">${heroHTML(pos)}${positionsPanel(pos)}</div>
       <div class="d3-body ov"><div class="d3-right wide">${activityCard(pos)}${claudeCard()}${limitsCard(pos)}</div></div>

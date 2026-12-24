@@ -160,4 +160,4 @@ def compute(onboarding: Dict[str, Any], stages: List[Dict],
 
     return {"goal": goal, "goal_kind": goal_kind, "step": step, "actor": actor,
             "says": says, "command": command, "page": page, "cta": cta,
-            "steps": steps, "journeys": journeys or []}
+            "trading": any_live, "steps": steps, "journeys": journeys or []}

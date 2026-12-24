@@ -1202,8 +1202,12 @@ def test_describe_stage_replaces_the_idea_list(page, d, tmp_path):
     out = render(page, d, tmp_path)
     assert ">Describe<" in out["live"]                                    # the first pipeline tile is Describe
     stage = out["ideastage"]
-    assert 'class="ds-wrap"' in stage and "Describe an idea" in stage     # the idea stage IS Describe
+    assert 'class="ds-wrap"' in stage                                    # the idea stage IS Describe
     ds = out["describe"]
+    # the step now starts from the goal: a goal line, then the two ways in
+    assert 'class="ds-goal' in ds                                        # the goal line that starts the step
+    assert "Let your agent find ideas for this goal" in ds and "I have an idea" in ds
+    assert 'class="ds-say"' in ds and "opentradingagents" in ds          # each way gives a sentence to say
     assert "Example prompts" in ds and "What happens next" in ds
     assert 'class="ds-copy"' in ds and "data-copy=" in ds                 # copyable example prompts
     assert 'class="snm ds-idea"' not in ds                               # the "ideas you described" chips are gone (item 2)

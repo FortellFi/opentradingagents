@@ -533,6 +533,8 @@ def test_limits_stay_editable_on_the_profile_until_an_account_is_connected(strat
 
 def test_an_unanswered_question_is_marked_and_counted(strat_home, tmp_path):
     from dashboard import state
+    # a trade goal makes all six of the other questions apply, so the count reads them
+    state.answer("goal", {"kind": "trade", "text": "grow it"})
     html = render_profile(state.onboarding(), tmp_path)
     assert "6 still unanswered" in html
     assert "not answered" in html

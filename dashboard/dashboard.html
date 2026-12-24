@@ -1826,6 +1826,67 @@ body.cx-open{overflow:hidden}
 .ds-seednm{font-size:13.5px;font-weight:600;color:var(--text)}
 .ds-seednote{font-size:12px;color:var(--text-3);margin:11px 0 0}
 @media (max-width:720px){.ds-seeds{grid-template-columns:1fr}}
+/* goal flow: the goal line that starts the Describe step, and the two ways in */
+.ds-goal{display:flex;align-items:center;gap:10px;padding:10px 13px;border:1px solid var(--line);border-radius:12px;background:var(--surface-2);flex-wrap:wrap}
+.ds-goal.none{background:var(--surface)}
+.ds-goallab{font-size:10px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--text-3)}
+.ds-goaltx{flex:1;min-width:0;font-size:13.5px;font-weight:600;color:var(--text)}
+.ds-goaltx.mut{font-weight:500;color:var(--text-3)}
+.ds-goalchg{font-size:11.5px;font-weight:600;color:var(--accent);cursor:pointer;background:none}
+.ds-goalchg:hover{text-decoration:underline;text-underline-offset:3px}
+.ds-ways{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px}
+.ds-way{border:1px solid var(--line);border-radius:14px;background:var(--surface);padding:15px 16px}
+.ds-way h3{font-size:13.5px;font-weight:650;margin:0 0 5px;color:var(--text)}
+.ds-way p{font-size:12.5px;color:var(--text-3);margin:0 0 11px;line-height:1.5}
+.ds-say{display:flex;align-items:flex-start;gap:8px;padding:10px 11px;border:1px solid var(--line);border-radius:10px;background:var(--surface-2)}
+.ds-saytx{flex:1;min-width:0;font-size:12.5px;color:var(--text-2);line-height:1.5}
+/* the extra steps an account has after Live, under the account's name */
+.ds-journeys{border:1px solid var(--line);border-radius:14px;background:var(--surface);padding:14px 16px;margin-top:14px}
+.ds-jch{font-size:10px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--text-3);margin-bottom:10px}
+.ds-journey+.ds-journey{margin-top:12px;border-top:1px solid var(--line);padding-top:12px}
+.ds-jh{font-size:13px;font-weight:650;color:var(--text);margin-bottom:8px}
+.ds-jsteps{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:7px}
+.ds-jsteps li{display:flex;flex-direction:column;gap:1px;padding-left:16px;position:relative;font-size:12.5px;color:var(--text-2)}
+.ds-jsteps li::before{content:"";position:absolute;left:0;top:5px;width:8px;height:8px;border-radius:50%;background:var(--line-strong)}
+.ds-jsteps li.js-done::before{background:var(--up)}
+.ds-jsteps li.js-now::before{background:var(--accent);box-shadow:0 0 0 3px var(--accent-bg)}
+.ds-jsteps li.js-blocked::before{background:var(--down)}
+.js-nm{font-weight:600;color:var(--text)}
+.js-say{font-size:11.5px;color:var(--text-3)}
+/* the goal control: free text, example chips, and the three kinds */
+.goalbox{display:flex;flex-direction:column;gap:9px}
+.goaltext{width:100%;min-height:52px;resize:vertical;border:1px solid var(--line-2);border-radius:10px;background:var(--bg-sub);color:var(--text);font:inherit;font-size:13px;padding:9px 11px;line-height:1.5}
+.goaltext:focus{outline:none;border-color:var(--accent)}
+.goalchips{display:flex;flex-wrap:wrap;gap:7px}
+.goalchip{font-size:11.5px;color:var(--text-2);border:1px solid var(--line-2);border-radius:999px;background:var(--surface);padding:5px 11px;cursor:pointer}
+.goalchip:hover{border-color:var(--accent);color:var(--text)}
+.goalchip.venue{border-style:dashed}
+.goalkinds{margin-top:2px}
+/* the profile, grouped rather than numbered */
+.profgrp{font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--text-3);margin-bottom:10px}
+.profwhen{font-size:11px;color:var(--text-3);font-style:italic}
+.frgoal{font-size:13px;color:var(--text-2);margin:2px 0 10px}
+/* the Overview goal line: goal, the one path as dots, the next action */
+.ov-goal{display:flex;flex-direction:column;gap:10px;padding:13px 15px;border:1px solid var(--line);border-radius:14px;background:var(--surface);margin-bottom:14px}
+.ov-goal.quiet{flex-direction:row;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 14px}
+.ov-goaltop{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.ov-goallab{font-size:10px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--text-3)}
+.ov-goaltx{flex:1;min-width:0;font-size:14px;font-weight:650;color:var(--text)}
+.ov-goalchg{font-size:11.5px;font-weight:600;color:var(--accent);cursor:pointer;background:none}
+.ov-goalchg:hover{text-decoration:underline;text-underline-offset:3px}
+.ov-live{font-size:12.5px;color:var(--text-2)}
+.ov-path{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
+.ov-dot{display:inline-flex;align-items:center;gap:6px;font-size:11.5px;color:var(--text-3)}
+.ov-dot i{width:9px;height:9px;border-radius:50%;background:var(--line-strong);flex:none}
+.ov-dot.st-done{color:var(--text-2)}.ov-dot.st-done i{background:var(--up)}
+.ov-dot.st-now{color:var(--text);font-weight:650}.ov-dot.st-now i{background:var(--accent);box-shadow:0 0 0 3px var(--accent-bg)}
+.ov-dotsep{width:14px;height:1px;background:var(--line-2)}
+.ov-next{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.ov-nextlab{font-size:10px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;padding:2px 7px;border-radius:999px;background:var(--accent-bg);color:var(--accent)}
+.ov-nextlab.you{background:var(--warn-bg);color:var(--warn)}
+.ov-nexttx{flex:1;min-width:0;font-size:12.5px;color:var(--text-2);line-height:1.5}
+.ov-cta{height:32px;padding:0 13px;font-size:12.5px}
+@media (max-width:720px){.ds-ways{grid-template-columns:1fr}}
 /* an agent action's detail page (item 8): a small logo badge next to a clean title, then a grid */
 .cd{max-width:680px}
 .cd-hd{display:flex;align-items:flex-start;gap:12px;padding-bottom:18px;border-bottom:1px solid var(--line)}

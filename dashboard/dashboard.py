@@ -671,6 +671,15 @@ class Live:
             positions = list(self.trader.positions().values())
             nxt = next_step.compute(state.onboarding(), deployments.stages(), summ,
                                     conns, positions, journeys)
+            # Any goal chips the connected venues' catalog entries carry (dormant until a venue
+            # populates them). Shown in the goal box when that exchange is connected.
+            from . import adapters as _adapters
+            vg = []
+            for name, c in conns.items():
+                g = _adapters.catalog_goals_for_kind(c.get("kind"))
+                if g:
+                    vg.append({"venue": name, "goals": g})
+            nxt["venue_goals"] = vg
         except Exception:  # noqa: BLE001 - the next hint is a nicety; never fail the snapshot for it
             nxt = None
         return {"server_time": int(time.time()), "ws": ws, "active": active, "version": __version__,
