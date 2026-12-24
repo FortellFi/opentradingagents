@@ -72,6 +72,9 @@ const accountStanding = (c, tr) => { const la = ((tr && tr.live_accounts) || {})
   return {live:false, value:est, asOf: la?la.as_of:null, error: la?la.error:null, venueRoom, roomToFloor: (est!=null&&stopAt!=null)?est-stopAt:null}; };
 const D = __D__;
 const paperReady = () => D.paper !== null && D.paper !== undefined;   // paper loaded in these fixtures
+// the shared cost helper lives in desk.js (imported by desk-v3.js); mirror it here, as the harness
+// stubs desk.js rather than inlining it
+const costed = r => { const c = r && r.costs; return !!c && ((+c.fee_bps || 0) > 0 || (+c.slippage_bps || 0) > 0); };
 __DESKV3__
 const out = {};
 // Items 2/4: with paper tracks present, the default "all" scope shows a card per account (venue +
@@ -1355,7 +1358,7 @@ def test_idea_cards_show_a_sparkline_numbers_and_chips_not_the_description(page,
     assert 'class="ichip"' in html and ">1h<" in html and ">ONDO<" in html
     # a best-backtest sparkline plus the key numbers
     assert 'class="spark up"' in html                                # coppock's curve ends up
-    assert "best return" in html and "steadiness" in html and "trades" in html
+    assert ">return<" in html and "steadiness" in html and "trades" in html   # label is "return", not "best return"
     assert "+18%" in html and "1.62" in html and ">214<" in html
     # an idea with no saved run reads a calm "not tested yet"
     assert "not tested yet" in html                                  # donchian-breakout has no run
@@ -1849,6 +1852,139 @@ def test_the_rule_switching_a_strategy_off_reads_plainly_in_activity(page, d, tm
          "connection": "fortell-eval", "reason": "4 losing trades in a row reached your limit of 4", "source": "rule"})
     act = render(p, d, tmp_path)["activity"]
     assert 'VVV <span class="ev-k k-risk">switched off by your rule</span> · 4 losing trades in a row reached your limit of 4' in act
+
+
+# ── a card says which run its numbers came from, and whether costs were charged ──
+
+_PG_EMPTY = {"active": [], "signal_log": [], "deployments": [],
+             "trading": {"connections": [], "limits": {}, "positions": [], "journal": []}}
+
+
+def _costed_run():
+    # a run that paid real costs: lower sharpe/return, a full 6-point curve so its sparkline draws
+    return {"strategy": "s1", "n": 1, "verdict": "pass", "symbols": ["BTCUSDT"], "timeframe": "1h",
+            "costs": {"fee_bps": 4.5, "slippage_bps": 3},
+            "equity_curve": [[1, 10000], [2, 10050], [3, 9990], [4, 10120], [5, 10080], [6, 10200]],
+            "metrics": {"return_pct": 2.0, "sharpe": 1.10, "max_drawdown_pct": 9.0, "trades": 100, "win_rate": 0.45}}
+
+
+def _nocost_run():
+    # the newer, rosier run that charged no costs, and used to win the card on Sharpe. A one-point
+    # curve, so if the card ever reads it the sparkline silently vanishes -- a visible tell.
+    return {"strategy": "s1", "n": 2, "verdict": "pass", "symbols": ["BTCUSDT"], "timeframe": "1h",
+            "costs": {"fee_bps": 0, "slippage_bps": 0},
+            "equity_curve": [[1, 10000]],
+            "metrics": {"return_pct": 40.0, "sharpe": 1.80, "max_drawdown_pct": 4.0, "trades": 50, "win_rate": 0.70}}
+
+
+def _rank_dd(runs):
+    return {"stages": [{"strategy": "s1", "stage": "backtest", "runs": len(runs), "built": True,
+                        "markets": ["BTCUSDT"], "timeframe": "1h", "latest_run": runs[-1]}],
+            "runs": {"runs": runs}, "paper": [], "deps": [],
+            "scores": {"strategies": {}, "equity": [], "today_closed": [], "totals": {}}}
+
+
+def test_card_prefers_the_run_that_charged_costs_over_a_rosier_no_cost_run(tmp_path):
+    """A no-cost run with a higher Sharpe used to become the headline. Now a run that charged real
+    costs ranks first, so the number, the sparkline, the verdict and the which-run line all name it."""
+    out = render(_PG_EMPTY, _rank_dd([_costed_run(), _nocost_run()]), tmp_path)
+    bt = out["backtest"]
+    assert "+2%" in bt and "1.10" in bt and ">100<" in bt          # the costed run's figures
+    assert "+40%" not in bt and "1.80" not in bt                   # never the no-cost run's
+    assert "costs 4.5 + 3 bps" in bt                               # the line names the costs charged
+    assert "Try 1 of 2" in bt and "best with costs" in bt          # it is the older run, picked for costs
+    idea = out["idea"]
+    assert "+2%" in idea and "1.10" in idea                        # the idea card reads the same run
+    assert "+40%" not in idea and "1.80" not in idea
+    assert 'class="spark' in idea                                  # from the costed run's 6-point curve
+    assert "costs 4.5 + 3 bps" in idea and "Try 1 of 2" in idea
+
+
+def test_card_says_why_an_older_run_leads_when_the_newest_also_charged_costs(tmp_path):
+    newer = {**_nocost_run(), "costs": {"fee_bps": 4.5, "slippage_bps": 3}}
+    newer["metrics"] = {**newer["metrics"], "return_pct": 1.0, "sharpe": 1.01}
+    bt = render(_PG_EMPTY, _rank_dd([_costed_run(), newer]), tmp_path)["backtest"]
+    assert "Try 1 of 2 · best with costs" in bt
+
+
+def test_card_line_flags_a_run_that_charged_no_costs_in_amber(tmp_path):
+    out = render(_PG_EMPTY, _rank_dd([_nocost_run()]), tmp_path)
+    bt = out["backtest"]
+    assert 'class="btrun"' in bt
+    assert "no costs charged" in bt and 'class="amber"' in bt      # the warning, not a plain number
+    assert "Latest try" in bt
+
+
+def test_card_line_says_costs_not_recorded_for_an_older_run_without_costs(tmp_path):
+    older = {"strategy": "s1", "n": 1, "verdict": "pass", "symbols": ["BTCUSDT"], "timeframe": "1h",
+             "equity_curve": [[1, 10000], [2, 10100]],
+             "metrics": {"return_pct": 5.0, "sharpe": 1.2, "max_drawdown_pct": 7.0, "trades": 40}}
+    bt = render(_PG_EMPTY, _rank_dd([older]), tmp_path)["backtest"]
+    assert 'class="btrun"' in bt and "costs not recorded" in bt
+    assert 'class="amber"' not in bt                               # "not recorded" is neutral, not amber
+
+
+# ── round 2: resolve the shown run, never borrow a curve, shared paper picker, honest counts ──
+
+def test_card_does_not_borrow_another_runs_curve(tmp_path):
+    """The shown run (newest, given through latest_run and carrying no curve) must not borrow an
+    older run's curve for its sparkline. The old code fell back to the best run that had a curve."""
+    older = {"strategy": "s1", "n": 1, "verdict": "pass", "symbols": ["BTCUSDT"], "timeframe": "1h",
+             "costs": {"fee_bps": 4.5, "slippage_bps": 3}, "metrics": {"return_pct": 5.0, "sharpe": 1.1, "trades": 70},
+             "equity_curve": [[1, 10000], [2, 10200], [3, 10400], [4, 10600], [5, 10800], [6, 11000]]}
+    newer = {"strategy": "s1", "n": 2, "verdict": "pass", "symbols": ["BTCUSDT"], "timeframe": "1h",
+             "costs": {"fee_bps": 4.5, "slippage_bps": 3}, "metrics": {"return_pct": 9.0, "sharpe": 1.6, "trades": 77}}
+    lr = {k: newer[k] for k in ("verdict", "symbols", "timeframe", "costs", "metrics")}   # latest_run: no n, no curve
+    dd = {"stages": [{"strategy": "s1", "stage": "backtest", "runs": 2, "built": True, "markets": ["BTCUSDT"],
+                      "timeframe": "1h", "latest_run": lr}],
+          "runs": {"runs": [older, newer]}, "paper": [], "deps": [],
+          "scores": {"strategies": {}, "equity": [], "today_closed": [], "totals": {}}}
+    out = render(_PG_EMPTY, dd, tmp_path)
+    idea = out["idea"]
+    assert "+9%" in idea and "1.60" in idea              # the shown run is the newest (n=2)
+    assert 'class="spark' not in idea                    # its own curve is missing, so no borrowed line
+    assert "Latest try" in idea                          # resolved to the newest saved run
+
+
+def test_backtest_passed_count_matches_the_picked_runs(tmp_path):
+    """The Backtest tile counted latest_run; cards show the picked run. When the latest failed but an
+    older costed run passed, the card reads "Passed earlier" and the tile must count it as passed."""
+    passed = {"strategy": "s1", "n": 1, "verdict": "pass", "symbols": ["BTCUSDT"], "timeframe": "1h",
+              "costs": {"fee_bps": 4.5, "slippage_bps": 3}, "metrics": {"return_pct": 8.0, "sharpe": 1.2, "trades": 100},
+              "equity_curve": [[1, 10000], [2, 10100], [3, 10250], [4, 10200], [5, 10400], [6, 10800]]}
+    failed = {"strategy": "s1", "n": 2, "verdict": "fail", "symbols": ["BTCUSDT"], "timeframe": "1h", "bars": 20000,
+              "costs": {"fee_bps": 4.5, "slippage_bps": 3}, "metrics": {"return_pct": -10.0, "sharpe": 0.4, "trades": 50}}
+    dd = {"stages": [{"strategy": "s1", "stage": "backtest", "runs": 2, "built": True, "markets": ["BTCUSDT"],
+                      "timeframe": "1h", "latest_run": failed}],
+          "runs": {"runs": [passed, failed]}, "paper": [], "deps": [],
+          "scores": {"strategies": {}, "equity": [], "today_closed": [], "totals": {}}}
+    bt = render(_PG_EMPTY, dd, tmp_path)["backtest"]
+    assert "1 tested · 1 passed" in bt                   # the tile counts the picked (passed) run
+    assert "Passed earlier" in bt                        # and the card agrees
+
+
+def _paper_dd():
+    costed_run = {"strategy": "s1", "n": 1, "verdict": "pass", "symbols": ["BTCUSDT"], "timeframe": "1h",
+                  "costs": {"fee_bps": 3.5, "slippage_bps": 2}, "metrics": {"win_rate": 0.55, "return_pct": 6.0, "sharpe": 1.1, "trades": 90}}
+    nocost_run = {"strategy": "s1", "n": 2, "verdict": "pass", "symbols": ["BTCUSDT"], "timeframe": "1h",
+                  "costs": {"fee_bps": 0, "slippage_bps": 0}, "metrics": {"win_rate": 0.70, "return_pct": 20.0, "sharpe": 1.5, "trades": 40}}
+    track = {"strategy": "s1", "symbol": "BTCUSDT", "timeframe": "1h", "days": 20, "trades": 12,
+             "fee_bps": 3.5, "slippage_bps": 2, "metrics": {"return_pct": 1.5, "win_rate": 0.5},
+             "recent": [{"w": True, "pct": 1.0}, {"w": False, "pct": -0.5}, {"w": True, "pct": 0.8}],
+             "position": None,
+             "readiness": {"ready": False, "days": 20, "days_need": 30, "trades": 12, "trades_need": 20, "return_pct": 1.5, "profit_need": 0}}
+    return {"stages": [{"strategy": "s1", "stage": "paper", "runs": 2, "built": True, "markets": ["BTCUSDT"],
+                        "timeframe": "1h", "latest_run": nocost_run}],
+            "runs": {"runs": [costed_run, nocost_run]}, "paper": [track], "deps": [],
+            "scores": {"strategies": {}, "equity": [], "today_closed": [], "totals": {}}}
+
+
+def test_paper_card_hover_names_the_compared_run_and_costs(tmp_path):
+    """The paper card's hover names the run paper is measured against and its costs, using the same
+    picker as the paper detail page (costed first). The old card carried no such line."""
+    paper = render(_PG_EMPTY, _paper_dd(), tmp_path)["paper"]
+    assert "Compared with" in paper
+    assert "try 1 · 3.5 + 2 bps" in paper                # the costed run, not the newer no-cost run
 
 
 def test_each_action_shows_its_own_agents_mark_and_the_right_word(page, d, tmp_path):
