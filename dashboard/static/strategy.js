@@ -171,6 +171,43 @@ function backtestCard(it){
     ${recorded}</section>`;
 }
 
+/* ── the case against: the author's own argument against the idea, from strategy.md's own
+   section. Read straight after the backtest, because it is read against those numbers. Shown
+   only when the section exists; it is a note, never a verdict, so there is no empty card. ──
+   The heading is matched the same way dashboard/case_against.py matches it. */
+const CA_HEAD = /^(?:the\s+)?case against\b/i;
+const CA_ANSWER = {build: "worth testing", "cannot tell yet": "cannot tell yet", skip: "skip"};
+const CA_WRITTEN = {
+  before: {word: "written before testing", cls: "",
+    hover: "Settled before the first test, so it is a fair check of the idea."},
+  after: {word: "written after testing", cls: "warn",
+    hover: "Written after the first test, so a goal that moved to fit the numbers proves less."},
+  changed: {word: "changed after testing", cls: "warn",
+    hover: "Changed after the first test, so a goal that moved to fit the numbers proves less."},
+};
+function caseAgainstCard(it){
+  const ca = it.case_against;
+  if (!ca) return "";
+  const a = CA_ANSWER[ca.answer];
+  // neutral on purpose: a green "worth testing" beside a failed backtest would read as approval
+  const answer = a ? `<span class="dtag">your agent's answer: ${esc(a)}</span>` : "";
+  const w = CA_WRITTEN[ca.written];
+  const wrongIf = ca.wrong_if
+    ? `<p class="caif"><span class="cakey">Wrong if</span>
+        <span class="cawhat">${inline(esc(ca.wrong_if))}</span>
+        ${w ? `<span class="dtag${w.cls ? " " + w.cls : ""}" title="${esc(w.hover)}">${esc(w.word)}</span>` : ""}</p>`
+    : "";
+  const pts = ca.points || [];
+  const li = p => `<li>${inline(esc(p))}</li>`;
+  const more = pts.length > 3
+    ? `<details class="camore"><summary>${pts.length - 3} more</summary>
+        <ul class="calist">${pts.slice(3).map(li).join("")}</ul></details>`
+    : "";
+  const points = pts.length ? `<ul class="calist">${pts.slice(0, 3).map(li).join("")}</ul>${more}` : "";
+  return `<section class="dcard caseagainst"><div class="dhead"><h2>The case against</h2>${answer}</div>
+    <div class="dbody">${wrongIf}${points}</div></section>`;
+}
+
 /* ── how it trades: glance cards from strategy.md's own sections, plus the settings ──
    One card per section the author wrote (entry, exit, stop, when it works, when it fails,
    the idea), each a one-line takeaway and chips lifted from its own words with the Library's
@@ -190,7 +227,9 @@ function splitBold(text){
 function howItTrades(it){
   const art = artSections(it.article || "");
   const secs = [...splitBold(art.lead),
-                ...art.sections.map(s => ({title: s.title, text: s.text, bullets: s.bullets}))];
+                // the case against has its own card above; drop it here so it never shows twice
+                ...art.sections.filter(s => !CA_HEAD.test(s.title))
+                  .map(s => ({title: s.title, text: s.text, bullets: s.bullets}))];
   const cards = secs.map(s => {
     const take = sectionTakeaway(s), chips = sectionChips(s);
     if (!take && !chips.length) return "";
@@ -296,6 +335,7 @@ export function strategyHTML(it){
     ${newsDetailCard((D.stages || []).find(s => s.strategy === it.name))}
     ${whereItRuns(it)}
     ${backtestCard(it)}
+    ${caseAgainstCard(it)}
     ${howItTrades(it)}
     ${activityCard(it)}
     ${forAgents(it)}</div>`;

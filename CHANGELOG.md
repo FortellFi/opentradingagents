@@ -11,6 +11,9 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 ## [Unreleased]
 
 ### Added
+- The case against: before testing an idea, your agent writes down why it may fail and which result would prove it wrong.
+  `backtest` reads that back beside the numbers and says when it was written or changed after the first test. It is a
+  note: it never changes a verdict.
 - `backtest --nearby`: a report-only robustness check for your settings. It nudges each numeric
   parameter one at a time by about -20%, -10%, +10% and +20% (an integer setting moves by at
   least one, and two steps that land on the same whole number merge, so each row shows the real

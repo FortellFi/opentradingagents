@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 from typing import List, Optional
 
-from . import (__version__, backtest, costs as costs_mod, dashboard, data, deployments, exits, floor_odds,
+from . import (__version__, backtest, case_against, costs as costs_mod, dashboard, data, deployments, exits, floor_odds,
                library, markets, nearby, newsgate, paper, pauses, pooled, random_entry, review, risk, share, spec, state,
                trader, universes, variants)
 
@@ -82,7 +82,7 @@ def cmd_show(args) -> None:
            "markets": s.markets, "timeframe": s.timeframe, "lookback": s.lookback, "params": s.params,
            "risk": s.risk, "tags": s.tags, "data": s.data, "path": str(s.path),
            "exits": exits.describe(exits.effective(s, state.load_config()), s.timeframe),
-           "built_from": s.built_from, "description": s.description}
+           "built_from": s.built_from, "case_against": s.case_against, "description": s.description}
     if s.warnings:
         out["warnings"] = s.warnings
     _print(out)
@@ -425,6 +425,8 @@ def _finish_backtest(args, s, res, cfg, source, trials_source, variance_source,
         res["says"].append(res["deflated"]["says"])
     res["rules"] = dict(cfg_rules)
     res["rules_chosen_by_you"] = not state.rules_are_default()
+    # Read before this run is saved: was "Wrong if" written before the first test, or after it?
+    against_when = case_against.timing(s.case_against, state.read_runs(s.name))
     if not args.no_record:
         run = state.record_run(
             s.name,
@@ -447,6 +449,7 @@ def _finish_backtest(args, s, res, cfg, source, trials_source, variance_source,
             verdict=res["verdict"], missed=res["missed"], says=res["says"],
             rules=dict(cfg_rules), data_source=source, exits=res.get("exits"),
             walk_forward=res.get("walk_forward"),
+            **({"wrong_if": s.case_against["wrong_if"]} if against_when else {}),
             changed_from_previous=list(args.changed or []),
             # only when --nearby ran, so a run saved without it is byte-for-byte as before
             **({"nearby": res["nearby"]} if res.get("nearby") else {}),
@@ -476,6 +479,10 @@ def _finish_backtest(args, s, res, cfg, source, trials_source, variance_source,
     # run was recorded without it. The full result still rides under res["nearby"] for the page.
     if res.get("nearby", {}).get("says"):
         res["says"].append(res["nearby"]["says"])
+    # Printed only, for the same reason: it quotes the user's own notes on the idea.
+    if against_when:
+        res["case_against"] = {**s.case_against, "written": against_when}
+        res["says"].append(case_against.says(s.case_against, against_when))
     # How many distinct variants (params + code version + market/timeframe) have been tried,
     # and -- on a pass that was the best of many -- a plain caution that it is weaker evidence.
     # Computed even with --no-record, from the history plus this run, so the warning still
