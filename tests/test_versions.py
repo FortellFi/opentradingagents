@@ -39,6 +39,16 @@ CANDLES = _candles()
 T0 = CANDLES[0]["ts"]
 
 
+@pytest.fixture(autouse=True)
+def _candles_of_this_hour():
+    """Build the candles when each test starts, not once at collection. A full suite runs for
+    minutes: a test run after the hour turned saw a last bar two hours old, its signal had
+    expired, no position opened, and four tests failed with a KeyError."""
+    global CANDLES, T0
+    CANDLES = _candles()
+    T0 = CANDLES[0]["ts"]
+
+
 def _write(folder: Path, d=5, rpt=1.0, exits="", body=None, timeframe="1h"):
     folder.mkdir(parents=True, exist_ok=True)
     for f in folder.glob("*"):
