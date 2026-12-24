@@ -12,6 +12,7 @@ import {D, PRACTICE_USD, RULE_ROWS, costed, stratHref} from "./desk.js";
 import {S, ago, fmtDay, fmtDT, fmtP, fmtUsd, fmtUsdS} from "./state.js";
 import {liveDetail, runningBannerFor, themedSelect} from "./desk-v3.js";
 import {nearbyCard} from "./nearby.js";
+import {whyFewCard} from "./fewtrades.js";
 
 /* What is open, and what the server said about it. Kept beside D rather than in it so a
    Desk reload does not drop the page the user is reading. */
@@ -388,12 +389,12 @@ function badLuckCard(bl){
 
 function edgeReal(r){
   const be = breakEvenCard(r.break_even), bh = baselineCard(r.buy_and_hold, r.metrics || {}),
-        bl = badLuckCard(r.bad_luck), nb = nearbyCard(r.nearby);
-  if (!be && !bh && !bl && !nb) return "";
+        bl = badLuckCard(r.bad_luck), nb = nearbyCard(r.nearby), wf = whyFewCard(r.why_few);
+  if (!be && !bh && !bl && !nb && !wf) return "";
   return `<div class="dcard" style="background:none;border:none;padding:0;box-shadow:none">
       <div class="dhead" style="padding-left:2px"><h2>Is the edge real?</h2>
         <span class="dnote">report only - none of this changes the verdict</span></div></div>
-    ${bh}${be}${bl}${nb}`;
+    ${bh}${be}${bl}${nb}${wf}`;
 }
 
 /** Multiple testing made visible: how many distinct variants (params, code version, market)

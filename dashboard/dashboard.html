@@ -2028,6 +2028,25 @@ body.cx-open{overflow:hidden}
 .nbcell.miss{color:var(--down);background:var(--down-bg);border-color:color-mix(in srgb,var(--down) 30%,var(--line))}
 .nbcell.na{color:var(--text-3);border-style:dashed}
 .nbcell.same{color:var(--text-3);background:var(--surface-3);border-color:var(--line)}
+/* "Why so few trades?": the number tiles of the backtest page (.btv-tile), then thin share bars. */
+.btv-tiles.fwtiles{grid-template-columns:repeat(4,minmax(0,1fr))}
+.fwtiles .btv-tile{padding:14px}
+.fwtiles .btv-tb{font-size:20px}
+.fwtiles .jar{width:fit-content}
+@media(max-width:700px){.btv-tiles.fwtiles{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.fwline,.fwwords{font-size:12.5px;color:var(--text-2);margin:0}
+.fwsub{margin:16px 0 8px;font-weight:600}
+.fwbars{display:flex;flex-direction:column;gap:8px}
+.fwrow{display:grid;grid-template-columns:minmax(0,1fr) 84px 84px;gap:12px;align-items:center}
+@media(max-width:420px){.fwrow{grid-template-columns:minmax(0,1fr) 40px 76px;gap:8px}}
+.fwrl{min-width:0;overflow-wrap:anywhere}
+.fwrl code{font-size:11.5px;color:var(--text-2);background:var(--surface-3);border:1px solid var(--line);
+  border-radius:6px;padding:1px 6px;display:inline-block;max-width:100%;overflow-wrap:anywhere}
+.fwbar{height:6px;border-radius:3px;background:var(--line);overflow:hidden}
+.fwbar b{display:block;height:100%;background:var(--text-2);border-radius:3px}
+.fwrc{font-size:12.5px;font-weight:600;color:var(--text);font-variant-numeric:tabular-nums;
+  text-align:right;white-space:nowrap}
+.fwrc small{color:var(--text-3);font-weight:400;margin-left:5px}
 /* step 4: one toggle per exchange, because that is the only thing that turns real money on */
 .liverow{padding:16px 18px;border-bottom:1px solid var(--line);display:grid;grid-template-columns:minmax(180px,1fr) auto;gap:16px 20px;align-items:center}
 .liverow:last-of-type{border-bottom:0}

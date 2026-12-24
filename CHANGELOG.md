@@ -11,6 +11,11 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 ## [Unreleased]
 
 ### Added
+- `backtest --why-few`: shows where the candles went when a strategy makes few trades. How many were
+  warm-up, spent in a trade or free to enter, which rule held the free ones back, and how many entry
+  signals became trades or were refused and why. Works for one market and for a pooled run, not for a
+  rank strategy. It is on the strategy page too. Report only: the verdict, the pass rules and the
+  number of tries stay the same. A run on one market that misses `trades_min` names the flag.
 - `backtest --nearby`: a report-only robustness check for your settings. It nudges each numeric
   parameter one at a time by about -20%, -10%, +10% and +20% (an integer setting moves by at
   least one, and two steps that land on the same whole number merge, so each row shows the real
