@@ -31,8 +31,15 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   entered the code gets view and stop at most; full control and keys need the passphrase in that
   browser, and lowering ends every unlock at once. `remote --clear-passphrase` is for a forgotten
   one. Sign-ins, wrong codes, unlocks, raises and lowers are journalled, and every action over the
-  link is marked `remote`, never `dashboard`. The local page's state carries the link's status
-  for a banner, with routes to end every session, set the passphrase, raise and lower. The tunnel
+  link is marked `remote`, never `dashboard`. This computer's own page shows a calm "Remote access
+  is on" banner (what the link may do, how many browsers are signed in and unlocked, End all
+  sessions, Manage); a user who never used remote access sees nothing. Both pages open a **Remote
+  access** panel, on this computer from the banner's Manage and on the remote page from Manage in
+  the top bar: it shows what the link may do now, picks a level with its risk note, carries the
+  passphrase field only when raising, sets or changes the passphrase (and asks for the one-time
+  setup code when setting the first one over the link), and offers Unlock on a locked remote
+  browser. Passphrase fields are cleared after every answer and the live form is never rebuilt
+  while you type. The tunnel
   stops with the dashboard, also when the dashboard is killed. Remote pages update every few
   seconds and say which mode they are in. New skill `opentradingagents-remote`, and GrokBot in
   INSTALL.md.

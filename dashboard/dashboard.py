@@ -621,6 +621,7 @@ class Live:
         self._poll: Dict[Tuple[str, str, str], Dict] = {}   # pairs whose source has no stream
         self._active_mtime = 0.0
         self._news_mtime = (0.0, 0)   # (mtime, size) of the news-checks file, watched for CLI changes
+        self._remote_seen: Optional[Dict] = None   # the remote link as last told to the page
         self._last_tick: Dict[str, float] = {}
         # Which (connection, strategy, symbol, action) was last dispatched, and on which bar,
         # so a signal reaches each connection once per bar without depending on the display
@@ -1163,6 +1164,19 @@ class Live:
             nm = (0.0, 0)
         if nm != self._news_mtime:
             self._news_mtime = nm
+            self.publish("state", self.snapshot())
+        self._watch_remote()
+
+    def _watch_remote(self) -> None:
+        """A sign-in over the link, or a changed right (also from the command line), must reach
+        this computer's page within seconds: the banner is how the user notices someone got in."""
+        from . import remote
+        try:
+            link = remote.link_info()
+        except Exception:  # noqa: BLE001 - the same reading that the snapshot guards
+            return
+        before, self._remote_seen = self._remote_seen, link
+        if before is not None and before != link:
             self.publish("state", self.snapshot())
 
     def stream_loop(self) -> None:

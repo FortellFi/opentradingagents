@@ -526,7 +526,11 @@ opentradingagents remote --access read          # lower it (the command line can
 | keys | view and stop only | also enters exchange keys, which pass through the tunnel company's servers |
 
 - **Raising** is done only on a dashboard page, with a passphrase only you know: the remote page
-  once you are signed in, or this computer's own page. Set it once on the page (12 to 200
+  once you are signed in, or this computer's own page. Both pages open a **Remote access** panel
+  for this: on this computer from **Manage** on the calm "Remote access is on" banner at the top,
+  and on the remote page from **Manage** in the top bar. The panel shows what the link may do now,
+  lets you pick a level (with its risk note), carries the passphrase field when raising, and sets
+  or changes the passphrase. Set it once on the page (12 to 200
   characters, typed twice); changing it needs the old one. It is stored only as a salted hash.
   Over the link, the first one can be set only for 15 minutes after your agent runs
   `opentradingagents remote --allow-first-passphrase` for you, only once, and only with the setup

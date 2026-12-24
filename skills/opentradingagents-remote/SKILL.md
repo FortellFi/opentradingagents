@@ -72,10 +72,12 @@ The link starts **read only**. Ask which level the user wants, with these notes,
 
 If they want more than read only, tell them how to do it themselves. Do not do it for them:
 
-> Open the link and sign in with the code. On the page, set a passphrase that only you know (at
-> least 12 characters, typed twice), then raise the link to the level you want with it. Raising
-> to full control also unlocks that browser; another browser enters the passphrase once to unlock.
-> Never send me the passphrase.
+> Open the link and sign in with the code. In the top bar, open **Manage** (the **Remote access**
+> panel). There, set a passphrase that only you know (at least 12 characters, typed twice), then
+> pick the level you want and raise the link with it. Raising to full control also unlocks that
+> browser; a locked browser uses **Unlock full control** in the same panel to lift itself with the
+> passphrase. On this computer's own dashboard the panel opens from **Manage** on the "Remote
+> access is on" banner at the top. Never send me the passphrase.
 
 The first passphrase can be set over the link only while you allow it, so that someone else who
 gets the link and a code cannot set one before the user does. When the user has said they want

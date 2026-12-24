@@ -634,6 +634,33 @@ body.cx-open{overflow:hidden}
 .dialog p b{color:var(--text);font-weight:600}
 .dialog .acts{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin-top:20px}
 
+/* ── remote access: the local banner and the panel both pages share ── */
+.rbnr{gap:8px 14px}
+.rbnr .grow{flex:1 1 320px}
+.rbnr-sub{display:block;color:var(--text-3);font-size:12px;margin-top:2px}
+.rbnr-acts{display:flex;gap:8px;flex:none;flex-wrap:wrap}
+.rp-wrap{z-index:19}
+.rp .cxhead #rp-status{grid-column:1;margin:0;color:var(--text-2)}
+.rp-body{padding:4px 20px 6px}
+.rp-sec{padding:14px 0;border-bottom:1px solid var(--line)}
+.rp-sec:last-child{border-bottom:0}
+.rp-sec h4{margin:0 0 6px;font-size:13px;font-weight:650}
+.rp-levels{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 2px}
+.rp-lvl{font:inherit;font-size:12.5px;font-weight:500;padding:6px 11px;border:1px solid var(--line-2);border-radius:999px;background:var(--bg-sub);color:var(--text-2);cursor:pointer;white-space:nowrap}
+.rp-lvl:hover{color:var(--text);border-color:var(--line-strong)}
+.rp-lvl.on{background:var(--accent-bg);border-color:var(--accent);color:var(--accent)}
+.rp-now{font-size:10px;font-weight:600;letter-spacing:.03em;opacity:.8}
+.rp-act{display:flex;align-items:flex-end;gap:10px;flex-wrap:wrap;margin-top:10px}
+.rp-form{margin-top:4px;display:flex;flex-direction:column;gap:9px}
+.rp-f{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--text-2);max-width:340px}
+.rp-f .in{max-width:340px}
+.rp .rp-guard{margin-top:12px}
+.rp #rp-act{margin-top:6px}
+.rp-act>.dnote{align-self:center}
+#rp-msg .ok{color:var(--up)}
+#rp-msg .bad{color:var(--down)}
+@media (max-width:620px){.rp-body{padding:4px 16px 6px}.rp-act{gap:8px}}
+
 /* ── empty state ───────────────────────── */
 .empty{max-width:640px;padding:56px 32px 32px}
 .empty h2{font-size:20px;font-weight:650;letter-spacing:-.015em}
@@ -2836,7 +2863,7 @@ a.wline:hover .mxgo,a.wline:focus-visible .mxgo{opacity:1;transform:none}
     <header class="topbar">
       <h1 id="pageTitle">Desk</h1>
       <div class="right">
-        <div class="rmt" id="remote" hidden><span id="remote-text"></span><button type="button" class="rmt-out" data-remote="logout">Sign out</button></div>
+        <div class="rmt" id="remote" hidden><span id="remote-text"></span><button type="button" class="rmt-out" data-remote="manage" aria-haspopup="dialog">Manage</button><button type="button" class="rmt-out" data-remote="logout">Sign out</button></div>
         <div class="conn" id="conn" data-s="wait" role="status">
           <span id="conn-text">Connecting</span>
           <span class="sep"></span><span class="upd" id="upd"></span>
@@ -2845,6 +2872,7 @@ a.wline:hover .mxgo,a.wline:focus-visible .mxgo{opacity:1;transform:none}
         <div class="alerts" id="alerts"></div>
       </div>
     </header>
+    <div id="remote-banner"></div>
     <div id="bar"></div>
     <div id="toasts" aria-live="polite"></div>
 
@@ -2887,6 +2915,7 @@ a.wline:hover .mxgo,a.wline:focus-visible .mxgo{opacity:1;transform:none}
   </div>
 </div>
 <div id="modal"></div>
+<div id="rpanel"></div>
 <div id="reload-toast" role="status" hidden><span class="rt-txt">New changes are live. Refresh to see them.</span><button class="rt-go" data-reload="refresh">Refresh</button><button class="rt-x" data-reload="dismiss" aria-label="Dismiss"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
 <div id="tipbox" role="tooltip" hidden></div>
 <div id="charttip" role="tooltip" hidden></div>

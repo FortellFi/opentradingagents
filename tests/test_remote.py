@@ -1885,3 +1885,29 @@ def test_the_tunnel_stops_when_its_guard_is_killed_and_the_guard_when_the_tunnel
             assert r.tunnel.proc.poll() is not None, victim
         finally:
             r.stop()
+
+
+def test_this_computers_page_hears_of_a_sign_in_or_a_changed_right_within_one_pass(runner):
+    """The banner is how the user notices that someone got in, so it cannot wait for the page's
+    own refresh once a minute. A change from the command line counts too."""
+    live, sent = runner.handler.live, []
+    live.publish = lambda ev, payload: sent.append((ev, payload))
+    live._poll_watched_files()          # what the page was told at the start
+    sent.clear()
+
+    def told():
+        live._poll_watched_files()
+        links = [p["remote_link"] for ev, p in sent if ev == "state"]
+        sent.clear()
+        return links
+
+    assert told() == []                 # nothing changed: the page is left alone
+    remote.sign_in(remote.code_info()["code"])
+    assert [x["open_sessions"] for x in told()] == [1]
+    approve("view")
+    assert [x["level"] for x in told()] == ["view"]
+    remote.lower_from_cli("read", None, "agent")
+    assert [x["level"] for x in told()] == ["read"]
+    remote.end_all_sessions("dashboard")
+    assert [x["open_sessions"] for x in told()] == [0]
+    assert told() == []

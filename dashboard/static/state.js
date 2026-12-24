@@ -8,6 +8,7 @@ import {paintLibrary} from "./library.js";
 import {paintProfile} from "./profile.js";
 import {STRAT, paintStrategy} from "./strategy.js";
 import {paintBar, paintConnections, paintSetup, paintTrading, trading} from "./trading.js";
+import {paintRemoteBanner, paintRemotePanel} from "./remote.js";
 
 export const qs = new URLSearchParams(location.search);
 if (qs.get("theme")) document.documentElement.dataset.theme = qs.get("theme");
@@ -167,6 +168,8 @@ export function paint(){
   paintBar();
   paintSetup();
   paintAlerts();
+  paintRemoteBanner();
+  paintRemotePanel();
   paintLive(); paintClock(); applyFlash();
   // after layout, flag any horizontally-scrolling table that overflows so it gets a full-screen button
   if (typeof requestAnimationFrame !== "undefined") requestAnimationFrame(() => markScrollCards());
