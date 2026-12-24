@@ -74,6 +74,11 @@ export {DV};
 
 const num = v => (isNum(v) ? v : null);
 const money0 = v => fmtUsd(v, 0);
+// a loss floor shows cents only when it has them ($94.50) and keeps whole dollars whole ($950);
+// no other number changes its rounding
+const floorUsd = v => fmtUsd(v, isNum(v) && !Number.isInteger(v) ? 2 : 0);
+// the floor on the chart label: cents when it has them, else the same short axis form ($5k, $950)
+function floorShort(v){ return isNum(v) && !Number.isInteger(v) ? fmtUsd(v, 2) : moneyShort(v); }
 const pctInt = v => (v >= 0 ? "+" : "−") + Math.abs(Math.round(v)) + "%";
 const shortSym = s => String(s || "").replace(/(USDT|USDC|USD|PERP)$/i, "") || String(s || "");
 const fmtQty = q => isNum(q) ? String(Number(q.toPrecision(4))) : "?";
@@ -539,7 +544,7 @@ function eqSingleChart(S, range, paper){
   const lLabels = ticks.map(v => moneyShort(v)), rLabels = ticks.map(v => pnlLbl(v - S.start));
   const leftTk = ticks.map((v, k) => `<span class="eqc-tk" style="top:${Y(v).toFixed(1)}%">${esc(lLabels[k])}</span>`).join("");
   const rightTk = ticks.map((v, k) => { const d = v - S.start, c = d > 0 ? "up" : d < 0 ? "down" : "mut"; return `<span class="eqc-tk ${c}" style="top:${Y(v).toFixed(1)}%">${esc(rLabels[k])}</span>`; }).join("");
-  const floorLbl = S.floor != null ? `<span class="eqc-lbl down" style="top:${Y(S.floor).toFixed(1)}%">loss floor ${esc(moneyShort(S.floor))}</span>` : "";
+  const floorLbl = S.floor != null ? `<span class="eqc-lbl down" style="top:${Y(S.floor).toFixed(1)}%">loss floor ${esc(floorShort(S.floor))}</span>` : "";
   const plot = `<div class="eqc-wrap"><div class="eqc-yl" style="min-width:${axisW(lLabels)}px">${leftTk}</div>`
     + `<div class="hchart eqc" data-chart="${pay}"><div class="eqc-plot">${svg}<div class="eqc-ov">${floorLbl}${dotHtml}</div>`
     + `<div class="hchart-cursor" hidden><span class="hchart-xline"></span><span class="hchart-dot"></span></div></div></div>`
@@ -747,7 +752,7 @@ function equityPanel(h, pos, paper){
     // chart series' own floor, which is null on an estimate even when a floor exists. When the room is
     // the venue's own limit rather than a user floor, say so instead of a dollar figure.
     const floor = h.floor != null ? h.floor : ser.floor;
-    const floorStat = floor != null ? stat("loss floor", fmtUsd(floor, 0), "")
+    const floorStat = floor != null ? stat("loss floor", floorUsd(floor), "")
       : (isNum(h.venueRoom) ? stat("loss floor", "venue limit", "") : stat("loss floor", "none", "na"));
     const stats = room == null
       // a worst case is always a loss (every open stop hits), so it reads as a toned negative even when
@@ -1606,7 +1611,7 @@ function skipReason(e, skip){
   if (skip.kind === "held") return `${shortSym(skip.symbol || "")} held by ${skip.by}`;
   return "skipped";
 }
-const EV_WORD = {signal: "Signal", fill: "Fill", close: "Close", skipped: "Skipped", refused: "Refused", risk: "Risk", claude: "Claude"};
+const EV_WORD = {signal: "Signal", fill: "Fill", close: "Close", skipped: "Skipped", refused: "Refused", risk: "Risk", claude: "Agent"};
 const evTitle = x => (x.who && x.who.length > 1) ? x.who.join(", ") : (x.raw ? String(x.raw) : "");
 // a glyph per event type, shown in a tinted circle (the type's colour comes from CSS). Calm,
 // single-stroke marks at 14px so the timeline reads at a glance without shouting.
@@ -1651,6 +1656,9 @@ function activityItems(pos, withClaude){
     const ts = (e.at || 0) * 1000, base = {ts, symbol: e.symbol, strategy: e.strategy, venue: e.connection, det: detOf(e)};
     if (e.event === "opened") out.push({...base, type: "fill", title: `${e.side || "opened"}`, sub: `${isNum(e.qty) ? fmtQty(e.qty) + " " : ""}@ ${isNum(e.entry) ? fmtP(e.entry) : "?"}`});
     else if (e.event === "closed") out.push({...base, type: "close", title: e.side || "", pnl: e.pnl, sub: e.exit_reason || e.reason || "exit"});
+    // a failed CLOSE is not a refused order: nothing new opened, the position is still open and the
+    // close is retried. Keep the refused style/colour, but say so (side when known).
+    else if (e.event === "failed" && e.action === "close") out.push({...base, type: "refused", title: e.side || "", word: "close failed", tone: "k-ref", sub: "trying again", raw: reasonsOf(e)[0] || ""});
     else if (["rejected", "skipped", "failed", "nofill"].includes(e.event)){
       const sk = calmSkip(e);
       out.push({...base, type: sk ? "skipped" : "refused", skip: !!sk, title: "",
@@ -1667,7 +1675,17 @@ function activityItems(pos, withClaude){
     else if (e.event === "open_confirmed") out.push({...base, type: "fill", title: e.side || "", word: "fill confirmed",
       sub: `${isNum(e.qty) ? fmtQty(e.qty) + " " : ""}@ ${isNum(e.entry) ? fmtP(e.entry) : "?"}${e.stop_seen === false ? " · no stop found at the venue" : ""}`});
     else if (e.event === "open_not_filled") out.push({...base, type: "risk", title: e.side || "", word: "did not fill", tone: "k-skip", sub: "nothing booked", det: []});
-    else if (withClaude && e.source === "claude") out.push({...base, type: "claude", title: "", sub: "", ev: e});
+    // Position-tracking warnings the engine journals. Each is a warning only (risk glyph), never a
+    // close and never P&L: when a position is really booked closed, a separate "closed" row carries it.
+    else if (e.event === "missing_but_protected") out.push({...base, type: "risk", title: e.side || "", word: "not shown, stop live", sub: "kept open"});
+    else if (e.event === "closed_after_missing") out.push({...base, type: "risk", title: e.side || "", word: "closed after missing", sub: "leftover orders cancelled"});
+    else if (e.event === "exit_caught_up") out.push({...base, type: "risk", title: e.side || "", word: "exit caught up", sub: "closing it now"});
+    // an agent action (CLI "claude-code"/"cli", legacy "claude", a deployment): shown as its own row
+    else if (withClaude && isClaudeAction(e)) out.push({...base, type: "claude", title: "", sub: "", ev: e});
+    // any other event the page does not name but that carries a human message: show that message so a
+    // future engine event is never invisible. The message can hold text from an exchange, so it is
+    // escaped like every other row (esc2 in evLine / the detail).
+    else if (e.message && !isClaudeAction(e)) out.push({...base, type: "risk", title: e.side || "", word: "warning", sub: e.message});
   });
   // Activity is a record of things that happened (signals, fills, closes, refusals). A position
   // sitting near its stop has not happened yet, so the synthetic "near its stop · just now" row
@@ -1823,7 +1841,10 @@ function apTimeRow(){
   </div>`;
 }
 function activityPage(){
-  const all = activityItems(openPositions(), true).filter(x => isNum(x.ts)).sort((a, b) => b.ts - a.ts);
+  // builds and backtests are research, not trading: the Agents page lists them, and hundreds of
+  // them here would bury the trades
+  const research = x => x.type === "claude" && ["built", "backtest"].includes((x.ev || {}).event);
+  const all = activityItems(openPositions(), true).filter(x => isNum(x.ts) && !research(x)).sort((a, b) => b.ts - a.ts);
   const items = all.filter(apMatch);
   const days = [];
   let cur = null;
@@ -2465,7 +2486,7 @@ function limitsCard(pos){
   if (cs.length === 1){
     const v = stats[0], rows = [];
     if (v.room != null) rows.push(["Room left", fmtUsd(v.room), "venue"]);
-    if (v.floor != null) rows.push(["Loss floor", fmtUsd(v.floor, 0), "venue"]);
+    if (v.floor != null) rows.push(["Loss floor", floorUsd(v.floor), "venue"]);
     if (v.venueRoom != null) rows.push([`${v.brand} loss room`, fmtUsd(v.venueRoom), "venue"]);
     globalRows.forEach(([l, val]) => rows.push([l, val, "global"]));
     return `<div class="d3-lim">${head}<div class="d3-limrows">${rows.map(([l, val, kind]) =>
@@ -2476,7 +2497,7 @@ function limitsCard(pos){
   // the venue columns and fits the card at every width -- no clipping, no horizontal scroll.
   const venueRows = [
     ["Room left", stats.map(v => v.room != null ? fmtUsd(v.room) : "–")],
-    ["Loss floor", stats.map(v => v.floor != null ? fmtUsd(v.floor, 0) : "–")],
+    ["Loss floor", stats.map(v => v.floor != null ? floorUsd(v.floor) : "–")],
     ["Loss room", stats.map(v => v.venueRoom != null ? fmtUsd(v.venueRoom) : "–")],
   ].filter(r => r[1].some(x => x !== "–"));
   const th = `<tr><th>Per venue</th>${stats.map(v => `<th class="num">${esc(v.brand)}</th>`).join("")}</tr>`;
