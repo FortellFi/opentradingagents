@@ -611,6 +611,7 @@ def test_plain_use_of_modules_and_submodules_still_runs(tmp_path, monkeypatch):
     "x = '{0.gi_frame.f_builtins}'",
     "try:\n    x = 1\nexcept AttributeError as e:\n    x = e.obj",
     "from functools import wraps",
+    "class A:\n    obj: int = 0\ntry:\n    x = 1\nexcept AttributeError as e:\n    x = e.obj",
     pytest.param("match [1]:\n    case int(x):\n        pass",
                  marks=pytest.mark.skipif(sys.version_info < (3, 10), reason="match needs Python 3.10")),
     pytest.param("match [1]:\n    case object(__class__=x):\n        pass",

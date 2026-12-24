@@ -24,6 +24,7 @@ Every message says what, where (the line), why it matters and how to fix it, in 
 """
 import array
 import ast
+import builtins
 import collections
 import copy
 import datetime
@@ -145,6 +146,10 @@ _PLAIN_TYPES = (str, bytes, int, float, complex, list, tuple, dict, set, frozens
                 decimal.Decimal, fractions.Fraction, random.Random, statistics.NormalDist, enum.Enum,
                 re.Pattern, re.Match, array.array, itertools.chain)
 PLAIN_ATTRS = {a for t in _PLAIN_TYPES for a in dir(t) if not a.startswith("_")} | {"name", "value"}
+
+#: What Python's own objects (errors, functions, partials) expose beyond plain data.
+BUILTIN_ATTRS = ({a for t in vars(builtins).values() if isinstance(t, type) for a in dir(t)}
+                 | {"obj", "object", "func", "args", "keywords", "tb"}) - PLAIN_ATTRS
 
 #: Any dunder attribute (``__subclasses__``, ``__globals__``, ``__class__`` ...) is used to climb
 #: out to the interpreter internals; ``_is_dunder`` recognises them, so no fixed list is needed.
@@ -433,6 +438,7 @@ def _static_scan(tree: ast.AST) -> Tuple[List[str], List[str], List[str]]:
                     own_attrs.add(n.name)
                 elif isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name):
                     own_attrs.add(n.target.id)
+    own_attrs -= BUILTIN_ATTRS   # declaring a field ``obj`` does not make an error's ``.obj`` plain data
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute):
             if node.attr in CLOCK_ATTRS:
