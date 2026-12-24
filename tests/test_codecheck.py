@@ -1,0 +1,658 @@
+"""The strategy code check: each rule with a bad example that is caught and a good twin that
+is not, the community strategies passing clean, and the guarantee that code which reaches
+outside the calculation is never run.
+
+Made-up names only (sample-trend, ZEPH): these are not anyone's real strategy.
+"""
+import json
+import os
+import re
+import tempfile
+import textwrap
+from pathlib import Path
+
+import sys
+
+import pytest
+
+from dashboard import cli, codecheck, spec
+
+H = "        "  # the indent a function body sits at inside signal.py
+
+
+def build(tmp_path, monkeypatch, body, *, name="sample-trend", front="", params=None,
+          lookback=60, universe=False, fn="generate"):
+    """Write a throwaway strategy and load it. ``body`` is the whole signal.py source."""
+    folder = tmp_path / "strategies" / name
+    folder.mkdir(parents=True, exist_ok=True)
+    pblock = ""
+    if params:
+        pblock = "params:\n" + "".join(f"  {k}: {v}\n" for k, v in params.items())
+    ublock = "universe:\n  kind: basket\n  symbols: [ZEPH, AAA, BBB]\n" if universe else ""
+    (folder / "strategy.md").write_text(
+        f"---\nname: {name}\nmarkets: [ZEPH]\ntimeframe: 1h\nlookback: {lookback}\n"
+        f"{pblock}{ublock}{front}---\n\nA made-up strategy for the tests.\n")
+    (folder / "signal.py").write_text(textwrap.dedent(body))
+    monkeypatch.setenv("OPENTRADINGAGENTS_PATH", str(tmp_path / "strategies"))
+    return spec.load_strategy(folder)
+
+
+def errors(s):
+    return codecheck.check(s)["errors"]
+
+
+def warnings(s):
+    return codecheck.check(s)["warnings"]
+
+
+def joined(msgs):
+    return " || ".join(msgs)
+
+
+# a plain, correct single-symbol strategy: the "good twin" most tests compare against. Flat
+# (no leading indent) so an import line can be prepended without breaking it.
+GOOD = textwrap.dedent("""
+    def generate(candles, params, position):
+        closes = [c["close"] for c in candles]
+        if len(closes) < 20:
+            return {"action": "hold", "reason": "warming up"}
+        fast = sum(closes[-5:]) / 5
+        slow = sum(closes[-20:]) / 20
+        price = closes[-1]
+        if fast > slow and position != "long":
+            return {"action": "long", "stop": price * 0.98, "target": price * 1.04, "reason": "up"}
+        if fast < slow and position != "short":
+            return {"action": "short", "stop": price * 1.02, "target": price * 0.96, "reason": "down"}
+        return {"action": "hold", "reason": "no cross"}
+""")
+
+
+def test_the_good_twin_is_clean(tmp_path, monkeypatch):
+    s = build(tmp_path, monkeypatch, GOOD)
+    out = codecheck.check(s)
+    assert out["errors"] == []
+    assert out["says"] == "ok" or out["says"].startswith("ok")
+
+
+# ----------------------------------------------------- rule 1: reaching outside ------------
+
+@pytest.mark.parametrize("line, needle", [
+    ("import requests", "network"),
+    ("import os", "environment"),
+    ("import socket", "network"),
+    ("from urllib import request", "network"),
+    ("import subprocess", "processes"),
+])
+def test_network_file_process_imports_are_errors(tmp_path, monkeypatch, line, needle):
+    s = build(tmp_path, monkeypatch, f"{line}\n" + GOOD)
+    errs = errors(s)
+    assert any(needle in e for e in errs), errs
+    assert all(re.search(r"line \d+", e) for e in errs)
+
+
+def test_importing_toolkit_internals_is_an_error_but_indicators_is_not(tmp_path, monkeypatch):
+    bad = build(tmp_path, monkeypatch, "from dashboard import state\n" + GOOD, name="sample-trend")
+    assert any("indicators and dashboard.library" in e for e in errors(bad))
+    good = build(tmp_path, monkeypatch, "from dashboard.indicators import closes as _c\n" + GOOD,
+                 name="sample-trend")
+    assert errors(good) == []
+
+
+@pytest.mark.parametrize("snippet, key", [
+    ("eval('1 + 1')", "eval"),
+    ("open('/tmp/x', 'w')", "open"),
+    ("__import__('os')", "__import__"),
+])
+def test_dangerous_builtins_are_errors(tmp_path, monkeypatch, snippet, key):
+    body = f"""
+    def generate(candles, params, position):
+        {snippet}
+        return {{"action": "hold", "reason": "x"}}
+    """
+    s = build(tmp_path, monkeypatch, body)
+    assert any(key in e for e in errors(s))
+
+
+def test_dangerous_builtin_as_a_value_is_an_error(tmp_path, monkeypatch):
+    body = """
+    def generate(candles, params, position):
+        f = open
+        return {"action": "hold", "reason": str(f)}
+    """
+    out = codecheck.check(build(tmp_path, monkeypatch, body))
+    assert any("open" in e for e in out["errors"])
+    assert any("not run" in w for w in out["warnings"])  # fails closed: not executed
+
+
+@pytest.mark.parametrize("stmt", [
+    "from sys import modules",
+    "import sys as s",
+    "import numpy",            # unknown third-party import
+])
+def test_sneaky_imports_block_the_run(tmp_path, monkeypatch, stmt):
+    out = codecheck.check(build(tmp_path, monkeypatch, f"{stmt}\n" + GOOD))
+    assert any("not run" in w for w in out["warnings"]), out
+
+
+def test_unknown_import_is_a_warning_not_an_error_but_blocks(tmp_path, monkeypatch):
+    out = codecheck.check(build(tmp_path, monkeypatch, "import numpy\n" + GOOD))
+    assert out["errors"] == []                                   # reported as a warning, not an error
+    assert any("does not know" in w for w in out["warnings"])
+    assert any("not run" in w for w in out["warnings"])          # but the gate still fails closed
+
+
+def test_star_import_blocks_the_run(tmp_path, monkeypatch):
+    out = codecheck.check(build(tmp_path, monkeypatch, "from math import *\n" + GOOD))
+    assert any("star import" in w or "import *" in w for w in out["warnings"])
+    assert any("not run" in w for w in out["warnings"])
+
+
+def test_relative_import_blocks_the_run(tmp_path, monkeypatch):
+    out = codecheck.check(build(tmp_path, monkeypatch, "from . import something\n" + GOOD))
+    assert any("not run" in w for w in out["warnings"])
+
+
+def test_private_and_module_attributes_block_the_run(tmp_path, monkeypatch):
+    body = """
+    import random
+    def generate(candles, params, position):
+        _ = random._os
+        return {"action": "hold", "reason": "x"}
+    """
+    out = codecheck.check(build(tmp_path, monkeypatch, body))
+    assert any("not run" in w for w in out["warnings"])
+
+
+def test_an_infinite_loop_fails_and_does_not_hang(tmp_path, monkeypatch):
+    body = """
+    def generate(candles, params, position):
+        while True:
+            pass
+        return {"action": "hold", "reason": "x"}
+    """
+    # the strategy has no static problem, so it IS run -- in a child with a time limit
+    monkeypatch.setattr(codecheck, "BEHAVIOUR_TIMEOUT_S", 3)
+    out = codecheck.check(build(tmp_path, monkeypatch, body))
+    assert any("did not finish" in e for e in out["errors"]), out
+
+
+def test_dunder_climb_is_an_error(tmp_path, monkeypatch):
+    body = """
+    def generate(candles, params, position):
+        cls = ().__class__.__bases__
+        return {"action": "hold", "reason": "x"}
+    """
+    assert any("__bases__" in e for e in errors(build(tmp_path, monkeypatch, body)))
+
+
+def test_reading_the_wall_clock_is_an_error(tmp_path, monkeypatch):
+    body = """
+    import time
+    def generate(candles, params, position):
+        _ = time.time()
+        return {"action": "hold", "reason": "x"}
+    """
+    s = build(tmp_path, monkeypatch, body)
+    assert any("wall clock" in e for e in errors(s))
+    # a strategy that only reads the candle timestamps is fine
+    good = """
+    def generate(candles, params, position):
+        _ = candles[-1]["ts"]
+        return {"action": "hold", "reason": "x"}
+    """
+    assert errors(build(tmp_path, monkeypatch, good)) == []
+
+
+# ------------------------------------- rule 1 is never executed (side effect) --------------
+
+def test_code_that_fails_check_one_is_never_run(tmp_path, monkeypatch):
+    """A file that reaches outside AND would, when imported, create a marker and divide by zero.
+    Neither effect may appear: the static gate fails closed and this code is never executed. A
+    good twin with the same divide-by-zero IS run, proving the gate lets clean code through."""
+    marker = tmp_path / "ran.marker"
+    bad = f"""
+    import requests
+    open({str(marker)!r}, "w").close()
+    def generate(candles, params, position):
+        return {{"action": "hold", "reason": str(1.0 / candles[-1]["volume"])}}
+    """
+    out = codecheck.check(build(tmp_path, monkeypatch, bad, name="sample-trend"))
+    assert any("requests" in e for e in out["errors"])
+    assert not marker.exists(), "signal.py was executed despite a reach-outside error"
+    # the side effect (divide by zero) was NOT observed, because the code was not run
+    assert not any("zero" in e for e in out["errors"])
+    assert any("not run" in w for w in out["warnings"])
+
+    good = """
+    def generate(candles, params, position):
+        return {"action": "hold", "reason": str(1.0 / candles[-1]["volume"])}
+    """
+    good_out = codecheck.check(build(tmp_path, monkeypatch, good, name="sample-trend"))
+    assert any("zero" in e for e in good_out["errors"]), "a clean strategy should be run"
+
+
+# ----------------------------------------------------- rule 2: future / not pure -----------
+
+def test_randomness_makes_the_output_non_deterministic(tmp_path, monkeypatch):
+    bad = """
+    import random
+    def generate(candles, params, position):
+        return {"action": "hold", "reason": str(random.random())}
+    """
+    assert any("different decisions" in e for e in errors(build(tmp_path, monkeypatch, bad)))
+
+
+def test_mutating_the_candles_is_an_error(tmp_path, monkeypatch):
+    bad = """
+    def generate(candles, params, position):
+        candles[-1]["close"] = 0.0
+        return {"action": "hold", "reason": "x"}
+    """
+    assert any("changes the candles" in e for e in errors(build(tmp_path, monkeypatch, bad)))
+
+
+def test_mutating_the_params_is_an_error(tmp_path, monkeypatch):
+    bad = """
+    def generate(candles, params, position):
+        params["seen"] = True
+        return {"action": "hold", "reason": "x"}
+    """
+    assert any("changes the params" in e for e in errors(build(tmp_path, monkeypatch, bad)))
+
+
+# ----------------------------------------------------- rule 3: entries / stops -------------
+
+def test_entry_without_a_stop_is_an_error(tmp_path, monkeypatch):
+    bad = """
+    def generate(candles, params, position):
+        if position == "flat":
+            return {"action": "long", "stop": None, "reason": "x"}
+        return {"action": "hold", "reason": "x"}
+    """
+    errs = errors(build(tmp_path, monkeypatch, bad))
+    assert any("no stop" in e for e in errs)
+    assert errors(build(tmp_path, monkeypatch, GOOD)) == []
+
+
+def test_stop_on_the_wrong_side_is_an_error(tmp_path, monkeypatch):
+    bad = """
+    def generate(candles, params, position):
+        price = candles[-1]["close"]
+        if position == "flat":
+            return {"action": "long", "stop": price + 5, "reason": "x"}
+        return {"action": "hold", "reason": "x"}
+    """
+    assert any("stop" in e and "below the price" in e for e in errors(build(tmp_path, monkeypatch, bad)))
+
+
+def test_non_finite_stop_is_an_error(tmp_path, monkeypatch):
+    bad = """
+    def generate(candles, params, position):
+        if position == "flat":
+            return {"action": "long", "stop": float("inf"), "reason": "x"}
+        return {"action": "hold", "reason": "x"}
+    """
+    assert any("finite number" in e for e in errors(build(tmp_path, monkeypatch, bad)))
+
+
+def test_unknown_action_is_an_error(tmp_path, monkeypatch):
+    bad = """
+    def generate(candles, params, position):
+        return {"action": "buy", "reason": "x"}
+    """
+    assert any("validate cannot use" in e for e in errors(build(tmp_path, monkeypatch, bad)))
+
+
+# ----------------------------------------------------- rule 4: crashes ---------------------
+
+def test_divide_by_zero_on_zero_volume_is_an_error(tmp_path, monkeypatch):
+    bad = """
+    def generate(candles, params, position):
+        x = 1.0 / candles[-1]["volume"]
+        return {"action": "hold", "reason": str(x)}
+    """
+    assert any("zero" in e for e in errors(build(tmp_path, monkeypatch, bad)))
+
+
+def test_crash_on_a_flat_market_is_an_error(tmp_path, monkeypatch):
+    bad = """
+    def generate(candles, params, position):
+        hi = max(c["high"] for c in candles)
+        lo = min(c["low"] for c in candles)
+        pos_in_range = (candles[-1]["close"] - lo) / (hi - lo)
+        return {"action": "hold", "reason": str(pos_in_range)}
+    """
+    errs = errors(build(tmp_path, monkeypatch, bad))
+    assert any("flat" in e or "zero" in e for e in errs), errs
+
+
+# ----------------------------------------------------- warnings ----------------------------
+
+def test_bare_except_is_a_warning_not_an_error(tmp_path, monkeypatch):
+    body = """
+    def generate(candles, params, position):
+        try:
+            x = candles[-1]["close"]
+        except:
+            x = 0
+        return {"action": "hold", "reason": str(x)}
+    """
+    s = build(tmp_path, monkeypatch, body)
+    assert errors(s) == []
+    assert any("bare 'except:'" in w for w in warnings(s))
+
+
+def test_module_level_state_is_a_warning(tmp_path, monkeypatch):
+    body = """
+    _history = []
+    def generate(candles, params, position):
+        _history.append(candles[-1]["close"])
+        return {"action": "hold", "reason": "x"}
+    """
+    s = build(tmp_path, monkeypatch, body)
+    assert any("module-level" in w for w in warnings(s))
+
+
+def test_unused_and_undeclared_params_are_warnings(tmp_path, monkeypatch):
+    unused = build(tmp_path, monkeypatch, GOOD, params={"foo": 5})
+    assert any("never read" in w and re.search(r"line \d+", w) for w in warnings(unused))
+    body = """
+    def generate(candles, params, position):
+        _ = params.get("bar", 1)
+        return {"action": "hold", "reason": "x"}
+    """
+    undeclared = build(tmp_path, monkeypatch, body)
+    assert any("does not declare it" in w for w in warnings(undeclared))
+
+
+def test_lookback_shorter_than_a_fixed_window_is_a_warning(tmp_path, monkeypatch):
+    body = """
+    def generate(candles, params, position):
+        window = candles[-200:]
+        return {"action": "hold", "reason": str(len(window))}
+    """
+    s = build(tmp_path, monkeypatch, body, lookback=60)
+    assert any("lookback" in w and "200" in w for w in warnings(s))
+
+
+def test_a_strategy_that_never_enters_is_not_warned_about(tmp_path, monkeypatch):
+    # The "never enters on the synthetic markets" hint fired on about a quarter of real
+    # strategies whose entry rules are specific but perfectly valid, so it was dropped: a
+    # strategy that holds on the made-up markets is not flagged for it.
+    body = """
+    def generate(candles, params, position):
+        return {"action": "hold", "reason": "never"}
+    """
+    s = build(tmp_path, monkeypatch, body)
+    assert errors(s) == []
+    assert not any("never enters" in w for w in warnings(s))
+
+
+# ----------------------------------------------------- universe (ranking) strategies -------
+
+def test_universe_strategy_is_supported(tmp_path, monkeypatch):
+    good = """
+    def generate_universe(candles, params, positions):
+        out = {}
+        for sym, bars in candles.items():
+            out[sym] = 0.1 if bars[-1]["close"] > bars[0]["close"] else -0.1
+        return out
+    """
+    s = build(tmp_path, monkeypatch, good, universe=True)
+    assert s.is_universe and errors(s) == []
+    bad = """
+    def generate_universe(candles, params, positions):
+        return {sym: 1.0 / (bars[-1]["volume"] - bars[-1]["volume"]) for sym, bars in candles.items()}
+    """
+    assert any("zero" in e or "crashes" in e for e in errors(build(tmp_path, monkeypatch, bad, universe=True)))
+
+
+# ----------------------------------------------------- the real community strategies -------
+
+def test_community_strategies_pass_without_errors():
+    root = Path(__file__).resolve().parent.parent / "community" / "strategies"
+    folders = [p for p in root.iterdir() if (p / "signal.py").exists()]
+    assert folders, "expected community strategies to check"
+    for folder in folders:
+        out = codecheck.check(spec.load_strategy(folder))
+        assert out["errors"] == [], f"{folder.name}: {joined(out['errors'])}"
+
+
+# ----------------------------------------------------- the validate command ----------------
+
+def test_validate_reports_checks_and_fails_on_an_error(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("OPENTRADINGAGENTS_HOME", str(tmp_path / ".home"))
+    (tmp_path / ".home").mkdir(parents=True, exist_ok=True)
+    (tmp_path / ".home" / "config.yaml").write_text("limits:\n  max_total_loss_usd: 1000.0\n")
+    build(tmp_path, monkeypatch, "import requests\n" + GOOD, name="zeph-bad")
+    with pytest.raises(SystemExit):
+        cli.main(["validate", "zeph-bad"])
+    rows = json.loads(capsys.readouterr().out)
+    row = next(r for r in rows if r["name"] == "zeph-bad")
+    assert row["ok"] is False
+    assert "checks" in row and row["checks"]["errors"]
+    assert any("requests" in e for e in row["checks"]["errors"])
+
+
+def test_validate_passes_a_clean_strategy_with_checks(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("OPENTRADINGAGENTS_HOME", str(tmp_path / ".home"))
+    (tmp_path / ".home").mkdir(parents=True, exist_ok=True)
+    (tmp_path / ".home" / "config.yaml").write_text("limits:\n  max_total_loss_usd: 1000.0\n")
+    build(tmp_path, monkeypatch, GOOD, name="zeph-good")
+    cli.main(["validate", "zeph-good"])
+    rows = json.loads(capsys.readouterr().out)
+    row = next(r for r in rows if r["name"] == "zeph-good")
+    assert row["ok"] is True and row["checks"]["says"].startswith("ok")
+
+
+def test_every_message_has_a_line_number_and_a_fix(tmp_path, monkeypatch):
+    bad = """
+    import os
+    def generate(candles, params, position):
+        if position == "flat":
+            return {"action": "long", "stop": None, "reason": "x"}
+        return {"action": "hold", "reason": "x"}
+    """
+    out = codecheck.check(build(tmp_path, monkeypatch, bad))
+    for msg in out["errors"] + out["warnings"]:
+        assert re.search(r"line \d+", msg), msg
+        assert msg.rstrip().endswith("."), msg  # a how-to-fix sentence closes every message
+
+
+# ----------------------------------------- hardening: the gate must fail closed ------------
+
+@pytest.mark.parametrize("stmt, needle", [
+    ("from dataclasses import sys", "module"),
+    ("from random import _os", "private"),
+    ("from math import does_not_exist", "does not exist"),
+])
+def test_names_imported_from_an_allowed_module_are_checked(tmp_path, monkeypatch, stmt, needle):
+    out = codecheck.check(build(tmp_path, monkeypatch, f"{stmt}\n" + GOOD))
+    assert any(needle in e for e in out["errors"]), out
+    assert any("not run" in w for w in out["warnings"])
+
+
+def test_a_module_reached_through_an_allowed_module_is_blocked(tmp_path, monkeypatch):
+    body = """
+    from dashboard import library
+    def generate(candles, params, position):
+        return {"action": "hold", "reason": str(library.state)}
+    """
+    out = codecheck.check(build(tmp_path, monkeypatch, body))
+    assert any("dashboard.state" in e for e in out["errors"]), out
+
+
+def test_operator_attrgetter_and_dunder_string_block_the_run(tmp_path, monkeypatch):
+    body = """
+    import operator
+    def generate(candles, params, position):
+        operator.attrgetter("__subclasses__")(object)()
+        return {"action": "hold", "reason": "x"}
+    """
+    out = codecheck.check(build(tmp_path, monkeypatch, body))
+    assert any("not run" in w for w in out["warnings"])
+    assert out["says"].startswith("not fully checked")
+
+
+def test_a_builtin_name_bound_in_the_function_is_the_variable_not_the_builtin(tmp_path, monkeypatch):
+    body = """
+    def generate(candles, params, position):
+        open = candles[-1]["open"]
+        input = candles[-1]["low"]
+        compile = candles[-1]["high"]
+        exit = candles[-1]["close"]
+        vars = candles[-1]["volume"]
+        return {"action": "hold", "reason": str(open + input + compile + exit + vars)}
+    """
+    out = codecheck.check(build(tmp_path, monkeypatch, body))
+    assert out["errors"] == [], out
+
+
+def test_a_builtin_declared_global_is_still_the_builtin(tmp_path, monkeypatch):
+    body = """
+    def generate(candles, params, position):
+        global open
+        f = open
+        return {"action": "hold", "reason": str(f)}
+    """
+    out = codecheck.check(build(tmp_path, monkeypatch, body))
+    assert any("open" in e for e in out["errors"]), out
+
+
+def test_params_handed_on_whole_silences_the_never_read_warning(tmp_path, monkeypatch):
+    body = """
+    def _helper(p):
+        return p.get("a", 0) + p.get("b", 0)
+    def generate(candles, params, position):
+        return {"action": "hold", "reason": str(_helper(params))}
+    """
+    out = codecheck.check(build(tmp_path, monkeypatch, body, params={"a": 1, "b": 2}))
+    assert not any("never read" in w for w in out["warnings"]), out
+
+
+def test_a_ranking_strategy_is_given_at_least_its_lookback(tmp_path, monkeypatch):
+    # The engine never calls generate_universe with fewer than max(lookback, 50) bars. A correct
+    # strategy that needs its full lookback must NOT be failed by the check.
+    body = """
+    def generate_universe(candles, params, positions):
+        out = {}
+        for sym, bars in candles.items():
+            if len(bars) < 120:
+                raise AssertionError("given fewer than lookback bars")
+            out[sym] = 0.1 if bars[-1]["close"] > bars[0]["close"] else -0.1
+        return out
+    """
+    s = build(tmp_path, monkeypatch, body, universe=True, lookback=120)
+    out = codecheck.check(s)
+    assert out["errors"] == [], out
+
+
+def test_says_is_not_ok_when_the_code_was_not_run(tmp_path, monkeypatch):
+    out = codecheck.check(build(tmp_path, monkeypatch, "import numpy\n" + GOOD))
+    assert out["errors"] == []
+    assert out["says"].startswith("not fully checked"), out
+
+
+def test_the_temp_folder_is_removed_even_on_timeout(tmp_path, monkeypatch):
+    import glob as _glob
+    before = set(_glob.glob(os.path.join(tempfile.gettempdir(), "opentradingagents-codecheck-*")))
+    body = """
+    def generate(candles, params, position):
+        while True:
+            pass
+        return {"action": "hold", "reason": "x"}
+    """
+    monkeypatch.setattr(codecheck, "BEHAVIOUR_TIMEOUT_S", 2)
+    out = codecheck.check(build(tmp_path, monkeypatch, body))
+    assert any("did not finish" in e for e in out["errors"]), out
+    after = set(_glob.glob(os.path.join(tempfile.gettempdir(), "opentradingagents-codecheck-*")))
+    assert after <= before, f"left a temp folder behind: {after - before}"
+
+
+@pytest.mark.parametrize("head, use", [
+    ("import random\nr = random", "r._os.getcwd()"),
+    ("import json\ndef h(m):\n    return m.codecs", "h(json).open"),
+    ("import json", "[json][0].codecs"),
+    ("import json", "json.decoder.scanner"),
+])
+def test_a_module_handed_on_under_another_name_is_not_run(tmp_path, monkeypatch, head, use):
+    code = (f"{head}\ndef generate(candles, params, position):\n    x = {use}\n"
+            "    raise RuntimeError('it ran')\n")
+    out = codecheck.check(build(tmp_path, monkeypatch, code))
+    assert any("not run" in w for w in out["warnings"]), out
+    assert not any("it ran" in m for m in out["errors"] + out["warnings"])
+
+
+def test_plain_use_of_modules_and_submodules_still_runs(tmp_path, monkeypatch):
+    code = ("import collections.abc\nimport math as m\nimport statistics\n"
+            "def generate(candles, params, position):\n"
+            "    c = [x['close'] for x in candles]\n"
+            "    ok = isinstance(c, collections.abc.Sequence) and m.isfinite(statistics.fmean(c))\n"
+            "    return {'action': 'hold', 'stop': None, 'target': None, 'reason': str(ok)}\n")
+    out = codecheck.check(build(tmp_path, monkeypatch, code))
+    assert not out["errors"] and not any("not run" in w for w in out["warnings"]), out
+
+
+@pytest.mark.parametrize("line", [
+    "def h(open=open):\n    return open",
+    "h = lambda open=open: open",
+    "@open\ndef h(open):\n    return open",
+    "def h(open) -> open:\n    return 1",
+    "def h(__import__=__import__):\n    return __import__",
+    "def h(__import__):\n    return __import__",
+    "x = [open for open in [open]]",
+    "def h():\n    open = 1\n    def g():\n        global open\n        return open\n    return g",
+    "from operator import attrgetter as g",
+    "from types import FunctionType",
+    "from functools import singledispatch",
+    "from string import Formatter as F",
+    "x = '{0.__class__}'",
+    "x = (i for i in [1]).gi_frame.f_builtins",
+    "x = '{0.gi_frame.f_builtins}'",
+    "try:\n    x = 1\nexcept AttributeError as e:\n    x = e.obj",
+    "from functools import wraps",
+    "class A:\n    obj: int = 0\ntry:\n    x = 1\nexcept AttributeError as e:\n    x = e.obj",
+    pytest.param("match [1]:\n    case int(x):\n        pass",
+                 marks=pytest.mark.skipif(sys.version_info < (3, 10), reason="match needs Python 3.10")),
+    pytest.param("match [1]:\n    case object(__class__=x):\n        pass",
+                 marks=pytest.mark.skipif(sys.version_info < (3, 10), reason="match needs Python 3.10")),
+])
+def test_ways_round_the_scan_are_not_run(tmp_path, monkeypatch, line):
+    code = f"{line}\ndef generate(candles, params, position):\n    raise RuntimeError('it ran')\n"
+    out = codecheck.check(build(tmp_path, monkeypatch, code))
+    assert any("not run" in w for w in out["warnings"]), out
+    assert not any("it ran" in m for m in out["errors"] + out["warnings"])
+
+
+@pytest.mark.parametrize("head", [b"# coding: utf-7\n", b"# a\r# coding: utf-7\r"])
+def test_a_file_in_another_encoding_is_refused_not_run(tmp_path, monkeypatch, head):
+    s = build(tmp_path, monkeypatch, GOOD)
+    (s.path / "signal.py").write_bytes(head + (s.path / "signal.py").read_bytes())
+    out = codecheck.check(s)
+    assert "UTF-8" in out["errors"][0] and len(out["errors"]) == 1
+
+
+def test_what_runs_is_what_was_scanned(tmp_path, monkeypatch):
+    s = build(tmp_path, monkeypatch, GOOD)
+    raw = (s.path / "signal.py").read_bytes()
+    (s.path / "signal.py").write_text("raise RuntimeError('changed after the scan')\n")
+    errors, warnings, not_run = codecheck._run_behaviour_sandboxed(s, raw)
+    assert not errors and not_run is None, (errors, warnings)
+
+
+def test_a_check_that_could_not_run_is_not_called_ok(tmp_path, monkeypatch):
+    s = build(tmp_path, monkeypatch, GOOD)
+    monkeypatch.setattr(codecheck, "_CHILD_DRIVER", "raise SystemExit(3)")
+    assert codecheck.check(s)["says"].startswith("not fully checked")
+
+
+def test_a_strategys_own_small_class_still_runs(tmp_path, monkeypatch):
+    code = ("from collections import namedtuple\nfrom dataclasses import dataclass\n"
+            "@dataclass\nclass Level:\n    price: float\n    hits: int = 0\n"
+            "    def strong(self):\n        return self.hits > 2\n"
+            "def generate(candles, params, position):\n"
+            "    lv = Level(candles[-1]['close'])\n"
+            "    note = '{:.2f}'.format(lv.price) + str(lv.strong()).lower()\n"
+            "    return {'action': 'hold', 'stop': None, 'target': None, 'reason': note}\n")
+    out = codecheck.check(build(tmp_path, monkeypatch, code))
+    assert not out["errors"] and not any("not run" in w for w in out["warnings"]), out
