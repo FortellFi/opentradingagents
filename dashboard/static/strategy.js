@@ -72,6 +72,7 @@ function hero(it){
   bits.push(`<span class="dtag">${esc(it.timeframe || "")} candles</span>`);
   if (it.source) bits.push(`<span class="dtag${it.data_pinned ? " warn" : ""}" ${it.data_pinned
     ? `title="The author pinned this price source in strategy.md with data:, so every market reads it."` : ""}>prices from ${esc(it.source)}${it.data_pinned ? " · pinned" : ""}</span>`);
+  if ((it.inputs || []).length) bits.push(inputsTag(it.inputs));
   // the generic schematic illustration and the stat tiles (Markets / Timeframe / Universe / Backtests
   // saved) are cut: the schematic was a drawing of the idea, not this strategy's data, and the tiles
   // repeated the timeframe and markets that already sit in the chips above and in "For agents".
@@ -82,6 +83,16 @@ function hero(it){
       ${it.description ? `<p class="llead">${esc(it.description)}</p>` : ""}
       ${it.built ? "" : `<p class="dnote">An idea with no signal.py yet - ask your agent to write it.</p>`}
     </div></section>`;
+}
+/* the inputs beside price it reads (inputs: in strategy.md): one tag, one short line each on hover */
+function inputsTag(list){
+  const froms = [...new Set(list.map(x => x.from || "none: this source lacks it"))];
+  const tip = [
+    ...list.map(x => `${x.word[0].toUpperCase()}${x.word.slice(1)}: ${x.unit}`),
+    `From: ${froms.join(", ")}`,
+    "If unknown: no new position",
+  ].join("\n");
+  return `<span class="dtag"><span class="jar" tabindex="0" data-tip="${esc(tip)}">reads ${esc(list.map(x => x.word).join(" · "))}</span></span>`;
 }
 function statTile(label, value){
   if (value == null || value === "") return "";
@@ -259,6 +270,7 @@ function forAgents(it){
     ["Timeframe", esc(it.timeframe || DASH)],
     ["Markets", esc((it.markets || []).join(", ") || DASH)],
     ["Price source", esc(it.source || DASH) + (it.data_pinned ? " (pinned in strategy.md)" : "")],
+    ...((it.inputs || []).length ? [["Inputs", `<code>${esc(it.inputs.map(x => x.name).join(", "))}</code>`]] : []),
     ["Params", params],
     ["Risk", `<code>${esc(`risk_per_trade_pct ${risk.risk_per_trade_pct} · max_leverage ${risk.max_leverage} · allow_short ${risk.allow_short}`)}</code>`],
     ["Signal", `<code>${esc(it.signal_path || "")}</code>${it.built ? "" : " <span class=\"dnote\">(not written yet)</span>"}`],

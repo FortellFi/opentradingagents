@@ -18,6 +18,11 @@ which is where ``user_dir()`` puts the ones Claude writes::
 ``long``/``short`` = be in that position (enter or flip). ``flat`` = exit / stay out.
 ``hold`` = change nothing. A new entry must carry a ``stop`` (it is used for sizing).
 
+A strategy may also read the funding rate and open interest of a perpetual: with
+``inputs: [funding, open_interest]`` in its frontmatter, each candle also carries those keys,
+as known at its close, or ``None`` (see ``dashboard/inputs.py`` for units and timing). On a
+candle where one is ``None``, a new position or a flip becomes ``hold``; exits still pass.
+
 A strategy that trades a whole universe at once -- ranking many symbols against each other,
 which single-symbol ``generate`` cannot express -- implements ``generate_universe`` INSTEAD::
 
@@ -47,6 +52,8 @@ except ImportError:  # zero-dependency fallback
     from . import miniyaml as yaml  # type: ignore
 
 ACTIONS = ("long", "short", "flat", "hold")
+#: What ``inputs:`` may name (kept in step with ``inputs.NAMES``).
+INPUT_NAMES = ("funding", "open_interest")
 MODES = ("algo",)
 TIMEFRAME_RE = re.compile(r"^\d+[mhdw]$")
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}$")
@@ -95,6 +102,9 @@ class Strategy:
     #: Ideas, not names: strategies are written per user, so names cannot be compared, but
     #: the techniques behind them can. Unknown slugs are a warning, never an error.
     built_from: List[str] = field(default_factory=list)
+    #: Optional inputs beside price (``inputs:``), see ``dashboard/inputs.py``. Empty for
+    #: almost every strategy, and then nothing about it changes.
+    inputs: List[str] = field(default_factory=list)
     #: Non-fatal problems found while loading, e.g. a built_from slug the Library does not
     #: know. Kept rather than raised so a typo never stops a strategy from running.
     warnings: List[str] = field(default_factory=list)
@@ -130,8 +140,10 @@ class Strategy:
         merged = dict(self.params)
         if params:
             merged.update(params)
-        sig = self._generate(candles, merged, position)
-        return normalize_signal(sig)
+        sig = normalize_signal(self._generate(candles, merged, position))
+        if self.inputs and candles:
+            sig = _hold_without_inputs(sig, self.inputs, candles[-1], position)
+        return sig
 
     def generate_universe(self, candles: Dict[str, List[dict]], positions: Optional[Dict[str, float]] = None,
                           params: Optional[dict] = None) -> Dict[str, float]:
@@ -161,6 +173,17 @@ def normalize_signal(sig: Any) -> dict:
         "target": _opt_float(sig.get("target")),
         "reason": str(sig.get("reason", "")),
     }
+
+
+def _hold_without_inputs(sig: dict, names: List[str], last: dict, position: str) -> dict:
+    """No new position on a candle where a declared input is unknown: a long or short that
+    would open or flip becomes ``hold``. ``flat`` (an exit) passes, and so do stops."""
+    missing = [n.replace("_", " ") for n in names if last.get(n) is None]
+    if not missing or sig["action"] not in ("long", "short") or sig["action"] == position:
+        return sig
+    return {"action": "hold", "stop": None, "target": None,
+            "reason": f"{' and '.join(missing)} not known at this close, so no new position "
+                      f"({sig['action']} wanted: {sig['reason']})"}
 
 
 def normalize_weights(w: Any, known: set, max_leverage: float, allow_short: bool = True) -> Dict[str, float]:
@@ -270,6 +293,7 @@ def load_strategy(folder: Path) -> Strategy:
         exits=exits_mod.own(meta.get("exits")),
         news_check=newsgate.own(meta.get("news_check")),
         built_from=built_from,
+        inputs=list(meta.get("inputs") or []),
         warnings=built_from_warnings(built_from),
     )
 
@@ -336,12 +360,30 @@ def validate_meta(meta: dict, folder: Path) -> List[str]:
     bf = meta.get("built_from")
     if bf is not None and (not isinstance(bf, list) or any(not isinstance(x, str) for x in bf)):
         errors.append("built_from must be a list of Library slugs")
+    errors.extend(_validate_inputs(meta.get("inputs"), meta.get("universe")))
     errors.extend(_validate_universe(meta.get("universe")))
     errors.extend(exits_mod.validate(meta.get("exits")))
     errors.extend(newsgate.validate(meta.get("news_check")))
     u = meta.get("universe")
     if meta.get("exits") is not None and meta.get("exits") is not False and isinstance(u, dict) and u.get("kind", "single") != "single":
         errors.append("exits apply to single-symbol strategies; a universe rebalances to weights instead")
+    return errors
+
+
+def _validate_inputs(inp: Any, u: Any) -> List[str]:
+    if inp is None:
+        return []
+    if not isinstance(inp, list) or any(not isinstance(x, str) for x in inp):
+        return ["inputs must be a list, e.g. [funding, open_interest]"]
+    errors = []
+    unknown = [x for x in inp if x not in INPUT_NAMES]
+    if unknown:
+        errors.append(f"inputs: unknown {', '.join(repr(x) for x in unknown)}; "
+                      f"it can name {', '.join(INPUT_NAMES)}")
+    if len(set(inp)) != len(inp):
+        errors.append("inputs lists a name twice")
+    if inp and isinstance(u, dict) and u.get("kind", "single") != "single":
+        errors.append("inputs apply to single-symbol strategies; a universe cannot read them yet")
     return errors
 
 

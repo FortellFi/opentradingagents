@@ -27,7 +27,7 @@ the available history.
 import time
 from typing import Dict, List, Optional
 
-from . import backtest, costs as costs_mod, data, deployments, exits, spec, state, stats
+from . import backtest, costs as costs_mod, data, deployments, exits, inputs as inputs_mod, spec, state, stats
 
 DAY = 86_400.0
 #: A backtest needs a minimum of bars before its numbers mean anything.
@@ -87,6 +87,10 @@ def track(strategy: str, symbol: str, cfg: Dict, candles: Optional[List[dict]] =
     days = (time.time() - since) / DAY
     if candles is None:
         candles = _candles_for(s, strategy, symbol, cfg)
+    used_inputs = None
+    if s.inputs:   # the same inputs as the backtest and the live card, read without blocking
+        candles, used_inputs = inputs_mod.attach(s, _source_for(s, strategy, symbol, cfg), symbol,
+                                                 candles, live=True)
     start = next((i for i, c in enumerate(candles) if c["ts"] >= since * 1000), len(candles))
     # The candles reach back past the day this started, so the numbers cover the whole run.
     # False means paper has run longer than the history on hand: the oldest `lookback` bars
@@ -110,6 +114,8 @@ def track(strategy: str, symbol: str, cfg: Dict, candles: Optional[List[dict]] =
             # net of costs rather than the best case.
             "fee_bps": costs["fee_bps"], "slippage_bps": costs["slippage_bps"],
             "costs": costs}
+    if used_inputs:
+        base["inputs"] = {n: used_inputs[n]["says"] for n in used_inputs["used"]}
     res = None
     if window and len(warm) + len(window) >= MIN_BARS:
         res = backtest.run(s, warm + window, fee_bps=costs["fee_bps"], slippage_bps=costs["slippage_bps"],
