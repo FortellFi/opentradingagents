@@ -2008,6 +2008,26 @@ body.cx-open{overflow:hidden}
 .cmpkv .n{text-align:right;min-width:62px;font-variant-numeric:tabular-nums}
 .cmpkv .n.best{color:var(--up)}
 .cmpkv .lab small{display:block;color:var(--text-3);font-size:11px}
+/* nearby settings: one row per parameter, one small cell per nudged value. Colour AND a mark,
+   so the held/not-held split reads without colour. Cells wrap, so nothing overflows narrow. */
+.nbgrid{display:flex;flex-direction:column;gap:10px}
+.nbrow{display:grid;grid-template-columns:minmax(120px,1fr);gap:4px}
+@media(min-width:560px){.nbrow{grid-template-columns:minmax(120px,160px) 1fr;align-items:center;gap:12px}}
+.nblab{font-size:12.5px;color:var(--text-2);min-width:0;overflow-wrap:anywhere}
+.nblab b{color:var(--text);font-weight:600}
+.nblab small{color:var(--text-3)}
+.nbcells{display:flex;flex-wrap:wrap;gap:6px}
+/* under 560px (phones): an even four-column grid so all four cells fit on one line at 390 and
+   360; min-width:0 on the cell lets a long float value shrink rather than overflow. */
+@media(max-width:560px){.nbcells{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}}
+.nbcell{display:inline-flex;align-items:center;justify-content:center;gap:5px;padding:3px 8px;border-radius:7px;
+  font-size:11.5px;min-width:0;font-variant-numeric:tabular-nums;border:1px solid var(--line);
+  background:var(--surface-3);color:var(--text-2)}
+.nbcell .mk{flex:none;font-weight:700;line-height:1}
+.nbcell.held{color:var(--up);background:var(--up-bg);border-color:color-mix(in srgb,var(--up) 30%,var(--line))}
+.nbcell.miss{color:var(--down);background:var(--down-bg);border-color:color-mix(in srgb,var(--down) 30%,var(--line))}
+.nbcell.na{color:var(--text-3);border-style:dashed}
+.nbcell.same{color:var(--text-3);background:var(--surface-3);border-color:var(--line)}
 /* step 4: one toggle per exchange, because that is the only thing that turns real money on */
 .liverow{padding:16px 18px;border-bottom:1px solid var(--line);display:grid;grid-template-columns:minmax(180px,1fr) auto;gap:16px 20px;align-items:center}
 .liverow:last-of-type{border-bottom:0}
