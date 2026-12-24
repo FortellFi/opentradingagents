@@ -981,10 +981,13 @@ export function paperDetail(t, run, cmp){
 /* ── the page ─────────────────────────────────────────────────────────────── */
 
 /** The backtest a paper track is the forward test of. Nothing records which run a
- *  deployment came from, so it is the last one that passed, or simply the last one. */
+ *  deployment came from, so it is a run that charged costs over one that did not, then the last
+ *  one that passed, or simply the last one. */
 function pickRun(runs){
-  const passed = runs.filter(x => x.verdict === "pass");
-  return (passed.length ? passed : runs).slice(-1)[0] || null;
+  const pool = runs.filter(costed);
+  const base = pool.length ? pool : runs;
+  const passed = base.filter(x => x.verdict === "pass");
+  return (passed.length ? passed : base).slice(-1)[0] || null;
 }
 
 export function detailHTML(){

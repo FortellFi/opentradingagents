@@ -23,6 +23,14 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   Choosing a pause does not count as choosing your money limits. Not modelled in backtests.
 
 ### Changed
+- A strategy card now says which saved run its numbers come from and whether that run charged
+  costs. One quiet line under the figures reads, for example, "Try 1 of 2 · best with costs ·
+  costs 4.5 + 3 bps", or "Latest try · no costs charged" in amber, or "costs not recorded" for an
+  older run. When several runs exist, a run that charged real costs is now picked over one that
+  charged none or did not record them, so a no-cost best case never becomes the headline while a
+  costed run exists. A no-cost run is used only when nothing else exists. The number, the
+  sparkline, the verdict and the line always name the same run, and the paper page is compared
+  against the costed backtest. Pass rules and saved results are unchanged.
 - The paper detail page now reads as the twin of the backtest detail page: one header banner with
   the single answer to "how is it doing?" (ready, not ready yet with the plain reason, drifting,
   behind the backtest, or too early), its own glyph for each state, and the single Go live button
