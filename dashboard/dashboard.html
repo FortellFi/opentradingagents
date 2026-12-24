@@ -371,6 +371,7 @@ select.in{width:auto;max-width:280px;font-size:12.5px}
 .appr .nums{display:flex;flex-wrap:wrap;gap:2px 16px;color:var(--text-2)}
 .appr .nums b{color:var(--text);font-weight:600}
 .appr .why{color:var(--text-2);font-size:12px}
+.appr .liqln{cursor:help}.appr .liqln b{font-weight:600}
 .appr .do{grid-column:2;grid-row:1/6;display:flex;align-items:center;gap:8px}
 .appr .left{color:var(--text-2);font-size:12px;margin-right:8px;white-space:nowrap}
 .topkill{display:flex;align-items:center}
@@ -1439,6 +1440,7 @@ body.cx-open{overflow:hidden}
 .pm-table .pp-side.l{color:var(--up);background:var(--up-bg)}
 .pm-table .pp-side.s{color:var(--down);background:var(--down-bg)}
 .d3-pospanel .pp-side.u,.pm-table .pp-side.u{color:var(--warn);background:var(--warn-bg);margin-left:4px;text-transform:none;letter-spacing:0;cursor:help}
+.d3-pospanel .pp-side.lqd,.pm-table .pp-side.lqd{color:var(--down);background:var(--down-bg);margin-left:4px;text-transform:none;letter-spacing:0;cursor:help}
 /* phones: the wide positions table stacks into one card per row (label + value), so no table is ever
    wider than the screen and nothing scrolls sideways */
 @media (max-width:760px){
@@ -1512,6 +1514,7 @@ body.cx-open{overflow:hidden}
 .pos-card{padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--surface);margin-bottom:10px}
 .pos-card .pc-l1{display:flex;align-items:center;gap:8px;font-weight:600;font-size:14px}
 .pos-card .pp-side.u{color:var(--warn);background:var(--warn-bg);font-size:11px;font-weight:600;padding:1px 6px;border-radius:4px;cursor:help}
+.pos-card .pp-side.lqd{color:var(--down);background:var(--down-bg);font-size:11px;font-weight:600;padding:1px 6px;border-radius:4px;cursor:help;margin-left:4px}
 .pos-card .pc-l1 .pc-strat{font-weight:500;color:var(--text-2);font-size:13px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pos-card .pc-l2{font-family:var(--num);font-size:13px;margin-top:5px;color:var(--text)}
 .pos-card .pc-l3{font-size:12px;color:var(--text-3);margin-top:5px}

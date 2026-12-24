@@ -418,7 +418,19 @@ def check(order: Dict, ctx: Dict, cfg: Dict) -> List[str]:
     v.extend(_exposure_checks(order, ctx, lim))
     v.extend(_room_checks(order, ctx, lim))
     v.extend(pauses.check(order, ctx, lim))
+    v.extend(_liquidation_checks(order))
     return v
+
+
+def _liquidation_checks(order: Dict) -> List[str]:
+    """The entry's liquidation check (``dashboard/liquidation.py``, worked out when the trader
+    sizes the order): refused when the exchange would liquidate it before its stop, or inside
+    the buffer past it. "Not checked" refuses nothing; an order sized without the check (a
+    hand-made one) adds nothing here."""
+    liq = order.get("liquidation")
+    if isinstance(liq, dict) and liq.get("refuse"):
+        return [str(liq.get("reason") or "the liquidation check refused this entry")]
+    return []
 
 
 def utc_day_start(now: float = None) -> int:

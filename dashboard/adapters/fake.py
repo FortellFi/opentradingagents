@@ -33,6 +33,11 @@ class FakeAdapter(BaseAdapter):
     def market(self, symbol):
         return BOOK.get("markets", {}).get(symbol.upper())
 
+    def liquidation_terms(self, symbol, side, entry, leverage, margin_mode):
+        # a test sets BOOK["liquidation_terms"][symbol]; a callable can also raise, as a venue can
+        t = BOOK.get("liquidation_terms", {}).get(symbol.upper())
+        return t(symbol, side, entry, leverage, margin_mode) if callable(t) else t
+
     def check(self):
         return {"ok": True, "balance": BOOK["balance"], "currency": "USDT"}
 
@@ -65,7 +70,8 @@ class FakeAdapter(BaseAdapter):
             from . import AdapterError
             raise AdapterError('{"code":-2019,"msg":"Margin is insufficient."}')
         p = self.price(symbol)
-        BOOK["positions"][symbol] = {"side": side, "qty": qty, "entry": p, "liquidation": None, "unrealized_pnl": 0.0}
+        BOOK["positions"][symbol] = {"side": side, "qty": qty, "entry": p,
+                                     "liquidation": BOOK.get("venue_liquidation", {}).get(symbol), "unrealized_pnl": 0.0}
         BOOK["orders"].append(("open", symbol, side, qty))
         if BOOK.get("fail_stop"):
             self.close(symbol)

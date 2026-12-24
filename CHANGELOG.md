@@ -11,6 +11,18 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 ## [Unreleased]
 
 ### Added
+- An entry is refused when the exchange would liquidate it before its stop-loss, or less than
+  `execution.liquidation_buffer_pct` (default 20% of the stop distance) past it. The refusal is
+  journalled like other refusals and names the highest leverage at which that stop still works.
+  Isolated margin uses the formula in `dashboard/liquidation.py`, at the worst fill the slippage
+  limit allows; without the venue's maintenance margin only the farthest the liquidation can be
+  is known, so a refusal on it is certain and anything else is "not checked", never "safe".
+  Cross margin is "not checked" unless the venue gives a figure (new optional
+  `BaseAdapter.liquidation_terms`, default None). After a fill, the venue's own liquidation is
+  compared with the stop once and one `liquidation_before_stop` alert is raised when it comes
+  first; nothing is closed. Shown in the approval box when useful, on a position only when the
+  venue's figure is before or near the stop, and
+  from the CLI as `opentradingagents liquidation` (JSON with `says`, no venue call).
 - `backtest --nearby`: a report-only robustness check for your settings. It nudges each numeric
   parameter one at a time by about -20%, -10%, +10% and +20% (an integer setting moves by at
   least one, and two steps that land on the same whole number merge, so each row shows the real

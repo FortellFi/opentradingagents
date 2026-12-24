@@ -17,7 +17,7 @@ import threading
 import time
 from typing import Callable, Dict, List, Optional, Tuple
 
-from . import adapters, exits, markets, pauses, risk, secrets, signals, state
+from . import adapters, exits, liquidation, markets, pauses, risk, secrets, signals, state
 
 CONNECTIONS, POSITIONS, APPROVALS, JOURNAL = "connections.json", "positions.json", "approvals.json", "trades.jsonl"
 CHECKS = "checks.json"   # per connection: when its positions were last read at the venue, and how it went
@@ -57,6 +57,9 @@ LABEL_TOLERANCE = 0.25
 # trades. Kept here per connection: {"day", "start", "start_at", "last", "last_at"}.
 DAY_EQUITY = "day_equity.json"
 DAY_EQUITY_SAVE_SECONDS = 60.0   # an unchanged reading is written again only this often
+#: What a position keeps of its entry's liquidation check (``liquidation.check``).
+LIQ_KEPT = ("state", "basis", "liquidation", "leverage", "margin_mode", "buffer_pct", "stop_distance_pct",
+            "liquidation_distance_pct", "max_leverage", "show", "says", "why")
 
 
 def _finite(x) -> bool:
@@ -712,7 +715,9 @@ class Trader:
                 "drift_pct": round(drift / ref * 100, 4) if ref else None,
                 "drift_frac_of_stop": round(abs(drift) / dist0, 4) if dist0 else None,
                 "favourable": (drift * d) > 0, "capped": order["qty"] < raw_qty - 1e-12,
-                "invalid": self._setup_invalid(sig, price)}
+                "invalid": self._setup_invalid(sig, price),
+                # the liquidation check at the price now: approving would refuse when it does
+                "liquidation": order.get("liquidation")}
 
     def _size(self, sig: Dict, settings: Dict, strategy_risk: Dict) -> Dict:
         ad = self.adapter(settings["connection"])
@@ -742,12 +747,39 @@ class Trader:
         wanted = qty
         qty = ad.round_qty(sig["symbol"], qty)
         mkt = markets.resolve(sig["symbol"], ad, conn.get("exchange") or conn.get("kind"))
+        liq = self._liquidation_check(ad, sig["symbol"], signals.side(sig), price, stop, conn, mkt, slip)
         return {"symbol": sig["symbol"], "side": signals.side(sig), "qty": qty, "price": price, "stop": stop,
                 # the entry pauses (risk.check) read these to find this strategy's own losing closes
                 "strategy": sig["strategy"], "timeframe": sig.get("timeframe"),
                 "market": mkt.as_dict(), "wanted_qty": wanted,
                 "target": sig["target"], "risk_usd": round(dist * qty, 2), "balance": bal, "free_margin": free,
-                "leverage": conn["leverage"], "margin_mode": conn["margin_mode"]}
+                "leverage": conn["leverage"], "margin_mode": conn["margin_mode"],
+                # where the exchange would liquidate this entry, against its stop; risk.check
+                # refuses it when the liquidation comes first (dashboard/liquidation.py)
+                "liquidation": liq}
+
+    def _liquidation_check(self, ad, symbol: str, side: Optional[str], price, stop, conn: Dict,
+                           mkt, slip: float) -> Dict:
+        """``liquidation.check`` for one entry, with what the venue can tell. The leverage is the
+        connection's, held to the market's own maximum when the venue says it (no venue runs a
+        position above it). Asking the venue never stops a trade: a failure is passed on, and
+        the check then says "not checked", never "fine"."""
+        lev = conn.get("leverage")
+        top = getattr(mkt, "max_leverage", None)
+        if _finite(lev) and _finite(top) and top >= 1:
+            lev = min(lev, top)
+        mode = conn.get("margin_mode") or "isolated"
+        terms, err = None, None
+        try:
+            terms = ad.liquidation_terms(symbol, side, price, lev, mode)
+        except Exception as e:  # noqa: BLE001 - a venue that cannot answer is "cannot tell"
+            err = str(e)[:200] or type(e).__name__
+        res = liquidation.check(price, stop, side, lev, mode,
+                                self.cfg["execution"].get("liquidation_buffer_pct", liquidation.DEFAULT_BUFFER_PCT),
+                                venue=terms, venue_error=err, slippage_pct=slip,
+                                margined=getattr(mkt, "kind", "unknown") != "spot")
+        res["leverage_set"] = conn.get("leverage")
+        return res
 
     def _reject(self, sig, settings, problems) -> Dict:
         e = _journal("rejected", signal=sig["id"], connection=settings["connection"], strategy=sig["strategy"],
@@ -887,6 +919,9 @@ class Trader:
                "expected_price": order["price"], "timeframe": sig.get("timeframe"),
                # the stop it opened with is 1R for a trailing stop; "stop" is the one in force
                "initial_stop": order["stop"], "trailed": False}
+        liq = order.get("liquidation")
+        if isinstance(liq, dict):   # what the entry check found: shown in the position's details
+            pos["liquidation_check"] = {k: liq.get(k) for k in LIQ_KEPT}
         p = self.positions()
         p[key] = pos
         self._save_positions(p)
@@ -1376,11 +1411,38 @@ class Trader:
             else:
                 self._missing.pop(key, None)  # seen again: the earlier miss was a bad read
                 self._live[key] = live
+                pos = self._compare_liquidation(key, pos, live)
                 out.append({**pos, "live": live})
         for c in due:
             self._record_check(c, now, pace[c], sum(1 for pos in p.values() if pos["connection"] == c),
                                errors.get(c))
         return out
+
+    def _compare_liquidation(self, key: str, pos: Dict, live: Dict) -> Dict:
+        """Once per position, the first time the venue reports its liquidation price: compare it
+        with the stop. When the liquidation comes first, journal one ``liquidation_before_stop``
+        alert. Nothing is closed: what to do is the user's decision. A read with no figure
+        compares nothing, so a later read tries again. Returns the record as it now stands."""
+        if pos.get("liq_compared") or not isinstance(live, dict):
+            return pos
+        res = liquidation.compare_live(pos.get("entry"), pos.get("stop"), pos.get("side"), live.get("liquidation"),
+                                       self.cfg["execution"].get("liquidation_buffer_pct",
+                                                                 liquidation.DEFAULT_BUFFER_PCT))
+        if res is None:
+            return pos
+        with self.lock:
+            p = self.positions()
+            cur = p.get(key)
+            if not self._same_position(cur, pos) or cur.get("liq_compared"):
+                return pos
+            cur["liq_compared"] = {**res, "at": int(time.time())}
+            self._save_positions(p)
+        if res["state"] == "before":
+            self.publish("trade", _journal(
+                "liquidation_before_stop", connection=pos["connection"], strategy=pos["strategy"],
+                symbol=pos["symbol"], side=pos["side"], entry=pos.get("entry"), stop=pos.get("stop"),
+                liquidation=res["liquidation"], message=res["says"]))
+        return cur
 
     def _record_check(self, connection: str, at: float, every: float, held: int, error: Optional[str]) -> None:
         """Note how this round's read of ``connection`` went, and what else is open there."""
@@ -1627,4 +1689,5 @@ class Trader:
                 # what the open-risk and same-side limits measure, so a status read shows the room left
                 "exposure": risk.exposure(self.positions().values()),
                 "execution": {k: self.cfg["execution"].get(k) for k in
-                              ("max_slippage_pct", "max_adverse_drift", "max_favourable_drift", "nofill_retries")}}
+                              ("max_slippage_pct", "max_adverse_drift", "max_favourable_drift", "nofill_retries",
+                               "liquidation_buffer_pct")}}
