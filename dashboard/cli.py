@@ -8,8 +8,8 @@ from pathlib import Path
 from typing import List, Optional
 
 from . import (__version__, backtest, costs as costs_mod, dashboard, data, deployments, exits, floor_odds,
-               library, markets, nearby, newsgate, paper, pauses, pooled, random_entry, review, risk, share, spec, state,
-               trader, universes, variants)
+               library, live_check, markets, nearby, newsgate, paper, pauses, pooled, random_entry, review, risk,
+               share, spec, state, trader, universes, variants)
 
 
 def _print(obj) -> None:
@@ -610,6 +610,21 @@ def cmd_paper(args) -> None:
         _print({"paper": paper.tracks(cfg)})
 
 
+def cmd_live_check(args) -> None:
+    """Live vs backtest: did live take the trades the backtest took, at what price and result?
+    Report-only. With no strategy, a short summary over every pair that has live trades."""
+    cfg = state.load_config()
+    out = live_check.report(cfg, args.name, args.symbol, args.connection)
+    if args.name is None:
+        # The list summary stays small: the overall totals, then the says line and counts per
+        # pair, not every trade.
+        pairs = [{k: p.get(k) for k in ("strategy", "symbol", "connection", "counts", "says", "error")}
+                 for p in out["pairs"]]
+        _print({"overall": out.get("overall"), "pairs": pairs, "says": out["says"]})
+    else:
+        _print(out)
+
+
 def cmd_stages(args) -> None:
     """Which of the four steps every strategy is on: describe, backtest, paper, live."""
     rows = deployments.stages()
@@ -1111,6 +1126,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = add("stages", cmd_stages, "which of the four steps each strategy is on")
     sp.add_argument("--stage", choices=list(deployments.STAGES))
+
+    sp = add("live-check", cmd_live_check,
+             "live vs backtest: did live take the trades the backtest took, at what price and result "
+             "(report-only). No strategy: a summary over every pair that has live trades")
+    sp.add_argument("name", nargs="?", help="the strategy to check; omit for a summary over all pairs")
+    sp.add_argument("--symbol", help="only this market")
+    sp.add_argument("--connection", help="only this connection")
 
     sp = add("rules", cmd_rules, "show the pass rules a backtest must clear, or set them")
     sp.add_argument("--set", action="append", metavar="KEY=VALUE",
