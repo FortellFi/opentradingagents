@@ -209,6 +209,11 @@ $CLI trade <strategy> --symbol BTCUSDT --mode auto --confirm-auto [--connection 
 - A running dashboard shows the change within a couple of seconds, and the activity log
   records that it came from Claude.
 
+If the strategy has a news check, switching it from off to `ask` or `auto` is refused until the
+news was looked at for the live step: `$CLI news-check <strategy> --symbol X --step live`. A
+concern there is always the user's to answer, in the dashboard. One already trading is not asked
+again.
+
 | Mode | What happens on a signal |
 |---|---|
 | Off (default) | Nothing is traded. |

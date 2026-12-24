@@ -20,6 +20,27 @@ def test_activate_unknown_strategy():
         dashboard.activate("no-such-strategy", "BTCUSDT")
 
 
+def test_a_news_check_from_the_command_line_pushes_a_fresh_snapshot(built):
+    """An agent records a check with the CLI while a page is open. The server watches the news file
+    and publishes a fresh state snapshot, so the page can refresh its stages, count and alert without
+    a reload."""
+    from dashboard import newsgate
+    live = dashboard.Live(state.load_config())
+    events = []
+    live.publish = lambda ev, payload: events.append(ev)
+    live._poll_watched_files()                       # note the files as they are now
+    events.clear()
+    conf = {"before": ["paper", "live"], "decide": "agent", "max_age_hours": 24}
+    newsgate.record(conf, built.name, "BTCUSDT", "paper", "clear", None, "",
+                    [newsgate.source("https://example.com/notice", "Notice")])
+    live._poll_watched_files()                       # the news file changed since the baseline
+    assert "state" in events                         # a snapshot went out
+    # a second pass with no change is quiet: the page is not told to refresh for nothing
+    events.clear()
+    live._poll_watched_files()
+    assert "state" not in events
+
+
 def test_evaluate_logs_each_signal_once(strategy_factory, candles):
     s = strategy_factory(body="p = candles[-1]['close']\n    return {'action': 'long', 'stop': p - 1, 'reason': 'x'}")
     cfg = state.load_config()

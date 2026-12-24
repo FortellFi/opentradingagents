@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from . import (backtest, costs, data, deployments, desk_stats, effective_bets as effbets, exits,
-               floor_odds, library, live_accounts, paper, review, risk, signals, spec, state,
+               floor_odds, library, live_accounts, newsgate, paper, review, risk, signals, spec, state,
                strategy_page, trader, variants)
 from .providers import hyperliquid
 from . import secrets
@@ -623,6 +623,7 @@ class Live:
         self._streams_key = ""
         self._poll: Dict[Tuple[str, str, str], Dict] = {}   # pairs whose source has no stream
         self._active_mtime = 0.0
+        self._news_mtime = (0.0, 0)   # (mtime, size) of the news-checks file, watched for CLI changes
         self._last_tick: Dict[str, float] = {}
         # Which (connection, strategy, symbol, action) was last dispatched, and on which bar,
         # so a signal reaches each connection once per bar without depending on the display
@@ -1132,16 +1133,32 @@ class Live:
         return st
 
     def watch_active_file(self) -> None:
-        path = state.home() / deployments.FILE
         while True:
             try:
-                m = path.stat().st_mtime if path.exists() else 0.0
-                if m != self._active_mtime:
-                    self._active_mtime = m
-                    self.sync_active()
+                self._poll_watched_files()
             except Exception:  # noqa: BLE001
                 traceback.print_exc()
             time.sleep(2)
+
+    def _poll_watched_files(self) -> None:
+        """One pass over the files an open page must hear about: the deployments file (what is
+        watched) and the news-checks file (a check recorded from the command line). A change to the
+        news file publishes a fresh snapshot, so the Activity feed, the waiting count and the alert
+        all appear without a reload; the page re-reads the stages from that snapshot's news events."""
+        dep = state.home() / deployments.FILE
+        m = dep.stat().st_mtime if dep.exists() else 0.0
+        if m != self._active_mtime:
+            self._active_mtime = m
+            self.sync_active()
+        news = state.home() / newsgate.FILE
+        try:
+            st = news.stat()
+            nm = (st.st_mtime, st.st_size)   # size too: two appends in one second still differ
+        except OSError:
+            nm = (0.0, 0)
+        if nm != self._news_mtime:
+            self._news_mtime = nm
+            self.publish("state", self.snapshot())
 
     def stream_loop(self) -> None:
         backoff = 1
@@ -1366,6 +1383,12 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json(404, {"error": str(e)})
             except Exception as e:  # noqa: BLE001
                 self._json(400, {"error": str(e)})
+        elif u.path == "/api/news-checks":
+            # what was held back, and what it would have done since. Reads prices, so on request only
+            try:
+                self._json(200, {"held_back": newsgate.held_back(self.live.cfg)})
+            except Exception as e:  # noqa: BLE001
+                self._json(400, {"error": str(e)})
         elif u.path == "/api/stages":
             self._json(200, {"stages": deployments.stages(), "steps": list(deployments.STAGES)})
         elif u.path == "/api/runs":
@@ -1466,6 +1489,23 @@ class _Handler(BaseHTTPRequestHandler):
                                                     tags=deployments.DASHBOARD)
                 self.live.publish("state", self.live.snapshot())
                 return self._json(200, {"promoted": res, "deployments": deployments.summary()})
+            elif u.path == "/api/news-check/answer":
+                # The user's own answer to a news check. The page is the only place to give it:
+                # the CLI can record what an agent found, never answer for the user.
+                # A browser always sends one of these headers with a POST, a script does not. It stops an
+                # agent answering by habit; a program that forges a browser is beyond any local check.
+                if not (self.headers.get("Origin") or self.headers.get("Sec-Fetch-Site")):
+                    return self._json(403, {"error": "the news answer is the user's own: give it on the dashboard page"})
+                s, symbol, step = spec.get(body["strategy"]), str(body["symbol"]).upper(), body.get("step")
+                res = newsgate.answer(s.news_check, s.name, symbol, step, body.get("answer"),
+                                      body.get("reason") or "", about=body["check"])
+                started = None
+                if body.get("answer") == "go" and step == "paper" and body.get("start"):
+                    started = deployments.send_to_paper(s.name, symbol)
+                    threading.Thread(target=self.live.sync_active, daemon=True).start()
+                self.live.publish("state", self.live.snapshot())
+                return self._json(200, {"answer": res, "started": started,
+                                        "status": newsgate.status(s.news_check, s.name, symbol, step)})
             elif u.path == "/api/stop":
                 res = deployments.stop_live(body["strategy"], body["symbol"], body.get("venue"),
                                             tags=deployments.DASHBOARD)
@@ -1513,6 +1553,9 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._json(404, {"error": "not found"})
             threading.Thread(target=self.live.sync_active, daemon=True).start()
             self._json(200, {"ok": True, "watching": watched()})
+        except newsgate.Hold as e:
+            # Not a failure either: the page shows what was found and asks the person.
+            self._json(409, {"error": str(e), "news_hold": True, "status": e.status})
         except Exception as e:  # noqa: BLE001
             self._json(400, {"error": secrets.redact(str(e), hide)})
 
