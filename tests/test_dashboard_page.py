@@ -1045,7 +1045,7 @@ def test_agents_rename_and_source_icons():
 def test_agent_of_maps_sources(tmp_path):
     desk = (STATIC / "desk.js").read_text()
     fn = re.search(r"export function agentOf\(src\)\{.*?\n\}", desk, re.S).group(0).replace("export ", "")
-    srcs = ["claude", "codex", "chatgpt", "grok", "xai", "some-new-agent", None]
+    srcs = ["claude", "codex", "chatgpt", "grok", "xai", "some-new-agent", None, "claude-code"]
     harness = fn + "\nconsole.log(JSON.stringify(%s.map(s => agentOf(s))));" % json.dumps(srcs)
     f = tmp_path / "ag.js"; f.write_text(harness)
     r = subprocess.run(["node", str(f)], capture_output=True, text=True)
@@ -1056,3 +1056,5 @@ def test_agent_of_maps_sources(tmp_path):
     assert out[3]["mark"] == "X" and out[4]["mark"] == "X"      # grok / xai
     assert out[5]["mark"] == "A" and out[5]["name"] == "some-new-agent"   # unknown: generic mark + raw name
     assert out[6]["name"] == "Claude"                          # missing source -> the convention
+    # the CLI writes "claude-code", not "claude": it must still read as Claude, never a raw name
+    assert out[7]["mark"] == "C" and out[7]["name"] == "Claude"

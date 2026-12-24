@@ -152,6 +152,11 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   a narrower figure such as the wallet balance (Bullet, Pacifica, Hyperliquid, Imperial,
   Jupiter Perps, Fortell). On a phone, a connected account's tag and
   buttons wrap under its name instead of running off the screen.
+- The redesigned dashboard's Activity shows every warning the engine writes: a position kept
+  open while the exchange does not list it, one booked closed after going missing, and a missed
+  exit being caught up. An event the page does not know is shown with its message. A failed
+  close reads `close failed`, not `order refused`. Actions from the command line and from any
+  agent are listed, under `Agent`. A loss floor keeps its cents (`$94.50`, not `$95`).
 - An entry whose outcome is unknown is never sent again, and is tracked. Several adapters
   turned "the account does not show the position yet" (or a lost reply) into `NoFillError`,
   which the engine retries with a new order: a slow account view could open the position
