@@ -1267,6 +1267,87 @@ def test_a_highlighted_market_is_marked(strat_info, payloads, tmp_path):
     assert html.count('class="wrunrow hl"') == 1              # only that one
 
 
+def _with_case(strat_info, ca, article=None):
+    """The seeded page payload with a case-against block (and optionally a new article)."""
+    out = {**strat_info, "case_against": ca}
+    if article is not None:
+        out["article"] = article
+    return out
+
+
+def test_case_against_before_shows_wrong_if_points_and_answer(strat_info, payloads, tmp_path):
+    """A case written before the first test: Wrong if up top with a calm chip, the points under
+    it, the answer in the header, and the card sits right after the backtest."""
+    ca = {"points": ["Everyone sees this level.", "Costs eat small gains."],
+          "wrong_if": "it makes less than 5% a year", "answer": "build", "written": "before"}
+    html = render_strategy(_with_case(strat_info, ca), [], [], payloads["state"], tmp_path)
+    assert 'class="dcard caseagainst"' in html
+    assert "Wrong if" in html and "it makes less than 5% a year" in html
+    assert '<span class="dtag" title="Settled before' in html        # the calm chip
+    assert "written before testing" in html
+    assert "worth testing" in html                                   # the "build" answer, in the header
+    assert "Everyone sees this level." in html and "Costs eat small gains." in html
+    assert html.index("Backtest") < html.index("The case against") < html.index("How it trades")
+
+
+def test_case_against_written_after_or_changed_is_amber(strat_info, payloads, tmp_path):
+    """A goal moved after the numbers were seen gets an amber chip with a one-sentence hover."""
+    ca = {"points": ["a reason"], "wrong_if": "it loses money", "answer": None, "written": "changed"}
+    html = render_strategy(_with_case(strat_info, ca), [], [], payloads["state"], tmp_path)
+    assert '<span class="dtag warn" title="Changed after the first test' in html
+    assert "changed after testing" in html
+    assert "worth testing" not in html and "answer:" not in html      # no answer chip when answer is null
+
+
+def test_case_against_folds_points_past_three(strat_info, payloads, tmp_path):
+    """Five points: three shown, the rest behind a "2 more" expander, none dropped."""
+    ca = {"points": [f"reason {i}" for i in range(1, 6)], "wrong_if": "x",
+          "answer": "skip", "written": "before"}
+    html = render_strategy(_with_case(strat_info, ca), [], [], payloads["state"], tmp_path)
+    assert '<details class="camore">' in html and ">2 more</summary>" in html
+    for i in range(1, 6):
+        assert f"reason {i}" in html
+    assert "your agent's answer: skip" in html                                    # the "skip" answer chip
+
+
+def test_case_against_cannot_tell_yet_without_a_wrong_if(strat_info, payloads, tmp_path):
+    """Points and the "cannot tell yet" answer, but no Wrong if line and no written chip."""
+    ca = {"points": ["one cheap check first"], "wrong_if": None,
+          "answer": "cannot tell yet", "written": None}
+    html = render_strategy(_with_case(strat_info, ca), [], [], payloads["state"], tmp_path)
+    assert "cannot tell yet" in html and "one cheap check first" in html
+    assert "Wrong if" not in html and "testing</span>" not in html    # no Wrong if, no written chip
+
+
+def test_case_against_escapes_untrusted_text(strat_info, payloads, tmp_path):
+    """The points and Wrong if come from a file someone else wrote: escape them like the page."""
+    ca = {"points": ["<script>alert(1)</script>"], "wrong_if": "<img src=x onerror=1>",
+          "answer": None, "written": "after"}
+    html = render_strategy(_with_case(strat_info, ca), [], [], payloads["state"], tmp_path)
+    assert "<script>" not in html and "<img src=x" not in html
+    assert "&lt;script&gt;" in html and "&lt;img" in html
+
+
+def test_case_against_section_is_not_also_a_glance_card(strat_info, payloads, tmp_path):
+    """How it trades builds a card per strategy.md section; the case against has its own card, so
+    it is left out there (but still in For agents)."""
+    article = ("## How it works\n\nBuy the breakout above the range.\n\n"
+               "## The case against\n\n- Everyone sees this level.\n\n"
+               "**Wrong if:** it loses money\n\n**Answer:** build\n")
+    ca = {"points": ["Everyone sees this level."], "wrong_if": "it loses money",
+          "answer": "build", "written": "before"}
+    html = render_strategy(_with_case(strat_info, ca, article), [], [], payloads["state"], tmp_path)
+    assert "<h4>The case against</h4>" not in html                   # not a glance card
+    assert "<h4>How it works</h4>" in html                           # a normal section still is
+    assert html.count("The case against") >= 2                       # its own card, and For agents
+
+
+def test_no_case_against_card_when_there_is_none(strat_info, payloads, tmp_path):
+    """No section, no card: nothing empty, no nagging."""
+    html = render_strategy({**strat_info, "case_against": None}, [], [], payloads["state"], tmp_path)
+    assert "caseagainst" not in html
+
+
 def test_the_run_picker_is_the_themed_select_not_a_native_one(payloads, details, tmp_path):
     """The backtest detail run picker uses the shared themed .tsel listbox (routed via det.try),
     not a bare native <select>, so it matches the rest of Desk v3."""

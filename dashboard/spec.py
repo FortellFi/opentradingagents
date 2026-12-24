@@ -37,6 +37,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
+from . import case_against
 from . import exits as exits_mod
 from . import newsgate
 from . import state
@@ -98,6 +99,8 @@ class Strategy:
     #: Non-fatal problems found while loading, e.g. a built_from slug the Library does not
     #: know. Kept rather than raised so a typo never stops a strategy from running.
     warnings: List[str] = field(default_factory=list)
+    #: The "The case against" section of strategy.md (see ``dashboard/case_against.py``), or None.
+    case_against: Optional[Dict[str, Any]] = None
     _generate: Optional[Callable] = field(default=None, repr=False)
     _generate_universe: Optional[Callable] = field(default=None, repr=False)
 
@@ -271,6 +274,7 @@ def load_strategy(folder: Path) -> Strategy:
         news_check=newsgate.own(meta.get("news_check")),
         built_from=built_from,
         warnings=built_from_warnings(built_from),
+        case_against=case_against.read(body),
     )
 
 

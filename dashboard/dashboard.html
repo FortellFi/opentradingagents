@@ -2593,6 +2593,16 @@ body.cx-open{overflow:hidden}
 .icchips{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px}
 .icchip{font-size:11px;font-weight:600;color:var(--ink-2);padding:3px 9px;border-radius:999px;
   background:var(--surface);border:1px solid var(--line-2);line-height:1.2}
+/* the case against: the author's own argument, read beside the backtest. Long words wrap. */
+.caseagainst .caif{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px;margin:0}
+.caseagainst .cakey{font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--text-3)}
+.caseagainst .cawhat{font-size:13.5px;line-height:1.45;color:var(--ink);overflow-wrap:anywhere;min-width:0}
+.caseagainst .calist{margin:12px 0 0;padding-left:18px;display:flex;flex-direction:column;gap:5px}
+.caseagainst .calist:first-child{margin-top:0}
+.caseagainst .calist li{font-size:12.5px;line-height:1.5;color:var(--ink-2);overflow-wrap:anywhere}
+.caseagainst .camore{margin-top:7px}
+.caseagainst .camore>summary{font-size:12px;color:var(--text-3);cursor:pointer}
+.caseagainst .camore .calist{margin-top:7px}
 /* schematic illustrations: generic diagrams, never read as real data */
 .schematic{width:100%;height:auto;display:block;stroke:var(--ink-3);fill:none;stroke-width:1.6;
   stroke-linecap:round;stroke-linejoin:round}
