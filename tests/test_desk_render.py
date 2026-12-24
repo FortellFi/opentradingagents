@@ -473,6 +473,9 @@ const document = {querySelector: () => null};
 __UTILSRC__
 const RULE_ROWS = __RULES__;
 const conns = () => __CONNS__;
+// the Motion switch lives in motion.js; the Appearance card reads it, so stub it here
+const motionSetting = () => "on";
+const setMotion = () => {};
 __PROF__
 Object.assign(P, {data: __DATA__});
 try { console.log(JSON.stringify({html: paintProfileHTML()})); }

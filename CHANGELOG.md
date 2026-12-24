@@ -11,6 +11,11 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 ## [Unreleased]
 
 ### Added
+- Live motion on the dashboard. A number that changed counts to its new value with a short green or
+  red flash, a new activity row slides in with the colour of what happened, a strategy card lights up
+  when it trades, and the account curve moves with the live value. Only real changes move: opening a
+  page, switching tabs or redrawing does not. Switch it off under Your profile; the system setting
+  for reduced motion is respected.
 - `backtest --nearby`: a report-only robustness check for your settings. It nudges each numeric
   parameter one at a time by about -20%, -10%, +10% and +20% (an integer setting moves by at
   least one, and two steps that land on the same whole number merge, so each row shows the real
