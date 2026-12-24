@@ -368,6 +368,16 @@ def check(order: Dict, ctx: Dict, cfg: Dict) -> List[str]:
     v: List[str] = []
     if ctx.get("kill"):
         v.append("the kill switch is on")
+    se = ctx.get("stop_entries") or {}
+    if se.get("on"):
+        # The stop-new-trades switch blocks every route to a NEW order (auto, ask, an approved
+        # request, a retry after a missed fill). Exits, stops and the kill switch never reach here.
+        if se.get("corrupt"):
+            v.append(se.get("message") or "new trades are stopped")
+        else:
+            until = se.get("until")
+            when = (" until " + time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(int(until)))) if until else ""
+            v.append(f"new trades are stopped{when} (your open positions keep running)")
     bad = _unreadable(order, ctx, lim)
     if bad:   # fail closed: a check on a number that is not one would pass where it must refuse
         return v + bad

@@ -1530,6 +1530,23 @@ class _Handler(BaseHTTPRequestHandler):
                 res = T.kill(bool(body.get("on")), source="dashboard")
                 self.live.publish("state", self.live.snapshot())
                 return self._json(200, res)
+            elif u.path == "/api/stop-entries":
+                # Stop or allow NEW entries account-wide. Never closes a position: open trades keep
+                # their stop, target and exits. "for" (seconds, optional) sets a self-resume time.
+                # Bad input must never loosen it: "on" must be a real true/false and "for" a finite
+                # number in range, else nothing changes.
+                on = body.get("on")
+                if not isinstance(on, bool):
+                    return self._json(400, {"error": "say on: true or on: false"})
+                dur = body.get("for") if on else None
+                if dur is not None and (isinstance(dur, bool) or not isinstance(dur, (int, float))):
+                    return self._json(400, {"error": "for must be a number of seconds, or left out"})
+                try:
+                    res = T.set_stop_entries(on, dur, source="dashboard")
+                except trader.TradeError as e:
+                    return self._json(400, {"error": str(e)})
+                self.live.publish("state", self.live.snapshot())
+                return self._json(200, res)
             else:
                 return self._json(404, {"error": "not found"})
             threading.Thread(target=self.live.sync_active, daemon=True).start()

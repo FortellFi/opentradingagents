@@ -856,6 +856,75 @@ def cmd_unkill(args) -> None:
     _print(trader.Trader(state.load_config()).kill(False, **state.agent_tags()))
 
 
+def _parse_duration(text: str) -> int:
+    """A human duration into seconds: e.g. "8h", "30m", "90s", "1d". A plain number means hours.
+    Must land between 1 minute and 30 days; anything shorter, longer or not a real number is refused,
+    so a bad value can never shorten the stop to nothing."""
+    s = str(text).strip().lower()
+    units = {"s": 1, "m": 60, "h": 3600, "d": 86400}
+    unit = s[-1:] if s and s[-1] in units else "h"
+    num = s[:-1] if s and s[-1] in units else s
+    try:
+        val = float(num)
+    except ValueError:
+        raise ValueError(f"did not understand the duration {text!r}: use e.g. 30m, 8h or 1d")
+    secs = val * units[unit]
+    if not math.isfinite(secs):
+        raise ValueError("the duration must be a real length of time, e.g. 30m, 8h or 1d")
+    secs = int(round(secs))
+    if secs < trader.STOP_ENTRIES_MIN_SECONDS or secs > trader.STOP_ENTRIES_MAX_SECONDS:
+        raise ValueError("the duration must be between 1 minute and 30 days, e.g. 30m, 8h or 1d")
+    return secs
+
+
+def _positions_keep(n: int) -> str:
+    if not n:
+        return "no positions are open"
+    return (f"{n} open position keeps its stop, target and exits" if n == 1
+            else f"{n} open positions keep their stops, targets and exits")
+
+
+def cmd_stop_entries(args) -> None:
+    """Stop opening NEW positions account-wide. No confirm flag: it only lowers risk. Everything
+    already open keeps its stop, target, trailing stop, time limit and exit signals."""
+    dur = None
+    if args.for_:
+        try:
+            dur = _parse_duration(args.for_)
+        except ValueError as e:
+            _print({"error": str(e)})
+            sys.exit(2)
+    t = trader.Trader(state.load_config())
+    try:
+        res = t.set_stop_entries(True, dur, **state.agent_tags())
+    except trader.TradeError as e:
+        _print({"error": str(e)})
+        sys.exit(2)
+    n = len(t.positions())
+    ends = (" Entries resume by themselves at " + trader._fmt_utc(res["until"]) + "."
+            if res.get("until") else " Entries stay stopped until you allow them again.")
+    if res.get("kept"):
+        says = (f"Already stopped until {trader._fmt_utc(res['until'])}; kept that later end "
+                f"(a shorter one would let new trades open sooner). To allow new trades now, run "
+                f"resume-entries --confirm." if res.get("until") else
+                "Already stopped until you allow new trades; kept. To allow new trades now, run "
+                "resume-entries --confirm.")
+    else:
+        says = f"New trades are stopped; {_positions_keep(n)}.{ends}"
+    _print({**res, "open_positions": n, "says": says})
+
+
+def cmd_resume_entries(args) -> None:
+    """Allow new positions again. Needs --confirm, because resuming lets new trades open."""
+    if not args.confirm:
+        _print({"error": "resume-entries needs --confirm: allowing new trades means new positions can open "
+                         "again. Your agent allows new trades only after the user says yes in the chat."})
+        sys.exit(2)
+    t = trader.Trader(state.load_config())
+    res = t.set_stop_entries(False, **state.agent_tags())
+    _print({**res, "says": "New trades can open again for strategies set to Ask me or Auto."})
+
+
 def cmd_scan(args) -> None:
     res = dashboard.scan_active(state.load_config())
     if not res["rows"] and not res["errors"]:
@@ -1148,6 +1217,12 @@ def build_parser() -> argparse.ArgumentParser:
                     help=f"how many Monte Carlo paths (default {floor_odds.PATHS})")
     add("kill", cmd_kill, "kill switch ON: skip pending approvals, close every position opentradingagents opened")
     add("unkill", cmd_unkill, "kill switch OFF")
+    sp = add("stop-entries", cmd_stop_entries,
+             "stop opening NEW positions; everything open keeps its stop, target and exits")
+    sp.add_argument("--for", dest="for_", metavar="DURATION",
+                    help="allow new trades again by themselves after this long, e.g. 8h, 30m, 1d")
+    sp = add("resume-entries", cmd_resume_entries, "allow new positions to open again (needs --confirm)")
+    sp.add_argument("--confirm", action="store_true", help="required: allowing new trades lets new positions open")
 
     sp = add("activate", cmd_activate, "the old name for promote --to paper")
     sp.add_argument("name")

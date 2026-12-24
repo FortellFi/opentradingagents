@@ -364,6 +364,9 @@ select.in{width:auto;max-width:280px;font-size:12.5px}
 .banner.kill{background:var(--down-bg)}
 .banner.kill .grow b{color:var(--down)}
 .banner.bad .grow b{color:var(--down)}
+/* "new trades are stopped" is a calm state, not an emergency, so amber, never the red kill colour */
+.banner.hold{background:var(--warn-bg)}
+.banner.hold .grow b{color:var(--warn)}
 .appr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 24px;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line);background:var(--accent-bg)}
 .appr .profq{font-size:12px;color:var(--text-2);display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .appr .what{font-size:15px;font-weight:650;letter-spacing:-.01em}
@@ -379,6 +382,17 @@ select.in{width:auto;max-width:280px;font-size:12.5px}
   border:1px solid var(--down);background:transparent;color:var(--down);font-size:12px;font-weight:600;white-space:nowrap}
 .topstop svg{width:11px;height:11px;fill:currentColor}
 .topstop:hover{background:var(--down-bg)}
+/* "Stop new trades" is the calmer, secondary control beside the red "Stop all trading": amber, so
+   the two can never be mistaken for each other. */
+.topstop.secondary{border-color:var(--warn);color:var(--warn);margin-right:8px}
+.topstop.secondary svg{fill:none;stroke:currentColor;stroke-width:2.4}
+.topstop.secondary:hover{background:var(--warn-bg)}
+/* when new trades ARE stopped the same control turns FILLED amber, so the state reads at a glance on
+   every page, and tapping it opens the Allow dialog. */
+.topstop.seon{background:var(--warn);border-color:var(--warn);color:var(--bg);margin-right:8px}
+.topstop.seon svg{fill:none;stroke:currentColor;stroke-width:2.4}
+.topstop.seon:hover{background:var(--warn);filter:brightness(1.06)}
+.more-stopentries.on{color:var(--warn)}
 .tpage{padding-bottom:40px}
 #trading-col,#conn-col{container-type:inline-size}
 .subtabs{display:inline-flex;gap:3px;margin:12px 16px 0;padding:4px;border:0;border-radius:12px;
@@ -627,6 +641,10 @@ body.cx-open{overflow:hidden}
 .dialog .cf-list{margin:9px 0 2px;padding-left:18px;display:flex;flex-direction:column;gap:5px;color:var(--text-2);font-size:13.5px}
 .dialog .cf-list b{color:var(--text)}
 .dialog p b{color:var(--text);font-weight:600}
+.dialog .seopts{margin:12px 0 2px;display:flex;flex-direction:column;gap:2px}
+.dialog .seopt{display:flex;align-items:center;gap:10px;padding:9px 11px;border:1px solid var(--line);border-radius:10px;cursor:pointer;font-size:13.5px}
+.dialog .seopt:has(input:checked){border-color:var(--warn);background:var(--warn-bg)}
+.dialog .seopt input{accent-color:var(--warn)}
 .dialog .acts{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin-top:20px}
 
 /* ── empty state ───────────────────────── */
@@ -661,6 +679,11 @@ body.cx-open{overflow:hidden}
   .topstop svg{width:13px;height:13px}
   .topstop .topstop-lab{font-size:0}
   .topstop .topstop-lab::after{content:"Stop";font-size:12px}
+  /* the OFF-state "Stop new trades" outline button moves to the More menu on a phone, so the bar never
+     overflows at 390px. But once new trades ARE stopped, the FILLED amber "New trades stopped" button
+     keeps its top-bar slot on every page, phone included, so the state is always visible and reversible. */
+  .topstop.secondary{display:none}
+  .topstop.seon .topstop-lab::after{content:"Stopped"}
   /* the shared confirm dialog (loosen, kill, auto, remove connection) must fit a phone: full-width
      stacked buttons so both are fully visible and tappable, the danger/confirm action at the bottom */
   .dialog .acts{flex-direction:column;align-items:stretch}
@@ -2825,6 +2848,7 @@ a.wline:hover .mxgo,a.wline:focus-visible .mxgo{opacity:1;transform:none}
       <button data-view="library" role="menuitem"><svg viewBox="0 0 24 24"><path d="M4 5h5v14H4zM9 5h5v14H9zM14 6l5-1 2 13-5 1z"/></svg>Library</button>
       <button data-goto="agents" role="menuitem"><svg viewBox="0 0 24 24"><rect x="5" y="8" width="14" height="11" rx="2.5"/><path d="M12 8V4.5M9.5 13h.01M14.5 13h.01M8.5 19v2M15.5 19v2"/></svg>Agents</button>
       <button data-view="profile" role="menuitem"><svg viewBox="0 0 24 24"><path d="M12 3l2.5 5.5L20 9l-4 4 1 6-5-2.6L7 19l1-6-4-4 5.5-.5z"/></svg>Your profile</button>
+      <button class="more-stopentries" data-tr="stopentries" role="menuitem"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>Stop new trades</button>
     </div>
   </aside>
   <div class="main">
