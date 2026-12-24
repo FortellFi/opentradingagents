@@ -450,6 +450,7 @@ select.in{width:auto;max-width:280px;font-size:12.5px}
 .brow.child.real .dtag.bad{font-weight:700}
 .brow.child.real .dbtn.danger{border-color:var(--down);color:var(--down)}
 .stand .stand-lead{color:var(--text);font-size:12.5px}
+.stand .stand-lead.down{color:var(--down)}
 .bgroup{border-bottom:1px solid var(--line)}
 .bgroup:last-child{border-bottom:0}
 .bghead{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:14px;align-items:center;padding:16px 18px 10px}
@@ -526,6 +527,12 @@ select.in{width:auto;max-width:280px;font-size:12.5px}
 .pswitch[aria-checked=true] .psw-dot{left:18px}
 .pswitch:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .bgkids .brow.acct .bk-ov .acts{align-self:flex-end;flex:none}
+/* The loss floor notice under a connected account spans the whole row. On a phone the
+   account's buttons (up to four, with Re-measure) wrap instead of running off the screen. */
+.bgkids .brow.acct .floornote{grid-column:1/-1;text-align:left;line-height:1.45}
+@media (max-width:620px){
+.bgkids .brow.acct .bk-ov>.acts{flex:0 1 auto;flex-wrap:wrap}
+}
 .badd{padding:7px 2px 9px 10px}
 .badd .dbtn.ghost{height:30px;padding:0 11px;border-style:dashed;border-color:var(--line-2);background:transparent;color:var(--text-2);font-size:12.5px;font-weight:500}
 .badd .dbtn.ghost:hover{color:var(--text);background:var(--bg-hover);border-color:var(--line-strong)}

@@ -3,6 +3,7 @@
 No exchange-specific code lives here; CCXT does that work. CCXT itself is not part of
 opentradingagents: it is installed on first use into ``~/.opentradingagents/lib`` (see ``ensure_ccxt``).
 """
+import math
 import subprocess
 import sys
 import time
@@ -102,6 +103,8 @@ class CCXTAdapter(BaseAdapter):
     #: Makes the client order ID sent with every order. CCXT passes ``clientOrderId`` on in
     #: each exchange's own field (newClientOrderId, orderLinkId, clOrdId, clientOid, text...).
     new_client_id = staticmethod(orders.client_id)
+    #: An exchange account holds several quote currencies: the floor reads only the baseline's.
+    BALANCE_NEEDS_CURRENCY = True
 
     def __init__(self, connection: Dict, secret: Dict[str, str]):
         super().__init__(connection, secret)
@@ -163,6 +166,33 @@ class CCXTAdapter(BaseAdapter):
                 "testnet": bool(self.connection.get("testnet")), "exchange": self.label}
 
     def balance(self, symbol: str) -> float:
+        """Equity in ``symbol``'s quote currency. With no symbol (``""``, the account as a
+        whole: the loss floor's read), the total in the one currency the floor's baseline was
+        measured in (``baseline_currency`` on the connection, recorded at connect and at
+        re-measure), never another: an account that moves its money from one quote currency to
+        another would otherwise read as a loss or hide one. Raises when no currency was
+        recorded, or its total is missing, not a number, or not above zero, so a missing figure
+        is never read as a balance.
+
+        CCXT's ``total`` is what the exchange reports as the wallet balance; on some exchanges
+        it leaves out the unrealised P&L of open positions, so a loss still open may not show
+        in it until the position closes."""
+        if not symbol:
+            cur = self.connection.get("baseline_currency")
+            if not cur:
+                raise AdapterError(f"{self.label}: no currency was recorded with this account's starting "
+                                   f"balance, so its loss cannot be measured; re-measure the account in "
+                                   f"the dashboard")
+            b = self._call("reading the balance", self.ex.fetch_balance)
+            v = (b.get("total") or {}).get(cur)
+            try:
+                v = float(v)
+            except (TypeError, ValueError):
+                v = None
+            if v is None or not math.isfinite(v) or v <= 0:
+                raise AdapterError(f"{self.label}: the balance has no readable {cur} total, the currency "
+                                   f"the starting balance was measured in, so the account's value is unknown")
+            return v
         quote = self._market(symbol)["quote"]
         b = self._call("reading the balance", self.ex.fetch_balance)
         return float((b.get("total") or {}).get(quote) or 0.0)

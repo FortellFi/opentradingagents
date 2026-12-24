@@ -57,11 +57,12 @@ const fmtDT = ms => new Date(ms).toISOString().slice(0, 16).replace("T", " ");
 const sideOf = v => /short|sell/i.test(String(v || "")) ? "short" : "long";
 const vcSrc = /export const VENUE_COSTS = \{[\s\S]*?\};/.exec(src)[0].replace(/^export /, "");  // the info modal's cost rows
 const active = () => [];   // the cards read trade modes from the active set, not booted here
+const tradingStub = () => ({});  // the snapshot trading block; a row given its own tr does not read it
 const itip = () => "";      // the info tooltip adds nothing to tag balance; its content is plain text
 const {connRowHTML, connectionsHTML, canDoHTML, brokerRowHTML, brandGroupHTML, brandsOf, markHTML, connCard, offCard, venueInfoBody, accountStanding, standingLineHTML, estimateValue, checkHTML, pausesHTML, seedPauses} = new Function(
-  "esc", "isNum", "fmtUsd", "fmtDay", "fmtDT", "sideOf", "tsMs", "ago", "exName", "isLive", "T", "venueOf", "VENUES", "VENUE_LOGOS", "tradesHere", "active", "DASH", "floorOdds", "itip",
-  `${evalSrc}\n${expSrc}\n${vcSrc}\n${lift("markHTML")}\n${lift("venueKeyHelp")}\n${lift("estimateValue")}\n${lift("accountStanding")}\n${lift("standingLineHTML")}\n${lift("floorOddsHTML")}\n${lift("checkHTML")}\n${lift("connRowHTML")}\n${lift("canDoHTML")}\n${lift("brandsOf")}\n${lift("brokerRowHTML")}\n${lift("brandGroupHTML")}\n${lift("venueInfoBody")}\n${lift("connCard")}\n${lift("offCard")}\n${lift("pageLimitsHTML")}\n${lift("seedPauses")}\n${lift("pauseDirty")}\n${lift("pausesHTML")}\n${lift("connectionsHTML")}\nreturn {connRowHTML, connectionsHTML, canDoHTML, brokerRowHTML, brandGroupHTML, brandsOf, markHTML, connCard, offCard, venueInfoBody, accountStanding, standingLineHTML, estimateValue, checkHTML, pausesHTML, seedPauses};`
-)(esc, isNum, fmtUsd, fmtDay, fmtDT, sideOf, tsMs, ago, exName, isLive, T, venueOf, VENUES, VENUE_LOGOS, tradesHere, active, DASH, floorOdds, itip);
+  "esc", "isNum", "fmtUsd", "fmtDay", "fmtDT", "sideOf", "tsMs", "ago", "exName", "isLive", "T", "venueOf", "VENUES", "VENUE_LOGOS", "tradesHere", "active", "DASH", "floorOdds", "itip", "trading",
+  `${evalSrc}\n${lift("floorOf")}\n${lift("floorStopped")}\n${lift("floorNoteHTML")}\n${lift("floorBtnHTML")}\n${expSrc}\n${vcSrc}\n${lift("markHTML")}\n${lift("venueKeyHelp")}\n${lift("estimateValue")}\n${lift("accountStanding")}\n${lift("standingLineHTML")}\n${lift("floorOddsHTML")}\n${lift("checkHTML")}\n${lift("connRowHTML")}\n${lift("canDoHTML")}\n${lift("brandsOf")}\n${lift("brokerRowHTML")}\n${lift("brandGroupHTML")}\n${lift("venueInfoBody")}\n${lift("connCard")}\n${lift("offCard")}\n${lift("pageLimitsHTML")}\n${lift("seedPauses")}\n${lift("pauseDirty")}\n${lift("pausesHTML")}\n${lift("connectionsHTML")}\nreturn {connRowHTML, connectionsHTML, canDoHTML, brokerRowHTML, brandGroupHTML, brandsOf, markHTML, connCard, offCard, venueInfoBody, accountStanding, standingLineHTML, estimateValue, checkHTML, pausesHTML, seedPauses};`
+)(esc, isNum, fmtUsd, fmtDay, fmtDT, sideOf, tsMs, ago, exName, isLive, T, venueOf, VENUES, VENUE_LOGOS, tradesHere, active, DASH, floorOdds, itip, tradingStub);
 const connCardHTML = connRowHTML;
 
 const tr = {keys_stored_in: "the macOS keychain", limits: {max_total_loss_usd: 50}};
@@ -92,6 +93,24 @@ ok(balanced(connCardHTML(local, {limits: {}})), "a row with no loss floor balanc
 /* real money must never be mistakable for practice money */
 ok(connCardHTML(real, tr).includes("LIVE"), "a live connection says LIVE");
 ok(!connCardHTML(real, tr).includes("TESTNET"), "a live connection never also says TESTNET");
+// the loss floor was reached: the row says so and offers the re-measure, an untouched one does not
+const latched = {...tr, floor_latched: {"binance-live": {floor: 50, loss: 52.5, equity: 1188, baseline: 1240.5}}};
+ok(/Loss floor reached: down \$53 of your \$50 floor/.test(connCardHTML(real, latched)), "a reached floor is stated in numbers");
+ok(/your agent closed what it opened here/i.test(connCardHTML(real, latched)), "and says what your agent did");
+ok(/data-tr="conn-rebaseline"/.test(connCardHTML(real, latched)), "and offers the re-measure");
+ok(balanced(connCardHTML(real, latched)), "a latched row's tags balance");
+ok(standingLineHTML(real, latched).includes("Stopped at its loss floor") && !/left before this account stops/.test(standingLineHTML(real, latched)),
+   "a latched row leads with stopped, never with money left");
+ok(!/conn-rebaseline|Loss floor reached/.test(connCardHTML(real, tr)), "a row below its floor shows neither");
+// a loss that cannot be measured until the account is re-measured: said, with the button
+const unmeasured = {...real, remeasure: true};
+ok(/cannot measure this account's loss/.test(connCardHTML(unmeasured, tr)), "an unmeasurable loss is stated");
+ok(/data-tr="conn-rebaseline"/.test(connCardHTML(unmeasured, tr)), "and offers the re-measure");
+ok(standingLineHTML(unmeasured, tr).includes("Stopped: loss not measured") && !/left before this account stops/.test(standingLineHTML(unmeasured, tr)),
+   "an unmeasurable row leads with stopped, never with an amount");
+ok(standingLineHTML({...unmeasured, baseline_equity: null, capital_usd: null}, tr).includes("Stopped: loss not measured"),
+   "and says so with no value to show");
+ok(balanced(connCardHTML(unmeasured, tr)), "an unmeasured row's tags balance");
 ok(connCardHTML(demoConn, tr).includes("Paper"), "a practice connection says Paper");
 ok(!connCardHTML(demoConn, tr).includes("LIVE"), "a practice connection never says LIVE");
 /* an evaluation is paper money bought with real money: its own kind, never "Paper" or LIVE */

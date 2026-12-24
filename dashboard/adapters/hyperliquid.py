@@ -17,6 +17,7 @@ Orders: Hyperliquid has no true market order. The entry is the usual immediate-o
 limit within max_slippage_pct. Stops, targets and closes are "market" orders, which CCXT
 sends as immediate-or-cancel limits at the given price plus its 5% default slippage.
 """
+import math
 import threading
 import time
 from typing import Dict, Optional
@@ -50,6 +51,7 @@ class HyperliquidAdapter(CCXTAdapter):
     MARKET_ORDERS_NEED_PRICE = True
     CLEANUP_PASSES = ({},)  # Hyperliquid lists stop and target orders with the others
     new_client_id = staticmethod(orders.hex_client_id)  # a cloid: 128 bits as 0x and 32 hex digits
+    BALANCE_NEEDS_CURRENCY = False   # one margin account in USDC: balance() reads only that
 
     def __init__(self, connection: Dict, secret: Dict[str, str]):
         self.dex = connection.get("dex") or ""
@@ -152,8 +154,16 @@ class HyperliquidAdapter(CCXTAdapter):
         return float(px)
 
     def balance(self, symbol: str) -> float:
-        """Equity of this dex's margin account, in USDC. The symbol does not change it."""
-        return float((self._fetch_balance().get("total") or {}).get("USDC") or 0.0)
+        """Equity of this dex's margin account, in USDC. The symbol does not change it. Raises
+        when the USDC total is missing or not a number, never reading it as 0."""
+        v = (self._fetch_balance().get("total") or {}).get("USDC")
+        try:
+            v = float(v)
+        except (TypeError, ValueError):
+            v = None
+        if v is None or not math.isfinite(v):
+            raise AdapterError(f"{self.label}: the balance has no readable USDC total")
+        return v
 
     def free_margin(self, symbol: str) -> float:
         return float((self._fetch_balance().get("free") or {}).get("USDC") or 0.0)

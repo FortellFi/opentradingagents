@@ -453,6 +453,8 @@ def _overshoot(trips: List[Trip]) -> Dict[str, Any]:
 # ----------------------------------------------------------------- refused entries
 
 _REASON_TYPES = (
+    ("cannot be checked because this account's loss", "floor_unmeasured"),
+    ("reached your loss floor", "floor_reached"),
     ("kill switch", "kill_switch"),
     ("allowed symbols", "symbol_not_allowed"),
     ("no stop", "no_stop_loss"),
