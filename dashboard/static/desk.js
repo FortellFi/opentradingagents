@@ -210,11 +210,11 @@ function limitPhrase(k, v){
     rides along as a quiet tag; the symbol is in the sentence itself. */
 /** The journal entries that are actions in the agents list, as opposed to the exchange's own
     trade events (opened/closed/rejected/failed). An agent action carries a source that is not
-    "dashboard"; a change you make in the dashboard carries source "dashboard" and is NOT listed
-    here (the page says so). A legacy deployment entry with no source at all is kept visible, but
+    "dashboard"; a change you make in the dashboard carries source "dashboard" (over the remote link,
+    "remote") and is NOT listed here (the page says so). A legacy deployment entry with no source at all is kept visible, but
     is credited to no one. Strategy builds and backtests are not journaled at all (they go to
     runs.jsonl / stages with no wall-clock time), so they cannot appear here. */
-export const isClaudeAction = e => !!e && e.source !== "dashboard" && (!!e.source || e.event === "deployment");
+export const isClaudeAction = e => !!e && e.source !== "dashboard" && e.source !== "remote" && (!!e.source || e.event === "deployment");
 /* The repo is generic: any agent can drive the CLI, and the journal's "source" says which. Map it to a
    name, a tone and a short mark. We use lettermarks (C / O / X / A), not sourced brand logos, since we
    cannot ship those cleanly. A missing source is never credited to an agent: it reads "Not recorded",
@@ -226,6 +226,7 @@ export function agentOf(src){
   if (/codex|chatgpt|openai|gpt/.test(s)) return {name: "Codex", mark: "O", tone: "up"};
   if (/grok|xai/.test(s)) return {name: "GrokBot", mark: "X", tone: "down"};
   if (s === "cli") return {name: "Command line", mark: ">", tone: "mut"};   // no marker: cannot tell who ran it
+  if (s === "remote") return {name: "Remote link", mark: "R", tone: "mut"};   // the user over the remote link, never an agent
   return {name: src, mark: "A", tone: "mut"};   // unknown source: generic mark + the raw name
 }
 export function agentIcon(src){

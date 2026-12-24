@@ -15,6 +15,7 @@ export function applyState(d){
     const o = old.get(a.id);
     if (o && isNum(o.price_ts) && (!isNum(a.price_ts) || o.price_ts > a.price_ts)){ a.price = o.price; a.price_ts = o.price_ts; if (o.candle && a.candle && o.candle.open_ts === a.candle.open_ts) a.candle = o.candle; }
   }
+  if (d.remote) S.remote = d.remote;   // rights in force now: a change shows within one poll
   S.data = d; S.lastMsg = Date.now();
   if (isNum(d.server_time)) S.offset = d.server_time * 1000 - Date.now();
   if (Math.abs(S.offset) < 1500) S.offset = 0;   // second-resolution server clock: ignore rounding noise
@@ -63,7 +64,23 @@ export function onSignal(s){
   alertSignal(s);
   render();
 }
+/* The remote link polls: tunnels such as Cloudflare quick tunnels hold an event stream back.
+   The status stays Live while polls answer, and reads Reconnecting only after three misses in a
+   row, so it never flips on every poll. A 401 means the session ended: back to the code page. */
+let _misses = 0;
+function poll(){
+  fetch("/api/state", {cache: "no-store", credentials: "same-origin"}).then(async r => {
+    if (r.status === 401){ location.replace("/"); return; }
+    if (!r.ok) throw new Error(String(r.status));
+    applyState(await r.json());
+    _misses = 0;
+    if (!S.sse){ S.sse = true; paintClock(); }
+  }).catch(() => {
+    if (++_misses >= 3 && S.sse){ S.sse = false; paintClock(); }
+  }).finally(() => setTimeout(poll, ((S.remote && S.remote.poll_seconds) || 4) * 1000));
+}
 export function connect(){
+  if (S.remote) return poll();
   const es = new EventSource("/api/events");
   const J = f => e => { try { f(JSON.parse(e.data)); } catch (err){ /* ignore malformed frame */ } };
   es.onopen = () => { S.sse = true; paintClock(); };

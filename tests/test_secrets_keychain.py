@@ -146,7 +146,7 @@ def test_redact_hides_every_value():
 
 
 def test_connect_error_reply_never_shows_the_key(api, monkeypatch):
-    def echoing_add(self, name, conn, secret):
+    def echoing_add(self, name, conn, secret, source=None):
         raise trader.TradeError(f"exchange said: invalid key {secret['api_key']} / {secret['secret']}")
     monkeypatch.setattr(trader.Trader, "add_connection", echoing_add)
     code, body = api("/api/connections/add", {"name": "x", "kind": "ccxt", "exchange": "binance", **FAKE})

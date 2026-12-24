@@ -32,6 +32,7 @@ exactly:
 | **Gemini CLI** | [Gemini CLI](#gemini-cli) | [Gemini CLI](#gemini-cli) | [Gemini CLI](#gemini-cli) |
 | **GitHub Copilot** (VS Code) | [GitHub Copilot](#github-copilot-vs-code) | [GitHub Copilot](#github-copilot-vs-code) | [GitHub Copilot](#github-copilot-vs-code) |
 | **Windsurf** | [Windsurf](#windsurf) | [Windsurf](#windsurf) | [Windsurf](#windsurf) |
+| **GrokBot** (Linux, its own cloud computer) | [GrokBot](#grokbot) | [GrokBot](#grokbot) | [GrokBot](#grokbot) |
 | **Any other agent or LLM** | [Any other agent](#any-other-agent-or-llm) | [Any other agent](#any-other-agent-or-llm) | [Any other agent](#any-other-agent-or-llm) |
 
 Claude Code is the only agent whose steps change a lot between operating systems (settings
@@ -406,6 +407,43 @@ name).
 
 ---
 
+## GrokBot
+
+GrokBot has its own computer in the cloud, can use skills, and can save a workflow as a
+routine that runs again on its own ([introducing GrokBot](https://grok.com/news/introducing-grok-bot),
+[best practices for team bots](https://grok.com/guides/bot/best-practices-for-building-team-bots)).
+So opentradingagents runs on GrokBot's computer, not on yours, and you open the dashboard
+through a private link. Your own operating system does not matter.
+
+1. **Paste this one sentence to GrokBot:**
+
+   > Install opentradingagents from https://github.com/FortellFi/opentradingagents on your
+   > computer, read its AGENTS.md and skills/opentradingagents-remote/SKILL.md, then follow
+   > that skill step by step to give me a private link to the dashboard.
+
+   GrokBot clones the repo, checks Python, asks what the link should be able to do (read only,
+   view and stop, or full control; view lets anyone with the link and a code press Stop all
+   trading, which closes every open position at once), and sends the link and the access code in
+   two separate messages. The link starts read only. You raise it yourself on the page, with a
+   passphrase only you know; GrokBot cannot raise it, and never asks for the passphrase.
+2. **Who is acting:** so the dashboard credits GrokBot for what it does, it runs
+   `opentradingagents agent --set grokbot` once (or puts `export OPENTRADINGAGENTS_AGENT=grokbot`
+   in front of each command).
+3. **A new code** whenever you need one: ask GrokBot "give me a new dashboard code".
+   **More control:** tell GrokBot you want to set your passphrase. It gives you a setup code: type
+   it on the page with your new passphrase within 15 minutes, then raise the link with it.
+4. **Between chats:** whether GrokBot's files and running programs are still there in a later
+   chat is not documented. To check, ask GrokBot to run `opentradingagents remote` (it says
+   whether remote access is running, and its link). To start it again, ask "start the
+   opentradingagents dashboard with remote access again and send me the new link". A routine
+   that runs that check and starts it again when it is not running is one way to keep it up.
+5. **Keys:** see [exchange keys on a cloud computer](#exchange-keys-on-a-cloud-computer) before
+   you connect any exchange there.
+6. **Remove it:** ask GrokBot to stop the dashboard it started and delete the cloned folder
+   and `~/.opentradingagents`.
+
+---
+
 ## Any other agent or LLM
 
 Anything that can read files in a repo and run a shell command can use opentradingagents.
@@ -432,6 +470,111 @@ Anything that can read files in a repo and run a shell command can use opentradi
 `python3 bin/opentradingagents agent --set <name>` (fill in a short name). One name is saved per
 computer; to run two agents on one computer, set `OPENTRADINGAGENTS_AGENT` for each instead (it
 wins over the saved name).
+
+---
+
+## See the dashboard from another device
+
+Off by default: the dashboard answers only on the computer that runs it
+(`http://127.0.0.1:8765`). This is for when your agent runs on another computer, such as a
+cloud computer, or you want the dashboard on your phone. It works the same with every agent,
+and the [remote skill](skills/opentradingagents-remote/SKILL.md) walks your agent through it.
+
+```bash
+opentradingagents dashboard --remote            # local dashboard plus the remote listener
+opentradingagents access-code                   # the current code, when it changes, until when it works
+opentradingagents remote                        # what the link may do now, and who is signed in
+opentradingagents remote --access read          # lower it (the command line can only lower)
+```
+
+- **A separate listener.** `--remote` adds a second listener on its own loopback port, 8766
+  (`--remote-port`). The local one on 8765 does not change. A tunnel points at 8766, never at
+  8765. Every request on 8766 needs a signed-in session, even one that looks local.
+- **The code.** 10 digits, a new one every 10 minutes; the current and the previous code work.
+  After 5 wrong codes, each wrong one makes the next try wait longer, up to a minute, so guessing
+  stays hopeless. A browser that signed in before has its own count, so strangers never hold it
+  up, and anyone already signed in keeps working. A browser stays signed in for 12 hours, until
+  Sign out, or until `opentradingagents remote --end-sessions` signs everyone out.
+- **The tunnel.** When `cloudflared` is installed, `--remote` starts a free Cloudflare quick
+  tunnel itself and prints its link; it stops when the dashboard stops, in any way, also when the
+  dashboard is killed. Its link changes each time it starts, the start line can take up to about
+  a minute while it connects (the local page answers meanwhile), and a brand new link can take a
+  few seconds before it opens. Nothing is downloaded for you. When `cloudflared` is somewhere
+  unusual, name it with `--cloudflared <its full path>`. `opentradingagents remote` says whether
+  the listener answers (`running`) and whether the tunnel is still up (`tunnel_running`).
+- **Your own tunnel or a private network.** It must give an HTTPS address and forward it to
+  `http://127.0.0.1:8766`; then start with `--public-host <its host name>` (`--no-tunnel`
+  never starts cloudflared). Plain http or the computer's network IP will not work: the
+  sign-in cookie is sent only over HTTPS, and the listener answers only on its own computer.
+  With Tailscale, `tailscale serve --bg 8766` does this once HTTPS certificates are on for the
+  tailnet (see [Tailscale Serve](https://tailscale.com/kb/1242/tailscale-serve) for the current
+  syntax); `tailscale serve reset` turns it off.
+- **Updates.** Remote pages check for news every few seconds, so they also work through
+  tunnels that hold back a live stream.
+- **The journal.** Sign-ins, sign-outs, wrong codes, slow-downs, unlocks, wrong passphrases, the
+  passphrase set or changed, every raise and lower, and the link starting and stopping are
+  journalled. So is every action taken over the link, marked `remote`, apart from your own clicks
+  on this computer. Never the code, a cookie, the passphrase or the link.
+
+### What the link may do
+
+| Level | Anyone signed in with the code | A browser where your passphrase was entered |
+|-------|-------------------------------|---------------------------------------------|
+| read (the start) | sees everything, changes nothing | the same |
+| view | also presses Stop all trading, which closes every open position at once | the same |
+| full | view and stop only | everything the local page can do, except keys |
+| keys | view and stop only | also enters exchange keys, which pass through the tunnel company's servers |
+
+- **Raising** is done only on a dashboard page, with a passphrase only you know: the remote page
+  once you are signed in, or this computer's own page. Both pages open a **Remote access** panel
+  for this: on this computer from **Manage** on the calm "Remote access is on" banner at the top,
+  and on the remote page from **Manage** in the top bar. The panel shows what the link may do now,
+  lets you pick a level (with its risk note), carries the passphrase field when raising, and sets
+  or changes the passphrase. Set it once on the page (12 to 200
+  characters, typed twice); changing it needs the old one. It is stored only as a salted hash.
+  Over the link, the first one can be set only for 15 minutes after your agent runs
+  `opentradingagents remote --allow-first-passphrase` for you, only once, and only with the setup
+  code that command prints, so someone else with the link and a sign-in code cannot set it before you. This computer's own page can always set it.
+  Raising from a browser unlocks that browser; another browser enters the passphrase once to
+  unlock. An unlock lasts as long as that browser's session. Wrong passphrases slow down, they
+  never lock you out for good. No command sets, shows or takes the passphrase, and your agent
+  must never ask for it.
+- **Lowering** is always allowed, from the page or the command line (`remote --access view`,
+  `--access read`, `--keys off`). It applies at once, also to browsers already signed in, and
+  ends every unlock: full control needs the passphrase again.
+- **config.yaml** (`remote` in `~/.opentradingagents/config.yaml`) holds the most the link may
+  do, but only what you approved on the page is in force. If the file says more, for example
+  after a hand edit, the lower one wins and `opentradingagents remote` says so, naming both.
+  An install that never approved anything starts at read.
+- **A forgotten passphrase:** `opentradingagents remote --clear-passphrase` removes it, makes the
+  link read only with keys off, signs everyone out and writes it in the journal. The code page and
+  `opentradingagents remote` always show when a passphrase was set, so if one was set that you did
+  not set, you can see it.
+
+| Setting | Values | Default | Means |
+|---------|--------|---------|-------|
+| `remote.access` | `read`, `view`, `full` | `read` | the most the link may do; what is in force is also limited by what you approved on the page |
+| `remote.allow_keys` | `true`, `false` | `false` | the most: keys over the link; only together with `full` |
+| `remote.port` | a port | `8766` | the remote listener's loopback port |
+| `remote.public_host` | a host name | none | the host name of your own tunnel or private network |
+
+An agent with a shell on the same computer can always edit files or code, so no setting can lock
+it out for good; the aim is that no command it is given raises its own access, and that you can
+see it in the journal and on the page if that happens anyway.
+
+### Exchange keys on a cloud computer
+
+Never in the chat. Safest first:
+
+1. **Keep live trading on your own computer.** Use the cloud computer for watching and paper.
+2. **Type the key into the dashboard on the cloud computer itself**, in its own desktop or
+   browser if it has one. The key then never crosses the tunnel or the chat.
+3. **Through the remote link**, only if keys over the link are switched on. The tunnel
+   company can technically see the key on the way.
+
+In every case the key is **stored on the cloud computer**, in an owner-only file (there is no
+Keychain there). Make a trade-only key: withdrawals off, an IP allow-list where the exchange
+offers one, and revoke it when you are done.
 
 ---
 
@@ -465,6 +608,10 @@ Checked 2026-12-16.
 - <https://docs.github.com/en/copilot/how-tos/copilot-in-your-ide/customize-copilot/configure-custom-instructions/add-repository-instructions-in-your-ide> (`.github/copilot-instructions.md`, References check)
 - <https://code.visualstudio.com/docs/agent-customization/custom-instructions> (AGENTS.md / instruction files)
 
+**GrokBot** (checked 2026-12-23):
+- <https://grok.com/news/introducing-grok-bot> (its own computer in the cloud; routines)
+- <https://grok.com/guides/bot/best-practices-for-building-team-bots> (skills; routines)
+
 **Windsurf:**
 - <https://docs.windsurf.com/windsurf/cascade/memories> (redirects to `docs.devin.ai`; AGENTS.md + legacy `.windsurf/rules` as always-on rules)
 
@@ -482,6 +629,8 @@ Checked 2026-12-16.
   setting key that governs native `AGENTS.md` discovery (the documented, setting-free path is
   `.github/copilot-instructions.md`).
 - A documented **disable/remove toggle for Windsurf rules** (remove the file instead).
+- Whether **GrokBot** keeps files and running programs from one chat to the next, and
+  whether its computer has a desktop or browser you can use yourself (checked 2026-12-23).
 - **Cursor** docs host: `cursor.com/docs/context/rules` currently 308-redirects to a
   Grok-branded docs mirror; the quoted wording is the official Cursor content as surfaced on
   this date.

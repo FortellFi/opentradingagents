@@ -17,6 +17,8 @@ import threading
 import time
 from typing import Callable, Dict, List, Optional
 
+from . import secrets
+
 #: The account_summary fields that are safe to put on the page: money and timing, never a key
 #: or an account identifier. account_id, account numbers and the like are deliberately absent.
 _SUMMARY_PUBLIC = (
@@ -30,8 +32,14 @@ def _num(v) -> Optional[float]:
     return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
 
 
-def _msg(e: Exception) -> str:
-    return str(e) or e.__class__.__name__
+def _msg(e: Exception, name: str) -> str:
+    """A venue's error in its own words, with this connection's keys taken out: some venues repeat
+    the key they refused, and this text is shown on the page."""
+    try:
+        hide = [str(v) for v in (secrets.load(name) or {}).values()]
+    except Exception:  # noqa: BLE001 - an unreadable store has nothing to hide
+        hide = []
+    return secrets.redact(str(e), hide) or e.__class__.__name__
 
 
 def _public_summary(summary) -> Optional[Dict]:
@@ -83,7 +91,7 @@ class LiveAccountReader:
         try:
             ad = self._trader.adapter(name)
         except Exception as e:  # noqa: BLE001 - keys missing, build failed: show it, do not retry
-            entry["error"] = _msg(e)
+            entry["error"] = _msg(e, name)
             self._store(name, entry)
             return
         # One burst: the account summary first (a venue that has one answers balance and loss
@@ -101,7 +109,7 @@ class LiveAccountReader:
             try:
                 entry["balance"] = _num(ad.balance(""))
             except Exception as e:  # noqa: BLE001 - this is the "could not read" case
-                entry["error"] = _msg(e)
+                entry["error"] = _msg(e, name)
         if entry["loss_room"] is None and not isinstance(summary, dict):
             try:
                 entry["loss_room"] = _num(ad.loss_room())

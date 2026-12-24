@@ -312,9 +312,9 @@ class Trader:
     def connections(self) -> Dict[str, Dict]:
         return state.read_json(CONNECTIONS, {})
 
-    def add_connection(self, name: str, conn: Dict, secret: Dict[str, str]) -> Dict:
+    def add_connection(self, name: str, conn: Dict, secret: Dict[str, str], source: Optional[str] = None) -> Dict:
         name = name.strip()
-        if not name or not all(c.isalnum() or c in "-_ " for c in name):
+        if not secrets.name_ok(name):
             raise TradeError("give the connection a simple name (letters, numbers, spaces, - or _)")
         dex = conn.get("dex")   # which of a venue's markets this connection trades (Hyperliquid's HIP-3 dexes)
         conn = {"kind": conn.get("kind", "ccxt"), "exchange": conn.get("exchange"), "adapter": conn.get("adapter"),
@@ -346,10 +346,13 @@ class Trader:
         state.write_json(CONNECTIONS, all_)
         self._adapters.pop(name, None)
         _journal("connection_added", connection=name, exchange=conn["exchange"] or conn["adapter"],
-                 testnet=conn["testnet"])
+                 testnet=conn["testnet"], **({"source": source} if source else {}))
         return {"ok": True, "connection": name, **result}
 
-    def remove_connection(self, name: str) -> None:
+    def remove_connection(self, name: str, source: Optional[str] = None) -> None:
+        # an unknown name touches nothing: it may never reach the key store, which builds a path from it
+        if name not in self.connections():
+            raise TradeError(f"no connection called {name!r}")
         if any(p["connection"] == name for p in self.positions().values()):
             raise TradeError("close the positions on this connection first (or use the kill switch)")
         all_ = self.connections()
@@ -358,7 +361,7 @@ class Trader:
         secrets.delete(name)
         self._adapters.pop(name, None)
         self._reset_day(name, None)
-        _journal("connection_removed", connection=name)
+        _journal("connection_removed", connection=name, **({"source": source} if source else {}))
 
     def adapter(self, name: str) -> adapters.BaseAdapter:
         if name not in self._adapters:

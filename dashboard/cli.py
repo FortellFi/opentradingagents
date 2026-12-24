@@ -534,7 +534,7 @@ def cmd_news_check(args) -> None:
         if args.no_start:
             out["next"] = f"opentradingagents promote {s.name} --symbol {symbol}"
         elif newsgate.tested_and_passed(run, symbol):
-            out["promoted"] = deployments.send_to_paper(s.name, symbol)
+            out["promoted"] = deployments.send_to_paper(s.name, symbol, tags=state.agent_tags())
         else:
             out["next"] = (f"Paper was not started: {s.name} has no backtest on {symbol} that passed your rules. "
                            f"To run it anyway: opentradingagents promote {s.name} --symbol {symbol}")
@@ -934,7 +934,66 @@ def cmd_review(args) -> None:
 
 def cmd_dashboard(args) -> None:
     state.init_config()
-    dashboard.serve(state.load_config(), args.host, args.port, args.open)
+    cfg = state.load_config()
+    remote_opts = None
+    if args.remote:
+        from . import remote
+        rs = remote.settings(cfg)
+        port = args.remote_port or rs["port"]
+        if port == args.port:
+            _print({"error": "--remote-port must differ from --port: the remote link has its own listener"})
+            sys.exit(2)
+        remote_opts = {"port": port, "public_host": remote.clean_public_host(args.public_host or rs["public_host"]),
+                       "tunnel": not args.no_tunnel,
+                       "cloudflared": remote.find_cloudflared(args.cloudflared) if args.cloudflared else None}
+    dashboard.serve(cfg, args.host, args.port, args.open, remote_opts)
+
+
+def cmd_access_code(args) -> None:
+    """The current access code for the remote link, when it changes and until when it works.
+    Printed here and nowhere else: never in a log, a URL or the journal."""
+    from . import remote
+    st = remote.status()
+    out = {"link": st["link"], **remote.code_info(), "says": st["says"],
+           "new_sign_in_gets": st["new_sign_in_gets"]}
+    if not st["running"]:
+        out["note"] = "remote access is not running. Start it with `opentradingagents dashboard --remote`."
+    if st["new_browsers_wait_seconds"]:
+        out["new_browsers_wait_seconds"] = st["new_browsers_wait_seconds"]
+    _print(out)
+
+
+def cmd_remote(args) -> None:
+    """What the remote link may do, or lower it. The command line can only lower: raising is done
+    by the user on the dashboard page with their own passphrase, which no command takes."""
+    from . import remote
+    who = state.agent_source()
+    if args.allow_first_passphrase:
+        out = remote.open_setup(who)
+        _print({"setup_code": out["code"], "works_until": out["until"],
+                "note": "the user types this setup code on the page together with their new passphrase. It works "
+                        "once. Only the user sets the passphrase: never do it for them."})
+        return
+    if args.clear_passphrase:
+        out = remote.clear_passphrase(who)
+        _print({"passphrase_cleared": out["cleared"], "ended_sessions": out["ended_sessions"],
+                "says": out["says"],
+                "note": "the passphrase is gone, the link is read only with keys off, and everyone was signed "
+                        "out. The user sets a new passphrase on the dashboard page."})
+        return
+    if args.end_sessions:
+        _print({"ended_sessions": remote.end_all_sessions(who),
+                "note": "every browser signed in over the remote link must enter a new code, and codes given out before now no longer work"})
+        return
+    if args.access is None and args.keys is None:
+        _print(remote.status())
+        return
+    try:
+        remote.lower_from_cli(args.access, None if args.keys is None else args.keys == "on", who)
+    except remote.RemoteError as e:
+        _print({"error": str(e)})
+        sys.exit(2)
+    _print({**remote.status(), "note": "applies at once, also to browsers already signed in"})
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1179,6 +1238,28 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--port", type=int, default=8765)
     sp.add_argument("--host", default="127.0.0.1")
     sp.add_argument("--open", action="store_true", help="open the browser")
+    sp.add_argument("--remote", action="store_true",
+                    help="also serve a remote link behind a rotating access code (off by default)")
+    sp.add_argument("--remote-port", dest="remote_port", type=int,
+                    help="the remote listener's loopback port (default 8766); a tunnel points here")
+    sp.add_argument("--public-host", dest="public_host",
+                    help="the host name of your own HTTPS tunnel or private network; no cloudflared is started")
+    sp.add_argument("--cloudflared", metavar="PATH",
+                    help="the cloudflared to run, when it is not on PATH or in a usual install folder")
+    sp.add_argument("--no-tunnel", dest="no_tunnel", action="store_true",
+                    help="do not start cloudflared even when it is installed")
+
+    add("access-code", cmd_access_code, "the current access code for the remote link, and when it changes")
+    sp = add("remote", cmd_remote, "what the remote link may do, or lower it (raising is done on the dashboard page)")
+    sp.add_argument("--access", choices=["read", "view", "full"],
+                    help="lower only. read: see everything, change nothing | view: also press Stop all trading | full: everything but keys")
+    sp.add_argument("--keys", choices=["on", "off"], help="off: no exchange keys over the link (on is set on the dashboard page)")
+    sp.add_argument("--end-sessions", dest="end_sessions", action="store_true",
+                    help="sign out every browser signed in over the remote link")
+    sp.add_argument("--allow-first-passphrase", dest="allow_first_passphrase", action="store_true",
+                    help="let the user set their first passphrase over the link, once, within 15 minutes")
+    sp.add_argument("--clear-passphrase", dest="clear_passphrase", action="store_true",
+                    help="for a forgotten passphrase: remove it, make the link read only and sign everyone out")
     return p
 
 

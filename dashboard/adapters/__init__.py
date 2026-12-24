@@ -9,6 +9,7 @@ Symbols are opentradingagents symbols such as ``BTCUSDT``. Quantities are in the
 (BTC), never in exchange contracts; the adapter converts.
 """
 import importlib.util
+import re
 import time
 from typing import Any, Callable, Dict, List, Optional
 
@@ -345,9 +346,17 @@ def adapter_class(connection: Dict) -> type:
         from .ccxt_connector import CCXTAdapter
         return CCXTAdapter
     if kind == "local":
-        path = state.home() / "adapters" / f"{connection['adapter']}.py"
+        # The file is run as code, so its name is a plain name and the file sits directly in the
+        # adapters folder: no path separators, no "..", no link pointing somewhere else.
+        name = connection.get("adapter")
+        if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", name):
+            raise AdapterError("a local adapter's name may only have letters, numbers, - and _")
+        folder = (state.home() / "adapters").resolve()
+        path = state.home() / "adapters" / f"{name}.py"
         if not path.exists():
             raise AdapterError(f"local adapter {path} not found")
+        if path.resolve().parent != folder:
+            raise AdapterError(f"local adapter {name!r} must be a file in {folder}, not a link out of it")
         spec = importlib.util.spec_from_file_location(f"opentradingagents_local_{connection['adapter']}", path)
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
