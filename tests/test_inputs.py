@@ -494,3 +494,18 @@ def test_the_cache_is_replaced_in_one_step(reader, venue):
     inputs._reset()
     out, _ = inputs.attach(reader, "demo-exchange", "ZEPH", hourly(10), now=T0 / 1000 + 10 * 3600)
     assert out[-1]["funding"] is not None
+
+
+@pytest.mark.parametrize("name", ["../outside", "../../outside", "sub/../../outside", "ABS", "..", ".hidden", ""])
+def test_a_source_name_cannot_run_a_file_outside_the_data_folder(name, tmp_path):
+    ran = state.home() / "ran"
+    code = f"open({str(ran)!r}, 'w').close()\ndef candles(*a): return []\ndef funding(*a): return []\n"
+    (state.home() / "data" / "sub").mkdir(parents=True, exist_ok=True)
+    for f in (state.home() / "outside.py", state.home().parent / "outside.py", tmp_path / "outside.py",
+              state.home() / "data" / ".hidden.py"):
+        f.write_text(code)
+    name = str(tmp_path / "outside") if name == "ABS" else name
+    assert data.input_source(name) is None
+    with pytest.raises(ValueError, match="unknown data source"):
+        data.load(name, "ZEPH", "1h", 10)
+    assert not ran.exists()

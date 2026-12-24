@@ -161,7 +161,10 @@ def sources() -> List[str]:
 
 
 def _local(source: str):
-    """A user-written source in ~/.opentradingagents/data/<name>.py, or None."""
+    """A user-written source in ~/.opentradingagents/data/<name>.py, or None. A name only: one that
+    points anywhere else (``../x``, ``/x``) is no source, so nothing outside that folder runs."""
+    if not source or source.startswith(".") or any(c in source for c in "/\\:\0"):
+        return None
     path = state.home() / "data" / f"{source}.py"
     if not path.exists():
         return None
