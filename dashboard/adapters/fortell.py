@@ -20,7 +20,7 @@ import urllib.request
 from typing import Dict, Optional
 
 from dashboard import ratelimit
-from dashboard.adapters import AdapterError, BaseAdapter, NoFillError
+from dashboard.adapters import AdapterError, BaseAdapter, NoFillError, UnknownOrderError, orders
 from dashboard.adapters.orders import PREFIX
 
 BASE = "https://api.fortell.finance/v1/agent"
@@ -126,6 +126,10 @@ MAX_SLIPPAGE_BPS = 300
 #: and target are cancelled.
 CLOSE_SETTLE_READS = 5
 CLOSE_SETTLE_WAIT = 1.0
+#: After an entry whose reply is not a named refusal (or was lost), the account is read this
+#: many times, each a new read, OPEN_CONFIRM_WAIT seconds apart, before the fill is called unknown.
+OPEN_CONFIRM_READS = 3
+OPEN_CONFIRM_WAIT = 1.0
 
 
 class Adapter(BaseAdapter):
@@ -544,19 +548,35 @@ class Adapter(BaseAdapter):
         if target is not None:
             body["takeProfit"] = target
         body["ledger"] = self.ledger   # Fortell requires it on every order and never picks one
-        res = self._call("POST", "/perps/open", body=body)
+        cid = body["clientOrderId"]
+        try:
+            res = self._call("POST", "/perps/open", body=body)
+        except AdapterError as e:
+            # A timeout, a dropped connection, a 5xx or an unreadable reply may still have
+            # opened the position (``orders.ambiguous``): the account settles it, and if it
+            # does not show it yet the outcome is unknown, never "not placed".
+            if not orders.ambiguous(e):
+                raise
+            if self._read_fill(symbol) is None:
+                raise UnknownOrderError(f"Fortell: the entry's reply was lost ({e}) and the account does "
+                                        f"not show the position yet. It may be live: it was not sent again",
+                                        order_id=cid) from e
+            res = {}
 
         # Never decide "nothing filled" from a field name we guessed. Fortell refuses with
-        # a named reason and fills nothing ("a refusal is never a retry"); anything else is
-        # confirmed by reading the position back, which is the only account of what is
+        # a named reason and fills nothing; only that is a NoFillError (retried). Anything else
+        # is confirmed by reading the position back, which is the only account of what is
         # really open. Guessing here once left a live position the engine did not know it
-        # had: no stop of ours, no reconcile, and the kill switch could not close it.
+        # had: no stop of ours, no reconcile, and the kill switch could not close it. And a
+        # read that misses a fill is not "nothing filled": that once sent the order again.
         refusal = str(res.get("reason") or res.get("refused") or "").lower()
         if refusal in REFUSALS:
             raise NoFillError(f"{REFUSALS[refusal]} ({refusal})")
-        pos = self.position(symbol)
-        if pos is None or pos["qty"] <= 0:
-            raise NoFillError(res.get("message") or refusal or "nothing filled within the slippage limit")
+        pos = self._read_fill(symbol)
+        if pos is None:
+            said = res.get("message") or refusal or "no position showed in the account afterwards"
+            raise UnknownOrderError(f"Fortell took the entry but whether it filled is unknown ({said}); "
+                                    f"it was not sent again", order_id=cid)
         price, filled = pos["entry"], pos["qty"]
         warnings = list(res.get("warnings") or [])
         wanted_lots, got_lots = _num(res, "requestedLots"), _num(res, "filledLots")
@@ -564,7 +584,12 @@ class Adapter(BaseAdapter):
             warnings.append(f"part fill: {got_lots:g} of {wanted_lots:g} lots")
         if lev < float(leverage):
             warnings.append(f"leverage capped at {lev}x by Fortell for {symbol}")
-        if not self._protection(symbol, "stop_loss"):
+        try:
+            stop_seen = self._protection(symbol, "stop_loss")
+        except AdapterError as e:   # the fill is real: never lose it over a failed read
+            stop_seen = True
+            warnings.append(f"could not read back the stop-loss after the fill ({e})")
+        if not stop_seen:
             # the open is atomic, so a missing stop means Fortell did not take it: say so
             # rather than trust the reply's shape
             warnings.append("Fortell has no stop-loss on this position; its auto-close level still applies")
@@ -572,6 +597,21 @@ class Adapter(BaseAdapter):
                 "price": price, "qty": abs(filled),
                 "stop_order_id": res.get("stopLossOrderId") or "fortell-attached",
                 "target_order_id": res.get("takeProfitOrderId"), "warnings": warnings}
+
+    def _read_fill(self, symbol: str) -> Optional[Dict]:
+        """The position an entry opened, read from the venue again (never the cached reply)
+        up to OPEN_CONFIRM_READS times. None when no read showed it, or the reads failed."""
+        for i in range(OPEN_CONFIRM_READS):
+            if i:
+                time.sleep(OPEN_CONFIRM_WAIT)
+            self.forget_cached_reads()
+            try:
+                pos = self.position(symbol)
+            except AdapterError:
+                continue
+            if pos is not None and pos["qty"] > 0:
+                return pos
+        return None
 
     def _protection(self, symbol: str, kind: str) -> Optional[Dict]:
         """An active stop or take on this market, read back from the account."""

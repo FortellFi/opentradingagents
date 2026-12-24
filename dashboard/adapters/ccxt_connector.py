@@ -10,7 +10,7 @@ import time
 from typing import Dict, Optional
 
 from .. import state
-from . import AdapterError, BaseAdapter, NoFillError, ProtectionError, orders
+from . import AdapterError, BaseAdapter, NoFillError, ProtectionError, UnknownOrderError, orders
 
 QUOTES = ("USDT", "USDC", "USD")
 
@@ -374,9 +374,25 @@ class CCXTAdapter(BaseAdapter):
             except Exception:  # noqa: BLE001 - fall back to the position below
                 pass
         cs = float(m.get("contractSize") or 1)
-        pos_now = self.position(symbol)
+        # Only the exchange's own record of a finished order can say nothing filled. Without it
+        # (it could not be read, or the order is still open), a position read that shows
+        # nothing yet is not "no fill", which would send the order again: unknown instead.
+        final = order.get("filled") is not None and order.get("status") in ("closed", "canceled", "expired")
+        try:
+            pos_now = self.position(symbol)
+        except AdapterError as e:
+            if final:
+                pos_now = None   # the order's own record decides; its price stands in for the fill
+            else:
+                raise UnknownOrderError(f"{self.label}: the entry was sent but neither the order nor the "
+                                        f"position could be read ({e}). It may be live: it was not sent "
+                                        f"again", order_id=order.get("clientOrderId") or order.get("id")) from e
         filled_contracts = float(order.get("filled") or 0) or ((pos_now or {}).get("qty", 0) / cs)
         if filled_contracts <= 0:
+            if not final:
+                raise UnknownOrderError(f"{self.label}: the entry was sent but the exchange has not said it "
+                                        f"finished, and no position shows yet. Whether it filled is unknown: "
+                                        f"it was not sent again", order_id=order.get("clientOrderId") or order.get("id"))
             raise NoFillError(f"{self.label}: nothing filled within {max_slippage_pct}% of {ref}; no position opened")
         amount = float(self.ex.amount_to_precision(u, filled_contracts))
         filled_qty = amount * cs

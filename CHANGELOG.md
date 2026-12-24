@@ -10,7 +10,31 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 
 ## [Unreleased]
 
+### Added
+- Two optional entry pauses, both off until you switch them on, under `limits` in the config
+  (and on the Connections page, Your limits). They refuse only NEW entries; exits, stops,
+  targets, trailing stops, the kill switch and anything already open are never touched, and
+  paper tracking is not affected. **Pause after stops** (per connection): `pause_after_stops`
+  stop-outs within `pause_stops_window_hours` pause new entries for `pause_stops_hours`.
+  **Pause after a loss** (per strategy, market, side and connection): a losing close pauses
+  new entries on that side for `pause_after_loss_candles` candle closes of the strategy's
+  timeframe; the other side stays open and a later winning close clears it. The CLI can switch
+  a pause on or make it stricter; switching one off or loosening it is done in the dashboard.
+  Choosing a pause does not count as choosing your money limits. Not modelled in backtests.
+
 ### Changed
+- The paper detail page now reads as the twin of the backtest detail page: one header banner with
+  the single answer to "how is it doing?" (ready, not ready yet with the plain reason, drifting,
+  behind the backtest, or too early), its own glyph for each state, and the single Go live button
+  inside the banner; a chip row; the same six tiles (each paper number against the backtest's);
+  three columns for what it holds now, the last closed trade, and the readiness checklist; the
+  equity curve; a two-column "Paper vs backtest" in the Tuned-vs-untuned style; the fills in the
+  backtest trade-table style with every closed trade kept behind a "Show all" button; and a slim
+  row naming the backtest it is the forward test of. The price source is shown as a safe label, so
+  a file path or a feed URL never reaches the page. On a phone each trade row is two lines and the
+  page never scrolls sideways. No number is shown three times any more, and there is only one Go
+  live button.
+- On a phone, the Connections tab no longer shows a blank blue dot when nothing is connected yet.
 - Backtests, the strategy card and paper charge the costs of the venue you trade on, not of the
   source the prices come from. Pick the venue once: the one a strategy is set to trade on, else
   `execution.venue` in the config, else your only connected venue, else the one picked during
@@ -128,6 +152,22 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   a narrower figure such as the wallet balance (Bullet, Pacifica, Hyperliquid, Imperial,
   Jupiter Perps, Fortell). On a phone, a connected account's tag and
   buttons wrap under its name instead of running off the screen.
+- An entry whose outcome is unknown is never sent again, and is tracked. Several adapters
+  turned "the account does not show the position yet" (or a lost reply) into `NoFillError`,
+  which the engine retries with a new order: a slow account view could open the position
+  twice. Now only the venue saying plainly that nothing filled is a `NoFillError`; an order the
+  venue took with no position showing yet, a reply lost to a timeout, a 5xx or an unreadable
+  body, or a position read that fails after the order raises the existing
+  `UnknownOrderError` (now with the order's ID). The engine records it as a provisional
+  position (signal, stop, target, the size asked for): it counts against the position, risk
+  and orders-per-hour limits, exits and the kill switch cover it, and reconcile settles it,
+  filling in the real entry and size when the venue shows it (`open_confirmed`) or dropping it
+  with no P&L after two reads in a row do not (`open_not_filled`). Before, an
+  `UnknownOrderError` was journalled as failed and the position, if it existed, was not
+  tracked at all. Covered: Fortell, Bullet, Pacifica, Phoenix (landed but not shown),
+  Jupiter Perps (request landed, no keeper fill yet), Imperial (order taken, no position)
+  and CCXT (no final order record and no position). A failed stop read-back after a real
+  fill no longer loses the fill.
 
 ### Added
 - Pooled backtests: `backtest <name> --symbols A,B,C`, `--universe <list>` or `--all-markets`

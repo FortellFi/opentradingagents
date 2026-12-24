@@ -52,7 +52,7 @@ import urllib.request
 from decimal import ROUND_DOWN, Decimal
 from typing import Dict, List, Optional
 
-from dashboard.adapters import AdapterError, BaseAdapter, NoFillError, ProtectionError, orders
+from dashboard.adapters import AdapterError, BaseAdapter, NoFillError, ProtectionError, UnknownOrderError, orders
 # Reuse Phoenix's audited base58 + ed25519 signer: no second copy of the signing code and no
 # new dependency (it installs `cryptography` on first use into CCXT's private folder).
 from dashboard.adapters.phoenix import Signer, address, b58encode, parse_key, short
@@ -353,7 +353,12 @@ class Adapter(BaseAdapter):
         if pos is None or pos["qty"] <= 0:
             if lost is not None:
                 raise lost          # no position appeared: not placed, the error stands
-            raise NoFillError("nothing filled within the slippage limit")
+            # The venue took the order and no position shows yet. That is not the venue saying
+            # nothing filled: a slow account view would send the order again (there is no
+            # client order ID to dedupe on). Unknown, never retried; the engine tracks it until
+            # the account settles it.
+            raise UnknownOrderError("Imperial took the entry but the account does not show a position "
+                                    "yet. Whether it filled is unknown: it was not sent again")
         warnings: List[str] = []
         if lev < float(leverage):
             warnings.append(f"leverage capped at {lev:g}x by Imperial for {symbol}")

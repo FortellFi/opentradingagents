@@ -62,7 +62,7 @@ import urllib.request
 from decimal import ROUND_DOWN, Decimal
 from typing import Dict, List, Optional, Tuple
 
-from dashboard.adapters import AdapterError, BaseAdapter, NoFillError, ProtectionError, orders
+from dashboard.adapters import AdapterError, BaseAdapter, NoFillError, ProtectionError, UnknownOrderError, orders
 # Reuse phoenix's audited, pure helpers rather than re-implementing money-critical crypto.
 from dashboard.adapters.phoenix import (Signer, address, b58decode, b58encode,
                                         compact_u16, create_program_address, parse_key, short)
@@ -1027,6 +1027,12 @@ class Adapter(BaseAdapter):
         if p is None:
             if lost is not None:       # it may still land: never a NoFillError, which is retried
                 raise orders.unknown(f"Jupiter: the {name} entry", lost, "no position yet") from lost
+            if landed:
+                # the request is on chain and a keeper may still fill it: not "nothing filled",
+                # which would send a second request. Unknown, never retried; the engine tracks it.
+                raise UnknownOrderError(f"Jupiter: the {name} entry request landed (transaction {txid}) "
+                                        f"but no keeper filled it within {FILL_POLLS}s. It may still fill: "
+                                        f"it was not sent again", order_id=txid)
             raise NoFillError(f"the {name} entry was not filled by a keeper within {FILL_POLLS}s{why}")
         pos_view = self.position(symbol)
         warnings = ["Jupiter stops are keeper-executed and best-effort, not guaranteed (Jupiter docs)"]

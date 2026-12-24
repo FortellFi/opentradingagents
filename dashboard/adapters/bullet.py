@@ -47,7 +47,7 @@ import urllib.request
 from decimal import ROUND_DOWN, Decimal
 from typing import Dict, List, Optional
 
-from dashboard.adapters import AdapterError, BaseAdapter, NoFillError, ProtectionError
+from dashboard.adapters import AdapterError, BaseAdapter, NoFillError, ProtectionError, UnknownOrderError, orders
 from dashboard.adapters import bullet_tx as btx
 from dashboard.adapters.phoenix import Signer, address, b58decode, b58encode, parse_key, short
 
@@ -136,9 +136,10 @@ class Adapter(BaseAdapter):
                 return json.loads(r.read() or b"null")
         except urllib.error.HTTPError as e:
             detail = (e.read() or b"").decode(errors="replace")[:300]
-            raise AdapterError(f"Bullet {what} failed ({e.code}): {detail}") from None
+            # marked so an order whose reply was lost (a 5xx) is never read as refused
+            raise orders.mark(AdapterError(f"Bullet {what} failed ({e.code}): {detail}"), e) from None
         except (urllib.error.URLError, OSError, ValueError) as e:
-            raise AdapterError(f"Bullet {what} failed: {getattr(e, 'reason', e)}") from None
+            raise orders.mark(AdapterError(f"Bullet {what} failed: {getattr(e, 'reason', e)}"), e) from None
 
     # ------------------------------------------------------------------ exchange info
 
@@ -297,13 +298,25 @@ class Adapter(BaseAdapter):
         order = btx.new_order(limit, _dec(qty), btx.SIDE_BID if long else btx.SIDE_ASK,
                               btx.OT_IOC, reduce_only=False,
                               tpsl=btx.pending_tpsl(tp=tp, sl=sl, dynamic_size=True))
+        lost = None
         try:
             self._submit(self._order_payload(symbol, [order]), "entry")
         except AdapterError as e:
-            raise NoFillError(str(e)) from None
-        pos = self._settle(symbol, want_open=True)
+            if not orders.ambiguous(e):
+                raise NoFillError(str(e)) from None   # the venue's own refusal: nothing was placed
+            lost = e   # sent, reply lost: the position read below settles it
+        # The account is what counts. A read that does not show the position (yet), or that
+        # fails, is not the venue saying nothing filled: that would send the order again.
+        try:
+            pos = self._settle(symbol, want_open=True)
+        except AdapterError as e:
+            raise UnknownOrderError(f"Bullet: the entry was sent{f' (reply lost: {lost})' if lost else ''} "
+                                    f"but the position could not be read ({e}). It may be live: it was "
+                                    f"not sent again") from e
         if pos is None or pos["qty"] <= 0:
-            raise NoFillError("nothing filled within the slippage limit")
+            raise UnknownOrderError(f"Bullet: the entry was sent{f' (reply lost: {lost})' if lost else ''} "
+                                    f"but the account does not show a position yet. Whether it filled is "
+                                    f"unknown: it was not sent again")
         if sl is None:
             # the entry carried no stop: do not leave a bare position
             try:

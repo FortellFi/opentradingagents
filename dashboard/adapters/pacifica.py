@@ -42,7 +42,7 @@ from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 from typing import Dict, List, Optional
 
 from dashboard import ratelimit
-from dashboard.adapters import AdapterError, BaseAdapter, NoFillError, ProtectionError
+from dashboard.adapters import AdapterError, BaseAdapter, NoFillError, ProtectionError, UnknownOrderError, orders
 # One base58 / signing toolkit, shared with the Phoenix adapter (no second copy to keep right).
 from dashboard.adapters.phoenix import Signer, address, b58encode, parse_key, short
 from dashboard.providers.pacifica import market as pacifica_symbol
@@ -149,9 +149,10 @@ class Adapter(BaseAdapter):
                 raise AdapterError(f"Pacifica has rate-limited this IP until {ratelimit.until_text(until)}; "
                                    f"not calling it until then") from None
             detail = raw.decode(errors="replace")[:300]
-            raise AdapterError(f"Pacifica {method} {path} failed ({e.code}): {detail}") from None
+            # marked so an order whose reply was lost (a 5xx) is never read as refused
+            raise orders.mark(AdapterError(f"Pacifica {method} {path} failed ({e.code}): {detail}"), e) from None
         except (urllib.error.URLError, OSError, ValueError) as e:
-            raise AdapterError(f"Pacifica {method} {path} failed: {getattr(e, 'reason', e)}") from None
+            raise orders.mark(AdapterError(f"Pacifica {method} {path} failed: {getattr(e, 'reason', e)}"), e) from None
         if isinstance(out, dict) and out.get("error"):
             raise AdapterError(f"Pacifica {path}: {out.get('error')} (code {out.get('code')})")
         return out
@@ -373,11 +374,26 @@ class Adapter(BaseAdapter):
         if target is not None:
             data["take_profit"] = {"stop_price": _fmt(_step(target, m["tick_size"])),
                                    "trigger_price_type": TRIGGER}
-        self._signed_post("create_market_order", "/api/v1/orders/create_market", data, "entry")
+        lost = None
+        try:
+            self._signed_post("create_market_order", "/api/v1/orders/create_market", data, "entry")
+        except AdapterError as e:
+            if not orders.ambiguous(e):
+                raise                 # the venue refused it: nothing was placed
+            lost = e                  # sent, reply lost: the position read below settles it
         # The account is what counts, never the reply: confirm the position by reading it back.
-        p = self._settle(symbol, want_open=True)
+        # A read that does not show it (yet), or fails, is not the venue saying nothing filled:
+        # that would send the order again. Unknown, never retried; the engine tracks it.
+        try:
+            p = self._settle(symbol, want_open=True)
+        except AdapterError as e:
+            raise UnknownOrderError(f"Pacifica: the {name} entry was sent{f' (reply lost: {lost})' if lost else ''} "
+                                    f"but the position could not be read ({e}). It may be live: it was not "
+                                    f"sent again", order_id=data["client_order_id"]) from e
         if p is None:
-            raise NoFillError(f"nothing filled within {slip}% of the Pacifica price for {name}")
+            raise UnknownOrderError(f"Pacifica: the {name} entry was sent{f' (reply lost: {lost})' if lost else ''} "
+                                    f"but the account does not show a position yet. Whether it filled is "
+                                    f"unknown: it was not sent again", order_id=data["client_order_id"])
         pos = self.position(symbol)
         warnings = ["Pacifica uses the leverage you set for this market; it is not set per order here"]
         if margin_mode == "cross" and m.get("isolated_only"):
