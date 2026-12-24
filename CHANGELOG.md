@@ -24,7 +24,8 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   `full` (all but keys) and keys over the link. Only the user raises it, on a dashboard page,
   with a passphrase only they know (stored as a salted PBKDF2 hash, never shown by any command);
   over the link the first one can be set only in a 15 minute, single-use window opened with
-  `remote --allow-first-passphrase`, so a stranger with the link and a code cannot claim it;
+  `remote --allow-first-passphrase`, with the setup code it prints, so someone else with the link
+  and a sign-in code cannot claim it;
   the command line can only lower. What is in force is the lower of config.yaml and what a page
   approved, so a hand edit of config.yaml raises nothing. Power is per browser: one that only
   entered the code gets view and stop at most; full control and keys need the passphrase in that

@@ -79,8 +79,9 @@ If they want more than read only, tell them how to do it themselves. Do not do i
 
 The first passphrase can be set over the link only while you allow it, so that someone else who
 gets the link and a code cannot set one before the user does. When the user has said they want
-more than read only, and is signed in and ready, run this and tell them they have 15 minutes. It
-works for one passphrase, then closes. On the computer that runs the dashboard it is not needed.
+more than read only, and is signed in and ready, run this. It prints a one-time `setup_code`: send
+it to them in this chat, in a message of its own, and say it works for 15 minutes. They type it on
+the page with their new passphrase. It works for one passphrase, then closes. On the computer that runs the dashboard it is not needed.
 
 ```
 $CLI remote --allow-first-passphrase

@@ -1295,8 +1295,8 @@ def test_lowering_ends_every_unlock_at_once(runner):
 def test_raising_from_a_session_unlocks_that_session(runner):
     s = Session(runner.port, cookie_of(login(runner.port)))
     assert s.post("/api/remote/raise", {"level": "full", "passphrase": PASS}).status == 409   # none set yet
-    remote.open_setup("cli")
-    r = s.post("/api/remote/passphrase", {"new": PASS, "again": PASS})
+    code = remote.open_setup("cli")["code"]
+    r = s.post("/api/remote/passphrase", {"new": PASS, "again": PASS, "setup_code": code})
     assert r.status == 200 and r.json()["passphrase"]["set"] is True
     r = s.post("/api/remote/raise", {"level": "full", "passphrase": PASS})
     assert r.status == 200 and r.json()["level"] == "full" and r.json()["unlocked"] is True
@@ -1327,8 +1327,9 @@ def test_the_setup_window_is_short_single_use_and_ends_with_a_clear(runner, monk
     for bad in ("nonsense", "[]", '{"until": true}', '{"until": "x"}', json.dumps({"until": now + 10 ** 9})):
         f.write_text(bad)
         assert remote.setup_until() is None, bad                                 # anything odd is closed
-    remote.open_setup("cli")
-    assert s.post("/api/remote/passphrase", {"new": PASS, "again": PASS}).status == 200
+    code = remote.open_setup("cli")["code"]
+    assert code not in f.read_text()
+    assert s.post("/api/remote/passphrase", {"new": PASS, "again": PASS, "setup_code": code}).status == 200
     assert remote.setup_until() is None                                          # used once
     with pytest.raises(remote.RemoteError, match="already set"):
         remote.open_setup("cli")
@@ -1387,6 +1388,21 @@ def test_an_action_is_journalled_when_the_browser_hangs_up(runner, monkeypatch):
     except (OSError, http.client.HTTPException):
         pass
     assert [e["route"] for e in journal("remote_action")] == ["/api/rules"]
+
+
+def test_another_signed_in_browser_cannot_use_the_open_window(runner):
+    """The window is open for the user; somebody else who is signed in does not have its code."""
+    thief = Session(runner.port, cookie_of(login(runner.port)))
+    code = remote.open_setup("cli")["code"]
+    bad = str((int(code) + 1) % 10 ** remote.SETUP_DIGITS).zfill(remote.SETUP_DIGITS)
+    for extra in ({}, {"setup_code": ""}, {"setup_code": bad}, {"setup_code": 5}):
+        r = thief.post("/api/remote/passphrase", {"new": OTHER, "again": OTHER, **extra})
+        assert r.status == 403 and "setup code" in r.json()["error"], extra
+    assert remote.setup_until() and not remote.passphrase_info()["set"]
+    assert thief.post("/api/remote/passphrase", {"new": OTHER, "again": OTHER, "setup_code": bad}).status == 403
+    assert remote.setup_until() is None                       # five wrong ones close it
+    r = thief.post("/api/remote/passphrase", {"new": OTHER, "again": OTHER, "setup_code": code})
+    assert r.status == 403 and not remote.passphrase_info()["set"]
 
 
 def test_this_computers_own_page_needs_no_setup_window():
@@ -1490,8 +1506,8 @@ def test_the_passphrase_is_never_in_a_file_output_journal_or_answer(runner, capf
     secret_one, secret_two = "purple-otter-lighthouse-42", "a second phrase for the test"
     answers = []
     s = Session(runner.port, cookie_of(login(runner.port)))
-    remote.open_setup("cli")
-    for path, body in (("/api/remote/passphrase", {"new": secret_one, "again": secret_one}),
+    code = remote.open_setup("cli")["code"]
+    for path, body in (("/api/remote/passphrase", {"new": secret_one, "again": secret_one, "setup_code": code}),
                        ("/api/remote/raise", {"level": "keys", "passphrase": secret_one}),
                        ("/api/remote/unlock", {"passphrase": secret_one + "x"}),
                        ("/api/remote/unlock", {"passphrase": secret_one}),
@@ -1668,8 +1684,9 @@ def test_the_link_is_journalled_and_never_with_a_secret(runner):
     r = login(p)
     cookie = cookie_of(r)
     s = Session(p, cookie)
-    remote.open_setup("cli")
-    s.post("/api/remote/passphrase", {"new": PASS, "again": PASS})
+    code = remote.open_setup("cli")["code"]
+    s.post("/api/remote/passphrase", {"new": PASS, "again": PASS, "setup_code": code})
+    assert code not in json.dumps(journal()) and code not in (state.home() / "remote" / "passphrase.json").read_text()
     s.post("/api/remote/raise", {"level": "full", "passphrase": PASS})
     s.post("/api/remote/lower", {"level": "view"})
     s.post("/logout")

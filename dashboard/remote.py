@@ -728,9 +728,16 @@ FIRST_NOT_HERE = ("The first passphrase cannot be set over the remote link yet. 
 # The first passphrase has no older one to check against, so over the link it would belong to
 # whoever asked first: anyone holding the link and a current code. So the link refuses it unless
 # a setup window is open: opened from the command line when the user asks for it, short, and
-# closed by the first passphrase set. This computer's own page never needs one.
+# closed by the first passphrase set. It has a one-time setup code of its own, which the user
+# types with the passphrase, so another browser that is signed in cannot get there first. Only
+# the code's hash is kept, and a few wrong ones close the window. This computer's own page never
+# needs one.
 PASS_SETUP = "passphrase-setup.json"
 SETUP_SECONDS = 900
+SETUP_DIGITS = 8
+SETUP_TRIES = 5
+BAD_SETUP = "That setup code is not right. Your agent has it: it is not the code you signed in with."
+SETUP_GONE = "Too many wrong setup codes, so setting the first passphrase is closed. Ask your agent to allow it again."
 
 
 def setup_until(now: Optional[float] = None) -> Optional[float]:
@@ -741,6 +748,27 @@ def setup_until(now: Optional[float] = None) -> Optional[float]:
     if isinstance(until, bool) or not isinstance(until, (int, float)):
         return None
     return until if now < until <= now + SETUP_SECONDS else None
+
+
+def _setup_hash(code: str) -> str:
+    return hmac.new(_secret("code-secret"), b"setup." + code.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def _check_setup(value) -> None:
+    """Under ``rights.lock``: raise unless ``value`` is the open window's setup code."""
+    if not setup_until():
+        raise RemoteError(FIRST_NOT_HERE, 403)
+    d = _read(PASS_SETUP, None)
+    want, tries = d.get("code"), d.get("tries", 0)
+    clean = re.sub(r"[\s-]", "", value if isinstance(value, str) else "")[:32]
+    if isinstance(want, str) and hmac.compare_digest(_setup_hash(clean).encode(), want.encode()):
+        return
+    tries = (tries if isinstance(tries, int) else SETUP_TRIES) + 1
+    if tries >= SETUP_TRIES:
+        _close_setup()
+        raise RemoteError(SETUP_GONE, 403)
+    _write_private(folder() / PASS_SETUP, json.dumps({**d, "tries": tries}))
+    raise RemoteError(BAD_SETUP, 403)
 
 
 def _close_setup() -> None:
@@ -755,15 +783,17 @@ def open_setup(source: str) -> Dict:
             raise RemoteError("A passphrase is already set. The user changes it on the dashboard page with the "
                               "one in use now; for a forgotten one, use --clear-passphrase first.")
         until = time.time() + SETUP_SECONDS
-        _write_private(folder() / PASS_SETUP, json.dumps({"until": until}))
+        code = str(pysecrets.randbelow(10 ** SETUP_DIGITS)).zfill(SETUP_DIGITS)
+        _write_private(folder() / PASS_SETUP, json.dumps({"until": until, "code": _setup_hash(code), "tries": 0}))
     _note("passphrase_setup_opened", source=source, minutes=SETUP_SECONDS // 60)
-    return {"until": _iso(until)}
+    return {"until": _iso(until), "code": code}
 
 
 def _pass_here(local: bool) -> Dict:
     """``passphrase_info`` with whether THIS page may set or change it."""
     p = passphrase_info()
-    return {**p, "can_set": bool(local or p["set"] or setup_until())}
+    return {**p, "can_set": bool(local or p["set"] or setup_until()),
+            "needs_setup_code": not local and not p["set"]}
 
 
 def _pass_record() -> Optional[Dict]:
@@ -1007,7 +1037,7 @@ def api_set_passphrase(body: Dict, nonce: Optional[str] = None, source: str = "d
                        local: bool = True) -> Dict:
     """Set the passphrase (typed twice), or change it with the old one. Changing it locks every
     other unlocked session; the one that changed it is unlocked. Over the link the first one
-    needs an open setup window (``open_setup``)."""
+    needs an open setup window and its one-time ``setup_code`` (``open_setup``)."""
     body = body if isinstance(body, dict) else {}
     if not local and _pass_record() is None and not setup_until():
         raise RemoteError(FIRST_NOT_HERE, 403)
@@ -1026,8 +1056,8 @@ def api_set_passphrase(body: Dict, nonce: Optional[str] = None, source: str = "d
             _still(checked)
         if not had and _pass_record() is not None:
             raise RemoteError("A passphrase was set a moment ago. Reload the page.", 409)
-        if not had and not local and not setup_until():   # again under the lock: single use
-            raise RemoteError(FIRST_NOT_HERE, 403)
+        if not had and not local:   # under the lock: single use, and every wrong code is counted
+            _check_setup(body.get("setup_code"))
         _store_pass(new)
         _close_setup()
         if had:

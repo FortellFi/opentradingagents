@@ -430,8 +430,8 @@ through a private link. Your own operating system does not matter.
    `opentradingagents agent --set grokbot` once (or puts `export OPENTRADINGAGENTS_AGENT=grokbot`
    in front of each command).
 3. **A new code** whenever you need one: ask GrokBot "give me a new dashboard code".
-   **More control:** tell GrokBot you want to set your passphrase, set it on the page within 15
-   minutes, then raise the link with it.
+   **More control:** tell GrokBot you want to set your passphrase. It gives you a setup code: type
+   it on the page with your new passphrase within 15 minutes, then raise the link with it.
 4. **Between chats:** whether GrokBot's files and running programs are still there in a later
    chat is not documented. To check, ask GrokBot to run `opentradingagents remote` (it says
    whether remote access is running, and its link). To start it again, ask "start the
@@ -529,8 +529,8 @@ opentradingagents remote --access read          # lower it (the command line can
   once you are signed in, or this computer's own page. Set it once on the page (12 to 200
   characters, typed twice); changing it needs the old one. It is stored only as a salted hash.
   Over the link, the first one can be set only for 15 minutes after your agent runs
-  `opentradingagents remote --allow-first-passphrase` for you, and only once, so a stranger with
-  the link and a code cannot set it before you. This computer's own page can always set it.
+  `opentradingagents remote --allow-first-passphrase` for you, only once, and only with the setup
+  code that command prints, so someone else with the link and a sign-in code cannot set it before you. This computer's own page can always set it.
   Raising from a browser unlocks that browser; another browser enters the passphrase once to
   unlock. An unlock lasts as long as that browser's session. Wrong passphrases slow down, they
   never lock you out for good. No command sets, shows or takes the passphrase, and your agent

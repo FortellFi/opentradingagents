@@ -970,9 +970,9 @@ def cmd_remote(args) -> None:
     who = state.agent_source()
     if args.allow_first_passphrase:
         out = remote.open_setup(who)
-        _print({"first_passphrase_until": out["until"],
-                "note": "until then, one browser signed in over the link may set the first passphrase. It closes "
-                        "once one is set. Only the user sets it, on the page."})
+        _print({"setup_code": out["code"], "works_until": out["until"],
+                "note": "the user types this setup code on the page together with their new passphrase. It works "
+                        "once. Only the user sets the passphrase: never do it for them."})
         return
     if args.clear_passphrase:
         out = remote.clear_passphrase(who)
