@@ -2746,6 +2746,56 @@ a.wline:hover .mxgo,a.wline:focus-visible .mxgo{opacity:1;transform:none}
 .wtag.mode-ask{color:var(--ink-2)}
 .wtag.off,.wtag.mode-off{color:var(--ink-3)}
 .wsay{font-size:12.5px;color:var(--ink-2);display:inline-flex;align-items:center;gap:7px;flex-wrap:wrap}
+
+/* ── the optional news check ───────────────────────────────────────────── */
+/* the one-line note on a desk card: shown only when the news check wants something */
+.nc-card{display:flex;align-items:center;gap:6px;font-size:11.5px;font-weight:600;line-height:1.3;margin-top:10px;
+  padding:5px 8px;border-radius:7px;border:1px solid var(--line);background:var(--bg-sub);color:var(--text-2)}
+.nc-card svg{flex:none;opacity:.8}
+.nc-card.nc-warn{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 45%,var(--line));background:var(--warn-bg)}
+.nc-card.nc-strong{font-weight:700}
+/* the quiet one-line note: no box, muted words, a small coloured icon by its state */
+.nc-line{display:flex;align-items:center;gap:6px;font-size:11.5px;line-height:1.3;margin-top:10px;color:var(--text-2)}
+.nc-line svg{flex:none;opacity:.9}
+.nc-line.nc-accent svg{color:var(--accent)}
+.nc-line.nc-down svg{color:var(--down)}
+.nc-line.nc-mut svg{color:var(--text-3)}
+.nc-n{margin-left:auto;font-size:10.5px;font-weight:700;padding:0 6px;border-radius:999px;background:color-mix(in srgb,currentColor 16%,transparent)}
+.nc-line .nc-n{color:var(--text-3)}
+/* the News check card on a strategy's own page */
+.nc-detail .nc-row{padding:12px 0;border-top:1px solid var(--line)}
+.nc-detail .nc-row:first-child{padding-top:2px;border-top:0}
+.nc-rh{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:5px}
+.nc-mkt{font-family:"JetBrains Mono",ui-monospace,monospace;font-weight:600;font-size:13px}
+.nc-step{font-size:11.5px;color:var(--text-3);text-transform:uppercase;letter-spacing:.04em}
+.nc-pill{margin-left:auto}
+.nc-pill.nc-up{background:var(--up-bg);color:var(--up)}
+.nc-pill.nc-down{background:var(--down-bg);color:var(--down)}
+.nc-pill.nc-warn{background:var(--warn-bg);color:var(--warn)}
+.nc-pill.nc-accent{background:var(--accent-bg);color:var(--accent)}
+.nc-pill.nc-mut{background:var(--surface-3,var(--bg-hover));color:var(--text-2)}
+.nc-says{margin:0 0 6px;font-size:13px;color:var(--text)}
+.nc-reason{margin:0 0 6px;font-size:12.5px;color:var(--text-2)}
+.nc-srcs{list-style:none;margin:0 0 6px;padding:0;display:flex;flex-direction:column;gap:6px}
+/* a long headline wraps on its own; the site and date sit on the line below it, never squeezed beside */
+.nc-src{font-size:12.5px;display:flex;flex-direction:column;align-items:flex-start;gap:1px}
+.nc-src a{color:var(--accent);text-decoration:none}
+.nc-src a:hover{text-decoration:underline}
+.nc-noln{color:var(--text-2)}
+.nc-srcm{font-size:11px;color:var(--text-3)}
+.nc-who{margin:0 0 6px;font-size:11.5px;color:var(--text-3)}
+.nc-note{margin:2px 0 6px}
+.nc-acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.nc-acts-own{margin-top:0}
+.nc-ask{display:flex;flex-direction:column;gap:6px;font-size:12.5px;color:var(--text-2);margin-bottom:10px}
+.nc-cmd{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.nc-cmd code{font-size:11.5px;padding:3px 7px;border-radius:6px;background:var(--bg-sub);border:1px solid var(--line);color:var(--text);overflow-wrap:anywhere}
+.dbtn.nc-quiet{background:transparent;color:var(--text-2);border-color:var(--line)}
+.nc-held-b{font-size:12px;color:var(--accent);background:none;border:0;padding:4px 0;cursor:pointer;text-decoration:underline}
+.nc-held{font-size:12px;color:var(--text-2);margin-top:4px}
+.nc-err{font-size:12px;color:var(--down);margin-top:6px}
+@keyframes nc-flash-k{0%,100%{box-shadow:0 0 0 1px transparent}30%{box-shadow:0 0 0 2px var(--warn)}}
+#newscard.nc-flash{animation:nc-flash-k 1.4s ease}
 </style>
 </head>
 <body data-pane="list">

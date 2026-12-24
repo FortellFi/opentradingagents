@@ -260,9 +260,11 @@ export function journalHTML(e, timeOnly){
     case "connection_added": t = `Connection ${esc(e.connection || e.name || "")} added`; break;
     case "connection_removed": t = `Connection ${esc(e.connection || e.name || "")} removed`; break;
     case "trade_settings": t = `${esc(e.strategy || "")} on ${sym} set to ${e.mode === "auto" ? "Auto" : e.mode === "ask" ? "Ask me" : "Off"}${e.connection && e.mode !== "off" ? on : ""}`; break;
+    case "news_check": t = `News check for ${esc(e.strategy || "")}${sym ? ` on ${sym}` : ""} · ${e.result === "clear" ? "nothing in the way" : "news found"}${e.decision && e.decision !== "recheck" ? ` · ${esc(e.decision)}` : ""}`; break;
+    case "news_answer": t = `You answered the news check${sym ? ` for ${sym}` : ""} · ${esc(e.decision || "")}`; break;
     default: t = esc(human(e.event || "event")) + (sym ? ` · ${sym}` : "");
   }
-  const sub = [e.strategy && !["trade_settings", "switched_off", "switch_off_rule"].includes(e.event) ? esc(e.strategy) : "", why].filter(Boolean).join(" · ");
+  const sub = [e.strategy && !["trade_settings", "news_check", "news_answer", "switched_off", "switch_off_rule"].includes(e.event) ? esc(e.strategy) : "", why].filter(Boolean).join(" · ");
   return `<div class="jrow"><span class="t">${isNum(e.at) ? (timeOnly ? fmtClock(tsMs(e.at)) : fmtDT(tsMs(e.at))) : ""}</span><span>${t}</span>${sub ? `<span class="x">${sub}</span>` : ""}</div>`;
 }
 /* The picker used to be a search over 57 exchanges, which asked the user to have an opinion
@@ -494,7 +496,8 @@ export const TSUBS = [["overview", "Overview"], ["activity", "Activity"], ["limi
 export const JCAT = {opened: "trades", closed: "trades", approval_requested: "trades", rejected: "problems", failed: "problems", close_failed: "problems", open_unprotected: "problems", skipped: "problems", nofill: "problems", exit_caught_up: "trades",
   missing_but_protected: "problems", closed_after_missing: "problems",
   open_unknown: "problems", open_confirmed: "trades", open_not_filled: "trades",
-  trade_settings: "settings", kill_switch: "settings", switched_off: "settings", switch_off_rule: "settings", connection_added: "settings", connection_removed: "settings"};
+  trade_settings: "settings", kill_switch: "settings", switched_off: "settings", switch_off_rule: "settings", connection_added: "settings", connection_removed: "settings",
+  news_check: "settings", news_answer: "settings"};
 export const jIn = (e, f) => f === "all" || JCAT[e.event] === f;
 export function dayLabel(ms){
   const d = new Date(ms), t = new Date(), y = new Date(Date.now() - 864e5);

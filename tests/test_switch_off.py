@@ -40,6 +40,12 @@ def _row(strategy="s1", symbol="BTCUSDT", venue="test", approval="auto", since=0
             "approval": approval, "since": since}
 
 
+@pytest.fixture(autouse=True)
+def no_news_check(monkeypatch):
+    """s1 is a name with no files behind it, and going live reads a strategy's news check."""
+    monkeypatch.setattr(deployments, "_news_check", lambda strategy: {})
+
+
 @pytest.fixture
 def live(t):
     """s1 on BTCUSDT: paper plus one live deployment on 'test', trading on auto."""
@@ -641,3 +647,17 @@ def test_naming_the_agent_dashboard_cannot_loosen_a_rule(live, capsys, monkeypat
     with pytest.raises(SystemExit):
         cli.main(["switch-off", "s1", "--symbol", "BTCUSDT", "--set", "max_losing_streak=9"])
     assert row()["switch_off"]["max_losing_streak"] == 4
+
+
+def test_a_held_news_check_leaves_a_switched_off_row_as_it_was(live, monkeypatch):
+    """Both doors at once: even the user's own switch back on waits for the news check, and the
+    refusal changes nothing (still switched off, its count not restarted)."""
+    from dashboard import newsgate
+    _fire(live)
+    before = deployments.load()
+    def held(conf, strategy, symbol, step):
+        raise newsgate.Hold("held by its news check", {"state": "needed"})
+    monkeypatch.setattr(newsgate, "hold", held)
+    with pytest.raises(newsgate.Hold):
+        deployments.go_live("s1", "BTCUSDT", "test", approval="auto", tags=deployments.DASHBOARD)
+    assert deployments.load() == before

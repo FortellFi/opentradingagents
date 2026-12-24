@@ -181,6 +181,13 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   fill no longer loses the fill.
 
 ### Added
+- An optional news check, off unless a strategy asks for it with `news_check: true`. The strategy
+  is held between backtest and paper, and between paper and live, until the news was looked at.
+  Your agent reads the news with its own tools and records it with `opentradingagents news-check`:
+  nothing in the core uses a news feed or a key. Nothing found opens the step. Something found is
+  weighed against the backtest: the agent picks go, wait or reject, or you do with `decide: user`.
+  Before live it is always you, in the dashboard, and an agent cannot undo your answer.
+  `news-checks --held-back` shows what a held strategy would have done on paper since.
 - Pooled backtests: `backtest <name> --symbols A,B,C`, `--universe <list>` or `--all-markets`
   on a single-market strategy runs the same rule on every market with equal capital
   (`dashboard/pooled.py`). Curves are summed on a union calendar (daily bars bucketed to the

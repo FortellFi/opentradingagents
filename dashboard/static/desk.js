@@ -1,5 +1,6 @@
 /** The Desk: four steps, and the strip is the only way between them. */
 import {$, DASH, copyWithFeedback, esc, fmtPct, isNum, pct1, setHTML} from "./util.js";
+import {goToNewsHold, newsAlerts, newsWaitingCount} from "./newscheck.js";
 import {getJSON, post, writeHash} from "./app.js";
 import {feedHTML} from "./feed.js";
 import {L, famWord} from "./library.js";
@@ -140,6 +141,7 @@ export async function deskLoad(){
   if (!D.error && D.stages === null) D.stages = [];   // answered, and genuinely nothing there
   paintDesk(true);
   paintNav();   // the strategy/live counts come from the data just loaded
+  try { newsAlerts(); } catch (e) { /* alerts not ready yet */ }   // one desktop alert per new news hold
   scheduleRunPoll();
   loadPaper();                                        // fill paper in when it lands
   return;
@@ -457,6 +459,9 @@ export function paintNav(){
   try { unread = unreadCount(recentAlerts()); } catch (e) { /* alerts not ready yet */ }
   let waiting = 0;
   try { waiting = pendingApprovals().length; } catch (e) { /* trading not ready yet */ }
+  // a news check waiting on the user's answer is also something waiting for you, so it joins the
+  // same count rather than hiding on a card
+  try { waiting += newsWaitingCount(); } catch (e) { /* stages not ready yet */ }
   // the unread counter is merged into one place -- the alerts bell in the top bar -- so the Activity
   // nav item no longer repeats it. The Activity badge now carries only the actionable count: orders
   // waiting on your approval, as a distinct "N waiting" badge, never the generic unread. Library's
@@ -812,7 +817,7 @@ document.addEventListener("click", async e => {
           onOk: async () => {
             try { await post("/api/trade-settings", {strategy, symbol, connection, mode: "auto"});
               await deskLoad(); await loadState(); }
-            catch (err){ deskSay(err.message, true); }
+            catch (err){ if (err.data && err.data.news_hold){ goToNewsHold(err); return; } deskSay(err.message, true); }
           }});
         return;
       }
@@ -825,7 +830,11 @@ document.addEventListener("click", async e => {
     }
     await deskLoad();
     await loadState();
-  } catch (err){ deskSay(err.message, true); }
+  } catch (err){
+    // held by the news check: show that strategy's News check card, not a raw error
+    if (err.data && err.data.news_hold){ goToNewsHold(err); return; }
+    deskSay(err.message, true);
+  }
 });
 document.addEventListener("change", async e => {
   const rule = e.target.closest("input[data-rule]");

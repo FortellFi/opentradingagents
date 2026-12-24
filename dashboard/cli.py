@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import List, Optional
 
 from . import (__version__, backtest, costs as costs_mod, dashboard, data, deployments, exits, floor_odds,
-               library, markets, nearby, paper, pauses, pooled, random_entry, review, risk, share, spec, state,
+               library, markets, nearby, newsgate, paper, pauses, pooled, random_entry, review, risk, share, spec, state,
                switchoff, trader, universes, variants)
 
 
@@ -453,6 +453,9 @@ def _finish_backtest(args, s, res, cfg, source, trials_source, variance_source,
             **(record_extra or {}),
         )
         res["run"] = run["n"]
+        if s.news_check and res["verdict"] == "pass" and "paper" in s.news_check["before"] and res.get("symbol"):
+            res["next"] = (f"This strategy asks for a news check before paper. Look at the news, then record it: "
+                           f"opentradingagents news-check {s.name} --symbol {res['symbol']}")
         # Record the backtest as an agent action too, so the dashboard's Agents feed can show it
         # with the acting agent's attribution. No keys, secrets, account or wallet ids: only the
         # strategy, market and the numbers.
@@ -504,6 +507,52 @@ def cmd_promote(args) -> None:
         res = deployments.go_live(args.name, args.symbol, args.venue, args.account, args.approval,
                                   switch_off=_pairs(args.switch_off) or None, tags=state.agent_tags())
     _print({"promoted": res, "running": deployments.for_strategy(args.name, args.symbol)})
+
+
+def cmd_news_check(args) -> None:
+    """The news check of one strategy and market: what to look for, or what was found.
+
+    Without --result it prints the question and the backtest to weigh the news against. With it,
+    it records the check, and on a yes before paper starts paper when this market passed."""
+    s, symbol = spec.get(args.name), args.symbol.upper()
+    if not s.news_check:
+        raise SystemExit(f"{s.name} has no news check. Add `news_check: true` to its strategy.md to switch it on.")
+    on_paper = any(d["mode"] == "paper" for d in deployments.for_strategy(s.name, symbol))
+    step = args.step or ("live" if on_paper else "paper")
+    if not args.result:
+        _print({"status": newsgate.status(s.news_check, s.name, symbol, step),
+                "brief": newsgate.brief(s, symbol, step),
+                "history": newsgate.read(s.name, symbol, step)[-5:]})
+        return
+    run = newsgate.run_behind(state.read_runs(s.name), symbol)
+    rec = newsgate.record(s.news_check, s.name, symbol, step, args.result, args.decision, args.reason or "",
+                          [newsgate.parse_source(x) for x in args.source or []], args.recheck_hours,
+                          run, state.agent_tags())
+    st = newsgate.status(s.news_check, s.name, symbol, step)
+    out = {"recorded": rec, "status": st}
+    if st["ok"] and step == "paper" and not on_paper:
+        if args.no_start:
+            out["next"] = f"opentradingagents promote {s.name} --symbol {symbol}"
+        elif newsgate.tested_and_passed(run, symbol):
+            out["promoted"] = deployments.send_to_paper(s.name, symbol)
+        else:
+            out["next"] = (f"Paper was not started: {s.name} has no backtest on {symbol} that passed your rules. "
+                           f"To run it anyway: opentradingagents promote {s.name} --symbol {symbol}")
+    elif st["ok"] and step == "live":
+        out["next"] = "The news check is done. Going live is still the user's own decision."
+    elif st["state"] == "waiting_user":
+        out["next"] = "Tell the user what you found. They answer in the dashboard."
+    _print(out)
+
+
+def cmd_news_checks(args) -> None:
+    """Every news check on record, newest first, and what the held back ones would have done."""
+    rows = newsgate.read(args.name)
+    out = {"checks": rows[::-1][:args.last]}
+    if args.held_back:
+        out["held_back"] = [r for r in newsgate.held_back(state.load_config())
+                            if args.name is None or r["strategy"] == args.name]
+    _print(out)
 
 
 def cmd_stop(args) -> None:
@@ -1055,6 +1104,27 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--switch-off", dest="switch_off", action="append", metavar="KEY=VALUE",
                     help="a switch-off rule the user chose, set with it (see `switch-off`)")
 
+    sp = add("news-check", cmd_news_check, "the optional news check before paper or live: what to look for, "
+                                           "or record what you found")
+    sp.add_argument("name")
+    sp.add_argument("--symbol", required=True)
+    sp.add_argument("--step", choices=list(newsgate.STEPS), help="default: the next step this market would take")
+    sp.add_argument("--result", choices=list(newsgate.RESULTS),
+                    help="clear: nothing found that makes the backtest misleading | concern: something was")
+    sp.add_argument("--decision", choices=list(newsgate.DECISIONS),
+                    help="for a concern the agent decides: go on, wait and look again, or reject")
+    sp.add_argument("--reason", help="why, in plain words (needed for a concern)")
+    sp.add_argument("--source", action="append", metavar='"URL | title | date"',
+                    help="where you looked (repeatable, at least one)")
+    sp.add_argument("--recheck-hours", dest="recheck_hours", type=float,
+                    help="with --decision wait: when to look again (default 24)")
+    sp.add_argument("--no-start", dest="no_start", action="store_true",
+                    help="only record the check; do not start paper on a yes")
+    sp = add("news-checks", cmd_news_checks, "the news checks on record")
+    sp.add_argument("name", nargs="?")
+    sp.add_argument("--last", type=int, default=20)
+    sp.add_argument("--held-back", dest="held_back", action="store_true",
+                    help="also show what the strategies still held back would have done on paper since")
     sp = add("stop", cmd_stop, "stop real-money trading; paper keeps running as the control")
     sp.add_argument("name")
     sp.add_argument("--symbol", required=True)
