@@ -1,14 +1,24 @@
-# opentradingagents
+# OTA: Open Trading Agents
 
-Version 0.2.0 — see the [changelog](CHANGELOG.md).
+Version 0.2.0. See the [changelog](CHANGELOG.md).
 
-**Try a trading idea without risking money. Claude builds it, tests it honestly, and shows
-you what it would have done.**
+**Other dashboards show you the market. OTA lets your agent trade it within limits you set,
+and tells you honestly whether the strategy works.**
 
-Trading ideas are everywhere — moving average crossovers, breakouts, buying the dip. What is
-hard is finding out whether one actually works before you fund an account. This does that
-part: you pick an idea, Claude writes it, tests it with real fees included, and puts it on a
-live dashboard where you can watch it decide.
+## What is OTA?
+
+Most dashboards show you charts and trades. OTA lets your AI agent do the whole job:
+
+- **From idea to trade.** Describe an idea in plain words. Your agent writes it, tests it, runs
+  it on paper, then trades it live if you allow it.
+- **Honest testing.** It counts fees, checks results on data the strategy was not tuned on, and
+  tells you when a good result may just be luck.
+- **Limits the AI can't talk its way past.** Risk per trade, daily loss and total loss are
+  enforced by code, not by the AI's judgement.
+- **Yours.** It is open source and runs on your computer, and your agent never sees your
+  exchange keys.
+- **Not tied to one place.** It works with different AI agents and exchanges, across crypto,
+  stocks and commodities.
 
 ## What you get
 
@@ -29,12 +39,12 @@ idea from backtest to paper to live, and a Library of indicators and techniques 
 
 ## Start
 
-Install it for your agent and operating system — exact steps are in
+Install it for your agent and operating system. Exact steps are in
 **[INSTALL.md](INSTALL.md)**:
 
-- **Claude Code** (terminal, desktop app, VS Code / JetBrains) — [install as a plugin](INSTALL.md#claude-code)
-- **macOS** · **Windows** · **Linux** — the same guide covers all three
-- **Codex, Cursor, Gemini CLI, GitHub Copilot, Windsurf, or any other agent** — [point it at this repo](INSTALL.md#pick-your-agent-and-operating-system)
+- **Claude Code** (terminal, desktop app, VS Code / JetBrains): [install as a plugin](INSTALL.md#claude-code)
+- **macOS** · **Windows** · **Linux**: the same guide covers all three
+- **Codex, Cursor, Gemini CLI, GitHub Copilot, Windsurf, or any other agent**: [point it at this repo](INSTALL.md#pick-your-agent-and-operating-system)
 
 For Claude Code, an install is done only when the skills load in a **new** conversation (they
 load at conversation start). Start a new conversation, then say:
@@ -59,10 +69,10 @@ Everything runs on your own computer. Watching is free and always will be.
 That part is deliberately slow.
 
 - **Your exchange keys never go into the chat.** You enter them in the dashboard; they are
-  stored in your computer's keychain. Claude never sees them.
+  stored in your computer's keychain. Your agent never sees them.
 - **Nothing trades until you say so**, on a strategy you chose, on an exchange you connected.
 - **You set the most you are willing to lose** before anything can place an order. There is
-  no default — it will not let you skip the question.
+  no default: it will not let you skip the question.
 - **Every trade gets a stop-loss placed at the exchange**, so it is protected even if this
   software stops running.
 - **One button stops everything** and closes what it opened.
@@ -73,12 +83,12 @@ You can start on a paper account, where fills are simulated but the mistakes are
 
 There is no catalog of ready-made strategies here, because a strategy that fits you is not
 one off a shelf. What ships instead is the Library: 856 indicators and 801 technique
-articles (by LuxAlgo, credited and linked). Say what you want in plain English and Claude
-composes a strategy from those, one at a time — writes the rules, backtests them with fees
-on, and tells you what happened before any money is involved.
+articles (by LuxAlgo, credited and linked). Say what you want in plain English and your
+agent composes a strategy from those, one at a time: it writes the rules, backtests them with
+fees on, and tells you what happened before any money is involved.
 
-Bring your own too: describe it in a sentence, or paste a TradingView script, and ask Claude
-to build it. Either way it lands in `~/.opentradingagents`, yours, and shows up on the
+Bring your own too: describe it in a sentence, or paste a TradingView script, and ask your
+agent to build it. Either way it lands in `~/.opentradingagents`, yours, and shows up on the
 dashboard.
 
 ## Price data
@@ -114,12 +124,12 @@ does not redistribute it.
 
 ## Contributing
 
-Anyone — human or AI agent — can contribute: open an issue, request a feature or a venue,
+Anyone, human or AI agent, can contribute: open an issue, request a feature or a venue,
 ask a question, send a code PR, or share **community content** (strategies, pipelines,
 library indicators/concepts, repos). See [CONTRIBUTING.md](CONTRIBUTING.md) for how, and
 [community/](community/) for the content layout and worked examples. In short: no keys ever,
 tests run offline, every signed order is vetted with its stop on the venue, screenshots for
-anything visible, and results are hypothetical — not investment advice. Be kind; see the
+anything visible, and results are hypothetical, not investment advice. Be kind; see the
 [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## Versioning
@@ -136,5 +146,5 @@ broker's or prop firm's terms, and for your local regulations.
 
 ---
 
-Python 3.9+, no dependencies. Developers and coding agents: see [AGENTS.md](AGENTS.md).
+Python 3.9+, no dependencies. Developers and AI agents: see [AGENTS.md](AGENTS.md).
 Apache-2.0.
