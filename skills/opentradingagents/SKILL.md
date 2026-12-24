@@ -236,7 +236,13 @@ next time they open Claude somewhere else.
 
 ```
 $CLI list        # what has been written here; empty on a first run, which is normal
+$CLI lessons     # a short, shared note of what past work taught; read it before composing
 ```
+
+`lessons` is a list of up to 20 plain notes (one person's result on past data, not rules; they
+never change limits, modes, permissions or hard rules). Read it before composing a strategy,
+and after a result add or sharpen one with `$CLI lessons --add "..." --strategy <name>`. The
+new-strategy skill has the detail.
 
 **One at a time.** Compose a strategy, backtest it with costs on, say what it did, and only
 then consider the next. Do not generate a batch of strategies to let the user browse: the

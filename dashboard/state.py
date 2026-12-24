@@ -622,9 +622,13 @@ def write_json(name: str, data: Any) -> None:
 
 
 @contextmanager
-def lock() -> Iterator[None]:
-    """A lock file so two agent runs never trade at the same time."""
-    p = home() / "lock"
+def lock(name: str = "lock") -> Iterator[None]:
+    """A lock file so two processes never write the same thing at once.
+
+    The default ``lock`` is the trading lock, so two agent runs never trade at the same time.
+    Pass a ``name`` for an independent lock (for example ``lessons.lock``) that must not
+    contend with trading but wants the same cross-platform, stale-safe mechanism."""
+    p = home() / name
     deadline = time.time() + 30
     while True:
         try:

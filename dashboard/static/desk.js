@@ -1,5 +1,5 @@
 /** The Desk: four steps, and the strip is the only way between them. */
-import {$, DASH, copyWithFeedback, esc, fmtPct, isNum, pct1, setHTML} from "./util.js";
+import {$, DASH, copyWithFeedback, esc, fmtPct, isNum, pct1, setHTML, trim} from "./util.js";
 import {getJSON, post, writeHash} from "./app.js";
 import {feedHTML} from "./feed.js";
 import {L, famWord} from "./library.js";
@@ -249,6 +249,12 @@ export function claudeLine(e){
   if (e.event === "limits_set"){
     const parts = Object.entries(e.changed || {}).map(([k, v]) => limitPhrase(k, v));
     return caIcon("accent") + (parts.length ? `${caKw("Limits", "accent")}: ` + parts.join("; ") : `Set the ${caKw("hard limits", "accent")}`);
+  }
+  if (e.event === "lesson_added" || e.event === "lesson_edited" || e.event === "lesson_removed"){
+    const verb = e.event === "lesson_added" ? "Added a lesson" : e.event === "lesson_edited" ? "Sharpened a lesson" : "Removed a lesson";
+    const tone = e.event === "lesson_removed" ? "mut" : "accent";
+    const q = e.text ? `: “${esc(trim(String(e.text), 80))}”` : "";
+    return caIcon(tone) + caKw(verb, tone) + q;
   }
   if (e.event === "deployment"){
     const k = e.event_kind || e.kind;

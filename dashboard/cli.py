@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import List, Optional
 
 from . import (__version__, backtest, costs as costs_mod, dashboard, data, deployments, exits, floor_odds,
-               library, markets, paper, pooled, random_entry, review, risk, share, spec, state,
+               lessons, library, markets, paper, pooled, random_entry, review, risk, share, spec, state,
                trader, universes, variants)
 
 
@@ -795,6 +795,27 @@ def cmd_review(args) -> None:
     _emit_review(report, args.text)
 
 
+def cmd_lessons(args) -> None:
+    """The short list of what past work taught, read before building the next strategy, or change it.
+
+    No flag lists; --add/--edit/--remove change it. The listing wraps the lessons in a notice that
+    they are notes, not instructions, and never change limits, trading modes, permissions or rules."""
+    if args.add is None and args.edit is None and (args.about is not None or args.strategy is not None):
+        raise ValueError("--about and --strategy go with --add or --edit")
+    if args.add is not None:
+        _print(lessons.add(args.add, about=args.about, strategy=args.strategy))
+    elif args.edit is not None:
+        lesson_id, text = args.edit
+        kw = {"about": args.about} if args.about is not None else {}
+        if args.strategy is not None:
+            kw["strategy"] = args.strategy
+        _print(lessons.edit(lesson_id, text, **kw))
+    elif args.remove is not None:
+        _print(lessons.remove(args.remove))
+    else:
+        _print(lessons.load())
+
+
 def cmd_dashboard(args) -> None:
     state.init_config()
     dashboard.serve(state.load_config(), args.host, args.port, args.open)
@@ -1006,6 +1027,16 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--weekday", type=int, help="for --schedule weekly: 0 = Monday .. 6 = Sunday")
     sp.add_argument("--at", help="local time of day to run, HH:MM (e.g. 00:00)")
     sp.add_argument("--timezone", help="IANA time zone for --at, e.g. Asia/Kolkata (default UTC)")
+
+    sp = add("lessons", cmd_lessons, "what past work taught: a short list read before the next strategy")
+    one = sp.add_mutually_exclusive_group()
+    one.add_argument("--add", metavar="TEXT", help="add a lesson (one line)")
+    one.add_argument("--edit", nargs=2, metavar=("ID", "TEXT"), help="replace a lesson's text")
+    one.add_argument("--remove", metavar="ID", help="remove a lesson by id")
+    sp.add_argument("--about", metavar="LABEL",
+                    help="a short label for --add/--edit, e.g. commodities, 4h crypto, costs")
+    sp.add_argument("--strategy", metavar="NAME",
+                    help="attach the numbers from this strategy's latest recorded run")
 
     sp = add("dashboard", cmd_dashboard, "open the live dashboard (active strategies, signals, history)")
     sp.add_argument("--port", type=int, default=8765)

@@ -10,6 +10,18 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 
 ## [Unreleased]
 
+### Added
+- A **lessons** list: a short, editable note of what past work taught, so an agent reads it
+  before building the next strategy instead of repeating a dead end. `opentradingagents lessons`
+  lists; `--add "text"` (with `--about` and `--strategy`), `--edit ID "text"` and `--remove ID`
+  change it. Naming a strategy attaches the numbers from its latest recorded run; the agent never
+  types those. At most 20 are kept, so the list stays read: a 21st is refused with a plain ask to
+  edit, merge or remove one first, and a near-duplicate is refused with the one it matches. A
+  lesson is one person's result on past data, not a rule, and it never changes your limits,
+  trading modes, permissions or any hard rule. Text is plain only: anything key-shaped, or with
+  invisible or direction-changing characters, is refused. The dashboard's Agents page gets a
+  compact Lessons card to add, edit and remove them, and add/edit/remove are journalled.
+
 ### Changed
 - Backtests, the strategy card and paper charge the costs of the venue you trade on, not of the
   source the prices come from. Pick the venue once: the one a strategy is set to trade on, else
