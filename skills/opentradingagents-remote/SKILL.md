@@ -77,6 +77,18 @@ If they want more than read only, tell them how to do it themselves. Do not do i
 > to full control also unlocks that browser; another browser enters the passphrase once to unlock.
 > Never send me the passphrase.
 
+The first passphrase can be set over the link only while you allow it, so that someone else who
+gets the link and a code cannot set one before the user does. When the user has said they want
+more than read only, and is signed in and ready, run this and tell them they have 15 minutes. It
+works for one passphrase, then closes. On the computer that runs the dashboard it is not needed.
+
+```
+$CLI remote --allow-first-passphrase
+```
+
+Never run it on your own, and never "just in case". Afterwards ask the user to confirm that they
+set the passphrase themselves; if they did not, run `$CLI remote --clear-passphrase` at once.
+
 To lower it whenever they ask, without asking again (one command each):
 
 ```

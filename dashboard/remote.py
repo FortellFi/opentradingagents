@@ -430,8 +430,8 @@ _unlocked: Dict[str, str] = {}
 _unlock_lock = threading.Lock()
 
 
-def _unlock(nonce: Optional[str]) -> None:
-    gen = _approval()["gen"]
+def _unlock(nonce: Optional[str], gen: Optional[str]) -> None:
+    """``gen`` is the approval the passphrase was checked under, never one read afterwards."""
     if nonce and gen:
         with _unlock_lock:
             _unlocked[nonce] = gen
@@ -722,6 +722,48 @@ NO_PASS = "No passphrase is set yet. Set one on this page first."
 PASS_SHAPE = f"A passphrase has {PASS_MIN} to {PASS_MAX} characters."
 PASS_DIFFER = "The two passphrases you typed are not the same."
 PASS_OLD = "To change the passphrase, enter the one in use now."
+FIRST_NOT_HERE = ("The first passphrase cannot be set over the remote link yet. Ask your agent to allow it, "
+                  "then set it here within 15 minutes, or set it on the computer that runs the dashboard.")
+
+# The first passphrase has no older one to check against, so over the link it would belong to
+# whoever asked first: anyone holding the link and a current code. So the link refuses it unless
+# a setup window is open: opened from the command line when the user asks for it, short, and
+# closed by the first passphrase set. This computer's own page never needs one.
+PASS_SETUP = "passphrase-setup.json"
+SETUP_SECONDS = 900
+
+
+def setup_until(now: Optional[float] = None) -> Optional[float]:
+    """When the open setup window ends, or None. Anything unexpected in the file reads as closed."""
+    now = time.time() if now is None else now
+    d = _read(PASS_SETUP, None)
+    until = d.get("until") if isinstance(d, dict) else None
+    if isinstance(until, bool) or not isinstance(until, (int, float)):
+        return None
+    return until if now < until <= now + SETUP_SECONDS else None
+
+
+def _close_setup() -> None:
+    if _path(PASS_SETUP).exists():
+        _write_private(folder() / PASS_SETUP, "{}")
+
+
+def open_setup(source: str) -> Dict:
+    """Let the first passphrase be set over the link for a short time, once."""
+    with _file_lock("rights.lock"):
+        if _pass_record() is not None:
+            raise RemoteError("A passphrase is already set. The user changes it on the dashboard page with the "
+                              "one in use now; for a forgotten one, use --clear-passphrase first.")
+        until = time.time() + SETUP_SECONDS
+        _write_private(folder() / PASS_SETUP, json.dumps({"until": until}))
+    _note("passphrase_setup_opened", source=source, minutes=SETUP_SECONDS // 60)
+    return {"until": _iso(until)}
+
+
+def _pass_here(local: bool) -> Dict:
+    """``passphrase_info`` with whether THIS page may set or change it."""
+    p = passphrase_info()
+    return {**p, "can_set": bool(local or p["set"] or setup_until())}
 
 
 def _pass_record() -> Optional[Dict]:
@@ -788,9 +830,28 @@ def pass_wait(nonce: Optional[str], now: Optional[float] = None) -> float:
                _pool_wait(t["all"], now, ALL_FREE_TRIES, ALL_BASE_WAIT, ALL_MAX_WAIT, ALL_FORGET))
 
 
-def _check_pass(value, nonce: Optional[str], source: str) -> None:
-    """Raise unless ``value`` is the passphrase. Each try is counted BEFORE the slow hash, so
-    tries at the same moment cannot slip past the count; a right one takes its own count back."""
+CHANGED = "The passphrase or the level changed while this was being checked. Try again."
+
+
+def _pass_state() -> Tuple:
+    """The passphrase record and the approval in force. A check of the passphrase holds only for
+    the state it was made against: see ``_still``."""
+    rec = _pass_record() or {}
+    return rec.get("salt"), rec.get("hash"), _approval()["gen"]
+
+
+def _still(checked: Tuple) -> None:
+    """Under ``rights.lock``: refuse when the passphrase was changed or cleared, or the level
+    lowered, while the slow hash ran. Otherwise an old passphrase could act after its end."""
+    if checked != _pass_state():
+        raise RemoteError(CHANGED, 409)
+
+
+def _check_pass(value, nonce: Optional[str], source: str) -> Tuple:
+    """Raise unless ``value`` is the passphrase; return the state it was checked against, for
+    ``_still``. Each try is counted BEFORE the slow hash, so tries at the same moment cannot slip
+    past the count; a right one takes its own count back."""
+    checked = _pass_state()
     rec = _pass_record()
     if rec is None:
         raise RemoteError(NO_PASS, 409)
@@ -825,7 +886,7 @@ def _check_pass(value, nonce: Optional[str], source: str) -> None:
             _pass_slots.release()
     if ok:
         _give_back(key, reset=True)
-        return
+        return checked
     n = (_pass_tries()["by"].get(key) or {}).get("n", 0)
     _note("wrong_passphrase", source=source, session=_label(nonce), tries=n)
     if n == PASS_FREE_TRIES:
@@ -866,6 +927,7 @@ def clear_passphrase(source: str) -> Dict:
         had = _pass_record() is not None
         _write_private(folder() / PASSPHRASE, json.dumps({"cleared_at": int(time.time())}))
         _write_private(folder() / PASS_TRIES, "{}")
+        _close_setup()
         _write_approval("read")
         state.set_config_paths({"remote.access": "read", "remote.allow_keys": False})
     ended = end_all_sessions()
@@ -918,13 +980,14 @@ def api_raise(body: Dict, nonce: Optional[str] = None, source: str = "dashboard"
     c = ceiling()
     if RANK[lvl] < RANK[c["level"]]:
         raise RemoteError("That is lower than what is in force now: lower it instead, which needs no passphrase.")
-    _check_pass(body.get("passphrase"), nonce, source)
+    checked = _check_pass(body.get("passphrase"), nonce, source)
     with _file_lock("rights.lock"):
+        _still(checked)
         a, k = _split(lvl)
         state.set_config_paths({"remote.access": a, "remote.allow_keys": k})   # first: alone it raises nothing
-        _write_approval(lvl, _approval()["gen"])
+        gen = _write_approval(lvl, _approval()["gen"])
     if nonce:
-        _unlock(nonce)
+        _unlock(nonce, gen)
     _note("raised", source=source, session=_label(nonce), **{"from": c["level"], "to": lvl})
     return {"ok": True, **_info(nonce, local)}
 
@@ -932,8 +995,10 @@ def api_raise(body: Dict, nonce: Optional[str] = None, source: str = "dashboard"
 def api_unlock(body: Dict, nonce: Optional[str] = None, source: str = "remote", local: bool = False) -> Dict:
     if local or not nonce:
         raise RemoteError("There is nothing to unlock on this computer's own page: it can already do everything.")
-    _check_pass(body.get("passphrase") if isinstance(body, dict) else None, nonce, source)
-    _unlock(nonce)
+    checked = _check_pass(body.get("passphrase") if isinstance(body, dict) else None, nonce, source)
+    with _file_lock("rights.lock"):
+        _still(checked)
+        _unlock(nonce, checked[2])
     _note("unlocked", source=source, session=_label(nonce))
     return {"ok": True, **_info(nonce, local)}
 
@@ -941,8 +1006,11 @@ def api_unlock(body: Dict, nonce: Optional[str] = None, source: str = "remote", 
 def api_set_passphrase(body: Dict, nonce: Optional[str] = None, source: str = "dashboard",
                        local: bool = True) -> Dict:
     """Set the passphrase (typed twice), or change it with the old one. Changing it locks every
-    other unlocked session; the one that changed it is unlocked."""
+    other unlocked session; the one that changed it is unlocked. Over the link the first one
+    needs an open setup window (``open_setup``)."""
     body = body if isinstance(body, dict) else {}
+    if not local and _pass_record() is None and not setup_until():
+        raise RemoteError(FIRST_NOT_HERE, 403)
     new, again = body.get("new"), body.get("again")
     new = _clean_pass(new)
     if not isinstance(again, str) or not hmac.compare_digest(
@@ -952,16 +1020,22 @@ def api_set_passphrase(body: Dict, nonce: Optional[str] = None, source: str = "d
     if had:
         if not isinstance(body.get("old"), str) or not body.get("old"):
             raise RemoteError(PASS_OLD)
-        _check_pass(body["old"], nonce, source)
+        checked = _check_pass(body["old"], nonce, source)
     with _file_lock("rights.lock"):
+        if had:
+            _still(checked)
         if not had and _pass_record() is not None:
             raise RemoteError("A passphrase was set a moment ago. Reload the page.", 409)
+        if not had and not local and not setup_until():   # again under the lock: single use
+            raise RemoteError(FIRST_NOT_HERE, 403)
         _store_pass(new)
+        _close_setup()
         if had:
             _write_approval(_approval()["level"])   # a new generation: other unlocks end
+        gen = _approval()["gen"]
     _forget_unlock()
     if nonce:
-        _unlock(nonce)
+        _unlock(nonce, gen)
     _note("passphrase_changed" if had else "passphrase_set", source=source, session=_label(nonce))
     return {"ok": True, **_info(nonce, local)}
 
@@ -1045,14 +1119,15 @@ def _listener_answers(listener) -> Optional[bool]:
 def _rights_view() -> Dict:
     """The ceiling and its two halves, the passphrase times and the code-entry wait: what both the
     command line and the local page show. Never the code, a cookie or the passphrase."""
-    c = ceiling()
+    c, setup = ceiling(), setup_until()
     out = {"access": c["access"], "allow_keys": c["allow_keys"], "level": c["level"], "says": c["says"],
            "new_sign_in_gets": SAYS[_lowest(c["level"], "view")],
            "config": dict(zip(("access", "allow_keys"), _split(c["config_level"]))),
            "approved": {"level": c["approved_level"], "at": c["approved_at"]},
            "above_approved": c["above_approved"],
            "open_sessions": open_sessions(),
-           "passphrase": passphrase_info(),
+           "passphrase": _pass_here(True),
+           "passphrase_setup_until": _iso(setup) if setup else None,
            "new_browsers_wait_seconds": int(code_wait(None) + 0.999)}
     if c.get("note"):
         out["rights_note"] = c["note"]
@@ -1101,7 +1176,7 @@ def link_info() -> Dict:
 
 def session_info(nonce: Optional[str]) -> Dict:
     """For the remote page: what this session may do now, and what the link allows."""
-    return {**session_rights(nonce), "passphrase": passphrase_info(), "risk": RISK, "poll_seconds": 4}
+    return {**session_rights(nonce), "passphrase": _pass_here(False), "risk": RISK, "poll_seconds": 4}
 
 
 # ------------------------------------------------------------------ rights check
@@ -1198,7 +1273,7 @@ def _pass_line() -> str:
                 f"to run <code>opentradingagents remote --clear-passphrase</code>.")
     if p["set"]:
         return "A passphrase for full control is set."
-    return "No passphrase for full control is set yet. You set one on the dashboard page once you are in."
+    return ""   # a stranger with the link is not told that none is set
 
 
 def login_page(message: str = "", tone: str = "") -> bytes:
@@ -1575,11 +1650,14 @@ def make_handler(base, live, port: int, public_host: Optional[str]):
                 return self._json(403, {"error": why, "remote_refused": True})
             type(self)._snap[:] = [0.0, None]
             self._status = 0
-            super().do_POST()
-            type(self)._snap[:] = [0.0, None]
-            if POST_RIGHTS.get(path) in ACTION_RIGHTS:
-                # Every action over the link, whatever the route writes itself. Never its body.
-                _note("action", route=path, status=self._status, session=_label(nonce))
+            try:
+                super().do_POST()
+            finally:
+                # also when the browser hung up or the route failed: the action may have been done
+                type(self)._snap[:] = [0.0, None]
+                if POST_RIGHTS.get(path) in ACTION_RIGHTS:
+                    # Every action over the link, whatever the route writes itself. Never its body.
+                    _note("action", route=path, status=self._status, session=_label(nonce))
             if path != "/api/kill":   # view may press Stop as often as it likes: that must not reset the limit
                 with _setup_lock:
                     SETUP_CACHE.clear()   # something changed: the next setup read is fresh
