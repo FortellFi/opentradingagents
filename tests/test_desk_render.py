@@ -57,6 +57,7 @@ const themedSelect = (name, value, opts, aria) => `<div class="tsel" data-tsel="
   + opts.map(([v, l]) => `<div class="tsel-opt${v === value ? " on" : ""}" data-tselval="${v}">${l}</div>`).join("") + `</div>`;
 // the backtest detail asks desk-v3 for the strategy's running banner; none in these fixtures
 const runningBannerFor = () => "";
+__NEARBY__
 __DESK__
 __DETAIL__
 Object.assign(D, __STATE__);
@@ -165,6 +166,7 @@ def render(stages, runs, paper, deps, state, tmp_path, feed="", teaser=None, err
     # plain replacement, not %-formatting: the harness is JavaScript and full of % and `
     src = (HARNESS
            .replace("__DESK__", desk_source())
+           .replace("__NEARBY__", module("nearby"))
            .replace("__DETAIL__", detail_source())
            .replace("__BT_DETAIL__", json.dumps(bt_detail) if bt_detail else "null")
            .replace("__PAPER_DETAIL__", json.dumps(paper_detail) if paper_detail else "null")
@@ -1354,6 +1356,29 @@ def test_loosening_either_money_answer_asks_first_and_tightening_does_not(tmp_pa
         assert save_money(tmp_path, {key: None}, key, "10") == [["saved", key, "10"]], key
 
 
+def test_paper_detail_compares_against_the_run_that_charged_costs(tmp_path):
+    """The paper page's "where it came from" used to be the last passing run, so a newer no-cost
+    run won. Now a run that charged costs is preferred, so paper is judged against a realistic
+    backtest. Fails on the old picker, which would name Try #2."""
+    costed_run = {"strategy": "s1", "n": 1, "verdict": "pass", "symbols": ["BTCUSDT"], "timeframe": "1h",
+                  "started_at": 1_700_000_000, "costs": {"fee_bps": 4.5, "slippage_bps": 3},
+                  "metrics": {"return_pct": 2.0, "sharpe": 1.10, "win_rate": 0.45, "avg_r": 0.1, "trades": 100}}
+    nocost_run = {"strategy": "s1", "n": 2, "verdict": "pass", "symbols": ["BTCUSDT"], "timeframe": "1h",
+                  "started_at": 1_700_100_000, "costs": {"fee_bps": 0, "slippage_bps": 0},
+                  "metrics": {"return_pct": 40.0, "sharpe": 1.80, "win_rate": 0.70, "avg_r": 0.4, "trades": 50}}
+    track = {"strategy": "s1", "symbol": "BTCUSDT", "timeframe": "1h", "since": 1_700_200_000,
+             "days": 40, "trades": 14, "bars": 1400, "complete": True, "fee_bps": 4.5, "slippage_bps": 3,
+             "metrics": {"return_pct": 1.5, "win_rate": 0.44, "avg_r": 0.08}, "closed": [],
+             "equity_curve": [[1_700_200_000_000, 10000.0], [1_700_300_000_000, 10150.0]],
+             "readiness": {"ready": False, "says": "Needs more trades.", "days": 40, "days_need": 30,
+                           "trades": 14, "trades_need": 20}}
+    out = render(stages=[], runs={"runs": [costed_run, nocost_run]}, paper=[], deps=[],
+                 state={"trading": {"connections": [], "limits": {}, "positions": [], "journal": []}},
+                 tmp_path=tmp_path,
+                 paper_detail={"kind": "paper", "strategy": "s1", "symbol": "BTCUSDT", "data": track})
+    pd = out["paper_detail"]
+    assert not pd.startswith("THREW:"), pd
+    assert 'data-detbt="s1|1"' in pd and 'data-detbt="s1|2"' not in pd   # the costed run, not the newer free one
 
 
 def _closed_trades(n):

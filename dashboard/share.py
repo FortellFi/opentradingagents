@@ -432,6 +432,9 @@ def _edge_lines(f: Dict) -> List[str]:
                    f"typical, {_fmt_pct(bl['worst_max_drawdown_pct'])} at the 1-in-20 worst; "
                    f"{_fmt_rate(bl['share_losing'])} of draws lost money")
     out.append("")
+    return out
+
+
 def _wf_lines(wf: Optional[Dict]) -> List[str]:
     """The walk-forward block of the report: one row per test block, plus the headline of how
     many held up. Report only, and said so, so no reader mistakes it for a second verdict."""
