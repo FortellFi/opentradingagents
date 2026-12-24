@@ -34,7 +34,7 @@ def test_bad_names_are_refused(strat_home):
 
 
 def test_reserved_names_are_refused_any_case(strat_home):
-    for word in ("dashboard", "Dashboard", "DASHBOARD", "cli", "CLI", "unknown"):
+    for word in ("dashboard", "Dashboard", "DASHBOARD", "cli", "CLI", "unknown", "you", "You"):
         assert state.valid_agent_name(word) is None
 
 
