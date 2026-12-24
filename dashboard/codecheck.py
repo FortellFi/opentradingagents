@@ -121,6 +121,12 @@ ESCAPE_ATTRS = {"attrgetter", "methodcaller", "FunctionType", "CodeType", "get_t
                 "ForwardRef", "evaluate_forward_ref", "LambdaType", "MethodType",
                 "Formatter", "get_field", "make_dataclass"}
 
+#: Attributes of generators, coroutines, tracebacks and frames that lead to the interpreter's own
+#: names (``f_builtins``, ``f_globals``) without a dunder or a private name.
+FRAME_ATTRS = {"gi_frame", "gi_code", "gi_yieldfrom", "cr_frame", "cr_code", "cr_await", "cr_origin",
+               "ag_frame", "ag_code", "ag_await", "tb_frame", "tb_next", "f_back", "f_builtins",
+               "f_globals", "f_locals", "f_code"}
+
 #: Any dunder attribute (``__subclasses__``, ``__globals__``, ``__class__`` ...) is used to climb
 #: out to the interpreter internals; ``_is_dunder`` recognises them, so no fixed list is needed.
 
@@ -406,6 +412,9 @@ def _static_scan(tree: ast.AST) -> Tuple[List[str], List[str], List[str]]:
             elif _is_dunder(node.attr):
                 add("error", _fmt(node.lineno, f"reads {node.attr!r}, used to climb out to the interpreter "
                                                f"internals. Remove it."), block=f"reads {node.attr!r}")
+            elif node.attr in FRAME_ATTRS:
+                add("error", _fmt(node.lineno, f"reads {node.attr!r}, which leads to the interpreter "
+                                               f"internals. Remove it."), block=f"reads {node.attr!r}")
             elif node.attr in ESCAPE_ATTRS:
                 add("warn", _fmt(node.lineno, f"uses .{node.attr}, which can build a callable from a string "
                                               f"or turn data into code and so reach a dunder. Do the lookup "
@@ -439,6 +448,12 @@ def _static_scan(tree: ast.AST) -> Tuple[List[str], List[str], List[str]]:
             # `r = random`, `f(json)`, `[math]`: once a module travels under another name, what is
             # reached through it can no longer be checked. Only `module.name` can.
             add("warn", _fmt(node.lineno, HANDED_ON.format(name=node.id)), block=f"hands on the module {node.id}")
+        elif hasattr(ast, "MatchClass") and isinstance(node, ast.MatchClass):
+            # ``case object(name=x)`` reads the attribute ``name`` without a dot
+            for attr in node.kwd_attrs:
+                if attr.startswith("_") or attr in FRAME_ATTRS | ESCAPE_ATTRS | CLOCK_ATTRS:
+                    add("error", _fmt(node.lineno, f"reads {attr!r} through a match pattern. Remove it."),
+                        block=f"reads {attr!r} in a match pattern")
         elif isinstance(node, ast.Constant) and isinstance(node.value, str) and _DUNDER_IN_TEXT.search(node.value):
             add("warn", _fmt(node.lineno, f"has the string {node.value!r}, a dunder name. Dunder names are "
                                           f"used to climb to the interpreter internals; a strategy has no "

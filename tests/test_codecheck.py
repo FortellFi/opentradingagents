@@ -11,6 +11,8 @@ import tempfile
 import textwrap
 from pathlib import Path
 
+import sys
+
 import pytest
 
 from dashboard import cli, codecheck, spec
@@ -604,6 +606,9 @@ def test_plain_use_of_modules_and_submodules_still_runs(tmp_path, monkeypatch):
     "from types import FunctionType",
     "from string import Formatter as F",
     "x = '{0.__class__}'",
+    "x = (i for i in [1]).gi_frame.f_builtins",
+    pytest.param("match [1]:\n    case object(__class__=x):\n        pass",
+                 marks=pytest.mark.skipif(sys.version_info < (3, 10), reason="match needs Python 3.10")),
 ])
 def test_ways_round_the_scan_are_not_run(tmp_path, monkeypatch, line):
     code = f"{line}\ndef generate(candles, params, position):\n    raise RuntimeError('it ran')\n"
