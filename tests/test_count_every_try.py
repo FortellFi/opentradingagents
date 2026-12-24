@@ -11,7 +11,7 @@ import pytest
 
 from dashboard import cli, data, deflated, state
 from dashboard.spec import load_strategy
-from tests.conftest import make_candles
+from conftest import make_candles
 
 
 @pytest.fixture
