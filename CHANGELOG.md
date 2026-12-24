@@ -307,6 +307,30 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   `stop_overshoot_pct`. Switching a cap off, raising it, or lowering the allowance is done in
   the dashboard. A limit with no declared direction is now refused by the CLI, not accepted.
 
+### Added
+- `opentradingagents agent` saves the name the desk credits your actions to, so a name survives
+  a fresh shell where an exported `OPENTRADINGAGENTS_AGENT` would be lost: `agent --set <name>`
+  saves it, `agent` shows the name in force and where it comes from, `agent --clear` removes it.
+  Order of precedence: `OPENTRADINGAGENTS_AGENT`, then a confirmed host marker (`CLAUDECODE=1`),
+  then the saved name, then `cli`. The name is only a label and grants no right; reserved words
+  such as `dashboard` are refused. GrokBot is now a supported agent in the dashboard's Agents page.
+- The Actions list shows each agent's own mark in a clearer badge, and a question mark when no
+  agent was recorded. A stopped deployment reads "Stopped" and a discarded one "Removed", where
+  they read "Live" and "Paper" before.
+- The Agents page's "Connect an agent" window now lets you pick your agent at the top (Claude
+  Code, Codex, Cursor, Gemini CLI, GitHub Copilot, Windsurf, GrokBot, or any other) and shows
+  that agent's own true steps in place, matching `INSTALL.md`: clone and open it (or, for Claude
+  Code, add and install the plugin), name it with `agent --set`, and ask "what can
+  opentradingagents do?" to confirm. No step tells you to copy skills into a vague folder. Cursor,
+  GitHub Copilot and Windsurf are supported agents too, each with its own card and mark.
+
+### Fixed
+- Every journalled action now records who did it, so the Agents page stops crediting actions to
+  Claude that Claude never took. Starting, going live, stopping, discarding or removing a
+  deployment, from the command line, stamps the acting agent (or `cli`); the same change made in
+  the dashboard is stamped `dashboard` and is not listed as an agent action. An entry with no
+  recorded source reads as unknown ("Not recorded"), never as Claude, and is credited to no one.
+
 ## [0.2.0] - 2026-12-16
 
 ### Added

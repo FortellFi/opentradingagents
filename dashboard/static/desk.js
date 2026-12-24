@@ -206,23 +206,25 @@ function limitPhrase(k, v){
 }
 /** One plain-words line for a journal entry Claude made. The strategy, where there is one,
     rides along as a quiet tag; the symbol is in the sentence itself. */
-/** The journal entries that are actions (Claude's or yours), as opposed to the exchange's own
-    trade events (opened/closed/rejected/failed). trade_settings, limits_set and kill_switch carry
-    source "claude"; deployment entries (paper/live/stopped/discarded/removed) are tagged by kind,
-    not source, and were being dropped before. Strategy builds and backtests are not journaled at
-    all (they go to runs.jsonl / stages with no wall-clock time), so they cannot appear here. */
-export const isClaudeAction = e => !!e && ((!!e.source && e.source !== "dashboard") || e.event === "deployment");
+/** The journal entries that are actions in the agents list, as opposed to the exchange's own
+    trade events (opened/closed/rejected/failed). An agent action carries a source that is not
+    "dashboard"; a change you make in the dashboard carries source "dashboard" and is NOT listed
+    here (the page says so). A legacy deployment entry with no source at all is kept visible, but
+    is credited to no one. Strategy builds and backtests are not journaled at all (they go to
+    runs.jsonl / stages with no wall-clock time), so they cannot appear here. */
+export const isClaudeAction = e => !!e && e.source !== "dashboard" && (!!e.source || e.event === "deployment");
 /* The repo is generic: any agent can drive the CLI, and the journal's "source" says which. Map it to a
    name, a tone and a short mark. We use lettermarks (C / O / X / A), not sourced brand logos, since we
-   cannot ship those cleanly. A deployment event carries no source, so it reads as the default agent. */
+   cannot ship those cleanly. A missing source is never credited to an agent: it reads "Not recorded",
+   never Claude. The legacy literal "claude" still reads as Claude Code. */
 export function agentOf(src){
-  const s = String(src || "claude").toLowerCase();
-  // the CLI writes "claude-code"; legacy rows wrote "claude". Both read as Claude, never a raw name.
-  if (/claude|anthropic/.test(s)) return {name: "Claude", mark: "C", tone: "accent"};
+  const s = String(src || "").toLowerCase();
+  if (!s) return {name: "Not recorded", mark: "?", tone: "mut"};   // no source: credited to no one, never Claude
+  if (s === "claude" || s === "claude-code") return {name: "Claude Code", mark: "C", tone: "accent"};
   if (/codex|chatgpt|openai|gpt/.test(s)) return {name: "Codex", mark: "O", tone: "up"};
-  if (/grok|xai/.test(s)) return {name: "Grok", mark: "X", tone: "down"};
+  if (/grok|xai/.test(s)) return {name: "GrokBot", mark: "X", tone: "down"};
   if (s === "cli") return {name: "Command line", mark: ">", tone: "mut"};   // no marker: cannot tell who ran it
-  return {name: src || "Agent", mark: "A", tone: "mut"};   // unknown source: generic mark + the raw name
+  return {name: src, mark: "A", tone: "mut"};   // unknown source: generic mark + the raw name
 }
 export function agentIcon(src){
   const a = agentOf(src);
@@ -615,8 +617,31 @@ if (typeof document !== "undefined" && typeof MutationObserver !== "undefined"){
     requestAnimationFrame(() => { _hxPending = false; markScrollCards(); });
   }).observe(document.documentElement, {childList: true, subtree: true});
 }
+// the agent Connect modal lives inside the painted page (not a body-level clone), so focus and the
+// tab-list keys are handled here against .acm-modal. focusAgentTab re-homes focus on the selected
+// chooser chip after each repaint, so Left/Right stay on the row and the choice is always visible.
+function focusAgentTab(){ const el = document.querySelector('.acm-tab[aria-selected="true"]'); if (el) el.focus(); }
 document.addEventListener("keydown", e => {
-  if (DV.agentModal && e.key === "Escape"){ e.preventDefault(); DV.agentModal = null; paintClaude(); return; }
+  if (!DV.agentModal) return;
+  if (e.key === "Escape"){ e.preventDefault(); DV.agentModal = null; paintClaude(); return; }
+  // Left/Right/Home/End move the selected agent along the chooser row (a standard tab list)
+  const tab = e.target.closest && e.target.closest(".acm-tab");
+  if (tab){
+    const tabs = [...document.querySelectorAll(".acm-tab")]; const i = tabs.indexOf(tab); let j = -1;
+    if (e.key === "ArrowRight" || e.key === "ArrowDown") j = (i + 1) % tabs.length;
+    else if (e.key === "ArrowLeft" || e.key === "ArrowUp") j = (i - 1 + tabs.length) % tabs.length;
+    else if (e.key === "Home") j = 0;
+    else if (e.key === "End") j = tabs.length - 1;
+    if (j >= 0){ e.preventDefault(); DV.agentModal = tabs[j].dataset.agenttab; paintClaude(); focusAgentTab(); return; }
+  }
+  // keep Tab inside the modal, so focus never falls back to the page underneath
+  if (e.key === "Tab"){
+    const box = document.querySelector(".acm-modal .d3-modalbox"); if (!box) return;
+    const f = [...box.querySelectorAll('a[href],button:not([tabindex="-1"]),[tabindex="0"]')].filter(x => !x.disabled && x.offsetParent !== null);
+    if (!f.length) return; const first = f[0], last = f[f.length - 1];
+    if (e.shiftKey && document.activeElement === first){ e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last){ e.preventDefault(); first.focus(); }
+  }
 });
 document.addEventListener("keydown", e => {
   const t = e.target.closest(".tsel"); if (!t) return;
@@ -702,7 +727,7 @@ document.addEventListener("click", async e => {
   if (e.target.closest("a[href^='#strategy']")) return;
   const t = e.target.closest("[data-step],[data-topaper],[data-golive],[data-venue],[data-mx],[data-mxadd],[data-deskmsg]"
     + ",[data-detopen],[data-detback],[data-detbt],[data-detfilter],[data-detallt]"
-    + ",[data-gv],[data-gvmenu],[data-heromode],[data-eqrange],[data-actfilter],[data-possort],[data-rowtoggle],[data-actshowall],[data-stage],[data-apfilter],[data-apwhen],[data-cpfilter],[data-cpwhen],[data-cpback],[data-agentmodal],[data-agentclose],[data-copy]");
+    + ",[data-gv],[data-gvmenu],[data-heromode],[data-eqrange],[data-actfilter],[data-possort],[data-rowtoggle],[data-actshowall],[data-stage],[data-apfilter],[data-apwhen],[data-cpfilter],[data-cpwhen],[data-cpback],[data-agentmodal],[data-agenttab],[data-agentclose],[data-copy]");
   if (!t) return;
   // ── the v3 Desk's own controls: filter chips, sort, venue scope, toggles. Each just sets state and
   // repaints; none touches a trade.
@@ -727,7 +752,9 @@ document.addEventListener("click", async e => {
   if (t.dataset.cpfilter !== undefined){ DV.cp.type = t.dataset.cpfilter; paintClaude(); return; }
   if (t.dataset.cpwhen !== undefined){ DV.cp.when = t.dataset.cpwhen; paintClaude(); return; }
   if (t.dataset.cpback !== undefined){ DV.cpSel = null; paintClaude(); return; }
-  if (t.dataset.agentmodal !== undefined){ DV.agentModal = t.dataset.agentmodal; paintClaude(); return; }
+  if (t.dataset.agentmodal !== undefined){ DV.agentModal = t.dataset.agentmodal; paintClaude(); focusAgentTab(); return; }
+  // the chooser row swaps the agent in place: repaint, then move focus to the now-selected tab
+  if (t.dataset.agenttab !== undefined){ DV.agentModal = t.dataset.agenttab; paintClaude(); focusAgentTab(); return; }
   if (t.dataset.agentclose !== undefined){ DV.agentModal = null; paintClaude(); return; }
   if (t.dataset.copy !== undefined){ copyWithFeedback(t, t.dataset.copy); return; }
   if (t.dataset.deskmsg !== undefined){ deskSay(null); return; }
