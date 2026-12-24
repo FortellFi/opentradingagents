@@ -7,6 +7,7 @@ import copy
 import json
 import math
 import os
+import re
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -735,27 +736,88 @@ def journal(event: str, **fields: Any) -> dict:
 
 # ----------------------------------------------------------- agent attribution
 
-#: Journal sources that are the dashboard's user or this app acting on its own (a switch-off
-#: rule firing), never an agent driving the CLI.
-NOT_AGENT_SOURCES = ("dashboard", "rule", "switch_off_rule")
+#: The file in OPENTRADINGAGENTS_HOME that holds the saved agent label (``agent --set``).
+AGENT_NAME_FILE = "agent"
+#: Labels an agent may never claim, because each already means something the display trusts:
+#: "dashboard" is a change the user made with their own hand, "cli" is an unmarked shell, and
+#: "unknown" is a missing source. Matched case-insensitively. A label is only a tag and grants
+#: no right, so letting one of these through would let a tag read as one of those. "rule" and
+#: "switch_off_rule" are this app acting on the user's own switch-off rule, and "dashboard" is
+#: also who may loosen such a rule, so this list is what keeps an agent from passing as the user.
+RESERVED_AGENT_NAMES = frozenset({"dashboard", "cli", "unknown", "rule", "switch_off_rule"})
+#: A short, plain label: a letter or digit first, then letters, digits, dash, dot, underscore,
+#: up to 32 characters. No spaces, no slashes, nothing that could read as a path or a key.
+_AGENT_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$")
+
+
+def valid_agent_name(name: Optional[str]) -> Optional[str]:
+    """The cleaned agent label, or ``None`` when it is not a usable one. A usable label is short
+    and plain (letters, digits, dash, dot, underscore) and is never a reserved word. It is only a
+    tag for the journal: it must never grant a right, and must never be able to read as a
+    privileged source such as "dashboard"."""
+    name = (name or "").strip()
+    if not _AGENT_NAME_RE.match(name):
+        return None
+    if name.lower() in RESERVED_AGENT_NAMES:
+        return None
+    return name
+
+
+def saved_agent_name() -> str:
+    """The agent label saved with ``opentradingagents agent --set``, or "" if none is saved. A
+    saved value that is not a valid label (hand-edited, or a now-reserved word) is ignored, never
+    trusted, so a stale file can never credit an action to something it should not."""
+    try:
+        raw = (home() / AGENT_NAME_FILE).read_text().strip()
+    except (FileNotFoundError, OSError):
+        return ""
+    return valid_agent_name(raw) or ""
+
+
+def set_saved_agent_name(name: str) -> str:
+    """Save the agent label, after validating it. Raises ``ValueError`` on a bad or reserved name."""
+    clean = valid_agent_name(name)
+    if not clean:
+        raise ValueError(
+            f"{name!r} is not a usable agent name. Use letters, digits, dash, dot or underscore "
+            f"(up to 32), and not a reserved word ({', '.join(sorted(RESERVED_AGENT_NAMES))}).")
+    (home() / AGENT_NAME_FILE).write_text(clean + "\n")
+    return clean
+
+
+def clear_saved_agent_name() -> bool:
+    """Remove the saved agent label. True if one was removed, False if none was saved."""
+    try:
+        (home() / AGENT_NAME_FILE).unlink()
+        return True
+    except FileNotFoundError:
+        return False
 
 
 def agent_source() -> str:
-    """Which agent is driving the CLI, for the journal's ``source``. Any agent that can run commands on
-    this computer can drive the desk, so an explicit OPENTRADINGAGENTS_AGENT always wins. Otherwise we
-    detect the host only from env markers we can confirm: CLAUDECODE=1 means Claude Code. When no
-    marker is present we cannot tell whether a person or an agent typed the command, so the source is
-    ``cli`` (shown as "Command line"), never a named agent. (The legacy journal value "claude" is
-    mapped to "claude-code" only when displaying.)"""
-    explicit = (os.environ.get("OPENTRADINGAGENTS_AGENT") or "").strip()
-    if explicit:
-        # a name that means the dashboard's user or this app itself is never an agent's: only the
-        # user at the dashboard may loosen a switch-off rule, and no agent action may leave the
-        # Agents feed by taking such a name
-        return "cli" if explicit.lower() in NOT_AGENT_SOURCES else explicit
+    """Which agent is driving the CLI, for the journal's ``source``. Any agent that can run commands
+    on this computer can drive the desk, so an explicit OPENTRADINGAGENTS_AGENT always wins. Then a
+    host marker we can confirm (CLAUDECODE=1 means Claude Code). Then the saved name, because an
+    agent often runs each command in a fresh shell and loses an exported variable. When nothing
+    says who is driving, the source is ``cli`` (shown as "Command line"), never a named agent.
+
+    A label from the environment or the saved file is validated the same way a ``--set`` name is, so
+    a reserved word such as "dashboard" can never read as the user's own hand, whichever way it
+    arrives. (The legacy journal value "claude" is mapped to "claude-code" only when displaying.)"""
+    return agent_source_detail()["source"]
+
+
+def agent_source_detail() -> Dict[str, str]:
+    """``agent_source()`` plus where it came from, for ``opentradingagents agent`` to show."""
+    env = valid_agent_name(os.environ.get("OPENTRADINGAGENTS_AGENT"))
+    if env:
+        return {"source": env, "from": "OPENTRADINGAGENTS_AGENT"}
     if (os.environ.get("CLAUDECODE") or "").strip() == "1":
-        return "claude-code"
-    return "cli"
+        return {"source": "claude-code", "from": "CLAUDECODE host marker"}
+    saved = saved_agent_name()
+    if saved:
+        return {"source": saved, "from": f"saved name ({AGENT_NAME_FILE})"}
+    return {"source": "cli", "from": "no agent marker"}
 
 
 def agent_model() -> str:

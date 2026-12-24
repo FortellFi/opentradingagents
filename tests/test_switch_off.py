@@ -297,7 +297,7 @@ def test_switching_back_on_starts_the_count_again(live):
     with pytest.raises(ValueError, match="switched off by its rule"):
         deployments.go_live("s1", "BTCUSDT", "test", approval="ask")
     assert row()["approval"] == "off" and row()["switched_off"]
-    deployments.go_live("s1", "BTCUSDT", "test", approval="ask", source="dashboard")
+    deployments.go_live("s1", "BTCUSDT", "test", approval="ask", tags=deployments.DASHBOARD)
     r = row()
     assert r["approval"] == "ask" and "switched_off" not in r and r["switch_off_last"]["reason"]
     assert live.check_switch_off() == [] and row()["approval"] == "ask"
@@ -448,7 +448,7 @@ def test_promote_cannot_replace_a_rule_with_a_looser_one(live):
         deployments.go_live("s1", "BTCUSDT", "test", approval="auto", switch_off={"max_losing_streak": 9})
     assert row()["switch_off"] == {"max_losing_streak": 3}
     deployments.go_live("s1", "BTCUSDT", "test", approval="auto", switch_off={"max_losing_streak": 9},
-                        source="dashboard")
+                        tags=deployments.DASHBOARD)
     assert row()["switch_off"] == {"max_losing_streak": 9}
 
 
@@ -549,7 +549,7 @@ def test_cli_cannot_go_live_on_another_row_while_one_is_switched_off(live, venue
         deployments.go_live("s1", "BTCUSDT", venue, account, approval="ask")
     assert deployments.load() == before
     # the user, at the dashboard, can
-    deployments.go_live("s1", "BTCUSDT", venue, account, approval="ask", source="dashboard")
+    deployments.go_live("s1", "BTCUSDT", venue, account, approval="ask", tags=deployments.DASHBOARD)
     assert len([d for d in deployments.load() if d["mode"] == "live"]) == 2
 
 
@@ -594,9 +594,9 @@ def test_cli_cannot_delete_a_row_a_rule_covers(live, capsys, how):
 
 def test_the_dashboard_can_still_delete_a_switched_off_row(live):
     _fire(live)
-    deployments.remove_from_entry("s1", "BTCUSDT", "test", source="dashboard")
+    deployments.remove_from_entry("s1", "BTCUSDT", "test", tags=deployments.DASHBOARD)
     assert not any(d["mode"] == "live" for d in deployments.load())
-    deployments.discard("s1", "BTCUSDT", source="dashboard")
+    deployments.discard("s1", "BTCUSDT", tags=deployments.DASHBOARD)
     assert deployments.load() == []
 
 
@@ -613,7 +613,8 @@ def test_rows_without_a_rule_are_removed_as_before(live):
 def test_an_agent_cannot_name_itself_the_dashboard_or_the_rule(monkeypatch, name):
     """The CLI's journal source comes from the environment. A name that means the user at the
     dashboard (who alone may loosen a rule or switch a fired one back on) or the rule itself is
-    recorded as the command line."""
+    never taken: whatever else says who is driving is used instead."""
+    monkeypatch.delenv("CLAUDECODE", raising=False)
     monkeypatch.setenv("OPENTRADINGAGENTS_AGENT", name)
     assert state.agent_source() == "cli"
     assert state.agent_tags()["source"] == "cli"

@@ -45,6 +45,13 @@ MODES = ("paper", "live")
 #: How a live deployment places orders. ``off`` keeps the venue but opens nothing new.
 APPROVALS = ("off", "ask", "auto")
 
+#: Who did it, stamped on every deployment journal entry. Each door is reached from the CLI and
+#: from the dashboard, so the caller says which: the CLI passes ``state.agent_tags()`` (the agent,
+#: or "cli"), the dashboard passes ``DASHBOARD``. We never guess it from the environment inside the
+#: dashboard process, which may itself have been started by an agent. A missing ``tags`` stamps no
+#: source, which reads as unknown and is never credited to anyone.
+DASHBOARD: Dict[str, str] = {"source": "dashboard"}
+
 
 def load() -> List[Dict]:
     return state.read_json(FILE, [])
@@ -58,13 +65,18 @@ def _same(a: Dict, b: Dict) -> bool:
     return all(a.get(k) == b.get(k) for k in ("strategy", "symbol", "mode", "venue", "account"))
 
 
-def _refuse_dropping_a_rule(rows: List[Dict], source: str) -> None:
+def _by_user(tags: Optional[Dict]) -> bool:
+    """Whether the user acted, at the dashboard. An action nobody put a name to is never theirs."""
+    from . import switchoff
+    return (tags or {}).get("source") == switchoff.USER_SOURCE
+
+
+def _refuse_dropping_a_rule(rows: List[Dict], tags: Optional[Dict]) -> None:
     """Only the user may delete a live row that a switch-off rule covers (its own, or the
     config default it is counting against) or that its rule switched off: deleting it and
     making it again would come back without the switch-off, without its own rule, and with
-    the count so far wiped. Raises for any other source (the CLI)."""
-    from . import switchoff
-    if source == switchoff.USER_SOURCE:
+    the count so far wiped. Raises for anyone else (the CLI)."""
+    if _by_user(tags):
         return
     for d in rows:
         if d.get("mode") == "live" and (d.get("switched_off") or d.get("switch_off")
@@ -86,7 +98,7 @@ def universe_refusal(strategy: str) -> str:
             f"cannot run that kind of strategy yet. You can backtest it with --symbols.")
 
 
-def send_to_paper(strategy: str, symbol: str) -> Dict:
+def send_to_paper(strategy: str, symbol: str, tags: Optional[Dict] = None) -> Dict:
     """Start forward-testing on live prices with pretend money. Nothing to connect, nothing
     at risk, so this asks the user for nothing.
 
@@ -108,12 +120,12 @@ def send_to_paper(strategy: str, symbol: str) -> Dict:
     entry = {**want, "since": int(time.time())}
     items.append(entry)
     _save(items)
-    state.journal("deployment", event_kind="paper", strategy=strategy, symbol=symbol)
+    state.journal("deployment", event_kind="paper", strategy=strategy, symbol=symbol, **(tags or {}))
     return entry
 
 
 def go_live(strategy: str, symbol: str, venue: str, account: Optional[str] = None,
-            approval: str = "ask", switch_off: Optional[Dict] = None, source: str = "claude") -> Dict:
+            approval: str = "ask", switch_off: Optional[Dict] = None, tags: Optional[Dict] = None) -> Dict:
     """Trade this strategy with real money on one venue, leaving paper running underneath.
 
     Every gate here already guards the trading engine; they are repeated at this door so a
@@ -123,7 +135,7 @@ def go_live(strategy: str, symbol: str, venue: str, account: Optional[str] = Non
     stored on this deployment with its count starting now. Switching back on a deployment
     that its rule turned off starts that count again from now.
 
-    Only the user, at the dashboard (``source`` "dashboard"), may switch back on a deployment
+    Only the user, at the dashboard (``tags`` with source "dashboard"), may switch back on a deployment
     its rule turned off, or replace a rule in force with a looser one. From anywhere else (the
     CLI) a rule here may only be set where there was none or make the one in force stricter,
     and a stricter one keeps the count so far (``switchoff.set_rule`` holds the same line)."""
@@ -152,7 +164,7 @@ def go_live(strategy: str, symbol: str, venue: str, account: Optional[str] = Non
     with _edit_lock:
         items = load()
         found = next((d for d in items if _same(d, want)), None)
-        user = source == switchoff.USER_SOURCE
+        user = _by_user(tags)
         old: Dict = {}
         # Any live row of this strategy and market its rule switched off (this one, or one on
         # another connection or account) keeps the CLI from trading it anywhere.
@@ -188,7 +200,7 @@ def go_live(strategy: str, symbol: str, venue: str, account: Optional[str] = Non
                   venue=venue, account=account, approval=approval,
                   testnet=conns[venue].get("testnet"),
                   **({"switch_off": rule} if rule else {}),
-                  **({"switch_off_rearmed": True} if rearmed else {}))
+                  **({"switch_off_rearmed": True} if rearmed else {}), **(tags or {}))
     return found
 
 
@@ -216,7 +228,8 @@ def _cannot_trail(strategy: str, venue: str, conn: Dict, cfg: Dict) -> Optional[
             f"(exits: {{trailing_stop: null}} in its strategy.md).")
 
 
-def stop_live(strategy: str, symbol: str, venue: Optional[str] = None) -> List[Dict]:
+def stop_live(strategy: str, symbol: str, venue: Optional[str] = None,
+              tags: Optional[Dict] = None) -> List[Dict]:
     """Stop opening real trades. Paper carries on, because that is what makes the next live
     run comparable to this one.
 
@@ -236,24 +249,24 @@ def stop_live(strategy: str, symbol: str, venue: Optional[str] = None) -> List[D
     _save(items)
     for d in off:
         state.journal("deployment", event_kind="stopped", strategy=strategy, symbol=symbol,
-                      venue=d["venue"], account=d.get("account"))
+                      venue=d["venue"], account=d.get("account"), **(tags or {}))
     return off
 
 
-def discard(strategy: str, symbol: Optional[str] = None, source: str = "claude") -> List[Dict]:
+def discard(strategy: str, symbol: Optional[str] = None, tags: Optional[Dict] = None) -> List[Dict]:
     """The only way out. Paper has no stop of its own -- an idea that is not worth running is
     discarded, which says something, where a quietly paused one says nothing. A live row with
-    a switch-off rule, or switched off by one, is only discarded by the user (``source``
-    "dashboard")."""
+    a switch-off rule, or switched off by one, is only discarded by the user (``tags``
+    with source "dashboard")."""
     items = load()
     gone = for_strategy(strategy, symbol)
     if not gone:
         raise ValueError(f"{strategy} is not running"
                          + (f" on {symbol.upper()}" if symbol else ""))
-    _refuse_dropping_a_rule(gone, source)
+    _refuse_dropping_a_rule(gone, tags)
     _save([d for d in items if d not in gone])
     state.journal("deployment", event_kind="discarded", strategy=strategy,
-                  symbol=symbol.upper() if symbol else None, count=len(gone))
+                  symbol=symbol.upper() if symbol else None, count=len(gone), **(tags or {}))
     return gone
 
 
@@ -353,7 +366,8 @@ def watched() -> List[Dict]:
 _edit_lock = threading.RLock()
 
 
-def remove_from_entry(strategy: str, symbol: str, venue: str, source: str = "claude") -> List[Dict]:
+def remove_from_entry(strategy: str, symbol: str, venue: str,
+                      tags: Optional[Dict] = None) -> List[Dict]:
     """Take one connection off a strategy's entry. Refused while that connection holds a
     position on this market -- a listed-but-off connection is what keeps a held position's
     exit reaching the exchange, so it may only be dropped once nothing is open there.
@@ -374,12 +388,12 @@ def remove_from_entry(strategy: str, symbol: str, venue: str, source: str = "cla
                 and d["mode"] == "live" and d["venue"] == venue]
         if not gone:
             raise ValueError(f"{strategy} on {symbol} is not set up to trade on {venue}")
-        _refuse_dropping_a_rule(gone, source)
+        _refuse_dropping_a_rule(gone, tags)
         # A request still waiting on this exact connection is cancelled as the connection goes,
         # so approving it afterwards can never open an orphan position.
         cancelled = trader.expire_pending_for(strategy, symbol, venue,
                                               reason="the connection was removed before you answered")
         _save([d for d in items if d not in gone])
     state.journal("deployment", event_kind="removed", strategy=strategy, symbol=symbol,
-                  venue=venue, cancelled_approvals=cancelled)
+                  venue=venue, cancelled_approvals=cancelled, **(tags or {}))
     return gone
