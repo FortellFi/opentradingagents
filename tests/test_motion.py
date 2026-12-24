@@ -247,7 +247,7 @@ def test_no_motion_when_quiet_or_disabled(tmp_path):
     // session just shows the state. Pre-seed a prior value, then the first afterPaint is quiet.
     __motion.reset(); setSwitch("on"); document.body.setAttribute("data-page","overview");
     paintHero("Account value","$100.00");
-    __motion.M.nums.set("hero|Fortell|Account value", {text: "$90.00", val: 90});   // as if seen before
+    __motion.M.nums.set("hero|Demo|Account value", {text: "$90.00", val: 90});   // as if seen before
     motionAfterPaint(); out.firstLoadChanged = __motion.M.counts.size;   // first paint -> no count
     // identical value, second paint -> unchanged -> still no count
     paintHero("Account value","$100.00"); motionAfterPaint(); out.firstThenSame = __motion.M.counts.size;
