@@ -11,6 +11,9 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 ## [Unreleased]
 
 ### Added
+- `inputs: [funding, open_interest]` in strategy.md: a strategy can read the settled funding rate and
+  open interest beside price, as known at each candle's close, the same in backtest, paper and live.
+  When one is unknown no new position is opened. `list --inputs` shows which sources have them.
 - `backtest --nearby`: a report-only robustness check for your settings. It nudges each numeric
   parameter one at a time by about -20%, -10%, +10% and +20% (an integer setting moves by at
   least one, and two steps that land on the same whole number merge, so each row shows the real

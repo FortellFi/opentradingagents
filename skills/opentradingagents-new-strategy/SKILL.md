@@ -161,6 +161,35 @@ specific candles. `opentradingagents list --sources` shows what is available:
 Leave it out and the user's configured default is used. A strategy on a stock must set it:
 Binance has no AAPL.
 
+### `inputs`: funding and open interest beside price
+
+Optional. A rule about the crowd on a perpetual ("go long only when funding is negative, so the
+crowd is short") can read two more numbers on each candle:
+
+```yaml
+inputs: [funding]          # or [funding, open_interest]
+data: binance              # a source that has them: `opentradingagents list --inputs`
+```
+
+```python
+f = candles[-1]["funding"]          # bps per 8 h, settled rate; None when unknown
+if f is not None and f < 0:
+    return {"action": "long", "stop": candles[-1]["close"] * 0.97, "reason": f"funding {f:.2f} bps"}
+return {"action": "flat", "reason": "crowd not short"}
+```
+
+- `funding` is the last SETTLED rate in basis points per 8 hours, whatever the venue's period;
+  `open_interest` is in coins. Each is the value known at the candle's close, never later.
+- `None` means unknown (before the history starts, or the next value was due
+  and did not come). Handle it. On such a candle a new position is held
+  automatically, in the backtest and live alike; exits and stops still work.
+- What exists: `binance` (funding from listing, open interest the last 29 days only, from the
+  USD-M perpetual while prices are spot), `hyperliquid` and `tradexyz` (funding only). Others
+  have none, and backtest or paper says so. The backtest JSON's `inputs` block shows the
+  coverage; say it to the user when it is short ("open interest covers the last 29 of 250 days").
+- The funding a strategy READS is not the funding it is CHARGED. Charging is still
+  `--funding-bps` on the backtest, a flat rate you choose; reading it changes no cost.
+
 ## 4. signal.py
 
 ```python

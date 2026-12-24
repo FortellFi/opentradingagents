@@ -8,8 +8,8 @@ from pathlib import Path
 from typing import List, Optional
 
 from . import (__version__, backtest, costs as costs_mod, dashboard, data, deployments, exits, floor_odds,
-               library, markets, nearby, newsgate, paper, pauses, pooled, random_entry, review, risk, share, spec, state,
-               trader, universes, variants)
+               inputs as inputs_mod, library, markets, nearby, newsgate, paper, pauses, pooled, random_entry,
+               review, risk, share, spec, state, trader, universes, variants)
 
 
 def _print(obj) -> None:
@@ -43,6 +43,9 @@ def cmd_init(args) -> None:
 
 
 def cmd_list(args) -> None:
+    if getattr(args, "inputs", False):
+        _print(inputs_mod.describe())
+        return
     if getattr(args, "sources", False):
         _print({"sources": data.sources() + ["csv:<path>", "-"],
                 "default": state.load_config()["data"]["source"]})
@@ -83,6 +86,8 @@ def cmd_show(args) -> None:
            "risk": s.risk, "tags": s.tags, "data": s.data, "path": str(s.path),
            "exits": exits.describe(exits.effective(s, state.load_config()), s.timeframe),
            "built_from": s.built_from, "description": s.description}
+    if s.inputs:
+        out["inputs"] = s.inputs
     if s.warnings:
         out["warnings"] = s.warnings
     _print(out)
@@ -110,6 +115,9 @@ def cmd_validate(args) -> None:
             # smoke test: the signal function must run on synthetic candles without error
             candles = [{"ts": i * 3_600_000, "open": 100 + i % 7, "high": 102 + i % 7, "low": 98 + i % 7,
                         "close": 100 + (i * 13) % 9, "volume": 1.0} for i in range(max(s.lookback, 60))]
+            for i, c in enumerate(candles):   # declared inputs: a mix of values and unknowns
+                for k in s.inputs:
+                    c[k] = None if i % 5 == 4 else ((i % 7) - 3) * 0.5 if k == "funding" else 1000.0 + i
             if s.is_universe:
                 # two symbols is the smallest thing that can be ranked against itself
                 s.generate_universe({"AAAUSDT": candles, "BBBUSDT": candles})
@@ -117,6 +125,14 @@ def cmd_validate(args) -> None:
                 continue
             for pos in ("flat", "long", "short"):
                 s.generate(candles, pos)
+                if s.inputs:   # and a last candle with every input unknown
+                    s.generate(candles[:-1] + [{**candles[-1], **{k: None for k in s.inputs}}], pos)
+            if s.inputs:
+                src = s.data or state.load_config()["data"]["source"]
+                try:
+                    inputs_mod.require(s, src)
+                except inputs_mod.InputsError as e:
+                    warns = {"warnings": list(s.warnings) + [str(e)]}
             report.append({"name": n, "ok": True, **warns})
         except Exception as e:  # noqa: BLE001 - report every failure
             ok = False
@@ -273,7 +289,20 @@ def _backtest_pooled(args, s: spec.Strategy, cfg: dict, source: str) -> None:
         raise SystemExit("A pooled run reads one file per market: put {symbol} in the path, "
                          "e.g. csv:data/{symbol}.csv")
     charged = _costs(args, cfg, s)
+    inputs_mod.require(s, source)
     candles, skipped = data.load_many(source, wanted, s.timeframe, args.bars)
+    pooled_inputs = {}
+    if s.inputs:
+        for sym in list(candles):
+            try:
+                candles[sym], pooled_inputs[sym] = inputs_mod.attach(s, source, sym, candles[sym])
+            except inputs_mod.InputsError as e:   # e.g. no perpetual of that name: skipped
+                del candles[sym]
+                skipped.append({"symbol": sym, "error": str(e)[:200]})
+        if len(candles) < 2:
+            raise SystemExit(f"only {len(candles)} market(s) have the inputs {s.name} reads, and a "
+                             f"pooled run needs at least two: "
+                             + "; ".join(f"{x['symbol']}: {x['error']}" for x in skipped))
     trials, trial_variance, trials_source, variance_source = _trial_inputs(args, s, list(candles))
     res = pooled.run_pooled(
         s, candles, params=_params(args.param), fee_bps=charged["fee_bps"],
@@ -284,6 +313,7 @@ def _backtest_pooled(args, s: spec.Strategy, cfg: dict, source: str) -> None:
         universe=ulist["name"] if ulist else None, skipped=skipped)
     res["costs"].update(charged)
     pooled_says = res.pop("says")
+    inputs_mod.into_result(res, inputs_mod.summary(pooled_inputs))
     if ulist:
         res["pooled"]["note"] = ulist.get("note")
         pooled_says.append(f"The {ulist['name']} list is today's members, so this backtest "
@@ -338,7 +368,9 @@ def cmd_backtest(args) -> None:
         # run over a handful of symbols must not read as a run over the whole index.
         res["universe_resolved"] = s.universe.get("kind") != "dynamic"
     else:
+        inputs_mod.require(s, source)
         candles = data.load(source, symbol, s.timeframe, args.bars)
+        candles, used_inputs = inputs_mod.attach(s, source, symbol, candles)
         res = backtest.run(s, candles, params=_params(args.param), fee_bps=charged["fee_bps"],
                            slippage_bps=charged["slippage_bps"], exits=_exits(args, s, cfg),
                            funding_bps=args.funding_bps,
@@ -348,6 +380,7 @@ def cmd_backtest(args) -> None:
                            wf_blocks=0 if args.no_walk_forward else args.wf_blocks,
                            wf_min_gap_bars=args.wf_min_gap)
         res["symbol"] = symbol
+        inputs_mod.into_result(res, used_inputs)
     res["costs"].update(charged)
     random_entry_fn = None
     # Report-only: the random-entry baseline never touches the verdict or the pass rules.
@@ -450,6 +483,7 @@ def _finish_backtest(args, s, res, cfg, source, trials_source, variance_source,
             changed_from_previous=list(args.changed or []),
             # only when --nearby ran, so a run saved without it is byte-for-byte as before
             **({"nearby": res["nearby"]} if res.get("nearby") else {}),
+            **({"inputs": res["inputs"]} if res.get("inputs") else {}),
             **(record_extra or {}),
         )
         res["run"] = run["n"]
@@ -728,7 +762,10 @@ def cmd_signal(args) -> None:
     s = spec.get(args.name)
     if s.is_universe:
         raise SystemExit(deployments.universe_refusal(s.name))
-    candles = _candles(args, s, state.load_config(), s.lookback)
+    cfg = state.load_config()
+    inputs_mod.require(s, _source(args, s, cfg))
+    candles = _candles(args, s, cfg, s.lookback)
+    candles, _ = inputs_mod.attach(s, _source(args, s, cfg), args.symbol, candles)
     sig = s.generate(candles[-s.lookback:], args.position, _params(args.param))
     _print({"strategy": s.name, "symbol": args.symbol.upper(), "bar_ts": candles[-1]["ts"],
             "close": candles[-1]["close"], **sig})
@@ -952,6 +989,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--force", action="store_true")
     sp = add("list", cmd_list, "list strategies")
     sp.add_argument("--sources", action="store_true", help="list candle sources instead")
+    sp.add_argument("--inputs", action="store_true",
+                    help="which sources have funding and open interest, and how far back")
     sp.add_argument("--universes", action="store_true",
                     help="list the named lists of markets for a pooled backtest instead")
     sp = add("show", cmd_show, "show one strategy")

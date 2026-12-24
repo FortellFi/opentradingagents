@@ -7,17 +7,33 @@ HIP-3 lets others list perps on Hyperliquid under their own prefix. A source for
 them is the same code with a ``dex``: ``tradexyz`` is trade.xyz (``xyz:``), with US stocks,
 indices, commodities and FX. Symbols stay plain: ``AAPL`` on ``tradexyz`` is ``xyz:AAPL``,
 and ``BTCUSDT`` on ``hyperliquid`` is ``BTC``.
+
+Funding (an optional input, see ``inputs.py``): ``fundingHistory`` gives each hourly
+settlement, back to the market's listing, at most 500 rows a response. Hyperliquid pays one
+eighth of its 8 h rate every hour, so the hourly ``fundingRate`` times 8 is the rate per 8 h.
+known_at = ``time`` (the settlement, in whole seconds) + 60 s, a margin for the venue
+to list it. There is no open-interest history here: Hyperliquid publishes only the current
+value, so open interest is not offered rather than built up from guesses.
 """
 import json
 import time
 import urllib.error
 import urllib.request
-from typing import List, Optional
+from typing import List, Optional, Tuple
+
+from .. import ratelimit, reqbudget
 
 URL = "https://api.hyperliquid.xyz/info"
 KEEPS = 5000
 INTERVALS = ("1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "8h", "12h", "1d", "3d", "1w")
 _UNIT_MS = {"m": 60_000, "h": 3_600_000, "d": 86_400_000, "w": 604_800_000}
+
+LABEL = "Hyperliquid perpetual"
+HISTORY = {"funding": "hourly, from each market's listing"}
+WHY_NOT = {"open_interest": "Hyperliquid publishes only the current value, no history"}
+PUBLISH_MARGIN_MS = 60_000
+FUNDING_PAGE = 500
+_funding_bucket = reqbudget.TokenBucket(2.0, 4.0)
 
 #: source name -> HIP-3 dex prefix ("" is Hyperliquid's own perps)
 DEXES = {"hyperliquid": "", "tradexyz": "xyz"}
@@ -87,3 +103,43 @@ def forming(symbol: str, timeframe: str, dex: str = "") -> Optional[dict]:
         return None
     last = rows[-1]
     return last if last["ts"] + _ms(timeframe) > now else None
+
+
+def funding_rows(rows: list) -> List[Tuple[int, float]]:
+    """Hyperliquid funding rows -> [(known_at, bps per 8 h)]. Split out so tests can feed it."""
+    return sorted((int(r["time"]) // 1000 * 1000 + PUBLISH_MARGIN_MS, float(r["fundingRate"]) * 8 * 10_000)
+                  for r in rows)
+
+
+def funding(symbol: str, start_ms: int, end_ms: int, timeout: float = 20.0,
+            dex: str = "") -> List[Tuple[int, float]]:
+    """Settled hourly funding of one perp, paged forward from ``start_ms``."""
+    c, raw, cursor = coin(symbol, dex), [], start_ms - 3_600_000
+    while cursor <= end_ms:
+        until = ratelimit.blocked_until("hyperliquid")
+        if until:
+            raise ValueError(f"Hyperliquid has rate-limited us until {ratelimit.until_text(until)}")
+        _funding_bucket.acquire()
+        body = {"type": "fundingHistory", "coin": c, "startTime": cursor, "endTime": end_ms}
+        req = urllib.request.Request(URL, data=json.dumps(body).encode(), method="POST",
+                                     headers={"Content-Type": "application/json",
+                                              "User-Agent": "opentradingagents/0.1"})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                page = json.loads(r.read() or b"[]")
+        except urllib.error.HTTPError as e:
+            if e.code == 429:
+                ratelimit.record("hyperliquid", ratelimit.retry_after_seconds(None, e.headers) or 60)
+            raise ValueError(f"Hyperliquid funding failed ({e.code})") from e
+        except (urllib.error.URLError, OSError, json.JSONDecodeError) as e:
+            raise ValueError(f"Hyperliquid funding failed: {e}") from e
+        if not isinstance(page, list):
+            raise ValueError(f"Hyperliquid has no funding for {c}: {str(page)[:200]}")
+        raw.extend(page)
+        if len(page) < FUNDING_PAGE:
+            break
+        nxt = int(page[-1]["time"]) + 1
+        if nxt <= cursor:
+            break
+        cursor = nxt
+    return funding_rows(raw)

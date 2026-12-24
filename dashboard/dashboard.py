@@ -27,6 +27,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+from . import inputs as inputs_mod
 from . import (backtest, costs, data, deployments, desk_stats, effective_bets as effbets, exits,
                floor_odds, library, live_accounts, newsgate, paper, review, risk, signals, spec, state,
                strategy_page, trader, variants)
@@ -445,7 +446,15 @@ def _entry_for(strategy: str, symbol: str) -> Optional[Dict]:
 
 def evaluate(s: spec.Strategy, symbol: str, candles: List[dict], cfg: Dict, log: bool = True,
              source: Optional[str] = None) -> Tuple[Dict, Optional[Dict]]:
-    """Backtest + current signal for one strategy x market. Returns (item, new_signal_or_None)."""
+    """Backtest + current signal for one strategy x market. Returns (item, new_signal_or_None).
+
+    A strategy with ``inputs:`` gets them here, through the same ``inputs.attach`` the
+    backtest uses, in its live form: it never raises for a slow or failed read, and a value it
+    cannot read turns ``None``, so the strategy holds rather than opening on it."""
+    used_inputs = None
+    if s.inputs:
+        src = source or strategy_source(s, cfg, _entry_for(s.name, symbol))
+        candles, used_inputs = inputs_mod.attach(s, src, symbol, candles, live=True)
     charged = costs.charge(cfg, s.name, symbol)   # the same costs a backtest and paper charge
     bt = backtest.run(s, candles, fee_bps=charged["fee_bps"], slippage_bps=charged["slippage_bps"],
                       exits=exits.effective(s, cfg))
@@ -483,6 +492,11 @@ def evaluate(s: spec.Strategy, symbol: str, candles: List[dict], cfg: Dict, log:
         "trades": [t for t in trades if t["exit_reason"] != "end"][-100:][::-1],
         "bars": bt["bars"], "from_ts": bt["from_ts"], "to_ts": bt["to_ts"],
     }
+    if used_inputs:
+        item["inputs"] = {n: {"value": last.get(n), "known_pct": round(100 - used_inputs[n]["missing_pct"], 1),
+                              **({"read_error": used_inputs[n]["read_error"]}
+                                 if used_inputs[n].get("read_error") else {})}
+                          for n in used_inputs["used"]}
     if open_trade:
         item["open_trade"] = {"side": open_trade["side"], "entry": open_trade["entry"],
                               "entry_ts": open_trade["entry_ts"], "unrealized_pct": None}
