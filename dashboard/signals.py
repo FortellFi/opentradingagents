@@ -38,3 +38,17 @@ def make(strategy: str, version: str, symbol: str, timeframe_ms: int, timeframe:
 
 def side(signal: Dict) -> Optional[str]:
     return {"enter_long": "long", "enter_short": "short"}.get(signal["action"])
+
+
+def candle_close(signal: Dict) -> Optional[float]:
+    """Wall-clock time (seconds) the signal's candle closed, derived from the signal alone.
+
+    ``bar_ts`` is the candle's open and ``expires_at`` the close of the candle after it
+    (``bar_ts + 2 * timeframe_ms``), so the close of the signal candle is exactly halfway
+    between them. Returns ``None`` if either mark is missing or not a number. Used only to
+    measure how long a live order took from that close; it never drives a trade."""
+    try:
+        bar_ts, expires_at = float(signal["bar_ts"]), float(signal["expires_at"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    return (bar_ts / 1000.0 + expires_at) / 2.0

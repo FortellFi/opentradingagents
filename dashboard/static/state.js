@@ -78,8 +78,9 @@ export function hideTip(force){
   TIP.el.removeAttribute("aria-describedby"); TIP.el.setAttribute("aria-expanded", "false");
   TIP.el = null; TIP.pinned = false; $("#tipbox").hidden = true;
 }
-// .jar carries data-tip too; matching only .itip left every one of those tips unreachable
-export const tipOf = e => e.target && e.target.closest ? e.target.closest(".itip,.jar,.tipterm,.vc-nl") : null;
+// .jar carries data-tip too; matching only .itip left every one of those tips unreachable.
+// .jdelay (the signal-to-order line under a trade) carries the delay breakdown the same way.
+export const tipOf = e => e.target && e.target.closest ? e.target.closest(".itip,.jar,.tipterm,.vc-nl,.jdelay") : null;
 // hover/focus only reveal the tooltip on devices that actually hover with a fine pointer; on touch it
 // shows only on a deliberate tap (the click handler below pins it) and dismisses when you tap away
 const CAN_HOVER = window.matchMedia("(hover:hover) and (pointer:fine)").matches;

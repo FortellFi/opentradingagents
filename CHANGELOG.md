@@ -11,6 +11,22 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 ## [Unreleased]
 
 ### Added
+- `order-delay`: a read-only report of how long each live trade took from the signal to the
+  order, and what that delay cost, measured from the signal's own price. A backtest fills at the candle close; live, time passes first.
+  The live engine now writes timing marks on each live entry and signal exit (candle close, when
+  the decision was made, an approval asked and answered when one was used, the order sent and the
+  venue's answer), reduced to three plain buckets: "your computer" (the candle arriving and the
+  decision, plus preparing and sending the order), "waiting for you" (a person answering an
+  approval, never folded into the machine's time) and "the exchange" (the order's round trip).
+  Beside them it shows how far price moved from the signal price to the fill, in percent and for
+  or against you. It reports the middle value and the slowest per strategy and market and for all,
+  and says plainly when there are too few trades to judge. Durations inside one process use a
+  monotonic clock; only the candle close is wall time, and a clock that moved back reads
+  "unknown", never a negative duration. Retries after a no-fill keep the filled order's time and
+  the number of tries. Recording a time can never slow or stop an order. The dashboard shows one
+  line in a trade's details and a small summary where a strategy's live results are shown; paper
+  has no order, so nothing is shown there. Old journal rows without the marks keep working and are
+  simply not counted. New module `dashboard/leadtime.py`; no venue is named in the core.
 - `backtest --nearby`: a report-only robustness check for your settings. It nudges each numeric
   parameter one at a time by about -20%, -10%, +10% and +20% (an integer setting moves by at
   least one, and two steps that land on the same whole number merge, so each row shows the real

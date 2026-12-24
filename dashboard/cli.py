@@ -8,8 +8,8 @@ from pathlib import Path
 from typing import List, Optional
 
 from . import (__version__, backtest, costs as costs_mod, dashboard, data, deployments, exits, floor_odds,
-               library, markets, nearby, newsgate, paper, pauses, pooled, random_entry, review, risk, share, spec, state,
-               trader, universes, variants)
+               leadtime, library, markets, nearby, newsgate, paper, pauses, pooled, random_entry, review, risk,
+               share, spec, state, trader, universes, variants)
 
 
 def _print(obj) -> None:
@@ -815,6 +815,26 @@ def cmd_trading(args) -> None:
     _print({**summ, "floors": t.floors(), "effective_bets": bets})
 
 
+def cmd_order_delay(args) -> None:
+    """Read-only: how long each live trade took from the signal to the order, split into your
+    computer, waiting for you and the exchange, with how far price moved to the fill. It reads
+    the trade journal only; it places nothing, changes no limit and touches no venue."""
+    rows = trader._journal_rows()[0]
+    out = leadtime.summary(rows, strategy=args.strategy, symbol=args.symbol)
+    if out["overall"]["trades"] == 0:
+        has_any = any(r.get("event") in ("opened", "closed") for r in rows)
+        if args.strategy or args.symbol:
+            out["next"] = ("No live trades with timing match that filter yet. Drop the filter to see "
+                           "every market, or trade this one live (auto or ask) and it fills in.")
+        elif has_any:
+            out["next"] = ("Trades on record predate this measurement. New live entries and signal "
+                           "exits (auto or ask) will be timed from now on.")
+        else:
+            out["next"] = ("No live trades yet. Connect a venue and switch a strategy to ask or auto "
+                           "in the dashboard, and each live trade will be timed.")
+    _print(out)
+
+
 def cmd_risk(args) -> None:
     """How likely each account is to reach its loss floor, given the room left and how the
     deployed strategies actually trade. Report-only: it changes no limit and names no single
@@ -1141,6 +1161,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("symbol")
     sp.add_argument("--connection", help="ask this exchange; without it, only the symbol is parsed")
     add("trading", cmd_trading, "trading status: connections (no keys), positions, approvals, journal")
+    sp = add("order-delay", cmd_order_delay, "read-only: how long live trades took from signal to order, "
+                                             "and what the delay cost")
+    sp.add_argument("strategy", nargs="?", help="only this strategy (default: all)")
+    sp.add_argument("--symbol", help="only this market, e.g. BTCUSDT")
     sp = add("risk", cmd_risk, "odds of reaching each account's loss floor, at the current risk and smaller (report-only)")
     sp.add_argument("--trades", type=int, default=floor_odds.N_TRADES,
                     help=f"how many trades ahead to simulate (default {floor_odds.N_TRADES})")
