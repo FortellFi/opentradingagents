@@ -200,10 +200,11 @@ def test_threads_appending_between_calls_nothing_missed_or_repeated(home):
     th.start()
     got = []
     for _ in range(100000):
+        done = not th.is_alive()   # asked before the look: what is written after it needs one more look
         r = run(home, ["opened"], since=cur, max_events=4)
         got += [e["symbol"] for e in r["events"]]
         cur = r["cursor"]
-        if not th.is_alive() and not r["events"] and not r["more"]:
+        if done and not r["events"] and not r["more"]:
             break
     th.join()
     assert got == [f"Z{i:03d}" for i in range(total)]
