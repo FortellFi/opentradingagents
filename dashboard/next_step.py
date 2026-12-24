@@ -11,6 +11,11 @@ onboarding), the strategies and their runs (``stages``), what is deployed (``sum
 connections and the open positions. It never calls a venue: the optional post-Live journey of
 an account (see ``adapters.BaseAdapter.journey``) is read from what the last account read saved
 and passed in as ``journeys``, never fetched here.
+
+**The step never goes backward.** It is the furthest step really reached, and reaching a later
+step makes the earlier ones done. A user who trades live but never set a goal is on Live, not
+Setup; a user on paper or live whose latest backtest failed is on Paper or Live, not Backtest.
+A missing goal, once past Setup, is a quiet ``hint``, never the step.
 """
 from typing import Any, Dict, List, Optional
 
@@ -56,11 +61,21 @@ def _cmd_paper(s: Optional[Dict]) -> Optional[str]:
     return f"{base} --symbol {sym}" if sym else base
 
 
+def _progress(p: Dict) -> float:
+    """How far a paper track is toward ready, 0 to about 1, for picking the nearest one."""
+    def frac(have, need):
+        need = need or 0
+        return 1.0 if need <= 0 else min(1.0, (have or 0) / need)
+    return (frac(p.get("trades"), p.get("trades_need")) + frac(p.get("days"), p.get("days_need"))) / 2
+
+
 def compute(onboarding: Dict[str, Any], stages: List[Dict],
             summary: Optional[List[Dict]] = None,
             connections: Optional[Dict[str, Any]] = None,
             positions: Optional[List[Dict]] = None,
-            journeys: Optional[List[Dict]] = None) -> Dict[str, Any]:
+            journeys: Optional[List[Dict]] = None,
+            paper: Optional[List[Dict]] = None,
+            attention: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Where the user is on the one path, what is done, the next action, and who must do it.
 
     Read-only and side-effect free. The return shape is small and plain so the CLI can print it
@@ -69,15 +84,23 @@ def compute(onboarding: Dict[str, Any], stages: List[Dict],
         {"goal": str, "goal_kind": str|None,
          "step": one of PATH, "actor": "you"|"agent",
          "says": a plain sentence,
+         "hint": a quiet nudge (for example a missing goal once past Setup), or None,
          "command": the exact next CLI command, or None (a page/chat step),
          "page": where in the dashboard this happens,
          "cta": {"label", "view"} or None,   # only when the user must act
          "steps": [{"id","label","state": done|now|next|blocked}],
          "journeys": [...]}                   # the post-Live steps of any account, if any
+
+    ``paper`` are the readiness rows for strategies on paper (from ``paper.readiness``):
+    ``{"strategy","symbol","ready","trades","trades_need","days","days_need"}``. ``attention``
+    are the live signals that need the user: ``{"approvals": int, "floored": [names], "killed":
+    bool}``. Both are worked out by the caller so this stays pure and never reads a venue.
     """
     stages = stages or []
     positions = positions or []
     connections = connections or {}
+    paper = paper or []
+    attention = attention or {}
     goal = onboarding.get("goal") or ""
     goal_kind = onboarding.get("goal_kind")
 
@@ -89,12 +112,17 @@ def compute(onboarding: Dict[str, Any], stages: List[Dict],
     any_pass = any(_passed(s) for s in stages)
     any_paper = any(s.get("stage") in ("paper", "live") for s in stages)
     any_live = any(s.get("stage") == "live" for s in stages)
-    satisfied = {"setup": setup_done, "describe": any_built, "backtest": any_pass,
-                 "paper": any_paper, "live": any_live}
 
-    # The current step is the first that is not satisfied; if all are, the path is complete and
-    # the current step is Live (the steady state).
-    step = next((k for k in PATH if not satisfied[k]), "live")
+    # The step is the furthest one really reached, so it never goes backward: Live and Paper win
+    # over any earlier gap (a failed latest backtest, a missing goal). Below them the order is the
+    # first thing not yet done.
+    if any_live:
+        step = "live"
+    elif any_paper:
+        step = "paper"
+    else:
+        satisfied = {"setup": setup_done, "describe": any_built, "backtest": any_pass, "paper": False}
+        step = next((k for k in ("setup", "describe", "backtest", "paper") if not satisfied[k]), "paper")
 
     actor, command, page, cta = "agent", None, "desk", None
 
@@ -123,25 +151,43 @@ def compute(onboarding: Dict[str, Any], stages: List[Dict],
         else:
             says = "Your agent backtests the idea against years of past data, with costs on."
     elif step == "paper":
-        pick = _pick(stages, lambda s: _passed(s) and s.get("stage") not in ("paper", "live")) or _pick(stages, _passed)
-        command = _cmd_paper(pick)
-        says = "A strategy passed. Your agent runs it on paper on today's prices, no money at risk."
-    else:  # live
-        if not any_live:
-            # On paper, not yet live. For learn and test that is the finish line; for trade it is
-            # the user's move (connect an account, then take a proven strategy live).
-            if goal_kind == "trade":
-                actor = "you"
-                if not connections:
-                    page = "connections"
-                    cta = {"label": "Connect an account", "view": "connections"}
-                    says = ("When a paper strategy has proved itself, connect an account to trade "
-                            "it. You do that yourself, with your own login.")
+        if not any_paper:
+            # Passed the backtest, not yet on paper: the agent's move is to run it on paper.
+            pick = _pick(stages, lambda s: _passed(s) and s.get("stage") not in ("paper", "live")) or _pick(stages, _passed)
+            command = _cmd_paper(pick)
+            says = "A strategy passed. Your agent runs it on paper on today's prices, no money at risk."
+        else:
+            ready = [p for p in paper if p.get("ready")]
+            if ready:
+                nm = ready[0].get("strategy") or "A strategy"
+                if goal_kind == "trade":
+                    actor, page = "you", "desk"
+                    cta = {"label": "Take it live", "view": "desk"}
+                    says = f"{nm} is ready for real money. Take it live when you choose. You confirm first."
                 else:
-                    says = ("When a paper strategy has proved itself, tell your agent to take it "
-                            "live. You confirm before anything trades.")
+                    says = f"{nm} is ready. For your goal, paper is the finish line, so watch how it does."
+            elif paper:
+                p = max(paper, key=_progress)
+                nm = p.get("strategy") or "It"
+                says = (f"{nm}: {int(p.get('trades') or 0)} of {p.get('trades_need') or 0} trades, "
+                        f"{int(p.get('days') or 0)} of {p.get('days_need') or 0} days on paper.")
             else:
-                says = "It is running on paper. For your goal that is the finish line -- watch how it does."
+                says = "Running on paper on today's prices, with no money at risk."
+    else:  # live
+        if attention.get("killed"):
+            actor, page = "you", "trading"
+            cta = {"label": "Review the kill switch", "view": "trading"}
+            says = "Trading is stopped by the kill switch. Turn it back on when you are ready."
+        elif attention.get("floored"):
+            actor, page = "you", "connections"
+            nm = attention["floored"][0]
+            cta = {"label": "Review your limits", "view": "connections"}
+            says = f"{nm} is at its loss floor, so new trades there are paused. Check it before it goes on."
+        elif attention.get("approvals"):
+            actor, page = "you", "trading"
+            n = int(attention["approvals"])
+            cta = {"label": "Review approvals", "view": "trading"}
+            says = f"{n} trade{'' if n == 1 else 's'} waiting for your approval."
         else:
             page = "positions" if positions else "desk"
             if positions:
@@ -149,6 +195,9 @@ def compute(onboarding: Dict[str, Any], stages: List[Dict],
                 says = f"Live. {n} position{'' if n == 1 else 's'} open, with your limits enforced in code."
             else:
                 says = "Live and watching for the next signal. Paper keeps running underneath as a control."
+
+    # A missing goal is part of Setup; once past it the goal is a quiet hint, never the step.
+    hint = "Say what you are aiming for." if step != "setup" and not goal_kind else None
 
     # Per-step state for the dots: done before the current step, now on it, next for the one
     # after, future beyond that.
@@ -159,5 +208,5 @@ def compute(onboarding: Dict[str, Any], stages: List[Dict],
         steps.append({"id": k, "label": _LABELS[k], "state": st})
 
     return {"goal": goal, "goal_kind": goal_kind, "step": step, "actor": actor,
-            "says": says, "command": command, "page": page, "cta": cta,
+            "says": says, "hint": hint, "command": command, "page": page, "cta": cta,
             "trading": any_live, "steps": steps, "journeys": journeys or []}

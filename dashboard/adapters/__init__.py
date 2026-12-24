@@ -292,13 +292,14 @@ class BaseAdapter:
 
     def journey(self) -> Optional[List[Dict]]:
         """OPTIONAL. The extra steps THIS account has after Live, when it has a journey of its
-        own beyond trading -- a prop evaluation that must be passed and then claimed, say. The
-        core knows nothing about any of it: it just draws, under this venue's name and after the
-        Live step, whatever the adapter returns.
+        own beyond trading. The core knows nothing about any of it: it just draws, under this
+        venue's name and after the Live step, whatever the adapter returns. What the steps are is
+        entirely the venue's business, so OTA's own code names none of them.
 
-        Return ``None`` (the default) when there is no such journey, or a short list of steps::
+        Return ``None`` (the default) when there is no such journey, or a short list of steps.
+        A made-up example, an account that unlocks a reward once it reaches a target::
 
-            [{"id": "pass", "name": "Pass the evaluation", "state": "now",
+            [{"id": "target", "name": "Reach the target", "state": "now",
               "says": "one plain line about where this account stands"}]
 
         ``state`` is one of ``JOURNEY_STATES`` (done, now, next, blocked). It is read in the same

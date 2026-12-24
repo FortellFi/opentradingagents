@@ -669,8 +669,32 @@ class Live:
                         for name, e in acct.items() if e.get("journey")]
             conns = self.trader.connections()
             positions = list(self.trader.positions().values())
-            nxt = next_step.compute(state.onboarding(), deployments.stages(), summ,
-                                    conns, positions, journeys)
+            stgs = deployments.stages()
+            # Paper readiness feeds the Paper step (days, trades). Worked out here, never in the
+            # pure derivation, and only for strategies on paper and not yet live, so it is a small
+            # set and reads the shared candle cache the live loop already warms.
+            paper_rows = None
+            on_paper = [r for r in summ if r.get("stage") == "paper"]
+            if on_paper:
+                from . import paper as _paper
+                paper_rows = []
+                for t in _paper.tracks(self.cfg):
+                    r = t.get("readiness")
+                    if r:
+                        paper_rows.append({"strategy": t["strategy"], "symbol": t["symbol"],
+                                           "ready": r.get("ready"), "trades": r.get("trades"),
+                                           "trades_need": r.get("trades_need"),
+                                           "days": r.get("days"), "days_need": r.get("days_need")})
+            # Live attention: what needs the user before anything is quiet. All from the last
+            # cached reads, never a fresh venue call.
+            attention = None
+            if any(r.get("stage") == "live" for r in summ):
+                floored = [name for name, e in acct.items()
+                           if isinstance((e or {}).get("loss_room"), (int, float)) and e["loss_room"] <= 0]
+                attention = {"approvals": len(self.trader.approvals(pending_only=True)),
+                             "floored": floored, "killed": bool(self.trader.kill_on())}
+            nxt = next_step.compute(state.onboarding(), stgs, summ,
+                                    conns, positions, journeys, paper_rows, attention)
             # Any goal chips the connected venues' catalog entries carry (dormant until a venue
             # populates them). Shown in the goal box when that exchange is connected.
             from . import adapters as _adapters

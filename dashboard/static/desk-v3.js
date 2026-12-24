@@ -1239,31 +1239,40 @@ function describeWays(){
       ${sayRow(goalSentence("idea", kind, goal))}</div>
   </div>`;
 }
-// The slim goal line at the top of the Overview: the goal, the one path as small named dots,
-// and the next action with one button only when the user must act. Once something trades live
-// it collapses to a single quiet line. Reads the server's "what is next", so it agrees with the
-// Desk and the CLI. Returns "" only when the snapshot has no next hint at all.
-function overviewGoalLine(){
+// The goal card on the Overview, a narrow card directly under Limits (same width and card style):
+// the goal (two lines, the rest on hover), the one path as a compact row of named dots, then
+// "Next" with one short line and one button only when the user must act or to copy the sentence to
+// say. Once something trades live the path row gives way to a "Live" line and fewer lines. Any
+// extra steps an account has after Live are listed under the path, with the account's name. Reads
+// the server's "what is next", so it agrees with the Desk and the CLI.
+function overviewGoalCard(){
   const n = deskNext();
   if (!n) return "";
-  const goal = n.goal || "", kind = n.goal_kind;
-  const changeLink = `<a class="ov-goalchg" data-view="profile" role="button" tabindex="0">${goal || kind ? "Change" : "Set a goal"}</a>`;
-  if (n.trading)
-    return `<div class="ov-goal quiet"><span class="ov-goallab">Goal</span>
-      <span class="ov-goaltx">${esc(goal || GOAL_KIND_WORD[kind] || "Your goal")}</span>
-      <span class="ov-live">${esc(n.says)}</span>${changeLink}</div>`;
-  const dots = (n.steps || []).map(s => `<span class="ov-dot st-${esc(s.state)}"><i></i>${esc(s.label)}</span>`).join(`<span class="ov-dotsep"></span>`);
+  const goal = n.goal || "", kind = n.goal_kind, hasGoal = !!(goal || kind);
+  const chg = `<a class="ov-goalchg" data-view="profile" role="button" tabindex="0">${hasGoal ? "Change" : "Add goal"}</a>`;
+  const head = `<div class="dh">Goal${chg}</div>`;
+  if (!hasGoal)
+    return `<div class="dcard ovgoal">${head}<div class="ovg-empty">Say what you are aiming for.</div></div>`;
+  const shown = goal || GOAL_KIND_WORD[kind] || "";
+  const goalTx = `<div class="ovg-tx" title="${esc(shown)}">${esc(shown)}</div>`;
+  // the five steps: a compact row while working; on Live they are all done, so a plain "Live" line
+  // takes their place.
+  const dots = (n.steps || []).map(s => `<span class="ov-dot st-${esc(s.state)}"><i></i><span class="ov-dotnm">${esc(s.label)}</span></span>`).join(`<span class="ov-dotsep"></span>`);
+  const pathRow = n.trading ? `<div class="ovg-live">Live</div>` : `<div class="ov-path">${dots}</div>`;
+  // one button, only when the user must act on something that is not already alarmed at the top of
+  // the page. A waiting approval or a reached floor already has its own banner there, so on Live it
+  // is only named as Next, never a second button.
   let btn = "";
-  if (n.actor === "you"){
+  if (n.actor === "you" && n.step !== "live"){
     if (n.cta) btn = `<a class="dbtn primary ov-cta" data-view="${esc(n.cta.view)}" role="button">${esc(n.cta.label)}</a>`;
     else if (n.step === "setup") btn = `<a class="dbtn primary ov-cta" data-view="profile" role="button">Finish setup</a>`;
+  } else if (n.step === "describe"){
+    const s = goalSentence("find", kind, goal);
+    btn = `<button class="dbtn ov-cta" data-copy="${esc(s)}" title="Copy the sentence to say to your agent">Copy what to say</button>`;
   }
-  return `<div class="ov-goal">
-    <div class="ov-goaltop"><span class="ov-goallab">Goal</span>
-      <span class="ov-goaltx">${esc(goal || GOAL_KIND_WORD[kind] || "Not set yet")}</span>${changeLink}</div>
-    <div class="ov-path">${dots}</div>
-    <div class="ov-next"><span class="ov-nextlab ${n.actor === "you" ? "you" : "agent"}">${n.actor === "you" ? "Your move" : "Next"}</span>
-      <span class="ov-nexttx">${esc(n.says)}</span>${btn}</div></div>`;
+  const nextLine = `<div class="ov-next"><span class="ov-nextlab ${n.actor === "you" ? "you" : "agent"}">${n.actor === "you" ? "Your move" : "Next"}</span>
+      <span class="ov-nexttx">${esc(n.says)}</span>${btn}</div>`;
+  return `<div class="dcard ovgoal">${head}${goalTx}${pathRow}${nextLine}${journeysSection()}</div>`;
 }
 function connDisplay(name){ const c = conns().find(x => x.name === name); return c ? (accountLabel(c) || name) : name; }
 // The extra steps an account has after Live, drawn only from what the venue returned (saved in
@@ -1287,15 +1296,22 @@ function describeStage(){
     ? `<div class="ds-seeds">${seeds.map(seedCard).join("")}</div><p class="ds-seednote">Click one to see what it does and the exact sentence to give your agent.</p>`
     : D.teaser ? `<p class="ds-seednote">The library could not be read. It ships with this repository.</p>`
       : `<p class="ds-seednote">Loading the library…</p>`;
+  const extras = `<div class="ds-cols">
+      <div class="ds-card"><div class="ds-ch">Example prompts<span class="ds-chn">copy one and tweak it</span></div>${DS_PROMPTS.map(promptRow).join("")}</div>
+      <div class="ds-card"><div class="ds-ch">What happens next</div><ol class="ds-steps">${DS_NEXT.map(([t, d], i) => `<li><span class="ds-sn">${i + 1}</span><div class="ds-sb"><b>${esc(t)}</b><span>${esc(d)}</span></div></li>`).join("")}</ol></div>
+    </div>
+    <div class="ds-recent"><div class="ds-ch">Ideas to start from<a class="ds-lib" data-view="library" role="button" tabindex="0">See the whole library</a></div>${seedInner}</div>`;
+  // Once there are strategies, the two ways in stay on top and the rest folds under "More"; on an
+  // empty desk it is all open, because there is nothing else to look at yet.
+  const hasStrats = (D.stages || []).length > 0;
+  const extrasBlock = hasStrats
+    ? `<details class="ds-more"><summary>More: example prompts, what happens next, and ideas to start from</summary>${extras}</details>`
+    : extras;
   return `<div class="ds-wrap">
     ${describeGoalHead()}
     <div class="ds-intro"><h2>From your goal to a first strategy</h2><p>This is where the path starts. Pick one of the two ways in, say it to your agent in the chat, and it takes it from there. No money is involved until you switch it on.</p></div>
     ${describeWays()}
-    <div class="ds-cols">
-      <div class="ds-card"><div class="ds-ch">Example prompts<span class="ds-chn">copy one and tweak it</span></div>${DS_PROMPTS.map(promptRow).join("")}</div>
-      <div class="ds-card"><div class="ds-ch">What happens next</div><ol class="ds-steps">${DS_NEXT.map(([t, d], i) => `<li><span class="ds-sn">${i + 1}</span><div class="ds-sb"><b>${esc(t)}</b><span>${esc(d)}</span></div></li>`).join("")}</ol></div>
-    </div>
-    <div class="ds-recent"><div class="ds-ch">Ideas to start from<a class="ds-lib" data-view="library" role="button" tabindex="0">See the whole library</a></div>${seedInner}</div>
+    ${extrasBlock}
   </div>`;
 }
 function liveCards(pos){
@@ -2725,10 +2741,9 @@ export function renderDeskV3(){
     <div class="d3-bar"><span class="d3-meta" data-livecount="${liveN}">${esc(meta)}</span>
       <div class="d3-topctl">${gvBar()}${heroToggle(!!paperTotals())}</div></div>
     <section class="d3-sub d3-ov"${overview ? "" : " hidden"} aria-label="Overview">
-      ${overviewGoalLine()}
       ${limitBreachAlerts(pos)}
       <div class="d3-toprow">${heroHTML(pos)}${positionsPanel(pos)}</div>
-      <div class="d3-body ov"><div class="d3-right wide">${activityCard(pos)}${claudeCard()}${limitsCard(pos)}</div></div>
+      <div class="d3-body ov"><div class="d3-right wide">${activityCard(pos)}${claudeCard()}<div class="ov-limcol">${limitsCard(pos)}${overviewGoalCard()}</div></div></div>
     </section>
     <section class="d3-sub d3-pl"${overview ? " hidden" : ""} aria-label="Desk">
       <div class="d3-body pl">

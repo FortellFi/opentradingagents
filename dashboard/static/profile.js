@@ -15,6 +15,10 @@ import {askConfirm, conns} from "./trading.js";
    is where somebody comes back to change one thing, and making them click
    through six steps to do that would be the wrong shape.                     */
 export const P = {data: null, loading: false, err: null, msg: ""};
+// An answered question shows as one row; "Change" opens its control in place. OPEN holds the keys
+// the user has opened to change. Unanswered applicable questions are always open.
+const OPEN = new Set();
+const GOAL_WORD = {learn: "See how it works", test: "Test an idea", trade: "Trade an account"};
 
 export async function profLoad(){
   P.loading = true;
@@ -42,13 +46,16 @@ export function goalControl(q, answer){
   const kinds = (q.kinds || []).map(([v, label, note]) => `
     <button class="opt goalkind" data-goalkind="${esc(v)}" aria-pressed="${kind === v}">
       <b>${esc(label)}</b><small>${esc(note)}</small></button>`).join("");
-  const chips = (q.examples || []).map(ex => `
-    <button type="button" class="goalchip" data-goalex="${esc(ex)}" title="Use this as a starting point">${esc(ex)}</button>`).join("");
+  // A short chip (2 to 4 words); a tap drops its full sentence in the box and picks its kind.
+  const chips = (q.examples || []).map(([label, full, k]) => `
+    <button type="button" class="goalchip" data-goalex="${esc(full)}" data-goalexkind="${esc(k || "")}"
+      title="Use this as a starting point">${esc(label)}</button>`).join("");
   // chips a connected venue offers for the goal box (dormant until a venue populates them). The
   // label and example are the venue's own words, escaped as data.
   const vg = (typeof S !== "undefined" && S.data && S.data.next && S.data.next.venue_goals) || [];
   const venueChips = vg.flatMap(v => (v.goals || []).map(g => `
-    <button type="button" class="goalchip venue" data-goalex="${esc(g.example)}" title="From ${esc(v.venue)}">${esc(g.label)}</button>`)).join("");
+    <button type="button" class="goalchip venue" data-goalex="${esc(g.example)}" data-goalexkind="${esc(g.kind || "")}"
+      title="From ${esc(v.venue)}">${esc(g.label)}</button>`)).join("");
   return `<div class="goalbox">
       <textarea class="goaltext" data-goaltext maxlength="${GOAL_MAX}" rows="2"
         placeholder="In your own words, what do you want to do here?"
@@ -122,10 +129,14 @@ export function paintProfile(force){
     // summary() is interpolated into innerHTML, and profile answers can be written from the CLI
     // (profile --set), so every value must be escaped exactly once -- an unknown venue value is
     // attacker-controlled text, not markup.
+    const optLabel = (q, v) => { const o = (q.options || []).find(x => x[0] === v); return esc(o ? o[1] : String(v)); };
+    // The pass rules as their numbers (item 4), not a bare "set".
+    const rulesSummary = r => esc(RULE_ROWS.filter(([k]) => r && r[k] != null)
+      .map(([k, label, pre, , , unit]) => `${label} ${pre} ${r[k]}${unit}`).join(", ")) || "set";
     const summary = (q, answer) => {
       if (q.key === "venues") return Array.isArray(answer) && answer.length
-        ? answer.map(v => { const o = (q.options || []).find(x => x[0] === v); return esc(o ? o[1] : String(v)); }).join(", ") : "none chosen";
-      if (q.key === "rules") return answer && typeof answer === "object" ? "set" : "not set";
+        ? answer.map(v => optLabel(q, v)).join(", ") : "none chosen";
+      if (q.key === "rules") return answer && typeof answer === "object" ? rulesSummary(answer) : "not set";
       return answer == null || answer === "" ? "not set" : `$${esc(String(answer))}`;
     };
     // A question applies (``applies !== false``) when the current goal needs it. For a learn or
@@ -135,17 +146,41 @@ export function paintProfile(force){
     const byKey = {}; d.questions.forEach(q => { byKey[q.key] = q; });
     const tagFor = q => !applies(q) ? `<span class="dnote profwhen">asked when you trade</span>`
       : missing.includes(q.key) ? `<span class="unset">not answered</span>` : "";
+    // Whether a question has an answer at all (independent of whether it currently applies).
+    const answered = (q, a) => q.kind === "goal" ? !!(a && a.kind)
+      : q.kind === "many" ? Array.isArray(a) && a.length > 0
+      : q.kind === "rules" ? !!(a && typeof a === "object")
+      : a != null && a !== "";
+    // One escaped line for a collapsed, answered row.
+    const shownAnswer = (q, a) => q.kind === "goal"
+        ? `${esc(a.text || GOAL_WORD[a.kind] || "")}${a.kind ? ` <span class="goalkindtag">${esc(GOAL_WORD[a.kind] || a.kind)}</span>` : ""}`
+        : q.kind === "one" ? optLabel(q, a)
+        : q.kind === "money" ? `$${esc(String(a))}` : esc(String(a));
+    const why = q => `<button type="button" class="qwhy" title="${esc(q.why)}" aria-label="Why this is asked: ${esc(q.why)}">i</button>`;
     const renderQ = q => {
       const answer = d.answers[q.key];
-      const why = `<button type="button" class="qwhy" title="${esc(q.why)}" aria-label="Why this is asked: ${esc(q.why)}">i</button>`;
-      const head = `<div class="qh"><h3>${esc(q.ask)}</h3>${why}${tagFor(q)}</div>`;
-      // the limits editor lives with a connected account ("Review limits"); until one exists
-      // there is nothing to open there, so the answer stays editable here
+      const has = answered(q, answer);
+      // a question that does not apply yet and has no answer is one quiet row, not a form
+      if (!has && !applies(q))
+        return `<div class="profrow muted"><div class="profrow-l"><span class="profrow-lab">${esc(q.ask)}</span></div>
+          ${tagFor(q)}</div>`;
+      // the limits, pass rules and venues are edited where they take effect, so they keep a single
+      // row with the value and a link out. The limits editor only exists once an account is
+      // connected; until then the amount stays editable here.
       const dest = q.kind === "money" && !conns().length ? null : EDIT_AT[q.key];
-      if (dest) return `<div class="profq">${head}
-        <div class="proflink"><span class="profval">${summary(q, answer)}</span>
-          <a class="dbtn" data-view="${dest.view}" role="button" tabindex="0">${esc(dest.lab)} →</a></div></div>`;
-      return `<div class="profq compact">${head}${profControl(q, answer)}</div>`;
+      if (dest) return `<div class="profrow"><div class="profrow-l"><span class="profrow-lab">${esc(q.ask)}</span>
+          <span class="profrow-ans">${summary(q, answer)}</span></div>
+          <a class="dbtn profrow-chg" data-view="${esc(dest.view)}" role="button" tabindex="0">${esc(dest.lab)} →</a></div>`;
+      // answered and not opened for a change: one row with the answer and "Change"
+      if (has && !OPEN.has(q.key))
+        return `<div class="profrow"><div class="profrow-l"><span class="profrow-lab">${esc(q.ask)}</span>
+            <span class="profrow-ans">${shownAnswer(q, answer)}</span></div>
+            <button type="button" class="dbtn profrow-chg" data-profopen="${esc(q.key)}">Change</button></div>`;
+      // unanswered (or opened to change): the control, open in place
+      const head = `<div class="qh"><h3>${esc(q.ask)}</h3>${why(q)}${tagFor(q)}</div>`;
+      // the goal text is only saved when a kind is chosen, so an open goal gets an explicit Save
+      const save = q.kind === "goal" ? `<button type="button" class="dbtn profgoalsave" data-goalsavebtn style="margin-top:9px">Save goal</button>` : "";
+      return `<div class="profq compact">${head}${profControl(q, answer)}${save}</div>`;
     };
     const group = (title, keys, note) => {
       const qs = keys.map(k => byKey[k]).filter(Boolean);
@@ -182,10 +217,12 @@ export function paintProfile(force){
 }
 
 document.addEventListener("click", e => {
+  const op = e.target.closest("[data-profopen]");
+  if (op){ OPEN.add(op.dataset.profopen); paintProfile(true); return; }   // "Change": open the control in place
   const t = e.target.closest("[data-prof],[data-profmany],[data-profmsg]");
   if (!t) return;
   if (t.dataset.profmsg !== undefined){ P.msg = ""; paintProfile(true); return; }
-  if (t.dataset.prof !== undefined){ profAnswer(t.dataset.prof, t.dataset.val); return; }
+  if (t.dataset.prof !== undefined){ OPEN.delete(t.dataset.prof); profAnswer(t.dataset.prof, t.dataset.val); return; }
   const key = t.dataset.profmany, val = t.dataset.val;
   const now = (P.data && P.data.answers[key]) || [];
   const next = now.includes(val) ? now.filter(x => x !== val) : [...now, val];
@@ -206,10 +243,19 @@ export function readRuleInputs(scope){
 }
 document.addEventListener("click", e => {
   const chip = e.target.closest("[data-goalex]");
-  if (chip){ const ta = chip.closest(".goalbox") && chip.closest(".goalbox").querySelector("[data-goaltext]");
-    if (ta){ ta.value = chip.dataset.goalex; ta.focus(); } return; }
+  if (chip){ const box = chip.closest(".goalbox"), ta = box && box.querySelector("[data-goaltext]");
+    if (ta){ ta.value = chip.dataset.goalex; ta.focus(); }
+    const k = chip.dataset.goalexkind;
+    if (k){ OPEN.delete("goal"); goalSave(box, k); }   // a chip carries its kind: fill the box and pick the kind in one tap
+    return; }
+  const sb = e.target.closest("[data-goalsavebtn]");
+  if (sb){ const box = sb.closest(".profq, .card") && sb.closest(".profq, .card").querySelector(".goalbox");
+    const pressed = box && box.querySelector("[data-goalkind][aria-pressed='true']");
+    const kind = pressed ? pressed.dataset.goalkind : ((P.data && P.data.answers.goal && P.data.answers.goal.kind) || "");
+    if (!kind){ P.msg = "Pick the closest fit to save your goal."; paintProfile(true); return; }
+    OPEN.delete("goal"); goalSave(box, kind); return; }
   const k = e.target.closest("[data-goalkind]");
-  if (k){ goalSave(k.closest(".goalbox"), k.dataset.goalkind); return; }
+  if (k){ OPEN.delete("goal"); goalSave(k.closest(".goalbox"), k.dataset.goalkind); return; }
   const rr = e.target.closest("[data-rulesrecommend]");
   if (rr){ profAnswer("rules", readRuleInputs(rr.closest(".profq") || document)); return; }
 });

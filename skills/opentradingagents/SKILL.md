@@ -77,7 +77,7 @@ $CLI next        # the goal, the step, who acts, and the next command or page
 ```
 
 **Most people do not arrive with a trading idea. They arrive with a purpose** - "grow a
-small account", "pass my Fortell evaluation", "just show me how it works". So the interview
+small account", "pass a funded evaluation", "just show me how it works". So the interview
 starts with the **goal**, not with questions about money:
 
 - The goal is **free words in their own voice, plus a kind**: `learn` (watch how it works,
@@ -159,7 +159,7 @@ A goal is not a strategy, and the user is not expected to hand you one. Turning 
 into something testable is your job:
 
 1. **Read the goal and the profile.** The goal (and its kind) says what they are trying to
-   do; the trader type and experience say how fast and how explained. A Fortell evaluation
+   do; the trader type and experience say how fast and how explained. A funded-evaluation
    goal means a short window and a close drawdown rail, so trade a few times a week, not a
    few times an hour. "Just show me how it works" can be anything slow enough to follow.
 2. **Pick the market, the timeframe and the style yourself**, from the goal - do not ask the

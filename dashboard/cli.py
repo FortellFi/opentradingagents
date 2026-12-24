@@ -635,7 +635,33 @@ def cmd_next(args) -> None:
         positions = list(bare.positions().values())
     except Exception:  # noqa: BLE001
         positions = []
-    _print(next_step.compute(onb, deployments.stages(), deployments.summary(), conns, positions))
+    summ = deployments.summary()
+    # Paper readiness (days, trades) for the Paper step. Guarded: a data source that is slow or
+    # unreachable must never stop `next` from naming the step.
+    paper_rows = None
+    if any(r.get("stage") == "paper" for r in summ):
+        try:
+            from . import paper as _paper
+            cfg = state.load_config()
+            paper_rows = [{"strategy": t["strategy"], "symbol": t["symbol"],
+                           "ready": (t.get("readiness") or {}).get("ready"),
+                           "trades": (t.get("readiness") or {}).get("trades"),
+                           "trades_need": (t.get("readiness") or {}).get("trades_need"),
+                           "days": (t.get("readiness") or {}).get("days"),
+                           "days_need": (t.get("readiness") or {}).get("days_need")}
+                          for t in _paper.tracks(cfg) if t.get("readiness")]
+        except Exception:  # noqa: BLE001
+            paper_rows = None
+    # Live attention from the local record only (no venue call, so no account loss read here).
+    attention = None
+    if any(r.get("stage") == "live" for r in summ):
+        try:
+            attention = {"approvals": len(bare.approvals(pending_only=True)),
+                         "floored": [], "killed": bool(bare.kill_on())}
+        except Exception:  # noqa: BLE001
+            attention = None
+    _print(next_step.compute(onb, deployments.stages(), summ, conns, positions,
+                             None, paper_rows, attention))
 
 
 def cmd_rules(args) -> None:

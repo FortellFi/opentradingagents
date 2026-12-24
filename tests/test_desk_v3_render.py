@@ -1230,24 +1230,24 @@ def test_describe_stage_replaces_the_idea_list(page, d, tmp_path):
     assert "data-libteaser=" in ds                                        # a starter opens its library page
 
 
-def test_the_overview_goal_line_shows_the_goal_path_and_next(page, d, tmp_path):
-    """The slim goal line on the Overview: the goal, the one path as named dots, the next
-    action, and one button only when the user must act. The goal is escaped, not run."""
+def test_the_overview_goal_card_shows_the_goal_path_and_next(page, d, tmp_path):
+    """The goal card on the Overview: the goal, the one path as named dots, the next action, and
+    one button only when the user must act. The goal is escaped, not run."""
     out = render(page, d, tmp_path)
     g = out["ovgoal"]
-    assert 'class="ov-goal"' in g
+    assert "ovgoal" in g                                                         # a narrow card, not a top line
     assert "grow &lt;b&gt;safely&lt;/b&gt;" in g and "<b>safely</b>" not in g   # the goal is data
     assert 'class="ov-dot st-now"' in g and ">Setup<" in g and ">Live<" in g     # the one path as dots
     assert "Finish setting up" in g                                              # the next says
     assert "Finish setup" in g and 'data-view="profile"' in g                    # the user-must-act button
 
 
-def test_the_overview_goal_line_collapses_to_one_quiet_line_once_live(page, d, tmp_path):
+def test_the_overview_goal_card_gives_way_to_a_live_line_once_live(page, d, tmp_path):
     out = render(page, d, tmp_path)
     lv = out["ovlive"]
-    assert 'class="ov-goal quiet"' in lv
+    assert "ovgoal" in lv and 'class="ovg-live"' in lv                           # the card shows a "Live" line
     assert "Live and watching for the next signal" in lv
-    assert 'class="ov-dot' not in lv                                             # no path dots in the quiet line
+    assert 'class="ov-dot' not in lv                                             # the path row is gone once live
     assert "Finish setup" not in lv                                              # no action button once live
 
 

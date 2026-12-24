@@ -513,20 +513,27 @@ def test_the_profile_shows_the_same_six_questions_the_chat_asks(strat_home, tmp_
     from dashboard import state
     html = render_profile(state.onboarding(), tmp_path)
     assert not html.startswith("THREW:"), html
+    # every question's label is shown, whatever its state (open, collapsed or asked-when-you-trade)
     for q in state.ONBOARDING:
         assert q["ask"] in html, q["key"]
-        assert q["why"] in html, q["key"]
+    # the one open question (the goal, still unanswered) explains itself
+    goal = next(q for q in state.ONBOARDING if q["key"] == "goal")
+    assert goal["why"] in html
 
 
 def test_limits_stay_editable_on_the_profile_until_an_account_is_connected(strat_home, tmp_path):
     """The limits editor on Connections belongs to a connected account. With none, a link there
     is a dead end, so the Profile keeps the inputs (saveMoney still confirms a loosening)."""
     from dashboard import state
+    state.answer("goal", {"kind": "trade", "text": "grow it"})      # so the money questions apply
     none = render_profile(state.onboarding(), tmp_path, connections=())
-    for key in ("risk_per_trade_usd", "max_total_loss_usd"):
-        assert f'data-profmoney="{key}"' in none, key
+    # with no account, both amounts are rows whose "Change" reopens the inline editor here; neither
+    # is a dead link to a Connections limits editor that does not exist yet.
+    assert 'data-profopen="max_total_loss_usd"' in none
+    assert 'data-profopen="risk_per_trade_usd"' in none
     assert "Set your limits on Connections" not in none
     one = render_profile(state.onboarding(), tmp_path)
+    # with an account, they link to the one limits editor on Connections instead of editing here
     assert "data-profmoney" not in one
     assert "Set your limits on Connections" in one
 
@@ -542,17 +549,18 @@ def test_an_unanswered_question_is_marked_and_counted(strat_home, tmp_path):
 
 
 def test_an_answer_given_in_the_chat_shows_up_here(strat_home, tmp_path):
-    """The requirement in one test: answered in the chat, visible on the dashboard."""
+    """The requirement in one test: answered in the chat, visible on the dashboard. An answered
+    question is one collapsed row with its answer and a Change control, not an open form."""
     from dashboard import state
     state.answer("experience", "none")
     state.answer("trader_type", "swing")
     html = render_profile(state.onboarding(), tmp_path)
-    assert 'data-prof="experience" data-val="none" aria-pressed="true"' in html
-    assert 'data-val="swing" aria-pressed="true"' in html
+    assert "Never traded" in html and "Swing trader" in html        # the answers, as collapsed rows
+    assert 'data-profopen="experience"' in html                     # "Change" reopens the control
     # the "from your chat" pill was removed: it was a static per-question flag, not real
     # provenance (nothing records where an answer was actually given), so it is gone
     assert "from your chat" not in html
-    assert "2 still unanswered" not in html  # four left, not two
+    assert "2 still unanswered" not in html
 
 
 def test_the_money_questions_link_to_the_connections_limits(strat_home, tmp_path):
@@ -560,6 +568,7 @@ def test_the_money_questions_link_to_the_connections_limits(strat_home, tmp_path
     would be a second editor that can disagree with the one on Connections). The Profile shows the
     current value and links to the Connections limits, where the loosen confirm lives."""
     from dashboard import state
+    state.answer("goal", {"kind": "trade", "text": "grow it"})      # so the money questions apply
     state.answer("max_total_loss_usd", 250)
     html = render_profile(state.onboarding(), tmp_path)
     assert 'data-profmoney="max_total_loss_usd"' not in html        # not edited here any more
@@ -571,6 +580,7 @@ def test_the_pass_rules_link_to_the_desk(strat_home, tmp_path):
     """Review step 4 (Profile): the pass-rules editor was a duplicate of the Desk step 2 editor, so the
     Profile links to the Desk instead of editing them here."""
     from dashboard import state
+    state.answer("goal", {"kind": "trade", "text": "grow it"})      # so the pass rules apply
     html = render_profile(state.onboarding(), tmp_path)
     assert 'data-rule="sharpe_min"' not in html                     # no duplicate editor here
     assert 'data-view="desk"' in html and "Set the pass rules on the Desk" in html
@@ -611,9 +621,10 @@ def test_the_goal_control_escapes_a_planted_goal(strat_home, tmp_path):
     state.write_json("profile.json", {"goal": "<img src=x onerror=alert(1)>", "goal_kind": "learn",
                                        "answered": ["goal"]})
     html = render_profile(state.onboarding(), tmp_path)
-    assert "<img src=x onerror=alert(1)>" not in html               # never raw markup in the textarea
+    # the goal is answered, so it is a collapsed row: the planted text is shown as escaped data
+    assert "<img src=x onerror=alert(1)>" not in html               # never raw markup
     assert "&lt;img src=x onerror=alert(1)&gt;" in html             # shown as escaped text
-    assert 'data-goalkind="learn" aria-pressed="true"' in html      # the chosen kind reads back
+    assert 'class="goalkindtag"' in html and "See how it works" in html   # the kind reads back as a tag
 
 
 def test_the_rules_control_offers_the_recommended_one_tap():

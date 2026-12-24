@@ -55,15 +55,21 @@ export function paintFirstRun(){
     return;
   }
   const step = all[FR.step], qs = atStep(step);
+  // Until a goal kind is picked only the goal applies, so the real number of questions is not known
+  // yet: show "First, your goal" and "Next", not "Question 1 of 1" and "Finish". The count and the
+  // Finish button appear once the kind is chosen and the rest of the questions are known.
+  const goalPending = qs.some(q => q.kind === "goal") && !P.data.goal_kind;
+  const eyebrow = goalPending ? "First, your goal" : `Question ${FR.step + 1} of ${n}`;
+  const nextLabel = (!goalPending && FR.step === n - 1) ? "Finish" : "Next";
   card.innerHTML = `<div class="prog">${all.map((_, i) => `<i class="${i <= FR.step ? "on" : ""}"></i>`).join("")}</div>
     ${qs.map((q, i) => `<div class="q">
-      ${i ? "" : `<div class="eyebrow" style="margin-bottom:8px">Question ${FR.step + 1} of ${n}</div>`}
+      ${i ? "" : `<div class="eyebrow" style="margin-bottom:8px">${esc(eyebrow)}</div>`}
       <h2>${esc(q.ask)}</h2><p class="help">${esc(q.why)}</p>
       ${profControl(q, P.data.answers[q.key])}</div>`).join("")}
     ${FR.msg ? `<p class="dnote" style="padding:0 24px 14px;color:var(--warn)">${esc(FR.msg)}</p>` : ""}
     <div class="onbfoot">${badge(qs)}<div class="right">
       ${FR.step > 0 ? `<button class="dbtn" data-fr="back">Back</button>` : ""}
-      <button class="dbtn primary" data-fr="next">${FR.step === n - 1 ? "Finish" : "Next"}</button>
+      <button class="dbtn primary" data-fr="next">${nextLabel}</button>
     </div></div>`;
 }
 
