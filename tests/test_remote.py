@@ -1911,3 +1911,11 @@ def test_this_computers_page_hears_of_a_sign_in_or_a_changed_right_within_one_pa
     remote.end_all_sessions("dashboard")
     assert [x["open_sessions"] for x in told()] == [0]
     assert told() == []
+
+
+def test_the_code_page_does_not_promise_a_right_the_link_may_not_have():
+    """The link starts read only, so the page may not say that everyone who signs in can stop
+    trading; and a stranger is not told which level is set."""
+    page = remote.login_page().decode()
+    assert "Stop all trading" not in page and "read only" not in page
+    assert "Full control also needs your passphrase" in page

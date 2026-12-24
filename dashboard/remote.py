@@ -1346,8 +1346,8 @@ code{{font:12px ui-monospace,SFMono-Regular,Menlo,monospace}}
  pattern="[0-9 \\-]*" required autofocus aria-describedby="foot">
 <button type="submit">Open the dashboard</button>
 </form>
-<p class="foot" id="foot">Once you are in, this browser stays signed in for 12 hours. A browser that signs in
-can see everything and press Stop all trading; full control also needs your passphrase in that browser.</p>
+<p class="foot" id="foot">Once you are in, this browser stays signed in for 12 hours. What it can do
+depends on how the link is set. Full control also needs your passphrase in that browser.</p>
 <p class="foot">{pass_line}</p>
 </main></body></html>""".encode()
 
