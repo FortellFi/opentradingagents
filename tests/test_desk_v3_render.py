@@ -326,7 +326,8 @@ def test_daily_loss_over_the_cap_still_alerts(page, d, tmp_path):
 
 def test_the_loss_floor_stat_matches_the_room_not_none(page, d, tmp_path):
     """The LOSS FLOOR figure on the account card must not read 'none' when a floor is exactly what
-    produces the room. baseline 100, floor 5.5 -> loss floor $95 (shown with the $3.60 room)."""
+    produces the room. baseline 100, loss limit 5.5 -> loss floor $94.50 (shown with the $3.60 room):
+    a floor with cents keeps its cents and is not rounded to a whole dollar."""
     html = render(page, d, tmp_path)["live"]
     i = html.index('class="d3-eq"')
     eq = html[i:html.index("</section>", i)]
@@ -334,7 +335,7 @@ def test_the_loss_floor_stat_matches_the_room_not_none(page, d, tmp_path):
     import re as _re
     m = _re.search(r'loss floor</span><span class="rk2-v[^"]*">([^<]+)</span>', eq)
     assert m and m.group(1).strip() not in ("none", "n/a"), f"loss floor reads {m and m.group(1)!r}"
-    assert "$95" in m.group(1)                                   # baseline 100 - floor 5.5, rounded
+    assert "$94.50" in m.group(1)                                # baseline 100 - loss 5.5, cents kept
 
 
 def test_option_c_renders_its_core_sections(page, d, tmp_path):
@@ -754,6 +755,115 @@ def test_the_activity_card_is_calm_and_links_out_not_expands(page, d, tmp_path):
     # a full-slots or held skip is a neutral "skipped" event, not the red "refused"
     assert 'class="eglyph skipped"' in html
     assert "slots in use" in html or "held by" in html            # the calm skip reason, not generic
+
+
+def _activity_journal(page, d, journal, tmp_path):
+    """Render the Activity page and the Overview feed over a synthetic journal (demo data only)."""
+    pg = json.loads(json.dumps(page))
+    pg["trading"]["journal"] = journal
+    out = render(pg, d, tmp_path)
+    return out["activity"], out["live"]
+
+
+def test_activity_shows_the_miss_and_exit_warnings(page, d, tmp_path):
+    """The v3 Activity dropped the engine's position-tracking warnings, so a position kept open with
+    its stop still live, one booked closed after going missing, or a missed exit being caught up were
+    invisible. Each now renders as a warning (risk glyph), with short calm text and the side."""
+    journal = [
+        {"at": NOW - 10, "event": "missing_but_protected", "symbol": "AAAUSDT", "side": "long",
+         "connection": "fortell-eval", "message": "The venue's read did not show it, but its stop is live."},
+        {"at": NOW - 20, "event": "closed_after_missing", "symbol": "BBBUSDT", "side": "short",
+         "connection": "fortell-eval", "message": "Booked closed; leftover orders cancelled."},
+        {"at": NOW - 30, "event": "exit_caught_up", "symbol": "CCCUSDT", "side": "long",
+         "connection": "fortell-eval", "message": "The exit was not sent then. Your agent is closing it now."},
+    ]
+    ap, _ = _activity_journal(page, d, journal, tmp_path)
+    assert "not shown, stop live" in ap and "kept open" in ap            # missing_but_protected
+    assert "closed after missing" in ap and "leftover orders cancelled" in ap
+    assert "exit caught up" in ap and "closing it now" in ap
+    # each is a warning (risk glyph), not a close and not a refused order
+    assert ap.count('class="ap-ic risk"') >= 3
+    assert "AAA" in ap and "BBB" in ap and "CCC" in ap
+
+
+def test_activity_shows_an_unknown_event_that_carries_a_message(page, d, tmp_path):
+    """The generic fallback: an event the page does not name but that carries a `message` is shown with
+    that message instead of being dropped, on both the Activity page and the Overview feed, so a future
+    engine event is never invisible. The message is escaped like every other row."""
+    msg = "Venue said <b>halt</b> & retry"
+    journal = [{"at": NOW - 3, "event": "some_future_engine_event", "symbol": "ZZZUSDT", "side": "long",
+                "connection": "fortell-eval", "message": msg}]
+    ap, live = _activity_journal(page, d, journal, tmp_path)
+    for html in (ap, live):
+        assert "Venue said" in html and "retry" in html                  # the message is shown, not dropped
+        assert "&lt;b&gt;halt&lt;/b&gt;" in html and "&amp;" in html      # and escaped, not live markup
+        assert "<b>halt</b>" not in html
+
+
+def test_an_agent_action_with_a_message_is_never_a_warning_on_the_overview(page, d, tmp_path):
+    """The Overview feed leaves agent actions out. One that carries a message must not come back
+    through the fallback as an engine warning."""
+    journal = [{"at": NOW - 3, "event": "some_agent_action", "source": "claude-code",
+                "message": "agent note zzz"}]
+    _, live = _activity_journal(page, d, journal, tmp_path)
+    assert "agent note zzz" not in live
+
+
+def test_a_failed_close_reads_close_failed_not_order_refused(page, d, tmp_path):
+    """A failed CLOSE means the position is STILL OPEN and the close is retried; it must not read as a
+    refused order (which sounds as if nothing opened). It keeps the refused style/colour but says
+    'close failed · trying again', with the side when known."""
+    journal = [{"at": NOW - 5, "event": "failed", "action": "close", "symbol": "SOLUSDT", "side": "long",
+                "connection": "fortell-eval", "attempt": 2, "reason": "venue timeout", "error": "503"}]
+    ap, _ = _activity_journal(page, d, journal, tmp_path)
+    assert "close failed" in ap and "trying again" in ap
+    assert "SOL" in ap
+    # the row is not worded as a refused order
+    i = ap.index("close failed")
+    assert "order refused" not in ap[max(0, i - 80):i + 80]
+
+
+def test_an_agent_action_from_the_cli_shows_on_activity(page, d, tmp_path):
+    """The CLI stamps `source: "claude-code"` (and a bare command line "cli"), not "claude". The
+    Activity feed matched only source === "claude", so an agent's own actions were dropped. They now
+    show through the shared isClaudeAction helper, and the legacy "claude" rows still work."""
+    journal = [
+        {"at": NOW - 4, "event": "limits_set", "source": "claude-code", "changed": {"max_total_loss_usd": 5.5}},
+        {"at": NOW - 6, "event": "kill_switch", "source": "cli", "on": True},
+        {"at": NOW - 8, "event": "trade_settings", "source": "claude", "mode": "auto",
+         "symbol": "ONDOUSDT", "strategy": "coppock-curve-turn"},
+    ]
+    ap, _ = _activity_journal(page, d, journal, tmp_path)
+    assert "Claude limits_set" in ap                                     # claude-code agent action shown
+    assert "Claude kill_switch" in ap                                    # cli agent action shown
+    assert "Switched" in ap or "to auto" in ap                           # legacy "claude" row still works
+
+
+def test_no_user_facing_journal_event_is_dropped_by_activity(page, d, tmp_path):
+    """Collect every event the engine journals with a human `message` from trader.py (those are written
+    for the user to read) and assert none is dropped by the Activity feed: each renders a row that
+    carries its market, through a named branch or the generic message fallback."""
+    import re
+    trader = (STATIC.parent / "trader.py").read_text()
+    events, cur = set(), None
+    for line in trader.splitlines():
+        m = re.search(r'_journal\(\s*"(\w+)"', line)
+        if m:
+            cur = m.group(1)
+        elif line.rstrip().endswith("_journal("):
+            cur = "__NEXT__"
+        elif cur == "__NEXT__":
+            m2 = re.match(r'\s*"(\w+)"', line)
+            if m2:
+                cur = m2.group(1)
+        if "message=" in line and cur and cur != "__NEXT__":
+            events.add(cur)
+    assert events, "expected message-bearing journal events in trader.py"
+    for ev in sorted(events):
+        journal = [{"at": NOW - 5, "event": ev, "symbol": "QQQUSDT", "side": "long",
+                    "connection": "fortell-eval", "message": f"demo message for {ev}"}]
+        ap, _ = _activity_journal(page, d, journal, tmp_path)
+        assert "QQQ" in ap, f"{ev}: a user-facing journal event is dropped by Activity"
 
 
 def test_each_stage_has_a_demoted_sort_and_no_search(page, d, tmp_path):
@@ -1416,6 +1526,16 @@ def test_card_says_passed_earlier_when_the_latest_run_failed(tmp_path):
     assert "Passed earlier" in html                       # the card pill, not a clean Passed
     assert 'rpill yes">Passed<' not in html               # no clean "Passed" pill on the card
     assert "Latest run failed" in html and "20k bars" in html
+
+def test_builds_and_backtests_do_not_bury_the_trades_on_activity(page, d, tmp_path):
+    """They are listed on the Agents page. An agent action that changes trading stays here."""
+    journal = [{"at": NOW - 3, "event": "backtest", "source": "claude-code", "strategy": "s1", "symbol": "AAAUSDT"},
+               {"at": NOW - 4, "event": "built", "source": "claude-code", "strategy": "s1"},
+               {"at": NOW - 5, "event": "limits_set", "source": "claude-code", "changed": {}}]
+    ap, _ = _activity_journal(page, d, journal, tmp_path)
+    assert "backtest" not in ap and "built" not in ap and "AAA" not in ap
+    assert "limits_set" in ap
+
 
 # ── an entry whose fill is unknown (tracked, then confirmed or dropped) ────
 

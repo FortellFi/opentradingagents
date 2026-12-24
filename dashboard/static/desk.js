@@ -217,7 +217,8 @@ export const isClaudeAction = e => !!e && ((!!e.source && e.source !== "dashboar
    cannot ship those cleanly. A deployment event carries no source, so it reads as the default agent. */
 export function agentOf(src){
   const s = String(src || "claude").toLowerCase();
-  if (s === "claude") return {name: "Claude", mark: "C", tone: "accent"};
+  // the CLI writes "claude-code"; legacy rows wrote "claude". Both read as Claude, never a raw name.
+  if (/claude|anthropic/.test(s)) return {name: "Claude", mark: "C", tone: "accent"};
   if (/codex|chatgpt|openai|gpt/.test(s)) return {name: "Codex", mark: "O", tone: "up"};
   if (/grok|xai/.test(s)) return {name: "Grok", mark: "X", tone: "down"};
   if (s === "cli") return {name: "Command line", mark: ">", tone: "mut"};   // no marker: cannot tell who ran it
