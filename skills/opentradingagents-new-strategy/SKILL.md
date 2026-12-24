@@ -184,11 +184,19 @@ def generate(candles, params, position):
 ## 5. Debug it before you report anything
 
 ```
-opentradingagents validate my-strategy                                   # does generate() run at all
+opentradingagents validate my-strategy                                   # code check + does generate() run
 opentradingagents backtest my-strategy --symbol BTCUSDT --trades         # does it do what you meant
 opentradingagents backtest my-strategy --symbol BTCUSDT --venue binance  # at that venue's costs
 opentradingagents backtest my-strategy --symbol BTCUSDT --nearby          # do nearby settings work too
 ```
+
+**Run `validate` right after you write `signal.py`.** It now runs a code check (`checks` in the
+output) that finds the common mistakes: reaching outside the calculation (network, files, keys),
+giving a different answer for the same candles or changing its inputs, an entry with no stop or a
+stop on the wrong side, and crashes on flat or zero-volume candles. Fix every `error` before you go on, and
+tell the user in plain words about any `warning` (it still passes, but it is worth a look). The
+code check catches mistakes; it is not a sandbox and does not make code from a stranger safe, so a
+strategy someone else sent still needs reading.
 
 Costs are on by default and follow the venue the user trades on, not the price source. Name it
 with `--venue` when nothing is connected yet; `--fee-bps` / `--slippage-bps` replace the numbers.

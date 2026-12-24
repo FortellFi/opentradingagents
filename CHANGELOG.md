@@ -11,6 +11,9 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 ## [Unreleased]
 
 ### Added
+- Strategy code check: `validate` now reads and tries each `signal.py` for common mistakes: reaching the network, files or
+  keys, a different answer for the same candles, an entry with no stop or a stop on the wrong side, a crash on flat prices.
+  Code seen to reach outside is reported and not run. It catches mistakes; it is not a sandbox, so read a stranger's code.
 - `backtest --nearby`: a report-only robustness check for your settings. It nudges each numeric
   parameter one at a time by about -20%, -10%, +10% and +20% (an integer setting moves by at
   least one, and two steps that land on the same whole number merge, so each row shows the real

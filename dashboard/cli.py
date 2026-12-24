@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 from typing import List, Optional
 
-from . import (__version__, backtest, costs as costs_mod, dashboard, data, deployments, exits, floor_odds,
+from . import (__version__, backtest, codecheck, costs as costs_mod, dashboard, data, deployments, exits, floor_odds,
                library, markets, nearby, newsgate, paper, pauses, pooled, random_entry, review, risk, share, spec, state,
                trader, universes, variants)
 
@@ -107,17 +107,16 @@ def cmd_validate(args) -> None:
                 report.append({"name": n, "ok": True, "built": False,
                                "note": "an idea with no signal.py yet", **warns})
                 continue
-            # smoke test: the signal function must run on synthetic candles without error
-            candles = [{"ts": i * 3_600_000, "open": 100 + i % 7, "high": 102 + i % 7, "low": 98 + i % 7,
-                        "close": 100 + (i * 13) % 9, "volume": 1.0} for i in range(max(s.lookback, 60))]
+            # The code check reads signal.py for mistakes and runs generate() on synthetic
+            # candles. Static checks come first; code that reaches outside the calculation is
+            # reported but NOT run. Errors fail validation; warnings do not.
+            checks = codecheck.check(s)
+            row = {"name": n, "ok": not checks["errors"], "checks": checks, **warns}
             if s.is_universe:
-                # two symbols is the smallest thing that can be ranked against itself
-                s.generate_universe({"AAAUSDT": candles, "BBBUSDT": candles})
-                report.append({"name": n, "ok": True, "universe": s.universe.get("kind"), **warns})
-                continue
-            for pos in ("flat", "long", "short"):
-                s.generate(candles, pos)
-            report.append({"name": n, "ok": True, **warns})
+                row["universe"] = s.universe.get("kind")
+            if checks["errors"]:
+                ok = False
+            report.append(row)
         except Exception as e:  # noqa: BLE001 - report every failure
             ok = False
             report.append({"name": n, "ok": False, "error": str(e)})
@@ -401,6 +400,18 @@ def cmd_backtest(args) -> None:
 def _finish_backtest(args, s, res, cfg, source, trials_source, variance_source,
                      random_entry_fn=None, nearby_fn=None, extra_says=(), record_extra=None) -> None:
     """Verdict, sentences, the run record and the printout: the same for every kind of run."""
+    # A short, non-blocking code-check block: the same mistakes `validate` reports, shown so a
+    # backtest that looks good is not trusted while the code still reaches outside or looks
+    # ahead. It never changes the verdict or blocks a run that worked before.
+    try:
+        # Static checks only here (execute=False): a backtest already runs the strategy, so there
+        # is no need to run it again in a child process. This surfaces reach-outside imports and
+        # the like before trusting a good-looking result.
+        _cc = codecheck.check(s, execute=False)
+        if _cc["errors"]:
+            res["code_check"] = {"errors": _cc["errors"], "says": _cc["says"]}
+    except Exception:  # noqa: BLE001 - a code-check failure must never break a backtest
+        pass
     if res.get("deflated"):
         res["deflated"]["trials_source"] = trials_source
         res["deflated"]["variance_source"] = variance_source
