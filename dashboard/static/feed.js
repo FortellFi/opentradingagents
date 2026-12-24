@@ -150,6 +150,7 @@ function claudeShort(e){
   }
   if (e.event === "kill_switch") return e.on ? "used the kill switch" : "cleared the kill switch";
   if (e.event === "limits_set") return "changed the limits";
+  if (e.event === "news_check") return e.symbol ? `checked the news for ${e.symbol}` : "checked the news";
   return String(e.event || "").replace(/_/g, " ");
 }
 /* Item 12 / round 6: the sidebar's per-connection mini-cards and the "Live data" status card are

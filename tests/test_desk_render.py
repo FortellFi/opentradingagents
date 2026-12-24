@@ -1141,8 +1141,11 @@ const writeHash = () => {};
 const paint = () => {};
 const loadState = async () => {};
 const qs = {get: () => null};
+const setPane = () => {}, alertOnce = () => {};
+const idOf = (a, b) => a + ":" + b;
 __TRADING__
 __LIBRARY__
+__NEWS__
 __DESK__
 __STRATEGY__
 Object.assign(D, __DESK_STATE__);
@@ -1169,12 +1172,19 @@ def strategy_source() -> str:
     return src[:src.index("document.addEventListener")]
 
 
+def news_source() -> str:
+    """The news-check module, without its own click listener (no real document here)."""
+    src = module("newscheck")
+    return src[:src.index("document.addEventListener")]
+
+
 def render_strategy(strat, deps, paper, state, tmp_path, name="a-real-one", symbol="") -> str:
     src = (STRAT_HARNESS
            .replace("__UTILSRC__", module("util"))
            .replace("__FMTSRC__", fmt_source())
            .replace("__TRADING__", trading_source())
            .replace("__LIBRARY__", strat_library_source())
+           .replace("__NEWS__", news_source())
            .replace("__DESK__", desk_source())
            .replace("__STRATEGY__", strategy_source())
            .replace("__PAGE__", json.dumps(state))

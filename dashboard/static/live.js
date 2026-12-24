@@ -4,6 +4,7 @@ import {alertSignal} from "./alerts.js";
 import {paintClock, paintLive, tradeSig} from "./feed.js";
 import {S, active, byId, idOf, render, sigKey, sigLog} from "./state.js";
 import {T, onApproval, onPositions, onTrade} from "./trading.js";
+import {newsOnState} from "./newscheck.js";
 
 /* ── data in ────────────────────────────── */
 export function applyState(d){
@@ -20,6 +21,7 @@ export function applyState(d){
   if (Math.abs(S.offset) < 1500) S.offset = 0;   // second-resolution server clock: ignore rounding noise
   checkUiBuild(d.ui_build);
   render();
+  newsOnState(d);   // a check recorded from the command line: refresh the desk, count and alert once
 }
 /* When a deploy changes the UI build, the server's fingerprint changes. Remember the one we loaded
    with and, when a later poll differs, offer a calm refresh once per new build. Never auto-reload:

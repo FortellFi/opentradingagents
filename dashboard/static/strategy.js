@@ -8,6 +8,7 @@ import {$, DASH, esc, friendlyError, isNum, pct1, setHTML} from "./util.js";
 import {getJSON} from "./app.js";
 import {SCHEM_LABELS, artSections, inline, mdHTML, schematic, schematicKey, sectionChips, sectionTakeaway} from "./library.js";
 import {BT_STATS, D, PRACTICE_USD, deskLoad, statStrip} from "./desk.js";
+import {newsDetailCard} from "./newscheck.js";
 import {ago, fmtDay, fmtUsdS} from "./state.js";
 import {accountLabel, conns, positions, stakesTag} from "./trading.js";
 
@@ -292,6 +293,7 @@ export function strategyHTML(it){
   return `<div class="ldetail det">
     ${realMoneyAutoBanner(it)}
     ${hero(it)}
+    ${newsDetailCard((D.stages || []).find(s => s.strategy === it.name))}
     ${whereItRuns(it)}
     ${backtestCard(it)}
     ${howItTrades(it)}

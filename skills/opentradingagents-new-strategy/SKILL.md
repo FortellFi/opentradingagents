@@ -92,6 +92,7 @@ exits:                     # optional; off unless set
   trailing_stop:           # R = the entry's stop distance, the unit the trade was sized on
     activation_r: 1.0      # start trailing once the best close is 1R in profit
     distance_r: 0.5        # keep the stop 0.5R behind the best close; it only ever tightens
+news_check: true           # optional; look at the news before paper and before live (see below)
 tags: [trend]
 built_from: [vwap, value-area]   # optional: the Library slugs the idea uses (see below)
 # for a strategy you intend to share:
@@ -123,6 +124,22 @@ for others who tried the same thing. Use the exact slugs `opentradingagents libr
 (the `--slug` you would open). An unknown slug is a warning, not an error: the strategy
 still runs and backtests. Leave it out if the idea is your own and uses nothing from the
 Library.
+
+### `news_check`: look at the news before the next step
+
+Optional, and off unless set. Add it when the user wants it, or offer it once for a market that
+moves on events (a single stock, a small token). `true` uses these defaults:
+
+```yaml
+news_check:
+  before: [paper, live]    # which steps wait for it; one of them is fine
+  decide: agent            # who answers a concern before paper: agent, or user (in the dashboard)
+  max_age_hours: 24        # how long a check stays good
+```
+
+Before live a concern is always the user's to answer, whatever `decide` says. It changes nothing
+about signals or backtests: it only holds the step. How to do the check is in the
+opentradingagents skill.
 
 ### Which data source
 

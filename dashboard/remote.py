@@ -98,6 +98,7 @@ POST_RIGHTS: Dict[str, str] = {
     "/api/rules": "full",
     "/api/trade-settings": "full",
     "/api/approvals/decide": "full",
+    "/api/news-check/answer": "full",   # the user's own yes: it can start paper and open the live step
     # takes and stores an exchange key
     "/api/connections/add": "keys",
     # installs exchange support, which is only ever needed to enter keys for a CCXT venue
@@ -120,6 +121,7 @@ GET_RIGHTS: Dict[str, str] = {
     "/api/desk/scorecards": "view",
     "/api/paper": "view",
     "/api/paper/detail": "view",
+    "/api/news-checks": "view",
     "/api/review/latest": "view",
     "/api/strategy": "view",
     "/api/stages": "view",
