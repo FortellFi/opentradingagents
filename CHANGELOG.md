@@ -11,6 +11,9 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 ## [Unreleased]
 
 ### Added
+- Practice run: before going live, see the exact order your real account would place next, what
+  is lost if its stop is hit, and every check a live entry makes, with nothing sent. A button on
+  the paper page and `opentradingagents practice NAME --symbol SYM`; read-only, it changes nothing.
 - `backtest --nearby`: a report-only robustness check for your settings. It nudges each numeric
   parameter one at a time by about -20%, -10%, +10% and +20% (an integer setting moves by at
   least one, and two steps that land on the same whole number merge, so each row shows the real

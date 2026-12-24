@@ -350,6 +350,18 @@ checked while the dashboard runs: `stale: true` means nothing has checked them f
 so what `positions` shows may already be out of date - say so. `foreign` lists positions open
 on the account that opentradingagents did not open (another agent's, or opened by hand).
 
+## Practice run (before you propose going live)
+
+```
+$CLI practice NAME --symbol SYM [--connection NAME]   # sends nothing
+```
+
+Run it before you suggest a strategy go live: it shows the exact order the real account would
+place for the next signal, what is lost if the stop is hit, and every check a real order goes
+through. Tell the user the `verdict` (ready, would be refused, or could not check) and the
+`if_stopped` loss in plain words. A ready verdict is not permission to go live: paper must
+still be finished, and going live is the user's decision.
+
 ## Stopping everything
 
 If the user wants to stop, or anything looks wrong:

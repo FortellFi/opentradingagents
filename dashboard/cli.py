@@ -610,6 +610,26 @@ def cmd_paper(args) -> None:
         _print({"paper": paper.tracks(cfg)})
 
 
+def cmd_practice(args) -> None:
+    """A practice run: the exact order the real account would place for this strategy's next
+    signal, what is lost if its stop is hit, and every check a real order goes through. Sends
+    nothing. Prints one JSON object; exit 0 whatever the verdict, 2 for wrong usage."""
+    from . import practice
+    cfg = state.load_config()
+    tr = trader.Trader(cfg)
+    try:
+        res = practice.run(args.name, args.symbol, args.connection, cfg, tr)
+    except practice.PracticeUsage as e:
+        _print({"error": str(e)})
+        raise SystemExit(2)
+    except Exception as e:   # noqa: BLE001 - never echo raw venue text: it can carry a key
+        vals = practice._secret_values(tr, args.connection)
+        _print({"error": practice.clean_error(e, vals) if vals
+                else f"the practice run failed ({type(e).__name__})"})
+        raise SystemExit(2)
+    _print(res)
+
+
 def cmd_stages(args) -> None:
     """Which of the four steps every strategy is on: describe, backtest, paper, live."""
     rows = deployments.stages()
@@ -1026,6 +1046,14 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--data", help="a source name (see `opentradingagents list --sources`), csv:<path> or -")
     sp.add_argument("--position", default="flat", choices=["flat", "long", "short"])
     sp.add_argument("--param", action="append")
+
+    sp = add("practice", cmd_practice, "a practice run before going live: the exact order the real "
+                                       "account would place for the next signal, and every check it "
+                                       "goes through. Sends nothing")
+    sp.add_argument("name")
+    sp.add_argument("--symbol", required=True)
+    sp.add_argument("--connection", help="which connection to check against (needed only when "
+                                         "several are set up)")
 
     sp = add("trade", cmd_trade, "set trading for an active strategy: off | ask | auto (keys only in the dashboard)")
     sp.add_argument("name")
