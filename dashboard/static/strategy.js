@@ -250,6 +250,38 @@ function activityCard(it){
     <div class="dbody ca-body"><ul class="ca-list">${rows}</ul></div></section>`;
 }
 
+/* ── signal to order: how long this strategy's live trades took, and what the delay cost.
+   Live only; paper has no order, so nothing shows there. Read from /api/strategy's lead_time. ── */
+function fmtSecs(x){ return x == null ? null : (x < 60 ? `${x.toFixed(1)}s` : `${(x / 60).toFixed(1)} min`); }
+function leadTimeCard(it){
+  const lt = it.lead_time || {}, g = lt.overall;
+  if (!g || !g.trades) return "";   // nothing live yet: show nothing, never a card of zeros
+  const head = `<div class="dhead"><h2>Signal to order</h2>
+    <span class="dnote">how long live trades took to fill, and what the delay cost</span></div>`;
+  if (g.too_few) return `<section class="dcard">${head}
+    <div class="dempty">Only ${g.trades} live trade${g.trades === 1 ? "" : "s"} so far, too few to judge
+      <span class="dnote">(need at least ${lt.min_trades || 5})</span>.</div></section>`;
+  const tot = g.total, yc = g.your_computer, wy = g.waiting_for_you, ex = g.the_exchange, pm = g.price_move_pct;
+  const moveTile = pm && pm.median != null
+    ? `<div class="statile"><span class="sv ${pm.median > 0 ? "down" : "up"}">${Math.abs(pm.median).toFixed(2)}%</span>
+        <span class="sl">price to fill</span></div>` : "";
+  const tiles = [
+    statTile("typically", fmtSecs(tot.median)),
+    statTile("your computer", fmtSecs(yc.median)),
+    wy && wy.n ? statTile("waiting for you", fmtSecs(wy.median)) : "",
+    statTile("the exchange", fmtSecs(ex.median)),
+    moveTile,
+  ].filter(Boolean).join("");
+  const slow = tot.slowest != null ? ` Slowest ${fmtSecs(tot.slowest)}.` : "";
+  const moveSay = pm && pm.median != null
+    ? ` Price moved ${Math.abs(pm.median).toFixed(2)}% ${pm.median > 0 ? "against" : "for"} you on the way in`
+      + ` (${pm.against} against, ${pm.for_you} for you).` : "";
+  return `<section class="dcard">${head}
+    <div class="ltiles" title="Your computer: the candle arriving and the decision, plus sending the order. Waiting for you: a person answering an approval, never counted as the machine's time. The exchange: the order's round trip.">${tiles}</div>
+    <p class="dnote" style="padding:0 16px 12px">Over ${g.trades} live trade${g.trades === 1 ? "" : "s"}.${slow}${moveSay}</p>
+  </section>`;
+}
+
 /* ── for agents: the full strategy.md prose, the params, and signal.py's path ── */
 function forAgents(it){
   const params = Object.keys(it.params || {}).length
@@ -295,6 +327,7 @@ export function strategyHTML(it){
     ${hero(it)}
     ${newsDetailCard((D.stages || []).find(s => s.strategy === it.name))}
     ${whereItRuns(it)}
+    ${leadTimeCard(it)}
     ${backtestCard(it)}
     ${howItTrades(it)}
     ${activityCard(it)}

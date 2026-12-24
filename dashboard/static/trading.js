@@ -231,6 +231,21 @@ export function chooseTrade(id, connection, mode){
 export function paintDetailFresh(){ const el = $("#detail"); el._h = null; paint(); }   // resets a <select> the user changed but did not confirm
 
 /* trading tab */
+/** How long a trade took from the signal to the order, as one short line with the split behind a
+ *  hover. Shown only on an entry or a signal exit that carried timing marks (server field `delay`);
+ *  a paper trade has no order, so it has none, and old rows have none. Never a negative or a zero. */
+function dsecs(x){ return x == null ? "unknown" : (x < 60 ? `${x.toFixed(1)}s` : `${(x / 60).toFixed(1)} min`); }
+function delayLine(e){
+  const d = e.delay;
+  if (!d || d.total == null) return "";
+  const parts = [`your computer ${dsecs(d.machine)}`];
+  if (d.waiting != null) parts.push(`waiting for you ${dsecs(d.waiting)}`);
+  parts.push(`the exchange ${dsecs(d.exchange)}`);
+  if (d.retries) parts.push(`${d.retries} retr${d.retries === 1 ? "y" : "ies"}`);
+  if (d.move_pct != null) parts.push(`price ${Math.abs(d.move_pct).toFixed(2)}% ${d.against ? "against" : "for"} you`);
+  return ` <span class="jdelay" data-tip="${esc(parts.join(" · "))}">${dsecs(d.total)} to fill</span>`;
+}
+
 export function journalHTML(e, timeOnly){
   const sym = esc(e.symbol || ""), side = e.side ? `<span class="${sideOf(e.side) === "short" ? "down" : "up"}">${sideOf(e.side) === "short" ? "SHORT" : "LONG"}</span> ` : "";
   // a reason the venue did not report is a guess from the exit price, and says so
@@ -263,7 +278,8 @@ export function journalHTML(e, timeOnly){
     default: t = esc(human(e.event || "event")) + (sym ? ` · ${sym}` : "");
   }
   const sub = [e.strategy && !["trade_settings", "news_check", "news_answer"].includes(e.event) ? esc(e.strategy) : "", why].filter(Boolean).join(" · ");
-  return `<div class="jrow"><span class="t">${isNum(e.at) ? (timeOnly ? fmtClock(tsMs(e.at)) : fmtDT(tsMs(e.at))) : ""}</span><span>${t}</span>${sub ? `<span class="x">${sub}</span>` : ""}</div>`;
+  const delay = (e.event === "opened" || e.event === "closed") ? delayLine(e) : "";
+  return `<div class="jrow"><span class="t">${isNum(e.at) ? (timeOnly ? fmtClock(tsMs(e.at)) : fmtDT(tsMs(e.at))) : ""}</span><span>${t}${delay}</span>${sub ? `<span class="x">${sub}</span>` : ""}</div>`;
 }
 /* The picker used to be a search over 57 exchanges, which asked the user to have an opinion
    before they had any reason to. Three, each explained in a line. */
