@@ -11,6 +11,13 @@ changes the pass or fail verdict: it sits beside the result and gives it context
 like the checks in ``edge.py``. It uses the same past data as the main run, so a steady
 result here is reassurance, not proof.
 
+A result is only ``steady`` when BOTH 80% or more of the steps that moved the result held up
+AND no single setting failed half or more of its own moving steps: an average over many
+settings can hide a cliff where changing one setting a little breaks the strategy, so a
+single setting that falls apart makes the whole thing ``mixed`` and is named plainly. A step
+whose numbers come back exactly equal to the base run changed nothing, so it is marked "no
+effect" and left out of the held/ran counts entirely rather than padding the score.
+
 Pure standard library (``math`` only), no file, network or state access. The caller supplies
 ``run_fn``, which re-runs the backtest for a set of parameters and returns its metrics dict,
 and ``rules``, the user's own pass rules (so the count of neighbours that also clear them is
@@ -126,6 +133,16 @@ def _held(metrics: Dict, base_sharpe: float) -> bool:
     sharpe = metrics.get("sharpe")
     return (isinstance(ret, (int, float)) and ret > 0
             and isinstance(sharpe, (int, float)) and sharpe >= base_sharpe / 2.0)
+
+
+#: The metrics a step must match, exactly, for a nudge to count as having had no effect.
+_SAME_KEYS = ("return_pct", "max_drawdown_pct", "sharpe", "profit_factor", "trades")
+
+
+def _same(metrics: Dict, base_metrics: Dict) -> bool:
+    """True when a step's numbers are exactly the base run's: the nudge changed nothing, so the
+    setting does not touch the result at this point. Compared as reported, with no tolerance."""
+    return all(metrics.get(k) == base_metrics.get(k) for k in _SAME_KEYS)
 
 
 def _label(held: int, ran: int) -> Optional[str]:
@@ -244,7 +261,7 @@ def check(params: Dict, base_metrics: Dict, run_fn: Callable[[Dict], Dict], rule
     for name in [n["param"] for n in to_try]:
         if name not in per_param:
             per_param[name] = {"param": name, "value": params[name], "cells": []}
-    ran = held = could_not_run = held_pass = 0
+    ran = held = could_not_run = held_pass = no_effect = 0
     for n in to_try:
         new_params = dict(params)
         new_params[n["param"]] = n["value"]
@@ -257,13 +274,21 @@ def check(params: Dict, base_metrics: Dict, run_fn: Callable[[Dict], Dict], rule
             could_not_run += 1
             per_param[n["param"]]["cells"].append(cell)
             continue
-        ran += 1
         cell["ran"] = True
         cell["return_pct"] = m.get("return_pct")
         cell["max_drawdown_pct"] = m.get("max_drawdown_pct")
         cell["sharpe"] = m.get("sharpe")
         cell["profit_factor"] = m.get("profit_factor")
         cell["trades"] = m.get("trades")
+        # A step that reproduced the base run exactly changed nothing: it is not evidence either
+        # way, so it is marked and left out of held/ran (and the pass count) rather than padding.
+        if _same(m, base_metrics):
+            cell["same"] = True
+            no_effect += 1
+            per_param[n["param"]]["cells"].append(cell)
+            continue
+        cell["same"] = False
+        ran += 1
         h = _held(m, base_sharpe)
         cell["held"] = h
         if h:
@@ -277,22 +302,43 @@ def check(params: Dict, base_metrics: Dict, run_fn: Callable[[Dict], Dict], rule
         per_param[n["param"]]["cells"].append(cell)
 
     rows = list(per_param.values())
-    label = _label(held, ran)
 
-    # The parameter whose nudges held up least often, named only when something actually failed.
-    weakest = None
-    if ran > held:
-        worst_share = None
+    # Per setting, over only the steps that MOVED the result (ran and had an effect): how many
+    # failed, and whether this setting is a cliff (half or more of its own moving steps failed).
+    # Also the settings whose every moving step did nothing, to say so in the words.
+    def _moving(row):
+        return [c for c in row["cells"] if c.get("ran") and not c.get("same")]
+    breaking = sorted(row["param"] for row in rows
+                      if _moving(row) and sum(1 for c in _moving(row) if not c.get("held")) * 2
+                      >= len(_moving(row)))
+    no_diff = sorted(row["param"] for row in rows
+                     if not _moving(row) and any(c.get("same") for c in row["cells"]))
+
+    # Label from the overall share, then the cliff rule: a would-be-steady result with any
+    # setting that broke is downgraded to mixed and those settings are named in the words.
+    share_label = _label(held, ran)
+    name_breaking = share_label == "steady" and bool(breaking)
+    label = "mixed" if name_breaking else share_label
+    # No moving steps ran at all: no label. Say the settings made no difference, or (if none
+    # even ran) fall through to the empty-run wording in _says.
+    if ran == 0 and no_effect > 0:
+        label = None
+
+    # The weakest settings, named only where that adds something the sentence has not already
+    # said (so not when the breaking settings are already named). Ties are all named, up to 3.
+    weakest: List[str] = []
+    if ran > held and not name_breaking:
+        shares = {}
         for row in rows:
-            got = [c for c in row["cells"] if c.get("ran")]
-            if not got:
-                continue
-            share = sum(1 for c in got if c.get("held")) / len(got)
-            if worst_share is None or share < worst_share:
-                worst_share = share
-                weakest = row["param"]
+            mv = _moving(row)
+            if mv:
+                shares[row["param"]] = sum(1 for c in mv if c.get("held")) / len(mv)
+        if shares:
+            worst = min(shares.values())
+            weakest = sorted(p for p, sh in shares.items() if sh == worst)[:3]
 
-    says = _says(label, held, ran, could_not_run, weakest, base_trades, not_checked, notes)
+    says = _says(label, share_label, held, ran, could_not_run, no_effect, breaking,
+                 name_breaking, weakest, no_diff, base_trades, not_checked, notes)
 
     return {
         "has_edge": True,
@@ -302,8 +348,11 @@ def check(params: Dict, base_metrics: Dict, run_fn: Callable[[Dict], Dict], rule
         # held_pass is only meaningful when the base itself passed; left None otherwise so the
         # page and the words never read it as a nudge toward some other setting.
         "counts": {"held": held, "ran": ran, "could_not_run": could_not_run,
-                   "held_pass": held_pass if base_passes else None},
-        "weakest_param": weakest,
+                   "no_effect": no_effect, "held_pass": held_pass if base_passes else None},
+        "weakest_param": weakest[0] if weakest else None,
+        "weakest_params": weakest,
+        "breaking_params": breaking,
+        "no_effect_params": no_diff,
         "rows": rows,
         "not_checked": not_checked,
         "notes": notes,
@@ -311,25 +360,43 @@ def check(params: Dict, base_metrics: Dict, run_fn: Callable[[Dict], Dict], rule
     }
 
 
-def _says(label: Optional[str], held: int, ran: int, could_not_run: int,
-          weakest: Optional[str], base_trades: int, not_checked: List[Dict],
+def _join(names: List[str]) -> str:
+    """Plain-English join: "a", "a and b", "a, b and c"."""
+    names = list(names)
+    if len(names) <= 1:
+        return names[0] if names else ""
+    return ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def _says(label: Optional[str], share_label: Optional[str], held: int, ran: int,
+          could_not_run: int, no_effect: int, breaking: List[str], name_breaking: bool,
+          weakest: List[str], no_diff: List[str], base_trades: int, not_checked: List[Dict],
           notes: List[str]) -> str:
     """One or two plain sentences for a non-developer. Never names a best setting."""
+    tail = "It uses the same past data as the backtest, so it is not proof."
     if ran == 0:
+        if no_effect:
+            return ("The settings tried made no difference to the result, so there is nothing "
+                    f"to tell from nearby settings. {tail}")
         if could_not_run:
             return ("None of the nearby settings could be run, so this check has nothing to "
-                    "say. It uses the same past data as the backtest, so it is not proof.")
-        return ("There were no nearby settings to try. It uses the same past data as the "
-                "backtest, so it is not proof.")
-    tail = "It uses the same past data as the backtest, so it is not proof."
-    lead = (f"{held} of {ran} nearby settings still make money at half the steadiness or "
-            f"better, {_LABEL_WORDS.get(label, '')}.")
+                    f"say. {tail}")
+        return f"There were no nearby settings to try. {tail}"
+    lead = f"{held} of {ran} nearby settings still make money at half the steadiness or better"
+    if name_breaking:
+        word = "that setting" if len(breaking) == 1 else "those settings"
+        body = (f"{lead}, but small changes to {_join(breaking)} break it, so the result leans "
+                f"on {word}.")
+    else:
+        body = f"{lead}, {_LABEL_WORDS.get(label, '')}."
     extra = ""
     if weakest:
-        extra += f" Weakest: {weakest}."
+        extra += f" Weakest: {_join(weakest)}."
+    if no_diff:
+        extra += f" {_join(no_diff)} made no difference."
     if base_trades < 20:
         extra += (f" The backtest made only {base_trades} trades, so read every one of these "
                   f"numbers with caution.")
     if could_not_run:
         extra += f" {could_not_run} could not run."
-    return f"{lead}{extra} {tail}"
+    return f"{body}{extra} {tail}"

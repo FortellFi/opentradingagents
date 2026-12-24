@@ -118,7 +118,7 @@ def test_check_counts_held_and_labels_steady():
     r = nearby.check({"k": 10}, base, run_fn, _rules())
     assert r["has_edge"] and r["label"] == "steady"
     assert r["base_passes"] is True            # base clears the (loose) rules here
-    assert r["counts"] == {"held": 4, "ran": 4, "could_not_run": 0, "held_pass": 4}
+    assert r["counts"] == {"held": 4, "ran": 4, "could_not_run": 0, "no_effect": 0, "held_pass": 4}
     assert r["weakest_param"] is None
     assert "4 of 4" in r["says"] and "not proof" in r["says"]
 
@@ -202,6 +202,127 @@ def test_cap_names_parameters_it_could_not_check():
     capped = [x["param"] for x in r["not_checked"]]
     assert capped, "capped parameters must be named, never truncated silently"
     assert r["counts"]["ran"] <= 6
+
+
+# ------------------------------------------------------------------ the cliff rule
+
+def _changed(p, base_val=100):
+    """The one parameter a neighbour moved, and its new value."""
+    for k, v in p.items():
+        if v != base_val:
+            return k, v
+    return None, None
+
+
+def test_a_cliff_in_one_setting_downgrades_steady_to_mixed_and_names_it():
+    # 90% of the moving steps hold, so the overall share alone would read steady. But one
+    # setting (chan) breaks on half its own steps, so the result is mixed and chan is named.
+    base = _metrics(12.0, 1.2)
+
+    def run_fn(p):
+        k, v = _changed(p)
+        if k == "chan" and v in (80, 120):     # its two 20% moves lose money
+            return _metrics(-2.0, 0.1)
+        return _metrics(10.0, 1.0)
+    r = nearby.check({"a": 100, "b": 100, "c": 100, "d": 100, "chan": 100}, base, run_fn, _rules())
+    assert r["counts"]["held"] == 18 and r["counts"]["ran"] == 20
+    assert r["label"] == "mixed"               # not steady, despite 0.9 overall
+    assert r["breaking_params"] == ["chan"]
+    assert r["weakest_params"] == []           # the sentence already names chan, so no "Weakest:"
+    assert "small changes to chan break it" in r["says"]
+    assert "Weakest" not in r["says"]
+
+
+def test_a_setting_failing_exactly_half_of_its_own_steps_breaks():
+    # x: two steps raise, and one of the two that ran fails -> 1 of 2 is half -> breaks.
+    # y: two of four moving steps fail -> 2 of 4 is half -> breaks. hold: all four hold.
+    base = _metrics(12.0, 1.2)
+
+    def run_fn(p):
+        k, v = _changed(p)
+        if k == "x" and v in (80, 120):
+            raise RuntimeError("x could not run here")
+        if k == "x" and v == 90:
+            return _metrics(-1.0, 0.1)
+        if k == "y" and v in (80, 90):
+            return _metrics(-1.0, 0.1)
+        return _metrics(10.0, 1.0)
+    r = nearby.check({"x": 100, "y": 100, "hold": 100}, base, run_fn, _rules())
+    assert r["counts"]["could_not_run"] == 2
+    assert set(r["breaking_params"]) == {"x", "y"}   # 1-of-2 and 2-of-4 both count as half
+
+
+def test_one_of_four_failing_is_not_a_cliff_and_stays_steady():
+    # a single setting failing only one of its four steps is not a cliff, and the overall share
+    # is well above 80%, so the result is still steady.
+    base = _metrics(12.0, 1.2)
+
+    def run_fn(p):
+        k, v = _changed(p)
+        if k == "chan" and v == 80:
+            return _metrics(-1.0, 0.1)
+        return _metrics(10.0, 1.0)
+    r = nearby.check({"a": 100, "b": 100, "c": 100, "d": 100, "chan": 100}, base, run_fn, _rules())
+    assert r["label"] == "steady"
+    assert r["breaking_params"] == []
+    assert r["weakest_params"] == ["chan"]           # weakest still adds something here
+
+
+def test_ties_for_weakest_name_all_of_them_up_to_three():
+    # four settings tie at the lowest hold-share; the sentence names three of them, not one.
+    base = _metrics(12.0, 1.2)
+
+    def run_fn(p):
+        k, v = _changed(p)
+        if v in (80, 90):                # every setting fails its two lower moves: 2 of 4 each
+            return _metrics(-1.0, 0.1)
+        return _metrics(10.0, 1.0)
+    r = nearby.check({"a": 100, "b": 100, "c": 100, "d": 100}, base, run_fn, _rules())
+    assert r["label"] == "mixed"                      # 0.5 overall, so not a steady-cliff case
+    assert r["weakest_params"] == ["a", "b", "c"]     # all tied, capped at three, sorted
+    assert "Weakest: a, b and c." in r["says"]
+
+
+# ------------------------------------------------------------------ no-effect steps
+
+def test_a_no_effect_step_is_excluded_from_held_and_ran_and_counted_separately():
+    base = _metrics(12.0, 1.2)
+
+    def run_fn(p):
+        k, v = _changed(p)
+        if v == 80:
+            return _metrics(12.0, 1.2)   # exactly the base: no effect
+        return _metrics(10.0, 1.0)
+    r = nearby.check({"k": 100}, base, run_fn, _rules())
+    assert r["counts"]["no_effect"] == 1
+    assert r["counts"]["ran"] == 3 and r["counts"]["held"] == 3
+    assert r["counts"]["held_pass"] == 3             # the no-effect step is left out of this too
+    same = [c for row in r["rows"] for c in row["cells"] if c.get("same")]
+    assert len(same) == 1 and "held" not in same[0]
+
+
+def test_a_setting_whose_every_step_does_nothing_is_called_out():
+    base = _metrics(12.0, 1.2)
+
+    def run_fn(p):
+        k, v = _changed(p)
+        if k == "trend_period":
+            return _metrics(12.0, 1.2)   # every move reproduces the base exactly
+        return _metrics(10.0, 1.0)
+    r = nearby.check({"k": 100, "trend_period": 100}, base, run_fn, _rules())
+    assert r["no_effect_params"] == ["trend_period"]
+    assert r["counts"]["ran"] == 4 and r["counts"]["no_effect"] == 4
+    assert r["label"] == "steady"
+    assert "trend_period made no difference" in r["says"]
+
+
+def test_all_no_effect_means_no_label_and_says_so():
+    base = _metrics(12.0, 1.2)
+    r = nearby.check({"k": 100}, base, lambda p: _metrics(12.0, 1.2), _rules())
+    assert r["label"] is None
+    assert r["counts"]["ran"] == 0 and r["counts"]["no_effect"] == 4
+    assert "made no difference" in r["says"]
+    assert " of " not in r["says"]                   # no "X of Y" count when nothing moved
 
 
 # ------------------------------------------------------------------ CLI wiring
@@ -463,6 +584,25 @@ def test_card_shows_the_label_with_a_count_and_coloured_cells():
     assert "nbcell held" in html and "nbcell miss" in html     # colour by class
     assert "✓" in html and "✗" in html                          # and a mark, not colour alone
     assert "lk" in html
+
+
+@pytestmark_node
+def test_card_shows_a_no_effect_cell_as_neutral_with_an_equals_mark():
+    nb = {"has_edge": True, "label": "steady",
+          "counts": {"held": 1, "ran": 1, "could_not_run": 0, "no_effect": 1, "held_pass": 1},
+          "base": {"return_pct": 12.0, "sharpe": 1.2, "trades": 50},
+          "weakest_param": None, "not_checked": [], "notes": [],
+          "rows": [{"param": "lk", "value": 10, "cells": [
+              {"pct": -10, "change_pct": -10, "value": 9, "ran": True, "same": True},
+              {"pct": 10, "value": 11, "ran": True, "same": False, "held": True, "return_pct": 8.0,
+               "max_drawdown_pct": 5.0, "sharpe": 1.1, "profit_factor": 1.4, "trades": 48},
+              {"pct": 20, "value": 12, "ran": True, "same": False, "held": False, "return_pct": -2.0,
+               "max_drawdown_pct": 9.0, "sharpe": 0.3, "profit_factor": 0.9, "trades": 44}]}],
+          "says": "1 of 1 nearby settings hold. It uses the same past data."}
+    html = _render_card(nb)
+    assert "nbcell same" in html and "=" in html
+    assert "no effect, same result as the base run" in html
+    assert "nbcell held" in html and "nbcell miss" in html   # held and failed cells still show
 
 
 @pytestmark_node

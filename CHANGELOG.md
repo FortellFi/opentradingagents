@@ -16,9 +16,13 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   least one, and two steps that land on the same whole number merge, so each row shows the real
   change next to the value it tried), re-runs the same backtest (same candles, costs, exits and
   funding; only that one parameter changes), and reports how many of those nearby settings still
-  make money with at least half the base steadiness. It labels the result
-  steady, mixed or fragile, names the weakest setting when something fails, and adds one plain
-  sentence to the result. It is a check, not an optimiser: it never names or ranks a best
+  make money with at least half the base steadiness. It labels the result steady, mixed or
+  fragile: steady needs both 80% or more holding overall AND no single setting that broke on
+  half or more of its own steps, so one setting that falls apart makes the whole thing mixed and
+  is named plainly. A step whose numbers come back exactly equal to the base run changed nothing,
+  so it is marked "no effect" and kept out of the counts rather than padding the score. It names
+  the weakest setting when something fails, and adds one plain sentence to the result. It is a
+  check, not an optimiser: it never names or ranks a best
   setting, never changes the pass or fail verdict, and its neighbour runs are not recorded as
   runs or counted as tried variants. Works on single-market, ranking and pooled runs; with
   `--holdout` the neighbours never see the held-back tail. The backtest detail page shows it as

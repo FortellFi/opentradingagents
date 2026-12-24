@@ -198,9 +198,12 @@ costs on**. Do not tune parameters until the rules are right: a strategy that on
 one exact setting does not work. To check that in one step, run `backtest --nearby`: it nudges
 each numeric parameter a little (about -20% to +20%, at least one step for an integer) one at a
 time, re-runs the same backtest, and reports how many nearby settings still hold up (steady,
-mixed or fragile), showing the real change it tried next to each value. It is a robustness
-check, not an optimiser; it never picks a best setting and never changes the verdict. Quote the
-plain sentence it adds to `says`.
+mixed or fragile), showing the real change it tried next to each value. Steady means both 80% or
+more held overall AND no single setting broke on half or more of its own steps, so one setting
+that falls apart makes it mixed and the sentence names that setting; a step that comes back
+exactly equal to the base run is marked "no effect" and left out of the counts. It is a
+robustness check, not an optimiser; it never picks a best setting and never changes the verdict.
+Quote the plain sentence it adds to `says`.
 
 **Report the deflated figure, and never hide how many ideas you tried.** Every backtest now
 prints `deflated_sharpe` (0 to 1) and `trials`: the chance the edge is real once you account
