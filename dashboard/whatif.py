@@ -1,0 +1,1001 @@
+"""The "What if" view: how the signals that were NOT traded would have ended.
+
+The owner gets many entry signals that the account rules refuse (most often "N positions
+are already open", also "open trades could lose X at their stops", a size under the venue
+minimum, or a market already held). This module answers one question, honestly: what would
+those refused signals have made or lost, and which rule stopped each one. Losers are shown as
+plainly as winners, so the answer to "do my limits protect me or cost me" is never flattered.
+
+Nothing here opens, closes, sizes or changes a trade, and nothing here calls a venue in the
+hot path. It is a pure read over two files the engine already writes:
+
+* ``signals.jsonl`` -- every entry signal, with ``strategy, symbol, timeframe, bar_ts, price,
+  action, stop, target, reason, logged_at``.
+* ``trades.jsonl`` -- the journal. The events that matter here are ``rejected`` (with
+  ``reasons[]``), ``failed`` (``error``), ``skipped`` (``reason``) and ``opened`` (the signal
+  that was taken after all). Each carries ``signal`` -- the id ``strategy:SYMBOL:bar_ts:action``
+  -- and, for the trade events, the ``connection`` it was meant for.
+
+What counts as "not traded" (decided here, not guessed):
+
+* Only entry signals of a LIVE strategy. A strategy that was only on paper or only watched
+  never reaches the trader, so it never writes a ``rejected``/``failed``/``skipped`` event;
+  basing the set on those events keeps paper-only and watch-only strategies out for free.
+* An exit signal never counts (its id ends ``:exit``); only ``:enter_long`` / ``:enter_short``.
+* A signal that was refused and then OPENED on a retry of the same id (same connection) was
+  traded, so it does not count. Retries and duplicates of one id on one connection collapse to
+  one. The unit is ``(signal id, connection)``: one signal sent to two accounts is two.
+* State strategies refuse the same entry on every bar while a condition lasts. Those repeats
+  must not count as many trades: once one what-if trade from a strategy and market is "open"
+  (its simulated life), later not-traded entries of the same strategy, market and connection
+  are ignored until it ends.
+
+How an outcome is judged (the same rules the backtest uses, see ``backtest.py`` and
+``exits.py``): entry at the open of the next bar after the signal; costs from the venue the
+signal was meant for (``costs.py``); the stop is assumed to fill first when stop and target
+fall in the same bar; a gap through the stop fills at the open; the strategy's own exit
+signals and trailing/time-limit exits apply when the strategy is still present. If the
+strategy was removed since, the stop and target alone are used and the row is marked. When
+prices are missing the outcome is "unclear": left out of the totals and counted visibly,
+never scored as a zero.
+
+The result is in R (the result divided by what the trade risked), which does not depend on
+account size and is the main number. Dollars are R times the user's CURRENT risk per trade
+(``limits.max_risk_per_trade_usd``); the risk per trade in force when each signal fired was
+not recorded, so the current one is used and said so.
+"""
+from __future__ import annotations
+
+import json
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+from . import exits as exits_mod
+from . import state
+
+# Fewest finished (won or lost) signals a rule row needs before its verdict is trusted.
+MIN_FINISHED = 20
+
+ENTRY_ACTIONS = {"enter_long": "long", "enter_short": "short"}
+
+# One readable label per rule group, and the order rows are shown in. The groups the owner
+# meets most often come first. A group only ever shows when it has signals, so this list is a
+# superset: unused rows never appear.
+RULE_LABELS: List[Tuple[str, str]] = [
+    ("max_open_positions", "Too many open positions"),
+    ("room_to_floor", "Not enough room to the loss floor"),
+    ("below_min_size", "Under the minimum size"),
+    ("already_in_market", "Already in this market"),
+    ("news_check", "News check"),
+    ("ai_filter", "AI filter"),
+    ("not_approved", "You skipped or did not approve"),
+    ("order_failed", "Order failed"),
+    ("trading_off", "Trading was off"),
+    ("paused", "Paused after a loss or a run of stops"),
+    ("over_max_notional", "Over the position-size limit"),
+    ("over_max_risk_per_trade", "Over the per-trade risk limit"),
+    ("max_daily_loss", "Past the daily loss limit"),
+    ("max_orders_per_hour", "Too many orders this hour"),
+    ("symbol_not_allowed", "Market not on your allowed list"),
+    ("no_short", "This strategy does not go short"),
+    ("no_stop", "The signal had no stop"),
+    ("stop_wrong_side", "The stop was on the wrong side"),
+    ("other", "Other rule"),
+]
+_RULE_LABEL = dict(RULE_LABELS)
+
+# Reason text -> group, first match wins. The phrasings come from risk.py, trader.py and
+# pauses.py; matching on a substring keeps a new or venue-specific wording grouping itself
+# sensibly without a hardcoded exact string.
+_REASON_GROUPS: Tuple[Tuple[str, str], ...] = (
+    ("kill switch", "trading_off"),
+    ("trading is off", "trading_off"),
+    ("trading was off", "trading_off"),
+    ("switched off or removed", "trading_off"),
+    ("already has a position", "already_in_market"),
+    ("already a ", "already_in_market"),
+    ("minimum", "below_min_size"),
+    ("below the exchange", "below_min_size"),
+    ("positions are already open", "max_open_positions"),
+    ("could lose", "room_to_floor"),
+    ("reached your limit of", "room_to_floor"),
+    ("down $", "room_to_floor"),
+    ("closes this account after", "room_to_floor"),
+    ("no total loss limit", "room_to_floor"),
+    ("news", "news_check"),
+    ("ai filter", "ai_filter"),
+    ("model declined", "ai_filter"),
+    ("you skipped", "not_approved"),
+    ("did not approve", "not_approved"),
+    ("expired", "not_approved"),
+    ("skipped", "not_approved"),
+    ("paused", "paused"),
+    ("stops within", "paused"),
+    ("are paused", "paused"),
+    ("position size", "over_max_notional"),
+    ("notional", "over_max_notional"),
+    ("per trade", "over_max_risk_per_trade"),
+    ("today's loss", "max_daily_loss"),
+    ("daily", "max_daily_loss"),
+    ("orders per hour", "max_orders_per_hour"),
+    ("allowed symbols", "symbol_not_allowed"),
+    ("does not trade short", "no_short"),
+    ("no stop", "no_stop"),
+    ("wrong side of the price", "stop_wrong_side"),
+)
+
+
+def reason_group(reason: str) -> str:
+    low = str(reason or "").lower()
+    for needle, group in _REASON_GROUPS:
+        if needle in low:
+            return group
+    return "other"
+
+
+# ----------------------------------------------------------------- reading records
+
+def _read_jsonl(path: Path) -> List[dict]:
+    if not path.exists():
+        return []
+    out = []
+    for line in path.read_text().splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            out.append(json.loads(line))
+        except json.JSONDecodeError:
+            continue
+    return out
+
+
+def parse_signal_id(sig_id: str) -> Optional[Dict[str, Any]]:
+    """Split ``strategy:SYMBOL:bar_ts:action`` into its parts. ``strategy`` may itself hold
+    no colon (it is a folder name), so split from the right: action, bar_ts and symbol are the
+    last three fields, and whatever is left is the strategy. None when it does not parse or is
+    not an entry."""
+    if not sig_id or ":" not in sig_id:
+        return None
+    head, action = sig_id.rsplit(":", 1)
+    if action not in ENTRY_ACTIONS:
+        return None
+    try:
+        head2, bar_ts = head.rsplit(":", 1)
+        strategy, symbol = head2.rsplit(":", 1)
+        return {"strategy": strategy, "symbol": symbol, "bar_ts": int(bar_ts),
+                "action": action, "side": ENTRY_ACTIONS[action]}
+    except (ValueError, TypeError):
+        return None
+
+
+def _index_signals(signals: List[dict]) -> Dict[Tuple[str, str, int], dict]:
+    """signals.jsonl rows keyed by (strategy, symbol, bar_ts), so a signal id joins straight
+    to the stop, target, price and timeframe it was logged with. Later rows win."""
+    out: Dict[Tuple[str, str, int], dict] = {}
+    for s in signals:
+        strat, sym, bar = s.get("strategy"), s.get("symbol"), s.get("bar_ts")
+        if strat is None or sym is None or bar is None:
+            continue
+        out[(str(strat), str(sym), int(bar))] = s
+    return out
+
+
+# ----------------------------------------------------------------- the not-traded set
+
+_TERMINAL = {"rejected", "failed", "skipped"}
+
+
+def not_traded(trade_log: List[dict], signals: List[dict]) -> List[Dict[str, Any]]:
+    """The entry signals that were not traded, one per ``(signal id, connection)``.
+
+    An id that was OPENED on its connection (first try or a retry) is dropped: it was traded.
+    For the rest, the LAST terminal event on that id and connection gives the reason. Rows
+    without a matching ``signals.jsonl`` entry (so no stop/target to judge) are still returned,
+    marked so the caller can count them as unclear rather than drop them silently.
+    """
+    by_sig = _index_signals(signals)
+    opened: set = set()
+    terminal: Dict[Tuple[str, Optional[str]], dict] = {}
+    for e in sorted(trade_log, key=lambda e: (e.get("at") or 0)):
+        ev = e.get("event")
+        sig_id = e.get("signal")
+        if not sig_id:
+            continue
+        parts = parse_signal_id(sig_id)
+        if parts is None:   # an exit, or an id that does not parse: never a not-traded entry
+            continue
+        key = (sig_id, e.get("connection"))
+        if ev in ("opened", "open_unknown", "open_unprotected"):
+            opened.add(key)
+        elif ev in _TERMINAL:
+            terminal[key] = e   # last one wins (sorted by time)
+
+    rows: List[Dict[str, Any]] = []
+    for (sig_id, conn), e in terminal.items():
+        if (sig_id, conn) in opened:
+            continue   # refused then opened on a retry of the same id: it was traded
+        parts = parse_signal_id(sig_id)
+        if parts is None:
+            continue
+        ev = e.get("event")
+        if ev == "failed":
+            group = "order_failed"
+            reason_text = str(e.get("error") or "the order failed")
+        else:
+            reasons = e.get("reasons") or ([e.get("reason")] if e.get("reason") else [])
+            reason_text = "; ".join(str(r) for r in reasons) or "refused"
+            # the group of the FIRST reason given: that is the one the engine refused on first
+            group = reason_group(reasons[0]) if reasons else "other"
+        sig = by_sig.get((parts["strategy"], parts["symbol"], parts["bar_ts"]))
+        rows.append({
+            "signal_id": sig_id,
+            "connection": conn,
+            "strategy": parts["strategy"],
+            "symbol": parts["symbol"],
+            "side": parts["side"],
+            "bar_ts": parts["bar_ts"],
+            "at": e.get("at"),
+            "rule": group,
+            "reason_text": reason_text,
+            "timeframe": (sig or {}).get("timeframe"),
+            "entry_ref": (sig or {}).get("price"),
+            "stop": (sig or {}).get("stop"),
+            "target": (sig or {}).get("target"),
+            "has_signal": sig is not None and (sig or {}).get("stop") is not None,
+        })
+    rows.sort(key=lambda r: (r.get("at") or 0, r["signal_id"], str(r.get("connection"))))
+    return rows
+
+
+# ----------------------------------------------------------------- one trade's outcome
+
+def _tf_ms(timeframe: Optional[str]) -> Optional[int]:
+    if not timeframe:
+        return None
+    try:
+        unit = {"m": 60_000, "h": 3_600_000, "d": 86_400_000, "w": 604_800_000}[timeframe[-1]]
+        return int(timeframe[:-1]) * unit
+    except (KeyError, ValueError):
+        return None
+
+
+def simulate_outcome(side: str, bar_ts: int, candles: List[dict], stop: Optional[float],
+                     target: Optional[float], fee_bps: float, slippage_bps: float,
+                     rules: Optional[Dict] = None, timeframe: Optional[str] = None,
+                     exit_signal: Optional[Callable[[List[dict], str], str]] = None,
+                     default_target_r: Optional[float] = None) -> Dict[str, Any]:
+    """How one refused entry would have ended, judged exactly as the backtest judges a trade.
+
+    ``bar_ts`` is the signal bar's open time; the entry fills at the OPEN of the next bar.
+    ``candles`` are closed bars for the market, oldest first, each ``{ts, open, high, low,
+    close, ...}``. ``stop``/``target`` are the signal's own (``target`` may be None).
+    ``rules`` are the extra exits that apply (``exits.effective``). ``exit_signal`` is an
+    optional callable ``(window, position) -> action`` for the strategy's own exit rule, used
+    only when the strategy is still present; left None, only stop, target and the extra exits
+    decide the end (a removed or changed strategy). Pure: no venue, no clock, no files.
+
+    Returns ``{ended, r, entry, exit, exit_ts, bars_held}``. ``ended`` is one of ``target``,
+    ``stop``, ``trailing_stop``, ``stop_gap``, ``exit_rule``, ``time_limit``, ``open`` (still
+    running at the last candle) or ``unclear`` (no price to judge, or the entry gapped past
+    its stop). ``r`` is None when ``ended`` is ``unclear``.
+    """
+    unclear = {"ended": "unclear", "r": None, "entry": None, "exit": None,
+               "exit_ts": None, "bars_held": 0}
+    if stop is None or not candles:
+        return unclear
+    d = 1 if side == "long" else -1
+    # the entry bar is the first bar that opens strictly after the signal bar
+    entry_i = next((i for i, c in enumerate(candles) if int(c["ts"]) > int(bar_ts)), None)
+    if entry_i is None:
+        return {**unclear, "ended": "open"}   # the next bar has not formed yet
+    slip = slippage_bps / 10_000
+    fee = fee_bps / 10_000
+    fill = candles[entry_i]["open"] * (1 + d * slip)
+    if (stop - fill) * d >= 0:
+        return unclear   # the open already gapped through the stop: the backtest takes no trade
+    r_dist = abs(fill - stop)
+    if target is None and default_target_r:
+        target = fill + d * float(default_target_r) * r_dist
+    rules = rules or {}
+    limit_bars = exits_mod.time_limit_bars(rules, timeframe) if timeframe else None
+    trail = exits_mod.trailing(rules)
+    cur_stop = stop
+    best = fill
+    trailed = False
+    pending_exit = False
+    lookback = 0  # exit_signal gets the full history up to each bar; cheap for one trade
+
+    def _close(price: float, ended: str, ts: int, held: int) -> Dict[str, Any]:
+        exit_fill = price * (1 - d * slip)
+        # pnl per unit qty=1, both fees charged on notional, exactly as backtest.close does
+        gross = (exit_fill - fill) * d
+        cost = fill * fee + exit_fill * fee
+        pnl = gross - cost
+        return {"ended": ended, "r": pnl / r_dist if r_dist else 0.0,
+                "entry": fill, "exit": exit_fill, "exit_ts": int(ts), "bars_held": held}
+
+    for j in range(entry_i, len(candles)):
+        bar = candles[j]
+        held = j - entry_i + 1
+        # 1. an exit the strategy itself asked for on the previous close fills at this open
+        if pending_exit:
+            return _close(bar["open"], "exit_rule", bar["ts"], held)
+        # 2. stop and target inside this bar; the stop is assumed to fill first
+        if (bar["open"] - cur_stop) * d <= 0:
+            return _close(bar["open"], "trailing_stop" if trailed else "stop_gap", bar["ts"], held)
+        low_or_high = bar["low"] if d == 1 else bar["high"]
+        if low_or_high * d <= cur_stop * d:
+            return _close(cur_stop, "trailing_stop" if trailed else "stop", bar["ts"], held)
+        high_or_low = bar["high"] if d == 1 else bar["low"]
+        if target is not None and high_or_low * d >= target * d:
+            return _close(target, "target", bar["ts"], held)
+        # 3. the time limit, at the close, once the stop and target had their chance
+        if limit_bars and held >= limit_bars:
+            return _close(bar["close"], "time_limit", bar["ts"], held)
+        # 4. move the trailing stop at the close, for the bars after this one
+        if trail:
+            best = (max if d == 1 else min)(best, bar["close"])
+            new = exits_mod.trail_stop(rules, side, fill, r_dist, best, cur_stop)
+            if new is not None:
+                cur_stop, trailed = new, True
+        # 5. the strategy's own exit signal, decided at this close, acted at the next open
+        if exit_signal is not None and j < len(candles) - 1:
+            window = candles[max(0, j + 1 - 400): j + 1] if lookback == 0 else candles[: j + 1]
+            try:
+                action = exit_signal(window, side)
+            except Exception:   # a broken strategy must never break the read
+                action = "hold"
+            if action == "flat" or (action in ("long", "short") and action != side):
+                pending_exit = True
+    # never hit a barrier: still open at the last candle
+    last = candles[-1]
+    exit_fill = last["close"] * (1 - d * slip)
+    gross = (exit_fill - fill) * d
+    pnl = gross - (fill * fee + exit_fill * fee)
+    return {"ended": "open", "r": pnl / r_dist if r_dist else 0.0, "entry": fill,
+            "exit": exit_fill, "exit_ts": int(last["ts"]), "bars_held": len(candles) - entry_i}
+
+
+# ----------------------------------------------------------------- dedupe state floods
+
+def dedupe_state_floods(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Drop the repeated refusals a state strategy makes while one condition lasts.
+
+    ``rows`` must each carry an ``outcome`` (from :func:`simulate_outcome`). Windows are
+    measured in bar time (``bar_ts`` and the outcome's ``exit_ts``, both candle timestamps in
+    ms). Once a what-if trade is "open" for a ``(connection, strategy, symbol)``, later
+    not-traded entries of the same key whose bar falls at or before that trade's simulated
+    exit are dropped. Rows with no usable outcome (unclear) do not open a window and are kept,
+    so a market with no prices is still counted as unclear rather than silently merged.
+    """
+    kept: List[Dict[str, Any]] = []
+    open_until: Dict[Tuple[Any, str, str], int] = {}
+    for r in sorted(rows, key=lambda r: (int(r.get("bar_ts") or 0), r["signal_id"],
+                                         str(r.get("connection")))):
+        key = (r.get("connection"), r["strategy"], r["symbol"])
+        o = r.get("outcome") or {}
+        bar = int(r.get("bar_ts") or 0)
+        prev = open_until.get(key)
+        if prev is not None and bar <= prev:
+            continue   # a what-if trade of this key was still open when this entry fired
+        kept.append(r)
+        exit_ts = o.get("exit_ts")
+        if o.get("ended") not in (None, "unclear") and exit_ts is not None:
+            open_until[key] = max(int(exit_ts), bar)
+    return kept
+
+
+# ----------------------------------------------------------------- outcome classes
+
+_FINISHED = {"target", "stop", "trailing_stop", "stop_gap", "exit_rule", "time_limit"}
+# How each ending reads in plain words, for the list and the CLI.
+ENDED_WORDS = {
+    "target": "hit target", "stop": "hit stop", "trailing_stop": "trailing stop",
+    "stop_gap": "gapped through stop", "exit_rule": "exit rule", "time_limit": "time limit",
+    "open": "still open", "unclear": "unclear",
+}
+
+
+def _to_seconds(ts: Optional[int]) -> Optional[int]:
+    if ts is None:
+        return None
+    ts = int(ts)
+    return ts // 1000 if ts > 10_000_000_000 else ts
+
+
+def _r2(v: Optional[float], nd: int = 2) -> Optional[float]:
+    return None if v is None else round(float(v), nd)
+
+
+def _klass(o: Dict[str, Any]) -> str:
+    """One of win, loss, open, unclear for an outcome."""
+    ended = o.get("ended")
+    if ended in _FINISHED:
+        r = o.get("r")
+        if r is None:
+            return "unclear"
+        return "win" if r > 0 else "loss"
+    if ended == "open":
+        return "open"
+    return "unclear"
+
+
+# ----------------------------------------------------------------- aggregation
+
+def aggregate(rows: List[Dict[str, Any]], risk_per_trade_usd: Optional[float],
+              risk_label: str, real_trips: Optional[List[Any]] = None,
+              limits: Optional[Dict] = None, extra_slots: Tuple[int, ...] = (1, 2, 3),
+              catching_up: int = 0) -> Dict[str, Any]:
+    """Turn the deduped not-traded rows (each with an ``outcome``) into the report the page
+    and the CLI read. Pure: no files, no venue, no clock beyond what is passed in."""
+    rpt = float(risk_per_trade_usd) if _num(risk_per_trade_usd) else None
+
+    wins = losses = open_n = unclear = 0
+    win_r = loss_r = open_r = 0.0
+    for r in rows:
+        k = _klass(r.get("outcome") or {})
+        rv = (r.get("outcome") or {}).get("r") or 0.0
+        if k == "win":
+            wins += 1
+            win_r += rv
+        elif k == "loss":
+            losses += 1
+            loss_r += rv
+        elif k == "open":
+            open_n += 1
+            open_r += rv
+        else:
+            unclear += 1
+    net_r = win_r + loss_r
+    finished = wins + losses
+
+    headline = {
+        "signals": len(rows), "wins": wins, "losses": losses, "open": open_n, "unclear": unclear,
+        "finished": finished, "net_r": _r2(net_r), "net_usd": _r2(net_r * rpt) if rpt else None,
+        "open_r": _r2(open_r), "open_usd": _r2(open_r * rpt) if rpt else None,
+        "risk_per_trade_usd": _r2(rpt), "risk_label": risk_label, "catching_up": catching_up,
+    }
+
+    by_rule = _rule_rows(rows, rpt)
+    listing = _listing(rows, rpt)
+    curve = _curve(rows)
+    real = _real_curve(real_trips or [], rows)
+    all_at_once = _all_at_once(rows, rpt, limits or {})
+    slots = _extra_slots(rows, real_trips or [], limits or {}, rpt, extra_slots)
+
+    report = {
+        "headline": headline, "by_rule": by_rule, "signals": listing,
+        "curve": curve, "real_curve": real,
+        "all_at_once": all_at_once, "extra_slots": slots,
+        "min_finished": MIN_FINISHED,
+    }
+    report["says"] = _says(report)
+    return report
+
+
+def _num(x) -> bool:
+    return isinstance(x, (int, float)) and not isinstance(x, bool)
+
+
+def _rule_rows(rows: List[Dict[str, Any]], rpt: Optional[float]) -> List[Dict[str, Any]]:
+    groups: Dict[str, List[Dict[str, Any]]] = {}
+    for r in rows:
+        groups.setdefault(r.get("rule") or "other", []).append(r)
+    out = []
+    for group, label in RULE_LABELS:
+        g = groups.pop(group, None)
+        if g:
+            out.append(_one_rule(group, label, g, rpt))
+    for group, g in groups.items():   # any unmapped group, kept so nothing vanishes
+        out.append(_one_rule(group, _RULE_LABEL.get(group, group), g, rpt))
+    out.sort(key=lambda r: (-r["count"], r["label"]))
+    return out
+
+
+def _one_rule(group: str, label: str, g: List[Dict[str, Any]], rpt: Optional[float]) -> Dict[str, Any]:
+    wins = losses = open_n = unclear = 0
+    net_r = 0.0
+    for r in g:
+        k = _klass(r.get("outcome") or {})
+        rv = (r.get("outcome") or {}).get("r") or 0.0
+        if k == "win":
+            wins += 1
+            net_r += rv
+        elif k == "loss":
+            losses += 1
+            net_r += rv
+        elif k == "open":
+            open_n += 1
+        else:
+            unclear += 1
+    finished = wins + losses
+    if finished < MIN_FINISHED:
+        verdict = "too few to tell"
+    elif net_r < 0:
+        verdict = "helped"        # these would have lost, so the rule protected you
+    elif net_r > 0:
+        verdict = "cost you"      # these would have made, so the rule cost you
+    else:
+        verdict = "about even"
+    return {"rule": group, "label": label, "count": len(g), "wins": wins, "losses": losses,
+            "open": open_n, "unclear": unclear, "finished": finished,
+            "net_r": _r2(net_r), "net_usd": _r2(net_r * rpt) if rpt else None, "verdict": verdict}
+
+
+def _listing(rows: List[Dict[str, Any]], rpt: Optional[float]) -> List[Dict[str, Any]]:
+    out = []
+    for r in rows:
+        o = r.get("outcome") or {}
+        rv = o.get("r")
+        out.append({
+            "at": r.get("at"), "bar_ts": r.get("bar_ts"), "strategy": r["strategy"],
+            "symbol": r["symbol"], "side": r["side"], "connection": r.get("connection"),
+            "entry": _r2(r.get("entry_ref"), 8), "stop": _r2(r.get("stop"), 8),
+            "target": _r2(r.get("target"), 8), "rule": r.get("rule"),
+            "reason": r.get("reason_text"), "ended": o.get("ended") or "unclear",
+            "r": _r2(rv), "usd": _r2(rv * rpt) if (rpt and rv is not None) else None,
+            "estimated": not r.get("strategy_present", True),
+        })
+    out.sort(key=lambda x: -(x.get("at") or 0))
+    return out
+
+
+def _curve(rows: List[Dict[str, Any]]) -> List[List[float]]:
+    """Running total R of the FINISHED what-if trades, in the order they ended."""
+    pts = []
+    for r in rows:
+        o = r.get("outcome") or {}
+        if o.get("ended") in _FINISHED and o.get("r") is not None:
+            ts = _to_seconds(o.get("exit_ts")) or r.get("at")
+            if ts is not None:
+                pts.append((int(ts), float(o["r"])))
+    pts.sort(key=lambda p: p[0])
+    cum, out = 0.0, []
+    for ts, rv in pts:
+        cum += rv
+        out.append([ts, round(cum, 4)])
+    return out
+
+
+def _real_curve(trips: List[Any], rows: List[Dict[str, Any]]) -> List[List[float]]:
+    """The real account's running result in R over the same period, when each trade's planned
+    risk is known. ``trips`` are review.Trip objects (closed real trades)."""
+    if not rows:
+        lo = hi = None
+    else:
+        ends = [_to_seconds((r.get("outcome") or {}).get("exit_ts")) or r.get("at") for r in rows]
+        ends = [e for e in ends if e is not None]
+        lo, hi = (min(ends), max(ends)) if ends else (None, None)
+    pts = []
+    for t in trips:
+        pr = getattr(t, "planned_risk", None)
+        pnl = getattr(t, "pnl", None)
+        closed = getattr(t, "closed_at", None)
+        if pr and pnl is not None and closed is not None and pr > 0:
+            if lo is not None and (closed < lo or closed > hi):
+                continue
+            pts.append((int(closed), float(pnl) / float(pr)))
+    pts.sort(key=lambda p: p[0])
+    cum, out = 0.0, []
+    for ts, rv in pts:
+        cum += rv
+        out.append([ts, round(cum, 4)])
+    return out
+
+
+# ----------------------------------------------------------------- honesty: all at once
+
+def _intervals(rows: List[Dict[str, Any]]) -> List[Tuple[int, int, float]]:
+    """(entry_s, exit_s, r) for every what-if trade that actually entered (finished or still
+    open), in seconds. A trade still open ends at its last-known candle."""
+    out = []
+    for r in rows:
+        o = r.get("outcome") or {}
+        if o.get("ended") in (None, "unclear") or o.get("r") is None:
+            continue
+        entry = _to_seconds(r.get("bar_ts"))
+        exit_s = _to_seconds(o.get("exit_ts"))
+        if entry is None or exit_s is None:
+            continue
+        out.append((entry, max(exit_s, entry), float(o["r"])))
+    out.sort(key=lambda x: x[0])
+    return out
+
+
+def _all_at_once(rows: List[Dict[str, Any]], rpt: Optional[float], limits: Dict) -> Dict[str, Any]:
+    """If EVERY one of these had been taken: the most open at once, the worst running drop,
+    and whether that would have breached the account's loss floor. An estimate from past
+    prices, not advice."""
+    ivs = _intervals(rows)
+    if not ivs:
+        return {"trades": 0, "max_concurrent": 0, "worst_drawdown_r": 0.0,
+                "worst_drawdown_usd": None, "floor_usd": _floor(limits),
+                "floor_breached": False, "floor_breached_at": None}
+    # peak simultaneous open, by a sweep line over entry (+1) and exit (-1)
+    events = [(e, 1) for e, _, _ in ivs] + [(x, -1) for _, x, _ in ivs]
+    events.sort(key=lambda e: (e[0], -e[1]))   # an open at the same instant counts before a close
+    live = peak = 0
+    for _, delta in events:
+        live += delta
+        peak = max(peak, live)
+    # running realised result as trades CLOSE in time order: the drawdown the account would see
+    closes = sorted(((x, rv) for _, x, rv in ivs), key=lambda c: c[0])
+    cum = peak_cum = 0.0
+    worst = 0.0
+    floor = _floor(limits)
+    breached_at = None
+    for ts, rv in closes:
+        cum += rv
+        peak_cum = max(peak_cum, cum)
+        worst = min(worst, cum - peak_cum)
+        if floor and rpt and breached_at is None and (cum * rpt) <= -abs(floor):
+            breached_at = ts
+    return {
+        "trades": len(ivs), "max_concurrent": peak,
+        "worst_drawdown_r": _r2(-worst), "worst_drawdown_usd": _r2(-worst * rpt) if rpt else None,
+        "floor_usd": _r2(floor) if floor else None,
+        "floor_breached": breached_at is not None,
+        "floor_breached_at": breached_at,
+    }
+
+
+def _floor(limits: Dict) -> Optional[float]:
+    f = (limits or {}).get("max_total_loss_usd")
+    return abs(float(f)) if _num(f) else None
+
+
+def _extra_slots(rows: List[Dict[str, Any]], trips: List[Any], limits: Dict,
+                 rpt: Optional[float], slots: Tuple[int, ...]) -> Dict[str, Any]:
+    """Replay the not-traded signals in time order ALONGSIDE the real trades, under the max
+    open positions limit raised by 1, 2, 3. A what-if signal is taken only when, at its entry,
+    fewer than ``max_open + n`` positions (real plus already-taken what-if) are open. Shows
+    what raising that one limit might have meant. An estimate, never a suggestion to raise it.
+    """
+    base = (limits or {}).get("max_open_positions")
+    base = int(base) if _num(base) else None
+    real = []
+    for t in trips:
+        a, b = getattr(t, "opened_at", None), getattr(t, "closed_at", None)
+        if a is not None and b is not None:
+            real.append((int(a), max(int(a), int(b))))
+    ivs = _intervals(rows)
+    out = {"max_open_positions": base, "rows": []}
+    if base is None:
+        return out
+    for n in slots:
+        limit = base + n
+        taken = []           # (entry, exit) intervals currently counted toward the cap
+        net_r = 0.0
+        taken_n = 0
+        # process every candidate entry in time order; real trades always occupy their slot
+        for entry, exit_s, rv in ivs:
+            live = sum(1 for a, b in real if a <= entry <= b)
+            live += sum(1 for a, b in taken if a <= entry <= b)
+            if live < limit:
+                taken.append((entry, exit_s))
+                net_r += rv
+                taken_n += 1
+        out["rows"].append({"extra": n, "limit": limit, "taken": taken_n,
+                            "net_r": _r2(net_r), "net_usd": _r2(net_r * rpt) if rpt else None})
+    return out
+
+
+# ----------------------------------------------------------------- plain-words summary
+
+def _says(report: Dict[str, Any]) -> List[str]:
+    h = report["headline"]
+    out: List[str] = []
+    n = h["signals"]
+    if n == 0:
+        out.append("Every signal was traded, or there are no signals yet. Nothing was left on the table.")
+        return out
+    finished = h["finished"]
+    if finished == 0:
+        out.append(f"{n} signal{_s(n)} were not traded, but none has finished yet"
+                   f"{_catch(h)} so there is no result to show.")
+        return out
+    r = h["net_r"] or 0.0
+    verb = "would have made" if r > 0 else ("would have lost" if r < 0 else "would have broken even on")
+    usd = h.get("net_usd")
+    money = f", about {_usd(usd)} at your {_usd(h['risk_per_trade_usd'])} risk per trade" if usd is not None else ""
+    out.append(f"{n} signal{_s(n)} were not traded. They {verb} {_rr(r)}{money}: "
+               f"{h['wins']} won, {h['losses']} lost, {h['open']} still open, {h['unclear']} unclear"
+               f"{_catch(h)}.")
+    # name the one rule that cost the most and the one that helped the most
+    rules = [x for x in report["by_rule"] if x["finished"] >= report["min_finished"]]
+    cost = max((x for x in rules if x["verdict"] == "cost you"), key=lambda x: x["net_r"] or 0, default=None)
+    helped = min((x for x in rules if x["verdict"] == "helped"), key=lambda x: x["net_r"] or 0, default=None)
+    if cost:
+        out.append(f"\"{cost['label']}\" cost you the most: {cost['count']} signal{_s(cost['count'])}, "
+                   f"{_rr(cost['net_r'])}.")
+    if helped:
+        out.append(f"\"{helped['label']}\" protected you the most: {helped['count']} "
+                   f"signal{_s(helped['count'])} that {_rr(helped['net_r'])}.")
+    aao = report["all_at_once"]
+    if aao["trades"]:
+        line = (f"If you had taken every one, up to {aao['max_concurrent']} would have been open at "
+                f"once and the worst running drop was {_rr(aao['worst_drawdown_r'])}")
+        if aao["floor_usd"]:
+            line += (". That would have breached your loss floor" if aao["floor_breached"]
+                     else ". That stayed inside your loss floor")
+        out.append(line + ". This is an estimate from past prices, not advice.")
+    out.append("These trades could not all have been taken; R is the result divided by what each "
+               "trade risked, dollars are at your current risk per trade, and losers are counted "
+               "the same as winners.")
+    return out
+
+
+def _s(n: int) -> str:
+    return "" if n == 1 else "s"
+
+
+def _catch(h: Dict) -> str:
+    c = h.get("catching_up") or 0
+    return f" ({c} still catching up on prices)" if c else ""
+
+
+def _rr(r: Optional[float]) -> str:
+    if r is None:
+        return "0 R"
+    return f"+{r:g} R" if r > 0 else f"{r:g} R"
+
+
+def _usd(v: Optional[float]) -> str:
+    if v is None:
+        return "n/a"
+    return f"+${v:,.2f}" if v >= 0 else f"-${abs(v):,.2f}"
+
+
+# ----------------------------------------------------------------- the cache on disk
+
+CACHE_FILE = "whatif_cache.json"
+
+
+def _okey(signal_id: str, connection: Optional[str]) -> str:
+    return f"{signal_id}@@{connection or ''}"
+
+
+def _cache_path(home: Path) -> Path:
+    return home / CACHE_FILE
+
+
+def read_cache(home: Path) -> Dict[str, Any]:
+    p = _cache_path(home)
+    if not p.exists():
+        return {}
+    try:
+        data = json.loads(p.read_text())
+        return data if isinstance(data, dict) else {}
+    except (json.JSONDecodeError, OSError):
+        return {}
+
+
+def write_cache(home: Path, cache: Dict[str, Any]) -> None:
+    """Atomic, owner-only (0600): this is a new file in the user's home."""
+    import os
+    p = _cache_path(home)
+    tmp = p.with_suffix(".tmp")
+    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(fd, "w") as f:
+            json.dump(cache, f, default=str)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        finally:
+            raise
+    os.replace(tmp, p)
+
+
+# ----------------------------------------------------------------- the report
+
+def build(strategy: Optional[str] = None, symbol: Optional[str] = None,
+          connection: Optional[str] = None, since: Optional[str] = None,
+          rule: Optional[str] = None, extra_slots: int = 0, now: Optional[int] = None,
+          home: Optional[Path] = None, cfg: Optional[Dict] = None,
+          outcomes: Optional[Dict[str, Any]] = None,
+          trade_log: Optional[List[dict]] = None,
+          signals: Optional[List[dict]] = None) -> Dict[str, Any]:
+    """The full What-if report for the page and the CLI. Pure read: it never calls a venue.
+    Outcomes come from the on-disk cache (filled in the background by :func:`refresh`); a
+    signal whose outcome is not cached yet is counted as "unclear" and the report says prices
+    are catching up. ``outcomes``, ``trade_log`` and ``signals`` may be injected for tests.
+    """
+    from . import review   # lazy: review builds the real trips for the comparison curve
+    home = home or state.home()
+    cfg = cfg if cfg is not None else state.load_config()
+    limits = cfg.get("limits") or {}
+    rpt = limits.get("max_risk_per_trade_usd")
+    risk_label = ("your current risk per trade; the risk in force when each signal fired was "
+                  "not recorded, so this uses the one set now")
+
+    trade_log = trade_log if trade_log is not None else _read_jsonl(home / "trades.jsonl")
+    signals = signals if signals is not None else _read_jsonl(home / "signals.jsonl")
+
+    rows = not_traded(trade_log, signals)
+    since_ts = _parse_since(since)
+    if since_ts is not None:
+        rows = [r for r in rows if (r.get("at") or 0) >= since_ts]
+    if strategy:
+        rows = [r for r in rows if r["strategy"] == strategy]
+    if symbol:
+        rows = [r for r in rows if str(r["symbol"]).upper() == symbol.upper()]
+    if connection:
+        rows = [r for r in rows if r.get("connection") == connection]
+
+    cache = outcomes if outcomes is not None else read_cache(home)
+    catching = 0
+    for r in rows:
+        key = _okey(r["signal_id"], r.get("connection"))
+        hit = cache.get(key)
+        if isinstance(hit, dict) and hit.get("ended"):
+            r["outcome"] = hit
+            r["strategy_present"] = bool(hit.get("strategy_present", True))
+        else:
+            r["outcome"] = {"ended": "unclear", "r": None, "entry": None, "exit": None,
+                            "exit_ts": None, "bars_held": 0}
+            r["strategy_present"] = True
+            if r.get("has_signal"):
+                catching += 1   # a judgeable signal whose prices are not cached yet
+
+    rows = dedupe_state_floods(rows)
+    if rule:
+        rows = [r for r in rows if r.get("rule") == rule]
+
+    trips = review.build_trips(trade_log)
+    if connection:
+        trips = [t for t in trips if t.connection == connection]
+    if strategy:
+        trips = [t for t in trips if t.strategy == strategy]
+    if since_ts is not None:
+        trips = [t for t in trips if (t.closed_at or 0) >= since_ts]
+
+    slots = (int(extra_slots),) if extra_slots and int(extra_slots) > 0 else (1, 2, 3)
+    report = aggregate(rows, rpt, risk_label, real_trips=trips, limits=limits,
+                       extra_slots=slots, catching_up=catching)
+    report["generated_at"] = int(now if now is not None else time.time())
+    report["filters"] = {"strategy": strategy, "symbol": symbol, "connection": connection,
+                         "since": since, "rule": rule}
+    report["disclaimer"] = (
+        "An estimate from past prices of signals that were not traded, not advice and not a "
+        "prediction. These trades could not all have been taken. Nothing here suggests changing "
+        "a limit.")
+    return report
+
+
+def _parse_since(since: Optional[str]) -> Optional[int]:
+    if not since:
+        return None
+    try:
+        dt = datetime.strptime(since, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+    except ValueError as e:
+        raise ValueError(f"--since must be a date like 2024-01-31, not {since!r}") from e
+    return int(dt.timestamp())
+
+
+# ----------------------------------------------------------------- background refresh
+
+def refresh(home: Optional[Path] = None, cfg: Optional[Dict] = None, now: Optional[int] = None,
+            fetch: Optional[Callable[[str, str, str, int], List[dict]]] = None,
+            max_bars: int = 1500) -> Dict[str, Any]:
+    """Fill the on-disk outcome cache, one market at a time. Finished outcomes are final and
+    never recomputed; a still-open outcome is recomputed only when a newer candle has closed
+    since it was last judged. Fetches are grouped per market. On a rate limit it stops
+    politely and leaves the rest for next time. NEVER call this from the trading loop: an
+    error here must not be able to disturb trading, so every market is wrapped.
+
+    ``fetch(source, symbol, timeframe, bars) -> candles`` is injected in tests; by default it
+    uses the shared candle cache through the data layer. Returns a small status dict.
+    """
+    from . import costs, data, ratelimit, spec   # lazy: all heavy, and trading must not need them
+    home = home or state.home()
+    cfg = cfg if cfg is not None else state.load_config()
+    limits = cfg.get("limits") or {}
+    default_target_r = (cfg.get("execution") or {}).get("default_target_r")
+
+    trade_log = _read_jsonl(home / "trades.jsonl")
+    signals = _read_jsonl(home / "signals.jsonl")
+    rows = [r for r in not_traded(trade_log, signals) if r.get("has_signal")]
+    cache = read_cache(home)
+
+    # group rows by the market they would trade, so each market's candles are fetched once
+    groups: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
+    strat_cache: Dict[str, Any] = {}
+
+    def _load_strat(name: str):
+        if name not in strat_cache:
+            try:
+                strat_cache[name] = spec.get(name)
+            except Exception:
+                strat_cache[name] = None
+        return strat_cache[name]
+
+    for r in rows:
+        key = _okey(r["signal_id"], r.get("connection"))
+        hit = cache.get(key)
+        if isinstance(hit, dict) and hit.get("final"):
+            continue   # finished: never recomputed
+        groups.setdefault((r["strategy"], str(r["symbol"])), []).append(r)
+
+    computed = refreshed = 0
+    stopped = None
+    if fetch is None:
+        fetch = lambda src, sym, tf, bars: data.load(src, sym, tf, bars)   # noqa: E731
+
+    for (strat_name, sym), grp in groups.items():
+        s = _load_strat(strat_name)
+        try:
+            source = _refresh_source(s, cfg, sym)
+            if s is not None and ratelimit.blocked_until(source):
+                stopped = f"{source} is rate-limited; prices are catching up"
+                break
+            timeframe = grp[0].get("timeframe") or (s.timeframe if s else None)
+            if not timeframe:
+                continue
+            candles = fetch(source, sym, timeframe, max_bars) if source else []
+        except Exception as e:   # one market must never stop the rest or disturb trading
+            low = str(e).lower()
+            if "rate" in low and ("limit" in low or "429" in low):
+                stopped = "prices are catching up"
+                break
+            continue
+        if not candles:
+            continue
+        last_bar = int(candles[-1]["ts"]) if candles else 0
+        charged = _refresh_costs(costs, cfg, strat_name, sym, grp)
+        exit_fn = (lambda window, pos, _s=s: _s.generate(window, pos).get("action")) if s else None
+        rules = exits_mod.effective(s, cfg) if s else {}
+        for r in grp:
+            key = _okey(r["signal_id"], r.get("connection"))
+            hit = cache.get(key)
+            if isinstance(hit, dict) and hit.get("final"):
+                continue
+            if isinstance(hit, dict) and hit.get("ended") == "open" and hit.get("last_bar_ts") == last_bar:
+                continue   # still open and no newer candle has closed: nothing to redo
+            out = simulate_outcome(
+                r["side"], int(r["bar_ts"]), candles, r.get("stop"), r.get("target"),
+                charged.get(r.get("connection"), {}).get("fee_bps", 0.0),
+                charged.get(r.get("connection"), {}).get("slippage_bps", 0.0),
+                rules=rules, timeframe=timeframe, exit_signal=exit_fn,
+                default_target_r=default_target_r)
+            out["strategy_present"] = s is not None
+            out["final"] = out["ended"] in _FINISHED
+            out["last_bar_ts"] = last_bar
+            out["computed_at"] = int(now if now is not None else time.time())
+            cache[key] = out
+            computed += 1
+            if hit is not None:
+                refreshed += 1
+
+    write_cache(home, cache)
+    return {"computed": computed, "refreshed": refreshed, "markets": len(groups),
+            "stopped": stopped}
+
+
+def _refresh_source(s, cfg: Dict, symbol: str) -> Optional[str]:
+    if s is None:
+        return (cfg.get("data") or {}).get("source")
+    try:
+        from .dashboard import _entry_for, strategy_source
+        return strategy_source(s, cfg, _entry_for(s.name, symbol))
+    except Exception:
+        return s.data or (cfg.get("data") or {}).get("source")
+
+
+def _refresh_costs(costs, cfg: Dict, strategy: str, symbol: str,
+                   grp: List[Dict[str, Any]]) -> Dict[Optional[str], Dict[str, float]]:
+    """Costs for each connection in the group: the venue the signal was meant for sets them."""
+    from . import data
+    out: Dict[Optional[str], Dict[str, float]] = {}
+    for r in grp:
+        conn = r.get("connection")
+        if conn in out:
+            continue
+        try:
+            out[conn] = costs.charge(cfg, strategy, symbol, venue=conn)
+        except Exception:
+            out[conn] = dict(data.DEFAULT_COSTS)
+    return out
