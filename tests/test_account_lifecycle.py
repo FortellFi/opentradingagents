@@ -997,3 +997,70 @@ def test_kill_with_a_failed_read_reports_it_still_open_and_retries(t, monkeypatc
     assert not res["closed"] and len(res["failed"]) == 1
     pos = t.positions()["demo:BTCUSDT"]
     assert pos["pending_close"]["attempts"] == 1 and "BTCUSDT" in fake.BOOK["positions"]
+
+
+def _unsure_long(entry=60_000.0):
+    now = int(time.time())
+    state.write_json("positions.json", {"demo:BTCUSDT": {
+        "account": accounts.key_for("demo"), "account_unsure": True, "connection": "demo", "strategy": "s",
+        "symbol": "BTCUSDT", "side": "long", "qty": 0.001, "entry": entry, "stop": 59_000.0, "target": None,
+        "order_id": "1", "stop_order_id": "2", "target_order_id": None, "signal": "x", "opened_at": now,
+        "expected_price": entry, "timeframe": "1h"}})
+    # filled 0.5% away from what our record says
+    fake.BOOK["positions"]["BTCUSDT"] = {"side": "long", "qty": 0.001, "entry": 60_300.0, "entry_ts": now}
+
+
+def test_stop_right_after_a_fill_closes_it_when_the_account_is_confirmed(t):
+    """The account did not change: a fill price that differs from our record must not make the
+    kill switch call the position closed while it is open."""
+    read(t, time.time() - 100)
+    _unsure_long()
+    t.kill(True)
+    assert "BTCUSDT" not in fake.BOOK["positions"] and not t.positions()
+
+
+def test_stop_with_the_account_unreadable_never_calls_an_open_position_closed(t):
+    read(t, time.time() - 100)
+    _unsure_long()
+    fake.BOOK["identity"] = RuntimeError("no answer")
+    out = t.kill(True)
+    assert "BTCUSDT" in fake.BOOK["positions"]          # it cannot be told whose it is: not touched
+    assert out["failed"] and not out["closed"]           # and it is said to be still open
+    assert "demo:BTCUSDT" in t.positions()
+    assert not t.positions()["demo:BTCUSDT"].get("account_ask")   # no question the page cannot answer
+    fake.BOOK["identity"] = ident()                      # the account reads again
+    t.kill(True)
+    assert "BTCUSDT" not in fake.BOOK["positions"] and not t.positions()
+
+
+def test_an_unknown_fill_never_takes_over_the_users_own_trade(t):
+    """The fill was never read and the account cannot be confirmed: the size and entry of the
+    trade the venue shows are not copied into our record, where they would pass for ours."""
+    read(t, time.time() - 100)
+    _unsure_long()
+    p = state.read_json("positions.json", {})
+    p["demo:BTCUSDT"]["provisional"] = {"since": int(time.time()), "reason": "reply lost"}
+    state.write_json("positions.json", p)
+    fake.BOOK["positions"]["BTCUSDT"].update(qty=0.05, entry=61_234.0)
+    fake.BOOK["identity"] = ident("EV-NEXT-2B")          # the venue shows another account
+    pos = t.positions()["demo:BTCUSDT"]
+    t._resolve_provisional("demo:BTCUSDT", pos, t.adapter("demo").position("BTCUSDT"))
+    t.reconcile()
+    now = t.positions()["demo:BTCUSDT"]
+    assert now["provisional"] and now["qty"] == 0.001 and now["entry"] == 60_000.0
+    t.kill(True)
+    assert fake.BOOK["positions"]["BTCUSDT"]["qty"] == 0.05
+
+
+def test_a_held_position_is_released_once_it_is_gone_from_the_venue(t):
+    """No answer is needed to get out of it: closed on the venue, the next stop clears it."""
+    read(t, time.time() - 100)
+    _unsure_long()
+    p = state.read_json("positions.json", {})
+    p["demo:BTCUSDT"]["account_ask"] = True
+    state.write_json("positions.json", p)
+    out = t.kill(True)
+    assert out["failed"] and "BTCUSDT" in fake.BOOK["positions"] and t.positions()["demo:BTCUSDT"]["pending_close"]
+    fake.BOOK["positions"].clear()
+    t.kill(True)
+    assert not t.positions()

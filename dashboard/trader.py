@@ -968,7 +968,15 @@ class Trader:
 
     def _resolve_provisional(self, key: str, pos: Dict, live: Dict) -> Optional[Dict]:
         """The venue shows the position a provisional record stood for: fill in its real entry
-        and size. Returns the record as it is now (None if it was closed meanwhile)."""
+        and size. Returns the record as it is now (None if it was closed meanwhile). Not while the
+        account it is on is unconfirmed: the trade shown could be another one, such as the
+        user's own on a new account, and its size and entry would then pass for ours."""
+        if live.get("side") != pos.get("side"):
+            return pos
+        if pos.get("account_unsure"):
+            pos = self._confirm_account(key, pos) or pos
+            if pos.get("account_unsure"):
+                return pos
         with self.lock:
             p = self.positions()
             if not self._same_position(p.get(key), pos) or not p[key].get("provisional"):
@@ -1046,12 +1054,19 @@ class Trader:
                 return {}
             if pos.get("account_ask"):
                 # you have not said yet whether the trade the venue shows is this one: a close
-                # sent now could close yours. Nothing is sent; it is reported as not closed.
-                ev = _journal("failed", connection=pos["connection"], symbol=pos["symbol"], action="close",
-                              reason=why, error="which trade this is has not been confirmed: say on the dashboard "
-                                                "whether it is yours, or close it on the venue")
-                self.publish("trade", ev)
-                return ev
+                # sent now could close yours. Nothing is sent and it is said to be still open; it
+                # is looked at again until you answer, or the trade is gone from the venue.
+                try:
+                    ad = self.adapter(pos["connection"])
+                    ad.forget_cached_reads()
+                    gone = not ad.position(pos["symbol"])
+                except Exception as e:  # noqa: BLE001
+                    return self._close_refused(key, pos, why, e)
+                if gone:
+                    return self._settle_old_account(key, pos) or {}
+                return self._close_refused(key, pos, why, adapters.AdapterError(
+                    "which trade this is has not been confirmed: say on the dashboard whether it is yours, "
+                    "or close it on the venue"))
             if self._of_old_account(pos) or pos.get("account_unsure"):
                 # its account may not be the one the connection trades now: one fresh read decides.
                 # The same trade there: closed as normal. Nothing there or another trade: ours went
@@ -1064,12 +1079,20 @@ class Trader:
                 except Exception as e:  # noqa: BLE001
                     return self._close_refused(key, pos, why, e)
                 match = self._venue_match(pos, live)
+                if not self._of_old_account(pos):
+                    # booked on the account the record trades now, only not confirmed yet: ask once
+                    # more. Confirmed, it is ours whatever its fill price was, and closed as normal.
+                    # Not confirmed and not a match: a refused close, tried again, never a settle.
+                    pos = self._confirm_account(key, pos) or pos
+                    if not pos.get("account_unsure"):
+                        match = "yes"
+                    elif match == "ask" or (match == "no" and live):
+                        return self._close_refused(key, pos, why, adapters.AdapterError(
+                            "which account it is on could not be read, so nothing was sent; it is tried again"))
                 if match == "ask":
                     self._hold_for_you(key, pos)
-                    ev = _journal("failed", connection=pos["connection"], symbol=pos["symbol"], action="close",
-                                  reason=why, error="which trade this is cannot be told; nothing was sent")
-                    self.publish("trade", ev)
-                    return ev
+                    return self._close_refused(key, self.positions().get(key) or pos, why, adapters.AdapterError(
+                        "which trade this is cannot be told, so nothing was sent: close it on the venue"))
                 if match == "no" and live:   # a different trade in that market: left alone
                     self._say_other_trade(pos, live)
                     return self._settle_old_account(key, {**pos, "account_unsure": False}) or {}
@@ -2017,8 +2040,6 @@ class Trader:
         floor = None if floor_usd in (None, "") else float(floor_usd)
         if floor is not None and not (_finite(floor) and floor > 0):
             raise TradeError("the loss floor must be an amount above zero")
-        # a position whose account was never confirmed: one fresh read decides, with you. Shown on
-        # the venue, it is this account's; not shown, it went with the old one. No read, no start.
         # a position whose account was never confirmed: one fresh read decides, with you. The same
         # trade on the venue (market, side, size, entry): this account's. Nothing there, or a
         # different trade (yours): ours went with the old one, and yours is left alone. One that
