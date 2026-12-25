@@ -6,6 +6,8 @@ helpers (module/fmt_source) so the formatters are the real ones.
 """
 import copy
 import json
+import re
+from pathlib import Path
 import shutil
 import subprocess
 import time
@@ -111,12 +113,26 @@ try { out.livedetail = liveDetail("ma-envelope-reversion"); } catch (e){ out.liv
 DV.hilite = "VVVUSDT";   // a notification asking to flag one market's row
 try { out.livedetail_hl = liveDetail("ma-envelope-reversion"); } catch (e){ out.livedetail_hl = "THREW: " + e.message; }
 DV.hilite = "";
-// item D: the old body-level expand modal is gone. The Positions page (#v-positions) now holds two
-// tabs only (review step 4): Open positions and Past positions. Open orders (100% derived from the
-// positions) and Order history (the Activity page re-tabulated) are cut.
-DV.heroMode = "real"; DV.gv = "all";
+// item 5: the per-card small chart reserves its area and never draws a shape it lacks. Render it at 0,
+// 1, 4 and 5 trade-points to assert each state (empty baseline / dots + count / the full line).
+out.spark = {};
+try {
+  const mk = k => Array.from({length: k}, (_, i) => ({pct: (i % 2 ? -0.4 : 0.8), at: Date.now() - (k - i) * 36e5}));
+  for (const k of [0, 1, 4, 5]) out.spark[String(k)] = cardSpark(cardSeries("paper", mk(k)));
+} catch (e){ out.spark.error = "THREW: " + e.message; }
+// item 1: the Positions page (#v-positions) holds four tabs over the data we already have (positions
+// state + the journal): Open positions, Open orders, Past positions and Order history. Render each.
+DV.heroMode = "real"; DV.gv = "all"; DV.pos = {ven: "", strat: "", mkt: "", side: "", kind: "", q: ""};
 try { DV.posTab = "open"; out.posopen = positionsPage(); } catch (e){ out.posopen = "THREW: " + e.message; }
+try { DV.posTab = "orders"; out.posorders = positionsPage(); } catch (e){ out.posorders = "THREW: " + e.message; }
 try { DV.posTab = "past"; out.pospast = positionsPage(); } catch (e){ out.pospast = "THREW: " + e.message; }
+try { DV.posTab = "history"; out.poshistory = positionsPage(); } catch (e){ out.poshistory = "THREW: " + e.message; }
+// the per-tab filters narrow the rows: one strategy only, and a search that matches nothing
+DV.gv = "all"; DV.pos = {ven: "", strat: "coppock-curve-turn", mkt: "", side: "", kind: "", q: ""};
+try { DV.posTab = "open"; out.posopen_strat = positionsPage(); } catch (e){ out.posopen_strat = "THREW: " + e.message; }
+DV.pos = {ven: "", strat: "", mkt: "", side: "", kind: "", q: "zzzznomatch"};
+try { out.posopen_nomatch = positionsPage(); } catch (e){ out.posopen_nomatch = "THREW: " + e.message; }
+DV.pos = {ven: "", strat: "", mkt: "", side: "", kind: "", q: ""};
 DV.posTab = "open"; DV.gv = _single;
 try { out.agents = agentRoster(); } catch (e){ out.agents = "THREW: " + e.message; }
 try { out.claudepage = claudePage(); } catch (e){ out.claudepage = "THREW: " + e.message; }
@@ -250,17 +266,31 @@ def page():
                  "side": "long", "qty": 50, "entry": 0.70, "stop": 0.66, "target": 0.80, "opened_at": NOW - 12 * 3600,
                  "live": {"unrealized_pnl": 1.50}},
             ],
+            # real journal shapes: `opened` carries order_id / stop_order_id / target_order_id and the
+            # prices; `closed` carries exit, pnl, a text `reason`, and open_order_id linking to the open
+            # order; `failed` has `error` + `signal` (no side/price); `rejected` has `reasons` + `signal`.
             "journal": [
                 {"at": NOW - 30, "event": "trade_settings", "source": "claude", "mode": "auto",
                  "symbol": "ONDOUSDT", "strategy": "coppock-curve-turn"},
-                {"at": NOW - 60, "event": "failed", "strategy": "liquidity-sweep-reversal", "symbol": "NBISUSDT",
+                {"at": NOW - 60, "event": "failed", "action": "long", "protection": "none",
+                 "strategy": "liquidity-sweep-reversal", "symbol": "NBISUSDT",
+                 "signal": {"strategy": "liquidity-sweep-reversal", "symbol": "NBISUSDT", "action": "long"},
                  "reason": 'Fortell POST /perps/open failed (422): {"error":"This size needs more margin '
                            'than the evaluation can post.","code":"tier_limit"}'},
-                {"at": NOW - 180, "event": "closed", "strategy": "ma-envelope-reversion", "symbol": "VVVUSDT",
-                 "side": "short", "pnl": -0.61, "exit": 25.95, "exit_reason": "stop"},
+                {"at": NOW - 180, "event": "closed", "connection": "fortell-eval", "strategy": "ma-envelope-reversion",
+                 "symbol": "VVVUSDT", "side": "short", "pnl": -0.61, "exit": 25.95, "fee": 0.05,
+                 "open_order_id": "o-vvv", "order_id": "c-vvv", "opened_at": NOW - 29 * 3600,
+                 "reason": "stop", "estimated": False},
+                {"at": NOW - 200, "event": "opened", "connection": "fortell-eval", "strategy": "ma-envelope-reversion",
+                 "symbol": "VVVUSDT", "side": "short", "qty": 20, "entry": 25.90, "expected_price": 25.90,
+                 "stop": 26.13, "target": 24.5, "order_id": "o-vvv", "stop_order_id": "s-vvv",
+                 "target_order_id": "t-vvv", "opened_at": NOW - 29 * 3600, "warnings": [],
+                 "signal": {"strategy": "ma-envelope-reversion", "symbol": "VVVUSDT", "action": "short"}},
                 {"at": NOW - 120, "event": "rejected", "strategy": "donchian-breakout", "symbol": "SOLUSDT",
+                 "signal": {"strategy": "donchian-breakout", "symbol": "SOLUSDT", "action": "long"},
                  "reasons": ["6 positions are already open (your max is 6)"]},
                 {"at": NOW - 7 * 3600, "event": "rejected", "strategy": "range-rotation-fade", "symbol": "VVVUSDT",
+                 "signal": {"strategy": "range-rotation-fade", "symbol": "VVVUSDT", "action": "short"},
                  "reasons": ["VVVUSDT already has a position from ma-envelope-reversion"]},
             ],
             "kill_switch": False, "approvals": [],
@@ -409,10 +439,12 @@ def test_open_positions_panel_sits_beside_the_overview(page, d, tmp_path):
 
 def test_the_positions_page_open_tab_lists_every_position(page, d, tmp_path):
     html = render(page, d, tmp_path)["posopen"]
-    # two tabs only, with Open positions first (review step 4): Open orders and Order history are cut
-    for lab in ("Open positions", "Past positions"):
+    # four tabs, Open positions first: they answer different questions (holdings, their resting orders,
+    # closed trades, and the order journal)
+    for lab in ("Open positions", "Open orders", "Past positions", "Order history"):
         assert lab in html, lab
-    assert "Open orders" not in html and "Order history" not in html
+    for key in ("open", "orders", "past", "history"):
+        assert f'data-postab="{key}"' in html, key
     # the table columns
     for col in ("Market", "Side", "Strategy", "Venue", "Entry", "Now", "Stop", "To stop", "Risk", "Age"):
         assert f">{col}<" in html, col
@@ -420,8 +452,143 @@ def test_the_positions_page_open_tab_lists_every_position(page, d, tmp_path):
     assert "VVV" in html and "ONDO" in html                        # both open positions listed
     # a total row sums the stop risk: what is lost if every open stop hits at once
     assert 'class="pm-total"' in html and "If every stop hits" in html
+    # every tab carries the filter bar (Strategy/Market selects + a search box)
+    assert 'class="pos-filters"' in html and "data-possearch" in html
     # it is a page, not a body-level modal
     assert 'class="d3-modal"' not in html
+
+
+def test_open_orders_tab_reads_from_the_venue_or_our_record(page, d, tmp_path):
+    """Open orders groups each position's resting stops and take profits. When the adapter read the
+    venue's own list (position.live.orders, present even if empty), each row is tagged "at venue"; an
+    order whose id is not our recorded stop/target id or price is "not in OTA's record"; an empty venue list reads
+    "No stop seen at the venue", never silently blank. When there was no venue read, our own recorded
+    stop/target shows, tagged "placed" and named as OTA's own record. The caption fits both sources."""
+    pg = json.loads(json.dumps(page))
+    pg["trading"]["positions"] = [
+        # read from the venue: a stop and two take profits. s1/t1 are ours; t2 is not in OTA's record.
+        {"connection": "fortell-eval", "strategy": "multi-tp", "symbol": "AAAUSDT", "side": "long",
+         "qty": 10, "entry": 100.0, "price": 104.0, "opened_at": NOW - 3600,
+         "stop_order_id": "s1", "target_order_id": "t1",
+         "live": {"unrealized_pnl": 1.0, "orders": [
+             {"kind": "stop", "trigger": 95.0, "order_id": "s1", "status": "active"},
+             {"kind": "take_profit", "trigger": 110.0, "order_id": "t1", "status": "active"},
+             {"kind": "take_profit", "trigger": 120.0, "order_id": "t2", "status": "active"}]}},
+        # a venue read with no stop: honest "No stop seen at the venue", with our recorded stop price
+        {"connection": "fortell-eval", "strategy": "venue-nostop", "symbol": "BBBUSDT", "side": "short",
+         "qty": 5, "entry": 50.0, "stop": 52.0, "opened_at": NOW - 7200,
+         "live": {"unrealized_pnl": 0.0, "orders": []}},
+        # no venue read at all: our own recorded stop + target show, tagged as our record
+        {"connection": "fortell-eval", "strategy": "our-record", "symbol": "CCCUSDT", "side": "long",
+         "qty": 3, "entry": 10.0, "price": 10.5, "stop": 9.0, "stop_order_id": "r1",
+         "target": 12.0, "target_order_id": "r2", "opened_at": NOW - 1000},
+    ]
+    html = render(pg, d, tmp_path)["posorders"]
+    assert "THREW" not in html
+    # a caption that fits both sources, with a per-row source tag
+    assert "Stops and take profits for each open position." in html
+    assert "read from the venue" in html and "OTA's own record" in html
+    for col in ("Kind", "Trigger", "Size", "Distance", "Strategy", "Placed"):
+        assert f">{col}<" in html, col
+    assert 'class="po-grouphead"' in html
+    # a stop and TWO take profits for the venue-read position (a general list, not a hard-wired pair)
+    assert html.count(">Take profit<") >= 2 and ">Stop<" in html
+    assert "95" in html and "110" in html and "120" in html         # all three triggers
+    # the venue-read orders that are ours are tagged "at venue"; the one whose id is not ours is not
+    assert ">at venue<" in html and "not in OTA's record" in html
+    # an empty venue list is honest about the venue, never a silent blank
+    assert "No stop seen at the venue" in html
+    # our-record position is tagged placed and named as OTA's own record, not a venue read
+    assert ">placed<" in html and "OTA's own record" in html
+
+
+def test_our_own_stop_is_ours_when_the_record_only_has_a_placeholder_id(page, d, tmp_path):
+    """Some venues give no id for an attached stop, so our record keeps a placeholder. The same kind at
+    the same price is still ours; the same price on the other kind, or another price, is not."""
+    def orders_tab(orders):
+        pg = json.loads(json.dumps(page))
+        pg["trading"]["positions"] = [
+            {"connection": "demo", "strategy": "sample-trend", "symbol": "AAAUSDT", "side": "long",
+             "qty": 10, "entry": 100.0, "price": 104.0, "stop": 95.0, "target": 110.0,
+             "opened_at": NOW - 3600, "stop_order_id": "venue-attached", "target_order_id": None,
+             "live": {"unrealized_pnl": 1.0, "orders": orders}}]
+        return render(pg, d, tmp_path)["posorders"]
+    ours = orders_tab([{"kind": "stop", "trigger": 95.0, "order_id": "x1", "status": "active"},
+                       {"kind": "take_profit", "trigger": 110.0, "order_id": "x2", "status": "active"}])
+    assert ">at venue<" in ours and "not in OTA's record" not in ours
+    other = orders_tab([{"kind": "stop", "trigger": 90.0, "order_id": "x1", "status": "active"},
+                        {"kind": "take_profit", "trigger": 95.0, "order_id": "x2", "status": "active"}])
+    assert ">at venue<" not in other and "not in OTA's record" in other
+
+
+def test_order_history_tab_is_newest_first_with_reasons_and_no_invented_status(page, d, tmp_path):
+    """Order history lists the journal's real order events as plain verbs, newest first, with price,
+    size and the reason. An `opened` event becomes the orders it really placed (Entry filled, plus a
+    Stop placed / Take profit placed only when that order was recorded). It uses only real journal
+    fields and never invents a status such as 'cancelled'. A trade_settings change is not an order
+    event, so it does not appear."""
+    html = render(page, d, tmp_path)["poshistory"]
+    assert "THREW" not in html
+    for col in ("Event", "Market", "Side", "Price", "Size", "Strategy", "Venue", "Reason", "When"):
+        assert f">{col}<" in html, col
+    assert "Closed" in html and "Rejected" in html and "Failed" in html
+    # an opened event is split into the orders it actually placed
+    assert "Entry filled" in html and "Stop placed" in html and "Take profit placed" in html
+    # within one trade the rows read newest first too: take profit, then stop, then the entry at the
+    # bottom (all share the open's timestamp, so the order comes from the per-trade ordinal). Read the
+    # order from the table body, past the caption, so the filter dropdown's labels are not counted.
+    tbl = html[html.index("Every order OTA sent"):]
+    assert tbl.index("Take profit placed") < tbl.index("Stop placed") < tbl.index("Entry filled")
+    assert "Cancelled" not in html and "cancelled" not in html       # never an invented status
+    assert "6 positions are already open (your max is 6)" in html     # a real rejection reason
+    assert "coppock-curve-turn" not in html                          # trade_settings is not an order event
+    # newest first: the NBIS failure (NOW-60) is above the SOL rejection (NOW-120), compared by their
+    # own reason strings so the ordering is read from the rows, not the filter menu
+    assert html.index("more margin than the evaluation") < html.index("6 positions are already open")
+    # the closed VVV trade shows its exit price and the journal's stated reason
+    assert "25.95" in html and ">stop<" in html
+    # the honest caption, with no "Activity feed" wording and no tint sentence
+    assert "Every order OTA sent, newest first." in html
+    assert "Activity feed" not in html and "tint" not in html
+    # a row that belongs to a trade offers a Trade link that narrows to that trade's orders
+    assert "data-tradefilter=" in html and ">Trade<" in html
+
+
+def test_order_history_splits_open_unprotected_into_entry_and_stop_refused(page, d, tmp_path):
+    """An `open_unprotected` event is journalled with the whole position record (side, qty, entry, stop,
+    order_id), so it splits like `opened`: the entry filled, and a "Stop refused" row above it carrying
+    the reason. It is never one blank line and never reads as a normal open."""
+    pg = json.loads(json.dumps(page))
+    pg["trading"]["journal"] = [
+        {"at": NOW - 40, "event": "open_unprotected", "connection": "fortell-eval", "strategy": "gap-go",
+         "symbol": "GGGUSDT", "side": "long", "qty": 4, "entry": 20.0, "stop": 19.0, "order_id": "o-ggg",
+         "reason": "Fortell refused the stop: triggerPrice too close to mark",
+         "signal": {"strategy": "gap-go", "symbol": "GGGUSDT", "action": "long"}},
+    ]
+    html = render(pg, d, tmp_path)["poshistory"]
+    assert "THREW" not in html
+    assert "Entry filled" in html and "Stop refused" in html
+    assert "Opened, no stop" not in html                              # not the old single blank line
+    assert "refused the stop" in html                                 # the reason is shown
+    # newest first within the trade: the refused stop sits above the entry (read from the table body,
+    # past the caption, so the filter dropdown's labels are not counted)
+    tbl = html[html.index("Every order OTA sent"):]
+    assert tbl.index("Stop refused") < tbl.index("Entry filled")
+
+
+def test_positions_tabs_filter_by_strategy_and_search(page, d, tmp_path):
+    """Every tab carries Venue / Strategy / Market selects, a Side-or-Kind select where it fits, and a
+    search box. Narrowing to one strategy drops the others; a search that matches nothing shows one calm
+    empty line, not a blank table."""
+    out = render(page, d, tmp_path)
+    # the selects and the search box are present (as themed selects routed through pos.*)
+    op = out["posopen"]
+    assert 'data-tsel="pos.strat"' in op and 'data-tsel="pos.mkt"' in op and "data-possearch" in op
+    # scoped to coppock-curve-turn: only ONDO is listed, VVV is dropped
+    strat = out["posopen_strat"]
+    assert "ONDO" in strat and "VVV" not in strat
+    # a search that matches nothing: a calm empty state, never a blank table
+    assert "pos-empty" in out["posopen_nomatch"]
 
 
 def test_positions_venue_names_are_titlecased_through_venuelabel(page, d, tmp_path):
@@ -735,18 +902,48 @@ def test_agents_roster_empty_state_carries_a_connect_link(page, d, tmp_path):
     assert 'class="agent-card' not in html                        # no cards at all when nobody has acted
 
 
-def test_agents_page_has_two_chips_a_true_title_and_pins_risk_changes(page, d, tmp_path):
-    """Review step 4 (Agents page): two filter chips only (Everything / Risk changes), a title that is
-    true (CLI changes, not dashboard changes), the lifetime action count no longer repeated at the top,
-    and the per-row MODEL field cut."""
-    html = render(page, d, tmp_path)["claudepage"]
-    assert 'data-cpfilter="all"' in html and 'data-cpfilter="risk"' in html   # two chips
-    assert ">Everything<" in html and ">Risk changes<" in html
-    for gone in ('data-cpfilter="build"', 'data-cpfilter="trade settings"', 'data-cpfilter="paper"'):
-        assert gone not in html                                   # the eight per-type chips are gone
-    assert "at the command line" in html and "not listed here" in html   # the title is true
-    assert 'class="ap-top ap-metaonly"' not in html              # the repeated "N actions" line is gone
-    assert 'class="ap-controls quiet"' in html                   # search + When demoted
+def test_agents_page_per_type_chips_with_counts_plus_everything_and_risk(page, d, tmp_path):
+    """The Agents page carries per-type filter chips with counts (build, backtest, paper, live, stopped,
+    news, trade settings, limits, kill), Everything first and Risk changes last. A type with no actions
+    is hidden so the row is never a wall. The title stays true (CLI changes, not dashboard changes), the
+    recent limit and kill changes are pinned, and search + When stay a quiet secondary row."""
+    pg = copy.deepcopy(page)
+    NOW = pg["trading"]["journal"][0]["at"] + 30                  # recover the fixture's "now"
+    pg["trading"]["journal"] = [
+        {"at": NOW - 10, "event": "built", "source": "claude", "strategy": "alpha"},
+        {"at": NOW - 20, "event": "built", "source": "codex", "strategy": "beta"},
+        {"at": NOW - 30, "event": "backtest", "source": "claude", "strategy": "alpha", "symbol": "AAAUSDT", "verdict": "pass", "return_pct": 4},
+        {"at": NOW - 40, "event": "deployment", "kind": "paper", "source": "claude", "strategy": "alpha", "symbol": "AAAUSDT"},
+        {"at": NOW - 50, "event": "deployment", "kind": "live", "source": "claude", "strategy": "alpha", "symbol": "AAAUSDT"},
+        {"at": NOW - 60, "event": "deployment", "kind": "stopped", "source": "claude", "strategy": "beta", "symbol": "BBBUSDT"},
+        {"at": NOW - 70, "event": "news_check", "source": "claude", "strategy": "alpha", "result": "clear"},
+        {"at": NOW - 80, "event": "trade_settings", "source": "claude", "mode": "auto", "strategy": "alpha", "symbol": "AAAUSDT"},
+        {"at": NOW - 90, "event": "limits_set", "source": "claude", "max_total_loss_usd": 200},
+        {"at": NOW - 100, "event": "kill_switch", "source": "claude", "on": True},
+    ]
+    html = render(pg, d, tmp_path)["claudepage"]
+    assert 'data-cpfilter="all"' in html and ">Everything<" in html
+    for key, label, n in [("build", "Build", 2), ("backtest", "Backtest", 1), ("paper", "Paper", 1),
+                          ("live", "Live", 1), ("stopped", "Stopped", 1), ("news", "News", 1),
+                          ("trade settings", "Trade settings", 1), ("limits", "Limits", 1), ("kill", "Kill", 1)]:
+        assert f'data-cpfilter="{key}"' in html, key
+        assert f">{label} {n}<" in html, (key, n)                 # each chip carries its count
+    # Risk changes = go live + stop + limit change + kill = 4, and it sits after the per-type chips
+    assert 'data-cpfilter="risk"' in html and ">Risk changes 4<" in html
+    assert html.index('data-cpfilter="all"') < html.index('data-cpfilter="build"') < html.index('data-cpfilter="risk"')
+    # the title is true, the repeated lifetime count is gone, controls are demoted, risk is pinned
+    assert "at the command line" in html and "not listed here" in html
+    assert 'class="ap-top ap-metaonly"' not in html
+    assert 'class="ap-controls quiet"' in html
+    assert 'class="ap-pinned"' in html and "Pinned" in html       # recent limit/kill kept at the top
+    # zero-hidden: the base fixture has only one trade-settings action, so only that chip (and
+    # Everything) show; the other types and Risk changes are hidden until they have an action
+    thin = render(page, d, tmp_path)["claudepage"]
+    assert 'data-cpfilter="all"' in thin                          # Everything always shows
+    assert 'data-cpfilter="trade settings"' in thin and ">Trade settings 1<" in thin
+    for gone in ("build", "backtest", "paper", "live", "stopped", "news", "limits", "kill"):
+        assert f'data-cpfilter="{gone}"' not in thin, gone
+    assert 'data-cpfilter="risk"' not in thin                     # no risk actions in the base fixture
 
 
 def test_merged_dot_tooltip_is_structured(page, d, tmp_path):
@@ -973,13 +1170,13 @@ def test_past_positions_excludes_positions_still_open_now(page, d, tmp_path):
 
 
 def test_positions_tabs_have_calm_empty_states(page, d, tmp_path):
-    """With nothing open and an empty journal, both tabs show one calm empty line, not a blank
+    """With nothing open and an empty journal, every tab shows one calm empty line, not a blank
     table."""
     pg = json.loads(json.dumps(page))
     pg["trading"]["positions"] = []
     pg["trading"]["journal"] = []
     out = render(pg, d, tmp_path)
-    for tab in ("posopen", "pospast"):
+    for tab in ("posopen", "posorders", "pospast", "poshistory"):
         assert "pos-empty" in out[tab], tab
 
 
@@ -1112,10 +1309,11 @@ def test_no_user_facing_journal_event_is_dropped_by_activity(page, d, tmp_path):
         assert "QQQ" in ap, f"{ev}: a user-facing journal event is dropped by Activity"
 
 
-def test_each_stage_has_a_demoted_sort_and_no_search(page, d, tmp_path):
-    """Review step 4 (Desk): the per-stage search box is cut (few cards, and the stage tiles already
-    filter). Sort stays but is demoted to a quiet control on the right -- no search input, no N-of-M
-    count bar."""
+def test_each_stage_has_a_search_box_and_a_sort_menu(page, d, tmp_path):
+    """Every Desk stage carries a search box (name, market, timeframe, description) with an N-of-M count,
+    and the sort menu beside it. The search input filters the cards in place (applySearch) so the box
+    keeps focus and caret while the page repaints; it is type=text (inputmode search) so the caret can
+    be restored exactly."""
     out = render(page, d, tmp_path)
     stages = {
         "backtest": ["Steadiness", "Return", "Worst drop", "Trades", "Newest"],
@@ -1124,11 +1322,17 @@ def test_each_stage_has_a_demoted_sort_and_no_search(page, d, tmp_path):
     }
     for stage, opts in stages.items():
         html = out[stage]
-        assert 'class="d3-toolbar quiet"' in html and f'data-tsel="sort.{stage}"' in html   # demoted themed sort
-        assert 'type="search"' not in html and 'data-tbcount' not in html   # the search box and count are gone
+        assert 'class="d3-toolbar"' in html and f'data-tsel="sort.{stage}"' in html   # themed sort menu
+        assert "data-search" in html and "data-tbcount" in html         # a search box and the N-of-M slot
+        assert 'inputmode="search"' in html and 'type="search"' not in html   # text input, so the caret can be kept
         assert "<select" not in html                                    # no raw native select
         for o in opts:
             assert f">{o}</div>" in html, (stage, o)                    # the sort option label in a themed menu
+    # the cards carry searchable text (name, market, description) for the in-place filter
+    assert 'data-search="ma-envelope-reversion vvvusdt' in out["live"]
+    # the repaint keeps the stage search usable: paintDesk restores focus and caret after a re-render
+    desk = (STATIC / "desk.js").read_text()
+    assert '[data-search]' in desk and "setSelectionRange" in desk and "applySearch()" in desk
 
 
 def test_the_pipeline_header_counts_real_stages_and_filters(page, d, tmp_path):
@@ -1318,9 +1522,12 @@ def test_live_stage_shows_a_card_per_strategy_with_a_sparkline(page, d, tmp_path
     assert html.count('class="d3-gcard') == 4
     assert "coppock-curve-turn" in html and "ma-envelope-reversion" in html and "donchian-breakout" in html
     assert "+$1.50" in html and "−$0.40" in html            # live P&L per strategy
-    # the four-segment journey bars are gone; the per-card sparkline is gated to 5+ points, so these
-    # sparse live cards (a couple of closed trades each) show numbers only, no noisy two-point line
+    # the four-segment journey bars are gone; each card reserves the same chart area (equal heights).
+    # These sparse live cards show their trades as dots with a count, never a misleading two-point line.
     assert "gtrack2" not in html
+    # every live card reserves the same chart area, shown as sparse dots with a count (a couple of
+    # closed trades each) rather than a misleading two-point line
+    assert "so far" in html or "No trades yet" in html
 
 
 def test_paper_stage_compares_live_to_the_backtest_expectation(page, d, tmp_path):
@@ -1385,10 +1592,12 @@ def test_strategy_cards_show_a_sparkline_and_the_journey_moves_to_detail(page, d
     html = render(page, d, tmp_path)["live"]
     assert 'class="gstep' not in html and "gtrack2" not in html       # the journey bars are gone from the cards
     assert "backtest passed" in html or "without a passing backtest" in html   # stage status is not silent
-    # the per-card sparkline replaces the journey bars, but is gated to 5+ points so a sparse card is
-    # not a noisy two-point line
+    # the per-card sparkline replaces the journey bars. It reserves the same area on every card (equal
+    # heights) and never draws a shape it lacks: 5+ points is the full line, 1-4 is dots with a count,
+    # 0 is a flat labelled baseline.
     src = (STATIC / "desk-v3.js").read_text()
-    assert "pts.length < 5" in src and "function cardSpark" in src
+    assert "function cardSpark" in src and "function sparseSpark" in src
+    assert "n >= 5" in src and "so far" in src
     # the journey track is retained for the detail drawer, labelled and coloured by outcome
     jt = re.search(r"function journeyTrack.*?\n\}", src, re.S).group(0)
     assert 'class="gstep ${st.outcome}' in jt and "aria-label=" in jt
@@ -1506,12 +1715,27 @@ def test_card_sparkline_end_matches_the_card_headline(page, d, tmp_path):
     # sparkline shows and its end equals the card's return
     bt = out["backtest"]
     assert round(end_val(bt, "coppock-curve-turn")) == 18 and "+18%" in bt
-    # paper coppock has only three recent points, below the 5-point gate, so its sparkline is hidden;
-    # the return headline still agrees with that series (+4.5%)
+    # paper coppock has only three recent trades, below the 5-point line, so its card shows the sparse
+    # dots-and-count form (no data-chart crosshair) labelled "3 trades so far"; the return headline
+    # still agrees with that series (+4.5%)
     pa = out["paper"]
-    i = pa.index("coppock-curve-turn")
-    assert "data-chart" not in pa[i:i + 600]       # the sparse paper sparkline is hidden by the gate
+    j = pa.index('data-detopen="paper|coppock-curve-turn')   # the coppock paper card itself
+    k = pa.find("data-detopen=", j + 20)
+    seg = pa[j:k if k > 0 else j + 1600]
+    assert "data-chart" not in seg                 # sparse: dots and a count, not the full crosshair line
+    assert "3 trades so far" in seg                # the honest count, worded as trades
+    assert "spk-dot" in seg
     assert "4.5%" in pa
+    # item 5 states rendered directly: 0 -> flat baseline, 1/4 -> dots with a count, 5 -> the full line
+    sp = out["spark"]
+    assert "error" not in sp
+    assert "No trades yet" in sp["0"] and "hchart-note" not in sp["0"] and "data-chart" not in sp["0"]
+    assert "1 trade so far" in sp["1"] and "spk-dot" in sp["1"] and "data-chart" not in sp["1"]
+    assert "4 trades so far" in sp["4"] and "spk-dot" in sp["4"] and "data-chart" not in sp["4"]
+    assert "data-chart" in sp["5"] and "spk-dot" not in sp["5"]   # five clears the gate: the full line
+    # every state keeps the same reserved height, so a row of cards stays level
+    for k in ("0", "1", "4", "5"):
+        assert "height:40px" in sp[k]
 
 
 def test_the_overview_agents_card_is_limit_changes_only(page, d, tmp_path):
@@ -1551,20 +1775,32 @@ def test_the_classic_view_is_gone_and_the_venue_selector_is_the_only_top_control
     assert nav.index('data-view="overview"') < nav.index('data-view="desk"')
 
 
-def test_the_venue_selector_hides_below_two_venues_and_merges_real_paper(page, d, tmp_path):
-    """Review step 4 (Overview): the venue selector scopes by venue, so it earns its place only with two
-    or more real venues; with one venue (or none) it is hidden. The Real | Paper toggle moves off the
-    account card into the control bar (merged next to the selector), and the account card no longer
-    carries it."""
+def test_the_venue_selector_always_shows_and_carries_connect_links(page, d, tmp_path):
+    """The venue selector always shows, with two venues, one, or none: it is how the desk says that
+    several venues can be connected, and its menu carries the Connect links to add them. With two or
+    more real venues it scopes the desk (All + each venue selectable); with fewer it stays visible as a
+    static label above the Connect links, because there is nothing to scope."""
     out = render(page, d, tmp_path)
     live = out["live"]                                                 # the fixture has one real venue
-    assert 'class="gv"' not in live                                    # one venue: nothing to scope, selector hidden
-    assert 'data-heromode="real"' in live and 'data-heromode="paper"' in live  # the Real | Paper toggle in the bar
-    heroall = out["heroall"]
+    assert 'class="gv gv-static-cur"' in live                          # one venue: shown, static (nothing to scope)
+    assert "No venue yet" not in live                                  # one venue names that venue, not the empty word
+    assert 'data-gv="fortell-eval"' not in live                        # a lone venue is not a selectable scope
+    assert "gv-static" in live                                         # the connected venue is a static status line
+    heroall, heropaper = out["heroall"], out["heropaper"]
+    for h in (heroall, heropaper):                                     # the switch is in the account card ...
+        card = h[h.index('class="d3-herohd"'):h.index('class="d3-nums"')]
+        assert 'data-heromode="real"' in card and 'data-heromode="paper"' in card
+        bar = h[h.index('class="d3-topctl"'):h.index('class="d3-topctl"') + h[h.index('class="d3-topctl"'):].index("<section")]
+        assert "data-heromode" not in bar                              # ... and not beside the venue menu
     assert "Account value" in heroall and 'class="hb-row"' not in heroall       # aggregated numbers, no breakdown list
     heropaper = out["heropaper"]
     assert "Account value" in heropaper and "no floor" in heropaper and "Paper · 2 tracks" in heropaper
-    # two connected venues: the selector appears, with All + each venue selectable (Paper not a scope)
+    # none connected: the selector still shows, reading sensibly as an invitation to connect
+    pg0 = {**page, "trading": {**page["trading"], "connections": []}}
+    live0 = render(pg0, d, tmp_path)["live"]
+    assert 'class="gv gv-static-cur"' in live0 and "No venue yet" in live0
+    assert "No venue connected yet" in live0                           # the menu head reads sensibly
+    # two connected venues: the selector scopes, with All + each venue selectable (Paper not a scope)
     pg2 = {**page, "trading": {**page["trading"], "connections": page["trading"]["connections"] + [
         {"name": "binance-main", "kind": "ccxt", "exchange": "binanceusdm", "baseline_equity": 500,
          "capital_usd": 500, "testnet": False}]}}
@@ -2219,3 +2455,11 @@ def test_unknown_fill_events_read_plainly_in_activity(page, d, tmp_path):
     assert "no stop found at the venue" in act
     assert '<span class="ev-k k-skip">did not fill</span> · nothing booked' in act
     assert "fill unknown" in out["live"]                          # the Overview's activity card too
+
+
+
+def test_every_positions_table_uses_the_full_page_width():
+    """Open positions, Open orders, Past positions and Order history share one width: the page's."""
+    css = (Path(__file__).resolve().parents[1] / "dashboard" / "dashboard.html").read_text()
+    rules = re.findall(r"^\.(?:pos-wrap|pos-tbl[^{]*)\{([^}]*)\}", css, flags=re.M)
+    assert rules and not any("max-width" in r for r in rules)

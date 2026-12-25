@@ -11,6 +11,49 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 ## [Unreleased]
 
 ### Added
+- Dashboard: the Positions page now has four tabs over the data the desk already holds, each with
+  its own Venue, Strategy, Market, side-or-kind filters and a search box. A filter select stays shown
+  while a value is set (with a Clear control), so a tab is never left empty with no visible reason,
+  and the Venue select is always shown. Open positions keeps the total-risk row. Open orders lists
+  the stop and take-profit orders for each open position, grouped under the position; a position can
+  carry several orders (a stop plus one or more take profits). Each row is honest about its source:
+  when an adapter read the venue's own list on the same snapshot it reads the position (Fortell,
+  Jupiter, Phoenix), the row is tagged "at venue"; an order that matches neither the desk's order ids nor its
+  stop and target prices is "not in OTA's record"; a status the desk does not recognise reads "status unclear", never shown as
+  active; and a venue list with no stop reads "No stop seen at the venue" with the desk's own recorded
+  stop beside it. When there is no venue read, the desk's own record shows instead, tagged "placed"
+  and named as the desk's own record, not a venue read. Order history reads only real order events
+  from the desk's own journal, newest first (within one trade too: take profit, stop, then the entry);
+  an "opened" event becomes the orders it actually placed (Entry filled, plus Stop placed / Take
+  profit placed only when that order was recorded), an "open_unprotected" splits into Entry filled and
+  a "Stop refused" row with the reason, a close shows its exit price and the trade's P&L, and a reject,
+  failure or skip leaves side, price and size blank rather than invent one.
+  Rows group by trade, and a row's "Trade" link narrows to that one trade's orders; past and open
+  positions carry an "Orders" link that opens the history on their trade.
+- Dashboard: the venue selector is always shown, even with one venue or none, so it is clear that
+  more than one venue can connect. Its menu has a "Connected" section over the connected venues and an
+  "Add a venue" section whose entries open the Connections page at that venue.
+- Dashboard: a search box is on every Desk stage, beside Sort, and it keeps focus and the caret while
+  the page repaints.
+- Dashboard: the Agents page brings back the per-type filter chips with counts (Build, Backtest,
+  Paper, Live, Stopped, News, Trade settings, Limits, Kill and Risk changes); a type with no entries
+  is hidden, and the pinned risk-change rows stay.
+- Dashboard: the small chart on each strategy card now keeps a fixed height so cards line up. With
+  five or more points it draws the chart; with one to four it shows the points with a faint guide
+  line and a count such as "3 trades so far"; with none it shows a flat baseline and "No trades yet",
+  so the line is never misleading.
+- Dashboard: the top bar carries a live strip that says what is happening now, built only from data
+  already held: open positions with their P&L, a position near its stop or with no stop, a recent
+  fill, a running backtest with its phase, a recent signal, approvals waiting and the next candle
+  countdown. Urgent items (an approval, a near-stop or a no-stop position) are pinned at the left and
+  never scroll or fade; only the rest scroll, and only when they do not fit. On a phone the urgent
+  items stay in a short form that fits beside the Stop button and the rest rotate. The near-stop
+  distance uses the same price source as the Positions page. Items are ordered by urgency and new
+  ones are briefly highlighted. The numbers refresh in place without restarting the motion, the edges
+  fade softly, the motion pauses on hover or keyboard focus, and it
+  respects reduced-motion by showing a static list. On a phone it shows one item at a time and
+  rotates. When nothing is live it reads one calm line. It is a shrink-first cell, so it never takes
+  width from the Stop-all button.
 - `backtest --nearby`: a report-only robustness check for your settings. It nudges each numeric
   parameter one at a time by about -20%, -10%, +10% and +20% (an integer setting moves by at
   least one, and two steps that land on the same whole number merge, so each row shows the real

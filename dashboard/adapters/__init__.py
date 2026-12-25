@@ -9,6 +9,7 @@ Symbols are opentradingagents symbols such as ``BTCUSDT``. Quantities are in the
 (BTC), never in exchange contracts; the adapter converts.
 """
 import importlib.util
+import math
 import time
 from typing import Any, Callable, Dict, List, Optional
 
@@ -102,6 +103,53 @@ class UnknownOrderError(AdapterError):
     def __init__(self, message: str = "", order_id: Optional[str] = None):
         super().__init__(message)
         self.order_id = order_id
+
+
+def _finite(v: Any) -> Optional[float]:
+    """``float(v)`` when it is a real finite number, else None. Never raises."""
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    return f if math.isfinite(f) else None
+
+
+def clean_orders(entries: Any) -> Optional[List[Dict]]:
+    """Normalise a venue's resting stop/take-profit orders for ``position()["orders"]``.
+
+    DISPLAY ONLY. The ``"orders"`` key feeds the dashboard, never the money logic (reconcile and
+    the loss floor read ``position()`` for ``side``/``qty``/``entry``/``stop``, not this). So this
+    must never raise and never touch any other field: an adapter builds a plain list of
+    ``{"kind","trigger","qty","order_id","status"}`` dicts from data its read already has, wraps the
+    build in ``try/except`` so a malformed blob simply leaves the key off, and passes the list here.
+
+    Returns a cleaned list, keeping every entry the venue listed:
+    - an entry that is not a dict makes the whole list unknown (``None``): it could be the stop, and
+      dropping it would let the page say that the venue holds none;
+    - a bad number (missing, NaN, infinite, not a number) becomes ``None`` on that field, the
+      entry is kept, so a stop is never silently dropped for one odd value;
+    - ``kind``/``order_id``/``status`` are coerced to ``str`` or left ``None``; an unknown status
+      word is passed through unchanged for the dashboard to label, never called active here.
+
+    Returns ``None`` when ``entries`` is not a list or holds a row that cannot be read, so the caller can leave ``"orders"`` off,
+    which the dashboard reads as "we do not know, use our own record"."""
+    if not isinstance(entries, list):
+        return None
+    out: List[Dict] = []
+    for e in entries:
+        if not isinstance(e, dict):
+            return None   # a row we cannot read could be the stop: say "we do not know", not "no stop"
+        kind = e.get("kind")
+        status = e.get("status")
+        oid = e.get("order_id")
+        out.append({
+            "kind": str(kind) if kind is not None else None,
+            "trigger": _finite(e.get("trigger")),
+            "qty": _finite(e.get("qty")),
+            "order_id": str(oid) if oid is not None else None,
+            "status": str(status) if status is not None else None,
+        })
+    return out
 
 
 class BaseAdapter:
@@ -231,7 +279,21 @@ class BaseAdapter:
 
     # ---- positions
     def position(self, symbol: str) -> Optional[Dict]:
-        """Open position or None: {"side", "qty", "entry", "liquidation", "unrealized_pnl"}."""
+        """Open position or None: {"side", "qty", "entry", "liquidation", "unrealized_pnl"}.
+
+        An adapter may also add an optional ``"orders"`` list of the venue's resting stop/take-profit
+        orders for this position, BUT only when it can fill it from data the same read already fetched
+        (no extra venue call). Each entry is {"kind": "stop"|"take_profit", "trigger": float|None,
+        "qty": float|None, "order_id": str|None, "status": str|None}. Build it through
+        ``clean_orders`` and inside ``try/except`` so a malformed read never makes ``position()``
+        fail (it is display only; reconcile and the loss floor never read it).
+
+        The key is a claim about the venue, so its presence matters: SET ``"orders"`` (even to an
+        empty list) only when the read actually told us this venue's resting orders for the market,
+        empty included; the dashboard then shows "at the venue" and, with no stop in the list,
+        "No stop seen at the venue". LEAVE IT OFF when the read did not carry them (another agent
+        shares the market, the field was absent, anything raised); the dashboard then falls back to
+        our own recorded stop/target, labelled as our record, not as read from the venue."""
         raise NotImplementedError
 
     def protection_active(self, symbol: str) -> Optional[bool]:

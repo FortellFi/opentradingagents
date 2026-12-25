@@ -8,7 +8,7 @@ import {loadState} from "./live.js";
 import {S, ago, fmtClock, fmtDT, fmtP, fmtUsd, fmtUsdS, render} from "./state.js";
 import {EXP_TAG, accountLabel, askConfirm, conns, exName, markHTML, pendingApprovals, positions, priceFeed, stakesTag, trading, venueOf} from "./trading.js";
 import {DET, closeDetail, detailHTML, detailLoad, openDetail} from "./detail.js";
-import {DV, applySearch, paintActivity, paintClaude, renderDeskV3, repaintPositions} from "./desk-v3.js";
+import {DV, applySearch, paintActivity, paintClaude, paintPositions, renderDeskV3, repaintPositions} from "./desk-v3.js";
 import {recentAlerts, unreadCount} from "./alerts.js";
 
 /* ── the Desk ───────────────────────────────────────────────────────────────
@@ -487,8 +487,17 @@ export function paintDesk(force){
   // page renders in the same clean v3 frame (it carries its own Desk back link).
   if (!DET.kind && deskKnown()){
     if (force) el._h = null;
-    setHTML(el, banner + renderDeskV3());
+    // keep the stage search box usable across the ~2s poll repaint: if it had focus, remember the caret
+    // and restore both after the re-render (a repaint only happens when the HTML actually changed)
+    const act = document.activeElement;
+    const hadSearch = act && act.matches && act.matches("#deskv3 [data-search]");
+    const caret = hadSearch ? [act.selectionStart, act.selectionEnd] : null;
+    const changed = setHTML(el, banner + renderDeskV3());
     applySearch();            // re-apply the stage search filter after a re-render
+    if (changed && hadSearch){
+      const box = el.querySelector("[data-search]");
+      if (box){ box.focus(); if (caret && caret[0] != null){ try { box.setSelectionRange(caret[0], caret[1]); } catch (err) { /* no selection API */ } } }
+    }
     focusRow(el);
     return;
   }
@@ -540,6 +549,7 @@ function setTsel(name, val){
     try { localStorage.setItem("desk.sort", JSON.stringify(DV.sort)); } catch (err) { /* no store */ }
     paintDesk(true);
   } else if (group === "ap"){ DV.ap[key] = val; paintActivity(); }
+  else if (group === "pos"){ DV.pos[key] = val; paintPositions(); }
   else if (group === "det" && key === "try"){ goDetail("bt", DET.strategy, val); }
 }
 document.addEventListener("click", e => {
@@ -665,6 +675,10 @@ document.addEventListener("input", e => {
     DV.ap.q = e.target.value; paintActivity();
     const box = document.querySelector("[data-apsearch]");
     if (box){ box.focus(); const n = box.value.length; try { box.setSelectionRange(n, n); } catch (err) { /* type=search */ } }
+  }
+  if (e.target.closest("[data-possearch]")){
+    DV.pos.q = e.target.value; paintPositions();   // paintPositions restores focus + caret
+    return;
   }
   if (e.target.closest("[data-cpsearch]")){
     DV.cp.q = e.target.value; paintClaude();

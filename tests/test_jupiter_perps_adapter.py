@@ -373,6 +373,56 @@ def test_rejects_missing_key():
         make({"api_key": WALLET, "secret": ""})
 
 
+def test_position_carries_resting_trigger_legs_from_the_same_read(monkeypatch):
+    """Jupiter's tpslRequests ride inside the position row position() already reads, so they ride along
+    on position()["orders"] with no extra venue call. An entire-position leg's size is the position's."""
+    a = make()
+    monkeypatch.setattr(a, "_find", lambda sym: {
+        "side": "long", "sizeTokenAmount": "2.5", "entryPriceUsd": "58.0",
+        "liquidationPriceUsd": "40.0", "pnlAfterFeesUsd": "1.2",
+        "tpslRequests": [
+            {"requestType": "sl", "triggerPrice": "50.0", "positionRequestPubkey": "sl1", "entirePosition": True},
+            {"requestType": "tp", "triggerPrice": "70.0", "positionRequestPubkey": "tp1", "entirePosition": True},
+        ]})
+    orders = a.position("SOLUSDT")["orders"]
+    assert [o["kind"] for o in orders] == ["stop", "take_profit"]
+    assert orders[0]["trigger"] == 50.0 and orders[0]["order_id"] == "sl1" and orders[0]["qty"] == pytest.approx(2.5)
+    assert orders[1]["trigger"] == 70.0 and orders[1]["order_id"] == "tp1"
+
+
+def test_malformed_trigger_legs_never_change_the_position(monkeypatch):
+    """The trigger legs are display only. A bad leg must leave the money fields alone and never raise.
+    No tpslRequests key -> "orders" absent (we do not know). An empty list -> "orders" == [] (the venue
+    lists none). A non-dict leg makes the list unknown; a NaN/not-a-number trigger becomes None; the leg is kept."""
+    a = make()
+    row = {"side": "long", "sizeTokenAmount": "2.5", "entryPriceUsd": "58.0",
+           "liquidationPriceUsd": "40.0", "pnlAfterFeesUsd": "1.2"}
+
+    monkeypatch.setattr(a, "_find", lambda sym: dict(row))           # no tpslRequests key
+    good = a.position("SOLUSDT")
+    assert "orders" not in good
+
+    monkeypatch.setattr(a, "_find", lambda sym: {**row, "tpslRequests": []})   # key present, empty
+    empty = a.position("SOLUSDT")
+    assert empty["orders"] == []                                     # venue lists none, honestly
+    for f in ("side", "qty", "entry", "liquidation", "unrealized_pnl"):
+        assert empty[f] == good[f]
+
+    monkeypatch.setattr(a, "_find", lambda sym: {**row, "tpslRequests": [
+        {"requestType": "sl", "triggerPrice": "oops", "positionRequestPubkey": "sl1", "entirePosition": True},
+        {"requestType": "tp", "triggerPrice": float("inf"), "positionRequestPubkey": "tp1"},
+    ]})
+    pos = a.position("SOLUSDT")
+    for f in ("side", "qty", "entry", "liquidation", "unrealized_pnl"):
+        assert pos[f] == good[f]
+    assert [o["kind"] for o in pos["orders"]] == ["stop", "take_profit"]
+    assert pos["orders"][0]["trigger"] is None and pos["orders"][1]["trigger"] is None
+
+    monkeypatch.setattr(a, "_find", lambda sym: {**row, "tpslRequests": ["not-a-dict"]})
+    pos = a.position("SOLUSDT")
+    assert "orders" not in pos and pos["side"] == good["side"]
+
+
 def test_symbol_and_units():
     assert J.market_symbol("SOLUSDT") == "SOL"
     assert J.market_symbol("btcusdc") == "BTC"

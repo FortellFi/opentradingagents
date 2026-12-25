@@ -96,7 +96,7 @@ export function approvalHTML(a){
   const stop = isNum(o.stop) ? o.stop : sg.stop, target = isNum(o.target) ? o.target : sg.target;
   const num = (k, v) => `<span>${k} <b>${v}</b></span>`;
   return `<div class="appr" role="group" aria-label="Order waiting for your approval">
-    <div class="q">Approve this order?${netTag(c)}<span>${esc(c ? exName(c) : a.connection || "")}${c ? ` · ${esc(c.name)}` : ""}</span>${isLive(c) ? `<span class="down">Real money</span>` : ""}</div>
+    <div class="q">Approve this order? ${netTag(c)} <span>${esc(c ? exName(c) : a.connection || "")}${c ? ` · ${esc(c.name)}` : ""}</span>${isLive(c) ? ` <span class="down">Real money</span>` : ""}</div>
     <div class="what"><span class="${side === "short" ? "down" : "up"}">${side === "short" ? "SHORT" : "LONG"}</span> ${esc(sg.symbol || o.symbol || "")} <span class="mut">${esc(sg.strategy || "")}${sg.timeframe ? " · " + esc(sg.timeframe) : ""}</span></div>
     <div class="nums">${num(q ? "Quantity now" : "Quantity", fmtQty(qty))}${num(q ? "Price now" : "Price about", fmtP(price))}${num("Stop", fmtP(stop))}${num("Target", fmtP(target))}${
       isNum(risk) ? `<span title="What this trade loses if the stop is hit, at the price now.">At risk <b>${fmtUsd(risk)}</b></span>` : ""}${isNum(o.leverage) ? num("Leverage", `${o.leverage}× ${esc(o.margin_mode || "")}`) : ""}</div>
@@ -323,9 +323,12 @@ export const VENUE_LOGOS = {
    aria-hidden. */
 export function markHTML(key, text){
   const logo = key && VENUE_LOGOS[key];
+  // the text is the fallback shown when there is no logo (or it fails to load), so it must never be
+  // empty, or the box reads as a blank square. Fall back to a neutral dot.
+  const label = (text == null ? "" : String(text)).trim() || "\u00b7";
   return `<span class="cmark" aria-hidden="true">${logo
     ? `<img class="cmark-logo" src="/static/venues/${logo}" alt="" aria-hidden="true" loading="lazy" onerror="this.remove()">` : ""
-  }<span class="cmark-txt">${esc(text)}</span></span>`;
+  }<span class="cmark-txt">${esc(label)}</span></span>`;
 }
 /* An evaluation is paper money bought with real money: neither "Paper" nor "real money". */
 // Venue-neutral: an account is an evaluation when its venue is marked stakes:"evaluation", or when

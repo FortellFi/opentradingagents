@@ -61,7 +61,7 @@ import urllib.request
 from decimal import ROUND_DOWN, Decimal
 from typing import Dict, List, Optional, Tuple
 
-from dashboard.adapters import AdapterError, BaseAdapter, NoFillError, ProtectionError, UnknownOrderError, orders
+from dashboard.adapters import AdapterError, BaseAdapter, NoFillError, ProtectionError, UnknownOrderError, clean_orders, orders
 # Reuse phoenix's audited, pure helpers rather than re-implementing money-critical crypto.
 from dashboard.adapters.phoenix import (Signer, address, b58decode, b58encode,
                                         compact_u16, create_program_address, parse_key, short)
@@ -915,10 +915,31 @@ class Adapter(BaseAdapter):
             return None
         side = "long" if str(p.get("side", "")).lower() == "long" else "short"
         liq = float(p.get("liquidationPriceUsd") or 0.0)
-        return {"side": side, "qty": abs(float(p.get("sizeTokenAmount") or 0.0)),
-                "entry": float(p.get("entryPriceUsd") or 0.0),
-                "liquidation": liq if liq > 0 else None,
-                "unrealized_pnl": float(p.get("pnlAfterFeesUsd") or 0.0)}
+        qty = abs(float(p.get("sizeTokenAmount") or 0.0))
+        out = {"side": side, "qty": qty, "entry": float(p.get("entryPriceUsd") or 0.0),
+               "liquidation": liq if liq > 0 else None,
+               "unrealized_pnl": float(p.get("pnlAfterFeesUsd") or 0.0)}
+        # resting trigger legs ride along inside the same position row this read already fetched (no
+        # extra venue call). Display only: wrapped so a malformed row can never make position() fail.
+        # The row carries tpslRequests, so set "orders" (even empty) to say the venue has these
+        # triggers; an "entire position" leg closes the whole size, so its qty is the position's qty.
+        try:
+            if "tpslRequests" in p:
+                legs = []
+                for t in p.get("tpslRequests") or []:
+                    if not isinstance(t, dict):
+                        raise ValueError("unreadable trigger row")   # unknown, never "no stop"
+                    rt = str(t.get("requestType")).lower()
+                    legs.append({"kind": "take_profit" if rt == "tp" else "stop" if rt == "sl" else rt,
+                                 "trigger": t.get("triggerPrice"),
+                                 "qty": qty if t.get("entirePosition") else None,
+                                 "order_id": t.get("positionRequestPubkey"), "status": t.get("status")})
+                cleaned = clean_orders(legs)
+                if cleaned is not None:
+                    out["orders"] = cleaned
+        except Exception:
+            out.pop("orders", None)
+        return out
 
     def exit_fills(self, symbol: str, side: str, since_ms: int) -> Optional[Dict]:
         """Decrease trades since ``since_ms`` on this market, with Jupiter's own net PnL."""

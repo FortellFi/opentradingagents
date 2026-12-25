@@ -46,7 +46,7 @@ from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 from functools import lru_cache
 from typing import Dict, List, Optional, Tuple
 
-from dashboard.adapters import AdapterError, BaseAdapter, NoFillError, ProtectionError, UnknownOrderError
+from dashboard.adapters import AdapterError, BaseAdapter, NoFillError, ProtectionError, UnknownOrderError, clean_orders
 from dashboard.providers.phoenix import market as phoenix_symbol
 
 API = "https://perp-api.phoenix.trade"
@@ -1070,6 +1070,7 @@ class Adapter(BaseAdapter):
                         or t.get("conditionalTakeProfitId")
                     close_side = str(trig.get("side") or "").lower()
                     legs.append({"kind": kind, "conditional": cond, "id": ident,
+                                 "trigger": _amt(trig.get("price")),
                                  "direction": _direction(kind, close_side) if close_side in ("bid", "ask")
                                  else None})
         return legs
@@ -1140,8 +1141,22 @@ class Adapter(BaseAdapter):
             pnl = (self.price(symbol) - entry) * qty * (1 if side == "long" else -1)
         except AdapterError:
             pnl = 0.0
-        return {"side": side, "qty": qty, "entry": entry, "liquidation": liq if liq and liq > 0 else None,
-                "unrealized_pnl": pnl}
+        out = {"side": side, "qty": qty, "entry": entry, "liquidation": liq if liq and liq > 0 else None,
+               "unrealized_pnl": pnl}
+        # resting trigger legs are already in the subaccount this read fetched (no extra venue call).
+        # Display only: wrapped so a malformed subaccount can never make position() fail. We read the
+        # position's own subaccount, so set "orders" (even empty) to say this is the venue's list; an
+        # empty list then shows honestly as "No stop seen at the venue".
+        try:
+            legs = self._legs(symbol, f["subaccount"])
+            cleaned = clean_orders([{"kind": "take_profit" if lg.get("kind") == "tp" else "stop",
+                                     "trigger": lg.get("trigger"), "qty": None,
+                                     "order_id": lg.get("id"), "status": "active"} for lg in legs])
+            if cleaned is not None:
+                out["orders"] = cleaned
+        except Exception:
+            out.pop("orders", None)
+        return out
 
     def round_qty(self, symbol: str, qty: float) -> float:
         m = self._market(symbol)
