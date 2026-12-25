@@ -115,6 +115,126 @@ export function paintClock(){
     ? `Live prices from ${((ws && ws.sources) || ["the market"]).join(", ")}: ${watching.join(", ")}`
     : "Live prices start when you activate a strategy.") + polledNote;
   paintSideState(s, txt, watching.length);
+  paintStrip();
+}
+
+/* ── the live strip (item 6) ──────────────────────────────────────────────────────────────────
+   A thin line in the top bar that says what is happening on the desk right now, built only from
+   data we already hold (positions, their stop distance, the journal, running backtests, the signal
+   feed and the next candle). Items are ordered by urgency (an approval to confirm first, a position
+   near its stop next, down to the calm next-candle countdown). On a wide screen they scroll as one
+   row with soft faded edges; the motion pauses on hover or keyboard focus, and the numbers refresh
+   in place each second without restarting the scroll. With prefers-reduced-motion the strip is a
+   static list of the top items. On a narrow screen it shows one item at a time and rotates through
+   them. When nothing is live it reads one calm line. It never grows into the Stop-all button: it is
+   a flexible, shrink-first cell and the button keeps its own width. */
+const stripSym = s => { const x = String(s || ""); return x.replace(/(USDT|USDC|USD|PERP)$/i, "") || x; };
+function stripPrice(strategy, symbol){ const a = active().find(x => x.strategy === strategy && x.symbol === symbol); return a ? a.price : null; }
+function stripUsd(n){ return (n >= 0 ? "+" : "\u2212") + fmtUsd(Math.abs(n)); }   // U+2212 minus, never a hyphen
+function stripItems(){
+  const d = S.data || {}, tr = d.trading || {}, nowMs = now(), RECENT = 10 * 60 * 1000, out = [];
+  // 1. approvals waiting: the one thing that needs a person, so it leads
+  const appr = (tr.approvals || tr.pending_approvals || []).length;
+  if (appr) out.push({key: "appr", u: 100, cls: "warn", goto: "activity", lab: "Waiting",
+    fields: [{f: "v", v: `${appr} approval${appr === 1 ? "" : "s"} to confirm`, cls: "warn"}]});
+  // 2. open positions: live P&L, and a flag when price is within 1.5% of the stop
+  (tr.positions || []).forEach(p => {
+    const sym = stripSym(p.symbol); if (!sym) return;
+    const price = stripPrice(p.strategy, p.symbol), live = p.live || {};
+    const pnl = isNum(live.unrealized_pnl) ? live.unrealized_pnl : null;
+    const dist = isNum(price) && price && isNum(p.stop) ? Math.abs(price - p.stop) / price * 100 : null;
+    const near = isNum(dist) && dist <= 1.5;
+    const id = p.strategy ? idOf(p.strategy, p.symbol) : "";
+    const fields = [{f: "sym", v: sym + (p.side ? " " + p.side : ""), cls: p.side === "short" ? "down" : "up"}];
+    if (near) fields.push({f: "near", v: `${dist.toFixed(1)}% to stop`, cls: "warn"});
+    if (pnl != null) fields.push({f: "pnl", v: stripUsd(pnl), cls: pnl >= 0 ? "up" : "down"});
+    out.push({key: "pos:" + (id || sym), u: near ? 80 : 40, cls: near ? "warn" : "",
+      goto: "positions", id, lab: near ? "Near stop" : "Open", fields});
+  });
+  // 3. a fill or close from the journal in the last few minutes
+  (tr.journal || []).filter(e => (e.event === "opened" || e.event === "closed") && isNum(e.at) && nowMs - e.at * 1000 <= RECENT)
+    .sort((a, b) => (b.at || 0) - (a.at || 0)).slice(0, 2).forEach(e => {
+      const sym = stripSym(e.symbol); if (!sym) return;
+      const closed = e.event === "closed";
+      const pnl = closed && isNum(e.pnl) ? " " + stripUsd(e.pnl) : "";
+      out.push({key: "fill:" + e.event + ":" + sym + ":" + (e.at || 0), u: 60, goto: "activity",
+        id: e.strategy ? idOf(e.strategy, e.symbol) : "", lab: "Just " + (closed ? "closed" : "opened"),
+        fields: [{f: "v", v: sym + pnl, cls: closed && isNum(e.pnl) ? (e.pnl >= 0 ? "up" : "down") : ""}]});
+    });
+  // 4. a backtest in flight, with its phase and progress
+  ((d.running || (d.ws && d.ws.running)) || []).forEach(r => {
+    const sym = stripSym(r.symbol || ""), ph = r.phase || "running";
+    const pct = isNum(r.progress) ? ` ${Math.round(Math.max(0, Math.min(1, r.progress)) * 100)}%` : "";
+    const who = [r.strategy, sym].filter(Boolean).join(" ") || "a backtest";
+    out.push({key: "bt:" + (r.strategy || sym || "bt"), u: 50, goto: "desk",
+      id: r.strategy ? idOf(r.strategy, r.symbol) : "", lab: "Backtest",
+      fields: [{f: "v", v: `${who} \u00b7 ${ph}${pct}`, cls: "warn"}]});
+  });
+  // 5. a recent signal from the feed
+  (sigLog() || []).filter(sg => { const ts = sg.logged_at ? sg.logged_at * 1000 : sg.bar_ts; return isNum(ts) && nowMs - ts <= RECENT; })
+    .slice(0, 2).forEach(sg => {
+      const sym = stripSym(sg.symbol); if (!sym) return;
+      out.push({key: "sig:" + sym + ":" + (sg.logged_at || sg.bar_ts || ""), u: 45, goto: "desk",
+        id: sg.strategy ? idOf(sg.strategy, sg.symbol) : "", lab: "Signal",
+        fields: [{f: "v", v: `${actWord(sg.action)} ${sym}`, cls: actCls(sg.action)}]});
+    });
+  // 6. the next candle to close, among everything watched: the calm, always-useful fallback
+  const next = active().filter(a => a.candle && isNum(a.candle.close_ts)).sort((a, b) => a.candle.close_ts - b.candle.close_ts)[0];
+  if (next) out.push({key: "candle", u: 10, goto: "desk", id: next.id || idOf(next.strategy, next.symbol),
+    lab: "Next candle", fields: [{f: "v", v: `${stripSym(next.symbol)} ${fmtLeft(next.candle.close_ts - nowMs)}`, cls: ""}]});
+  out.sort((a, b) => b.u - a.u || (a.key < b.key ? -1 : 1));
+  if (out.length) return out;
+  // nothing live: one calm line, naming what is watched, never an empty bar
+  const ws = d.ws, watch = [...((ws && ws.streams) || []), ...((ws && ws.polled) || [])].map(stripSym).filter(Boolean);
+  const v = watch.length ? `Watching ${watch.slice(0, 4).join(", ")}` : "Nothing running right now";
+  return [{key: "calm", u: 0, cls: "calm", goto: "desk", lab: "Desk", fields: [{f: "v", v, cls: ""}]}];
+}
+function stripItemHTML(it){
+  const inner = it.fields.map(f => `<span class="ts-f${f.cls ? " " + f.cls : ""}" data-f="${esc(f.f)}">${esc(f.v)}</span>`).join(" ");
+  const attr = it.id ? ` data-id="${esc(it.id)}"` : it.goto ? ` data-goto="${esc(it.goto)}"` : "";
+  return `<button type="button" class="ts-item${it.cls ? " u-" + it.cls : ""}" data-k="${esc(it.key)}"${attr} title="${esc(it.lab)}: open">`
+    + `<span class="ts-lab">${esc(it.lab)}</span>${inner}</button>`;
+}
+function stripUpdateNums(el, items){
+  // refresh only the value spans, leaving the scrolling track in place so the motion never restarts
+  items.forEach(it => it.fields.forEach(f => {
+    el.querySelectorAll(`[data-k="${CSS.escape(it.key)}"] [data-f="${CSS.escape(f.f)}"]`).forEach(n => {
+      if (n.textContent !== f.v) n.textContent = f.v;
+      const want = "ts-f" + (f.cls ? " " + f.cls : "");
+      if (n.className !== want) n.className = want;
+    });
+  }));
+}
+let _stripPrev = new Set(), _stripRot = 0, _stripRotAt = 0;
+function paintStrip(){
+  const el = $("#strip"); if (!el) return;
+  const items = stripItems();
+  const reduce = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const narrow = typeof innerWidth === "number" && innerWidth <= 760;
+  if (narrow && !reduce){
+    // phone: one item at a time, advancing every 4s (clocked off the 1s paint, no extra timer)
+    if (!_stripRotAt || now() - _stripRotAt > 4000){ _stripRot++; _stripRotAt = now(); }
+    const cur = items[_stripRot % items.length], sig = "narrow|" + cur.key;
+    if (el.dataset.sig !== sig){ el.className = "topstrip narrow"; el.innerHTML = `<div class="ts-mask"><div class="ts-track">${stripItemHTML(cur)}</div></div>`; el.dataset.sig = sig; }
+    else stripUpdateNums(el, [cur]);
+    return;
+  }
+  const list = reduce ? items.slice(0, 5) : items;              // reduced motion: a short static list
+  const mode = reduce ? "rm" : "scroll";
+  const sig = mode + "|" + list.map(i => i.key).join("|");
+  if (el.dataset.sig === sig){ stripUpdateNums(el, list); return; }
+  const html = list.map(stripItemHTML).join("");
+  // scroll mode duplicates the row so the loop is seamless; reduced-motion renders it once, unmoving
+  const track = mode === "scroll"
+    ? `<div class="ts-track"><span class="ts-seg">${html}</span><span class="ts-seg" aria-hidden="true">${html}</span></div>`
+    : `<div class="ts-track rm">${html}</div>`;
+  el.className = "topstrip" + (mode === "rm" ? " rm" : "");
+  el.innerHTML = `<div class="ts-mask">${track}</div>`;
+  el.dataset.sig = sig;
+  // a brief highlight on items that are new since the last rebuild
+  const keys = new Set(list.map(i => i.key));
+  if (_stripPrev.size) list.forEach(it => { if (!_stripPrev.has(it.key)) el.querySelectorAll(`[data-k="${CSS.escape(it.key)}"]`).forEach(n => { n.classList.add("ts-new"); setTimeout(() => n.classList.remove("ts-new"), 1500); }); });
+  _stripPrev = keys;
 }
 
 /* The rail's "Live data" card says the same thing as the topbar, in a sentence. */

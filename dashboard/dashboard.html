@@ -814,6 +814,12 @@ body.cx-open{overflow:hidden}
 .gv-item.gv-connect .gv-nm{color:var(--text-2)}
 .gv-connectbtn{flex:none;font-size:10px;font-weight:700;letter-spacing:.02em;padding:2px 8px;border-radius:6px;border:1px solid var(--line);background:var(--surface-2);color:var(--accent)}
 .gv-item.gv-connect:hover .gv-connectbtn{border-color:color-mix(in srgb,var(--accent) 40%,var(--line))}
+/* with fewer than two venues there is nothing to scope, so the menu opens with a short note and the one
+   connected venue (if any) is a plain status line, not a selectable option, above the Connect links */
+.gv-head{padding:6px 9px 8px;font-size:11px;color:var(--text-3);line-height:1.4;border-bottom:1px solid var(--line);margin-bottom:4px}
+.gv-item.gv-static{cursor:default}
+.gv-item.gv-static:hover{background:none}
+.gv.gv-static-cur .gv-cur .gv-nm{color:var(--text-2)}
 /* the scope tag above the single-venue hero */
 .d3-scope{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--text-2)}
 .d3-scope b{color:var(--text)}
@@ -873,6 +879,13 @@ body.cx-open{overflow:hidden}
 .hchart.empty{display:flex;align-items:center;justify-content:center}
 .hchart.empty .hchart-svg{position:absolute;inset:0}
 .hchart-none{position:relative;font-size:11px;color:var(--text-3)}
+/* the 1-4 point sparkline: round dots drawn as HTML (so the stretched SVG never ovals them) and a
+   small count note in the corner, both inside the same reserved height so every card stays level */
+.hchart.sparse{display:block}
+.spk-dot{position:absolute;width:5px;height:5px;border-radius:50%;transform:translate(-50%,-50%)}
+.spk-dot.up{background:var(--up)}.spk-dot.down{background:var(--down)}
+.hchart-note{position:absolute;left:2px;top:1px;font-size:9.5px;letter-spacing:.02em;color:var(--text-3);pointer-events:none}
+.hchart.empty.sparse{display:flex;align-items:center;justify-content:center}
 .hchart-cursor{position:absolute;inset:0;pointer-events:none}
 .hchart-xline{position:absolute;top:0;bottom:0;width:1px;background:var(--line-strong)}
 .hchart-dot{position:absolute;width:7px;height:7px;border-radius:50%;transform:translate(-50%,-50%);border:2px solid var(--bg)}
@@ -1505,9 +1518,30 @@ body.cx-open{overflow:hidden}
 .pos-body{padding-top:14px}
 .pos-cap{font-size:12px;color:var(--text-3);margin-bottom:10px;line-height:1.5}
 .pos-tbl{border:1px solid var(--line);border-radius:14px;background:var(--surface);overflow-x:auto}
+.pos-tbl.po-orders{max-width:900px}
 .pos-mcards{display:none}
 .pos-empty{padding:40px 20px}
 .pp-est{font-size:11px;color:var(--text-3);margin-left:4px;cursor:help}
+/* the per-tab filter row: search, then the themed Venue / Strategy / Market / Side-or-Kind selects */
+.pos-filters{display:flex;align-items:center;gap:10px 14px;flex-wrap:wrap;padding:12px 0 4px}
+.pos-filters .pos-search{flex:0 1 240px;min-width:160px}
+.pos-filters .ap-sel{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+/* Open orders: a position's orders are grouped under a header row; a kind chip and small tags per order */
+.po-grouphead td{background:var(--bg-sub);color:var(--text-2);font-weight:600;font-size:11.5px;letter-spacing:.01em}
+.pos-kind{font-size:11px;font-weight:700;letter-spacing:.03em;text-transform:uppercase}
+.pos-kind.target{color:var(--up)}.pos-kind.stop{color:var(--down)}.pos-kind.nostop{color:var(--warn)}
+.po-missing td{background:color-mix(in srgb,var(--warn) 7%,transparent)}
+.po-tag{margin-left:7px;font-size:9px;font-weight:700;letter-spacing:.03em;text-transform:uppercase;padding:1px 6px;border-radius:5px;vertical-align:middle}
+.po-tag.po-rest{background:var(--up-bg);color:var(--up)}
+.po-tag.po-trail{background:color-mix(in srgb,var(--warn) 16%,transparent);color:var(--warn)}
+/* Order history: an event verb per row, and a left tint tying one position's orders together */
+.pos-ev{font-size:11px;font-weight:600}
+.pos-ev.bad{color:var(--down)}.pos-ev.mut{color:var(--text-3)}
+.pm-table td.pos-why{white-space:normal;max-width:360px;color:var(--text-2)}
+.po-hist td:first-child{border-left:3px solid transparent}
+.po-hist.t0 td:first-child{border-left-color:#5b9bd5}.po-hist.t1 td:first-child{border-left-color:#c9a0f0}
+.po-hist.t2 td:first-child{border-left-color:#e0a458}.po-hist.t3 td:first-child{border-left-color:#4bb98a}
+.po-hist.t4 td:first-child{border-left-color:#d16ba5}.po-hist.t5 td:first-child{border-left-color:#7bc5c5}
 /* the compact 3-line card per row, shown on phones in place of the wide table */
 .pos-card{padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--surface);margin-bottom:10px}
 .pos-card .pc-l1{display:flex;align-items:center;gap:8px;font-weight:600;font-size:14px}
@@ -1635,6 +1669,10 @@ body.cx-open{overflow:hidden}
 .ap-controls.quiet .ap-search{flex:0 1 240px;min-width:160px}
 .ap-controls.quiet .ap-time{margin-bottom:0}
 .ap-controls.quiet .d3-chip{font-size:11px;padding:3px 9px}
+/* the Risk changes chip is the safety filter (go live, stop, limit changes, kill), so it carries a
+   quiet warn tint to set it apart from the per-type chips beside it */
+.d3-chip.cp-riskchip{border-color:color-mix(in srgb,var(--warn) 32%,var(--line));color:var(--warn)}
+.d3-chip.cp-riskchip.on{background:color-mix(in srgb,var(--warn) 14%,transparent);border-color:color-mix(in srgb,var(--warn) 45%,transparent)}
 /* pinned risk changes: the limit and kill actions kept at the top so they are never lost in the list */
 .ap-pinned{border:1px solid color-mix(in srgb,var(--warn) 35%,var(--line));border-radius:12px;background:color-mix(in srgb,var(--warn) 6%,transparent);padding:6px 10px 8px;margin-bottom:14px}
 .ap-pinh{font-size:10.5px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--warn);padding:4px 4px 6px}
@@ -2387,7 +2425,30 @@ body.cx-open{overflow:hidden}
 .topbar{display:flex;align-items:center;gap:12px;padding:0 24px;height:52px;border-bottom:1px solid var(--line);
       background:var(--bg);position:sticky;top:0;z-index:5}
 .topbar h1{font-size:15px;margin:0;font-weight:600;letter-spacing:-.01em;flex:none}
-.topbar .right{margin-left:auto;display:flex;align-items:center;gap:12px}
+.topbar .right{margin-left:auto;display:flex;align-items:center;gap:12px;flex:none}
+/* the live strip (item 6): a flexible, shrink-first cell between the title and the right-hand group,
+   so it can never push the Stop-all button or steal its width */
+.topstrip{flex:1 1 auto;min-width:0;overflow:hidden;display:flex;align-items:center}
+.topstrip .ts-mask{flex:1;min-width:0;overflow:hidden;
+  -webkit-mask-image:linear-gradient(90deg,transparent,#000 5%,#000 95%,transparent);
+  mask-image:linear-gradient(90deg,transparent,#000 5%,#000 95%,transparent)}
+.ts-track{display:inline-flex;align-items:center;white-space:nowrap;will-change:transform;animation:tsscroll 46s linear infinite}
+.ts-track.rm{animation:none;white-space:normal;flex-wrap:wrap;gap:4px 0}
+.topstrip.narrow .ts-track{animation:none}
+.ts-seg{display:inline-flex;align-items:center}
+.topstrip:hover .ts-track,.topstrip:focus-within .ts-track{animation-play-state:paused}
+.ts-item{font:inherit;font-size:12px;line-height:1;background:none;border:0;cursor:pointer;color:var(--text-3);
+  display:inline-flex;align-items:center;gap:6px;margin-right:28px;padding:3px 4px;border-radius:6px;
+  font-variant-numeric:tabular-nums;transition:color .15s,background .6s}
+.ts-item:hover{color:var(--text)}
+.ts-lab{font-size:9px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--text-3)}
+.ts-item.u-warn .ts-lab{color:var(--warn)}
+.ts-f{color:var(--text-2)}
+.ts-f.up{color:var(--up)}.ts-f.down{color:var(--down)}.ts-f.warn{color:var(--warn)}
+.ts-item.ts-new{animation:tsflash 1.4s ease}
+@keyframes tsscroll{from{transform:translateX(0)}to{transform:translateX(-50%)}}
+@keyframes tsflash{0%{background:color-mix(in srgb,var(--accent) 26%,transparent)}100%{background:transparent}}
+@media (prefers-reduced-motion:reduce){.ts-track{animation:none!important}}
 .iconbtn{width:30px;height:30px;border-radius:7px;border:1px solid var(--line);display:grid;place-items:center;
       color:var(--ink-2);background:var(--surface);cursor:pointer}
 .iconbtn:hover{color:var(--ink);border-color:var(--line-strong)}
@@ -2830,6 +2891,7 @@ a.wline:hover .mxgo,a.wline:focus-visible .mxgo{opacity:1;transform:none}
   <div class="main">
     <header class="topbar">
       <h1 id="pageTitle">Desk</h1>
+      <div class="topstrip" id="strip" aria-label="What is happening now on the desk"></div>
       <div class="right">
         <div class="conn" id="conn" data-s="wait" role="status">
           <span id="conn-text">Connecting</span>

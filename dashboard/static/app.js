@@ -57,7 +57,7 @@ export function readHash(){
     S.view = "strategy";
     if (parts[1]) stratOpen(parts[1], parts[2] || "");
   }
-  else if (parts[0] === "positions"){ S.view = "positions"; if (parts[1]) DV.posTab = ["open", "past"].includes(parts[1]) ? parts[1] : "open"; }
+  else if (parts[0] === "positions"){ S.view = "positions"; if (parts[1]) DV.posTab = ["open", "orders", "past", "history"].includes(parts[1]) ? parts[1] : "open"; }
   else if (parts[0] === "activity"){ S.view = "activity"; }
   else if (parts[0] === "agents" || parts[0] === "claude"){ S.view = "agents"; }   // #claude kept as an alias
   else if (parts[0] === "profile"){ S.view = "profile"; }
@@ -84,7 +84,9 @@ document.addEventListener("click", e => {
   if (moreBtn){ setMore(!document.body.classList.contains("more-open")); return; }
   if (document.body.classList.contains("more-open") && !e.target.closest("#moreSheet")) setMore(false);
   const pt = e.target.closest("[data-postab]");
-  if (pt){ DV.posTab = pt.dataset.postab; writeHash(); render(); return; }
+  // switching tab clears the Side/Kind filter (it is tab-specific); Venue, Strategy, Market and the
+  // search carry over so a scoped view stays scoped as you move between tabs
+  if (pt){ DV.posTab = pt.dataset.postab; DV.pos.side = ""; DV.pos.kind = ""; writeHash(); render(); return; }
   const t = e.target.closest("[data-view],[data-goto],[data-id],[data-act],[data-idea],[data-itag],[data-sigopen],[data-connectven],[data-claudeact]");
   if (!t) return;
   const act = t.dataset.act;
