@@ -75,7 +75,7 @@ _OUTSIDE: List[Dict[str, Any]] = [
                       "from the day after they were set.",
         "limits": "One small request per year of data, paced to at most two a second.",
         "covers": "1990 to today",
-        "used_by": "No strategy yet (it plugs into strategy inputs when one asks for a rate)",
+        "used_by": "No strategy yet",
     },
 ]
 
@@ -266,7 +266,7 @@ def _price_entries() -> List[Dict]:
                     "needs": "nothing", "built_in": True,
                     "official_url": None, "terms_note": None,
                     "limits": "Paced under the venue's public limit.",
-                    "covers": "its markets", "used_by": "strategies that set this as their data"})
+                    "covers": "its markets", "used_by": ""})
     return out
 
 

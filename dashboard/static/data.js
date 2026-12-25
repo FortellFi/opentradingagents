@@ -66,7 +66,7 @@ function dsUsedBy(src){
   const strategies = (src.strategies || []);
   if (strategies.length)
     return `${strategies.length} strateg${strategies.length === 1 ? "y" : "ies"}: ${strategies.map(esc).join(", ")}`;
-  return src.used_by ? esc(src.used_by) : "none yet";
+  return src.used_by ? esc(src.used_by) : "";
 }
 
 /** One source card, for an outside source or the news card. ``label`` is the small group chip. */
@@ -166,7 +166,7 @@ export function paintData(force){
       ${cards ? `<section class="sr-group"><h2>Sources</h2><div class="srs">${cards}</div></section>` : ""}
       ${prices.length ? `<section class="sr-group"><h2>Prices · built in</h2>
         <ul class="sr-prices">${prices.map(dsPriceRow).join("")}</ul></section>` : ""}
-      <p class="dnote">Outside sources are read only when you or your agent ask for them, never from
+      <p class="dnote" style="margin-top:12px">Outside sources are read only when you or your agent ask for them, never from
         a page refresh or while trading, and a source that fails can never stop or delay a trade.</p>`;
   }
   if (force) el._h = null;
