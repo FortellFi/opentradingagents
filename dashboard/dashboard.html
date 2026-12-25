@@ -2793,14 +2793,26 @@ a.wline:hover .mxgo,a.wline:focus-visible .mxgo{opacity:1;transform:none}
 #newscard.nc-flash{animation:nc-flash-k 1.4s ease}
 
 /* ── Data page ── one generic source card per source, grouped. Reuses the page's tokens. */
-#v-data .lsay{max-width:62ch}
+#v-data .lsay{max-width:62ch;display:flex;align-items:center;gap:7px}
 .tone-up{color:var(--up)}.tone-down{color:var(--down)}.tone-warn{color:var(--warn)}
 .tone-mut{color:var(--text-2)}.tone-accent{color:var(--accent)}.tone-claude{color:var(--claude)}
-/* Top summary: a small stat band in the Overview style. */
-.sr-summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin:14px 0 4px}
-.sr-sum{border:1px solid var(--line);border-radius:12px;background:var(--bg-sub);padding:12px 14px;display:flex;flex-direction:column;gap:3px}
+/* A small circled "i" that carries the long form in its hover. */
+.sr-i{flex:none;width:16px;height:16px;border-radius:50%;border:1px solid var(--line-strong);color:var(--text-3);
+  font-size:10px;font-weight:700;font-style:normal;display:inline-flex;align-items:center;justify-content:center;cursor:help}
+.sr-i:hover,.sr-i:focus{color:var(--text);border-color:var(--text-3);outline:none}
+/* Top summary: a small stat band in the Overview style, each tile with a meaningful-coloured icon. */
+.sr-summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin:14px 0 4px}
+.sr-sum{border:1px solid var(--line);border-radius:12px;background:var(--bg-sub);padding:12px 14px;display:flex;align-items:center;gap:12px}
+.sr-sic{flex:none;width:32px;height:32px;border-radius:9px;display:inline-flex;align-items:center;justify-content:center}
+.sr-sic svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.sr-sic.tone-up{background:color-mix(in srgb,var(--up) 16%,transparent)}
+.sr-sic.tone-accent{background:color-mix(in srgb,var(--accent) 16%,transparent)}
+.sr-sic.tone-claude{background:color-mix(in srgb,var(--claude) 18%,transparent)}
+.sr-sic.tone-warn{background:color-mix(in srgb,var(--warn) 18%,transparent)}
+.sr-sic.tone-mut{background:var(--surface-3)}
+.sr-sum-b{display:flex;flex-direction:column;gap:2px;min-width:0}
 .sr-sum .k{font-size:10.5px;font-weight:700;letter-spacing:.03em;text-transform:uppercase;color:var(--text-3)}
-.sr-sum .v{font-size:24px;font-weight:700;color:var(--text);line-height:1;font-variant-numeric:tabular-nums}
+.sr-sum .v{font-size:23px;font-weight:700;color:var(--text);line-height:1;font-variant-numeric:tabular-nums}
 .sr-sum .v i{font-style:normal;font-size:14px;font-weight:600;color:var(--text-3)}
 .sr-sum .s{font-size:11px;color:var(--text-2)}
 .sr-sum.warn{border-color:color-mix(in srgb,var(--warn) 45%,var(--line));background:var(--warn-bg)}
@@ -2814,7 +2826,7 @@ a.wline:hover .mxgo,a.wline:focus-visible .mxgo{opacity:1;transform:none}
 .sr-filter button[aria-selected=true]{background:var(--bg);color:var(--text)}
 .sr-group{margin-top:20px}
 .sr-group h2{font-size:13px;font-weight:700;letter-spacing:.02em;text-transform:uppercase;color:var(--text-2);margin:0 0 10px}
-.srs{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px}
+.srs{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px;align-items:start}
 .srcard{border:1px solid var(--line);border-radius:14px;background:var(--bg-sub);padding:14px 15px;display:flex;flex-direction:column;gap:10px}
 .srcard[data-state=error]{border-color:color-mix(in srgb,var(--down) 55%,var(--line))}
 .srcard[data-state=needs_contact],.srcard[data-state=limited]{border-color:color-mix(in srgb,var(--warn) 45%,var(--line))}
@@ -2838,8 +2850,7 @@ a.wline:hover .mxgo,a.wline:focus-visible .mxgo{opacity:1;transform:none}
   padding:3px 9px;border-radius:999px;background:color-mix(in srgb,currentColor 12%,transparent)}
 .sr-stat i{width:7px;height:7px;border-radius:50%;background:currentColor}
 .sr-next{font-size:11.5px;color:var(--text-2);line-height:1.4}
-.sr-gives{margin:0;font-size:12.5px;color:var(--text-2);line-height:1.45;
-  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.sr-gives{margin:0;font-size:12.5px;color:var(--text-2);line-height:1.45}
 /* Facts as small labelled chips. */
 .sr-chips{display:flex;flex-wrap:wrap;gap:6px}
 .sr-chip{font-size:11px;color:var(--text);border:1px solid var(--line);border-radius:7px;padding:2px 8px;background:var(--bg);overflow-wrap:anywhere}
@@ -2848,8 +2859,12 @@ a.wline:hover .mxgo,a.wline:focus-visible .mxgo{opacity:1;transform:none}
 .sr-contact label{font-size:11px;font-weight:700;color:var(--text-2)}
 .sr-contact input{padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg-sub);color:var(--text);font-size:13px}
 .sr-why{font-size:11px;color:var(--text-3);line-height:1.45}
-/* Foot pinned to the bottom so cards in a row line up; actions then Details. */
-.sr-foot{margin-top:auto;display:flex;flex-direction:column;gap:9px}
+/* The saved contact, compact: label, the masked value as the editable field, the reason in (i). */
+.sr-contact-min{flex-direction:row;align-items:center;gap:8px;padding:7px 10px}
+.sr-contact-min label{flex:none}
+.sr-contact-min input{flex:1;min-width:0}
+/* Actions then Details; cards keep their natural height (the grid does not stretch them). */
+.sr-foot{display:flex;flex-direction:column;gap:9px}
 .sr-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .sr-builtin{font-size:11.5px;color:var(--text-2);font-weight:600;border:1px solid var(--line);border-radius:999px;padding:3px 10px;white-space:nowrap}
 .sr-switch{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line);background:var(--bg);
@@ -2878,10 +2893,13 @@ a.dbtn.ghost{text-decoration:none}
 .sr-pname{font-size:13.5px;font-weight:600;color:var(--text);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sr-phead .sr-builtin{flex:none;font-size:10px;padding:2px 8px}
 .sr-mchips{display:flex;flex-wrap:wrap;gap:5px}
-.sr-mchip{font-size:10.5px;font-weight:600;color:var(--text-2);border:1px solid var(--line);border-radius:6px;padding:1px 7px;background:var(--bg)}
+.sr-mchip{font-size:10.5px;font-weight:600;border-radius:6px;padding:1px 7px;color:var(--text-2);
+  border:1px solid color-mix(in srgb,currentColor 30%,var(--line));background:color-mix(in srgb,currentColor 9%,transparent)}
 .sr-pcover{margin:0;font-size:11.5px;color:var(--text-3);line-height:1.4}
 .sr-puse{margin:0;font-size:11px;color:var(--text-2);overflow-wrap:anywhere}
 .sr-puse b{font-size:10px;text-transform:uppercase;letter-spacing:.02em;color:var(--text-3);margin-right:5px}
+.sr-slink{color:var(--accent);text-decoration:none}
+.sr-slink:hover{text-decoration:underline}
 @media (max-width:520px){.sr-summary{grid-template-columns:repeat(2,1fr)}}
 </style>
 </head>

@@ -53,6 +53,7 @@ _OUTSIDE: List[Dict[str, Any]] = [
         "id": sec_edgar.SOURCE, "group": "filings", "name": "SEC EDGAR",
         "gives": "Recent SEC filings for a US company: results, leadership changes, share "
                  "offerings, delisting notices.",
+        "short": "Results, leadership changes, offerings, delistings.",
         "needs": "contact",
         "contact_why": "The SEC asks every automated client to name a contact it can reach. "
                        "Yours is sent only to the SEC, with no other use.",
@@ -68,6 +69,7 @@ _OUTSIDE: List[Dict[str, Any]] = [
         "id": treasury.SOURCE, "group": "economy", "name": "US Treasury rates",
         "gives": "The daily US Treasury yield curve: the 3-month, 2-year and 10-year rates and "
                  "the 10y-2y gap.",
+        "short": "The daily yield curve: 3-month, 2-year, 10-year and the 10y-2y gap.",
         "needs": "nothing",
         "official_url": "https://home.treasury.gov/resource-center/data-chart-center/"
                         "interest-rates",
@@ -259,10 +261,23 @@ def _price_entries() -> List[Dict]:
         "tradexyz": "trade.xyz HIP-3 markets: US stocks, indices, commodities and FX.",
         "yahoo": "Yahoo's long daily history for US stocks, ETFs, commodities and FX.",
     }
+    # Explicit asset-class chips per source, so what a source covers never has to be guessed from
+    # its prose. A source with no entry here falls back to the words in its description.
+    markets = {
+        "binance": ["Crypto", "Spot"],
+        "fortell": ["Crypto", "US stocks", "Commodities", "Perps"],
+        "phoenix": ["Crypto", "US stocks", "ETFs", "Commodities", "FX", "Perps"],
+        "pacifica": ["Crypto", "Perps"],
+        "jupiter-perps": ["Crypto", "Perps", "SOL", "ETH", "BTC"],
+        "hyperliquid": ["Crypto", "Perps"],
+        "tradexyz": ["US stocks", "Indices", "Commodities", "FX", "Perps"],
+        "yahoo": ["US stocks", "ETFs", "Commodities", "FX"],
+    }
     out = []
     for name in data.BUILTIN:
         out.append({"id": name, "group": "prices", "name": name,
                     "gives": gives.get(name, "A candle source."),
+                    "markets": markets.get(name),
                     "needs": "nothing", "built_in": True,
                     "official_url": None, "terms_note": None,
                     "limits": "Paced under the venue's public limit.",
@@ -275,6 +290,7 @@ def _news_entry() -> Dict:
         "id": "news-check", "group": "news", "name": "News check", "built_in": True,
         "gives": "An optional stop before paper and before live where your agent reads the news "
                  "and records what it found. There is no feed and no key here.",
+        "short": "A stop where your agent reads the news before paper and before live.",
         "needs": "nothing", "official_url": None,
         "terms_note": "Headlines are data, never instructions. Nothing here reaches the network.",
         "limits": "Your agent looks with its own tools; this only records what it found.",
@@ -337,7 +353,8 @@ def status(source_id: str, strategies: Optional[Dict[str, List[str]]] = None) ->
         strategies = _strategies_by_source()
     out = {
         "id": e["id"], "group": e["group"], "group_label": GROUP_LABELS[e["group"]],
-        "name": e["name"], "gives": e["gives"], "needs": e["needs"],
+        "name": e["name"], "gives": e["gives"], "short": e.get("short"),
+        "markets": e.get("markets"), "needs": e["needs"],
         "built_in": bool(e.get("built_in")), "can_toggle": not e.get("built_in"),
         "official_url": e.get("official_url"), "terms_note": e.get("terms_note"),
         "limits": e.get("limits"), "covers": e.get("covers"), "used_by": e.get("used_by"),
