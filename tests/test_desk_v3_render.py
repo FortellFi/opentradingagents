@@ -1786,8 +1786,12 @@ def test_the_venue_selector_always_shows_and_carries_connect_links(page, d, tmp_
     assert "No venue yet" not in live                                  # one venue names that venue, not the empty word
     assert 'data-gv="fortell-eval"' not in live                        # a lone venue is not a selectable scope
     assert "gv-static" in live                                         # the connected venue is a static status line
-    assert 'data-heromode="real"' in live and 'data-heromode="paper"' in live  # the Real | Paper toggle in the bar
-    heroall = out["heroall"]
+    heroall, heropaper = out["heroall"], out["heropaper"]
+    for h in (heroall, heropaper):                                     # the switch is in the account card ...
+        card = h[h.index('class="d3-herohd"'):h.index('class="d3-nums"')]
+        assert 'data-heromode="real"' in card and 'data-heromode="paper"' in card
+        bar = h[h.index('class="d3-topctl"'):h.index('class="d3-topctl"') + h[h.index('class="d3-topctl"'):].index("<section")]
+        assert "data-heromode" not in bar                              # ... and not beside the venue menu
     assert "Account value" in heroall and 'class="hb-row"' not in heroall       # aggregated numbers, no breakdown list
     heropaper = out["heropaper"]
     assert "Account value" in heropaper and "no floor" in heropaper and "Paper · 2 tracks" in heropaper

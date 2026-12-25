@@ -354,9 +354,9 @@ function heroHTML(pos){
 // the "All" account card: one aggregated set of four numbers, with the Real | Paper toggle. Real sums
 // the real accounts and shows the risk bar; Paper sums the paper tracks and shows "no floor".
 function heroAll(stats, pos, pt){
-  // the Real | Paper toggle moved to the desk control bar (merged next to the venue selector), so the
-  // account card header no longer carries it
-  const toggle = "";
+  // the switch belongs to this card: it changes what the card counts. The venue menu, which scopes the
+  // whole page, stays alone in the bar above.
+  const toggle = heroToggle(!!pt);
   if (DV.heroMode === "paper" && pt){
     const nums = `
       <div class="d3-n"><span class="k">Account value</span><span class="v">${fmtUsd(pt.value, 0)}</span></div>
@@ -3019,7 +3019,7 @@ export function renderDeskV3(){
   const meta = "";
   return `<div id="deskv3" class="pagepad ${overview ? "d3-overview" : "d3-pipeline"}">
     <div class="d3-bar"><span class="d3-meta" data-livecount="${liveN}">${esc(meta)}</span>
-      <div class="d3-topctl">${gvBar()}${heroToggle(!!paperTotals())}</div></div>
+      <div class="d3-topctl">${gvBar()}</div></div>
     <section class="d3-sub d3-ov"${overview ? "" : " hidden"} aria-label="Overview">
       ${limitBreachAlerts(pos)}
       <div class="d3-toprow">${heroHTML(pos)}${positionsPanel(pos)}</div>
