@@ -44,22 +44,31 @@ EVIL = "<script>alert('x')</script>\" onload=\"y"
 PAYLOAD = {
     "headline": {"signals": 3, "wins": 1, "losses": 1, "open": 1, "unclear": 0, "finished": 2,
                  "net_r": 1.5, "net_usd": 3.0, "open_r": 0.2, "risk_per_trade_usd": 2.0,
-                 "risk_label": "your current risk per trade", "catching_up": 0},
+                 "risk_label": "your current risk per trade", "catching_up": 0, "verdict": "gain"},
+    "period": {"from": 1700000000, "to": 1700600000},
     "by_rule": [{"rule": "max_open_positions", "label": EVIL, "count": 3, "wins": 1, "losses": 1,
                  "open": 1, "unclear": 0, "finished": 2, "net_r": 1.5, "net_usd": 3.0,
-                 "verdict": "too few to tell"}],
+                 "verdict": "too few to tell", "days": 2, "best_day_share": 0.6,
+                 "best_strategy_share": 1.0, "net_without_best3_r": 0.0}],
     "signals": [{"at": 1700000000, "strategy": EVIL, "symbol": EVIL, "side": "long",
                  "connection": "acc1", "entry": 100.0, "stop": 98.0, "target": 104.0,
                  "rule": "max_open_positions", "reason": EVIL, "ended": "target", "r": 2.0,
-                 "usd": 4.0, "estimated": True}],
+                 "usd": 4.0, "estimated": True},
+                {"at": 1700000000, "strategy": "s2", "symbol": "ETHUSDT", "side": "short",
+                 "connection": "acc1", "entry": 50.0, "stop": 51.0, "target": 48.0,
+                 "rule": "max_open_positions", "reason": "unclear", "ended": "unclear", "r": None,
+                 "usd": None, "estimated": False}],
     "curve": [[1700000000, 1.0], [1700003600, 2.0]],
     "real_curve": [[1700000000, 0.5]],
-    "all_at_once": {"trades": 2, "max_concurrent": 2, "worst_drawdown_r": 1.0,
-                    "worst_drawdown_usd": 2.0, "floor_usd": 10.0, "floor_breached": False,
-                    "floor_breached_at": None},
-    "extra_slots": {"max_open_positions": 3,
-                    "rows": [{"extra": 1, "limit": 4, "taken": 2, "net_r": 1.5, "net_usd": 3.0}]},
-    "min_finished": 20,
+    "all_at_once": {"trades": 2, "real_trades": 1, "max_concurrent": 2, "worst_drawdown_r": 1.0,
+                    "worst_drawdown_usd": 2.0, "open_now": 1, "real_open": 0,
+                    "worst_case_stop_usd": 2.0, "worst_case_low_usd": -3.0, "floor_usd": 10.0,
+                    "floor_known": True, "floor_breached": False, "floor_breached_at": None},
+    "extra_slots": {"max_open_positions": 3, "candidates": 3,
+                    "rows": [{"extra": 0, "limit": 3, "taken": 0, "baseline": True,
+                              "net_r": 0.0, "net_usd": 0.0},
+                             {"extra": 1, "limit": 4, "taken": 2, "net_r": 1.5, "net_usd": 3.0}]},
+    "min_finished": 20, "min_days": 5,
     "says": ["3 signals were not traded. They would have made +1.5 R."],
     "disclaimer": "An estimate from past prices, not advice.",
 }
@@ -91,6 +100,46 @@ def test_escapes_everything_put_in_html():
     assert "<script>" not in html                # the evil strategy/symbol/reason is escaped
     assert "&lt;script&gt;" in html
     assert " onload=\"y" not in html             # the attribute-break attempt is neutralised
+
+
+def test_shows_period_and_list_filters():
+    html = _run(PAYLOAD)
+    assert "since" in html                        # the headline period
+    assert "data-wifstrat" in html                # strategy filter
+    assert "data-wifmkt" in html                  # market filter
+    assert 'type="date"' in html                  # date filter
+    assert "1 R = what one trade risked" in html  # the R hover
+
+
+def test_baseline_slot_and_loss_drawdown():
+    html = _run(PAYLOAD)
+    assert "Your current max" in html             # the extra-slots baseline row
+    assert "-1 R" in html                         # the worst drop shown as a loss, not +1 R
+
+
+def test_unclear_row_has_no_r_value():
+    html = _run(PAYLOAD)
+    # the unclear signal's result cell is left blank, not filled with "0 R"
+    assert "ETHUSDT" in html
+    assert '<span class="wi-c-res flat" title="1 R = what one trade risked"></span>' in html
+
+
+def test_floor_unknown_is_honest():
+    payload = dict(PAYLOAD)
+    payload["all_at_once"] = {"trades": 2, "real_trades": 0, "max_concurrent": 1,
+                              "worst_drawdown_r": 1.0, "worst_drawdown_usd": 2.0, "open_now": 0,
+                              "real_open": 0, "worst_case_stop_usd": 0.0, "floor_usd": None,
+                              "floor_known": False, "floor_breached": False}
+    html = _run(payload)
+    assert "no loss floor set" in html
+    assert "stayed inside your loss floor" not in html
+
+
+def test_about_even_headline_renders():
+    payload = dict(PAYLOAD)
+    payload["headline"] = dict(PAYLOAD["headline"], verdict="about even", net_r=0.2)
+    html = _run(payload)
+    assert "+0.2 R" in html   # still shows the small result, just toned as even
 
 
 def test_empty_state():

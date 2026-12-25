@@ -97,6 +97,37 @@ def test_exit_signals_never_counted():
     assert rows == []
 
 
+def _approval(sig, conn="acc1", at=100):
+    return {"event": "approval_requested", "at": at, "signal": sig, "connection": conn,
+            "strategy": sig.split(":")[0], "symbol": sig.split(":")[1], "order": {}}
+
+
+def test_unanswered_approval_is_a_not_traded_signal():
+    sig = "s:BTCUSDT:3600000:enter_long"
+    rows = whatif.not_traded([_approval(sig)], [_sig("s", "BTCUSDT", 3600000, 98.0, 104.0)])
+    assert len(rows) == 1
+    assert rows[0]["rule"] == "not_approved"
+    assert "never answered" in rows[0]["reason_text"]
+
+
+def test_approval_then_opened_is_not_counted():
+    sig = "s:BTCUSDT:3600000:enter_long"
+    log = [_approval(sig, at=100),
+           {"event": "opened", "at": 160, "signal": sig, "connection": "acc1",
+            "strategy": "s", "symbol": "BTCUSDT", "side": "long"}]
+    rows = whatif.not_traded(log, [_sig("s", "BTCUSDT", 3600000, 98.0, 104.0)])
+    assert rows == []   # the approval was answered and the trade taken
+
+
+def test_approval_then_skipped_counts_once():
+    sig = "s:BTCUSDT:3600000:enter_long"
+    log = [_approval(sig, at=100),
+           {"event": "skipped", "at": 160, "signal": sig, "connection": "acc1",
+            "strategy": "s", "symbol": "BTCUSDT", "reason": "you skipped this one"}]
+    rows = whatif.not_traded(log, [_sig("s", "BTCUSDT", 3600000, 98.0, 104.0)])
+    assert len(rows) == 1 and rows[0]["rule"] == "not_approved"
+
+
 def test_failed_event_is_order_failed():
     sig = "s:BTCUSDT:3600000:enter_long"
     log = [{"event": "failed", "at": 100, "signal": sig, "connection": "acc1",
@@ -161,6 +192,23 @@ def test_outcome_still_open():
     cs = _long_candles()   # never reaches stop or target
     o = whatif.simulate_outcome("long", 0, cs, 98.0, 104.0, 0, 0)
     assert o["ended"] == "open"
+
+
+def test_no_history_when_candles_start_after_the_signal():
+    # the oldest candle opens AFTER the signal bar: we have no prices that far back, so the
+    # entry cannot be the true next bar. It must be "no_history", not a fabricated late entry.
+    cs = [mk(i, 100, 101, 99, 100) for i in range(5, 12)]   # first candle ts = 5*TF
+    o = whatif.simulate_outcome("long", 2 * TF, cs, 98.0, 104.0, 0, 0)
+    assert o["ended"] == "no_history" and o["r"] is None
+    assert o["first_bar_ts"] == 5 * TF
+
+
+def test_history_covering_the_signal_enters_next_bar():
+    # history reaches back to (or before) the signal bar: the entry is the next bar, normally.
+    cs = _long_candles()
+    cs[5] = mk(5, 100, 105, 99.5, 104)
+    o = whatif.simulate_outcome("long", 0, cs, 98.0, 104.0, 0, 0)
+    assert o["ended"] == "target"
 
 
 def test_time_limit():
@@ -253,19 +301,61 @@ def test_aggregate_headline_and_dollars():
     assert h["net_r"] == pytest.approx(1.0) and h["net_usd"] == pytest.approx(2.0)
 
 
+DAY = 86_400_000   # one day in ms, to give each row its own bar day
+
+
 def test_rule_verdict_too_few_then_cost_you():
-    rows = [_row("max_open_positions", "target", 1.0) for _ in range(5)]
+    rows = [_row("max_open_positions", "target", 1.0, bar=(i + 1) * DAY) for i in range(5)]
     rep = whatif.aggregate(rows, 2.0, "label")
     assert rep["by_rule"][0]["verdict"] == "too few to tell"
-    rows = [_row("max_open_positions", "target", 1.0) for _ in range(25)]
+    rows = [_row("max_open_positions", "target", 1.0, bar=(i + 1) * DAY) for i in range(25)]
     rep = whatif.aggregate(rows, 2.0, "label")
-    assert rep["by_rule"][0]["verdict"] == "cost you"   # 25 winners the rule blocked
+    assert rep["by_rule"][0]["verdict"] == "cost you"   # 25 winners, 25 days: the rule cost you
 
 
 def test_rule_verdict_helped_when_they_would_have_lost():
-    rows = [_row("room_to_floor", "stop", -1.0) for _ in range(25)]
+    rows = [_row("room_to_floor", "stop", -1.0, bar=(i + 1) * DAY) for i in range(25)]
     rep = whatif.aggregate(rows, 2.0, "label")
     assert rep["by_rule"][0]["verdict"] == "helped"
+
+
+def test_rule_verdict_too_few_days_even_with_many_trades():
+    # 25 finished trades but all on one day: not enough days to trust a verdict.
+    rows = [_row("max_open_positions", "target", 1.0, bar=DAY + i) for i in range(25)]
+    rep = whatif.aggregate(rows, 2.0, "label")
+    assert rep["by_rule"][0]["verdict"] == "too few to tell"
+    assert rep["by_rule"][0]["days"] == 1
+
+
+def test_rule_verdict_mostly_one_day():
+    # 24 tiny trades over 6 days, plus one huge day that carries the whole result.
+    rows = [_row("max_open_positions", "target", 0.01, bar=(i % 6 + 1) * DAY) for i in range(24)]
+    rows.append(_row("max_open_positions", "target", 50.0, bar=8 * DAY))
+    rep = whatif.aggregate(rows, 2.0, "label")
+    assert rep["by_rule"][0]["verdict"] == "mostly one day"
+
+
+def test_rule_verdict_mostly_a_few_trades():
+    # the loss rests on three big losers: no single day dominates, but drop those three and
+    # the sign flips. Each big day pairs a +12 and a -11 so no day's net is large.
+    rows = [_row("max_open_positions", "stop", -1.0, bar=(i + 1) * DAY) for i in range(19)]
+    for j in range(3):
+        b = (100 + j) * DAY
+        rows.append(_row("max_open_positions", "target", 12.0, bar=b))
+        rows.append(_row("max_open_positions", "stop", -11.0, bar=b))
+    rep = whatif.aggregate(rows, 2.0, "label")
+    row = rep["by_rule"][0]
+    assert row["verdict"] == "mostly a few trades"
+    assert abs(row["best_day_share"]) <= 0.5   # it is not one day; it is a few trades
+
+
+def test_order_failed_never_helped_or_cost():
+    rows = [_row("order_failed", "target", 1.0, bar=(i + 1) * DAY) for i in range(25)]
+    rows[0]["reason_text"] = "exchange rejected the order: insufficient margin"
+    rep = whatif.aggregate(rows, 2.0, "label")
+    r = rep["by_rule"][0]
+    assert r["verdict"] == "orders failed"
+    assert r["reasons"]   # the distinct failure reasons are listed so they can be named
 
 
 def test_removed_strategy_marked_estimated():
@@ -304,16 +394,50 @@ def test_all_at_once_max_concurrent():
 
 def test_extra_slots_replay():
     # one real trade occupies a slot across the whole window; max_open = 1, so with +1 the
-    # what-if trade fits, with +0 it would not.
+    # what-if trade fits, with +0 (the current limit) it does not. Only a signal the max-open
+    # rule itself stopped is replayed.
+    # the real trade's window brackets the what-if entry (bar_ts 3_600_000 stays in "seconds"
+    # under _to_seconds, so the trip must span that value to overlap).
     class Trip:
-        opened_at, closed_at = 0, 100 * 3600
+        opened_at, closed_at = 0, 10_000_000
     rows = [{"signal_id": "s:B:3600000:enter_long", "connection": "a", "strategy": "s",
-             "symbol": "B", "side": "long", "bar_ts": 3600000, "at": 3600, "rule": "r",
+             "symbol": "B", "side": "long", "bar_ts": 3600000, "at": 3600,
+             "rule": "max_open_positions",
              "outcome": {"ended": "target", "r": 2.0, "exit_ts": 5 * TF}}]
     rep = whatif.aggregate(rows, 2.0, "label", real_trips=[Trip()],
                            limits={"max_open_positions": 1}, extra_slots=(1,))
-    row = rep["extra_slots"]["rows"][0]
-    assert row["extra"] == 1 and row["taken"] == 1 and row["net_r"] == pytest.approx(2.0)
+    slot_rows = rep["extra_slots"]["rows"]
+    base = slot_rows[0]
+    assert base["extra"] == 0 and base["baseline"] is True and base["taken"] == 0
+    plus1 = [r for r in slot_rows if r["extra"] == 1][0]
+    assert plus1["taken"] == 1 and plus1["net_r"] == pytest.approx(2.0)
+
+
+def test_extra_slots_only_max_open_signals():
+    # a signal refused for another rule is never counted among the extra-slot candidates.
+    rows = [{"signal_id": "s:B:3600000:enter_long", "connection": "a", "strategy": "s",
+             "symbol": "B", "side": "long", "bar_ts": 3600000, "at": 3600,
+             "rule": "news_check",
+             "outcome": {"ended": "target", "r": 2.0, "exit_ts": 5 * TF}}]
+    rep = whatif.aggregate(rows, 2.0, "label", limits={"max_open_positions": 1},
+                           extra_slots=(1,))
+    assert rep["extra_slots"]["candidates"] == 0
+
+
+def test_extra_slots_real_open_position_takes_a_slot():
+    # a real position still open occupies the only slot at the current limit, so the baseline
+    # takes nothing; raising the limit by one then lets the what-if trade in.
+    rows = [{"signal_id": "s:B:3600000:enter_long", "connection": "a", "strategy": "s",
+             "symbol": "B", "side": "long", "bar_ts": 3600000, "at": 3600,
+             "rule": "max_open_positions",
+             "outcome": {"ended": "target", "r": 2.0, "exit_ts": 5 * TF}}]
+    rep = whatif.aggregate(rows, 2.0, "label",
+                           real_open=[{"opened_at": 0, "planned_risk": 50.0}],
+                           limits={"max_open_positions": 1}, extra_slots=(1,))
+    base = rep["extra_slots"]["rows"][0]
+    plus1 = [r for r in rep["extra_slots"]["rows"] if r["extra"] == 1][0]
+    assert base["taken"] == 0   # the open position holds the one slot at the current limit
+    assert plus1["taken"] == 1
 
 
 # ----------------------------------------------------------------- build end to end
@@ -381,3 +505,134 @@ def test_endpoint_rule_filter(api, strat_home):
            [_sig("s", "BTCUSDT", 3600000, 98.0, 104.0), _sig("s", "ETHUSDT", 3600000, 98.0, 104.0)])
     code, body = api("/api/whatif?rule=below_min_size")
     assert code == 200 and body["headline"]["signals"] == 1
+
+
+# ----------------------------------------------------------------- honesty, revised
+
+class _Trip:
+    """A stand-in for review.Trip: only the fields _all_at_once / _extra_slots read."""
+    def __init__(self, closed_at, pnl, planned_risk, opened_at=0):
+        self.closed_at, self.pnl, self.planned_risk = closed_at, pnl, planned_risk
+        self.opened_at = opened_at
+
+
+def _fin(i, r, conn="a"):
+    return {"signal_id": f"s:B:{i}:enter_long", "connection": conn, "strategy": "s",
+            "symbol": "B", "side": "long", "bar_ts": i * TF, "at": i * 3600,
+            "rule": "max_open_positions",
+            "outcome": {"ended": "stop" if r < 0 else "target", "r": r, "exit_ts": (i + 1) * TF}}
+
+
+def test_all_at_once_combines_with_real_trades():
+    # two what-if losers (-1 R each) plus three real losers (-2 R each) -> combined drop 8 R.
+    rows = [_fin(1, -1.0), _fin(2, -1.0)]
+    trips = [_Trip(closed_at=3 * TF, pnl=-4.0, planned_risk=2.0),
+             _Trip(closed_at=4 * TF, pnl=-4.0, planned_risk=2.0),
+             _Trip(closed_at=5 * TF, pnl=-4.0, planned_risk=2.0)]
+    rep = whatif.aggregate(rows, 2.0, "label", real_trips=trips,
+                           limits={"max_total_loss_usd": 1000.0})
+    aao = rep["all_at_once"]
+    assert aao["real_trades"] == 3
+    assert aao["worst_drawdown_r"] == pytest.approx(8.0)   # not 2.0 from the what-if alone
+
+
+def test_all_at_once_floor_breach_is_combined():
+    rows = [_fin(1, -1.0), _fin(2, -1.0)]        # -2 R -> -4 USD
+    trips = [_Trip(closed_at=3 * TF, pnl=-4.0, planned_risk=2.0)]   # -2 R -> -4 USD
+    rep = whatif.aggregate(rows, 2.0, "label", real_trips=trips,
+                           limits={"max_total_loss_usd": 6.0})
+    assert rep["all_at_once"]["floor_known"] is True
+    assert rep["all_at_once"]["floor_breached"] is True   # combined -8 USD past a -6 floor
+
+
+def test_all_at_once_floor_unknown_when_no_floor():
+    rows = [_fin(1, -1.0), _fin(2, -1.0)]
+    rep = whatif.aggregate(rows, 2.0, "label", limits={})
+    aao = rep["all_at_once"]
+    assert aao["floor_known"] is False and aao["floor_breached"] is False
+    # the plain-words line must not claim the floor held
+    joined = " ".join(rep["says"])
+    assert "cannot be said" in joined and "stayed inside" not in joined
+
+
+def test_all_at_once_worst_case_open_at_stops():
+    # one what-if trade still open, plus a real open position risking $50; floor $5.
+    rows = [{"signal_id": "s:B:1:enter_long", "connection": "a", "strategy": "s", "symbol": "B",
+             "side": "long", "bar_ts": TF, "at": 3600, "rule": "max_open_positions",
+             "outcome": {"ended": "open", "r": 0.3, "exit_ts": 9 * TF}}]
+    rep = whatif.aggregate(rows, 2.0, "label",
+                           real_open=[{"opened_at": 0, "planned_risk": 50.0}],
+                           limits={"max_total_loss_usd": 5.0})
+    aao = rep["all_at_once"]
+    assert aao["worst_case_stop_usd"] == pytest.approx(52.0)   # 1 what-if (2) + real open (50)
+    assert aao["floor_breached"] is True
+
+
+# ----------------------------------------------------------------- headline verdict
+
+def test_headline_about_even_when_small_vs_swing():
+    # the running result swings far up and back to about zero: honestly about even, not a win.
+    rows = [_fin(1, 8.0), _fin(2, -7.8)]
+    rep = whatif.aggregate(rows, 2.0, "label")
+    assert rep["headline"]["verdict"] == "about even"
+    assert any("about even" in s for s in rep["says"])
+
+
+def test_headline_gain_when_clear():
+    rows = [_fin(i, 1.0) for i in range(1, 6)]
+    rep = whatif.aggregate(rows, 2.0, "label")
+    assert rep["headline"]["verdict"] == "gain"
+
+
+def test_report_has_period(strat_home):
+    sig = "s:BTCUSDT:3600000:enter_long"
+    _write(strat_home, "trades.jsonl", [_rej(sig)])
+    _write(strat_home, "signals.jsonl", [_sig("s", "BTCUSDT", 3600000, 98.0, 104.0)])
+    rep = whatif.build(home=strat_home, now=5_000_000)
+    assert rep["period"]["to"] == 5_000_000
+    assert rep["period"]["from"] == 100   # the earliest refusal time
+
+
+# ----------------------------------------------------------------- refresh throttling
+
+def _refresh_fixture(strat_home):
+    sig = "s:BTCUSDT:3600000:enter_long"
+    _write(strat_home, "trades.jsonl", [_rej(sig)])
+    _write(strat_home, "signals.jsonl", [_sig("s", "BTCUSDT", 3600000, 98.0, 104.0)])
+    return sig
+
+
+def test_refresh_does_nothing_when_all_final(strat_home):
+    sig = _refresh_fixture(strat_home)
+    whatif.write_cache(strat_home, {whatif._okey(sig, "acc1"):
+                                    {"ended": "target", "r": 2.0, "final": True}})
+    calls = []
+    out = whatif.refresh(home=strat_home,
+                         fetch=lambda *a: calls.append(a) or [])
+    assert out["done"] is True and out["markets"] == 0 and calls == []
+
+
+def test_refresh_no_history_not_retried_until_deeper(strat_home):
+    sig = _refresh_fixture(strat_home)
+    # candles that all start AFTER the signal bar (3_600_000 ms): no prices that far back.
+    late = [mk(i, 100, 101, 99, 100) for i in range(10, 20)]
+    out1 = whatif.refresh(home=strat_home, fetch=lambda *a: late, now=1_000)
+    cached = whatif.read_cache(strat_home)[whatif._okey(sig, "acc1")]
+    assert cached["ended"] == "no_history" and cached["final"] is False
+    assert out1["computed"] == 1
+    # a second round with the SAME shallow history must not recompute it
+    out2 = whatif.refresh(home=strat_home, fetch=lambda *a: late, now=2_000)
+    assert out2["computed"] == 0
+
+
+def test_refresh_max_markets_caps_a_round(strat_home):
+    log, sigs = [], []
+    for sym in ("AAAUSDT", "BBBUSDT", "CCCUSDT"):
+        s = f"s:{sym}:3600000:enter_long"
+        log.append(_rej(s))
+        sigs.append(_sig("s", sym, 3600000, 98.0, 104.0))
+    _write(strat_home, "trades.jsonl", log)
+    _write(strat_home, "signals.jsonl", sigs)
+    cs = [mk(i, 100, 101, 99, 100) for i in range(10)]
+    out = whatif.refresh(home=strat_home, fetch=lambda *a: cs, max_markets=1)
+    assert out["markets_done"] == 1 and out["done"] is False and out["stopped"]
