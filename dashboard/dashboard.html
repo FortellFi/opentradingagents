@@ -1331,23 +1331,32 @@ body.cx-open{overflow:hidden}
 .wi-leg{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--text-3);font-weight:400}
 .wi-dot{width:9px;height:3px;border-radius:2px;display:inline-block}
 .wi-dw{background:var(--accent)}.wi-dr{background:var(--text-3)}
-.wi-svg{width:100%;height:150px;display:block}
+.wi-svg{width:100%;height:170px;display:block}
 .wi-lw{stroke:var(--accent);stroke-width:2}
 .wi-lr{stroke:var(--text-3);stroke-width:1.5;stroke-dasharray:3 3}
 .wi-zero{stroke:var(--line-strong);stroke-width:1}
+.wi-ax{fill:var(--text-3);font-size:9px;text-anchor:end;font-variant-numeric:tabular-nums}
+.wi-ax-z{fill:var(--text-2)}
+.wi-ax-l{text-anchor:start}.wi-ax-r{text-anchor:end}
 .wi-honest{border:1px solid var(--line);border-radius:14px;background:var(--surface);padding:16px}
 .wi-hh{font-size:13px;font-weight:650;color:var(--text);margin-bottom:12px}
 .wi-hgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
-.wi-flag{font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px}
+.wi-flag{display:inline-block;font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px;white-space:normal;line-height:1.4}
 .wi-flag.up{background:var(--up-bg);color:var(--up)}.wi-flag.down{background:var(--down-bg);color:var(--down)}
+.wi-flag.mut{background:var(--surface-2);color:var(--text-3)}
 .wi-slots{margin-top:14px;border-top:1px solid var(--line);padding-top:12px}
 .wi-sl-h{font-size:12px;font-weight:600;color:var(--text-2);margin-bottom:8px}
 .wi-slot{display:grid;grid-template-columns:minmax(0,1fr) 90px 90px;gap:8px;font-size:12.5px;padding:4px 0;font-variant-numeric:tabular-nums}
 .wi-slot .k{color:var(--text-2)}
+.wi-slot-base{border-bottom:1px dashed var(--line);padding-bottom:7px;margin-bottom:3px}
+.wi-slot-base .k{color:var(--text);font-weight:600}
 .wi-est,.wi-foot{font-size:11px;color:var(--text-3);line-height:1.5;margin-top:12px}
 .wi-listc{border:1px solid var(--line);border-radius:14px;background:var(--surface);overflow:hidden}
 .wi-lh{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;font-size:13px;font-weight:600;color:var(--text);border-bottom:1px solid var(--line)}
 .wi-search{font-size:12px;padding:5px 10px;border:1px solid var(--line);border-radius:8px;background:var(--surface-2);color:var(--text);min-width:200px}
+.wi-filters{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.wi-sel,.wi-date{font-size:12px;padding:5px 8px;border:1px solid var(--line);border-radius:8px;background:var(--surface-2);color:var(--text);font-weight:400}
+.wi-period{font-size:11px;font-weight:400;color:var(--text-3);margin-left:8px}
 .wi-rows{display:flex;flex-direction:column;max-height:520px;overflow:auto}
 .wi-row{display:grid;grid-template-columns:116px minmax(0,1.3fr) 54px minmax(0,1.4fr) minmax(0,1.3fr) 110px 70px;align-items:center;gap:8px;padding:8px 16px;font-size:12px;border-top:1px solid var(--line);font-variant-numeric:tabular-nums}
 .wi-row:first-child{border-top:0}
@@ -1364,13 +1373,19 @@ body.cx-open{overflow:hidden}
 @media (max-width:560px){
   .wi-nums{grid-template-columns:repeat(2,minmax(0,1fr))}
   .wi-n .v{font-size:17px}
-  .wi-rrow{grid-template-columns:minmax(0,1fr) 40px 64px 90px}
+  /* the rule name gets its own line so it never clips; the stats sit on the line below */
+  .wi-rrow{grid-template-columns:48px 1fr auto;grid-template-areas:"label label label" "count result verdict";row-gap:4px;column-gap:8px}
+  .wi-rlabel{grid-area:label;white-space:normal;overflow:visible}
+  .wi-rcount{grid-area:count}.wi-rr{grid-area:result;justify-self:end}
+  .wi-rv{grid-area:verdict;justify-self:end}
   .wi-rwl{display:none}
+  .wi-hgrid{grid-template-columns:1fr}
   .wi-row{grid-template-columns:minmax(0,1fr) 46px minmax(0,1fr) 58px;row-gap:2px}
   .wi-c-t{grid-column:1/-1;order:-1}
   .wi-c-px,.wi-c-r{display:none}
   .wi-lh{flex-direction:column;align-items:stretch;gap:8px}
-  .wi-search{min-width:0}
+  .wi-filters{justify-content:flex-start}
+  .wi-search,.wi-sel{min-width:0}
 }
 /* the balance card's one footer caption, the same height in every mode (one clamped line) */
 .hv-sub2,.d3-standing{font-size:11px;line-height:1.5;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:0}
