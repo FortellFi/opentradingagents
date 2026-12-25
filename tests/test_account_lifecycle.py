@@ -1052,8 +1052,10 @@ def test_an_unknown_fill_never_takes_over_the_users_own_trade(t):
     assert fake.BOOK["positions"]["BTCUSDT"]["qty"] == 0.05
 
 
-def test_a_held_position_is_released_once_it_is_gone_from_the_venue(t):
-    """No answer is needed to get out of it: closed on the venue, the next stop clears it."""
+def test_a_held_position_is_released_once_it_is_gone_from_the_venue(t, monkeypatch):
+    """No answer is needed to get out of it: closed on the venue, it clears, but not on one
+    empty read."""
+    monkeypatch.setattr(trader, "MISS_CONFIRM_SECONDS", 0)
     read(t, time.time() - 100)
     _unsure_long()
     p = state.read_json("positions.json", {})
@@ -1061,6 +1063,22 @@ def test_a_held_position_is_released_once_it_is_gone_from_the_venue(t):
     state.write_json("positions.json", p)
     out = t.kill(True)
     assert out["failed"] and "BTCUSDT" in fake.BOOK["positions"] and t.positions()["demo:BTCUSDT"]["pending_close"]
+    shown = dict(fake.BOOK["positions"])
     fake.BOOK["positions"].clear()
-    t.kill(True)
+    out = t.kill(True)                                   # one empty read: still on the books
+    assert out["failed"] and t.positions()
+    fake.BOOK["positions"].update(shown)                 # it was only a hiccup
+    assert t.kill(True)["failed"] and t.positions()
+    fake.BOOK["positions"].clear()
+    assert t.kill(True)["failed"] and t.positions()      # and the count started over
+    for _ in range(trader.MISS_CONFIRM_READS - 1):
+        t.kill(True)
     assert not t.positions()
+
+
+def test_a_stop_never_closes_a_trade_in_the_other_direction(t):
+    read(t, time.time() - 100)
+    _unsure_long()
+    fake.BOOK["positions"]["BTCUSDT"]["side"] = "short"
+    out = t.kill(True)
+    assert out["failed"] and fake.BOOK["positions"]["BTCUSDT"]["side"] == "short"

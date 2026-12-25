@@ -1062,8 +1062,12 @@ class Trader:
                     gone = not ad.position(pos["symbol"])
                 except Exception as e:  # noqa: BLE001
                     return self._close_refused(key, pos, why, e)
-                if gone:
-                    return self._settle_old_account(key, pos) or {}
+                if gone:   # one empty read is not proof: the same spaced reads as any missing position
+                    if self._confirm_missing_reads(key, pos, time.time()) is not None:
+                        return self._settle_old_account(key, pos) or {}
+                    return self._close_refused(key, pos, why, adapters.AdapterError(
+                        "the venue did not show it this time; it is read again before it is taken off the books"))
+                self._missing.pop(key, None)   # shown again: any empty reads before it count for nothing
                 return self._close_refused(key, pos, why, adapters.AdapterError(
                     "which trade this is has not been confirmed: say on the dashboard whether it is yours, "
                     "or close it on the venue"))
@@ -1084,6 +1088,10 @@ class Trader:
                     # more. Confirmed, it is ours whatever its fill price was, and closed as normal.
                     # Not confirmed and not a match: a refused close, tried again, never a settle.
                     pos = self._confirm_account(key, pos) or pos
+                    if live and live.get("side") != pos.get("side"):   # the other way round: never ours
+                        return self._close_refused(key, pos, why, adapters.AdapterError(
+                            f"the venue shows a {live.get('side')} {pos['symbol']}, not our {pos['side']}, so "
+                            f"nothing was sent: check it on the venue"))
                     if not pos.get("account_unsure"):
                         match = "yes"
                     elif match == "ask" or (match == "no" and live):
