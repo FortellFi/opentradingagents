@@ -706,8 +706,10 @@ def test_the_nav_is_the_four_the_design_has():
     the kill switch and approvals ride the bar on every screen."""
     html = PAGE.read_text() + "".join(f.read_text() for f in sorted(STATIC.glob("*.js")))
     views = sorted(set(re.findall(r'data-view="([a-z]+)"', html)))
-    # item 3: Overview and Desk are two rail pages (Overview first), replacing the single Desk item
-    assert views == ["connections", "desk", "library", "overview", "positions", "profile"]
+    # item 3: Overview and Desk are two rail pages (Overview first), replacing the single Desk item.
+    # Data sits next to Connections: it is what strategies and your agent can read, the read-only
+    # counterpart to where you trade.
+    assert views == ["connections", "data", "desk", "library", "overview", "positions", "profile"]
     assert 'id="v-active"' not in html and 'id="v-ideas"' not in html
     assert "paintWatch" not in html and "paintIdeas" not in html
 

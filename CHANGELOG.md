@@ -11,6 +11,46 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 ## [Unreleased]
 
 ### Added
+- A **Data** page and its first two outside data sources. Connections is where you trade; Data is
+  what your strategies and your agent can read. A new "Data" item sits next to Connections (under
+  "More" on a phone) and lists every source as a card: what it gives, On/Off, what it needs
+  (nothing, a contact, a key), its state (Ready, Needs a contact, Off, Limited, Error with a plain
+  reason), last update, what it covers, which strategies use it, a link to its official page, and a
+  Test button that makes one small request. Prices sources (the candle sources that exist today)
+  are shown as "Built in" and cannot be switched off here. Outside sources start **off** and make
+  no request until you switch them on; a key, if one were ever needed, is entered only on the page
+  and stored with the OS keychain. A small code registry (`dashboard/sources.py`) backs it, so a
+  later source is one more entry with nothing special-cased in the page. The same switches are on
+  the command line: `opentradingagents sources`, `sources --on <id> --contact ...`, `--off`,
+  `--test`. Settings live in `~/.opentradingagents/sources.json`, written atomically and owner-only
+  (0600) under the shared lock, so the page and the command line never lose each other's change.
+  The page's source list, filings and rates are POST endpoints behind the page token, so another
+  web page cannot read the settings or trigger an outside request in your name.
+  - **SEC EDGAR** (company filings), used by the news check for US stocks. No key; it asks for a
+    contact you type yourself, sent only to the SEC (never read from git, the environment or a
+    profile), validated as an email or an https address and shown back only masked
+    (`y***@example.com`); it is never logged, journalled or returned in full. Without it the source
+    stays "Needs a contact" and sends nothing. At most two
+    requests a second, one at a time, to the two SEC hosts over HTTPS with no redirects, cached and
+    with a back-off on 403/429. `opentradingagents filings SYMBOL [--days 30]` lists recent filings
+    in plain words (8-K item meanings such as results, a leadership change, bankruptcy, a delisting
+    notice; 10-Q, 10-K, Form 4, S-1/424B offerings), the acceptance time in UTC, and a link. When
+    the source is on, the news check brief and the news check card list the important recent
+    filings as sources to look at; your agent still decides, and nothing is blocked by a filing.
+    The market's asset class decides what is looked up (from the repo's own tables, no denylist):
+    only a US stock is looked up from the page or a news check, and on the command line an exact
+    ticker you typed; a crypto pair, commodity, FX pair, index or ETF says "no filings for this
+    market".
+  - **US Treasury** daily rates (Economy). No key; the public yield-curve XML, parsed with
+    document-type and entity declarations refused at the parser itself (so a UTF-16 payload a
+    raw-byte scan would miss is still caught, and no internal entity is ever expanded). A day's
+    rate is used only from the start of the next US business day (06:00 UTC, which is after
+    midnight in New York all year), so a backtest never sees it early. A past year is kept without
+    a refetch only once it is final (fetched after the year ended), so the last days of a year are
+    never missing forever. `opentradingagents rates [--days N]` shows the latest known 3-month,
+    2-year and 10-year rates and the 10y-2y gap (given only when both tenors are from the same
+    day). A reader built with the same timing rule, and with binary-search lookups for a long
+    backtest, is ready to plug into a strategy's `inputs:`; it is not wired into any strategy yet.
 - `backtest --nearby`: a report-only robustness check for your settings. It nudges each numeric
   parameter one at a time by about -20%, -10%, +10% and +20% (an integer setting moves by at
   least one, and two steps that land on the same whole number merge, so each row shows the real

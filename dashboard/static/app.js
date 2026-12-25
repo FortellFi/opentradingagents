@@ -32,6 +32,7 @@ export function writeHash(){
           : S.view === "library" ? `#library/${L.kind}${L.item && L.item.slug ? "/" + encodeURIComponent(L.item.slug) : ""}`
           : S.view === "profile" ? "#profile"
           : S.view === "connections" ? "#connections"
+          : S.view === "data" ? "#data"
           : S.view === "trading" ? `#trading${T.sub && T.sub !== "overview" ? "/" + T.sub : ""}`
           : "#overview";
   if (location.hash !== h) history.replaceState(null, "", h);
@@ -63,6 +64,7 @@ export function readHash(){
   else if (parts[0] === "profile"){ S.view = "profile"; }
   else if (parts[0] === "library"){ S.view = "library"; if (parts[1]){ L.kind = LIB_KINDS.some(([k]) => k === parts[1]) ? parts[1] : "indicators"; if (parts[2]) libOpen(parts[2]); } }
   else if (parts[0] === "connections"){ S.view = "connections"; }
+  else if (parts[0] === "data"){ S.view = "data"; }
   // #trading/connections was one page until Connections became its own
   else if (parts[0] === "trading"){
     if (parts[1] === "connections"){ S.view = "connections"; }

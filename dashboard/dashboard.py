@@ -28,9 +28,9 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from . import (backtest, costs, data, deployments, desk_stats, effective_bets as effbets, exits,
-               floor_odds, library, live_accounts, newsgate, paper, review, risk, signals, spec, state,
-               strategy_page, trader, variants)
-from .providers import hyperliquid
+               floor_odds, library, live_accounts, newsgate, paper, review, risk, signals, sources, spec,
+               state, strategy_page, trader, variants)
+from .providers import hyperliquid, sec_edgar, treasury
 from . import secrets
 from .wsclient import WebSocket
 
@@ -1447,6 +1447,59 @@ class _Handler(BaseHTTPRequestHandler):
                 # The limits the user kept in "Finish setup", written the same way the CLI
                 # writes them so the floor rules and chosen_by_you stay correct.
                 return self._json(200, apply_limits(body.get("limits") or {}, self.live))
+            elif u.path == "/api/sources":
+                # The Data page's one door, token-checked like every other action: with no id it
+                # returns the source list (which reveals settings, so it is not a plain GET); with
+                # an id it switches a source on/off, sets a contact, or tests it. A key would be
+                # entered only here and stored with dashboard.secrets; these two sources need none.
+                sid = body.get("id", "")
+                if not sid:
+                    return self._json(200, sources.list_sources())
+                if body.get("test"):
+                    return self._json(200, sources.test(sid))
+                on = body.get("on")
+                if on is not None and not isinstance(on, bool):
+                    return self._json(400, {"error": "on must be true or false"})
+                res = sources.change(sid, on=on, contact=body.get("contact"),
+                                     says=body.get("says") or "dashboard")
+                return self._json(200, {"ok": True, "status": res})
+            elif u.path == "/api/filings":
+                # Recent SEC filings for one symbol. A POST, so the page's token is required: a
+                # plain GET would let another web page trigger an outside request in the user's
+                # name. Only on a user/agent action, never a poll; a failure is a plain error.
+                try:
+                    if not sources.is_on(sec_edgar.SOURCE):
+                        return self._json(200, {"on": False, "says": "SEC EDGAR is off. Switch it on under Data."})
+                    contact = sources.contact_of(sec_edgar.SOURCE)
+                    if not contact:
+                        return self._json(200, {"on": True, "ready": False,
+                                                "says": "SEC EDGAR needs a contact under Data."})
+                    days = max(1, min(int(body.get("days", 14)), 90))
+                    return self._json(200, {"on": True, "ready": True,
+                                            **sec_edgar.recent_filings(body.get("symbol", ""), contact, days)})
+                except Exception as e:  # noqa: BLE001 - a data source can never break a page
+                    return self._json(200, {"on": True, "ready": True, "error": str(e)[:200],
+                                            "says": "Could not reach SEC EDGAR this time."})
+            elif u.path == "/api/rates":
+                # Latest known US Treasury rates, token-checked for the same reason as filings.
+                # The timing rule still holds: a day's rate is used only from the day after it was set.
+                try:
+                    if not sources.is_on(treasury.SOURCE):
+                        return self._json(200, {"on": False, "says": "US Treasury rates are off. Switch them on under Data."})
+                    days = max(1, min(int(body.get("days", 5)), 60))
+                    treasury.fetch_year(treasury._current_year())
+                    import time as _t
+                    now = _t.time()
+                    rows = []
+                    for t in sorted({now - i * 86400 for i in range(days)}):
+                        one = treasury.series_for([t], "10y")[0]
+                        if one:
+                            rows.append({"as_of": int(t), **one})
+                    return self._json(200, {"on": True, "days": days, "rates": rows,
+                                            "note": "Rates for the past are used only from the day after they were set."})
+                except Exception as e:  # noqa: BLE001
+                    return self._json(200, {"on": True, "error": str(e)[:200],
+                                            "says": "Could not reach the US Treasury this time."})
             elif u.path == "/api/ccxt/install":
                 threading.Thread(target=self.live.install_ccxt, daemon=True).start()
                 return self._json(202, {"ok": True})
