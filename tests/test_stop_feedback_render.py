@@ -143,7 +143,8 @@ def _run() -> dict:
     harness = (HARNESS
                .replace("__UTIL__", (STATIC / "util.js").read_text().replace("export ", ""))
                .replace("__TRADING__", _trading_module()))
-    p = subprocess.run(["node", "--input-type=module", "-e", harness],
+    # on standard input: as an argument the page script is longer than Linux allows
+    p = subprocess.run(["node", "--input-type=module", "-"], input=harness,
                        capture_output=True, text=True, timeout=60)
     assert p.returncode == 0, f"node failed:\n{p.stderr}\n{p.stdout}"
     return json.loads(p.stdout.strip().splitlines()[-1])
