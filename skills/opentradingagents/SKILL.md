@@ -378,6 +378,32 @@ but say what you are doing in the user's words, not in either spelling.
 Any Binance spot symbol works (BTCUSDT, ETHUSDT, SOLUSDT, BNBUSDT ...). A running
 dashboard picks up the change within a couple of seconds; no restart needed.
 
+## Data sources (the "Data" page)
+
+Connections is where the user trades; **Data** is what strategies and your agent can read. Prices
+sources are built in. Two outside sources can be switched on, and they make no request until they
+are. The user can do this on the Data page; you can do it on the command line.
+
+```
+$CLI sources                                        # list every source and its state
+$CLI sources --on sec-edgar --contact you@example.com   # switch SEC EDGAR on and give its contact
+$CLI sources --on us-treasury                        # US Treasury rates (no contact needed)
+$CLI sources --test sec-edgar                        # one small request to check it
+$CLI sources --off sec-edgar
+```
+
+- **SEC EDGAR** (company filings), for US stocks. It asks for a **contact** the user types
+  themselves; it is sent only to the SEC. Never take an email from git, the environment or a
+  profile; if there is no contact, say so and leave it off. With it on, `$CLI filings AAPL --days 30`
+  lists recent filings in plain words (8-K results, a leadership change, bankruptcy, a delisting
+  notice; 10-Q, 10-K, Form 4, S-1/424B offerings), with the acceptance time in UTC and a link. When
+  a strategy has a news check on a US stock and this source is on, the news check brief lists the
+  important recent filings as sources to look at. You still decide; a filing blocks nothing by
+  itself. A crypto, commodity or ETF with no matching ticker just says "no filings for this market".
+- **US Treasury** daily rates (Economy): `$CLI rates [--days N]` shows the latest known 3-month,
+  2-year and 10-year rates and the 10y-2y gap. A past day's rate is used only from the day after it
+  was set, so a backtest never sees it early.
+
 ## "Any signals?" / "What's happening?"
 
 ```
