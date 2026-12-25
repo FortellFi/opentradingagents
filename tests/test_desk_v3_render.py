@@ -6,6 +6,8 @@ helpers (module/fmt_source) so the formatters are the real ones.
 """
 import copy
 import json
+import re
+from pathlib import Path
 import shutil
 import subprocess
 import time
@@ -2450,3 +2452,10 @@ def test_unknown_fill_events_read_plainly_in_activity(page, d, tmp_path):
     assert '<span class="ev-k k-skip">did not fill</span> · nothing booked' in act
     assert "fill unknown" in out["live"]                          # the Overview's activity card too
 
+
+
+def test_every_positions_table_uses_the_full_page_width():
+    """Open positions, Open orders, Past positions and Order history share one width: the page's."""
+    css = (Path(__file__).resolve().parents[1] / "dashboard" / "dashboard.html").read_text()
+    rules = re.findall(r"^\.(?:pos-wrap|pos-tbl[^{]*)\{([^}]*)\}", css, flags=re.M)
+    assert rules and not any("max-width" in r for r in rules)
