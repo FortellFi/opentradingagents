@@ -165,6 +165,17 @@ export function newsRowCard(r){
 /* Recent SEC filings for this market, from SEC EDGAR, loaded only on this click (never on a poll).
    Filings are data: every field is escaped and only an http(s) link is kept. Shown as a quiet
    disclosure, so the agent and the user can see the scheduled or material events behind a check. */
+/* One filing's time, read once as "22 Dec 2026, 21:05 UTC" (or just the day when there is no
+   acceptance time), from the SEC's acceptance timestamp or the filing date. */
+const NC_MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+function filingWhen(f){
+  const iso = String((f && (f.accepted_utc || f.filed)) || "");
+  const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?/);
+  if (!m) return esc(iso);
+  const day = `${parseInt(m[3], 10)} ${NC_MON[parseInt(m[2], 10) - 1] || m[2]} ${m[1]}`;
+  return m[4] != null ? `${day}, ${m[4]}:${m[5]} UTC` : day;
+}
+
 function filToggle(symbol, key){
   const row = NEWS.filings[key];
   if (NEWS.filBusy === key) return `<div class="nc-held dnote">Reading SEC EDGAR…</div>`;
@@ -174,7 +185,7 @@ function filToggle(symbol, key){
     return `<div class="nc-held dnote">${esc(row.says || "No filings to show.")}</div>`;
   const items = row.filings.slice(0, 6).map(f => {
     const url = webURL(f.url), title = esc(f.form) + " · " + esc(f.meaning || "");
-    const when = [esc(f.filed || ""), f.accepted_utc ? esc(f.accepted_utc) + " UTC" : ""].filter(Boolean).join(" · ");
+    const when = filingWhen(f);
     const head = url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${title}</a>` : `<span class="nc-noln">${title}</span>`;
     return `<li class="nc-src">${head}<span class="nc-srcm">${when}</span></li>`;
   }).join("");
@@ -299,7 +310,9 @@ export async function newsHeld(strategy, symbol, step){
 export async function newsFilings(symbol, key){
   NEWS.filBusy = key; paint();
   try {
-    NEWS.filings[key] = await getJSON(`/api/filings?symbol=${encodeURIComponent(symbol)}&days=14`);
+    // POST through the page token: a filing lookup makes an outside request, so it must not be
+    // reachable by a plain GET from another web page.
+    NEWS.filings[key] = await post("/api/filings", {symbol, days: 14});
   } catch (e){ NEWS.filings[key] = {error: e.message}; }
   NEWS.filBusy = ""; paint();
 }

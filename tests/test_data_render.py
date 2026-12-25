@@ -27,24 +27,26 @@ FIXTURE = {
         "prices": [{"id": "binance", "group": "prices", "name": "binance", "gives": "Public candles.",
                     "needs": "nothing", "built_in": True, "can_toggle": False, "official_url": None,
                     "terms_note": None, "limits": "Paced.", "covers": "its markets", "used_by": "strategies",
-                    "on": True, "contact": "", "last_update": None, "strategies": [], "state": "built_in",
-                    "state_text": "Built in."}],
+                    "on": True, "has_contact": False, "contact_masked": "", "last_update": None,
+                    "strategies": [], "state": "built_in", "state_text": "Built in."}],
         "economy": [{"id": "us-treasury", "group": "economy", "name": "US Treasury rates",
                      "gives": "The yield curve.", "needs": "nothing", "built_in": False, "can_toggle": True,
                      "official_url": "https://home.treasury.gov/x", "terms_note": "Public data.",
-                     "limits": "Small.", "covers": "1990 to today", "used_by": "inputs", "on": True,
-                     "contact": "", "last_update": 1700000000, "strategies": ["<b>evil</b>-strat"],
-                     "state": "ready", "state_text": "Ready."}],
+                     "limits": "Small.", "covers": "1990 to today", "used_by": "No strategy yet", "on": True,
+                     "has_contact": False, "contact_masked": "", "last_update": 1700000000,
+                     "strategies": ["<b>evil</b>-strat"], "state": "ready", "state_text": "Ready."}],
         "filings": [{"id": "sec-edgar", "group": "filings", "name": "SEC EDGAR",
                      "gives": "Filings.", "needs": "contact", "built_in": False, "can_toggle": True,
                      "contact_why": "Sent only to the SEC.", "official_url": "https://www.sec.gov/x",
                      "terms_note": "Free to reuse.", "limits": "Two a second.", "covers": "US stocks",
-                     "used_by": "the news check", "on": True, "contact": "", "last_update": None,
+                     "used_by": "the news check", "on": True, "has_contact": False,
+                     "contact_masked": "", "last_update": None,
                      "strategies": [], "state": "needs_contact", "state_text": "Needs a contact."}],
         "news": [{"id": "news-check", "group": "news", "name": "News check", "gives": "A stop.",
                   "needs": "nothing", "built_in": True, "can_toggle": False, "official_url": None,
                   "terms_note": "Headlines are data.", "limits": "Your agent looks.", "covers": "any market",
-                  "used_by": "strategies with news_check on", "on": True, "contact": "", "last_update": None,
+                  "used_by": "strategies with news_check on", "on": True, "has_contact": False,
+                  "contact_masked": "", "last_update": None,
                   "strategies": [], "state": "built_in", "state_text": "Built in."}],
     },
 }
@@ -77,13 +79,38 @@ def test_renders_every_group_and_card():
     for label in ("Prices", "Economy", "Company filings", "News"):
         assert label in out
     assert "SEC EDGAR" in out and "US Treasury rates" in out
-    assert "Built in · always on" in out                # built-in has no switch
+    assert "Binance" in out                             # prices compact row uses the proper name
+    assert "Built in" in out                            # built-in has no switch
+    assert "always on" not in out                       # the old redundant note is gone
     assert 'role="switch"' in out                       # outside sources have a switch
     assert "Needs a contact" in out                     # the state badge
     assert 'type="text"' in out                         # the contact field for an on+contact source
+    assert "needs nothing" not in out.lower()           # a "needs nothing" row is blanked out
 
 
 def test_source_text_is_escaped_once():
     out = _run()
     assert "<b>evil</b>-strat" not in out               # a strategy name is data, not markup
     assert "&lt;b&gt;evil&lt;/b&gt;-strat" in out
+
+
+NEWS_HARNESS = """
+const document = {querySelector: () => null, addEventListener: () => {}};
+__UTIL__
+__NEWS__
+const rows = [
+  {accepted_utc: "2026-12-22T21:05:00.000Z", filed: "2026-12-22"},
+  {accepted_utc: "", filed: "2026-12-22"},
+];
+process.stdout.write(JSON.stringify(rows.map(filingWhen)));
+"""
+
+
+def test_news_card_filing_time_reads_once_in_plain_words():
+    js = (NEWS_HARNESS.replace("__UTIL__", _module("util")).replace("__NEWS__", _module("newscheck")))
+    r = subprocess.run(["node", "--input-type=module", "-e", js], capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stderr
+    out = json.loads(r.stdout)
+    # the raw "2026-12-22 · 2026-12-22T21:05:00.000Z UTC" now reads once, plainly
+    assert out[0] == "22 Dec 2026, 21:05 UTC"
+    assert out[1] == "22 Dec 2026"                      # no acceptance time: just the day
