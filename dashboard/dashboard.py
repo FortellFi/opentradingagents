@@ -29,7 +29,7 @@ from typing import Dict, List, Optional, Tuple
 
 from . import (backtest, costs, data, deployments, desk_stats, effective_bets as effbets, exits,
                floor_odds, library, live_accounts, newsgate, paper, review, risk, signals, spec, state,
-               strategy_page, trader, variants)
+               strategy_page, trader, variants, whatif)
 from .providers import hyperliquid
 from . import secrets
 from .wsclient import WebSocket
@@ -888,6 +888,29 @@ class Live:
                 traceback.print_exc()
             time.sleep(60)
 
+    def whatif_loop(self) -> None:
+        """Fill the What-if outcome cache in the background, one market at a time. Read-only:
+        it reads the journal, the signal log and price history and writes an outcome cache; it
+        never touches an order, mode, limit or connection, and a failure here must never take a
+        thread or the page down. It runs on its own slow cadence, not on any page poll and not
+        from the trading loop, so a price-fetch error here cannot disturb trading. A refresh
+        that found new finished outcomes pushes a fresh snapshot so the page updates. Trading
+        keeps priority: only a few markets are touched per round, with a pause between each, and
+        a source whose venue is busy with trading is skipped (``refresh`` checks the limiter).
+        When every signal is already judged, the round does nothing."""
+        time.sleep(180)   # wait a few minutes so the first reconcile and trading settle first
+        while True:
+            try:
+                res = whatif.refresh(cfg=state.load_config(), max_markets=4, pause=2.0)
+                if res.get("computed"):
+                    self.publish("state", self.snapshot())
+                # finished faster when there is nothing left to do; slower while catching up
+                nap = 600 if res.get("done") else 300
+            except Exception:  # noqa: BLE001
+                traceback.print_exc()
+                nap = 300
+            time.sleep(nap)
+
     def reconcile_loop(self) -> None:
         """Check positions at the venues. The first round runs as the dashboard starts and reads
         every connection at once; after that each connection is read at its venue's own pace
@@ -1215,6 +1238,7 @@ class Live:
         threading.Thread(target=self.accounts_loop, daemon=True).start()
         threading.Thread(target=self.floor_odds_loop, daemon=True).start()
         threading.Thread(target=self.review_loop, daemon=True).start()
+        threading.Thread(target=self.whatif_loop, daemon=True).start()
 
 
 # ----------------------------------------------------------------- HTTP
@@ -1362,6 +1386,17 @@ class _Handler(BaseHTTPRequestHandler):
         elif u.path == "/api/review/latest":
             # The most recent stored journal review, or an empty marker. Read-only.
             self._json(200, review.latest() or {"review": None})
+        elif u.path == "/api/whatif":
+            # How the signals that were NOT traded would have ended. Read-only, from the
+            # journal and the signal log plus the background price cache; it never calls a
+            # venue in this path, so it cannot disturb trading.
+            try:
+                self._json(200, whatif.build(
+                    strategy=q.get("strategy"), symbol=q.get("symbol"),
+                    connection=q.get("connection"), since=q.get("since"), rule=q.get("rule"),
+                    extra_slots=int(q.get("extra_slots") or 0), cfg=self.live.cfg))
+            except Exception as e:  # noqa: BLE001
+                self._json(400, {"error": str(e)})
         elif u.path == "/api/strategy":
             # The strategy's own page: local files only, never a venue. An unknown name (or a
             # path-traversal attempt, which is never a discovered strategy) is a 404.

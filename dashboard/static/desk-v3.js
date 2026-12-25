@@ -15,8 +15,13 @@ import {S, active, ago, fmtClock, fmtDT, fmtP, fmtUsd, fmtUsdS, itip, sigLog} fr
 import {D, agentIcon, agentOf, claudeLine, costed, isClaudeAction, paperReady, stratHref} from "./desk.js";
 import {newsActivityLine, newsCardLine} from "./newscheck.js";
 import {accountLabel, accountStanding, brandsOf, conns, exName, markHTML, stakesTag, venueOf} from "./trading.js";
+import {WI, whatifChip, wireWhatif} from "./whatif.js";
 
 /* The classic step view has been removed: the v3 Desk is the only Desk. */
+
+// install the What-if click/search handler once at module load (guarded so the node render
+// harness, which inlines this module with its imports stripped, does not trip over it)
+if (typeof wireWhatif === "function") wireWhatif();
 
 const DV = {stageFilter: "live", actShowAll: false, actFilter: "all", posSort: "stop",
             search: "", sort: {idea: "name", backtest: "steadiness", paper: "verdict", live: "stop"},
@@ -233,7 +238,7 @@ function paperTrackCurve(t){
   return pts;
 }
 function paperTrackFinalEq(t){ const c = paperTrackCurve(t); return c.length ? c[c.length - 1][1] : PAPER_NOTIONAL + paperTrackNet(t); }
-function paperTotals(){
+export function paperTotals(){
   const tracks = (D.paper || []);
   if (!tracks.length) return null;
   let value = 0, pnl = 0, openPnl = 0, haveOpen = false;
@@ -248,9 +253,14 @@ function paperTotals(){
 // item 8: the Real | Paper toggle at the account card's top right. Shown only when paper tracks exist
 // and the scope is All; a single real venue locks to Real (no toggle).
 function heroToggle(hasPaper){
-  if (!hasPaper) return "";
   const opt = (m, lab) => `<button class="hm-opt${DV.heroMode === m ? " on" : ""}" data-heromode="${m}" aria-pressed="${DV.heroMode === m}">${lab}</button>`;
-  return `<div class="hm-tog" role="tablist" aria-label="Real or paper accounts">${opt("real", "Real")}${opt("paper", "Paper")}</div>`;
+  // Real and Paper switch the account view in place. What if is not a mode: it is a link to the
+  // What-if page (a small arrow marks that it leaves the Overview), so the Overview never enters a
+  // What-if state and coming back shows Real or Paper as before.
+  const leave = `<a class="hm-opt hm-leave" href="#whatif" role="link" aria-label="What if, opens its own page">What if<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17L17 7M9 7h8v8"/></svg></a>`;
+  return `<div class="hm-tog" role="tablist" aria-label="Real or paper account, and a link to What if">`
+    + opt("real", "Real") + (hasPaper ? opt("paper", "Paper") : "") + leave
+    + `</div>`;
 }
 // a scope's little mark: a venue logo, the paper sheet, or nothing for All
 function gvScopeMark(s){ return s.kind === "venue" ? gvMark(s.c) : s.kind === "paper" ? `<span class="gv-pmk">${PAPER_MARK}</span>` : ""; }
@@ -258,7 +268,7 @@ function gvScopeMark(s){ return s.kind === "venue" ? gvMark(s.c) : s.kind === "p
    selector: the Open positions card and its modal have none and just follow this choice. Hidden when
    there is nothing to scope. */
 function gvBrandMark(b){ return markHTML(b.logo, b.mark || (b.name || "·").slice(0, 2).toUpperCase()); }
-function gvBar(){
+export function gvBar(){
   // the venue selector scopes the desk by venue, so it earns its place only with two or more real
   // venues to choose between. Below that there is nothing to scope (one venue, or none and paper only),
   // so it is hidden; connecting a venue happens on the Connections page.
@@ -324,9 +334,9 @@ function heroHTML(pos){
 // the "All" account card: one aggregated set of four numbers, with the Real | Paper toggle. Real sums
 // the real accounts and shows the risk bar; Paper sums the paper tracks and shows "no floor".
 function heroAll(stats, pos, pt){
-  // the Real | Paper toggle moved to the desk control bar (merged next to the venue selector), so the
-  // account card header no longer carries it
-  const toggle = "";
+  // the switch belongs to this card: it changes what the card counts. The venue menu, which scopes the
+  // whole page, stays alone in the bar above.
+  const toggle = heroToggle(!!pt);
   if (DV.heroMode === "paper" && pt){
     const nums = `
       <div class="d3-n"><span class="k">Account value</span><span class="v">${fmtUsd(pt.value, 0)}</span></div>
@@ -2010,7 +2020,7 @@ function pastPositionsTable(){
   return posView(`<th>Market</th><th>Side</th><th>Strategy</th><th>Venue</th><th class="num">Entry</th><th class="num">Exit</th><th class="num">P&amp;L</th><th>Opened</th><th>Held</th><th>How it closed</th>`, body, cards);
 }
 export function positionsPage(){
-  if (!conns().length) DV.heroMode = "paper";   // paper only when nothing is connected
+  if (!conns().length && DV.heroMode === "real") DV.heroMode = "paper";   // paper only when nothing is connected
   const paper = DV.heroMode === "paper", pt = paperTotals();
   const tab = DV.posTab || "open";
   const pos = paper ? paperPositions() : scopedPositions();
@@ -2610,7 +2620,7 @@ function nextCheckLine(strat, syms){
 export function renderDeskV3(){
   // with no real venue connected the account is paper only, so default the Real | Paper view to Paper
   // (the Overview then shows the paper account instead of "No account yet")
-  if (!conns().length) DV.heroMode = "paper";
+  if (!conns().length && DV.heroMode === "real") DV.heroMode = "paper";
   const pos = scopedPositions();
   gvNorm();
   // count every strategy that exists, and how many have code, the same source as `opentradingagents
@@ -2633,7 +2643,7 @@ export function renderDeskV3(){
   const meta = "";
   return `<div id="deskv3" class="pagepad ${overview ? "d3-overview" : "d3-pipeline"}">
     <div class="d3-bar"><span class="d3-meta" data-livecount="${liveN}">${esc(meta)}</span>
-      <div class="d3-topctl">${gvBar()}${heroToggle(!!paperTotals())}</div></div>
+      <div class="d3-topctl">${!overview && typeof whatifChip === "function" ? whatifChip(WI.data) : ""}${gvBar()}</div></div>
     <section class="d3-sub d3-ov"${overview ? "" : " hidden"} aria-label="Overview">
       ${limitBreachAlerts(pos)}
       <div class="d3-toprow">${heroHTML(pos)}${positionsPanel(pos)}</div>

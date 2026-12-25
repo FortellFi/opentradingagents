@@ -336,7 +336,20 @@ position is gone.
 ```
 $CLI trading      # connections (never keys), open positions, pending approvals, recent activity
 $CLI review       # an honest review of the recorded trades (see the main skill); --text to read
+$CLI what-if      # how the signals you did NOT trade would have ended, and which rule stopped each
 ```
+
+When the user asks "why did it not trade", "what did I miss", or whether their limits are
+protecting them or costing them, run `what-if` and read its `says` lines. It shows, in R and
+in dollars at their current risk per trade, how the refused signals would have ended, grouped
+by the rule that stopped each (a rule "helped" when those trades would have lost, "cost you"
+when they would have made). Always say how many finished signals a verdict rests on: under 20
+it is "too few to tell". It is an estimate from past prices of trades that could not all have
+been taken, read-only, and never a reason to raise risk or loosen a limit - do not use it to
+push the user toward changing a limit. `--rule`, `--strategy`, `--symbol`, `--connection` and
+`--since` narrow it; `--extra-slots N` shows what raising the max open positions limit by N
+might have meant. Prices fill in the background, so a fresh signal may show as "unclear" until
+they catch up.
 
 Explain positions and the activity log in plain words: what opened, what closed with what
 result, what was rejected and why. When the user asks how they are doing or what is going

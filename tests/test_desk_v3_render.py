@@ -6,6 +6,7 @@ helpers (module/fmt_source) so the formatters are the real ones.
 """
 import copy
 import json
+import re
 import shutil
 import subprocess
 import time
@@ -115,6 +116,14 @@ DV.hilite = "";
 // tabs only (review step 4): Open positions and Past positions. Open orders (100% derived from the
 // positions) and Order history (the Activity page re-tabulated) are cut.
 DV.heroMode = "real"; DV.gv = "all";
+{
+  // What if is its own page now (#whatif). The Overview shows nothing of it except the switch's
+  // link, so stub the section and chip with markers and prove they do not reach the Overview.
+  globalThis.WI = {data: {}}; globalThis.whatifSection = () => "WHATIF_SECTION"; globalThis.whatifChip = () => "WHATIF_CHIP";
+  try { DV.deskTab = "overview"; DV.heroMode = "real"; out.ovfull = renderDeskV3(); }
+  catch (e){ out.ovfull = "THREW: " + e.message; }
+  DV.heroMode = "real";
+}
 try { DV.posTab = "open"; out.posopen = positionsPage(); } catch (e){ out.posopen = "THREW: " + e.message; }
 try { DV.posTab = "past"; out.pospast = positionsPage(); } catch (e){ out.pospast = "THREW: " + e.message; }
 DV.posTab = "open"; DV.gv = _single;
@@ -422,6 +431,19 @@ def test_the_positions_page_open_tab_lists_every_position(page, d, tmp_path):
     assert 'class="pm-total"' in html and "If every stop hits" in html
     # it is a page, not a body-level modal
     assert 'class="d3-modal"' not in html
+
+
+def test_the_overview_has_no_what_if_but_the_switch_link(page, d, tmp_path):
+    # What if moved to its own page (#whatif). The Overview is again exactly what it is without the
+    # feature, apart from the switch's What if link. The section and the chip are stubbed with
+    # markers, so their absence here proves nothing of What if renders on the Overview.
+    out = render(page, d, tmp_path)
+    ov = out["ovfull"]
+    assert not ov.startswith("THREW"), ov
+    assert "WHATIF_SECTION" not in ov            # the section never renders on the Overview
+    assert "WHATIF_CHIP" not in ov                # the "N signals not traded" chip is gone from here
+    assert 'href="#whatif"' in ov                 # ... except the switch's What if link
+    assert "hchart" in ov                         # the account card, its chart and the rest stay
 
 
 def test_positions_venue_names_are_titlecased_through_venuelabel(page, d, tmp_path):
@@ -1553,14 +1575,17 @@ def test_the_classic_view_is_gone_and_the_venue_selector_is_the_only_top_control
 
 def test_the_venue_selector_hides_below_two_venues_and_merges_real_paper(page, d, tmp_path):
     """Review step 4 (Overview): the venue selector scopes by venue, so it earns its place only with two
-    or more real venues; with one venue (or none) it is hidden. The Real | Paper toggle moves off the
-    account card into the control bar (merged next to the selector), and the account card no longer
-    carries it."""
+    or more real venues; with one venue (or none) it is hidden. The Real | Paper switch sits in the
+    All accounts card, whose numbers it changes, and not in the bar beside the selector."""
     out = render(page, d, tmp_path)
     live = out["live"]                                                 # the fixture has one real venue
     assert 'class="gv"' not in live                                    # one venue: nothing to scope, selector hidden
-    assert 'data-heromode="real"' in live and 'data-heromode="paper"' in live  # the Real | Paper toggle in the bar
-    heroall = out["heroall"]
+    heroall, heropaper = out["heroall"], out["heropaper"]
+    for h in (heroall, heropaper):                                     # the switch is in the account card ...
+        card = h[h.index('class="d3-herohd"'):h.index('class="d3-nums"')]
+        assert 'data-heromode="real"' in card and 'data-heromode="paper"' in card
+        bar = h[h.index('class="d3-topctl"'):h.index('class="d3-topctl"') + h[h.index('class="d3-topctl"'):].index("<section")]
+        assert "data-heromode" not in bar                              # ... and not beside the venue menu
     assert "Account value" in heroall and 'class="hb-row"' not in heroall       # aggregated numbers, no breakdown list
     heropaper = out["heropaper"]
     assert "Account value" in heropaper and "no floor" in heropaper and "Paper · 2 tracks" in heropaper

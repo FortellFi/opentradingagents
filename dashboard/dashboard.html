@@ -1295,9 +1295,135 @@ body.cx-open{overflow:hidden}
 .d3-herohd{display:flex;align-items:center;gap:12px;margin-bottom:-4px;min-height:28px}
 .d3-herottl{font-size:11.5px;font-weight:600;letter-spacing:.03em;text-transform:uppercase;color:var(--text-3)}
 .hm-tog{margin-left:auto;display:inline-flex;gap:2px;padding:2px;border:1px solid var(--line);border-radius:9px;background:var(--surface-2)}
-.hm-opt{font-size:11.5px;font-weight:600;color:var(--text-3);padding:3px 11px;border-radius:7px;cursor:pointer;background:none;border:0}
+.hm-opt{text-decoration:none;font-size:11.5px;font-weight:600;color:var(--text-3);padding:3px 11px;border-radius:7px;cursor:pointer;background:none;border:0}
 .hm-opt.on{background:var(--surface);color:var(--text);box-shadow:0 1px 2px rgba(0,0,0,.18)}
 .hm-opt:hover:not(.on){color:var(--text-2)}
+/* ---- What if: how the signals that were NOT traded would have ended (static/whatif.js) ---- */
+.wi{display:flex;flex-direction:column;gap:16px}
+.wi-note{color:var(--text-3);font-size:13px;padding:18px 4px}
+.wi-empty{display:flex;flex-direction:column;align-items:center;gap:7px;text-align:center;padding:48px 20px;margin:auto}
+.wi-empty-t{font-size:15px;font-weight:650;color:var(--text)}
+.wi-empty-l{font-size:13px;color:var(--text-3);max-width:420px}
+.wi-hero{border:1px solid var(--line);border-radius:16px;background:var(--surface);padding:22px 26px;display:flex;flex-direction:column;gap:14px;container-type:inline-size}
+.wi-herohd{display:flex;align-items:center;gap:12px}
+.wi-ttl{font-size:14px;font-weight:650;color:var(--text)}
+.wi-herohd .hm-tog{margin-left:auto}
+.wi-catch + .hm-tog{margin-left:0}
+.wi-swrow{display:flex;margin-bottom:12px}
+.wi-catch{margin-left:auto;font-size:11px;color:var(--warn);background:var(--warn-bg);padding:2px 9px;border-radius:999px}
+.wi-nums{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px}
+@container (max-width:640px){.wi-nums{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.wi-n{display:flex;flex-direction:column;gap:3px;min-width:0}
+.wi-n .k{font-size:11px;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wi-n .v{font-size:19px;font-weight:650;font-variant-numeric:tabular-nums;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wi-say{font-size:13px;line-height:1.55;color:var(--text-2)}
+.wi-risk{font-size:11px;color:var(--text-3);line-height:1.5}
+.wi-rules{border:1px solid var(--line);border-radius:14px;background:var(--surface);overflow:hidden}
+.wi-rh{display:flex;align-items:center;justify-content:space-between;padding:12px 16px;font-size:13px;font-weight:600;color:var(--text);border-bottom:1px solid var(--line)}
+.wi-clear{font-size:11px;color:var(--accent);background:none;border:0;cursor:pointer}
+.wi-rtable{display:flex;flex-direction:column}
+.wi-rrow{display:grid;grid-template-columns:minmax(0,1fr) 54px 84px 84px 108px;align-items:center;gap:8px;padding:9px 16px;font-size:12.5px;text-align:left;background:none;border:0;border-top:1px solid var(--line);cursor:pointer;color:var(--text-2)}
+.wi-rrow:first-child{border-top:0}
+.wi-rrow:hover{background:var(--surface-2)}
+.wi-rrow.on{background:var(--accent-bg)}
+.wi-rlabel{color:var(--text);font-weight:550;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wi-rcount,.wi-rwl,.wi-rr{font-variant-numeric:tabular-nums}
+.wi-rv{font-size:11px;font-weight:600;justify-self:start;padding:2px 8px;border-radius:999px;background:var(--surface-2)}
+.wi-curve{border:1px solid var(--line);border-radius:14px;background:var(--surface);padding:14px 16px}
+.wi-ch{display:flex;align-items:center;justify-content:space-between;font-size:12.5px;font-weight:600;color:var(--text);margin-bottom:8px}
+.wi-leg{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--text-3);font-weight:400}
+.wi-dot{width:9px;height:3px;border-radius:2px;display:inline-block}
+.wi-dw{background:var(--accent)}.wi-dr{background:var(--text-3)}
+/* the chart: a relative plot box with the SVG lines inset, and the axis values and dates as
+   plain HTML around it so the text is never stretched by the scaled SVG */
+.wi-plot{position:relative;height:178px}
+/* explicit height: an SVG sized only by left/right with a 1:1 viewBox would otherwise take its
+   height from that ratio and grow to the card width, so it must be pinned, not auto */
+.wi-svg{position:absolute;left:44px;top:8px;width:calc(100% - 50px);height:148px;display:block;overflow:hidden}
+.wi-lw{stroke:var(--accent);stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+.wi-lr{stroke:var(--text-3);stroke-width:1.5;stroke-dasharray:3 3;stroke-linejoin:round;stroke-linecap:round}
+.wi-zero{stroke:var(--line-strong);stroke-width:1}
+.wi-yax{position:absolute;left:0;top:8px;bottom:22px;width:40px}
+.wi-yl{position:absolute;right:4px;font-size:9.5px;color:var(--text-3);font-variant-numeric:tabular-nums;white-space:nowrap;transform:translateY(-50%)}
+.wi-yl.wi-yb{transform:translateY(-50%)}
+.wi-yz{color:var(--text-2)}
+.wi-xax{position:absolute;left:44px;right:6px;bottom:2px;display:flex;justify-content:space-between;font-size:9.5px;color:var(--text-3);font-variant-numeric:tabular-nums}
+.wi-honest{border:1px solid var(--line);border-radius:14px;background:var(--surface);padding:16px}
+.wi-hh{font-size:13px;font-weight:650;color:var(--text);margin-bottom:12px}
+.wi-hgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.wi-flag{display:inline-block;font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px;white-space:normal;line-height:1.4}
+.wi-flag.up{background:var(--up-bg);color:var(--up)}.wi-flag.down{background:var(--down-bg);color:var(--down)}
+.wi-flag.mut{background:var(--surface-2);color:var(--text-3)}
+.wi-slots{margin-top:14px;border-top:1px solid var(--line);padding-top:12px}
+.wi-sl-h{font-size:12px;font-weight:600;color:var(--text-2);margin-bottom:8px}
+.wi-slot{display:grid;grid-template-columns:minmax(0,1fr) 90px 90px;gap:8px;font-size:12.5px;padding:4px 0;font-variant-numeric:tabular-nums}
+.wi-slot .k{color:var(--text-2)}
+.wi-slot-base{border-bottom:1px dashed var(--line);padding-bottom:7px;margin-bottom:3px}
+.wi-slot-base .k{color:var(--text);font-weight:600}
+.wi-est,.wi-foot{font-size:11px;color:var(--text-3);line-height:1.5;margin-top:12px}
+.wi-listc{border:1px solid var(--line);border-radius:14px;background:var(--surface);overflow:hidden}
+.wi-lh{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;font-size:13px;font-weight:600;color:var(--text);border-bottom:1px solid var(--line)}
+.wi-search{font-size:12px;padding:6px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg-sub);color:var(--text);min-width:180px}
+.wi-filters{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+/* .wi-sel keeps the app's global select style (chevron and surface); only the size is tuned */
+.wi-sel{font-size:12px;padding:6px 30px 6px 10px}
+/* the date field matched to the app: its own surface, border and a toned calendar icon */
+.wi-date{font-size:12px;padding:5px 9px;border:1px solid var(--line);border-radius:8px;background:var(--bg-sub);color:var(--text);font:inherit;font-size:12px;appearance:none;-webkit-appearance:none}
+.wi-date:hover{border-color:var(--line-strong)}
+.wi-date::-webkit-calendar-picker-indicator{filter:invert(.55);cursor:pointer}
+.wi-period{font-size:11px;font-weight:400;color:var(--text-3);margin-left:8px}
+.wi-floornum{display:block;font-size:10.5px;color:var(--text-3);font-variant-numeric:tabular-nums;margin-top:4px}
+.wi-rows{display:flex;flex-direction:column;max-height:520px;overflow:auto}
+.wi-row{display:grid;grid-template-columns:104px minmax(0,1fr) 48px 150px minmax(0,1.9fr) 84px 60px;align-items:center;gap:8px;padding:8px 16px;font-size:12px;border-top:1px solid var(--line);font-variant-numeric:tabular-nums}
+.wi-row:first-child{border-top:0}
+.wi-c-t{color:var(--text-3);font-size:11px}
+.wi-c-s{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)}
+.wi-c-r{color:var(--text-2);line-height:1.4;overflow-wrap:anywhere}
+.wi-c-end{color:var(--text-2)}
+.wi-c-res{text-align:right;font-weight:600}
+.wi-est-mk{font-size:10px;color:var(--warn);background:var(--warn-bg);padding:1px 5px;border-radius:4px}
+.wi .up{color:var(--up)}.wi .down{color:var(--down)}.wi .mut{color:var(--text-3)}.wi .flat{color:var(--text-2)}
+.wi-chip{display:inline-flex;gap:5px;font-size:11.5px;color:var(--text-2);text-decoration:none;padding:2px 8px;border:1px solid var(--line);border-radius:999px;background:var(--surface-2);cursor:pointer}
+/* the What-if page: its own top bar, then a wide two-column row (by rule beside the running-result
+   chart, equal heights) above the full-width signal list */
+.wi-page{max-width:1240px;margin:0 auto;width:100%}
+.wi-page .d3-bar{margin:0 0 14px}
+/* the by-rule table needs room for its longest rule name, so it takes the larger share; the chart
+   keeps the rest. Below 1180 the row stacks to one full-width column, so no name is ever cut off. */
+.wi-cols{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,0.9fr);gap:14px;align-items:stretch;margin-top:14px}
+.wi-cols > *{min-width:0}
+.wi-cols .wi-rules,.wi-cols .wi-curve{height:100%;margin-top:0}
+.wi-page .wi > *+*{margin-top:14px}
+@media (max-width:1180px){ .wi-cols{grid-template-columns:1fr} }
+/* the Overview switch's What if entry is a link that leaves the page; a small arrow says so */
+.hm-leave{display:inline-flex;align-items:center;gap:3px;text-decoration:none}
+.hm-leave svg{width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;opacity:.7}
+/* narrow screens (phone): two stat columns, and the signal rows drop the price and reason
+   columns and put the time on its own line, so nothing wraps into its neighbour */
+@media (max-width:560px){
+  .wi-nums{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .wi-n .v{font-size:17px}
+  /* the rule name gets its own line so it never clips; the stats sit on the line below */
+  .wi-rrow{grid-template-columns:48px 1fr auto;grid-template-areas:"label label label" "count result verdict";row-gap:4px;column-gap:8px}
+  .wi-rlabel{grid-area:label;white-space:normal;overflow:visible}
+  .wi-rcount{grid-area:count}.wi-rr{grid-area:result;justify-self:end}
+  .wi-rv{grid-area:verdict;justify-self:end}
+  .wi-rwl{display:none}
+  .wi-hgrid{grid-template-columns:1fr}
+  .wi-row{grid-template-columns:minmax(0,1fr) 46px minmax(0,1fr) 58px;row-gap:2px}
+  .wi-c-t{grid-column:1/-1;order:-1}
+  .wi-c-s{white-space:normal}
+  .wi-c-r{grid-column:1/-1;order:9;font-size:11.5px}
+  .wi-c-px{display:none}
+  .wi-lh{flex-direction:column;align-items:stretch;gap:8px}
+  .wi-filters{justify-content:flex-start}
+  .wi-search,.wi-sel{min-width:0}
+  /* the header stacks so the title, the period and the catch-up chip never squeeze each other */
+  .wi-herohd{flex-direction:column;align-items:flex-start;gap:6px}
+  .wi-period{margin-left:0}
+  .wi-catch{margin-left:0}
+  .wi-hero{padding:18px}
+}
 /* the balance card's one footer caption, the same height in every mode (one clamped line) */
 .hv-sub2,.d3-standing{font-size:11px;line-height:1.5;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:0}
 /* a fixed 4-across row of stats so the balance card is the same shape in every mode. The columns are
@@ -2423,6 +2549,7 @@ body.cx-open{overflow:hidden}
   /* phone bottom bar: five tabs (Overview, Desk, Positions, Connections, More). Activity, Library,
      Agents and Profile move into the "More" sheet so every view is reachable at 360 */
   .side .nav button[data-goto="activity"],.side .nav button[data-view="library"],
+  .side .nav button[data-goto="whatif"],
   .side .nav button[data-goto="agents"],.side .nav button[data-view="profile"]{display:none}
   .side .nav button.nav-more{display:flex}
   .more-sheet{position:fixed;left:8px;right:8px;bottom:calc(60px + env(safe-area-inset-bottom,0));z-index:61;
@@ -2814,6 +2941,7 @@ a.wline:hover .mxgo,a.wline:focus-visible .mxgo{opacity:1;transform:none}
       <button data-view="desk" aria-current="false"><svg viewBox="0 0 24 24"><path d="M3 12l9-8 9 8M5 10v10h14V10"/></svg>Desk<span class="count" id="n-desk"></span></button>
       <button data-view="positions" aria-current="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="5" rx="1.5"/><rect x="3" y="14" width="18" height="5" rx="1.5"/></svg>Positions<span class="count" id="n-positions"></span></button>
       <button data-goto="activity" aria-current="false"><svg viewBox="0 0 24 24"><path d="M3 12h4l2-6 3 12 2.5-8 1.5 4H21"/></svg>Activity<span class="count" id="n-activity"></span></button>
+      <button data-goto="whatif" aria-current="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 109 9"/><path d="M12 3v9l6-6"/></svg>What if<span class="count" id="n-whatif"></span></button>
       <button data-goto="agents" aria-current="false"><svg viewBox="0 0 24 24"><rect x="5" y="8" width="14" height="11" rx="2.5"/><path d="M12 8V4.5M9.5 13h.01M14.5 13h.01M8.5 19v2M15.5 19v2"/></svg>Agents<span class="count" id="n-claude"></span></button>
       <button data-view="library" aria-current="false"><svg viewBox="0 0 24 24"><path d="M4 5h5v14H4zM9 5h5v14H9zM14 6l5-1 2 13-5 1z"/></svg>Library<span class="count" id="n-library"></span></button>
       <button data-view="connections" aria-current="false"><svg viewBox="0 0 24 24"><path d="M9 7H6a3 3 0 000 6h3M15 7h3a3 3 0 010 6h-3M8 10h8"/></svg>Connections<span class="count" id="n-connections"></span></button>
@@ -2822,6 +2950,7 @@ a.wline:hover .mxgo,a.wline:focus-visible .mxgo{opacity:1;transform:none}
     </nav>
     <div class="more-sheet" id="moreSheet" role="menu" aria-label="More views" hidden>
       <button data-goto="activity" role="menuitem"><svg viewBox="0 0 24 24"><path d="M3 12h4l2-6 3 12 2.5-8 1.5 4H21"/></svg>Activity</button>
+      <button data-goto="whatif" role="menuitem"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 109 9"/><path d="M12 3v9l6-6"/></svg>What if</button>
       <button data-view="library" role="menuitem"><svg viewBox="0 0 24 24"><path d="M4 5h5v14H4zM9 5h5v14H9zM14 6l5-1 2 13-5 1z"/></svg>Library</button>
       <button data-goto="agents" role="menuitem"><svg viewBox="0 0 24 24"><rect x="5" y="8" width="14" height="11" rx="2.5"/><path d="M12 8V4.5M9.5 13h.01M14.5 13h.01M8.5 19v2M15.5 19v2"/></svg>Agents</button>
       <button data-view="profile" role="menuitem"><svg viewBox="0 0 24 24"><path d="M12 3l2.5 5.5L20 9l-4 4 1 6-5-2.6L7 19l1-6-4-4 5.5-.5z"/></svg>Your profile</button>
@@ -2847,6 +2976,7 @@ a.wline:hover .mxgo,a.wline:focus-visible .mxgo{opacity:1;transform:none}
 </main>
 
 <main class="shell" id="v-positions" hidden aria-label="Positions"></main>
+<main class="shell" id="v-whatif" hidden aria-label="What if"></main>
 <main class="shell" id="v-activity" hidden aria-label="Activity"></main>
 <main class="shell" id="v-agents" hidden aria-label="Agent actions"></main>
 
