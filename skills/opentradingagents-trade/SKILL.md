@@ -350,6 +350,28 @@ checked while the dashboard runs: `stale: true` means nothing has checked them f
 so what `positions` shows may already be out of date - say so. `foreign` lists positions open
 on the account that opentradingagents did not open (another agent's, or opened by hand).
 
+## When an account ends and a new one starts
+
+A connection can trade one account and then another (an account with a time limit ends and a
+new one opens on the same key). Each account has a short local key (`a2`) and a label
+("Account 2"); the venue's own id is never shown.
+
+```
+$CLI accounts                     # each connection's account now, the ones that ended, results
+$CLI accounts --show a1           # one account and its closed trades
+$CLI accounts --show a1 --label "First try"   # a local name only
+$CLI trading --account current    # current (default view on the page), all, a key or a label
+$CLI review --account a1          # one account's review
+```
+
+When an account ends or changes, nothing new opens on that connection: its strategies are
+switched off, waiting approvals are cancelled, and `accounts` says why (`hold.says`). Closing
+and stops keep working. **Starting on the new account is the user's own choice, on the
+dashboard page**: they set its loss floor and pick which strategies trade on it. You cannot
+do it from the command line; tell them where it is. A position marked `account_unsure` was
+booked while the venue could not say which account it is on: it stays covered, and new
+entries on that connection wait until a good read of the venue clears it.
+
 ## Stopping everything
 
 If the user wants to stop, or anything looks wrong:

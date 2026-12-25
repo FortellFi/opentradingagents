@@ -11,6 +11,25 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 ## [Unreleased]
 
 ### Added
+- Accounts on a connection. When the account behind a connection ends (time ran out, its loss
+  limit, it passed) or a new one starts on the same keys, OTA now notices it, carefully: a new
+  account id must show on two good reads, an error or a read with no id never counts. Nothing
+  new opens on that connection until you choose: its strategies are switched off and offered
+  back, waiting approvals are cancelled, and a position of the old account is looked for on the
+  venue before it is taken off the books (its result then reads "not known", never an estimate).
+  One card on Overview, Positions and Activity says what ended and why, with its result, and
+  "Start on the new account" asks for the new account's own loss floor (required, it can only
+  tighten the shared one) and which strategies trade on it, nothing preselected. The loss is
+  then counted from the new account's balance. An order prepared for one account is refused if
+  the venue shows another at send time. An Account menu next to the venue menu shows the
+  account now (the default), an ended one (read only) or all of them (P&L added up; floors,
+  room and equity never joined). New `opentradingagents accounts`, and `--account` on `trading`
+  and `review`. A balance that rises with nothing open is held as a top-up or reset, not
+  profit, until you choose how the loss is counted. Adapters may say which account they trade
+  through the optional `account_identity()`; Fortell does it from reads it already makes.
+  Existing homes need no step: records are added in `accounts.json` (0600); `trades.jsonl` is
+  never rewritten. Old rows go to the current account only where it can be shown (the venue's
+  start time, or the connection was set up on this account), else to "Earlier account".
 - `backtest --nearby`: a report-only robustness check for your settings. It nudges each numeric
   parameter one at a time by about -20%, -10%, +10% and +20% (an integer setting moves by at
   least one, and two steps that land on the same whole number merge, so each row shows the real
