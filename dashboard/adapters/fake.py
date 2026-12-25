@@ -98,3 +98,16 @@ class FakeAdapter(BaseAdapter):
         self.cleanup(symbol)
         BOOK["orders"].append(("close", symbol, pos["qty"]))
         return {"order_id": f"c{len(BOOK['orders'])}", "price": self.price(symbol), "qty": pos["qty"]}
+
+
+class FakeAccountsAdapter(FakeAdapter):
+    """The fake exchange with an account that can change, end, flap or fail to read, for the
+    account lifecycle tests: ``BOOK["identity"]`` is what ``account_identity`` returns, and an
+    Exception there is raised."""
+    label = "fake accounts exchange"
+
+    def account_identity(self):
+        ident = BOOK.get("identity")
+        if isinstance(ident, Exception):
+            raise ident
+        return dict(ident) if isinstance(ident, dict) else None
