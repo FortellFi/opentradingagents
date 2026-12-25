@@ -20,6 +20,7 @@ export const T = {
   form: {kind: "ccxt", name: "", nameAuto: true, exchange: "", q: "", testnet: true, leverage: "1", margin_mode: "isolated", adapter: "", dex: "", api_key: "", secret: "", password: "", wallet_address: "", private_key: "", floor: "", confirm: false, adv: false},
   formBusy: false, formMsg: null, installReq: false, installErr: "",
   connBusy: {}, connMsg: {}, setBusy: null, setErr: {}, apprBusy: {}, decided: new Set(), killBusy: false,
+  stop: null,   // the in-flight (or just-finished) Stop-all / Resume operation; see setKill and stopBannerHTML
   dialog: null, notices: [], nid: 0, sub: "overview", formOpen: null, actFilter: "all", actShow: 50,
   setup: null,   // the "Finish setup" overlay for one connection; see openSetup
 };
@@ -112,17 +113,15 @@ export function paintBar(){
   if (!S.data) return;
   const tr = trading(), kill = !!tr.kill_switch;
   if (!T.ex && (T.formOpen || conns().some(c => c.kind !== "local"))) loadExchanges();   // for the exchanges' display names
-  setHTML($("#bar"),
-    (kill ? `<div class="banner kill" role="alert"><div class="grow"><b>All trading is stopped.</b> The kill switch is on: no orders are placed and new approval requests are skipped. Your strategies keep showing signals.</div>
-      <button class="btn" data-tr="resume" ${T.killBusy ? "disabled" : ""}>${T.killBusy ? "Resuming…" : "Resume trading"}</button></div>` : "") +
-    pendingApprovals().map(approvalHTML).join(""));
+  setHTML($("#bar"), stopBannerHTML() + pendingApprovals().map(approvalHTML).join(""));
   // passing notices are toasts at the bottom right; the kill banner and approvals stay on top,
   // because they ask for something and must not slide away
   const tz = $("#toasts");
   if (tz) setHTML(tz, T.notices.map(n => `<div class="toast ${n.kind}" role="${n.kind === "bad" ? "alert" : "status"}">
       <div class="tmsg">${n.text}</div>
       <button class="tx" data-tr="notice-x" data-k="${n.id}" aria-label="Dismiss"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>`).join(""));
-  const killBtn = conns().length && !kill ? `<button class="topstop" data-tr="kill" aria-label="Stop all trading" title="Emergency stop: closes the positions Open Trading Agents opened and stops placing orders."><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1.5"/></svg><span class="topstop-lab">Stop all trading</span></button>` : "";
+  const opBusy = !!(T.stop && (T.stop.phase === "working" || T.stop.phase === "checking"));
+  const killBtn = conns().length && !kill && !opBusy ? `<button class="topstop" data-tr="kill" aria-label="Stop all trading" title="Emergency stop: closes the positions Open Trading Agents opened and stops placing orders."><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1.5"/></svg><span class="topstop-lab">Stop all trading</span></button>` : "";
   setHTML($("#topkill"), killBtn);
   // the first-run overlay can cover the top bar, so mirror the same stop button into the overlay: the
   // one control that stops trading is always reachable, even mid-onboarding with a position open.
@@ -165,17 +164,98 @@ export async function decide(id, approve){
   await loadState(); paintBar();
 }
 export async function setKill(on){
-  T.killBusy = true; paintBar();
+  // A second click (or a double tap) must never send the stop twice: one operation runs at a time.
+  if (T.killBusy) return;
+  T.killBusy = true;
+  // Within 100 ms of the click, before the request even leaves: a spinner banner that says what is
+  // happening. The switch is written first on the server (new entries blocked), then positions close
+  // one by one; we show that progress live from the trade events the engine already publishes.
+  T.stop = {on, phase: "working", total: on ? positions().length : 0, seen: [], result: null, dismissed: false};
+  paintBar(); render();
   try {
     const j = await post("/api/kill", {on});
     if (S.data && S.data.trading) S.data.trading.kill_switch = j.kill_switch != null ? !!j.kill_switch : on;
-    const n = (j.closed || []).length, bad = j.failed || [];
-    const done = n ? ` ${n} position${n === 1 ? " was" : "s were"} closed.` : "";
-    if (on && bad.length) notice(`<b>Trading stopped, but ${bad.length} position${bad.length === 1 ? " is" : "s are"} still open:</b> ${bad.map(e => `${esc(e.symbol || "?")} on ${esc(e.connection || "?")}`).join(", ")}.${done} Your agent keeps trying to close ${bad.length === 1 ? "it" : "them"}. Check on the exchange itself.`, "bad");
-    else if (on) notice(`Trading stopped.${done || " There were no open positions to close."}`);
-    else notice("Trading resumed. Strategies set to Ask me or Auto can place orders again.");
-  } catch (e){ notice(`<b>${on ? "Could not stop trading." : "Could not resume."}</b> ${esc(e.message)}${on ? " Close your positions on the exchange itself if you need to." : ""}`, "bad"); }
+    if (on){
+      // The confirmed result, from the engine's own reply. Never claim "all closed" from the live
+      // progress count: this is the authoritative tally the summary is built from.
+      T.stop.result = {closed: j.closed || [], failed: j.failed || []};
+      T.stop.phase = "done";
+    } else {
+      T.stop = null;
+      notice("Trading resumed. Strategies set to Ask me or Auto can place orders again.");
+    }
+  } catch (e){
+    // The request failed, timed out, or the connection dropped. Do not guess the outcome: say it is
+    // not confirmed, read the real state from the server, and let the banner show that truth.
+    if (T.stop) T.stop.phase = "checking";
+    paintBar();
+    notice(`<b>${on ? "Not confirmed." : "Could not resume."}</b> ${esc(e.message)}${on ? " Checking the real state now; close your positions on the exchange itself if you need to." : ""}`, "bad");
+    T.killBusy = false; await loadState(); T.stop = null; paint(); return;
+  }
   T.killBusy = false; await loadState(); paint();
+}
+/* The one top-of-page banner for stopping or resuming trading. Three sources, in order:
+   a running operation (instant local spinner + live progress), the "could not confirm" state, and
+   the finished summary (kept until dismissed). With no local operation it falls back to the server's
+   own state (kill switch + how many positions are still open), so a stop from the CLI or another tab,
+   or a page reload mid-stop, shows the real state and not a stale guess. Unique names (stopOpLine,
+   stopSummaryHTML, stopBannerHTML, stopRowTag) so the render tests can inline them in one scope. */
+export function stopOpLine(stop){
+  // The live progress line while stopping, built from the closes seen so far on the event stream.
+  if (!stop || !stop.on) return "";
+  const n = stop.seen.length;
+  if (!n) return " Closing positions…";
+  const last = stop.seen[n - 1], sym = esc(last.symbol || "?"), tot = Math.max(stop.total || 0, n);
+  const tail = last.ok
+    ? `${sym} closed${isNum(last.pnl) ? ` <span class="${cls(last.pnl)}">${fmtUsdS(last.pnl)}</span>` : ""}`
+    : `${sym} still open`;
+  return ` Closing ${n} of ${tot}: ${tail}.`;
+}
+export function stopSummaryHTML(stop){
+  // The confirmed outcome, from the server's own reply. Danger style when anything is still open.
+  const res = (stop && stop.result) || {closed: [], failed: []};
+  const closed = res.closed || [], failed = res.failed || [], n = closed.length;
+  const priced = closed.some(e => isNum(e.pnl)), pnl = closed.reduce((s, e) => s + (isNum(e.pnl) ? e.pnl : 0), 0);
+  const money = priced ? `, <span class="${cls(pnl)}">${fmtUsdS(pnl)}</span>` : "";
+  const nClosed = `${n} position${n === 1 ? "" : "s"} closed`;
+  if (failed.length){
+    const names = failed.map(e => `${esc(e.symbol || "?")} on ${esc(e.connection || "?")}`).join(", ");
+    return {kind: "bad", html: `<b>Trading stopped, but ${failed.length} position${failed.length === 1 ? " is" : "s are"} still open:</b> ${names}.${n ? ` ${nClosed}${money}.` : ""} Your agent keeps trying to close ${failed.length === 1 ? "it" : "them"}; check on the exchange itself.`};
+  }
+  return {kind: "ok", html: n ? `<b>Trading stopped.</b> ${nClosed}${money}.` : `<b>Trading stopped.</b> There were no open positions to close.`};
+}
+const STOP_X = `<button class="tx" data-tr="stop-x" aria-label="Dismiss"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>`;
+export function stopBannerHTML(){
+  const s = T.stop, tr = trading(), kill = !!tr.kill_switch, open = positions().length;
+  if (s && s.phase === "working"){
+    const head = s.on ? "Stopping trading…" : "Resuming trading…";
+    const frac = s.on && s.total ? Math.round(100 * Math.min(s.seen.length, s.total) / s.total) : 0;
+    const bar = s.on && s.total ? `<span class="bt-prog" aria-hidden="true"><i style="width:${frac}%"></i></span>` : "";
+    return `<div class="banner stopping" role="status" aria-live="polite"><span class="bt-spin" aria-hidden="true"></span><div class="grow"><b>${head}</b>${s.on ? stopOpLine(s) : ""}</div>${bar}</div>`;
+  }
+  if (s && s.phase === "checking"){
+    return `<div class="banner stopping" role="status" aria-live="polite"><span class="bt-spin" aria-hidden="true"></span><div class="grow"><b>Not confirmed. Checking…</b> Reading the real state from the server.</div></div>`;
+  }
+  if (s && s.phase === "done" && !s.dismissed){
+    const sm = stopSummaryHTML(s);
+    return `<div class="banner ${sm.kind === "bad" ? "kill" : "done"}" role="status" aria-live="polite"><div class="grow">${sm.html}</div>
+      ${kill ? `<button class="btn" data-tr="resume" ${T.killBusy ? "disabled" : ""}>${T.killBusy ? "Resuming…" : "Resume trading"}</button>` : ""}${STOP_X}</div>`;
+  }
+  if (kill){
+    if (open) return `<div class="banner kill" role="alert"><div class="grow"><b>Stopping. ${open} position${open === 1 ? " is" : "s are"} still open.</b> The kill switch is on and your agent keeps trying to close ${open === 1 ? "it" : "them"}. No new orders are placed.</div></div>`;
+    return `<div class="banner kill" role="alert"><div class="grow"><b>All trading is stopped.</b> The kill switch is on: no orders are placed and new approval requests are skipped. Your strategies keep showing signals.</div>
+      <button class="btn" data-tr="resume" ${T.killBusy ? "disabled" : ""}>${T.killBusy ? "Resuming…" : "Resume trading"}</button></div>`;
+  }
+  return "";
+}
+export function stopRowTag(p){
+  // While a Stop-all runs, mark each open-position row: a spinner "Closing…" until its close arrives
+  // on the event stream, then the confirmed result. The row leaves on the next state refresh.
+  const s = T.stop;
+  if (!s || !s.on || (s.phase !== "working" && s.phase !== "checking")) return "";
+  const key = `${p.connection}|${p.symbol}`, seen = s.seen.find(x => `${x.connection}|${x.symbol}` === key);
+  if (seen) return seen.ok ? `<span class="pos-tag">closed</span>` : `<span class="pos-tag bad">still open</span>`;
+  return `<span class="pos-tag closing"><span class="bt-spin" aria-hidden="true"></span>Closing…</span>`;
 }
 export function confirmKill(){
   const n = positions().length, a = pendingApprovals().length;
@@ -503,7 +583,7 @@ export function dayLabel(ms){
 }
 export function positionsTableHTML(ps){
   return `<div class="tw"><table><thead><tr><th>Market</th><th>Side</th><th class="num">Quantity</th><th class="num">Entry</th><th class="num">Unrealized P/L</th><th class="num">Liquidation${itip(`If the price reaches this level the exchange closes the position and its margin is lost.`)}</th><th class="num">Stop</th><th class="num">Target</th><th>Exchange</th><th>Opened</th></tr></thead><tbody>${
-    ps.map(p => { const c = connBy(p.connection), k = esc(posKey(p)); return `<tr><td><button class="link" data-id="${esc(idOf(p.strategy, p.symbol))}" style="font-weight:600;color:inherit">${esc(p.symbol)}</button> <span class="faint">${esc(p.strategy)}</span></td><td>${sideHTML(p.side)}</td><td class="num">${fmtQty(p.qty)}</td><td class="num">${fmtP(p.entry)}</td>
+    ps.map(p => { const c = connBy(p.connection), k = esc(posKey(p)); return `<tr><td><button class="link" data-id="${esc(idOf(p.strategy, p.symbol))}" style="font-weight:600;color:inherit">${esc(p.symbol)}</button> <span class="faint">${esc(p.strategy)}</span>${stopRowTag(p)}</td><td>${sideHTML(p.side)}</td><td class="num">${fmtQty(p.qty)}</td><td class="num">${fmtP(p.entry)}</td>
       <td class="num"><span data-pl="${k}" data-f="pnl"></span></td><td class="num"><span data-pl="${k}" data-f="liq"></span></td><td class="num">${fmtP(p.stop)}</td><td class="num">${fmtP(p.target)}</td><td>${esc(p.connection || "")} ${netTag(c)}</td><td class="mut">${isNum(p.opened_at) ? fmtDT(tsMs(p.opened_at)) : DASH}</td></tr>`; }).join("")
   }</tbody></table></div>`;
 }
@@ -1380,6 +1460,7 @@ document.addEventListener("click", e => {
   if (a === "approve" || a === "skip") return void decide(t.dataset.k, a === "approve");
   if (a === "kill") return confirmKill();
   if (a === "resume") return void setKill(false);
+  if (a === "stop-x"){ T.stop = null; paintBar(); return; }
   if (a === "notice-x") return dismissNotice(Number(t.dataset.k));
   if (a === "mode"){ const it = byId(t.dataset.k); if (it) chooseTrade(it.id, (it.trade || {}).connection || null, t.dataset.v); return; }
   if (a === "install") return void installCcxt();
@@ -1475,6 +1556,19 @@ export function onTrade(ev){
   if (!S.data || !ev) return;
   const tr = S.data.trading = S.data.trading || {};
   tr.journal = [ev, ...(tr.journal || [])].slice(0, 200);
+  // While a Stop-all is running, fold each close into the one progress banner instead of a separate
+  // toast per position, and keep the running count. A refused close ("failed" with action close, or
+  // "close_failed") marks that position still open. The authoritative tally still comes from the POST.
+  const s = T.stop;
+  if (s && s.phase === "working" && s.on && ev.symbol
+      && (ev.event === "closed" || ev.event === "close_failed" || (ev.event === "failed" && ev.action === "close"))){
+    const key = `${ev.connection}|${ev.symbol}`;
+    if (!s.seen.some(x => `${x.connection}|${x.symbol}` === key)){
+      s.seen.push({symbol: ev.symbol, connection: ev.connection, pnl: ev.pnl, ok: ev.event === "closed"});
+      if (s.total < s.seen.length) s.total = s.seen.length;
+    }
+    paintBar(); render(); S.lastMsg = Date.now(); return;
+  }
   const sym = esc(ev.symbol || ""), side = ev.side ? (sideOf(ev.side) === "short" ? "SHORT " : "LONG ") : "", why = whySpan([...(Array.isArray(ev.reasons) ? ev.reasons : []), ev.reason, ev.error]);
   if (ev.event === "opened") notice(`<b>Order placed.</b> Opened ${side}${sym}${isNum(ev.qty) ? ` · ${fmtQty(ev.qty)}` : ""}${isNum(ev.entry) ? ` at ${fmtP(ev.entry)}` : ""}${ev.connection ? ` on ${esc(ev.connection)}` : ""}.`);
   else if (ev.event === "closed") notice(`<b>Position closed.</b> ${side}${sym}${isNum(ev.exit) ? ` at ${fmtP(ev.exit)}` : ""}${isNum(ev.pnl) ? ` · <span class="${cls(ev.pnl)}">${fmtUsdS(ev.pnl)}</span>` : ""}.`);
