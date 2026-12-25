@@ -14,7 +14,7 @@ import {esc, friendlyError, fmtPct, isNum, setHTML} from "./util.js";
 import {S, active, ago, fmtClock, fmtDT, fmtP, fmtUsd, fmtUsdS, itip, sigLog} from "./state.js";
 import {D, agentIcon, agentOf, claudeLine, costed, isClaudeAction, paperReady, stratHref} from "./desk.js";
 import {newsActivityLine, newsCardLine} from "./newscheck.js";
-import {accountLabel, accountStanding, brandsOf, conns, exName, markHTML, stakesTag, venueOf} from "./trading.js";
+import {accountLabel, accountStanding, brandsOf, conns, exName, markHTML, stakesTag, venueOf, stopRowTag} from "./trading.js";
 
 /* The classic step view has been removed: the v3 Desk is the only Desk. */
 
@@ -860,7 +860,9 @@ export function repaintPositions(){
 }
 /* A position whose entry order's outcome was unknown: tracked as open, but the venue has not shown it
    yet, so its entry and size are only what was asked for. A short tag in the side badge's style. */
-const fillUnknownTag = p => p && p.provisional ? `<span class="pp-side u" title="Not yet seen at the venue. Entry and size are as asked.">fill unknown</span>` : "";
+// ...and, while a Stop-all runs, whether this one is closing, closed or still open
+const fillUnknownTag = p => (p ? stopRowTag(p) : "") + fillTagOnly(p);
+const fillTagOnly = p => p && p.provisional ? `<span class="pp-side u" title="Not yet seen at the venue. Entry and size are as asked.">fill unknown</span>` : "";
 function posPanelRow(p){
   const near = isNum(p.distPct) && p.distPct <= 1.5, mid = isNum(p.distPct) && p.distPct <= 7;
   const barCls = near ? "down" : mid ? "warn" : "ok";

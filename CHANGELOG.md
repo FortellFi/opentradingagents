@@ -43,11 +43,11 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 - "Stop all trading" now gives instant, honest feedback instead of a silent wait. Within a frame
   of confirming, the dialog closes and a banner with a spinner says "Stopping trading..."; a second
   click cannot send it twice, and the top Stop button steps aside while it runs. As each position
-  closes, the engine's own trade events feed a live line ("Closing 2 of 4: ZEPH closed +$0.45") and
+  closes, the engine's own trade events feed a live line ("2 of 4 closed. Latest: ZEPH closed +$0.45") and
   mark that row "Closing..." then leaving, so the long one-by-one close is visible as it happens.
   When the engine confirms the result, a summary stays until dismissed: "Trading stopped. 4
-  positions closed, +$1.48", or, in the danger style, which position is still open and that your
-  agent keeps trying to close it. The result is never claimed before the engine confirms it. If the
+  positions closed, +$1.48", or, in the danger style, which position is still open and that the
+  app keeps trying to close it. The result is never claimed before the engine confirms it. If the
   request fails, times out, the page is reloaded mid-stop, or the stop came from the command line or
   another tab, the banner reads the real state from the server ("Stopping. 2 positions are still
   open.") rather than a local guess. The same calm progress banner covers Resume. The close order,

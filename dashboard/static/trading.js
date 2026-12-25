@@ -205,11 +205,12 @@ export function stopOpLine(stop){
   if (!stop || !stop.on) return "";
   const n = stop.seen.length;
   if (!n) return " Closing positions…";
-  const last = stop.seen[n - 1], sym = esc(last.symbol || "?"), tot = Math.max(stop.total || 0, n);
+  const last = stop.seen[n - 1], tot = Math.max(stop.total || 0, n), ok = stop.seen.filter(x => x.ok).length;
+  const sym = esc(String(last.symbol || "?").replace(/(USDT|USDC|USD|PERP)$/i, "") || "?");
   const tail = last.ok
     ? `${sym} closed${isNum(last.pnl) ? ` <span class="${cls(last.pnl)}">${fmtUsdS(last.pnl)}</span>` : ""}`
     : `${sym} still open`;
-  return ` Closing ${n} of ${tot}: ${tail}.`;
+  return ` ${ok} of ${tot} closed. Latest: ${tail}.`;
 }
 export function stopSummaryHTML(stop){
   // The confirmed outcome, from the server's own reply. Danger style when anything is still open.
@@ -220,7 +221,7 @@ export function stopSummaryHTML(stop){
   const nClosed = `${n} position${n === 1 ? "" : "s"} closed`;
   if (failed.length){
     const names = failed.map(e => `${esc(e.symbol || "?")} on ${esc(e.connection || "?")}`).join(", ");
-    return {kind: "bad", html: `<b>Trading stopped, but ${failed.length} position${failed.length === 1 ? " is" : "s are"} still open:</b> ${names}.${n ? ` ${nClosed}${money}.` : ""} Your agent keeps trying to close ${failed.length === 1 ? "it" : "them"}; check on the exchange itself.`};
+    return {kind: "bad", html: `<b>Trading stopped, but ${failed.length} position${failed.length === 1 ? " is" : "s are"} still open:</b> ${names}.${n ? ` ${nClosed}${money}.` : ""} The app keeps trying to close ${failed.length === 1 ? "it" : "them"}; check on the exchange itself.`};
   }
   return {kind: "ok", html: n ? `<b>Trading stopped.</b> ${nClosed}${money}.` : `<b>Trading stopped.</b> There were no open positions to close.`};
 }
@@ -242,7 +243,7 @@ export function stopBannerHTML(){
       ${kill ? `<button class="btn" data-tr="resume" ${T.killBusy ? "disabled" : ""}>${T.killBusy ? "Resuming…" : "Resume trading"}</button>` : ""}${STOP_X}</div>`;
   }
   if (kill){
-    if (open) return `<div class="banner kill" role="alert"><div class="grow"><b>Stopping. ${open} position${open === 1 ? " is" : "s are"} still open.</b> The kill switch is on and your agent keeps trying to close ${open === 1 ? "it" : "them"}. No new orders are placed.</div></div>`;
+    if (open) return `<div class="banner kill" role="alert"><div class="grow"><b>Stopping. ${open} position${open === 1 ? " is" : "s are"} still open.</b> The kill switch is on and the app keeps trying to close ${open === 1 ? "it" : "them"}. No new orders are placed.</div></div>`;
     return `<div class="banner kill" role="alert"><div class="grow"><b>All trading is stopped.</b> The kill switch is on: no orders are placed and new approval requests are skipped. Your strategies keep showing signals.</div>
       <button class="btn" data-tr="resume" ${T.killBusy ? "disabled" : ""}>${T.killBusy ? "Resuming…" : "Resume trading"}</button></div>`;
   }
@@ -611,6 +612,7 @@ export function overviewHTML(){
   const today = new Date().toDateString(), closed = log.filter(e => e.event === "closed" && isNum(e.pnl) && isNum(e.at) && new Date(tsMs(e.at)).toDateString() === today), pnl = closed.reduce((s, e) => s + e.pnl, 0);
   const cell = (k, v, s) => `<div><div class="k">${k}</div><div class="v">${v}</div><div class="s">${s || "&nbsp;"}</div></div>`;
   const status = kill ? cell("Trading", `<span class="down">Stopped</span>`, "by the kill switch")
+    : T.stop && T.stop.on && T.stop.phase !== "done" ? cell("Trading", "Stopping", "closing open positions")
     : !cs.length ? cell("Trading", `<span class="mut">Not set up</span>`, "no exchange connected")
     : on.length ? cell("Trading", "Running", `${auto} automatic · ${on.length - auto} ask first`)
     : cell("Trading", `<span class="mut">Idle</span>`, "no strategy is set to trade");

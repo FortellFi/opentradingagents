@@ -2,7 +2,7 @@
 
 The real module is inlined (imports stubbed, `export` dropped) so a renamed field or a lost guard
 breaks the test, not just the live page. It exercises the states a user actually sees: the instant
-spinner banner on click, a second click that cannot send twice, the live "Closing N of M" count
+spinner banner on click, a second click that cannot send twice, the live "N of M closed" count
 fed by the engine's trade events, the dismissable summary, a failed close, the honest
 not-confirmed state, and a stop that came from the CLI or another tab (server truth, no local
 guess). The engine half (publishing one event per close) is in test_stop_feedback.py.
@@ -83,7 +83,7 @@ const POS = n => Array.from({length: n}, (_, i) => ({connection: "demo-exchange"
   setKill(true); setKill(true);
   out.doubleClick = {postCalls: POST_CALLS};
 
-  // C) live progress from the engine's trade events: "Closing 2 of 4: NODE closed +$0.30"
+  // C) live progress from the engine's trade events: "2 of 4 closed. Latest: NODE closed +$0.30"
   onTrade({event: "closed", connection: "demo-exchange", symbol: "ZEPH", pnl: 0.45});
   onTrade({event: "closed", connection: "demo-exchange", symbol: "NODE", pnl: 0.30});
   out.mid = {bar: bar(), seen: T.stop.seen.length};
@@ -101,7 +101,7 @@ const POS = n => Array.from({length: n}, (_, i) => ({connection: "demo-exchange"
   T.stop.dismissed = true; paintBar();
   out.doneDismissed = bar();
 
-  // E) one close failed: danger style, names it, says the agent keeps trying
+  // E) one close failed: danger style, names it, says the app keeps trying
   seed({positions: POS(4), kill_switch: true});
   POST_IMPL = async () => ({kill_switch: true,
     closed: [{symbol: "ZEPH", pnl: 0.45}, {symbol: "NODE", pnl: 0.30}, {symbol: "GLID", pnl: 0.25}],
@@ -134,7 +134,7 @@ const POS = n => Array.from({length: n}, (_, i) => ({connection: "demo-exchange"
   T.stop = {on: false, phase: "working", total: 0, seen: [], result: null, dismissed: false};
   out.resume = stopBannerHTML();
 
-  console.log(JSON.stringify(out));
+  console.log(JSON.stringify(out)); process.exit(0);   // do not wait for the 12 s notice timers
 })();
 """
 
@@ -164,7 +164,7 @@ def test_a_second_click_cannot_send_it_twice():
 def test_live_progress_counts_each_close():
     o = _run()
     assert o["mid"]["seen"] == 2
-    assert "Closing 2 of 4" in o["mid"]["bar"] and "NODE closed" in o["mid"]["bar"]
+    assert "2 of 4 closed" in o["mid"]["bar"] and "NODE closed" in o["mid"]["bar"]
     assert "Closing" in o["rowClosing"] and "bt-spin" in o["rowClosing"]
     assert ">closed<" in o["rowClosed"]
 

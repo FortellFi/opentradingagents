@@ -46,6 +46,8 @@ const venueOf = c => { if(!c) return null; const k = c.kind;   // brand.venues.i
   return _vcache[k] || (_vcache[k] = {k, mark: (k||"ex").slice(0,2).toUpperCase(), brandName: k}); };
 // brands derived from the connections present, matching the cached venue objects, so the
 // positions panel's connected venues resolve and no connected venue is marked disconnected
+// the mark a Stop-all puts on a row (trading.js); a position flagged _stopping stands for a running one
+const stopRowTag = p => p && p._stopping ? `<span class="pos-tag closing">Closing</span>` : "";
 const brandsOf = () => { const by = {}, order = [];
   for (const c of conns()){ const v = venueOf(c), k = (v && v.k) || "x";
     if (!by[k]){ by[k] = {key: k, name: (v && v.brandName) || k, logo: k, mark: (v && v.mark) || "?", venues: [v]}; order.push(k); } }
@@ -422,6 +424,14 @@ def test_the_positions_page_open_tab_lists_every_position(page, d, tmp_path):
     assert 'class="pm-total"' in html and "If every stop hits" in html
     # it is a page, not a body-level modal
     assert 'class="d3-modal"' not in html
+
+
+def test_a_position_being_closed_by_stop_all_says_so_on_the_positions_page(page, d, tmp_path):
+    """Stop all trading takes seconds; the row on the Positions page must say it is closing."""
+    ps = page["trading"]["positions"]
+    page = {**page, "trading": {**page["trading"], "positions": [{**ps[0], "_stopping": True}, *ps[1:]]}}
+    html = render(page, d, tmp_path)["posopen"]
+    assert html.count("pos-tag closing") == 2   # one position: its table row and its phone card
 
 
 def test_positions_venue_names_are_titlecased_through_venuelabel(page, d, tmp_path):
