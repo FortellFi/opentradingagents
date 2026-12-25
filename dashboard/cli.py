@@ -9,7 +9,7 @@ from typing import List, Optional
 
 from . import (__version__, backtest, costs as costs_mod, dashboard, data, deployments, exits, floor_odds,
                library, markets, nearby, newsgate, paper, pauses, pooled, random_entry, review, risk, share, spec, state,
-               trader, universes, variants)
+               trader, universes, variants, whatif)
 
 
 def _print(obj) -> None:
@@ -890,6 +890,17 @@ def _emit_review(report, text: bool) -> None:
         _print(report)
 
 
+def cmd_what_if(args) -> None:
+    cfg = state.load_config()
+    if getattr(args, "refresh", False):
+        # fill the on-disk outcome cache now, politely, one market at a time. Never from the
+        # trading loop; this is the user asking on the command line.
+        whatif.refresh(cfg=cfg)
+    report = whatif.build(strategy=args.strategy, symbol=args.symbol, connection=args.connection,
+                          since=args.since, rule=args.rule, extra_slots=args.extra_slots, cfg=cfg)
+    _print(report)
+
+
 def cmd_review(args) -> None:
     cfg = state.load_config()
     current = cfg.get("review") or {}
@@ -1174,6 +1185,18 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--weekday", type=int, help="for --schedule weekly: 0 = Monday .. 6 = Sunday")
     sp.add_argument("--at", help="local time of day to run, HH:MM (e.g. 00:00)")
     sp.add_argument("--timezone", help="IANA time zone for --at, e.g. Asia/Kolkata (default UTC)")
+
+    sp = add("what-if", cmd_what_if, "how the signals you did NOT trade would have ended, and which rule stopped each")
+    sp.add_argument("--strategy", help="only this strategy")
+    sp.add_argument("--symbol", help="only this market")
+    sp.add_argument("--connection", help="only signals meant for this connection")
+    sp.add_argument("--since", help="look back from this date, YYYY-MM-DD (UTC)")
+    sp.add_argument("--rule", help="only signals this rule stopped, e.g. max_open_positions")
+    sp.add_argument("--extra-slots", dest="extra_slots", type=int, default=0,
+                    help="show the replay for the max open positions limit plus this many (1-3); "
+                         "0 shows 1, 2 and 3")
+    sp.add_argument("--refresh", action="store_true",
+                    help="fill the price cache now (one market at a time) before reporting")
 
     sp = add("dashboard", cmd_dashboard, "open the live dashboard (active strategies, signals, history)")
     sp.add_argument("--port", type=int, default=8765)
