@@ -11,6 +11,31 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 ## [Unreleased]
 
 ### Added
+- "What if": a third choice next to Real and Paper on the Overview that shows how the signals
+  you did NOT trade would have ended, and which rule stopped each. It counts only the entry
+  signals a live strategy was refused (most often "N positions are already open", also "open
+  trades could lose X at their stops", a size under the venue minimum, or a market already
+  held), joins each to the price it was logged with, and simulates its outcome with the same
+  rules the backtest uses: entry at the next bar's open, the stop assumed to fill first when
+  stop and target share a bar, a gap filled at the open, the venue's own costs, and the
+  strategy's trailing, time-limit and exit-signal rules when it is still present. A refused
+  signal that was opened on a retry is not counted; repeats of a state strategy while one
+  what-if trade is open are not counted; one signal sent to two accounts is counted per
+  account. The headline is in R (result over risk) and in dollars at your current risk per
+  trade; a by-rule table says whether each rule "helped" (they would have lost) or "cost you"
+  (they would have made), or is "too few to tell" under 20 finished signals; a list and a
+  running-R curve sit next to the real account's result. An honest "if you had taken every
+  one" block shows the most positions open at once, the worst running drop, whether that would
+  have breached your loss floor, and a "with one more slot" estimate against the real trades
+  for the max open positions limit plus 1, 2 and 3. It is labelled an estimate from past
+  prices, not advice, and never suggests changing a limit. Losers are shown as plainly as
+  winners. A compact "N signals not traded: +X R" line on the Desk links to it. Prices are
+  computed in the background, one market at a time, cached on disk (finished outcomes are
+  final and never recomputed, open ones refresh when a new candle closes); nothing here calls
+  a venue on a page load or from the trading loop, so a price error cannot disturb trading.
+  New command `opentradingagents what-if [--strategy X] [--symbol Y] [--connection Z]
+  [--since DATE] [--rule R] [--extra-slots N]` and endpoint `GET /api/whatif` return the same
+  JSON with a `says` summary.
 - `backtest --nearby`: a report-only robustness check for your settings. It nudges each numeric
   parameter one at a time by about -20%, -10%, +10% and +20% (an integer setting moves by at
   least one, and two steps that land on the same whole number merge, so each row shows the real
