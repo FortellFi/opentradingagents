@@ -420,6 +420,12 @@ class Adapter(BaseAdapter):
                 continue
             out = self._position_from_row(symbol, row)
             out["opened_by_us"] = by_us
+            # resting stop/take orders for this market, from the account read we just did. Skipped when
+            # another agent's position is open here too, since the orders could be protecting theirs.
+            if not self._foreign_open(symbol):
+                orders = self._resting_orders(symbol)
+                if orders:
+                    out["orders"] = orders
             return out
         return None
 
@@ -608,6 +614,21 @@ class Adapter(BaseAdapter):
             if o.get("marketId") == mid and o.get("kind") == kind and o.get("status") == "active":
                 return o
         return None
+
+    def _resting_orders(self, symbol: str) -> list:
+        """The active stop and take-profit orders Fortell holds for this market, read from the SAME
+        cached account blob ``position()`` already fetched (no extra venue call). Shaped for the base
+        ``position()`` contract: {"kind", "trigger", "qty", "order_id"}."""
+        mid = market_id(symbol)
+        out = []
+        for o in self._account().get("stopAndTakeOrders") or []:
+            if o.get("marketId") != mid or o.get("status") != "active":
+                continue
+            raw = o.get("kind")
+            kind = "take_profit" if raw == "take_profit" else "stop" if raw == "stop_loss" else str(raw or "")
+            out.append({"kind": kind, "trigger": _num(o, "triggerPrice", "triggerUsd", "price"),
+                        "qty": _num(o, "sizeBase", "baseQty", "qty"), "order_id": o.get("orderId")})
+        return out
 
     def protection_active(self, symbol: str) -> Optional[bool]:
         """Whether a stop or take is still active in this market (see BaseAdapter). Fortell

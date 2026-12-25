@@ -577,6 +577,17 @@ def test_position_reads_side_size_entry_and_liquidation(ad, venue):
     assert p["liquidation"] == pytest.approx(90.5) and p["unrealized_pnl"] == pytest.approx(1.0)
 
 
+def test_position_carries_resting_trigger_legs_from_the_same_read(ad, venue):
+    """The stop/take trigger legs already in the subaccount position() reads ride along on
+    position()["orders"] (no extra venue call), each carrying the venue's trigger id."""
+    ad.open("SOL", "long", 0.5, 95.0, 110.0, 1, "isolated")      # a stop and a take profit
+    p = ad.position("SOLUSDT")
+    kinds = {o["kind"] for o in p["orders"]}
+    ids = {o["order_id"] for o in p["orders"]}
+    assert "stop" in kinds and "take_profit" in kinds
+    assert "7" in ids and "8" in ids
+
+
 def test_close_sells_the_whole_position_reduce_only_then_clears_its_stops(ad, venue):
     ad.open("SOL", "long", 0.5, 95.0, 110.0, 1, "isolated")
     r = ad.close("SOL")

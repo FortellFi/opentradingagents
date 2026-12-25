@@ -231,7 +231,13 @@ class BaseAdapter:
 
     # ---- positions
     def position(self, symbol: str) -> Optional[Dict]:
-        """Open position or None: {"side", "qty", "entry", "liquidation", "unrealized_pnl"}."""
+        """Open position or None: {"side", "qty", "entry", "liquidation", "unrealized_pnl"}.
+
+        An adapter may also add an optional ``"orders"`` list of the venue's resting stop/take-profit
+        orders for this position, BUT only when it can fill it from data the same read already fetched
+        (no extra venue call). Each entry is {"kind": "stop"|"take_profit", "trigger": float|None,
+        "qty": float|None, "order_id": str|None}. Adapters that would need a separate request leave it
+        off; the dashboard then falls back to our own recorded stop/target."""
         raise NotImplementedError
 
     def protection_active(self, symbol: str) -> Optional[bool]:

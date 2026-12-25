@@ -1070,6 +1070,7 @@ class Adapter(BaseAdapter):
                         or t.get("conditionalTakeProfitId")
                     close_side = str(trig.get("side") or "").lower()
                     legs.append({"kind": kind, "conditional": cond, "id": ident,
+                                 "trigger": _amt(trig.get("price")),
                                  "direction": _direction(kind, close_side) if close_side in ("bid", "ask")
                                  else None})
         return legs
@@ -1140,8 +1141,14 @@ class Adapter(BaseAdapter):
             pnl = (self.price(symbol) - entry) * qty * (1 if side == "long" else -1)
         except AdapterError:
             pnl = 0.0
-        return {"side": side, "qty": qty, "entry": entry, "liquidation": liq if liq and liq > 0 else None,
-                "unrealized_pnl": pnl}
+        out = {"side": side, "qty": qty, "entry": entry, "liquidation": liq if liq and liq > 0 else None,
+               "unrealized_pnl": pnl}
+        # resting trigger legs are already in the subaccount this read fetched (no extra venue call)
+        legs = self._legs(symbol, f["subaccount"])
+        if legs:
+            out["orders"] = [{"kind": "take_profit" if lg["kind"] == "tp" else "stop",
+                              "trigger": lg.get("trigger"), "qty": None, "order_id": lg.get("id")} for lg in legs]
+        return out
 
     def round_qty(self, symbol: str, qty: float) -> float:
         m = self._market(symbol)

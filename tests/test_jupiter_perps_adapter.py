@@ -373,6 +373,23 @@ def test_rejects_missing_key():
         make({"api_key": WALLET, "secret": ""})
 
 
+def test_position_carries_resting_trigger_legs_from_the_same_read(monkeypatch):
+    """Jupiter's tpslRequests ride inside the position row position() already reads, so they ride along
+    on position()["orders"] with no extra venue call. An entire-position leg's size is the position's."""
+    a = make()
+    monkeypatch.setattr(a, "_find", lambda sym: {
+        "side": "long", "sizeTokenAmount": "2.5", "entryPriceUsd": "58.0",
+        "liquidationPriceUsd": "40.0", "pnlAfterFeesUsd": "1.2",
+        "tpslRequests": [
+            {"requestType": "sl", "triggerPrice": "50.0", "positionRequestPubkey": "sl1", "entirePosition": True},
+            {"requestType": "tp", "triggerPrice": "70.0", "positionRequestPubkey": "tp1", "entirePosition": True},
+        ]})
+    orders = a.position("SOLUSDT")["orders"]
+    assert [o["kind"] for o in orders] == ["stop", "take_profit"]
+    assert orders[0]["trigger"] == 50.0 and orders[0]["order_id"] == "sl1" and orders[0]["qty"] == pytest.approx(2.5)
+    assert orders[1]["trigger"] == 70.0 and orders[1]["order_id"] == "tp1"
+
+
 def test_symbol_and_units():
     assert J.market_symbol("SOLUSDT") == "SOL"
     assert J.market_symbol("btcusdc") == "BTC"

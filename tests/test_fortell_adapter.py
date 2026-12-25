@@ -176,6 +176,47 @@ def test_every_order_names_its_ledger(monkeypatch):
     paths = [p for p, _ in sent]
     assert "/perps/open" in paths and "/perps/close" in paths and "/perps/protection" in paths
     assert all(b.get("ledger") == "challenge" for _, b in sent)
+def test_position_carries_the_venues_resting_orders_from_the_same_read(monkeypatch):
+    """The active stop/take orders Fortell already holds in the account blob position() reads ride
+    along on position()["orders"], so the dashboard shows them with no extra venue call. Only this
+    market's active orders are included; a filled one and another market's are left out."""
+    a = fortell.Adapter({"ledger": "challenge"}, {"api_key": "fk_live_test"})
+    acct = {"equityUsd": 100.0,
+            "positions": [{"marketId": "PHOENIX-PERP-BTC", "side": "long", "entryUsd": 50000.0,
+                           "sizeUsd": 50.0, "openTag": fortell.TAG}],
+            "stopAndTakeOrders": [
+                {"marketId": "PHOENIX-PERP-BTC", "kind": "stop_loss", "orderId": "s1",
+                 "status": "active", "triggerPrice": 48000.0},
+                {"marketId": "PHOENIX-PERP-BTC", "kind": "take_profit", "orderId": "t1",
+                 "status": "active", "triggerPrice": 55000.0},
+                {"marketId": "PHOENIX-PERP-ETH", "kind": "stop_loss", "orderId": "x",
+                 "status": "active", "triggerPrice": 1.0},          # a different market
+                {"marketId": "PHOENIX-PERP-BTC", "kind": "stop_loss", "orderId": "old",
+                 "status": "filled", "triggerPrice": 40000.0},      # not active
+            ]}
+    monkeypatch.setattr(a, "_account", lambda: acct)
+    pos = a.position("BTCUSDT")
+    orders = pos["orders"]
+    assert [o["kind"] for o in orders] == ["stop", "take_profit"]
+    assert orders[0]["trigger"] == 48000.0 and orders[0]["order_id"] == "s1"
+    assert orders[1]["trigger"] == 55000.0 and orders[1]["order_id"] == "t1"
+
+
+def test_position_omits_orders_when_another_agents_position_shares_the_market(monkeypatch):
+    """When another agent's position is open in the same market, the resting orders could be protecting
+    theirs, so they are not attributed to ours."""
+    a = fortell.Adapter({"ledger": "challenge"}, {"api_key": "fk_live_test"})
+    acct = {"equityUsd": 100.0,
+            "positions": [{"marketId": "PHOENIX-PERP-BTC", "side": "long", "entryUsd": 50000.0,
+                           "sizeUsd": 50.0, "openTag": fortell.TAG},
+                          {"marketId": "PHOENIX-PERP-BTC", "side": "short", "entryUsd": 50010.0,
+                           "sizeUsd": 20.0, "openTag": "someone-else"}],
+            "stopAndTakeOrders": [{"marketId": "PHOENIX-PERP-BTC", "kind": "stop_loss",
+                                   "orderId": "s1", "status": "active", "triggerPrice": 48000.0}]}
+    monkeypatch.setattr(a, "_account", lambda: acct)
+    assert "orders" not in a.position("BTCUSDT")
+
+
 def _closed_row(**kw):
     """The shape /perps/positions?closed= really returns (one deal per row)."""
     row = {"marketId": "PHOENIX-PERP-ETH", "side": "short", "state": "closed", "final": True,

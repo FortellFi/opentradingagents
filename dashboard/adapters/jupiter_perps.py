@@ -915,10 +915,25 @@ class Adapter(BaseAdapter):
             return None
         side = "long" if str(p.get("side", "")).lower() == "long" else "short"
         liq = float(p.get("liquidationPriceUsd") or 0.0)
-        return {"side": side, "qty": abs(float(p.get("sizeTokenAmount") or 0.0)),
-                "entry": float(p.get("entryPriceUsd") or 0.0),
-                "liquidation": liq if liq > 0 else None,
-                "unrealized_pnl": float(p.get("pnlAfterFeesUsd") or 0.0)}
+        qty = abs(float(p.get("sizeTokenAmount") or 0.0))
+        out = {"side": side, "qty": qty, "entry": float(p.get("entryPriceUsd") or 0.0),
+               "liquidation": liq if liq > 0 else None,
+               "unrealized_pnl": float(p.get("pnlAfterFeesUsd") or 0.0)}
+        # resting trigger legs ride along inside the same position row this read already fetched (no extra
+        # venue call). An "entire position" leg closes the whole size, so its qty is the position's qty.
+        orders = []
+        for t in p.get("tpslRequests") or []:
+            rt = str(t.get("requestType")).lower()
+            try:
+                trig = float(t.get("triggerPrice")) if t.get("triggerPrice") is not None else None
+            except (TypeError, ValueError):
+                trig = None
+            orders.append({"kind": "take_profit" if rt == "tp" else "stop" if rt == "sl" else rt,
+                           "trigger": trig, "qty": qty if t.get("entirePosition") else None,
+                           "order_id": t.get("positionRequestPubkey")})
+        if orders:
+            out["orders"] = orders
+        return out
 
     def exit_fills(self, symbol: str, side: str, since_ms: int) -> Optional[Dict]:
         """Decrease trades since ``since_ms`` on this market, with Jupiter's own net PnL."""
