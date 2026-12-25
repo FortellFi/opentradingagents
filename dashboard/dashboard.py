@@ -894,16 +894,22 @@ class Live:
         never touches an order, mode, limit or connection, and a failure here must never take a
         thread or the page down. It runs on its own slow cadence, not on any page poll and not
         from the trading loop, so a price-fetch error here cannot disturb trading. A refresh
-        that found new finished outcomes pushes a fresh snapshot so the page updates."""
-        time.sleep(20)   # let the first reconcile and price fetches settle before adding load
+        that found new finished outcomes pushes a fresh snapshot so the page updates. Trading
+        keeps priority: only a few markets are touched per round, with a pause between each, and
+        a source whose venue is busy with trading is skipped (``refresh`` checks the limiter).
+        When every signal is already judged, the round does nothing."""
+        time.sleep(180)   # wait a few minutes so the first reconcile and trading settle first
         while True:
             try:
-                res = whatif.refresh(cfg=state.load_config())
+                res = whatif.refresh(cfg=state.load_config(), max_markets=4, pause=2.0)
                 if res.get("computed"):
                     self.publish("state", self.snapshot())
+                # finished faster when there is nothing left to do; slower while catching up
+                nap = 600 if res.get("done") else 300
             except Exception:  # noqa: BLE001
                 traceback.print_exc()
-            time.sleep(300)
+                nap = 300
+            time.sleep(nap)
 
     def reconcile_loop(self) -> None:
         """Check positions at the venues. The first round runs as the dashboard starts and reads

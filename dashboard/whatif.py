@@ -57,6 +57,8 @@ from . import state
 
 # Fewest finished (won or lost) signals a rule row needs before its verdict is trusted.
 MIN_FINISHED = 20
+# ...and over at least this many distinct days, so one busy day is never a verdict.
+MIN_DAYS = 5
 
 ENTRY_ACTIONS = {"enter_long": "long", "enter_short": "short"}
 
@@ -71,7 +73,7 @@ RULE_LABELS: List[Tuple[str, str]] = [
     ("news_check", "News check"),
     ("ai_filter", "AI filter"),
     ("not_approved", "You skipped or did not approve"),
-    ("order_failed", "Order failed"),
+    ("order_failed", "Orders that failed"),
     ("trading_off", "Trading was off"),
     ("paused", "Paused after a loss or a run of stops"),
     ("over_max_notional", "Over the position-size limit"),
@@ -199,6 +201,7 @@ def not_traded(trade_log: List[dict], signals: List[dict]) -> List[Dict[str, Any
     by_sig = _index_signals(signals)
     opened: set = set()
     terminal: Dict[Tuple[str, Optional[str]], dict] = {}
+    asked: Dict[Tuple[str, Optional[str]], dict] = {}   # approval_requested, last one wins
     for e in sorted(trade_log, key=lambda e: (e.get("at") or 0)):
         ev = e.get("event")
         sig_id = e.get("signal")
@@ -212,6 +215,17 @@ def not_traded(trade_log: List[dict], signals: List[dict]) -> List[Dict[str, Any
             opened.add(key)
         elif ev in _TERMINAL:
             terminal[key] = e   # last one wins (sorted by time)
+        elif ev == "approval_requested":
+            asked[key] = e
+
+    # An approval that was requested and then never answered (no later opened, and no
+    # rejected/failed/skipped on that id) is a signal that was not traded: the approval
+    # expired or was cancelled. Fold it in as a terminal "not approved" event so it is
+    # counted and grouped like any other refused signal.
+    for key, e in asked.items():
+        if key in opened or key in terminal:
+            continue
+        terminal[key] = {**e, "event": "approval_unanswered"}
 
     rows: List[Dict[str, Any]] = []
     for (sig_id, conn), e in terminal.items():
@@ -224,6 +238,9 @@ def not_traded(trade_log: List[dict], signals: List[dict]) -> List[Dict[str, Any
         if ev == "failed":
             group = "order_failed"
             reason_text = str(e.get("error") or "the order failed")
+        elif ev == "approval_unanswered":
+            group = "not_approved"
+            reason_text = "an approval was requested but never answered (it expired or was cancelled)"
         else:
             reasons = e.get("reasons") or ([e.get("reason")] if e.get("reason") else [])
             reason_text = "; ".join(str(r) for r in reasons) or "refused"
@@ -287,7 +304,15 @@ def simulate_outcome(side: str, bar_ts: int, candles: List[dict], stop: Optional
     if stop is None or not candles:
         return unclear
     d = 1 if side == "long" else -1
-    # the entry bar is the first bar that opens strictly after the signal bar
+    # History must reach back to the signal's own bar, or the entry we pick is not the next
+    # bar at all but some later one, which would fabricate a result. If the oldest candle we
+    # have opens AFTER the signal bar, we have no prices that far back: say so plainly. The
+    # caller must keep this retriable (page back for more history), not treat it as final.
+    if int(candles[0]["ts"]) > int(bar_ts):
+        return {**unclear, "ended": "no_history", "first_bar_ts": int(candles[0]["ts"])}
+    # The entry bar is the first bar that opens strictly after the signal bar. A normal market
+    # gap (a weekend or a session break) just means that next bar is further away in time; it
+    # is still the next bar, which is correct.
     entry_i = next((i for i, c in enumerate(candles) if int(c["ts"]) > int(bar_ts)), None)
     if entry_i is None:
         return {**unclear, "ended": "open"}   # the next bar has not formed yet
@@ -396,6 +421,7 @@ ENDED_WORDS = {
     "target": "hit target", "stop": "hit stop", "trailing_stop": "trailing stop",
     "stop_gap": "gapped through stop", "exit_rule": "exit rule", "time_limit": "time limit",
     "open": "still open", "unclear": "unclear",
+    "no_history": "no prices that far back",
 }
 
 
@@ -428,7 +454,8 @@ def _klass(o: Dict[str, Any]) -> str:
 def aggregate(rows: List[Dict[str, Any]], risk_per_trade_usd: Optional[float],
               risk_label: str, real_trips: Optional[List[Any]] = None,
               limits: Optional[Dict] = None, extra_slots: Tuple[int, ...] = (1, 2, 3),
-              catching_up: int = 0) -> Dict[str, Any]:
+              catching_up: int = 0, real_open: Optional[List[Dict[str, Any]]] = None,
+              period: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Turn the deduped not-traded rows (each with an ``outcome``) into the report the page
     and the CLI read. Pure: no files, no venue, no clock beyond what is passed in."""
     rpt = float(risk_per_trade_usd) if _num(risk_per_trade_usd) else None
@@ -452,25 +479,41 @@ def aggregate(rows: List[Dict[str, Any]], risk_per_trade_usd: Optional[float],
     net_r = win_r + loss_r
     finished = wins + losses
 
+    curve = _curve(rows)
+    # "About even" when the net is small next to how far the running result swung: a result
+    # that went +8 R and back to +0.3 R is honestly about even, not a win.
+    swing = (max(c[1] for c in curve) - min(c[1] for c in curve)) if curve else 0.0
+    if finished == 0:
+        verdict = "none"
+    elif swing > 0 and abs(net_r) < 0.25 * swing:
+        verdict = "about even"
+    elif net_r > 0:
+        verdict = "gain"
+    elif net_r < 0:
+        verdict = "loss"
+    else:
+        verdict = "about even"
+
     headline = {
         "signals": len(rows), "wins": wins, "losses": losses, "open": open_n, "unclear": unclear,
         "finished": finished, "net_r": _r2(net_r), "net_usd": _r2(net_r * rpt) if rpt else None,
         "open_r": _r2(open_r), "open_usd": _r2(open_r * rpt) if rpt else None,
         "risk_per_trade_usd": _r2(rpt), "risk_label": risk_label, "catching_up": catching_up,
+        "verdict": verdict, "swing_r": _r2(swing),
     }
 
     by_rule = _rule_rows(rows, rpt)
     listing = _listing(rows, rpt)
-    curve = _curve(rows)
     real = _real_curve(real_trips or [], rows)
-    all_at_once = _all_at_once(rows, rpt, limits or {})
-    slots = _extra_slots(rows, real_trips or [], limits or {}, rpt, extra_slots)
+    all_at_once = _all_at_once(rows, rpt, limits or {}, real_trips or [], real_open or [])
+    slots = _extra_slots(rows, real_trips or [], limits or {}, rpt, extra_slots, real_open or [])
 
     report = {
         "headline": headline, "by_rule": by_rule, "signals": listing,
         "curve": curve, "real_curve": real,
         "all_at_once": all_at_once, "extra_slots": slots,
-        "min_finished": MIN_FINISHED,
+        "min_finished": MIN_FINISHED, "min_days": MIN_DAYS,
+        "period": period or {},
     }
     report["says"] = _says(report)
     return report
@@ -498,9 +541,11 @@ def _rule_rows(rows: List[Dict[str, Any]], rpt: Optional[float]) -> List[Dict[st
 def _one_rule(group: str, label: str, g: List[Dict[str, Any]], rpt: Optional[float]) -> Dict[str, Any]:
     wins = losses = open_n = unclear = 0
     net_r = 0.0
+    finished_trades: List[Tuple[float, int, str]] = []   # (r, day, strategy)
     for r in g:
-        k = _klass(r.get("outcome") or {})
-        rv = (r.get("outcome") or {}).get("r") or 0.0
+        o = r.get("outcome") or {}
+        k = _klass(o)
+        rv = o.get("r") or 0.0
         if k == "win":
             wins += 1
             net_r += rv
@@ -509,20 +554,68 @@ def _one_rule(group: str, label: str, g: List[Dict[str, Any]], rpt: Optional[flo
             net_r += rv
         elif k == "open":
             open_n += 1
+            continue
         else:
             unclear += 1
+            continue
+        ts = _to_seconds(o.get("exit_ts")) or r.get("at") or 0
+        finished_trades.append((float(rv), int(ts) // 86_400, r.get("strategy") or "?"))
     finished = wins + losses
-    if finished < MIN_FINISHED:
+
+    # Robustness detail: how much of the result leans on one day, one strategy, or a few
+    # trades. A verdict is only trusted when it survives having its biggest contributors
+    # removed, and when it rests on enough finished trades spread over enough days.
+    days = sorted({d for _, d, _ in finished_trades})
+    n_days = len(days)
+    by_day: Dict[int, float] = {}
+    by_strat: Dict[str, float] = {}
+    for rv, d, st in finished_trades:
+        by_day[d] = by_day.get(d, 0.0) + rv
+        by_strat[st] = by_strat.get(st, 0.0) + rv
+    best_day_share = _share(max(by_day.values(), key=abs, default=0.0), net_r)
+    best_strat_share = _share(max(by_strat.values(), key=abs, default=0.0), net_r)
+    direction = 1 if net_r > 0 else (-1 if net_r < 0 else 0)
+    top3 = sorted((rv for rv, _, _ in finished_trades), key=lambda v: direction * v, reverse=True)[:3]
+    net_wo_top3 = net_r - sum(top3)
+
+    if group == "order_failed":
+        # An order that failed is not the rules protecting or costing you: it is a plumbing
+        # failure. Never dress it as "helped" or "cost you".
+        verdict = "orders failed"
+    elif finished < MIN_FINISHED or n_days < MIN_DAYS:
         verdict = "too few to tell"
+    elif abs(best_day_share) > 0.5:
+        verdict = "mostly one day"
+    elif direction != 0 and (direction * net_wo_top3) <= 0:
+        verdict = "mostly a few trades"
     elif net_r < 0:
         verdict = "helped"        # these would have lost, so the rule protected you
     elif net_r > 0:
         verdict = "cost you"      # these would have made, so the rule cost you
     else:
         verdict = "about even"
-    return {"rule": group, "label": label, "count": len(g), "wins": wins, "losses": losses,
-            "open": open_n, "unclear": unclear, "finished": finished,
-            "net_r": _r2(net_r), "net_usd": _r2(net_r * rpt) if rpt else None, "verdict": verdict}
+
+    out = {"rule": group, "label": label, "count": len(g), "wins": wins, "losses": losses,
+           "open": open_n, "unclear": unclear, "finished": finished,
+           "net_r": _r2(net_r), "net_usd": _r2(net_r * rpt) if rpt else None, "verdict": verdict,
+           "days": n_days, "best_day_share": _r2(best_day_share),
+           "best_strategy_share": _r2(best_strat_share), "net_without_best3_r": _r2(net_wo_top3)}
+    if group in ("other", "order_failed"):
+        # List the distinct reasons so a human can give the unnamed ones a proper rule name.
+        seen: List[str] = []
+        for r in g:
+            txt = (r.get("reason_text") or "").strip()
+            if txt and txt not in seen:
+                seen.append(txt)
+            if len(seen) >= 8:
+                break
+        out["reasons"] = seen
+    return out
+
+
+def _share(part: float, whole: float) -> float:
+    """What fraction of ``whole`` the single ``part`` is, signed. 0 when there is no result."""
+    return float(part) / float(whole) if whole else 0.0
 
 
 def _listing(rows: List[Dict[str, Any]], rpt: Optional[float]) -> List[Dict[str, Any]]:
@@ -605,38 +698,77 @@ def _intervals(rows: List[Dict[str, Any]]) -> List[Tuple[int, int, float]]:
     return out
 
 
-def _all_at_once(rows: List[Dict[str, Any]], rpt: Optional[float], limits: Dict) -> Dict[str, Any]:
-    """If EVERY one of these had been taken: the most open at once, the worst running drop,
-    and whether that would have breached the account's loss floor. An estimate from past
-    prices, not advice."""
+def _all_at_once(rows: List[Dict[str, Any]], rpt: Optional[float], limits: Dict,
+                 trips: List[Any], real_open: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """If EVERY one of these had been taken, ON TOP of the real trades in the period: the most
+    what-if open at once, the worst running drop of the combined realised result, and whether
+    the worst case (every still-open trade, real and what-if, hitting its stop at the trough)
+    would have breached the account's loss floor. When no floor is set, or the dollar risk is
+    not known, it does not claim the floor held: it says what it cannot show. An estimate from
+    past prices, not advice."""
     ivs = _intervals(rows)
-    if not ivs:
-        return {"trades": 0, "max_concurrent": 0, "worst_drawdown_r": 0.0,
-                "worst_drawdown_usd": None, "floor_usd": _floor(limits),
-                "floor_breached": False, "floor_breached_at": None}
-    # peak simultaneous open, by a sweep line over entry (+1) and exit (-1)
+    floor = _floor(limits)
+    rpt_known = _num(rpt) and rpt and rpt > 0
+    # peak simultaneous WHAT-IF open, by a sweep line over entry (+1) and exit (-1)
     events = [(e, 1) for e, _, _ in ivs] + [(x, -1) for _, x, _ in ivs]
     events.sort(key=lambda e: (e[0], -e[1]))   # an open at the same instant counts before a close
     live = peak = 0
     for _, delta in events:
         live += delta
         peak = max(peak, live)
-    # running realised result as trades CLOSE in time order: the drawdown the account would see
-    closes = sorted(((x, rv) for _, x, rv in ivs), key=lambda c: c[0])
-    cum = peak_cum = 0.0
-    worst = 0.0
-    floor = _floor(limits)
+
+    # Combined realised result in R, as trades CLOSE in time order: the FINISHED what-if
+    # trades and the real closed trades over the same period. Trades still open are not
+    # realised here; they feed the worst case below. This is the drawdown the account would
+    # actually have seen with every what-if added.
+    deltas: List[Tuple[int, float]] = []
+    for r in rows:
+        o = r.get("outcome") or {}
+        if o.get("ended") in _FINISHED and o.get("r") is not None:
+            x = _to_seconds(o.get("exit_ts"))
+            if x is not None:
+                deltas.append((int(x), float(o["r"])))
+    for t in trips:
+        pr = getattr(t, "planned_risk", None)
+        pnl = getattr(t, "pnl", None)
+        closed = getattr(t, "closed_at", None)
+        if pr and pnl is not None and closed is not None and pr > 0:
+            deltas.append((int(closed), float(pnl) / float(pr)))
+    deltas.sort(key=lambda c: c[0])
+    cum = peak_cum = worst = low = 0.0
     breached_at = None
-    for ts, rv in closes:
+    for ts, rv in deltas:
         cum += rv
         peak_cum = max(peak_cum, cum)
         worst = min(worst, cum - peak_cum)
-        if floor and rpt and breached_at is None and (cum * rpt) <= -abs(floor):
+        low = min(low, cum)
+        if floor and rpt_known and breached_at is None and (cum * rpt) <= -abs(floor):
             breached_at = ts
+
+    # Worst case: every trade still open at the trough (real and what-if) hits its stop, each
+    # a 1 R loss. Real open positions lose their own planned risk in dollars.
+    open_whatif = sum(1 for r in rows if (r.get("outcome") or {}).get("ended") == "open")
+    stress_usd = (open_whatif * float(rpt)) if rpt_known else None
+    real_open_risk = sum(float(p["planned_risk"]) for p in real_open
+                         if _num(p.get("planned_risk")))
+    if stress_usd is not None:
+        stress_usd += real_open_risk
+    worst_case_low_usd = None
+    if rpt_known and (deltas or real_open or open_whatif):
+        worst_case_low_usd = low * float(rpt) - (stress_usd or 0.0)
+        if floor and worst_case_low_usd <= -abs(floor):
+            breached_at = breached_at or (deltas[-1][0] if deltas else None) or -1
+
     return {
-        "trades": len(ivs), "max_concurrent": peak,
-        "worst_drawdown_r": _r2(-worst), "worst_drawdown_usd": _r2(-worst * rpt) if rpt else None,
+        "trades": len(ivs), "real_trades": len([1 for t in trips
+                                                if getattr(t, "closed_at", None) is not None]),
+        "max_concurrent": peak,
+        "worst_drawdown_r": _r2(-worst), "worst_drawdown_usd": _r2(-worst * rpt) if rpt_known else None,
+        "open_now": open_whatif, "real_open": len(real_open),
+        "worst_case_stop_usd": _r2(stress_usd) if stress_usd is not None else None,
+        "worst_case_low_usd": _r2(worst_case_low_usd) if worst_case_low_usd is not None else None,
         "floor_usd": _r2(floor) if floor else None,
+        "floor_known": bool(floor and rpt_known),
         "floor_breached": breached_at is not None,
         "floor_breached_at": breached_at,
     }
@@ -648,29 +780,40 @@ def _floor(limits: Dict) -> Optional[float]:
 
 
 def _extra_slots(rows: List[Dict[str, Any]], trips: List[Any], limits: Dict,
-                 rpt: Optional[float], slots: Tuple[int, ...]) -> Dict[str, Any]:
-    """Replay the not-traded signals in time order ALONGSIDE the real trades, under the max
-    open positions limit raised by 1, 2, 3. A what-if signal is taken only when, at its entry,
-    fewer than ``max_open + n`` positions (real plus already-taken what-if) are open. Shows
-    what raising that one limit might have meant. An estimate, never a suggestion to raise it.
+                 rpt: Optional[float], slots: Tuple[int, ...],
+                 real_open: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Replay ONLY the signals the max-open-positions rule stopped, in time order, ALONGSIDE
+    the real trades, under that limit raised by 0, 1, 2, 3. A what-if signal is taken only
+    when, at its entry, fewer than ``max_open + n`` positions are open: real closed trades,
+    real positions still open, and already-taken what-if trades all occupy a slot. The first
+    row (extra 0) is the current limit, the baseline to compare against. Only signals refused
+    for lack of a slot can be freed by more slots, so no other rule's signals are counted.
+    An estimate, never a suggestion to raise the limit.
     """
     base = (limits or {}).get("max_open_positions")
     base = int(base) if _num(base) else None
-    real = []
+    real: List[Tuple[int, int]] = []
     for t in trips:
         a, b = getattr(t, "opened_at", None), getattr(t, "closed_at", None)
         if a is not None and b is not None:
             real.append((int(a), max(int(a), int(b))))
-    ivs = _intervals(rows)
-    out = {"max_open_positions": base, "rows": []}
+    # real positions still open occupy their slot from when they opened to the end of time
+    END = 1 << 62
+    for p in real_open:
+        a = p.get("opened_at")
+        if a is not None:
+            real.append((int(a), END))
+    # only the signals the slot limit itself stopped
+    max_open_rows = [r for r in rows if r.get("rule") == "max_open_positions"]
+    ivs = _intervals(max_open_rows)
+    out: Dict[str, Any] = {"max_open_positions": base, "candidates": len(ivs), "rows": []}
     if base is None:
         return out
-    for n in slots:
+    for n in (0,) + tuple(slots):
         limit = base + n
-        taken = []           # (entry, exit) intervals currently counted toward the cap
+        taken: List[Tuple[int, int]] = []   # (entry, exit) intervals counted toward the cap
         net_r = 0.0
         taken_n = 0
-        # process every candidate entry in time order; real trades always occupy their slot
         for entry, exit_s, rv in ivs:
             live = sum(1 for a, b in real if a <= entry <= b)
             live += sum(1 for a, b in taken if a <= entry <= b)
@@ -679,6 +822,7 @@ def _extra_slots(rows: List[Dict[str, Any]], trips: List[Any], limits: Dict,
                 net_r += rv
                 taken_n += 1
         out["rows"].append({"extra": n, "limit": limit, "taken": taken_n,
+                            "baseline": n == 0,
                             "net_r": _r2(net_r), "net_usd": _r2(net_r * rpt) if rpt else None})
     return out
 
@@ -698,9 +842,19 @@ def _says(report: Dict[str, Any]) -> List[str]:
                    f"{_catch(h)} so there is no result to show.")
         return out
     r = h["net_r"] or 0.0
-    verb = "would have made" if r > 0 else ("would have lost" if r < 0 else "would have broken even on")
+    verdict = h.get("verdict")
+    if verdict == "about even":
+        verb = "would have come out about even,"
+    elif r > 0:
+        verb = "would have made"
+    elif r < 0:
+        verb = "would have lost"
+    else:
+        verb = "would have broken even on"
     usd = h.get("net_usd")
-    money = f", about {_usd(usd)} at your {_usd(h['risk_per_trade_usd'])} risk per trade" if usd is not None else ""
+    rpt = h.get("risk_per_trade_usd")
+    money = (f", about {_usd(usd)} at your {_usd_plain(rpt)} risk per trade"
+             if usd is not None else "")
     out.append(f"{n} signal{_s(n)} were not traded. They {verb} {_rr(r)}{money}: "
                f"{h['wins']} won, {h['losses']} lost, {h['open']} still open, {h['unclear']} unclear"
                f"{_catch(h)}.")
@@ -716,11 +870,18 @@ def _says(report: Dict[str, Any]) -> List[str]:
                    f"signal{_s(helped['count'])} that {_rr(helped['net_r'])}.")
     aao = report["all_at_once"]
     if aao["trades"]:
-        line = (f"If you had taken every one, up to {aao['max_concurrent']} would have been open at "
-                f"once and the worst running drop was {_rr(aao['worst_drawdown_r'])}")
-        if aao["floor_usd"]:
-            line += (". That would have breached your loss floor" if aao["floor_breached"]
-                     else ". That stayed inside your loss floor")
+        line = (f"If you had taken every one on top of your real trades, up to "
+                f"{aao['max_concurrent']} what-if trades would have been open at once and the "
+                f"worst running drop was {_loss_rr(aao['worst_drawdown_r'])}")
+        if aao.get("floor_known"):
+            line += (". In the worst case, with every open trade hitting its stop, that would "
+                     "have breached your loss floor" if aao["floor_breached"]
+                     else ". Even in the worst case, with every open trade hitting its stop, "
+                     "that stayed inside your loss floor")
+        else:
+            line += (". Whether that would have held your loss floor cannot be said: "
+                     + ("no loss floor is set" if not aao.get("floor_usd")
+                        else "the account balance before this period is not known"))
         out.append(line + ". This is an estimate from past prices, not advice.")
     out.append("These trades could not all have been taken; R is the result divided by what each "
                "trade risked, dollars are at your current risk per trade, and losers are counted "
@@ -747,6 +908,20 @@ def _usd(v: Optional[float]) -> str:
     if v is None:
         return "n/a"
     return f"+${v:,.2f}" if v >= 0 else f"-${abs(v):,.2f}"
+
+
+def _usd_plain(v: Optional[float]) -> str:
+    """A plain amount with no + sign: for a risk-per-trade size, which is never a gain."""
+    if v is None:
+        return "n/a"
+    return f"${abs(v):,.2f}"
+
+
+def _loss_rr(r: Optional[float]) -> str:
+    """A drawdown, always read as a loss. ``r`` arrives as a positive magnitude."""
+    if not r:
+        return "0 R"
+    return f"-{abs(r):g} R"
 
 
 # ----------------------------------------------------------------- the cache on disk
@@ -853,17 +1028,53 @@ def build(strategy: Optional[str] = None, symbol: Optional[str] = None,
     if since_ts is not None:
         trips = [t for t in trips if (t.closed_at or 0) >= since_ts]
 
+    real_open = _open_positions(trade_log)
+    if connection:
+        real_open = [p for p in real_open if p.get("connection") == connection]
+    if strategy:
+        real_open = [p for p in real_open if p.get("strategy") == strategy]
+
+    gen_at = int(now if now is not None else time.time())
+    starts = [r.get("at") for r in rows if r.get("at")]
+    period = {"from": (min(starts) if starts else (since_ts if since_ts else None)),
+              "to": gen_at}
+
     slots = (int(extra_slots),) if extra_slots and int(extra_slots) > 0 else (1, 2, 3)
     report = aggregate(rows, rpt, risk_label, real_trips=trips, limits=limits,
-                       extra_slots=slots, catching_up=catching)
-    report["generated_at"] = int(now if now is not None else time.time())
+                       extra_slots=slots, catching_up=catching, real_open=real_open,
+                       period=period)
+    report["generated_at"] = gen_at
     report["filters"] = {"strategy": strategy, "symbol": symbol, "connection": connection,
                          "since": since, "rule": rule}
     report["disclaimer"] = (
         "An estimate from past prices of signals that were not traded, not advice and not a "
-        "prediction. These trades could not all have been taken. Nothing here suggests changing "
-        "a limit.")
+        "prediction. These trades could not all have been taken. Each outcome is judged with "
+        "the strategy's current code (the version that ran when the signal fired was not "
+        "recorded); a strategy removed since is judged on its stop and target alone and marked. "
+        "Nothing here suggests changing a limit.")
     return report
+
+
+def _open_positions(trade_log: List[dict]) -> List[Dict[str, Any]]:
+    """The real positions still open at the end of the log: an ``opened`` on a
+    ``connection:symbol`` key with no later ``closed``. Each carries ``opened_at`` and, when
+    the open recorded entry, stop and qty, a ``planned_risk`` in dollars. Used only to count a
+    slot as taken and to stress the worst case; no order id leaves this join."""
+    open_by_key: Dict[Tuple[Any, Any], dict] = {}
+    for e in sorted(trade_log, key=lambda e: (e.get("at") or 0)):
+        ev = e.get("event")
+        if ev == "opened":
+            open_by_key[(e.get("connection"), e.get("symbol"))] = e
+        elif ev == "closed":
+            open_by_key.pop((e.get("connection"), e.get("symbol")), None)
+    out = []
+    for (conn, sym), e in open_by_key.items():
+        entry, stop, qty = e.get("entry"), e.get("stop"), e.get("qty")
+        risk = (abs(float(entry) - float(stop)) * float(qty)
+                if _num(entry) and _num(stop) and _num(qty) else None)
+        out.append({"connection": conn, "symbol": sym, "strategy": e.get("strategy"),
+                    "opened_at": e.get("opened_at") or e.get("at"), "planned_risk": risk})
+    return out
 
 
 def _parse_since(since: Optional[str]) -> Optional[int]:
@@ -880,12 +1091,18 @@ def _parse_since(since: Optional[str]) -> Optional[int]:
 
 def refresh(home: Optional[Path] = None, cfg: Optional[Dict] = None, now: Optional[int] = None,
             fetch: Optional[Callable[[str, str, str, int], List[dict]]] = None,
-            max_bars: int = 1500) -> Dict[str, Any]:
+            max_bars: int = 5000, max_markets: Optional[int] = None,
+            pause: float = 0.0) -> Dict[str, Any]:
     """Fill the on-disk outcome cache, one market at a time. Finished outcomes are final and
     never recomputed; a still-open outcome is recomputed only when a newer candle has closed
-    since it was last judged. Fetches are grouped per market. On a rate limit it stops
-    politely and leaves the rest for next time. NEVER call this from the trading loop: an
-    error here must not be able to disturb trading, so every market is wrapped.
+    since it was last judged; a "no prices that far back" outcome is recomputed only when a
+    deeper fetch actually reaches further back. Fetches are grouped per market, and only as
+    many bars as are needed to reach that market's oldest unjudged signal (paging back when
+    the source can). On a rate limit it stops politely and leaves the rest for next time.
+    ``max_markets`` caps how many markets one round touches; ``pause`` seconds are slept
+    between markets. NEVER call this from the trading loop: an error here must not be able to
+    disturb trading, so every market is wrapped, and a source shared with a venue that is
+    rate-limited is skipped so trading keeps priority.
 
     ``fetch(source, symbol, timeframe, bars) -> candles`` is injected in tests; by default it
     uses the shared candle cache through the data layer. Returns a small status dict.
@@ -895,6 +1112,7 @@ def refresh(home: Optional[Path] = None, cfg: Optional[Dict] = None, now: Option
     cfg = cfg if cfg is not None else state.load_config()
     limits = cfg.get("limits") or {}
     default_target_r = (cfg.get("execution") or {}).get("default_target_r")
+    now_s = int(now if now is not None else time.time())
 
     trade_log = _read_jsonl(home / "trades.jsonl")
     signals = _read_jsonl(home / "signals.jsonl")
@@ -913,29 +1131,43 @@ def refresh(home: Optional[Path] = None, cfg: Optional[Dict] = None, now: Option
                 strat_cache[name] = None
         return strat_cache[name]
 
+    def _needs_compute(hit) -> bool:
+        if not isinstance(hit, dict):
+            return True
+        if hit.get("final"):
+            return False   # finished: never recomputed
+        return True
+
     for r in rows:
         key = _okey(r["signal_id"], r.get("connection"))
-        hit = cache.get(key)
-        if isinstance(hit, dict) and hit.get("final"):
-            continue   # finished: never recomputed
+        if not _needs_compute(cache.get(key)):
+            continue
         groups.setdefault((r["strategy"], str(r["symbol"])), []).append(r)
 
-    computed = refreshed = 0
+    computed = refreshed = markets_done = 0
     stopped = None
+    if not groups:
+        return {"computed": 0, "refreshed": 0, "markets": 0, "stopped": None, "done": True}
     if fetch is None:
         fetch = lambda src, sym, tf, bars: data.load(src, sym, tf, bars)   # noqa: E731
 
     for (strat_name, sym), grp in groups.items():
+        if max_markets is not None and markets_done >= max_markets:
+            stopped = "more markets will catch up next round"
+            break
         s = _load_strat(strat_name)
         try:
             source = _refresh_source(s, cfg, sym)
-            if s is not None and ratelimit.blocked_until(source):
-                stopped = f"{source} is rate-limited; prices are catching up"
+            # Yield to trading: if the source is rate-limited (a venue it shares with live
+            # trading is busy or blocked), leave it and let trading keep the quota.
+            if source and ratelimit.blocked_until(source):
+                stopped = f"{source} is busy with trading; prices are catching up"
                 break
             timeframe = grp[0].get("timeframe") or (s.timeframe if s else None)
             if not timeframe:
                 continue
-            candles = fetch(source, sym, timeframe, max_bars) if source else []
+            bars = _bars_needed(grp, timeframe, now_s, max_bars)
+            candles = fetch(source, sym, timeframe, bars) if source else []
         except Exception as e:   # one market must never stop the rest or disturb trading
             low = str(e).lower()
             if "rate" in low and ("limit" in low or "429" in low):
@@ -944,7 +1176,9 @@ def refresh(home: Optional[Path] = None, cfg: Optional[Dict] = None, now: Option
             continue
         if not candles:
             continue
+        markets_done += 1
         last_bar = int(candles[-1]["ts"]) if candles else 0
+        first_bar = int(candles[0]["ts"]) if candles else 0
         charged = _refresh_costs(costs, cfg, strat_name, sym, grp)
         exit_fn = (lambda window, pos, _s=s: _s.generate(window, pos).get("action")) if s else None
         rules = exits_mod.effective(s, cfg) if s else {}
@@ -955,6 +1189,9 @@ def refresh(home: Optional[Path] = None, cfg: Optional[Dict] = None, now: Option
                 continue
             if isinstance(hit, dict) and hit.get("ended") == "open" and hit.get("last_bar_ts") == last_bar:
                 continue   # still open and no newer candle has closed: nothing to redo
+            if (isinstance(hit, dict) and hit.get("ended") == "no_history"
+                    and hit.get("first_bar_ts") is not None and first_bar >= int(hit["first_bar_ts"])):
+                continue   # still no prices that far back, and we reached no further: skip
             out = simulate_outcome(
                 r["side"], int(r["bar_ts"]), candles, r.get("stop"), r.get("target"),
                 charged.get(r.get("connection"), {}).get("fee_bps", 0.0),
@@ -964,15 +1201,33 @@ def refresh(home: Optional[Path] = None, cfg: Optional[Dict] = None, now: Option
             out["strategy_present"] = s is not None
             out["final"] = out["ended"] in _FINISHED
             out["last_bar_ts"] = last_bar
-            out["computed_at"] = int(now if now is not None else time.time())
+            out.setdefault("first_bar_ts", first_bar)
+            out["computed_at"] = now_s
             cache[key] = out
             computed += 1
             if hit is not None:
                 refreshed += 1
+        if pause and markets_done < len(groups):
+            time.sleep(pause)
 
     write_cache(home, cache)
+    done = stopped is None and markets_done >= len(groups)
     return {"computed": computed, "refreshed": refreshed, "markets": len(groups),
-            "stopped": stopped}
+            "markets_done": markets_done, "stopped": stopped, "done": done}
+
+
+def _bars_needed(grp: List[Dict[str, Any]], timeframe: str, now_s: int, cap: int) -> int:
+    """Only as many bars as reach the oldest signal in this group that still needs judging,
+    plus a small buffer, capped. A deeper request pages further back when the source allows."""
+    tf_ms = _tf_ms(timeframe)
+    if not tf_ms:
+        return cap
+    oldest = min((int(r["bar_ts"]) for r in grp if r.get("bar_ts") is not None), default=None)
+    if oldest is None:
+        return cap
+    span_ms = max(0, now_s * 1000 - oldest)
+    need = span_ms // tf_ms + 50   # buffer so the signal bar itself is covered
+    return int(max(50, min(cap, need)))
 
 
 def _refresh_source(s, cfg: Dict, symbol: str) -> Optional[str]:
