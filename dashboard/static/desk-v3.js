@@ -2643,9 +2643,10 @@ export function renderDeskV3(){
     <div class="d3-bar"><span class="d3-meta" data-livecount="${liveN}">${esc(meta)}</span>
       <div class="d3-topctl">${overview && DV.heroMode !== "whatif" && typeof whatifChip === "function" ? whatifChip(WI.data) : ""}${gvBar()}${heroToggle(!!paperTotals())}</div></div>
     <section class="d3-sub d3-ov"${overview ? "" : " hidden"} aria-label="Overview">
-      ${DV.heroMode === "whatif" ? whatifSection(WI.data) : `${limitBreachAlerts(pos)}
+      ${limitBreachAlerts(pos)}
       <div class="d3-toprow">${heroHTML(pos)}${positionsPanel(pos)}</div>
-      <div class="d3-body ov"><div class="d3-right wide">${activityCard(pos)}${claudeCard()}${limitsCard(pos)}</div></div>`}
+      ${DV.heroMode === "whatif" ? whatifSection(WI.data) : ""}
+      <div class="d3-body ov"><div class="d3-right wide">${activityCard(pos)}${claudeCard()}${limitsCard(pos)}</div></div>
     </section>
     <section class="d3-sub d3-pl"${overview ? " hidden" : ""} aria-label="Desk">
       <div class="d3-body pl">

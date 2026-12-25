@@ -6,6 +6,7 @@ helpers (module/fmt_source) so the formatters are the real ones.
 """
 import copy
 import json
+import re
 import shutil
 import subprocess
 import time
@@ -115,6 +116,14 @@ DV.hilite = "";
 // tabs only (review step 4): Open positions and Past positions. Open orders (100% derived from the
 // positions) and Order history (the Activity page re-tabulated) are cut.
 DV.heroMode = "real"; DV.gv = "all";
+{
+  // What if is added to the Overview: everything Real shows must still be there
+  globalThis.WI = {data: {}}; globalThis.whatifSection = () => "<!--whatif-->"; globalThis.whatifChip = () => "";
+  const now = Date.now(), realNow = Date.now; Date.now = () => now;   // the same moment for both
+  try { DV.deskTab = "overview"; out.realfull = renderDeskV3(); DV.heroMode = "whatif"; out.whatiffull = renderDeskV3(); }
+  catch (e){ out.whatiffull = out.realfull = "THREW: " + e.message; }
+  Date.now = realNow; DV.heroMode = "real";
+}
 try { DV.posTab = "open"; out.posopen = positionsPage(); } catch (e){ out.posopen = "THREW: " + e.message; }
 try { DV.posTab = "past"; out.pospast = positionsPage(); } catch (e){ out.pospast = "THREW: " + e.message; }
 DV.posTab = "open"; DV.gv = _single;
@@ -422,6 +431,19 @@ def test_the_positions_page_open_tab_lists_every_position(page, d, tmp_path):
     assert 'class="pm-total"' in html and "If every stop hits" in html
     # it is a page, not a body-level modal
     assert 'class="d3-modal"' not in html
+
+
+def test_what_if_adds_to_the_overview_and_hides_nothing(page, d, tmp_path):
+    out = render(page, d, tmp_path)
+    real, what = out["realfull"], out["whatiffull"]
+    assert not real.startswith("THREW"), real
+    assert "<!--whatif-->" in what and "<!--whatif-->" not in real
+    start = 'aria-label="Overview">'
+    # the chart's clip ids are random on each render
+    body = lambda h: re.sub(r"\beq[a-z0-9]+(?=[ab]\b)", "ID", " ".join(
+        h[h.index(start) + len(start):].replace("<!--whatif-->", "").split()))
+    assert "hchart" in body(real)            # the equity and P&L chart, the cards and the alerts
+    assert body(what) == body(real)
 
 
 def test_positions_venue_names_are_titlecased_through_venuelabel(page, d, tmp_path):
