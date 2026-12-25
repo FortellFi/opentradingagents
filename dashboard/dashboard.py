@@ -28,9 +28,9 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from . import (backtest, costs, data, deployments, desk_stats, effective_bets as effbets, exits,
-               floor_odds, library, live_accounts, newsgate, paper, review, risk, signals, spec, state,
-               strategy_page, trader, variants)
-from .providers import hyperliquid
+               floor_odds, library, live_accounts, newsgate, paper, review, risk, signals, sources, spec,
+               state, strategy_page, trader, variants)
+from .providers import hyperliquid, sec_edgar, treasury
 from . import secrets
 from .wsclient import WebSocket
 
@@ -1377,6 +1377,46 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json(200, {"held_back": newsgate.held_back(self.live.cfg)})
             except Exception as e:  # noqa: BLE001
                 self._json(400, {"error": str(e)})
+        elif u.path == "/api/sources":
+            # The Data page's source list: built-in prices, outside sources and the news card.
+            # Read-only and offline: it reports each source's state but makes no outside request.
+            self._json(200, sources.list_sources())
+        elif u.path == "/api/filings":
+            # Recent SEC filings for one symbol. Only when the user or their agent asks for it
+            # (never a poll): it makes one request, guarded, and a failure is a plain error.
+            try:
+                if not sources.is_on(sec_edgar.SOURCE):
+                    return self._json(200, {"on": False, "says": "SEC EDGAR is off. Switch it on under Data."})
+                contact = sources.contact_of(sec_edgar.SOURCE)
+                if not contact:
+                    return self._json(200, {"on": True, "ready": False,
+                                            "says": "SEC EDGAR needs a contact under Data."})
+                days = max(1, min(int(q.get("days", 14)), 90))
+                self._json(200, {"on": True, "ready": True,
+                                 **sec_edgar.recent_filings(q.get("symbol", ""), contact, days)})
+            except Exception as e:  # noqa: BLE001 - a data source can never break a page
+                self._json(200, {"on": True, "ready": True, "error": str(e)[:200],
+                                 "says": "Could not reach SEC EDGAR this time."})
+        elif u.path == "/api/rates":
+            # Latest known US Treasury rates (user/agent-initiated). The timing rule still holds:
+            # a day's rate is used only from the day after it was set.
+            try:
+                if not sources.is_on(treasury.SOURCE):
+                    return self._json(200, {"on": False, "says": "US Treasury rates are off. Switch them on under Data."})
+                days = max(1, min(int(q.get("days", 5)), 60))
+                treasury.fetch_year(treasury._current_year())
+                import time as _t
+                now = _t.time()
+                out = []
+                for t in sorted({now - i * 86400 for i in range(days)}):
+                    one = treasury.series_for([t], "10y")[0]
+                    if one:
+                        out.append({"as_of": int(t), **one})
+                self._json(200, {"on": True, "days": days, "rates": out,
+                                 "note": "Rates for the past are used only from the day after they were set."})
+            except Exception as e:  # noqa: BLE001
+                self._json(200, {"on": True, "error": str(e)[:200],
+                                 "says": "Could not reach the US Treasury this time."})
         elif u.path == "/api/stages":
             self._json(200, {"stages": deployments.stages(), "steps": list(deployments.STAGES)})
         elif u.path == "/api/runs":
@@ -1447,6 +1487,17 @@ class _Handler(BaseHTTPRequestHandler):
                 # The limits the user kept in "Finish setup", written the same way the CLI
                 # writes them so the floor rules and chosen_by_you stay correct.
                 return self._json(200, apply_limits(body.get("limits") or {}, self.live))
+            elif u.path == "/api/sources":
+                # Switch an outside data source on/off, set a contact, or test it. Allowed from the
+                # page (this token check) and from the CLI. A key would be entered only here and
+                # stored with dashboard.secrets; these two sources need none.
+                sid = body.get("id", "")
+                if body.get("test"):
+                    return self._json(200, sources.test(sid))
+                on = body.get("on")
+                res = sources.change(sid, on=(None if on is None else bool(on)),
+                                     contact=body.get("contact"), says=body.get("says") or "dashboard")
+                return self._json(200, {"ok": True, "status": res})
             elif u.path == "/api/ccxt/install":
                 threading.Thread(target=self.live.install_ccxt, daemon=True).start()
                 return self._json(202, {"ok": True})

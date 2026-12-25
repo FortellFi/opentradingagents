@@ -8,8 +8,9 @@ from pathlib import Path
 from typing import List, Optional
 
 from . import (__version__, backtest, costs as costs_mod, dashboard, data, deployments, exits, floor_odds,
-               library, markets, nearby, newsgate, paper, pauses, pooled, random_entry, review, risk, share, spec, state,
-               trader, universes, variants)
+               library, markets, nearby, newsgate, paper, pauses, pooled, random_entry, review, risk, share, sources,
+               spec, state, trader, universes, variants)
+from .providers import sec_edgar, treasury
 
 
 def _print(obj) -> None:
@@ -555,6 +556,54 @@ def cmd_news_checks(args) -> None:
     _print(out)
 
 
+def cmd_sources(args) -> None:
+    """The data sources: list them, or switch an outside one on or off, give it a contact, or test
+    it. Prices sources are built in and cannot be switched off here."""
+    if args.test:
+        _print(sources.test(args.test))
+        return
+    if args.on:
+        _print(sources.change(args.on, on=True, contact=args.contact, says=args.says or "cli"))
+        return
+    if args.off:
+        _print(sources.change(args.off, on=False, says=args.says or "cli"))
+        return
+    if args.contact:
+        raise SystemExit("--contact goes with --on, e.g. sources --on sec-edgar --contact you@example.com")
+    _print(sources.list_sources())
+
+
+def cmd_filings(args) -> None:
+    """Recent SEC filings for a US stock, in plain words, with acceptance time in UTC and a link.
+    The SEC EDGAR source must be on and have a contact (set it under Data or `sources --on`)."""
+    if not sources.is_on(sec_edgar.SOURCE):
+        raise SystemExit("SEC EDGAR is off. Switch it on: opentradingagents sources --on sec-edgar --contact you@example.com")
+    contact = sources.contact_of(sec_edgar.SOURCE)
+    if not contact:
+        raise SystemExit("SEC EDGAR needs a contact: opentradingagents sources --on sec-edgar --contact you@example.com")
+    _print(sec_edgar.recent_filings(args.symbol, contact, args.days))
+
+
+def cmd_rates(args) -> None:
+    """The latest US Treasury rates known now (3-month, 2-year, 10-year and the 10y-2y gap), one
+    line per recent day. A day's rate is used only from the day after it was set."""
+    if not sources.is_on(treasury.SOURCE):
+        raise SystemExit("US Treasury rates are off. Switch them on: opentradingagents sources --on us-treasury")
+    treasury.fetch_year(treasury._current_year())
+    now = time.time()
+    out = []
+    for t in sorted({now - i * 86400 for i in range(args.days)}):
+        row = {"as_of_date": time.strftime("%Y-%m-%d", time.gmtime(t))}
+        for tenor in treasury.HEADLINE:
+            got = treasury.series_for([t], tenor)[0]
+            row[tenor] = got["value"] if got else None
+        ten = treasury.latest_known(t, "10y")
+        two = treasury.latest_known(t, "2y")
+        row["ten_minus_two"] = round(ten[1] - two[1], 4) if ten and two else None
+        out.append(row)
+    _print({"rates": out, "note": "Rates for the past are used only from the day after they were set."})
+
+
 def cmd_stop(args) -> None:
     """Stop real-money trading. Paper carries on, so the next live run is comparable."""
     _print({"stopped": deployments.stop_live(args.name, args.symbol, args.venue, tags=state.agent_tags()),
@@ -1080,6 +1129,23 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--last", type=int, default=20)
     sp.add_argument("--held-back", dest="held_back", action="store_true",
                     help="also show what the strategies still held back would have done on paper since")
+    sp = add("sources", cmd_sources, "data sources: list them, or switch an outside one on/off, "
+                                     "give it a contact, or test it")
+    sp.add_argument("--on", metavar="ID", help="switch this outside source on (e.g. sec-edgar)")
+    sp.add_argument("--off", metavar="ID", help="switch this outside source off")
+    sp.add_argument("--test", metavar="ID", help="run one small request to check this source")
+    sp.add_argument("--contact", help="a contact to send to the source (SEC EDGAR); sent only there, "
+                                      "never read from git, the environment or a profile")
+    sp.add_argument("--says", help="a note recorded with the change")
+
+    sp = add("filings", cmd_filings, "recent SEC filings for a US stock, in plain words (SEC EDGAR "
+                                     "must be on)")
+    sp.add_argument("symbol")
+    sp.add_argument("--days", type=int, default=30, help="how many days back to list (default 30)")
+
+    sp = add("rates", cmd_rates, "the latest US Treasury rates known now (US Treasury source must be on)")
+    sp.add_argument("--days", type=int, default=5, help="how many recent days to show (default 5)")
+
     sp = add("stop", cmd_stop, "stop real-money trading; paper keeps running as the control")
     sp.add_argument("name")
     sp.add_argument("--symbol", required=True)

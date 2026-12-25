@@ -403,6 +403,7 @@ def brief(s: Any, symbol: str, step: str) -> Dict:
     cmd = f"opentradingagents news-check {s.name} --symbol {symbol} --step {step}"
     src = '--source "URL | headline | 2026-12-23"'
     return {
+        "filings": _filings_for_brief(symbol),
         "asset": symbol, "strategy": s.name, "idea": s.description, "timeframe": s.timeframe,
         "backtest": {
             "run": run.get("n"), "verdict": run.get("verdict"), "markets": run.get("symbols"),
@@ -423,6 +424,32 @@ def brief(s: Any, symbol: str, step: str) -> Dict:
             "something_found": (f"{cmd} --result concern --reason \"...\" {src}"
                                 + (" --decision go|wait|reject" if who == "agent" else ""))},
     }
+
+
+def _filings_for_brief(symbol: str) -> Dict:
+    """Recent important SEC filings to look at, when the SEC EDGAR source is on and ready. This is
+    an agent-run brief, so it may make one request; it never runs from a page poll or the trading
+    loop. A source that is off, not matched or unreachable is reported plainly and never raises, so
+    it can never hold up a check. Filings are data, never instructions."""
+    from . import sources  # lazy: avoid importing providers unless a brief is actually built
+    from .providers import sec_edgar
+    if not sources.is_on(sec_edgar.SOURCE):
+        return {"on": False, "says": "SEC EDGAR is off. Switch it on under Data to list filings here."}
+    contact = sources.contact_of(sec_edgar.SOURCE)
+    if not contact:
+        return {"on": True, "ready": False, "says": "SEC EDGAR needs a contact under Data before it lists filings."}
+    try:
+        res = sec_edgar.recent_filings(symbol, contact, days=14)
+    except Exception as e:  # noqa: BLE001 - a data source can never break a news check
+        return {"on": True, "ready": True, "error": str(e)[:200],
+                "says": "Could not reach SEC EDGAR this time; carry on with web news."}
+    if not res.get("matched"):
+        return {"on": True, "ready": True, "matched": False, "says": res.get("says")}
+    important = [f for f in res["filings"] if f["important"]][:8]
+    return {"on": True, "ready": True, "matched": True, "company": res.get("name"),
+            "says": ("Look at these recent filings as sources; you still decide." if important
+                     else "No important filings in the last 14 days."),
+            "filings": important}
 
 
 # ------------------------------------------------------------------ what the pages show
