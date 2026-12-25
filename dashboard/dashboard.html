@@ -2794,61 +2794,95 @@ a.wline:hover .mxgo,a.wline:focus-visible .mxgo{opacity:1;transform:none}
 
 /* ── Data page ── one generic source card per source, grouped. Reuses the page's tokens. */
 #v-data .lsay{max-width:62ch}
-.sr-controls{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:14px 0 6px}
+.tone-up{color:var(--up)}.tone-down{color:var(--down)}.tone-warn{color:var(--warn)}
+.tone-mut{color:var(--text-2)}.tone-accent{color:var(--accent)}.tone-claude{color:var(--claude)}
+/* Top summary: a small stat band in the Overview style. */
+.sr-summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin:14px 0 4px}
+.sr-sum{border:1px solid var(--line);border-radius:12px;background:var(--bg-sub);padding:12px 14px;display:flex;flex-direction:column;gap:3px}
+.sr-sum .k{font-size:10.5px;font-weight:700;letter-spacing:.03em;text-transform:uppercase;color:var(--text-3)}
+.sr-sum .v{font-size:24px;font-weight:700;color:var(--text);line-height:1;font-variant-numeric:tabular-nums}
+.sr-sum .v i{font-style:normal;font-size:14px;font-weight:600;color:var(--text-3)}
+.sr-sum .s{font-size:11px;color:var(--text-2)}
+.sr-sum.warn{border-color:color-mix(in srgb,var(--warn) 45%,var(--line));background:var(--warn-bg)}
+.sr-sum.warn .v{color:var(--warn)}
+/* Controls: search + the All/On/Off filter, always visible. */
+.sr-controls{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:16px 0 6px}
 .sr-search{flex:1;min-width:200px;max-width:340px;padding:8px 12px;border:1px solid var(--line);
   border-radius:10px;background:var(--bg-sub);color:var(--text);font-size:13px}
 .sr-filter{display:inline-flex;gap:2px;border:1px solid var(--line);border-radius:10px;padding:2px;background:var(--bg-sub)}
 .sr-filter button{border:0;background:none;color:var(--text-2);font-size:12px;font-weight:600;padding:5px 12px;border-radius:8px;cursor:pointer}
 .sr-filter button[aria-selected=true]{background:var(--bg);color:var(--text)}
-.sr-group{margin-top:18px}
+.sr-group{margin-top:20px}
 .sr-group h2{font-size:13px;font-weight:700;letter-spacing:.02em;text-transform:uppercase;color:var(--text-2);margin:0 0 10px}
 .srs{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px}
-.srcard{border:1px solid var(--line);border-radius:14px;background:var(--bg-sub);padding:16px 16px 14px;display:flex;flex-direction:column;gap:10px}
+.srcard{border:1px solid var(--line);border-radius:14px;background:var(--bg-sub);padding:14px 15px;display:flex;flex-direction:column;gap:10px}
 .srcard[data-state=error]{border-color:color-mix(in srgb,var(--down) 55%,var(--line))}
 .srcard[data-state=needs_contact],.srcard[data-state=limited]{border-color:color-mix(in srgb,var(--warn) 45%,var(--line))}
-.srcard-h{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
-.sr-title h3{margin:0 0 3px;font-size:15px}
-.sr-gives{margin:0;font-size:12.5px;color:var(--text-2);line-height:1.45}
-.sr-badge{flex:none;padding:3px 10px;border-radius:999px;font-size:11px;font-weight:700;white-space:nowrap;
-  border:1px solid currentColor;background:color-mix(in srgb,currentColor 12%,transparent)}
-.tone-up{color:var(--up)}.tone-down{color:var(--down)}.tone-warn{color:var(--warn)}.tone-mut{color:var(--text-2)}
-.sr-note.tone-up,.sr-note.tone-mut{color:var(--text-2)}
-.sr-meta{display:grid;grid-template-columns:1fr 1fr;gap:6px 14px;margin:0}
-.sr-meta div{display:flex;flex-direction:column;gap:1px;min-width:0}
-.sr-meta dt{font-size:10.5px;text-transform:uppercase;letter-spacing:.03em;color:var(--text-3);font-weight:700}
-.sr-meta dd{margin:0;font-size:12.5px;color:var(--text);overflow-wrap:anywhere}
-.sr-terms{margin:0;font-size:11.5px;color:var(--text-3);line-height:1.5}
-.sr-limits{color:var(--text-2)}
+/* Header: kind icon, group chip + name, and the switch in the same top-right slot on every card. */
+.sr-top{display:flex;align-items:flex-start;gap:11px}
+.sr-ic{flex:none;width:34px;height:34px;border-radius:9px;display:inline-flex;align-items:center;justify-content:center}
+.sr-ic svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.sr-ic.tone-up{background:color-mix(in srgb,var(--up) 16%,transparent);color:var(--up)}
+.sr-ic.tone-accent{background:color-mix(in srgb,var(--accent) 16%,transparent);color:var(--accent)}
+.sr-ic.tone-claude{background:color-mix(in srgb,var(--claude) 18%,transparent);color:var(--claude)}
+.sr-ic.tone-warn{background:color-mix(in srgb,var(--warn) 18%,transparent);color:var(--warn)}
+.sr-ic.tone-mut{background:var(--surface-3);color:var(--text-3)}
+.sr-id{flex:1;min-width:0}
+.sr-id h3{margin:0;font-size:15px}
+.sr-top-r{flex:none;margin-left:auto}
+.sr-glabel{display:inline-block;font-size:10px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;
+  color:var(--text-3);margin-bottom:3px}
+/* Status: a coloured dot and one word, with the single next step beside it. */
+.sr-statline{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.sr-stat{flex:none;display:inline-flex;align-items:center;gap:6px;font-size:11.5px;font-weight:700;
+  padding:3px 9px;border-radius:999px;background:color-mix(in srgb,currentColor 12%,transparent)}
+.sr-stat i{width:7px;height:7px;border-radius:50%;background:currentColor}
+.sr-next{font-size:11.5px;color:var(--text-2);line-height:1.4}
+.sr-gives{margin:0;font-size:12.5px;color:var(--text-2);line-height:1.45;
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+/* Facts as small labelled chips. */
+.sr-chips{display:flex;flex-wrap:wrap;gap:6px}
+.sr-chip{font-size:11px;color:var(--text);border:1px solid var(--line);border-radius:7px;padding:2px 8px;background:var(--bg);overflow-wrap:anywhere}
+.sr-chip b{font-weight:700;color:var(--text-3);margin-right:5px;font-size:10px;text-transform:uppercase;letter-spacing:.02em}
 .sr-contact{display:flex;flex-direction:column;gap:4px;padding:10px;border:1px dashed var(--line);border-radius:10px;background:var(--bg)}
 .sr-contact label{font-size:11px;font-weight:700;color:var(--text-2)}
 .sr-contact input{padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg-sub);color:var(--text);font-size:13px}
 .sr-why{font-size:11px;color:var(--text-3);line-height:1.45}
-.sr-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:2px}
-.sr-builtin{font-size:12px;color:var(--text-2);font-weight:600}
+/* Foot pinned to the bottom so cards in a row line up; actions then Details. */
+.sr-foot{margin-top:auto;display:flex;flex-direction:column;gap:9px}
+.sr-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.sr-builtin{font-size:11.5px;color:var(--text-2);font-weight:600;border:1px solid var(--line);border-radius:999px;padding:3px 10px;white-space:nowrap}
 .sr-switch{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line);background:var(--bg);
   border-radius:999px;padding:4px 12px 4px 5px;cursor:pointer;font-size:12.5px;font-weight:600;color:var(--text-2)}
 .sr-switch[aria-checked=true]{color:var(--up);border-color:color-mix(in srgb,var(--up) 50%,var(--line))}
 .sr-knob{width:16px;height:16px;border-radius:50%;background:var(--text-3);transition:background .15s}
 .sr-switch[aria-checked=true] .sr-knob{background:var(--up)}
-.sr-note{margin:0;font-size:12px;line-height:1.5}
 a.dbtn.ghost{text-decoration:none}
-.sr-glabel{display:inline-block;font-size:10px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;
-  color:var(--text-3);border:1px solid var(--line);border-radius:6px;padding:1px 7px;margin-bottom:6px}
-/* Prices: one compact row each, logo + name + what it covers + who uses it + "Built in". */
-.sr-prices{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:1px;
-  border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--bg-sub)}
-.sr-prow{display:flex;align-items:center;gap:12px;padding:9px 14px;background:var(--bg-sub)}
-.sr-prow + .sr-prow{border-top:1px solid var(--line)}
-.sr-plogo{width:22px;height:22px;border-radius:6px;object-fit:contain;flex:none;background:var(--bg)}
+.sr-details{border-top:1px solid var(--line);padding-top:8px}
+.sr-details summary{list-style:none;cursor:pointer;font-size:11.5px;font-weight:700;color:var(--text-2);display:inline-flex;align-items:center;gap:5px}
+.sr-details summary::-webkit-details-marker{display:none}
+.sr-details summary::before{content:"";width:6px;height:6px;border-right:1.6px solid currentColor;border-bottom:1.6px solid currentColor;transform:rotate(-45deg);transition:transform .15s}
+.sr-details[open] summary::before{transform:rotate(45deg)}
+.sr-details summary:hover{color:var(--text)}
+.sr-dl{margin:9px 0 2px;display:flex;flex-direction:column;gap:8px}
+.sr-dl div{display:flex;flex-direction:column;gap:2px}
+.sr-dl dt{font-size:10px;text-transform:uppercase;letter-spacing:.03em;color:var(--text-3);font-weight:700}
+.sr-dl dd{margin:0;font-size:12px;color:var(--text-2);line-height:1.5;overflow-wrap:anywhere}
+/* Prices: a compact grid, each with logo, name, market chips and who uses it. */
+.sr-pgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(224px,1fr));gap:10px}
+.sr-pcard{border:1px solid var(--line);border-radius:12px;background:var(--bg-sub);padding:12px 13px;display:flex;flex-direction:column;gap:8px}
+.sr-phead{display:flex;align-items:center;gap:9px}
+.sr-plogo{width:24px;height:24px;border-radius:6px;object-fit:contain;flex:none;background:var(--bg)}
 .sr-plogo-txt{display:inline-flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;
   color:var(--text-2);border:1px solid var(--line)}
-.sr-pmain{display:flex;flex-direction:column;gap:1px;min-width:0;flex:1}
-.sr-pname{font-size:13px;font-weight:600;color:var(--text)}
-.sr-pcover{font-size:11.5px;color:var(--text-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.sr-puse{font-size:11.5px;color:var(--text-2);max-width:34%;text-align:right;overflow-wrap:anywhere}
-.sr-prow .sr-builtin{flex:none}
-@media (max-width:620px){.sr-puse{display:none}}
-@media (max-width:520px){.sr-meta{grid-template-columns:1fr}}
+.sr-pname{font-size:13.5px;font-weight:600;color:var(--text);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sr-phead .sr-builtin{flex:none;font-size:10px;padding:2px 8px}
+.sr-mchips{display:flex;flex-wrap:wrap;gap:5px}
+.sr-mchip{font-size:10.5px;font-weight:600;color:var(--text-2);border:1px solid var(--line);border-radius:6px;padding:1px 7px;background:var(--bg)}
+.sr-pcover{margin:0;font-size:11.5px;color:var(--text-3);line-height:1.4}
+.sr-puse{margin:0;font-size:11px;color:var(--text-2);overflow-wrap:anywhere}
+.sr-puse b{font-size:10px;text-transform:uppercase;letter-spacing:.02em;color:var(--text-3);margin-right:5px}
+@media (max-width:520px){.sr-summary{grid-template-columns:repeat(2,1fr)}}
 </style>
 </head>
 <body data-pane="list">
