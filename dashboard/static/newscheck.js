@@ -19,7 +19,7 @@ import {alertOnce} from "./alerts.js";
 
 /* busy: the market whose answer is in flight; err: the last refusal, shown by its market; held: the
    "what it would have done since" rows, fetched only on demand; heldBusy: the one being fetched. */
-export const NEWS = {busy: "", err: null, held: {}, heldBusy: ""};
+export const NEWS = {busy: "", err: null, held: {}, heldBusy: "", filings: {}, filBusy: ""};
 const nkey = (strategy, symbol, step) => `${strategy}|${symbol}|${step}`;
 
 /* The states that ask for something, most urgent first. A clear or go check asks for nothing. */
@@ -153,12 +153,34 @@ export function newsRowCard(r){
     ? `<ul class="nc-srcs">${check.sources.map(sourceHTML).join("")}</ul>` : "";
   const who = check && check.decision ? whoLine(check) : "";
   const held = (state === "wait" || state === "rejected") ? heldToggle(strategy, symbol, step, key) : "";
+  const filings = filToggle(symbol, key);
   const err = NEWS.err && NEWS.err.key === key ? `<div class="nc-err" role="alert">${esc(NEWS.err.msg)}</div>` : "";
   return `<div class="nc-row" data-newsrow="${esc(key)}">
     <div class="nc-rh"><span class="nc-mkt">${esc(symbol)}</span><span class="nc-step">${esc(stepWord(step))}</span>${statePill(state)}</div>
     <p class="nc-says">${esc(saysPlain(r))}</p>
     ${reason}${srcs}${who}${ask}${liveNote}
-    ${acts ? `<div class="nc-acts${state === "needed" ? " nc-acts-own" : ""}">${acts}</div>` : ""}${held}${err}</div>`;
+    ${acts ? `<div class="nc-acts${state === "needed" ? " nc-acts-own" : ""}">${acts}</div>` : ""}${held}${filings}${err}</div>`;
+}
+
+/* Recent SEC filings for this market, from SEC EDGAR, loaded only on this click (never on a poll).
+   Filings are data: every field is escaped and only an http(s) link is kept. Shown as a quiet
+   disclosure, so the agent and the user can see the scheduled or material events behind a check. */
+function filToggle(symbol, key){
+  const row = NEWS.filings[key];
+  if (NEWS.filBusy === key) return `<div class="nc-held dnote">Reading SEC EDGAR…</div>`;
+  if (!row) return `<button class="nc-held-b" type="button" data-newsfilings="${esc(symbol)}" data-fkey="${esc(key)}">Recent SEC filings</button>`;
+  if (row.error) return `<div class="nc-held nc-err">Could not read SEC EDGAR: ${esc(row.error)}</div>`;
+  if (row.on === false || row.ready === false || row.matched === false || !(row.filings || []).length)
+    return `<div class="nc-held dnote">${esc(row.says || "No filings to show.")}</div>`;
+  const items = row.filings.slice(0, 6).map(f => {
+    const url = webURL(f.url), title = esc(f.form) + " · " + esc(f.meaning || "");
+    const when = [esc(f.filed || ""), f.accepted_utc ? esc(f.accepted_utc) + " UTC" : ""].filter(Boolean).join(" · ");
+    const head = url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${title}</a>` : `<span class="nc-noln">${title}</span>`;
+    return `<li class="nc-src">${head}<span class="nc-srcm">${when}</span></li>`;
+  }).join("");
+  return `<div class="nc-filings"><p class="nc-fil-h">Recent SEC filings${row.company ? " · " + esc(row.company) : ""}
+      <span class="dnote">your agent decides; nothing is blocked by a filing</span></p>
+    <ul class="nc-srcs">${items}</ul></div>`;
 }
 
 function heldToggle(strategy, symbol, step, key){
@@ -274,6 +296,14 @@ export async function newsHeld(strategy, symbol, step){
   NEWS.heldBusy = ""; paint();
 }
 
+export async function newsFilings(symbol, key){
+  NEWS.filBusy = key; paint();
+  try {
+    NEWS.filings[key] = await getJSON(`/api/filings?symbol=${encodeURIComponent(symbol)}&days=14`);
+  } catch (e){ NEWS.filings[key] = {error: e.message}; }
+  NEWS.filBusy = ""; paint();
+}
+
 /* A click to run on paper or to switch trading on was held by the news check. Take the user to the
    strategy's own News check card (the full content) rather than showing a raw error. */
 export function goToNewsHold(err){
@@ -296,4 +326,6 @@ document.addEventListener("click", e => {
     newsAnswer(strategy, symbol, step, answer, a.dataset.newsid || null, a.dataset.newsstart === "1"); return; }
   const h = e.target.closest("[data-newsheld]");
   if (h){ const [strategy, symbol, step] = h.dataset.newsheld.split("|"); newsHeld(strategy, symbol, step); }
+  const f = e.target.closest("[data-newsfilings]");
+  if (f){ newsFilings(f.dataset.newsfilings, f.dataset.fkey); }
 });
