@@ -114,3 +114,13 @@ def test_news_card_filing_time_reads_once_in_plain_words():
     # the raw "2026-12-22 · 2026-12-22T21:05:00.000Z UTC" now reads once, plainly
     assert out[0] == "22 Dec 2026, 21:05 UTC"
     assert out[1] == "22 Dec 2026"                      # no acceptance time: just the day
+
+
+def test_every_tone_a_market_chip_can_have_has_a_colour():
+    """The chip's class says its asset class; without a rule for it the chip is just grey."""
+    import re
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1] / "dashboard"
+    js, css = (root / "static" / "data.js").read_text(), (root / "dashboard.html").read_text()
+    tones = set(re.findall(r':\s*"(up|accent|claude|warn)"', js[js.index("const DS_ASSET = "):js.index("function dsAssetTone")]))
+    assert tones and all(f".sr-mchip.tone-{t}{{" in css for t in tones)
