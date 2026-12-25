@@ -30,7 +30,9 @@ def test_sec_edgar_needs_a_contact():
     assert sources.status("sec-edgar")["state"] == "needs_contact"
     sources.change("sec-edgar", contact="you@example.com")
     s = sources.status("sec-edgar")
-    assert s["state"] == "ready" and s["contact"] == "you@example.com"
+    assert s["state"] == "ready" and s["has_contact"] is True
+    # the page only learns a masked form of the contact, never the full email
+    assert s["contact_masked"] == "y***@example.com" and "contact" not in s
 
 
 def test_treasury_ready_when_on():
@@ -53,6 +55,30 @@ def test_settings_file_is_owner_only():
     p = state.home() / sources.SETTINGS_FILE
     assert p.exists()
     assert stat.S_IMODE(p.stat().st_mode) == 0o600
+    # written through a temp file, which must not be left behind world-readable
+    assert not (state.home() / (sources.SETTINGS_FILE + ".tmp")).exists()
+
+
+def test_two_changes_do_not_lose_each_other():
+    # read-modify-write under the shared lock: a later change keeps the earlier one's field
+    sources.change("sec-edgar", on=True)
+    sources.change("sec-edgar", contact="you@example.com")
+    s = sources.status("sec-edgar")
+    assert s["on"] is True and s["has_contact"] is True
+
+
+def test_contact_must_look_like_an_email_or_https():
+    for bad in ["not an email", "a@b", "ftp://x.y", "two lines\nhere", "spaced out"]:
+        with pytest.raises(ValueError):
+            sources.change("sec-edgar", on=True, contact=bad)
+    # an https contact is accepted
+    sources.change("sec-edgar", on=True, contact="https://desk.example.com/contact")
+    assert sources.status("sec-edgar")["contact_masked"] == "https://desk.example.com/…"
+
+
+def test_on_must_be_a_real_boolean():
+    with pytest.raises(ValueError, match="true or false"):
+        sources.change("sec-edgar", on="false")
 
 
 def test_change_is_journalled():
@@ -96,8 +122,16 @@ def test_off_source_makes_no_request(monkeypatch):
 # ------------------------------------------------------------------ the HTTP endpoints
 
 def test_api_sources_list(api):
-    code, body = api("/api/sources")
+    code, body = api("/api/sources", {})
     assert code == 200 and "sources" in body and body["groups"][0] == "prices"
+
+
+def test_api_sources_and_filings_are_not_plain_gets(api):
+    # a GET (no token exposure needed) must not reach these: another web page could otherwise
+    # read settings or trigger an outside request in the user's name. They are POST-only now.
+    assert api("/api/sources")[0] == 404
+    assert api("/api/filings?symbol=AAPL")[0] == 404
+    assert api("/api/rates")[0] == 404
 
 
 def test_api_sources_toggle_and_contact(api):
@@ -105,6 +139,12 @@ def test_api_sources_toggle_and_contact(api):
     assert code == 200 and body["status"]["state"] == "needs_contact"
     code, body = api("/api/sources", {"id": "sec-edgar", "contact": "you@example.com", "on": True})
     assert code == 200 and body["status"]["state"] == "ready"
+    assert body["status"]["contact_masked"] == "y***@example.com"
+
+
+def test_api_sources_rejects_non_boolean_on(api):
+    code, body = api("/api/sources", {"id": "sec-edgar", "on": "false"})
+    assert code == 400 and "true or false" in body["error"]
 
 
 def test_api_sources_test(api, monkeypatch):
@@ -118,5 +158,5 @@ def test_api_filings_off_makes_no_request(api, monkeypatch):
     def boom(*a, **k):
         raise AssertionError("off source must not fetch")
     monkeypatch.setattr(polite, "get", boom)
-    code, body = api("/api/filings?symbol=AAPL")
+    code, body = api("/api/filings", {"symbol": "AAPL"})
     assert code == 200 and body["on"] is False

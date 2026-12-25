@@ -581,7 +581,7 @@ def cmd_filings(args) -> None:
     contact = sources.contact_of(sec_edgar.SOURCE)
     if not contact:
         raise SystemExit("SEC EDGAR needs a contact: opentradingagents sources --on sec-edgar --contact you@example.com")
-    _print(sec_edgar.recent_filings(args.symbol, contact, args.days))
+    _print(sec_edgar.recent_filings(args.symbol, contact, args.days, cli=True))
 
 
 def cmd_rates(args) -> None:

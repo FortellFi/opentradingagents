@@ -24,6 +24,7 @@ request only from a command the user or their agent ran, never from a page poll 
 loop, and a source that fails can never stop or delay trading or an exit.
 """
 import os
+import re
 import time
 from typing import Any, Callable, Dict, List, Optional
 
@@ -32,6 +33,8 @@ from .providers import polite, sec_edgar, treasury
 
 SETTINGS_FILE = "sources.json"
 MAX_CONTACT = 200
+#: A contact that looks like an email address: one ``@``, a dot in the domain, no spaces.
+_EMAIL_RE = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 
 #: The groups, in the order the page shows them.
 GROUPS = ("prices", "market_data", "economy", "filings", "news")
@@ -68,11 +71,11 @@ _OUTSIDE: List[Dict[str, Any]] = [
         "needs": "nothing",
         "official_url": "https://home.treasury.gov/resource-center/data-chart-center/"
                         "interest-rates",
-        "terms_note": "Public US government data, free to use. Rates for a past day are used "
-                      "only from the day after they were set.",
+        "terms_note": "Public US government data. No key. Rates for a past day are used only "
+                      "from the day after they were set.",
         "limits": "One small request per year of data, paced to at most two a second.",
         "covers": "1990 to today",
-        "used_by": "strategy inputs (when a strategy asks for a rate)",
+        "used_by": "No strategy yet (it plugs into strategy inputs when one asks for a rate)",
     },
 ]
 
@@ -80,6 +83,47 @@ _TESTS: Dict[str, Callable[[Dict], Dict]] = {
     sec_edgar.SOURCE: lambda cfg: sec_edgar.test(cfg.get("contact") or ""),
     treasury.SOURCE: lambda cfg: treasury.test(),
 }
+
+
+# ------------------------------------------------------------------ the contact (the user's email)
+
+def valid_contact(contact: str) -> str:
+    """The cleaned contact, or raise :class:`ValueError` with a plain reason. A contact is the
+    user's own email address or an https link the source can reach. It must be printable ASCII on
+    one line, so it can go safely in a ``User-Agent`` header, and it must look like an email or an
+    https address. It is never logged, journalled or shown back in full (see :func:`mask_contact`)."""
+    c = " ".join(str(contact or "").split())      # collapse whitespace, drop any line breaks
+    if not c:
+        raise ValueError("enter a contact (your email), or switch the source off")
+    if len(c) > MAX_CONTACT:
+        raise ValueError(f"a contact must be at most {MAX_CONTACT} characters")
+    if not all(32 <= ord(ch) < 127 for ch in c):
+        raise ValueError("a contact must be printable ASCII with no line breaks")
+    if c.lower().startswith("https://") and "." in c[8:]:
+        return c
+    if _EMAIL_RE.fullmatch(c):
+        return c
+    raise ValueError("a contact must be an email address (you@example.com) or an https link")
+
+
+def mask_contact(contact: str) -> str:
+    """A contact reduced to what the page may show: ``y***@example.com`` for an email, or
+    ``https://host/…`` for a link. Empty stays empty. The full value never leaves the machine
+    except in the request's own ``User-Agent`` to the source itself."""
+    c = str(contact or "").strip()
+    if not c:
+        return ""
+    if "@" in c and "://" not in c:
+        local, _, domain = c.partition("@")
+        return f"{(local[:1] or '*')}***@{domain}"
+    import urllib.parse
+    try:
+        u = urllib.parse.urlsplit(c)
+        if u.scheme and u.netloc:
+            return f"{u.scheme}://{u.netloc}/…"
+    except ValueError:
+        pass
+    return "***"
 
 
 # ------------------------------------------------------------------ settings (owner-only)
@@ -97,15 +141,24 @@ def _load() -> Dict[str, Dict]:
 
 
 def _save(data: Dict[str, Dict]) -> None:
-    """Write ``sources.json`` owner-only (0600), like the private-file secrets backend."""
+    """Write ``sources.json`` atomically and owner-only (0600 from the first byte): the blob goes
+    to a temp file created 0600, then replaces the real file in one step, so a reader never sees a
+    half-written file and the contact is never briefly world-readable."""
     import json
-    p = state.home() / SETTINGS_FILE
+    home = state.home()
+    p = home / SETTINGS_FILE
+    tmp = home / (SETTINGS_FILE + ".tmp")
     blob = json.dumps(data, indent=2, sort_keys=True)
-    fd = os.open(str(p), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as f:
         f.write(blob)
     try:
-        os.chmod(p, 0o600)      # a pre-existing file keeps its mode through O_CREAT; force it
+        os.chmod(tmp, 0o600)        # a pre-existing temp keeps its old mode through O_CREAT
+    except OSError:
+        pass
+    os.replace(str(tmp), str(p))
+    try:
+        os.chmod(p, 0o600)
     except OSError:
         pass
 
@@ -125,15 +178,20 @@ def is_on(source_id: str) -> bool:
 
 
 def contact_of(source_id: str) -> str:
+    """The full contact, for the request's ``User-Agent`` only. Never put this in a response, a
+    log, the journal or an error text; show :func:`mask_contact` of it instead."""
     return str((_load().get(source_id) or {}).get("contact") or "")
 
 
 def _update(source_id: str, **fields) -> Dict:
-    data = _load()
-    cur = dict(data.get(source_id) or {})
-    cur.update(fields)
-    data[source_id] = cur
-    _save(data)
+    """Read, change and write ``sources.json`` under the shared lock, so the CLI and the dashboard
+    cannot lose each other's change between the read and the write."""
+    with state.lock():
+        data = _load()
+        cur = dict(data.get(source_id) or {})
+        cur.update(fields)
+        data[source_id] = cur
+        _save(data)
     return cur
 
 
@@ -148,12 +206,13 @@ def change(source_id: str, *, on: Optional[bool] = None, contact: Optional[str] 
         raise ValueError(f"unknown data source {source_id!r}; see `opentradingagents sources`")
     fields: Dict[str, Any] = {}
     if contact is not None:
-        contact = " ".join(str(contact).split())[:MAX_CONTACT]
         if e["needs"] != "contact":
             raise ValueError(f"{e['name']} does not take a contact")
-        fields["contact"] = contact
+        fields["contact"] = valid_contact(contact)
     if on is not None:
-        fields["on"] = bool(on)
+        if not isinstance(on, bool):
+            raise ValueError("on must be true or false")
+        fields["on"] = on
     if not fields:
         raise ValueError("nothing to change: pass on/off or a contact")
     _update(source_id, **fields)
@@ -282,7 +341,8 @@ def status(source_id: str, strategies: Optional[Dict[str, List[str]]] = None) ->
         "built_in": bool(e.get("built_in")), "can_toggle": not e.get("built_in"),
         "official_url": e.get("official_url"), "terms_note": e.get("terms_note"),
         "limits": e.get("limits"), "covers": e.get("covers"), "used_by": e.get("used_by"),
-        "on": bool(cfg["on"]), "contact": cfg.get("contact") or "",
+        "on": bool(cfg["on"]), "has_contact": bool(cfg.get("contact")),
+        "contact_masked": mask_contact(cfg.get("contact")),
         "contact_why": e.get("contact_why"),
         "last_update": cfg.get("last_ok"),
         "strategies": strategies.get(source_id, []),
