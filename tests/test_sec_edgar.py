@@ -50,17 +50,28 @@ def fake_net(monkeypatch):
 def test_symbol_mapping(fake_net):
     assert sec_edgar.cik_for("AAPL", "c@x") == "0000320193"
     assert sec_edgar.cik_for("xyz:MSFT", "c@x") == "0000789019"   # venue prefix stripped
-    assert sec_edgar.cik_for("NOPE", "c@x") is None               # not a ticker
-    assert sec_edgar.cik_for("BTCUSDT", "c@x") is None            # not a ticker
+    assert sec_edgar.cik_for("NOPE", "c@x") is None               # looks like a ticker, not listed
+    assert sec_edgar.cik_for("BTCUSDT", "c@x") is None            # a crypto pair, never looked up
+    assert sec_edgar.cik_for("AAPLUSD", "c@x") == "0000320193"    # perp-style suffix stripped
 
 
-def test_crypto_denylist_makes_no_request(monkeypatch):
+def test_non_equity_markets_make_no_request(monkeypatch):
+    # a crypto pair or bare major, a commodity, an FX pair, an index or an ETF: no network at all,
+    # and a plain "no filings for this market" line. This replaces the old hand-made denylist.
     def boom(*a, **k):
         raise AssertionError("no request for a non-equity symbol")
     monkeypatch.setattr(polite, "get", boom)
-    for sym in ("BTC", "ETH", "SOL", "XAU"):
+    for sym in ("BTCUSDT", "BTC", "NEAR", "NATGAS", "COPPER", "EURUSD", "^GSPC", "GC=F", "SPY", "XLK"):
         res = sec_edgar.recent_filings(sym, "c@x")
         assert res["matched"] is False and "no filings" in res["says"].lower()
+
+
+def test_unknown_symbol_only_looked_up_on_the_cli(fake_net):
+    # a symbol the repo cannot place (too long to be a ticker) is not looked up from the page,
+    # but an exact ticker the user typed on the command line is honoured.
+    assert sec_edgar.cik_for("ZZZZZZ", "c@x") is None             # page path: no lookup
+    assert sec_edgar.cik_for("ZZZZZZ", "c@x", cli=True) is None   # looked up, simply not listed
+    assert any(sec_edgar.TICKER_HOST in u for u in fake_net)      # the CLI path did reach out
 
 
 def test_recent_filings_classified(fake_net):
@@ -100,6 +111,18 @@ def test_malformed_json_is_a_plain_error(monkeypatch):
         sec_edgar.recent_filings("AAPL", "c@x")
 
 
+def test_non_finite_cik_is_skipped(monkeypatch):
+    # json accepts NaN/Infinity; a row with one must be skipped, never crash the ticker build
+    from dashboard import state
+    bad = b'{"0":{"cik_str":NaN,"ticker":"BAD"},"1":{"cik_str":Infinity,"ticker":"OOPS"},' \
+          b'"2":{"cik_str":320193,"ticker":"AAPL"}}'
+    monkeypatch.setattr(polite, "get", lambda *a, **k: bad)
+    monkeypatch.setattr(state, "read_json", lambda n, d: d)
+    monkeypatch.setattr(state, "write_json", lambda n, d: None)
+    tk = sec_edgar._tickers("c@x", force=True)
+    assert tk == {"AAPL": 320193}
+
+
 def test_item_meanings():
     assert sec_edgar._meaning("8-K", "5.02") == "a material event: a leadership change (directors or officers)"
     assert sec_edgar._meaning("8-K", "1.03") == "a material event: bankruptcy or receivership"
@@ -111,3 +134,13 @@ def test_item_meanings():
 def test_filing_url_folder_when_no_primary():
     u = sec_edgar._filing_url("0000320193", "0000320193-26-000111", "")
     assert u == "https://www.sec.gov/Archives/edgar/data/320193/000032019326000111/"
+
+
+def test_filing_url_rejects_unsafe_primary():
+    # a plain name or one sub-folder is kept; "..", a deep path or non-ASCII drops to the folder
+    base = "https://www.sec.gov/Archives/edgar/data/320193/000032019326000111"
+    assert sec_edgar._filing_url("0000320193", "0000320193-26-000111", "aapl-8k.htm") == base + "/aapl-8k.htm"
+    assert sec_edgar._filing_url("0000320193", "0000320193-26-000111", "xslF345X06/form4.xml") == base + "/xslF345X06/form4.xml"
+    for bad in ("../../etc/passwd", "a/b/c.htm", "a/../b.htm", "aapl\u00e9.htm", "a b.htm"):
+        assert sec_edgar._filing_url("0000320193", "0000320193-26-000111", bad) == base + "/"
+    assert sec_edgar._safe_primary("..") is None and sec_edgar._safe_primary("ok.htm") == "ok.htm"

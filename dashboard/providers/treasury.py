@@ -16,17 +16,25 @@ business day after ``D``. ``06:00`` UTC is after midnight in New York on every d
 day, local midnight, with a safe margin" without depending on a time-zone database. Weekends and
 US federal holidays are skipped when finding the next business day.
 
-**Safe parsing.** The feed is XML from a server; it is parsed with no document type and no
-external entities (a ``<!DOCTYPE`` or ``<!ENTITY`` is rejected outright), and a missing tenor or a
-holiday with no row is simply absent rather than an error.
+**Safe parsing.** The feed is XML from a server, so it is parsed with entity and document-type
+declarations refused at the parser itself: the expat parser that backs :mod:`xml.etree` is given
+handlers that raise the moment a ``<!DOCTYPE`` or an ``<!ENTITY`` is seen, in whatever encoding
+the parser detects. Refusing at the parser (not by scanning the raw bytes) is the point: a
+scan of the bytes would miss a UTF-16 payload, and the standard parser *does* expand an internal
+entity once one is declared, so the only sound defence is to reject the declaration before it can
+be used. A missing tenor or a holiday with no row is simply absent rather than an error.
 
-Past years rarely change, so once a year that is fully in the past is stored it is read from disk
-and not fetched again. The current year is refetched when the stored copy is older than
-:data:`FRESH_SECONDS`.
+Past years rarely change once the year is over, so a stored year is read from disk without a
+refetch only once it is **final**: it was fetched after that year had ended, plus a margin (the
+10th of January after it). A year stored mid-way through is not final and is refetched, so the
+last days of a year are never missing forever. The current year is refetched when the stored copy
+is older than :data:`FRESH_SECONDS`.
 """
+import bisect
 import datetime as _dt
 import json
 import xml.etree.ElementTree as ET
+from xml.parsers import expat as _expat
 from typing import Dict, List, Optional, Tuple
 
 from .. import reqbudget, state
@@ -64,20 +72,52 @@ _bucket = reqbudget.TokenBucket(RATE_PER_SEC, RATE_BURST)
 
 # ------------------------------------------------------------------ safe XML
 
+#: A private separator between a namespace URI and a local name, so the handlers can rebuild the
+#: ``{uri}local`` tags the rest of this module matches on. Any byte not legal in XML names works.
+_NS_SEP = "\x01"
+
+
+def _safe_fromstring(body: bytes) -> ET.Element:
+    """Parse XML with a bare :mod:`xml.parsers.expat` parser whose handlers refuse the first
+    ``<!DOCTYPE`` or ``<!ENTITY`` they meet, feeding the elements to a :class:`ElementTree.TreeBuilder`.
+
+    expat works on the decoded text in the encoding it detects (UTF-8, UTF-16, a declared
+    encoding), so this catches a payload a raw-byte scan would miss, and both handlers fire at the
+    declaration, before any internal entity could ever be expanded. No external-entity handler is
+    installed, so expat never fetches a SYSTEM entity. Namespaced names are rebuilt into the
+    ``{uri}local`` form the rest of this module looks for."""
+    tb = ET.TreeBuilder()
+    parser = _expat.ParserCreate(None, _NS_SEP)
+
+    def _reject_doctype(*_a, **_k):
+        raise polite.SourceError("the Treasury feed carried a document type declaration; refused")
+
+    def _reject_entity(*_a, **_k):
+        raise polite.SourceError("the Treasury feed declared an XML entity; refused")
+
+    def _clark(name: str) -> str:
+        if _NS_SEP in name:
+            uri, local = name.split(_NS_SEP, 1)
+            return "{%s}%s" % (uri, local)
+        return name
+
+    parser.StartDoctypeDeclHandler = _reject_doctype
+    parser.EntityDeclHandler = _reject_entity
+    parser.StartElementHandler = lambda name, attrs: tb.start(_clark(name), {})
+    parser.EndElementHandler = lambda name: tb.end(_clark(name))
+    parser.CharacterDataHandler = tb.data
+    parser.buffer_text = True
+    try:
+        parser.Parse(body, True)
+    except _expat.ExpatError as e:
+        raise polite.SourceError(f"the Treasury feed was not valid XML: {e}") from None
+    return tb.close()
+
+
 def _rows_from_xml(body: bytes) -> List[Dict]:
     """Parse the feed into ``[{date, tenors{...}}]``. Rejects any document type or entity
     declaration; a malformed body or a row with no date is skipped, not raised."""
-    # Reject any document type or entity declaration anywhere in the body before parsing. That is
-    # what an XXE or a billion-laughs payload needs, and the standard library parser neither
-    # fetches external entities nor expands custom ones, so with no DOCTYPE there is nothing to
-    # exploit. Failing closed on a stray match is safe: this feed never carries a DOCTYPE.
-    lowered = body.lower()
-    if b"<!doctype" in lowered or b"<!entity" in lowered:
-        raise polite.SourceError("the Treasury feed carried a document type declaration; refused")
-    try:
-        root = ET.fromstring(body)
-    except ET.ParseError as e:
-        raise polite.SourceError(f"the Treasury feed was not valid XML: {e}") from None
+    root = _safe_fromstring(body)
     out: List[Dict] = []
     for props in root.iter(_NS_M + "properties"):
         date_el = props.find(_DATE_FIELD)
@@ -110,21 +150,31 @@ def _current_year() -> int:
     return _dt.datetime.now(_dt.timezone.utc).year
 
 
+def _is_final(year: int, fetched_at: float) -> bool:
+    """Whether a stored year is complete and will not change: it was fetched after that year had
+    ended plus a margin (the 10th of January after it). A year stored while it was still running
+    is not final, so its last days are not taken as the whole year."""
+    cutoff = _dt.datetime(year + 1, 1, 10, tzinfo=_dt.timezone.utc).timestamp()
+    return float(fetched_at or 0) >= cutoff
+
+
 def fetch_year(year: int, force: bool = False) -> List[Dict]:
     """The daily rows for one calendar year, from disk when possible.
 
-    A year fully in the past is stored once and never refetched; the current year is refetched
-    when the stored copy is older than :data:`FRESH_SECONDS` (or ``force``)."""
+    A past year is read from disk without a refetch only once it is *final* (see :func:`_is_final`):
+    stored after the year ended plus a margin. A year stored mid-way is refetched, so the last
+    days of a year are never missing forever. The current year is refetched when the stored copy
+    is older than :data:`FRESH_SECONDS` (or ``force``)."""
     year = int(year)
     if year < EARLIEST_YEAR or year > _current_year():
         raise polite.SourceError(f"the Treasury series runs from {EARLIEST_YEAR} to this year")
     cached = state.read_json(_cache_file(year), None)
-    is_past = year < _current_year()
     if cached and not force:
-        if is_past:
-            return cached["rows"]
         import time
-        if time.time() - cached.get("fetched_at", 0) < FRESH_SECONDS:
+        fetched_at = cached.get("fetched_at", 0)
+        if year < _current_year() and _is_final(year, fetched_at):
+            return cached["rows"]
+        if time.time() - fetched_at < FRESH_SECONDS:
             return cached["rows"]
     body = polite.get(_BASE + str(year), source=SOURCE, allow_hosts=[HOST],
                       headers={"User-Agent": USER_AGENT, "Accept": "application/xml"},
@@ -195,25 +245,54 @@ def latest_known(as_of_epoch: float, tenor: str, rows: Optional[List[Dict]] = No
     return best
 
 
+def _tenor_index(rows: List[Dict], name: str, known_of) -> List[Tuple[int, str, float]]:
+    """``(known_epoch, date, value)`` for every row that has ``tenor``, oldest-known first. The
+    known-from epoch of each date comes from ``known_of`` so it is worked out once per date."""
+    seq = [(known_of(r["date"]), r["date"], float(r["tenors"][name]))
+           for r in rows if r["tenors"].get(name) is not None]
+    seq.sort()
+    return seq
+
+
+def _at(seq: List[Tuple[int, str, float]], as_of_epoch: float) -> Optional[Tuple[int, str, float]]:
+    """The most recent entry in ``seq`` whose value was known at ``as_of_epoch`` (binary search)."""
+    i = bisect.bisect_right(seq, (as_of_epoch, "\uffff", float("inf"))) - 1
+    return seq[i] if i >= 0 else None
+
+
 def series_for(close_epochs: List[float], tenor: str = "10y", rows: Optional[List[Dict]] = None
                ) -> List[Optional[Dict]]:
     """For each candle close time (epoch seconds), the latest value of ``tenor`` known then, and
     the 10y-2y gap, each with its age. Built with the same timing rule as :func:`latest_known`,
-    so it is safe to plug into an ``inputs:`` reader without ever seeing a rate early."""
+    so it is safe to plug into an ``inputs:`` reader without ever seeing a rate early.
+
+    The known-from time of each date is worked out once and the lookups are binary searches, so a
+    long backtest over many candles does not walk every row for every candle. The 10y-2y gap is
+    given only when the latest known 10y and 2y are from the *same* date, never across two dates."""
+    if tenor not in TENORS:
+        raise ValueError(f"unknown tenor {tenor!r}; have {', '.join(TENORS)}")
     if rows is None:
         years = sorted({_dt.datetime.fromtimestamp(t, _dt.timezone.utc).year for t in close_epochs} |
                        {_dt.datetime.fromtimestamp(t, _dt.timezone.utc).year - 1 for t in close_epochs})
         rows = _stored_rows(years)
+    _known: Dict[str, int] = {}
+
+    def known_of(date_str: str) -> int:
+        e = _known.get(date_str)
+        if e is None:
+            e = _known[date_str] = known_from_epoch(date_str)
+        return e
+
+    idx = {name: _tenor_index(rows, name, known_of) for name in {tenor, "10y", "2y"}}
     out: List[Optional[Dict]] = []
     for t in close_epochs:
-        one = latest_known(t, tenor, rows)
-        ten = latest_known(t, "10y", rows)
-        two = latest_known(t, "2y", rows)
+        one = _at(idx[tenor], t)
         if one is None:
             out.append(None)
             continue
-        gap = (round(ten[1] - two[1], 4) if ten and two else None)
-        out.append({"date": one[0], "value": one[1], "age_seconds": one[2],
+        ten, two = _at(idx["10y"], t), _at(idx["2y"], t)
+        gap = (round(ten[2] - two[2], 4) if ten and two and ten[1] == two[1] else None)
+        out.append({"date": one[1], "value": one[2], "age_seconds": int(t - one[0]),
                     "ten_minus_two": gap})
     return out
 

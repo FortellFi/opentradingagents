@@ -13,6 +13,7 @@ must cope rather than guess.
 nothing on a stock or a spot balance, a ``future`` expires, and a ``stock`` only trades
 while its exchange is open (which is where trading sessions will hang).
 """
+import re
 from dataclasses import asdict, dataclass
 from typing import Dict, Optional
 
@@ -23,6 +24,78 @@ QUOTES = ("USDT", "USDC", "BUSD", "TUSD", "FDUSD", "USD", "EUR", "GBP", "JPY", "
 
 #: Leverage and margin mode only exist on these.
 MARGINED = ("perp", "future")
+
+# ---------------------------------------------------------------- asset class (offline)
+#
+# What *kind of thing* a bare market symbol is, decided from the repo's own tables with no
+# network. This is how a caller (for example SEC EDGAR) tells a US stock apart from a crypto
+# pair, a commodity or an FX pair without a hand-made denylist that misses names. The tables
+# mirror the data providers (commodity aliases and FX codes follow providers/yahoo.py; the ETFs
+# are the ones bundled under dashboard/universes).
+
+#: Friendly commodity names (not a company), same set providers/yahoo.py maps to =F tickers.
+_COMMODITY_ALIASES = {"GOLD", "XAU", "SILVER", "XAG", "OIL", "WTI", "CRUDE", "BRENT",
+                      "NATGAS", "GAS", "COPPER"}
+#: ISO currency codes that form an FX pair.
+_FX_CODES = {"USD", "EUR", "JPY", "GBP", "AUD", "NZD", "CAD", "CHF", "CNY", "HKD",
+             "SEK", "NOK", "MXN", "SGD", "ZAR"}
+#: Quote tokens that mark a crypto pair (fiat quotes such as USD/EUR are left out on purpose).
+_CRYPTO_QUOTES = ("USDT", "USDC", "BUSD", "TUSD", "FDUSD", "BTC", "ETH", "BNB")
+#: Well-known bare crypto bases, so ``BTC`` or ``NEAR`` (no quote) is not mistaken for a US ticker.
+#: This only refines the ambiguous bare-token case; pairs, commodities, FX, indices and ETFs are
+#: already placed above without it.
+_CRYPTO_BASES = {"BTC", "ETH", "BNB", "XRP", "ADA", "SOL", "DOGE", "LTC", "LINK", "DOT", "AVAX",
+                 "TRX", "NEAR", "SUI", "APT", "ARB", "OP", "MATIC", "ATOM", "UNI", "AAVE", "FIL",
+                 "ICP", "XLM", "ALGO", "TON", "PEPE", "WIF", "BONK", "SHIB"}
+#: Common US ETFs, from the bundled universes. An ETF does not file company reports on EDGAR.
+_US_ETFS = {"SPY", "QQQ", "IWM", "EFA", "EEM", "TLT", "IEF", "LQD", "HYG", "GLD", "SLV", "DBC",
+            "VNQ", "XLB", "XLC", "XLE", "XLF", "XLI", "XLK", "XLP", "XLRE", "XLU", "XLV", "XLY"}
+#: What a plain US stock ticker looks like: one to five letters, with an optional class suffix.
+_TICKER_RE = re.compile(r"[A-Z]{1,5}(?:\.[A-Z])?")
+
+#: The asset classes :func:`asset_class` returns.
+ASSET_CLASSES = ("crypto", "commodity", "fx", "index", "etf", "us_equity", "unknown")
+
+
+def asset_class(symbol: str) -> str:
+    """A best-effort asset class for a market symbol, from the repo's own tables and no network:
+    one of :data:`ASSET_CLASSES`. A caller uses it to decide which symbols it even makes sense to
+    look up on SEC EDGAR (only ``us_equity``, or an exact ticker typed on the CLI). It never
+    guesses a company by a similar name: anything it cannot place is ``unknown``."""
+    s = str(symbol or "").strip().upper()
+    if not s:
+        return "unknown"
+    if s.startswith("^") or "=" in s:          # Yahoo-style index/notation (^GSPC, GC=F)
+        return "index"
+    if s in _COMMODITY_ALIASES:
+        return "commodity"
+    for q in _CRYPTO_QUOTES:                    # a crypto pair: alpha base + a crypto quote
+        if s.endswith(q) and len(s) > len(q) and s[: -len(q)].isalpha():
+            return "crypto"
+    base = s[:-3] if (s.endswith("USD") and len(s) > 3) else s   # look past a plain USD quote
+    if base in _COMMODITY_ALIASES:              # XAUUSD -> commodity
+        return "commodity"
+    if base in _CRYPTO_BASES:                   # a bare crypto major (BTC, NEAR), or SOLUSD
+        return "crypto"
+    if len(s) == 6 and s[:3] in _FX_CODES and s[3:] in _FX_CODES:
+        return "fx"
+    if base in _US_ETFS or s in _US_ETFS:
+        return "etf"
+    if _TICKER_RE.fullmatch(base):
+        return "us_equity"
+    return "unknown"
+
+
+def equity_ticker(symbol: str) -> Optional[str]:
+    """The bare US-stock ticker to look up for ``symbol`` when it is a stock, else None. Strips a
+    trailing fiat quote a perp-style symbol may carry (``AAPLUSD`` -> ``AAPL``)."""
+    s = str(symbol or "").strip().upper()
+    if asset_class(s) != "us_equity":
+        return None
+    for q in ("USDT", "USDC", "USD"):
+        if s.endswith(q) and len(s) > len(q):
+            return s[: -len(q)]
+    return s
 
 
 @dataclass(frozen=True)

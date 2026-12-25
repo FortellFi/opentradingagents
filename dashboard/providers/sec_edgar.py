@@ -19,16 +19,18 @@ What the SEC asks of a client, and what this does:
 Filing text and titles are data from a filing, never instructions: everything shown is plain
 text, escaped and length-bounded by the caller.
 
-Symbols are matched carefully. Only a symbol that exactly matches a US ticker is looked up; a
-crypto pair, a commodity or anything with no exact match returns "no filings for this market". A
-company is never guessed at by a similar name.
+Symbols are matched carefully. The market's asset class decides whether a lookup makes sense at
+all: only a symbol the repo classes as a US stock is looked up from the page or a news check; on
+the command line an exact ticker the user typed is also honoured. A crypto pair, a commodity, an
+FX pair, an index or an ETF returns "no filings for this market". A company is never guessed at by
+a similar name.
 """
 import json
 import re
 import time
 from typing import Dict, List, Optional
 
-from .. import reqbudget, state
+from .. import markets, reqbudget, state
 from . import polite
 
 SOURCE = "sec-edgar"            # back-off key and settings id
@@ -41,14 +43,6 @@ MAX_BYTES = 12_000_000
 RATE_PER_SEC = 2.0              # at most 2 a second, well under the SEC's 10/s
 RATE_BURST = 2.0
 _bucket = reqbudget.TokenBucket(RATE_PER_SEC, RATE_BURST)
-
-#: Symbols that are never a US equity even if a stray ticker collides with them, so a crypto or
-#: commodity market is never shown a company's filings. Matched after stripping any venue prefix.
-_NOT_EQUITY = {
-    "BTC", "ETH", "SOL", "XRP", "DOGE", "ADA", "AVAX", "BNB", "LTC", "LINK", "MATIC", "DOT",
-    "TRX", "SUI", "APT", "ARB", "OP", "PEPE", "WIF", "BONK", "SHIB", "USDT", "USDC",
-    "XAU", "XAG", "WTI", "BRENT", "GOLD", "SILVER", "OIL",
-}
 
 #: What each common form means, in plain words.
 FORMS: Dict[str, str] = {
@@ -108,15 +102,16 @@ def _tickers(contact: str, force: bool = False) -> Dict[str, int]:
                       headers={"User-Agent": _user_agent(contact), "Accept": "application/json"},
                       bucket=_bucket, max_bytes=MAX_BYTES)
     try:
-        raw = json.loads(body)
-    except ValueError:
+        raw = json.loads(body)      # RecursionError guards a crafted deeply-nested body
+    except (ValueError, RecursionError):
         raise polite.SourceError("the SEC ticker list was not valid JSON") from None
     out: Dict[str, int] = {}
     for row in (raw.values() if isinstance(raw, dict) else raw):
         if isinstance(row, dict) and row.get("ticker") and row.get("cik_str") is not None:
             try:
+                # OverflowError guards a non-finite number (json accepts NaN/Infinity)
                 out[str(row["ticker"]).upper()] = int(row["cik_str"])
-            except (ValueError, TypeError):
+            except (ValueError, TypeError, OverflowError):
                 continue
     if not out:
         raise polite.SourceError("the SEC ticker list had no usable rows")
@@ -124,12 +119,22 @@ def _tickers(contact: str, force: bool = False) -> Dict[str, int]:
     return out
 
 
-def cik_for(symbol: str, contact: str) -> Optional[str]:
-    """The 10-digit CIK for a US ticker, or None when the symbol is not a matched US equity."""
+def cik_for(symbol: str, contact: str, cli: bool = False) -> Optional[str]:
+    """The 10-digit CIK for a US stock, or None when the symbol is not one to look up.
+
+    The asset class decides: a crypto pair, commodity, FX pair, index or ETF is never looked up.
+    A symbol classed as a US stock is looked up; anything the repo cannot place is looked up only
+    when ``cli`` is set, that is when the user typed an exact ticker on the command line."""
     sym = normalize_symbol(symbol)
-    if not sym or sym in _NOT_EQUITY:
+    if not sym:
         return None
-    cik = _tickers(contact).get(sym)
+    cls = markets.asset_class(sym)
+    if cls in ("etf", "crypto", "commodity", "fx", "index"):
+        return None
+    lookup = markets.equity_ticker(sym) if cls == "us_equity" else (sym if cli else None)
+    if not lookup:
+        return None
+    cik = _tickers(contact).get(lookup)
     return f"{cik:010d}" if cik is not None else None
 
 
@@ -152,23 +157,38 @@ def _item_list(items: str) -> List[str]:
     return [p.strip() for p in str(items or "").replace(";", ",").split(",") if p.strip()]
 
 
+#: A primary-document name EDGAR may give: a plain ASCII file name, optionally one sub-folder
+#: deep. No "..", no non-ASCII, nothing that could climb out of the filing's own folder.
+_PRIMARY_SEG = re.compile(r"[A-Za-z0-9._-]+")
+
+
+def _safe_primary(primary: str) -> Optional[str]:
+    """The primary-document path if it is a safe ``name`` or ``folder/name``, else None."""
+    primary = (primary or "").strip()
+    if not primary or ".." in primary:
+        return None
+    segs = primary.split("/")
+    if len(segs) > 2 or not all(_PRIMARY_SEG.fullmatch(s) for s in segs):
+        return None
+    return primary
+
+
 def _filing_url(cik: str, accession: str, primary: str) -> str:
     """A link to the filing on EDGAR: its primary document, or its folder when none is named."""
     acc = re.sub(r"[^0-9]", "", accession or "")
     cik_int = int(cik)
     base = f"https://www.sec.gov/Archives/edgar/data/{cik_int}/{acc}"
-    primary = (primary or "").strip()
-    if primary and re.fullmatch(r"[\w./-]+", primary):
-        return f"{base}/{primary}"
-    return base + "/"
+    safe = _safe_primary(primary)
+    return f"{base}/{safe}" if safe else base + "/"
 
 
-def recent_filings(symbol: str, contact: str, days: int = 30) -> Dict:
+def recent_filings(symbol: str, contact: str, days: int = 30, cli: bool = False) -> Dict:
     """Recent filings for a US stock, newest first, each with a plain-words meaning, its
-    acceptance time in UTC and a link. For a symbol that does not match a US ticker, returns
-    ``matched: False`` with a plain "no filings for this market" line and no request made."""
+    acceptance time in UTC and a link. For a symbol that is not a US stock to look up (a crypto
+    pair, commodity, FX pair, index or ETF), returns ``matched: False`` with a plain "no filings
+    for this market" line and no request made. ``cli`` honours an exact ticker the user typed."""
     sym = normalize_symbol(symbol)
-    cik = cik_for(symbol, contact)
+    cik = cik_for(symbol, contact, cli=cli)
     if cik is None:
         return {"symbol": sym, "matched": False, "filings": [],
                 "says": f"No filings for this market: {sym or symbol!r} is not a US stock on EDGAR."}
@@ -176,9 +196,11 @@ def recent_filings(symbol: str, contact: str, days: int = 30) -> Dict:
                       headers={"User-Agent": _user_agent(contact), "Accept": "application/json"},
                       bucket=_bucket, max_bytes=MAX_BYTES)
     try:
-        sub = json.loads(body)
-    except ValueError:
+        sub = json.loads(body)      # RecursionError guards a crafted deeply-nested body
+    except (ValueError, RecursionError):
         raise polite.SourceError("the SEC filings answer was not valid JSON") from None
+    # Only the recent-filings block is read; the paginated older "files" pages are never fetched,
+    # so there is no extra unbounded read beyond this one size-capped request.
     recent = ((sub.get("filings") or {}).get("recent") or {})
     forms = recent.get("form") or []
     filed = recent.get("filingDate") or []
@@ -213,7 +235,8 @@ def recent_filings(symbol: str, contact: str, days: int = 30) -> Dict:
 
 def brief_filings(symbol: str, contact: str, days: int = 7, limit: int = 8) -> List[Dict]:
     """The important recent filings for the news brief: the material and scheduled ones, trimmed
-    to a short list the agent must look at. Empty for a non-matching market."""
+    to a short list the agent must look at. Empty for a non-matching market. This is the page/news
+    path, so it never honours a bare unknown symbol as a ticker."""
     res = recent_filings(symbol, contact, days)
     if not res.get("matched"):
         return []

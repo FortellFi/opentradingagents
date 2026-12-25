@@ -18,6 +18,7 @@ held to the same manners:
 Nothing here happens on its own: a source makes a call only after the user switches it on, and
 only from a command the user or their agent ran, never from a page poll or the trading loop.
 """
+import math
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -27,6 +28,22 @@ from .. import ratelimit
 
 #: When a 403/429 carries no Retry-After, sit out a minute before trying the source again.
 _DEFAULT_BACKOFF = 60.0
+#: The longest a single back-off hint is honoured. A server that asks us to wait a year is
+#: capped here, so one odd header can never wedge a source for an absurd length of time.
+_MAX_BACKOFF = 3600.0
+
+
+def _sane_backoff(secs) -> float:
+    """A back-off duration bounded to something sensible: a positive, finite number of seconds, at
+    most :data:`_MAX_BACKOFF`. Anything missing, negative, NaN or infinite falls back to the
+    default, so a hostile or broken Retry-After cannot set a negative or enormous wait."""
+    try:
+        secs = float(secs)
+    except (TypeError, ValueError):
+        return _DEFAULT_BACKOFF
+    if not math.isfinite(secs) or secs <= 0:
+        return _DEFAULT_BACKOFF
+    return min(secs, _MAX_BACKOFF)
 
 #: A failed call is a plain error for the caller to word; it never carries a key, because these
 #: sources use none.
@@ -75,11 +92,22 @@ def get(url: str, *, source: str, allow_hosts: Iterable[str], headers: Dict[str,
             body = r.read(max_bytes + 1)
     except urllib.error.HTTPError as e:
         code = e.code
+        # Record the back-off from the response headers first, then be done with the error
+        # answer. The body is not needed (we read no field from it), so it is never read into
+        # memory: a huge or broken error body can neither blow up memory nor raise here, and it
+        # can never slip past the size cap or the back-off. Always close the error answer.
+        headers = getattr(e, "headers", None)
+        try:
+            e.close()
+        except Exception:  # noqa: BLE001 - closing a spent error answer must never mask the error
+            pass
         if code in (403, 429):
-            secs = ratelimit.retry_after_seconds(e.read() or b"", getattr(e, "headers", None))
-            until = ratelimit.record(source, secs or _DEFAULT_BACKOFF)
-            raise SourceError(f"{source} answered {code} and asked us to slow down; backed off until "
-                              f"{ratelimit.until_text(until)}") from None
+            secs = _sane_backoff(ratelimit.retry_after_seconds(b"", headers))
+            until = ratelimit.record(source, secs)
+            if until:
+                raise SourceError(f"{source} answered {code} and asked us to slow down; backed off "
+                                  f"until {ratelimit.until_text(until)}") from None
+            raise SourceError(f"{source} answered {code} and asked us to slow down") from None
         raise SourceError(f"{source} answered {code}") from None
     except (urllib.error.URLError, OSError) as e:
         raise SourceError(f"{source} could not be reached: {e}") from None

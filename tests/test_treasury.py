@@ -35,7 +35,8 @@ def test_parse_and_missing_tenors():
 
 
 def test_doctype_is_rejected():
-    body = (FEED_HEAD + "<!DOCTYPE feed>" + "</feed>").encode()
+    # a DOCTYPE in the prolog (its only valid position) is refused by the parser's handler
+    body = '<?xml version="1.0"?><!DOCTYPE feed><feed></feed>'.encode()
     with pytest.raises(polite.SourceError, match="document type"):
         treasury._rows_from_xml(body)
 
@@ -44,6 +45,15 @@ def test_entity_is_rejected():
     body = ('<?xml version="1.0"?><!DOCTYPE lol [<!ENTITY a "x">]><feed></feed>').encode()
     with pytest.raises(polite.SourceError, match="document type"):
         treasury._rows_from_xml(body)
+
+
+def test_doctype_rejected_in_utf16():
+    # the real test: a raw-byte scan would miss this, the parser must not. A DOCTYPE with an
+    # internal entity, encoded as UTF-16, is still refused.
+    xml = '<?xml version="1.0"?><!DOCTYPE lol [<!ENTITY a "x">]><feed>&a;</feed>'
+    for enc in ("utf-16-le", "utf-16-be", "utf-16"):
+        with pytest.raises(polite.SourceError, match="document type"):
+            treasury._rows_from_xml(xml.encode(enc))
 
 
 def test_malformed_xml_is_a_plain_error():
@@ -104,6 +114,51 @@ def test_series_for_gives_gap():
     assert out[0]["value"] == 4.3 and out[0]["ten_minus_two"] == pytest.approx(0.3)
 
 
+def test_series_for_no_gap_across_two_dates():
+    # the 10y and the 2y latest-known land on different dates: the gap is withheld, not mixed
+    rows = [{"date": "2024-03-12", "tenors": {"2y": 4.0}},
+            {"date": "2024-03-13", "tenors": {"10y": 4.3}}]
+    t = dt.datetime(2024, 3, 20, 12, tzinfo=dt.timezone.utc).timestamp()
+    out = treasury.series_for([t], "10y", rows)
+    assert out[0]["value"] == 4.3 and out[0]["ten_minus_two"] is None
+
+
+def test_series_for_matches_latest_known_over_many_candles():
+    # the fast bisect path must give the same answer as the simple latest_known, candle by candle
+    rows = [{"date": f"2024-01-{d:02d}", "tenors": {"10y": 4.0 + d * 0.01, "2y": 3.5 + d * 0.01}}
+            for d in range(2, 20)]
+    ts = [dt.datetime(2024, 1, d, 12, tzinfo=dt.timezone.utc).timestamp() for d in range(1, 26)]
+    got = treasury.series_for(ts, "10y", rows)
+    for t, g in zip(ts, got):
+        lk = treasury.latest_known(t, "10y", rows)
+        if lk is None:
+            assert g is None
+        else:
+            assert g["date"] == lk[0] and g["value"] == lk[1] and g["age_seconds"] == lk[2]
+
+
+def test_fetch_year_refetches_a_year_stored_before_it_ended(monkeypatch):
+    from dashboard import state
+    calls = {"n": 0}
+
+    def fake_get(*a, **k):
+        calls["n"] += 1
+        return _feed([("2025-12-30", {"10y": 4.0})])
+    monkeypatch.setattr(treasury.polite, "get", fake_get)
+    monkeypatch.setattr(treasury, "_current_year", lambda: 2026)
+    stored = {"rows": [], "year": 2025,
+              "fetched_at": dt.datetime(2025, 6, 1, tzinfo=dt.timezone.utc).timestamp()}
+    monkeypatch.setattr(state, "read_json", lambda n, d: stored)
+    monkeypatch.setattr(state, "write_json", lambda n, d: None)
+    treasury.fetch_year(2025)
+    assert calls["n"] == 1                    # not final (stored mid-2025): refetched
+    stored["fetched_at"] = dt.datetime(2026, 1, 11, tzinfo=dt.timezone.utc).timestamp()
+    treasury.fetch_year(2025)
+    assert calls["n"] == 1                    # now final (after 10 Jan 2026): served from disk
+
+
 def test_unknown_tenor():
     with pytest.raises(ValueError, match="unknown tenor"):
         treasury.latest_known(0, "4d", [])
+    with pytest.raises(ValueError, match="unknown tenor"):
+        treasury.series_for([0], "4d", [])

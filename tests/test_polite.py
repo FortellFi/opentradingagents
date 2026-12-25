@@ -91,3 +91,51 @@ def test_403_also_backs_off(monkeypatch):
     with pytest.raises(polite.SourceError, match="slow down"):
         polite.get(URL, source="t-src", allow_hosts=[HOST], headers={}, bucket=_bucket())
     assert ratelimit.blocked_until("t-src") is not None
+
+
+class _Boom(io.BytesIO):
+    """An error body that explodes if anyone reads it: the back-off must not depend on reading it."""
+    def read(self, *a):
+        raise IOError("this error body must never be read")
+
+
+def test_backoff_does_not_read_the_error_body(monkeypatch):
+    # a huge or broken error body can neither blow up nor slip past anything: we read the header,
+    # record the back-off, and never touch the body.
+    def throw(req, t):
+        raise urllib.error.HTTPError(URL, 429, "Too Many", {"Retry-After": "90"}, _Boom(b""))
+    _opener(monkeypatch, throw)
+    monkeypatch.setattr(polite.ratelimit.time, "time", lambda: 2000.0)
+    with pytest.raises(polite.SourceError, match="slow down"):
+        polite.get(URL, source="t-src", allow_hosts=[HOST], headers={}, bucket=_bucket())
+    assert ratelimit.blocked_until("t-src", now=2000.0) == 2090.0
+
+
+def test_missing_retry_after_uses_the_default(monkeypatch):
+    def throw(req, t):
+        raise urllib.error.HTTPError(URL, 429, "Too Many", {}, io.BytesIO(b""))
+    _opener(monkeypatch, throw)
+    monkeypatch.setattr(polite.ratelimit.time, "time", lambda: 3000.0)
+    with pytest.raises(polite.SourceError):
+        polite.get(URL, source="t-src", allow_hosts=[HOST], headers={}, bucket=_bucket())
+    assert ratelimit.blocked_until("t-src", now=3000.0) == 3000.0 + polite._DEFAULT_BACKOFF
+
+
+@pytest.mark.parametrize("hdr,expect", [("-5", polite._DEFAULT_BACKOFF), ("nan", polite._DEFAULT_BACKOFF),
+                                        ("999999999999", polite._MAX_BACKOFF)])
+def test_absurd_retry_after_is_bounded(monkeypatch, hdr, expect):
+    def throw(req, t):
+        raise urllib.error.HTTPError(URL, 429, "Too Many", {"Retry-After": hdr}, io.BytesIO(b""))
+    _opener(monkeypatch, throw)
+    monkeypatch.setattr(polite.ratelimit.time, "time", lambda: 5000.0)
+    with pytest.raises(polite.SourceError):
+        polite.get(URL, source="t-src", allow_hosts=[HOST], headers={}, bucket=_bucket())
+    assert ratelimit.blocked_until("t-src", now=5000.0) == 5000.0 + expect
+
+
+def test_sane_backoff_units():
+    assert polite._sane_backoff(30) == 30
+    assert polite._sane_backoff(-1) == polite._DEFAULT_BACKOFF
+    assert polite._sane_backoff(float("nan")) == polite._DEFAULT_BACKOFF
+    assert polite._sane_backoff(float("inf")) == polite._DEFAULT_BACKOFF
+    assert polite._sane_backoff(10 ** 9) == polite._MAX_BACKOFF
