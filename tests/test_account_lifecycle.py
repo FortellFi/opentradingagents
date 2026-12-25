@@ -1082,3 +1082,49 @@ def test_a_stop_never_closes_a_trade_in_the_other_direction(t):
     fake.BOOK["positions"]["BTCUSDT"]["side"] = "short"
     out = t.kill(True)
     assert out["failed"] and fake.BOOK["positions"]["BTCUSDT"]["side"] == "short"
+
+
+def test_the_other_direction_is_never_closed_on_a_second_kill(t):
+    read(t, time.time() - 100)
+    _unsure_long()
+    fake.BOOK["positions"]["BTCUSDT"]["side"] = "short"
+    for _ in range(2):   # the first try may clear the unsure mark; the second must refuse as well
+        out = t.kill(True)
+        assert out["failed"] and not out["closed"]
+        assert fake.BOOK["positions"]["BTCUSDT"]["side"] == "short"
+
+
+def test_the_other_direction_is_never_closed_by_the_retry_in_reconcile(t):
+    read(t, time.time() - 100)
+    _unsure_long()
+    fake.BOOK["positions"]["BTCUSDT"]["side"] = "short"
+    t.kill(True)
+    p = state.read_json("positions.json", {})
+    p["demo:BTCUSDT"].pop("account_unsure", None)     # cleared meanwhile, by another read
+    p["demo:BTCUSDT"]["pending_close"]["next_try"] = 0
+    state.write_json("positions.json", p)
+    t.reconcile()
+    assert fake.BOOK["positions"]["BTCUSDT"]["side"] == "short" and "demo:BTCUSDT" in t.positions()
+
+
+def test_a_close_on_an_aware_connection_with_a_failed_read_sends_nothing(t, monkeypatch):
+    read(t, time.time() - 100)
+    t.handle_signal(sig(), {"connection": "demo", "mode": "auto"}, RISK)
+    monkeypatch.setattr(fake.FakeAccountsAdapter, "position", lambda self, s: (_ for _ in ()).throw(RuntimeError("down")))
+    sent = list(fake.BOOK["orders"])
+    out = t.kill(True)
+    assert out["failed"] and fake.BOOK["orders"] == sent and "demo:BTCUSDT" in t.positions()
+
+
+@pytest.mark.parametrize("verdict", ["protected_timeout", "no_deal_timeout"])
+def test_a_held_position_stays_on_a_timeout(t, monkeypatch, verdict):
+    read(t, time.time() - 100)
+    _unsure_long()
+    p = state.read_json("positions.json", {})
+    p["demo:BTCUSDT"]["account_ask"] = True
+    state.write_json("positions.json", p)
+    fake.BOOK["positions"].clear()
+    monkeypatch.setattr(trader.Trader, "_confirm_missing_reads", lambda self, k, pos, now: verdict)
+    out = t.kill(True)
+    assert out["failed"] and "demo:BTCUSDT" in t.positions()
+    assert not [r for r in events("closed")]

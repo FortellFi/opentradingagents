@@ -1063,7 +1063,8 @@ class Trader:
                 except Exception as e:  # noqa: BLE001
                     return self._close_refused(key, pos, why, e)
                 if gone:   # one empty read is not proof: the same spaced reads as any missing position
-                    if self._confirm_missing_reads(key, pos, time.time()) is not None:
+                    # only "confirmed" is proof; a timeout is not, so it stays on the books
+                    if self._confirm_missing_reads(key, pos, time.time()) == "confirmed":
                         return self._settle_old_account(key, pos) or {}
                     return self._close_refused(key, pos, why, adapters.AdapterError(
                         "the venue did not show it this time; it is read again before it is taken off the books"))
@@ -1115,6 +1116,20 @@ class Trader:
                     live = None
                 if live:
                     pos = self._resolve_provisional(key, pos, live) or pos
+            if accounts.aware(self.connections().get(pos["connection"])):
+                # on a connection whose account can change, a close is sent only after a fresh read
+                # shows nothing the other way round in this market: the mark that led here may have
+                # been cleared since (a retry, another read), so the check is made on every path
+                try:
+                    ad = self.adapter(pos["connection"])
+                    ad.forget_cached_reads()
+                    live = ad.position(pos["symbol"])
+                except Exception as e:  # noqa: BLE001 - cannot tell: nothing is sent, tried again
+                    return self._close_refused(key, pos, why, e)
+                if live and live.get("side") and live.get("side") != pos.get("side"):
+                    return self._close_refused(key, pos, why, adapters.AdapterError(
+                        f"the venue shows a {live.get('side')} {pos['symbol']}, not our {pos['side']}, so "
+                        f"nothing was sent: check it on the venue"))
             try:
                 res = self.adapter(pos["connection"]).close(pos["symbol"])
             except Exception as e:  # noqa: BLE001 - refused, keys missing, venue down: all retried
