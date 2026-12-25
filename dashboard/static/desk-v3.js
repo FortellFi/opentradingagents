@@ -1310,17 +1310,11 @@ function describeStage(){
       <div class="ds-card"><div class="ds-ch">What happens next</div><ol class="ds-steps">${DS_NEXT.map(([t, d], i) => `<li><span class="ds-sn">${i + 1}</span><div class="ds-sb"><b>${esc(t)}</b><span>${esc(d)}</span></div></li>`).join("")}</ol></div>
     </div>
     <div class="ds-recent"><div class="ds-ch">Ideas to start from<a class="ds-lib" data-view="library" role="button" tabindex="0">See the whole library</a></div>${seedInner}</div>`;
-  // Once there are strategies, the two ways in stay on top and the rest folds under "More"; on an
-  // empty desk it is all open, because there is nothing else to look at yet.
-  const hasStrats = (D.stages || []).length > 0;
-  const extrasBlock = hasStrats
-    ? `<details class="ds-more"><summary>More: example prompts, what happens next, and ideas to start from</summary>${extras}</details>`
-    : extras;
   return `<div class="ds-wrap">
     ${describeGoalHead()}
     <div class="ds-intro"><h2>From your goal to a first strategy</h2><p>This is where the path starts. Pick one of the two ways in, say it to your agent in the chat, and it takes it from there. No money is involved until you switch it on.</p></div>
     ${describeWays()}
-    ${extrasBlock}
+    ${extras}
   </div>`;
 }
 function liveCards(pos){

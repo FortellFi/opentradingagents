@@ -162,18 +162,18 @@ export function paintProfile(force){
       const has = answered(q, answer);
       // a question that does not apply yet and has no answer is one quiet row, not a form
       if (!has && !applies(q))
-        return `<div class="profrow muted"><div class="profrow-l"><span class="profrow-lab">${esc(q.ask)}</span></div>
+        return `<div class="profrow muted"><div class="profrow-l"><span class="profrow-lab">${esc(q.ask)}${why(q)}</span></div>
           ${tagFor(q)}</div>`;
       // the limits, pass rules and venues are edited where they take effect, so they keep a single
       // row with the value and a link out. The limits editor only exists once an account is
       // connected; until then the amount stays editable here.
       const dest = q.kind === "money" && !conns().length ? null : EDIT_AT[q.key];
-      if (dest) return `<div class="profrow"><div class="profrow-l"><span class="profrow-lab">${esc(q.ask)}</span>
+      if (dest) return `<div class="profrow"><div class="profrow-l"><span class="profrow-lab">${esc(q.ask)}${why(q)}</span>
           <span class="profrow-ans">${summary(q, answer)}</span></div>
           <a class="dbtn profrow-chg" data-view="${esc(dest.view)}" role="button" tabindex="0">${esc(dest.lab)} →</a></div>`;
       // answered and not opened for a change: one row with the answer and "Change"
       if (has && !OPEN.has(q.key))
-        return `<div class="profrow"><div class="profrow-l"><span class="profrow-lab">${esc(q.ask)}</span>
+        return `<div class="profrow"><div class="profrow-l"><span class="profrow-lab">${esc(q.ask)}${why(q)}</span>
             <span class="profrow-ans">${shownAnswer(q, answer)}</span></div>
             <button type="button" class="dbtn profrow-chg" data-profopen="${esc(q.key)}">Change</button></div>`;
       // unanswered (or opened to change): the control, open in place
