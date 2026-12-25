@@ -11,6 +11,36 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 ## [Unreleased]
 
 ### Added
+- Dashboard: the Positions page now has four tabs over the data the desk already holds, each with
+  its own Venue, Strategy, Market, side-or-kind filters and a search box. Open positions keeps the
+  total-risk row. Open orders lists the stop and take-profit orders the desk placed for each open
+  position, grouped under the position; a position can carry several orders (a stop plus one or more
+  take profits), an order the desk placed at the venue is tagged, and a position with no stop on
+  record is flagged, never left out. One short line says plainly that these are the orders the desk
+  placed, not a live read of the venue's book. Order history reads only real order events from the
+  desk's own journal (sent, filled, stop moved, closed, rejected, failed, skipped), newest first,
+  with price, size and reason; it is not the Activity feed and it never invents a status such as
+  "cancelled". A trade's orders share a tint so they read together.
+- Dashboard: the venue selector is always shown, even with one venue or none, so it is clear that
+  more than one venue can connect. Its menu lists the connected venue and every other supported
+  venue as a Connect entry that opens the Connections page at that venue.
+- Dashboard: a search box is on every Desk stage, beside Sort, and it keeps focus and the caret while
+  the page repaints.
+- Dashboard: the Agents page brings back the per-type filter chips with counts (Build, Backtest,
+  Paper, Live, Stopped, News, Trade settings, Limits, Kill and Risk changes); a type with no entries
+  is hidden, and the pinned risk-change rows stay.
+- Dashboard: the small chart on each strategy card now keeps a fixed height so cards line up. With
+  five or more points it draws the chart; with one to four it shows the points with a faint guide
+  line and a count such as "3 trades so far"; with none it shows a flat baseline and "No trades yet",
+  so the line is never misleading.
+- Dashboard: the top bar carries a live strip that says what is happening now, built only from data
+  already held: open positions with their P&L, a position near its stop, a recent fill, a running
+  backtest with its phase, a recent signal, approvals waiting and the next candle countdown. Items
+  are ordered by urgency and new ones are briefly highlighted. The numbers refresh in place without
+  restarting the motion, the edges fade softly, the motion pauses on hover or keyboard focus, and it
+  respects reduced-motion by showing a static list. On a phone it shows one item at a time and
+  rotates. When nothing is live it reads one calm line. It is a shrink-first cell, so it never takes
+  width from the Stop-all button.
 - `backtest --nearby`: a report-only robustness check for your settings. It nudges each numeric
   parameter one at a time by about -20%, -10%, +10% and +20% (an integer setting moves by at
   least one, and two steps that land on the same whole number merge, so each row shows the real
