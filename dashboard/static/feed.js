@@ -29,7 +29,7 @@ export function feedHTML(limit, keep){
         <div class="lv">${fmtDT(ts)}</div>
         <a class="link" href="${stratHref(s.strategy, s.symbol)}">Open ${esc(s.strategy)} →</a>
       </div>` : "";
-    return `<div class="frow ${open ? "is-open" : ""}" data-sig="${esc(key)}">
+    return `<div class="frow ${open ? "is-open" : ""}" data-sig="${esc(key)}" data-m-tone="blue">
       <button class="fline" data-sigopen="${esc(key)}" aria-expanded="${open}">
         <span class="t">${fmtFeedTime(ts)}</span>
         <span class="a ${actCls(s.action)}">${actWord(s.action)}</span>

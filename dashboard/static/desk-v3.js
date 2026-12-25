@@ -872,7 +872,7 @@ function posPanelRow(p){
                  isNum(p.target) ? `target ${fmtP(p.target)}` : "", ven ? `on ${ven}` : "",
                  p.openedAt ? `opened ${ago(p.openedAt)}` : ""].filter(Boolean).join(" · ");
   const dist = isNum(p.distPct) ? `${p.distPct.toFixed(1)}%` : "";
-  return `<div class="pp-row" title="${esc(title)}">
+  return `<div class="pp-row" data-m-tone="${p.side === "short" ? "red" : "green"}" title="${esc(title)}">
     <div class="pp-mkt"><span class="pp-sym">${esc(shortSym(p.symbol))}</span><span class="pp-side ${p.side === "short" ? "s" : "l"}">${esc(p.side || "")}</span>${fillUnknownTag(p)}<span class="pp-strat">${esc(p.strategy)}${ven ? ` · ${esc(ven)}` : ""}</span></div>
     <div class="pp-stop" title="${dist ? dist + " to stop" : "no stop distance"}"><div class="pp-bar ${barCls}"><i style="width:${prox.toFixed(0)}%"></i></div><span class="pp-dist">${dist || "n/a"}</span></div>
     <div class="pp-rt"><span class="pp-pnl ${toneOf(p.openPnl)}">${isNum(p.openPnl) ? fmtUsdS(p.openPnl) : "n/a"}</span>${isNum(p.riskUsd) ? `<span class="pp-risk">${fmtUsd(p.riskUsd)}</span>` : ""}</div></div>`;
@@ -1631,6 +1631,21 @@ function skipReason(e, skip){
 }
 const EV_WORD = {signal: "Signal", fill: "Fill", close: "Close", skipped: "Skipped", refused: "Refused", risk: "Risk", claude: "Agent", news: "News check"};
 const evTitle = x => (x.who && x.who.length > 1) ? x.who.join(", ") : (x.raw ? String(x.raw) : "");
+// a short, stable motion key for a row: a hash of its identity, so the live-motion layer can tell
+// an unchanged row from a new one without putting the raw strategy/symbol text into the markup
+// (which index-based render tests anchor on). Not security, just a compact opaque id.
+function mKeyOf(x){ const s = `${x.ts}|${x.type}|${x.symbol || ""}|${x.strategy || ""}`;
+  let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return "m" + (h >>> 0).toString(36); }
+// the meaning colour of an event, told to the live-motion layer (data-m-tone) so a new row tints
+// by what it means, never by a guess from its class: a close by its P&L sign, a fill by its side,
+// a signal or an agent action in the accent, and everything cautionary (skip, refusal, risk, a
+// news check) in amber.
+function toneForEvent(x){
+  if (x.type === "close") return isNum(x.pnl) && x.pnl < 0 ? "red" : "green";
+  if (x.type === "fill") return /short/i.test(x.title || x.side || "") ? "red" : "green";
+  if (x.type === "signal" || x.type === "claude" || x.type === "news") return "blue";
+  return "amber";
+}
 // a glyph per event type, shown in a tinted circle (the type's colour comes from CSS). Calm,
 // single-stroke marks at 14px so the timeline reads at a glance without shouting.
 const _g = p => `<svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
@@ -1752,7 +1767,7 @@ function activityCard(pos){
     const tt = evTitle(x);
     // the venue is shown so two fills/closes on different venues are not read as one duplicate (item h)
     const ven = x.venue ? `<span class="ev-ven">${esc(venueTabName(x.venue))}</span>` : "";
-    return `<div class="d3-ev"${tt ? ` title="${esc(tt)}"` : ""}><span class="eglyph ${x.type}" title="${esc(EV_WORD[x.type] || x.type)}">${EV_GLYPH[x.type] || ""}</span>
+    return `<div class="d3-ev" data-m-key="${mKeyOf(x)}" data-m-tone="${toneForEvent(x)}"${tt ? ` title="${esc(tt)}"` : ""}><span class="eglyph ${x.type}" title="${esc(EV_WORD[x.type] || x.type)}">${EV_GLYPH[x.type] || ""}</span>
       <div class="etx">${evLine(x)}${ven}</div>${evPnl(x)}<span class="etm">${esc(ago(x.ts))}</span></div>`;
   }).join("")
     : emptyState(EMPTY_ICONS.feed, "No activity yet", "Fills, closes and alerts appear here as they happen.");
@@ -1876,7 +1891,7 @@ function activityPage(){
     const det = (x.det && x.det.length) ? `<div class="ap-det">${x.det.map(([k, v]) =>
       `<span class="ap-dkv"><span class="ap-dk">${esc(k)}</span><span class="ap-dv">${esc(String(v))}</span></span>`).join("")}</div>` : "";
     const tt = evTitle(x);
-    return `<div class="ap-item"><span class="ap-ic ${x.type}" title="${esc(EV_WORD[x.type] || x.type)}">${EV_GLYPH[x.type] || ""}</span>
+    return `<div class="ap-item" data-m-key="${mKeyOf(x)}" data-m-tone="${toneForEvent(x)}"><span class="ap-ic ${x.type}" title="${esc(EV_WORD[x.type] || x.type)}">${EV_GLYPH[x.type] || ""}</span>
       <div class="ap-tx"><div class="ap-line"${tt ? ` title="${esc(tt)}"` : ""}>${evLine(x)}</div>${meta}${det}</div>
       <div class="ap-right">${evPnl(x)}<span class="ap-tm">${esc(fmtClock(x.ts))}</span></div></div>`;
   };
@@ -2368,12 +2383,12 @@ function claudeRowHTML(x){
   // a collapsed bulk flip: one row for many same-mode changes made together ("Set 40 markets to AUTO")
   if (x.bulk && x.bulk.length > 1){
     const mode = String(e.mode || "").toUpperCase(), c = e.mode === "auto" ? "good" : e.mode === "ask" ? "warn" : "mut";
-    return `<button class="ap-item cp-row" data-claudeact="${esc(claudeKey(e))}">
+    return `<button class="ap-item cp-row" data-claudeact="${esc(claudeKey(e))}" data-m-tone="blue">
       ${cpNode(e, t)}
       <div class="ap-tx"><div class="ap-line"><b class="cp-verb">Set</b> ${x.bulk.length} markets to <span class="cp-badge ${c}">${esc(mode)}</span></div></div>
       <div class="ap-right"><span class="ap-tm">${esc(fmtClock(x.ts))}</span></div></button>`;
   }
-  return `<button class="ap-item cp-row" data-claudeact="${esc(claudeKey(e))}">
+  return `<button class="ap-item cp-row" data-claudeact="${esc(claudeKey(e))}" data-m-tone="blue">
     ${cpNode(e, t)}
     <div class="ap-tx"><div class="ap-line">${cpTitle(e, t)}${cpBadges(e)}</div>${cpMeta(e)}</div>
     <div class="ap-right"><span class="ap-tm">${esc(fmtClock(x.ts))}</span></div></button>`;

@@ -5,6 +5,7 @@ import {paintClock, paintLive, tradeSig} from "./feed.js";
 import {S, active, byId, idOf, render, sigKey, sigLog} from "./state.js";
 import {T, onApproval, onPositions, onTrade} from "./trading.js";
 import {newsOnState} from "./newscheck.js";
+import {motionPing} from "./motion.js";
 
 /* ── data in ────────────────────────────── */
 export function applyState(d){
@@ -61,6 +62,7 @@ export function onSignal(s){
   if (!sigLog().some(x => sigKey(x) === key)) S.data.signal_log = [s, ...sigLog()];
   S.flash.set(key, Date.now() + 1600); S.flashId.set(idOf(s.strategy, s.symbol), Date.now() + 1600); S.lastMsg = Date.now();
   alertSignal(s);
+  motionPing("signal", s.strategy, s.symbol);   // accent the card this real signal belongs to
   render();
 }
 export function connect(){

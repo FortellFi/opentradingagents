@@ -4,6 +4,7 @@ import {paintAlerts} from "./alerts.js";
 import {markScrollCards, paintDesk, paintNav} from "./desk.js";
 import {DV, paintActivity, paintClaude, paintPositions} from "./desk-v3.js";
 import {applyFlash, paintClock, paintLive} from "./feed.js";
+import {motionAfterPaint} from "./motion.js";
 import {paintLibrary} from "./library.js";
 import {paintProfile} from "./profile.js";
 import {STRAT, paintStrategy} from "./strategy.js";
@@ -160,6 +161,9 @@ export function paint(){
   paintSetup();
   paintAlerts();
   paintLive(); paintClock(); applyFlash();
+  // live motion: compare this fresh paint to the last one by stable key and start only the motion
+  // for values that really changed (counts, row slides, card accents, meters, the live ring)
+  motionAfterPaint();
   // after layout, flag any horizontally-scrolling table that overflows so it gets a full-screen button
   if (typeof requestAnimationFrame !== "undefined") requestAnimationFrame(() => markScrollCards());
 }
