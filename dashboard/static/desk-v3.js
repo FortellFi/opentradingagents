@@ -22,7 +22,7 @@ const DV = {stageFilter: "live", actShowAll: false, actFilter: "all", posSort: "
             search: "", sort: {idea: "name", backtest: "steadiness", paper: "verdict", live: "stop"},
             ap: {type: "all", strat: "", mkt: "", ven: "", q: "", when: "all", from: "", to: "", cal: {open: false, view: ""}},
             cp: {type: "all", q: "", when: "all"}, cpSel: null, hilite: "", modal: null,
-            pos: {ven: "", strat: "", mkt: "", side: "", kind: "", q: ""},
+            pos: {ven: "", strat: "", mkt: "", side: "", kind: "", q: "", trade: ""},
             gv: "all", gvMenu: false, deskTab: "overview", agentModal: null, heroMode: "real", modeOpen: {},
             eqTab: "equity", eqRange: "all", posTab: "open"};
 try { Object.assign(DV.sort, JSON.parse(localStorage.getItem("desk.sort") || "{}")); } catch (e) { /* no store */ }
@@ -97,6 +97,12 @@ function tr(){ return (S.data && S.data.trading) || {}; }
 function priceOf(strategy, symbol){
   const r = active().find(a => a.strategy === strategy && a.symbol === symbol);
   return r ? r.price : null;
+}
+// the Positions page's own stop-distance for a position, exported so the top strip's "near stop" uses
+// the exact same price source as the page (never a different, watched-only price).
+export function positionStopDist(p){
+  const price = priceOf(p.strategy, p.symbol);
+  return isNum(price) && price && isNum(p.stop) ? Math.abs(price - p.stop) / price * 100 : null;
 }
 function openPositions(){
   const act = active();
@@ -289,10 +295,17 @@ function gvBar(){
     const badge = s.kind === "venue" ? `<span class="gv-tag gv-connected">Connected</span>` : "";
     return `<button class="gv-item${sel ? " on" : ""}" role="option" aria-selected="${sel}" data-gv="${esc(s.key)}">${gvScopeMark(s)}<span class="gv-nm">${esc(s.label)}</span>${badge}</button>`;
   };
-  const menuHead = scopeable ? "" : `<div class="gv-head">${real.length ? "Connected venue, plus more you can add" : "No venue connected yet. Connect one to trade live."}</div>`;
+  // the menu is in two labelled sections: "Connected" over the venues already connected (plus the "All"
+  // scope when there is more than one to scope between), and "Add a venue" over the Connect links.
+  const allRows = scopes.filter(s => s.kind === "all").map(item).join("");
+  const venueRows = scopes.filter(s => s.kind === "venue").map(item).join("");
+  const connectRows = scopes.filter(s => s.kind === "connect").map(item).join("");
+  const connHead = venueRows ? `<div class="gv-head">Connected</div>` : (real.length ? "" : `<div class="gv-head">No venue connected yet</div>`);
+  const addHead = connectRows ? `<div class="gv-head">Add a venue</div>` : "";
+  const menu = allRows + connHead + venueRows + addHead + connectRows;
   return `<div class="gv${DV.gvMenu ? " open" : ""}${scopeable ? "" : " gv-static-cur"}">
     <button class="gv-cur" data-gvmenu aria-haspopup="listbox" aria-expanded="${DV.gvMenu}" title="Connected venues, and more you can connect"><span class="gv-k">Venue</span>${curMark}<span class="gv-nm">${esc(curLabel)}</span>${CHEV_ICON}</button>
-    <div class="gv-menu" role="listbox"${DV.gvMenu ? "" : " hidden"}>${menuHead}${scopes.map(item).join("")}</div></div>`;
+    <div class="gv-menu" role="listbox"${DV.gvMenu ? "" : " hidden"}>${menu}</div></div>`;
 }
 // item (live accounts, PR #79): a small line under the numbers saying whether the account value is a
 // live venue read ("as of X") or an estimate, plus the venue's OWN loss room labelled as the venue's.
@@ -843,9 +856,10 @@ function positionsPanel(pos){
 }
 // the Open positions tab on the Positions page reuses these rows (market, side, strategy, venue,
 // entry, now, stop, to-stop, risk, P&L, age), with data-label so they stack into cards on mobile
-function modalRows(pos){
+function modalRows(pos, linkOrders){
   const shown = pos.slice().sort((a, b) => (a.distPct ?? 1e9) - (b.distPct ?? 1e9));
   return shown.map(p => {
+    const ordersLink = linkOrders && p.order_id ? ` <button type="button" class="po-tradelink" data-ordersof="${esc(p.order_id)}" title="See this position's orders">Orders</button>` : "";
     const near = isNum(p.distPct) && p.distPct <= 1.5, mid = isNum(p.distPct) && p.distPct <= 7;
     const prox = isNum(p.distPct) ? clamp(100 - Math.min(p.distPct, 10) / 10 * 100) : 0;
     return `<tr${DV.hilite && p.symbol === DV.hilite ? ' class="hl"' : ""}>
@@ -859,7 +873,7 @@ function modalRows(pos){
       <td class="pm-stopc" data-label="To stop"><div class="pp-bar ${near ? "down" : mid ? "warn" : "ok"}"><i style="width:${prox.toFixed(0)}%"></i></div><span class="pm-dist">${isNum(p.distPct) ? p.distPct.toFixed(1) + "%" : "n/a"}</span></td>
       <td class="num" data-label="Risk">${isNum(p.riskUsd) ? fmtUsd(p.riskUsd) : "n/a"}</td>
       <td class="num ${toneOf(p.openPnl)}" data-label="P&L">${isNum(p.openPnl) ? fmtUsdS(p.openPnl) : "n/a"}</td>
-      <td class="num mut pm-age" data-label="Age">${p.openedAt ? ago(p.openedAt) : "n/a"}</td></tr>`;
+      <td class="num mut pm-age" data-label="Age">${p.openedAt ? ago(p.openedAt) : "n/a"}${ordersLink}</td></tr>`;
   }).join("");
 }
 /* A data tick re-renders #deskv3 through paintDesk, which replaces the overview positions panel
@@ -1433,29 +1447,36 @@ function cardSeries(kind, a, b){
     const raw = curve.map(p => Array.isArray(p) ? [asMs(p[0]), p[1]] : [null, p]).filter(p => isNum(p[1]));
     const ds = downsample(raw, 40);
     // a backtest card plots the run's equity curve, so a "point" is one sampled step of that curve
-    if (ds.length < 2 || !ds[0][1]) return {pts: [], unit: "pct", end: null, label: "Return", n: 0, word: "point", empty: "No backtest yet"};
+    if (ds.length < 2 || !ds[0][1]) return {pts: [], marks: [], unit: "pct", end: null, label: "Return", n: 0, word: "point", empty: "No backtest yet"};
     const eq0 = ds[0][1], pts = ds.map(p => [p[0], (p[1] / eq0 - 1) * 100]);
-    return {pts, unit: "pct", end: pts[pts.length - 1][1], label: "Return", n: pts.length, word: "point", empty: "No backtest yet"};
+    // a backtest's points are curve steps, not trades: every one is a plain solid dot
+    return {pts, marks: pts.map(() => "pt"), unit: "pct", end: pts[pts.length - 1][1], label: "Return", n: pts.length, word: "point", empty: "No backtest yet"};
   }
   if (kind === "paper"){
     // the track's cumulative simulated P&L, expressed as return (% of the notional) from a 0 start.
     // Trades carry a timestamp when we have one; without it the chart still plots in recorded order.
     // A paper card plots trades, so a "point" is one closed paper trade.
     const raw = (a || []).filter(r => isNum(r.pct));
-    if (!raw.length) return {pts: [], unit: "pct", end: null, label: "Return", n: 0, word: "trade", empty: "No trades yet"};
+    if (!raw.length) return {pts: [], marks: [], unit: "pct", end: null, label: "Return", n: 0, word: "trade", empty: "No trades yet"};
     const dated = raw.every(r => r.at);
     const rows = dated ? raw.map(r => [tsMs(r.at), r.pct]).sort((x, y) => x[0] - y[0]) : raw.map(r => [null, r.pct]);
     let cum = 0; const pts = [[dated ? rows[0][0] - 1 : null, 0]].concat(rows.map(r => { cum += PAPER_NOTIONAL * r[1] / 100; return [r[0], cum / PAPER_NOTIONAL * 100]; }));
-    return {pts, unit: "pct", end: pts[pts.length - 1][1], label: "Return", n: raw.length, word: "trade", empty: "No trades yet"};
+    // the first point is the zero start (no dot); every paper trade is a closed trade (a solid dot)
+    return {pts, marks: ["start", ...rows.map(() => "pt")], unit: "pct", end: pts[pts.length - 1][1], label: "Return", n: raw.length, word: "trade", empty: "No trades yet"};
   }
   // live: cumulative realised P&L from the journal (from a 0 start) plus the current open P&L. A live
   // card plots trades, so a "point" is one closed trade; the open P&L is the moving last point.
   const closed = (tr().journal || []).filter(e => e.event === "closed" && e.strategy === a && isNum(e.pnl)).map(e => [tsMs(e.at), e.pnl]).sort((x, y) => x[0] - y[0]);
   let cum = 0; let pts = closed.map(c => [c[0], (cum += c[1])]);
   const unreal = (b || []).reduce((acc, p) => acc + (isNum(p.openPnl) ? p.openPnl : 0), 0);
-  if (pts.length) pts = [[pts[0][0] - 1, 0]].concat(pts, [[Date.now(), cum + unreal]]);
-  else if (unreal) pts = [[Date.now() - 36e5, 0], [Date.now(), unreal]];
-  return {pts, unit: "usd", end: pts.length ? pts[pts.length - 1][1] : null, label: "P&L", n: closed.length, word: "trade", empty: "No trades yet"};
+  const open = (b || []).some(p => isNum(p.openPnl));
+  // marks: the zero start carries no dot; each closed trade is a solid dot; the current open P&L is a
+  // hollow dot, so a card with one closed trade shows one solid dot and (if still in a trade) one hollow
+  let marks;
+  if (pts.length){ pts = [[pts[0][0] - 1, 0]].concat(pts, [[Date.now(), cum + unreal]]); marks = ["start", ...closed.map(() => "pt"), "open"]; }
+  else if (open){ pts = [[Date.now() - 36e5, 0], [Date.now(), unreal]]; marks = ["start", "open"]; }
+  else { pts = []; marks = []; }
+  return {pts, marks, unit: "usd", end: pts.length ? pts[pts.length - 1][1] : null, label: "P&L", n: closed.length, word: "trade", empty: "No trades yet", open};
 }
 // Every card keeps the same chart area so a row of cards is one height, and the chart never draws a
 // shape the data does not support. Five or more points: the full line (hoverChart). One to four: the
@@ -1464,21 +1485,29 @@ function cardSeries(kind, a, b){
 // unit of a point is set per card by cardSeries (a trade on paper and live, a curve step on a backtest).
 const SPARK_H = 40;
 function cardSpark(s, color){
-  const pts = (s && s.pts) || [], n = s && isNum(s.n) ? s.n : pts.length;
+  const pts = (s && s.pts) || [], marks = (s && s.marks) || pts.map(() => "pt");
+  const n = s && isNum(s.n) ? s.n : pts.length;
   const empty = (s && s.empty) || "No trades yet";
+  // the full chart needs five or more real closed trades (or curve steps) AND at least two points to draw
   if (n >= 5 && pts.length >= 2) return hoverChart(pts, {h: SPARK_H, baseline: 0, unit: (s && s.unit) || "usd", label: (s && s.label) || "P&L", color});
-  if (n >= 1 && pts.length >= 1){
+  // one to four real points, or none closed but a position open now: dots on a faint guide, no misread
+  const hasDot = marks.some(m => m === "pt" || m === "open");
+  if (hasDot){
     const word = (s && s.word) || "point";
-    return sparseSpark(pts, {h: SPARK_H, note: `${n} ${word}${n === 1 ? "" : "s"} so far`, color});
+    const note = n >= 1 ? `${n} ${word}${n === 1 ? "" : "s"} so far` : "no closed trades yet";
+    return sparseSpark(pts, marks, {h: SPARK_H, note, color});
   }
-  return `<div class="hchart empty sparse" style="height:${SPARK_H}px"><svg class="hchart-svg" viewBox="0 0 100 ${SPARK_H}" preserveAspectRatio="none" aria-hidden="true"><line x1="0" y1="${(SPARK_H / 2).toFixed(1)}" x2="100" y2="${(SPARK_H / 2).toFixed(1)}" stroke="var(--text-3)" stroke-width="1" stroke-dasharray="4 3" vector-effect="non-scaling-stroke" opacity="0.5"/></svg><span class="hchart-none">${esc(empty)}</span></div>`;
+  return `<div class="hchart empty sparse" style="height:${SPARK_H}px"><div class="spk-plot"><svg class="hchart-svg" viewBox="0 0 100 ${SPARK_H}" preserveAspectRatio="none" aria-hidden="true"><line x1="0" y1="${(SPARK_H / 2).toFixed(1)}" x2="100" y2="${(SPARK_H / 2).toFixed(1)}" stroke="var(--text-3)" stroke-width="1" stroke-dasharray="4 3" vector-effect="non-scaling-stroke" opacity="0.5"/></svg></div><span class="hchart-none">${esc(empty)}</span></div>`;
 }
-/* The one-to-four-point sparkline: a faint baseline and a faint dashed connector, the real points drawn
-   as dots (as HTML, so they stay round when the SVG stretches to card width), and a small count note.
-   No data-chart, so it carries no crosshair: with so few points the dots and the note are the story. */
-function sparseSpark(tpts, opts){
+/* The one-to-four-point sparkline: a small count note on its own line, then a plot box holding the SVG
+   (a faint baseline and a faint dashed connector) and the points as HTML dots. The SVG and the dots
+   live in the SAME box (`.spk-plot`), so a dot always sits on its line. The zero start carries no dot,
+   a closed trade is a solid dot, and the current open value is a hollow dot. `marks` is parallel to the
+   points: "start" | "pt" | "open". No data-chart, so there is no crosshair here. */
+function sparseSpark(tpts, marks, opts){
   const h = opts.h || SPARK_H, base = 0;
-  const pts = (tpts || []).filter(p => Array.isArray(p) && isNum(p[1])), vals = pts.map(p => p[1]);
+  const all = (tpts || []).map((p, i) => ({p, m: (marks || [])[i] || "pt"})).filter(x => Array.isArray(x.p) && isNum(x.p[1]));
+  const vals = all.map(x => x.p[1]);
   let min = Math.min(base, ...vals), max = Math.max(base, ...vals);
   const pad = (max - min) * 0.22 || Math.abs(max) * 0.12 || 1; min -= pad; max += pad;
   const W = 100, span = (max - min) || 1, n = vals.length;
@@ -1486,10 +1515,12 @@ function sparseSpark(tpts, opts){
   const last = vals[n - 1], up = opts.color === "up" ? true : opts.color === "down" ? false : last >= base;
   const col = up ? "var(--up)" : "var(--down)", baseY = Y(base).toFixed(1);
   const connector = n >= 2 ? `<polyline points="${vals.map((v, i) => `${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join(" ")}" fill="none" stroke="${col}" stroke-width="1.1" stroke-dasharray="3 3" vector-effect="non-scaling-stroke" opacity="0.45"/>` : "";
-  const dots = vals.map((v, i) => `<span class="spk-dot ${up ? "up" : "down"}" style="left:${(X(i) / W * 100).toFixed(1)}%;top:${(Y(v) / h * 100).toFixed(1)}%"></span>`).join("");
-  return `<div class="hchart sparse" style="height:${h}px"><svg class="hchart-svg ${up ? "up" : "down"}" viewBox="0 0 ${W} ${h}" preserveAspectRatio="none" aria-hidden="true">`
-    + `<line x1="0" y1="${baseY}" x2="${W}" y2="${baseY}" stroke="var(--text-3)" stroke-width="1" stroke-dasharray="3 3" vector-effect="non-scaling-stroke" opacity="0.4"/>${connector}</svg>`
-    + `${dots}<span class="hchart-note">${esc(opts.note || "")}</span></div>`;
+  // no dot for the zero start; solid dot for a closed point; hollow dot for the current open value
+  const dots = all.map((x, i) => x.m === "start" ? "" :
+    `<span class="spk-dot ${up ? "up" : "down"}${x.m === "open" ? " spk-open" : ""}" style="left:${(X(i) / W * 100).toFixed(1)}%;top:${(Y(x.p[1]) / h * 100).toFixed(1)}%"></span>`).join("");
+  return `<div class="hchart sparse" style="height:${h}px"><span class="hchart-note">${esc(opts.note || "")}</span>`
+    + `<div class="spk-plot"><svg class="hchart-svg ${up ? "up" : "down"}" viewBox="0 0 ${W} ${h}" preserveAspectRatio="none" aria-hidden="true">`
+    + `<line x1="0" y1="${baseY}" x2="${W}" y2="${baseY}" stroke="var(--text-3)" stroke-width="1" stroke-dasharray="3 3" vector-effect="non-scaling-stroke" opacity="0.4"/>${connector}</svg>${dots}</div></div>`;
 }
 function ideaCards(pos){
   const rows = (D.stages || []).filter(s => s.runs > 0 || s.stage !== "describe");
@@ -1711,7 +1742,7 @@ function detOf(e){
   if (isNum(e.target)) kv.push(["Target", fmtP(e.target)]);
   if (isNum(e.qty)) kv.push(["Size", fmtQty(e.qty)]);
   if (isNum(e.risk_usd)) kv.push(["Risk", fmtUsd(e.risk_usd)]);
-  if (e.exit_reason) kv.push(["Reason", e.exit_reason]);
+  if (e.exit_reason || e.reason) kv.push(["Reason", e.exit_reason || e.reason]);
   if (e.order_id || e.id) kv.push(["Order", shortId(e.order_id || e.id)]);
   return kv;
 }
@@ -1962,12 +1993,13 @@ function posView(head, rows, cards, cls){
 }
 function joinDot(parts){ return parts.filter(Boolean).map(esc).join(" · "); }
 function openPositionsTable(pos){
-  if (!pos.length) return posEmpty("No open positions", "Nothing is open in this scope right now.");
+  if (!pos.length) return posActive() ? posNoMatch() : posEmpty("No open positions", "Nothing is open in this scope right now.");
   const sorted = pos.slice().sort((a, b) => (a.distPct ?? 1e9) - (b.distPct ?? 1e9));
   const cards = sorted.map(p => mcard(
     `${esc(shortSym(p.symbol))} ${sideBadge(p.side)}${fillUnknownTag(p)} <span class="pc-strat">${esc(p.strategy || "")}</span>`,
     `${isNum(p.entry) ? esc(fmtP(p.entry)) : "n/a"} → ${isNum(p.price) ? esc(fmtP(p.price)) : "n/a"} <span class="${toneOf(p.openPnl)}">${isNum(p.openPnl) ? esc(fmtUsdS(p.openPnl)) : "n/a"}</span>`,
     joinDot([isNum(p.stop) ? `stop ${fmtP(p.stop)}` : "", isNum(p.distPct) ? `${p.distPct.toFixed(1)}% to stop` : "", venueTabName(p.connection || "") || "", p.openedAt ? ago(p.openedAt) : ""])
+      + (p.order_id ? ` <button type="button" class="po-tradelink" data-ordersof="${esc(p.order_id)}">Orders</button>` : "")
   )).join("");
   // a total row: what is lost if every open stop hits at once (the sum of the Risk column). It never
   // sums across venues as a safety figure -- it is simply the total stop risk of what is shown.
@@ -1975,7 +2007,7 @@ function openPositionsTable(pos){
   const totalRisk = risks.reduce((a, p) => a + p.riskUsd, 0);
   const totalRow = risks.length ? `<tr class="pm-total"><td colspan="8">If every stop hits</td><td class="num">${esc(fmtUsd(totalRisk))}</td><td></td><td></td></tr>` : "";
   const totalCard = risks.length ? mcard(`If every stop hits`, `<span class="down">${esc(fmtUsd(totalRisk))}</span> at risk across ${risks.length} open position${risks.length === 1 ? "" : "s"}`, "") : "";
-  return posView(`<th>Market</th><th>Side</th><th>Strategy</th><th>Venue</th><th class="num">Entry</th><th class="num">Now</th><th class="num">Stop</th><th>To stop</th><th class="num">Risk</th><th class="num">P&amp;L</th><th class="num">Age</th>`, modalRows(pos) + totalRow, cards + totalCard);
+  return posView(`<th>Market</th><th>Side</th><th>Strategy</th><th>Venue</th><th class="num">Entry</th><th class="num">Now</th><th class="num">Stop</th><th>To stop</th><th class="num">Risk</th><th class="num">P&amp;L</th><th class="num">Age</th>`, modalRows(pos, true) + totalRow, cards + totalCard);
 }
 // two journal events describe the same position when their venue, market, side and entry agree
 function nearPx(a, b){ return isNum(a) && isNum(b) && Math.abs(a - b) <= Math.max(Math.abs(a), Math.abs(b)) * 1e-4 + 1e-9; }
@@ -2026,13 +2058,15 @@ function pastPositions(){
 }
 function pastPositionsTable(){
   const rows = pastPositions().filter(({e}) => posMatch({strategy: e.strategy, symbol: e.symbol, side: e.side, connection: e.connection}));
-  if (!rows.length) return posEmpty("No closed positions yet", "Closed trades show here as they settle.");
+  if (!rows.length) return posActive() ? posNoMatch() : posEmpty("No closed positions yet", "Closed trades show here as they settle.");
   const body = rows.map(({e, op}) => {
     const openedMs = op ? (op.opened_at != null ? tsMs(op.opened_at) : (op.at != null ? tsMs(op.at) : null)) : null;
     const closedMs = e.at != null ? tsMs(e.at) : null;
     const held = openedMs != null && closedMs != null ? durWord(closedMs - openedMs) : "n/a";
     const noFill = e.exit == null;
     const est = e.estimated === true ? ` <span class="pp-est" title="Estimated, not a venue fill">est.</span>` : "";
+    const tradeId = e.open_order_id || (op && op.order_id) || "";
+    const ordersLink = tradeId ? ` <button type="button" class="po-tradelink" data-ordersof="${esc(tradeId)}" title="See this trade's orders">Orders</button>` : "";
     return `<tr>
       <td class="pm-mkt" data-label="Market">${esc(shortSym(e.symbol || ""))}</td>
       <td data-label="Side">${e.side ? `<span class="pp-side ${e.side === "short" ? "s" : "l"}">${esc(e.side)}</span>` : "n/a"}</td>
@@ -2043,7 +2077,7 @@ function pastPositionsTable(){
       <td class="num ${noFill ? "" : toneOf(e.pnl)}" data-label="P&L">${noFill || !isNum(e.pnl) ? "n/a" : fmtUsdS(e.pnl)}${est}</td>
       <td class="num mut" data-label="Opened">${openedMs != null ? esc(ago(openedMs)) : "n/a"}</td>
       <td class="num mut" data-label="Held">${esc(held)}</td>
-      <td data-label="How it closed">${esc(closedLabel(e, op))}</td></tr>`;
+      <td data-label="How it closed">${esc(closedLabel(e, op))}${ordersLink}</td></tr>`;
   }).join("");
   const cards = rows.map(({e, op}) => {
     const openedMs = op ? (op.opened_at != null ? tsMs(op.opened_at) : (op.at != null ? tsMs(op.at) : null)) : null;
@@ -2056,6 +2090,7 @@ function pastPositionsTable(){
       `${esc(shortSym(e.symbol || ""))} ${sideBadge(e.side)} <span class="pc-strat">${esc(e.strategy || "")}</span>`,
       `${isNum(e.entry) ? esc(fmtP(e.entry)) : "n/a"} to ${noFill ? "no fill recorded" : (isNum(e.exit) ? esc(fmtP(e.exit)) : "n/a")}  ${pnl}${est}`,
       joinDot([closedLabel(e, op), `held ${held}`, venueTabName(e.connection || "") || ""])
+      + ((e.open_order_id || (op && op.order_id)) ? ` <button type="button" class="po-tradelink" data-ordersof="${esc(e.open_order_id || op.order_id)}">Orders</button>` : "")
     );
   }).join("");
   return posView(`<th>Market</th><th>Side</th><th>Strategy</th><th>Venue</th><th class="num">Entry</th><th class="num">Exit</th><th class="num">P&amp;L</th><th>Opened</th><th>Held</th><th>How it closed</th>`, body, cards);
@@ -2065,18 +2100,37 @@ function pastPositionsTable(){
    only when there is more than one value to pick. Search filters through paintPositions, which keeps
    the box's focus and caret across the ~2s repaint. Venue is also the global selector in the bar
    above; this per-tab Venue select narrows within the current scope, as the Activity page's does. ── */
-const posSel = (name, cur, opts, label, fmt) => opts.length > 1
-  ? `<div class="ap-sel"><span class="tb-sortl">${esc(label)}</span>${themedSelect("pos." + name, cur, [["", "All"], ...opts.map(o => [o, fmt ? fmt(o) : o])], label)}</div>` : "";
+// A select shows when there is more than one value to pick, OR when a value is already set (so an active
+// filter is always visible and can be changed), OR when `always` is set (Venue is always shown, per the
+// user's wish that the desk keep saying more than one venue can connect). The current value is folded
+// into the options so a set filter never points at an option that is not listed.
+const posSel = (name, cur, opts, label, fmt, always) => {
+  const all = [...new Set([...(opts || []), ...(cur ? [cur] : [])].filter(Boolean))].sort();
+  if (!always && all.length <= 1 && !cur) return "";
+  return `<div class="ap-sel"><span class="tb-sortl">${esc(label)}</span>${themedSelect("pos." + name, cur, [["", "All"], ...all.map(o => [o, fmt ? fmt(o) : o])], label)}</div>`;
+};
+function posActive(){ const f = DV.pos; return !!(f.ven || f.strat || f.mkt || f.side || f.kind || (f.q && f.q.trim())); }
 function posFilterBar(tab, rows, kinds){
   const f = DV.pos, uniq = key => [...new Set(rows.map(x => x[key]).filter(Boolean))].sort();
+  // Venue options cover every connected venue and every venue that appears in this tab's rows or the
+  // journal, so a venue that shows only in Order history is still selectable.
+  const venOpts = [...new Set([...conns().map(c => c.name), ...rows.map(x => x.connection).filter(Boolean),
+    ...scopedJournal().map(e => e.connection).filter(Boolean)])];
   const sideSel = (tab === "open" || tab === "past") ? posSel("side", f.side, uniq("side"), "Side") : "";
   const kindSel = (tab === "orders" || tab === "history") ? posSel("kind", f.kind, kinds || [], "Kind") : "";
+  const label = (tab === "orders" || tab === "history") ? "orders" : "positions";
   return `<div class="pos-filters">
-    <label class="tb-search pos-search">${SEARCH_ICON}<input type="text" inputmode="search" placeholder="Search ${esc(tab)}" data-possearch value="${esc(f.q || "")}" aria-label="Search ${esc(tab)}"></label>
-    ${posSel("ven", f.ven, uniq("connection"), "Venue", venueTabName)}
+    <label class="tb-search pos-search">${SEARCH_ICON}<input type="text" inputmode="search" placeholder="Search ${esc(label)}" data-possearch value="${esc(f.q || "")}" aria-label="Search ${esc(label)}"></label>
+    ${posSel("ven", f.ven, venOpts, "Venue", venueTabName, true)}
     ${posSel("strat", f.strat, uniq("strategy"), "Strategy")}
     ${posSel("mkt", f.mkt, uniq("symbol"), "Market", shortSym)}
-    ${sideSel}${kindSel}</div>`;
+    ${sideSel}${kindSel}
+    ${posActive() ? `<button type="button" class="pos-clear" data-posclear>Clear filters</button>` : ""}</div>`;
+}
+// the empty block for a tab whose rows were all filtered out: it names the filter as the reason and
+// offers the same Clear control, so the user is never left on a blank tab with no explanation.
+function posNoMatch(){
+  return `<div class="pos-empty">${emptyState(EMPTY_ICONS.pos, "Nothing matches these filters", "Clear the filters or change the search.")}<div class="pos-empty-act"><button type="button" class="pos-clear" data-posclear>Clear filters</button></div></div>`;
 }
 // filter a position (or a journal-derived row) by Venue / Strategy / Market / Side and the free-text
 // search. Kind is applied by the order tabs themselves, since it is not a field on a position.
@@ -2094,26 +2148,57 @@ function posMatch(o){
    list is general: when a position one day carries several take profits or a trailing stop in an
    `orders` list, all of them are shown. A position with no stop on record gets a visible row, never a
    silent omission, and nothing here claims to be a live read of the venue's book. ── */
+// is this open position flagged as not protected by a confirmed stop? Different adapters word it
+// differently, so a few shapes are accepted; the frontend never upgrades an unconfirmed stop to a
+// confirmed one.
+function posUnprotected(p){
+  if (p.unprotected === true || p.protection === "unprotected" || p.protection === "unconfirmed" || p.protection_confirmed === false) return true;
+  return Array.isArray(p.warnings) && p.warnings.some(w => /unprotected|no stop|stop[^a-z]*not/i.test(String(w)));
+}
 function ordersForPosition(p){
   const dist = k => isNum(p.price) && isNum(k) && p.price ? Math.abs(k - p.price) / p.price * 100 : null;
+  // prefer a real list of the venue's resting orders when an adapter already read them (it rides on
+  // position.live.orders; see the adapters that fetch them inside the same reconcile read), then a
+  // generic position.orders, then our own single stop + target record.
+  const src = (p.live && Array.isArray(p.live.orders) && p.live.orders.length) ? p.live.orders
+    : (Array.isArray(p.orders) && p.orders.length) ? p.orders : null;
   let list;
-  if (Array.isArray(p.orders) && p.orders.length){
-    list = p.orders.map(o => { const kind = o.kind || "Order", low = kind.toLowerCase();
-      return {kind, cls: /take|target|profit/.test(low) ? "target" : /stop/.test(low) ? "stop" : "",
-        trig: num(o.trigger != null ? o.trigger : o.price), qty: num(o.qty != null ? o.qty : p.qty), resting: !!o.order_id, trailed: !!o.trailed}; });
+  if (src){
+    list = src.map(o => {
+      const raw = String(o.kind || o.type || "Order"), low = raw.toLowerCase();
+      const isTarget = /take|target|profit|(^|_)tp($|_)/.test(low), isStop = /stop|(^|_)sl($|_)/.test(low);
+      return {kind: isTarget ? "Take profit" : isStop ? "Stop" : raw, cls: isTarget ? "target" : isStop ? "stop" : "",
+        trig: num(o.trigger != null ? o.trigger : (o.price != null ? o.price : o.triggerPrice)),
+        qty: num(o.qty != null ? o.qty : (o.amount != null ? o.amount : p.qty)),
+        placed: !!(o.order_id || o.orderId || o.id), trailed: !!o.trailed};
+    });
+    if (!list.some(o => o.cls === "stop")) list.unshift({kind: "Stop", cls: "nostop", missing: true});
+  } else if (isNum(p.stop)){
+    // a stop PRICE with no stop order id is not a resting order at the venue; say so, never show it as
+    // a normal stop. A stop WITH an order id can still be flagged unconfirmed by the engine.
+    list = [p.stop_order_id
+      ? {kind: "Stop", cls: "stop", trig: p.stop, qty: p.qty, placed: true, trailed: !!p.trailed, unconfirmed: posUnprotected(p)}
+      : {kind: "Stop", cls: "priceonly", trig: p.stop, qty: p.qty, priceonly: true}];
+    if (isNum(p.target)) list.push({kind: "Take profit", cls: "target", trig: p.target, qty: p.qty, placed: !!p.target_order_id});
   } else {
-    list = [isNum(p.stop)
-      ? {kind: "Stop", cls: "stop", trig: p.stop, qty: p.qty, resting: !!p.stop_order_id, trailed: !!p.trailed}
-      : {kind: "Stop", cls: "nostop", missing: true}];
-    if (isNum(p.target)) list.push({kind: "Take profit", cls: "target", trig: p.target, qty: p.qty, resting: !!p.target_order_id});
+    list = [{kind: "Stop", cls: "nostop", missing: true}];
+    if (isNum(p.target)) list.push({kind: "Take profit", cls: "target", trig: p.target, qty: p.qty, placed: !!p.target_order_id});
   }
   list.forEach(o => { o.d = isNum(o.trig) ? dist(o.trig) : null; });
   return list;
 }
 function openOrdersKinds(pos){ return [...new Set(pos.flatMap(ordersForPosition).filter(o => !o.missing).map(o => o.kind))]; }
+function orderTags(o){
+  return [
+    o.trailed ? `<span class="po-tag po-trail" title="The stop has moved to lock in a gain">trailed</span>` : "",
+    o.priceonly ? `<span class="po-tag po-warn" title="A stop price is on record, but no stop order is recorded at the venue.">price only, no order</span>` : "",
+    o.unconfirmed ? `<span class="po-tag po-warn" title="OTA has not confirmed this stop is resting at the venue.">stop not confirmed</span>` : "",
+    o.placed && !o.priceonly && !o.unconfirmed ? `<span class="po-tag po-rest" title="OTA placed this order. Not a live read.">placed</span>` : "",
+  ].join("");
+}
 function openOrdersTable(pos){
-  if (!pos.length) return posEmpty("No open positions", "With nothing open there are no resting orders.");
-  const cap = `<div class="pos-cap">These are the stop and take-profit orders OTA placed for each open position, not a live read of the venue's resting orders. A position with no stop on record is flagged.</div>`;
+  if (!pos.length) return posActive() ? posNoMatch() : posEmpty("No open positions", "With nothing open there are no resting orders.");
+  const cap = `<div class="pos-cap">Orders OTA placed for each position. Not a live read of the venue.</div>`;
   const rows = [], cards = [];
   pos.forEach(p => {
     const orders = ordersForPosition(p).filter(o => !DV.pos.kind || o.kind === DV.pos.kind || o.missing);
@@ -2125,7 +2210,7 @@ function openOrdersTable(pos){
         cards.push(mcard(`${esc(shortSym(p.symbol))} <span class="pos-kind nostop">No stop on record</span>`, "This position is not protected by a stop OTA placed.", joinDot([p.strategy || "", venueTabName(p.connection || "")])));
         return;
       }
-      const tags = `${o.trailed ? `<span class="po-tag po-trail" title="The stop has been moved to lock in gains">trailed</span>` : ""}${o.resting ? `<span class="po-tag po-rest" title="OTA placed this order at the venue">at venue</span>` : ""}`;
+      const tags = orderTags(o);
       rows.push(`<tr>
         <td data-label="Kind"><span class="pos-kind ${o.cls}">${esc(o.kind)}</span>${tags}</td>
         <td class="num" data-label="Trigger">${isNum(o.trig) ? fmtP(o.trig) : "n/a"}</td>
@@ -2134,56 +2219,100 @@ function openOrdersTable(pos){
         <td data-label="Strategy">${p.strategy ? `<a class="pm-strat" href="${stratHref(p.strategy, p.symbol)}">${esc(p.strategy)}</a>` : "n/a"}</td>
         <td class="mut" data-label="Placed">${p.openedAt ? esc(ago(p.openedAt)) : "n/a"}</td></tr>`);
       cards.push(mcard(
-        `${esc(shortSym(p.symbol))} <span class="pos-kind ${o.cls}">${esc(o.kind)}</span>${o.resting ? ` <span class="po-tag po-rest">at venue</span>` : ""}`,
+        `${esc(shortSym(p.symbol))} <span class="pos-kind ${o.cls}">${esc(o.kind)}</span>${tags}`,
         `trigger ${isNum(o.trig) ? esc(fmtP(o.trig)) : "n/a"}${isNum(o.d) ? ` · ${o.d.toFixed(1)}% away` : ""}${isNum(o.qty) ? ` · size ${esc(fmtQty(o.qty))}` : ""}`,
         joinDot([p.strategy || "", p.side || "", venueTabName(p.connection || ""), p.openedAt ? ago(p.openedAt) : ""])));
     });
   });
-  if (!rows.length) return cap + posEmpty("No matching orders", "No resting order matches these filters.");
+  if (!rows.length) return posActive() ? posNoMatch() : cap + posEmpty("No orders on record", "No resting orders are recorded for the open positions.");
   return cap + posView(`<th>Kind</th><th class="num">Trigger</th><th class="num">Size</th><th class="num">Distance</th><th>Strategy</th><th>Placed</th>`, rows.join(""), cards.join(""), "po-orders");
 }
-/* ── Order history: orders only, read from the desk's own journal (never the Activity feed). Only
-   events that are really in the journal, worded as plain verbs; no invented status such as "cancelled".
-   "approvals_cancelled" is a real event (an agent withdrew its own pending approvals), which is not a
-   venue cancelling an order. Orders of one trade share a tint so they read together. ── */
+/* ── Order history: the real order events from the desk's own journal, each as a row about an ORDER,
+   newest first. An "opened" event becomes the orders it really placed: the entry fill, and a stop or a
+   take-profit row only when that order was actually recorded (stop_order_id / target_order_id). "closed"
+   shows the exit price and the trade's P&L, marked estimated when the fill was not confirmed. A reject,
+   failure or skip has no price, size or side in the journal, so those cells stay blank rather than show
+   a made-up value. Rows group by trade through closed.open_order_id == opened.order_id; a row's "Trade"
+   link narrows the tab to that one trade's orders. No invented status such as "cancelled". ── */
+const ORDER_CAP = 200;   // the trades journal reaches the page capped at this many rows (trader.journal(200))
 const ORDER_EVENTS = {
-  opened: ["Opened", "ok"], open_unprotected: ["Opened, no stop", "bad"], stop_moved: ["Stop moved", "ok"],
+  opened: ["Entry filled", "ok"], open_unprotected: ["Opened, no stop", "bad"], stop_moved: ["Stop moved", "ok"],
   closed: ["Closed", "ok"], rejected: ["Rejected", "bad"], failed: ["Failed", "bad"], skipped: ["Skipped", "mut"],
   close_failed: ["Close failed", "bad"], approval_requested: ["Approval asked", "mut"], approvals_cancelled: ["Approvals withdrawn", "mut"],
 };
-const CLOSE_WORD = {stop_loss: "stop", take_profit: "target", trailing_stop: "trailing stop", app: "closed by the app", system: "closed by the system", elsewhere: "closed elsewhere"};
+// side only when the journal really carries it: the fill's own side, or a signal whose action reads as
+// long/short. A reject/fail/skip has no reliable side, so it returns "" and the cell stays blank.
+function sideFrom(sg, fallback){
+  const a = String((sg && (sg.side || sg.action)) || fallback || "").toLowerCase();
+  return /short|sell/.test(a) ? "short" : /long|buy/.test(a) ? "long" : "";
+}
 function orderHistoryItems(journal){
-  return journal.filter(e => ORDER_EVENTS[e.event]).map(e => {
-    const [label, tone] = ORDER_EVENTS[e.event];
-    const price = isNum(e.exit) ? e.exit : isNum(e.stop_to) ? e.stop_to : (e.order && isNum(e.order.price)) ? e.order.price : isNum(e.entry) ? e.entry : null;
-    const size = isNum(e.qty) ? e.qty : (e.order && isNum(e.order.qty)) ? e.order.qty : null;
-    const reason = e.event === "closed" ? (CLOSE_WORD[e.close_reason] || e.reason || e.exit_reason || "closed")
-      : e.event === "stop_moved" && isNum(e.stop_from) && isNum(e.stop_to) ? `${fmtP(e.stop_from)} → ${fmtP(e.stop_to)}`
-      : Array.isArray(e.reasons) ? e.reasons.join("; ") : (e.reason || e.error || e.message || "");
-    return {e, label, tone, price, size, reason, strategy: e.strategy, symbol: e.symbol, side: e.side,
-      connection: e.connection, at: e.at, key: `${e.connection || ""}|${e.symbol || ""}|${e.side || ""}`};
-  }).sort((a, b) => (b.at || 0) - (a.at || 0));
+  const rows = [];
+  journal.forEach(e => {
+    const sg = e.signal || {}, od = e.order || {};
+    const strat = e.strategy || sg.strategy || od.strategy || "";
+    const sym = e.symbol || sg.symbol || od.symbol || "";
+    const connection = e.connection || sg.connection || od.connection || "";
+    const base = {e, at: e.at, strategy: strat, symbol: sym, connection};
+    if (e.event === "opened"){
+      const side = e.side || sideFrom(sg), trade = e.order_id || null;
+      rows.push({...base, label: "Entry filled", tone: "ok", kind: "entry", price: num(e.entry), size: num(e.qty), side, reason: "", trade});
+      if (e.stop_order_id && isNum(e.stop)) rows.push({...base, label: "Stop placed", tone: "ok", kind: "stop", price: num(e.stop), size: num(e.qty), side, reason: "", trade});
+      if (e.target_order_id && isNum(e.target)) rows.push({...base, label: "Take profit placed", tone: "ok", kind: "target", price: num(e.target), size: num(e.qty), side, reason: "", trade});
+      return;
+    }
+    if (e.event === "closed"){
+      rows.push({...base, label: "Closed", tone: "ok", kind: "exit", price: num(e.exit), size: num(e.qty), side: e.side || sideFrom(sg),
+        pnl: num(e.pnl), estimated: e.estimated === true, reason: e.reason || "", trade: e.open_order_id || e.order_id || `t|${connection}|${sym}|${e.opened_at || ""}`});
+      return;
+    }
+    if (e.event === "stop_moved"){
+      rows.push({...base, label: "Stop moved", tone: "ok", kind: "stop", price: num(e.stop_to != null ? e.stop_to : e.stop), size: num(e.qty), side: e.side || sideFrom(sg),
+        reason: (isNum(e.stop_from) && isNum(e.stop_to)) ? `${fmtP(e.stop_from)} \u2192 ${fmtP(e.stop_to)}` : (e.reason || ""), trade: e.order_id || null});
+      return;
+    }
+    if (e.event === "approval_requested"){
+      rows.push({...base, label: "Approval asked", tone: "mut", kind: "entry", price: num(od.price), size: num(od.qty), side: od.side || sideFrom(sg), reason: "", trade: od.order_id || od.id || null});
+      return;
+    }
+    const map = ORDER_EVENTS[e.event];
+    if (!map) return;
+    const reason = Array.isArray(e.reasons) ? e.reasons.join("; ") : (e.reason || e.error || e.message || "");
+    rows.push({...base, label: map[0], tone: map[1], kind: "", price: null, size: null, side: sideFrom(sg, e.action), reason, trade: null});
+  });
+  return rows.sort((a, b) => (b.at || 0) - (a.at || 0));
 }
 function orderHistoryTable(journal){
-  const all = orderHistoryItems(journal).filter(x => posMatch(x) && (!DV.pos.kind || x.label === DV.pos.kind));
-  if (!all.length) return posEmpty("No order events yet", "Sent, filled, stop moved, closed, rejected, failed and skipped orders show here.");
-  const cap = `<div class="pos-cap">Orders only, from the desk's own journal: what was sent, filled, moved, closed or refused, newest first. This is not the Activity feed. Rows from one position share a tint so a trade's orders read together.</div>`;
-  const keys = [...new Set(all.map(x => x.key))], tint = k => keys.indexOf(k) % 6;
-  const body = all.map(x => `<tr class="po-hist t${tint(x.key)}" data-trade="${esc(x.key)}">
-    <td data-label="Event"><span class="pos-ev ${x.tone}">${esc(x.label)}</span></td>
-    <td class="pm-mkt" data-label="Market">${esc(shortSym(x.symbol || "") || "n/a")}</td>
-    <td data-label="Side">${x.side ? sideBadge(x.side) : "n/a"}</td>
-    <td class="num" data-label="Price">${isNum(x.price) ? fmtP(x.price) : "n/a"}</td>
-    <td class="num" data-label="Size">${isNum(x.size) ? fmtQty(x.size) : "n/a"}</td>
-    <td data-label="Strategy">${x.strategy ? `<a class="pm-strat" href="${stratHref(x.strategy, x.symbol)}">${esc(x.strategy)}</a>` : "n/a"}</td>
-    <td class="mut" data-label="Venue">${esc(venueTabName(x.connection || "") || "n/a")}</td>
-    <td class="pos-why" data-label="Reason">${x.reason ? esc(x.reason) : "n/a"}</td>
-    <td class="num mut" data-label="When">${x.at ? esc(ago(tsMs(x.at))) : "n/a"}</td></tr>`).join("");
-  const cards = all.map(x => mcard(
-    `<span class="pos-ev ${x.tone}">${esc(x.label)}</span> ${esc(shortSym(x.symbol || "") || "")} ${x.side ? sideBadge(x.side) : ""}`,
-    x.reason ? esc(x.reason) : `<span class="mut">no detail</span>`,
-    joinDot([x.strategy || "", isNum(x.price) ? "price " + fmtP(x.price) : "", isNum(x.size) ? "size " + fmtQty(x.size) : "", venueTabName(x.connection || ""), x.at ? ago(tsMs(x.at)) : ""]))).join("");
-  return cap + posView(`<th>Event</th><th>Market</th><th>Side</th><th class="num">Price</th><th class="num">Size</th><th>Strategy</th><th>Venue</th><th>Reason</th><th>When</th>`, body, cards);
+  const srcCount = journal.filter(e => ORDER_EVENTS[e.event]).length;
+  let items = orderHistoryItems(journal).filter(x => posMatch({strategy: x.strategy, symbol: x.symbol, side: x.side, connection: x.connection}) && (!DV.pos.kind || x.label === DV.pos.kind));
+  const trade = DV.pos.trade || "";
+  if (trade) items = items.filter(x => x.trade === trade);
+  if (!items.length) return posActive() ? posNoMatch() : posEmpty("No order events yet", "Entries, stops, take profits, closes, rejects and skips show here.");
+  const cut = srcCount >= ORDER_CAP ? ` <span class="pos-cap-note">Showing the most recent ${ORDER_CAP} order records.</span>` : "";
+  const tradeBar = trade ? `<div class="pos-cap">Showing one trade's orders. <button type="button" class="pos-clear" data-posclear>Show all</button></div>` : "";
+  const cap = `<div class="pos-cap">Every order OTA sent, newest first.${cut}</div>`;
+  const blank = "";   // a dash-free, muted blank for a cell the journal has no value for (never "n/a")
+  const tradeLink = x => x.trade ? `<button type="button" class="po-tradelink" data-tradefilter="${esc(x.trade)}" title="Show only this trade's orders">Trade</button>` : "";
+  const body = items.map(x => {
+    const pnl = isNum(x.pnl) ? `<span class="${toneOf(x.pnl)}">${esc(fmtUsdS(x.pnl))}</span>${x.estimated ? ` <span class="pp-est" title="Estimated, not a venue fill">est.</span>` : ""}` : "";
+    return `<tr class="po-hist${x.trade ? " po-haslink" : ""}"${x.trade ? ` data-tradefilter="${esc(x.trade)}"` : ""}>
+      <td data-label="Event"><span class="pos-ev ${x.tone}">${esc(x.label)}</span></td>
+      <td class="pm-mkt" data-label="Market">${x.symbol ? esc(shortSym(x.symbol)) : blank}</td>
+      <td data-label="Side">${x.side ? sideBadge(x.side) : blank}</td>
+      <td class="num" data-label="Price">${isNum(x.price) ? esc(fmtP(x.price)) : blank}</td>
+      <td class="num" data-label="Size">${isNum(x.size) ? esc(fmtQty(x.size)) : blank}</td>
+      <td class="num" data-label="P&amp;L">${pnl || blank}</td>
+      <td data-label="Strategy">${x.strategy ? `<a class="pm-strat" href="${stratHref(x.strategy, x.symbol)}">${esc(x.strategy)}</a>` : blank}</td>
+      <td class="mut" data-label="Venue">${x.connection ? esc(venueTabName(x.connection)) : blank}</td>
+      <td class="pos-why" data-label="Reason">${x.reason ? esc(x.reason) : blank}</td>
+      <td class="num mut" data-label="When">${x.at ? esc(ago(tsMs(x.at))) : blank}</td>
+      <td data-label="">${tradeLink(x)}</td></tr>`;
+  }).join("");
+  const cards = items.map(x => mcard(
+    `<span class="pos-ev ${x.tone}">${esc(x.label)}</span> ${x.symbol ? esc(shortSym(x.symbol)) : ""} ${x.side ? sideBadge(x.side) : ""}`,
+    `${x.reason ? esc(x.reason) : ""}${isNum(x.pnl) ? ` <span class="${toneOf(x.pnl)}">${esc(fmtUsdS(x.pnl))}</span>` : ""}`.trim() || `<span class="mut">no detail</span>`,
+    joinDot([x.strategy || "", isNum(x.price) ? "price " + fmtP(x.price) : "", isNum(x.size) ? "size " + fmtQty(x.size) : "", venueTabName(x.connection || ""), x.at ? ago(tsMs(x.at)) : ""]) + (x.trade ? ` <button type="button" class="po-tradelink" data-tradefilter="${esc(x.trade)}">Trade</button>` : ""))).join("");
+  return tradeBar + cap + posView(`<th>Event</th><th>Market</th><th>Side</th><th class="num">Price</th><th class="num">Size</th><th class="num">P&amp;L</th><th>Strategy</th><th>Venue</th><th>Reason</th><th>When</th><th></th>`, body, cards, "po-hist-tbl");
 }
 export function positionsPage(){
   if (!conns().length) DV.heroMode = "paper";   // paper only when nothing is connected

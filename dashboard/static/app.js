@@ -86,7 +86,16 @@ document.addEventListener("click", e => {
   const pt = e.target.closest("[data-postab]");
   // switching tab clears the Side/Kind filter (it is tab-specific); Venue, Strategy, Market and the
   // search carry over so a scoped view stays scoped as you move between tabs
-  if (pt){ DV.posTab = pt.dataset.postab; DV.pos.side = ""; DV.pos.kind = ""; writeHash(); render(); return; }
+  if (pt){ DV.posTab = pt.dataset.postab; DV.pos.side = ""; DV.pos.kind = ""; DV.pos.trade = ""; writeHash(); render(); return; }
+  // Clear filters control on the Positions tabs: reset every filter, search and trade narrowing
+  if (e.target.closest("[data-posclear]")){ DV.pos.ven = ""; DV.pos.strat = ""; DV.pos.mkt = ""; DV.pos.side = ""; DV.pos.kind = ""; DV.pos.q = ""; DV.pos.trade = ""; render(); return; }
+  // "Trade" link in Order history: narrow to one trade's orders. Row click does the same, but a click
+  // on a real link inside the row (a strategy link) must win.
+  const tf = e.target.closest("[data-tradefilter]");
+  if (tf && !e.target.closest("a[href]")){ DV.pos.trade = tf.dataset.tradefilter; render(); return; }
+  // "Orders" link on an open or past position: open Order history narrowed to that trade's orders
+  const oo = e.target.closest("[data-ordersof]");
+  if (oo){ DV.posTab = "history"; DV.pos.ven = ""; DV.pos.strat = ""; DV.pos.mkt = ""; DV.pos.side = ""; DV.pos.kind = ""; DV.pos.q = ""; DV.pos.trade = oo.dataset.ordersof; writeHash(); render(); scrollTo(0, 0); return; }
   const t = e.target.closest("[data-view],[data-goto],[data-id],[data-act],[data-idea],[data-itag],[data-sigopen],[data-connectven],[data-claudeact]");
   if (!t) return;
   const act = t.dataset.act;

@@ -3,6 +3,7 @@ import {$, DASH, cls, esc, fmtPct, isNum} from "./util.js";
 import {S, actCls, actWord, active, byId, fmtClock, fmtDT, fmtFeedTime, fmtP, fmtUsd, idOf, now, p2, sigKey, sigLog, upnl} from "./state.js";
 import {accountLabel, exName, markHTML, paintExpiry, stakesTag, venueOf} from "./trading.js";
 import {stratHref} from "./desk.js";
+import {positionStopDist} from "./desk-v3.js";
 
 /* ── active: watchlist ──────────────────── */
 
@@ -136,20 +137,26 @@ function stripItems(){
   // 1. approvals waiting: the one thing that needs a person, so it leads
   const appr = (tr.approvals || tr.pending_approvals || []).length;
   if (appr) out.push({key: "appr", u: 100, cls: "warn", goto: "activity", lab: "Waiting",
+    short: `${appr} to confirm`,
     fields: [{f: "v", v: `${appr} approval${appr === 1 ? "" : "s"} to confirm`, cls: "warn"}]});
-  // 2. open positions: live P&L, and a flag when price is within 1.5% of the stop
+  // 2. open positions: live P&L, a flag when price is within 1.5% of the stop, and an urgent flag when
+  // a position has no stop on record at all. The near-stop distance uses the Positions page's own price
+  // source (positionStopDist), so the two never disagree.
   (tr.positions || []).forEach(p => {
     const sym = stripSym(p.symbol); if (!sym) return;
-    const price = stripPrice(p.strategy, p.symbol), live = p.live || {};
+    const live = p.live || {};
     const pnl = isNum(live.unrealized_pnl) ? live.unrealized_pnl : null;
-    const dist = isNum(price) && price && isNum(p.stop) ? Math.abs(price - p.stop) / price * 100 : null;
+    const dist = positionStopDist(p);
     const near = isNum(dist) && dist <= 1.5;
+    const noStop = !isNum(p.stop) && !p.stop_order_id;
     const id = p.strategy ? idOf(p.strategy, p.symbol) : "";
     const fields = [{f: "sym", v: sym + (p.side ? " " + p.side : ""), cls: p.side === "short" ? "down" : "up"}];
+    if (noStop) fields.push({f: "nostop", v: "no stop", cls: "warn"});
     if (near) fields.push({f: "near", v: `${dist.toFixed(1)}% to stop`, cls: "warn"});
     if (pnl != null) fields.push({f: "pnl", v: stripUsd(pnl), cls: pnl >= 0 ? "up" : "down"});
-    out.push({key: "pos:" + (id || sym), u: near ? 80 : 40, cls: near ? "warn" : "",
-      goto: "positions", id, lab: near ? "Near stop" : "Open", fields});
+    const short = noStop ? `${sym} no stop` : near ? `${sym} ${dist.toFixed(1)}% to stop` : pnl != null ? `${sym} ${stripUsd(pnl)}` : sym;
+    out.push({key: "pos:" + (id || sym), u: noStop ? 85 : near ? 80 : 40, cls: (noStop || near) ? "warn" : "",
+      goto: "positions", id, lab: noStop ? "No stop" : near ? "Near stop" : "Open", short, fields});
   });
   // 3. a fill or close from the journal in the last few minutes
   (tr.journal || []).filter(e => (e.event === "opened" || e.event === "closed") && isNum(e.at) && nowMs - e.at * 1000 <= RECENT)
@@ -189,9 +196,14 @@ function stripItems(){
   const v = watch.length ? `Watching ${watch.slice(0, 4).join(", ")}` : "Nothing running right now";
   return [{key: "calm", u: 0, cls: "calm", goto: "desk", lab: "Desk", fields: [{f: "v", v, cls: ""}]}];
 }
-function stripItemHTML(it){
-  const inner = it.fields.map(f => `<span class="ts-f${f.cls ? " " + f.cls : ""}" data-f="${esc(f.f)}">${esc(f.v)}</span>`).join(" ");
+function stripItemHTML(it, short){
   const attr = it.id ? ` data-id="${esc(it.id)}"` : it.goto ? ` data-goto="${esc(it.goto)}"` : "";
+  if (short){
+    // the phone form: no label chip, one short line that fits next to the Stop-all button at 360px
+    const txt = it.short || it.fields.map(f => f.v).join(" ");
+    return `<button type="button" class="ts-item short${it.cls ? " u-" + it.cls : ""}" data-k="${esc(it.key)}"${attr} title="${esc(it.lab)}: open"><span class="ts-f${it.cls ? " " + it.cls : ""}" data-f="short">${esc(txt)}</span></button>`;
+  }
+  const inner = it.fields.map(f => `<span class="ts-f${f.cls ? " " + f.cls : ""}" data-f="${esc(f.f)}">${esc(f.v)}</span>`).join(" ");
   return `<button type="button" class="ts-item${it.cls ? " u-" + it.cls : ""}" data-k="${esc(it.key)}"${attr} title="${esc(it.lab)}: open">`
     + `<span class="ts-lab">${esc(it.lab)}</span>${inner}</button>`;
 }
@@ -205,32 +217,47 @@ function stripUpdateNums(el, items){
     });
   }));
 }
+// an item is "urgent" when it needs the person to look now: an approval, a position near its stop, or
+// a position with no stop on record. Urgent items are pinned at the left and never scroll or fade.
+const URGENT = 70;
 let _stripPrev = new Set(), _stripRot = 0, _stripRotAt = 0;
 function paintStrip(){
   const el = $("#strip"); if (!el) return;
   const items = stripItems();
+  const urgent = items.filter(i => i.u >= URGENT), rest = items.filter(i => i.u < URGENT);
   const reduce = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
   const narrow = typeof innerWidth === "number" && innerWidth <= 760;
   if (narrow && !reduce){
-    // phone: one item at a time, advancing every 4s (clocked off the 1s paint, no extra timer)
-    if (!_stripRotAt || now() - _stripRotAt > 4000){ _stripRot++; _stripRotAt = now(); }
-    const cur = items[_stripRot % items.length], sig = "narrow|" + cur.key;
-    if (el.dataset.sig !== sig){ el.className = "topstrip narrow"; el.innerHTML = `<div class="ts-mask"><div class="ts-track">${stripItemHTML(cur)}</div></div>`; el.dataset.sig = sig; }
-    else stripUpdateNums(el, [cur]);
+    // phone: pin the urgent items in short form, rotate the rest one at a time every 4s. With no urgent
+    // item and no rest, show the single calm line.
+    let rot = null;
+    if (rest.length){ if (!_stripRotAt || now() - _stripRotAt > 4000){ _stripRot++; _stripRotAt = now(); } rot = rest[_stripRot % rest.length]; }
+    const show = urgent.concat(rot ? [rot] : (urgent.length ? [] : items.slice(0, 1)));
+    const sig = "narrow|" + show.map(i => i.key + ":" + (i.short || "")).join("|");
+    if (el.dataset.sig !== sig){ el.className = "topstrip narrow"; el.innerHTML = `<div class="ts-row">${show.map(i => stripItemHTML(i, true)).join("")}</div>`; el.dataset.sig = sig; }
     return;
   }
-  const list = reduce ? items.slice(0, 5) : items;              // reduced motion: a short static list
+  const restList = reduce ? rest.slice(0, 6) : rest;
+  const list = urgent.concat(restList);
   const mode = reduce ? "rm" : "scroll";
   const sig = mode + "|" + list.map(i => i.key).join("|");
   if (el.dataset.sig === sig){ stripUpdateNums(el, list); return; }
-  const html = list.map(stripItemHTML).join("");
-  // scroll mode duplicates the row so the loop is seamless; reduced-motion renders it once, unmoving
-  const track = mode === "scroll"
-    ? `<div class="ts-track"><span class="ts-seg">${html}</span><span class="ts-seg" aria-hidden="true">${html}</span></div>`
-    : `<div class="ts-track rm">${html}</div>`;
+  const pinnedHTML = urgent.map(i => stripItemHTML(i)).join("");
+  const restHTML = restList.map(i => stripItemHTML(i)).join("");
+  // Pinned urgent items sit left, outside the faded mask. The rest go in the mask, static for now; if
+  // they overflow we upgrade to a seamless scroll below. Reduced motion never scrolls.
   el.className = "topstrip" + (mode === "rm" ? " rm" : "");
-  el.innerHTML = `<div class="ts-mask">${track}</div>`;
+  el.innerHTML = `<div class="ts-pinned">${pinnedHTML}</div><div class="ts-mask"><div class="ts-track rm"><span class="ts-seg">${restHTML}</span></div></div>`;
   el.dataset.sig = sig;
+  if (!reduce && restHTML){
+    const mask = el.querySelector(".ts-mask"), track = el.querySelector(".ts-track");
+    // only when the rest do not fit: duplicate the segment for a seamless loop and start the animation.
+    // The duplicate is aria-hidden and inert so its buttons are not reachable by tab or assistive tech.
+    if (mask && track && track.scrollWidth > mask.clientWidth + 2){
+      track.classList.remove("rm");
+      track.innerHTML = `<span class="ts-seg">${restHTML}</span><span class="ts-seg" aria-hidden="true" inert>${restHTML}</span>`;
+    }
+  }
   // a brief highlight on items that are new since the last rebuild
   const keys = new Set(list.map(i => i.key));
   if (_stripPrev.size) list.forEach(it => { if (!_stripPrev.has(it.key)) el.querySelectorAll(`[data-k="${CSS.escape(it.key)}"]`).forEach(n => { n.classList.add("ts-new"); setTimeout(() => n.classList.remove("ts-new"), 1500); }); });

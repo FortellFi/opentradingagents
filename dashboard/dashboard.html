@@ -881,11 +881,22 @@ body.cx-open{overflow:hidden}
 .hchart-none{position:relative;font-size:11px;color:var(--text-3)}
 /* the 1-4 point sparkline: round dots drawn as HTML (so the stretched SVG never ovals them) and a
    small count note in the corner, both inside the same reserved height so every card stays level */
-.hchart.sparse{display:block}
+/* the sparse chart: a note on its own line, then a plot box that holds the svg and the dots together,
+   so a dot always sits on the line it belongs to (no padding shifts one against the other). The whole
+   thing keeps the same 40px reserved height as a full chart, so a row of cards stays level. */
+.hchart.sparse{display:flex;flex-direction:column}
+.hchart.sparse .hchart-note{flex:none}
+.hchart.sparse .spk-plot{flex:1 1 auto;min-height:0}
+.spk-plot{position:relative;width:100%}
+.spk-plot .hchart-svg{position:absolute;inset:0}
 .spk-dot{position:absolute;width:5px;height:5px;border-radius:50%;transform:translate(-50%,-50%)}
 .spk-dot.up{background:var(--up)}.spk-dot.down{background:var(--down)}
-.hchart-note{position:absolute;left:2px;top:1px;font-size:9.5px;letter-spacing:.02em;color:var(--text-3);pointer-events:none}
-.hchart.empty.sparse{display:flex;align-items:center;justify-content:center}
+.spk-dot.spk-open.up{background:transparent;border:1.5px solid var(--up)}
+.spk-dot.spk-open.down{background:transparent;border:1.5px solid var(--down)}
+.hchart-note{font-size:9.5px;letter-spacing:.02em;color:var(--text-3);margin:0 0 2px 2px;line-height:1.2;pointer-events:none}
+.hchart.empty.sparse{position:relative;display:block;height:40px}
+.hchart.empty.sparse .spk-plot{position:absolute;inset:0;height:auto}
+.hchart.empty.sparse .hchart-none{position:absolute;inset:0;display:flex;align-items:center;justify-content:center}
 .hchart-cursor{position:absolute;inset:0;pointer-events:none}
 .hchart-xline{position:absolute;top:0;bottom:0;width:1px;background:var(--line-strong)}
 .hchart-dot{position:absolute;width:7px;height:7px;border-radius:50%;transform:translate(-50%,-50%);border:2px solid var(--bg)}
@@ -956,7 +967,7 @@ body.cx-open{overflow:hidden}
 @media (max-width:760px){.eqc-body{height:160px}}
 /* the sparkline (and the footer line after it) anchor to the bottom of an equal-height card, so any
    extra height becomes a gap above the chart, never dead space inside or below it */
-.d3-gcard .hchart{margin-top:auto;padding-top:11px}
+.d3-gcard .hchart{margin-top:auto}
 .d3-rk2{display:flex;flex-direction:column;gap:9px}
 .rk2-top{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
 .rk2-cap{font-size:11px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--text-3);flex:none}
@@ -1517,31 +1528,35 @@ body.cx-open{overflow:hidden}
 .pos-tab.on{color:var(--text);border-bottom-color:var(--accent)}
 .pos-body{padding-top:14px}
 .pos-cap{font-size:12px;color:var(--text-3);margin-bottom:10px;line-height:1.5}
+.pos-cap-note{color:var(--text-3);opacity:.85}
 .pos-tbl{border:1px solid var(--line);border-radius:14px;background:var(--surface);overflow-x:auto}
 .pos-tbl.po-orders{max-width:900px}
 .pos-mcards{display:none}
 .pos-empty{padding:40px 20px}
+.pos-empty-act{text-align:center;margin-top:10px}
 .pp-est{font-size:11px;color:var(--text-3);margin-left:4px;cursor:help}
 /* the per-tab filter row: search, then the themed Venue / Strategy / Market / Side-or-Kind selects */
 .pos-filters{display:flex;align-items:center;gap:10px 14px;flex-wrap:wrap;padding:12px 0 4px}
 .pos-filters .pos-search{flex:0 1 240px;min-width:160px}
 .pos-filters .ap-sel{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+/* Clear filters, and the small "Trade"/"Orders" links that narrow Order history to one trade */
+.pos-clear{font:inherit;font-size:12px;color:var(--accent);background:none;border:0;padding:4px 2px;cursor:pointer;text-decoration:underline}
+.po-tradelink{font:inherit;font-size:11px;color:var(--accent);background:none;border:0;padding:0 2px;margin-left:8px;cursor:pointer;text-decoration:underline;vertical-align:middle}
 /* Open orders: a position's orders are grouped under a header row; a kind chip and small tags per order */
 .po-grouphead td{background:var(--bg-sub);color:var(--text-2);font-weight:600;font-size:11.5px;letter-spacing:.01em}
 .pos-kind{font-size:11px;font-weight:700;letter-spacing:.03em;text-transform:uppercase}
-.pos-kind.target{color:var(--up)}.pos-kind.stop{color:var(--down)}.pos-kind.nostop{color:var(--warn)}
+.pos-kind.target{color:var(--up)}.pos-kind.stop{color:var(--down)}.pos-kind.nostop,.pos-kind.priceonly{color:var(--warn)}
 .po-missing td{background:color-mix(in srgb,var(--warn) 7%,transparent)}
 .po-tag{margin-left:7px;font-size:9px;font-weight:700;letter-spacing:.03em;text-transform:uppercase;padding:1px 6px;border-radius:5px;vertical-align:middle}
 .po-tag.po-rest{background:var(--up-bg);color:var(--up)}
 .po-tag.po-trail{background:color-mix(in srgb,var(--warn) 16%,transparent);color:var(--warn)}
-/* Order history: an event verb per row, and a left tint tying one position's orders together */
+.po-tag.po-warn{background:color-mix(in srgb,var(--down) 14%,transparent);color:var(--down)}
+/* Order history: an event verb per row; a row that belongs to a trade is clickable to narrow to it */
 .pos-ev{font-size:11px;font-weight:600}
 .pos-ev.bad{color:var(--down)}.pos-ev.mut{color:var(--text-3)}
 .pm-table td.pos-why{white-space:normal;max-width:360px;color:var(--text-2)}
-.po-hist td:first-child{border-left:3px solid transparent}
-.po-hist.t0 td:first-child{border-left-color:#5b9bd5}.po-hist.t1 td:first-child{border-left-color:#c9a0f0}
-.po-hist.t2 td:first-child{border-left-color:#e0a458}.po-hist.t3 td:first-child{border-left-color:#4bb98a}
-.po-hist.t4 td:first-child{border-left-color:#d16ba5}.po-hist.t5 td:first-child{border-left-color:#7bc5c5}
+.po-hist.po-haslink{cursor:pointer}
+.po-hist.po-haslink:hover td{background:var(--bg-sub)}
 /* the compact 3-line card per row, shown on phones in place of the wide table */
 .pos-card{padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--surface);margin-bottom:10px}
 .pos-card .pc-l1{display:flex;align-items:center;gap:8px;font-weight:600;font-size:14px}
@@ -2429,9 +2444,16 @@ body.cx-open{overflow:hidden}
 /* the live strip (item 6): a flexible, shrink-first cell between the title and the right-hand group,
    so it can never push the Stop-all button or steal its width */
 .topstrip{flex:1 1 auto;min-width:0;overflow:hidden;display:flex;align-items:center}
-.topstrip .ts-mask{flex:1;min-width:0;overflow:hidden;
+/* urgent items are pinned left, outside the mask, so they never scroll off or fade mid-word */
+.ts-pinned{display:flex;align-items:center;flex:none}
+.ts-pinned:empty{display:none}
+.topstrip .ts-mask{flex:1 1 auto;min-width:0;overflow:hidden;
   -webkit-mask-image:linear-gradient(90deg,transparent,#000 5%,#000 95%,transparent);
   mask-image:linear-gradient(90deg,transparent,#000 5%,#000 95%,transparent)}
+/* phone: a single row of short items (urgent pinned, one rotating), each able to ellipsis at 360px */
+.topstrip.narrow .ts-row{display:flex;align-items:center;min-width:0;overflow:hidden}
+.ts-item.short{gap:0;margin-right:14px;min-width:0}
+.ts-item.short .ts-f{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ts-track{display:inline-flex;align-items:center;white-space:nowrap;will-change:transform;animation:tsscroll 46s linear infinite}
 .ts-track.rm{animation:none;white-space:normal;flex-wrap:wrap;gap:4px 0}
 .topstrip.narrow .ts-track{animation:none}

@@ -264,17 +264,31 @@ def page():
                  "side": "long", "qty": 50, "entry": 0.70, "stop": 0.66, "target": 0.80, "opened_at": NOW - 12 * 3600,
                  "live": {"unrealized_pnl": 1.50}},
             ],
+            # real journal shapes: `opened` carries order_id / stop_order_id / target_order_id and the
+            # prices; `closed` carries exit, pnl, a text `reason`, and open_order_id linking to the open
+            # order; `failed` has `error` + `signal` (no side/price); `rejected` has `reasons` + `signal`.
             "journal": [
                 {"at": NOW - 30, "event": "trade_settings", "source": "claude", "mode": "auto",
                  "symbol": "ONDOUSDT", "strategy": "coppock-curve-turn"},
-                {"at": NOW - 60, "event": "failed", "strategy": "liquidity-sweep-reversal", "symbol": "NBISUSDT",
+                {"at": NOW - 60, "event": "failed", "action": "long", "protection": "none",
+                 "strategy": "liquidity-sweep-reversal", "symbol": "NBISUSDT",
+                 "signal": {"strategy": "liquidity-sweep-reversal", "symbol": "NBISUSDT", "action": "long"},
                  "reason": 'Fortell POST /perps/open failed (422): {"error":"This size needs more margin '
                            'than the evaluation can post.","code":"tier_limit"}'},
-                {"at": NOW - 180, "event": "closed", "strategy": "ma-envelope-reversion", "symbol": "VVVUSDT",
-                 "side": "short", "pnl": -0.61, "exit": 25.95, "exit_reason": "stop"},
+                {"at": NOW - 180, "event": "closed", "connection": "fortell-eval", "strategy": "ma-envelope-reversion",
+                 "symbol": "VVVUSDT", "side": "short", "pnl": -0.61, "exit": 25.95, "fee": 0.05,
+                 "open_order_id": "o-vvv", "order_id": "c-vvv", "opened_at": NOW - 29 * 3600,
+                 "reason": "stop", "estimated": False},
+                {"at": NOW - 200, "event": "opened", "connection": "fortell-eval", "strategy": "ma-envelope-reversion",
+                 "symbol": "VVVUSDT", "side": "short", "qty": 20, "entry": 25.90, "expected_price": 25.90,
+                 "stop": 26.13, "target": 24.5, "order_id": "o-vvv", "stop_order_id": "s-vvv",
+                 "target_order_id": "t-vvv", "opened_at": NOW - 29 * 3600, "warnings": [],
+                 "signal": {"strategy": "ma-envelope-reversion", "symbol": "VVVUSDT", "action": "short"}},
                 {"at": NOW - 120, "event": "rejected", "strategy": "donchian-breakout", "symbol": "SOLUSDT",
+                 "signal": {"strategy": "donchian-breakout", "symbol": "SOLUSDT", "action": "long"},
                  "reasons": ["6 positions are already open (your max is 6)"]},
                 {"at": NOW - 7 * 3600, "event": "rejected", "strategy": "range-rotation-fade", "symbol": "VVVUSDT",
+                 "signal": {"strategy": "range-rotation-fade", "symbol": "VVVUSDT", "action": "short"},
                  "reasons": ["VVVUSDT already has a position from ma-envelope-reversion"]},
             ],
             "kill_switch": False, "approvals": [],
@@ -460,7 +474,7 @@ def test_open_orders_tab_groups_orders_under_each_position(page, d, tmp_path):
     html = render(pg, d, tmp_path)["posorders"]
     assert "THREW" not in html
     # honest caption: these are our placed orders, not a live venue read
-    assert "orders OTA placed" in html and "not a live read of the venue" in html
+    assert "Orders OTA placed for each position. Not a live read of the venue." in html
     # the columns of an order row
     for col in ("Kind", "Trigger", "Size", "Distance", "Strategy", "Placed"):
         assert f">{col}<" in html, col
@@ -469,23 +483,27 @@ def test_open_orders_tab_groups_orders_under_each_position(page, d, tmp_path):
     # a stop and TWO take profits for the multi-tp position (a general list, not a hard-wired pair)
     assert html.count(">Take profit<") >= 2 and ">Stop<" in html
     assert "95" in html and "110" in html and "120" in html         # all three triggers
-    # the orders OTA placed at the venue carry an "at venue" tag (the two with an order id; the tag
-    # shows in both the wide table and the phone card, so it appears twice per such order)
-    assert html.count(">at venue<") == 4
+    # the orders OTA actually placed carry a "placed" tag (the two with an order id; the tag shows in
+    # both the wide table and the phone card, so it appears twice per such order). The one without an
+    # order id has no "placed" tag.
+    assert html.count(">placed<") == 4
     # the unprotected position is clearly flagged, never silently absent
     assert ">No stop on record<" in html
 
 
 def test_order_history_tab_is_newest_first_with_reasons_and_no_invented_status(page, d, tmp_path):
-    """Order history lists the journal's real order events as plain verbs (Closed, Rejected, Failed),
-    newest first, with price, size and the reason. It differs from Activity, uses only real journal
-    fields, and never invents a status such as 'cancelled'. A trade_settings change is not an order
+    """Order history lists the journal's real order events as plain verbs, newest first, with price,
+    size and the reason. An `opened` event becomes the orders it really placed (Entry filled, plus a
+    Stop placed / Take profit placed only when that order was recorded). It uses only real journal
+    fields and never invents a status such as 'cancelled'. A trade_settings change is not an order
     event, so it does not appear."""
     html = render(page, d, tmp_path)["poshistory"]
     assert "THREW" not in html
     for col in ("Event", "Market", "Side", "Price", "Size", "Strategy", "Venue", "Reason", "When"):
         assert f">{col}<" in html, col
     assert "Closed" in html and "Rejected" in html and "Failed" in html
+    # an opened event is split into the orders it actually placed
+    assert "Entry filled" in html and "Stop placed" in html and "Take profit placed" in html
     assert "Cancelled" not in html and "cancelled" not in html       # never an invented status
     assert "6 positions are already open (your max is 6)" in html     # a real rejection reason
     assert "coppock-curve-turn" not in html                          # trade_settings is not an order event
@@ -494,8 +512,11 @@ def test_order_history_tab_is_newest_first_with_reasons_and_no_invented_status(p
     assert html.index("more margin than the evaluation") < html.index("6 positions are already open")
     # the closed VVV trade shows its exit price and the journal's stated reason
     assert "25.95" in html and ">stop<" in html
-    # order history is the journal, honestly labelled as not the Activity feed
-    assert "not the Activity feed" in html
+    # the honest caption, with no "Activity feed" wording and no tint sentence
+    assert "Every order OTA sent, newest first." in html
+    assert "Activity feed" not in html and "tint" not in html
+    # a row that belongs to a trade offers a Trade link that narrows to that trade's orders
+    assert "data-tradefilter=" in html and ">Trade<" in html
 
 
 def test_positions_tabs_filter_by_strategy_and_search(page, d, tmp_path):

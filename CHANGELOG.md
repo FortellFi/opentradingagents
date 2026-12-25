@@ -12,18 +12,25 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 
 ### Added
 - Dashboard: the Positions page now has four tabs over the data the desk already holds, each with
-  its own Venue, Strategy, Market, side-or-kind filters and a search box. Open positions keeps the
-  total-risk row. Open orders lists the stop and take-profit orders the desk placed for each open
-  position, grouped under the position; a position can carry several orders (a stop plus one or more
-  take profits), an order the desk placed at the venue is tagged, and a position with no stop on
-  record is flagged, never left out. One short line says plainly that these are the orders the desk
-  placed, not a live read of the venue's book. Order history reads only real order events from the
-  desk's own journal (sent, filled, stop moved, closed, rejected, failed, skipped), newest first,
-  with price, size and reason; it is not the Activity feed and it never invents a status such as
-  "cancelled". A trade's orders share a tint so they read together.
+  its own Venue, Strategy, Market, side-or-kind filters and a search box. A filter select stays shown
+  while a value is set (with a Clear control), so a tab is never left empty with no visible reason,
+  and the Venue select is always shown. Open positions keeps the total-risk row. Open orders lists
+  the stop and take-profit orders the desk placed for each open position, grouped under the position;
+  a position can carry several orders (a stop plus one or more take profits). An order the desk
+  placed is tagged "placed" (hover: not a live read); a stop price with no stop order on record reads
+  "Stop price only, no order on record"; an unconfirmed stop reads "Stop not confirmed"; a position
+  with no stop at all is flagged, never left out. One short line says plainly that these are the
+  orders the desk placed, not a live read of the venue. When an adapter already reads the venue's
+  resting orders on the same snapshot it reads the position (Fortell, Jupiter, Phoenix), those real
+  orders are shown instead. Order history reads only real order events from the desk's own journal,
+  newest first; an "opened" event becomes the orders it actually placed (Entry filled, plus Stop
+  placed / Take profit placed only when that order was recorded), a close shows its exit price and the
+  trade's P&L, and a reject, failure or skip leaves side, price and size blank rather than invent one.
+  Rows group by trade, and a row's "Trade" link narrows to that one trade's orders; past and open
+  positions carry an "Orders" link that opens the history on their trade.
 - Dashboard: the venue selector is always shown, even with one venue or none, so it is clear that
-  more than one venue can connect. Its menu lists the connected venue and every other supported
-  venue as a Connect entry that opens the Connections page at that venue.
+  more than one venue can connect. Its menu has a "Connected" section over the connected venues and an
+  "Add a venue" section whose entries open the Connections page at that venue.
 - Dashboard: a search box is on every Desk stage, beside Sort, and it keeps focus and the caret while
   the page repaints.
 - Dashboard: the Agents page brings back the per-type filter chips with counts (Build, Backtest,
@@ -34,10 +41,14 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   line and a count such as "3 trades so far"; with none it shows a flat baseline and "No trades yet",
   so the line is never misleading.
 - Dashboard: the top bar carries a live strip that says what is happening now, built only from data
-  already held: open positions with their P&L, a position near its stop, a recent fill, a running
-  backtest with its phase, a recent signal, approvals waiting and the next candle countdown. Items
-  are ordered by urgency and new ones are briefly highlighted. The numbers refresh in place without
-  restarting the motion, the edges fade softly, the motion pauses on hover or keyboard focus, and it
+  already held: open positions with their P&L, a position near its stop or with no stop, a recent
+  fill, a running backtest with its phase, a recent signal, approvals waiting and the next candle
+  countdown. Urgent items (an approval, a near-stop or a no-stop position) are pinned at the left and
+  never scroll or fade; only the rest scroll, and only when they do not fit. On a phone the urgent
+  items stay in a short form that fits beside the Stop button and the rest rotate. The near-stop
+  distance uses the same price source as the Positions page. Items are ordered by urgency and new
+  ones are briefly highlighted. The numbers refresh in place without restarting the motion, the edges
+  fade softly, the motion pauses on hover or keyboard focus, and it
   respects reduced-motion by showing a static list. On a phone it shows one item at a time and
   rotates. When nothing is live it reads one calm line. It is a shrink-first cell, so it never takes
   width from the Stop-all button.
