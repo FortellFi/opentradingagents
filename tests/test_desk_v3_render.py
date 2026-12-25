@@ -1575,14 +1575,17 @@ def test_the_classic_view_is_gone_and_the_venue_selector_is_the_only_top_control
 
 def test_the_venue_selector_hides_below_two_venues_and_merges_real_paper(page, d, tmp_path):
     """Review step 4 (Overview): the venue selector scopes by venue, so it earns its place only with two
-    or more real venues; with one venue (or none) it is hidden. The Real | Paper toggle moves off the
-    account card into the control bar (merged next to the selector), and the account card no longer
-    carries it."""
+    or more real venues; with one venue (or none) it is hidden. The Real | Paper switch sits in the
+    All accounts card, whose numbers it changes, and not in the bar beside the selector."""
     out = render(page, d, tmp_path)
     live = out["live"]                                                 # the fixture has one real venue
     assert 'class="gv"' not in live                                    # one venue: nothing to scope, selector hidden
-    assert 'data-heromode="real"' in live and 'data-heromode="paper"' in live  # the Real | Paper toggle in the bar
-    heroall = out["heroall"]
+    heroall, heropaper = out["heroall"], out["heropaper"]
+    for h in (heroall, heropaper):                                     # the switch is in the account card ...
+        card = h[h.index('class="d3-herohd"'):h.index('class="d3-nums"')]
+        assert 'data-heromode="real"' in card and 'data-heromode="paper"' in card
+        bar = h[h.index('class="d3-topctl"'):h.index('class="d3-topctl"') + h[h.index('class="d3-topctl"'):].index("<section")]
+        assert "data-heromode" not in bar                              # ... and not beside the venue menu
     assert "Account value" in heroall and 'class="hb-row"' not in heroall       # aggregated numbers, no breakdown list
     heropaper = out["heropaper"]
     assert "Account value" in heropaper and "no floor" in heropaper and "Paper · 2 tracks" in heropaper

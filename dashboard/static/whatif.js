@@ -122,7 +122,7 @@ function wiDay(ts){
   } catch (e){ return ""; }
 }
 
-function wiHeadline(h, data){
+function wiHeadline(h, data, toggle){
   const say = (data.says && data.says[0]) ? esc(data.says[0]) : "";
   const p = data.period || {};
   const period = p.from ? `<span class="wi-period">since ${esc(wiDay(p.from))}</span>` : "";
@@ -139,7 +139,7 @@ function wiHeadline(h, data){
     num("u", "Unclear", h.unclear, "mut");
   const catch_ = h.catching_up ? `<span class="wi-catch">${h.catching_up} catching up on prices</span>` : "";
   return `<div class="wi-hero">
-    <div class="wi-herohd"><span class="wi-ttl">What if you had taken them</span>${period}${catch_}</div>
+    <div class="wi-herohd"><span class="wi-ttl">What if you had taken them</span>${period}${catch_}${toggle || ""}</div>
     <div class="wi-nums">${nums}</div>
     <div class="wi-say">${say}</div>
     <div class="wi-risk">R is the result divided by what each trade risked (${esc(R_HOVER)}).
@@ -350,8 +350,11 @@ export function whatifPage(data, state){
   state = state || WI;
   let bar = "";
   try { bar = gvBar(); } catch (e){ /* venue menu not ready */ }
+  // the venue menu stays alone in the bar, as on the Overview; the switch sits in the headline card. With
+  // no card yet (loading, nothing to show, an error) it stands on its own line, so the way back is there.
+  const card = !state.err && data && (data.headline || {}).signals;
   const top = `<div class="d3-bar"><span class="d3-meta"></span>
-    <div class="d3-topctl">${bar}${wiPageToggle()}</div></div>`;
+    <div class="d3-topctl">${bar}</div></div>${card ? "" : `<div class="wi-swrow">${wiPageToggle()}</div>`}`;
   let inner;
   if (state.err) inner = wiNote("Could not load the what-if view: " + esc(state.err));
   else if (!data && state.loading) inner = wiNote("Working out what if ...");
@@ -359,7 +362,7 @@ export function whatifPage(data, state){
   else {
     const h = data.headline || {};
     if (!h.signals) inner = wiEmpty(h);
-    else inner = wiHeadline(h, data)
+    else inner = wiHeadline(h, data, wiPageToggle())
       + `<div class="wi-cols">${wiRuleTable(data.by_rule || [], state.rule)}${wiCurveCard(data)}</div>`
       + wiHonesty(data)
       + wiList(data.signals || [], state)
