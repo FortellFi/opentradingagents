@@ -203,6 +203,21 @@ class BaseAdapter:
         one = self.account_summary(symbol)
         return [one] if one else []
 
+    def account_identity(self) -> Optional[Dict]:
+        """OPTIONAL. Which account this connection trades right now, from a read the adapter
+        already makes (never a new call just for this)::
+
+            {"id": str | None,          # the venue's own account id; None = not said this time
+             "state": "active" | "ended" | None,
+             "reason": str | None,      # why it ended, in the venue's plain words
+             "result": str | None,      # a short result label the venue gives, if any
+             "started_at": seconds | None, "ends_at": seconds | None,
+             "size_usd": float | None, "currency": str | None}
+
+        Raise on a failed read: an error is never read as a new account. An adapter without
+        this method has one lasting account per connection (the default, None)."""
+        return None
+
     def exit_fills(self, symbol: str, side: str, since_ms: int) -> Optional[Dict]:
         """Actual fills that closed a ``side`` position since ``since_ms``:
         {"price": average, "qty": total, "fee": total fees in quote} or None if unknown.
@@ -376,4 +391,7 @@ def adapter_class(connection: Dict) -> type:
     if kind == "fake":  # used by the tests only
         from .fake import FakeAdapter
         return FakeAdapter
+    if kind == "fake_accounts":  # used by the tests only: a fake whose account can change
+        from .fake import FakeAccountsAdapter
+        return FakeAccountsAdapter
     raise AdapterError(f"unknown adapter kind {kind!r}")

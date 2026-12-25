@@ -10,6 +10,7 @@ import {EXP_TAG, accountLabel, askConfirm, conns, exName, markHTML, pendingAppro
 import {DET, closeDetail, detailHTML, detailLoad, openDetail} from "./detail.js";
 import {DV, applySearch, paintActivity, paintClaude, renderDeskV3, repaintPositions} from "./desk-v3.js";
 import {recentAlerts, unreadCount} from "./alerts.js";
+import {acctOnScope, acctPaintSide, acctParam} from "./accounts.js";
 
 /* ── the Desk ───────────────────────────────────────────────────────────────
    Four steps: Describe, Backtest, Paper, Live. Inside the Desk the strip is the
@@ -122,6 +123,14 @@ export const CMP_ROWS = [["return_pct", "Would have made", "return"], ["sharpe",
                   ["max_drawdown_pct", "Worst drop", "max drawdown"], ["trades", "Trades tested", ""],
                   ["profit_factor", "Wins outweigh losses by", "profit factor"]];
 
+// the scorecards follow the account view (accounts.js): the accounts trading now by default
+async function loadScores(){
+  const empty = () => ({strategies: {}, equity: [], today_closed: [], totals: {}});
+  // the limit alerts and today's loss are about the accounts trading now, whatever account is viewed
+  D.scoresNow = acctParam() === "current" ? null
+    : await getJSON("/api/desk/scorecards?account=current").catch(empty);
+  return getJSON(`/api/desk/scorecards?account=${acctParam()}`).catch(empty);
+}
 export async function deskLoad(){
   try {
     // Render as soon as the fast core (stages, runs, deployments) is here. /api/paper can take
@@ -132,7 +141,7 @@ export async function deskLoad(){
     D.stages = stages.stages; D.runs = runs; D.deps = deps.deployments;
     // read-only per-strategy scorecards + account equity, for the v3 Desk. A failure here
     // must not blank the Desk: the step view and the lanes both render without it.
-    D.scores = await getJSON("/api/desk/scorecards").catch(() => ({strategies: {}, equity: [], today_closed: [], totals: {}}));
+    D.scores = await loadScores();
     if (!D.teaser) D.teaser = (await getJSON("/api/library?limit=3").catch(() => ({items: []}))).items || [];
     // the profile answers power the onboarding's first step; a failure leaves it null (treated as not
     // done), never blanks the Desk
@@ -466,6 +475,8 @@ export function paintNav(){
     waiting ? `${waiting} order${waiting === 1 ? "" : "s"} waiting for your approval` : (unread ? `${unread} unread on the alerts bell` : ""));
   setNavCount("n-library", "", "");
   setNavCount("n-connections", connected ? "" : '<span class="nv-connect">connect</span>', connected ? `${connected} connected` : "none connected yet");
+  // an account that ended or changed: its small notice at the bottom of the sidebar (accounts.js)
+  if (typeof acctPaintSide === "function") acctPaintSide();
 }
 function setNavCount(id, html, title){
   const el = $("#" + id);
@@ -946,3 +957,6 @@ document.addEventListener("pointerover", e => {
 document.addEventListener("focusin", e => {
   const tip = e.target.closest && e.target.closest(".has-tip"); if (tip) flipTip(tip);
 });
+
+// a new account view asks for its own scorecards (accounts.js calls this when the scope changes)
+acctOnScope(async () => { D.scores = await loadScores(); paintDesk(true); render(); });

@@ -15,6 +15,7 @@ import {S, active, ago, fmtClock, fmtDT, fmtP, fmtUsd, fmtUsdS, itip, sigLog} fr
 import {D, agentIcon, agentOf, claudeLine, costed, isClaudeAction, paperReady, stratHref} from "./desk.js";
 import {newsActivityLine, newsCardLine} from "./newscheck.js";
 import {accountLabel, accountStanding, brandsOf, conns, exName, markHTML, stakesTag, venueOf} from "./trading.js";
+import {acctAll, acctAllExtras, acctAllRows, acctBar, acctEndedExtras, acctEndedPnl, acctIsAll, acctOf, acctTrading, acctViewed, acctWith} from "./accounts.js";
 
 /* The classic step view has been removed: the v3 Desk is the only Desk. */
 
@@ -88,7 +89,13 @@ const clamp = p => Math.max(0, Math.min(100, p));
 const esc2 = v => esc(String(v == null ? "" : v));
 
 /* ── reading the snapshot ─────────────────────────────────────────────────── */
-function tr(){ return (S.data && S.data.trading) || {}; }
+// the trading snapshot as the chosen account view sees it (accounts.js): the accounts trading now by
+// default, one ended account, or all of them
+function tr(){ return acctTrading((S.data && S.data.trading) || {}); }
+// the connections the venue menu scopes to, for the account menu beside it (null: every connection)
+function acNames(){ return DV.gv === "all" ? null : [DV.gv]; }
+// a connection in scope whose new account waits for your OK, so its loss floor is not set yet
+function acWaitingFloor(){ return gvConns().some(c => acctOf(c.name).held); }
 function priceOf(strategy, symbol){
   const r = active().find(a => a.strategy === strategy && a.symbol === symbol);
   return r ? r.price : null;
@@ -147,6 +154,8 @@ function gvScopes(){
 function gvNorm(){ const s = gvScopes(); if (DV.gv !== "all" && !s.some(x => x.key === DV.gv)) DV.gv = "all"; return s; }
 function gvConns(){
   const cs = conns();
+  const ended = acctViewed();   // looking back at an ended account: its own connection only
+  if (ended) return [cs.find(c => c.name === ended.connection) || {name: ended.connection, testnet: ended.testnet, removed: true}];
   if (DV.gv === "all") return cs;
   return cs.filter(c => c.name === DV.gv);
 }
@@ -163,31 +172,49 @@ function venueStats(c, allPos){
   // the only account: use the backend's authoritative realised total. More than one: split per
   // connection from the journal's closed rows (as the sidebar venue cards do), so venues are never
   // added together.
-  const realised = single
+  // in All accounts each connection's own numbers are those of the account it trades now; the ended
+  // accounts' results are added to the headline P&L only (heroAll)
+  const nowKey = acctIsAll() ? acctOf(c.name).key : null;
+  const realised = nowKey
+    ? journal.reduce((a, e) => a + (e.event === "closed" && isNum(e.pnl) && e.connection === c.name && e.account === nowKey ? e.pnl : 0), 0)
+    : single
     ? (num(((D.scores || {}).totals || {}).realised_pnl) || 0)
     : journal.reduce((a, e) => a + (e.event === "closed" && isNum(e.pnl) && e.connection === c.name ? e.pnl : 0), 0);
-  const baseline = num(c.baseline_equity) ?? num(c.capital_usd) ?? 0, haveBase = baseline > 0;
+  // the account on this connection (accounts.js): while a new one waits for your OK, its own start is
+  // the baseline and it has no floor yet (the old account's floor is never shown against it)
+  const ac = acctOf(c.name), ended = acctViewed();
+  const endedHere = ended && ended.connection === c.name ? ended : null;
+  const baseline = (endedHere ? num(endedHere.start_equity) : null) ?? (ac.held ? num(ac.start) : null)
+    ?? num(c.baseline_equity) ?? num(c.capital_usd) ?? 0, haveBase = baseline > 0;
   const totalPnl = realised + openPnl;
   // Venue-neutral floor: an account has a hard loss floor to draw when the venue itself reports a
   // loss room (an evaluation-style account), or when a max_total_loss_usd is set against a known
   // baseline. No venue is special-cased.
-  const maxLoss = num(limits.max_total_loss_usd);
+  const shared = num(limits.max_total_loss_usd), own = num(endedHere ? endedHere.floor_usd : ac.floor);
+  const maxLoss = isNum(own) && (!isNum(shared) || own < Math.abs(shared)) ? own : shared;   // the tighter one
   const hasVenueRoom = isNum(num(c.venue_loss_room) ?? num(c.fail_line_room_usd));
   const floored = hasVenueRoom || (isNum(maxLoss) && haveBase);
-  const floor = (haveBase && isNum(maxLoss) && floored) ? baseline - maxLoss : null;
+  const floor = ((!ac.held || endedHere) && haveBase && isNum(maxLoss) && floored) ? baseline - maxLoss : null;
   // item (live accounts, PR #79): prefer the venue's OWN balance and loss room (trading.live_accounts)
   // for the account value and the room to the user's floor; fall back to the estimate when the live
   // read is missing or failed. The estimate stays exactly as before (authoritative realised for the
   // single account). We also carry the venue's own loss room, the read time, and the read error.
-  const st = accountStanding(c, t) || {};
+  const st = endedHere ? {} : (accountStanding(c, t) || {});   // an ended account has no live read
   const live = !!st.live && isNum(st.value);
   const estValue = haveBase ? baseline + totalPnl : null;
   const estRoom = (floor != null && estValue != null) ? estValue - floor : null;
-  const value = live ? st.value : estValue;
-  const room = live && isNum(st.roomToFloor) ? st.roomToFloor : estRoom;
+  const endValue = endedHere ? (num(endedHere.final_equity) ?? estValue) : null;
+  const value = endedHere ? endValue : live ? st.value : estValue;
+  // the room to the floor in force: with an account floor tighter than the shared one, from that floor
+  const ownTighter = isNum(own) && (!isNum(shared) || own < Math.abs(shared));
+  const room = ac.held && !endedHere ? null : endedHere ? (floor != null && isNum(value) ? value - floor : null)
+    : ownTighter && floor != null && isNum(value) ? value - floor
+    : live && isNum(st.roomToFloor) ? st.roomToFloor : estRoom;
   const atRisk = mine.reduce((a, p) => a + (p.riskUsd || 0), 0);
   return {c, tag: stakesTag(c), brand: venueLabel(c),
-          baseline, haveBase, openPnl, realised, totalPnl, value, floor, room, atRisk, inTrade: mine.length, positions: mine, maxLoss,
+          baseline, haveBase, openPnl, realised, totalPnl: endedHere && isNum(value) && haveBase ? value - baseline : totalPnl,
+          value, floor, room, atRisk, inTrade: mine.length, positions: mine, maxLoss,
+          ended: endedHere, endAt: endedHere && isNum(endedHere.ended_at) ? endedHere.ended_at * 1000 : null,
           live, asOf: st.asOf != null ? st.asOf : null, venueRoom: isNum(st.venueRoom) ? st.venueRoom : null, stError: st.error || null};
 }
 // one display name per venue, used by the selector, the hero header and the chart legend so they
@@ -315,7 +342,7 @@ function heroHTML(pos){
   pos = pos || scopedPositions();
   const pt = paperTotals();
   const cs = gvConns();
-  if (DV.gv !== "all" && cs.length) return heroSingle(venueStats(cs[0], pos), pos);
+  if ((DV.gv !== "all" || acctViewed()) && cs.length && !acctIsAll()) return heroSingle(venueStats(cs[0], pos), pos);
   // step 5: with no venue connected and no paper track yet, show the paper account you already have
   // (the practice notional), not a dead "No account yet"; it gives one clear next step.
   if (!cs.length && !pt) return paperEmptyHero();
@@ -339,7 +366,9 @@ function heroAll(stats, pos, pt){
   }
   const haveBase = stats.some(v => v.haveBase);
   const value = stats.reduce((a, v) => a + (v.value || 0), 0);
-  const totalPnl = stats.reduce((a, v) => a + v.totalPnl, 0);
+  // All accounts: the accounts that ended add their results to the P&L (never to the value or room)
+  const allAccts = acctIsAll(), endedPnl = allAccts ? acctEndedPnl(acNames()) : 0;
+  const totalPnl = stats.reduce((a, v) => a + v.totalPnl, 0) + endedPnl;
   const openPnl = stats.reduce((a, v) => a + v.openPnl, 0);
   const rooms = stats.filter(v => v.room != null);
   // Room left is NEVER summed across venues: one venue's room cannot pay for another's loss. With two
@@ -353,24 +382,26 @@ function heroAll(stats, pos, pt){
     .map(p => [`${shortSym(p.symbol)} ${p.side || ""}`.trim(), fmtUsdS(p.openPnl)]);
   const openStat = `<div class="d3-n has-tip"><span class="k">Open P&L</span><span class="v ${toneOf(openPnl)}">${fmtUsdS(openPnl)}</span>${tipHTML("", {title: "Unrealised, by position", kv: brkKv, note: brkKv.length ? "" : "No open positions right now."})}</div>`;
   const nums = haveBase ? `
-    <div class="d3-n"><span class="k">Account value</span><span class="v">${fmtUsd(value)}</span></div>
-    <div class="d3-n"><span class="k">Profit / loss</span><span class="v ${toneOf(totalPnl)}">${fmtUsdS(totalPnl)}</span></div>
+    <div class="d3-n"${allAccts ? ` title="The accounts trading now"` : ""}><span class="k">Account value</span><span class="v">${fmtUsd(value)}</span></div>
+    <div class="d3-n"${allAccts ? ` title="Every account: the ones trading now and the results of the ones that ended (${esc(fmtUsdS(endedPnl))})"` : ""}><span class="k">Profit / loss</span><span class="v ${toneOf(totalPnl)}">${fmtUsdS(totalPnl)}</span></div>
     ${openStat}
-    ${summedRooms ? "" : `<div class="d3-n"><span class="k">Room left</span><span class="v ${room != null && room <= 0 ? "down" : ""}">${room != null ? fmtUsd(room) : "n/a"}</span></div>`}`
+    ${summedRooms ? "" : `<div class="d3-n"><span class="k">Room left</span><span class="v ${room != null && room <= 0 ? "down" : room == null ? "na" : ""}">${room != null ? fmtUsd(room) : acWaitingFloor() ? "not set yet" : "n/a"}</span></div>`}`
     : `<div class="d3-n"><span class="k">Account</span><span class="v">No account yet</span></div>`;
   // the loss floor shown with the (single floored venue's) room, so the two never disagree
   const h = {atRisk, roomToFloor: room, floor: rooms.length === 1 ? rooms[0].floor : null, venueRoom: null, venueName: "", value};
   // the header label is always present (fixed skeleton), with the Real | Paper toggle on the right
-  const hd = `<div class="d3-herohd"><span class="d3-herottl">All accounts</span>${toggle}</div>`;
+  const hd = `<div class="d3-herohd"><span class="d3-herottl">${allAccts ? "Every account, ended ones too" : "All accounts"}</span>${toggle}</div>`;
   // the estimate/live-balance note qualifies the Account value, so it sits directly under the
   // numbers row (item g), not below the chart where it read as a caption for the curve
-  return `<div class="d3-hero">${hd}<div class="d3-nums">${nums}</div>${standingNote(stats)}${equityPanel(h, pos)}</div>`;
+  return `<div class="d3-hero">${hd}<div class="d3-nums">${nums}</div>${allAccts ? acctAllExtras(acNames()) : ""}${standingNote(stats)}${equityPanel(h, pos)}${allAccts ? acctAllRows(acNames()) : ""}</div>`;
 }
 function heroSingle(v, pos){
   const c = v.c;
   // fixed skeleton: a header label that is always present ("<venue> · <account>"), the stakes tag on
   // the right where the All card carries the Real | Paper toggle
-  const hd = `<div class="d3-herohd"><span class="d3-herottl">${esc(v.brand)}${c.account_id ? " · #" + esc(String(c.account_id)) : ""}</span><span class="gv-tag ${v.tag.cls}">${esc(v.tag.word)}</span></div>`;
+  const hd = v.ended
+    ? `<div class="d3-herohd"><span class="d3-herottl">${esc(v.brand)} · ${esc(v.ended.label)}</span><span class="gv-tag">Ended</span></div>`
+    : `<div class="d3-herohd"><span class="d3-herottl">${esc(v.brand)}${c.account_id ? " · #" + esc(String(c.account_id)) : ""}</span><span class="gv-tag ${v.tag.cls}">${esc(v.tag.word)}</span></div>`;
   const brkKv = pos.filter(p => isNum(p.openPnl)).sort((a, b) => Math.abs(b.openPnl) - Math.abs(a.openPnl))
     .map(p => [`${shortSym(p.symbol)} ${p.side || ""}`.trim(), fmtUsdS(p.openPnl)]);
   const openStat = `<div class="d3-n has-tip"><span class="k">Open P&L</span><span class="v ${toneOf(v.openPnl)}">${fmtUsdS(v.openPnl)}</span>${tipHTML("", {title: "Unrealised, by position", kv: brkKv, note: brkKv.length ? "" : "No open positions right now."})}</div>`;
@@ -378,11 +409,13 @@ function heroSingle(v, pos){
     <div class="d3-n"><span class="k">Account value</span><span class="v">${fmtUsd(v.value)}</span></div>
     <div class="d3-n"><span class="k">Profit / loss</span><span class="v ${toneOf(v.totalPnl)}">${fmtUsdS(v.totalPnl)}</span></div>
     ${openStat}
-    <div class="d3-n"><span class="k">Room left</span><span class="v ${v.room != null && v.room <= 0 ? "down" : ""}">${v.room != null ? fmtUsd(v.room) : "n/a"}</span></div>`
+    <div class="d3-n"><span class="k">Room left</span><span class="v ${v.room != null && v.room <= 0 ? "down" : v.room == null ? "na" : ""}">${v.room != null ? fmtUsd(v.room) : acctOf(c.name).held ? "not set yet" : "n/a"}</span></div>`
     : `<div class="d3-n"><span class="k">Account</span><span class="v">No account yet</span></div>`;
   const h = {atRisk: v.atRisk, roomToFloor: v.room, floor: v.floor, venueRoom: num(c.venue_loss_room) ?? num(c.fail_line_room_usd),
-             venueName: venueLabel(c) || "venue", value: v.value};
-  return `<div class="d3-hero">${hd}<div class="d3-nums">${nums}</div>${standingNote([v])}${equityPanel(h, pos)}</div>`;
+             venueName: venueLabel(c) || "venue", value: v.value, endAt: v.endAt};
+  // an ended account: its start, end, result and trades are added under the usual four numbers, and the
+  // read-only note takes the place of the live-balance note (it has no live balance any more)
+  return `<div class="d3-hero">${hd}<div class="d3-nums">${nums}</div>${v.ended ? acctEndedExtras(v.ended) : standingNote([v])}${equityPanel(h, pos)}</div>`;
 }
 /* item C: the account card's chart. In place of the old segmented risk bar, an equity or P&L curve
    with Equity | P&L tabs and 1D / 1W / 1M / All ranges, built from the journal's closed trades plus
@@ -454,7 +487,7 @@ function eqTicks(lo, hi, n){
   for (let v = Math.ceil(lo / step) * step; v <= hi + step * 1e-6; v += step) out.push(Math.round(v / step) * step);
   return out;
 }
-function rangeCut(range){ return Date.now() - (RANGE_MS[range] || Infinity); }
+function rangeCut(range, end){ return (end || Date.now()) - (RANGE_MS[range] || Infinity); }
 // a short money label: $10.05k from 10,000 up, cents-free $ below that
 function moneyShort(v){
   const a = Math.abs(v), sgn = v < 0 ? "−" : "";
@@ -482,18 +515,21 @@ function scopeCloses(){
 }
 // one account's value series: closed-cumulative from baseline, anchored to the live value; plus a dot
 // per closed trade sitting on the line
-function eqSingleSeries(baseline, floor, value, openPnl, closes){
+function eqSingleSeries(baseline, floor, value, openPnl, closes, endAt){
   let eq = baseline;
   const t0 = closes.length ? closes[0].at - 1 : Date.now() - 864e5;
   const full = [{at: t0, eq: baseline}], ds = [];
   closes.forEach(c => { eq += c.pnl; const p = {at: c.at, eq}; full.push(p); ds.push({p, c}); });
   const openNow = isNum(openPnl) ? openPnl : 0;
-  full.push({at: Date.now(), eq: eq + openNow});
+  // an ended account's line stops where it ended; one trading now runs to now
+  const end = isNum(endAt) ? Math.max(endAt, full[full.length - 1].at + 1) : Date.now();
+  full.push({at: end, eq: eq + openNow});
   if (isNum(value) && isFinite(value)){ const shift = value - full[full.length - 1].eq; if (isFinite(shift)) full.forEach(p => (p.eq += shift)); }
-  return {pts: full, start: baseline, floor, value, dots: ds.map(d => ({at: d.p.at, eq: d.p.eq, ...d.c}))};
+  return {pts: full, start: baseline, floor, value, end: isNum(endAt) ? end : null, dots: ds.map(d => ({at: d.p.at, eq: d.p.eq, ...d.c}))};
 }
 function eqSingleChart(S, range, paper){
-  const H = EQH, cut = rangeCut(range), none = {plot: `<div class="eq-empty">No data yet. The curve fills in as trades settle.</div>`, legend: ""};
+  // the ranges count back from the end of the line: now, or the day an ended account ended
+  const H = EQH, cut = rangeCut(range, S.end), none = {plot: `<div class="eq-empty">No data yet. The curve fills in as trades settle.</div>`, legend: ""};
   let pts = S.pts.filter(p => p.at >= cut); if (pts.length < 2) pts = S.pts.slice(-2);
   if (pts.length < 2 || !pts.every(p => isNum(p.eq))) return none;
   const vals = pts.map(p => p.eq);
@@ -545,7 +581,15 @@ function eqSingleChart(S, range, paper){
   const lLabels = ticks.map(v => moneyShort(v)), rLabels = ticks.map(v => pnlLbl(v - S.start));
   const leftTk = ticks.map((v, k) => `<span class="eqc-tk" style="top:${Y(v).toFixed(1)}%">${esc(lLabels[k])}</span>`).join("");
   const rightTk = ticks.map((v, k) => { const d = v - S.start, c = d > 0 ? "up" : d < 0 ? "down" : "mut"; return `<span class="eqc-tk ${c}" style="top:${Y(v).toFixed(1)}%">${esc(rLabels[k])}</span>`; }).join("");
-  const floorLbl = S.floor != null ? `<span class="eqc-lbl down" style="top:${Y(S.floor).toFixed(1)}%">loss floor ${esc(floorShort(S.floor))}</span>` : "";
+  // a floor far below the curve's range (a big account with a small floor) is not drawn: its label
+  // would land outside the chart, on the card below. The Loss floor stat above still gives it.
+  const floorY = S.floor != null ? Y(S.floor) : null;
+  const inside = floorY != null && floorY >= 0 && floorY <= 100;
+  // a floor below the chart's range (a big account, a small floor) is pinned inside the bottom edge
+  // with a small down arrow, so it neither runs onto the card below nor disappears
+  const floorLbl = floorY == null ? "" : inside
+    ? `<span class="eqc-lbl down" style="top:${floorY.toFixed(1)}%">loss floor ${esc(floorShort(S.floor))}</span>`
+    : `<span class="eqc-lbl down eqc-lbl-pin${floorY < 0 ? " up" : ""}" style="top:${floorY < 0 ? "0" : "100"}%" title="The loss floor is outside this range">${floorY < 0 ? "↑" : "↓"} loss floor ${esc(floorShort(S.floor))}</span>`;
   const plot = `<div class="eqc-wrap"><div class="eqc-yl" style="min-width:${axisW(lLabels)}px">${leftTk}</div>`
     + `<div class="hchart eqc" data-chart="${pay}"><div class="eqc-plot">${svg}<div class="eqc-ov">${floorLbl}${dotHtml}</div>`
     + `<div class="hchart-cursor" hidden><span class="hchart-xline"></span><span class="hchart-dot"></span></div></div></div>`
@@ -558,14 +602,16 @@ const EQ_COLORS = ["var(--down)", "#5b9bd5", "#c9a0f0", "#e0a458", "#4bb98a", "#
 function eqMultiChart(stats, pos, range){
   const H = EQH, now = Date.now(), none = {plot: `<div class="eq-empty">No data yet. The curve fills in as trades settle.</div>`, legend: ""};
   const past = pastPositions();
+  // one item per venue, or (All accounts) one per account, which brings its own closes, start and end
   const accts = stats.map((v, i) => {
-    const closes = past.filter(r => isNum(r.e.pnl) && r.e.exit != null && (r.e.connection || null) === v.c.name)
+    const closes = v.closes || past.filter(r => isNum(r.e.pnl) && r.e.exit != null && (r.e.connection || null) === v.c.name)
       .map(r => ({at: tsMs(r.e.at), pnl: r.e.pnl})).filter(c => isNum(c.at)).sort((a, b) => a.at - b.at);
-    let eq = v.baseline; const pts = [{at: closes.length ? closes[0].at - 1 : now - 864e5, eq: v.baseline}];
+    const end = isNum(v.end) ? v.end : now;
+    let eq = v.baseline; const pts = [{at: isNum(v.start) ? Math.min(v.start, closes.length ? closes[0].at - 1 : v.start) : closes.length ? closes[0].at - 1 : now - 864e5, eq: v.baseline}];
     closes.forEach(c => { eq += c.pnl; pts.push({at: c.at, eq}); });
-    pts.push({at: now, eq: isNum(v.value) ? v.value : eq + v.openPnl});
+    pts.push({at: Math.max(end, pts[pts.length - 1].at + 1), eq: isNum(v.value) ? v.value : eq + (v.openPnl || 0)});
     if (isNum(v.value)){ const shift = v.value - pts[pts.length - 1].eq; if (isFinite(shift)) pts.forEach(p => (p.eq += shift)); }
-    return {name: v.brand, color: EQ_COLORS[i % EQ_COLORS.length], baseline: v.baseline, pts};
+    return {name: v.name || v.brand, color: EQ_COLORS[i % EQ_COLORS.length], baseline: v.baseline, pts, own: !!v.closes};
   });
   const cut = rangeCut(range);
   const tset = new Set();
@@ -574,17 +620,21 @@ function eqMultiChart(stats, pos, range){
   if (times.length < 2) return none;
   const series = accts.map(a => {
     let idx = -1; const sorted = a.pts, pct = [], usd = [];
-    times.forEach(at => { while (idx + 1 < sorted.length && sorted[idx + 1].at <= at) idx++; const eq = idx >= 0 ? sorted[idx].eq : sorted[0].eq; usd.push(eq); pct.push(a.baseline ? (eq - a.baseline) / a.baseline * 100 : 0); });
+    // an account is drawn only between its own start and end (accounts follow each other); a venue
+    // line is carried across the whole timeline as before
+    const first = sorted[0].at, last = sorted[sorted.length - 1].at;
+    times.forEach(at => { while (idx + 1 < sorted.length && sorted[idx + 1].at <= at) idx++; const eq = idx >= 0 ? sorted[idx].eq : sorted[0].eq;
+      const out = a.own && (at < first || at > last); usd.push(out ? null : eq); pct.push(out ? null : a.baseline ? (eq - a.baseline) / a.baseline * 100 : 0); });
     return {name: a.name, color: a.color, pct, usd};
   });
-  let lo = 0, hi = 0; series.forEach(s => s.pct.forEach(p => { lo = Math.min(lo, p); hi = Math.max(hi, p); }));
+  let lo = 0, hi = 0; series.forEach(s => s.pct.forEach(p => { if (p == null) return; lo = Math.min(lo, p); hi = Math.max(hi, p); }));
   const pad = (hi - lo) * 0.16 || 1; lo -= pad; hi += pad;
   const t0 = times[0], t1 = times[times.length - 1], tspan = (t1 - t0) || 1, vspan = (hi - lo) || 1;
   const X = t => EQPADL + (t - t0) / tspan * (100 - EQPADL - EQPADR), Y = v => (hi - v) / vspan * H;
   const ticks = eqTicks(lo + pad * 0.4, hi - pad * 0.4, 3);
   const grid = ticks.map(v => `<line x1="0" x2="100" y1="${Y(v).toFixed(2)}" y2="${Y(v).toFixed(2)}" stroke="var(--line)" stroke-width="1" vector-effect="non-scaling-stroke" opacity="0.5"/>`).join("");
   const zero = `<line x1="0" x2="100" y1="${Y(0).toFixed(2)}" y2="${Y(0).toFixed(2)}" stroke="var(--text-3)" stroke-width="1" stroke-dasharray="4 3" vector-effect="non-scaling-stroke" opacity="0.8"/>`;
-  const lines = series.map(s => `<polyline points="${s.pct.map((p, i) => X(times[i]).toFixed(2) + "," + Y(p).toFixed(2)).join(" ")}" fill="none" stroke="${s.color}" stroke-width="1.8" vector-effect="non-scaling-stroke"/>`).join("");
+  const lines = series.map(s => `<polyline points="${s.pct.map((p, i) => p == null ? "" : X(times[i]).toFixed(2) + "," + Y(p).toFixed(2)).filter(Boolean).join(" ")}" fill="none" stroke="${s.color}" stroke-width="1.8" vector-effect="non-scaling-stroke"/>`).join("");
   const svg = `<svg class="hchart-svg eqc-svg" viewBox="0 0 100 ${H}" preserveAspectRatio="none" aria-hidden="true">${grid}${zero}${lines}</svg>`;
   const lLabels = ticks.map(v => (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(Math.round(v * 10) / 10) + "%");
   const leftTk = ticks.map((v, k) => `<span class="eqc-tk ${v > 0 ? "up" : v < 0 ? "down" : "mut"}" style="top:${Y(v).toFixed(1)}%">${esc(lLabels[k])}</span>`).join("");
@@ -684,7 +734,7 @@ function showChartCursor(wrap, clientX){
     if (dotEl) dotEl.style.display = "none";
     const dt = isNum(d.t[i]) ? fmtDT(d.t[i]) : "";
     let html = dt ? `<div class="ct-t">${esc(dt)}</div>` : "";
-    d.series.forEach(s => { const p = s.p[i]; html += `<div class="ct-kv"><span><i class="ct-sw" style="background:${s.c}"></i>${esc(s.n)}</span><b class="${p < 0 ? "down" : p > 0 ? "up" : ""}">${pctStr(p)} · ${fmtUsd(s.u[i])}</b></div>`; });
+    d.series.forEach(s => { const p = s.p[i]; if (p == null) return; html += `<div class="ct-kv"><span><i class="ct-sw" style="background:${s.c}"></i>${esc(s.n)}</span><b class="${p < 0 ? "down" : p > 0 ? "up" : ""}">${pctStr(p)} · ${fmtUsd(s.u[i])}</b></div>`; });
     present(html, xs[i] / 100 * r.width, r.height / 2);
     return;
   }
@@ -733,6 +783,21 @@ if (typeof document !== "undefined" && document.addEventListener && typeof addEv
   addEventListener("scroll", hideChartCursor, true);
   addEventListener("resize", hideChartCursor);
 }
+/* All accounts: one chart line per account, each from its own start to its own end (or now), as a % of
+   its own start. ``live`` gives the value and open P&L of the accounts trading now. */
+function acctUnits(live){
+  const names = acNames(), past = pastPositions();
+  return acctAll().filter(a => !names || names.includes(a.connection)).map(a => {
+    const v = a.current ? live.find(x => x.c.name === a.connection) : null;
+    const closes = past.filter(r => isNum(r.e.pnl) && r.e.exit != null && r.e.account === a.key)
+      .map(r => ({at: tsMs(r.e.at), pnl: r.e.pnl})).filter(c => isNum(c.at)).sort((x, y) => x.at - y.at);
+    const baseline = num(a.start_equity) ?? (v ? v.baseline : null);
+    if (!(baseline > 0)) return null;
+    return {name: `${a.label} · ${a.connection}`, baseline, closes, openPnl: v ? v.openPnl : 0,
+            value: v ? v.value : num(a.final_equity), start: isNum(a.started_at || a.first_seen) ? (a.started_at || a.first_seen) * 1000 : null,
+            end: a.current ? null : (isNum(a.ended_at) ? a.ended_at * 1000 : null)};
+  }).filter(Boolean);
+}
 function equityPanel(h, pos, paper){
   const range = DV.eqRange || "all";
   const ser = paper ? paperEquity() : realEquity(pos);
@@ -754,7 +819,8 @@ function equityPanel(h, pos, paper){
     // the venue's own limit rather than a user floor, say so instead of a dollar figure.
     const floor = h.floor != null ? h.floor : ser.floor;
     const floorStat = floor != null ? stat("loss floor", floorUsd(floor), "")
-      : (isNum(h.venueRoom) ? stat("loss floor", "venue limit", "") : stat("loss floor", "none", "na"));
+      : (isNum(h.venueRoom) ? stat("loss floor", "venue limit", "")
+        : stat("loss floor", acWaitingFloor() ? "not set yet" : "none", "na"));   // a new account waits for yours
     const stats = room == null
       // a worst case is always a loss (every open stop hits), so it reads as a toned negative even when
       // there is no floor to measure it against; only "past floor" is n/a without a floor
@@ -762,7 +828,9 @@ function equityPanel(h, pos, paper){
       : over
         ? stat("worst case", fmtUsdS(-atRisk), "down") + floorStat + stat("past floor", fmtUsd(atRisk - room), "down")
         : stat("worst case", fmtUsdS(-atRisk), "") + floorStat + stat("past floor", "none", "na");
-    statsRow = `<div class="rk2-stats ${over ? "over" : ""}">${stats}</div>`;
+    // in All accounts these are the figures of the account trading now: an ended one has nothing open
+    const tip = acctIsAll() ? ` title="Worst case, loss floor and past floor are per account: shown for the account trading now. An ended account has nothing open and no room to lose."` : "";
+    statsRow = `<div class="rk2-stats ${over ? "over" : ""}"${tip}>${stats}</div>`;
   } else if (paper){
     // paper has no loss floor; the same three slots carry the spread of the tracks and the portfolio's
     // worst drawdown (from the same equity series), so the card is the same height as a real account
@@ -787,8 +855,16 @@ function equityPanel(h, pos, paper){
     c = eqSingleChart(S, range, true);
   } else {
     const live = gvConns().filter(x => stakesTag(x).cls !== "t-paper").map(x => venueStats(x, pos)).filter(v => v.haveBase);
-    if (DV.gv === "all" && live.length >= 2) c = eqMultiChart(live, pos, range);
-    else c = eqSingleChart(eqSingleSeries(ser.baseline, ser.floor, h ? h.value : null, ser.openPnl, scopeCloses()), range, false);
+    const units = acctIsAll() ? acctUnits(live) : null;
+    if (units && units.length){
+      c = eqMultiChart(units, pos, range);
+      const missing = acctAll().filter(a => (!acNames() || acNames().includes(a.connection)) && !units.some(u => u.name === `${a.label} · ${a.connection}`));
+      if (missing.length) c.legend += `<span class="ac-noline">${esc(missing.map(a => a.label).join(", "))}: no line, its start balance was not recorded</span>`;
+      // this chart (the one for several venues) has no trade dots and no floor line: each is per account
+      c.legend += `<span class="ac-noline">Trade dots and the loss floor line are on each account's own view</span>`;
+    }
+    else if (DV.gv === "all" && live.length >= 2) c = eqMultiChart(live, pos, range);
+    else c = eqSingleChart(eqSingleSeries(ser.baseline, ser.floor, h ? h.value : null, ser.openPnl, scopeCloses(), h ? h.endAt : null), range, false);
   }
   // no chart heading (the headline already labels it). The range switch rides the sub-stat row; the
   // legend row is always present (empty for one account) so the card is the same height in every mode
@@ -1664,6 +1740,8 @@ function detOf(e){
   if (e.order_id || e.id) kv.push(["Order", shortId(e.order_id || e.id)]);
   return kv;
 }
+const ACCOUNT_WORDS = {account_seen: "account", account_ended: "account ended", account_changed: "new account",
+                       account_started: "account started", account_balance_rose: "balance rose", account_kept: "account"};
 function activityItems(pos, withClaude){
   const out = [];
   sigLog().forEach(s => {
@@ -1698,6 +1776,8 @@ function activityItems(pos, withClaude){
     else if (e.event === "missing_but_protected") out.push({...base, type: "risk", title: e.side || "", word: "not shown, stop live", sub: "kept open"});
     else if (e.event === "closed_after_missing") out.push({...base, type: "risk", title: e.side || "", word: "closed after missing", sub: "leftover orders cancelled"});
     else if (e.event === "exit_caught_up") out.push({...base, type: "risk", title: e.side || "", word: "exit caught up", sub: "closing it now"});
+    // an account on a connection ended, changed, started or had money moved in (accounts.py): calm, grey
+    else if (ACCOUNT_WORDS[e.event]) out.push({...base, type: "skipped", skip: false, title: "", word: ACCOUNT_WORDS[e.event], tone: "k-skip", sub: e.message || ""});
     // an agent action (CLI "claude-code"/"cli", legacy "claude", a deployment): shown as its own row
     else if (withClaude && isClaudeAction(e)) out.push({...base, type: "claude", title: "", sub: "", ev: e});
     // any other event the page does not name but that carries a human message: show that message so a
@@ -1883,7 +1963,7 @@ function activityPage(){
   const body = days.length ? days.map(d => `<section class="ap-day"><div class="ap-dayh">${esc(d.label)}</div>${d.items.map(row).join("")}</section>`).join("")
     : emptyState(EMPTY_ICONS.search, "No matching activity", "No events match these filters.");
   return `<div class="ap-wrap pagepad">
-    <div class="ap-top ap-metaonly"><span class="ap-count">${items.length === all.length ? `${all.length}` : `${items.length} of ${all.length}`} event${all.length === 1 ? "" : "s"}</span></div>
+    <div class="ap-top ap-metaonly">${acctBar(null)}<span class="ap-count">${items.length === all.length ? `${all.length}` : `${items.length} of ${all.length}`} event${all.length === 1 ? "" : "s"}</span></div>
     ${apFilters(all)}
     <div class="ap-timeline">${body}</div></div>`;
 }
@@ -2024,7 +2104,7 @@ export function positionsPage(){
   let body;
   if (tab === "past") body = paper ? simCap + posEmpty("No closed paper positions here", "Follow a track on the Desk Paper stage for its trades.") : pastPositionsTable();
   else body = openPositionsTable(pos);
-  return `<div class="pos-wrap pagepad"><div class="pos-bar"><div class="pos-ctl">${gvBar()}${heroToggle(!!pt)}</div></div>
+  return `<div class="pos-wrap pagepad"><div class="pos-bar"><div class="pos-ctl">${gvBar()}${acctBar(acNames())}${heroToggle(!!pt)}</div></div>
     <div class="pos-tabwrap">${tabBar}</div><div class="pos-body">${body}</div></div>`;
 }
 export function paintPositions(){
@@ -2508,7 +2588,7 @@ function limitBreachAlerts(pos){
     rows.push(`<b>${all.length} of ${maxPos} positions</b>, ${over} over your cap. No new entries until it is ${maxPos} or fewer.`);
   }
   const dayCap = num(limits.max_daily_loss_usd);
-  const dayLoss = (((D.scores || {}).today_closed) || []).reduce((a, t) => a + (isNum(t.pnl) && t.pnl < 0 ? t.pnl : 0), 0);
+  const dayLoss = (((D.scoresNow || D.scores || {}).today_closed) || []).reduce((a, t) => a + (isNum(t.pnl) && t.pnl < 0 ? t.pnl : 0), 0);
   if (dayCap != null && Math.abs(dayLoss) > dayCap){
     rows.push(`<b>Daily loss ${fmtUsd(Math.abs(dayLoss))} of ${fmtUsd(dayCap, 0)}</b>, ${fmtUsd(Math.abs(dayLoss) - dayCap)} over. No new orders until the day resets.`);
   }
@@ -2544,7 +2624,7 @@ function limitBreachAlerts(pos){
 function limitsCard(pos){
   const limits = tr().limits || {};
   const cs = gvConns().filter(c => stakesTag(c).cls !== "t-paper");   // the real venues in scope, no paper
-  const dayLoss = (((D.scores || {}).today_closed) || []).reduce((a, t) => a + (isNum(t.pnl) && t.pnl < 0 ? t.pnl : 0), 0);
+  const dayLoss = (((D.scoresNow || D.scores || {}).today_closed) || []).reduce((a, t) => a + (isNum(t.pnl) && t.pnl < 0 ? t.pnl : 0), 0);
   const maxPos = num(limits.max_open_positions);
   const rptPct = num(limits.risk_per_trade_pct) ?? num(limits.risk_per_trade), rptUsd = num(limits.max_risk_per_trade_usd);
   const cap = num(limits.max_position_usd) ?? num(limits.max_notional_usd);
@@ -2566,7 +2646,8 @@ function limitsCard(pos){
   const stats = cs.map(c => venueStats(c, pos));
   const hasVenue = stats.some(v => v.room != null || v.floor != null);
   if (!globalRows.length && !hasVenue) return "";
-  const head = `<div class="d3-acth"><h2>Limits</h2><span class="d3-limsub">your hard stops</span></div>`;
+  const endedV = acctViewed();
+  const head = `<div class="d3-acth"><h2>Limits</h2><span class="d3-limsub"${endedV ? ` title="Risk per trade, open positions, position cap and daily loss are the limits in force now. Room left and loss floor are ${esc(endedV.label)}'s own, as it ended."` : ""}>${endedV ? "in force now" : "your hard stops"}</span></div>`;
   const ktag = k => `<span class="lim-k ${k}">${k === "venue" ? "per venue" : "global"}</span>`;
   // a single venue in scope: a plain list of that venue's floor/room, then the global caps
   if (cs.length === 1){
@@ -2633,9 +2714,9 @@ export function renderDeskV3(){
   const meta = "";
   return `<div id="deskv3" class="pagepad ${overview ? "d3-overview" : "d3-pipeline"}">
     <div class="d3-bar"><span class="d3-meta" data-livecount="${liveN}">${esc(meta)}</span>
-      <div class="d3-topctl">${gvBar()}${heroToggle(!!paperTotals())}</div></div>
+      <div class="d3-topctl">${gvBar()}${acctBar(acNames())}${heroToggle(!!paperTotals())}</div></div>
     <section class="d3-sub d3-ov"${overview ? "" : " hidden"} aria-label="Overview">
-      ${limitBreachAlerts(pos)}
+      ${acctWith("current", () => limitBreachAlerts(scopedPositions()))}
       <div class="d3-toprow">${heroHTML(pos)}${positionsPanel(pos)}</div>
       <div class="d3-body ov"><div class="d3-right wide">${activityCard(pos)}${claudeCard()}${limitsCard(pos)}</div></div>
     </section>
