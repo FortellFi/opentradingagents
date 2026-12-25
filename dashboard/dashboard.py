@@ -27,7 +27,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from . import (backtest, costs, data, deployments, desk_stats, effective_bets as effbets, exits,
+from . import (accounts, backtest, costs, data, deployments, desk_stats, effective_bets as effbets, exits,
                floor_odds, library, live_accounts, newsgate, paper, review, risk, signals, spec, state,
                strategy_page, trader, variants)
 from .providers import hyperliquid
@@ -1354,7 +1354,13 @@ class _Handler(BaseHTTPRequestHandler):
             # Read-only: per-strategy realised P&L / win% and the account equity series,
             # aggregated from the closed trades the journal already records. Nothing here
             # opens, closes or changes a trade.
-            self._json(200, desk_stats.scorecards(trader.journal(1_000_000)))
+            # ?account= scopes it: "current" (each connection's account now), a key, or all
+            rows = trader.journal(1_000_000)
+            if q.get("account") and q["account"] != "all":
+                rows = accounts.scope(accounts.attribute(rows), q["account"])
+            self._json(200, desk_stats.scorecards(rows))
+        elif u.path == "/api/accounts":
+            self._json(200, self.live.trader.accounts_view())
         elif u.path == "/api/paper":
             self._json(200, {"paper": paper.tracks(self.live.cfg)})
         elif u.path == "/api/paper/detail":
@@ -1522,6 +1528,23 @@ class _Handler(BaseHTTPRequestHandler):
                                                    body.get("mode", "off"))
                 self.live.publish("state", self.live.snapshot())
                 return self._json(200, res)
+            elif u.path in ("/api/accounts/start", "/api/accounts/keep"):
+                # Trading on a new account, and how a balance rise is counted, are the user's own
+                # choices: given on the page only, as for the news answer. A browser sends one of
+                # these headers with every POST; a script does not.
+                if not (self.headers.get("Origin") or self.headers.get("Sec-Fetch-Site")):
+                    return self._json(403, {"error": "starting on a new account is your own choice: make it "
+                                                     "on the dashboard page"})
+                if u.path == "/api/accounts/keep":
+                    res = T.keep_counting_account(body["connection"])
+                else:
+                    res = T.start_account(body["connection"], body.get("floor_usd"), body.get("choices") or [])
+                self.live.publish("state", self.live.snapshot())
+                return self._json(200, res)
+            elif u.path == "/api/accounts/label":
+                res = accounts.set_label(body["key"], body.get("label", ""))
+                self.live.publish("state", self.live.snapshot())
+                return self._json(200, {k: res.get(k) for k in ("key", "label")})
             elif u.path == "/api/approvals/decide":
                 res = T.decide(body["id"], bool(body.get("approve")))
                 self.live.publish("state", self.live.snapshot())

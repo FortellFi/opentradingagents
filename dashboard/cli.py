@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 from typing import List, Optional
 
-from . import (__version__, backtest, costs as costs_mod, dashboard, data, deployments, exits, floor_odds,
+from . import (__version__, accounts, backtest, costs as costs_mod, dashboard, data, deployments, exits, floor_odds,
                library, markets, nearby, newsgate, paper, pauses, pooled, random_entry, review, risk, share, spec, state,
                trader, universes, variants)
 
@@ -806,11 +806,73 @@ def cmd_market(args) -> None:
     _print(markets.resolve(args.symbol, ad, args.connection).as_dict())
 
 
+def _account_arg(value: Optional[str]) -> Optional[str]:
+    """--account: "current", "all", a key (a1) or a label ("Account 2"), case not minded."""
+    if not value or value in ("current", "all"):
+        return value
+    data = accounts.load(strict=False)
+    for a in data["accounts"].values():
+        if value == a["key"] or value.strip().lower() == str(a.get("label") or "").lower():
+            return a["key"]
+    raise SystemExit(json.dumps({"error": f"no account {value!r}; see `opentradingagents accounts`"}))
+
+
+def cmd_accounts(args) -> None:
+    """The accounts behind each connection: the one it trades now, and the ones that ended, with
+    their results. Read-only apart from --label. Starting to trade on a new account is the
+    user's own choice, made on the dashboard page; this command cannot do it."""
+    data = accounts.load(strict=False)
+    if args.label is not None:
+        key = _account_arg(args.show)
+        if not key or key in ("current", "all"):
+            _print({"error": "give the account with --show <key or label>, then --label \"new name\""})
+            sys.exit(2)
+        res = accounts.set_label(key, args.label)
+        _print({"account": res["key"], "label": res["label"],
+                "says": [f"{res['key']} is now called {res['label']}."]})
+        return
+    rows, _ = trader._journal_rows()
+    view = accounts.public(rows)
+    says = []
+    if view.get("unreadable"):
+        says.append(f"The account record cannot be read ({view['unreadable']}); nothing new opens until it can.")
+    for name, c in view["connections"].items():
+        cur = next((a for a in view["accounts"] if a["key"] == c.get("current")), None)
+        if c.get("hold"):
+            says.append(c["hold"]["says"] + ".")
+        elif cur:
+            says.append(f"{name} trades {cur['label']} ({cur['key']}).")
+    for a in view["accounts"]:
+        if a["state"] != "active":
+            res = f"{a['result_usd']:+,.2f}" if isinstance(a.get("result_usd"), (int, float)) else "result not known"
+            says.append(f"{a['label']} ({a['key']}) on {a['connection']}: {a['state']}"
+                        + (f", {a['reason']}" if a.get("reason") else "") + f", {res}.")
+    if args.show:
+        key = _account_arg(args.show)
+        one = next((a for a in view["accounts"] if a["key"] == key), None)
+        if one is None:
+            _print({"error": f"no account {args.show!r}"})
+            sys.exit(2)
+        closed = [r for r in accounts.scope(accounts.attribute(rows, data), key)
+                  if r.get("event") == "closed" and r.get("connection")]
+        _print({"account": one, "closed_trades": closed[-50:][::-1], "says": says})
+        return
+    _print({**view, "says": says or ["No account has been read yet."]})
+
+
 def cmd_trading(args) -> None:
     """Read-only trading status. Connecting exchanges and entering keys happens ONLY in the dashboard."""
     cfg = state.load_config()
     t = trader.Trader(cfg)
     summ = t.summary()
+    scope = _account_arg(getattr(args, "account", None))
+    if scope and scope != "all":
+        data = accounts.load(strict=False)
+        summ["journal"] = accounts.scope(summ["journal"], scope, data)
+        summ["positions"] = [p for p in summ["positions"]
+                             if accounts.account_of(p, data) in
+                             ({c.get("current") for c in data["connections"].values()} if scope == "current" else {scope})]
+        summ["account_scope"] = scope
     bets = dashboard.effective_bets_for(cfg, summ["positions"]) if summ["positions"] else None
     _print({**summ, "floors": t.floors(), "effective_bets": bets})
 
@@ -928,7 +990,8 @@ def cmd_review(args) -> None:
         return
 
     report = review.build(days=(args.days if args.days is not None else 7), since=args.since,
-                          connection=args.connection, strategy=args.strategy)
+                          connection=args.connection, strategy=args.strategy,
+                          account=_account_arg(args.account))
     _emit_review(report, args.text)
 
 
@@ -1140,7 +1203,13 @@ def build_parser() -> argparse.ArgumentParser:
     sp = add("market", cmd_market, "what a symbol is: base, quote, kind, tick size, minimum order")
     sp.add_argument("symbol")
     sp.add_argument("--connection", help="ask this exchange; without it, only the symbol is parsed")
-    add("trading", cmd_trading, "trading status: connections (no keys), positions, approvals, journal")
+    sp = add("trading", cmd_trading, "trading status: connections (no keys), positions, approvals, journal")
+    sp.add_argument("--account", help="only this account's positions and journal: current, all, a key "
+                                      "(a2) or a label (see `accounts`)")
+    sp = add("accounts", cmd_accounts, "the accounts behind each connection: current, ended, and their "
+                                       "results (read-only; starting on a new account is done on the page)")
+    sp.add_argument("--show", help="one account, by key (a2) or label, with its closed trades")
+    sp.add_argument("--label", help="with --show: give that account a new name (only a local label)")
     sp = add("risk", cmd_risk, "odds of reaching each account's loss floor, at the current risk and smaller (report-only)")
     sp.add_argument("--trades", type=int, default=floor_odds.N_TRADES,
                     help=f"how many trades ahead to simulate (default {floor_odds.N_TRADES})")
@@ -1163,6 +1232,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--since", help="look back from this date instead, YYYY-MM-DD (UTC)")
     sp.add_argument("--connection", help="only trades on this connection")
     sp.add_argument("--strategy", help="only trades from this strategy")
+    sp.add_argument("--account", help="only this account: current, all, a key (a2) or a label")
     sp.add_argument("--text", action="store_true", help="a readable report instead of JSON")
     sp.add_argument("--latest", action="store_true", help="print the latest stored report")
     sp.add_argument("--schedule", nargs="?", const="__show__",
