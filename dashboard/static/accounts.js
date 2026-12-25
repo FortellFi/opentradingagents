@@ -1,0 +1,256 @@
+/** Accounts on a connection: which one the Desk shows, the card when one ends, and the choice to
+ *  start on the next one. The data is trading.accounts from /api/state (dashboard/accounts.py):
+ *  a short local key and label per account, never the venue's own id.
+ *
+ *  The account menu sits next to the venue menu. "current" (the default) shows each connection's
+ *  account now; an ended account is read only; "All accounts" may add up P&L but never joins
+ *  floors, room or equity into one line. Starting on a new account is the user's choice, made in
+ *  the dialog here, with its own loss floor and nothing preselected. */
+import {esc, isNum} from "./util.js";
+import {S, fmtDT, fmtUsd, fmtUsdS, render} from "./state.js";
+import {post} from "./app.js";
+
+const AC = {scope: "current", menu: false, dlg: null, floor: {}, pick: {}, busy: false, err: null};
+try { const s = localStorage.getItem("desk.acct"); if (s) AC.scope = s; } catch (e) { /* no store */ }
+
+const AC_CHEV = '<svg class="tsel-chev" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
+const AC_MARK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><rect x="3.5" y="6" width="17" height="12" rx="2.4"/><path d="M3.5 10h17"/></svg>';
+
+function acData(){ return ((S.data && S.data.trading) || {}).accounts || {accounts: [], connections: {}}; }
+function acList(){ return acData().accounts || []; }
+function acConns(){ return acData().connections || {}; }
+function acByKey(k){ return acList().find(a => a.key === k) || null; }
+function acDay(sec){ if (!isNum(sec)) return ""; const d = new Date(sec * 1000); return d.toLocaleDateString("en-GB", {day: "numeric", month: "short"}); }
+function acResult(a){ return isNum(a.result_usd) ? a.result_usd : (a.trades ? a.trades_pnl : null); }
+
+/** The scope in force, normalised: a key that no longer exists falls back to the current view. */
+export function acctScope(){
+  if (AC.scope !== "current" && AC.scope !== "all" && !acByKey(AC.scope)) AC.scope = "current";
+  return AC.scope;
+}
+export function acctParam(){ return encodeURIComponent(acctScope()); }
+/** What the Desk needs about the account a connection trades now: held (a new one waiting for your
+ *  OK), its own start balance and its own loss floor. */
+export function acctOf(name){
+  const c = acConns()[name] || {}, a = acByKey(c.current) || {};
+  return {held: !!(c.hold && c.hold.kind === "changed"), start: a.start_equity, floor: a.floor_usd, key: c.current || null};
+}
+/** Whether the Desk is showing the accounts trading now (the normal view). */
+export function acctIsCurrent(){ return acctScope() === "current"; }
+
+function acCurrentKeys(){ return new Set(Object.values(acConns()).map(c => c.current).filter(Boolean)); }
+function acKeep(row, keys, scope){
+  if (!row || !row.connection) return true;            // not about an account
+  if (scope === "all") return true;
+  if (!row.account) return scope === "current" && !(acConns()[row.connection] || {}).current;
+  return keys.has(row.account);
+}
+let acCache = {src: null, scope: null, out: null};
+/** The trading snapshot as the chosen account view sees it: its journal and positions only. */
+export function acctTrading(t){
+  const scope = acctScope();
+  if (scope === "all" || !t || !(acList().length > 1)) return t;
+  if (acCache.src === t && acCache.scope === scope) return acCache.out;
+  const keys = scope === "current" ? acCurrentKeys() : new Set([scope]);
+  const out = {...t, journal: (t.journal || []).filter(r => acKeep(r, keys, scope)),
+               positions: (t.positions || []).filter(r => acKeep(r, keys, scope))};
+  acCache = {src: t, scope, out};
+  return out;
+}
+
+/* ── the account menu, next to the venue menu ─────────────────────────── */
+function acMenuItems(names){
+  const all = acList().filter(a => !names || names.includes(a.connection));
+  const cur = all.filter(a => a.current);
+  const items = [{key: "current", label: cur.length === 1 ? cur[0].label : "Accounts trading now", tag: "Now", tagCls: "gv-connected"}];
+  all.filter(a => !a.current).sort((x, y) => (y.ended_at || 0) - (x.ended_at || 0)).forEach(a => {
+    const r = acResult(a);
+    const when = a.legacy ? "Before accounts were kept" : a.state === "ended" ? `Ended ${acDay(a.ended_at)}` : "Not read";
+    items.push({key: a.key, label: a.label, sub: `${when}${isNum(r) ? " · " + fmtUsdS(r) : ""}`, tag: a.state === "ended" ? "Ended" : "", tagCls: ""});
+  });
+  items.push({key: "all", label: "All accounts"});
+  return items;
+}
+/** The account menu. Hidden while there is only one account: nothing to choose between. */
+export function acctBar(names){
+  const n = acList().filter(a => !names || names.includes(a.connection)).length;
+  if (n < 2) return "";
+  const items = acMenuItems(names), scope = acctScope();
+  const cur = items.find(i => i.key === scope) || items[0];
+  const item = i => `<button class="gv-item${i.key === scope ? " on" : ""}" role="option" aria-selected="${i.key === scope}" data-acscope="${esc(i.key)}">
+      <span class="gv-pmk">${AC_MARK}</span><span class="gv-nm ac-nm">${esc(i.label)}${i.sub ? `<small>${esc(i.sub)}</small>` : ""}</span>${i.tag ? `<span class="gv-tag ${i.tagCls}">${esc(i.tag)}</span>` : ""}</button>`;
+  return `<div class="gv ac-menu${AC.menu ? " open" : ""}">
+    <button class="gv-cur" data-acmenu aria-haspopup="listbox" aria-expanded="${AC.menu}" title="Show one account, an ended one, or all of them"><span class="gv-k">Account</span><span class="gv-nm">${esc(cur.label)}</span>${AC_CHEV}</button>
+    <div class="gv-menu" role="listbox"${AC.menu ? "" : " hidden"}>${items.map(item).join("")}</div></div>`;
+}
+
+/* ── the card when an account ended or changed ─────────────────────────── */
+function acHoldCard(name, c){
+  const h = c.hold, from = acByKey(h.from) || {}, to = h.to && h.to !== h.from ? acByKey(h.to) : null;
+  const r = acResult(from);
+  if (h.kind === "balance"){
+    return `<div class="ac-card" role="status"><div class="ac-hd"><span class="ac-ic">${AC_MARK}</span>
+      <b>The balance of ${esc(from.label || name)} rose by ${esc(fmtUsd(h.rise))}</b><span class="gv-tag">Check</span></div>
+      <div class="ac-facts"><span>${esc(fmtUsd(h.before))} to ${esc(fmtUsd(h.after))}</span><span>nothing was open</span><span>no trade booked</span></div>
+      <p class="ac-say">Money moved in, or the account was reset. That is not profit. Nothing new opens on ${esc(name)} until you choose how the loss is counted.</p>
+      <div class="ac-acts"><button class="btn sm" data-ackeep="${esc(name)}">Keep the old start</button>
+        <button class="btn sm primary" data-acremeasure="${esc(name)}">Count from ${esc(fmtUsd(h.after))}</button></div></div>`;
+  }
+  const facts = [`Ended ${esc(acDay(from.ended_at))}`, from.reason ? esc(from.reason) : "",
+                 isNum(r) ? `Result <b class="${r < 0 ? "down" : r > 0 ? "up" : ""}">${esc(fmtUsdS(r))}</b>` : "Result not known",
+                 from.result ? esc(from.result) : ""].filter(Boolean);
+  const nxt = to
+    ? `<p class="ac-say"><b>${esc(to.label)}</b> started on ${esc(name)}${isNum(to.size_usd) ? `, size ${esc(fmtUsd(to.size_usd, 0))}` : ""}. Nothing trades on it until you choose its loss floor and strategies.</p>
+       <div class="ac-acts"><button class="btn sm" data-acscope="${esc(from.key)}">Look back at ${esc(from.label)}</button>
+         <button class="btn sm primary" data-acopen="${esc(name)}">Start on the new account</button></div>`
+    : `<p class="ac-say">Waiting for a new account on ${esc(name)}. Nothing new opens on it; closing and stops still work.</p>
+       <div class="ac-acts"><button class="btn sm" data-acscope="${esc(from.key)}">Look back at ${esc(from.label)}</button></div>`;
+  return `<div class="ac-card" role="status"><div class="ac-hd"><span class="ac-ic">${AC_MARK}</span>
+    <b>${esc(from.label || "The account")} on ${esc(name)} ended</b><span class="gv-tag">Ended</span></div>
+    <div class="ac-facts">${facts.map(f => `<span>${f}</span>`).join("")}</div>${nxt}</div>`;
+}
+/** Every hold, first on the Overview, Positions and Activity: one card each. */
+export function acctNotice(names){
+  const cs = acConns();
+  const err = acData().unreadable ? `<div class="ac-card bad" role="alert"><p class="ac-say">The account record cannot be read: ${esc(acData().unreadable)}. Nothing new opens until it can.</p></div>` : "";
+  return err + Object.keys(cs).filter(n => cs[n].hold && (!names || names.includes(n))).map(n => acHoldCard(n, cs[n])).join("");
+}
+
+/* ── the account card for an ended account, and for all of them ───────── */
+function acNum(k, v, cls){ return `<div class="d3-n"><span class="k">${esc(k)}</span><span class="v ${cls || ""}">${v}</span></div>`; }
+function acTone(v){ return !isNum(v) ? "" : v > 0 ? "up" : v < 0 ? "down" : ""; }
+function acOneHero(a){
+  const r = acResult(a);
+  const win = a.trades_wins + a.trades_losses ? Math.round(100 * a.trades_wins / (a.trades_wins + a.trades_losses)) + "%" : "n/a";
+  const when = a.legacy ? "Before accounts were kept" : `${acDay(a.started_at || a.first_seen)} to ${acDay(a.ended_at)}`;
+  return `<div class="d3-hero ac-hero"><div class="d3-herohd"><span class="d3-herottl">${esc(a.label)} · ${esc(a.connection)}</span><span class="gv-tag">${a.state === "ended" ? "Ended" : "Not read"}</span></div>
+    <div class="d3-nums">${acNum("Started with", isNum(a.start_equity) ? esc(fmtUsd(a.start_equity)) : "n/a", isNum(a.start_equity) ? "" : "na")}
+      ${acNum("Ended at", isNum(a.final_equity) ? esc(fmtUsd(a.final_equity)) : "n/a", isNum(a.final_equity) ? "" : "na")}
+      ${acNum("Result", isNum(r) ? esc(fmtUsdS(r)) : "n/a", isNum(r) ? acTone(r) : "na")}
+      ${acNum("Trades", `${a.trades}<small class="ac-sm"> · ${esc(win)} won</small>`)}</div>
+    <div class="ac-facts"><span>${esc(when)}</span>${a.reason ? `<span>${esc(a.reason)}</span>` : ""}${a.result ? `<span>${esc(a.result)}</span>` : ""}
+      ${a.trades_unknown_pnl ? `<span>${a.trades_unknown_pnl} trade${a.trades_unknown_pnl === 1 ? "" : "s"} with the result not known</span>` : ""}</div>
+    <div class="d3-standing">Read only. Nothing trades on an ended account. Its trades are on Positions and Activity.</div></div>`;
+}
+function acAllHero(names){
+  const list = acList().filter(a => !names || names.includes(a.connection));
+  const byCur = {};
+  list.forEach(a => { const r = a.current ? a.trades_pnl : acResult(a); if (isNum(r)) byCur[a.currency || "USD"] = (byCur[a.currency || "USD"] || 0) + r; });
+  const curs = Object.keys(byCur);
+  const total = curs.length === 1 ? byCur[curs[0]] : null;
+  const trades = list.reduce((s, a) => s + (a.trades || 0), 0);
+  const rows = list.map(a => { const r = a.current ? a.trades_pnl : acResult(a);
+    return `<div class="hb-row"><span class="hv-pmk">${AC_MARK}</span><span class="hb-nm">${esc(a.label)}</span><span class="hb-v mut">${esc(a.connection)} · ${a.current ? "now" : a.state === "ended" ? "ended " + esc(acDay(a.ended_at)) : "earlier"}</span><span class="hb-p ${acTone(r)}">${isNum(r) ? esc(fmtUsdS(r)) : "n/a"}</span></div>`; }).join("");
+  return `<div class="d3-hero ac-hero"><div class="d3-herohd"><span class="d3-herottl">All accounts</span></div>
+    <div class="d3-nums">${acNum("Profit / loss", isNum(total) ? esc(fmtUsdS(total)) : "per currency", isNum(total) ? acTone(total) : "na")}
+      ${acNum("Accounts", String(list.length))}${acNum("Ended", String(list.filter(a => a.state !== "active").length))}${acNum("Trades", String(trades))}</div>
+    <div class="hb"><div class="hb-cap">Each account on its own line. Loss floors, room and equity are per account, so they are never added up: pick one in the Account menu to see its own.</div>${rows}</div></div>`;
+}
+/** The account card for the chosen view, or null when the normal (current) card applies. */
+export function acctHero(names){
+  const s = acctScope();
+  if (s === "current") return null;
+  if (s === "all") return acAllHero(names);
+  const a = acByKey(s);
+  return a && !a.current ? acOneHero(a) : null;
+}
+/** Whether the chosen view is read only (an ended account): live-only cards are left out. */
+export function acctReadOnly(){ const a = acByKey(acctScope()); return !!(a && !a.current); }
+
+/* ── the dialog: start on the new account ──────────────────────────────── */
+function acLimits(){
+  const l = ((S.data && S.data.trading) || {}).limits || {};
+  const rows = [["Risk per trade", l.max_risk_per_trade_usd, "usd"], ["Daily loss", l.max_daily_loss_usd, "usd"],
+                ["Open positions", l.max_open_positions, "n"], ["Biggest position", l.max_notional_usd, "usd"],
+                ["Shared loss floor", l.max_total_loss_usd, "usd"]];
+  return rows.filter(r => r[1] != null).map(([k, v, u]) => `<div class="ac-lim"><span>${esc(k)}</span><b>${u === "usd" ? esc(fmtUsd(v)) : esc(String(v))}</b></div>`).join("");
+}
+function acDialog(){
+  const name = AC.dlg, c = acConns()[name];
+  if (!c || !c.hold) return "";
+  const h = c.hold, from = acByKey(h.from) || {}, to = acByKey(h.to) || {};
+  const offer = h.offer || [], picks = AC.pick[name] || {}, floor = AC.floor[name] ?? "";
+  const kill = ((S.data && S.data.trading) || {}).kill_switch;
+  const seg = (o, i) => { const k = `${o.strategy}|${o.symbol}`, cur = picks[k] || "off";
+    return `<div class="seg ac-seg" role="group" aria-label="${esc(o.strategy)} on ${esc(o.symbol)}">${["off", "ask", "auto"].map(m =>
+      `<button type="button" aria-pressed="${cur === m}" data-acpick="${esc(k)}" data-acmode="${m}">${m === "off" ? "Off" : m === "ask" ? "Ask" : "Auto"}</button>`).join("")}</div>`; };
+  const rows = offer.length ? offer.map((o, i) => `<div class="ac-strat"><div class="ac-sn"><b>${esc(o.strategy)}</b><small>${esc(o.symbol)} · was ${o.approval === "auto" ? "Auto" : "Ask"} on ${esc(from.label || "the old account")}</small></div>${seg(o, i)}</div>`).join("")
+    : `<p class="ac-quiet">No strategy was trading on ${esc(from.label || "the old account")}. Add one from the Desk once the account has started.</p>`;
+  const sug = isNum(h.suggested_floor) ? `<button type="button" class="link ac-sug" data-acsuggest="${esc(String(h.suggested_floor))}">Use ${esc(fmtUsd(h.suggested_floor))}, the suggestion for this account</button>` : "";
+  const shared = (((S.data && S.data.trading) || {}).limits || {}).max_total_loss_usd;
+  return `<div class="ac-scrim" data-acclose></div><div class="ac-dlg" role="dialog" aria-modal="true" aria-labelledby="acDlgT">
+    <div class="ac-dhd"><b id="acDlgT">Start on ${esc(to.label || "the new account")}</b><span class="ac-dsub">${esc(name)}${isNum(to.size_usd) ? " · size " + esc(fmtUsd(to.size_usd, 0)) : ""}${isNum(to.last_equity) ? " · balance " + esc(fmtUsd(to.last_equity)) : ""}</span>
+      <button type="button" class="ac-x" data-acclose aria-label="Close">×</button></div>
+    <div class="ac-dbody">
+      <label class="ac-sec" for="acFloor"><span class="ac-sh">1 · Loss floor for ${esc(to.label || "this account")}</span>
+        <span class="ac-hint">The most this account may lose before everything on it stops. Required. The shared floor still applies when it is tighter.</span>
+        <span class="ac-floor"><span class="ac-cur">$</span><input id="acFloor" type="number" inputmode="decimal" min="0" step="0.5" placeholder="Amount" value="${esc(String(floor))}" data-acfloor="${esc(name)}" data-acshared="${isNum(shared) ? esc(String(shared)) : ""}"></span>${sug}
+        <span class="ac-hint ac-fnote" id="acFloorNote">${acFloorNote(floor, shared)}</span></label>
+      <div class="ac-sec"><span class="ac-sh">2 · Strategies</span><span class="ac-hint">Each one stays off unless you choose Ask or Auto for it.</span>${rows}</div>
+      <div class="ac-sec"><span class="ac-sh">3 · Your limits</span><span class="ac-hint">Shared by every account. Check they fit this size; change them on Connections.</span><div class="ac-lims">${acLimits()}</div></div>
+      ${kill ? `<p class="ac-warn">The kill switch is on. It stays on: nothing trades until you turn it off.</p>` : ""}
+      ${AC.err ? `<p class="ac-err" role="alert">${esc(AC.err)}</p>` : ""}
+    </div>
+    <div class="ac-dft"><button type="button" class="btn sm" data-acclose>Not now</button>
+      <button type="button" class="btn sm primary" data-acgo="${esc(name)}"${AC.busy ? " disabled" : ""}>${AC.busy ? "Starting…" : `Start ${esc(to.label || "the account")}`}</button></div></div>`;
+}
+function acFloorNote(v, shared){
+  const n = Number(v);
+  if (String(v ?? "").trim() === "" || !isFinite(n) || n <= 0 || !isNum(shared) || n <= Math.abs(shared)) return "";
+  return `The shared floor of ${esc(fmtUsd(Math.abs(shared)))} is tighter, so ${esc(fmtUsd(Math.abs(shared)))} applies until you raise it on Connections.`;
+}
+function acPaintDialog(){
+  let host = document.getElementById("acDlgHost");
+  if (!AC.dlg){ if (host) host.remove(); return; }
+  if (!host){ host = document.createElement("div"); host.id = "acDlgHost"; document.body.appendChild(host); }
+  host.innerHTML = acDialog();
+}
+export function acctOpenDialog(name){ AC.dlg = name; AC.err = null; acPaintDialog(); const f = document.getElementById("acFloor"); if (f) f.focus(); }
+
+async function acStart(name, floor){
+  const picks = AC.pick[name] || {};
+  const choices = Object.entries(picks).filter(([, m]) => m !== "off").map(([k, m]) => { const [strategy, symbol] = k.split("|"); return {strategy, symbol, approval: m}; });
+  AC.busy = true; AC.err = null; acPaintDialog();
+  try {
+    await post("/api/accounts/start", {connection: name, floor_usd: floor, choices});
+    AC.dlg = null; AC.scope = "current";
+  } catch (e){ AC.err = e.message; }
+  AC.busy = false; acPaintDialog(); render();
+}
+
+document.addEventListener("input", e => {
+  const t = e.target.closest && e.target.closest("[data-acfloor]");
+  if (!t) return;
+  AC.floor[t.dataset.acfloor] = t.value;
+  const note = document.getElementById("acFloorNote");
+  if (note) note.innerHTML = acFloorNote(t.value, t.dataset.acshared === "" ? null : Number(t.dataset.acshared));
+});
+document.addEventListener("keydown", e => { if (e.key === "Escape" && AC.dlg){ AC.dlg = null; acPaintDialog(); } });
+document.addEventListener("click", async e => {
+  const t = e.target.closest("[data-acmenu],[data-acscope],[data-acopen],[data-acclose],[data-acpick],[data-acsuggest],[data-acgo],[data-ackeep],[data-acremeasure]");
+  if (!t){ if (AC.menu && !e.target.closest(".ac-menu")){ AC.menu = false; render(); } return; }
+  if (t.dataset.acmenu !== undefined){ AC.menu = !AC.menu; render(); return; }
+  if (t.dataset.acscope !== undefined){ AC.scope = t.dataset.acscope; AC.menu = false; try { localStorage.setItem("desk.acct", AC.scope); } catch (x) {} acReload(); render(); return; }
+  if (t.dataset.acopen !== undefined){ acctOpenDialog(t.dataset.acopen); return; }
+  if (t.dataset.acclose !== undefined){ AC.dlg = null; acPaintDialog(); return; }
+  if (t.dataset.acpick !== undefined){ const n = AC.dlg; AC.pick[n] = {...(AC.pick[n] || {}), [t.dataset.acpick]: t.dataset.acmode}; acPaintDialog(); return; }
+  if (t.dataset.acsuggest !== undefined){ AC.floor[AC.dlg] = t.dataset.acsuggest; acPaintDialog(); return; }
+  if (t.dataset.acgo !== undefined){
+    const raw = String(AC.floor[t.dataset.acgo] ?? "").trim(), v = Number(raw);
+    if (!raw || !isFinite(v) || v <= 0){ AC.err = "Set a loss floor above zero first."; acPaintDialog(); return; }
+    acStart(t.dataset.acgo, v); return;
+  }
+  if (t.dataset.ackeep !== undefined || t.dataset.acremeasure !== undefined){
+    const name = t.dataset.ackeep ?? t.dataset.acremeasure;
+    t.disabled = true;
+    try { await post(t.dataset.ackeep !== undefined ? "/api/accounts/keep" : "/api/accounts/start", {connection: name, floor_usd: null, choices: []}); }
+    catch (x){ t.disabled = false; t.title = x.message; }
+    render(); return;
+  }
+});
+
+/* the per-account scorecards follow the scope: desk.js loads them with acctParam(); a change of
+   scope asks for them again */
+let acReloader = null;
+export function acctOnScope(fn){ acReloader = fn; }
+function acReload(){ if (acReloader) try { acReloader(); } catch (e) { /* the Desk repaints anyway */ } }

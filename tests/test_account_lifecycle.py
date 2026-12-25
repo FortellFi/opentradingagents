@@ -811,3 +811,61 @@ def test_rows_from_when_the_connection_was_set_up_on_this_account_are_its_own(t)
     read(t, 1000)
     got = [r for r in accounts.attribute(journal()) if r["event"] == "closed"]
     assert got[0]["account"] == "a1"
+
+
+# ---------------------------------------------------------------- the page's doors
+
+def _serve(t):
+    import threading
+    from http.server import ThreadingHTTPServer
+    from dashboard import dashboard as dash
+    live = dash.Live(state.load_config())
+    live.trader = t
+    handler = type("H", (dash._Handler,), {"live": live, "token": "tok", "port": 0})
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    handler.port = srv.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv, handler.port
+
+
+def _call(port, path, body=None, headers=None):
+    import urllib.error
+    import urllib.request
+    req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", None if body is None else json.dumps(body).encode(),
+                                 method="GET" if body is None else "POST",
+                                 headers={"X-Opentradingagents-Token": "tok", **(headers or {})})
+    try:
+        with urllib.request.urlopen(req) as r:
+            return r.status, json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read() or b"{}")
+
+
+@pytest.mark.parametrize("headers, code", [({}, 403), ({"Sec-Fetch-Site": "same-origin"}, 200)])
+def test_starting_on_a_new_account_is_taken_from_the_page_only(t, headers, code):
+    change(t)
+    srv, port = _serve(t)
+    try:
+        got, body = _call(port, "/api/accounts/start", {"connection": "demo", "floor_usd": 40, "choices": []}, headers)
+    finally:
+        srv.shutdown()
+    assert got == code
+    assert (accounts.entry_block("demo") is None) == (code == 200)
+
+
+def test_scorecards_follow_the_account_view(t):
+    read(t, 1000)
+    trader._journal("closed", connection="demo", strategy="x", symbol="BTCUSDT", pnl=-1.02)
+    change(t, at=2000)
+    t.start_account("demo", 40.0, [])
+    trader._journal("closed", connection="demo", strategy="x", symbol="BTCUSDT", pnl=3.0)
+    srv, port = _serve(t)
+    try:
+        cur = _call(port, "/api/desk/scorecards?account=current")[1]["totals"]["realised_pnl"]
+        old = _call(port, "/api/desk/scorecards?account=a1")[1]["totals"]["realised_pnl"]
+        every = _call(port, "/api/desk/scorecards")[1]["totals"]["realised_pnl"]
+        view = _call(port, "/api/accounts")[1]
+    finally:
+        srv.shutdown()
+    assert (cur, old) == (3.0, -1.02) and every == pytest.approx(1.98)
+    assert {a["label"] for a in view["accounts"]} == {"Account 1", "Account 2"} and VENUE_ID not in json.dumps(view)

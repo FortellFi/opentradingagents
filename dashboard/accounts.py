@@ -436,13 +436,17 @@ def scope(rows: List[Dict], account: Optional[str], data: Optional[Dict] = None)
                 if c.get("current") and not c.get("removed_at")}
     else:
         keep = {account}
+    conns = data.get("connections") or {}
     out = []
     for r in rows:
         if not isinstance(r, dict) or not r.get("connection"):
             out.append(r)
             continue
-        if account_of(r, data) in keep:
+        k = account_of(r, data)
+        if k in keep:
             out.append(r)
+        elif k is None and account == "current" and not (conns.get(r["connection"]) or {}).get("current"):
+            out.append(r)   # a connection whose account is not known yet: shown as now, as before
     return out
 
 

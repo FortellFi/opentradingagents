@@ -2788,6 +2788,66 @@ a.wline:hover .mxgo,a.wline:focus-visible .mxgo{opacity:1;transform:none}
 .nc-err{font-size:12px;color:var(--down);margin-top:6px}
 @keyframes nc-flash-k{0%,100%{box-shadow:0 0 0 1px transparent}30%{box-shadow:0 0 0 2px var(--warn)}}
 #newscard.nc-flash{animation:nc-flash-k 1.4s ease}
+/* ── accounts on a connection (accounts.js): the menu beside the venue menu, the calm card when an
+   account ended, the dialog to start on the new one, and the read-only card of an ended account ── */
+.ac-menu .gv-menu{min-width:260px}
+.ac-nm small{display:block;font-size:11px;font-weight:500;color:var(--text-3);margin-top:1px}
+.ac-card{display:flex;flex-direction:column;gap:10px;padding:16px 18px;margin-bottom:16px;border:1px solid var(--line);border-radius:14px;background:var(--surface)}
+.ac-card.bad{border-color:var(--down);background:var(--down-bg)}
+.ac-hd{display:flex;align-items:center;gap:10px;min-width:0}
+.ac-hd b{font-size:14px;font-weight:600;color:var(--text);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ac-hd .gv-tag{margin-left:auto;flex:none}
+.ac-ic{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;flex:none;border-radius:8px;background:var(--surface-3);color:var(--text-2)}
+.ac-ic svg,.hv-pmk svg{width:15px;height:15px}
+.ac-facts{display:flex;flex-wrap:wrap;gap:4px 0;font-size:12.5px;color:var(--text-2);font-variant-numeric:tabular-nums}
+.ac-facts span+span::before{content:"·";margin:0 8px;color:var(--text-3)}
+.ac-facts b.up{color:var(--up)}.ac-facts b.down{color:var(--down)}
+.ac-say{margin:0;font-size:13px;line-height:1.5;color:var(--text-2);max-width:72ch}
+.ac-say b{color:var(--text);font-weight:600}
+.ac-acts{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
+.ac-hero .ac-facts{margin-top:-4px}
+.ac-hero .d3-standing{white-space:normal}
+.ac-sm{font-size:12px;font-weight:500;letter-spacing:0;color:var(--text-3)}
+.ac-scrim{position:fixed;inset:0;z-index:90;background:rgba(0,0,0,.45)}
+.ac-dlg{position:fixed;z-index:91;left:50%;top:50%;transform:translate(-50%,-50%);width:min(560px,calc(100vw - 32px));max-height:calc(100vh - 48px);display:flex;flex-direction:column;border:1px solid var(--line);border-radius:16px;background:var(--surface);box-shadow:0 24px 60px rgba(0,0,0,.45)}
+.ac-dhd{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;padding:18px 20px 14px;border-bottom:1px solid var(--line)}
+.ac-dhd b{font-size:16px;font-weight:600;color:var(--text)}
+.ac-dsub{grid-column:1;font-size:12.5px;color:var(--text-3);font-variant-numeric:tabular-nums}
+.ac-x{grid-row:1/3;grid-column:2;align-self:start;width:30px;height:30px;border-radius:8px;font-size:18px;line-height:1;color:var(--text-3)}
+.ac-x:hover{background:var(--bg-hover);color:var(--text)}
+.ac-dbody{display:flex;flex-direction:column;gap:18px;padding:16px 20px;overflow:auto}
+.ac-sec{display:flex;flex-direction:column;gap:6px}
+.ac-sh{font-size:11.5px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--text-3)}
+.ac-hint{font-size:12.5px;line-height:1.5;color:var(--text-2)}
+.ac-floor{display:inline-flex;align-items:center;gap:6px;width:180px;height:38px;padding:0 12px;border:1px solid var(--line-2);border-radius:10px;background:var(--surface-2)}
+.ac-floor:focus-within{border-color:var(--accent)}
+.ac-floor input{flex:1;min-width:0;border:0;background:none;color:var(--text);font-size:14px;font-variant-numeric:tabular-nums;outline:none}
+.ac-cur{color:var(--text-3);font-size:14px}
+.ac-sug{align-self:flex-start;font-size:12.5px;background:none;border:0;padding:0}
+.ac-strat{display:flex;align-items:center;gap:12px;padding:8px 0;border-top:1px solid var(--line)}
+.ac-sn{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.ac-sn b{font-size:13px;font-weight:600;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ac-sn small{font-size:11.5px;color:var(--text-3)}
+.ac-seg button{height:28px;padding:0 11px}
+.ac-lims{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 18px}
+.ac-lim{display:flex;justify-content:space-between;gap:10px;font-size:12.5px;color:var(--text-2);padding:4px 0;border-bottom:1px solid var(--line)}
+.ac-lim b{color:var(--text);font-weight:600;font-variant-numeric:tabular-nums}
+.ac-fnote:empty{display:none}
+.ac-quiet{margin:0;font-size:12.5px;color:var(--text-3)}
+.ac-warn,.ac-err{margin:0;padding:10px 12px;border-radius:10px;font-size:12.5px;line-height:1.5}
+.ac-warn{background:var(--warn-bg);color:var(--text-2)}
+.ac-err{background:var(--down-bg);color:var(--down)}
+.ac-dft{display:flex;justify-content:flex-end;gap:8px;padding:14px 20px;border-top:1px solid var(--line)}
+.ap-top .ac-menu{margin-right:auto}
+@media (max-width:600px){
+  .ac-card{padding:14px}
+  .ac-acts{justify-content:stretch}.ac-acts .btn{flex:1}
+  .ac-dlg{left:0;right:0;top:auto;bottom:0;transform:none;width:100%;max-height:92vh;border-radius:16px 16px 0 0}
+  .ac-lims{grid-template-columns:1fr}
+  .ac-strat{flex-wrap:wrap}.ac-seg{margin-left:auto}
+  .ac-hd b{white-space:normal}
+  .ac-sn small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+}
 </style>
 </head>
 <body data-pane="list">

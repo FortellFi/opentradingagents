@@ -80,6 +80,8 @@ __NEWS__
 // the shared cost helper lives in desk.js (imported by desk-v3.js); mirror it here, as the harness
 // stubs desk.js rather than inlining it
 const costed = r => { const c = r && r.costs; return !!c && ((+c.fee_bps || 0) > 0 || (+c.slippage_bps || 0) > 0); };
+// the account view (accounts.js), without its click listeners: the harness has no real document
+__ACCOUNTS__
 __DESKV3__
 const out = {};
 // Items 2/4: with paper tracks present, the default "all" scope shows a card per account (venue +
@@ -152,9 +154,16 @@ def news_source() -> str:
     return src[:src.index("document.addEventListener")]
 
 
+def accounts_source() -> str:
+    """The account view module, without its document listeners."""
+    src = module("accounts")
+    return src[:src.index("document.addEventListener")]
+
+
 def render(page, d, tmp_path) -> dict:
     src = (HARNESS
            .replace("__NEWS__", news_source())
+           .replace("__ACCOUNTS__", accounts_source())
            .replace("__DESKV3__", module("desk-v3"))
            .replace("__PAGE__", json.dumps(page))
            .replace("__D__", json.dumps(d))

@@ -15,6 +15,7 @@ import {S, active, ago, fmtClock, fmtDT, fmtP, fmtUsd, fmtUsdS, itip, sigLog} fr
 import {D, agentIcon, agentOf, claudeLine, costed, isClaudeAction, paperReady, stratHref} from "./desk.js";
 import {newsActivityLine, newsCardLine} from "./newscheck.js";
 import {accountLabel, accountStanding, brandsOf, conns, exName, markHTML, stakesTag, venueOf} from "./trading.js";
+import {acctBar, acctHero, acctNotice, acctOf, acctReadOnly, acctTrading} from "./accounts.js";
 
 /* The classic step view has been removed: the v3 Desk is the only Desk. */
 
@@ -88,7 +89,11 @@ const clamp = p => Math.max(0, Math.min(100, p));
 const esc2 = v => esc(String(v == null ? "" : v));
 
 /* ── reading the snapshot ─────────────────────────────────────────────────── */
-function tr(){ return (S.data && S.data.trading) || {}; }
+// the trading snapshot as the chosen account view sees it (accounts.js): the accounts trading now by
+// default, one ended account, or all of them
+function tr(){ return acctTrading((S.data && S.data.trading) || {}); }
+// the connections the venue menu scopes to, for the account menu beside it (null: every connection)
+function acNames(){ return DV.gv === "all" ? null : [DV.gv]; }
 function priceOf(strategy, symbol){
   const r = active().find(a => a.strategy === strategy && a.symbol === symbol);
   return r ? r.price : null;
@@ -166,15 +171,19 @@ function venueStats(c, allPos){
   const realised = single
     ? (num(((D.scores || {}).totals || {}).realised_pnl) || 0)
     : journal.reduce((a, e) => a + (e.event === "closed" && isNum(e.pnl) && e.connection === c.name ? e.pnl : 0), 0);
-  const baseline = num(c.baseline_equity) ?? num(c.capital_usd) ?? 0, haveBase = baseline > 0;
+  // the account on this connection (accounts.js): while a new one waits for your OK, its own start is
+  // the baseline and it has no floor yet (the old account's floor is never shown against it)
+  const ac = acctOf(c.name);
+  const baseline = (ac.held ? num(ac.start) : null) ?? num(c.baseline_equity) ?? num(c.capital_usd) ?? 0, haveBase = baseline > 0;
   const totalPnl = realised + openPnl;
   // Venue-neutral floor: an account has a hard loss floor to draw when the venue itself reports a
   // loss room (an evaluation-style account), or when a max_total_loss_usd is set against a known
   // baseline. No venue is special-cased.
-  const maxLoss = num(limits.max_total_loss_usd);
+  const shared = num(limits.max_total_loss_usd), own = num(ac.floor);
+  const maxLoss = isNum(own) && (!isNum(shared) || own < Math.abs(shared)) ? own : shared;   // the tighter one
   const hasVenueRoom = isNum(num(c.venue_loss_room) ?? num(c.fail_line_room_usd));
   const floored = hasVenueRoom || (isNum(maxLoss) && haveBase);
-  const floor = (haveBase && isNum(maxLoss) && floored) ? baseline - maxLoss : null;
+  const floor = (!ac.held && haveBase && isNum(maxLoss) && floored) ? baseline - maxLoss : null;
   // item (live accounts, PR #79): prefer the venue's OWN balance and loss room (trading.live_accounts)
   // for the account value and the room to the user's floor; fall back to the estimate when the live
   // read is missing or failed. The estimate stays exactly as before (authoritative realised for the
@@ -184,7 +193,7 @@ function venueStats(c, allPos){
   const estValue = haveBase ? baseline + totalPnl : null;
   const estRoom = (floor != null && estValue != null) ? estValue - floor : null;
   const value = live ? st.value : estValue;
-  const room = live && isNum(st.roomToFloor) ? st.roomToFloor : estRoom;
+  const room = ac.held ? null : live && isNum(st.roomToFloor) ? st.roomToFloor : estRoom;
   const atRisk = mine.reduce((a, p) => a + (p.riskUsd || 0), 0);
   return {c, tag: stakesTag(c), brand: venueLabel(c),
           baseline, haveBase, openPnl, realised, totalPnl, value, floor, room, atRisk, inTrade: mine.length, positions: mine, maxLoss,
@@ -361,7 +370,7 @@ function heroAll(stats, pos, pt){
   // the loss floor shown with the (single floored venue's) room, so the two never disagree
   const h = {atRisk, roomToFloor: room, floor: rooms.length === 1 ? rooms[0].floor : null, venueRoom: null, venueName: "", value};
   // the header label is always present (fixed skeleton), with the Real | Paper toggle on the right
-  const hd = `<div class="d3-herohd"><span class="d3-herottl">All accounts</span>${toggle}</div>`;
+  const hd = `<div class="d3-herohd"><span class="d3-herottl">All venues</span>${toggle}</div>`;
   // the estimate/live-balance note qualifies the Account value, so it sits directly under the
   // numbers row (item g), not below the chart where it read as a caption for the curve
   return `<div class="d3-hero">${hd}<div class="d3-nums">${nums}</div>${standingNote(stats)}${equityPanel(h, pos)}</div>`;
@@ -1664,6 +1673,8 @@ function detOf(e){
   if (e.order_id || e.id) kv.push(["Order", shortId(e.order_id || e.id)]);
   return kv;
 }
+const ACCOUNT_WORDS = {account_seen: "account", account_ended: "account ended", account_changed: "new account",
+                       account_started: "account started", account_balance_rose: "balance rose", account_kept: "account"};
 function activityItems(pos, withClaude){
   const out = [];
   sigLog().forEach(s => {
@@ -1698,6 +1709,8 @@ function activityItems(pos, withClaude){
     else if (e.event === "missing_but_protected") out.push({...base, type: "risk", title: e.side || "", word: "not shown, stop live", sub: "kept open"});
     else if (e.event === "closed_after_missing") out.push({...base, type: "risk", title: e.side || "", word: "closed after missing", sub: "leftover orders cancelled"});
     else if (e.event === "exit_caught_up") out.push({...base, type: "risk", title: e.side || "", word: "exit caught up", sub: "closing it now"});
+    // an account on a connection ended, changed, started or had money moved in (accounts.py): calm, grey
+    else if (ACCOUNT_WORDS[e.event]) out.push({...base, type: "skipped", skip: false, title: "", word: ACCOUNT_WORDS[e.event], tone: "k-skip", sub: e.message || ""});
     // an agent action (CLI "claude-code"/"cli", legacy "claude", a deployment): shown as its own row
     else if (withClaude && isClaudeAction(e)) out.push({...base, type: "claude", title: "", sub: "", ev: e});
     // any other event the page does not name but that carries a human message: show that message so a
@@ -1882,8 +1895,8 @@ function activityPage(){
   };
   const body = days.length ? days.map(d => `<section class="ap-day"><div class="ap-dayh">${esc(d.label)}</div>${d.items.map(row).join("")}</section>`).join("")
     : emptyState(EMPTY_ICONS.search, "No matching activity", "No events match these filters.");
-  return `<div class="ap-wrap pagepad">
-    <div class="ap-top ap-metaonly"><span class="ap-count">${items.length === all.length ? `${all.length}` : `${items.length} of ${all.length}`} event${all.length === 1 ? "" : "s"}</span></div>
+  return `<div class="ap-wrap pagepad">${acctNotice(null)}
+    <div class="ap-top ap-metaonly">${acctBar(null)}<span class="ap-count">${items.length === all.length ? `${all.length}` : `${items.length} of ${all.length}`} event${all.length === 1 ? "" : "s"}</span></div>
     ${apFilters(all)}
     <div class="ap-timeline">${body}</div></div>`;
 }
@@ -2024,7 +2037,7 @@ export function positionsPage(){
   let body;
   if (tab === "past") body = paper ? simCap + posEmpty("No closed paper positions here", "Follow a track on the Desk Paper stage for its trades.") : pastPositionsTable();
   else body = openPositionsTable(pos);
-  return `<div class="pos-wrap pagepad"><div class="pos-bar"><div class="pos-ctl">${gvBar()}${heroToggle(!!pt)}</div></div>
+  return `<div class="pos-wrap pagepad">${paper ? "" : acctNotice(acNames())}<div class="pos-bar"><div class="pos-ctl">${gvBar()}${acctBar(acNames())}${heroToggle(!!pt)}</div></div>
     <div class="pos-tabwrap">${tabBar}</div><div class="pos-body">${body}</div></div>`;
 }
 export function paintPositions(){
@@ -2633,11 +2646,11 @@ export function renderDeskV3(){
   const meta = "";
   return `<div id="deskv3" class="pagepad ${overview ? "d3-overview" : "d3-pipeline"}">
     <div class="d3-bar"><span class="d3-meta" data-livecount="${liveN}">${esc(meta)}</span>
-      <div class="d3-topctl">${gvBar()}${heroToggle(!!paperTotals())}</div></div>
+      <div class="d3-topctl">${gvBar()}${acctBar(acNames())}${heroToggle(!!paperTotals())}</div></div>
     <section class="d3-sub d3-ov"${overview ? "" : " hidden"} aria-label="Overview">
-      ${limitBreachAlerts(pos)}
-      <div class="d3-toprow">${heroHTML(pos)}${positionsPanel(pos)}</div>
-      <div class="d3-body ov"><div class="d3-right wide">${activityCard(pos)}${claudeCard()}${limitsCard(pos)}</div></div>
+      ${acctNotice(acNames())}${acctReadOnly() ? "" : limitBreachAlerts(pos)}
+      <div class="d3-toprow">${(DV.heroMode !== "paper" && acctHero(acNames())) || heroHTML(pos)}${positionsPanel(pos)}</div>
+      <div class="d3-body ov"><div class="d3-right wide">${activityCard(pos)}${claudeCard()}${acctReadOnly() ? "" : limitsCard(pos)}</div></div>
     </section>
     <section class="d3-sub d3-pl"${overview ? " hidden" : ""} aria-label="Desk">
       <div class="d3-body pl">
