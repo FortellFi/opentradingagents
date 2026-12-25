@@ -18,8 +18,8 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   the stop and take-profit orders for each open position, grouped under the position; a position can
   carry several orders (a stop plus one or more take profits). Each row is honest about its source:
   when an adapter read the venue's own list on the same snapshot it reads the position (Fortell,
-  Jupiter, Phoenix), the row is tagged "at venue"; an order whose id is not the desk's stop/target is
-  "not placed by OTA"; a status the desk does not recognise reads "status unclear", never shown as
+  Jupiter, Phoenix), the row is tagged "at venue"; an order that matches neither the desk's order ids nor its
+  stop and target prices is "not in OTA's record"; a status the desk does not recognise reads "status unclear", never shown as
   active; and a venue list with no stop reads "No stop seen at the venue" with the desk's own recorded
   stop beside it. When there is no venue read, the desk's own record shows instead, tagged "placed"
   and named as the desk's own record, not a venue read. Order history reads only real order events
