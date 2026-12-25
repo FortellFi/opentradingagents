@@ -117,12 +117,12 @@ DV.hilite = "";
 // positions) and Order history (the Activity page re-tabulated) are cut.
 DV.heroMode = "real"; DV.gv = "all";
 {
-  // What if is added to the Overview: everything Real shows must still be there
-  globalThis.WI = {data: {}}; globalThis.whatifSection = () => "<!--whatif-->"; globalThis.whatifChip = () => "";
-  const now = Date.now(), realNow = Date.now; Date.now = () => now;   // the same moment for both
-  try { DV.deskTab = "overview"; out.realfull = renderDeskV3(); DV.heroMode = "whatif"; out.whatiffull = renderDeskV3(); }
-  catch (e){ out.whatiffull = out.realfull = "THREW: " + e.message; }
-  Date.now = realNow; DV.heroMode = "real";
+  // What if is its own page now (#whatif). The Overview shows nothing of it except the switch's
+  // link, so stub the section and chip with markers and prove they do not reach the Overview.
+  globalThis.WI = {data: {}}; globalThis.whatifSection = () => "WHATIF_SECTION"; globalThis.whatifChip = () => "WHATIF_CHIP";
+  try { DV.deskTab = "overview"; DV.heroMode = "real"; out.ovfull = renderDeskV3(); }
+  catch (e){ out.ovfull = "THREW: " + e.message; }
+  DV.heroMode = "real";
 }
 try { DV.posTab = "open"; out.posopen = positionsPage(); } catch (e){ out.posopen = "THREW: " + e.message; }
 try { DV.posTab = "past"; out.pospast = positionsPage(); } catch (e){ out.pospast = "THREW: " + e.message; }
@@ -433,17 +433,17 @@ def test_the_positions_page_open_tab_lists_every_position(page, d, tmp_path):
     assert 'class="d3-modal"' not in html
 
 
-def test_what_if_adds_to_the_overview_and_hides_nothing(page, d, tmp_path):
+def test_the_overview_has_no_what_if_but_the_switch_link(page, d, tmp_path):
+    # What if moved to its own page (#whatif). The Overview is again exactly what it is without the
+    # feature, apart from the switch's What if link. The section and the chip are stubbed with
+    # markers, so their absence here proves nothing of What if renders on the Overview.
     out = render(page, d, tmp_path)
-    real, what = out["realfull"], out["whatiffull"]
-    assert not real.startswith("THREW"), real
-    assert "<!--whatif-->" in what and "<!--whatif-->" not in real
-    start = 'aria-label="Overview">'
-    # the chart's clip ids are random on each render
-    body = lambda h: re.sub(r"\beq[a-z0-9]+(?=[ab]\b)", "ID", " ".join(
-        h[h.index(start) + len(start):].replace("<!--whatif-->", "").split()))
-    assert "hchart" in body(real)            # the equity and P&L chart, the cards and the alerts
-    assert body(what) == body(real)
+    ov = out["ovfull"]
+    assert not ov.startswith("THREW"), ov
+    assert "WHATIF_SECTION" not in ov            # the section never renders on the Overview
+    assert "WHATIF_CHIP" not in ov                # the "N signals not traded" chip is gone from here
+    assert 'href="#whatif"' in ov                 # ... except the switch's What if link
+    assert "hchart" in ov                         # the account card, its chart and the rest stay
 
 
 def test_positions_venue_names_are_titlecased_through_venuelabel(page, d, tmp_path):

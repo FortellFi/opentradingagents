@@ -15,7 +15,7 @@ import {S, active, ago, fmtClock, fmtDT, fmtP, fmtUsd, fmtUsdS, itip, sigLog} fr
 import {D, agentIcon, agentOf, claudeLine, costed, isClaudeAction, paperReady, stratHref} from "./desk.js";
 import {newsActivityLine, newsCardLine} from "./newscheck.js";
 import {accountLabel, accountStanding, brandsOf, conns, exName, markHTML, stakesTag, venueOf} from "./trading.js";
-import {WI, ensureWhatif, whatifChip, whatifSection, wireWhatif} from "./whatif.js";
+import {WI, whatifChip, wireWhatif} from "./whatif.js";
 
 /* The classic step view has been removed: the v3 Desk is the only Desk. */
 
@@ -238,7 +238,7 @@ function paperTrackCurve(t){
   return pts;
 }
 function paperTrackFinalEq(t){ const c = paperTrackCurve(t); return c.length ? c[c.length - 1][1] : PAPER_NOTIONAL + paperTrackNet(t); }
-function paperTotals(){
+export function paperTotals(){
   const tracks = (D.paper || []);
   if (!tracks.length) return null;
   let value = 0, pnl = 0, openPnl = 0, haveOpen = false;
@@ -254,10 +254,12 @@ function paperTotals(){
 // and the scope is All; a single real venue locks to Real (no toggle).
 function heroToggle(hasPaper){
   const opt = (m, lab) => `<button class="hm-opt${DV.heroMode === m ? " on" : ""}" data-heromode="${m}" aria-pressed="${DV.heroMode === m}">${lab}</button>`;
-  // Real is always offered; Paper only when paper tracks exist; What if is always reachable so
-  // the owner can see the signals the rules refused even with no paper track yet.
-  return `<div class="hm-tog" role="tablist" aria-label="Real, paper or what-if accounts">`
-    + opt("real", "Real") + (hasPaper ? opt("paper", "Paper") : "") + opt("whatif", "What if")
+  // Real and Paper switch the account view in place. What if is not a mode: it is a link to the
+  // What-if page (a small arrow marks that it leaves the Overview), so the Overview never enters a
+  // What-if state and coming back shows Real or Paper as before.
+  const leave = `<a class="hm-opt hm-leave" href="#whatif" role="link" aria-label="What if, opens its own page">What if<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17L17 7M9 7h8v8"/></svg></a>`;
+  return `<div class="hm-tog" role="tablist" aria-label="Real or paper account, and a link to What if">`
+    + opt("real", "Real") + (hasPaper ? opt("paper", "Paper") : "") + leave
     + `</div>`;
 }
 // a scope's little mark: a venue logo, the paper sheet, or nothing for All
@@ -266,7 +268,7 @@ function gvScopeMark(s){ return s.kind === "venue" ? gvMark(s.c) : s.kind === "p
    selector: the Open positions card and its modal have none and just follow this choice. Hidden when
    there is nothing to scope. */
 function gvBrandMark(b){ return markHTML(b.logo, b.mark || (b.name || "·").slice(0, 2).toUpperCase()); }
-function gvBar(){
+export function gvBar(){
   // the venue selector scopes the desk by venue, so it earns its place only with two or more real
   // venues to choose between. Below that there is nothing to scope (one venue, or none and paper only),
   // so it is hidden; connecting a venue happens on the Connections page.
@@ -2641,11 +2643,10 @@ export function renderDeskV3(){
   const meta = "";
   return `<div id="deskv3" class="pagepad ${overview ? "d3-overview" : "d3-pipeline"}">
     <div class="d3-bar"><span class="d3-meta" data-livecount="${liveN}">${esc(meta)}</span>
-      <div class="d3-topctl">${overview && DV.heroMode !== "whatif" && typeof whatifChip === "function" ? whatifChip(WI.data) : ""}${gvBar()}${heroToggle(!!paperTotals())}</div></div>
+      <div class="d3-topctl">${!overview && typeof whatifChip === "function" ? whatifChip(WI.data) : ""}${gvBar()}${heroToggle(!!paperTotals())}</div></div>
     <section class="d3-sub d3-ov"${overview ? "" : " hidden"} aria-label="Overview">
       ${limitBreachAlerts(pos)}
       <div class="d3-toprow">${heroHTML(pos)}${positionsPanel(pos)}</div>
-      ${DV.heroMode === "whatif" ? whatifSection(WI.data) : ""}
       <div class="d3-body ov"><div class="d3-right wide">${activityCard(pos)}${claudeCard()}${limitsCard(pos)}</div></div>
     </section>
     <section class="d3-sub d3-pl"${overview ? " hidden" : ""} aria-label="Desk">

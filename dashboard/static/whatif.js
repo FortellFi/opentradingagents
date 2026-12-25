@@ -5,8 +5,9 @@
 // escaped. Top-level names are unique (wi*/WI) so the render test can inline this in one scope.
 import {esc} from "./util.js";
 import {fmtUsd, fmtUsdS, render} from "./state.js";
-import {getJSON} from "./app.js";
-import {DV} from "./desk-v3.js";
+import {getJSON, writeHash} from "./app.js";
+import {DV, gvBar, paperTotals} from "./desk-v3.js";
+import {D, loadPaper} from "./desk.js";
 
 // module state: the last payload, the load flag, the active rule filter and the list filters.
 export const WI = {data: null, loading: false, err: null, rule: null, q: "",
@@ -62,6 +63,8 @@ export function wireWhatif(){
     if (!t) return;
     if (t.dataset.wiclear !== undefined){ WI.rule = null; }
     else if (t.dataset.wirule !== undefined){ WI.rule = WI.rule === t.dataset.wirule ? null : t.dataset.wirule; }
+    // the rule filter is part of the page's address, so a direct link and the Back button carry it
+    if (typeof writeHash === "function") writeHash();
     ensureWhatif();
   });
   document.addEventListener("input", e => {
@@ -324,7 +327,55 @@ export function whatifChip(data){
   const h = (data && data.headline) || {};
   if (!h.signals) return "";
   const tone = h.verdict === "about even" ? "flat" : wiTone(h.net_r);
-  return `<button class="wi-chip" data-heromode="whatif" title="see what they would have made or lost">
+  return `<a class="wi-chip" href="#whatif" title="see what they would have made or lost, on its own page">
     ${h.signals} signal${h.signals === 1 ? "" : "s"} not traded:
-    <span class="${tone}">${wiR(h.net_r, true)}</span></button>`;
+    <span class="${tone}">${wiR(h.net_r, true)}</span></a>`;
+}
+
+// ---- the What-if page: the same section with a top bar (venue menu + the Real | Paper | What if
+// switch, What if selected) and a wide, two-column layout. paintWhatif() fills #v-whatif. ----
+
+// the switch at the top of the page. Real and Paper are links back to the Overview (they set the
+// account mode there); What if is the current page, so it is not a link.
+function wiPageToggle(){
+  let hasPaper = false;
+  try { hasPaper = !!paperTotals(); } catch (e){ /* paper not ready */ }
+  const back = (m, lab) => `<a class="hm-opt" href="#overview" data-heromode="${m}" role="tab">${lab}</a>`;
+  return `<div class="hm-tog" role="tablist" aria-label="Real, paper or what-if accounts">`
+    + back("real", "Real") + (hasPaper ? back("paper", "Paper") : "")
+    + `<span class="hm-opt on" role="tab" aria-current="page" aria-selected="true">What if</span></div>`;
+}
+
+export function whatifPage(data, state){
+  state = state || WI;
+  let bar = "";
+  try { bar = gvBar(); } catch (e){ /* venue menu not ready */ }
+  const top = `<div class="d3-bar"><span class="d3-meta"></span>
+    <div class="d3-topctl">${bar}${wiPageToggle()}</div></div>`;
+  let inner;
+  if (state.err) inner = wiNote("Could not load the what-if view: " + esc(state.err));
+  else if (!data && state.loading) inner = wiNote("Working out what if ...");
+  else if (!data) inner = wiNote("Working out what if ...");
+  else {
+    const h = data.headline || {};
+    if (!h.signals) inner = wiEmpty(h);
+    else inner = wiHeadline(h, data)
+      + `<div class="wi-cols">${wiRuleTable(data.by_rule || [], state.rule)}${wiCurveCard(data)}</div>`
+      + wiHonesty(data)
+      + wiList(data.signals || [], state)
+      + wiFootnote(data);
+  }
+  return `<div class="pagepad wi-page">${top}<div id="wi-root" class="wi" aria-label="What if">${inner}</div></div>`;
+}
+
+// fill the #v-whatif container: install the handlers once, load the report for the current scope
+// and rule (a no-op when already loaded), then paint. ensureWhatif re-renders on completion.
+export function paintWhatif(){
+  wireWhatif();
+  // the page can be opened by a direct link, before the Overview loaded the paper tracks; load
+  // them here too so the Real | Paper | What if switch offers Paper when a paper track exists.
+  try { if (D && D.paper === null && typeof loadPaper === "function") loadPaper(); } catch (e){ /* desk not ready */ }
+  ensureWhatif();
+  const el = typeof document !== "undefined" ? document.getElementById("v-whatif") : null;
+  if (el) el.innerHTML = whatifPage(WI.data, WI);
 }

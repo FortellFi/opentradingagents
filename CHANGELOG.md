@@ -11,8 +11,11 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 ## [Unreleased]
 
 ### Added
-- "What if": a third choice next to Real and Paper on the Overview that shows how the signals
-  you did NOT trade would have ended, and which rule stopped each. It counts only the entry
+- "What if": its own page (at `#whatif`, in the left menu next to Activity and under More on a
+  phone, and reached from the What if link in the Real | Paper | What if switch on the Overview
+  and Positions) that shows how the signals you did NOT trade would have ended, and which rule
+  stopped each. The What if entry in the switch is a link that leaves the page, not an account
+  mode, so the Overview is exactly what it is without the feature. It counts only the entry
   signals a live strategy was refused (most often "N positions are already open", also "open
   trades could lose X at their stops", a size under the venue minimum, or a market already
   held), joins each to the price it was logged with, and simulates its outcome with the same

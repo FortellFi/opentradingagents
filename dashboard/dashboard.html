@@ -1381,6 +1381,20 @@ body.cx-open{overflow:hidden}
 .wi-est-mk{font-size:10px;color:var(--warn);background:var(--warn-bg);padding:1px 5px;border-radius:4px}
 .wi .up{color:var(--up)}.wi .down{color:var(--down)}.wi .mut{color:var(--text-3)}.wi .flat{color:var(--text-2)}
 .wi-chip{display:inline-flex;gap:5px;font-size:11.5px;color:var(--text-2);text-decoration:none;padding:2px 8px;border:1px solid var(--line);border-radius:999px;background:var(--surface-2);cursor:pointer}
+/* the What-if page: its own top bar, then a wide two-column row (by rule beside the running-result
+   chart, equal heights) above the full-width signal list */
+.wi-page{max-width:1240px;margin:0 auto;width:100%}
+.wi-page .d3-bar{margin:0 0 14px}
+/* the by-rule table needs room for its longest rule name, so it takes the larger share; the chart
+   keeps the rest. Below 1180 the row stacks to one full-width column, so no name is ever cut off. */
+.wi-cols{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,0.9fr);gap:14px;align-items:stretch;margin-top:14px}
+.wi-cols > *{min-width:0}
+.wi-cols .wi-rules,.wi-cols .wi-curve{height:100%;margin-top:0}
+.wi-page .wi > *+*{margin-top:14px}
+@media (max-width:1180px){ .wi-cols{grid-template-columns:1fr} }
+/* the Overview switch's What if entry is a link that leaves the page; a small arrow says so */
+.hm-leave{display:inline-flex;align-items:center;gap:3px;text-decoration:none}
+.hm-leave svg{width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;opacity:.7}
 /* narrow screens (phone): two stat columns, and the signal rows drop the price and reason
    columns and put the time on its own line, so nothing wraps into its neighbour */
 @media (max-width:560px){
@@ -2530,6 +2544,7 @@ body.cx-open{overflow:hidden}
   /* phone bottom bar: five tabs (Overview, Desk, Positions, Connections, More). Activity, Library,
      Agents and Profile move into the "More" sheet so every view is reachable at 360 */
   .side .nav button[data-goto="activity"],.side .nav button[data-view="library"],
+  .side .nav button[data-goto="whatif"],
   .side .nav button[data-goto="agents"],.side .nav button[data-view="profile"]{display:none}
   .side .nav button.nav-more{display:flex}
   .more-sheet{position:fixed;left:8px;right:8px;bottom:calc(60px + env(safe-area-inset-bottom,0));z-index:61;
@@ -2921,6 +2936,7 @@ a.wline:hover .mxgo,a.wline:focus-visible .mxgo{opacity:1;transform:none}
       <button data-view="desk" aria-current="false"><svg viewBox="0 0 24 24"><path d="M3 12l9-8 9 8M5 10v10h14V10"/></svg>Desk<span class="count" id="n-desk"></span></button>
       <button data-view="positions" aria-current="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="5" rx="1.5"/><rect x="3" y="14" width="18" height="5" rx="1.5"/></svg>Positions<span class="count" id="n-positions"></span></button>
       <button data-goto="activity" aria-current="false"><svg viewBox="0 0 24 24"><path d="M3 12h4l2-6 3 12 2.5-8 1.5 4H21"/></svg>Activity<span class="count" id="n-activity"></span></button>
+      <button data-goto="whatif" aria-current="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 109 9"/><path d="M12 3v9l6-6"/></svg>What if<span class="count" id="n-whatif"></span></button>
       <button data-goto="agents" aria-current="false"><svg viewBox="0 0 24 24"><rect x="5" y="8" width="14" height="11" rx="2.5"/><path d="M12 8V4.5M9.5 13h.01M14.5 13h.01M8.5 19v2M15.5 19v2"/></svg>Agents<span class="count" id="n-claude"></span></button>
       <button data-view="library" aria-current="false"><svg viewBox="0 0 24 24"><path d="M4 5h5v14H4zM9 5h5v14H9zM14 6l5-1 2 13-5 1z"/></svg>Library<span class="count" id="n-library"></span></button>
       <button data-view="connections" aria-current="false"><svg viewBox="0 0 24 24"><path d="M9 7H6a3 3 0 000 6h3M15 7h3a3 3 0 010 6h-3M8 10h8"/></svg>Connections<span class="count" id="n-connections"></span></button>
@@ -2929,6 +2945,7 @@ a.wline:hover .mxgo,a.wline:focus-visible .mxgo{opacity:1;transform:none}
     </nav>
     <div class="more-sheet" id="moreSheet" role="menu" aria-label="More views" hidden>
       <button data-goto="activity" role="menuitem"><svg viewBox="0 0 24 24"><path d="M3 12h4l2-6 3 12 2.5-8 1.5 4H21"/></svg>Activity</button>
+      <button data-goto="whatif" role="menuitem"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 109 9"/><path d="M12 3v9l6-6"/></svg>What if</button>
       <button data-view="library" role="menuitem"><svg viewBox="0 0 24 24"><path d="M4 5h5v14H4zM9 5h5v14H9zM14 6l5-1 2 13-5 1z"/></svg>Library</button>
       <button data-goto="agents" role="menuitem"><svg viewBox="0 0 24 24"><rect x="5" y="8" width="14" height="11" rx="2.5"/><path d="M12 8V4.5M9.5 13h.01M14.5 13h.01M8.5 19v2M15.5 19v2"/></svg>Agents</button>
       <button data-view="profile" role="menuitem"><svg viewBox="0 0 24 24"><path d="M12 3l2.5 5.5L20 9l-4 4 1 6-5-2.6L7 19l1-6-4-4 5.5-.5z"/></svg>Your profile</button>
@@ -2954,6 +2971,7 @@ a.wline:hover .mxgo,a.wline:focus-visible .mxgo{opacity:1;transform:none}
 </main>
 
 <main class="shell" id="v-positions" hidden aria-label="Positions"></main>
+<main class="shell" id="v-whatif" hidden aria-label="What if"></main>
 <main class="shell" id="v-activity" hidden aria-label="Activity"></main>
 <main class="shell" id="v-agents" hidden aria-label="Agent actions"></main>
 

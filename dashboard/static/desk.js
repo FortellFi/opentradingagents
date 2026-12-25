@@ -149,7 +149,7 @@ export async function deskLoad(){
 }
 /* Paper tracks, loaded on their own so a slow /api/paper never holds up the rest of the Desk.
    After a short wait the UI shows a calm "paper still loading" state; when it lands it fills in. */
-async function loadPaper(force){
+export async function loadPaper(force){
   if (D.paperBusy) return;
   if (D.paper !== null && !force) return;
   D.paperBusy = true; D.paperSlow = false;
@@ -160,6 +160,7 @@ async function loadPaper(force){
   } catch (e){ if (D.paper === null) D.paper = []; }   // a failure resolves the loading state calmly
   clearTimeout(slow); D.paperBusy = false; D.paperSlow = false;
   paintDesk(true); paintNav();
+  if (S.view === "whatif") render();   // the What-if page's Real | Paper switch reflects the tracks
 }
 /* While any backtest is running, re-fetch the stages and runs every few seconds so the progress
    advances and, when a marker clears, the finished run appears without a manual reload. A
@@ -735,10 +736,11 @@ document.addEventListener("click", async e => {
   // the venue selector and Real | Paper toggle are shared with the Positions page, so repaint the
   // current view (render), not only the Desk
   if (t.dataset.gvmenu !== undefined){ DV.gvMenu = !DV.gvMenu; render(); return; }
-  if (t.dataset.gv !== undefined){ DV.gv = t.dataset.gv; DV.gvMenu = false; try { localStorage.setItem("desk.gv", DV.gv); } catch (e) {} if (DV.heroMode === "whatif") ensureWhatif(); render(); return; }
-  // item 8: the account card's Real | Paper | What if toggle. Pure view state; no trade. The
-  // What-if view is loaded from its own endpoint the first time it is shown.
-  if (t.dataset.heromode !== undefined){ DV.heroMode = t.dataset.heromode; if (DV.heroMode === "whatif") ensureWhatif(); render(); return; }
+  if (t.dataset.gv !== undefined){ DV.gv = t.dataset.gv; DV.gvMenu = false; try { localStorage.setItem("desk.gv", DV.gv); } catch (e) {} if (S.view === "whatif") ensureWhatif(); render(); return; }
+  // item 8: the account card's Real | Paper toggle. Pure view state; no trade. What if is a link to
+  // its own page, not a mode: when it comes from a link (the What-if page's Real or Paper back to
+  // the Overview) the href navigates, so only the account mode is set here.
+  if (t.dataset.heromode !== undefined){ DV.heroMode = t.dataset.heromode; if (t.closest("a[href]")) return; render(); return; }
   // item C: the account chart's 1D/1W/1M/All ranges. Pure view state; no trade.
   if (t.dataset.eqrange !== undefined){ DV.eqRange = t.dataset.eqrange; paintDesk(true); return; }
   if (t.dataset.actfilter !== undefined){ DV.actFilter = t.dataset.actfilter; paintDesk(true); return; }
