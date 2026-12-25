@@ -1295,7 +1295,7 @@ body.cx-open{overflow:hidden}
 .d3-herohd{display:flex;align-items:center;gap:12px;margin-bottom:-4px;min-height:28px}
 .d3-herottl{font-size:11.5px;font-weight:600;letter-spacing:.03em;text-transform:uppercase;color:var(--text-3)}
 .hm-tog{margin-left:auto;display:inline-flex;gap:2px;padding:2px;border:1px solid var(--line);border-radius:9px;background:var(--surface-2)}
-.hm-opt{font-size:11.5px;font-weight:600;color:var(--text-3);padding:3px 11px;border-radius:7px;cursor:pointer;background:none;border:0}
+.hm-opt{text-decoration:none;font-size:11.5px;font-weight:600;color:var(--text-3);padding:3px 11px;border-radius:7px;cursor:pointer;background:none;border:0}
 .hm-opt.on{background:var(--surface);color:var(--text);box-shadow:0 1px 2px rgba(0,0,0,.18)}
 .hm-opt:hover:not(.on){color:var(--text-2)}
 /* ---- What if: how the signals that were NOT traded would have ended (static/whatif.js) ---- */
@@ -1371,11 +1371,11 @@ body.cx-open{overflow:hidden}
 .wi-period{font-size:11px;font-weight:400;color:var(--text-3);margin-left:8px}
 .wi-floornum{display:block;font-size:10.5px;color:var(--text-3);font-variant-numeric:tabular-nums;margin-top:4px}
 .wi-rows{display:flex;flex-direction:column;max-height:520px;overflow:auto}
-.wi-row{display:grid;grid-template-columns:116px minmax(0,1.3fr) 54px minmax(0,1.4fr) minmax(0,1.3fr) 110px 70px;align-items:center;gap:8px;padding:8px 16px;font-size:12px;border-top:1px solid var(--line);font-variant-numeric:tabular-nums}
+.wi-row{display:grid;grid-template-columns:104px minmax(0,1fr) 48px 150px minmax(0,1.9fr) 84px 60px;align-items:center;gap:8px;padding:8px 16px;font-size:12px;border-top:1px solid var(--line);font-variant-numeric:tabular-nums}
 .wi-row:first-child{border-top:0}
 .wi-c-t{color:var(--text-3);font-size:11px}
 .wi-c-s{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)}
-.wi-c-r{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-2)}
+.wi-c-r{color:var(--text-2);line-height:1.4;overflow-wrap:anywhere}
 .wi-c-end{color:var(--text-2)}
 .wi-c-res{text-align:right;font-weight:600}
 .wi-est-mk{font-size:10px;color:var(--warn);background:var(--warn-bg);padding:1px 5px;border-radius:4px}
@@ -1409,7 +1409,9 @@ body.cx-open{overflow:hidden}
   .wi-hgrid{grid-template-columns:1fr}
   .wi-row{grid-template-columns:minmax(0,1fr) 46px minmax(0,1fr) 58px;row-gap:2px}
   .wi-c-t{grid-column:1/-1;order:-1}
-  .wi-c-px,.wi-c-r{display:none}
+  .wi-c-s{white-space:normal}
+  .wi-c-r{grid-column:1/-1;order:9;font-size:11.5px}
+  .wi-c-px{display:none}
   .wi-lh{flex-direction:column;align-items:stretch;gap:8px}
   .wi-filters{justify-content:flex-start}
   .wi-search,.wi-sel{min-width:0}
