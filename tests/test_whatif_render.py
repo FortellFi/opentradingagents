@@ -135,6 +135,24 @@ def test_floor_unknown_is_honest():
     assert "stayed inside your loss floor" not in html
 
 
+def test_list_uses_app_datetime_and_short_market():
+    html = _run(PAYLOAD)
+    assert "14 Nov, 22:13" in html          # app date-and-time, not an ISO string
+    assert ">ETH</span>" in html            # market without the USDT suffix in the row
+
+
+def test_chart_axes_are_html_not_stretched_svg_text():
+    html = _run(PAYLOAD)
+    assert "wi-plot" in html and "wi-yax" in html   # axis values live in HTML around the plot
+    assert "<text" not in html                      # no stretched SVG text
+    assert 'vector-effect="non-scaling-stroke"' in html
+
+
+def test_floor_line_shows_dollars_against_the_floor():
+    html = _run(PAYLOAD)
+    assert "wi-floornum" in html and " of " in html   # e.g. "-$3 of $10"
+
+
 def test_about_even_headline_renders():
     payload = dict(PAYLOAD)
     payload["headline"] = dict(PAYLOAD["headline"], verdict="about even", net_r=0.2)

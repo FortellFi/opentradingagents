@@ -185,30 +185,34 @@ function wiCurveCard(data){
     ${wiCurve(w, real)}</div>`;
 }
 
-// a small self-contained SVG: the running what-if R (accent) and the real account's R (muted)
-// over the same period, with axis values, a labelled zero line and the first/last dates.
-// Hand-rolled so it needs no chart library and no build step.
+// The running what-if R (accent) and the real account's R (muted) over the same period. The
+// SVG draws only the lines, on a 0..100 box with a non-scaling stroke, so stretching the box
+// to the card width never distorts the stroke or leaves ticks at the corners. The axis values
+// and dates are plain HTML around the plot, so the text is never stretched. No chart library.
 function wiCurve(whatif, real){
   const pts = whatif.concat(real);
   if (!pts.length) return `<div class="wi-note">No finished signals to chart yet.</div>`;
-  const W = 640, H = 170, padL = 40, padR = 10, padT = 10, padB = 22;
   const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]).concat([0]);
   const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
-  const sx = t => x1 === x0 ? (padL + (W - padL - padR) / 2) : padL + (t - x0) / (x1 - x0) * (W - padL - padR);
-  const sy = v => y1 === y0 ? (padT + (H - padT - padB) / 2) : H - padB - (v - y0) / (y1 - y0) * (H - padT - padB);
-  const path = arr => arr.length ? "M" + arr.map(p => sx(p[0]).toFixed(1) + "," + sy(p[1]).toFixed(1)).join(" L") : "";
-  const zeroY = sy(0);
-  const zero = (y0 <= 0 && y1 >= 0)
-    ? `<line x1="${padL}" y1="${zeroY.toFixed(1)}" x2="${W - padR}" y2="${zeroY.toFixed(1)}" class="wi-zero"/>
-       <text x="${(padL - 4).toFixed(1)}" y="${(zeroY + 3).toFixed(1)}" class="wi-ax wi-ax-z">0</text>` : "";
-  const yTop = `<text x="${(padL - 4).toFixed(1)}" y="${(padT + 8).toFixed(1)}" class="wi-ax">${(Math.round(y1 * 10) / 10)} R</text>`;
-  const yBot = `<text x="${(padL - 4).toFixed(1)}" y="${(H - padB).toFixed(1)}" class="wi-ax">${(Math.round(y0 * 10) / 10)} R</text>`;
-  const xStart = `<text x="${padL}" y="${(H - 6).toFixed(1)}" class="wi-ax wi-ax-l">${esc(wiDay(x0))}</text>`;
-  const xEnd = `<text x="${W - padR}" y="${(H - 6).toFixed(1)}" class="wi-ax wi-ax-r">${esc(wiDay(x1))}</text>`;
-  const rp = real.length ? `<path d="${path(real)}" class="wi-lr" fill="none"/>` : "";
-  const wp = whatif.length ? `<path d="${path(whatif)}" class="wi-lw" fill="none"/>` : "";
-  return `<svg class="wi-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img"
-    aria-label="Running result in R, what if versus real">${zero}${yTop}${yBot}${xStart}${xEnd}${rp}${wp}</svg>`;
+  const sx = t => x1 === x0 ? 50 : (t - x0) / (x1 - x0) * 100;
+  const sy = v => y1 === y0 ? 50 : 100 - (v - y0) / (y1 - y0) * 100;
+  const path = arr => arr.length ? "M" + arr.map(p => sx(p[0]).toFixed(2) + "," + sy(p[1]).toFixed(2)).join(" L") : "";
+  const hasZero = y0 <= 0 && y1 >= 0, zTop = sy(0);
+  const vfx = `vector-effect="non-scaling-stroke"`;
+  const zline = hasZero ? `<line x1="0" y1="${zTop.toFixed(2)}" x2="100" y2="${zTop.toFixed(2)}" class="wi-zero" ${vfx}/>` : "";
+  const rp = real.length ? `<path d="${path(real)}" class="wi-lr" fill="none" ${vfx}/>` : "";
+  const wp = whatif.length ? `<path d="${path(whatif)}" class="wi-lw" fill="none" ${vfx}/>` : "";
+  const r1 = Math.round(y1 * 10) / 10, r0 = Math.round(y0 * 10) / 10;
+  return `<div class="wi-plot">
+    <div class="wi-yax">
+      <span class="wi-yl" style="top:0">${r1} R</span>
+      ${hasZero ? `<span class="wi-yl wi-yz" style="top:${zTop.toFixed(2)}%">0</span>` : ""}
+      <span class="wi-yl wi-yb" style="top:100%">${r0} R</span>
+    </div>
+    <svg class="wi-svg" viewBox="0 0 100 100" preserveAspectRatio="none" role="img"
+      aria-label="Running result in R, what if versus real">${zline}${rp}${wp}</svg>
+    <div class="wi-xax"><span>${esc(wiDay(x0))}</span><span>${esc(wiDay(x1))}</span></div>
+  </div>`;
 }
 
 function wiHonesty(data){
@@ -216,9 +220,15 @@ function wiHonesty(data){
   if (!a.trades) return "";
   let floor;
   if (a.floor_known){
-    floor = a.floor_breached
+    // the worst-case low in dollars against the floor, so "(worst case)" can be understood:
+    // e.g. "-$905 of $1,500". worst_case_low_usd is already negative; fall back to the drop.
+    const low = a.worst_case_low_usd != null ? a.worst_case_low_usd
+      : (a.worst_drawdown_usd != null ? -a.worst_drawdown_usd : null);
+    const amt = (low != null && a.floor_usd != null)
+      ? `<span class="wi-floornum">${fmtUsd(low, 0)} of ${fmtUsd(a.floor_usd, 0)}</span>` : "";
+    floor = (a.floor_breached
       ? `<span class="wi-flag down">would breach your loss floor (worst case)</span>`
-      : `<span class="wi-flag up">inside your loss floor (worst case)</span>`;
+      : `<span class="wi-flag up">inside your loss floor (worst case)</span>`) + amt;
   } else {
     floor = `<span class="wi-flag mut">${a.floor_usd == null
       ? "no loss floor set" : "balance before this period not known"}</span>`;
@@ -277,8 +287,8 @@ function wiList(rows, state){
     const est = x.estimated ? ` <span class="wi-est-mk" title="the strategy was removed or changed; judged on stop and target only">estimate</span>` : "";
     const res = x.r == null ? "" : wiR(x.r, true);   // unclear / no result: leave blank, not 0 R
     return `<div class="wi-row">
-      <span class="wi-c-t">${wiTime(x.at)}</span>
-      <span class="wi-c-s">${esc(x.strategy)} <span class="mut">${esc(x.symbol)}</span></span>
+      <span class="wi-c-t">${esc(wiDT(x.at))}</span>
+      <span class="wi-c-s">${esc(x.strategy)} <span class="mut">${esc(wiShort(x.symbol))}</span></span>
       <span class="wi-c-side ${x.side === "long" ? "up" : "down"}">${esc(x.side)}</span>
       <span class="wi-c-px">${wiPx(x.entry)} &rarr; <span class="down">${wiPx(x.stop)}</span> / <span class="up">${wiPx(x.target)}</span></span>
       <span class="wi-c-r">${esc(x.reason || "")}</span>
@@ -294,11 +304,16 @@ function wiFootnote(data){
 }
 
 function wiPx(v){ return v == null ? "n/a" : String(v); }
-function wiTime(ts){
+// the app's own date-and-time read, like "23 Dec, 09:00" (UTC, so a screenshot is stable).
+function wiDT(ts){
   if (!ts) return "";
-  try { return new Date(ts * 1000).toISOString().slice(0, 16).replace("T", " "); }
-  catch (e){ return ""; }
+  try {
+    const d = new Date(ts * 1000), p = n => (n < 10 ? "0" : "") + n;
+    return `${wiDay(ts)}, ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`;
+  } catch (e){ return ""; }
 }
+// the market without its quote suffix, as the rest of the app shows it (ZEPHUSDT -> ZEPH).
+function wiShort(s){ return String(s || "").replace(/(USDT|USDC|USD|PERP)$/i, "") || String(s || ""); }
 
 // a compact line for the Desk control bar: "N signals not traded: +X R". Clicking it opens the
 // What-if view (via the shared Real | Paper | What if toggle). The first Desk render kicks one

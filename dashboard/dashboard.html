@@ -1331,13 +1331,20 @@ body.cx-open{overflow:hidden}
 .wi-leg{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--text-3);font-weight:400}
 .wi-dot{width:9px;height:3px;border-radius:2px;display:inline-block}
 .wi-dw{background:var(--accent)}.wi-dr{background:var(--text-3)}
-.wi-svg{width:100%;height:170px;display:block}
-.wi-lw{stroke:var(--accent);stroke-width:2}
-.wi-lr{stroke:var(--text-3);stroke-width:1.5;stroke-dasharray:3 3}
+/* the chart: a relative plot box with the SVG lines inset, and the axis values and dates as
+   plain HTML around it so the text is never stretched by the scaled SVG */
+.wi-plot{position:relative;height:178px}
+/* explicit height: an SVG sized only by left/right with a 1:1 viewBox would otherwise take its
+   height from that ratio and grow to the card width, so it must be pinned, not auto */
+.wi-svg{position:absolute;left:44px;right:6px;top:8px;height:148px;display:block;overflow:hidden}
+.wi-lw{stroke:var(--accent);stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+.wi-lr{stroke:var(--text-3);stroke-width:1.5;stroke-dasharray:3 3;stroke-linejoin:round;stroke-linecap:round}
 .wi-zero{stroke:var(--line-strong);stroke-width:1}
-.wi-ax{fill:var(--text-3);font-size:9px;text-anchor:end;font-variant-numeric:tabular-nums}
-.wi-ax-z{fill:var(--text-2)}
-.wi-ax-l{text-anchor:start}.wi-ax-r{text-anchor:end}
+.wi-yax{position:absolute;left:0;top:8px;bottom:22px;width:40px}
+.wi-yl{position:absolute;right:4px;font-size:9.5px;color:var(--text-3);font-variant-numeric:tabular-nums;white-space:nowrap;transform:translateY(-50%)}
+.wi-yl.wi-yb{transform:translateY(-50%)}
+.wi-yz{color:var(--text-2)}
+.wi-xax{position:absolute;left:44px;right:6px;bottom:2px;display:flex;justify-content:space-between;font-size:9.5px;color:var(--text-3);font-variant-numeric:tabular-nums}
 .wi-honest{border:1px solid var(--line);border-radius:14px;background:var(--surface);padding:16px}
 .wi-hh{font-size:13px;font-weight:650;color:var(--text);margin-bottom:12px}
 .wi-hgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
@@ -1353,10 +1360,16 @@ body.cx-open{overflow:hidden}
 .wi-est,.wi-foot{font-size:11px;color:var(--text-3);line-height:1.5;margin-top:12px}
 .wi-listc{border:1px solid var(--line);border-radius:14px;background:var(--surface);overflow:hidden}
 .wi-lh{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;font-size:13px;font-weight:600;color:var(--text);border-bottom:1px solid var(--line)}
-.wi-search{font-size:12px;padding:5px 10px;border:1px solid var(--line);border-radius:8px;background:var(--surface-2);color:var(--text);min-width:200px}
+.wi-search{font-size:12px;padding:6px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg-sub);color:var(--text);min-width:180px}
 .wi-filters{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end}
-.wi-sel,.wi-date{font-size:12px;padding:5px 8px;border:1px solid var(--line);border-radius:8px;background:var(--surface-2);color:var(--text);font-weight:400}
+/* .wi-sel keeps the app's global select style (chevron and surface); only the size is tuned */
+.wi-sel{font-size:12px;padding:6px 30px 6px 10px}
+/* the date field matched to the app: its own surface, border and a toned calendar icon */
+.wi-date{font-size:12px;padding:5px 9px;border:1px solid var(--line);border-radius:8px;background:var(--bg-sub);color:var(--text);font:inherit;font-size:12px;appearance:none;-webkit-appearance:none}
+.wi-date:hover{border-color:var(--line-strong)}
+.wi-date::-webkit-calendar-picker-indicator{filter:invert(.55);cursor:pointer}
 .wi-period{font-size:11px;font-weight:400;color:var(--text-3);margin-left:8px}
+.wi-floornum{display:block;font-size:10.5px;color:var(--text-3);font-variant-numeric:tabular-nums;margin-top:4px}
 .wi-rows{display:flex;flex-direction:column;max-height:520px;overflow:auto}
 .wi-row{display:grid;grid-template-columns:116px minmax(0,1.3fr) 54px minmax(0,1.4fr) minmax(0,1.3fr) 110px 70px;align-items:center;gap:8px;padding:8px 16px;font-size:12px;border-top:1px solid var(--line);font-variant-numeric:tabular-nums}
 .wi-row:first-child{border-top:0}
@@ -1386,6 +1399,11 @@ body.cx-open{overflow:hidden}
   .wi-lh{flex-direction:column;align-items:stretch;gap:8px}
   .wi-filters{justify-content:flex-start}
   .wi-search,.wi-sel{min-width:0}
+  /* the header stacks so the title, the period and the catch-up chip never squeeze each other */
+  .wi-herohd{flex-direction:column;align-items:flex-start;gap:6px}
+  .wi-period{margin-left:0}
+  .wi-catch{margin-left:0}
+  .wi-hero{padding:18px}
 }
 /* the balance card's one footer caption, the same height in every mode (one clamped line) */
 .hv-sub2,.d3-standing{font-size:11px;line-height:1.5;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:0}
