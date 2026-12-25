@@ -9,6 +9,7 @@ import {S, ago, fmtClock, fmtDT, fmtP, fmtUsd, fmtUsdS, render} from "./state.js
 import {EXP_TAG, accountLabel, askConfirm, conns, exName, markHTML, pendingApprovals, positions, priceFeed, stakesTag, trading, venueOf} from "./trading.js";
 import {DET, closeDetail, detailHTML, detailLoad, openDetail} from "./detail.js";
 import {DV, applySearch, paintActivity, paintClaude, renderDeskV3, repaintPositions} from "./desk-v3.js";
+import {ensureWhatif} from "./whatif.js";
 import {recentAlerts, unreadCount} from "./alerts.js";
 
 /* ── the Desk ───────────────────────────────────────────────────────────────
@@ -734,9 +735,10 @@ document.addEventListener("click", async e => {
   // the venue selector and Real | Paper toggle are shared with the Positions page, so repaint the
   // current view (render), not only the Desk
   if (t.dataset.gvmenu !== undefined){ DV.gvMenu = !DV.gvMenu; render(); return; }
-  if (t.dataset.gv !== undefined){ DV.gv = t.dataset.gv; DV.gvMenu = false; try { localStorage.setItem("desk.gv", DV.gv); } catch (e) {} render(); return; }
-  // item 8: the account card's Real | Paper toggle. Pure view state; no trade.
-  if (t.dataset.heromode !== undefined){ DV.heroMode = t.dataset.heromode; render(); return; }
+  if (t.dataset.gv !== undefined){ DV.gv = t.dataset.gv; DV.gvMenu = false; try { localStorage.setItem("desk.gv", DV.gv); } catch (e) {} if (DV.heroMode === "whatif") ensureWhatif(); render(); return; }
+  // item 8: the account card's Real | Paper | What if toggle. Pure view state; no trade. The
+  // What-if view is loaded from its own endpoint the first time it is shown.
+  if (t.dataset.heromode !== undefined){ DV.heroMode = t.dataset.heromode; if (DV.heroMode === "whatif") ensureWhatif(); render(); return; }
   // item C: the account chart's 1D/1W/1M/All ranges. Pure view state; no trade.
   if (t.dataset.eqrange !== undefined){ DV.eqRange = t.dataset.eqrange; paintDesk(true); return; }
   if (t.dataset.actfilter !== undefined){ DV.actFilter = t.dataset.actfilter; paintDesk(true); return; }

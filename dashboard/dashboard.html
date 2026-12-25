@@ -1298,6 +1298,80 @@ body.cx-open{overflow:hidden}
 .hm-opt{font-size:11.5px;font-weight:600;color:var(--text-3);padding:3px 11px;border-radius:7px;cursor:pointer;background:none;border:0}
 .hm-opt.on{background:var(--surface);color:var(--text);box-shadow:0 1px 2px rgba(0,0,0,.18)}
 .hm-opt:hover:not(.on){color:var(--text-2)}
+/* ---- What if: how the signals that were NOT traded would have ended (static/whatif.js) ---- */
+.wi{display:flex;flex-direction:column;gap:16px}
+.wi-note{color:var(--text-3);font-size:13px;padding:18px 4px}
+.wi-empty{display:flex;flex-direction:column;align-items:center;gap:7px;text-align:center;padding:48px 20px;margin:auto}
+.wi-empty-t{font-size:15px;font-weight:650;color:var(--text)}
+.wi-empty-l{font-size:13px;color:var(--text-3);max-width:420px}
+.wi-hero{border:1px solid var(--line);border-radius:16px;background:var(--surface);padding:22px 26px;display:flex;flex-direction:column;gap:14px;container-type:inline-size}
+.wi-herohd{display:flex;align-items:center;gap:12px}
+.wi-ttl{font-size:14px;font-weight:650;color:var(--text)}
+.wi-catch{margin-left:auto;font-size:11px;color:var(--warn);background:var(--warn-bg);padding:2px 9px;border-radius:999px}
+.wi-nums{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px}
+@container (max-width:640px){.wi-nums{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.wi-n{display:flex;flex-direction:column;gap:3px;min-width:0}
+.wi-n .k{font-size:11px;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wi-n .v{font-size:19px;font-weight:650;font-variant-numeric:tabular-nums;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wi-say{font-size:13px;line-height:1.55;color:var(--text-2)}
+.wi-risk{font-size:11px;color:var(--text-3);line-height:1.5}
+.wi-rules{border:1px solid var(--line);border-radius:14px;background:var(--surface);overflow:hidden}
+.wi-rh{display:flex;align-items:center;justify-content:space-between;padding:12px 16px;font-size:13px;font-weight:600;color:var(--text);border-bottom:1px solid var(--line)}
+.wi-clear{font-size:11px;color:var(--accent);background:none;border:0;cursor:pointer}
+.wi-rtable{display:flex;flex-direction:column}
+.wi-rrow{display:grid;grid-template-columns:minmax(0,1fr) 54px 84px 84px 108px;align-items:center;gap:8px;padding:9px 16px;font-size:12.5px;text-align:left;background:none;border:0;border-top:1px solid var(--line);cursor:pointer;color:var(--text-2)}
+.wi-rrow:first-child{border-top:0}
+.wi-rrow:hover{background:var(--surface-2)}
+.wi-rrow.on{background:var(--accent-bg)}
+.wi-rlabel{color:var(--text);font-weight:550;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wi-rcount,.wi-rwl,.wi-rr{font-variant-numeric:tabular-nums}
+.wi-rv{font-size:11px;font-weight:600;justify-self:start;padding:2px 8px;border-radius:999px;background:var(--surface-2)}
+.wi-curve{border:1px solid var(--line);border-radius:14px;background:var(--surface);padding:14px 16px}
+.wi-ch{display:flex;align-items:center;justify-content:space-between;font-size:12.5px;font-weight:600;color:var(--text);margin-bottom:8px}
+.wi-leg{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--text-3);font-weight:400}
+.wi-dot{width:9px;height:3px;border-radius:2px;display:inline-block}
+.wi-dw{background:var(--accent)}.wi-dr{background:var(--text-3)}
+.wi-svg{width:100%;height:150px;display:block}
+.wi-lw{stroke:var(--accent);stroke-width:2}
+.wi-lr{stroke:var(--text-3);stroke-width:1.5;stroke-dasharray:3 3}
+.wi-zero{stroke:var(--line-strong);stroke-width:1}
+.wi-honest{border:1px solid var(--line);border-radius:14px;background:var(--surface);padding:16px}
+.wi-hh{font-size:13px;font-weight:650;color:var(--text);margin-bottom:12px}
+.wi-hgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.wi-flag{font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px}
+.wi-flag.up{background:var(--up-bg);color:var(--up)}.wi-flag.down{background:var(--down-bg);color:var(--down)}
+.wi-slots{margin-top:14px;border-top:1px solid var(--line);padding-top:12px}
+.wi-sl-h{font-size:12px;font-weight:600;color:var(--text-2);margin-bottom:8px}
+.wi-slot{display:grid;grid-template-columns:minmax(0,1fr) 90px 90px;gap:8px;font-size:12.5px;padding:4px 0;font-variant-numeric:tabular-nums}
+.wi-slot .k{color:var(--text-2)}
+.wi-est,.wi-foot{font-size:11px;color:var(--text-3);line-height:1.5;margin-top:12px}
+.wi-listc{border:1px solid var(--line);border-radius:14px;background:var(--surface);overflow:hidden}
+.wi-lh{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;font-size:13px;font-weight:600;color:var(--text);border-bottom:1px solid var(--line)}
+.wi-search{font-size:12px;padding:5px 10px;border:1px solid var(--line);border-radius:8px;background:var(--surface-2);color:var(--text);min-width:200px}
+.wi-rows{display:flex;flex-direction:column;max-height:520px;overflow:auto}
+.wi-row{display:grid;grid-template-columns:116px minmax(0,1.3fr) 54px minmax(0,1.4fr) minmax(0,1.3fr) 110px 70px;align-items:center;gap:8px;padding:8px 16px;font-size:12px;border-top:1px solid var(--line);font-variant-numeric:tabular-nums}
+.wi-row:first-child{border-top:0}
+.wi-c-t{color:var(--text-3);font-size:11px}
+.wi-c-s{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)}
+.wi-c-r{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-2)}
+.wi-c-end{color:var(--text-2)}
+.wi-c-res{text-align:right;font-weight:600}
+.wi-est-mk{font-size:10px;color:var(--warn);background:var(--warn-bg);padding:1px 5px;border-radius:4px}
+.wi .up{color:var(--up)}.wi .down{color:var(--down)}.wi .mut{color:var(--text-3)}.wi .flat{color:var(--text-2)}
+.wi-chip{display:inline-flex;gap:5px;font-size:11.5px;color:var(--text-2);text-decoration:none;padding:2px 8px;border:1px solid var(--line);border-radius:999px;background:var(--surface-2);cursor:pointer}
+/* narrow screens (phone): two stat columns, and the signal rows drop the price and reason
+   columns and put the time on its own line, so nothing wraps into its neighbour */
+@media (max-width:560px){
+  .wi-nums{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .wi-n .v{font-size:17px}
+  .wi-rrow{grid-template-columns:minmax(0,1fr) 40px 64px 90px}
+  .wi-rwl{display:none}
+  .wi-row{grid-template-columns:minmax(0,1fr) 46px minmax(0,1fr) 58px;row-gap:2px}
+  .wi-c-t{grid-column:1/-1;order:-1}
+  .wi-c-px,.wi-c-r{display:none}
+  .wi-lh{flex-direction:column;align-items:stretch;gap:8px}
+  .wi-search{min-width:0}
+}
 /* the balance card's one footer caption, the same height in every mode (one clamped line) */
 .hv-sub2,.d3-standing{font-size:11px;line-height:1.5;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:0}
 /* a fixed 4-across row of stats so the balance card is the same shape in every mode. The columns are

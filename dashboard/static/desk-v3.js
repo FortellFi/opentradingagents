@@ -15,8 +15,13 @@ import {S, active, ago, fmtClock, fmtDT, fmtP, fmtUsd, fmtUsdS, itip, sigLog} fr
 import {D, agentIcon, agentOf, claudeLine, costed, isClaudeAction, paperReady, stratHref} from "./desk.js";
 import {newsActivityLine, newsCardLine} from "./newscheck.js";
 import {accountLabel, accountStanding, brandsOf, conns, exName, markHTML, stakesTag, venueOf} from "./trading.js";
+import {WI, ensureWhatif, whatifChip, whatifSection, wireWhatif} from "./whatif.js";
 
 /* The classic step view has been removed: the v3 Desk is the only Desk. */
+
+// install the What-if click/search handler once at module load (guarded so the node render
+// harness, which inlines this module with its imports stripped, does not trip over it)
+if (typeof wireWhatif === "function") wireWhatif();
 
 const DV = {stageFilter: "live", actShowAll: false, actFilter: "all", posSort: "stop",
             search: "", sort: {idea: "name", backtest: "steadiness", paper: "verdict", live: "stop"},
@@ -248,9 +253,12 @@ function paperTotals(){
 // item 8: the Real | Paper toggle at the account card's top right. Shown only when paper tracks exist
 // and the scope is All; a single real venue locks to Real (no toggle).
 function heroToggle(hasPaper){
-  if (!hasPaper) return "";
   const opt = (m, lab) => `<button class="hm-opt${DV.heroMode === m ? " on" : ""}" data-heromode="${m}" aria-pressed="${DV.heroMode === m}">${lab}</button>`;
-  return `<div class="hm-tog" role="tablist" aria-label="Real or paper accounts">${opt("real", "Real")}${opt("paper", "Paper")}</div>`;
+  // Real is always offered; Paper only when paper tracks exist; What if is always reachable so
+  // the owner can see the signals the rules refused even with no paper track yet.
+  return `<div class="hm-tog" role="tablist" aria-label="Real, paper or what-if accounts">`
+    + opt("real", "Real") + (hasPaper ? opt("paper", "Paper") : "") + opt("whatif", "What if")
+    + `</div>`;
 }
 // a scope's little mark: a venue logo, the paper sheet, or nothing for All
 function gvScopeMark(s){ return s.kind === "venue" ? gvMark(s.c) : s.kind === "paper" ? `<span class="gv-pmk">${PAPER_MARK}</span>` : ""; }
@@ -2010,7 +2018,7 @@ function pastPositionsTable(){
   return posView(`<th>Market</th><th>Side</th><th>Strategy</th><th>Venue</th><th class="num">Entry</th><th class="num">Exit</th><th class="num">P&amp;L</th><th>Opened</th><th>Held</th><th>How it closed</th>`, body, cards);
 }
 export function positionsPage(){
-  if (!conns().length) DV.heroMode = "paper";   // paper only when nothing is connected
+  if (!conns().length && DV.heroMode === "real") DV.heroMode = "paper";   // paper only when nothing is connected
   const paper = DV.heroMode === "paper", pt = paperTotals();
   const tab = DV.posTab || "open";
   const pos = paper ? paperPositions() : scopedPositions();
@@ -2610,7 +2618,7 @@ function nextCheckLine(strat, syms){
 export function renderDeskV3(){
   // with no real venue connected the account is paper only, so default the Real | Paper view to Paper
   // (the Overview then shows the paper account instead of "No account yet")
-  if (!conns().length) DV.heroMode = "paper";
+  if (!conns().length && DV.heroMode === "real") DV.heroMode = "paper";
   const pos = scopedPositions();
   gvNorm();
   // count every strategy that exists, and how many have code, the same source as `opentradingagents
@@ -2633,11 +2641,11 @@ export function renderDeskV3(){
   const meta = "";
   return `<div id="deskv3" class="pagepad ${overview ? "d3-overview" : "d3-pipeline"}">
     <div class="d3-bar"><span class="d3-meta" data-livecount="${liveN}">${esc(meta)}</span>
-      <div class="d3-topctl">${gvBar()}${heroToggle(!!paperTotals())}</div></div>
+      <div class="d3-topctl">${overview && DV.heroMode !== "whatif" && typeof whatifChip === "function" ? whatifChip(WI.data) : ""}${gvBar()}${heroToggle(!!paperTotals())}</div></div>
     <section class="d3-sub d3-ov"${overview ? "" : " hidden"} aria-label="Overview">
-      ${limitBreachAlerts(pos)}
+      ${DV.heroMode === "whatif" ? whatifSection(WI.data) : `${limitBreachAlerts(pos)}
       <div class="d3-toprow">${heroHTML(pos)}${positionsPanel(pos)}</div>
-      <div class="d3-body ov"><div class="d3-right wide">${activityCard(pos)}${claudeCard()}${limitsCard(pos)}</div></div>
+      <div class="d3-body ov"><div class="d3-right wide">${activityCard(pos)}${claudeCard()}${limitsCard(pos)}</div></div>`}
     </section>
     <section class="d3-sub d3-pl"${overview ? " hidden" : ""} aria-label="Desk">
       <div class="d3-body pl">
