@@ -47,6 +47,7 @@ not recorded, so the current one is used and said so.
 from __future__ import annotations
 
 import json
+import re
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -779,6 +780,10 @@ def _floor(limits: Dict) -> Optional[float]:
     return abs(float(f)) if _num(f) else None
 
 
+#: "6 positions are already open (your max is 6)": the limit in force when it was refused
+_MAX_THEN = re.compile(r"your max is (\d+)")
+
+
 def _extra_slots(rows: List[Dict[str, Any]], trips: List[Any], limits: Dict,
                  rpt: Optional[float], slots: Tuple[int, ...],
                  real_open: List[Dict[str, Any]]) -> Dict[str, Any]:
@@ -803,25 +808,39 @@ def _extra_slots(rows: List[Dict[str, Any]], trips: List[Any], limits: Dict,
         a = p.get("opened_at")
         if a is not None:
             real.append((int(a), END))
-    # only the signals the slot limit itself stopped
-    max_open_rows = [r for r in rows if r.get("rule") == "max_open_positions"]
-    ivs = _intervals(max_open_rows)
-    out: Dict[str, Any] = {"max_open_positions": base, "candidates": len(ivs), "rows": []}
     if base is None:
-        return out
+        return {"max_open_positions": None, "candidates": 0, "rows": [], "earlier_limits": []}
+    # Only the signals the slot limit itself stopped, each at the moment it was refused: a candle
+    # that opened hours earlier may still have had a free slot. The limit is the one named in the
+    # refusal, since it may have been another number then than it is now.
+    cands: List[Tuple[int, int, float, int]] = []
+    for r in rows:
+        o = r.get("outcome") or {}
+        if r.get("rule") != "max_open_positions" or o.get("r") is None or o.get("ended") in (None, "unclear", "no_history"):
+            continue
+        entry = r.get("at") or _to_seconds(r.get("bar_ts"))
+        exit_s = _to_seconds(o.get("exit_ts"))
+        if entry is None or exit_s is None:
+            continue
+        named = _MAX_THEN.search(str(r.get("reason_text") or ""))
+        then = int(named.group(1)) if named else base
+        cands.append((int(entry), max(int(exit_s), int(entry)), float(o["r"]), then))
+    cands.sort(key=lambda c: c[0])
+    changed = sorted({c[3] for c in cands if c[3] != base})
+    out: Dict[str, Any] = {"max_open_positions": base, "candidates": len(cands), "rows": [],
+                           "earlier_limits": changed}
     for n in (0,) + tuple(slots):
-        limit = base + n
         taken: List[Tuple[int, int]] = []   # (entry, exit) intervals counted toward the cap
         net_r = 0.0
         taken_n = 0
-        for entry, exit_s, rv in ivs:
-            live = sum(1 for a, b in real if a <= entry <= b)
-            live += sum(1 for a, b in taken if a <= entry <= b)
-            if live < limit:
+        for entry, exit_s, rv, then in cands:
+            live = sum(1 for a, b in real if a <= entry < b)
+            live += sum(1 for a, b in taken if a <= entry < b)
+            if live < then + n:
                 taken.append((entry, exit_s))
                 net_r += rv
                 taken_n += 1
-        out["rows"].append({"extra": n, "limit": limit, "taken": taken_n,
+        out["rows"].append({"extra": n, "limit": base + n, "taken": taken_n,
                             "baseline": n == 0,
                             "net_r": _r2(net_r), "net_usd": _r2(net_r * rpt) if rpt else None})
     return out

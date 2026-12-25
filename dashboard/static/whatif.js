@@ -230,6 +230,7 @@ function wiHonesty(data){
       <span class="v ${wiTone(r.net_r)}">${wiR(r.net_r, true)}</span></div>`;
   }).join("");
   const base = data.extra_slots ? data.extra_slots.max_open_positions : null;
+  const earlier = (data.extra_slots && data.extra_slots.earlier_limits) || [];
   const openLine = (a.open_now || a.real_open)
     ? `<div class="wi-n"><span class="k">Open now, worst case at stops</span><span class="v mut">${
         a.open_now} what if, ${a.real_open} real</span></div>` : "";
@@ -242,7 +243,7 @@ function wiHonesty(data){
       ${openLine}
     </div>
     ${slots ? `<div class="wi-slots"><div class="wi-sl-h">With more slots${base != null
-        ? ` (your max is ${base})` : ""}</div>${slots}</div>` : ""}
+        ? ` (your max is ${base})` : ""}</div>${slots}${earlier.length ? `<div class="wi-est">Your max was ${earlier.map(esc).join(" or ")} for some of these. Extra slots are counted from the max in force then.</div>` : ""}</div>` : ""}
     <div class="wi-est">An estimate from past prices, not advice. These trades could not all have
       been taken, and nothing here suggests changing a limit.</div>
   </div>`;

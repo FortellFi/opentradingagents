@@ -424,6 +424,35 @@ def test_extra_slots_only_max_open_signals():
     assert rep["extra_slots"]["candidates"] == 0
 
 
+def _slot_row(sym, at, bar_ts, exit_s, reason, r=1.0):
+    return {"signal_id": f"s:{sym}:{bar_ts}:enter_long", "connection": "a", "strategy": "s", "symbol": sym,
+            "side": "long", "bar_ts": bar_ts, "at": at, "rule": "max_open_positions", "reason_text": reason,
+            "outcome": {"ended": "target", "r": r, "exit_ts": exit_s * 1000}}
+
+
+def test_extra_slots_counts_what_was_open_when_the_signal_was_refused():
+    # The candle opened four hours before the refusal, when the slot was still free. Judged at the
+    # refusal the slot is taken, so the current limit takes nothing: that is what really happened.
+    T0 = 1_800_000_000
+    class Trip:
+        opened_at, closed_at = T0 + 7200, T0 + 40_000
+    rows = [_slot_row("B", T0 + 14_400, T0 * 1000, T0 + 30_000, "1 positions are already open (your max is 1)")]
+    rep = whatif.aggregate(rows, 2.0, "label", real_trips=[Trip()], limits={"max_open_positions": 1}, extra_slots=(1,))
+    assert [x["taken"] for x in rep["extra_slots"]["rows"]] == [0, 1]
+
+
+def test_extra_slots_uses_the_limit_in_force_then():
+    # Refused when the limit was 1; the user has raised it to 3 since. The extra slot counts from 1.
+    T0 = 1_800_000_000
+    class Trip:
+        opened_at, closed_at = T0, T0 + 40_000
+    why = "1 positions are already open (your max is 1)"
+    rows = [_slot_row("B", T0 + 100, T0 * 1000, T0 + 30_000, why), _slot_row("C", T0 + 200, T0 * 1000, T0 + 30_000, why)]
+    rep = whatif.aggregate(rows, 2.0, "label", real_trips=[Trip()], limits={"max_open_positions": 3}, extra_slots=(1, 2))
+    assert [x["taken"] for x in rep["extra_slots"]["rows"]] == [0, 1, 2]
+    assert rep["extra_slots"]["earlier_limits"] == [1]
+
+
 def test_extra_slots_real_open_position_takes_a_slot():
     # a real position still open occupies the only slot at the current limit, so the baseline
     # takes nothing; raising the limit by one then lets the what-if trade in.
