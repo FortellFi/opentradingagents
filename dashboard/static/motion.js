@@ -106,14 +106,19 @@ function numberTargets(root){
   });
   root.querySelectorAll('.pm-table td[data-label="P&L"]').forEach(td => {
     const tr = td.closest("tr"); if (!tr) return;
-    const id = (tr.querySelector('[data-label="Market"]') || {}).textContent + "|"
-             + (tr.querySelector('[data-label="Strategy"]') || {}).textContent;
+    if (tr.querySelector('[data-label="Exit"]')) return;      // a closed trade's result never changes
+    const part = l => (tr.querySelector('[data-label="' + l + '"]') || {}).textContent;
+    const id = [part("Market"), part("Side"), part("Strategy"), part("Venue"), part("Entry")].join("|");
     push(td, "pm|" + id, fmtShape(td.textContent));
   });
   root.querySelectorAll(".d3-gcard[data-detopen]").forEach(card => {
     card.querySelectorAll(".gp, .pr-pnl2").forEach(n => push(n, "gc|" + card.getAttribute("data-detopen"), fmtShape(n.textContent)));
   });
-  return out;
+  // two figures under one key cannot be told apart, and one would be written over the other: such
+  // figures are left exactly as the page drew them
+  const seen = new Map(); out.forEach(o => seen.set(o.key, (seen.get(o.key) || 0) + 1));
+  seen.forEach((n, key) => { if (n > 1){ M.nums.delete(key); M.counts.delete(key); M.tints.delete(key); } });
+  return out.filter(o => seen.get(o.key) === 1);
 }
 function scanNumbers(root, quiet){
   const canAnim = animAllowed(), canTint = tintAllowed();

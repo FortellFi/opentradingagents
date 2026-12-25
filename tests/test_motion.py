@@ -672,3 +672,37 @@ def test_only_the_card_of_that_strategy_is_accented(tmp_path):
     """, tmp_path)
     assert out["first"] == [False, False, True, False]
     assert out["second"] == [False, False, False, True]
+
+
+TABLE = r"""
+function paintTable(rows){ body.children = [conn]; const t = mk("table", {className: "pm-table"}); body.append(t);
+  rows.forEach(cells => { const tr = mk("tr"); t.append(tr);
+    Object.entries(cells).forEach(([l, v]) => { const td = mk("td"); td.setAttribute("data-label", l); td.textContent = v; tr.append(td); }); }); return t; }
+const pnl = () => document.querySelectorAll('.pm-table td[data-label="P&L"]').map(td => td.textContent);
+const settle = () => { setClock(NOW + 5000); stepNumbers(NOW); };
+"""
+
+
+def test_closed_trades_in_one_market_keep_their_own_result(tmp_path):
+    """Several closed trades share a market and a strategy. The count-up knew them by those two only,
+    so one trade's result was written over another's."""
+    out = run(HERO + TABLE + r"""
+    const out = {};
+    setClock(0); __motion.reset(); setSwitch("on"); tab(false); document.body.setAttribute("data-page","positions");
+    const past = [["11.90","12.70","+$47.88"],["12.20","12.10","-$6.12"],["12.00","11.60","-$24.12"]]
+      .map(([e, x, p]) => ({Market: "ORBT", Side: "long", Strategy: "atr-breakout", Venue: "Demo", Entry: e, Exit: x, "P&L": p}));
+    for (let i = 0; i < 3; i++){ paintTable(past); scanNumbers(body, false); settle(); }
+    out.past = pnl();
+    // two open positions that look the same on the page: left as drawn, not mixed up
+    const open = [["+$10.00"],["-$3.00"]].map(([p]) => ({Market: "ORBT", Side: "long", Strategy: "s", Venue: "Demo", Entry: "10", "P&L": p}));
+    for (let i = 0; i < 3; i++){ paintTable(open); scanNumbers(body, false); settle(); }
+    out.same = pnl();
+    // one open position still counts up to its exact figure
+    const one = p => [{Market: "ORBT", Side: "long", Strategy: "s", Venue: "Demo", Entry: "10", "P&L": p}];
+    __motion.reset(); setSwitch("on"); paintTable(one("+$10.00")); scanNumbers(body, false);
+    paintTable(one("+$20.00")); scanNumbers(body, false); out.counting = __motion.M.counts.size; settle(); out.one = pnl();
+    console.log(JSON.stringify(out));
+    """, tmp_path)
+    assert out["past"] == ["+$47.88", "-$6.12", "-$24.12"]
+    assert out["same"] == ["+$10.00", "-$3.00"]
+    assert out["counting"] == 1 and out["one"] == ["+$20.00"]
