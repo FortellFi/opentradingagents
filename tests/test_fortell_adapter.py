@@ -220,7 +220,7 @@ def test_position_omits_orders_when_another_agents_position_shares_the_market(mo
 def test_malformed_resting_orders_never_change_the_position(monkeypatch):
     """position() is a money read: reconcile and the loss floor depend on side/qty/entry. The resting
     orders are display only, so malformed order rows must leave the position identical and never raise.
-    A non-dict row is dropped; a NaN/infinite/missing number becomes None; the stop is still listed."""
+    A non-dict row makes the list unknown (key left off); a NaN/infinite/missing number becomes None; the stop is still listed."""
     a = fortell.Adapter({"ledger": "challenge"}, {"api_key": "fk_live_test"})
     base_pos = {"marketId": "PHOENIX-PERP-BTC", "side": "long", "entryUsd": 50000.0,
                 "sizeUsd": 50.0, "openTag": fortell.TAG}
@@ -232,7 +232,6 @@ def test_malformed_resting_orders_never_change_the_position(monkeypatch):
 
     junk = {"equityUsd": 100.0, "positions": [dict(base_pos)],
             "stopAndTakeOrders": [
-                "not-a-dict",                                             # dropped, no crash
                 {"marketId": "PHOENIX-PERP-BTC", "kind": "stop_loss", "orderId": "s1",
                  "status": "active", "triggerPrice": float("nan")},       # NaN trigger -> None
                 {"marketId": "PHOENIX-PERP-BTC", "kind": "take_profit", "orderId": "t1",
@@ -245,9 +244,15 @@ def test_malformed_resting_orders_never_change_the_position(monkeypatch):
     for f in ("side", "qty", "entry", "liquidation", "unrealized_pnl", "opened_by_us"):
         assert pos.get(f) == good.get(f)
     kinds = [o["kind"] for o in pos["orders"]]
-    assert kinds == ["stop", "take_profit", "stop"]       # the non-dict dropped, the rest kept
+    assert kinds == ["stop", "take_profit", "stop"]       # odd numbers do not drop a row
     assert pos["orders"][0]["trigger"] is None and pos["orders"][1]["trigger"] is None
     assert pos["orders"][2]["order_id"] is None and pos["orders"][2]["trigger"] is None
+
+    # one unreadable row could be the stop, so the list is unknown rather than "no stop"
+    unreadable = {**junk, "stopAndTakeOrders": ["not-a-dict"]}
+    monkeypatch.setattr(a, "_account", lambda: unreadable)
+    pos = a.position("BTCUSDT")
+    assert "orders" not in pos and pos["side"] == good["side"] and pos["entry"] == good["entry"]
 
 
 def test_a_raising_foreign_open_check_leaves_orders_off_not_the_position(monkeypatch):

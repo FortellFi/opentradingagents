@@ -1447,10 +1447,10 @@ function cardSeries(kind, a, b){
     const raw = curve.map(p => Array.isArray(p) ? [asMs(p[0]), p[1]] : [null, p]).filter(p => isNum(p[1]));
     const ds = downsample(raw, 40);
     // a backtest card plots the run's equity curve, so a "point" is one sampled step of that curve
-    if (ds.length < 2 || !ds[0][1]) return {pts: [], marks: [], unit: "pct", end: null, label: "Return", n: 0, word: "point", empty: "No backtest yet"};
+    if (ds.length < 2 || !ds[0][1]) return {pts: [], marks: [], unit: "pct", end: null, label: "Return", n: 0, word: "point", empty: "No curve saved"};
     const eq0 = ds[0][1], pts = ds.map(p => [p[0], (p[1] / eq0 - 1) * 100]);
     // a backtest's points are curve steps, not trades: every one is a plain solid dot
-    return {pts, marks: pts.map(() => "pt"), unit: "pct", end: pts[pts.length - 1][1], label: "Return", n: pts.length, word: "point", empty: "No backtest yet"};
+    return {pts, marks: pts.map(() => "pt"), unit: "pct", end: pts[pts.length - 1][1], label: "Return", n: pts.length, word: "point", empty: "No curve saved"};
   }
   if (kind === "paper"){
     // the track's cumulative simulated P&L, expressed as return (% of the notional) from a 0 start.
@@ -2172,7 +2172,7 @@ function ordersForPosition(p){
   let list;
   if (venueList){
     // The venue told us its resting orders (an empty list = it holds none). Each row says it was read
-    // from the venue; an id that is not our stop/target id is flagged as not placed by OTA; a status
+    // from the venue; an order that matches neither our ids nor our prices is "not in OTA's record"; a status
     // word we do not know is shown "status unclear", never active.
     list = venueList.map(o => {
       const raw = String(o.kind || o.type || "Order"), low = raw.toLowerCase();
@@ -2180,9 +2180,14 @@ function ordersForPosition(p){
       const id = o.order_id != null ? String(o.order_id) : (o.orderId != null ? String(o.orderId) : (o.id != null ? String(o.id) : ""));
       const sw = o.status != null ? String(o.status) : "";
       const unclear = !!sw && !REST_STATUS.has(sw.toLowerCase());
-      const ours = !!id && (id === String(p.stop_order_id || "") || id === String(p.target_order_id || ""));
+      // Ours by id, or by kind and price: some venues give no id when a stop is attached, so the
+      // record holds a placeholder, and a moved stop can get a new id.
+      const trig = num(o.trigger != null ? o.trigger : (o.price != null ? o.price : o.triggerPrice));
+      const recorded = isTarget ? p.target : isStop ? p.stop : null;
+      const samePrice = isNum(trig) && isNum(recorded) && recorded !== 0 && Math.abs(trig / recorded - 1) <= 0.0005;
+      const ours = samePrice || (!!id && (id === String(p.stop_order_id || "") || id === String(p.target_order_id || "")));
       return {kind: isTarget ? "Take profit" : isStop ? "Stop" : raw, cls: isTarget ? "target" : isStop ? "stop" : "",
-        trig: num(o.trigger != null ? o.trigger : (o.price != null ? o.price : o.triggerPrice)),
+        trig,
         qty: num(o.qty != null ? o.qty : (o.amount != null ? o.amount : p.qty)),
         source: "venue", ours, unclear, statusword: sw, trailed: !!o.trailed};
     });
@@ -2209,7 +2214,7 @@ function orderTags(o){
   if (o.source === "venue"){
     if (o.unclear) t.push(`<span class="po-tag po-warn" title="The venue returned a status OTA does not recognise, so this is not shown as active.">status unclear${o.statusword ? ": " + esc(o.statusword) : ""}</span>`);
     else if (o.ours) t.push(`<span class="po-tag po-rest" title="Read from the venue with the account.">at venue</span>`);
-    else t.push(`<span class="po-tag po-warn" title="This order is at the venue, but OTA did not place it.">not placed by OTA</span>`);
+    else t.push(`<span class="po-tag po-note" title="The venue lists this order, but it is not in OTA's record. You or another tool may have placed it.">not in OTA's record</span>`);
   } else {
     if (o.priceonly) t.push(`<span class="po-tag po-warn" title="A stop price is on OTA's own record, but no stop order is recorded at the venue.">price only, no order</span>`);
     else if (o.unconfirmed) t.push(`<span class="po-tag po-warn" title="OTA has not confirmed this stop is resting at the venue.">stop not confirmed</span>`);
@@ -2219,7 +2224,7 @@ function orderTags(o){
 }
 function openOrdersTable(pos){
   if (!pos.length) return posActive() ? posNoMatch() : posEmpty("No open positions", "With nothing open there are no resting orders.");
-  const cap = `<div class="pos-cap">Stops and take profits for each open position. Each row is tagged read from the venue, or OTA's own record.</div>`;
+  const cap = `<div class="pos-cap">Stops and take profits for each open position. The tag says whether it was read from the venue or is OTA's own record.</div>`;
   const rows = [], cards = [], seenVenue = new Set();
   pos.forEach(p => {
     // if two of our positions share a market and connection, the venue's resting orders are the same for

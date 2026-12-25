@@ -627,7 +627,7 @@ class Adapter(BaseAdapter):
                 return o
         return None
 
-    def _resting_orders(self, symbol: str) -> list:
+    def _resting_orders(self, symbol: str) -> Optional[list]:
         """The stop and take-profit orders Fortell lists for this market, read from the SAME cached
         account blob ``position()`` already fetched (no extra venue call). Raw-shaped for
         ``clean_orders``: {"kind", "trigger", "qty", "order_id", "status"}. Every order the market
@@ -636,7 +636,9 @@ class Adapter(BaseAdapter):
         mid = market_id(symbol)
         out = []
         for o in self._account().get("stopAndTakeOrders") or []:
-            if not isinstance(o, dict) or o.get("marketId") != mid:
+            if not isinstance(o, dict):
+                return None   # unreadable row: the whole list counts as unknown (see clean_orders)
+            if o.get("marketId") != mid:
                 continue
             status = o.get("status")
             if isinstance(status, str) and status.lower() in _DONE_STATUS:

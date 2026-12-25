@@ -896,7 +896,7 @@ body.cx-open{overflow:hidden}
 .hchart-note{font-size:9.5px;letter-spacing:.02em;color:var(--text-3);margin:0 0 2px 2px;line-height:1.2;pointer-events:none}
 .hchart.empty.sparse{position:relative;display:block;height:40px}
 .hchart.empty.sparse .spk-plot{position:absolute;inset:0;height:auto}
-.hchart.empty.sparse .hchart-none{position:absolute;inset:0;display:flex;align-items:center;justify-content:center}
+.hchart.empty.sparse .hchart-none{position:absolute;left:0;top:0;line-height:14px}
 .hchart-cursor{position:absolute;inset:0;pointer-events:none}
 .hchart-xline{position:absolute;top:0;bottom:0;width:1px;background:var(--line-strong)}
 .hchart-dot{position:absolute;width:7px;height:7px;border-radius:50%;transform:translate(-50%,-50%);border:2px solid var(--bg)}
@@ -1550,6 +1550,7 @@ body.cx-open{overflow:hidden}
 .po-tag{margin-left:7px;font-size:9px;font-weight:700;letter-spacing:.03em;text-transform:uppercase;padding:1px 6px;border-radius:5px;vertical-align:middle}
 .po-tag.po-rest{background:var(--up-bg);color:var(--up)}
 .po-tag.po-trail{background:color-mix(in srgb,var(--warn) 16%,transparent);color:var(--warn)}
+.po-tag.po-note{background:var(--surface-2,rgba(127,127,127,.16));color:var(--text-2)}
 .po-tag.po-warn{background:color-mix(in srgb,var(--down) 14%,transparent);color:var(--down)}
 /* Order history: an event verb per row; a row that belongs to a trade is clickable to narrow to it */
 .pos-ev{font-size:11px;font-weight:600}
@@ -2454,6 +2455,8 @@ body.cx-open{overflow:hidden}
   mask-image:linear-gradient(90deg,transparent,#000 5%,#000 95%,transparent)}
 /* phone: exactly ONE whole short item at a time, never cut mid-word. It keeps its content width; the
    page title yields first (ellipsis, see the <=760 rule) so the item and the Stop button always fit. */
+/* the soft edges belong to the moving row only: a row that fits is shown whole */
+.topstrip .ts-mask:has(> .ts-track.rm){-webkit-mask-image:none;mask-image:none}
 .topstrip.narrow{flex:0 1 auto}
 .topstrip.narrow .ts-row{display:flex;align-items:center;min-width:0;overflow:visible}
 .ts-item.short{gap:0;margin-right:0;min-width:0;flex:none}

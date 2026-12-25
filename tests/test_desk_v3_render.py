@@ -459,12 +459,12 @@ def test_the_positions_page_open_tab_lists_every_position(page, d, tmp_path):
 def test_open_orders_tab_reads_from_the_venue_or_our_record(page, d, tmp_path):
     """Open orders groups each position's resting stops and take profits. When the adapter read the
     venue's own list (position.live.orders, present even if empty), each row is tagged "at venue"; an
-    order whose id is not our recorded stop/target id is "not placed by OTA"; an empty venue list reads
+    order whose id is not our recorded stop/target id or price is "not in OTA's record"; an empty venue list reads
     "No stop seen at the venue", never silently blank. When there was no venue read, our own recorded
     stop/target shows, tagged "placed" and named as OTA's own record. The caption fits both sources."""
     pg = json.loads(json.dumps(page))
     pg["trading"]["positions"] = [
-        # read from the venue: a stop and two take profits. s1/t1 are ours; t2 is not placed by OTA.
+        # read from the venue: a stop and two take profits. s1/t1 are ours; t2 is not in OTA's record.
         {"connection": "fortell-eval", "strategy": "multi-tp", "symbol": "AAAUSDT", "side": "long",
          "qty": 10, "entry": 100.0, "price": 104.0, "opened_at": NOW - 3600,
          "stop_order_id": "s1", "target_order_id": "t1",
@@ -493,11 +493,30 @@ def test_open_orders_tab_reads_from_the_venue_or_our_record(page, d, tmp_path):
     assert html.count(">Take profit<") >= 2 and ">Stop<" in html
     assert "95" in html and "110" in html and "120" in html         # all three triggers
     # the venue-read orders that are ours are tagged "at venue"; the one whose id is not ours is not
-    assert ">at venue<" in html and "not placed by OTA" in html
+    assert ">at venue<" in html and "not in OTA's record" in html
     # an empty venue list is honest about the venue, never a silent blank
     assert "No stop seen at the venue" in html
     # our-record position is tagged placed and named as OTA's own record, not a venue read
     assert ">placed<" in html and "OTA's own record" in html
+
+
+def test_our_own_stop_is_ours_when_the_record_only_has_a_placeholder_id(page, d, tmp_path):
+    """Some venues give no id for an attached stop, so our record keeps a placeholder. The same kind at
+    the same price is still ours; the same price on the other kind, or another price, is not."""
+    def orders_tab(orders):
+        pg = json.loads(json.dumps(page))
+        pg["trading"]["positions"] = [
+            {"connection": "demo", "strategy": "sample-trend", "symbol": "AAAUSDT", "side": "long",
+             "qty": 10, "entry": 100.0, "price": 104.0, "stop": 95.0, "target": 110.0,
+             "opened_at": NOW - 3600, "stop_order_id": "venue-attached", "target_order_id": None,
+             "live": {"unrealized_pnl": 1.0, "orders": orders}}]
+        return render(pg, d, tmp_path)["posorders"]
+    ours = orders_tab([{"kind": "stop", "trigger": 95.0, "order_id": "x1", "status": "active"},
+                       {"kind": "take_profit", "trigger": 110.0, "order_id": "x2", "status": "active"}])
+    assert ">at venue<" in ours and "not in OTA's record" not in ours
+    other = orders_tab([{"kind": "stop", "trigger": 90.0, "order_id": "x1", "status": "active"},
+                        {"kind": "take_profit", "trigger": 95.0, "order_id": "x2", "status": "active"}])
+    assert ">at venue<" not in other and "not in OTA's record" in other
 
 
 def test_order_history_tab_is_newest_first_with_reasons_and_no_invented_status(page, d, tmp_path):

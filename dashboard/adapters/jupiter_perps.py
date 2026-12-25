@@ -928,7 +928,7 @@ class Adapter(BaseAdapter):
                 legs = []
                 for t in p.get("tpslRequests") or []:
                     if not isinstance(t, dict):
-                        continue
+                        raise ValueError("unreadable trigger row")   # unknown, never "no stop"
                     rt = str(t.get("requestType")).lower()
                     legs.append({"kind": "take_profit" if rt == "tp" else "stop" if rt == "sl" else rt,
                                  "trigger": t.get("triggerPrice"),

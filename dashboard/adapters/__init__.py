@@ -124,20 +124,21 @@ def clean_orders(entries: Any) -> Optional[List[Dict]]:
     build in ``try/except`` so a malformed blob simply leaves the key off, and passes the list here.
 
     Returns a cleaned list, keeping every entry the venue listed:
-    - an entry that is not a dict is dropped (it is not an order we can read);
+    - an entry that is not a dict makes the whole list unknown (``None``): it could be the stop, and
+      dropping it would let the page say that the venue holds none;
     - a bad number (missing, NaN, infinite, not a number) becomes ``None`` on that field, the
       entry is kept, so a stop is never silently dropped for one odd value;
     - ``kind``/``order_id``/``status`` are coerced to ``str`` or left ``None``; an unknown status
       word is passed through unchanged for the dashboard to label, never called active here.
 
-    Returns ``None`` only when ``entries`` is not a list, so the caller can leave ``"orders"`` off,
+    Returns ``None`` when ``entries`` is not a list or holds a row that cannot be read, so the caller can leave ``"orders"`` off,
     which the dashboard reads as "we do not know, use our own record"."""
     if not isinstance(entries, list):
         return None
     out: List[Dict] = []
     for e in entries:
         if not isinstance(e, dict):
-            continue
+            return None   # a row we cannot read could be the stop: say "we do not know", not "no stop"
         kind = e.get("kind")
         status = e.get("status")
         oid = e.get("order_id")

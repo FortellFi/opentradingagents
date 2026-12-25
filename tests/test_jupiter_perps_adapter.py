@@ -393,7 +393,7 @@ def test_position_carries_resting_trigger_legs_from_the_same_read(monkeypatch):
 def test_malformed_trigger_legs_never_change_the_position(monkeypatch):
     """The trigger legs are display only. A bad leg must leave the money fields alone and never raise.
     No tpslRequests key -> "orders" absent (we do not know). An empty list -> "orders" == [] (the venue
-    lists none). A non-dict leg is dropped; a NaN/not-a-number trigger becomes None; the leg is kept."""
+    lists none). A non-dict leg makes the list unknown; a NaN/not-a-number trigger becomes None; the leg is kept."""
     a = make()
     row = {"side": "long", "sizeTokenAmount": "2.5", "entryPriceUsd": "58.0",
            "liquidationPriceUsd": "40.0", "pnlAfterFeesUsd": "1.2"}
@@ -409,15 +409,18 @@ def test_malformed_trigger_legs_never_change_the_position(monkeypatch):
         assert empty[f] == good[f]
 
     monkeypatch.setattr(a, "_find", lambda sym: {**row, "tpslRequests": [
-        "not-a-dict",
         {"requestType": "sl", "triggerPrice": "oops", "positionRequestPubkey": "sl1", "entirePosition": True},
         {"requestType": "tp", "triggerPrice": float("inf"), "positionRequestPubkey": "tp1"},
     ]})
     pos = a.position("SOLUSDT")
     for f in ("side", "qty", "entry", "liquidation", "unrealized_pnl"):
         assert pos[f] == good[f]
-    assert [o["kind"] for o in pos["orders"]] == ["stop", "take_profit"]   # non-dict dropped
+    assert [o["kind"] for o in pos["orders"]] == ["stop", "take_profit"]
     assert pos["orders"][0]["trigger"] is None and pos["orders"][1]["trigger"] is None
+
+    monkeypatch.setattr(a, "_find", lambda sym: {**row, "tpslRequests": ["not-a-dict"]})
+    pos = a.position("SOLUSDT")
+    assert "orders" not in pos and pos["side"] == good["side"]
 
 
 def test_symbol_and_units():
