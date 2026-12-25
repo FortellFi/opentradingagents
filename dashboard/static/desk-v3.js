@@ -15,7 +15,7 @@ import {S, active, ago, fmtClock, fmtDT, fmtP, fmtUsd, fmtUsdS, itip, sigLog} fr
 import {D, agentIcon, agentOf, claudeLine, costed, isClaudeAction, paperReady, stratHref} from "./desk.js";
 import {newsActivityLine, newsCardLine} from "./newscheck.js";
 import {accountLabel, accountStanding, brandsOf, conns, exName, markHTML, stakesTag, venueOf} from "./trading.js";
-import {acctAll, acctAllExtras, acctAllRows, acctBar, acctEndedExtras, acctEndedPnl, acctIsAll, acctNotice, acctOf, acctTrading, acctViewed, acctWith} from "./accounts.js";
+import {acctAll, acctAllExtras, acctAllRows, acctBar, acctEndedExtras, acctEndedPnl, acctIsAll, acctOf, acctTrading, acctViewed, acctWith} from "./accounts.js";
 
 /* The classic step view has been removed: the v3 Desk is the only Desk. */
 
@@ -1962,7 +1962,7 @@ function activityPage(){
   };
   const body = days.length ? days.map(d => `<section class="ap-day"><div class="ap-dayh">${esc(d.label)}</div>${d.items.map(row).join("")}</section>`).join("")
     : emptyState(EMPTY_ICONS.search, "No matching activity", "No events match these filters.");
-  return `<div class="ap-wrap pagepad">${acctNotice(null)}
+  return `<div class="ap-wrap pagepad">
     <div class="ap-top ap-metaonly">${acctBar(null)}<span class="ap-count">${items.length === all.length ? `${all.length}` : `${items.length} of ${all.length}`} event${all.length === 1 ? "" : "s"}</span></div>
     ${apFilters(all)}
     <div class="ap-timeline">${body}</div></div>`;
@@ -2104,7 +2104,7 @@ export function positionsPage(){
   let body;
   if (tab === "past") body = paper ? simCap + posEmpty("No closed paper positions here", "Follow a track on the Desk Paper stage for its trades.") : pastPositionsTable();
   else body = openPositionsTable(pos);
-  return `<div class="pos-wrap pagepad">${paper ? "" : acctNotice(acNames())}<div class="pos-bar"><div class="pos-ctl">${gvBar()}${acctBar(acNames())}${heroToggle(!!pt)}</div></div>
+  return `<div class="pos-wrap pagepad"><div class="pos-bar"><div class="pos-ctl">${gvBar()}${acctBar(acNames())}${heroToggle(!!pt)}</div></div>
     <div class="pos-tabwrap">${tabBar}</div><div class="pos-body">${body}</div></div>`;
 }
 export function paintPositions(){
@@ -2716,7 +2716,7 @@ export function renderDeskV3(){
     <div class="d3-bar"><span class="d3-meta" data-livecount="${liveN}">${esc(meta)}</span>
       <div class="d3-topctl">${gvBar()}${acctBar(acNames())}${heroToggle(!!paperTotals())}</div></div>
     <section class="d3-sub d3-ov"${overview ? "" : " hidden"} aria-label="Overview">
-      ${acctNotice(acNames())}${acctWith("current", () => limitBreachAlerts(scopedPositions()))}
+      ${acctWith("current", () => limitBreachAlerts(scopedPositions()))}
       <div class="d3-toprow">${heroHTML(pos)}${positionsPanel(pos)}</div>
       <div class="d3-body ov"><div class="d3-right wide">${activityCard(pos)}${claudeCard()}${limitsCard(pos)}</div></div>
     </section>

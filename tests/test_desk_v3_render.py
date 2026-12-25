@@ -95,6 +95,8 @@ try { out.live = renderDeskV3(); } catch (e){ out.live = "THREW: " + e.message +
 try { DV.gv = "all"; out.heroall = renderDeskV3(); DV.gv = _single; } catch (e){ out.heroall = "THREW: " + e.message; }
 // the Account views (accounts.js): the Overview as it renders for each account and for all of them
 out.acctviews = {};
+// the account notice at the bottom of the sidebar, and its slim bar for narrow screens
+try { out.notice = acNoticeHTML(acNotices(), false); out.noticebar = acNoticeHTML(acNotices(), true); } catch (e){ out.notice = out.noticebar = "THREW: " + e.message; }
 const _acList = ((S.data.trading || {}).accounts || {}).accounts || [];
 if (_acList.length > 1){
   const _view = S.view; S.view = "overview";
@@ -2298,3 +2300,53 @@ def test_all_accounts_draws_one_line_per_account_and_keeps_the_title_elsewhere(p
     assert "Every account, ended ones too" in html
     plain = render(page, d, tmp_path)["heroall"]
     assert ">All accounts<" in plain, "the normal view keeps its title"
+
+
+# ── the account notice: small, in the sidebar, one per kind ──────────────────
+
+def held(page, hold, label="Account 1"):
+    p = accounts_page(page)
+    p["trading"]["accounts"]["accounts"][0]["label"] = label
+    p["trading"]["accounts"]["connections"]["fortell-eval"]["hold"] = hold
+    return p
+
+
+def test_the_notice_for_a_new_account_is_small_and_complete(page, d, tmp_path):
+    out = render(held(page, {"kind": "changed", "from": "a1", "to": "a2", "offer": []}), d, tmp_path)
+    n = out["notice"]
+    assert "Account 1" in n and "ended" in n and "+$3.60" in n and "Account 2 is ready" in n
+    assert 'data-acopen="fortell-eval"' in n and "Start Account 2" in n and "Look back" in n
+    assert "Nothing trades" not in n, "no sentences in the sidebar"
+    assert 'data-acopen="fortell-eval"' in out["noticebar"] and ">Start<" in out["noticebar"]
+    for view, html in out["acctviews"].items():
+        assert "ac-note" not in html and "ac-card" not in html, f"the notice is no longer in the {view} page body"
+
+
+def test_the_notice_while_waiting_for_a_new_account(page, d, tmp_path):
+    n = render(held(page, {"kind": "ended", "from": "a1", "to": None, "offer": []}), d, tmp_path)["notice"]
+    assert "Waiting for a new account" in n and "Details" in n and "Start" not in n and "Look back" in n
+
+
+def test_the_notice_when_the_balance_rose(page, d, tmp_path):
+    n = render(held(page, {"kind": "balance", "from": "a2", "to": "a2", "rise": 6.0, "before": 100, "after": 106}), d, tmp_path)["notice"]
+    assert ">Balance<" in n and "rose" in n and "+$6.00" in n and "Check it" in n and "not profit yet" in n
+
+
+def test_a_long_label_keeps_its_full_name_in_the_hover(page, d, tmp_path):
+    long = "My very long evaluation account name"
+    n = render(held(page, {"kind": "changed", "from": "a1", "to": "a2", "offer": []}, label=long), d, tmp_path)["notice"]
+    assert f'<span class="ac-nl">{long}</span>' in n and f'title="{long} on fortell-eval ended' in n
+
+
+def test_several_waiting_connections_make_one_notice_with_a_count(page, d, tmp_path):
+    p = held(page, {"kind": "changed", "from": "a1", "to": "a2", "offer": []})
+    p["trading"]["accounts"]["connections"]["other"] = {"current": None, "removed": False, "checking": False,
+                                                       "hold": {"kind": "ended", "from": "a1", "to": None}}
+    n = render(p, d, tmp_path)["notice"]
+    assert "2 accounts need you" in n and 'data-acopen="__list"' in n
+
+
+def test_the_sidebar_holds_a_labelled_notice_region():
+    html = PAGE.read_text()
+    assert 'id="acSide" role="region" aria-label="Account notices"' in html
+    assert 'id="acTop" role="region" aria-label="Account notices"' in html

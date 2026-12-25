@@ -10,7 +10,7 @@ import {EXP_TAG, accountLabel, askConfirm, conns, exName, markHTML, pendingAppro
 import {DET, closeDetail, detailHTML, detailLoad, openDetail} from "./detail.js";
 import {DV, applySearch, paintActivity, paintClaude, renderDeskV3, repaintPositions} from "./desk-v3.js";
 import {recentAlerts, unreadCount} from "./alerts.js";
-import {acctOnScope, acctParam} from "./accounts.js";
+import {acctOnScope, acctPaintSide, acctParam} from "./accounts.js";
 
 /* ── the Desk ───────────────────────────────────────────────────────────────
    Four steps: Describe, Backtest, Paper, Live. Inside the Desk the strip is the
@@ -475,6 +475,8 @@ export function paintNav(){
     waiting ? `${waiting} order${waiting === 1 ? "" : "s"} waiting for your approval` : (unread ? `${unread} unread on the alerts bell` : ""));
   setNavCount("n-library", "", "");
   setNavCount("n-connections", connected ? "" : '<span class="nv-connect">connect</span>', connected ? `${connected} connected` : "none connected yet");
+  // an account that ended or changed: its small notice at the bottom of the sidebar (accounts.js)
+  if (typeof acctPaintSide === "function") acctPaintSide();
 }
 function setNavCount(id, html, title){
   const el = $("#" + id);
