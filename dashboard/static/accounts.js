@@ -10,6 +10,7 @@ import {esc, isNum} from "./util.js";
 import {S, fmtDT, fmtUsd, fmtUsdS, render} from "./state.js";
 import {post} from "./app.js";
 
+const AC_PAGES = ["overview", "positions", "activity"];   // the pages that carry the Account menu
 const AC = {scope: "current", menu: false, dlg: null, floor: {}, pick: {}, ans: {}, busy: false, err: null};
 try { const s = localStorage.getItem("desk.acct"); if (s) AC.scope = s; } catch (e) { /* no store */ }
 
@@ -48,6 +49,7 @@ function acKeep(row, keys, scope){
 let acCache = {src: null, scope: null, out: null};
 /** The trading snapshot as the chosen account view sees it: its journal and positions only. */
 export function acctTrading(t){
+  if (!AC_PAGES.includes(S.view)) return t;   // the menu is on these pages only
   const scope = acctScope();
   if (scope === "all" || !t || !(acList().length > 1)) return t;
   if (acCache.src === t && acCache.scope === scope) return acCache.out;
@@ -116,46 +118,48 @@ export function acctNotice(names){
   return err + Object.keys(cs).filter(n => cs[n].hold && (!names || names.includes(n))).map(n => acHoldCard(n, cs[n])).join("");
 }
 
-/* ── the account card for an ended account, and for all of them ───────── */
-function acNum(k, v, cls){ return `<div class="d3-n"><span class="k">${esc(k)}</span><span class="v ${cls || ""}">${v}</span></div>`; }
+/* ── what the existing account card and chart need in an account view ───── */
+/** The ended (or no longer read) account being looked back at, or null in the normal view. */
+export function acctViewed(){ if (!AC_PAGES.includes(S.view)) return null; const a = acByKey(acctScope()); return a && !a.current ? a : null; }
+/** Whether the view is All accounts (with more than one account to show). */
+export function acctIsAll(){ return AC_PAGES.includes(S.view) && acctScope() === "all" && acList().length > 1; }
+/** Every account, for the All accounts chart and list: label, connection, start, end and result. */
+export function acctAll(){ return acList(); }
+/** Run ``fn`` as if the view were ``scope`` (the limit alerts are always about the accounts trading now). */
+export function acctWith(scope, fn){ const was = AC.scope; AC.scope = scope; try { return fn(); } finally { AC.scope = was; } }
+function acNum(k, v, cls, tip){ return `<div class="d3-n ac-n"${tip ? ` title="${esc(tip)}"` : ""}><span class="k">${esc(k)}</span><span class="v ${cls || ""}">${v}</span></div>`; }
 function acTone(v){ return !isNum(v) ? "" : v > 0 ? "up" : v < 0 ? "down" : ""; }
-function acOneHero(a){
+/** The extra row under an ended account's usual four numbers: its start, end, result and trades. */
+export function acctEndedExtras(a){
   const r = acResult(a);
-  const win = a.trades_wins + a.trades_losses ? Math.round(100 * a.trades_wins / (a.trades_wins + a.trades_losses)) + "%" : "n/a";
+  const won = a.trades_wins + a.trades_losses ? Math.round(100 * a.trades_wins / (a.trades_wins + a.trades_losses)) + "% won" : "";
   const when = a.legacy ? "Before accounts were kept" : `${acDay(a.started_at || a.first_seen)} to ${acDay(a.ended_at)}`;
-  return `<div class="d3-hero ac-hero"><div class="d3-herohd"><span class="d3-herottl">${esc(a.label)} · ${esc(a.connection)}</span><span class="gv-tag">${a.state === "ended" ? "Ended" : "Not read"}</span></div>
-    <div class="d3-nums">${acNum("Started with", isNum(a.start_equity) ? esc(fmtUsd(a.start_equity)) : "n/a", isNum(a.start_equity) ? "" : "na")}
+  return `<div class="d3-nums ac-extra">${acNum("Started with", isNum(a.start_equity) ? esc(fmtUsd(a.start_equity)) : "n/a", isNum(a.start_equity) ? "" : "na")}
       ${acNum("Ended at", isNum(a.final_equity) ? esc(fmtUsd(a.final_equity)) : "n/a", isNum(a.final_equity) ? "" : "na")}
-      ${acNum("Result", isNum(r) ? esc(fmtUsdS(r)) : "n/a", isNum(r) ? acTone(r) : "na")}
-      ${acNum("Trades", `${a.trades}<small class="ac-sm"> · ${esc(win)} won</small>`)}</div>
-    <div class="ac-facts"><span>${esc(when)}</span>${a.reason ? `<span>${esc(a.reason)}</span>` : ""}${a.result ? `<span>${esc(a.result)}</span>` : ""}
-      ${a.trades_unknown_pnl ? `<span>${a.trades_unknown_pnl} trade${a.trades_unknown_pnl === 1 ? "" : "s"} with the result not known</span>` : ""}</div>
-    <div class="d3-standing">Read only. Nothing trades on an ended account. Its trades are on Positions and Activity.</div></div>`;
+      ${acNum("Result", isNum(r) ? esc(fmtUsdS(r)) : "n/a", isNum(r) ? acTone(r) : "na", "From its start to its end; trades with no known result are not in it")}
+      ${acNum("Trades", `${a.trades}${won ? `<small class="ac-sm"> · ${esc(won)}</small>` : ""}`)}</div>
+    <div class="d3-standing ac-endnote">Read only · ${esc(when)}${a.reason ? " · " + esc(a.reason) : ""}${a.result ? " · " + esc(a.result) : ""}${a.trades_unknown_pnl ? ` · ${a.trades_unknown_pnl} trade${a.trades_unknown_pnl === 1 ? "" : "s"} with the result not known` : ""}. Nothing trades on an ended account.</div>`;
 }
-function acAllHero(names){
+/** The extra row in All accounts: how many accounts, how many ended, all their trades. */
+export function acctAllExtras(names){
   const list = acList().filter(a => !names || names.includes(a.connection));
-  const byCur = {};
-  list.forEach(a => { const r = a.current ? a.trades_pnl : acResult(a); if (isNum(r)) byCur[a.currency || "USD"] = (byCur[a.currency || "USD"] || 0) + r; });
-  const curs = Object.keys(byCur);
-  const total = curs.length === 1 ? byCur[curs[0]] : null;
   const trades = list.reduce((s, a) => s + (a.trades || 0), 0);
+  return `<div class="d3-nums ac-extra">${acNum("Accounts", String(list.length))}${acNum("Trading now", String(list.filter(a => a.current).length))}
+      ${acNum("Ended", String(list.filter(a => !a.current).length))}${acNum("Trades", String(trades), "", "Closed trades of every account here")}</div>`;
+}
+/** Per account, its own line under the chart in All accounts: label, connection, when, result. */
+export function acctAllRows(names){
+  const list = acList().filter(a => !names || names.includes(a.connection));
   const rows = list.map(a => { const r = a.current ? a.trades_pnl : acResult(a);
     return `<div class="hb-row"><span class="hv-pmk">${AC_MARK}</span><span class="hb-nm">${esc(a.label)}</span><span class="hb-v mut">${esc(a.connection)} · ${a.current ? "now" : a.state === "ended" ? "ended " + esc(acDay(a.ended_at)) : "earlier"}</span><span class="hb-p ${acTone(r)}">${isNum(r) ? esc(fmtUsdS(r)) : "n/a"}</span></div>`; }).join("");
-  return `<div class="d3-hero ac-hero"><div class="d3-herohd"><span class="d3-herottl">All accounts</span></div>
-    <div class="d3-nums">${acNum("Profit / loss", isNum(total) ? esc(fmtUsdS(total)) : "per currency", isNum(total) ? acTone(total) : "na")}
-      ${acNum("Accounts", String(list.length))}${acNum("Ended", String(list.filter(a => a.state !== "active").length))}${acNum("Trades", String(trades))}</div>
-    <div class="hb"><div class="hb-cap">Each account on its own line. Loss floors, room and equity are per account, so they are never added up: pick one in the Account menu to see its own.</div>${rows}</div></div>`;
+  return `<div class="hb"><div class="hb-cap">Each account on its own line, from its own start. Loss floors and room are per account, so they are not added up.</div>${rows}</div>`;
 }
-/** The account card for the chosen view, or null when the normal (current) card applies. */
-export function acctHero(names){
-  const s = acctScope();
-  if (s === "current") return null;
-  if (s === "all") return acAllHero(names);
-  const a = acByKey(s);
-  return a && !a.current ? acOneHero(a) : null;
+/** The P&L of the accounts that are not trading now (their results), added to the headline P&L in All accounts. */
+export function acctEndedPnl(names){
+  return acList().filter(a => !a.current && (!names || names.includes(a.connection))).reduce((s, a) => { const r = acResult(a); return s + (isNum(r) ? r : 0); }, 0);
 }
-/** Whether the chosen view is read only (an ended account): live-only cards are left out. */
-export function acctReadOnly(){ const a = acByKey(acctScope()); return !!(a && !a.current); }
+/** Whether the view is read only (an ended account): nothing in it can trade. */
+export function acctReadOnly(){ return !!acctViewed(); }
 
 /* ── the dialog: start on the new account ──────────────────────────────── */
 function acLimits(){

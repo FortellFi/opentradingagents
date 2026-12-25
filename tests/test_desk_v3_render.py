@@ -93,6 +93,16 @@ DV.gv = _single;
 DV.stageFilter = "live";
 try { out.live = renderDeskV3(); } catch (e){ out.live = "THREW: " + e.message + "\\n" + (e.stack||""); }
 try { DV.gv = "all"; out.heroall = renderDeskV3(); DV.gv = _single; } catch (e){ out.heroall = "THREW: " + e.message; }
+// the Account views (accounts.js): the Overview as it renders for each account and for all of them
+out.acctviews = {};
+const _acList = ((S.data.trading || {}).accounts || {}).accounts || [];
+if (_acList.length > 1){
+  const _view = S.view; S.view = "overview";
+  ["current", "all", ..._acList.filter(a => !a.current).map(a => a.key)].forEach(k => {
+    try { out.acctviews[k] = acctWith(k, () => renderDeskV3()); } catch (e){ out.acctviews[k] = "THREW: " + e.message + "\\n" + (e.stack||""); }
+  });
+  S.view = _view;
+}
 // item 8: the account card's Paper side of the Real|Paper toggle
 try { DV.gv = "all"; DV.heroMode = "paper"; out.heropaper = renderDeskV3(); DV.heroMode = "real"; DV.gv = _single; } catch (e){ out.heropaper = "THREW: " + e.message; }
 DV.stageFilter = "paper";
@@ -2228,3 +2238,63 @@ def test_unknown_fill_events_read_plainly_in_activity(page, d, tmp_path):
     assert "no stop found at the venue" in act
     assert '<span class="ev-k k-skip">did not fill</span> · nothing booked' in act
     assert "fill unknown" in out["live"]                          # the Overview's activity card too
+
+
+# ── the Account views keep every part of the account card ─────────────────────
+
+def accounts_page(page):
+    """Two accounts on the one connection: a1 ended 10 days ago, a2 trading now."""
+    p = copy.deepcopy(page)
+    ended = NOW - 10 * 86400
+    for r in p["trading"]["journal"]:
+        if r.get("event") == "closed":
+            r["account"] = "a2"
+            r["connection"] = "fortell-eval"
+    for i, pnl in enumerate((1.2, -0.4, 2.1, -0.8, 1.5)):
+        p["trading"]["journal"].append({"at": ended - (6 - i) * 86400, "event": "closed", "connection": "fortell-eval",
+                                        "account": "a1", "strategy": "ma-envelope-reversion", "symbol": "VVVUSDT",
+                                        "side": "long", "pnl": pnl, "entry": 25.0, "exit": 25.5, "qty": 1})
+    for pos in p["trading"]["positions"]:
+        pos["account"] = "a2"
+    p["trading"]["accounts"] = {
+        "accounts": [
+            {"key": "a1", "connection": "fortell-eval", "label": "Account 1", "state": "ended", "current": False,
+             "started_at": ended - 14 * 86400, "first_seen": ended - 14 * 86400, "ended_at": ended,
+             "start_equity": 100.0, "final_equity": 103.6, "result_usd": 3.6, "reason": "its time ran out",
+             "trades": 5, "trades_wins": 3, "trades_losses": 2, "trades_pnl": 3.6, "trades_unknown_pnl": 0,
+             "legacy": False, "currency": "USD"},
+            {"key": "a2", "connection": "fortell-eval", "label": "Account 2", "state": "active", "current": True,
+             "started_at": ended + 3600, "first_seen": ended + 3600, "ended_at": None, "start_equity": 100.0,
+             "trades": 1, "trades_wins": 0, "trades_losses": 1, "trades_pnl": -0.61, "trades_unknown_pnl": 0,
+             "legacy": False, "currency": "USD"}],
+        "connections": {"fortell-eval": {"current": "a2", "removed": False, "checking": False, "hold": None}},
+        "unreadable": None}
+    return p
+
+
+@pytest.mark.parametrize("view", ["current", "all", "a1"])
+def test_every_account_view_keeps_the_chart_ranges_floor_figures_and_limits(page, d, tmp_path, view):
+    html = render(accounts_page(page), d, tmp_path)["acctviews"][view]
+    assert not html.startswith("THREW"), html
+    for part in ('class="d3-eq"', 'class="eq-chart"', 'class="eqc-wrap"', 'data-chart=',
+                 'data-eqrange="1d"', 'data-eqrange="1w"', 'data-eqrange="1m"', 'data-eqrange="all"',
+                 "worst case", "loss floor", "past floor", 'class="d3-lim', "<h2>Limits</h2>",
+                 ">Account value<", ">Profit / loss<", ">Open P&L<", ">Room left<"):
+        assert part in html, f"{part} is missing in the {view} view"
+
+
+def test_the_ended_account_shows_its_own_life_and_figures(page, d, tmp_path):
+    html = render(accounts_page(page), d, tmp_path)["acctviews"]["a1"]
+    assert "Account 1" in html and ">Ended<" in html and "Started with" in html and "Result" in html
+    assert "eqc-dot" in html, "its own trades are dots on its own line"
+    assert "in force now" in html
+    assert "+$3.60" in html
+
+
+def test_all_accounts_draws_one_line_per_account_and_keeps_the_title_elsewhere(page, d, tmp_path):
+    out = render(accounts_page(page), d, tmp_path)
+    html = out["acctviews"]["all"]
+    assert html.count("<polyline") >= 2 and "Account 1 · fortell-eval" in html and "Account 2 · fortell-eval" in html
+    assert "Every account, ended ones too" in html
+    plain = render(page, d, tmp_path)["heroall"]
+    assert ">All accounts<" in plain, "the normal view keeps its title"

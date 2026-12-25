@@ -125,7 +125,11 @@ export const CMP_ROWS = [["return_pct", "Would have made", "return"], ["sharpe",
 
 // the scorecards follow the account view (accounts.js): the accounts trading now by default
 async function loadScores(){
-  return getJSON(`/api/desk/scorecards?account=${acctParam()}`).catch(() => ({strategies: {}, equity: [], today_closed: [], totals: {}}));
+  const empty = () => ({strategies: {}, equity: [], today_closed: [], totals: {}});
+  // the limit alerts and today's loss are about the accounts trading now, whatever account is viewed
+  D.scoresNow = acctParam() === "current" ? null
+    : await getJSON("/api/desk/scorecards?account=current").catch(empty);
+  return getJSON(`/api/desk/scorecards?account=${acctParam()}`).catch(empty);
 }
 export async function deskLoad(){
   try {
