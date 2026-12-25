@@ -6,6 +6,7 @@ helpers (module/fmt_source) so the formatters are the real ones.
 """
 import copy
 import json
+from pathlib import Path
 import shutil
 import subprocess
 import time
@@ -142,6 +143,21 @@ out.fe = {
   entriesPaused: friendlyError({event: "rejected", reasons: ["Perps entries are paused"], code: "entries_stopped"}),
   cents: friendlyError("this trade could lose $49.80 at its stop; with a 20% allowance for stops filling late that is $59.76, but only $50.00 is left before your floor"),
 };
+// goal flow: the Overview goal line and the Describe goal header both read S.data.next. A
+// hostile goal is quoted as data (escaped), never as markup.
+S.data = S.data || {};
+S.data.next = {goal: "grow <b>safely</b>", goal_kind: "trade", step: "setup", actor: "you",
+  says: "Finish setting up: one more answer", command: null, page: "overview", cta: null, trading: false,
+  steps: [{id: "setup", label: "Setup", state: "now"}, {id: "describe", label: "Describe", state: "next"},
+          {id: "backtest", label: "Backtest", state: "future"}, {id: "paper", label: "Paper", state: "future"},
+          {id: "live", label: "Live", state: "future"}], journeys: []};
+DV.deskTab = "overview";
+try { out.ovgoal = renderDeskV3(); } catch (e){ out.ovgoal = "THREW: " + e.message + "\\n" + (e.stack||""); }
+S.data.next = {...S.data.next, trading: true, step: "live", actor: "agent", says: "Live and watching for the next signal",
+  journeys: [{connection: "demo", steps: [{id: "pass", name: "Pass <it>", state: "now", says: "halfway there"}]}]};
+try { out.ovlive = renderDeskV3(); } catch (e){ out.ovlive = "THREW: " + e.message; }
+DV.deskTab = undefined;
+try { out.describe_goal = describeStage(); } catch (e){ out.describe_goal = "THREW: " + e.message; }
 console.log(JSON.stringify(out));
 """
 
@@ -1202,13 +1218,62 @@ def test_describe_stage_replaces_the_idea_list(page, d, tmp_path):
     out = render(page, d, tmp_path)
     assert ">Describe<" in out["live"]                                    # the first pipeline tile is Describe
     stage = out["ideastage"]
-    assert 'class="ds-wrap"' in stage and "Describe an idea" in stage     # the idea stage IS Describe
+    assert 'class="ds-wrap"' in stage                                    # the idea stage IS Describe
     ds = out["describe"]
+    # the step now starts from the goal: a goal line, then the two ways in
+    assert 'class="ds-goal' in ds                                        # the goal line that starts the step
+    assert "Let your agent find ideas for this goal" in ds and "I have an idea" in ds
+    assert 'class="ds-say"' in ds and "opentradingagents" in ds          # each way gives a sentence to say
     assert "Example prompts" in ds and "What happens next" in ds
     assert 'class="ds-copy"' in ds and "data-copy=" in ds                 # copyable example prompts
     assert 'class="snm ds-idea"' not in ds                               # the "ideas you described" chips are gone (item 2)
     assert "Ideas to start from" in ds and 'class="ds-seed lc"' in ds     # three library starters (item 14)
     assert "data-libteaser=" in ds                                        # a starter opens its library page
+
+
+def test_the_overview_goal_card_shows_the_goal_path_and_next(page, d, tmp_path):
+    """The goal card on the Overview: the goal, the one path as named dots, the next action, and
+    one button only when the user must act. The goal is escaped, not run."""
+    out = render(page, d, tmp_path)
+    g = out["ovgoal"]
+    assert "ovgoal" in g                                                         # a narrow card, not a top line
+    assert "grow &lt;b&gt;safely&lt;/b&gt;" in g and "<b>safely</b>" not in g   # the goal is data
+    assert 'class="ov-dot st-now"' in g and ">Setup<" in g and ">Live<" in g     # the one path as dots
+    assert "Finish setting up" in g                                              # the next says
+    assert "Finish setup" in g and 'data-view="profile"' in g                    # the user-must-act button
+
+
+def test_the_overview_goal_card_gives_way_to_a_live_line_once_live(page, d, tmp_path):
+    out = render(page, d, tmp_path)
+    lv = out["ovlive"]
+    assert "ovgoal" in lv and 'class="ovg-live"' in lv                           # the card shows a "Live" line
+    assert "Live and watching for the next signal" in lv
+    assert 'class="ov-dot' not in lv                                             # the path row is gone once live
+    assert "Finish setup" not in lv                                              # no action button once live
+
+
+def test_the_desk_opens_on_the_step_the_user_is_on_once():
+    """An empty desk starts at Describe, not at an empty Live; after that the user's own pick stays."""
+    import shutil
+    import subprocess
+    if not shutil.which("node"):
+        import pytest
+        pytest.skip("node is needed")
+    src = (Path(__file__).resolve().parents[1] / "dashboard" / "static" / "desk-v3.js").read_text()
+    a = src.index("const STAGE_OF_STEP"); b = src.index("function stageContent")
+    js = ("const DV = {stageFilter: 'live'}; let N = null; const deskNext = () => N;" + src[a:b] +
+          "const out = []; startStage(); out.push(DV.stageFilter); N = {step: 'describe'}; startStage(); out.push(DV.stageFilter);"
+          "DV.stageFilter = 'paper'; startStage(); out.push(DV.stageFilter); console.log(out.join(','));")
+    got = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=30)
+    assert got.stdout.strip() == "live,idea,paper", got.stderr
+
+
+def test_the_describe_goal_header_quotes_the_goal_as_data(page, d, tmp_path):
+    out = render(page, d, tmp_path)
+    dg = out["describe_goal"]
+    assert 'class="ds-goal"' in dg and "Your goal" in dg
+    assert "grow &lt;b&gt;safely&lt;/b&gt;" in dg and "<b>safely</b>" not in dg
+    assert "Change" in dg and 'data-view="profile"' in dg
 
 
 def test_overview_prefers_the_live_venue_balance_with_estimate_fallback(page, d, tmp_path):

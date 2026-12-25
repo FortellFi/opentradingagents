@@ -46,6 +46,16 @@ class FakeAdapter(BaseAdapter):
     def exit_fills(self, symbol, side, since_ms):
         return BOOK["exit_fills"].get(symbol)
 
+    def journey(self, *a, **k):
+        """A test journey, so the optional post-Live hook has something to exercise. Set
+        ``BOOK["journey"]`` to a list to return it, to the string "boom" to raise (the reader
+        must survive that), or leave it unset for the default of no extra steps."""
+        j = BOOK.get("journey")
+        if j == "boom":
+            from . import AdapterError
+            raise AdapterError("the venue refused the journey read")
+        return j
+
     def price(self, symbol):
         return BOOK["prices"].get(symbol) or _live_price(symbol)
 

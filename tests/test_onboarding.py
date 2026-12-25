@@ -4,20 +4,52 @@ import pytest
 from dashboard import state
 
 
-def test_there_are_six_steps(strat_home):
+def test_there_are_seven_steps_and_the_goal_is_first(strat_home):
     o = state.onboarding()
-    assert o["steps"] == 6
-    # one question per step. Step 6 is the floor alone: the "starting capital" question was
-    # removed because nothing read account.starting_equity_usd, so asking for it was a lie.
-    assert len(o["questions"]) == 6
-    assert [q["key"] for q in o["questions"] if q["step"] == 6] == ["max_total_loss_usd"]
+    # The goal was added as the first question, so the six money/profile questions moved to
+    # steps 2..7. One question per step. Step 7 is the floor alone (the "starting capital"
+    # question was removed long ago because nothing read account.starting_equity_usd).
+    assert o["steps"] == 7
+    assert len(o["questions"]) == 7
+    assert [q["key"] for q in o["questions"] if q["step"] == 1] == ["goal"]
+    assert [q["key"] for q in o["questions"] if q["step"] == 7] == ["max_total_loss_usd"]
 
 
-def test_nothing_is_answered_to_begin_with(strat_home):
+def test_only_the_goal_is_asked_until_a_kind_is_chosen(strat_home):
+    """The goal decides which other questions apply, so before it is answered it is the only
+    thing missing. A beginner is never faced with six questions they have no context for."""
     o = state.onboarding()
     assert o["onboarded"] is False
-    assert o["missing"] == ["experience", "trader_type", "venues", "rules",
-                            "risk_per_trade_usd", "max_total_loss_usd"]
+    assert o["missing"] == ["goal"]
+
+
+def test_the_goal_kind_shapes_which_questions_apply(strat_home):
+    # learn and test need no venue or money yet; trade needs everything.
+    state.answer("goal", {"kind": "learn", "text": "show me how it works"})
+    assert state.onboarding()["missing"] == ["experience", "trader_type", "rules"]
+    state.answer("goal", {"kind": "trade", "text": "grow my account"})
+    assert state.onboarding()["missing"] == ["experience", "trader_type", "venues", "rules",
+                                             "risk_per_trade_usd", "max_total_loss_usd"]
+
+
+def test_a_goal_is_free_text_plus_a_kind_and_the_text_is_kept_as_data(strat_home):
+    state.answer("goal", {"kind": "trade", "text": "  pass my <eval> account  "})
+    p = state.profile()
+    assert p["goal_kind"] == "trade"
+    assert p["goal"] == "pass my <eval> account"            # trimmed; the markup is kept verbatim as data
+    o = state.onboarding()
+    assert o["answers"]["goal"] == {"text": "pass my <eval> account", "kind": "trade"}
+
+
+def test_a_goal_longer_than_the_cap_is_trimmed(strat_home):
+    state.answer("goal", {"kind": "learn", "text": "x" * 5000})
+    assert len(state.profile()["goal"]) == state.GOAL_MAX_LEN
+
+
+def test_a_bad_goal_kind_is_refused(strat_home):
+    with pytest.raises(ValueError, match="goal_kind must be one of"):
+        state.answer("goal", {"kind": "gamble", "text": "to the moon"})
+    assert state.profile().get("goal_kind") is None
 
 
 def test_an_answer_lands_where_it_belongs_without_the_caller_knowing(strat_home):
@@ -34,21 +66,37 @@ def test_an_answer_lands_where_it_belongs_without_the_caller_knowing(strat_home)
 
 
 def test_answering_everything_finishes_onboarding(strat_home):
-    for k, v in (("experience", "pro"), ("trader_type", "swing"), ("venues", ["fortell"]),
+    for k, v in (("goal", {"kind": "trade", "text": "grow it"}),
+                 ("experience", "pro"), ("trader_type", "swing"), ("venues", ["fortell"]),
                  ("rules", {"sharpe_min": 1.1}), ("risk_per_trade_usd", 10),
                  ("max_total_loss_usd", 50)):
-        state.answer(k, v)
+        state.answer(k, v, from_dashboard=True)   # from_dashboard lets the first floor through
     o = state.onboarding()
     assert o["missing"] == []
     assert o["onboarded"] is True
     assert o["answers"]["venues"] == ["fortell"]
 
 
+def test_a_learn_goal_finishes_without_the_money_questions(strat_home):
+    """learn is set up once it can build something to watch: no venue, no risk, no floor."""
+    for k, v in (("goal", {"kind": "learn", "text": "just curious"}),
+                 ("experience", "none"), ("trader_type", "agent"), ("rules", {"sharpe_min": 1.0})):
+        state.answer(k, v)
+    o = state.onboarding()
+    assert o["missing"] == [] and o["onboarded"] is True
+    # the money questions still come back, flagged as not applying, so the page can say
+    # "asked when you trade" rather than nag
+    applies = {q["key"]: q["applies"] for q in o["questions"]}
+    assert applies["max_total_loss_usd"] is False and applies["risk_per_trade_usd"] is False
+    assert applies["rules"] is True
+
+
 def test_the_floor_is_part_of_the_interview(strat_home):
-    """It is the only value that blocks trading, and the mock never asked for it. Onboarding
+    """It is the only value that blocks trading, and the mock never asked for it. A trade goal
     has to end with the user able to actually trade."""
+    state.answer("goal", {"kind": "trade", "text": "trade it"})
     assert "max_total_loss_usd" in state.onboarding()["missing"]
-    state.answer("max_total_loss_usd", 200)
+    state.answer("max_total_loss_usd", 200, from_dashboard=True)
     assert state.load_config()["limits"]["max_total_loss_usd"] == 200.0
     assert "max_total_loss_usd" not in state.onboarding()["missing"]
 
@@ -56,6 +104,7 @@ def test_the_floor_is_part_of_the_interview(strat_home):
 def test_choosing_the_shipped_number_still_counts_as_choosing(strat_home):
     """Whether a question has been answered is recorded, not guessed from the value. Someone
     who wants exactly the default must not be asked again forever."""
+    state.answer("goal", {"kind": "trade", "text": "trade it"})
     default = state.DEFAULT_CONFIG["limits"]["max_risk_per_trade_usd"]
     assert "risk_per_trade_usd" in state.onboarding()["missing"]
     state.answer("risk_per_trade_usd", default)
@@ -89,7 +138,7 @@ def test_several_venues_can_be_chosen(strat_home):
 def test_the_questions_say_which_ones_the_chat_fills_in(strat_home):
     """The page shows those pre-filled for confirmation rather than asking again."""
     from_chat = [q["key"] for q in state.onboarding()["questions"] if q["from_chat"]]
-    assert from_chat == ["experience", "trader_type"]
+    assert from_chat == ["goal", "experience", "trader_type"]
 
 
 def test_every_question_is_asked_in_plain_words(strat_home):
@@ -104,6 +153,7 @@ def test_every_question_is_asked_in_plain_words(strat_home):
 def test_the_chat_and_the_page_answer_the_same_interview(api):
     """Answered in one, visible in the other. That is the whole requirement: a user who
     starts in the chat and opens the dashboard sees their own answers, not a blank form."""
+    state.answer("goal", {"kind": "trade", "text": "grow it"})   # a trade goal asks everything
     state.answer("experience", "none")                      # as the chat would
     status, out = api("/api/profile")
     assert status == 200
@@ -122,8 +172,10 @@ def test_the_page_gets_the_questions_not_just_the_answers(api):
     """It renders the six steps from these, so the wording cannot differ between the two."""
     _, out = api("/api/profile")
     keys = [q["key"] for q in out["questions"]]
-    assert keys[0] == "experience" and out["steps"] == 6
-    exp = out["questions"][0]
+    assert keys[0] == "goal" and keys[1] == "experience" and out["steps"] == 7
+    goal = out["questions"][0]
+    assert [k[0] for k in goal["kinds"]] == ["learn", "test", "trade"]
+    exp = out["questions"][1]
     assert [o[0] for o in exp["options"]] == ["none", "some", "pro"]
 
 
