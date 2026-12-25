@@ -588,6 +588,33 @@ def test_position_carries_resting_trigger_legs_from_the_same_read(ad, venue):
     assert "7" in ids and "8" in ids
 
 
+def test_malformed_legs_never_change_the_position(ad, venue, monkeypatch):
+    """The trigger legs are display only. If reading them raises, position() still returns the money
+    fields and simply leaves "orders" off. No legs -> "orders" == [] (the venue lists none). A NaN
+    trigger becomes None; the leg is kept."""
+    ad.open("SOL", "long", 0.5, 95.0, 110.0, 1, "isolated")
+    base = ad.position("SOLUSDT")
+    money = {f: base[f] for f in ("side", "qty", "entry", "liquidation", "unrealized_pnl")}
+
+    def boom(symbol, sub):
+        raise RuntimeError("could not decode the subaccount")
+    monkeypatch.setattr(ad, "_legs", boom)
+    pos = ad.position("SOLUSDT")
+    assert "orders" not in pos
+    assert {f: pos[f] for f in money} == money
+
+    monkeypatch.setattr(ad, "_legs", lambda symbol, sub: [])
+    empty = ad.position("SOLUSDT")
+    assert empty["orders"] == []
+
+    monkeypatch.setattr(ad, "_legs", lambda symbol, sub: [
+        {"kind": "sl", "id": "s9", "trigger": float("nan")},
+        {"kind": "tp", "id": "t9", "trigger": 110.0}])
+    pos2 = ad.position("SOLUSDT")
+    assert [o["kind"] for o in pos2["orders"]] == ["stop", "take_profit"]
+    assert pos2["orders"][0]["trigger"] is None and pos2["orders"][1]["trigger"] == 110.0
+
+
 def test_close_sells_the_whole_position_reduce_only_then_clears_its_stops(ad, venue):
     ad.open("SOL", "long", 0.5, 95.0, 110.0, 1, "isolated")
     r = ad.close("SOL")

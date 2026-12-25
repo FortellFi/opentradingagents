@@ -323,9 +323,12 @@ export const VENUE_LOGOS = {
    aria-hidden. */
 export function markHTML(key, text){
   const logo = key && VENUE_LOGOS[key];
+  // the text is the fallback shown when there is no logo (or it fails to load), so it must never be
+  // empty, or the box reads as a blank square. Fall back to a neutral dot.
+  const label = (text == null ? "" : String(text)).trim() || "\u00b7";
   return `<span class="cmark" aria-hidden="true">${logo
     ? `<img class="cmark-logo" src="/static/venues/${logo}" alt="" aria-hidden="true" loading="lazy" onerror="this.remove()">` : ""
-  }<span class="cmark-txt">${esc(text)}</span></span>`;
+  }<span class="cmark-txt">${esc(label)}</span></span>`;
 }
 /* An evaluation is paper money bought with real money: neither "Paper" nor "real money". */
 // Venue-neutral: an account is an evaluation when its venue is marked stakes:"evaluation", or when

@@ -956,7 +956,7 @@ function pipeline(pos){
     {k: "backtest", lab: "Backtest", c: nBt, sub: nRunning ? `${nRunning} running now` : nBt ? `${nBt} tested · ${nPass} passed` : "none tested",
      status: nBt === 0 && !nRunning ? "grey" : nFail ? "amber" : "green", word: nBt === 0 && !nRunning ? "" : nFail ? "some failed" : "all passed",
      kv: [["Passed", nPass], ["Failed", nFail]]},
-    {k: "paper", lab: "Paper", c: paperReady() ? nPaper : "–", sub: !paperReady() ? "loading…" : nPaper ? `${pReady} ready` : "none on paper",
+    {k: "paper", lab: "Paper", c: paperReady() ? nPaper : "", sub: !paperReady() ? "loading…" : nPaper ? `${pReady} ready` : "none on paper",
      status: !paperReady() || nPaper === 0 ? "grey" : pDrift ? "amber" : "green", word: !paperReady() || nPaper === 0 ? "" : pDrift ? "needs a look" : "ready",
      kv: paperReady() ? [["Ready", pReady], ["Needs a look", pDrift], ["Proving", pProv]] : [["Status", "still loading"]]},
     {k: "live", lab: "Live", c: nLive, sub: `${inTrade} position${inTrade === 1 ? "" : "s"} open`,
@@ -1271,7 +1271,7 @@ function liveConnLine(strat, mine){
   return `<div class="gconn${cs.length > 1 ? " multi" : ""}">${cs.map(e => {
     const v = e.c && venueOf(e.c), tag = e.c ? stakesTag(e.c) : null;
     const money = tag ? (tag.cls === "t-real" ? "real" : tag.cls === "t-eval" ? "eval" : "paper") : "";
-    const mark = markHTML(v && v.k, (v && v.mark) || (e.c ? exName(e.c) : e.venue).slice(0, 2).toUpperCase());
+    const mark = markHTML(v && v.k, (v && v.mark) || ((e.c ? (accountLabel(e.c) || exName(e.c)) : e.venue) || "").slice(0, 2).toUpperCase());
     const mp = (mine || []).filter(p => p.connection === e.venue), vp = mp.reduce((a, p) => a + (p.openPnl || 0), 0);
     const st = mp.length ? `<span class="gc-st ${toneOf(vp)}">${fmtUsdS(vp)}</span>` : `<span class="gc-st mut">waiting</span>`;
     return `<span class="gc-i">${mark}<span class="gc-nm">${esc(e.c ? accountLabel(e.c) : e.venue)}</span>`
@@ -1897,7 +1897,7 @@ const isoDay = dt => `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2
 function calLabel(){
   const d = s => { const [, m, dd] = s.split("-"); return `${CAL_MONTHS[+m - 1].slice(0, 3)} ${+dd}`; };
   const f = DV.ap.from, t = DV.ap.to;
-  return f && t ? `${d(f)} – ${d(t)}` : f ? `from ${d(f)}` : t ? `to ${d(t)}` : "Custom range";
+  return f && t ? `${d(f)} to ${d(t)}` : f ? `from ${d(f)}` : t ? `to ${d(t)}` : "Custom range";
 }
 /* The month grid for the date-range picker: today marked, the two endpoints selected, the days
    between them highlighted. */
@@ -2155,59 +2155,90 @@ function posUnprotected(p){
   if (p.unprotected === true || p.protection === "unprotected" || p.protection === "unconfirmed" || p.protection_confirmed === false) return true;
   return Array.isArray(p.warnings) && p.warnings.some(w => /unprotected|no stop|stop[^a-z]*not/i.test(String(w)));
 }
+// Statuses that mean the order is resting at the venue right now. Anything else that is a non-empty
+// word (and not clearly done, which the adapter already drops) is a status we do not recognise, so the
+// row is shown "status unclear", never as active. An empty/absent status means the venue just listed it.
+const REST_STATUS = new Set(["active", "open", "resting", "live", "working", "pending", "new", "placed", "accepted"]);
+// Does this position carry the venue's own list of resting orders (present, even empty), or only our
+// own recorded stop/target? "live.orders" is the adapter's read of the venue; a generic "orders" the
+// same. An EMPTY list still counts as the venue speaking: it says the venue holds no stop/take.
+function posOrdersFromVenue(p){
+  return !!(p && ((p.live && Array.isArray(p.live.orders)) || Array.isArray(p.orders)));
+}
 function ordersForPosition(p){
   const dist = k => isNum(p.price) && isNum(k) && p.price ? Math.abs(k - p.price) / p.price * 100 : null;
-  // prefer a real list of the venue's resting orders when an adapter already read them (it rides on
-  // position.live.orders; see the adapters that fetch them inside the same reconcile read), then a
-  // generic position.orders, then our own single stop + target record.
-  const src = (p.live && Array.isArray(p.live.orders) && p.live.orders.length) ? p.live.orders
-    : (Array.isArray(p.orders) && p.orders.length) ? p.orders : null;
+  const venueList = (p.live && Array.isArray(p.live.orders)) ? p.live.orders
+    : Array.isArray(p.orders) ? p.orders : null;
   let list;
-  if (src){
-    list = src.map(o => {
+  if (venueList){
+    // The venue told us its resting orders (an empty list = it holds none). Each row says it was read
+    // from the venue; an id that is not our stop/target id is flagged as not placed by OTA; a status
+    // word we do not know is shown "status unclear", never active.
+    list = venueList.map(o => {
       const raw = String(o.kind || o.type || "Order"), low = raw.toLowerCase();
       const isTarget = /take|target|profit|(^|_)tp($|_)/.test(low), isStop = /stop|(^|_)sl($|_)/.test(low);
+      const id = o.order_id != null ? String(o.order_id) : (o.orderId != null ? String(o.orderId) : (o.id != null ? String(o.id) : ""));
+      const sw = o.status != null ? String(o.status) : "";
+      const unclear = !!sw && !REST_STATUS.has(sw.toLowerCase());
+      const ours = !!id && (id === String(p.stop_order_id || "") || id === String(p.target_order_id || ""));
       return {kind: isTarget ? "Take profit" : isStop ? "Stop" : raw, cls: isTarget ? "target" : isStop ? "stop" : "",
         trig: num(o.trigger != null ? o.trigger : (o.price != null ? o.price : o.triggerPrice)),
         qty: num(o.qty != null ? o.qty : (o.amount != null ? o.amount : p.qty)),
-        placed: !!(o.order_id || o.orderId || o.id), trailed: !!o.trailed};
+        source: "venue", ours, unclear, statusword: sw, trailed: !!o.trailed};
     });
-    if (!list.some(o => o.cls === "stop")) list.unshift({kind: "Stop", cls: "nostop", missing: true});
+    if (!list.some(o => o.cls === "stop"))
+      list.unshift({kind: "Stop", cls: "nostop", missing: true, source: "venue", recordStop: isNum(p.stop) ? p.stop : null});
   } else if (isNum(p.stop)){
-    // a stop PRICE with no stop order id is not a resting order at the venue; say so, never show it as
-    // a normal stop. A stop WITH an order id can still be flagged unconfirmed by the engine.
+    // No venue read: our OWN record. A stop PRICE with no stop order id is not a resting order at the
+    // venue; say so. A stop WITH an order id can still be flagged unconfirmed by the engine.
     list = [p.stop_order_id
-      ? {kind: "Stop", cls: "stop", trig: p.stop, qty: p.qty, placed: true, trailed: !!p.trailed, unconfirmed: posUnprotected(p)}
-      : {kind: "Stop", cls: "priceonly", trig: p.stop, qty: p.qty, priceonly: true}];
-    if (isNum(p.target)) list.push({kind: "Take profit", cls: "target", trig: p.target, qty: p.qty, placed: !!p.target_order_id});
+      ? {kind: "Stop", cls: "stop", trig: p.stop, qty: p.qty, source: "record", placed: true, trailed: !!p.trailed, unconfirmed: posUnprotected(p)}
+      : {kind: "Stop", cls: "priceonly", trig: p.stop, qty: p.qty, source: "record", priceonly: true}];
+    if (isNum(p.target)) list.push({kind: "Take profit", cls: "target", trig: p.target, qty: p.qty, source: "record", placed: !!p.target_order_id});
   } else {
-    list = [{kind: "Stop", cls: "nostop", missing: true}];
-    if (isNum(p.target)) list.push({kind: "Take profit", cls: "target", trig: p.target, qty: p.qty, placed: !!p.target_order_id});
+    list = [{kind: "Stop", cls: "nostop", missing: true, source: "record"}];
+    if (isNum(p.target)) list.push({kind: "Take profit", cls: "target", trig: p.target, qty: p.qty, source: "record", placed: !!p.target_order_id});
   }
   list.forEach(o => { o.d = isNum(o.trig) ? dist(o.trig) : null; });
   return list;
 }
 function openOrdersKinds(pos){ return [...new Set(pos.flatMap(ordersForPosition).filter(o => !o.missing).map(o => o.kind))]; }
 function orderTags(o){
-  return [
-    o.trailed ? `<span class="po-tag po-trail" title="The stop has moved to lock in a gain">trailed</span>` : "",
-    o.priceonly ? `<span class="po-tag po-warn" title="A stop price is on record, but no stop order is recorded at the venue.">price only, no order</span>` : "",
-    o.unconfirmed ? `<span class="po-tag po-warn" title="OTA has not confirmed this stop is resting at the venue.">stop not confirmed</span>` : "",
-    o.placed && !o.priceonly && !o.unconfirmed ? `<span class="po-tag po-rest" title="OTA placed this order. Not a live read.">placed</span>` : "",
-  ].join("");
+  const t = [];
+  if (o.trailed) t.push(`<span class="po-tag po-trail" title="The stop has moved to lock in a gain">trailed</span>`);
+  if (o.source === "venue"){
+    if (o.unclear) t.push(`<span class="po-tag po-warn" title="The venue returned a status OTA does not recognise, so this is not shown as active.">status unclear${o.statusword ? ": " + esc(o.statusword) : ""}</span>`);
+    else if (o.ours) t.push(`<span class="po-tag po-rest" title="Read from the venue with the account.">at venue</span>`);
+    else t.push(`<span class="po-tag po-warn" title="This order is at the venue, but OTA did not place it.">not placed by OTA</span>`);
+  } else {
+    if (o.priceonly) t.push(`<span class="po-tag po-warn" title="A stop price is on OTA's own record, but no stop order is recorded at the venue.">price only, no order</span>`);
+    else if (o.unconfirmed) t.push(`<span class="po-tag po-warn" title="OTA has not confirmed this stop is resting at the venue.">stop not confirmed</span>`);
+    else if (o.placed) t.push(`<span class="po-tag po-rest" title="OTA's own record, not a live read of the venue.">placed</span>`);
+  }
+  return t.join("");
 }
 function openOrdersTable(pos){
   if (!pos.length) return posActive() ? posNoMatch() : posEmpty("No open positions", "With nothing open there are no resting orders.");
-  const cap = `<div class="pos-cap">Orders OTA placed for each position. Not a live read of the venue.</div>`;
-  const rows = [], cards = [];
+  const cap = `<div class="pos-cap">Stops and take profits for each open position. Each row is tagged read from the venue, or OTA's own record.</div>`;
+  const rows = [], cards = [], seenVenue = new Set();
   pos.forEach(p => {
+    // if two of our positions share a market and connection, the venue's resting orders are the same for
+    // both: list them once, under the first, not twice as if each had its own.
+    const mkKey = `${p.connection || ""}|${p.symbol || ""}`;
+    if (posOrdersFromVenue(p) && seenVenue.has(mkKey)) return;
     const orders = ordersForPosition(p).filter(o => !DV.pos.kind || o.kind === DV.pos.kind || o.missing);
     if (!orders.length) return;
+    if (posOrdersFromVenue(p)) seenVenue.add(mkKey);
     rows.push(`<tr class="po-grouphead"><td colspan="6">${esc(joinDot([shortSym(p.symbol), p.side || "", p.strategy || "", venueTabName(p.connection || "")]))}</td></tr>`);
     orders.forEach(o => {
       if (o.missing){
-        rows.push(`<tr class="po-missing"><td data-label="Kind"><span class="pos-kind nostop">No stop on record</span></td><td class="mut" colspan="5" data-label="Detail">This position is not protected by a stop OTA placed.</td></tr>`);
-        cards.push(mcard(`${esc(shortSym(p.symbol))} <span class="pos-kind nostop">No stop on record</span>`, "This position is not protected by a stop OTA placed.", joinDot([p.strategy || "", venueTabName(p.connection || "")])));
+        const venueMiss = o.source === "venue";
+        const label = venueMiss ? "No stop seen at the venue" : "No stop on record";
+        const detail = venueMiss
+          ? `The venue lists no stop for this position.${isNum(o.recordStop) ? ` OTA's record has a stop at ${esc(fmtP(o.recordStop))}.` : ""}`
+          : "This position is not protected by a stop OTA placed.";
+        rows.push(`<tr class="po-missing"><td data-label="Kind"><span class="pos-kind nostop">${esc(label)}</span></td><td class="mut" colspan="5" data-label="Detail">${detail}</td></tr>`);
+        cards.push(mcard(`${esc(shortSym(p.symbol))} <span class="pos-kind nostop">${esc(label)}</span>`, detail, joinDot([p.strategy || "", venueTabName(p.connection || "")])));
         return;
       }
       const tags = orderTags(o);
@@ -2255,10 +2286,21 @@ function orderHistoryItems(journal){
     const connection = e.connection || sg.connection || od.connection || "";
     const base = {e, at: e.at, strategy: strat, symbol: sym, connection};
     if (e.event === "opened"){
+      // one open becomes the orders it really placed. Within the trade the rows read newest first:
+      // take profit, then stop, then the entry at the bottom (ord: entry 0, stop 1, take profit 2).
       const side = e.side || sideFrom(sg), trade = e.order_id || null;
-      rows.push({...base, label: "Entry filled", tone: "ok", kind: "entry", price: num(e.entry), size: num(e.qty), side, reason: "", trade});
-      if (e.stop_order_id && isNum(e.stop)) rows.push({...base, label: "Stop placed", tone: "ok", kind: "stop", price: num(e.stop), size: num(e.qty), side, reason: "", trade});
-      if (e.target_order_id && isNum(e.target)) rows.push({...base, label: "Take profit placed", tone: "ok", kind: "target", price: num(e.target), size: num(e.qty), side, reason: "", trade});
+      rows.push({...base, label: "Entry filled", tone: "ok", kind: "entry", price: num(e.entry), size: num(e.qty), side, reason: "", trade, ord: 0});
+      if (e.stop_order_id && isNum(e.stop)) rows.push({...base, label: "Stop placed", tone: "ok", kind: "stop", price: num(e.stop), size: num(e.qty), side, reason: "", trade, ord: 1});
+      if (e.target_order_id && isNum(e.target)) rows.push({...base, label: "Take profit placed", tone: "ok", kind: "target", price: num(e.target), size: num(e.qty), side, reason: "", trade, ord: 2});
+      return;
+    }
+    if (e.event === "open_unprotected"){
+      // the entry filled but the stop was refused. It is journalled with the full position record, so
+      // split it like an open: the entry filled (ord 0, bottom) and the stop refused above it (ord 1).
+      const side = e.side || sideFrom(sg), trade = e.order_id || null;
+      const why = (Array.isArray(e.reasons) ? e.reasons.join("; ") : (e.reason || e.error || e.message || "")) || "the venue refused the stop";
+      rows.push({...base, label: "Entry filled", tone: "ok", kind: "entry", price: num(e.entry), size: num(e.qty), side, reason: "", trade, ord: 0});
+      rows.push({...base, label: "Stop refused", tone: "bad", kind: "stop", price: num(e.stop), size: num(e.qty), side, reason: why, trade, ord: 1});
       return;
     }
     if (e.event === "closed"){
@@ -2280,7 +2322,7 @@ function orderHistoryItems(journal){
     const reason = Array.isArray(e.reasons) ? e.reasons.join("; ") : (e.reason || e.error || e.message || "");
     rows.push({...base, label: map[0], tone: map[1], kind: "", price: null, size: null, side: sideFrom(sg, e.action), reason, trade: null});
   });
-  return rows.sort((a, b) => (b.at || 0) - (a.at || 0));
+  return rows.sort((a, b) => (b.at || 0) - (a.at || 0) || (b.ord || 0) - (a.ord || 0));
 }
 function orderHistoryTable(journal){
   const srcCount = journal.filter(e => ORDER_EVENTS[e.event]).length;
@@ -2921,10 +2963,10 @@ function limitsCard(pos){
   // stacked below under a sub-heading. The global caps are not a column, so the table is only Limit +
   // the venue columns and fits the card at every width -- no clipping, no horizontal scroll.
   const venueRows = [
-    ["Room left", stats.map(v => v.room != null ? fmtUsd(v.room) : "–")],
-    ["Loss floor", stats.map(v => v.floor != null ? floorUsd(v.floor) : "–")],
-    ["Loss room", stats.map(v => v.venueRoom != null ? fmtUsd(v.venueRoom) : "–")],
-  ].filter(r => r[1].some(x => x !== "–"));
+    ["Room left", stats.map(v => v.room != null ? fmtUsd(v.room) : "")],
+    ["Loss floor", stats.map(v => v.floor != null ? floorUsd(v.floor) : "")],
+    ["Loss room", stats.map(v => v.venueRoom != null ? fmtUsd(v.venueRoom) : "")],
+  ].filter(r => r[1].some(x => x !== ""));
   const th = `<tr><th>Per venue</th>${stats.map(v => `<th class="num">${esc(v.brand)}</th>`).join("")}</tr>`;
   const vtr = venueRows.map(([l, vals]) => `<tr><td>${esc(l)}</td>${vals.map(x => `<td class="num">${esc(x)}</td>`).join("")}</tr>`).join("");
   const table = venueRows.length ? `<div class="d3-limtbl-wrap"><table class="d3-limtbl">${th}${vtr}</table></div>` : "";
@@ -2937,8 +2979,8 @@ function nextCheckLine(strat, syms){
          || active().find(x => x.strategy === strat && x.candle && isNum(x.candle.close_ts));
   if (!a) return "";
   // the countdown runs to the close of the strategy's current candle, when it re-evaluates. The title
-  // explains it so a "–" (no live candle yet) reads as "waiting for the next candle", not a broken n/a.
-  return `<div class="gc-next" title="Time until ${esc(strat)} next re-checks this market, at the close of its current candle. A dash means it is waiting for the next candle.">
+  // explains it so the "n/a" (no live candle yet) reads as "waiting for the next candle", not an error.
+  return `<div class="gc-next" title="Time until ${esc(strat)} next re-checks this market, at the close of its current candle. "n/a" means it is waiting for the next candle.">
     <span class="gc-nk">next check in</span> <span class="gc-nv" data-cd="${esc(a.id)}">…</span></div>`;
 }
 

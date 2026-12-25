@@ -2014,7 +2014,9 @@ body.cx-open{overflow:hidden}
 .d3-limgh{display:flex;align-items:baseline;gap:8px;padding:9px 16px 5px;font-size:10px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--text-3)}
 .d3-limgs{font-weight:500;letter-spacing:0;text-transform:none;font-size:10.5px;color:var(--text-3)}
 #deskv3.d3-overview .d3-lim.wide{flex:1 1 300px}
-.gc-next{margin-top:7px;font-size:11px;color:var(--text-3);font-variant-numeric:tabular-nums}
+/* clear space below "next check in" so the sparkline's count note ("1 trade so far") never sits
+   right against it, even on the tallest card where the chart's top auto-margin collapses to zero */
+.gc-next{margin-top:7px;margin-bottom:8px;font-size:11px;color:var(--text-3);font-variant-numeric:tabular-nums}
 .gc-next .gc-nv{color:var(--text-2);font-weight:600}
 .d3-foldempty{padding:22px 16px;text-align:center;color:var(--text-3);font-size:12px}
 .d3-eqwrap{padding:14px 16px}
@@ -2450,10 +2452,12 @@ body.cx-open{overflow:hidden}
 .topstrip .ts-mask{flex:1 1 auto;min-width:0;overflow:hidden;
   -webkit-mask-image:linear-gradient(90deg,transparent,#000 5%,#000 95%,transparent);
   mask-image:linear-gradient(90deg,transparent,#000 5%,#000 95%,transparent)}
-/* phone: a single row of short items (urgent pinned, one rotating), each able to ellipsis at 360px */
-.topstrip.narrow .ts-row{display:flex;align-items:center;min-width:0;overflow:hidden}
-.ts-item.short{gap:0;margin-right:14px;min-width:0}
-.ts-item.short .ts-f{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* phone: exactly ONE whole short item at a time, never cut mid-word. It keeps its content width; the
+   page title yields first (ellipsis, see the <=760 rule) so the item and the Stop button always fit. */
+.topstrip.narrow{flex:0 1 auto}
+.topstrip.narrow .ts-row{display:flex;align-items:center;min-width:0;overflow:visible}
+.ts-item.short{gap:0;margin-right:0;min-width:0;flex:none}
+.ts-item.short .ts-f{white-space:nowrap}
 .ts-track{display:inline-flex;align-items:center;white-space:nowrap;will-change:transform;animation:tsscroll 46s linear infinite}
 .ts-track.rm{animation:none;white-space:normal;flex-wrap:wrap;gap:4px 0}
 .topstrip.narrow .ts-track{animation:none}
@@ -2527,6 +2531,8 @@ body.cx-open{overflow:hidden}
   .side .nav #n-connections{display:none}
   .main{min-height:0;padding-bottom:60px}
   .topbar{padding:0 14px;height:48px}
+  /* the live strip shows one whole item, so the page title is what yields first when space is tight */
+  .topbar h1{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   /* overview stats in a 2x2 grid; the pipeline steps stack into a 2x2 grid (no sideways scroll) */
   .d3-nums{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 18px}
   .d3-hero{padding:18px 18px;gap:14px}

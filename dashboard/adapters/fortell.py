@@ -19,7 +19,7 @@ import urllib.request
 from typing import Dict, Optional
 
 from dashboard import ratelimit
-from dashboard.adapters import AdapterError, BaseAdapter, NoFillError, UnknownOrderError, orders
+from dashboard.adapters import AdapterError, BaseAdapter, NoFillError, UnknownOrderError, clean_orders, orders
 from dashboard.adapters.orders import PREFIX
 
 BASE = "https://api.fortell.finance/v1/agent"
@@ -105,6 +105,11 @@ def _num(row: Dict, *keys, default=None):
             except ValueError:
                 pass
     return default
+
+
+#: Order statuses that mean the order is finished, so it is not a resting stop/take to show.
+_DONE_STATUS = {"cancelled", "canceled", "filled", "closed", "triggered", "done", "expired",
+                "rejected", "complete", "completed"}
 
 
 #: Fortell's ceiling for slippageBps on /perps/open and /perps/close. It refuses anything above
@@ -420,12 +425,19 @@ class Adapter(BaseAdapter):
                 continue
             out = self._position_from_row(symbol, row)
             out["opened_by_us"] = by_us
-            # resting stop/take orders for this market, from the account read we just did. Skipped when
-            # another agent's position is open here too, since the orders could be protecting theirs.
-            if not self._foreign_open(symbol):
-                orders = self._resting_orders(symbol)
-                if orders:
-                    out["orders"] = orders
+            # resting stop/take orders for this market, from the account read we just did. Display
+            # only: wrapped so a malformed blob can never make position() fail or change a field.
+            # Set (even to an empty list) only when the reply carried stopAndTakeOrders and no other
+            # agent shares the market; left off otherwise, so the dashboard uses our own record and
+            # never claims an empty read means "no stop at the venue".
+            try:
+                acct = self._account()
+                if "stopAndTakeOrders" in acct and not self._foreign_open(symbol):
+                    cleaned = clean_orders(self._resting_orders(symbol))
+                    if cleaned is not None:
+                        out["orders"] = cleaned
+            except Exception:
+                out.pop("orders", None)
             return out
         return None
 
@@ -616,18 +628,25 @@ class Adapter(BaseAdapter):
         return None
 
     def _resting_orders(self, symbol: str) -> list:
-        """The active stop and take-profit orders Fortell holds for this market, read from the SAME
-        cached account blob ``position()`` already fetched (no extra venue call). Shaped for the base
-        ``position()`` contract: {"kind", "trigger", "qty", "order_id"}."""
+        """The stop and take-profit orders Fortell lists for this market, read from the SAME cached
+        account blob ``position()`` already fetched (no extra venue call). Raw-shaped for
+        ``clean_orders``: {"kind", "trigger", "qty", "order_id", "status"}. Every order the market
+        lists is kept with its status word, except clearly finished ones (cancelled, filled,
+        triggered); the dashboard reads the status and never calls one active on its own."""
         mid = market_id(symbol)
         out = []
         for o in self._account().get("stopAndTakeOrders") or []:
-            if o.get("marketId") != mid or o.get("status") != "active":
+            if not isinstance(o, dict) or o.get("marketId") != mid:
+                continue
+            status = o.get("status")
+            if isinstance(status, str) and status.lower() in _DONE_STATUS:
                 continue
             raw = o.get("kind")
-            kind = "take_profit" if raw == "take_profit" else "stop" if raw == "stop_loss" else str(raw or "")
+            kind = ("take_profit" if raw == "take_profit" else "stop" if raw == "stop_loss"
+                    else str(raw) if raw is not None else None)
             out.append({"kind": kind, "trigger": _num(o, "triggerPrice", "triggerUsd", "price"),
-                        "qty": _num(o, "sizeBase", "baseQty", "qty"), "order_id": o.get("orderId")})
+                        "qty": _num(o, "sizeBase", "baseQty", "qty"),
+                        "order_id": o.get("orderId"), "status": status})
         return out
 
     def protection_active(self, symbol: str) -> Optional[bool]:

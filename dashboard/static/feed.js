@@ -66,7 +66,7 @@ export function paintLive(only, prev){
       if (el.textContent !== t) el.textContent = t;
     } else if (f === "ohlc"){
       const c = it.candle;
-      el.textContent = c ? `Range ${fmtP(c.low)} – ${fmtP(c.high)}` : "";
+      el.textContent = c ? `Range ${fmtP(c.low)} to ${fmtP(c.high)}` : "";
       el.title = c ? `This candle so far: opened ${fmtP(c.open)}, high ${fmtP(c.high)}, low ${fmtP(c.low)}` : "";
     }
   });
@@ -166,6 +166,7 @@ function stripItems(){
       const pnl = closed && isNum(e.pnl) ? " " + stripUsd(e.pnl) : "";
       out.push({key: "fill:" + e.event + ":" + sym + ":" + (e.at || 0), u: 60, goto: "activity",
         id: e.strategy ? idOf(e.strategy, e.symbol) : "", lab: "Just " + (closed ? "closed" : "opened"),
+        short: `${closed ? "closed" : "opened"} ${sym}${pnl}`,
         fields: [{f: "v", v: sym + pnl, cls: closed && isNum(e.pnl) ? (e.pnl >= 0 ? "up" : "down") : ""}]});
     });
   // 4. a backtest in flight, with its phase and progress
@@ -175,6 +176,7 @@ function stripItems(){
     const who = [r.strategy, sym].filter(Boolean).join(" ") || "a backtest";
     out.push({key: "bt:" + (r.strategy || sym || "bt"), u: 50, goto: "desk",
       id: r.strategy ? idOf(r.strategy, r.symbol) : "", lab: "Backtest",
+      short: `${sym || r.strategy || "backtest"}${pct}`,
       fields: [{f: "v", v: `${who} \u00b7 ${ph}${pct}`, cls: "warn"}]});
   });
   // 5. a recent signal from the feed
@@ -183,18 +185,21 @@ function stripItems(){
       const sym = stripSym(sg.symbol); if (!sym) return;
       out.push({key: "sig:" + sym + ":" + (sg.logged_at || sg.bar_ts || ""), u: 45, goto: "desk",
         id: sg.strategy ? idOf(sg.strategy, sg.symbol) : "", lab: "Signal",
+        short: `${actWord(sg.action)} ${sym}`,
         fields: [{f: "v", v: `${actWord(sg.action)} ${sym}`, cls: actCls(sg.action)}]});
     });
   // 6. the next candle to close, among everything watched: the calm, always-useful fallback
   const next = active().filter(a => a.candle && isNum(a.candle.close_ts)).sort((a, b) => a.candle.close_ts - b.candle.close_ts)[0];
   if (next) out.push({key: "candle", u: 10, goto: "desk", id: next.id || idOf(next.strategy, next.symbol),
-    lab: "Next candle", fields: [{f: "v", v: `${stripSym(next.symbol)} ${fmtLeft(next.candle.close_ts - nowMs)}`, cls: ""}]});
+    lab: "Next candle", short: `${stripSym(next.symbol)} ${fmtLeft(next.candle.close_ts - nowMs)}`,
+    fields: [{f: "v", v: `${stripSym(next.symbol)} ${fmtLeft(next.candle.close_ts - nowMs)}`, cls: ""}]});
   out.sort((a, b) => b.u - a.u || (a.key < b.key ? -1 : 1));
   if (out.length) return out;
   // nothing live: one calm line, naming what is watched, never an empty bar
   const ws = d.ws, watch = [...((ws && ws.streams) || []), ...((ws && ws.polled) || [])].map(stripSym).filter(Boolean);
   const v = watch.length ? `Watching ${watch.slice(0, 4).join(", ")}` : "Nothing running right now";
-  return [{key: "calm", u: 0, cls: "calm", goto: "desk", lab: "Desk", fields: [{f: "v", v, cls: ""}]}];
+  const vShort = watch.length ? `Watching ${watch[0]}${watch.length > 1 ? " +" + (watch.length - 1) : ""}` : "Nothing running";
+  return [{key: "calm", u: 0, cls: "calm", goto: "desk", lab: "Desk", short: vShort, fields: [{f: "v", v, cls: ""}]}];
 }
 function stripItemHTML(it, short){
   const attr = it.id ? ` data-id="${esc(it.id)}"` : it.goto ? ` data-goto="${esc(it.goto)}"` : "";
@@ -228,11 +233,14 @@ function paintStrip(){
   const reduce = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
   const narrow = typeof innerWidth === "number" && innerWidth <= 760;
   if (narrow && !reduce){
-    // phone: pin the urgent items in short form, rotate the rest one at a time every 4s. With no urgent
-    // item and no rest, show the single calm line.
-    let rot = null;
-    if (rest.length){ if (!_stripRotAt || now() - _stripRotAt > 4000){ _stripRot++; _stripRotAt = now(); } rot = rest[_stripRot % rest.length]; }
-    const show = urgent.concat(rot ? [rot] : (urgent.length ? [] : items.slice(0, 1)));
+    // phone: exactly ONE whole item at a time, in short form, never cut with an ellipsis. Rotate every
+    // 4s through the urgent items when there are any; otherwise through the rest; a single calm line
+    // when nothing is live. One item, so it always fits the 360px bar beside the title and Stop button.
+    const pool = urgent.length ? urgent : (rest.length ? rest : items.slice(0, 1));
+    if (pool.length > 1){ if (!_stripRotAt || now() - _stripRotAt > 4000){ _stripRot++; _stripRotAt = now(); } }
+    else { _stripRot = 0; }
+    const one = pool.length ? pool[_stripRot % pool.length] : null;
+    const show = one ? [one] : [];
     const sig = "narrow|" + show.map(i => i.key + ":" + (i.short || "")).join("|");
     if (el.dataset.sig !== sig){ el.className = "topstrip narrow"; el.innerHTML = `<div class="ts-row">${show.map(i => stripItemHTML(i, true)).join("")}</div>`; el.dataset.sig = sig; }
     return;

@@ -456,39 +456,48 @@ def test_the_positions_page_open_tab_lists_every_position(page, d, tmp_path):
     assert 'class="d3-modal"' not in html
 
 
-def test_open_orders_tab_groups_orders_under_each_position(page, d, tmp_path):
-    """Open orders lists the resting orders OTA placed for each open position, grouped under the
-    position. The list is general: a position can carry a stop and several take profits. A position with
-    no stop on record is flagged, never silently absent, and the caption is honest that this is what OTA
-    placed, not a live read of the venue's book."""
+def test_open_orders_tab_reads_from_the_venue_or_our_record(page, d, tmp_path):
+    """Open orders groups each position's resting stops and take profits. When the adapter read the
+    venue's own list (position.live.orders, present even if empty), each row is tagged "at venue"; an
+    order whose id is not our recorded stop/target id is "not placed by OTA"; an empty venue list reads
+    "No stop seen at the venue", never silently blank. When there was no venue read, our own recorded
+    stop/target shows, tagged "placed" and named as OTA's own record. The caption fits both sources."""
     pg = json.loads(json.dumps(page))
     pg["trading"]["positions"] = [
+        # read from the venue: a stop and two take profits. s1/t1 are ours; t2 is not placed by OTA.
         {"connection": "fortell-eval", "strategy": "multi-tp", "symbol": "AAAUSDT", "side": "long",
          "qty": 10, "entry": 100.0, "price": 104.0, "opened_at": NOW - 3600,
-         "orders": [{"kind": "Stop", "trigger": 95.0, "order_id": "s1"},
-                    {"kind": "Take profit", "trigger": 110.0, "order_id": "t1"},
-                    {"kind": "Take profit", "trigger": 120.0}]},
-        {"connection": "fortell-eval", "strategy": "unprotected", "symbol": "BBBUSDT", "side": "short",
-         "qty": 5, "entry": 50.0, "opened_at": NOW - 7200},
+         "stop_order_id": "s1", "target_order_id": "t1",
+         "live": {"unrealized_pnl": 1.0, "orders": [
+             {"kind": "stop", "trigger": 95.0, "order_id": "s1", "status": "active"},
+             {"kind": "take_profit", "trigger": 110.0, "order_id": "t1", "status": "active"},
+             {"kind": "take_profit", "trigger": 120.0, "order_id": "t2", "status": "active"}]}},
+        # a venue read with no stop: honest "No stop seen at the venue", with our recorded stop price
+        {"connection": "fortell-eval", "strategy": "venue-nostop", "symbol": "BBBUSDT", "side": "short",
+         "qty": 5, "entry": 50.0, "stop": 52.0, "opened_at": NOW - 7200,
+         "live": {"unrealized_pnl": 0.0, "orders": []}},
+        # no venue read at all: our own recorded stop + target show, tagged as our record
+        {"connection": "fortell-eval", "strategy": "our-record", "symbol": "CCCUSDT", "side": "long",
+         "qty": 3, "entry": 10.0, "price": 10.5, "stop": 9.0, "stop_order_id": "r1",
+         "target": 12.0, "target_order_id": "r2", "opened_at": NOW - 1000},
     ]
     html = render(pg, d, tmp_path)["posorders"]
     assert "THREW" not in html
-    # honest caption: these are our placed orders, not a live venue read
-    assert "Orders OTA placed for each position. Not a live read of the venue." in html
-    # the columns of an order row
+    # a caption that fits both sources, with a per-row source tag
+    assert "Stops and take profits for each open position." in html
+    assert "read from the venue" in html and "OTA's own record" in html
     for col in ("Kind", "Trigger", "Size", "Distance", "Strategy", "Placed"):
         assert f">{col}<" in html, col
-    # grouped under each position
-    assert 'class="po-grouphead"' in html and "multi-tp" in html and "unprotected" in html
-    # a stop and TWO take profits for the multi-tp position (a general list, not a hard-wired pair)
+    assert 'class="po-grouphead"' in html
+    # a stop and TWO take profits for the venue-read position (a general list, not a hard-wired pair)
     assert html.count(">Take profit<") >= 2 and ">Stop<" in html
     assert "95" in html and "110" in html and "120" in html         # all three triggers
-    # the orders OTA actually placed carry a "placed" tag (the two with an order id; the tag shows in
-    # both the wide table and the phone card, so it appears twice per such order). The one without an
-    # order id has no "placed" tag.
-    assert html.count(">placed<") == 4
-    # the unprotected position is clearly flagged, never silently absent
-    assert ">No stop on record<" in html
+    # the venue-read orders that are ours are tagged "at venue"; the one whose id is not ours is not
+    assert ">at venue<" in html and "not placed by OTA" in html
+    # an empty venue list is honest about the venue, never a silent blank
+    assert "No stop seen at the venue" in html
+    # our-record position is tagged placed and named as OTA's own record, not a venue read
+    assert ">placed<" in html and "OTA's own record" in html
 
 
 def test_order_history_tab_is_newest_first_with_reasons_and_no_invented_status(page, d, tmp_path):
@@ -504,6 +513,11 @@ def test_order_history_tab_is_newest_first_with_reasons_and_no_invented_status(p
     assert "Closed" in html and "Rejected" in html and "Failed" in html
     # an opened event is split into the orders it actually placed
     assert "Entry filled" in html and "Stop placed" in html and "Take profit placed" in html
+    # within one trade the rows read newest first too: take profit, then stop, then the entry at the
+    # bottom (all share the open's timestamp, so the order comes from the per-trade ordinal). Read the
+    # order from the table body, past the caption, so the filter dropdown's labels are not counted.
+    tbl = html[html.index("Every order OTA sent"):]
+    assert tbl.index("Take profit placed") < tbl.index("Stop placed") < tbl.index("Entry filled")
     assert "Cancelled" not in html and "cancelled" not in html       # never an invented status
     assert "6 positions are already open (your max is 6)" in html     # a real rejection reason
     assert "coppock-curve-turn" not in html                          # trade_settings is not an order event
@@ -517,6 +531,28 @@ def test_order_history_tab_is_newest_first_with_reasons_and_no_invented_status(p
     assert "Activity feed" not in html and "tint" not in html
     # a row that belongs to a trade offers a Trade link that narrows to that trade's orders
     assert "data-tradefilter=" in html and ">Trade<" in html
+
+
+def test_order_history_splits_open_unprotected_into_entry_and_stop_refused(page, d, tmp_path):
+    """An `open_unprotected` event is journalled with the whole position record (side, qty, entry, stop,
+    order_id), so it splits like `opened`: the entry filled, and a "Stop refused" row above it carrying
+    the reason. It is never one blank line and never reads as a normal open."""
+    pg = json.loads(json.dumps(page))
+    pg["trading"]["journal"] = [
+        {"at": NOW - 40, "event": "open_unprotected", "connection": "fortell-eval", "strategy": "gap-go",
+         "symbol": "GGGUSDT", "side": "long", "qty": 4, "entry": 20.0, "stop": 19.0, "order_id": "o-ggg",
+         "reason": "Fortell refused the stop: triggerPrice too close to mark",
+         "signal": {"strategy": "gap-go", "symbol": "GGGUSDT", "action": "long"}},
+    ]
+    html = render(pg, d, tmp_path)["poshistory"]
+    assert "THREW" not in html
+    assert "Entry filled" in html and "Stop refused" in html
+    assert "Opened, no stop" not in html                              # not the old single blank line
+    assert "refused the stop" in html                                 # the reason is shown
+    # newest first within the trade: the refused stop sits above the entry (read from the table body,
+    # past the caption, so the filter dropdown's labels are not counted)
+    tbl = html[html.index("Every order OTA sent"):]
+    assert tbl.index("Stop refused") < tbl.index("Entry filled")
 
 
 def test_positions_tabs_filter_by_strategy_and_search(page, d, tmp_path):
@@ -2394,3 +2430,4 @@ def test_unknown_fill_events_read_plainly_in_activity(page, d, tmp_path):
     assert "no stop found at the venue" in act
     assert '<span class="ev-k k-skip">did not fill</span> · nothing booked' in act
     assert "fill unknown" in out["live"]                          # the Overview's activity card too
+

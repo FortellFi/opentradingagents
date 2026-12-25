@@ -15,17 +15,19 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   its own Venue, Strategy, Market, side-or-kind filters and a search box. A filter select stays shown
   while a value is set (with a Clear control), so a tab is never left empty with no visible reason,
   and the Venue select is always shown. Open positions keeps the total-risk row. Open orders lists
-  the stop and take-profit orders the desk placed for each open position, grouped under the position;
-  a position can carry several orders (a stop plus one or more take profits). An order the desk
-  placed is tagged "placed" (hover: not a live read); a stop price with no stop order on record reads
-  "Stop price only, no order on record"; an unconfirmed stop reads "Stop not confirmed"; a position
-  with no stop at all is flagged, never left out. One short line says plainly that these are the
-  orders the desk placed, not a live read of the venue. When an adapter already reads the venue's
-  resting orders on the same snapshot it reads the position (Fortell, Jupiter, Phoenix), those real
-  orders are shown instead. Order history reads only real order events from the desk's own journal,
-  newest first; an "opened" event becomes the orders it actually placed (Entry filled, plus Stop
-  placed / Take profit placed only when that order was recorded), a close shows its exit price and the
-  trade's P&L, and a reject, failure or skip leaves side, price and size blank rather than invent one.
+  the stop and take-profit orders for each open position, grouped under the position; a position can
+  carry several orders (a stop plus one or more take profits). Each row is honest about its source:
+  when an adapter read the venue's own list on the same snapshot it reads the position (Fortell,
+  Jupiter, Phoenix), the row is tagged "at venue"; an order whose id is not the desk's stop/target is
+  "not placed by OTA"; a status the desk does not recognise reads "status unclear", never shown as
+  active; and a venue list with no stop reads "No stop seen at the venue" with the desk's own recorded
+  stop beside it. When there is no venue read, the desk's own record shows instead, tagged "placed"
+  and named as the desk's own record, not a venue read. Order history reads only real order events
+  from the desk's own journal, newest first (within one trade too: take profit, stop, then the entry);
+  an "opened" event becomes the orders it actually placed (Entry filled, plus Stop placed / Take
+  profit placed only when that order was recorded), an "open_unprotected" splits into Entry filled and
+  a "Stop refused" row with the reason, a close shows its exit price and the trade's P&L, and a reject,
+  failure or skip leaves side, price and size blank rather than invent one.
   Rows group by trade, and a row's "Trade" link narrows to that one trade's orders; past and open
   positions carry an "Orders" link that opens the history on their trade.
 - Dashboard: the venue selector is always shown, even with one venue or none, so it is clear that
