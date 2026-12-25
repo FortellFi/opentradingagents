@@ -1545,7 +1545,8 @@ class _Handler(BaseHTTPRequestHandler):
                 if u.path == "/api/accounts/keep":
                     res = T.keep_counting_account(body["connection"])
                 else:
-                    res = T.start_account(body["connection"], body.get("floor_usd"), body.get("choices") or [])
+                    res = T.start_account(body["connection"], body.get("floor_usd"), body.get("choices") or [],
+                                          positions=body.get("positions") or {})
                 self.live.publish("state", self.live.snapshot())
                 return self._json(200, res)
             elif u.path == "/api/accounts/label":

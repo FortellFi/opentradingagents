@@ -10,7 +10,7 @@ import {esc, isNum} from "./util.js";
 import {S, fmtDT, fmtUsd, fmtUsdS, render} from "./state.js";
 import {post} from "./app.js";
 
-const AC = {scope: "current", menu: false, dlg: null, floor: {}, pick: {}, busy: false, err: null};
+const AC = {scope: "current", menu: false, dlg: null, floor: {}, pick: {}, ans: {}, busy: false, err: null};
 try { const s = localStorage.getItem("desk.acct"); if (s) AC.scope = s; } catch (e) { /* no store */ }
 
 const AC_CHEV = '<svg class="tsel-chev" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
@@ -188,11 +188,24 @@ function acDialog(){
         <span class="ac-hint ac-fnote" id="acFloorNote">${acFloorNote(floor, shared)}</span></label>
       <div class="ac-sec"><span class="ac-sh">2 · Strategies</span><span class="ac-hint">Each one stays off unless you choose Ask or Auto for it.</span>${rows}</div>
       <div class="ac-sec"><span class="ac-sh">3 · Your limits</span><span class="ac-hint">Shared by every account. Check they fit this size; change them on Connections.</span><div class="ac-lims">${acLimits()}</div></div>
+      ${acAskRows(name)}
       ${kill ? `<p class="ac-warn">The kill switch is on. It stays on: nothing trades until you turn it off.</p>` : ""}
       ${AC.err ? `<p class="ac-err" role="alert">${esc(AC.err)}</p>` : ""}
     </div>
     <div class="ac-dft"><button type="button" class="btn sm" data-acclose>Not now</button>
       <button type="button" class="btn sm primary" data-acgo="${esc(name)}"${AC.busy ? " disabled" : ""}>${AC.busy ? "Starting…" : `Start ${esc(to.label || "the account")}`}</button></div></div>`;
+}
+/* positions the app cannot tell apart from what the venue shows: you say whether each is the app's */
+function acAsks(name){ return (((S.data && S.data.trading) || {}).positions || []).filter(p => p.connection === name && p.account_ask); }
+function acAskRows(name){
+  const asks = acAsks(name);
+  if (!asks.length) return "";
+  const ans = AC.ans[name] || {};
+  const rows = asks.map(p => { const k = `${p.connection}:${p.symbol}`, cur = ans[k] || "";
+    return `<div class="ac-strat"><div class="ac-sn"><b>${esc(p.side || "")} ${esc(p.symbol || "")}</b><small>shows on the venue; its fill was never read</small></div>
+      <div class="seg ac-seg" role="group" aria-label="Is the ${esc(p.symbol || "")} trade this app's?">${[["mine", "This app's"], ["not_mine", "Not this app's"]].map(([m, l]) =>
+        `<button type="button" aria-pressed="${cur === m}" data-acans="${esc(k)}" data-acansv="${m}">${l}</button>`).join("")}</div></div>`; }).join("");
+  return `<div class="ac-sec"><span class="ac-sh">4 · A trade to check</span><span class="ac-hint">The app cannot tell whether this trade is the one it opened. Not this app's: it is left alone and its record is closed with the result not known.</span>${rows}</div>`;
 }
 function acFloorNote(v, shared){
   const n = Number(v);
@@ -210,9 +223,10 @@ export function acctOpenDialog(name){ AC.dlg = name; AC.err = null; acPaintDialo
 async function acStart(name, floor){
   const picks = AC.pick[name] || {};
   const choices = Object.entries(picks).filter(([, m]) => m !== "off").map(([k, m]) => { const [strategy, symbol] = k.split("|"); return {strategy, symbol, approval: m}; });
+  const positions = AC.ans[name] || {};
   AC.busy = true; AC.err = null; acPaintDialog();
   try {
-    await post("/api/accounts/start", {connection: name, floor_usd: floor, choices});
+    await post("/api/accounts/start", {connection: name, floor_usd: floor, choices, positions});
     AC.dlg = null; AC.scope = "current";
   } catch (e){ AC.err = e.message; }
   AC.busy = false; acPaintDialog(); render();
@@ -227,17 +241,20 @@ document.addEventListener("input", e => {
 });
 document.addEventListener("keydown", e => { if (e.key === "Escape" && AC.dlg){ AC.dlg = null; acPaintDialog(); } });
 document.addEventListener("click", async e => {
-  const t = e.target.closest("[data-acmenu],[data-acscope],[data-acopen],[data-acclose],[data-acpick],[data-acsuggest],[data-acgo],[data-ackeep],[data-acremeasure]");
+  const t = e.target.closest("[data-acmenu],[data-acscope],[data-acopen],[data-acclose],[data-acpick],[data-acans],[data-acsuggest],[data-acgo],[data-ackeep],[data-acremeasure]");
   if (!t){ if (AC.menu && !e.target.closest(".ac-menu")){ AC.menu = false; render(); } return; }
   if (t.dataset.acmenu !== undefined){ AC.menu = !AC.menu; render(); return; }
   if (t.dataset.acscope !== undefined){ AC.scope = t.dataset.acscope; AC.menu = false; try { localStorage.setItem("desk.acct", AC.scope); } catch (x) {} acReload(); render(); return; }
   if (t.dataset.acopen !== undefined){ acctOpenDialog(t.dataset.acopen); return; }
   if (t.dataset.acclose !== undefined){ AC.dlg = null; acPaintDialog(); return; }
   if (t.dataset.acpick !== undefined){ const n = AC.dlg; AC.pick[n] = {...(AC.pick[n] || {}), [t.dataset.acpick]: t.dataset.acmode}; acPaintDialog(); return; }
+  if (t.dataset.acans !== undefined){ const n = AC.dlg; AC.ans[n] = {...(AC.ans[n] || {}), [t.dataset.acans]: t.dataset.acansv}; acPaintDialog(); return; }
   if (t.dataset.acsuggest !== undefined){ AC.floor[AC.dlg] = t.dataset.acsuggest; acPaintDialog(); return; }
   if (t.dataset.acgo !== undefined){
     const raw = String(AC.floor[t.dataset.acgo] ?? "").trim(), v = Number(raw);
     if (!raw || !isFinite(v) || v <= 0){ AC.err = "Set a loss floor above zero first."; acPaintDialog(); return; }
+    const open = acAsks(t.dataset.acgo).filter(p => !(AC.ans[t.dataset.acgo] || {})[`${p.connection}:${p.symbol}`]);
+    if (open.length){ AC.err = "Say whether the trade to check is this app's first."; acPaintDialog(); return; }
     acStart(t.dataset.acgo, v); return;
   }
   if (t.dataset.ackeep !== undefined || t.dataset.acremeasure !== undefined){

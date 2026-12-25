@@ -222,6 +222,7 @@ def test_an_old_accounts_position_is_never_closed_on_the_new_account(t):
     # the change is confirmed but not acted on yet (a crash in between)
     accounts.observe("demo", ident("EV-NEXT"), 500.0, now=1060, conn=t.connections()["demo"])
     accounts.observe("demo", ident("EV-NEXT"), 500.0, now=1120, conn=t.connections()["demo"])
+    fake.BOOK["positions"].clear()   # it went with the old account: the venue's fresh read does not show it
     sent = list(fake.BOOK["orders"])
     ev = t.handle_signal(sig("flat"), {"connection": "demo", "mode": "auto"}, RISK)
     assert ev["event"] == "closed" and ev["pnl"] is None and ev["account"] == "a1"
@@ -233,6 +234,7 @@ def test_kill_switch_on_a_held_account_settles_without_sending(t):
     t.handle_signal(sig(), {"connection": "demo", "mode": "auto"}, RISK)
     accounts.observe("demo", ident("EV-NEXT"), 500.0, now=1060, conn=t.connections()["demo"])
     accounts.observe("demo", ident("EV-NEXT"), 500.0, now=1120, conn=t.connections()["demo"])
+    fake.BOOK["positions"].clear()
     sent = list(fake.BOOK["orders"])
     res = t.kill(True)
     assert len(res["closed"]) == 1 and res["closed"][0]["pnl"] is None and fake.BOOK["orders"] == sent
@@ -471,9 +473,9 @@ def test_trades_jsonl_is_never_rewritten(t):
 
 def test_views_are_per_account_and_an_ended_one_keeps_its_result(t):
     read(t, 1000, equity=100.0)
-    trader._journal("closed", connection="demo", strategy="x", symbol="BTCUSDT", pnl=-1.02)
-    fake.BOOK["balance"] = 98.98
-    read(t, 1030, equity=98.98)
+    trader._journal("closed", connection="demo", strategy="x", symbol="BTCUSDT", pnl=-7.35)
+    fake.BOOK["balance"] = 92.65
+    read(t, 1030, equity=92.65)
     read(t, 1060, "EV-NEXT", equity=500.0)
     read(t, 1120, "EV-NEXT", equity=500.0)
     t.start_account("demo", 40.0, [])
@@ -482,12 +484,12 @@ def test_views_are_per_account_and_an_ended_one_keeps_its_result(t):
     cur = desk_stats.scorecards(accounts.scope(accounts.attribute(rows), "current"))
     old = desk_stats.scorecards(accounts.scope(accounts.attribute(rows), "a1"))
     every = desk_stats.scorecards(rows)
-    assert cur["totals"]["realised_pnl"] == 3.0 and old["totals"]["realised_pnl"] == -1.02
-    assert every["totals"]["realised_pnl"] == pytest.approx(1.98)
+    assert cur["totals"]["realised_pnl"] == 3.0 and old["totals"]["realised_pnl"] == -7.35
+    assert every["totals"]["realised_pnl"] == pytest.approx(-4.35)
     a1 = next(a for a in t.accounts_view()["accounts"] if a["key"] == "a1")
-    assert a1["state"] == "ended" and a1["trades_pnl"] == -1.02 and a1["trades"] == 1
+    assert a1["state"] == "ended" and a1["trades_pnl"] == -7.35 and a1["trades"] == 1
     rep = review.build(days=3650, account="a1")
-    assert rep["totals"]["net_pnl"] == pytest.approx(-1.02) and rep["filters"]["account_scope"] == "a1"
+    assert rep["totals"]["net_pnl"] == pytest.approx(-7.35) and rep["filters"]["account_scope"] == "a1"
     assert review.build(days=3650, account="current")["totals"]["net_pnl"] == pytest.approx(3.0)
 
 
@@ -773,14 +775,14 @@ def test_start_decides_unsure_positions_with_one_fresh_read(t):
 def test_removed_connection_stays_readable_and_nothing_moves_to_the_new_name(t):
     deploy()
     read(t, 1000)
-    trader._journal("closed", connection="demo", strategy="x", symbol="BTCUSDT", pnl=-1.02)
+    trader._journal("closed", connection="demo", strategy="x", symbol="BTCUSDT", pnl=-7.35)
     deployments._save([dict(d, approval="off") if d["mode"] == "live" else d for d in deployments.load()])
     t.remove_connection("demo")
     t.add_connection("demo-2", {"kind": "fake_accounts", "testnet": True}, {"api_key": "k2"})
     accounts.observe("demo-2", ident("EV-NEXT"), 500.0, now=1100, conn=t.connections()["demo-2"])
     view = t.accounts_view()
     old = next(a for a in view["accounts"] if a["connection"] == "demo")
-    assert old["state"] == "ended" and old["reason"] == "you removed its connection" and old["trades_pnl"] == -1.02
+    assert old["state"] == "ended" and old["reason"] == "you removed its connection" and old["trades_pnl"] == -7.35
     assert not old["current"] and view["connections"]["demo"]["current"] is None
     new = next(a for a in view["accounts"] if a["connection"] == "demo-2")
     assert new["current"] and new["floor_usd"] is None and new["trades"] == 0
@@ -855,7 +857,7 @@ def test_starting_on_a_new_account_is_taken_from_the_page_only(t, headers, code)
 
 def test_scorecards_follow_the_account_view(t):
     read(t, 1000)
-    trader._journal("closed", connection="demo", strategy="x", symbol="BTCUSDT", pnl=-1.02)
+    trader._journal("closed", connection="demo", strategy="x", symbol="BTCUSDT", pnl=-7.35)
     change(t, at=2000)
     t.start_account("demo", 40.0, [])
     trader._journal("closed", connection="demo", strategy="x", symbol="BTCUSDT", pnl=3.0)
@@ -867,5 +869,131 @@ def test_scorecards_follow_the_account_view(t):
         view = _call(port, "/api/accounts")[1]
     finally:
         srv.shutdown()
-    assert (cur, old) == (3.0, -1.02) and every == pytest.approx(1.98)
+    assert (cur, old) == (3.0, -7.35) and every == pytest.approx(-4.35)
     assert {a["label"] for a in view["accounts"]} == {"Account 1", "Account 2"} and VENUE_ID not in json.dumps(view)
+
+
+# ---------------------------------------------------------------- a trade on the new account that is not ours
+
+def _ours(t, account, **kw):
+    now = int(time.time())
+    pos = {"account": account, "connection": "demo", "strategy": "s", "symbol": "BTCUSDT", "side": "long",
+           "qty": 0.001, "entry": 60000.0, "stop": 59000.0, "target": None, "order_id": "1", "stop_order_id": "2",
+           "target_order_id": None, "signal": "x", "opened_at": now - 3600, "expected_price": 60000.0,
+           "timeframe": "1h", **kw}
+    state.write_json("positions.json", {"demo:BTCUSDT": pos})
+    return pos
+
+
+def test_the_users_own_trade_on_the_new_account_is_left_alone(t):
+    now = time.time()
+    read(t, now - 100)
+    _ours(t, accounts.key_for("demo"))
+    fake.BOOK["positions"]["BTCUSDT"] = {"side": "long", "qty": 0.05, "entry": 61234.0}   # the user's own
+    read(t, now - 60, vid="EV-NEXT-2B", equity=500.0)
+    read(t, now - 10, vid="EV-NEXT-2B", equity=500.0)
+    assert t.positions() == {}, "market and side alone are not ours"
+    assert len(events("account_other_trade_left")) == 1
+    t.kill(True)
+    assert fake.BOOK["positions"]["BTCUSDT"]["qty"] == 0.05, "the user's own trade is still open"
+
+
+def test_our_trade_on_the_new_account_is_kept_also_after_a_partial_close(t):
+    now = time.time()
+    read(t, now - 100)
+    _ours(t, accounts.key_for("demo"))
+    fake.BOOK["positions"]["BTCUSDT"] = {"side": "long", "qty": 0.0005, "entry": 60030.0}   # smaller, same entry
+    read(t, now - 60, vid="EV-NEXT-2B", equity=500.0)
+    read(t, now - 10, vid="EV-NEXT-2B", equity=500.0)
+    pos = t.positions()["demo:BTCUSDT"]
+    assert pos["account"] == "a2" and pos["account_unsure"] is True
+
+
+def test_a_bigger_size_is_never_ours(t):
+    now = time.time()
+    read(t, now - 100)
+    _ours(t, accounts.key_for("demo"))
+    fake.BOOK["positions"]["BTCUSDT"] = {"side": "long", "qty": 0.0011, "entry": 60000.0}
+    read(t, now - 60, vid="EV-NEXT-2B", equity=500.0)
+    read(t, now - 10, vid="EV-NEXT-2B", equity=500.0)
+    assert t.positions() == {}
+
+
+def test_start_does_not_adopt_a_different_trade(t):
+    change(t)
+    _ours(t, "a2", account_unsure=True)
+    fake.BOOK["positions"]["BTCUSDT"] = {"side": "long", "qty": 0.05, "entry": 61234.0}
+    t.start_account("demo", 40.0, [])
+    assert t.positions() == {} and fake.BOOK["positions"]["BTCUSDT"]["qty"] == 0.05
+    assert len(events("account_other_trade_left")) == 1
+
+
+def test_a_trade_whose_fill_was_never_read_is_held_and_asked(t):
+    now = time.time()
+    read(t, now - 100)
+    _ours(t, accounts.key_for("demo"), account_unsure=True,
+          provisional={"since": int(now) - 3600, "reason": "reply lost"})
+    fake.BOOK["positions"]["BTCUSDT"] = {"side": "long", "qty": 0.001, "entry": 60010.0}
+    read(t, now - 60, vid="EV-NEXT-2B", equity=500.0)
+    read(t, now - 10, vid="EV-NEXT-2B", equity=500.0)
+    pos = t.positions()["demo:BTCUSDT"]
+    assert pos["account_ask"] is True and len(events("account_position_check")) == 1
+    sent = list(fake.BOOK["orders"])
+    res = t.kill(True)
+    assert not res["closed"] and res["failed"] and fake.BOOK["orders"] == sent
+    t.kill(False)
+    t.observe_account("demo", t.adapter("demo"), 500.0)   # a good read does not clear it: only you do
+    assert t.positions()["demo:BTCUSDT"]["account_ask"] is True
+    with pytest.raises(trader.TradeError, match="say whether"):
+        t.start_account("demo", 40.0, [])
+    t.start_account("demo", 40.0, [], positions={"demo:BTCUSDT": "not_mine"})
+    assert t.positions() == {} and "BTCUSDT" in fake.BOOK["positions"]
+
+
+def test_a_trade_you_say_is_yours_is_kept_on_the_new_account(t):
+    now = time.time()
+    read(t, now - 100)
+    _ours(t, accounts.key_for("demo"), account_unsure=True, provisional={"since": int(now), "reason": "lost"})
+    fake.BOOK["positions"]["BTCUSDT"] = {"side": "long", "qty": 0.001, "entry": 60010.0}
+    read(t, now - 60, vid="EV-NEXT-2B", equity=500.0)
+    read(t, now - 10, vid="EV-NEXT-2B", equity=500.0)
+    t.start_account("demo", 40.0, [], positions={"demo:BTCUSDT": "mine"})
+    pos = t.positions()["demo:BTCUSDT"]
+    assert pos["account"] == "a2" and "account_unsure" not in pos and "account_ask" not in pos
+
+
+# ---------------------------------------------------------------- an old account's position at close time
+
+def _legacy_before_start(t):
+    """A home from an older version: a position and a journal row from before the venue says
+    the current account started, so an Earlier account exists and the position is judged its."""
+    now = int(time.time())
+    (state.home() / accounts.FILE).unlink(missing_ok=True)
+    trader._journal("closed", connection="demo", strategy="x", symbol="ETHUSDT", pnl=-1.0, account=None)
+    rows = journal()
+    rows[-1]["at"] = now - 7200
+    (state.home() / "trades.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    pos = _ours(t, None, opened_at=now - 86400)
+    pos.pop("account")
+    state.write_json("positions.json", {"demo:BTCUSDT": pos})
+    fake.BOOK["positions"]["BTCUSDT"] = {"side": "long", "qty": 0.001, "entry": 60000.0}
+    fake.BOOK["identity"] = ident(started_at=now - 3600)
+    t.observe_account("demo", t.adapter("demo"), 100.0)
+    assert t._of_old_account(t.positions()["demo:BTCUSDT"])
+
+
+def test_kill_reads_the_venue_before_settling_and_closes_a_real_position(t):
+    _legacy_before_start(t)
+    res = t.kill(True)
+    assert "BTCUSDT" not in fake.BOOK["positions"], "it was still open at the venue, so it was closed there"
+    assert len(res["closed"]) == 1 and res["closed"][0]["pnl"] is not None
+
+
+def test_kill_with_a_failed_read_reports_it_still_open_and_retries(t, monkeypatch):
+    _legacy_before_start(t)
+    monkeypatch.setattr(fake.FakeAccountsAdapter, "position",
+                        lambda self, s: (_ for _ in ()).throw(RuntimeError("venue down")))
+    res = t.kill(True)
+    assert not res["closed"] and len(res["failed"]) == 1
+    pos = t.positions()["demo:BTCUSDT"]
+    assert pos["pending_close"]["attempts"] == 1 and "BTCUSDT" in fake.BOOK["positions"]

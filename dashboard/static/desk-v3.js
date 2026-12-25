@@ -94,6 +94,8 @@ const esc2 = v => esc(String(v == null ? "" : v));
 function tr(){ return acctTrading((S.data && S.data.trading) || {}); }
 // the connections the venue menu scopes to, for the account menu beside it (null: every connection)
 function acNames(){ return DV.gv === "all" ? null : [DV.gv]; }
+// a connection in scope whose new account waits for your OK, so its loss floor is not set yet
+function acWaitingFloor(){ return gvConns().some(c => acctOf(c.name).held); }
 function priceOf(strategy, symbol){
   const r = active().find(a => a.strategy === strategy && a.symbol === symbol);
   return r ? r.price : null;
@@ -365,7 +367,7 @@ function heroAll(stats, pos, pt){
     <div class="d3-n"><span class="k">Account value</span><span class="v">${fmtUsd(value)}</span></div>
     <div class="d3-n"><span class="k">Profit / loss</span><span class="v ${toneOf(totalPnl)}">${fmtUsdS(totalPnl)}</span></div>
     ${openStat}
-    ${summedRooms ? "" : `<div class="d3-n"><span class="k">Room left</span><span class="v ${room != null && room <= 0 ? "down" : ""}">${room != null ? fmtUsd(room) : "n/a"}</span></div>`}`
+    ${summedRooms ? "" : `<div class="d3-n"><span class="k">Room left</span><span class="v ${room != null && room <= 0 ? "down" : room == null ? "na" : ""}">${room != null ? fmtUsd(room) : acWaitingFloor() ? "not set yet" : "n/a"}</span></div>`}`
     : `<div class="d3-n"><span class="k">Account</span><span class="v">No account yet</span></div>`;
   // the loss floor shown with the (single floored venue's) room, so the two never disagree
   const h = {atRisk, roomToFloor: room, floor: rooms.length === 1 ? rooms[0].floor : null, venueRoom: null, venueName: "", value};
@@ -387,7 +389,7 @@ function heroSingle(v, pos){
     <div class="d3-n"><span class="k">Account value</span><span class="v">${fmtUsd(v.value)}</span></div>
     <div class="d3-n"><span class="k">Profit / loss</span><span class="v ${toneOf(v.totalPnl)}">${fmtUsdS(v.totalPnl)}</span></div>
     ${openStat}
-    <div class="d3-n"><span class="k">Room left</span><span class="v ${v.room != null && v.room <= 0 ? "down" : ""}">${v.room != null ? fmtUsd(v.room) : "n/a"}</span></div>`
+    <div class="d3-n"><span class="k">Room left</span><span class="v ${v.room != null && v.room <= 0 ? "down" : v.room == null ? "na" : ""}">${v.room != null ? fmtUsd(v.room) : acctOf(c.name).held ? "not set yet" : "n/a"}</span></div>`
     : `<div class="d3-n"><span class="k">Account</span><span class="v">No account yet</span></div>`;
   const h = {atRisk: v.atRisk, roomToFloor: v.room, floor: v.floor, venueRoom: num(c.venue_loss_room) ?? num(c.fail_line_room_usd),
              venueName: venueLabel(c) || "venue", value: v.value};
@@ -554,7 +556,10 @@ function eqSingleChart(S, range, paper){
   const lLabels = ticks.map(v => moneyShort(v)), rLabels = ticks.map(v => pnlLbl(v - S.start));
   const leftTk = ticks.map((v, k) => `<span class="eqc-tk" style="top:${Y(v).toFixed(1)}%">${esc(lLabels[k])}</span>`).join("");
   const rightTk = ticks.map((v, k) => { const d = v - S.start, c = d > 0 ? "up" : d < 0 ? "down" : "mut"; return `<span class="eqc-tk ${c}" style="top:${Y(v).toFixed(1)}%">${esc(rLabels[k])}</span>`; }).join("");
-  const floorLbl = S.floor != null ? `<span class="eqc-lbl down" style="top:${Y(S.floor).toFixed(1)}%">loss floor ${esc(floorShort(S.floor))}</span>` : "";
+  // a floor far below the curve's range (a big account with a small floor) is not drawn: its label
+  // would land outside the chart, on the card below. The Loss floor stat above still gives it.
+  const floorY = S.floor != null ? Y(S.floor) : null;
+  const floorLbl = floorY != null && floorY >= 0 && floorY <= 100 ? `<span class="eqc-lbl down" style="top:${floorY.toFixed(1)}%">loss floor ${esc(floorShort(S.floor))}</span>` : "";
   const plot = `<div class="eqc-wrap"><div class="eqc-yl" style="min-width:${axisW(lLabels)}px">${leftTk}</div>`
     + `<div class="hchart eqc" data-chart="${pay}"><div class="eqc-plot">${svg}<div class="eqc-ov">${floorLbl}${dotHtml}</div>`
     + `<div class="hchart-cursor" hidden><span class="hchart-xline"></span><span class="hchart-dot"></span></div></div></div>`
@@ -763,7 +768,8 @@ function equityPanel(h, pos, paper){
     // the venue's own limit rather than a user floor, say so instead of a dollar figure.
     const floor = h.floor != null ? h.floor : ser.floor;
     const floorStat = floor != null ? stat("loss floor", floorUsd(floor), "")
-      : (isNum(h.venueRoom) ? stat("loss floor", "venue limit", "") : stat("loss floor", "none", "na"));
+      : (isNum(h.venueRoom) ? stat("loss floor", "venue limit", "")
+        : stat("loss floor", acWaitingFloor() ? "not set yet" : "none", "na"));   // a new account waits for yours
     const stats = room == null
       // a worst case is always a loss (every open stop hits), so it reads as a toned negative even when
       // there is no floor to measure it against; only "past floor" is n/a without a floor
