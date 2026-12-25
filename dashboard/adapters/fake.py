@@ -106,6 +106,12 @@ class FakeAccountsAdapter(FakeAdapter):
     Exception there is raised."""
     label = "fake accounts exchange"
 
+    def open(self, symbol, side, qty, stop, target, leverage, margin_mode, max_slippage_pct=0.2):
+        res = super().open(symbol, side, qty, stop, target, leverage, margin_mode, max_slippage_pct)
+        if "identity_after_open" in BOOK:   # the venue moved between the send and the fill
+            BOOK["identity"] = BOOK.pop("identity_after_open")
+        return res
+
     def account_identity(self):
         ident = BOOK.get("identity")
         if isinstance(ident, Exception):

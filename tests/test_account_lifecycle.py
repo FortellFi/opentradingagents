@@ -395,7 +395,7 @@ def test_removed_and_added_again_on_a_new_account_is_held(t):
     deploy()
     read(t, 1000)
     t.remove_connection("demo")
-    assert accounts.load()["accounts"]["a1"]["state"] == "unknown"
+    assert accounts.load()["accounts"]["a1"]["state"] == "ended"
     fake.BOOK["identity"] = ident("EV-NEXT")
     fake.BOOK["balance"] = 500.0
     fake_check = fake.FakeAccountsAdapter.check
@@ -613,3 +613,201 @@ def test_cli_cannot_start_trading_on_a_new_account():
     p = cli.build_parser()
     with pytest.raises(SystemExit):
         p.parse_args(["accounts", "--start"])
+
+
+# ---------------------------------------------------------------- every position record knows its account
+
+@pytest.fixture
+def every_record_has_its_account(monkeypatch):
+    """Fails when any path writes a position record on a connection that can tell accounts apart
+    without its account fields."""
+    real = trader.Trader._save_positions
+
+    def check(self, p):
+        for k, pos in p.items():
+            assert pos.get("account"), f"{k} written without its account"
+        return real(self, p)
+    monkeypatch.setattr(trader.Trader, "_save_positions", check)
+
+
+def test_a_normal_fill_is_confirmed_on_its_account(t, every_record_has_its_account):
+    read(t, 1000)
+    ev = t.handle_signal(sig(), {"connection": "demo", "mode": "auto"}, RISK)
+    assert ev["account"] == "a1" and not ev.get("account_unsure")
+    assert accounts.entry_block("demo") is None
+
+
+def test_account_changed_between_send_and_fill_is_unsure_and_kept(t, every_record_has_its_account):
+    read(t, 1000)
+    fake.BOOK["identity_after_open"] = ident("EV-NEXT")
+    ev = t.handle_signal(sig(), {"connection": "demo", "mode": "auto"}, RISK)
+    assert ev["event"] == "opened" and ev["account_unsure"] is True
+    assert any("not confirmed" in r for r in t.handle_signal(
+        sig(symbol="ETHUSDT"), {"connection": "demo", "mode": "auto"}, RISK)["reasons"])
+    # the change is confirmed: the position still shows on the venue, so it is kept on the new account
+    read(t, 1060, "EV-NEXT")
+    read(t, 1120, "EV-NEXT")
+    pos = t.positions()["demo:BTCUSDT"]
+    assert pos["account"] == "a2" and pos["account_unsure"] is True
+    assert len(events("account_position_kept")) == 1 and not [r for r in events("closed")]
+    t.observe_account("demo", t.adapter("demo"), 500.0)   # a good read of a2 clears it
+    assert "account_unsure" not in t.positions()["demo:BTCUSDT"]
+
+
+@pytest.mark.parametrize("bad", [RuntimeError("read failed"), "no id"])
+def test_an_identity_read_that_fails_or_has_no_id_leaves_it_unsure_until_a_good_read(t, bad, every_record_has_its_account):
+    read(t, 1000)
+    fake.BOOK["identity_after_open"] = bad if isinstance(bad, Exception) else ident(None)
+    ev = t.handle_signal(sig(), {"connection": "demo", "mode": "auto"}, RISK)
+    assert ev["account_unsure"] is True
+    fake.BOOK["identity"] = ident()          # the venue answers again, the same account
+    t.observe_account("demo", t.adapter("demo"), 100.0)
+    assert "account_unsure" not in t.positions()["demo:BTCUSDT"]
+    assert accounts.entry_block("demo") is None
+
+
+def test_an_unsure_position_is_never_settled_dropped_or_closed_without_proof(t, monkeypatch):
+    read(t, 1000)
+    fake.BOOK["identity_after_open"] = RuntimeError("read failed")
+    t.handle_signal(sig(), {"connection": "demo", "mode": "auto"}, RISK)
+    fake.BOOK["positions"].clear()           # the venue's reads stop showing it
+    monkeypatch.setattr(trader, "MISS_PROTECTED_MAX_SECONDS", 0.0)
+    for _ in range(4):
+        t.reconcile()
+        for c in list(t._checked_at):
+            t._checked_at[c] -= 120
+        for m in t._missing.values():
+            m["last_at"] -= 120
+    assert "demo:BTCUSDT" in t.positions()
+    assert not events("closed") and not events("closed_without_proof")
+    assert len(events("missing_account_unsure")) == 1
+
+
+def test_a_fill_unknown_record_is_unsure_and_not_dropped(t, monkeypatch, every_record_has_its_account):
+    from dashboard import adapters
+    read(t, 1000)
+    fake.BOOK["identity"] = RuntimeError("read failed")
+    monkeypatch.setattr(fake.FakeAccountsAdapter, "open",
+                        lambda self, *a, **k: (_ for _ in ()).throw(adapters.UnknownOrderError("reply lost")))
+    fake.BOOK["identity"] = ident()
+    real_ident = fake.FakeAccountsAdapter.account_identity
+    calls = {"n": 0}
+
+    def flaky(self):
+        calls["n"] += 1
+        if calls["n"] > 0 and "demo:BTCUSDT" in t.positions():
+            raise RuntimeError("read failed")
+        return real_ident(self)
+    monkeypatch.setattr(fake.FakeAccountsAdapter, "account_identity", flaky)
+    ev = t.handle_signal(sig(), {"connection": "demo", "mode": "auto"}, RISK)
+    assert ev["event"] == "open_unknown" and ev["account_unsure"] is True
+    monkeypatch.setattr(trader, "MISS_PROTECTED_MAX_SECONDS", 0.0)
+    for _ in range(3):
+        t.reconcile()
+        for c in list(t._checked_at):
+            t._checked_at[c] -= 120
+        for m in t._missing.values():
+            m["last_at"] -= 120
+    assert "demo:BTCUSDT" in t.positions() and not events("open_not_filled")
+    monkeypatch.setattr(fake.FakeAccountsAdapter, "account_identity", real_ident)
+    t.observe_account("demo", t.adapter("demo"), 100.0)
+    assert "account_unsure" not in t.positions()["demo:BTCUSDT"]
+    for _ in range(3):
+        t.reconcile()
+        for c in list(t._checked_at):
+            t._checked_at[c] -= 120
+        for m in t._missing.values():
+            m["last_at"] -= 120
+    assert len(events("open_not_filled")) == 1, "once confirmed, the reads decide again"
+
+
+def test_an_open_without_a_stop_is_booked_first_and_unsure(t, monkeypatch, every_record_has_its_account):
+    from dashboard import adapters
+    read(t, 1000)
+    monkeypatch.setattr(fake.FakeAccountsAdapter, "open", lambda self, *a, **k: (_ for _ in ()).throw(
+        adapters.ProtectionError("stop refused", still_open={"qty": 0.0001, "price": 60_000.0, "order_id": "x1"})))
+    seen = {}
+    real = fake.FakeAccountsAdapter.account_identity
+
+    def ask(self):
+        seen["booked_before_asking"] = "demo:BTCUSDT" in t.positions()
+        raise RuntimeError("read failed")
+    monkeypatch.setattr(fake.FakeAccountsAdapter, "account_identity", ask)
+    monkeypatch.setattr(trader.Trader, "_account_send_check", lambda self, *a: None)
+    ev = t.handle_signal(sig(), {"connection": "demo", "mode": "auto"}, RISK)
+    assert ev["event"] == "open_unprotected" and ev["account_unsure"] is True
+    assert seen["booked_before_asking"] is True
+    monkeypatch.setattr(fake.FakeAccountsAdapter, "account_identity", real)
+
+
+def test_after_a_change_an_old_position_the_venue_cannot_be_read_for_is_not_settled(t, monkeypatch):
+    read(t, 1000)
+    t.handle_signal(sig(), {"connection": "demo", "mode": "auto"}, RISK)
+    fake.BOOK["positions"].clear()
+    real = fake.FakeAccountsAdapter.position
+    monkeypatch.setattr(fake.FakeAccountsAdapter, "position", lambda self, s: (_ for _ in ()).throw(RuntimeError("down")))
+    read(t, 1060, "EV-NEXT")
+    read(t, 1120, "EV-NEXT")
+    assert "demo:BTCUSDT" in t.positions() and accounts.pending()
+    monkeypatch.setattr(fake.FakeAccountsAdapter, "position", real)
+    t.apply_account_changes()
+    assert t.positions() == {} and len([r for r in events("closed") if r.get("account_ended")]) == 1
+    assert len(events("account_changed")) == 1
+
+
+def test_start_decides_unsure_positions_with_one_fresh_read(t):
+    read(t, 1000)
+    change(t, at=2000)
+    fake.BOOK["identity_after_open"] = RuntimeError("read failed")
+    # an unsure record on the new account (booked while its id could not be read)
+    pos = {"connection": "demo", "strategy": "s", "symbol": "BTCUSDT", "side": "long", "qty": 0.001,
+           "entry": 60_000.0, "stop": 59_000.0, "target": None, "order_id": "o9", "opened_at": 1,
+           "account": "a2", "account_unsure": True}
+    state.write_json("positions.json", {"demo:BTCUSDT": pos})
+    t.start_account("demo", 40.0, [])
+    assert t.positions() == {}, "not shown on the venue: it went with the old account"
+
+
+# ---------------------------------------------------------------- removed, and added under a new name
+
+def test_removed_connection_stays_readable_and_nothing_moves_to_the_new_name(t):
+    deploy()
+    read(t, 1000)
+    trader._journal("closed", connection="demo", strategy="x", symbol="BTCUSDT", pnl=-1.02)
+    deployments._save([dict(d, approval="off") if d["mode"] == "live" else d for d in deployments.load()])
+    t.remove_connection("demo")
+    t.add_connection("demo-2", {"kind": "fake_accounts", "testnet": True}, {"api_key": "k2"})
+    accounts.observe("demo-2", ident("EV-NEXT"), 500.0, now=1100, conn=t.connections()["demo-2"])
+    view = t.accounts_view()
+    old = next(a for a in view["accounts"] if a["connection"] == "demo")
+    assert old["state"] == "ended" and old["reason"] == "you removed its connection" and old["trades_pnl"] == -1.02
+    assert not old["current"] and view["connections"]["demo"]["current"] is None
+    new = next(a for a in view["accounts"] if a["connection"] == "demo-2")
+    assert new["current"] and new["floor_usd"] is None and new["trades"] == 0
+    assert [d["venue"] for d in deployments.load() if d["mode"] == "live"] == ["demo"], "nothing moved"
+    rows = accounts.scope(accounts.attribute(trader.journal(100)), "current")
+    assert not [r for r in rows if r.get("connection") == "demo" and r["event"] == "closed"]
+
+
+def test_a_connection_removed_before_the_upgrade_keeps_its_history_apart(t):
+    # rows of a connection that was removed on an older version: no account on them, not connected
+    trader._journal("closed", connection="old-venue", strategy="x", symbol="BTCUSDT", pnl=-2.0, account=None)
+    view = t.accounts_view()
+    old = next(a for a in view["accounts"] if a["connection"] == "old-venue")
+    assert old["label"] == "Earlier account" and old["state"] == "ended" and old["trades_pnl"] == -2.0
+    assert not old["current"]
+    rows = accounts.scope(accounts.attribute(trader.journal(100)), "current")
+    assert not [r for r in rows if r.get("connection") == "old-venue"]
+
+
+def test_rows_from_when_the_connection_was_set_up_on_this_account_are_its_own(t):
+    # a home from before: the connection's keys check stored this id when it was added
+    conns = t.connections()
+    conns["demo"]["account_id"] = VENUE_ID
+    conns["demo"]["added_at"] = 500
+    state.write_json("connections.json", conns)
+    (state.home() / accounts.FILE).unlink(missing_ok=True)
+    trader._journal("closed", connection="demo", strategy="x", symbol="BTCUSDT", pnl=1.5, account=None)
+    read(t, 1000)
+    got = [r for r in accounts.attribute(journal()) if r["event"] == "closed"]
+    assert got[0]["account"] == "a1"

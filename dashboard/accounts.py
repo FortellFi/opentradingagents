@@ -205,14 +205,14 @@ def _new_account(data: Dict, connection: str, now: float, **fields) -> Dict:
 def _conn_entry(data: Dict, connection: str) -> Dict:
     c = data["connections"].setdefault(connection, {})
     for k in ("current", "candidate", "ending", "hold", "legacy", "removed_at", "last_equity",
-              "last_read_at"):
+              "last_read_at", "connect_ref"):
         c.setdefault(k, None)
     return c
 
 
-def _has_legacy(connection: str) -> bool:
+def _has_legacy(connection: str, before: Optional[int] = None) -> bool:
     """Whether anything was written for this connection before accounts were kept: a journal
-    row with no account on it."""
+    row with no account on it (and, with ``before``, from before that time)."""
     p = state.home() / "trades.jsonl"
     if not p.exists():
         return False
@@ -221,10 +221,72 @@ def _has_legacy(connection: str) -> bool:
         for line in p.read_text(errors="replace").splitlines():
             if (f'"connection": {json.dumps(connection)}' in line and '"account":' not in line
                     and not any(q in line for q in quiet)):
-                return True
+                if before is None:
+                    return True
+                try:
+                    if float(json.loads(line).get("at") or 0) < before:
+                        return True
+                except ValueError:
+                    return True
     except OSError:
         return True   # cannot tell: keep an earlier-account bucket rather than guess
     return False
+
+
+def _gone_connections(connected) -> Dict[str, int]:
+    """Connections the journal names that are not connected now and have no record yet:
+    {name: time of their last row}."""
+    p = state.home() / "trades.jsonl"
+    out: Dict[str, int] = {}
+    if not p.exists():
+        return out
+    try:
+        text = p.read_text(errors="replace")
+    except OSError:
+        return out
+    for line in text.splitlines():
+        try:
+            r = json.loads(line)
+        except ValueError:
+            continue
+        name = r.get("connection") if isinstance(r, dict) else None
+        if isinstance(name, str) and name and name not in connected and _finite(r.get("at")):
+            out[name] = max(out.get(name, 0), int(r["at"]))
+    return out
+
+
+def keep_gone(now: Optional[float] = None) -> List[str]:
+    """Migration, once per name: a connection removed before this version kept accounts still
+    has its rows in the journal. Each such name gets one ended "Earlier account" holding them,
+    so its history stays readable on its own, and nothing of it reaches a connection added
+    under another name. Additive: trades.jsonl is not touched."""
+    now = time.time() if now is None else now
+    connected = set(_connections())
+    try:
+        known = set(load(strict=True)["connections"])
+    except Unreadable:
+        return []
+    gone = {n: at for n, at in _gone_connections(connected | known).items()}
+    if not gone:
+        return []
+
+    def run(data):
+        made = []
+        for name, last in sorted(gone.items()):
+            if name in data["connections"]:
+                continue
+            c = _conn_entry(data, name)
+            acct = _new_account(data, name, now, legacy=True, state="ended", ended_at=last,
+                                reason="its connection was removed before this version kept track of accounts")
+            c["legacy"] = {"to": None, "from": None, "earlier": acct["key"], "positions": None,
+                           "at": int(now), "basis": "connection removed earlier"}
+            c["removed_at"] = int(last)
+            made.append(name)
+        return made
+    try:
+        return edit(run)
+    except Unreadable:
+        return []
 
 
 def _first(data: Dict, connection: str, now: float, conn: Optional[Dict],
@@ -253,17 +315,29 @@ def _first(data: Dict, connection: str, now: float, conn: Optional[Dict],
                        testnet=(conn or {}).get("testnet"))
     c["current"] = cur["key"]
     if ident.get("id") is None:          # one lasting account: everything before is this one
-        c["legacy"] = {"to": cur["key"], "from": None, "earlier": None, "positions": cur["key"]}
-    else:
-        earlier = None
-        if _has_legacy(connection):
-            stored = ref_of(data, (conn or {}).get("account_id"))
-            earlier = _new_account(data, connection, now, legacy=True, state="ended",
-                                   reason="it was traded before this version kept track of accounts",
-                                   ended_at=started or int(now),
-                                   ref=stored if stored and stored != cur["ref"] else None)["key"]
-        c["legacy"] = {"to": cur["key"] if started else None, "from": started, "earlier": earlier,
-                       "positions": cur["key"], "positions_from": started, "at": int(now)}
+        c["legacy"] = {"to": cur["key"], "from": None, "earlier": None, "positions": cur["key"],
+                       "basis": "one lasting account"}
+        return cur
+    # Where the rows before this belong, from evidence only:
+    # 1. the venue says when this account started: rows from then on are it;
+    # 2. else the connection was set up on this very account (the id its keys check read when it
+    #    was added is this one): rows from when it was added are it;
+    # 3. else none of them is shown as it.
+    stored = c.get("connect_ref") or ref_of(data, (conn or {}).get("account_id"))
+    added = _ts((conn or {}).get("added_at"))
+    frm, basis = None, None
+    if started:
+        frm, basis = started, "the venue's start time"
+    elif stored and stored == cur["ref"] and added:
+        frm, basis = added, "the connection was set up on this account"
+    earlier = None
+    if _has_legacy(connection, before=frm):
+        earlier = _new_account(data, connection, now, legacy=True, state="ended",
+                               reason="it was traded before this version kept track of accounts",
+                               ended_at=frm or int(now),
+                               ref=stored if stored and stored != cur["ref"] else None)["key"]
+    c["legacy"] = {"to": cur["key"] if frm else None, "from": frm, "earlier": earlier,
+                   "positions": cur["key"], "positions_from": started, "at": int(now), "basis": basis}
     return cur
 
 
@@ -358,7 +432,8 @@ def scope(rows: List[Dict], account: Optional[str], data: Optional[Dict] = None)
     if data is None:
         data = load(strict=False)
     if account == "current":
-        keep = {c.get("current") for c in (data.get("connections") or {}).values() if c.get("current")}
+        keep = {c.get("current") for c in (data.get("connections") or {}).values()
+                if c.get("current") and not c.get("removed_at")}
     else:
         keep = {account}
     out = []
@@ -582,9 +657,14 @@ def on_removed(connection: str, now: Optional[float] = None) -> None:
         c["removed_at"] = int(now)
         cur = data["accounts"].get(c.get("current") or "")
         if cur and cur.get("state") == "active":
-            cur["state"] = "unknown"
-            cur["reason"] = "the connection was removed, so it is no longer read"
+            # no longer traded through this app: it reads as ended, with its result, and comes
+            # back only if this very account is connected again under this name (on_added)
+            cur["state"] = "ended"
+            cur["reason"] = "you removed its connection"
             cur["ended_at"] = int(now)
+            cur["removed_end"] = True
+            if _finite(cur.get("last_equity")) and not _finite(cur.get("final_equity")):
+                cur["final_equity"] = cur["last_equity"]
         c["candidate"] = None
         c["ending"] = None
     try:
@@ -602,6 +682,8 @@ def on_added(connection: str, check: Dict, conn: Dict, now: Optional[float] = No
     vid = check.get("account_id")
 
     def run(data):
+        if vid is not None:   # the id the keys check read as the connection was added (a hash)
+            _conn_entry(data, connection)["connect_ref"] = ref_of(data, vid)
         c = data["connections"].get(connection)
         if not c or not c.get("current"):
             if aware(conn) and vid is not None:   # the keys check is a good read: its first account
@@ -612,8 +694,9 @@ def on_added(connection: str, check: Dict, conn: Dict, now: Optional[float] = No
         c["removed_at"] = None
         ref = ref_of(data, vid)
         if not aware(conn) or ref is None or cur.get("ref") is None or ref == cur.get("ref"):
-            if cur.get("state") == "unknown":
+            if cur.get("state") == "unknown" or cur.get("removed_end"):
                 cur["state"], cur["reason"], cur["ended_at"] = "active", None, None
+                cur.pop("removed_end", None)
             return []
         bal = check.get("balance")
         return [_switch(data, connection, c, cur, ref, {"id": vid}, bal if _finite(bal) else None, now, conn)]
@@ -760,7 +843,7 @@ def public(rows: Optional[List[Dict]] = None, data: Optional[Dict] = None) -> Di
     for a in sorted(data["accounts"].values(), key=lambda a: (a.get("connection") or "", a.get("first_seen") or 0)):
         o = {k: a.get(k) for k in PUBLIC}
         c = data["connections"].get(a.get("connection")) or {}
-        o["current"] = c.get("current") == a["key"]
+        o["current"] = c.get("current") == a["key"] and not c.get("removed_at")
         end = a.get("final_equity") if a.get("state") != "active" else a.get("last_equity")
         o["result_usd"] = (round(float(end) - float(a["start_equity"]), 2)
                            if _finite(end) and _finite(a.get("start_equity")) else None)
@@ -770,7 +853,8 @@ def public(rows: Optional[List[Dict]] = None, data: Optional[Dict] = None) -> Di
     conns = {}
     for name, c in data["connections"].items():
         hold = c.get("hold")
-        conns[name] = {"current": c.get("current"), "removed": bool(c.get("removed_at")),
+        conns[name] = {"current": None if c.get("removed_at") else c.get("current"),
+                       "removed": bool(c.get("removed_at")),
                        "checking": bool(c.get("candidate")),
                        "hold": ({**{k: v for k, v in hold.items() if k != "offer"},
                                  "offer": hold.get("offer") or [], "says": hold_text(data, name, hold)}
