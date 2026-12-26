@@ -762,9 +762,9 @@ def test_the_nav_is_the_four_the_design_has():
     # item 3: Overview and Desk are two rail pages (Overview first), replacing the single Desk item.
     # Data sits next to Connections: it is what strategies and your agent can read, the read-only
     # counterpart to where you trade.
-    # Settings joined the rail after Your profile: one page for alerts, what your agent may do,
-    # appearance, safety, remote access and this copy's details.
-    assert views == ["connections", "data", "desk", "library", "overview", "positions", "profile"]
+    # Settings joined the rail after Your profile: one page for alerts, appearance, safety and
+    # this copy's details.
+    assert views == ["connections", "data", "desk", "library", "overview", "positions", "profile", "settings"]
     assert 'id="v-active"' not in html and 'id="v-ideas"' not in html
     assert "paintWatch" not in html and "paintIdeas" not in html
 
@@ -1156,7 +1156,7 @@ const document = {querySelector: () => null};
 __UTILSRC__
 const log = [];
 let dialog = null, calls = [];
-const conns = () => [{name: "fortell-eval", testnet: false}];
+const conns = () => [{name: "demo-exchange", testnet: false}];
 const askConfirm = d => { dialog = d; };
 const getJSON = async u => { log.push(["load", u]); return {stages: [], paper: [], deployments: []}; };
 const loadState = async () => {};
@@ -1172,13 +1172,13 @@ __DESK__
 (async () => {
   const notReady = {error: "x is not ready", not_ready: true, missing: {days: 30, trades: 18}};
   replies = [notReady];
-  const asked = await tradeLive("x", "ETHUSDT", "fortell-eval", false);
+  const asked = await tradeLive("x", "ETHUSDT", "demo-exchange", false);
   const first = {asked, dialog, calls: calls.slice()};
   dialog.onOk(); await new Promise(r => setTimeout(r, 10));
   // a plain refusal is still an error, and never opens the dialog
   dialog = null; replies = [{error: "no such venue"}];
   let thrown = null;
-  try { await tradeLive("x", "ETHUSDT", "fortell-eval", false); } catch (e) { thrown = e.message; }
+  try { await tradeLive("x", "ETHUSDT", "demo-exchange", false); } catch (e) { thrown = e.message; }
   console.log(JSON.stringify({first, calls, thrown, dialogAfterPlain: dialog, log}));
 })();
 """

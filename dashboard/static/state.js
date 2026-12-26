@@ -7,6 +7,7 @@ import {applyFlash, paintClock, paintLive} from "./feed.js";
 import {motionAfterPaint} from "./motion.js";
 import {paintLibrary} from "./library.js";
 import {paintProfile} from "./profile.js";
+import {paintSettings} from "./settings.js";
 import {STRAT, paintStrategy} from "./strategy.js";
 import {paintBar, paintConnections, paintSetup, paintTrading, trading} from "./trading.js";
 import {paintData} from "./data.js";
@@ -100,7 +101,7 @@ export function paint(){
   document.querySelectorAll(".nav button").forEach(b => b.setAttribute("aria-current", String((b.dataset.view || b.dataset.goto) === S.view)));
   paintNav();
   const TITLES = {overview: "Overview", desk: "Desk", positions: "Positions", activity: "Activity", agents: "Agents", library: "Library",
-                  trading: "Trading", connections: "Connections", data: "Data", profile: "Your profile", whatif: "What if"};
+                  trading: "Trading", connections: "Connections", data: "Data", profile: "Your profile", settings: "Settings", whatif: "What if"};
   const title = $("#pageTitle");
   if (title) title.textContent = S.view === "strategy" ? (STRAT.name || "Strategy") : (TITLES[S.view] || "Overview");
   // Overview and Desk are two nav pages that share the #v-desk container; the view sets which sub-view
@@ -118,6 +119,8 @@ export function paint(){
   if (S.view === "strategy") paintStrategy();
   $("#v-profile").hidden = S.view !== "profile";
   if (S.view === "profile") paintProfile();
+  const sv = $("#v-settings");
+  if (sv){ sv.hidden = S.view !== "settings"; if (S.view === "settings") paintSettings(); }
   $("#v-library").hidden = S.view !== "library";
   if (S.view === "library") paintLibrary();
   $("#v-trading").hidden = S.view !== "trading";

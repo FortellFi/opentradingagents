@@ -17,6 +17,7 @@ import {goToNewsHold} from "./newscheck.js";
 import {WI} from "./whatif.js";
 import {acCloseMenu} from "./accounts.js";
 import {wireSidebar} from "./sidebar.js";
+import {SET, SET_SECTIONS} from "./settings.js";
 
 /* ── navigation ─────────────────────────── */
 export function setPane(p){ document.body.dataset.pane = p; }
@@ -37,6 +38,7 @@ export function writeHash(){
           : S.view === "strategy" ? `#strategy/${encodeURIComponent(STRAT.name)}${STRAT.symbol ? "/" + encodeURIComponent(STRAT.symbol) : ""}`
           : S.view === "library" ? `#library/${L.kind}${L.item && L.item.slug ? "/" + encodeURIComponent(L.item.slug) : ""}`
           : S.view === "profile" ? "#profile"
+          : S.view === "settings" ? `#settings${SET.section && SET.section !== "alerts" ? "/" + SET.section : ""}`
           : S.view === "connections" ? "#connections"
           : S.view === "data" ? "#data"
           : S.view === "trading" ? `#trading${T.sub && T.sub !== "overview" ? "/" + T.sub : ""}`
@@ -71,6 +73,7 @@ export function readHash(){
   else if (parts[0] === "whatif"){ S.view = "whatif"; WI.rule = parts[1] ? parts[1] : null; }
   else if (parts[0] === "agents" || parts[0] === "claude"){ S.view = "agents"; }   // #claude kept as an alias
   else if (parts[0] === "profile"){ S.view = "profile"; }
+  else if (parts[0] === "settings"){ S.view = "settings"; SET.section = SET_SECTIONS.includes(parts[1]) ? parts[1] : "alerts"; }
   else if (parts[0] === "library"){ S.view = "library"; if (parts[1]){ L.kind = LIB_KINDS.some(([k]) => k === parts[1]) ? parts[1] : "indicators"; if (parts[2]) libOpen(parts[2]); } }
   else if (parts[0] === "connections"){ S.view = "connections"; }
   else if (parts[0] === "data"){ S.view = "data"; }

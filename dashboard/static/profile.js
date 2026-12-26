@@ -1,17 +1,10 @@
 /** Your profile: the chat's interview, on screen. */
 import {$, esc, PART_SEP, setHTML} from "./util.js";
-import {motionSetting, setMotion} from "./motion.js";
 import {getJSON, post} from "./app.js";
 import {RULE_ROWS} from "./desk.js";
 import {connect} from "./live.js";
 import {S, fmtUsd, info, now} from "./state.js";
 import {askConfirm, conns} from "./trading.js";
-
-// safe in the node render harness, where document has no documentElement
-function themeIsLight(){
-  const el = typeof document !== "undefined" && document.documentElement;
-  return !!(el && el.getAttribute && el.getAttribute("data-theme") === "light");
-}
 
 /* ── your profile ───────────────────────────────────────────────────────────
    The same six questions the chat asks, defined once in the backend and served
@@ -230,19 +223,10 @@ export function paintProfile(force){
           ${moneyLink}</div>
         ${moneyBody}</div>` : ""}
     </div>` : "";
-    // Appearance (theme, motion) lives on the profile so it stays reachable at every width once the
-    // top bar gives its slot to the kill switch.
-    const appearanceCard = `<div class="dcard prof-full"><div class="profq">
-        <div class="qh"><h3>Appearance</h3></div>
-        <p class="help">Dark is the design; light is here for anyone who prefers it, and is
-          remembered on this computer.</p>
-        <button class="opt" data-themetoggle style="max-width:260px">
-          <b>${themeIsLight() ? "Switch to dark" : "Switch to light"}</b>
-          <small>Theme is currently ${themeIsLight() ? "light" : "dark"}</small></button>
-        <p class="help" style="margin-top:12px">Numbers, new rows and charts move when something changes. Also off when your system asks for reduced motion.</p>
-        <button class="opt" data-motiontoggle style="max-width:260px">
-          <b>${motionSetting() === "off" ? "Turn motion on" : "Turn motion off"}</b>
-          <small>Motion is currently ${motionSetting() === "off" ? "off" : "on"}</small></button></div></div>`;
+    // Appearance (theme, motion) moved to Settings -> Appearance. Profile keeps one quiet link row.
+    const appearanceCard = `<div class="dcard prof-full"><div class="profrow"><div class="profrow-l">
+        <span class="profrow-lab">Appearance</span><span class="profrow-ans">Theme and motion</span></div>
+      <a class="dbtn profrow-chg" href="#settings/appearance" role="button">Open appearance in Settings →</a></div></div>`;
     const ver = (typeof S !== "undefined" && S.data && S.data.version) ? `Open Trading Agents v${esc(S.data.version)}${PART_SEP}runs on this computer` : "";
     const introWhy = "Your goal shapes everything your agent does; the rest shapes how it talks to "
       + "you and how careful it is with your money. Change any of it here, or just tell your agent.";
@@ -345,30 +329,5 @@ document.addEventListener("change", e => {
   const m = e.target.closest && e.target.closest("input[data-profmoney]");
   if (m) saveMoney(m.dataset.profmoney, m.value);
 });
-/* Dark is the design; light is there for anyone who wants it, and is remembered. */
-(function theme(){
-  const KEY = "opentradingagents-theme";
-  let t = null;
-  try { t = localStorage.getItem(KEY); } catch (e){ /* private window */ }
-  if (t) document.documentElement.setAttribute("data-theme", t);
-  document.addEventListener("click", e => {
-    // the top-bar button (#themeBtn, hidden on phones) and the Profile-page control both toggle;
-    // the Profile one is why the theme stays reachable at every width once the top bar gives its
-    // slot to the kill switch
-    if (!e.target.closest("#themeBtn") && !e.target.closest("[data-themetoggle]")) return;
-    const now = document.documentElement.getAttribute("data-theme") === "light" ? "dark" : "light";
-    document.documentElement.setAttribute("data-theme", now);
-    try { localStorage.setItem(KEY, now); } catch (e2){ /* not remembered */ }
-    const prof = document.getElementById("profile");
-    if (prof && !prof.hidden) paintProfile(true);   // refresh the control's label
-  });
-})();
-
-/* The Motion switch: live animation on or off, remembered on this computer (default on), and read
-   as body[data-motion] so automated screenshots can turn it off too. */
-document.addEventListener("click", e => {
-  if (!e.target.closest("[data-motiontoggle]")) return;
-  setMotion(motionSetting() === "off");               // off -> on, on -> off
-  const prof = document.getElementById("profile");
-  if (prof && !prof.hidden) paintProfile(true);        // refresh the control's label
-});
+/* The theme and Motion controls moved to Settings -> Appearance (settings.js), which also applies
+   the saved theme on load and owns the toggle handlers. */

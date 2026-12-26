@@ -33,12 +33,14 @@ def test_the_trading_control_is_not_hidden_on_phones():
     assert 'id="themeBtn"' not in PAGE.read_text(), "the theme toggle moved off the top bar to Profile"
 
 
-def test_the_theme_toggle_moves_to_the_profile_page():
-    # The theme toggle moved from the top bar to Your profile, so it stays reachable at every width
-    # once the top bar gives its slot to the kill switch. (The Settings page, when it ships, moves
-    # Appearance there; on this branch the profile keeps the control.)
+def test_the_theme_toggle_is_reachable_in_settings():
+    # The theme toggle moved from the top bar to Your profile, and then (with Appearance) to the
+    # Settings page. It must still be offered somewhere the user can reach.
+    settings = (STATIC / "settings.js").read_text()
+    assert "data-themetoggle" in settings, "the theme toggle must be offered on the Settings page"
+    # and Your profile keeps a quiet link to where it moved
     prof = (STATIC / "profile.js").read_text()
-    assert "data-themetoggle" in prof, "the theme toggle must be offered on the Profile page"
+    assert "#settings/appearance" in prof, "Your profile must link to Appearance in Settings"
 
 
 def test_the_trading_control_shows_the_stopped_state():
