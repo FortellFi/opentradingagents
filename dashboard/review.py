@@ -647,11 +647,15 @@ def _concentration(trips: List[Trip]) -> Dict[str, Any]:
 
 def build(days: int = 7, since: Optional[str] = None, connection: Optional[str] = None,
           strategy: Optional[str] = None, now: Optional[int] = None,
-          home: Optional[Path] = None) -> Dict[str, Any]:
-    """Build the full review report for the window. Pure read; never calls a venue."""
+          home: Optional[Path] = None, account: Optional[str] = None) -> Dict[str, Any]:
+    """Build the full review report for the window. Pure read; never calls a venue.
+    ``account``: one account's rows only ("current", a key from ``accounts``, or all)."""
     home = home or state.home()
     w = resolve_window(days=days, since=since, now=now)
     trade_log = _trade_log(home)
+    if account and account != "all":
+        from . import accounts
+        trade_log = accounts.scope(accounts.attribute(trade_log), account)
     signals = _signal_log(home)
 
     all_trips = build_trips(trade_log)
@@ -708,7 +712,7 @@ def build(days: int = 7, since: Optional[str] = None, connection: Optional[str] 
         "says": [],
         "generated_at": w["to_ts"],
         "window": w,
-        "filters": {"connection": connection, "strategy": strategy},
+        "filters": {"connection": connection, "strategy": strategy, "account_scope": account},
         "method": method,
         "totals": totals,
         "breakdowns": breakdowns,
