@@ -11,6 +11,7 @@ import {alertOnce} from "./alerts.js";
 import {deactivate, getJSON, post} from "./app.js";
 import {L} from "./library.js";
 import {connect, loadState} from "./live.js";
+import {motionPing} from "./motion.js";
 import {P} from "./profile.js";
 import {S, active, ago, byId, fmtClock, fmtDT, fmtDay, fmtP, fmtUsd, fmtUsdS, human, idOf, itip, now, p2, paint, render, sideHTML} from "./state.js";
 
@@ -95,7 +96,7 @@ export function approvalHTML(a){
   const qty = q ? q.qty : o.qty, risk = q && isNum(q.risk_usd) ? q.risk_usd : o.risk_usd;
   const stop = isNum(o.stop) ? o.stop : sg.stop, target = isNum(o.target) ? o.target : sg.target;
   const num = (k, v) => `<span>${k} <b>${v}</b></span>`;
-  return `<div class="appr" role="group" aria-label="Order waiting for your approval">
+  return `<div class="appr" data-m-tone="amber" role="group" aria-label="Order waiting for your approval">
     <div class="q">Approve this order?${netTag(c)}<span>${esc(c ? exName(c) : a.connection || "")}${c ? ` · ${esc(c.name)}` : ""}</span>${isLive(c) ? `<span class="down">Real money</span>` : ""}</div>
     <div class="what"><span class="${side === "short" ? "down" : "up"}">${side === "short" ? "SHORT" : "LONG"}</span> ${esc(sg.symbol || o.symbol || "")} <span class="mut">${esc(sg.strategy || "")}${sg.timeframe ? " · " + esc(sg.timeframe) : ""}</span></div>
     <div class="nums">${num(q ? "Quantity now" : "Quantity", fmtQty(qty))}${num(q ? "Price now" : "Price about", fmtP(price))}${num("Stop", fmtP(stop))}${num("Target", fmtP(target))}${
@@ -1469,6 +1470,7 @@ export function onApproval(a){
   const sym = sg.symbol || o.symbol || "", id = sg.strategy ? idOf(sg.strategy, sym) : null;
   const line = [sg.strategy, isNum(o.qty) ? `qty ${fmtQty(o.qty)}` : "", isNum(o.price) ? `about ${fmtP(o.price)}` : "", isNum(o.stop) ? `stop ${fmtP(o.stop)}` : "", isNum(o.risk_usd) ? `at risk ${fmtUsd(o.risk_usd)}` : ""].filter(Boolean).join(" · ");
   alertOnce(`approval|${a.id}`, `Approve? ${side} · ${sym}`, line + (c ? `\n${exName(c)} (${netWord(c)})` : ""), `approval:${a.id}`, id);
+  if (sg.strategy) motionPing("approval", sg.strategy, sym);
   S.lastMsg = Date.now(); render();
 }
 export function onTrade(ev){
@@ -1486,6 +1488,7 @@ export function onTrade(ev){
   else if (ev.event === "open_unknown") notice(`<b>Fill unknown</b> for ${side}${sym}. ${esc(ev.message || "")}`, "bad");
   else if (ev.event === "rejected") notice(`<b>Order rejected</b> for ${side}${sym}. ${why}`, "bad");
   else if (ev.event === "stop_moved") notice(`<b>Stop moved.</b> ${side}${sym}${isNum(ev.stop_to) ? ` to ${fmtP(ev.stop_to)}` : ""} (trailing stop).`);
+  if (ev.strategy && /^(opened|closed|stop_moved)$/.test(ev.event || "")) motionPing("trade", ev.strategy, ev.symbol);
   S.lastMsg = Date.now(); render(); loadState();
 }
 export function onPositions(m){

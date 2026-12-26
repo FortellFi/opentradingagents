@@ -209,6 +209,53 @@ body[data-page="library"] .foot,body[data-page="strategy"] .foot,body[data-page=
 .row.sig-flash,.frow.sig-flash,tr.sig-flash{animation:rowflash 1.6s ease-out}
 @keyframes rowflash{0%{background:var(--accent-bg)}100%{background:transparent}}
 
+/* ── live motion (motion.js) ─────────────────────────────────────────────────
+   Only transform, opacity and colour animate. Everything here is off when the Motion switch is
+   off (body[data-motion=off]) or the OS prefers reduced motion, so an automated screenshot and a
+   screen reader get the still, final state. Counting numbers use tabular figures so a changing
+   value never shifts its neighbours sideways. */
+.d3-hero .d3-n .v,.d3-gcard .gp,.d3-gcard .pr-pnl2,.pp-pnl,.pm-table td[data-label="P&L"]{font-variant-numeric:tabular-nums;font-feature-settings:"tnum" 1}
+/* money tint: a brief colour flash up or down. Each keyframe set leaves out its 100% step, so the
+   animation ends on the element's OWN resting colour/background, never wiping it to transparent. */
+.m-tint-up{animation:m-tint-up .7s ease-out}
+.m-tint-down{animation:m-tint-down .7s ease-out}
+@keyframes m-tint-up{0%{color:var(--up)}}
+@keyframes m-tint-down{0%{color:var(--down)}}
+/* new row: a short slide-in and a meaning tint together. Both are CSS animations, so a second
+   paint mid-slide re-applies them on the new node with a negative animation-delay and continues
+   from the same point rather than restarting. */
+.m-enter-green{animation:m-enterslide .18s ease-out,m-bg-green .9s ease-out}
+.m-enter-red{animation:m-enterslide .18s ease-out,m-bg-red .9s ease-out}
+.m-enter-blue{animation:m-enterslide .18s ease-out,m-bg-blue .9s ease-out}
+.m-enter-amber{animation:m-enterslide .18s ease-out,m-bg-amber .9s ease-out}
+.m-group{animation:m-bg-blue .9s ease-out}
+.m-flip{animation:m-flip .2s ease-out}
+@keyframes m-flip{0%{transform:translateY(var(--m-dy,0))}}
+@keyframes m-enterslide{0%{opacity:0;transform:translateY(-8px)}}
+@keyframes m-bg-green{0%,30%{background:var(--up-bg)}}
+@keyframes m-bg-red{0%,30%{background:var(--down-bg)}}
+@keyframes m-bg-blue{0%,30%{background:var(--accent-bg)}}
+@keyframes m-bg-amber{0%,30%{background:var(--warn-bg)}}
+/* card accent: a thin accent border and faint fill for under a second, one or two at a time */
+.m-accent{animation:m-accent .9s ease-out}
+@keyframes m-accent{0%,30%{box-shadow:inset 0 0 0 1px var(--accent);background:var(--accent-bg)}}
+/* meters glide to their new length: width is driven frame by frame from motion.js's one rAF loop
+   (so a mid-glide repaint continues), not a CSS transition. */
+/* the live price ring on the account curve: a soft dot with a slow pulse, only while live */
+.m-livedot{position:absolute;width:7px;height:7px;margin:-3.5px 0 0 -3.5px;border-radius:50%;
+  background:var(--claude);pointer-events:none;z-index:2}
+.m-livedot::after{content:"";position:absolute;inset:-4px;border-radius:50%;border:1.5px solid var(--claude);
+  opacity:.5;animation:m-ring 2.2s ease-out infinite}
+@keyframes m-ring{0%{transform:scale(.6);opacity:.55}70%,100%{transform:scale(1.9);opacity:0}}
+body[data-motion=off] .m-livedot::after{animation:none;opacity:0}
+body[data-motion=off] .m-tint-up,body[data-motion=off] .m-tint-down,
+body[data-motion=off] [class*="m-enter-"],body[data-motion=off] .m-group,body[data-motion=off] .m-flip,body[data-motion=off] .m-accent{animation:none}
+body[data-motion=off] .pp-bar>i,body[data-motion=off] .bt-prog>i{transition:none}
+@media (prefers-reduced-motion:reduce){
+  .m-livedot::after{animation:none;opacity:0}
+  [class*="m-enter-"],.m-group,.m-flip,.m-accent,.pp-bar>i,.bt-prog>i{animation:none;transition:none}
+}
+
 /* ── detail ────────────────────────────── */
 .dhead{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;padding:20px 16px 16px}
 .dhead h2{font-size:20px;line-height:1.2;font-weight:650;letter-spacing:-.015em}
