@@ -1,0 +1,384 @@
+// The "What if" view on the Overview: how the signals that were NOT traded would have ended.
+// Reads /api/whatif (read-only; the server fills a price cache in the background) and paints
+// the headline, the by-rule table, the signal list, a running-R curve against the real
+// account, and the honest "if you had taken every one" block. Every string put in HTML is
+// escaped. Top-level names are unique (wi*/WI) so the render test can inline this in one scope.
+import {esc} from "./util.js";
+import {fmtUsd, fmtUsdS, render} from "./state.js";
+import {getJSON, writeHash} from "./app.js";
+import {DV, gvBar, paperTotals} from "./desk-v3.js";
+import {D, loadPaper} from "./desk.js";
+
+// module state: the last payload, the load flag, the active rule filter and the list filters.
+export const WI = {data: null, loading: false, err: null, rule: null, q: "",
+  fstrat: "", fmkt: "", fsince: "", scope: null};
+
+const R_HOVER = "1 R = what one trade risked";
+
+function wiR(v, plus){
+  if (v == null || isNaN(v)) return "0 R";
+  const n = Math.round(v * 100) / 100;
+  return (plus && n > 0 ? "+" : "") + n + " R";
+}
+// a drawdown is always read as a loss; it arrives as a positive magnitude.
+function wiLoss(v){
+  if (v == null || isNaN(v) || v === 0) return "0 R";
+  return "-" + (Math.round(Math.abs(v) * 100) / 100) + " R";
+}
+function wiTone(v){ return v == null || isNaN(v) ? "flat" : v > 0 ? "up" : v < 0 ? "down" : "flat"; }
+const WI_ENDED = {target: "hit target", stop: "hit stop", trailing_stop: "trailing stop",
+  stop_gap: "gapped through stop", exit_rule: "exit rule", time_limit: "time limit",
+  open: "still open", unclear: "unclear", no_history: "no prices that far back"};
+const WI_VERDICT = {"helped": ["helped", "up"], "cost you": ["cost you", "down"],
+  "about even": ["about even", "flat"], "too few to tell": ["too few to tell", "mut"],
+  "mostly one day": ["mostly one day", "mut"], "mostly a few trades": ["mostly a few trades", "mut"],
+  "orders failed": ["orders failed", "mut"]};
+
+// the venue scope comes from the shared Desk selector: a connection name, or null for All.
+function wiScope(){ return DV && DV.gv && DV.gv !== "all" ? DV.gv : null; }
+
+// Fetch the report for the current filters. Called when the mode is switched to What if and
+// when a server-side filter changes; never on a page poll. On completion it re-renders Desk.
+export async function ensureWhatif(force){
+  const scope = wiScope();
+  if (!force && WI.data && WI.scope === scope && WI._rule === WI.rule) return;
+  WI.loading = true; WI.err = null; WI.scope = scope; WI._rule = WI.rule;
+  try {
+    const qs = [];
+    if (scope) qs.push("connection=" + encodeURIComponent(scope));
+    if (WI.rule) qs.push("rule=" + encodeURIComponent(WI.rule));
+    WI.data = await getJSON("/api/whatif" + (qs.length ? "?" + qs.join("&") : ""));
+  } catch (e){ WI.err = e.message || "could not load"; WI.data = null; }
+  WI.loading = false;
+  render();
+}
+
+// one delegated handler set, installed once, for the What-if controls.
+let wiWired = false;
+export function wireWhatif(){
+  if (wiWired || typeof document === "undefined") return;
+  wiWired = true;
+  document.addEventListener("click", e => {
+    const t = e.target.closest ? e.target.closest("[data-wirule],[data-wiclear]") : null;
+    if (!t) return;
+    if (t.dataset.wiclear !== undefined){ WI.rule = null; }
+    else if (t.dataset.wirule !== undefined){ WI.rule = WI.rule === t.dataset.wirule ? null : t.dataset.wirule; }
+    // the rule filter is part of the page's address, so a direct link and the Back button carry it
+    if (typeof writeHash === "function") writeHash();
+    ensureWhatif();
+  });
+  document.addEventListener("input", e => {
+    const t = e.target, d = t && t.dataset;
+    if (!d) return;
+    if (d.wisearch !== undefined){ WI.q = t.value || ""; render(); }
+  });
+  document.addEventListener("change", e => {
+    const t = e.target, d = t && t.dataset;
+    if (!d) return;
+    if (d.wifstrat !== undefined){ WI.fstrat = t.value || ""; render(); }
+    else if (d.wifmkt !== undefined){ WI.fmkt = t.value || ""; render(); }
+    else if (d.wifsince !== undefined){ WI.fsince = t.value || ""; render(); }
+  });
+}
+
+// ---- pure render: whatifSection(data) returns the whole What-if HTML (no fetch, no DOM) ----
+
+export function whatifSection(data, state){
+  state = state || WI;
+  if (state.loading && !data) return wiShell(wiNote("Working out what if ..."));
+  if (state.err) return wiShell(wiNote("Could not load the what-if view: " + esc(state.err)));
+  if (!data) return wiShell(wiNote("Working out what if ..."));
+  const h = data.headline || {};
+  if (!h.signals) return wiShell(wiEmpty(h));
+  return wiShell(
+    wiHeadline(h, data) +
+    wiRuleTable(data.by_rule || [], state.rule) +
+    wiCurveCard(data) +
+    wiHonesty(data) +
+    wiList(data.signals || [], state) +
+    wiFootnote(data));
+}
+
+function wiShell(inner){
+  return `<div id="wi-root" class="wi" aria-label="What if">${inner}</div>`;
+}
+function wiNote(txt){ return `<div class="wi-note">${txt}</div>`; }
+
+function wiEmpty(h){
+  const msg = (h && h.catching_up)
+    ? "Prices are catching up on the signals you did not trade. Check back in a moment."
+    : "Every signal was traded, or there are no signals yet. Nothing was left on the table.";
+  return `<div class="wi-empty"><div class="wi-empty-t">What if</div>
+    <div class="wi-empty-l">${esc(msg)}</div></div>`;
+}
+
+// a short date like "12 Dec" from epoch seconds.
+function wiDay(ts){
+  if (!ts) return "";
+  try {
+    const d = new Date(ts * 1000);
+    return d.getUTCDate() + " " + ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct",
+      "Nov","Dec"][d.getUTCMonth()];
+  } catch (e){ return ""; }
+}
+
+function wiHeadline(h, data, toggle){
+  const say = (data.says && data.says[0]) ? esc(data.says[0]) : "";
+  const p = data.period || {};
+  const period = p.from ? `<span class="wi-period">since ${esc(wiDay(p.from))}</span>` : "";
+  const num = (k, lab, v, tone, title) =>
+    `<div class="wi-n"${title ? ` title="${esc(title)}"` : ""}><span class="k">${lab}</span><span class="v ${tone || ""}">${v}</span></div>`;
+  const usd = h.net_usd == null ? "n/a" : fmtUsdS(h.net_usd, 2);
+  const resTone = h.verdict === "about even" ? "flat" : wiTone(h.net_r);
+  const nums =
+    num("result", "Result", wiR(h.net_r, true), resTone, R_HOVER) +
+    num("usd", "In dollars", usd, resTone) +
+    num("w", "Wins", h.wins, "up") +
+    num("l", "Losses", h.losses, "down") +
+    num("o", "Still open", h.open, "mut") +
+    num("u", "Unclear", h.unclear, "mut");
+  const catch_ = h.catching_up ? `<span class="wi-catch">${h.catching_up} catching up on prices</span>` : "";
+  return `<div class="wi-hero">
+    <div class="wi-herohd"><span class="wi-ttl">What if you had taken them</span>${period}${catch_}${toggle || ""}</div>
+    <div class="wi-nums">${nums}</div>
+    <div class="wi-say">${say}</div>
+    <div class="wi-risk">R is the result divided by what each trade risked (${esc(R_HOVER)}).
+      Dollars are at ${esc(h.risk_label || "your current risk per trade")}${h.risk_per_trade_usd != null
+        ? " (" + fmtUsd(h.risk_per_trade_usd, 2) + ")" : ""}.</div>
+  </div>`;
+}
+
+function wiRuleTable(rows, active){
+  if (!rows.length) return "";
+  const head = `<div class="wi-rh"><span>By rule</span>${active
+    ? `<button class="wi-clear" data-wiclear>show all rules</button>` : ""}</div>`;
+  const body = rows.map(r => {
+    const [vlab, vtone] = WI_VERDICT[r.verdict] || [esc(r.verdict || ""), "flat"];
+    const on = active === r.rule ? " on" : "";
+    const detail = wiRuleDetail(r);
+    return `<button class="wi-rrow${on}" data-wirule="${esc(r.rule)}" aria-pressed="${active === r.rule}"${
+      detail ? ` title="${esc(detail)}"` : ""}>
+      <span class="wi-rlabel">${esc(r.label)}</span>
+      <span class="wi-rcount">${r.count}</span>
+      <span class="wi-rwl"><span class="up">${r.wins}W</span> <span class="down">${r.losses}L</span></span>
+      <span class="wi-rr ${wiTone(r.net_r)}">${wiR(r.net_r, true)}</span>
+      <span class="wi-rv tone-${vtone}">${vlab}</span>
+    </button>`;
+  }).join("");
+  return `<div class="wi-rules">${head}<div class="wi-rtable">${body}</div></div>`;
+}
+
+// the hover that explains how trusted a rule's verdict is, and lists unnamed reasons.
+function wiRuleDetail(r){
+  const bits = [];
+  if (r.finished != null) bits.push(r.finished + " finished over " + (r.days || 0) + " day" + (r.days === 1 ? "" : "s"));
+  if (r.best_day_share != null) bits.push("best day " + Math.round(Math.abs(r.best_day_share) * 100) + "% of the result");
+  if (r.net_without_best3_r != null) bits.push("without the best 3: " + wiR(r.net_without_best3_r, true));
+  if (r.reasons && r.reasons.length) bits.push("reasons: " + r.reasons.join("; "));
+  return bits.join(" | ");
+}
+
+function wiCurveCard(data){
+  const w = data.curve || [], real = data.real_curve || [];
+  const leg = (w.length ? `<span class="wi-dot wi-dw"></span>what if` : "") +
+    (real.length ? `<span class="wi-dot wi-dr"></span>real` : "");
+  return `<div class="wi-curve">
+    <div class="wi-ch"><span>Running result (R)</span>
+      ${leg ? `<span class="wi-leg">${leg}</span>` : ""}</div>
+    ${wiCurve(w, real)}</div>`;
+}
+
+// The running what-if R (accent) and the real account's R (muted) over the same period. The
+// SVG draws only the lines, on a 0..100 box with a non-scaling stroke, so stretching the box
+// to the card width never distorts the stroke or leaves ticks at the corners. The axis values
+// and dates are plain HTML around the plot, so the text is never stretched. No chart library.
+function wiCurve(whatif, real){
+  const pts = whatif.concat(real);
+  if (!pts.length) return `<div class="wi-note">No finished signals to chart yet.</div>`;
+  const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]).concat([0]);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const sx = t => x1 === x0 ? 50 : (t - x0) / (x1 - x0) * 100;
+  const sy = v => y1 === y0 ? 50 : 100 - (v - y0) / (y1 - y0) * 100;
+  const path = arr => arr.length ? "M" + arr.map(p => sx(p[0]).toFixed(2) + "," + sy(p[1]).toFixed(2)).join(" L") : "";
+  const hasZero = y0 <= 0 && y1 >= 0, zTop = sy(0);
+  const vfx = `vector-effect="non-scaling-stroke"`;
+  const zline = hasZero ? `<line x1="0" y1="${zTop.toFixed(2)}" x2="100" y2="${zTop.toFixed(2)}" class="wi-zero" ${vfx}/>` : "";
+  const rp = real.length ? `<path d="${path(real)}" class="wi-lr" fill="none" ${vfx}/>` : "";
+  const wp = whatif.length ? `<path d="${path(whatif)}" class="wi-lw" fill="none" ${vfx}/>` : "";
+  const r1 = Math.round(y1 * 10) / 10, r0 = Math.round(y0 * 10) / 10;
+  return `<div class="wi-plot">
+    <div class="wi-yax">
+      <span class="wi-yl" style="top:0">${r1} R</span>
+      ${hasZero ? `<span class="wi-yl wi-yz" style="top:${zTop.toFixed(2)}%">0</span>` : ""}
+      <span class="wi-yl wi-yb" style="top:100%">${r0} R</span>
+    </div>
+    <svg class="wi-svg" viewBox="0 0 100 100" preserveAspectRatio="none" role="img"
+      aria-label="Running result in R, what if versus real">${zline}${rp}${wp}</svg>
+    <div class="wi-xax"><span>${esc(wiDay(x0))}</span><span>${esc(wiDay(x1))}</span></div>
+  </div>`;
+}
+
+function wiHonesty(data){
+  const a = data.all_at_once || {};
+  if (!a.trades) return "";
+  let floor;
+  if (a.floor_known){
+    // the worst-case low in dollars against the floor, so "(worst case)" can be understood:
+    // e.g. "-$905 of $1,500". worst_case_low_usd is already negative; fall back to the drop.
+    const low = a.worst_case_low_usd != null ? a.worst_case_low_usd
+      : (a.worst_drawdown_usd != null ? -a.worst_drawdown_usd : null);
+    const amt = (low != null && a.floor_usd != null)
+      ? `<span class="wi-floornum">${fmtUsd(low, 0)} of ${fmtUsd(a.floor_usd, 0)}</span>` : "";
+    floor = (a.floor_breached
+      ? `<span class="wi-flag down">would breach your loss floor (worst case)</span>`
+      : `<span class="wi-flag up">inside your loss floor (worst case)</span>`) + amt;
+  } else {
+    floor = `<span class="wi-flag mut">${a.floor_usd == null
+      ? "no loss floor set" : "balance before this period not known"}</span>`;
+  }
+  const slots = (data.extra_slots && data.extra_slots.rows || []).map(r => {
+    const lab = r.baseline ? `Your current max (${r.limit})` : `+${r.extra} slot${r.extra === 1 ? "" : "s"} (max ${r.limit})`;
+    return `<div class="wi-slot${r.baseline ? " wi-slot-base" : ""}"><span class="k">${lab}</span>
+      <span class="v">${r.taken} taken</span>
+      <span class="v ${wiTone(r.net_r)}">${wiR(r.net_r, true)}</span></div>`;
+  }).join("");
+  const base = data.extra_slots ? data.extra_slots.max_open_positions : null;
+  const earlier = (data.extra_slots && data.extra_slots.earlier_limits) || [];
+  const openLine = (a.open_now || a.real_open)
+    ? `<div class="wi-n"><span class="k">Open now, worst case at stops</span><span class="v mut">${
+        a.open_now} what if, ${a.real_open} real</span></div>` : "";
+  return `<div class="wi-honest">
+    <div class="wi-hh">If you had taken every one, on top of your real trades</div>
+    <div class="wi-hgrid">
+      <div class="wi-n"><span class="k">Most what-if open at once</span><span class="v">${a.max_concurrent}</span></div>
+      <div class="wi-n"><span class="k">Worst running drop</span><span class="v down">${wiLoss(a.worst_drawdown_r)}</span></div>
+      <div class="wi-n"><span class="k">Loss floor</span><span class="v">${floor}</span></div>
+      ${openLine}
+    </div>
+    ${slots ? `<div class="wi-slots"><div class="wi-sl-h">With more slots${base != null
+        ? ` (your max is ${base})` : ""}</div>${slots}${earlier.length ? `<div class="wi-est">Your max was ${earlier.map(esc).join(" or ")} for some of these. Extra slots are counted from the max in force then.</div>` : ""}</div>` : ""}
+    <div class="wi-est">An estimate from past prices, not advice. These trades could not all have
+      been taken, and nothing here suggests changing a limit.</div>
+  </div>`;
+}
+
+function wiList(rows, state){
+  const q = (state.q || "").trim().toLowerCase();
+  const strats = Array.from(new Set(rows.map(x => x.strategy))).sort();
+  const mkts = Array.from(new Set(rows.map(x => x.symbol))).sort();
+  let r = rows;
+  if (state.fstrat) r = r.filter(x => x.strategy === state.fstrat);
+  if (state.fmkt) r = r.filter(x => x.symbol === state.fmkt);
+  if (state.fsince){
+    const t = Date.parse(state.fsince + "T00:00:00Z") / 1000;
+    if (!isNaN(t)) r = r.filter(x => (x.at || 0) >= t);
+  }
+  if (q) r = r.filter(x => (x.strategy + " " + x.symbol + " " + (x.reason || "")).toLowerCase().includes(q));
+  const opt = (v, cur, label) => `<option value="${esc(v)}"${v === cur ? " selected" : ""}>${esc(label || v)}</option>`;
+  const filters = `<div class="wi-filters">
+    <select class="wi-sel" data-wifstrat aria-label="filter by strategy">
+      ${opt("", state.fstrat, "all strategies")}${strats.map(s => opt(s, state.fstrat)).join("")}</select>
+    <select class="wi-sel" data-wifmkt aria-label="filter by market">
+      ${opt("", state.fmkt, "all markets")}${mkts.map(s => opt(s, state.fmkt)).join("")}</select>
+    <input class="wi-date" type="date" data-wifsince value="${esc(state.fsince || "")}" aria-label="only on or after this date">
+    <input class="wi-search" type="search" placeholder="search strategy, market, reason"
+      data-wisearch value="${esc(state.q || "")}" aria-label="search the signals"></div>`;
+  const head = `<div class="wi-lh"><span>Signals not traded</span>${filters}</div>`;
+  if (!r.length) return `<div class="wi-listc">${head}<div class="wi-note">No signals match.</div></div>`;
+  const body = r.slice(0, 300).map(x => {
+    const ended = WI_ENDED[x.ended] || esc(x.ended || "");
+    const est = x.estimated ? ` <span class="wi-est-mk" title="the strategy was removed or changed; judged on stop and target only">estimate</span>` : "";
+    const res = x.r == null ? "" : wiR(x.r, true);   // unclear / no result: leave blank, not 0 R
+    return `<div class="wi-row">
+      <span class="wi-c-t">${esc(wiDT(x.at))}</span>
+      <span class="wi-c-s">${esc(x.strategy)} <span class="mut">${esc(wiShort(x.symbol))}</span></span>
+      <span class="wi-c-side ${x.side === "long" ? "up" : "down"}">${esc(x.side)}</span>
+      <span class="wi-c-px">${wiPx(x.entry)} &rarr; <span class="down">${wiPx(x.stop)}</span> / <span class="up">${wiPx(x.target)}</span></span>
+      <span class="wi-c-r">${esc(x.reason || "")}</span>
+      <span class="wi-c-end">${ended}${est}</span>
+      <span class="wi-c-res ${wiTone(x.r)}" title="${esc(R_HOVER)}">${res}</span>
+    </div>`;
+  }).join("");
+  return `<div class="wi-listc">${head}<div class="wi-rows">${body}</div></div>`;
+}
+
+function wiFootnote(data){
+  return `<div class="wi-foot">${esc(data.disclaimer || "")}</div>`;
+}
+
+function wiPx(v){ return v == null ? "n/a" : String(v); }
+// the app's own date-and-time read, like "23 Dec, 09:00" (UTC, so a screenshot is stable).
+function wiDT(ts){
+  if (!ts) return "";
+  try {
+    const d = new Date(ts * 1000), p = n => (n < 10 ? "0" : "") + n;
+    return `${wiDay(ts)}, ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`;
+  } catch (e){ return ""; }
+}
+// the market without its quote suffix, as the rest of the app shows it (ZEPHUSDT -> ZEPH).
+function wiShort(s){ return String(s || "").replace(/(USDT|USDC|USD|PERP)$/i, "") || String(s || ""); }
+
+// a compact line for the Desk control bar: "N signals not traded: +X R". Clicking it opens the
+// What-if view (via the shared Real | Paper | What if toggle). The first Desk render kicks one
+// background load so the chip can appear; after that it reads the cached payload, never polling.
+let wiKicked = false;
+export function whatifChip(data){
+  if (!wiKicked && !data && typeof ensureWhatif === "function"){ wiKicked = true; ensureWhatif(); }
+  const h = (data && data.headline) || {};
+  if (!h.signals) return "";
+  const tone = h.verdict === "about even" ? "flat" : wiTone(h.net_r);
+  return `<a class="wi-chip" href="#whatif" title="see what they would have made or lost, on its own page">
+    ${h.signals} signal${h.signals === 1 ? "" : "s"} not traded:
+    <span class="${tone}">${wiR(h.net_r, true)}</span></a>`;
+}
+
+// ---- the What-if page: the same section with a top bar (venue menu + the Real | Paper | What if
+// switch, What if selected) and a wide, two-column layout. paintWhatif() fills #v-whatif. ----
+
+// the switch at the top of the page. Real and Paper are links back to the Overview (they set the
+// account mode there); What if is the current page, so it is not a link.
+function wiPageToggle(){
+  let hasPaper = false;
+  try { hasPaper = !!paperTotals(); } catch (e){ /* paper not ready */ }
+  const back = (m, lab) => `<a class="hm-opt" href="#overview" data-heromode="${m}" role="tab">${lab}</a>`;
+  return `<div class="hm-tog" role="tablist" aria-label="Real, paper or what-if accounts">`
+    + back("real", "Real") + (hasPaper ? back("paper", "Paper") : "")
+    + `<span class="hm-opt on" role="tab" aria-current="page" aria-selected="true">What if</span></div>`;
+}
+
+export function whatifPage(data, state){
+  state = state || WI;
+  let bar = "";
+  try { bar = gvBar(); } catch (e){ /* venue menu not ready */ }
+  // the venue menu stays alone in the bar, as on the Overview; the switch sits in the headline card. With
+  // no card yet (loading, nothing to show, an error) it stands on its own line, so the way back is there.
+  const card = !state.err && data && (data.headline || {}).signals;
+  const top = `<div class="d3-bar"><span class="d3-meta"></span>
+    <div class="d3-topctl">${bar}</div></div>${card ? "" : `<div class="wi-swrow">${wiPageToggle()}</div>`}`;
+  let inner;
+  if (state.err) inner = wiNote("Could not load the what-if view: " + esc(state.err));
+  else if (!data && state.loading) inner = wiNote("Working out what if ...");
+  else if (!data) inner = wiNote("Working out what if ...");
+  else {
+    const h = data.headline || {};
+    if (!h.signals) inner = wiEmpty(h);
+    else inner = wiHeadline(h, data, wiPageToggle())
+      + `<div class="wi-cols">${wiRuleTable(data.by_rule || [], state.rule)}${wiCurveCard(data)}</div>`
+      + wiHonesty(data)
+      + wiList(data.signals || [], state)
+      + wiFootnote(data);
+  }
+  return `<div class="pagepad wi-page">${top}<div id="wi-root" class="wi" aria-label="What if">${inner}</div></div>`;
+}
+
+// fill the #v-whatif container: install the handlers once, load the report for the current scope
+// and rule (a no-op when already loaded), then paint. ensureWhatif re-renders on completion.
+export function paintWhatif(){
+  wireWhatif();
+  // the page can be opened by a direct link, before the Overview loaded the paper tracks; load
+  // them here too so the Real | Paper | What if switch offers Paper when a paper track exists.
+  try { if (D && D.paper === null && typeof loadPaper === "function") loadPaper(); } catch (e){ /* desk not ready */ }
+  ensureWhatif();
+  const el = typeof document !== "undefined" ? document.getElementById("v-whatif") : null;
+  if (el) el.innerHTML = whatifPage(WI.data, WI);
+}
