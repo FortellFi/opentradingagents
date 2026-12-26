@@ -503,6 +503,10 @@ def local_adapters() -> List[str]:
 
 
 def build(connection: Dict, secret: Dict[str, str]) -> BaseAdapter:
+    # the keys this adapter calls with (a connect test passes them straight from the form) are
+    # hidden from any text that comes back from its calls, wherever that text is shown or stored
+    from .. import secrets as _secrets
+    _secrets._remember(secret)
     return adapter_class(connection)(connection, secret)
 
 

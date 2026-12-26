@@ -142,3 +142,12 @@ def api():
 
     yield call
     srv.shutdown()
+
+
+@pytest.fixture(autouse=True)
+def no_remembered_keys():
+    """The exact key values one test\x27s adapters held are forgotten before the next test."""
+    from dashboard import secret_scan
+    secret_scan._EXACT.clear()
+    yield
+    secret_scan._EXACT.clear()

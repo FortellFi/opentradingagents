@@ -256,26 +256,69 @@ def plain(text: Any, status_view: bool = False) -> Any:
     """One plain sentence for an error or a refusal. ``status_view``: the text describes a read
     that is tried again on its own (an account or position check), so "Trying again" may be
     said; for a row of something that happened it is not. Anything that is not a string, or is
-    already plain, comes back as it is."""
+    already plain, comes back as it is, except that anything key-like is always hidden: in the
+    text before it is cut to a sentence (a venue that echoes a key), and in the sentence made."""
     if not isinstance(text, str) or not text.strip():
         return text
-    return _plain(text, bool(status_view))
+    return _hide(_plain(_hide(text), bool(status_view)))
 
 
-#: what a hidden key-like span is replaced with in the detail text.
-HIDDEN = "[hidden]"
+#: What a text becomes when it cannot be checked for keys: it is held back, never shown raw.
+HELD_BACK = "This text was held back because it could not be checked for keys."
 
 
 def _hide(text: str) -> str:
-    """Blank any key-like span in the detail text, keeping the rest readable. The judge of what
-    looks like a secret is the one shared with the journal review (``secret_scan.py``), so the two
-    never drift apart. Never fails a view over the redaction."""
+    """``text`` with every key, address, token or private key block in it blanked (the same
+    judge the chat uses, ``secret_scan.scrub_secrets``), and every exact key value this process
+    holds. Order ids, symbols, prices, dates and words stay. If the check itself fails, the text
+    is held back (``HELD_BACK``), never returned as it was."""
+    from . import secret_scan
+    return _hide_cached(text, secret_scan.exact_version())
+
+
+@functools.lru_cache(maxsize=4096)
+def _hide_cached(text: str, _version: int) -> str:
     try:
-        from .secret_scan import looks_like_secret_token
-        return re.sub(r"[A-Za-z0-9][A-Za-z0-9+/=_.\-]{7,}",
-                      lambda m: HIDDEN if looks_like_secret_token(m.group(0)) else m.group(0), text)
-    except Exception:  # noqa: BLE001 - never fail a view over the redaction
-        return text
+        from .secret_scan import scrub_secrets
+        return scrub_secrets(text)
+    except Exception:  # noqa: BLE001 - fail closed: a text that could not be checked is not shown
+        return HELD_BACK
+
+
+def hide(value: Any) -> Any:
+    """``_hide`` for any value: strings are hidden, lists and dicts are walked, the rest kept."""
+    if isinstance(value, str):
+        return _hide(value) if value else value
+    if isinstance(value, list):
+        return [hide(v) for v in value]
+    if isinstance(value, dict):
+        return {k: hide(v) for k, v in value.items()}
+    return value
+
+
+def hide_text_fields(obj: Any, keys: Iterable[str], _depth: int = 0) -> Any:
+    """A copy of ``obj`` with the value of every key in ``keys`` hidden (``hide``), at any depth
+    of nested dicts and lists. Every other value (ids, prices, sizes, stops, states) is kept as it
+    is; a container with nothing to hide comes back as the same object."""
+    if _depth > 40:
+        return obj
+    if isinstance(obj, dict):
+        new = None
+        for k, v in obj.items():
+            nv = hide(v) if k in keys else hide_text_fields(v, keys, _depth + 1)
+            if nv is not v and nv != v:
+                new = new if new is not None else dict(obj)
+                new[k] = nv
+        return new if new is not None else obj
+    if isinstance(obj, list):
+        new_list = None
+        for i, v in enumerate(obj):
+            nv = hide_text_fields(v, keys, _depth + 1)
+            if nv is not v:
+                new_list = new_list if new_list is not None else list(obj)
+                new_list[i] = nv
+        return new_list if new_list is not None else obj
+    return obj
 
 
 def _differs(a: str, b: str) -> bool:
@@ -292,23 +335,29 @@ def fields(d: Dict[str, Any], status_view: Optional[bool] = None) -> Dict[str, A
     for k in FIELDS:
         v = d.get(k)
         if isinstance(v, str) and v.strip():
-            p = plain(v, sv)
-            if p != v and _differs(p, v):
+            p = plain(v, sv)            # key-like text already hidden, in and out
+            hid = _hide(v)
+            if p != v and (_differs(p, v) or hid != v):   # stored even when hiding was the only change
                 out = out if out is not None else dict(d)
                 out[k] = p
-                details.append(_hide(v))
+                if _differs(p, hid):
+                    details.append(hid)
     for k in LIST_FIELDS:
         v = d.get(k)
         if isinstance(v, list) and any(isinstance(x, str) for x in v):
             new = [plain(x, sv) if isinstance(x, str) else x for x in v]
-            changed = [x for x, y in zip(v, new) if isinstance(x, str) and y != x and _differs(y, x)]
+            changed = [x for x, y in zip(v, new) if isinstance(x, str) and y != x
+                       and (_differs(y, x) or _hide(x) != x)]
             if changed:
                 out = out if out is not None else dict(d)
                 out[k] = new
-                details.extend(_hide(x) for x in changed)
+                details.extend(_hide(x) for x, y in zip(v, new) if x in changed and _differs(y, _hide(x)))
+    if isinstance(d.get(DETAIL), str) and _hide(d[DETAIL]) != d[DETAIL]:   # a detail of its own
+        out = out if out is not None else dict(d)
+        out[DETAIL] = _hide(d[DETAIL])
     if out is None:
         return d
-    if not isinstance(d.get(DETAIL), str):
+    if not isinstance(d.get(DETAIL), str) and details:
         seen: List[str] = []
         for x in details:
             if x not in seen:
