@@ -31,7 +31,7 @@ from . import (accounts, backtest, costs, data, deployments, desk_stats, effecti
                floor_odds, lessons, library, live_accounts, newsgate, paper, review, risk, signals, sources, spec,
                state, strategy_page, trader, variants, whatif)
 from .providers import hyperliquid, sec_edgar, treasury
-from . import secrets
+from . import plain_words, secrets
 from .wsclient import WebSocket
 
 HTML = Path(__file__).with_name("dashboard.html")
@@ -46,8 +46,11 @@ def _static_stamp() -> str:
 
 
 def _stamp_imports(src: str) -> bytes:
+    """Stamp every relative import, ``import {x} from "./m.js"`` and the bare ``import "./m.js"``
+    alike. A module reached under two URLs (one stamped, one not) is loaded twice, as two copies
+    with their own state that both answer every click, so both forms must carry the stamp."""
     stamp = _static_stamp()
-    return re.sub(r'(from\s+"\./[\w.-]+)"', r'\1?v=%s"' % stamp, src).encode()
+    return re.sub(r'((?:from|import)\s+"\./[\w.-]+)"', r'\1?v=%s"' % stamp, src).encode()
 #: App icon: a candle with its wick, which is what the whole thing watches.
 ICON = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
         '<rect width="64" height="64" rx="14" fill="#0b0b0c"/>'
@@ -631,7 +634,7 @@ class Live:
 
     # ---- pub/sub
     def publish(self, event: str, payload) -> None:
-        msg = f"event: {event}\ndata: {json.dumps(payload, default=str)}\n\n"
+        msg = f"event: {event}\ndata: {json.dumps(plain_words.payload(payload), default=str)}\n\n"
         with self.lock:
             subs = list(self.subscribers)
         for q in subs:
@@ -1342,7 +1345,7 @@ class _Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _json(self, code: int, obj) -> None:
-        body = json.dumps(obj, default=str).encode()
+        body = json.dumps(plain_words.payload(obj), default=str).encode()
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
@@ -1560,7 +1563,7 @@ class _Handler(BaseHTTPRequestHandler):
                 if on is not None and not isinstance(on, bool):
                     return self._json(400, {"error": "on must be true or false"})
                 res = sources.change(sid, on=on, contact=body.get("contact"),
-                                     says=body.get("says") or "dashboard")
+                                     says=body.get("says") or "dashboard", by="dashboard")
                 return self._json(200, {"ok": True, "status": res})
             elif u.path == "/api/filings":
                 # Recent SEC filings for one symbol. A POST, so the page's token is required: a

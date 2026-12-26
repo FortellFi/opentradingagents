@@ -10,11 +10,13 @@ from typing import List, Optional
 from . import (__version__, accounts, backtest, costs as costs_mod, dashboard, data, deployments, exits, floor_odds,
                lessons, library, markets, nearby, newsgate, paper, pauses, pooled, random_entry, review, risk, share, sources,
                spec, state, trader, universes, variants, whatif)
+from . import plain_words
 from .providers import sec_edgar, treasury
 
 
 def _print(obj) -> None:
-    json.dump(obj, sys.stdout, indent=2, default=str)
+    # errors and reasons in plain words, the original beside each as ``detail`` (plain_words.py)
+    json.dump(plain_words.payload(obj), sys.stdout, indent=2, default=str)
     sys.stdout.write("\n")
 
 
@@ -563,10 +565,11 @@ def cmd_sources(args) -> None:
         _print(sources.test(args.test))
         return
     if args.on:
-        _print(sources.change(args.on, on=True, contact=args.contact, says=args.says or "cli"))
+        _print(sources.change(args.on, on=True, contact=args.contact, says=args.says or "cli",
+                               by=state.agent_source()))
         return
     if args.off:
-        _print(sources.change(args.off, on=False, says=args.says or "cli"))
+        _print(sources.change(args.off, on=False, says=args.says or "cli", by=state.agent_source()))
         return
     if args.contact:
         raise SystemExit("--contact goes with --on, e.g. sources --on sec-edgar --contact you@example.com")
