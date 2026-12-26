@@ -4,7 +4,7 @@
  *  an error page. Everything here is read from /api/strategy, which reads local files only;
  *  "where it runs" reuses the paper and deployment data the Desk already loaded and the live
  *  state the page already holds, so this page never calls a venue either. */
-import {$, DASH, esc, friendlyError, isNum, pct1, setHTML} from "./util.js";
+import {$, DASH, esc, friendlyError, isNum, PART_SEP, pct1, setHTML} from "./util.js";
 import {getJSON} from "./app.js";
 import {SCHEM_LABELS, artSections, inline, mdHTML, schematic, schematicKey, sectionChips, sectionTakeaway} from "./library.js";
 import {BT_STATS, D, PRACTICE_USD, deskLoad, statStrip} from "./desk.js";
@@ -62,7 +62,7 @@ function illo(it){
   const key = schematicKey({name: it.name, family: (it.tags || []).join(" ")});
   const label = SCHEM_LABELS[key] || SCHEM_LABELS.glyph;
   return `<figure class="lheromedia schem">${schematic(key)}
-    <figcaption>Illustration · generic ${esc(label)} schematic, not real data</figcaption></figure>`;
+    <figcaption>Illustration${PART_SEP}generic ${esc(label)} schematic, not real data</figcaption></figure>`;
 }
 
 /* ── the hero ── name, kind, timeframe, data source, markets, illustration ── */
@@ -71,7 +71,8 @@ function hero(it){
   if (it.kind) bits.push(`<span class="dtag">${esc(it.kind)}</span>`);
   bits.push(`<span class="dtag">${esc(it.timeframe || "")} candles</span>`);
   if (it.source) bits.push(`<span class="dtag${it.data_pinned ? " warn" : ""}" ${it.data_pinned
-    ? `title="The author pinned this price source in strategy.md with data:, so every market reads it."` : ""}>prices from ${esc(it.source)}${it.data_pinned ? " · pinned" : ""}</span>`);
+    ? `title="The author pinned this price source in strategy.md with data:, so every market reads it."` : ""}>prices from ${esc(it.source)}${it.data_pinned ? ", pinned" : ""}</span>`);
+  if ((it.inputs || []).length) bits.push(inputsTag(it.inputs));
   // the generic schematic illustration and the stat tiles (Markets / Timeframe / Universe / Backtests
   // saved) are cut: the schematic was a drawing of the idea, not this strategy's data, and the tiles
   // repeated the timeframe and markets that already sit in the chips above and in "For agents".
@@ -82,6 +83,16 @@ function hero(it){
       ${it.description ? `<p class="llead">${esc(it.description)}</p>` : ""}
       ${it.built ? "" : `<p class="dnote">An idea with no signal.py yet - ask your agent to write it.</p>`}
     </div></section>`;
+}
+/* the inputs beside price it reads (inputs: in strategy.md): one tag, one short line each on hover */
+function inputsTag(list){
+  const froms = [...new Set(list.map(x => x.from || "none: this source lacks it"))];
+  const tip = [
+    ...list.map(x => `${x.word[0].toUpperCase()}${x.word.slice(1)}: ${x.unit}`),
+    `From: ${froms.join(", ")}`,
+    "If unknown: no new position",
+  ].join("\n");
+  return `<span class="dtag"><span class="jar" tabindex="0" data-tip="${esc(tip)}">reads ${esc(list.map(x => x.word).join(", "))}</span></span>`;
 }
 function statTile(label, value){
   if (value == null || value === "") return "";
@@ -115,7 +126,7 @@ function marketRow(name, sym, dep, paper){
     paperHTML = `<a class="wline stratlink" href="#desk/2/paper/${encodeURIComponent(name)}/${encodeURIComponent(sym)}"
         title="Open the paper screen for ${esc(sym)}">
         <span class="wtag paper">On paper</span>
-        <span class="wsay">${track.days} day${track.days === 1 ? "" : "s"} · ${isNum(track.trades) ? track.trades : DASH} trades · ${made} after costs</span>
+        <span class="wsay">${track.days} day${track.days === 1 ? "" : "s"}${PART_SEP}${isNum(track.trades) ? track.trades : DASH} trades${PART_SEP}${made} after costs</span>
         <span class="mxgo" aria-hidden="true">→</span></a>`;
   } else if (track && track.error){
     paperHTML = `<div class="wline"><span class="wtag paper">On paper</span><span class="wsay dnote">no prices right now</span></div>`;
@@ -137,12 +148,12 @@ function liveLine(name, sym, l){
   const mode = l.approval || "off";
   const word = mode === "off" ? "Off" : mode === "ask" ? "Ask" : "Auto";
   const pos = positions().find(p => p.connection === l.venue && p.symbol === sym && p.strategy === name);
-  const state = pos ? `In a trade · ${esc(pos.side)}` : word === "Off" ? "not opening new trades" : "watching for a signal";
+  const state = pos ? `In a trade, ${esc(pos.side)}` : word === "Off" ? "not opening new trades" : "watching for a signal";
   const tag = c ? stakesTag(c) : {word: "Real money", cls: "t-real"};
   const label = c ? esc(accountLabel(c)) : esc(l.venue || "");
-  return `<a class="wline live stratlink" href="#desk/3" title="Open step 4 · Live">
+  return `<a class="wline live stratlink" href="#desk/3" title="Open step 4, Live">
     <span class="wtag mode-${esc(mode)}">${word}</span>
-    <span class="wsay">${label}<span class="dtag ${tag.cls === "t-eval" ? "warn" : tag.cls === "t-real" ? "bad" : "good"}">${esc(tag.word)}</span> · ${state}</span>
+    <span class="wsay">${label}<span class="dtag ${tag.cls === "t-eval" ? "warn" : tag.cls === "t-real" ? "bad" : "good"}">${esc(tag.word)}</span>${PART_SEP}${state}</span>
     <span class="mxgo" aria-hidden="true">→</span></a>`;
 }
 
@@ -151,8 +162,8 @@ function liveLine(name, sym, l){
 function backtestCard(it){
   const run = it.run;
   const recorded = run ? `<div class="dbody">
-      <div class="dnote" style="margin-bottom:10px">Try #${run.n}${isNum(run.started_at) ? ` · tested ${esc(fmtDay(run.started_at * 1000, true))}` : ""}
-        ${(run.symbols || []).filter(Boolean).length ? ` · ${esc(run.symbols.filter(Boolean).join(", "))}` : ""} · ${esc(run.timeframe || it.timeframe || "")}</div>
+      <div class="dnote" style="margin-bottom:10px">Try #${run.n}${isNum(run.started_at) ? `${PART_SEP}tested ${esc(fmtDay(run.started_at * 1000, true))}` : ""}
+        ${(run.symbols || []).filter(Boolean).length ? `${PART_SEP}${esc(run.symbols.filter(Boolean).join(", "))}` : ""}${PART_SEP}${esc(run.timeframe || it.timeframe || "")}</div>
       ${statStrip(BT_STATS, run.metrics || {}, run.missed, run.says)}
       ${run.variants && run.variants.warn
         ? `<p class="cxsay warn" style="margin:12px 0 0">${esc((run.variants.warning || ""))}.</p>`
@@ -169,6 +180,43 @@ function backtestCard(it){
   return `<section class="dcard"><div class="dhead"><h2>Backtest</h2>
       ${run ? `<span class="dtag ${run.verdict === "pass" ? "good" : "bad"}">${run.verdict === "pass" ? "passed" : "failed"}</span>` : ""}</div>
     ${recorded}</section>`;
+}
+
+/* ── the case against: the author's own argument against the idea, from strategy.md's own
+   section. Read straight after the backtest, because it is read against those numbers. Shown
+   only when the section exists; it is a note, never a verdict, so there is no empty card. ──
+   The heading is matched the same way dashboard/case_against.py matches it. */
+const CA_HEAD = /^(?:the\s+)?case against\b/i;
+const CA_ANSWER = {build: "worth testing", "cannot tell yet": "cannot tell yet", skip: "skip"};
+const CA_WRITTEN = {
+  before: {word: "written before testing", cls: "",
+    hover: "Settled before the first test, so it is a fair check of the idea."},
+  after: {word: "written after testing", cls: "warn",
+    hover: "Written after the first test, so a goal that moved to fit the numbers proves less."},
+  changed: {word: "changed after testing", cls: "warn",
+    hover: "Changed after the first test, so a goal that moved to fit the numbers proves less."},
+};
+function caseAgainstCard(it){
+  const ca = it.case_against;
+  if (!ca) return "";
+  const a = CA_ANSWER[ca.answer];
+  // neutral on purpose: a green "worth testing" beside a failed backtest would read as approval
+  const answer = a ? `<span class="dtag">your agent's answer: ${esc(a)}</span>` : "";
+  const w = CA_WRITTEN[ca.written];
+  const wrongIf = ca.wrong_if
+    ? `<p class="caif"><span class="cakey">Wrong if</span>
+        <span class="cawhat">${inline(esc(ca.wrong_if))}</span>
+        ${w ? `<span class="dtag${w.cls ? " " + w.cls : ""}" title="${esc(w.hover)}">${esc(w.word)}</span>` : ""}</p>`
+    : "";
+  const pts = ca.points || [];
+  const li = p => `<li>${inline(esc(p))}</li>`;
+  const more = pts.length > 3
+    ? `<details class="camore"><summary>${pts.length - 3} more</summary>
+        <ul class="calist">${pts.slice(3).map(li).join("")}</ul></details>`
+    : "";
+  const points = pts.length ? `<ul class="calist">${pts.slice(0, 3).map(li).join("")}</ul>${more}` : "";
+  return `<section class="dcard caseagainst"><div class="dhead"><h2>The case against</h2>${answer}</div>
+    <div class="dbody">${wrongIf}${points}</div></section>`;
 }
 
 /* ── how it trades: glance cards from strategy.md's own sections, plus the settings ──
@@ -190,7 +238,9 @@ function splitBold(text){
 function howItTrades(it){
   const art = artSections(it.article || "");
   const secs = [...splitBold(art.lead),
-                ...art.sections.map(s => ({title: s.title, text: s.text, bullets: s.bullets}))];
+                // the case against has its own card above; drop it here so it never shows twice
+                ...art.sections.filter(s => !CA_HEAD.test(s.title))
+                  .map(s => ({title: s.title, text: s.text, bullets: s.bullets}))];
   const cards = secs.map(s => {
     const take = sectionTakeaway(s), chips = sectionChips(s);
     if (!take && !chips.length) return "";
@@ -220,21 +270,37 @@ function settingsAsChips(it){
 /* ── recent activity: the last few journal events, in plain words. No venue call. ── */
 const ACT_REASON = {stop: "stop hit", target: "target hit", signal: "rules said exit",
                     time_limit: "time limit", trailing_stop: "trailing stop", end: "still open"};
+/* One plain phrase per position or entry event (dashboard/strategy_page.py ACTIVITY_EVENTS). */
+const ACT_WORDS = {approval_requested: "Asked for your approval", nofill: "No fill, tried again",
+  open_unknown: "Fill unknown, tracked as open", open_confirmed: "Fill confirmed", open_not_filled: "Did not fill, nothing booked",
+  open_unprotected: "Open without a stop, closing it", close_failed: "Could not close, still open",
+  exit_caught_up: "Missed exit caught up", missing_but_protected: "Not shown at the venue, its stop is live",
+  missing_no_close_shown: "No close shown, kept open", closed_after_missing: "Closed after it went missing",
+  closed_without_proof: "Booked closed at an estimate", close_withdrawn: "Close taken back, managed again",
+  closed_other_there: "Closed, a position not yours is there", closed_whole: "Closed whole, a part added by hand too",
+  closed_whole_position: "Closed whole, a part added by hand too", reduced_outside: "Reduced outside your agent",
+  added_outside: "A part added by hand", added_unprotected: "A part added by hand, no stop",
+  found_at_venue: "Found at the venue, now on the books", switched_off: "Switched off by your rule",
+  switch_off_rule: "Switch-off rule changed", account_position_check: "Is this trade yours? Kept until you say",
+  account_position_kept: "Kept on the new account", account_other_trade_left: "Another trade left alone",
+  missing_account_unsure: "Not shown, kept open: account not confirmed"};
 function activityLine(e){
   const sym = e.symbol ? ` on ${esc(e.symbol)}` : "";
   const side = e.side ? `${esc(e.side)} ` : "";
   if (e.event === "opened") return `Opened a ${side}trade${sym}`;
   if (e.event === "closed"){
-    const pnl = isNum(e.pnl) ? ` · ${fmtUsdS(e.pnl, 2)}` : "";
+    const pnl = isNum(e.pnl) ? `, ${fmtUsdS(e.pnl, 2)}` : "";
     const why = e.reason ? ` (${esc(ACT_REASON[e.reason] || e.reason)})` : "";
     return `Closed a ${side}trade${sym}${pnl}${why}`;
   }
   // venue reasons are shown as one plain sentence, the raw text behind a hover, never raw JSON
-  const fe = raw => raw ? ` · <span class="jar" title="${esc(String(raw))}">${esc(friendlyError(raw))}</span>` : "";
+  const fe = raw => raw ? `, <span class="jar" title="${esc(String(raw))}">${esc(friendlyError(raw))}</span>` : "";
   if (e.event === "rejected") return `An order${sym} was turned down by the limits${fe(e.reason)}`;
   if (e.event === "failed") return `An order${sym} did not go through${fe(e.error)}`;
   if (e.event === "skipped") return `Skipped a signal${sym}${fe(e.reason)}`;
   if (e.event === "stop_moved") return `Moved the stop${sym}${isNum(e.stop_to) ? ` to ${esc(String(e.stop_to))}` : ""} (trailing stop)`;
+  const words = ACT_WORDS[e.event];
+  if (words) return `${esc(words)}${e.side ? ` (${esc(e.side)})` : ""}${sym}`;
   return `${esc(String(e.event || "").replace(/_/g, " "))}${sym}`;
 }
 function activityCard(it){
@@ -253,14 +319,18 @@ function activityCard(it){
 /* ── for agents: the full strategy.md prose, the params, and signal.py's path ── */
 function forAgents(it){
   const params = Object.keys(it.params || {}).length
-    ? `<code>${esc(Object.entries(it.params).map(([k, v]) => `${k} ${v}`).join(" · "))}</code>` : DASH;
+    ? `<code>${esc(Object.entries(it.params).map(([k, v]) => `${k} ${v}`).join(", "))}</code>` : DASH;
   const risk = it.risk || {};
   const kv = [
     ["Timeframe", esc(it.timeframe || DASH)],
     ["Markets", esc((it.markets || []).join(", ") || DASH)],
     ["Price source", esc(it.source || DASH) + (it.data_pinned ? " (pinned in strategy.md)" : "")],
+    ...((it.inputs || []).length ? [["Inputs", `<code>${esc(it.inputs.map(x => x.name).join(", "))}</code>`]] : []),
     ["Params", params],
-    ["Risk", `<code>${esc(`risk_per_trade_pct ${risk.risk_per_trade_pct} · max_leverage ${risk.max_leverage} · allow_short ${risk.allow_short}`)}</code>`],
+    ["Risk", `<code>${esc(`risk_per_trade_pct ${risk.risk_per_trade_pct}, max_leverage ${risk.max_leverage}, allow_short ${risk.allow_short}`)}</code>`],
+    // its extra exits and, beside them, the default take-profit rule it trades with (exits.target_rule)
+    ...(((it.exits || []).length || it.take_profit)
+      ? [["Exits", [...(it.exits || []), ...(it.take_profit ? [it.take_profit] : [])].map(esc).join("<br>")]] : []),
     ["Signal", `<code>${esc(it.signal_path || "")}</code>${it.built ? "" : " <span class=\"dnote\">(not written yet)</span>"}`],
   ];
   return `<details class="dcard agents"><summary><span class="eyebrow">For agents</span>
@@ -296,6 +366,7 @@ export function strategyHTML(it){
     ${newsDetailCard((D.stages || []).find(s => s.strategy === it.name))}
     ${whereItRuns(it)}
     ${backtestCard(it)}
+    ${caseAgainstCard(it)}
     ${howItTrades(it)}
     ${activityCard(it)}
     ${forAgents(it)}</div>`;

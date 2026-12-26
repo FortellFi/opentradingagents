@@ -30,19 +30,19 @@ const chg = v => isNum(v) ? `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v)}%`
 function cell(c){
   const val = esc(String(c.value));
   if (!c.ran){
-    const tip = `value ${val}${c.change_pct != null ? ` (${chg(c.change_pct)})` : ""} · could not run: ${c.reason || "no result"}`;
+    const tip = `value ${val}${c.change_pct != null ? ` (${chg(c.change_pct)})` : ""}. Could not run: ${c.reason || "no result"}`;
     return `<span class="nbcell na jar" data-tip="${esc(tip)}"><span class="mk" aria-hidden="true">–</span>${val}</span>`;
   }
   if (c.same){
-    const tip = `value ${val}${c.change_pct != null ? ` (${chg(c.change_pct)})` : ""} · no effect, same result as the base run`;
+    const tip = `value ${val}${c.change_pct != null ? ` (${chg(c.change_pct)})` : ""}. No effect, same result as the base run`;
     return `<span class="nbcell same jar" data-tip="${esc(tip)}">`
       + `<span class="mk" aria-hidden="true">=</span>`
       + `<span class="vh" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">no effect </span>`
       + `${val}</span>`;
   }
   const held = !!c.held;
-  const tip = `value ${val}${c.change_pct != null ? ` (${chg(c.change_pct)})` : ""} · return ${ret(c.return_pct)} · `
-    + `worst drop ${pct1(c.max_drawdown_pct)} · steadiness ${num(c.sharpe, 2)} · `
+  const tip = `value ${val}${c.change_pct != null ? ` (${chg(c.change_pct)})` : ""}, return ${ret(c.return_pct)}, `
+    + `worst drop ${pct1(c.max_drawdown_pct)}, steadiness ${num(c.sharpe, 2)}, `
     + `${isNum(c.trades) ? c.trades : DASH} trades`;
   const mark = held ? "✓" : "✗";
   const word = held ? "held" : "did not hold";

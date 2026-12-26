@@ -17,35 +17,45 @@ STATIC = ROOT / "dashboard" / "static"
 
 def _mobile_block():
     css = "".join(re.findall(r"<style[^>]*>(.*?)</style>", PAGE.read_text(), re.S))
-    # the first phone media block, where the top bar is restyled (anchored on the kill button's
-    # phone style, .topstop)
-    m = re.search(r"@media \(max-width:760px\)\{.*?\.topstop\{.*?\}", css, re.S)
+    # the first phone media block, where the top bar is restyled (anchored on the status pill, .conn)
+    m = re.search(r"@media \(max-width:760px\)\{.*?\.conn\{", css, re.S)
     assert m, "could not find the phone top-bar media block"
     return m.group(0)
 
 
-def test_the_kill_switch_is_not_hidden_on_phones():
+def test_the_trading_control_is_not_hidden_on_phones():
+    # the kill switch now lives inside the one trading control, which keeps its top-bar slot at phone
+    # width (same button, same window)
     block = _mobile_block()
-    assert ".topkill{display:none}" not in block, "the kill switch must stay reachable at phone width"
-    # the theme toggle no longer lives in the top bar at all (it moved to the Profile page), so there
-    # is no #themeBtn to hide
+    assert ".topkill{display:none}" not in block, "the trading control must stay reachable at phone width"
+    assert 'id="tradeCtl"' in (STATIC / "trading.js").read_text()
+    # the theme toggle no longer lives in the top bar at all (it moved to the Profile page)
     assert 'id="themeBtn"' not in PAGE.read_text(), "the theme toggle moved off the top bar to Profile"
 
 
 def test_the_theme_toggle_moves_to_the_profile_page():
+    # The theme toggle moved from the top bar to Your profile, so it stays reachable at every width
+    # once the top bar gives its slot to the kill switch. (The Settings page, when it ships, moves
+    # Appearance there; on this branch the profile keeps the control.)
     prof = (STATIC / "profile.js").read_text()
     assert "data-themetoggle" in prof, "the theme toggle must be offered on the Profile page"
 
 
-def test_the_status_pill_shows_the_stopped_state():
-    css = "".join(re.findall(r"<style[^>]*>(.*?)</style>", PAGE.read_text(), re.S))
-    assert "data-s=stopped" in css, "a persistent stopped state for the status pill is missing"
+def test_the_trading_control_shows_the_stopped_state():
+    # the stopped state is a red stop icon on the trading control, named in words in the window
+    css = PAGE.read_text()
+    assert ".tradectl.stopped{color:var(--down)" in css
+    tr = (STATIC / "trading.js").read_text()
+    assert "All trading is stopped" in tr and "export const tradeStateWord" in tr
+    # the brand line still names the stopped state (feed.js keeps the kill override for it)
     feed = (STATIC / "feed.js").read_text()
     assert "kill_switch" in feed and '"Trading stopped"' in feed
-    assert re.search(r'if\s*\(\s*killed\s*\)\{\s*s\s*=\s*"stopped"', feed), \
-        "the kill switch must override the pill to the stopped state"
+    assert re.search(r'if\s*\(\s*killed\s*\)\{\s*s\s*=\s*"stopped"', feed)
 
 
-def test_the_kill_confirm_dialog_is_kept():
+def test_stopping_all_trading_is_two_clicks_from_the_window():
+    # open the window (one click), press Stop all trading (two): the button stops directly, no extra
+    # dialog and no typing, so the emergency stop stays fast from any page
     tr = (STATIC / "trading.js").read_text()
-    assert 'data-tr="kill"' in tr and "export function confirmKill()" in tr
+    assert 'data-tr="win-stopall"' in tr
+    assert re.search(r'if \(a === "win-stopall"\) return void setKill\(true\)', tr)

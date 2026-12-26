@@ -31,6 +31,9 @@ __UTIL__
 // the formatters the What-if view asks state.js for; faithful enough for a render test
 const fmtUsd = (v, d = 2) => "$" + Number(v).toFixed(d);
 const fmtUsdS = (v, d = 2) => (v >= 0 ? "+$" : "-$") + Math.abs(Number(v)).toFixed(d);
+// the one shared info button (info.js), imported from state.js by whatif.js
+const info = (text, label) => text ? `<button type="button" class="itip" aria-label="${esc(label || "More information")}" aria-expanded="false" data-tip="${esc(text)}"></button>` : "";
+const itip = info;
 const render = () => {};
 const getJSON = async () => ({});
 const DV = {gv: "all", heroMode: "whatif"};
@@ -111,6 +114,26 @@ def test_shows_period_and_list_filters():
     assert "1 R = what one trade risked" in html  # the R hover
 
 
+def test_headline_explanation_is_behind_an_info_button():
+    """Item 2: the six numbers stay; the long sentence and the "R is ..." explanation move behind a
+    small info button next to the title, so the headline card is just title, numbers and (on the desk)
+    the switch."""
+    html = _run(PAYLOAD)
+    assert 'class="wi-ttl">What if you had taken them</span><button type="button" class="itip"' in html  # the one shared info button by the title
+    assert "What these numbers mean" in html                   # the info button's label
+    assert "R is the result divided by what each trade risked" in html  # the explanation text (in the button's data-tip)
+    assert 'class="wi-say"' not in html and 'class="wi-risk"' not in html  # no longer shown as body text
+
+
+def test_page_has_no_real_paper_whatif_switch():
+    """Item 2: the Real | Paper | What if switch is removed from the What if PAGE (approved for this page
+    only). whatifPage no longer builds a hm-tog switch or the wi-swrow row."""
+    src = (STATIC / "whatif.js").read_text()
+    page = src[src.index("export function whatifPage"):src.index("export function paintWhatif")]
+    assert "hm-tog" not in page and "wi-swrow" not in page and "wiPageToggle" not in page
+    assert "function wiPageToggle" not in src                   # the page switch builder is gone
+
+
 def test_baseline_slot_and_loss_drawdown():
     html = _run(PAYLOAD)
     assert "Your current max" in html             # the extra-slots baseline row
@@ -170,3 +193,13 @@ def test_catching_up_state():
     payload = {"headline": {"signals": 0, "catching_up": 4}, "says": []}
     html = _run(payload)
     assert "catching up" in html
+
+
+def test_the_chart_svg_has_a_size_so_it_stays_in_its_card():
+    """Pinned on four sides only, an SVG with a viewBox keeps its own shape and spilled over the card
+    below."""
+    import re
+    from pathlib import Path
+    css = (Path(__file__).parents[1] / "dashboard" / "dashboard.html").read_text()
+    rule = re.search(r"\n\.wi-svg\{([^}]*)\}", css).group(1)
+    assert re.search(r"(^|;)width:", rule) and re.search(r"(^|;)height:", rule), rule

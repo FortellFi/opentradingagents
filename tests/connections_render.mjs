@@ -34,6 +34,7 @@ const isNum = v => typeof v === "number" && isFinite(v);
 // is covered in test_floor_odds.py.
 const DASH = "-";
 const floorOdds = () => null;
+const rulesOdds = () => null;   // the same background report; test_odds.py renders it
 const fmtUsd = v => "$" + Number(v).toLocaleString("en-US", {maximumFractionDigits: 0});
 const fmtDay = ms => new Date(ms).toDateString();
 const tsMs = v => v * 1000;
@@ -53,15 +54,23 @@ const VENUE_LOGOS = JSON.parse(/VENUE_LOGOS = (\{[\s\S]*?\n\};)/.exec(src)[1].sl
   .replace(/,(\s*[\]}])/g, "$1"));
 const evalSrc = /const isEvaluation[^\n]*\nconst EVAL_TAG = `[^`]*`;/.exec(src)[0];
 const expSrc = /const EXP_TAG = `[^`]*`;/.exec(src)[0];   // lifted so the tree helpers see the Experimental tag
+const plugSrc = /const PLUG_ICON = `[^`]*`;/.exec(src)[0];   // the neutral plug glyph for "Other connections"
 const fmtDT = ms => new Date(ms).toISOString().slice(0, 16).replace("T", " ");
 const sideOf = v => /short|sell/i.test(String(v || "")) ? "short" : "long";
 const vcSrc = /export const VENUE_COSTS = \{[\s\S]*?\};/.exec(src)[0].replace(/^export /, "");  // the info modal's cost rows
 const active = () => [];   // the cards read trade modes from the active set, not booted here
+const tradingStub = () => ({});  // the snapshot trading block; a row given its own tr does not read it
 const itip = () => "";      // the info tooltip adds nothing to tag balance; its content is plain text
-const {connRowHTML, connectionsHTML, canDoHTML, brokerRowHTML, brandGroupHTML, brandsOf, markHTML, connCard, offCard, venueInfoBody, accountStanding, standingLineHTML, estimateValue, checkHTML, pausesHTML, seedPauses} = new Function(
-  "esc", "isNum", "fmtUsd", "fmtDay", "fmtDT", "sideOf", "tsMs", "ago", "exName", "isLive", "T", "venueOf", "VENUES", "VENUE_LOGOS", "tradesHere", "active", "DASH", "floorOdds", "itip",
-  `${evalSrc}\n${expSrc}\n${vcSrc}\n${lift("markHTML")}\n${lift("venueKeyHelp")}\n${lift("estimateValue")}\n${lift("accountStanding")}\n${lift("standingLineHTML")}\n${lift("floorOddsHTML")}\n${lift("checkHTML")}\n${lift("connRowHTML")}\n${lift("canDoHTML")}\n${lift("brandsOf")}\n${lift("brokerRowHTML")}\n${lift("brandGroupHTML")}\n${lift("venueInfoBody")}\n${lift("connCard")}\n${lift("offCard")}\n${lift("pageLimitsHTML")}\n${lift("seedPauses")}\n${lift("pauseDirty")}\n${lift("pausesHTML")}\n${lift("connectionsHTML")}\nreturn {connRowHTML, connectionsHTML, canDoHTML, brokerRowHTML, brandGroupHTML, brandsOf, markHTML, connCard, offCard, venueInfoBody, accountStanding, standingLineHTML, estimateValue, checkHTML, pausesHTML, seedPauses};`
-)(esc, isNum, fmtUsd, fmtDay, fmtDT, sideOf, tsMs, ago, exName, isLive, T, venueOf, VENUES, VENUE_LOGOS, tradesHere, active, DASH, floorOdds, itip);
+// item 6: the shared Details helpers live in details.js; faithful stand-ins so the lifted renderers run
+const detailsButton = (detail, title) => { const d = detail == null ? "" : String(detail);
+  return d.trim() ? `<button type="button" class="detbtn" data-detailsopen="${esc(d)}" data-detailstitle="${esc(title || "Details")}">Details</button>` : ""; };
+const detailsNotice = (text, detail, opts = {}) => { const t = String(text == null ? "" : text);
+  const tone = opts.tone ? ` ${opts.tone}` : "";
+  return `<div class="detnote${tone}" role="${opts.role || "note"}"><span class="detnote-t">${esc(t)}</span>${detailsButton(detail, opts.title)}</div>`; };
+const {connRowHTML, connectionsHTML, canDoHTML, brokerRowHTML, brandGroupHTML, brandsOf, markHTML, connCard, offCard, venueInfoBody, accountStanding, standingLineHTML, estimateValue, checkHTML, pausesHTML, seedPauses, rebaselineBody, rebaselineShown} = new Function(
+  "esc", "isNum", "fmtUsd", "fmtDay", "fmtDT", "sideOf", "tsMs", "ago", "exName", "isLive", "T", "venueOf", "VENUES", "VENUE_LOGOS", "tradesHere", "active", "DASH", "floorOdds", "rulesOdds", "itip", "trading", "detailsButton", "detailsNotice",
+  `${evalSrc}\n${lift("floorFor")}\n${lift("floorOf")}\n${lift("floorStopped")}\n${lift("floorNoteHTML")}\n${lift("floorBtnHTML")}\n${lift("rebaselineBody")}\n${lift("rebaselineShown")}\n${expSrc}\n${plugSrc}\n${vcSrc}\n${lift("markHTML")}\n${lift("venueKeyHelp")}\n${lift("estimateValue")}\n${lift("endedAccount")}\n${lift("accountStanding")}\n${lift("standFig")}\n${lift("standFigsHTML")}\n${lift("standCap")}\n${lift("standingLineHTML")}\n${lift("floorOddsHTML")}\n${lift("rulesOddsHTML")}\n${lift("checkHTML")}\n${lift("checkNoticeHTML")}\n${lift("connRowHTML")}\n${lift("canDoHTML")}\n${lift("brandsOf")}\n${lift("brokerRowHTML")}\n${lift("brandGroupHTML")}\n${lift("venueInfoBody")}\n${lift("connCard")}\n${lift("offCard")}\n${lift("pageLimitsHTML")}\n${lift("seedPauses")}\n${lift("pauseDirty")}\n${lift("pausesHTML")}\n${lift("connectionsHTML")}\nreturn {connRowHTML, connectionsHTML, canDoHTML, brokerRowHTML, brandGroupHTML, brandsOf, markHTML, connCard, offCard, venueInfoBody, accountStanding, standingLineHTML, estimateValue, checkHTML, pausesHTML, seedPauses, rebaselineBody, rebaselineShown};`
+)(esc, isNum, fmtUsd, fmtDay, fmtDT, sideOf, tsMs, ago, exName, isLive, T, venueOf, VENUES, VENUE_LOGOS, tradesHere, active, DASH, floorOdds, rulesOdds, itip, tradingStub, detailsButton, detailsNotice);
 const connCardHTML = connRowHTML;
 
 const tr = {keys_stored_in: "the macOS keychain", limits: {max_total_loss_usd: 50}};
@@ -92,6 +101,39 @@ ok(balanced(connCardHTML(local, {limits: {}})), "a row with no loss floor balanc
 /* real money must never be mistakable for practice money */
 ok(connCardHTML(real, tr).includes("LIVE"), "a live connection says LIVE");
 ok(!connCardHTML(real, tr).includes("TESTNET"), "a live connection never also says TESTNET");
+// the loss floor was reached: the row says so and offers the re-measure, an untouched one does not
+const latched = {...tr, floor_latched: {"binance-live": {floor: 50, loss: 52.5, equity: 1188, baseline: 1240.5}}};
+ok(/Loss floor reached: down \$53 of your \$50 floor/.test(connCardHTML(real, latched)), "a reached floor is stated in numbers");
+ok(/your agent closed what it opened here/i.test(connCardHTML(real, latched)), "and says what your agent did");
+ok(/data-tr="conn-rebaseline"/.test(connCardHTML(real, latched)), "and offers the re-measure");
+ok(balanced(connCardHTML(real, latched)), "a latched row's tags balance");
+ok(standingLineHTML(real, latched).includes("Stopped at its loss floor") && !/left before this account stops/.test(standingLineHTML(real, latched)),
+   "a latched row leads with stopped, never with money left");
+ok(!/Loss floor reached/.test(connCardHTML(real, tr)), "a row below its floor shows no floor note");
+// re-measure is always offered (a deposit or withdrawal needs it), behind a confirm with the numbers (wt-ui e7a0a8d)
+ok(/data-tr="conn-rebaseline"/.test(connCardHTML(real, tr)), "a row below its floor still offers the re-measure");
+const rb = rebaselineBody("binance-live", {baseline_equity: 1240.5, equity: 1500, loss_counted: 40, max_total_loss_usd: 50, floor_reached: null});
+ok(/Starting balance: <b>\$1,241<\/b> now, <b>\$1,500<\/b> after this/.test(rb), "the confirm shows the old and new starting balance");
+ok(/resets how much loss has been counted/.test(rb) && /\$40 loss counted so far goes back to zero/.test(rb), "and says the loss count is reset");
+ok(!/reached its loss floor/.test(rb), "and says nothing of a floor that was not reached");
+const rbHit = rebaselineBody("binance-live", {baseline_equity: 1240.5, equity: 1188, loss_counted: 52.5, max_total_loss_usd: 50, floor_reached: {floor: 50, loss: 52.5}});
+ok(/reached its loss floor: down \$53 of your \$50 floor/.test(rbHit) && /clears that, and your agent may trade on it again/.test(rbHit), "a reached floor that is cleared is said plainly");
+ok(balanced(rb) && balanced(rbHit), "the confirm's tags balance");
+// the second confirm, after the numbers moved: one short line above the new numbers
+const rb2 = rebaselineBody("binance-live", {baseline_equity: 1240.5, equity: 1600, loss_counted: -359.5, max_total_loss_usd: 50, floor_reached: null}, "The numbers changed. Check them again.");
+ok(/The numbers changed\. Check them again\./.test(rb2) && /<b>\$1,600<\/b> after this/.test(rb2) && balanced(rb2), "the second confirm says the numbers changed and shows the new ones");
+ok(!/numbers changed/.test(rb), "the first confirm does not");
+const sh = rebaselineShown({baseline_equity: 1240.5, equity: 1500, floor_reached: {floor: 50}, loss_counted: 40});
+ok(sh.baseline_equity === 1240.5 && sh.equity === 1500 && sh.floor_reached === true && Object.keys(sh).length === 3, "the confirm sends back only the numbers it showed");
+// a loss that cannot be measured until the account is re-measured: said, with the button
+const unmeasured = {...real, remeasure: true};
+ok(/cannot measure this account's loss/.test(connCardHTML(unmeasured, tr)), "an unmeasurable loss is stated");
+ok(/data-tr="conn-rebaseline"/.test(connCardHTML(unmeasured, tr)), "and offers the re-measure");
+ok(standingLineHTML(unmeasured, tr).includes("Stopped: loss not measured") && !/left before this account stops/.test(standingLineHTML(unmeasured, tr)),
+   "an unmeasurable row leads with stopped, never with an amount");
+ok(standingLineHTML({...unmeasured, baseline_equity: null, capital_usd: null}, tr).includes("Stopped: loss not measured"),
+   "and says so with no value to show");
+ok(balanced(connCardHTML(unmeasured, tr)), "an unmeasured row's tags balance");
 ok(connCardHTML(demoConn, tr).includes("Paper"), "a practice connection says Paper");
 ok(!connCardHTML(demoConn, tr).includes("LIVE"), "a practice connection never says LIVE");
 /* an evaluation is paper money bought with real money: its own kind, never "Paper" or LIVE */
@@ -109,17 +151,19 @@ ok(brands.length === 9, "the twelve venues group into nine brands");
 ok(brands.map(b => b.name).join(",") === "Fortell,Binance,Hyperliquid,trade.xyz,Phoenix,Pacifica,Imperial,Bullet,Jupiter Perps",
    "the brands are named and kept in VENUES order");
 const brandBy = k => brands.find(b => b.key === k);
-/* the experimental badge is not repeated on every brand/row: it lives once, on the Experimental
-   section of the page. The brand group itself no longer carries it. */
+/* item 3 (second round): each experimental venue card carries the small Experimental tag, and a
+   non-experimental venue card never does. */
 for (const k of ["pacifica", "imperial", "bullet", "jupiter-perps"]){
+  ok(brandGroupHTML(brandBy(k), [], tr).includes("Experimental"),
+     `the ${k} card carries its own Experimental tag`);
+}
+for (const k of ["fortell", "binance", "hyperliquid"]){
   ok(!brandGroupHTML(brandBy(k), [], tr).includes("Experimental"),
-     `the ${k} group no longer repeats the Experimental tag`);
+     `the ${k} card is not marked Experimental`);
 }
 const expPage = connectionsHTML([], tr);
-ok(/Experimental venues/.test(expPage) && /built and tested offline/.test(expPage),
-   "the page has one collapsed Experimental section with a one-line explanation");
-ok((expPage.match(/Experimental/g) || []).length <= 2,
-   "Experimental appears once as the heading (and its note), not on every brand and row");
+ok(/Experimental venues/.test(expPage) && /Not yet tried with a live order\. Use only money you can lose\./.test(expPage),
+   "the page has one always-open Experimental section with a soft one-line warning");
 /* the long brand description moved into the "i" info modal; the group header no longer carries it,
    but the Pacifica 2FA warning and Jupiter dedicated-wallet warning are kept in the info modal body */
 ok(!/2FA/.test(brandGroupHTML(brandBy("pacifica"), [], tr)) && brandGroupHTML(brandBy("pacifica"), [], tr).includes('data-tr="veninfo"'),
@@ -382,8 +426,9 @@ ok(/nobody should leave empty/.test(formHTML()), "an empty loss floor is pushed 
 /* ---- whether positions were checked at the venue, said plainly (issue #55) ---- */
 const at = Date.UTC(2026, 11, 17, 13, 0) / 1000;
 const withCheck = ck => connCardHTML(paper, {...tr, checks: {"fortell-eval": ck}});
-ok(withCheck({ok: true, checked_at: at, foreign: []}).includes("Positions checked 2026-12-17 13:00"),
-   "a good check says when it was made");
+const goodCheck = withCheck({ok: true, checked_at: at, foreign: []});
+ok(goodCheck.includes("Positions checked") && goodCheck.includes("2026-12-17 13:00"),
+   "a good check shows when it was made, as a labelled figure");
 ok(/Could not check positions \(last checked 2026-12-17 13:00\): Fortell has rate-limited this key/.test(
      withCheck({ok: false, checked_at: at, error: "Fortell has rate-limited this key", foreign: null})),
    "a failed check says it could not check, and why");
@@ -435,6 +480,19 @@ const hostile = seed({limits: {pause_after_stops: 3}, pauses: {
 ok(!/<script>/.test(hostile) && !/<img /.test(hostile), "hostile connection and market text is escaped");
 ok(/&lt;script&gt;/.test(hostile), "the hostile text survives as escaped characters");
 T.pauses = null;
+
+/* an account that has ended: its last real value, never an estimate, no room left, one calm line */
+{
+  const over = {limits: {max_total_loss_usd: 5}, live_accounts: {[real.name]: {balance: null, error: "No active account.", detail: "raw"}},
+    accounts: {connections: {[real.name]: {current: "a1"}}, accounts: [{key: "a1", label: "Account 1", state: "ended", final_equity: 93.83, final_equity_at: 1700000000, reason: "x"}]}};
+  const st = accountStanding(real, over);
+  ok(st.value === 93.83 && st.ended && !st.live && st.roomToFloor === null && !st.error, "an ended account stands at its last real value with no room");
+  const h = connRowHTML(real, over);
+  ok(/Final value/.test(h) && /\$9[34]/.test(h) && !/estimate/i.test(h) && !/Room left/.test(h), "the row shows the final value, no estimate and no room");
+  ok(/>Ended</.test(h) && /Waiting for a new account/.test(h) && !/Could not/.test(h), "the row says it ended, in one calm line");
+  const alive = {...over, accounts: {...over.accounts, accounts: [{...over.accounts.accounts[0], state: "active"}]}};
+  ok(!accountStanding(real, alive).ended, "an active account is not shown as ended");
+}
 
 if (fail.length){
   console.error("\nFAILED:\n  " + fail.join("\n  "));

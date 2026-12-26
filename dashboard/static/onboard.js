@@ -4,6 +4,7 @@ import {RULE_ROWS} from "./desk.js";
 import {P, profLoad, profAnswer, profControl} from "./profile.js";
 import {conns, positions} from "./trading.js";
 import {loadState} from "./live.js";
+import {S} from "./state.js";
 
 // "Clearly set up" means the user has gone past onboarding: a connection exists, or a position
 // is open. Those users are never trapped behind the blocking wizard when a new, chat-unanswerable
@@ -26,8 +27,8 @@ const answered = key => !(P.data.missing || []).includes(key);
 function badge(qs){
   if (qs.every(q => answered(q.key)))
     return qs.some(q => q.from_chat)
-      ? `<span class="synced"><svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 0113.7-5.7L20 8M20 12a8 8 0 01-13.7 5.7L4 16"/></svg>Answered in chat · in sync</span>`
-      : `<span class="synced"><svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 0113.7-5.7L20 8M20 12a8 8 0 01-13.7 5.7L4 16"/></svg>Saved · your agent sees this</span>`;
+      ? `<span class="synced"><svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 0113.7-5.7L20 8M20 12a8 8 0 01-13.7 5.7L4 16"/></svg>Answered in chat, in sync</span>`
+      : `<span class="synced"><svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 0113.7-5.7L20 8M20 12a8 8 0 01-13.7 5.7L4 16"/></svg>Saved, your agent sees this</span>`;
   return `<span class="dnote">Not yet answered in chat</span>`;
 }
 
@@ -43,7 +44,7 @@ export function paintFirstRun(){
       <b>${esc(label("trader_type", a.trader_type))}</b>`;
     const line = gk === "trade"
       ? `Your agent will build for ${who}, risking at most <b>${money(a.risk_per_trade_usd)}</b> on a
-         trade and stopping everything at <b>${money(a.max_total_loss_usd)}</b> lost.`
+         trade, and closing what your agent opened at <b>${money(a.max_total_loss_usd)}</b> lost.`
       : `Your agent will build for ${who}. No money is involved yet - that is asked when you decide to trade.`;
     card.innerHTML = `<div class="q"><h2>You're set up.</h2>
       ${goalText ? `<p class="frgoal">Your goal: <b>${esc(goalText)}</b></p>` : ""}
@@ -151,7 +152,9 @@ export function shouldOpenFirstRun(data, setUp){
   return missing.length > 0 && !setUp;
 }
 // Wait for the trading state too, so "clearly set up" is read from a loaded snapshot, not a race.
-Promise.all([profLoad(), loadState().catch(() => {})]).then(() => {
+// Started one microtask later: this module is evaluated before app.js (they import each other), and
+// both reads need app.js's TOKEN, which does not exist until app.js has run.
+Promise.resolve().then(() => Promise.all([profLoad(), loadState().catch(() => {})])).then(() => {
   if (!P.data) return;
   if (shouldOpenFirstRun(P.data, clearlySetUp())) openFirstRun();
 });

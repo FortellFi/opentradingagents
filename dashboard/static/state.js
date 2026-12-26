@@ -19,7 +19,15 @@ export const S = {
   data: null, view: "overview", sel: null, sigOpen: null,
   bt: new Map(), busy: null, err: null, pending: null,
   sse: false, offset: 0, lastMsg: 0, flash: new Map(), flashId: new Map(), dtab: {}, dseen: {},
+  remote: readRemote(),
 };
+/* On the remote link the page says so: {access, allow_keys, says}. null on this computer's own page.
+   The server decides every action; this only hides or explains what it would refuse. */
+function readRemote(){
+  try { const m = document.querySelector('meta[name="opentradingagents-remote"]'); return m ? JSON.parse(m.content) : null; }
+  catch (e){ return null; }
+}
+export const remoteCan = need => !S.remote || (need === "stop" ? S.remote.access !== "read" : need === "keys" ? !!S.remote.allow_keys : S.remote.access === "full");
 export const START_EQUITY = 10000;
 
 /* ── formatting ─────────────────────────── */
@@ -63,52 +71,10 @@ export const TF_WORD = {m: "minute", h: "hour", d: "day", w: "week"};
 export const actWord = a => a === "long" ? "LONG" : a === "short" ? "SHORT" : a === "flat" ? "EXIT" : "";
 export const actCls = a => a === "long" ? "up" : a === "short" ? "down" : "";
 export const sideHTML = s => `<span class="${s === "short" ? "down" : "up"}">${s === "short" ? "Short" : "Long"}</span>`;
-export const itip = text => text ? `<button type="button" class="itip" aria-label="More information" aria-expanded="false" data-tip="${esc(text)}"></button>` : "";
-export const TIP = {el: null, pinned: false};
-export function showTip(el, pinned){
-  const box = $("#tipbox");
-  if (TIP.el && TIP.el !== el) hideTip(true);
-  TIP.el = el; TIP.pinned = !!pinned;
-  box.textContent = el.dataset.tip || ""; box.hidden = false;
-  el.setAttribute("aria-describedby", "tipbox"); el.setAttribute("aria-expanded", "true");
-  const r = el.getBoundingClientRect(), w = box.offsetWidth, h = box.offsetHeight, vw = document.documentElement.clientWidth, vh = innerHeight;
-  const top = r.top - h - 8 >= 8 ? r.top - h - 8 : Math.min(r.bottom + 8, Math.max(8, vh - h - 8));   // above, else below: never over the icon's own row
-  box.style.top = top + "px";
-  box.style.left = Math.max(8, Math.min(r.left + r.width / 2 - w / 2, vw - w - 8)) + "px";
-}
-export function hideTip(force){
-  if (!TIP.el || (TIP.pinned && !force)) return;
-  TIP.el.removeAttribute("aria-describedby"); TIP.el.setAttribute("aria-expanded", "false");
-  TIP.el = null; TIP.pinned = false; $("#tipbox").hidden = true;
-}
-// .jar carries data-tip too; matching only .itip left every one of those tips unreachable
-export const tipOf = e => e.target && e.target.closest ? e.target.closest(".itip,.jar,.tipterm,.vc-nl") : null;
-// hover/focus only reveal the tooltip on devices that actually hover with a fine pointer; on touch it
-// shows only on a deliberate tap (the click handler below pins it) and dismisses when you tap away
-const CAN_HOVER = window.matchMedia("(hover:hover) and (pointer:fine)").matches;
-document.addEventListener("mouseover", e => { if (!CAN_HOVER) return; const t = tipOf(e); if (t && !TIP.pinned) showTip(t, false); });
-document.addEventListener("mouseout", e => { if (!CAN_HOVER) return; if (tipOf(e)) hideTip(false); });
-document.addEventListener("focusin", e => { if (!CAN_HOVER) return; const t = tipOf(e); if (t && !(TIP.pinned && TIP.el === t)) showTip(t, false); });
-document.addEventListener("focusout", e => { if (!CAN_HOVER) return; if (tipOf(e)) hideTip(true); });
-document.addEventListener("click", e => {
-  const t = tipOf(e);
-  if (!t){ hideTip(true); return; }
-  e.preventDefault(); e.stopPropagation();
-  if (TIP.el === t && TIP.pinned) hideTip(true); else showTip(t, true);
-}, true);
-document.addEventListener("keydown", e => { if (e.key === "Escape") hideTip(true); });
-addEventListener("scroll", () => hideTip(true), true);
-addEventListener("resize", () => hideTip(true));
-// On touch devices (no hover) a native title tooltip can appear on tap and linger. Strip title
-// attributes as content renders so none shows; the hints duplicate visible, tappable controls, and
-// the structured hovers above are already gated to hover-capable pointers.
-if (!CAN_HOVER){
-  const stripTitles = n => { if (!n || n.nodeType !== 1) return;
-    if (n.hasAttribute("title")) n.removeAttribute("title");
-    if (n.querySelectorAll) n.querySelectorAll("[title]").forEach(m => m.removeAttribute("title")); };
-  if (document.body) stripTitles(document.body);
-  new MutationObserver(ms => ms.forEach(m => m.addedNodes.forEach(stripTitles))).observe(document.documentElement, {childList: true, subtree: true});
-}
+// The single info button and its popover now live in info.js; re-exported so existing call sites
+// that import `itip` (and the tip helpers) from state.js keep working unchanged.
+export {info, itip, TIP, showTip, hideTip, tipOf, keepTip} from "./info.js";
+import {keepTip} from "./info.js";
 
 /* ── data helpers ───────────────────────── */
 export const active = () => (S.data && S.data.active) || [];
@@ -127,7 +93,6 @@ export let raf = 0;
 export function render(){ if (raf) return; raf = requestAnimationFrame(() => { raf = 0; paint(); }); }
 export function paint(){
   if (!S.data){ return; }
-  if (TIP.el && !TIP.el.isConnected) setTimeout(() => { if (TIP.el && !TIP.el.isConnected) hideTip(true); }, 0);
   normalize();
   // the current view rides on <body> so chrome can follow it in CSS (the legal footer shows only where
   // hypothetical backtest numbers or real-money connections are read: Library, a strategy and Connections)
@@ -170,6 +135,8 @@ export function paint(){
   // live motion: compare this fresh paint to the last one by stable key and start only the motion
   // for values that really changed (counts, row slides, card accents, meters, the live ring)
   motionAfterPaint();
+  // an open info popover may have lost its icon in this repaint: hop it to the fresh one, no flicker
+  keepTip();
   // after layout, flag any horizontally-scrolling table that overflows so it gets a full-screen button
   if (typeof requestAnimationFrame !== "undefined") requestAnimationFrame(() => markScrollCards());
 }

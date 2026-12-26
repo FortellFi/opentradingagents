@@ -43,7 +43,7 @@ __FMTSRC__                              // the real price/clock/ago formatters, 
 // the shared feed, rendered elsewhere in the page. `keep` is the Desk's own filter, so the
 // stub runs it against the seeded strategy rather than ignoring it.
 const feedHTML = (n, keep) => keep && !keep({strategy: "a-real-one", symbol: "BTCUSDT"}) ? "" : __FEED__;
-const famWord = f => String(f || "").replace(/-/g, " · ");   // lives with the Library code
+const famWord = f => String(f || "").replace(/-/g, " ");   // lives with the Library code
 // the real connection helpers from trading.js (logos, stakes tag, account label, price feed),
 // lifted so step 4's blocks cannot drift from what the Connections page uses for the same data
 __TRADING__
@@ -220,7 +220,7 @@ def seeded(strategy_factory, strat_home):
 def payloads(seeded, monkeypatch):
     """Exactly what the four endpoints serve, from the functions they call."""
     from dashboard import dashboard as dash, deployments, paper as paper_mod, state
-    monkeypatch.setattr(paper_mod, "track", lambda st, sy, cfg: {
+    monkeypatch.setattr(paper_mod, "track", lambda st, sy, cfg, **k: {
         "strategy": st, "symbol": sy, "since": 0, "days": 60.0, "timeframe": "1h",
         "bars": 1400, "complete": True, "trades": 41,
         "metrics": {"return_pct": 6.4, "trades": 41, "sharpe": 1.31, "max_drawdown_pct": 4.1},
@@ -471,6 +471,9 @@ def test_the_tail_is_reachable_without_showing_all_of_it(lib_payloads, tmp_path)
 PROF_HARNESS = """
 const document = {querySelector: () => null};
 __UTILSRC__
+// the one shared info button (info.js), imported from state.js by profile.js
+const info = (text, label) => text ? `<button type="button" class="itip" aria-label="${esc(label || "More information")}" aria-expanded="false" data-tip="${esc(text)}"></button>` : "";
+const itip = info;
 const RULE_ROWS = __RULES__;
 const conns = () => __CONNS__;
 // the Motion switch lives in motion.js; the Appearance card reads it, so stub it here
@@ -759,6 +762,8 @@ def test_the_nav_is_the_four_the_design_has():
     # item 3: Overview and Desk are two rail pages (Overview first), replacing the single Desk item.
     # Data sits next to Connections: it is what strategies and your agent can read, the read-only
     # counterpart to where you trade.
+    # Settings joined the rail after Your profile: one page for alerts, what your agent may do,
+    # appearance, safety, remote access and this copy's details.
     assert views == ["connections", "data", "desk", "library", "overview", "positions", "profile"]
     assert 'id="v-active"' not in html and 'id="v-ideas"' not in html
     assert "paintWatch" not in html and "paintIdeas" not in html
@@ -827,13 +832,13 @@ def test_concepts_get_their_own_family_counts(lib_payloads, tmp_path):
 
 
 def test_the_desk_and_the_library_use_the_width_they_are_given():
-    """Both are made of rows and a grid, and both read worse broken in half. Only the
-    profile is capped, because a form is read rather than scanned."""
+    """All are made of cards and a grid, and read worse broken in half. The profile is a grid of
+    cards too, so it uses the full width of the body like the other pages."""
     css = PAGE.read_text()
-    for pane in ("#desk", "#library"):
+    for pane in ("#desk", "#library", "#profile"):
         rule = re.search(re.escape(pane) + r"\{([^}]*)\}", css).group(1)
         assert "max-width" not in rule, f"{pane} is capped: {rule}"
-    assert "max-width:720px" in re.search(r"#profile\{([^}]*)\}", css).group(1)
+    assert "grid-template-columns" in re.search(r"#profile\{([^}]*)\}", css).group(1)
 
 
 def test_a_repo_card_says_what_it_is_and_why_it_is_here(lib_payloads, tmp_path):
@@ -922,10 +927,10 @@ def test_the_paper_detail_reads_like_the_backtest_page(payloads, details, tmp_pa
     assert ">Desk<" in p                                     # the way back to the Desk
     # 1 · the shared header banner with the one answer, and the strategy link + market
     assert 'class="btv-head"' in p and 'class="btv-verdict' in p
-    assert 'class="stratlink"' in p and 'class="btv-sym">BTC · 1h' in p
+    assert 'class="stratlink"' in p and 'class="btv-sym">BTC<span class="vsep" aria-hidden="true"></span>1h' in p
     # 2 · the chip row, honesty first
     assert 'class="btv-chips"' in p and "Costs on" in p
-    assert "fee 4 bps · slippage 2 bps" in p and "on paper since" in p
+    assert 'fee 4 bps<span class="vsep" aria-hidden="true"></span>slippage 2 bps' in p and "on paper since" in p
     # 3 · the same six tiles, each against the backtest's own number
     assert 'class="btv-tiles"' in p
     for label in ("Return", "Max drawdown", "Steadiness (Sharpe)", "Profit factor", "Trades", "Win rate"):
@@ -948,6 +953,36 @@ def test_the_paper_detail_reads_like_the_backtest_page(payloads, details, tmp_pa
     assert "Forward test of" in p and "try #2" in p and "See the backtest" in p
     # exactly one Go live button on the whole page
     assert p.count("data-golive=") == 1
+
+
+def test_the_paper_detail_shows_the_normal_losing_streak(payloads, details, tmp_path):
+    """The Ready-to-trade card carries one compact row: how long a run of losses in a row is
+    normal, with the detail in its hover. When the run it is on now has gone past normal, the
+    row says so in amber instead."""
+    ok = {"ok": True, "source": "backtest", "typical": 6, "normal_up_to": 9, "worst_seen": 7,
+          "current_run": 4, "past_normal": False, "cost_usd": 47.10, "risk_per_trade_usd": 5.0}
+    d, pl = paper_set(details, payloads, losing_streak=ok)
+    p = render(**pl, **d, tmp_path=tmp_path)["paper_detail"]
+    assert not p.startswith("THREW:"), p
+    # within normal, with a run now: both numbers show
+    assert "Losses in a row" in p and "4 now, normal up to <b>9</b>" in p
+    # the structured hover: one fact a line (typical, the 1-in-20, the worst seen, the cost)
+    assert "Typical</span><span class=\"tip-v\">6" in p
+    assert "1 in 20 goes past</span><span class=\"tip-v\">9" in p
+    assert "Worst in the backtest</span><span class=\"tip-v\">7" in p
+    assert "about $47" in p
+    assert "more than normal" not in p and "normal is up to" not in p
+
+    past = {**ok, "current_run": 11, "past_normal": True}
+    d2, pl2 = paper_set(details, payloads, losing_streak=past)
+    p2 = render(**pl2, **d2, tmp_path=tmp_path)["paper_detail"]
+    assert '<b class="warn">11 in a row now, normal is up to 9</b>' in p2
+
+    # too few trades: the row says so rather than inventing a number
+    few = {"ok": False, "source": None, "says": "Not enough trades to say. Backtest it first."}
+    d3, pl3 = paper_set(details, payloads, losing_streak=few)
+    p3 = render(**pl3, **d3, tmp_path=tmp_path)["paper_detail"]
+    assert "Losses in a row" in p3 and "not enough trades to say yet" in p3
 
 
 def test_the_paper_detail_waits_rather_than_inventing_numbers(payloads, details, tmp_path):
@@ -1301,14 +1336,14 @@ def test_the_strategy_page_shows_live_status_per_connection(strat_info, tmp_path
               "metrics": {"net_pnl": 640.0, "return_pct": 6.4}}]
     state = {"trading": {"connections": [
         {"name": "Eval 100", "kind": "fortell", "exchange": None, "testnet": False,
-         "capital_usd": 100, "account_id": "9XYV", "baseline_equity": 100}],
+         "capital_usd": 100, "account_id": "A1B2", "baseline_equity": 100}],
         "positions": [{"connection": "Eval 100", "symbol": "BTCUSDT",
                        "strategy": "a-real-one", "side": "long"}]}}
     html = render_strategy(strat_info, [], paper, state, tmp_path)
     assert "Auto" in html and "Evaluation" in html
-    assert "Eval $100 · #9XYV" in html
-    assert "In a trade · long" in html
-    assert "60 days · 41 trades" in html                     # the paper line, after costs
+    assert "Eval $100 #A1B2" in html
+    assert "In a trade, long" in html
+    assert '60 days<span class="vsep" aria-hidden="true"></span>41 trades' in html                     # the paper line, after costs
 
 
 def test_a_highlighted_market_is_marked(strat_info, payloads, tmp_path):
@@ -1317,6 +1352,87 @@ def test_a_highlighted_market_is_marked(strat_info, payloads, tmp_path):
                            payloads["state"], tmp_path, symbol="BTCUSDT")
     assert '<div class="wrunrow hl">' in html                 # the named market is marked
     assert html.count('class="wrunrow hl"') == 1              # only that one
+
+
+def _with_case(strat_info, ca, article=None):
+    """The seeded page payload with a case-against block (and optionally a new article)."""
+    out = {**strat_info, "case_against": ca}
+    if article is not None:
+        out["article"] = article
+    return out
+
+
+def test_case_against_before_shows_wrong_if_points_and_answer(strat_info, payloads, tmp_path):
+    """A case written before the first test: Wrong if up top with a calm chip, the points under
+    it, the answer in the header, and the card sits right after the backtest."""
+    ca = {"points": ["Everyone sees this level.", "Costs eat small gains."],
+          "wrong_if": "it makes less than 5% a year", "answer": "build", "written": "before"}
+    html = render_strategy(_with_case(strat_info, ca), [], [], payloads["state"], tmp_path)
+    assert 'class="dcard caseagainst"' in html
+    assert "Wrong if" in html and "it makes less than 5% a year" in html
+    assert '<span class="dtag" title="Settled before' in html        # the calm chip
+    assert "written before testing" in html
+    assert "worth testing" in html                                   # the "build" answer, in the header
+    assert "Everyone sees this level." in html and "Costs eat small gains." in html
+    assert html.index("Backtest") < html.index("The case against") < html.index("How it trades")
+
+
+def test_case_against_written_after_or_changed_is_amber(strat_info, payloads, tmp_path):
+    """A goal moved after the numbers were seen gets an amber chip with a one-sentence hover."""
+    ca = {"points": ["a reason"], "wrong_if": "it loses money", "answer": None, "written": "changed"}
+    html = render_strategy(_with_case(strat_info, ca), [], [], payloads["state"], tmp_path)
+    assert '<span class="dtag warn" title="Changed after the first test' in html
+    assert "changed after testing" in html
+    assert "worth testing" not in html and "answer:" not in html      # no answer chip when answer is null
+
+
+def test_case_against_folds_points_past_three(strat_info, payloads, tmp_path):
+    """Five points: three shown, the rest behind a "2 more" expander, none dropped."""
+    ca = {"points": [f"reason {i}" for i in range(1, 6)], "wrong_if": "x",
+          "answer": "skip", "written": "before"}
+    html = render_strategy(_with_case(strat_info, ca), [], [], payloads["state"], tmp_path)
+    assert '<details class="camore">' in html and ">2 more</summary>" in html
+    for i in range(1, 6):
+        assert f"reason {i}" in html
+    assert "your agent's answer: skip" in html                                    # the "skip" answer chip
+
+
+def test_case_against_cannot_tell_yet_without_a_wrong_if(strat_info, payloads, tmp_path):
+    """Points and the "cannot tell yet" answer, but no Wrong if line and no written chip."""
+    ca = {"points": ["one cheap check first"], "wrong_if": None,
+          "answer": "cannot tell yet", "written": None}
+    html = render_strategy(_with_case(strat_info, ca), [], [], payloads["state"], tmp_path)
+    assert "cannot tell yet" in html and "one cheap check first" in html
+    assert "Wrong if" not in html and "testing</span>" not in html    # no Wrong if, no written chip
+
+
+def test_case_against_escapes_untrusted_text(strat_info, payloads, tmp_path):
+    """The points and Wrong if come from a file someone else wrote: escape them like the page."""
+    ca = {"points": ["<script>alert(1)</script>"], "wrong_if": "<img src=x onerror=1>",
+          "answer": None, "written": "after"}
+    html = render_strategy(_with_case(strat_info, ca), [], [], payloads["state"], tmp_path)
+    assert "<script>" not in html and "<img src=x" not in html
+    assert "&lt;script&gt;" in html and "&lt;img" in html
+
+
+def test_case_against_section_is_not_also_a_glance_card(strat_info, payloads, tmp_path):
+    """How it trades builds a card per strategy.md section; the case against has its own card, so
+    it is left out there (but still in For agents)."""
+    article = ("## How it works\n\nBuy the breakout above the range.\n\n"
+               "## The case against\n\n- Everyone sees this level.\n\n"
+               "**Wrong if:** it loses money\n\n**Answer:** build\n")
+    ca = {"points": ["Everyone sees this level."], "wrong_if": "it loses money",
+          "answer": "build", "written": "before"}
+    html = render_strategy(_with_case(strat_info, ca, article), [], [], payloads["state"], tmp_path)
+    assert "<h4>The case against</h4>" not in html                   # not a glance card
+    assert "<h4>How it works</h4>" in html                           # a normal section still is
+    assert html.count("The case against") >= 2                       # its own card, and For agents
+
+
+def test_no_case_against_card_when_there_is_none(strat_info, payloads, tmp_path):
+    """No section, no card: nothing empty, no nagging."""
+    html = render_strategy({**strat_info, "case_against": None}, [], [], payloads["state"], tmp_path)
+    assert "caseagainst" not in html
 
 
 def test_the_run_picker_is_the_themed_select_not_a_native_one(payloads, details, tmp_path):

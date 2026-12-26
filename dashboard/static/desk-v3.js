@@ -10,14 +10,16 @@
  *  Claude, a stop-loss close at the exchange is not a Claude action. It renders; it never
  *  trades. Read from /api/state, /api/stages, /api/runs, /api/paper, /api/deployments and the
  *  read-only /api/desk/scorecards aggregate. */
-import {esc, friendlyError, fmtPct, isNum, setHTML} from "./util.js";
+import {esc, friendlyError, fmtPct, isNum, setHTML, joinParts, joinWords, PART_SEP} from "./util.js";
+import {detailsButton} from "./details.js";
 import {S, active, ago, fmtClock, fmtDT, fmtP, fmtUsd, fmtUsdS, itip, sigLog} from "./state.js";
-import {D, agentIcon, agentOf, claudeLine, costed, isClaudeAction, paperReady, stratHref} from "./desk.js";
+import {D, actorOf, agentIcon, agentOf, claudeLine, costed, isClaudeAction, loadPaper, paperReady, stratHref} from "./desk.js";
 import {newsActivityLine, newsCardLine} from "./newscheck.js";
-import {accountLabel, accountStanding, brandsOf, conns, exName, markHTML, stakesTag, venueOf} from "./trading.js";
-import {lessonsCardHTML, lessonsEnsure, lessonsKeepForm} from "./lessons.js";
-import {WI, whatifChip, wireWhatif} from "./whatif.js";
+import {accountLabel, accountStanding, brandsOf, conns, exName, floorFor, markHTML, stakesTag, stopRowTag, venueOf} from "./trading.js";
+import {lessonsButton, lessonsEnsure, lessonsKeepForm, lessonsKeepModal, lessonsModalHTML} from "./lessons.js";
+import {paperLabSection, ensureLab, labTotal, labHasGroups, labVenues, labVenueMatches} from "./whatif.js";
 import {acctAll, acctAllExtras, acctAllRows, acctBar, acctEndedExtras, acctEndedPnl, acctIsAll, acctOf, acctTrading, acctViewed, acctWith} from "./accounts.js";
+import {WI, whatifChip, wireWhatif} from "./whatif.js";
 
 /* The classic step view has been removed: the v3 Desk is the only Desk. */
 
@@ -103,8 +105,10 @@ const esc2 = v => esc(String(v == null ? "" : v));
 // the trading snapshot as the chosen account view sees it (accounts.js): the accounts trading now by
 // default, one ended account, or all of them
 function tr(){ return acctTrading((S.data && S.data.trading) || {}); }
+// gvReal() is the scope every real-money view reads (the hero, positions and live cards).
+function gvReal(){ return DV.gv; }
 // the connections the venue menu scopes to, for the account menu beside it (null: every connection)
-function acNames(){ return DV.gv === "all" ? null : [DV.gv]; }
+function acNames(){ return gvReal() === "all" ? null : [gvReal()]; }
 // a connection in scope whose new account waits for your OK, so its loss floor is not set yet
 function acWaitingFloor(){ return gvConns().some(c => acctOf(c.name).held); }
 function priceOf(strategy, symbol){
@@ -117,15 +121,19 @@ export function positionStopDist(p){
   const price = priceOf(p.strategy, p.symbol);
   return isNum(price) && price && isNum(p.stop) ? Math.abs(price - p.stop) / price * 100 : null;
 }
+// the open P&L of a position: the venue's own figure, else worked out from the watched price. Exported
+// so the strip and the Now drawer say what the pages say.
+export function positionOpenPnl(p, price){
+  const v = p.live && p.live.unrealized_pnl; if (isNum(v)) return v;
+  if (price === undefined) price = priceOf(p.strategy, p.symbol);
+  return isNum(price) && isNum(p.entry) && isNum(p.qty) ? (price - p.entry) * p.qty * (p.side === "short" ? -1 : 1) : null;
+}
 function openPositions(){
   const act = active();
   return (tr().positions || []).map(p => {
-    const dir = p.side === "short" ? -1 : 1;
     const price = priceOf(p.strategy, p.symbol);
     const r = act.find(a => a.strategy === p.strategy && a.symbol === p.symbol);
-    const live = p.live || {};
-    const openPnl = isNum(live.unrealized_pnl) ? live.unrealized_pnl
-      : (isNum(price) && isNum(p.entry) && isNum(p.qty) ? (price - p.entry) * p.qty * dir : null);
+    const openPnl = positionOpenPnl(p, price);
     const riskUsd = isNum(p.stop) && isNum(p.entry) && isNum(p.qty) ? Math.abs(p.entry - p.stop) * p.qty : null;
     const distPct = isNum(price) && price && isNum(p.stop) ? Math.abs(price - p.stop) / price * 100 : null;
     let openedAt = p.opened_at || p.at || p.entry_ts || (r && r.open_trade && r.open_trade.entry_ts) || null;
@@ -138,12 +146,15 @@ function accountHealth(pos){
   const scores = D.scores || {totals: {}};
   const baseline = conns.reduce((a, c) => a + (num(c.baseline_equity) ?? num(c.capital_usd) ?? 0), 0);
   const haveBase = conns.length > 0 && baseline > 0;
-  const openPnl = pos.reduce((a, p) => a + (p.openPnl || 0), 0);
+  // one open P&L that is not known makes the total unknown (shown as n/a), never a 0 in a sum
+  const openPnl = pos.some(p => !isNum(p.openPnl)) ? null : pos.reduce((a, p) => a + p.openPnl, 0);
   const realised = num((scores.totals || {}).realised_pnl) || 0;
-  const totalPnl = realised + openPnl;
-  const maxLoss = num(limits.max_total_loss_usd);
+  const totalPnl = openPnl == null ? null : realised + openPnl;
+  // each account stops at its own floor in force, so the combined floor is their sum (none if one is unset)
+  const floors = conns.map(c => num(floorFor(c, tr())));
+  const maxLoss = conns.length && floors.every(f => f != null) ? floors.reduce((a, f) => a + f, 0) : null;
   const floor = haveBase && maxLoss != null ? baseline - maxLoss : null;
-  const value = haveBase ? baseline + totalPnl : null;
+  const value = haveBase && totalPnl != null ? baseline + totalPnl : null;
   const roomToFloor = value != null && floor != null ? value - floor : null;
   const atRisk = pos.reduce((a, p) => a + (p.riskUsd || 0), 0);
   const c0 = conns[0] || {};
@@ -157,7 +168,7 @@ function accountHealth(pos){
 function gvScopes(){
   const cs = conns();
   const real = cs.filter(c => stakesTag(c).cls !== "t-paper");
-  const out = [{key: "all", label: "All", kind: "all"}];
+  const out = [{key: "all", label: "All venues", kind: "all"}];
   real.forEach(c => out.push({key: c.name, label: venueLabel(c), c, kind: "venue"}));
   // item 9: the selector doubles as a Connections list. Every other supported venue is a "Connect"
   // entry that opens the Connections page at that venue. "Paper" is gone (the account card's Real/Paper
@@ -173,42 +184,55 @@ function gvConns(){
   const cs = conns();
   const ended = acctViewed();   // looking back at an ended account: its own connection only
   if (ended) return [cs.find(c => c.name === ended.connection) || {name: ended.connection, testnet: ended.testnet, removed: true}];
-  if (DV.gv === "all") return cs;
-  return cs.filter(c => c.name === DV.gv);
+  if (gvReal() === "all") return cs;
+  return cs.filter(c => c.name === gvReal());
 }
-function gvHas(name){ if (DV.gv === "all") return true; return gvConns().some(c => c.name === name); }
+export function gvHas(name){ if (gvReal() === "all") return true; return gvConns().some(c => c.name === name); }
 // positions within the current venue scope; the whole Desk (hero, positions, modal) reads from this
-function scopedPositions(){ const p = openPositions(); return DV.gv === "all" ? p : p.filter(x => gvHas(x.connection)); }
+function scopedPositions(){ const p = openPositions(); return gvReal() === "all" ? p : p.filter(x => gvHas(x.connection)); }
 // per-venue figures, never summed with another venue. Mirrors the sidebar venue cards: realised is
 // attributed to a connection by the journal's connection tag (or the sole connection when untagged).
 function venueStats(c, allPos){
   const t = tr(), journal = t.journal || [], limits = t.limits || {}, cs = conns();
   const single = cs.length === 1;
   const mine = allPos.filter(p => p.connection === c.name);
-  const openPnl = mine.reduce((a, p) => a + (p.openPnl || 0), 0);
+  const openPnl = mine.some(p => !isNum(p.openPnl)) ? null : mine.reduce((a, p) => a + p.openPnl, 0);
   // the only account: use the backend's authoritative realised total. More than one: split per
   // connection from the journal's closed rows (as the sidebar venue cards do), so venues are never
   // added together.
+  // the server sums every closed row per account (realised_by_connection and, per account on a
+  // connection, realised_by_account: the whole journal); the page's journal is only the newest rows,
+  // so it is the fallback for an older server only
+  const byConn = t.realised_by_connection, byAcct = t.realised_by_account;
   // in All accounts each connection's own numbers are those of the account it trades now; the ended
   // accounts' results are added to the headline P&L only (heroAll)
   const nowKey = acctIsAll() ? acctOf(c.name).key : null;
-  const realised = nowKey
-    ? journal.reduce((a, e) => a + (e.event === "closed" && isNum(e.pnl) && e.connection === c.name && e.account === nowKey ? e.pnl : 0), 0)
-    : single
-    ? (num(((D.scores || {}).totals || {}).realised_pnl) || 0)
-    : journal.reduce((a, e) => a + (e.event === "closed" && isNum(e.pnl) && e.connection === c.name ? e.pnl : 0), 0);
   // the account on this connection (accounts.js): while a new one waits for your OK, its own start is
   // the baseline and it has no floor yet (the old account's floor is never shown against it)
   const ac = acctOf(c.name), ended = acctViewed();
   const endedHere = ended && ended.connection === c.name ? ended : null;
+  // with more than one account on record, the realised P&L is that of the account in view only
+  const acctKey = nowKey || (endedHere ? endedHere.key : (acctAll().length > 1 ? ac.key : null));
+  const realised = acctKey
+    ? (byAcct && typeof byAcct === "object"
+      ? (num(byAcct[acctKey]) || 0)
+      : journal.reduce((a, e) => a + (e.event === "closed" && isNum(e.pnl) && e.connection === c.name && e.account === acctKey ? e.pnl : 0), 0))
+    : single
+    ? (num(((D.scores || {}).totals || {}).realised_pnl) || 0)
+    : byConn && typeof byConn === "object"
+      ? (num(byConn[c.name]) || 0)
+      : journal.reduce((a, e) => a + (e.event === "closed" && isNum(e.pnl) && e.connection === c.name ? e.pnl : 0), 0);
   const baseline = (endedHere ? num(endedHere.start_equity) : null) ?? (ac.held ? num(ac.start) : null)
     ?? num(c.baseline_equity) ?? num(c.capital_usd) ?? 0, haveBase = baseline > 0;
-  const totalPnl = realised + openPnl;
+  const totalPnl = openPnl == null ? null : realised + openPnl;   // unknown stays unknown
   // Venue-neutral floor: an account has a hard loss floor to draw when the venue itself reports a
   // loss room (an evaluation-style account), or when a max_total_loss_usd is set against a known
-  // baseline. No venue is special-cased.
+  // baseline. No venue is special-cased. The floor in force (floorFor: the tightest of the shared
+  // floor, the connection's own and the account's); an ended account's own floor for that account;
+  // none of its own yet for a new account waiting for your OK.
   const shared = num(limits.max_total_loss_usd), own = num(endedHere ? endedHere.floor_usd : ac.floor);
-  const maxLoss = isNum(own) && (!isNum(shared) || own < Math.abs(shared)) ? own : shared;   // the tighter one
+  const tighter = (a, b) => isNum(b) && (!isNum(a) || b < Math.abs(a)) ? b : a;
+  const maxLoss = endedHere ? tighter(shared, own) : ac.held ? shared : num(floorFor(c, t));
   const hasVenueRoom = isNum(num(c.venue_loss_room) ?? num(c.fail_line_room_usd));
   const floored = hasVenueRoom || (isNum(maxLoss) && haveBase);
   const floor = ((!ac.held || endedHere) && haveBase && isNum(maxLoss) && floored) ? baseline - maxLoss : null;
@@ -218,27 +242,41 @@ function venueStats(c, allPos){
   // single account). We also carry the venue's own loss room, the read time, and the read error.
   const st = endedHere ? {} : (accountStanding(c, t) || {});   // an ended account has no live read
   const live = !!st.live && isNum(st.value);
-  const estValue = haveBase ? baseline + totalPnl : null;
+  const estValue = haveBase && totalPnl != null ? baseline + totalPnl : null;
   const estRoom = (floor != null && estValue != null) ? estValue - floor : null;
   const endValue = endedHere ? (num(endedHere.final_equity) ?? estValue) : null;
-  const value = endedHere ? endValue : live ? st.value : estValue;
+  // the account traded now has ended (nothing new started yet): its last value really read, never an
+  // estimate, and no room left
+  const over = !endedHere && st.ended ? st.ended : null;
+  const value = endedHere ? endValue : over ? (over.value ?? estValue) : live ? st.value : estValue;
   // the room to the floor in force: with an account floor tighter than the shared one, from that floor
   const ownTighter = isNum(own) && (!isNum(shared) || own < Math.abs(shared));
-  const room = ac.held && !endedHere ? null : endedHere ? (floor != null && isNum(value) ? value - floor : null)
+  const room = (ac.held && !endedHere) || over ? null : endedHere ? (floor != null && isNum(value) ? value - floor : null)
     : ownTighter && floor != null && isNum(value) ? value - floor
     : live && isNum(st.roomToFloor) ? st.roomToFloor : estRoom;
   const atRisk = mine.reduce((a, p) => a + (p.riskUsd || 0), 0);
-  return {c, tag: stakesTag(c), brand: venueLabel(c),
-          baseline, haveBase, openPnl, realised, totalPnl: endedHere && isNum(value) && haveBase ? value - baseline : totalPnl,
+  // the floor stopped this account: reached, or its loss cannot be measured until it is re-measured.
+  // Either way your agent places nothing new here, so no room is shown as money left.
+  const stopped = endedHere ? "" : over ? "ended" : (t.floor_latched || {})[c.name] ? "floor reached" : c.remeasure && isNum(maxLoss) ? "not measured" : "";
+  return {c, tag: stakesTag(c), brand: venueLabel(c), stopped,
+          baseline, haveBase, openPnl, realised, totalPnl: (endedHere || (over && isNum(over.value))) && isNum(value) && haveBase ? value - baseline : totalPnl, over,
           value, floor, room, atRisk, inTrade: mine.length, positions: mine, maxLoss,
-          ended: endedHere, endAt: endedHere && isNum(endedHere.ended_at) ? endedHere.ended_at * 1000 : null,
+          ended: endedHere, endAt: endedHere && isNum(endedHere.ended_at) ? endedHere.ended_at * 1000 : over && isNum(over.at) ? over.at * 1000 : null,
           live, asOf: st.asOf != null ? st.asOf : null, venueRoom: isNum(st.venueRoom) ? st.venueRoom : null, stError: st.error || null};
 }
+/* For the chart of an account that ended: the value its recorded trades add up to, and when it was
+   last read. Nothing for an account that is trading. */
+const endedLine = v => v && (v.over || v.ended) && isNum(v.realised)
+  ? {booked: v.baseline + v.realised, endAt: v.endAt} : {};
+/* The Room left cell of one venue: "floor reached" or "not measured" when the floor stopped it,
+   else its room in dollars, else null. Tone: down when stopped or at or past the floor. */
+const roomText = v => (v.ended ? "Ended" : "") || v.stopped || (v.room != null ? fmtUsd(v.room) : null);
+const roomTone = v => v.stopped || (v.room != null && v.room <= 0) ? "down" : "";
 // one display name per venue, used by the selector, the hero header and the chart legend so they
 // always agree. An all-lowercase fallback (a raw exchange id like "binance") is title-cased; a real
 // brand name ("Fortell", "Binance") is kept as it is.
 function venueLabel(c){ const v = venueOf(c) || {}, raw = v.brandName || exName(c) || c.name || ""; return /[A-Z]/.test(raw) ? raw : raw.replace(/\b\w/g, m => m.toUpperCase()); }
-function gvMark(c){ const v = venueOf(c) || {}; return markHTML(v.k, v.mark || (venueLabel(c) || "·").slice(0, 2).toUpperCase()); }
+function gvMark(c){ const v = venueOf(c) || {}; return markHTML(v.k, v.mark || (venueLabel(c) || "?").slice(0, 2).toUpperCase()); }
 const PAPER_MARK = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="2.2"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>`;
 // item 8: the Paper side of the account toggle. Each paper track starts on the same notional, so its
 // equity is that notional plus its net P&L; the account card sums equity, net P&L and (where present)
@@ -306,7 +344,7 @@ function gvScopeMark(s){ return s.kind === "venue" ? gvMark(s.c) : s.kind === "p
 /* The single global venue selector (a dropdown) that scopes the whole Desk. It is the ONLY venue
    selector: the Open positions card and its modal have none and just follow this choice. Hidden when
    there is nothing to scope. */
-function gvBrandMark(b){ return markHTML(b.logo, b.mark || (b.name || "·").slice(0, 2).toUpperCase()); }
+function gvBrandMark(b){ return markHTML(b.logo, b.mark || (b.name || "?").slice(0, 2).toUpperCase()); }
 export function gvBar(){
   // The venue selector always shows, with two venues, one, or none. It is how the desk says that
   // several venues can be connected, and its menu carries the Connect links that open the Connections
@@ -314,7 +352,10 @@ export function gvBar(){
   // nothing to scope, so "All" stays selected and only the Connect links do any work.
   const scopes = gvNorm();
   const real = conns().filter(c => stakesTag(c).cls !== "t-paper");
-  const scopeable = real.length >= 2;
+  // item 1: "All venues" is always a real, selectable option, and a lone connected venue is selectable
+  // too, so one venue offers both choices (All venues aggregates; the venue scopes to itself). With no
+  // venue connected there is nothing to scope, so the control stays a static invitation to connect.
+  const scopeable = real.length >= 1;
   const cur = scopes.find(s => s.key === DV.gv) || scopes[0];
   // the current word reads sensibly when nothing is scoped: one venue names that venue, none reads
   // "No venue yet" so the control is plainly an invitation to connect, not a stuck filter.
@@ -323,8 +364,8 @@ export function gvBar(){
   const item = s => {
     // a not-connected venue is a Connect entry that opens the Connections page at that venue (item 9)
     if (s.kind === "connect") return `<button class="gv-item gv-connect" data-connectven="${esc(s.brand.key)}" title="Connect ${esc(s.label)} on the Connections page">${gvBrandMark(s.brand)}<span class="gv-nm">${esc(s.label)}</span><span class="gv-connectbtn">Connect</span></button>`;
-    // without two venues to scope between, "All" and a lone venue are not real choices, so they are
-    // shown as a plain, non-selectable status line above the Connect links rather than options
+    // with no venue connected there is nothing to scope, so "All venues" is hidden and a venue (none
+    // exist in this case) would read as a plain status line rather than a selectable option
     if (!scopeable && (s.kind === "all" || s.kind === "venue")){
       if (s.kind === "all") return "";
       return `<div class="gv-item gv-static">${gvScopeMark(s)}<span class="gv-nm">${esc(s.label)}</span><span class="gv-tag gv-connected">Connected</span></div>`;
@@ -353,14 +394,18 @@ function standingNote(stats){
   const allLive = real.every(v => v.live), anyLive = real.some(v => v.live), failed = real.some(v => v.stError);
   const asOfs = real.filter(v => v.live && isNum(v.asOf)).map(v => tsMs(v.asOf));
   const lastAsOf = asOfs.length ? Math.max(...asOfs) : 0;
-  let word;
-  if (allLive && lastAsOf) word = `Live balance · as of ${ago(lastAsOf)}`;
-  else if (anyLive) word = `Live balance for some · others estimated${lastAsOf ? ` · as of ${ago(lastAsOf)}` : ""}`;
-  else word = failed ? "Estimate · live account could not be read" : "Estimate · live account not read yet";
+  let parts;
+  if (real.every(v => v.over)) parts = real.length === 1
+    ? ["Final value", `${real[0].over.label} ended`, ...(isNum(real[0].over.at) ? [`last read ${ago(tsMs(real[0].over.at))}`] : [])]
+    : ["Final values", "these accounts ended"];
+  else if (allLive && lastAsOf) parts = ["Live balance", `as of ${ago(lastAsOf)}`];
+  else if (anyLive) parts = ["Live balance for some", "others estimated", ...(lastAsOf ? [`as of ${ago(lastAsOf)}`] : [])];
+  else parts = failed ? ["Estimate", "live account could not be read"] : ["Estimate", "live account not read yet"];
   const rooms = real.filter(v => isNum(v.venueRoom));
-  const vr = rooms.length === 1 ? ` · <b>${esc(rooms[0].brand)}</b> loss room ${esc(fmtUsd(rooms[0].venueRoom))}`
-    : rooms.length > 1 ? ` · each venue's loss room is on its row` : "";
-  return `<div class="d3-standing${allLive ? " live" : ""}" title="Account value prefers the venue's own balance; the estimate misses fees and funding.">${esc(word)}${vr}</div>`;
+  const vr = rooms.length === 1 ? `<b>${esc(rooms[0].brand)}</b> loss room ${esc(fmtUsd(rooms[0].venueRoom))}`
+    : rooms.length > 1 ? "each venue's loss room is on its row" : "";
+  const body = joinParts(parts) + (vr ? PART_SEP + vr : "");
+  return `<div class="d3-standing${allLive ? " live" : ""}" title="Account value prefers the venue's own balance; the estimate misses fees and funding.">${body}</div>`;
 }
 /* ── the hero, scope-aware (items 8/1). A single venue -> that venue's numbers + the risk bar, no
    toggle. All -> the real accounts aggregated into one set of four numbers, with a Real | Paper toggle
@@ -375,7 +420,7 @@ function paperEmptyHero(){
       <div class="d3-n"><span class="k">Profit / loss</span><span class="v flat">${fmtUsdS(0, 0)}</span></div>
       <div class="d3-n"><span class="k">Open P&L</span><span class="v na">n/a</span></div>
       <div class="d3-n"><span class="k">Room left</span><span class="v na">no floor</span></div></div>
-    <div class="hv-sub2">Paper only · ${fmtUsd(PAPER_NOTIONAL, 0)} to practice with · no real money yet.
+    <div class="hv-sub2">Paper only${PART_SEP}${fmtUsd(PAPER_NOTIONAL, 0)} to practice with. No real money yet.
       ${paperEmptyNext()}</div></div>`;
 }
 // the empty paper hero points to the one next step rather than giving its own advice, so it
@@ -392,7 +437,8 @@ function heroHTML(pos){
   pos = pos || scopedPositions();
   const pt = paperTotals();
   const cs = gvConns();
-  if ((DV.gv !== "all" || acctViewed()) && cs.length && !acctIsAll()) return heroSingle(venueStats(cs[0], pos), pos);
+  // Paper counts the paper tracks, whatever venue or account is in view: the All card draws them
+  if ((DV.gv !== "all" || acctViewed()) && cs.length && !acctIsAll() && !(DV.heroMode === "paper" && pt)) return heroSingle(venueStats(cs[0], pos), pos);
   // step 5: with no venue connected and no paper track yet, show the paper account you already have
   // (the practice notional), not a dead "No account yet"; it gives one clear next step.
   if (!cs.length && !pt) return paperEmptyHero();
@@ -400,6 +446,14 @@ function heroHTML(pos){
 }
 // the "All" account card: one aggregated set of four numbers, with the Real | Paper toggle. Real sums
 // the real accounts and shows the risk bar; Paper sums the paper tracks and shows "no floor".
+/* From the live copy (wt-ui 6d14708): when an open position's P&L cannot be read, the All card's sums
+   leave it out (its Open P&L and Profit / loss count it as zero, and its account's estimated value
+   with it), so the numbers look exact when they are not. One calm line says so. A single account's
+   card shows "n/a" instead of a sum, so it leaves nothing out and does not carry the line. */
+function excludesNote(apos){
+  const n = (apos || []).filter(p => !isNum(p.openPnl)).length;
+  return n ? `<div class="d3-standing" title="An open position's profit or loss could not be read, so the account value and profit shown leave it out until it reads.">Excludes ${n} unreadable position${n === 1 ? "" : "s"}</div>` : "";
+}
 function heroAll(stats, pos, pt){
   // the switch belongs to this card: it changes what the card counts. The venue menu, which scopes the
   // whole page, stays alone in the bar above.
@@ -410,9 +464,9 @@ function heroAll(stats, pos, pt){
       <div class="d3-n"><span class="k">Profit / loss</span><span class="v ${toneOf(pt.pnl)}">${fmtUsdS(pt.pnl, 0)}</span></div>
       <div class="d3-n"><span class="k">Open P&L</span><span class="v ${pt.openPnl != null ? toneOf(pt.openPnl) : "na"}">${pt.openPnl != null ? fmtUsdS(pt.openPnl, 0) : "n/a"}</span></div>
       <div class="d3-n"><span class="k">Room left</span><span class="v na">no floor</span></div>`;
-    return `<div class="d3-hero"><div class="d3-herohd"><span class="d3-herottl">Paper · ${pt.tracks} track${pt.tracks === 1 ? "" : "s"}</span>${toggle}</div>
+    return `<div class="d3-hero"><div class="d3-herohd"><span class="d3-herottl">Paper${PART_SEP}${pt.tracks} track${pt.tracks === 1 ? "" : "s"}</span>${toggle}</div>
       <div class="d3-nums">${nums}</div>${equityPanel({value: pt.value}, pos, true)}
-      <div class="hv-sub2">Paper · ${fmtUsd(PAPER_NOTIONAL, 0)} notional each · never mixed with a real account</div></div>`;
+      <div class="hv-sub2">Paper${PART_SEP}${fmtUsd(PAPER_NOTIONAL, 0)} notional each${PART_SEP}never mixed with a real account</div></div>`;
   }
   const haveBase = stats.some(v => v.haveBase);
   const value = stats.reduce((a, v) => a + (v.value || 0), 0);
@@ -420,12 +474,12 @@ function heroAll(stats, pos, pt){
   const allAccts = acctIsAll(), endedPnl = allAccts ? acctEndedPnl(acNames()) : 0;
   const totalPnl = stats.reduce((a, v) => a + v.totalPnl, 0) + endedPnl;
   const openPnl = stats.reduce((a, v) => a + v.openPnl, 0);
-  const rooms = stats.filter(v => v.room != null);
+  const rooms = stats.filter(v => v.room != null || v.stopped);
   // Room left is NEVER summed across venues: one venue's room cannot pay for another's loss. With two
   // or more floored venues the single headline would hide a venue near its floor, so it is dropped and
   // each venue's own room is carried on its Limits-card row and in the per-venue breach alert. With a
   // single floored venue the figure is that venue's own room, so it is honest and kept.
-  const room = rooms.length === 1 ? rooms[0].room : null;
+  const room = rooms.length === 1 ? rooms[0].room : null, roomV = rooms.length === 1 ? rooms[0] : null;
   const summedRooms = rooms.length >= 2;
   const atRisk = stats.reduce((a, v) => a + v.atRisk, 0);
   const brkKv = pos.filter(p => isNum(p.openPnl)).sort((a, b) => Math.abs(b.openPnl) - Math.abs(a.openPnl))
@@ -435,23 +489,23 @@ function heroAll(stats, pos, pt){
     <div class="d3-n"${allAccts ? ` title="The accounts trading now"` : ""}><span class="k">Account value</span><span class="v">${fmtUsd(value)}</span></div>
     <div class="d3-n"${allAccts ? ` title="Every account: the ones trading now and the results of the ones that ended (${esc(fmtUsdS(endedPnl))})"` : ""}><span class="k">Profit / loss</span><span class="v ${toneOf(totalPnl)}">${fmtUsdS(totalPnl)}</span></div>
     ${openStat}
-    ${summedRooms ? "" : `<div class="d3-n"><span class="k">Room left</span><span class="v ${room != null && room <= 0 ? "down" : room == null ? "na" : ""}">${room != null ? fmtUsd(room) : acWaitingFloor() ? "not set yet" : "n/a"}</span></div>`}`
+    ${summedRooms ? "" : `<div class="d3-n"><span class="k">Room left</span><span class="v ${roomV ? roomTone(roomV) : "na"}">${(roomV && roomText(roomV)) || (acWaitingFloor() ? "not set yet" : "n/a")}</span></div>`}`
     : `<div class="d3-n"><span class="k">Account</span><span class="v">No account yet</span></div>`;
   // the loss floor shown with the (single floored venue's) room, so the two never disagree
-  const h = {atRisk, roomToFloor: room, floor: rooms.length === 1 ? rooms[0].floor : null, venueRoom: null, venueName: "", value};
+  const h = {atRisk, ...endedLine(stats.length === 1 ? stats[0] : null), roomToFloor: room, floor: rooms.length === 1 ? rooms[0].floor : null, venueRoom: null, venueName: "", value};
   // the header label is always present (fixed skeleton), with the Real | Paper toggle on the right
   const hd = `<div class="d3-herohd"><span class="d3-herottl">${allAccts ? "Every account, ended ones too" : "All accounts"}</span>${toggle}</div>`;
   // the estimate/live-balance note qualifies the Account value, so it sits directly under the
   // numbers row (item g), not below the chart where it read as a caption for the curve
-  return `<div class="d3-hero">${hd}<div class="d3-nums">${nums}</div>${allAccts ? acctAllExtras(acNames()) : ""}${standingNote(stats)}${equityPanel(h, pos)}${allAccts ? acctAllRows(acNames()) : ""}</div>`;
+  return `<div class="d3-hero">${hd}<div class="d3-nums">${nums}</div>${excludesNote(stats.flatMap(v => v.positions || []))}${allAccts ? acctAllExtras(acNames()) : ""}${standingNote(stats)}${equityPanel(h, pos)}${allAccts ? acctAllRows(acNames()) : ""}</div>`;
 }
 function heroSingle(v, pos){
   const c = v.c;
   // fixed skeleton: a header label that is always present ("<venue> · <account>"), the stakes tag on
   // the right where the All card carries the Real | Paper toggle
   const hd = v.ended
-    ? `<div class="d3-herohd"><span class="d3-herottl">${esc(v.brand)} · ${esc(v.ended.label)}</span><span class="gv-tag">Ended</span></div>`
-    : `<div class="d3-herohd"><span class="d3-herottl">${esc(v.brand)}${c.account_id ? " · #" + esc(String(c.account_id)) : ""}</span><span class="gv-tag ${v.tag.cls}">${esc(v.tag.word)}</span></div>`;
+    ? `<div class="d3-herohd"><span class="d3-herottl">${esc(v.brand)}${PART_SEP}${esc(v.ended.label)}</span><span class="gv-tag">Ended</span>${heroToggle(!!paperTotals())}</div>`
+    : `<div class="d3-herohd"><span class="d3-herottl">${esc(v.brand)}${c.account_id ? PART_SEP + "#" + esc(String(c.account_id)) : ""}</span><span class="gv-tag ${v.tag.cls}">${esc(v.tag.word)}</span>${heroToggle(!!paperTotals())}</div>`;
   const brkKv = pos.filter(p => isNum(p.openPnl)).sort((a, b) => Math.abs(b.openPnl) - Math.abs(a.openPnl))
     .map(p => [`${shortSym(p.symbol)} ${p.side || ""}`.trim(), fmtUsdS(p.openPnl)]);
   const openStat = `<div class="d3-n has-tip"><span class="k">Open P&L</span><span class="v ${toneOf(v.openPnl)}">${fmtUsdS(v.openPnl)}</span>${tipHTML("", {title: "Unrealised, by position", kv: brkKv, note: brkKv.length ? "" : "No open positions right now."})}</div>`;
@@ -459,9 +513,9 @@ function heroSingle(v, pos){
     <div class="d3-n"><span class="k">Account value</span><span class="v">${fmtUsd(v.value)}</span></div>
     <div class="d3-n"><span class="k">Profit / loss</span><span class="v ${toneOf(v.totalPnl)}">${fmtUsdS(v.totalPnl)}</span></div>
     ${openStat}
-    <div class="d3-n"><span class="k">Room left</span><span class="v ${v.room != null && v.room <= 0 ? "down" : v.room == null ? "na" : ""}">${v.room != null ? fmtUsd(v.room) : acctOf(c.name).held ? "not set yet" : "n/a"}</span></div>`
+    <div class="d3-n"><span class="k">Room left</span><span class="v ${v.ended ? "mut" : roomText(v) ? roomTone(v) : "na"}">${v.ended ? "Ended" : roomText(v) || (acctOf(c.name).held ? "not set yet" : "n/a")}</span></div>`
     : `<div class="d3-n"><span class="k">Account</span><span class="v">No account yet</span></div>`;
-  const h = {atRisk: v.atRisk, roomToFloor: v.room, floor: v.floor, venueRoom: num(c.venue_loss_room) ?? num(c.fail_line_room_usd),
+  const h = {atRisk: v.atRisk, ...endedLine(v), roomToFloor: v.room, floor: v.floor, venueRoom: num(c.venue_loss_room) ?? num(c.fail_line_room_usd),
              venueName: venueLabel(c) || "venue", value: v.value, endAt: v.endAt};
   // an ended account: its start, end, result and trades are added under the usual four numbers, and the
   // read-only note takes the place of the live-balance note (it has no live balance any more)
@@ -545,6 +599,16 @@ function moneyShort(v){
   return sgn + "$" + Math.round(a).toLocaleString("en-US");
 }
 function pnlLbl(d){ return (d > 0 ? "+" : "") + moneyShort(d); }
+// an axis money formatter for a set of ticks: whole dollars normally, but cents when the ticks sit
+// less than $1 apart, so rounding to whole dollars can never make two labels read the same
+function moneyAxis(ticks){
+  const s = [...new Set(ticks)].sort((a, b) => a - b);
+  let gap = Infinity;
+  for (let i = 1; i < s.length; i++) gap = Math.min(gap, Math.abs(s[i] - s[i - 1]));
+  const cents = isFinite(gap) && gap > 0 && gap < 1;
+  if (!cents) return v => moneyShort(v);
+  return v => (v < 0 ? "−" : "") + "$" + Math.abs(v).toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 2});
+}
 // absolutely-positioned tick labels have no intrinsic width, so reserve the column from the longest
 function axisW(labels){ return Math.round(Math.max(0, ...labels.map(s => String(s).length)) * 6.6 + 11); }
 // one short word for the exit, from the faithful "how it closed" label
@@ -565,7 +629,10 @@ function scopeCloses(){
 }
 // one account's value series: closed-cumulative from baseline, anchored to the live value; plus a dot
 // per closed trade sitting on the line
-function eqSingleSeries(baseline, floor, value, openPnl, closes, endAt){
+// `booked` (an ended account only): its value from the trades on record. The history stays at that
+// height and the line steps to the last real value at its end, so a loss the journal does not hold (a
+// trade opened by hand) never drags the earlier days down with it.
+function eqSingleSeries(baseline, floor, value, openPnl, closes, endAt, booked){
   let eq = baseline;
   const t0 = closes.length ? closes[0].at - 1 : Date.now() - 864e5;
   const full = [{at: t0, eq: baseline}], ds = [];
@@ -574,7 +641,9 @@ function eqSingleSeries(baseline, floor, value, openPnl, closes, endAt){
   // an ended account's line stops where it ended; one trading now runs to now
   const end = isNum(endAt) ? Math.max(endAt, full[full.length - 1].at + 1) : Date.now();
   full.push({at: end, eq: eq + openNow});
-  if (isNum(value) && isFinite(value)){ const shift = value - full[full.length - 1].eq; if (isFinite(shift)) full.forEach(p => (p.eq += shift)); }
+  if (isNum(value) && isFinite(value)){ const to = isNum(booked) ? booked : value, shift = to - full[full.length - 1].eq;
+    if (isFinite(shift)) full.forEach(p => (p.eq += shift));
+    if (isNum(booked) && Math.abs(value - booked) > 0.005) full.push({at: full[full.length - 1].at + 1, eq: value}); }
   return {pts: full, start: baseline, floor, value, end: isNum(endAt) ? end : null, dots: ds.map(d => ({at: d.p.at, eq: d.p.eq, ...d.c}))};
 }
 function eqSingleChart(S, range, paper){
@@ -628,7 +697,10 @@ function eqSingleChart(S, range, paper){
             mem: g.members.slice(0, 3).map(x => ({s: x.sym, d: x.side, p: x.pnl, g: exitTag(x.how), e: x.est}))}; }).reverse();
   const pay = encodeURIComponent(JSON.stringify({mode: "s", t: pts.map(p => p.at), v: pts.map(p => p.eq), xs: pts.map(p => +X(p.at).toFixed(2)), min: lo, max: hi, start: S.start, floor: S.floor != null ? S.floor : null, dots: dotPay, paper: !!paper}));
   // the two axes and the overlaid labels and dots (HTML, so they never stretch with the line)
-  const lLabels = ticks.map(v => moneyShort(v)), rLabels = ticks.map(v => pnlLbl(v - S.start));
+  // with a small range the whole-dollar labels would repeat ($101,$101,$100,$100); show cents then
+  // so no two labels read equal
+  const _axis = moneyAxis(ticks);
+  const lLabels = ticks.map(v => _axis(v)), rLabels = ticks.map(v => (v - S.start > 0 ? "+" : "") + _axis(v - S.start));
   const leftTk = ticks.map((v, k) => `<span class="eqc-tk" style="top:${Y(v).toFixed(1)}%">${esc(lLabels[k])}</span>`).join("");
   const rightTk = ticks.map((v, k) => { const d = v - S.start, c = d > 0 ? "up" : d < 0 ? "down" : "mut"; return `<span class="eqc-tk ${c}" style="top:${Y(v).toFixed(1)}%">${esc(rLabels[k])}</span>`; }).join("");
   // a floor far below the curve's range (a big account with a small floor) is not drawn: its label
@@ -784,7 +856,7 @@ function showChartCursor(wrap, clientX){
     if (dotEl) dotEl.style.display = "none";
     const dt = isNum(d.t[i]) ? fmtDT(d.t[i]) : "";
     let html = dt ? `<div class="ct-t">${esc(dt)}</div>` : "";
-    d.series.forEach(s => { const p = s.p[i]; if (p == null) return; html += `<div class="ct-kv"><span><i class="ct-sw" style="background:${s.c}"></i>${esc(s.n)}</span><b class="${p < 0 ? "down" : p > 0 ? "up" : ""}">${pctStr(p)} · ${fmtUsd(s.u[i])}</b></div>`; });
+    d.series.forEach(s => { const p = s.p[i]; if (p == null) return; html += `<div class="ct-kv"><span><i class="ct-sw" style="background:${s.c}"></i>${esc(s.n)}</span><b class="${p < 0 ? "down" : p > 0 ? "up" : ""}">${pctStr(p)}${PART_SEP}${fmtUsd(s.u[i])}</b></div>`; });
     present(html, xs[i] / 100 * r.width, r.height / 2);
     return;
   }
@@ -843,7 +915,7 @@ function acctUnits(live){
       .map(r => ({at: tsMs(r.e.at), pnl: r.e.pnl})).filter(c => isNum(c.at)).sort((x, y) => x.at - y.at);
     const baseline = num(a.start_equity) ?? (v ? v.baseline : null);
     if (!(baseline > 0)) return null;
-    return {name: `${a.label} · ${a.connection}`, baseline, closes, openPnl: v ? v.openPnl : 0,
+    return {name: `${a.label}, ${a.connection}`, baseline, closes, openPnl: v ? v.openPnl : 0,
             value: v ? v.value : num(a.final_equity), start: isNum(a.started_at || a.first_seen) ? (a.started_at || a.first_seen) * 1000 : null,
             end: a.current ? null : (isNum(a.ended_at) ? a.ended_at * 1000 : null)};
   }).filter(Boolean);
@@ -860,7 +932,11 @@ function equityPanel(h, pos, paper){
   const realFloored = paper ? [] : gvConns().filter(x => stakesTag(x).cls !== "t-paper").map(x => venueStats(x, pos)).filter(v => v.room != null);
   const summedScope = !paper && DV.gv === "all" && realFloored.length >= 2;
   let statsRow = "";
-  if (!paper && !summedScope){
+  if (!paper && acctViewed()){
+    // a looked-back, ended account has nothing open and no live room: keep the three labels (so the
+    // card reads the same), but say ended instead of a worst case or floor as if still protected
+    statsRow = `<div class="rk2-stats">${stat("worst case", "none", "na") + stat("loss floor", "ended", "mut") + stat("past floor", "n/a", "na")}</div>`;
+  } else if (!paper && !summedScope){
     // worst case / loss floor / past floor (room left already shows as a headline stat, so it is not
     // repeated here)
     const atRisk = h.atRisk, room = h.roomToFloor, over = room != null && atRisk > room;
@@ -908,13 +984,13 @@ function equityPanel(h, pos, paper){
     const units = acctIsAll() ? acctUnits(live) : null;
     if (units && units.length){
       c = eqMultiChart(units, pos, range);
-      const missing = acctAll().filter(a => (!acNames() || acNames().includes(a.connection)) && !units.some(u => u.name === `${a.label} · ${a.connection}`));
+      const missing = acctAll().filter(a => (!acNames() || acNames().includes(a.connection)) && !units.some(u => u.name === `${a.label}, ${a.connection}`));
       if (missing.length) c.legend += `<span class="ac-noline">${esc(missing.map(a => a.label).join(", "))}: no line, its start balance was not recorded</span>`;
       // this chart (the one for several venues) has no trade dots and no floor line: each is per account
       c.legend += `<span class="ac-noline">Trade dots and the loss floor line are on each account's own view</span>`;
     }
     else if (DV.gv === "all" && live.length >= 2) c = eqMultiChart(live, pos, range);
-    else c = eqSingleChart(eqSingleSeries(ser.baseline, ser.floor, h ? h.value : null, ser.openPnl, scopeCloses(), h ? h.endAt : null), range, false);
+    else c = eqSingleChart(eqSingleSeries(ser.baseline, ser.floor, h ? h.value : null, ser.openPnl, scopeCloses(), h ? h.endAt : null, h ? h.booked : null), range, false);
   }
   // no chart heading (the headline already labels it). The range switch rides the sub-stat row; the
   // legend row is always present (empty for one account) so the card is the same height in every mode
@@ -987,7 +1063,9 @@ export function repaintPositions(){
 }
 /* A position whose entry order's outcome was unknown: tracked as open, but the venue has not shown it
    yet, so its entry and size are only what was asked for. A short tag in the side badge's style. */
-const fillUnknownTag = p => p && p.provisional ? `<span class="pp-side u" title="Not yet seen at the venue. Entry and size are as asked.">fill unknown</span>` : "";
+// ...and, while a Stop-all runs, whether this one is closing, closed or still open
+const fillUnknownTag = p => (p ? stopRowTag(p) : "") + fillTagOnly(p);
+const fillTagOnly = p => p && p.provisional ? `<span class="pp-side u" title="Not yet seen at the venue. Entry and size are as asked.">fill unknown</span>` : "";
 function posPanelRow(p){
   const near = isNum(p.distPct) && p.distPct <= 1.5, mid = isNum(p.distPct) && p.distPct <= 7;
   const barCls = near ? "down" : mid ? "warn" : "ok";
@@ -997,10 +1075,10 @@ function posPanelRow(p){
   const ven = p.connection ? venueTabName(p.connection) : "";
   const title = [isNum(p.entry) ? `entry ${fmtP(p.entry)}` : "", isNum(p.stop) ? `stop ${fmtP(p.stop)}` : "",
                  isNum(p.target) ? `target ${fmtP(p.target)}` : "", ven ? `on ${ven}` : "",
-                 p.openedAt ? `opened ${ago(p.openedAt)}` : ""].filter(Boolean).join(" · ");
+                 p.openedAt ? `opened ${ago(p.openedAt)}` : ""].filter(Boolean).join(", ");
   const dist = isNum(p.distPct) ? `${p.distPct.toFixed(1)}%` : "";
   return `<div class="pp-row" data-m-tone="${p.side === "short" ? "red" : "green"}" title="${esc(title)}">
-    <div class="pp-mkt"><span class="pp-sym">${esc(shortSym(p.symbol))}</span><span class="pp-side ${p.side === "short" ? "s" : "l"}">${esc(p.side || "")}</span>${fillUnknownTag(p)}<span class="pp-strat">${esc(p.strategy)}${ven ? ` · ${esc(ven)}` : ""}</span></div>
+    <div class="pp-mkt"><span class="pp-sym">${esc(shortSym(p.symbol))}</span><span class="pp-side ${p.side === "short" ? "s" : "l"}">${esc(p.side || "")}</span>${fillUnknownTag(p)}<span class="pp-strat">${esc(p.strategy)}${ven ? PART_SEP + esc(ven) : ""}</span></div>
     <div class="pp-stop" title="${dist ? dist + " to stop" : "no stop distance"}"><div class="pp-bar ${barCls}"><i style="width:${prox.toFixed(0)}%"></i></div><span class="pp-dist">${dist || "n/a"}</span></div>
     <div class="pp-rt"><span class="pp-pnl ${toneOf(p.openPnl)}">${isNum(p.openPnl) ? fmtUsdS(p.openPnl) : "n/a"}</span>${isNum(p.riskUsd) ? `<span class="pp-risk">${fmtUsd(p.riskUsd)}</span>` : ""}</div></div>`;
 }
@@ -1045,17 +1123,23 @@ function pipeline(pos){
   // "check" / "empty"). Describe shows no word when every idea has code (a neutral ring); otherwise
   // "needs code". The tile's number is still exactly the sum of its hover rows.
   const nLive = liveStrats.length, nNoCode = nDesc - nDescCode;
+  const nRuleOff = firedStrategies().filter(x => !liveStrats.includes(x)).length;
   const tiles = [
     {k: "idea", lab: "Describe", c: nDesc, sub: nDesc ? `${nDescCode} with code` : "tell your agent",
      status: nDesc === 0 ? "grey" : nNoCode ? "amber" : "neutral", word: nNoCode ? "needs code" : "",
      kv: [["With code", nDescCode], ["No code yet", nNoCode]]},
-    {k: "backtest", lab: "Backtest", c: nBt, sub: nRunning ? `${nRunning} running now` : nBt ? `${nBt} tested · ${nPass} passed` : "none tested",
+    {k: "backtest", lab: "Backtest", c: nBt, sub: nRunning ? `${nRunning} running now` : nBt ? `${nBt} tested, ${nPass} passed` : "none tested",
      status: nBt === 0 && !nRunning ? "grey" : nFail ? "amber" : "green", word: nBt === 0 && !nRunning ? "" : nFail ? "some failed" : "all passed",
      kv: [["Passed", nPass], ["Failed", nFail]]},
-    {k: "paper", lab: "Paper", c: paperReady() ? nPaper : "", sub: !paperReady() ? "loading…" : nPaper ? `${pReady} ready` : "none on paper",
+    {k: "paper", lab: "Paper", c: paperReady() ? nPaper : "",
+     // the test count rides the existing small line ("1 ready, +1,182 in test"), so the tile keeps its size
+     sub: !paperReady() ? "loading…" : ((nPaper ? `${pReady} ready` : "none on paper")
+          + (labHasGroups() ? `, +${labTotal().toLocaleString()} in test` : "")),
      status: !paperReady() || nPaper === 0 ? "grey" : pDrift ? "amber" : "green", word: !paperReady() || nPaper === 0 ? "" : pDrift ? "needs a look" : "ready",
-     kv: paperReady() ? [["Ready", pReady], ["Needs a look", pDrift], ["Proving", pProv]] : [["Status", "still loading"]]},
-    {k: "live", lab: "Live", c: nLive, sub: `${inTrade} position${inTrade === 1 ? "" : "s"} open`,
+     kv: (paperReady() ? [["Ready", pReady], ["Needs a look", pDrift], ["Proving", pProv]] : [["Status", "still loading"]])
+         .concat(labHasGroups() ? [["In the paper test", labTotal().toLocaleString()]] : [])},
+    // the count stays what is switched on; a strategy its own rule switched off is named in the small line
+    {k: "live", lab: "Live", c: nLive, sub: `${inTrade} position${inTrade === 1 ? "" : "s"} open${nRuleOff ? `, ${nRuleOff} switched off by your rule` : ""}`,
      status: nLive === 0 ? "grey" : lAttn ? "red" : lSkip ? "amber" : "green", word: nLive === 0 ? "" : lAttn ? "needs attention" : lSkip ? "skipped" : "running",
      kv: [["Healthy", lHealthy], ["Needs attention", lAttn], ["Skipped", lSkip]]},
   ];
@@ -1100,7 +1184,7 @@ function runInfo(btRun, runsAll){
     which = "Latest try";
   } else {
     const rank = saved.filter(r => r.n <= btRun.n).length;
-    which = `Try ${rank} of ${tries}` + (costed(btRun) ? " · best with costs" : "");
+    which = `Try ${rank} of ${tries}` + (costed(btRun) ? ", best with costs" : "");
   }
   const c = btRun.costs;
   let cost, amber = false;
@@ -1139,7 +1223,7 @@ function liveConnSummary(strat){
   if (!cs.length) return "";
   if (cs.length > 1) return `${cs.length} connections`;
   const e = cs[0], tag = e.c ? stakesTag(e.c) : null;
-  return `${e.c ? accountLabel(e.c) : e.venue} · ${modeWord(e.approval)}${tag ? " · " + tag.word : ""}`;
+  return `${e.c ? accountLabel(e.c) : e.venue}, ${modeWord(e.approval)}${tag ? ", " + tag.word : ""}`;
 }
 /** Real stage state for one strategy, market-aware. Which of Idea/Backtest/Paper/Live it has
  *  reached, each step's outcome (good/warn/bad, "" when not reached), its status word and a
@@ -1190,7 +1274,7 @@ function stageState(s, pos){
             ["Trades", isNum(m.trades) ? String(m.trades) : null],
             ["Market", btSyms.length ? `${btSyms.slice(0, 2).map(shortSym).join(", ")}${tf ? " " + tf : ""}` : null],
             ["From", ri ? ri.which : null],
-            ["Costs", shown.costs ? (costed(shown) ? `${bps(shown.costs.fee_bps)} + ${bps(shown.costs.slippage_bps)} bps${shown.costs.venue ? ` · ${shown.costs.venue}` : shown.costs.assumed ? " · assumed" : ""}` : "none charged") : "not recorded"]];
+            ["Costs", shown.costs ? (costed(shown) ? `${bps(shown.costs.fee_bps)} + ${bps(shown.costs.slippage_bps)} bps${shown.costs.venue ? `, ${shown.costs.venue}` : shown.costs.assumed ? ", assumed" : ""}` : "none charged") : "not recorded"]];
     btNote = !btPass && reason ? reason : (!btOnMkt && liveMkts.size ? "Tested on another market" : "");
   }
   // paper
@@ -1213,7 +1297,7 @@ function stageState(s, pos){
   // "in a trade" only: the nearest-stop distance already shows on the card's "$X at risk · Y% to
   // nearest stop" sub-line, so it is not repeated here (review step 4, Desk)
   const liveState = !liveOn ? "" : mine.length ? "in a trade"
-    : skip ? `skipped · ${skipReason(refusal, skip)}`
+    : skip ? `skipped, ${skipReason(refusal, skip)}`
     : refusal ? `refused ${ago((refusal.at || 0) * 1000)}: ${friendlyError(refusal)}`
     : "watching for a signal";
   if (liveOn){
@@ -1366,41 +1450,8 @@ function describeWays(){
       ${sayRow(goalSentence("idea", kind, goal))}</div>
   </div>`;
 }
-// The goal card on the Overview, a narrow card directly under Limits (same width and card style):
-// the goal (two lines, the rest on hover), the one path as a compact row of named dots, then
-// "Next" with one short line and one button only when the user must act or to copy the sentence to
-// say. Once something trades live the path row gives way to a "Live" line and fewer lines. Any
-// extra steps an account has after Live are listed under the path, with the account's name. Reads
-// the server's "what is next", so it agrees with the Desk and the CLI.
-function overviewGoalCard(){
-  const n = deskNext();
-  if (!n) return "";
-  const goal = n.goal || "", kind = n.goal_kind, hasGoal = !!(goal || kind);
-  const chg = `<a class="ov-goalchg" data-view="profile" role="button" tabindex="0">${hasGoal ? "Change" : "Add goal"}</a>`;
-  const head = `<div class="dh">Goal${chg}</div>`;
-  if (!hasGoal)
-    return `<div class="dcard ovgoal">${head}<div class="ovg-empty">Say what you are aiming for.</div></div>`;
-  const shown = goal || GOAL_KIND_WORD[kind] || "";
-  const goalTx = `<div class="ovg-tx" title="${esc(shown)}">${esc(shown)}</div>`;
-  // the five steps: a compact row while working; on Live they are all done, so a plain "Live" line
-  // takes their place.
-  const dots = (n.steps || []).map(s => `<span class="ov-dot st-${esc(s.state)}"><i></i><span class="ov-dotnm">${esc(s.label)}</span></span>`).join(`<span class="ov-dotsep"></span>`);
-  const pathRow = n.trading ? `<div class="ovg-live">Live</div>` : `<div class="ov-path">${dots}</div>`;
-  // one button, only when the user must act on something that is not already alarmed at the top of
-  // the page. A waiting approval or a reached floor already has its own banner there, so on Live it
-  // is only named as Next, never a second button.
-  let btn = "";
-  if (n.actor === "you" && n.step !== "live"){
-    if (n.cta) btn = `<a class="dbtn primary ov-cta" data-view="${esc(n.cta.view)}" role="button">${esc(n.cta.label)}</a>`;
-    else if (n.step === "setup") btn = `<a class="dbtn primary ov-cta" data-view="profile" role="button">Finish setup</a>`;
-  } else if (n.step === "describe"){
-    const s = goalSentence("find", kind, goal);
-    btn = `<button class="dbtn ov-cta" data-copy="${esc(s)}" title="Copy the sentence to say to your agent">Copy what to say</button>`;
-  }
-  const nextLine = `<div class="ov-next"><span class="ov-nextlab ${n.actor === "you" ? "you" : "agent"}">${n.actor === "you" ? "Your move" : n.step === "paper" || n.step === "live" ? "Now" : "Next"}</span>
-      <span class="ov-nexttx">${esc(n.says)}</span>${btn}</div>`;
-  return `<div class="dcard ovgoal">${head}${goalTx}${pathRow}${nextLine}${journeysSection()}</div>`;
-}
+// The goal is not on the Overview (the user's choice): it is pinned at the bottom of the left sidebar
+// (goalopt.js, with its panel and Change goal), on the Desk's Describe stage and on Your profile.
 function connDisplay(name){ const c = conns().find(x => x.name === name); return c ? (accountLabel(c) || name) : name; }
 // The extra steps an account has after Live, drawn only from what the venue returned (saved in
 // the last account read) and under that account's name. The core knows nothing else about them.
@@ -1436,20 +1487,22 @@ function describeStage(){
   </div>`;
 }
 function liveCards(pos){
-  const strats = liveStrategies();
+  const on = liveStrategies();
+  const strats = on.concat(firedStrategies().filter(x => !on.includes(x)));   // switched off by its own rule: still shown, with why
   if (!strats.length) return stageEmpty("No live strategies", "Take a strategy live from its paper track once it has proved itself.") + journeysSection();
   const byStrat = {}; (D.stages || []).forEach(s => { byStrat[s.strategy] = s; });
   const sums = strats.map(strat => {
     const s = byStrat[strat] || {strategy: strat};
-    const syms = [...new Set((D.deps || []).filter(d => d.strategy === strat && (d.trading_on || []).length).map(d => d.symbol))];
+    const syms = [...new Set((D.deps || []).filter(d => d.strategy === strat && shownLive(d).length).map(d => d.symbol))];
     const mine = pos.filter(p => p.strategy === strat);
+    const offBy = !on.includes(strat);   // every venue it traded on, its own rule switched off
     const openPnl = mine.length ? mine.reduce((a, p) => a + (p.openPnl || 0), 0) : null;
     const atRisk = mine.reduce((a, p) => a + (p.riskUsd || 0), 0);
     const nearest = mine.reduce((m, p) => (isNum(p.distPct) && (m == null || p.distPct < m) ? p.distPct : m), null);
     const refusal = recentRefusal(strat);
     const skip = refusal ? calmSkip(refusal) : null;    // a full book or a held market is a calm skip, not a fault
     const attn = (isNum(nearest) && nearest <= 1.5) || (!!refusal && !skip) || (isNum(openPnl) && openPnl < 0 && isNum(nearest) && nearest <= 7);
-    return {s, strat, syms, mine, openPnl, atRisk, nearest, refusal, skip, attn, st: stageState(s, pos)};
+    return {s, strat, syms, mine, openPnl, atRisk, nearest, refusal, skip, attn, offBy, st: stageState(s, pos)};
   });
   const liveSort = {stop: (a, b) => (a.nearest ?? 1e9) - (b.nearest ?? 1e9), pnl: (a, b) => (b.openPnl || 0) - (a.openPnl || 0),
     risk: (a, b) => (b.atRisk || 0) - (a.atRisk || 0), name: (a, b) => a.strat.localeCompare(b.strat)};
@@ -1481,13 +1534,55 @@ function liveConnLine(strat, mine){
    identical: Auto still asks for its explicit confirmation, Off is always allowed, and "Trade it on
    another exchange" adds the connection in Ask. No new defaults are introduced here. ── */
 function floorIsSet(){ const l = tr().limits || {}; return l.max_total_loss_usd != null; }
+/* ── the switch-off rule the user decided in advance, per live venue (switch_off_status on each live
+   row of /api/deployments). Shown, never set here: your agent sets it when the user asks, and only
+   the user loosens it. A venue its rule switched off stays in view with the reason, so the user can
+   decide to switch it back on. ── */
+const firedOf = l => (l && l.approval === "off" && l.switch_off_status && l.switch_off_status.switched_off) || null;
+const usd2 = v => `$${Number(v).toFixed(2)}`;
+function ruleWords(R){
+  return joinParts([isNum(R.max_drawdown_usd) && `drawdown ${usd2(R.max_drawdown_usd)}`,
+    isNum(R.max_losing_streak) && `${R.max_losing_streak} losses in a row`,
+    isNum(R.min_win_rate_pct) && `win rate under ${R.min_win_rate_pct}% after ${R.min_win_rate_after}`].filter(Boolean));
+}
+function ruleNow(n){
+  return joinParts([`${n.trades || 0} trade${n.trades === 1 ? "" : "s"}`, isNum(n.drawdown_usd) && `drawdown ${usd2(n.drawdown_usd)}`,
+    isNum(n.losing_streak) && `streak ${n.losing_streak}`, isNum(n.win_rate_pct) && `win ${n.win_rate_pct}%`].filter(Boolean));
+}
+// one venue's rule under its mode switch: the thresholds, then where the count stands or why it fired
+function ruleLine2(l){
+  const st = l && l.switch_off_status; if (!st) return "";
+  const off = firedOf(l);
+  const tip = `If crossed: Off here, no new entries. Held positions keep their stop. Set for ${st.source === "config" ? "every live strategy" : "this strategy"}.`;
+  return `<div class="mxrule2${off ? " fired" : ""}"><span class="k">Switch-off rule${itip(tip)}</span><span class="v">${ruleWords(st.rule || {}) || "none"}</span>`
+    + (off ? `<span class="why">Switched off ${esc(fmtDT((off.at || 0) * 1000))}: ${esc(off.reason || "")}</span>`
+      : `<span class="now">now ${ruleNow(st.now || {})}</span>`) + `</div>`;
+}
+// the live rows the Live stage shows: every venue switched on, and every one its own rule switched off
+const shownLive = d => (d.live || []).filter(l => (d.trading_on || []).includes(l.venue) || firedOf(l));
+function firedStrategies(){ return [...new Set((D.deps || []).filter(d => (d.live || []).some(firedOf)).map(d => d.strategy))]; }
+/* The rule's state on a live card, in numbers: how far each armed rule is from firing, and which
+   venue it switched off and why. Empty when no rule covers the strategy. */
+function ruleCardLine(strat){
+  const rows = (D.deps || []).filter(d => d.strategy === strat).flatMap(d => (d.live || []).map(l => ({d, l})));
+  const fired = rows.filter(x => firedOf(x.l));
+  const armed = rows.filter(x => !firedOf(x.l) && (x.d.trading_on || []).includes(x.l.venue) && x.l.switch_off_status && x.l.switch_off_status.rule && Object.keys(x.l.switch_off_status.rule).length);
+  const nm = x => { const c = conns().find(y => y.name === x.l.venue); return c ? accountLabel(c) : x.l.venue; };
+  const prog = x => { const R = x.l.switch_off_status.rule, n = x.l.switch_off_status.now || {};
+    return joinParts([isNum(R.max_losing_streak) && `streak ${n.losing_streak || 0} of ${R.max_losing_streak}`,
+      isNum(R.max_drawdown_usd) && `drawdown ${usd2(n.drawdown_usd || 0)} of ${usd2(R.max_drawdown_usd)}`,
+      isNum(R.min_win_rate_pct) && `win ${isNum(n.win_rate_pct) ? n.win_rate_pct + "%" : "n/a"}, min ${R.min_win_rate_pct}% after ${R.min_win_rate_after}`].filter(Boolean)); };
+  const many = armed.length + fired.length > 1;
+  return fired.map(x => `<div class="grule fired">Switched off on ${esc(nm(x))}: ${esc(firedOf(x.l).reason || "its rule fired")}</div>`).join("")
+    + armed.map(x => `<div class="grule">Switch-off rule${many ? ` on ${esc(nm(x))}` : ""}: ${prog(x)}</div>`).join("");
+}
 function modeSeg(strat, symbol, venue, mode, floorSet){
   return `<span class="mxseg2" role="radiogroup" aria-label="Trading mode for ${esc(strat)} on ${esc(venue)}">${
     ["off", "ask", "auto"].map(m => {
       const on = m === mode, word = m === "off" ? "Off" : m === "ask" ? "Ask" : "Auto";
       const dis = (floorSet || m === "off") ? "" : "disabled";   // Off is always allowed; Ask/Auto need a floor
       return `<button class="mxseg2b${on ? " sel" : ""}${on && m === "auto" ? " auto" : ""}" type="button" role="radio" aria-checked="${on}" ${dis}
-        data-mx="${esc(strat)}|${esc(symbol)}|${esc(venue)}" data-mxmode="${m}" aria-label="${word} · ${esc(strat)} on ${esc(venue)}">${word}</button>`;
+        data-mx="${esc(strat)}|${esc(symbol)}|${esc(venue)}" data-mxmode="${m}" aria-label="${word}, ${esc(strat)} on ${esc(venue)}">${word}</button>`;
     }).join("")}</span>`;
 }
 function modeRow2(strat, symbol, venue, approval, floorSet){
@@ -1501,13 +1596,13 @@ function modeRow2(strat, symbol, venue, approval, floorSet){
 // detail page. Pass a falsy symbol for every deployment of the strategy.
 function modeControlsFor(strat, symbol){
   const floorSet = floorIsSet();
-  const deps = (D.deps || []).filter(d => d.strategy === strat && (d.trading_on || []).length && (!symbol || d.symbol === symbol));
+  const deps = (D.deps || []).filter(d => d.strategy === strat && shownLive(d).length && (!symbol || d.symbol === symbol));
   if (!deps.length) return "";
   const body = deps.map(d => {
-    const live = (d.live || []).filter(l => (d.trading_on || []).includes(l.venue));
+    const live = shownLive(d);
     const onV = new Set(live.map(l => l.venue));
     const avail = conns().filter(c => !onV.has(c.name));
-    const rows = live.map(l => modeRow2(d.strategy, d.symbol, l.venue, l.approval, floorSet)).join("");
+    const rows = live.map(l => modeRow2(d.strategy, d.symbol, l.venue, l.approval, floorSet) + ruleLine2(l)).join("");
     const add = avail.length ? `<div class="mxadd2">${avail.map(c => `<button class="mxadd2b" type="button" data-mxadd="${esc(d.strategy)}|${esc(d.symbol)}|${esc(c.name)}" ${floorSet ? "" : "disabled"} title="${floorSet ? "Trade it on this exchange too (adds in Ask)" : "Set a loss floor first"}">+ ${esc(accountLabel(c))}</button>`).join("")}</div>` : "";
     return `<div class="mxgrp">${deps.length > 1 ? `<div class="mxgrp-h">${esc(shortSym(d.symbol))}</div>` : ""}${rows}${add}</div>`;
   }).join("");
@@ -1515,28 +1610,31 @@ function modeControlsFor(strat, symbol){
   return `<div class="mxctl">${guard}${body}</div>`;
 }
 function liveCard(x){
-  const {s, strat, syms, mine, openPnl, atRisk, nearest, refusal, skip, attn, st} = x;
+  const {s, strat, syms, mine, openPnl, atRisk, nearest, refusal, skip, attn, offBy, st} = x;
   const inTrade = mine.length > 0;
-  let big, bigTone, sub;
-  if (attn && refusal){ big = "needs attention"; bigTone = "down"; sub = `refused ${ago((refusal.at || 0) * 1000)}: ${friendlyError(refusal)}`; }
+  let big, bigTone, sub, subDetail = "";
+  if (offBy && !inTrade){ big = "switched off"; bigTone = "down"; sub = "by your rule, no new entries"; }
+  // item 6: the needs-attention line is the short reason; the original venue text (when the server sends
+  // `detail`) is behind a Details button, never dumped into the card
+  else if (attn && refusal){ big = "needs attention"; bigTone = "down"; sub = `refused ${ago((refusal.at || 0) * 1000)}: ${friendlyError(refusal)}`; subDetail = refusal.detail || ""; }
   else if (inTrade && isNum(openPnl)){
     big = Math.abs(openPnl) < 0.005 ? "$0.00" : fmtUsdS(openPnl); bigTone = Math.abs(openPnl) < 0.005 ? "flat" : toneOf(openPnl);
-    sub = `${fmtUsd(atRisk)} at risk${isNum(nearest) ? ` · ${nearest.toFixed(1)}% to nearest stop` : ""}`;
-  } else if (skip){ big = "waiting"; bigTone = "flat"; sub = `skipped · ${skipReason(refusal, skip)}`; }
-  else { big = "waiting"; bigTone = "flat"; sub = "deployed · waiting for a signal"; }
+    sub = `${fmtUsd(atRisk)} at risk${isNum(nearest) ? `, ${nearest.toFixed(1)}% to nearest stop` : ""}`;
+  } else if (skip){ big = "waiting"; bigTone = "flat"; sub = `skipped, ${skipReason(refusal, skip)}`; }
+  else { big = "waiting"; bigTone = "flat"; sub = "deployed, waiting for a signal"; }
   // when a strategy trades more than one connection, the headline P&L is the sum; break it down on hover
   const byVen = liveConns(strat);
   const pnlBreak = inTrade && byVen.length > 1 ? byVen.map(e => {
     const mp = mine.filter(p => p.connection === e.venue), vp = mp.reduce((a, p) => a + (p.openPnl || 0), 0);
     return `${e.c ? accountLabel(e.c) : e.venue}: ${mp.length ? fmtUsdS(vp) : "waiting"}`;
-  }).join(" · ") : "";
-  const symLabel = syms.length > 3 ? syms.slice(0, 3).map(shortSym).join(" · ") + ` +${syms.length - 3}` : syms.map(shortSym).join(" · ");
+  }).join(", ") : "";
+  const symLabel = syms.length > 3 ? syms.slice(0, 3).map(shortSym).join(", ") + ` +${syms.length - 3}` : syms.map(shortSym).join(", ");
   return `<div class="d3-gcard pc ${attn ? "attn" : ""}" data-detopen="live|${esc(strat)}|${esc(syms[0] || "")}" data-search="${searchData(strat, syms.join(" "), s.description)}" title="Open the live detail for ${esc(strat)}">
     <div class="gh"><a class="snm" href="${stratHref(strat)}" title="Open the ${esc(strat)} strategy page">${esc(strat)}</a>${syms.length ? `<span class="sy">${esc(symLabel)}</span>` : ""}</div>
     <div class="gp ${bigTone}"${pnlBreak ? ` title="${esc(pnlBreak)}"` : ""}>${big}</div>
-    <div class="gsub" title="${esc(sub)}">${esc(sub)}</div>
-    ${liveConnLine(strat, mine)}${nextCheckLine(strat, syms)}${newsCardLine(s)}
-    ${oooNote(st)}${cardSpark(cardSeries("live", strat, mine), inTrade ? (toneOf(openPnl) === "down" ? "down" : "up") : undefined)}${gnext(st.next)}</div>`;
+    <div class="gsub" title="${esc(sub)}">${esc(sub)}${subDetail ? detailsButton(subDetail, "Why the venue refused") : ""}</div>
+    ${liveConnLine(strat, mine)}${ruleCardLine(strat)}${nextCheckLine(strat, syms)}${newsCardLine(s)}
+    ${oooNote(st)}${cardSpark(cardSeries("live", strat, mine), inTrade ? (toneOf(openPnl) === "down" ? "down" : "up") : undefined)}${gnext(offBy ? "next: you decide if it goes back on" : st.next)}</div>`;
 }
 function backtestCards(pos){
   // a strategy shows here when it has a saved run, or (UI-ready) when a backtest is running now
@@ -1553,14 +1651,14 @@ function backtestCards(pos){
   };
   ws.sort((a, b) => (b.st.btPass - a.st.btPass) || (btSort[DV.sort.backtest] || btSort.steadiness)(a, b) || a.s.strategy.localeCompare(b.s.strategy));
   const nPass = ws.filter(w => w.st.btPass).length;
-  return stageHint(`${rows.length} back-tested · ${nPass} passed your rules`) + toolbar("backtest") + `<div class="d3-ggrid">${ws.map(({s, st}) => backtestCard(s, st)).join("")}</div>`;
+  return stageHint(`${rows.length} back-tested, ${nPass} passed your rules`) + toolbar("backtest") + `<div class="d3-ggrid">${ws.map(({s, st}) => backtestCard(s, st)).join("")}</div>`;
 }
 /* A single amber note when a strategy is on paper or live without a passing backtest, so the
    journey never implies a step it skipped. */
 const barsShort = n => isNum(n) ? (n >= 1000 ? `${Math.round(n / 1000)}k bars` : `${n} bars`) : "";
 /* The quiet one-line "which run · costs" caption under a card's numbers. Amber only when no costs
    were charged, so a best-case result is never read as a real one. Full detail is in the hover. */
-const runLine = ri => ri ? `<div class="btrun">${esc(ri.which)} · ${ri.amber ? `<span class="amber">${esc(ri.cost)}</span>` : esc(ri.cost)}</div>` : "";
+const runLine = ri => ri ? `<div class="btrun">${esc(ri.which)}${PART_SEP}${ri.amber ? `<span class="amber">${esc(ri.cost)}</span>` : esc(ri.cost)}</div>` : "";
 const oooNote = st => st.outOfOrder
   ? `<div class="goo">${st.outOfOrder === "live" ? "live" : "on paper"} without a passing backtest</div>`
   : st.latestFail
@@ -1576,7 +1674,7 @@ function runningBan(r){
   const loading = r.phase === "loading" || !isNum(r.progress) || r.progress <= 0;
   const pct = isNum(r.progress) ? Math.round(Math.max(0, Math.min(1, r.progress)) * 100) : 0;
   return `<div class="bt-running"><span class="bt-spin" aria-hidden="true"></span>`
-    + `<span class="bt-rtx">Running · ${loading ? "loading prices" : pct + "%"} · since ${esc(fmtClock((r.since || 0) * 1000))}</span>`
+    + `<span class="bt-rtx">Running${PART_SEP}${loading ? "loading prices" : pct + "%"}${PART_SEP}since ${esc(fmtClock((r.since || 0) * 1000))}</span>`
     + (loading ? "" : `<span class="bt-prog"><i style="width:${pct}%"></i></span>`) + `</div>`;
 }
 const runningBanner = s => s.running ? runningBan(s.running) : "";
@@ -1596,16 +1694,16 @@ function backtestCard(s, st){
   if (s.running && !st.hasBt){
     const mk = (s.markets || []);
     return `<a class="d3-gcard rn" href="${stratHref(s.strategy)}" data-search="${searchData(s.strategy, mk.join(" "), s.description)}" title="Open the ${esc(s.strategy)} strategy page">
-      <div class="gh"><b>${esc(s.strategy)}</b>${mk.length ? `<span class="sy">${esc(mk.slice(0, 2).map(shortSym).join(" · "))}</span>` : ""}</div>
+      <div class="gh"><b>${esc(s.strategy)}</b>${mk.length ? `<span class="sy">${esc(mk.slice(0, 2).map(shortSym).join(", "))}</span>` : ""}</div>
       ${runningBanner(s)}
       <div class="bt-runnote">Back-testing now. The numbers appear when it finishes.</div>
       ${gnext(st.next)}</a>`;
   }
   return `<div class="d3-gcard pc${s.running ? " rn" : ""}" data-detopen="bt|${esc(s.strategy)}${st.btRun && st.btRun.n ? "|" + st.btRun.n : ""}" data-search="${searchData(s.strategy, syms.join(" "), s.description)}" title="Open the backtest for ${esc(s.strategy)}">
-    <div class="gh"><a class="snm" href="${stratHref(s.strategy)}" title="Open the ${esc(s.strategy)} strategy page">${esc(s.strategy)}</a>${syms.length ? `<span class="sy">${esc(syms.slice(0, 2).map(shortSym).join(" · "))}${tf ? " · " + esc(tf) : ""}</span>` : ""}</div>
+    <div class="gh"><a class="snm" href="${stratHref(s.strategy)}" title="Open the ${esc(s.strategy)} strategy page">${esc(s.strategy)}</a>${syms.length ? `<span class="sy">${esc(syms.slice(0, 2).map(shortSym).join(", "))}${tf ? PART_SEP + esc(tf) : ""}</span>` : ""}</div>
     ${runningBanner(s)}
     <div class="btnums">
-      ${stat(isNum(m.return_pct) ? pctInt(m.return_pct) : "n/a", costs ? "return · net" : "return", toneOf(m.return_pct) === "down" ? "down" : toneOf(m.return_pct) === "up" ? "up" : "")}
+      ${stat(isNum(m.return_pct) ? pctInt(m.return_pct) : "n/a", costs ? "net return" : "return", toneOf(m.return_pct) === "down" ? "down" : toneOf(m.return_pct) === "up" ? "up" : "")}
       ${stat(isNum(m.sharpe) ? m.sharpe.toFixed(2) : "n/a", "steadiness")}
       ${stat(isNum(m.max_drawdown_pct) ? Math.abs(m.max_drawdown_pct).toFixed(1) + "%" : "n/a", "worst drop")}
       ${stat(isNum(m.trades) ? String(m.trades) : "n/a", "trades")}
@@ -1728,7 +1826,7 @@ function ideaCards(pos){
   };
   const sorted = rows.slice().sort(ideaSort[DV.sort.idea] || ideaSort.name);
   const nCode = rows.filter(s => s.built).length;
-  return stageHint(`${rows.length} idea${rows.length === 1 ? "" : "s"} · ${nCode} with code written`) + toolbar("idea") + `<div class="d3-ggrid">${sorted.map(s => {
+  return stageHint(`${rows.length} idea${rows.length === 1 ? "" : "s"}, ${nCode} with code written`) + toolbar("idea") + `<div class="d3-ggrid">${sorted.map(s => {
     const mk = (s.markets || []);
     const chips = `<span class="ichip">${esc(s.timeframe || "no timeframe")}</span>`
       + mk.slice(0, 3).map(m => `<span class="ichip">${esc(shortSym(m))}</span>`).join("")
@@ -1744,7 +1842,7 @@ function ideaCards(pos){
     } else {
       body = `<div class="inotest">not tested yet</div>`;
     }
-    return `<a class="d3-gcard" href="${stratHref(s.strategy)}" data-search="${searchData(s.strategy, mk.join(" "), s.description)}" title="Open the ${esc(s.strategy)} strategy page${s.description ? ` · ${esc(s.description)}` : ""}">
+    return `<a class="d3-gcard" href="${stratHref(s.strategy)}" data-search="${searchData(s.strategy, mk.join(" "), s.description)}" title="Open the ${esc(s.strategy)} strategy page${s.description ? `. ${esc(s.description)}` : ""}">
       <div class="gh"><b>${esc(s.strategy)}</b></div>
       <div class="ichips">${chips}</div>
       ${body}
@@ -1769,15 +1867,16 @@ function comparedWith(run){
   if (!run) return null;
   const tag = isNum(run.n) ? `try ${run.n}` : "last run";
   const c = run.costs;
-  return `${tag} · ${costed(run) ? `${bps(c.fee_bps)} + ${bps(c.slippage_bps)} bps` : c ? "no costs" : "costs not recorded"}`;
+  return `${tag}, ${costed(run) ? `${bps(c.fee_bps)} + ${bps(c.slippage_bps)} bps` : c ? "no costs" : "costs not recorded"}`;
 }
 function expectedFor(strategy, symbol){ const r = expectedRunFor(strategy, symbol); return r ? r.metrics : null; }
 const tsMs = t => isNum(t) ? (t < 1e12 ? t * 1000 : t) : Date.now();
 const sharedCosts = tracks => { const s = new Set(tracks.filter(t => isNum(t.fee_bps) || isNum(t.slippage_bps)).map(t => `${+t.fee_bps || 0}+${+t.slippage_bps || 0} bps`)); return s.size === 1 ? [...s][0] : ""; };
 function paperView(){
   if (!paperReady()) return `<div class="d3-paperload" role="status"><span class="bt-spin" aria-hidden="true"></span>Paper tracks are still loading. The rest of the Desk is ready.</div>`;
-  const tracks = D.paper || [];
-  if (!tracks.length) return stageEmpty("Nothing on paper", "Press “Try it on paper” on an idea that passed its backtest.");
+  const tracks = (D.paper || []);
+  if (!tracks.length && !labHasGroups())
+    return stageEmpty("Nothing on paper", "Press “Try it on paper” on an idea that passed its backtest.");
   const models = tracks.map(paperModel);
   const paperSort = {
     verdict: (a, b) => (a.verdictIn ?? 1e9) - (b.verdictIn ?? 1e9),
@@ -1791,8 +1890,11 @@ function paperView(){
   const costs = sharedCosts(tracks);
   const byStrat = {}; (D.stages || []).forEach(s => { byStrat[s.strategy] = s; });
   const pos = openPositions();
+  // the user's own paper strategies stay first and unchanged; the paper strategy lab (a group of
+  // hundreds of solo test accounts) sits below them, read-only, never offering to go live.
   return stageHint(`Forward test, is each market behaving like its backtest?${costs ? ` Returns are after ${esc(costs)}${tracks.some(t => (t.costs || {}).assumed) ? ", assumed for lack of a known venue cost" : ""}.` : ""}`)
-    + toolbar("paper") + `<div class="d3-ggrid">${models.map(r => paperCard(r, byStrat, pos)).join("")}</div>`;
+    + toolbar("paper") + `<div class="d3-ggrid">${models.map(r => paperCard(r, byStrat, pos)).join("")}</div>`
+    + (labHasGroups() ? paperLabSection() : "");
 }
 /* One paper track's real state: progress toward a verdict (the slower of days and trades), the
    trades so far as W/L markers, the holding if any, and how far it drifts from the backtest. */
@@ -1837,7 +1939,7 @@ function paperCard(r, byStrat, pos){
     <div class="pr-progl down">${esc(friendlyError(r.error))}</div></div>`;
   const [pw, pcls] = r.pill;
   const verdict = r.ready ? "ready now" : r.verdictIn == null ? "too early to tell" : !isFinite(r.verdictIn) ? "needs more trades" : `verdict in ~${r.verdictIn}d`;
-  const prog = `${r.days != null ? Math.round(r.days) : "n/a"} of ${r.dNeed} days · ${r.trades} of ${r.tNeed} trade${r.tNeed === 1 ? "" : "s"} · ${verdict}`;
+  const prog = `${r.days != null ? Math.round(r.days) : "n/a"} of ${r.dNeed} days, ${r.trades} of ${r.tNeed} trade${r.tNeed === 1 ? "" : "s"}. ${verdict}`;
   const pillTip = tipHTML("", {title: pw, statusCls: pcls === "no" ? "bad" : pcls === "warn" ? "warn" : pcls === "yes" ? "good" : "none", note: r.why});
   // the backtest run paper is measured against: the SAME run the paper detail page picks, named
   // here so the card and the page never compare against different runs (item 5)
@@ -1845,9 +1947,9 @@ function paperCard(r, byStrat, pos){
   const progTip = tipHTML("", {title: "Progress to a verdict", kv: [
     ["Days", `${r.days != null ? Math.round(r.days) : "n/a"} / ${r.dNeed}`], ["Trades", `${r.trades} / ${r.tNeed}`],
     ["Slower gate", r.slower], ["Verdict", verdict], ["Compared with", comparedWith(expRun)]]});
-  const dots = r.recent.map(x => `<i class="wl ${x.w ? "w" : "l"}" title="${x.w ? "Win" : "Loss"} ${x.w ? "+" : ""}${isNum(x.pct) ? x.pct : ""}%${x.at ? " · " + esc(ago(tsMs(x.at))) : ""}"></i>`).join("")
-    + (r.position ? `<i class="wl open" title="Open ${esc(r.position.side || "")}${r.position.entry_ts ? " · since " + esc(ago(tsMs(r.position.entry_ts))) : ""}"></i>` : "");
-  const dotsRow = (r.recent.length || r.position) ? `<span class="pr-dots" title="${r.recent.length} recent trade${r.recent.length === 1 ? "" : "s"}: a dot each, green win / red loss, hollow is the open trade">${dots}</span>` : "";
+  const dots = r.recent.map(x => `<i class="wl ${x.w ? "w" : "l"}" title="${x.w ? "Win" : "Loss"} ${x.w ? "+" : ""}${isNum(x.pct) ? x.pct : ""}%${x.at ? ", " + esc(ago(tsMs(x.at))) : ""}"></i>`).join("")
+    + (r.position ? `<i class="wl open" title="Open ${esc(r.position.side || "")}${r.position.entry_ts ? ", since " + esc(ago(tsMs(r.position.entry_ts))) : ""}"></i>` : "");
+  const dotsRow = (r.recent.length || r.position) ? `<span class="pr-dots" title="${r.recent.length} recent trade${r.recent.length === 1 ? "" : "s"}: a triangle each, green win up, red loss down, hollow is the open trade">${dots}</span>` : "";
   const hold = r.position ? `<span class="pr-hold">${esc(r.position.side || "")} since ${ago(tsMs(r.position.entry_ts))}</span>` : "";
   const ref = r.expWin != null ? `<span class="pr-ref">backtest: ${Math.round(r.expWin)}% win</span>` : "";
   // the headline return and the sparkline are the same series (cumulative simulated P&L), so they
@@ -1864,7 +1966,6 @@ function paperCard(r, byStrat, pos){
     ${nums}${newsCardLine(byStrat[r.strategy])}${cardSpark(ps)}
   </div>`;
 }
-
 /* ── activity (calm) + Claude card ────────────────────────────────────────── */
 /* The most recent order refusal for a strategy (optionally one market) that is still relevant:
    within the last 24h, and not already cleared by a later successful order on the same pair.
@@ -1957,8 +2058,28 @@ function detOf(e){
   if (e.order_id || e.id) kv.push(["Order", shortId(e.order_id || e.id)]);
   return kv;
 }
+/* Engine events the Desk's activity does not draw as their own row, on purpose: a setting or an
+   agent action (shown as the agent's row when an agent did it), or a routine step. A message, when
+   one comes, still shows as a warning. tests/test_event_lists.py fails on an engine event that is
+   neither drawn below nor listed here. */
+const ACTIVITY_NOT_DRAWN = new Set(["approval_requested", "approvals_cancelled", "connection_added", "connection_removed",
+  "foreign_positions", "journal_unreadable", "kill_switch", "limits_set", "stop_moved", "trade_settings"]);
 const ACCOUNT_WORDS = {account_seen: "account", account_ended: "account ended", account_changed: "new account",
                        account_started: "account started", account_balance_rose: "balance rose", account_kept: "account"};
+/* An account event as one short line. The server's full sentence is never dropped: it opens in the
+   row's Details window. Names come from the server's own account list, never guessed. */
+function accountSay(e){
+  const list = acctAll();
+  const nm = id => (list.find(a => a.key === id) || {}).label || "";
+  const now = nm(e.account), was = nm(e.from_account), full = e.message || "";
+  const sub = !now ? full
+    : e.event === "account_started" ? `${now}${isNum(e.equity) ? ` from ${fmtUsd(e.equity)}` : ""}${isNum(e.floor) ? `, own loss floor ${fmtUsd(e.floor)}` : ""}`
+    : e.event === "account_changed" ? `${now}${was ? ` after ${was}` : ""}, set it up to trade`
+    : e.event === "account_ended" ? `${now}, nothing new opens`
+    : e.event === "account_balance_rose" ? `${now}, not counted as profit`
+    : e.event === "account_seen" ? now : full;
+  return {sub, detail: sub === full ? "" : full};
+}
 function activityItems(pos, withClaude){
   const out = [];
   sigLog().forEach(s => {
@@ -1972,29 +2093,54 @@ function activityItems(pos, withClaude){
     else if (e.event === "closed") out.push({...base, type: "close", title: e.side || "", pnl: e.pnl, sub: e.exit_reason || e.reason || "exit"});
     // a failed CLOSE is not a refused order: nothing new opened, the position is still open and the
     // close is retried. Keep the refused style/colour, but say so (side when known).
-    else if (e.event === "failed" && e.action === "close") out.push({...base, type: "refused", title: e.side || "", word: "close failed", tone: "k-ref", sub: "trying again", raw: reasonsOf(e)[0] || ""});
+    else if (e.event === "failed" && e.action === "close") out.push({...base, type: "refused", title: e.side || "", word: "close failed", tone: "k-ref", sub: "trying again", raw: reasonsOf(e)[0] || "", detail: e.detail || ""});
     else if (["rejected", "skipped", "failed", "nofill"].includes(e.event)){
       const sk = calmSkip(e);
       out.push({...base, type: sk ? "skipped" : "refused", skip: !!sk, title: "",
-                sub: sk ? skipReason(e, sk) : friendlyError(e), raw: reasonsOf(e)[0] || ""});
+                sub: sk ? skipReason(e, sk) : friendlyError(e), raw: reasonsOf(e)[0] || "", detail: e.detail || ""});
     }
-    else if (e.event === "close_failed") out.push({...base, type: "risk", title: "close failed", sub: friendlyError(e), raw: reasonsOf(e)[0] || ""});
+    else if (e.event === "close_failed") out.push({...base, type: "risk", title: "close failed", sub: friendlyError(e), raw: reasonsOf(e)[0] || "", detail: e.detail || ""});
     else if (withClaude && (e.event === "news_check" || e.event === "news_answer")) out.push({...base, type: "news", title: "", sub: "", ev: e});
+    // the user's own switch-off rule fired: no new entries there, what it holds still exits
+    else if (e.event === "switched_off") out.push({...base, type: "risk", word: "switched off by your rule", sub: e.reason || ""});
+    // the loss floor on a connection: reached (your agent closes what it opened there) and cleared
+    else if (e.event === "floor_reached") out.push({...base, type: "risk", word: "Loss floor reached",
+      sub: "closing what your agent opened, nothing new until you act",
+      det: [isNum(e.loss) ? ["Down", fmtUsd(e.loss)] : null, isNum(e.floor) ? ["Floor", fmtUsd(e.floor)] : null].filter(Boolean)});
+    else if (e.event === "floor_released") out.push({...base, type: "risk", word: "Loss floor cleared", tone: "k-up", sub: e.reason || "trading may resume"});
+    else if (e.event === "floor_rebaselined") out.push({...base, type: "risk", word: "Loss floor re-measured", sub: "the floor counts from this value",
+      det: isNum(e.equity) ? [["New start", fmtUsd(e.equity)]] : []});
     // an entry whose fill is unknown: tracked as open and never sent again, then confirmed or dropped.
     // Its entry is only the price it was sized at until the venue shows it, so it is not called Entry.
     else if (e.event === "open_unknown") out.push({...base, type: "risk", title: e.side || "", word: "fill unknown", sub: "tracked as open, not sent again",
       det: [isNum(e.qty) ? ["Asked size", fmtQty(e.qty)] : null, isNum(e.entry) ? ["Sized at", fmtP(e.entry)] : null,
             isNum(e.stop) ? ["Stop", fmtP(e.stop)] : null, isNum(e.target) ? ["Target", fmtP(e.target)] : null].filter(Boolean)});
     else if (e.event === "open_confirmed") out.push({...base, type: "fill", title: e.side || "", word: "fill confirmed",
-      sub: `${isNum(e.qty) ? fmtQty(e.qty) + " " : ""}@ ${isNum(e.entry) ? fmtP(e.entry) : "?"}${e.stop_seen === false ? " · no stop found at the venue" : ""}`});
+      sub: `${isNum(e.qty) ? fmtQty(e.qty) + " " : ""}@ ${isNum(e.entry) ? fmtP(e.entry) : "?"}${e.stop_seen === false ? ", no stop found at the venue" : ""}`});
     else if (e.event === "open_not_filled") out.push({...base, type: "risk", title: e.side || "", word: "did not fill", tone: "k-skip", sub: "nothing booked", det: []});
     // Position-tracking warnings the engine journals. Each is a warning only (risk glyph), never a
     // close and never P&L: when a position is really booked closed, a separate "closed" row carries it.
     else if (e.event === "missing_but_protected") out.push({...base, type: "risk", title: e.side || "", word: "not shown, stop live", sub: "kept open"});
     else if (e.event === "closed_after_missing") out.push({...base, type: "risk", title: e.side || "", word: "closed after missing", sub: "leftover orders cancelled"});
     else if (e.event === "exit_caught_up") out.push({...base, type: "risk", title: e.side || "", word: "exit caught up", sub: "closing it now"});
+    else if (e.event === "missing_no_close_shown") out.push({...base, type: "risk", title: e.side || "", word: "no close shown", sub: "kept open"});
+    else if (e.event === "closed_without_proof") out.push({...base, type: "risk", title: e.side || "", word: "closed at an estimate", sub: "the venue showed no close"});
+    else if (e.event === "close_withdrawn") out.push({...base, type: "risk", title: e.side || "", word: "close taken back", sub: "managed again"});
+    else if (e.event === "closed_other_there") out.push({...base, type: "risk", title: e.side || "", word: "closed, another there", sub: "a position not yours is there"});
+    else if (e.event === "closed_whole" || e.event === "closed_whole_position") out.push({...base, type: "risk", title: e.side || "", word: "closed whole", sub: "a part added by hand too"});
+    else if (e.event === "reduced_outside") out.push({...base, type: "risk", title: e.side || "", word: "reduced outside", sub: isNum(e.qty) ? `${fmtQty(e.qty)} left` : "closed in part outside your agent"});
+    else if (e.event === "added_outside") out.push({...base, type: "risk", title: e.side || "", word: "part added by hand", sub: isNum(e.venue_qty) ? `venue shows ${fmtQty(e.venue_qty)}` : "more than your agent opened"});
+    else if (e.event === "added_unprotected") out.push({...base, type: "risk", title: e.side || "", word: "added by hand, no stop", sub: "new entries here wait"});
+    else if (e.event === "found_at_venue") out.push({...base, type: "risk", title: e.side || "", word: "found at the venue", sub: "no record; now on the books"});
+    else if (e.event === "found_at_venue_skipped") out.push({...base, type: "risk", title: e.side || "", word: "found at the venue", sub: "not taken on"});
+    else if (e.event === "cleanup_skipped") out.push({...base, type: "risk", title: e.side || "", word: "nothing cancelled", sub: "it shows at the venue again"});
+    else if (e.event === "open_unprotected") out.push({...base, type: "risk", title: e.side || "", word: "open without a stop", sub: "closing it"});
     // an account on a connection ended, changed, started or had money moved in (accounts.py): calm, grey
-    else if (ACCOUNT_WORDS[e.event]) out.push({...base, type: "skipped", skip: false, title: "", word: ACCOUNT_WORDS[e.event], tone: "k-skip", sub: e.message || ""});
+    else if (e.event === "account_position_check") out.push({...base, type: "risk", title: e.side || "", word: "is it yours?", sub: "kept until you say"});
+    else if (e.event === "missing_account_unsure") out.push({...base, type: "risk", title: e.side || "", word: "not shown, kept open", sub: "account not confirmed"});
+    else if (e.event === "account_position_kept") out.push({...base, type: "risk", title: e.side || "", word: "kept on new account", tone: "k-up", sub: "our size and entry"});
+    else if (e.event === "account_other_trade_left") out.push({...base, type: "risk", title: e.side || "", word: "another trade left alone", sub: "not ours"});
+    else if (["account_seen", "account_ended", "account_changed", "account_started", "account_balance_rose", "account_kept"].includes(e.event)) out.push({...base, type: "skipped", skip: false, title: "", word: ACCOUNT_WORDS[e.event], tone: "k-skip", ...accountSay(e)});
     // an agent action (CLI "claude-code"/"cli", legacy "claude", a deployment): shown as its own row
     else if (withClaude && isClaudeAction(e)) out.push({...base, type: "claude", title: "", sub: "", ev: e});
     // any other event the page does not name but that carries a human message: show that message so a
@@ -2027,20 +2173,80 @@ function collapseRepeats(items){
   }
   return kept;
 }
-function evLine(x){
-  const sym = esc(shortSym(x.symbol || "")), cnt = x.count > 1 && x.type !== "skipped" ? ` <span class="d3-xn">×${x.count}</span>` : "";
-  const sub = x.sub ? ` · ${esc2(x.sub)}` : "";
-  let txt;   // colour only the verb/outcome word; the P&L is shown on the right, not inline
-  if (x.word) txt = `${[sym, esc(x.title || "")].filter(Boolean).join(" ")} ${kword(x.type, esc(x.word), x.tone)}${sub}`.trim();   // an event with its own word, coloured
-  else if (x.type === "signal") txt = `${sym} ${esc(x.title)} ${kword("signal", "signal")}${sub}`;
-  else if (x.type === "fill") txt = `${sym} ${esc(x.title)} ${kword("fill", "filled")}${sub}`;
-  else if (x.type === "close") txt = `${sym}${x.title ? " " + esc(x.title) : ""} ${kword("close", "closed", isNum(x.pnl) ? (x.pnl >= 0 ? "k-up" : "k-down") : "")}${x.sub ? ` at ${esc2(x.sub)}` : ""}`;
-  else if (x.type === "skipped") txt = x.count > 1 ? `${x.count} strategies ${kword("skipped", "skipped")}${sub}` : `${sym} ${kword("skipped", "skipped")}${sub}`;
-  else if (x.type === "refused") txt = `${sym} order ${kword("refused", "refused")}${sub}`;
-  else if (x.type === "claude") txt = claudeLine(x.ev);
-  else if (x.type === "news") txt = newsActivityLine(x.ev);
-  else txt = `${sym} ${esc2(x.title)}${sub}`;
-  return txt + cnt;
+/* eventLine(x): the one pure source for an activity row's sentence, read by the Activity page and the
+   Overview feed (and open to the bell and pop-ups). From a normalised activity item it returns the
+   row's parts, never a wall of text: a short plain lead, the single word that carries the meaning
+   with its colour tone, a short plain tail (comma-joined, never " · "), the row's meaning tone, the
+   structured facts that belong in the Details window (stop, target, size, …), and any raw venue text.
+   Every drawn trade event has words here, so a row never falls back to a raw event name. Agent and
+   news rows keep their own sentence builders (claudeLine / newsActivityLine). */
+// How the "closed" word joins its reason into one readable sentence. A bare level reads with "at"
+// ("closed at target"); a reason that is itself a clause reads after a comma ("closed, the time limit
+// ran out", "closed, you closed it on the dashboard"); a reason that already begins with "closed" (the
+// venue's own labels) continues straight on ("closed by this app", "closed at the exchange").
+const CLOSE_AT = new Set(["target", "stop", "the stop", "the target", "its stop", "its target",
+  "signal exit", "exit", "its exit", "its exit signal", "a signal", "its signal"]);
+export function closedTail(sub){
+  const r = String(sub == null ? "" : sub).trim();
+  if (!r) return "";
+  const low = r.toLowerCase();
+  if (low === "closed") return "";
+  if (low.startsWith("closed ")) return " " + r.slice(7);   // the reason already carries the verb
+  if (CLOSE_AT.has(low)) return " at " + r;                  // a bare level or exit signal
+  return ", " + r;                                           // a full clause reads after a comma
+}
+export function eventLine(x){
+  const tone = toneForEvent(x), facts = Array.isArray(x.det) ? x.det : [];
+  if (x.type === "claude") return {html: claudeLine(x.ev), tone, facts: [], detail: ""};
+  if (x.type === "news") return {html: newsActivityLine(x.ev), tone, facts: [], detail: ""};
+  const sym = shortSym(x.symbol || ""), sub = x.sub && /^(The|Price|Too|Not|No|A|An|Order|Position|Your|This|Nothing|It|Could|Already|Stop|Exchange)\b/.test(x.sub) ? x.sub[0].toLowerCase() + x.sub.slice(1) : x.sub,
+        tail = x.sub ? `, ${sub}` : "";   // after a comma the reason goes on in small letters, a name keeps its own
+  const out = {lead: sym, word: "", wtone: "", tail, tone, facts, detail: x.detail || ""};
+  if (x.word){ out.lead = [sym, x.title || ""].filter(Boolean).join(" "); out.word = x.word; out.wtone = x.tone || EV_TONE[x.type] || ""; }
+  else if (x.type === "signal"){ out.lead = `${sym} ${x.title}`; out.word = "signal"; out.wtone = EV_TONE.signal; }
+  else if (x.type === "fill"){ out.lead = `${sym} ${x.title}`; out.word = "filled"; out.wtone = EV_TONE.fill; }
+  else if (x.type === "close"){ out.lead = sym + (x.title ? ` ${x.title}` : ""); out.word = "closed";
+    out.wtone = isNum(x.pnl) ? (x.pnl >= 0 ? "k-up" : "k-down") : EV_TONE.close; out.tail = closedTail(x.sub); }
+  else if (x.type === "skipped"){ out.lead = x.count > 1 ? `${x.count} strategies` : sym; out.word = "skipped"; out.wtone = EV_TONE.skipped; }
+  else if (x.type === "refused"){ out.lead = `${sym} order`; out.word = "refused"; out.wtone = EV_TONE.refused; }
+  else { out.tail = x.title ? ` ${x.title}${tail}` : tail; }
+  out.lead = out.lead.trim();
+  return out;
+}
+/* The row's plain sentence, no markup: the hover title and the Details window's first line, and what
+   the per-type test reads to hold every row to one short line. */
+export function eventText(x){
+  const p = eventLine(x);
+  if (p.html != null) return p.html.replace(/<[^>]*>/g, "").replace(/\s+/g, " ").trim();
+  return `${p.lead}${p.word ? (p.lead ? " " : "") + p.word : ""}${p.tail || ""}`.trim();
+}
+/* The rendered row. `withFacts` (the Activity page) folds the structured facts into the one Details
+   window so they never sit inline as a grey block; the Overview feed leaves them out and stays lean. */
+function evLine(x, withFacts){
+  const p = eventLine(x);
+  const cnt = x.count > 1 && x.type !== "skipped" ? ` <span class="d3-xn">×${x.count}</span>` : "";
+  if (p.html != null) return p.html + cnt;
+  const lead = p.lead ? esc(p.lead) : "";
+  const txt = (p.word ? `${lead ? lead + " " : ""}${kword(x.type, esc(p.word), p.wtone)}` : lead) + esc2(p.tail || "");
+  // one short line; the long story (structured facts, and the raw venue text when the server sent it)
+  // opens in the shared Details window, a clear space after the sentence
+  const facts = withFacts ? p.facts : [];
+  // a "Details" button only when the window adds words (a refusal, venue text, a news reason); a
+  // plain signal or fill adds only its figures, so no button here: its whole row is made clickable
+  // in activityPage (evRowFacts) and opens the same window.
+  const det = p.detail ? " " + detailsButton(p.detail, "Details", eventText(x), facts) : "";
+  return txt + det + cnt;
+}
+/* The Activity row's own attributes when a plain signal or fill carries only figures: the row opens
+   the shared Details window on click and on Enter/Space, so there is no noisy inline button. Empty
+   for a refusal/venue row (it keeps its button), an agent/news row, and a row with nothing extra. */
+function evRowFacts(x){
+  const p = eventLine(x);
+  if (p.detail || p.html != null) return "";
+  const facts = Array.isArray(p.facts) ? p.facts.filter(f => Array.isArray(f) && f.length >= 2) : [];
+  if (!facts.length) return "";
+  const say = eventText(x);
+  return ` role="button" tabindex="0" data-detailsfacts="${esc(JSON.stringify(facts))}" data-detailstitle="Details" data-detailssay="${esc(say)}" aria-label="${esc(say)}, open details"`;
 }
 function activityCard(pos){
   const all = activityItems(pos);
@@ -2167,17 +2373,22 @@ function activityPage(){
   items.forEach(x => { const key = new Date(x.ts).toDateString();
     if (!cur || cur.key !== key){ cur = {key, label: dayLabel(x.ts), items: []}; days.push(cur); } cur.items.push(x); });
   const row = x => {
-    const sym = x.symbol ? `<span class="ap-sym">${esc(shortSym(x.symbol))}</span>` : "";
-    const strat = x.strategy ? `<a class="ap-strat" href="${stratHref(x.strategy, x.symbol)}">${esc(x.strategy)}</a>` : "";
-    const meta = strat || sym ? `<div class="ap-meta">${strat}${strat && sym ? " · " : ""}${sym}${x.venue ? ` · ${esc(venueTabName(x.venue))}` : ""}</div>` : "";
-    const det = (x.det && x.det.length) ? `<div class="ap-det">${x.det.map(([k, v]) =>
-      `<span class="ap-dkv"><span class="ap-dk">${esc(k)}</span><span class="ap-dv">${esc(String(v))}</span></span>`).join("")}</div>` : "";
+    // the quiet second line: strategy, market and venue as small tags, no " · " separators
+    const tags = [];
+    if (x.strategy) tags.push(`<a class="ap-tag ap-strat" href="${stratHref(x.strategy, x.symbol)}">${esc(x.strategy)}</a>`);
+    if (x.symbol) tags.push(`<span class="ap-tag ap-sym">${esc(shortSym(x.symbol))}</span>`);
+    // an account-wide event (the loss floor) has no strategy or market: its venue alone says where
+    if (x.venue) tags.push(`<span class="ap-tag ap-ven">${esc(venueTabName(x.venue))}</span>`);
+    const meta = tags.length ? `<div class="ap-meta">${tags.join("")}</div>` : "";
+    // the stop, target, size and other figures are not a third row of boxes: they open in the one
+    // shared Details window (evLine with facts), so a row is one line plus the quiet tag line
     const tt = evTitle(x);
-    return `<div class="ap-item" data-m-key="${mKeyOf(x)}" data-m-tone="${toneForEvent(x)}"><span class="ap-ic ${x.type}" title="${esc(EV_WORD[x.type] || x.type)}">${EV_GLYPH[x.type] || ""}</span>
-      <div class="ap-tx"><div class="ap-line"${tt ? ` title="${esc(tt)}"` : ""}>${evLine(x)}</div>${meta}${det}</div>
+    const rf = evRowFacts(x);
+    return `<div class="ap-item${rf ? " ap-click" : ""}" data-m-key="${mKeyOf(x)}" data-m-tone="${toneForEvent(x)}"${rf}><span class="ap-ic ${x.type}" title="${esc(EV_WORD[x.type] || x.type)}">${EV_GLYPH[x.type] || ""}</span>
+      <div class="ap-tx"><div class="ap-line"${tt ? ` title="${esc(tt)}"` : ""}>${evLine(x, true)}</div>${meta}</div>
       <div class="ap-right">${evPnl(x)}<span class="ap-tm">${esc(fmtClock(x.ts))}</span></div></div>`;
   };
-  const body = days.length ? days.map(d => `<section class="ap-day"><div class="ap-dayh">${esc(d.label)}</div>${d.items.map(row).join("")}</section>`).join("")
+  const body = days.length ? days.map(d => `<section class="ap-day" data-m-list="pageact:${esc(d.label)}"><div class="ap-dayh">${esc(d.label)}</div>${d.items.map(row).join("")}</section>`).join("")
     : emptyState(EMPTY_ICONS.search, "No matching activity", "No events match these filters.");
   return `<div class="ap-wrap pagepad">
     <div class="ap-top ap-metaonly">${acctBar(null)}<span class="ap-count">${items.length === all.length ? `${all.length}` : `${items.length} of ${all.length}`} event${all.length === 1 ? "" : "s"}</span></div>
@@ -2206,7 +2417,9 @@ function posView(head, rows, cards, cls){
   return `<div class="pos-tbl ${cls || ""}"><table class="pm-table"><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`
     + `<div class="pos-mcards">${cards}</div>`;
 }
-function joinDot(parts){ return parts.filter(Boolean).map(esc).join(" · "); }
+/* kept as a thin wrapper so every call site below reads one way; the hairline divider lives in
+   joinParts (util.js) and the parts are escaped there. */
+function joinDot(parts){ return joinParts(parts); }
 function openPositionsTable(pos){
   if (!pos.length) return posActive() ? posNoMatch() : posEmpty("No open positions", "Nothing is open in this scope right now.");
   const sorted = pos.slice().sort((a, b) => (a.distPct ?? 1e9) - (b.distPct ?? 1e9));
@@ -2227,6 +2440,21 @@ function openPositionsTable(pos){
 // two journal events describe the same position when their venue, market, side and entry agree
 function nearPx(a, b){ return isNum(a) && isNum(b) && Math.abs(a - b) <= Math.max(Math.abs(a), Math.abs(b)) * 1e-4 + 1e-9; }
 function sameKey(a, b){ return (a.connection || null) === (b.connection || null) && a.symbol === b.symbol && (a.side || null) === (b.side || null) && nearPx(a.entry, b.entry); }
+/* Whether two records are the same trade. Its entry order id decides first (a closed row carries it as
+   open_order_id, its own order_id being the close's; a position record and an opened row as order_id),
+   then its opening time; market, side and entry price (sameKey) only when neither row has either. So a
+   new position that happens to share a market, side and entry with an earlier closed trade never hides
+   that trade, and two closes of one trade are still known as one. */
+const entryIdOf = r => (r && (r.event === "closed" ? r.open_order_id : r.order_id)) || null;
+const openedSecOf = r => { const v = r && (r.opened_at != null ? r.opened_at : r.event === "opened" ? r.at : null); return isNum(v) ? (v > 1e12 ? Math.round(v / 1000) : v) : null; };
+function sameTrade(a, b){
+  if ((a.connection || null) !== (b.connection || null) || a.symbol !== b.symbol) return false;
+  const ia = entryIdOf(a), ib = entryIdOf(b);
+  if (ia && ib) return String(ia) === String(ib);
+  const ta = openedSecOf(a), tb = openedSecOf(b);
+  if (ta != null && tb != null) return Math.abs(ta - tb) <= 1;
+  return sameKey(a, b);
+}
 /* The "how it closed" label reads the journal and never upgrades it. A reason maps to stop / target /
    signal exit / reversed; a stop or target is only kept when the exit price actually sits within 25%
    of the entry-to-stop (or entry-to-target) distance of the paired stop or target. Otherwise, or when
@@ -2258,9 +2486,9 @@ function pastPositions(){
   const closed = journal.filter(e => e.event === "closed").sort((a, b) => (a.at || 0) - (b.at || 0));
   const rows = [];
   closed.forEach((e, i) => {
-    if (openNow.some(p => sameKey(p, e))) return;                       // (e) still open now
+    if (openNow.some(p => sameTrade(p, e))) return;                     // (e) still open now: the same trade
     if (e.exit == null){                                               // (b) duplicate of a later fill
-      const dup = closed.some((f, j) => j > i && f.exit != null && sameKey(f, e) && isNum(f.at) && isNum(e.at) && f.at - e.at >= 0 && f.at - e.at <= 120);
+      const dup = closed.some((f, j) => j > i && f.exit != null && sameTrade(f, e) && isNum(f.at) && isNum(e.at) && f.at - e.at >= 0 && f.at - e.at <= 120);
       if (dup) return;
     }
     const op = opened                                                 // (a) pair with latest earlier open
@@ -2449,7 +2677,7 @@ function openOrdersTable(pos){
     const orders = ordersForPosition(p).filter(o => !DV.pos.kind || o.kind === DV.pos.kind || o.missing);
     if (!orders.length) return;
     if (posOrdersFromVenue(p)) seenVenue.add(mkKey);
-    rows.push(`<tr class="po-grouphead"><td colspan="6">${esc(joinDot([shortSym(p.symbol), p.side || "", p.strategy || "", venueTabName(p.connection || "")]))}</td></tr>`);
+    rows.push(`<tr class="po-grouphead"><td colspan="6">${joinDot([shortSym(p.symbol), p.side || "", p.strategy || "", venueTabName(p.connection || "")])}</td></tr>`);
     orders.forEach(o => {
       if (o.missing){
         const venueMiss = o.source === "venue";
@@ -2471,7 +2699,7 @@ function openOrdersTable(pos){
         <td class="mut" data-label="Placed">${p.openedAt ? esc(ago(p.openedAt)) : "n/a"}</td></tr>`);
       cards.push(mcard(
         `${esc(shortSym(p.symbol))} <span class="pos-kind ${o.cls}">${esc(o.kind)}</span>${tags}`,
-        `trigger ${isNum(o.trig) ? esc(fmtP(o.trig)) : "n/a"}${isNum(o.d) ? ` · ${o.d.toFixed(1)}% away` : ""}${isNum(o.qty) ? ` · size ${esc(fmtQty(o.qty))}` : ""}`,
+        `trigger ${isNum(o.trig) ? esc(fmtP(o.trig)) : "n/a"}${isNum(o.d) ? PART_SEP + `${o.d.toFixed(1)}% away` : ""}${isNum(o.qty) ? PART_SEP + `size ${esc(fmtQty(o.qty))}` : ""}`,
         joinDot([p.strategy || "", p.side || "", venueTabName(p.connection || ""), p.openedAt ? ago(p.openedAt) : ""])));
     });
   });
@@ -2500,7 +2728,9 @@ function sideFrom(sg, fallback){
 function orderHistoryItems(journal){
   const rows = [];
   journal.forEach(e => {
-    const sg = e.signal || {}, od = e.order || {};
+    // a row written before the order was built carries only the signal's id (strategy:MARKET:time:action)
+    const parts = typeof e.signal === "string" ? e.signal.split(":") : null;
+    const sg = parts ? (parts.length === 4 ? {strategy: parts[0], symbol: parts[1], action: parts[3]} : {}) : e.signal || {}, od = e.order || {};
     const strat = e.strategy || sg.strategy || od.strategy || "";
     const sym = e.symbol || sg.symbol || od.symbol || "";
     const connection = e.connection || sg.connection || od.connection || "";
@@ -2566,13 +2796,13 @@ function orderHistoryTable(journal){
       <td class="num" data-label="P&amp;L">${pnl || blank}</td>
       <td data-label="Strategy">${x.strategy ? `<a class="pm-strat" href="${stratHref(x.strategy, x.symbol)}">${esc(x.strategy)}</a>` : blank}</td>
       <td class="mut" data-label="Venue">${x.connection ? esc(venueTabName(x.connection)) : blank}</td>
-      <td class="pos-why" data-label="Reason">${x.reason ? esc(x.reason) : blank}</td>
+      <td class="pos-why" data-label="Reason">${x.reason ? esc(x.reason) : blank}${x.e.detail ? " " + detailsButton(x.e.detail, "Why it was refused", x.reason) : ""}</td>
       <td class="num mut" data-label="When">${x.at ? esc(ago(tsMs(x.at))) : blank}</td>
       <td data-label="">${tradeLink(x)}</td></tr>`;
   }).join("");
   const cards = items.map(x => mcard(
     `<span class="pos-ev ${x.tone}">${esc(x.label)}</span> ${x.symbol ? esc(shortSym(x.symbol)) : ""} ${x.side ? sideBadge(x.side) : ""}`,
-    `${x.reason ? esc(x.reason) : ""}${isNum(x.pnl) ? ` <span class="${toneOf(x.pnl)}">${esc(fmtUsdS(x.pnl))}</span>` : ""}`.trim() || `<span class="mut">no detail</span>`,
+    `${x.reason ? esc(x.reason) : ""}${x.e.detail ? " " + detailsButton(x.e.detail, "Why it was refused", x.reason) : ""}${isNum(x.pnl) ? ` <span class="${toneOf(x.pnl)}">${esc(fmtUsdS(x.pnl))}</span>` : ""}`.trim() || `<span class="mut">no detail</span>`,
     joinDot([x.strategy || "", isNum(x.price) ? "price " + fmtP(x.price) : "", isNum(x.size) ? "size " + fmtQty(x.size) : "", venueTabName(x.connection || ""), x.at ? ago(tsMs(x.at)) : ""]) + (x.trade ? ` <button type="button" class="po-tradelink" data-tradefilter="${esc(x.trade)}">Trade</button>` : ""))).join("");
   return tradeBar + cap + posView(`<th>Event</th><th>Market</th><th>Side</th><th class="num">Price</th><th class="num">Size</th><th class="num">P&amp;L</th><th>Strategy</th><th>Venue</th><th>Reason</th><th>When</th><th></th>`, body, cards, "po-hist-tbl");
 }
@@ -2605,12 +2835,16 @@ export function positionsPage(){
   }
   // paper's order tabs have nothing to filter; every other tab carries the filter bar
   const filters = (paper && (tab === "orders" || tab === "history")) ? "" : posFilterBar(tab, filterRows, kinds);
+  // the Account menu (accounts.js) sits with the venue menu; its notice is in the sidebar now
   return `<div class="pos-wrap pagepad"><div class="pos-bar"><div class="pos-ctl">${gvBar()}${acctBar(acNames())}${heroToggle(!!pt)}</div></div>
     <div class="pos-tabwrap">${tabBar}</div>${filters}<div class="pos-body">${body}</div></div>`;
 }
 export function paintPositions(){
   const el = document.getElementById("v-positions");
   if (!el) return;
+  // opened directly (#positions, or a reload) before the Desk loaded the paper tracks: load them here
+  // too, as the What if page does, so the Real | Paper switch offers Paper when a track exists
+  try { if (D && D.paper === null && typeof loadPaper === "function") loadPaper(); } catch (e){ /* desk not ready */ }
   // keep the tab's search box usable across the ~2s repaint: if it had focus, restore it and the caret
   const act = document.activeElement;
   const had = act && act.matches && act.matches("[data-possearch]");
@@ -2627,7 +2861,7 @@ export function claudeType(e){
   if (e.event === "backtest") return "backtest";
   if (e.event === "deployment"){ const k = e.event_kind || e.kind; return k === "stopped" ? "stopped" : k === "live" ? "live" : "paper"; }
   if (e.event === "trade_settings") return "trade settings";
-  if (e.event === "limits_set") return "limits";
+  if (e.event === "limits_set" || e.event === "switch_off_rule") return "limits";   // a switch-off rule is a limit the user chose
   if (e.event === "kill_switch") return "kill";
   if (typeof e.event === "string" && e.event.indexOf("lesson") === 0) return "lesson";
   if (e.event === "news_check") return "news";
@@ -2638,7 +2872,8 @@ export const claudeKey = e => `${e.at || 0}|${e.event || ""}|${e.event_kind || e
 // A chip is shown only when its type has at least one action, so the row is never a wall of empty
 // filters. The keys are exactly the claudeType() values, so a chip filters by type.
 const CP_TYPE_CHIPS = [["build", "Build"], ["backtest", "Backtest"], ["paper", "Paper"], ["live", "Live"],
-  ["stopped", "Stopped"], ["news", "News"], ["trade settings", "Trade settings"], ["limits", "Limits"], ["kill", "Kill"]];
+  ["stopped", "Stopped"], ["news", "News"], ["trade settings", "Trade settings"], ["limits", "Limits"], ["kill", "Kill"],
+  ["lesson", "Lessons"]];
 // "Risk changes": the actions that change what can trade or how much it can lose (go live, stop a
 // strategy, change a hard limit, or the kill switch).
 const CP_RISK = new Set(["limits", "live", "stopped", "kill"]);
@@ -2778,14 +3013,19 @@ const AGENT_GENERIC = {key: "other", name: "Agent", by: "", color: "", mono: tru
 // "claude" still reads as Claude Code (its def's `re` matches).
 function agentBrand(src){ const s = String(src || "").toLowerCase();
   if (!s) return {...AGENT_GENERIC, name: "Not recorded", logo: LOGO_NONE};
+  // the user's own hand, never an agent: a data-source change made on the page or over the remote link
+  if (s === "dashboard") return {...AGENT_GENERIC, name: "You", logo: LOGO_NONE};
+  if (s === "remote") return {...AGENT_GENERIC, name: "Remote link", logo: LOGO_NONE};
   return AGENT_DEFS.find(d => d.re.test(s)) || {...AGENT_GENERIC, name: src}; }
 function agentRoster(){
   const journal = (tr().journal || []).filter(isClaudeAction);
   const rows = AGENT_DEFS.map(d => ({...d, events: []}));
-  // each source maps to the first matching def; the "other" catch-all collects anything unrecognised.
-  // an entry with no source (a legacy deployment row) is credited to no one, so it is never a card.
-  journal.forEach(e => { const src = String(e.source || "").toLowerCase();
-    if (!src) return;
+  // each actor maps to the first matching def; the "other" catch-all collects anything unrecognised.
+  // Who acted comes from actorOf, never a data_source id, so a data-source change joins the agent that
+  // made it (or no card at all when the user made it on the page or over the remote link, or when an
+  // old row never recorded who). A legacy row with no actor is credited to no one, so it is never a card.
+  journal.forEach(e => { const src = actorOf(e).toLowerCase();
+    if (!src || src === "dashboard" || src === "remote") return;
     const d = rows.find(x => x.re.test(src)); if (d) d.events.push(e);
   });
   // only agents that have actually driven this desk are listed -- no empty "not connected" cards and no
@@ -2797,7 +3037,7 @@ function agentRoster(){
   // row, so the user can look at another. Only an unknown agent's own card opens on "Other agent".
   const connect = `<div class="ar-foot"><button class="agent-connectlink" data-agentmodal="claudecode">+ Connect another agent</button></div>`;
   if (!active.length){
-    return `<section class="agents-roster"><div class="ar-h"><h2>Agents</h2>${sub}</div>
+    return `<section class="agents-roster"><div class="ar-h"><h2>Agents</h2>${sub}${lessonsButton()}</div>
       <div class="agent-empty">${emptyState(EMPTY_ICONS.spark, "No agent has driven this desk yet", "Connect an agent and its actions show here.")}
         <button class="agent-connectlink" data-agentmodal="claudecode">+ Connect an agent</button></div></section>`;
   }
@@ -2806,13 +3046,13 @@ function agentRoster(){
     return `<div class="agent-card on">
       <div class="agent-h"><span class="agent-logo" style="color:${a.color || "var(--text-2)"}">${a.logo}</span>
         <div class="agent-id"><b>${esc(a.name)}</b>${a.by ? `<span class="agent-by">${esc(a.by)}</span>` : ""}</div>
-        <span class="agent-st on" title="Connected"><i class="agent-dot" aria-hidden="true"></i><span class="agent-stw">Connected</span></span></div>
+        <span class="agent-st on" title="Connected"><span class="agent-stw">Connected</span></span></div>
       <div class="agent-ns">
         <div class="agent-n"><span>Last seen</span><b>${esc(ago(last))}</b></div>
         <div class="agent-n"><span>Actions</span><b>${n}</b></div></div>
       <button class="agent-conn" data-agentmodal="${esc(a.key)}">How it connects</button></div>`;
   };
-  return `<section class="agents-roster"><div class="ar-h"><h2>Agents</h2>${sub}</div>
+  return `<section class="agents-roster"><div class="ar-h"><h2>Agents</h2>${sub}${lessonsButton()}</div>
     <div class="ar-grid">${active.map(card).join("")}</div>${connect}</section>`;
 }
 const COPY_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>';
@@ -2820,34 +3060,65 @@ const ACM_INFO = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" str
 const AGENT_STEP_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';
 /* Item 6: the Connect / How it connects modal. Clean numbered steps, one icon each, a copyable
    command block where there is a command, and the no-API-key note as a calm info line. Never a key. */
-function agentConnectModal(){
-  // the selected agent: the one whose card or chooser chip was clicked. An unknown key (an agent we
-  // do not have a def for) falls back to "Other agent", so the window always opens on a real choice.
-  const a = AGENT_TAB_DEFS.find(d => d.key === DV.agentModal) || AGENT_TAB_DEFS.find(d => d.key === "other");
-  // when "Other agent" is the choice, the header reads "Connect an agent" rather than the tab's own
-  // "Other agent" label, so it never looks like a named product
-  const name = a.key === "other" ? "an agent" : a.name;
-  // the chooser row: a proper tab list. The selected tab swaps the title, logo and steps in place.
-  const tabs = AGENT_TAB_DEFS.map(d => { const on = d.key === a.key;
-    return `<button class="acm-tab${on ? " on" : ""}" role="tab" id="acmtab-${esc(d.key)}" aria-controls="acm-panel"
-        aria-selected="${on}" tabindex="${on ? "0" : "-1"}" data-agenttab="${esc(d.key)}">
-        <span class="acm-tlogo" style="color:${on && d.color ? d.color : "var(--text-2)"}">${d.logo}</span>
-        <span class="acm-tname">${esc(d.name)}</span></button>`; }).join("");
-  const steps = (a.how || []).map((s, i) => `<li class="acm-step">
+// the selected agent for the Connect window: the card or chooser chip that was clicked. An unknown key
+// (an agent we do not have a def for) falls back to "Other agent", so the window always opens on a real
+// choice. "Other agent" reads "an agent" in the title, so it never looks like a named product.
+function acmAgent(){ return AGENT_TAB_DEFS.find(d => d.key === DV.agentModal) || AGENT_TAB_DEFS.find(d => d.key === "other"); }
+function acmName(a){ return a.key === "other" ? "an agent" : a.name; }
+function acmTlogoColor(d, on){ return on && d.color ? d.color : "var(--text-2)"; }
+// the numbered steps for one agent, rebuilt in place when the chooser switches agents
+function acmStepsHTML(a){
+  return (a.how || []).map((s, i) => `<li class="acm-step">
       <span class="acm-ic">${STEP_IC[s.ic] || AGENT_STEP_ICON}</span>
       <div class="acm-sb"><div class="acm-n">Step ${i + 1}</div><div class="acm-tx">${esc(s.text)}</div>
         ${s.cmd ? `<div class="acm-cmd"><code>${esc(s.cmd)}</code><button class="acm-copy" data-copy="${esc(s.cmd)}" title="Copy" aria-label="Copy command">${COPY_ICON}</button></div>` : ""}
         ${s.note ? `<div class="acm-note">${esc(s.note)}</div>` : ""}</div></li>`).join("");
+}
+function agentConnectModal(){
+  const a = acmAgent();
+  const name = acmName(a);
+  // the chooser row: a proper tab list. The selected tab swaps the title, logo and steps in place.
+  const tabs = AGENT_TAB_DEFS.map(d => { const on = d.key === a.key;
+    return `<button class="acm-tab${on ? " on" : ""}" role="tab" id="acmtab-${esc(d.key)}" aria-controls="acm-panel"
+        aria-selected="${on}" tabindex="${on ? "0" : "-1"}" data-agenttab="${esc(d.key)}">
+        <span class="acm-tlogo" style="color:${acmTlogoColor(d, on)}">${d.logo}</span>
+        <span class="acm-tname">${esc(d.name)}</span></button>`; }).join("");
   return `<div class="d3-modal acm-modal" role="dialog" aria-modal="true" aria-label="Connect ${esc(name)}">
     <div class="d3-modalbox acm-box" tabindex="-1">
       <div class="d3-modalhd"><span class="acm-logo" style="color:${a.color || "var(--text-2)"}">${a.logo}</span>
         <h2>Connect ${esc(name)}</h2><button class="d3-modalx" data-agentclose aria-label="Close">${esc("✕")}</button></div>
       <div class="acm-tabs" role="tablist" aria-label="Choose your agent">${tabs}</div>
       <div class="d3-modalbody acm-panel" role="tabpanel" id="acm-panel" aria-labelledby="acmtab-${esc(a.key)}" tabindex="0">
-        <ol class="acm-steps">${steps}</ol>
+        <ol class="acm-steps">${acmStepsHTML(a)}</ol>
         <div class="acm-model">Optional: set <code>${ACM_MODEL_VAR}</code> to show which model your agent runs on.</div>
         <div class="acm-info">${ACM_INFO}<span>Connecting an agent never needs an API key. If one asks you to paste a key, do not.</span></div></div>
     </div></div>`;
+}
+/* Item 3: switching agents in the Connect window updates only the header, the chosen tab and the steps,
+   in place. The modal node is never recreated, so the open animation never replays, the page behind is
+   untouched (same nodes), focus stays on the tab, arrow keys keep working, and there is no scroll jump.
+   Opening the window (from a card) still goes through a full repaint, where the animation belongs. */
+export function paintAgentModal(){
+  const modal = document.querySelector(".acm-modal");
+  if (!modal){ paintClaude(); focusAgentTab(); return; }   // not open yet: build it the full way
+  const a = acmAgent(), name = acmName(a);
+  modal.setAttribute("aria-label", "Connect " + name);
+  const logo = modal.querySelector(".acm-logo");
+  if (logo){ logo.style.color = a.color || "var(--text-2)"; logo.innerHTML = a.logo; }
+  const h2 = modal.querySelector(".d3-modalhd h2");
+  if (h2) h2.textContent = "Connect " + name;
+  modal.querySelectorAll(".acm-tab").forEach(t => {
+    const d = AGENT_TAB_DEFS.find(x => x.key === t.dataset.agenttab); if (!d) return;
+    const on = d.key === a.key;
+    t.classList.toggle("on", on);
+    t.setAttribute("aria-selected", String(on));
+    t.tabIndex = on ? 0 : -1;
+    const tl = t.querySelector(".acm-tlogo"); if (tl) tl.style.color = acmTlogoColor(d, on);
+  });
+  const panel = modal.querySelector(".acm-panel");
+  if (panel) panel.setAttribute("aria-labelledby", "acmtab-" + a.key);
+  const steps = modal.querySelector(".acm-steps");
+  if (steps) steps.innerHTML = acmStepsHTML(a);
 }
 function claudePage(){
   const all = claudeActionItems().sort((a, b) => b.ts - a.ts);
@@ -2868,7 +3139,7 @@ function claudePage(){
   // timeline. Shown only on the "Everything" view (the Risk-changes view is already just these).
   const risk = items.filter(x => x.type === "limits" || x.type === "kill").slice(0, 4);
   const pinned = (DV.cp.type === "all" && risk.length)
-    ? `<div class="ap-pinned"><div class="ap-pinh">Pinned · risk changes</div>${risk.map(claudeRowHTML).join("")}</div>` : "";
+    ? `<div class="ap-pinned"><div class="ap-pinh">Pinned risk changes</div>${risk.map(claudeRowHTML).join("")}</div>` : "";
   const days = []; let cur = null;
   items.forEach(x => { const key = new Date(x.ts).toDateString();
     if (!cur || cur.key !== key){ cur = {key, label: dayLabel(x.ts), items: []}; days.push(cur); } cur.items.push(x); });
@@ -2878,10 +3149,11 @@ function claudePage(){
     : all.length === 0
       ? emptyState(EMPTY_ICONS.spark, "No agent actions yet", "When an agent builds, backtests or changes a limit at the command line, it shows here.")
       : emptyState(EMPTY_ICONS.search, "No matching actions", "No agent actions match these filters.");
+  // item 4: the Actions subtitle is shortened, with its full wording behind an info button
+  const actionsInfo = itip("Every change an agent made at the command line, newest first. Changes you make in this dashboard are not listed here.", "About the actions list");
   return `<div class="ap-wrap pagepad">
     ${agentRoster()}
-    ${lessonsCardHTML()}
-    <div class="ar-h"><h2>Actions</h2><span class="ar-sub">Every change an agent made at the command line, newest first. Changes you make in this dashboard are not listed here.</span></div>
+    <div class="ar-h"><h2>Actions</h2><span class="ar-sub">What agents changed at the command line, newest first.</span>${actionsInfo}</div>
     <div class="ap-chips">${chips}</div>
     <div class="ap-controls quiet">
       <label class="tb-search ap-search">${SEARCH_ICON}<input type="search" placeholder="Search actions" data-cpsearch value="${esc(DV.cp.q || "")}" aria-label="Search agent actions"></label>
@@ -2889,6 +3161,7 @@ function claudePage(){
     </div>
     ${pinned}
     <div class="ap-timeline">${body}</div>
+    ${lessonsModalHTML()}
     ${DV.agentModal ? agentConnectModal() : ""}</div>`;
 }
 /* Item B: the row's main icon is the ACTION (built, backtest, paper, live...), tinted by its
@@ -2896,7 +3169,8 @@ function claudePage(){
    in the node's corner, not the main mark. Titles are clean: a verb plus the strategy and a market
    chip, never the same "backtest ETHUSDT strategy" twice in title and subtitle. */
 const CP_WORD = {build: "Built", backtest: "Backtest", paper: "Paper", live: "Live",
-  "trade settings": "Mode", limits: "Limits", kill: "Kill switch", news: "News check", lesson: "Lesson", other: "Change"};
+  "trade settings": "Mode", limits: "Limits", kill: "Kill switch", news: "News check", lesson: "Lesson",
+  other: "Change"};
 // what a deployment did: stopping and removing are not "Live" and "Paper", they are the end of them
 const cpEnd = e => { const k = e.event === "deployment" ? (e.event_kind || e.kind) : ""; return k === "stopped" || k === "discarded" ? k : ""; };
 const cpWord = (e, t) => ({stopped: "Stopped", discarded: "Removed"})[cpEnd(e)] || CP_WORD[t] || t;
@@ -2927,7 +3201,7 @@ function cpTone(e, t){
 // the action node, tinted by outcome, with the agent's real brand mark as a small corner badge on a
 // neutral circular backing (item 8), so the ACTION reads first and the agent second
 function cpNode(e, t){
-  const br = agentBrand(e.source);
+  const br = agentBrand(actorOf(e));
   return `<span class="ap-ic cp-ic tone-${cpTone(e, t)}" title="${esc(cpWord(e, t))}\n${esc(br.name)}">${CP_GLYPH[cpEnd(e) || t] || EV_GLYPH.claude}<span class="cp-agent" title="${esc(br.name)}"${br.color ? ` style="color:${br.color}"` : ""}>${br.logo}</span></span>`;
 }
 // a mode change reads like a backtest: verb + strategy + market chip + one mode badge, e.g.
@@ -2966,7 +3240,7 @@ function cpMeta(e){
   if (e.data_source) parts.push(esc(e.data_source));
   if (isNum(e.bars)) parts.push(`${+e.bars} bars`);
   if (isNum(e.fee_bps) || isNum(e.slippage_bps)) parts.push(`${+e.fee_bps || 0}+${+e.slippage_bps || 0} bps`);
-  return parts.length ? `<div class="cp-meta">${parts.join(" · ")}</div>` : "";
+  return parts.length ? `<div class="cp-meta">${parts.join(PART_SEP)}</div>` : "";
 }
 function claudeRowHTML(x){
   const e = x.e, t = x.type;
@@ -2990,7 +3264,7 @@ function claudeDetail(key){
   const e = (tr().journal || []).filter(isClaudeAction).find(x => claudeKey(x) === key);
   if (!e) return `<div class="ap-wrap pagepad"><div class="ap-top">${back}<h1>Agent action</h1></div>
     <div class="d3-emptyfeed" style="padding:30px 20px">This action is no longer in the journal.</div></div>`;
-  const t = claudeType(e), br = agentBrand(e.source);
+  const t = claudeType(e), br = agentBrand(actorOf(e));
   // one details grid: parameters, results, then agent / model / time. Only fields present are shown.
   const grid = [];
   if (e.timeframe) grid.push(["Timeframe", e.timeframe]);
@@ -3013,7 +3287,7 @@ function claudeDetail(key){
   const strat = e.strategy ? ` <a class="snm" href="${stratHref(e.strategy, e.symbol)}" title="Open the ${esc(e.strategy)} strategy page">${esc(e.strategy)}</a>` : "";
   const mkt = e.symbol ? ` <span class="cp-mkt">${esc(shortSym(e.symbol))}</span>` : "";
   const title = `${cpNode(e, t)}<div class="cd-ttx"><div class="cd-title"><b class="cp-verb">${esc(cpWord(e, t))}</b>${strat}${mkt}${cpBadges(e)}</div>
-    <div class="cd-when">${esc(br.name)}${e.model ? ` · ${esc(e.model)}` : ""} · ${esc(fmtDT((e.at || 0) * 1000))}</div></div>`;
+    <div class="cd-when">${esc(br.name)}${e.model ? PART_SEP + esc(e.model) : ""}${PART_SEP}${esc(fmtDT((e.at || 0) * 1000))}</div></div>`;
   const known = (D.stages || []).find(s => s.strategy === e.strategy);
   let link = "";
   if (e.strategy && !known) link = `<p class="cd-gone">The ${esc(e.strategy)} strategy no longer exists.</p>`;
@@ -3029,21 +3303,168 @@ function claudeDetail(key){
     </div></div>`;
 }
 export function paintClaude(){
-  const putFormBack = lessonsKeepForm();   // a lesson being typed survives the repaint
+  const putFormBack = lessonsKeepForm();     // a lesson being typed survives the repaint
+  const putModalBack = lessonsKeepModal();   // the open Lessons window is kept as the same node (no flicker)
   const el = document.getElementById("v-agents");
   if (el) el.innerHTML = DV.cpSel ? claudeDetail(DV.cpSel) : claudePage();
+  putModalBack();
   putFormBack();
   lessonsEnsure();   // loads the list, and again now and then so an agent's new lesson shows
 }
 /* The live detail page for one strategy: its open positions, where it trades (venue, mode, what
    is at stake), its risk against the account room, the journey, and its recent fills, closes,
    refusals and skips. Built entirely from the live state, real data only. */
-export function liveDetail(strategy){
+/* ── Live vs backtest ──────────────────────────────────────────────────────
+   Did live take the trades the backtest took, at what price, with what result? Report-only.
+   The numbers are all worked out server side (dashboard/live_check.py); this only renders
+   them, in the live detail page's own cards, tables and tones. Everything from the data is
+   escaped. Good at 390px: the comparison table stacks with data-labels like pm-table. */
+const lcBps = v => !isNum(v) ? "n/a" : `${v > 0 ? "+" : ""}${v} bps`;
+const lcR = v => !isNum(v) ? "n/a" : `${v > 0 ? "+" : ""}${v.toFixed(2)}R`;   // two decimals, 0 -> 0.00R
+const lcDate = ts => !isNum(ts) ? "" : new Date(ts).toLocaleDateString(undefined, {month: "short", day: "numeric"});
+const lcWhen = ts => !isNum(ts) ? "" : new Date(ts).toLocaleString(undefined, {weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"});
+
+const LC_EXIT = {stop: "Stop", signal: "Signal", target: "Target", time_limit: "Time", trailing: "Trailing", end: "Still open"};
+function lcExitFam(t){
+  t = String(t || "").toLowerCase();
+  if (t === "trailing_stop" || t.includes("trailing")) return "trailing";
+  if (t.includes("stop")) return "stop";
+  if (t.includes("target") || t.includes("take_profit") || t.includes("take profit")) return "target";
+  if (t.includes("time")) return "time_limit";
+  if (t === "end") return "end";
+  if (t === "app" || t.includes("signal")) return "signal";
+  return t;
+}
+const lcExitName = t => LC_EXIT[lcExitFam(t)] || String(t || "");
+// An R value that rounds to 0.00 is neutral, never a tone.
+const lcTone = v => (!isNum(v) || Math.abs(v) < 0.005) ? "" : toneOf(v);
+
+/** A short structured hover: a label on the left, a value on the right, numbers over prose. */
+function lcHover(rows){
+  return rows.filter(r => r).map(([k, v]) => `${esc(k)}: ${esc(String(v))}`).join(", ");
+}
+
+function liveCheckPair(p){
+  if (p.error) return `<div class="lc-pair"><div class="lc-head"><b>${esc(shortSym(p.symbol || ""))}</b>${p.connection ? `<span class="mut">${esc(venueTabName(p.connection))}</span>` : ""}</div>
+    <div class="ld-empty">${esc(p.error)}</div></div>`;
+  const c = p.counts || {}, slip = p.slippage || {}, rg = p.r_gap || {}, ed = p.entry_diff || {};
+  const cov = p.coverage || {}, nm = p.not_misses || {};
+  const crossVenue = p.prices_from_venue === false;
+  const closedMatched = (c.matched || 0) - (c.matched_open || 0);
+  const total = closedMatched + (c.misses || 0) + (c.near || 0);
+  const trades = n => `${n} ${n === 1 ? "trade" : "trades"}`;
+  const stat = (label, val, tone, sub, hover) => `<div class="lc-stat"${hover ? ` title="${esc(hover)}"` : ""}><span>${esc(label)}</span><b class="${tone || ""}">${val}</b>${sub ? `<small class="lc-sub">${esc(sub)}</small>` : ""}</div>`;
+  // R gap: colour only with enough trades, an interval clear of zero, and a non-zero value.
+  const gapColour = rg.enough === true && rg.within_luck === false && Math.abs(rg.avg || 0) >= 0.005;
+  const gapTone = gapColour ? toneOf(rg.avg) : "";
+  const gapWithin = rg.within_luck === null ? "too few" : rg.within_luck ? "yes" : "no";
+  // One tile for entry cost (the measured slippage); the entry-vs-backtest difference is in its hover.
+  const slipTone = slip.differs === true ? (slip.above_assumed ? "down" : "up") : "";
+  const slipSub = isNum(slip.count)
+    ? `${trades(slip.count)}${isNum(slip.assumed_bps) ? `, assumed ${slip.assumed_bps}` : ""}`
+    : "";
+  const stats = `<div class="lc-stats">
+    ${stat("Taken live", `${closedMatched} / ${total}`, "", total ? "backtest trades" : "", lcHover([["matched", c.matched], ["missed", c.misses], ["extra live", c.live_only], ["late", c.near], ["still open", c.open]]))}
+    ${stat("R gap / trade", rg.count ? lcR(rg.avg) : "n/a", gapTone, rg.count ? trades(rg.count) : "", lcHover([["within luck", gapWithin], ["interval", rg.ci ? `${rg.ci[0]} to ${rg.ci[1]}R` : "n/a"], ["live avg", isNum(rg.live_r) ? rg.live_r.toFixed(2) + "R" : "n/a"], ["backtest avg", isNum(rg.backtest_r) ? rg.backtest_r.toFixed(2) + "R" : "n/a"], ["live money", isNum(rg.live_money_usd) ? fmtUsdS(rg.live_money_usd) : "n/a"]]))}
+    ${stat("Entry cost", isNum(slip.mean_bps) ? lcBps(slip.mean_bps) : "n/a", slipTone, slipSub, lcHover([["median", lcBps(slip.median_bps)], ["range", `${lcBps(slip.lo_bps)} to ${lcBps(slip.hi_bps)}`], ["assumed", isNum(slip.assumed_bps) ? slip.assumed_bps + " bps" : "n/a"], ["differs", slip.differs === true ? "yes" : slip.differs === false ? "no" : "too few"], ["entry vs backtest", `${lcBps(ed.avg_bps)}${crossVenue ? " (cross-venue, not judged)" : ""}`]]))}
+  </div>`;
+  const rCol = "R is profit or loss in units of the trade's risk, its stop distance.";
+  const rows = (p.matched || []).slice().sort((a, b) => (b.signal_bar_ts || 0) - (a.signal_bar_ts || 0)).map(m => {
+    const lv = m.live || {}, bt = m.backtest || {};
+    const le = lcExitName(m.live_exit), be = lcExitName(m.backtest_exit);
+    const exitCell = m.backtest_open
+      ? `${esc(le)}${PART_SEP}<span class="mut">backtest: still holds</span>`
+      : (m.exit_match === false ? `${esc(le)}${PART_SEP}<span class="lc-diff">backtest: ${esc(be)}</span>` : esc(le));
+    const note = m.exit_note ? ` <span class="lc-diff" title="${esc(m.exit_note)}">*</span>` : "";
+    return `<tr>
+      <td data-label="Date" title="${esc(lcWhen(m.signal_bar_ts))}">${esc(lcDate(m.signal_bar_ts))}</td>
+      <td data-label="Side"><span class="pp-side ${m.side === "short" ? "s" : "l"}">${esc(m.side || "")}</span></td>
+      <td class="num" data-label="Entry" title="${esc(lcHover([["live", isNum(lv.entry) ? fmtP(lv.entry) : "n/a"], ["backtest", isNum(bt.entry) ? fmtP(bt.entry) : "n/a"], crossVenue ? ["cross-venue, not judged", ""] : ["+ = worse for you", ""]]))}">${lcBps(m.entry_diff_bps)}${crossVenue ? "*" : ""}</td>
+      <td class="num ${toneOf(lv.r)}" data-label="Live">${lcR(lv.r)}</td>
+      <td class="num ${m.backtest_open ? "" : toneOf(bt.r)}" data-label="Backtest">${m.backtest_open ? "holds" : lcR(bt.r)}</td>
+      <td class="num ${m.backtest_open ? "" : lcTone(m.r_gap)}" data-label="Gap">${m.backtest_open ? "n/a" : lcR(m.r_gap)}</td>
+      <td class="mut lc-exit" data-label="Exit" title="${esc(lcHover([["live", m.live_exit || "n/a"], ["backtest", m.backtest_open ? "still holds" : (m.backtest_exit || "n/a")], m.exit_note ? [m.exit_note, ""] : null]))}">${exitCell}${note}</td>
+    </tr>`;
+  }).join("");
+  const table = rows
+    ? `<div class="ld-scroll"><table class="pm-table lc-table"><thead><tr>
+        <th>Date</th><th>Side</th><th class="num" title="Fill price against the backtest, in basis points. Positive is worse for you.">Entry diff</th><th class="num" title="${esc(rCol)}">Live</th><th class="num" title="${esc(rCol)}">Backtest</th><th class="num" title="Live R minus backtest R. ${esc(rCol)}">Gap</th><th>Exit</th></tr></thead>
+      <tbody>${rows}</tbody></table></div>`
+    : `<div class="ld-empty">No matched trades yet.</div>`;
+  // One tidy list: missed, extra and late trades, each a date, a side and a short reason.
+  const evt = (ts, side, text, cls) => `<div class="lc-ev"><span class="lc-evd" title="${esc(lcWhen(ts))}">${esc(lcDate(ts))}</span><span class="pp-side ${side === "short" ? "s" : "l"}">${esc(side || "")}</span><span class="${cls || "mut"}">${esc(text)}</span></div>`;
+  const events = [];
+  (p.misses || []).forEach(m => events.push([m.signal_bar_ts, evt(m.signal_bar_ts, m.side, `missed: ${m.reason || "no record of why"}`, "lc-evmiss")]));
+  (p.live_only || []).forEach(m => events.push([m.signal_bar_ts, evt(m.signal_bar_ts, m.side, "extra, the backtest did not take it")]));
+  (p.near_late || []).forEach(m => events.push([m.signal_bar_ts, evt(m.signal_bar_ts, m.side, `entered ${m.gap_bars} candle${m.gap_bars === 1 ? "" : "s"} later than the backtest`)]));
+  const evList = events.sort((a, b) => (b[0] || 0) - (a[0] || 0)).slice(0, 10).map(e => e[1]).join("");
+  const openList = (p.open_positions || []).map(o => evt(o.signal_bar_ts, o.side, o.says)).join("");
+  const notes = [];
+  const bl = (nm.before_live || []).length, wo = (nm.while_off || []).length, bp = (nm.before_prices || []).length;
+  if (bl) notes.push(`${bl} before this went live`);
+  if (wo) notes.push(`${wo} while trading was off`);
+  if (bp) notes.push(`${bp} before the prices on hand`);
+  if (c.unparsed) notes.push(`${c.unparsed} live with no signal id`);
+  const suggest = isNum(p.suggest_slippage_bps)
+    ? `<div class="lc-suggest">Measured slippage is above the backtest's, beyond noise. To re-run the backtest at the measured rate, pass <code>--slippage-bps ${esc(String(p.suggest_slippage_bps))}</code>. Suggestion only.</div>`
+    : "";
+  const covNote = cov.complete === false && cov.says ? `<div class="lc-note mut">${esc(cov.says)}.</div>` : "";
+  const winNote = p.window_note ? `<div class="lc-note mut">${esc(p.window_note)}.</div>` : "";
+  const crossNote = crossVenue ? `<div class="lc-note mut">* Replay prices are not the venue's own, so the entry gap is a cross-venue difference and is not judged.</div>` : "";
+  return `<div class="lc-pair">
+    <div class="lc-head"><b>${esc(shortSym(p.symbol || ""))}</b>${p.connection ? `<span class="mut">${esc(venueTabName(p.connection))}</span>` : ""}</div>
+    ${p.data_source ? `<div class="lc-src mut">prices: ${esc(p.data_source)}</div>` : ""}
+    <div class="lc-says">${esc(p.says || "")}</div>
+    ${stats}
+    ${table}
+    ${openList ? `<div class="lc-evs">${openList}</div>` : ""}
+    ${evList ? `<div class="lc-evs">${evList}</div>` : ""}
+    ${notes.length ? `<div class="lc-notes">${notes.map(n => `<span class="lc-chip">${esc(n)}</span>`).join("")}</div>` : ""}
+    ${winNote}${suggest}${covNote}${crossNote}
+  </div>`;
+}
+
+// The totals over every pair, shown above the pairs only when there is more than one.
+function liveCheckOverall(o){
+  if (!o || !isNum(o.total)) return "";
+  const gapColour = o.enough === true && o.within_luck === false && Math.abs(o.mean_gap || 0) >= 0.005;
+  const stat = (label, val, tone) => `<div class="lc-stat"><span>${esc(label)}</span><b class="${tone || ""}">${val}</b></div>`;
+  return `<div class="lc-overall">
+    <div class="lc-says lc-osays">${esc(o.says || "")}</div>
+    <div class="lc-stats">
+      ${stat("Taken live", `${o.taken} / ${o.total}`, "")}
+      ${stat("Live avg R", isNum(o.mean_live_r) ? lcR(o.mean_live_r) : "n/a", "")}
+      ${stat("Backtest avg R", isNum(o.mean_backtest_r) ? lcR(o.mean_backtest_r) : "n/a", "")}
+      ${stat("Gap / trade", isNum(o.mean_gap) ? lcR(o.mean_gap) : "n/a", gapColour ? toneOf(o.mean_gap) : "")}
+    </div></div>`;
+}
+
+function liveCheckSection(det){
+  let body;
+  if (det && det.liveCheckBusy && !det.liveCheck){
+    body = `<div class="ld-empty" role="status">Replaying the backtest over the live dates…</div>`;
+  } else if (det && det.liveCheckErr){
+    body = `<div class="ld-empty">Could not run the comparison: ${esc(det.liveCheckErr)}. Nothing has been changed.</div>`;
+  } else {
+    const lc = (det && det.liveCheck) || {};
+    const pairs = lc.pairs || [];
+    const overall = pairs.length > 1 ? liveCheckOverall(lc.overall) : "";
+    body = pairs.length
+      ? overall + pairs.map(liveCheckPair).join("")
+      : `<div class="ld-empty">No live trades yet to compare with the backtest. Once this strategy has traded on a connection, the trade-by-trade comparison shows here.</div>`;
+  }
+  return `<div class="ld-card lc-card"><div class="ld-ct">Live vs backtest</div>
+    <div class="ld-hint">Did live match the backtest?</div>
+    ${body}</div>`;
+}
+
+export function liveDetail(strategy, det, streakRowHTML){
   const hl = DV.hilite; DV.hilite = "";   // one-shot: a notification can ask to flag one market's row
   const pos = openPositions();
   const mine = pos.filter(p => p.strategy === strategy).slice().sort((a, b) => (a.distPct ?? 1e9) - (b.distPct ?? 1e9));
   const s = (D.stages || []).find(x => x.strategy === strategy) || {strategy};
   const st = stageState(s, pos), h = accountHealth(pos), room = h.roomToFloor;
+  const offRule = !liveStrategies().includes(strategy) && firedStrategies().includes(strategy);   // its own rule switched it off
   const atRisk = mine.reduce((a, p) => a + (p.riskUsd || 0), 0);
   const openPnl = mine.length ? mine.reduce((a, p) => a + (p.openPnl || 0), 0) : null;
   const items = activityItems(pos, true).filter(x => x.strategy === strategy && isNum(x.ts)).sort((a, b) => b.ts - a.ts);
@@ -3059,12 +3480,12 @@ export function liveDetail(strategy){
         <td class="pm-stopc" data-label="To stop"><div class="pp-bar ${near ? "down" : mid ? "warn" : "ok"}"><i style="width:${prox.toFixed(0)}%"></i></div><span class="pm-dist">${isNum(p.distPct) ? p.distPct.toFixed(1) + "%" : "n/a"}</span></td>
         <td class="num" data-label="Risk">${isNum(p.riskUsd) ? fmtUsd(p.riskUsd) : "n/a"}</td><td class="num ${toneOf(p.openPnl)}" data-label="P&L">${isNum(p.openPnl) ? fmtUsdS(p.openPnl) : "n/a"}</td><td class="num mut" data-label="Age">${p.openedAt ? ago(p.openedAt) : "n/a"}</td></tr>`;
     }).join("")}</tbody></table></div>`
-    : `<div class="ld-empty">No open position right now. Watching for a signal.</div>`;
+    : `<div class="ld-empty">${offRule ? "No open position. Switched off, so no new entries." : "No open position right now. Watching for a signal."}</div>`;
   const evItem = x => `<div class="ld-ev"><span class="ap-ic ${x.type}" title="${esc(EV_WORD[x.type] || x.type)}">${EV_GLYPH[x.type] || ""}</span>
-    <div class="ld-evtx"><div class="ld-evl">${evLine(x)}</div><div class="ld-evm">${esc(shortSym(x.symbol || ""))}${x.venue ? " · " + esc(venueTabName(x.venue)) : ""}</div></div><div class="ap-right">${evPnl(x)}<span class="ld-evtm">${esc(ago(x.ts))}</span></div></div>`;
+    <div class="ld-evtx"><div class="ld-evl">${evLine(x)}</div><div class="ld-evm">${esc(shortSym(x.symbol || ""))}${x.venue ? PART_SEP + esc(venueTabName(x.venue)) : ""}</div></div><div class="ap-right">${evPnl(x)}<span class="ld-evtm">${esc(ago(x.ts))}</span></div></div>`;
   return `<div class="det ld">
     <button class="crumb" data-detback="0">‹ Desk</button>
-    <div class="ld-head"><h1><a class="stratlink" href="${stratHref(strategy)}" title="Open the ${esc(strategy)} strategy page">${esc(strategy)}<span class="mxgo" aria-hidden="true">→</span></a></h1><span class="dtag good">Live</span></div>
+    <div class="ld-head"><h1><a class="stratlink" href="${stratHref(strategy)}" title="Open the ${esc(strategy)} strategy page">${esc(strategy)}<span class="mxgo" aria-hidden="true">→</span></a></h1>${offRule ? '<span class="dtag bad">Switched off by your rule</span>' : '<span class="dtag good">Live</span>'}</div>
     <div class="ld-conn">${liveConnLine(strategy, mine) || '<span class="mut">No connection switched on.</span>'}</div>
     <div class="ld-grid">
       <div class="ld-card"><div class="ld-ct">Open positions<span class="pp-ct">${mine.length}</span></div>${posTable}</div>
@@ -3074,13 +3495,15 @@ export function liveDetail(strategy){
           <div class="ld-stat"><span>Open P&amp;L</span><b class="${toneOf(openPnl)}">${isNum(openPnl) ? fmtUsdS(openPnl) : "n/a"}</b></div>
           ${room != null ? `<div class="ld-stat"><span>Account room</span><b class="${room <= 0 ? "down" : ""}">${fmtUsd(room)}</b></div>` : ""}</div>
         <div class="ld-card"><div class="ld-ct">Trading mode</div><div class="ld-hint">Set how this strategy places orders on each venue here: Off, Ask or Auto. Auto asks you to confirm.</div>${modeControlsFor(strategy, "") || '<div class="ld-empty">Not switched on anywhere.</div>'}</div>
-        <div class="ld-card"><div class="ld-ct">Journey</div><div class="ld-journey">${journeyTrack(st.steps, st.next)}${gnext(st.next)}</div></div>
+        <div class="ld-card"><div class="ld-ct">Journey</div><div class="ld-journey">${journeyTrack(st.steps, st.next)}${gnext(offRule ? "next: you decide if it goes back on" : st.next)}</div></div>
+        ${streakRowHTML ? `<div class="ld-card"><div class="ck">${streakRowHTML}</div></div>` : ""}
       </div>
     </div>
     <div class="ld-grid two">
       <div class="ld-card"><div class="ld-ct">Recent fills and closes</div><div class="ld-evs">${fills.length ? fills.map(evItem).join("") : '<div class="ld-empty">Nothing yet.</div>'}</div></div>
       <div class="ld-card"><div class="ld-ct">Refusals and skips</div><div class="ld-evs">${issues.length ? issues.map(evItem).join("") : '<div class="ld-empty">None.</div>'}</div></div>
     </div>
+    ${liveCheckSection(det)}
   </div>`;
 }
 /** Only journal entries whose source is Claude. A stop-loss close at the exchange has no
@@ -3110,6 +3533,9 @@ function limitBreachAlerts(pos){
   const limits = tr().limits || {};
   const all = openPositions();   // caps are global, so count every open position, not the scoped set
   const rows = [];
+  // the loss floor was reached on a connection and nothing new is placed there until the user acts
+  Object.entries(tr().floor_latched || {}).forEach(([name, f]) => rows.push(
+    `<b>${esc(name)} reached its loss floor</b>${f && isNum(f.loss) ? `, down ${fmtUsd(f.loss)}` : ""}. Your agent closed what it opened there and places nothing new until you raise the floor or re-measure the account on Connections.`));
   const maxPos = num(limits.max_open_positions);
   if (maxPos != null && all.length > maxPos){
     const over = all.length - maxPos;
@@ -3172,7 +3598,7 @@ function limitsCard(pos){
       `<div class="d3-limrow"><span class="lab">${esc(l)}</span><span class="val">${esc(val)}</span></div>`).join("")}</div></div>`;
   }
   const stats = cs.map(c => venueStats(c, pos));
-  const hasVenue = stats.some(v => v.room != null || v.floor != null);
+  const hasVenue = stats.some(v => roomText(v) != null || v.floor != null);
   if (!globalRows.length && !hasVenue) return "";
   const endedV = acctViewed();
   const head = `<div class="d3-acth"><h2>Limits</h2><span class="d3-limsub"${endedV ? ` title="Risk per trade, open positions, position cap and daily loss are the limits in force now. Room left and loss floor are ${esc(endedV.label)}'s own, as it ended."` : ""}>${endedV ? "in force now" : "your hard stops"}</span></div>`;
@@ -3180,7 +3606,7 @@ function limitsCard(pos){
   // a single venue in scope: a plain list of that venue's floor/room, then the global caps
   if (cs.length === 1){
     const v = stats[0], rows = [];
-    if (v.room != null) rows.push(["Room left", fmtUsd(v.room), "venue"]);
+    if (roomText(v) != null) rows.push(["Room left", roomText(v), "venue"]);
     if (v.floor != null) rows.push(["Loss floor", floorUsd(v.floor), "venue"]);
     if (v.venueRoom != null) rows.push([`${v.brand} loss room`, fmtUsd(v.venueRoom), "venue"]);
     globalRows.forEach(([l, val]) => rows.push([l, val, "global"]));
@@ -3191,7 +3617,7 @@ function limitsCard(pos){
   // stacked below under a sub-heading. The global caps are not a column, so the table is only Limit +
   // the venue columns and fits the card at every width -- no clipping, no horizontal scroll.
   const venueRows = [
-    ["Room left", stats.map(v => v.room != null ? fmtUsd(v.room) : "")],
+    ["Room left", stats.map(v => roomText(v) || "")],
     ["Loss floor", stats.map(v => v.floor != null ? floorUsd(v.floor) : "")],
     ["Loss room", stats.map(v => v.venueRoom != null ? fmtUsd(v.venueRoom) : "")],
   ].filter(r => r[1].some(x => x !== ""));
@@ -3222,6 +3648,9 @@ export function renderDeskV3(){
   if (!conns().length && DV.heroMode === "real") DV.heroMode = "paper";
   const pos = scopedPositions();
   gvNorm();
+  // load the paper strategy lab's group list (for the Paper tile's test count) and its page; the
+  // group's own process keeps the file fresh, this only reads it. A separate endpoint, never /api/state.
+  if (typeof ensureLab === "function") ensureLab();
   // count every strategy that exists, and how many have code, the same source as `opentradingagents
   // list` (D.stages is spec.discover()). The old count filtered to runs>0 || stage!=describe, which
   // silently dropped un-backtested strategies, so it read 72 while the list had 97.
@@ -3247,7 +3676,7 @@ export function renderDeskV3(){
     <section class="d3-sub d3-ov"${overview ? "" : " hidden"} aria-label="Overview">
       ${acctWith("current", () => limitBreachAlerts(scopedPositions()))}
       <div class="d3-toprow">${heroHTML(pos)}${positionsPanel(pos)}</div>
-      <div class="d3-body ov"><div class="d3-right wide">${activityCard(pos)}${claudeCard()}<div class="ov-limcol">${limitsCard(pos)}${overviewGoalCard()}</div></div></div>
+      <div class="d3-body ov"><div class="d3-right wide">${activityCard(pos)}${claudeCard()}<div class="ov-limcol">${limitsCard(pos)}</div></div></div>
     </section>
     <section class="d3-sub d3-pl"${overview ? " hidden" : ""} aria-label="Desk">
       <div class="d3-body pl">
