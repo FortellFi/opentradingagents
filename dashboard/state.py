@@ -411,34 +411,97 @@ def rules_are_default() -> bool:
     return all(r.get(k) == v for k, v in DEFAULT_CONFIG["rules"].items())
 
 
+#: The three kinds of goal. They shape the rest of onboarding, not just the words: a person
+#: who only wants to watch (``learn``) or to test an idea (``test``) is asked nothing about a
+#: venue, risk per trade or the loss floor yet -- those come when they decide to trade. A
+#: person who wants to trade an account (``trade``) is asked everything.
+GOAL_KINDS = ("learn", "test", "trade")
+
+#: Beyond the goal itself, which onboarding questions each goal kind needs answered before the
+#: user is set up. The money and venue questions (venues, risk per trade, the floor) belong to
+#: ``trade`` only: a beginner who just wants to see how it works must not be handed a question
+#: about money they have not decided to risk. The floor is never defaulted and never decided by
+#: an agent, wherever it is asked (see ``answer`` and ``_answer_limit``).
+_GOAL_NEEDS = {
+    "learn": ("experience", "trader_type", "rules"),
+    "test": ("experience", "trader_type", "rules"),
+    "trade": ("experience", "trader_type", "venues", "rules",
+              "risk_per_trade_usd", "max_total_loss_usd"),
+}
+
+#: A goal in the user's own words is plain text, treated as DATA everywhere (escaped on the
+#: page, never fed to an agent as an instruction). Capped so a pasted essay cannot bloat the
+#: profile or a journal line.
+GOAL_MAX_LEN = 280
+
+
+def valid_goal_kind(v: Any) -> Optional[str]:
+    """The cleaned goal kind, or ``None`` when it is not one of the three."""
+    return v if v in GOAL_KINDS else None
+
+
+def clean_goal_text(v: Any) -> str:
+    """A goal in the user's words, trimmed and capped. Never raises: empty is allowed (the
+    kind is the part that is required). Control characters are stripped so a goal cannot carry
+    a newline into a one-line journal entry; it is still only ever data, never an instruction."""
+    s = "" if v is None else str(v)
+    s = "".join(ch for ch in s if ch >= " " or ch == " ").strip()
+    return s[:GOAL_MAX_LEN].strip()
+
+
 #: The onboarding interview, defined once and read by both the chat and the dashboard.
 #:
-#: The user answers these in whichever place they happen to be, and sees the same six
-#: questions in the other. That is the whole point of defining them here rather than in the
-#: page: two copies would drift, and a user asked the same thing twice in different words
-#: learns that nothing is listening.
+#: The user answers these in whichever place they happen to be, and sees the same questions in
+#: the other. That is the whole point of defining them here rather than in the page: two copies
+#: would drift, and a user asked the same thing twice in different words learns that nothing is
+#: listening.
+#:
+#: It starts with the GOAL: most people do not arrive with a trading idea, they arrive with a
+#: purpose ("grow a small account", "just show me how it works"). The goal is where the one
+#: path -- Setup, Describe, Backtest, Paper, Live -- begins and what it is measured against.
+#: The goal's ``kind`` then decides which of the questions below are needed now (see
+#: ``_GOAL_NEEDS``), so a beginner is never faced with a question they cannot answer.
 #:
 #: ``writes`` says where an answer lands -- the profile, which only shapes how Claude talks,
 #: or the config, which decides what the software will actually do with money. Three of them
 #: are money, and they are asked plainly because a number nobody chose is not a decision.
 ONBOARDING = (
-    {"key": "experience", "step": 1, "from_chat": True, "kind": "one",
+    {"key": "goal", "step": 1, "from_chat": True, "kind": "goal",
+     "writes": "profile:goal",
+     "ask": "What do you want to do here?",
+     "why": "This is where everything starts. Say it in your own words, then pick the closest "
+            "fit. You can change it any time, and your agent reads it before it builds anything.",
+     "kinds": (("learn", "See how it works",
+                "No money yet. Watch your agent build a strategy, test it and run it on paper."),
+               ("test", "Test an idea",
+                "You have a trading idea and want an honest answer on whether it holds up."),
+               ("trade", "Trade an account",
+                "Trade an account and try to grow it. You connect the account yourself, later.")),
+     # Each example is a short chip (2 to 4 words), the full sentence it drops into the box, and
+     # the kind it stands for, so a tap fills the words and picks the kind in one move. OTA's own
+     # examples name no single exchange; a venue's own example arrives through its catalog goals.
+     "examples": (("Grow an account", "Grow a small account slowly and carefully.", "trade"),
+                  ("Test an idea", "Test whether my moving-average crossover idea actually works.", "test"),
+                  ("Just show me", "Just show me how all of this works.", "learn"))},
+    {"key": "experience", "step": 2, "from_chat": True, "kind": "one",
      "writes": "profile:experience",
      "ask": "How much trading have you done?",
      "why": "This sets how much your agent explains along the way. You can change it any time.",
      "options": (("none", "Never traded", "I want to learn by doing, with guard rails."),
                  ("some", "Some experience", "I have placed trades and know the basics."),
                  ("pro", "Experienced", "I know what a stop and a drawdown are. Skip the primers."))},
-    {"key": "trader_type", "step": 2, "from_chat": True, "kind": "one",
+    {"key": "trader_type", "step": 3, "from_chat": True, "kind": "one",
      "writes": "profile:trader_type",
      "ask": "What kind of trader are you, or want to be?",
-     "why": "Your agent uses this to pick timeframes and suggest sensible ideas.",
+     "why": "Your agent uses this to pick timeframes and suggest sensible ideas. Not sure? Let "
+            "your agent decide from your goal. That is a real choice, and it is recorded.",
      "options": (("scalp", "Scalper", "Many quick trades, minutes at a time."),
                  ("day", "Day trader", "In and out within the session."),
                  ("swing", "Swing trader", "Holding for days to weeks."),
                  ("position", "Position trader", "Weeks to months, fewer decisions."),
-                 ("algo", "Algo-curious", "I have ideas and want them tested properly."))},
-    {"key": "venues", "step": 3, "from_chat": False, "kind": "many",
+                 ("algo", "Algo-curious", "I have ideas and want them tested properly."),
+                 ("agent", "Let your agent decide", "Pick the style from my goal. I will trust it."))},
+    {"key": "venues", "step": 4, "from_chat": False, "kind": "many",
      "writes": "profile:venues",
      "ask": "Where would you like to trade?",
      "why": "Nothing is connected yet - you do that yourself on the Connections page, with "
@@ -446,16 +509,16 @@ ONBOARDING = (
      "options": (("binance", "Binance", "Crypto spot and futures"),
                  ("fortell", "Fortell Finance", "Futures, prop evaluations, US stocks"),
                  ("later", "Decide later", "Paper trading works without a broker"))},
-    {"key": "rules", "step": 4, "from_chat": False, "kind": "rules",
+    {"key": "rules", "step": 5, "from_chat": False, "kind": "rules",
      "writes": "config:rules",
      "ask": "How strict should your agent be before an idea moves to pretend money?",
      "why": "An idea must clear all four of these in its test. You can change them later on "
             "the Desk, and moving one re-decides every strategy."},
-    {"key": "risk_per_trade_usd", "step": 5, "from_chat": False, "kind": "money",
+    {"key": "risk_per_trade_usd", "step": 6, "from_chat": False, "kind": "money",
      "writes": "config:limits.max_risk_per_trade_usd",
      "ask": "How much are you willing to lose on a single trade?",
      "why": "Your agent will refuse to write strategies that risk more than this without asking."},
-    {"key": "max_total_loss_usd", "step": 6, "from_chat": False, "kind": "money",
+    {"key": "max_total_loss_usd", "step": 7, "from_chat": False, "kind": "money",
      "writes": "config:limits.max_total_loss_usd",
      "ask": "And if you lose this much in total, stop everything?",
      "why": "The floor. Trading cannot be switched on until you have chosen it: everything "
@@ -463,8 +526,9 @@ ONBOARDING = (
 )
 
 #: What the profile remembers about the person. Everything else an answer touches is config,
-#: because it decides what happens to money rather than how Claude talks.
-PROFILE_FIELDS = tuple(q["key"] for q in ONBOARDING if q["writes"].startswith("profile:")) + ("notes",)
+#: because it decides what happens to money rather than how Claude talks. ``goal_kind`` rides
+#: alongside the free-text ``goal`` (both written by the one ``goal`` question).
+PROFILE_FIELDS = tuple(q["key"] for q in ONBOARDING if q["writes"].startswith("profile:")) + ("goal_kind", "notes")
 
 _BY_KEY = {q["key"]: q for q in ONBOARDING}
 
@@ -479,7 +543,13 @@ def set_profile(**fields) -> Dict[str, Any]:
     if unknown:
         raise ValueError(f"unknown profile field(s): {', '.join(sorted(unknown))}. "
                          f"Known: {', '.join(PROFILE_FIELDS)}")
+    if "goal_kind" in fields and fields["goal_kind"] is not None and valid_goal_kind(fields["goal_kind"]) is None:
+        raise ValueError(f"goal_kind must be one of: {', '.join(GOAL_KINDS)}")
+    if "goal" in fields and fields["goal"] is not None:
+        fields = {**fields, "goal": clean_goal_text(fields["goal"])}
     p = read_json("profile.json", {})
+    # goal and goal_kind may be set back to empty on purpose (a cleared goal), so they are the
+    # two fields a None is allowed to leave alone but an empty value is allowed to write.
     p.update({k: v for k, v in fields.items() if v is not None})
     p.setdefault("onboarded_at", int(time.time()))
     write_json("profile.json", p)
@@ -506,7 +576,10 @@ def answer(key: str, value: Any, from_dashboard: bool = False) -> Dict[str, Any]
                          f"Known: {', '.join(_BY_KEY)}")
     value = _check(q, value)
     target, _, path = q["writes"].partition(":")
-    if target == "profile":
+    if key == "goal":
+        # The one goal question writes two profile fields at once: the free text and its kind.
+        set_profile(goal=value["text"], goal_kind=value["kind"])
+    elif target == "profile":
         set_profile(**{key: value})
     elif key == "rules":
         for k, v in value.items():
@@ -546,6 +619,18 @@ def _mark_answered(key: str) -> None:
 
 def _check(q: Dict, value: Any) -> Any:
     kind = q["kind"]
+    if kind == "goal":
+        # Accept the page/chat shape {"kind": ..., "text": ...}, or a plain kind string with no
+        # words yet. The kind is required (it shapes the rest of onboarding); the text is free
+        # and optional, treated as data, trimmed and capped.
+        if isinstance(value, str):
+            value = {"kind": value, "text": ""}
+        if not isinstance(value, dict):
+            raise ValueError("goal must be given as a kind, e.g. goal_kind=trade")
+        gk = valid_goal_kind(value.get("kind"))
+        if gk is None:
+            raise ValueError(f"goal_kind must be one of: {', '.join(GOAL_KINDS)}")
+        return {"kind": gk, "text": clean_goal_text(value.get("text"))}
     if kind == "one":
         allowed = [o[0] for o in q["options"]]
         if value not in allowed:
@@ -583,29 +668,49 @@ def _check(q: Dict, value: Any) -> Any:
     raise ValueError(f"unknown question kind {kind!r}")
 
 
+def applicable_keys(goal_kind: Optional[str]) -> List[str]:
+    """Which onboarding questions matter given the chosen goal kind. The goal is always first;
+    until a kind is chosen it is the only thing asked, because the kind is what decides the rest.
+    A ``trade`` goal needs every question; ``learn`` and ``test`` need no venue or money yet."""
+    gk = valid_goal_kind(goal_kind)
+    if gk is None:
+        return ["goal"]
+    return ["goal"] + list(_GOAL_NEEDS[gk])
+
+
 def onboarding() -> Dict[str, Any]:
-    """The six questions, what has been answered, and what is still missing.
+    """The interview, what has been answered, and what is still missing FOR THIS GOAL.
 
     A returning user must never be interviewed twice, so this says plainly which questions
-    still have no answer -- those are the only ones worth asking again."""
+    still have no answer -- those are the only ones worth asking again. The goal's kind decides
+    which questions apply: a ``learn`` or ``test`` user is not asked about a venue or money yet,
+    so those never read as "missing" for them (``missing`` holds only applicable, unanswered
+    questions). Every question still comes back, each flagged with ``applies``, so the Profile
+    page can show the rest as "asked when you trade" rather than nag about them."""
     cfg = load_config()
     prof = read_json("profile.json", {})
     answered = set(prof.get("answered", []))
+    goal_kind = valid_goal_kind(prof.get("goal_kind"))
+    applies_now = set(applicable_keys(goal_kind))
     questions, answers, missing = [], {}, []
     for q in ONBOARDING:
         target, _, path = q["writes"].partition(":")
-        if target == "profile":
+        if q["key"] == "goal":
+            got = {"text": prof.get("goal") or "", "kind": goal_kind}
+        elif target == "profile":
             got = prof.get(q["key"])
         elif q["key"] == "rules":
             got = cfg["rules"]
         else:
             got = _config_path(cfg, path)
         answers[q["key"]] = got
-        if q["key"] not in answered:
+        applies = q["key"] in applies_now
+        if applies and q["key"] not in answered:
             missing.append(q["key"])
-        questions.append({k: v for k, v in q.items()})
+        questions.append({**{k: v for k, v in q.items()}, "applies": applies})
     return {"onboarded": not missing, "questions": questions, "answers": answers,
-            "missing": missing, "steps": max(q["step"] for q in ONBOARDING)}
+            "missing": missing, "steps": max(q["step"] for q in ONBOARDING),
+            "goal": prof.get("goal") or "", "goal_kind": goal_kind}
 
 
 def _config_path(cfg: Dict, path: str) -> Any:
