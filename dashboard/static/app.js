@@ -10,6 +10,7 @@ import {L, libOpen, LIB_KINDS} from "./library.js";
 import {STRAT, stratOpen} from "./strategy.js";
 import {connect, loadState} from "./live.js";
 import {S, active, idOf, paint, render} from "./state.js";
+import {initMotion} from "./motion.js";
 import {T, askStopWatching} from "./trading.js";
 import {goToNewsHold} from "./newscheck.js";
 
@@ -175,6 +176,7 @@ export async function deactivate(strategy, symbol){
 
 
 /* ── boot ── */
+initMotion();
 readHash();
 paintAlerts();
 loadState();

@@ -245,6 +245,7 @@ function activityLine(e){
   if (e.event === "rejected") return `An order${sym} was turned down by the limits${fe(e.reason)}`;
   if (e.event === "failed") return `An order${sym} did not go through${fe(e.error)}`;
   if (e.event === "skipped") return `Skipped a signal${sym}${fe(e.reason)}`;
+  if (e.event === "liquidation_before_stop") return `The venue's liquidation${sym}${isNum(e.liquidation) ? ` (${esc(String(e.liquidation))})` : ""} comes before the stop; nothing was closed`;
   if (e.event === "stop_moved") return `Moved the stop${sym}${isNum(e.stop_to) ? ` to ${esc(String(e.stop_to))}` : ""} (trailing stop)`;
   return `${esc(String(e.event || "").replace(/_/g, " "))}${sym}`;
 }
@@ -259,6 +260,40 @@ function activityCard(it){
   return `<section class="dcard"><div class="dhead"><h2>Recent activity</h2>
       <span class="dnote">the last ${Math.min(acts.length, 5)} from the trade journal</span></div>
     <div class="dbody ca-body"><ul class="ca-list">${rows}</ul></div></section>`;
+}
+
+/* ── signal to order: how long this strategy's live trades took, and what the delay cost.
+   Live only; paper has no order, so nothing shows there. Read from /api/strategy's lead_time. ── */
+function fmtSecs(x){ return x == null ? null : (x < 60 ? `${x.toFixed(1)}s` : `${(x / 60).toFixed(1)} min`); }
+function leadTimeCard(it){
+  const lt = it.lead_time || {}, g = lt.overall;
+  if (!g || !g.trades) return "";   // nothing live yet: show nothing, never a card of zeros
+  const head = `<div class="dhead"><h2>Signal to order</h2>
+    <span class="dnote">live trades, candle close to fill</span></div>`;
+  if (g.too_few) return `<section class="dcard">${head}
+    <div class="dempty">Only ${g.trades} live trade${g.trades === 1 ? "" : "s"} so far, too few to judge
+      <span class="dnote">(need at least ${lt.min_trades || 5})</span>.</div></section>`;
+  const tot = g.total, yc = g.your_computer, wy = g.waiting_for_you, ex = g.the_exchange, pm = g.price_move_pct;
+  const moveTile = pm && pm.median != null
+    ? `<div class="statile"><span class="sv ${pm.median > 0 ? "down" : pm.median < 0 ? "up" : ""}">${Math.abs(pm.median).toFixed(2)}%</span>
+        <span class="sl">price ${pm.median > 0 ? "against you" : pm.median < 0 ? "for you" : "moved"}</span></div>` : "";
+  const tiles = [
+    statTile("typically", fmtSecs(tot.median)),
+    statTile("your computer", fmtSecs(yc.median)),
+    wy && wy.n ? statTile("waiting for you", fmtSecs(wy.median)) : "",
+    statTile("the exchange", fmtSecs(ex.median)),
+    moveTile,
+  ].filter(Boolean).join("");
+  const slow = tot.slowest != null ? ` Slowest ${fmtSecs(tot.slowest)}.` : "";
+  const moveSay = pm && pm.median != null
+    ? ` Price: ${pm.against} against you, ${pm.for_you} for you.` : "";
+  const asked = wy && wy.n ? ` You were asked on ${wy.n}.` : "";
+  return `<section class="dcard">${head}
+    <div class="ltiles" title="Your computer: candle, decision, sending
+Waiting for you: your approval, counted apart
+The exchange: its answer to the order">${tiles}</div>
+    <p class="dnote" style="padding:0 16px 12px">Over ${g.trades} live trade${g.trades === 1 ? "" : "s"}.${asked}${slow}${moveSay}</p>
+  </section>`;
 }
 
 /* ── for agents: the full strategy.md prose, the params, and signal.py's path ── */
@@ -307,6 +342,7 @@ export function strategyHTML(it){
     ${hero(it)}
     ${newsDetailCard((D.stages || []).find(s => s.strategy === it.name))}
     ${whereItRuns(it)}
+    ${leadTimeCard(it)}
     ${backtestCard(it)}
     ${howItTrades(it)}
     ${activityCard(it)}
