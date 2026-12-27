@@ -9,6 +9,7 @@ Symbols are opentradingagents symbols such as ``BTCUSDT``. Quantities are in the
 (BTC), never in exchange contracts; the adapter converts.
 """
 import importlib.util
+import math
 import time
 from typing import Any, Callable, Dict, List, Optional
 
@@ -104,6 +105,53 @@ class UnknownOrderError(AdapterError):
         self.order_id = order_id
 
 
+def _finite(v: Any) -> Optional[float]:
+    """``float(v)`` when it is a real finite number, else None. Never raises."""
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    return f if math.isfinite(f) else None
+
+
+def clean_orders(entries: Any) -> Optional[List[Dict]]:
+    """Normalise a venue's resting stop/take-profit orders for ``position()["orders"]``.
+
+    DISPLAY ONLY. The ``"orders"`` key feeds the dashboard, never the money logic (reconcile and
+    the loss floor read ``position()`` for ``side``/``qty``/``entry``/``stop``, not this). So this
+    must never raise and never touch any other field: an adapter builds a plain list of
+    ``{"kind","trigger","qty","order_id","status"}`` dicts from data its read already has, wraps the
+    build in ``try/except`` so a malformed blob simply leaves the key off, and passes the list here.
+
+    Returns a cleaned list, keeping every entry the venue listed:
+    - an entry that is not a dict makes the whole list unknown (``None``): it could be the stop, and
+      dropping it would let the page say that the venue holds none;
+    - a bad number (missing, NaN, infinite, not a number) becomes ``None`` on that field, the
+      entry is kept, so a stop is never silently dropped for one odd value;
+    - ``kind``/``order_id``/``status`` are coerced to ``str`` or left ``None``; an unknown status
+      word is passed through unchanged for the dashboard to label, never called active here.
+
+    Returns ``None`` when ``entries`` is not a list or holds a row that cannot be read, so the caller can leave ``"orders"`` off,
+    which the dashboard reads as "we do not know, use our own record"."""
+    if not isinstance(entries, list):
+        return None
+    out: List[Dict] = []
+    for e in entries:
+        if not isinstance(e, dict):
+            return None   # a row we cannot read could be the stop: say "we do not know", not "no stop"
+        kind = e.get("kind")
+        status = e.get("status")
+        oid = e.get("order_id")
+        out.append({
+            "kind": str(kind) if kind is not None else None,
+            "trigger": _finite(e.get("trigger")),
+            "qty": _finite(e.get("qty")),
+            "order_id": str(oid) if oid is not None else None,
+            "status": str(status) if status is not None else None,
+        })
+    return out
+
+
 class BaseAdapter:
     #: shown in the dashboard
     label = "adapter"
@@ -153,6 +201,21 @@ class BaseAdapter:
         {"base","quote","kind","tick","lot","min_notional","max_leverage","expires_at"}
         ``kind`` is one of markets.KINDS - it decides whether leverage and a margin mode
         even apply. See ``markets.from_dict``."""
+        return None
+
+    def liquidation_terms(self, symbol: str, side: str, entry: float, leverage: float,
+                          margin_mode: str) -> Optional[Dict]:
+        """What this venue can tell about where a NEW position would be liquidated, before it
+        is opened, so an entry whose stop would come after the liquidation is refused
+        (``dashboard/liquidation.py``). OPTIONAL: None (the default) means this adapter cannot
+        tell, and the entry is then checked on the formula alone, or not checked at all.
+
+        Return one of, from data the adapter already reads (never a guessed venue rule):
+          {"liquidation": price}               the venue's own figure for this entry
+          {"maintenance_margin_rate": 0.005}   a fraction of the position value, for this
+                                               market and this size; add a closing fee to it
+        with an optional "source" in plain words. A venue's figure must not be farther from
+        the entry than the real one: when in doubt, return None."""
         return None
 
     def loss_room(self) -> Optional[float]:
@@ -234,7 +297,21 @@ class BaseAdapter:
 
     # ---- positions
     def position(self, symbol: str) -> Optional[Dict]:
-        """Open position or None: {"side", "qty", "entry", "liquidation", "unrealized_pnl"}."""
+        """Open position or None: {"side", "qty", "entry", "liquidation", "unrealized_pnl"}.
+
+        An adapter may also add an optional ``"orders"`` list of the venue's resting stop/take-profit
+        orders for this position, BUT only when it can fill it from data the same read already fetched
+        (no extra venue call). Each entry is {"kind": "stop"|"take_profit", "trigger": float|None,
+        "qty": float|None, "order_id": str|None, "status": str|None}. Build it through
+        ``clean_orders`` and inside ``try/except`` so a malformed read never makes ``position()``
+        fail (it is display only; reconcile and the loss floor never read it).
+
+        The key is a claim about the venue, so its presence matters: SET ``"orders"`` (even to an
+        empty list) only when the read actually told us this venue's resting orders for the market,
+        empty included; the dashboard then shows "at the venue" and, with no stop in the list,
+        "No stop seen at the venue". LEAVE IT OFF when the read did not carry them (another agent
+        shares the market, the field was absent, anything raised); the dashboard then falls back to
+        our own recorded stop/target, labelled as our record, not as read from the venue."""
         raise NotImplementedError
 
     def protection_active(self, symbol: str) -> Optional[bool]:

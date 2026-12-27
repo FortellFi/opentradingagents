@@ -4,10 +4,12 @@ import {paintAlerts} from "./alerts.js";
 import {markScrollCards, paintDesk, paintNav} from "./desk.js";
 import {DV, paintActivity, paintClaude, paintPositions} from "./desk-v3.js";
 import {applyFlash, paintClock, paintLive} from "./feed.js";
+import {motionAfterPaint} from "./motion.js";
 import {paintLibrary} from "./library.js";
 import {paintProfile} from "./profile.js";
 import {STRAT, paintStrategy} from "./strategy.js";
 import {paintBar, paintConnections, paintSetup, paintTrading, trading} from "./trading.js";
+import {paintData} from "./data.js";
 
 export const qs = new URLSearchParams(location.search);
 if (qs.get("theme")) document.documentElement.dataset.theme = qs.get("theme");
@@ -78,8 +80,9 @@ export function hideTip(force){
   TIP.el.removeAttribute("aria-describedby"); TIP.el.setAttribute("aria-expanded", "false");
   TIP.el = null; TIP.pinned = false; $("#tipbox").hidden = true;
 }
-// .jar carries data-tip too; matching only .itip left every one of those tips unreachable
-export const tipOf = e => e.target && e.target.closest ? e.target.closest(".itip,.jar,.tipterm,.vc-nl") : null;
+// .jar carries data-tip too; matching only .itip left every one of those tips unreachable.
+// .jdelay (the signal-to-order line under a trade) carries the delay breakdown the same way.
+export const tipOf = e => e.target && e.target.closest ? e.target.closest(".itip,.jar,.tipterm,.vc-nl,.jdelay") : null;
 // hover/focus only reveal the tooltip on devices that actually hover with a fine pointer; on touch it
 // shows only on a deliberate tap (the click handler below pins it) and dismisses when you tap away
 const CAN_HOVER = window.matchMedia("(hover:hover) and (pointer:fine)").matches;
@@ -132,7 +135,7 @@ export function paint(){
   document.querySelectorAll(".nav button").forEach(b => b.setAttribute("aria-current", String((b.dataset.view || b.dataset.goto) === S.view)));
   paintNav();
   const TITLES = {overview: "Overview", desk: "Desk", positions: "Positions", activity: "Activity", agents: "Agents", library: "Library",
-                  trading: "Trading", connections: "Connections", profile: "Your profile"};
+                  trading: "Trading", connections: "Connections", data: "Data", profile: "Your profile"};
   const title = $("#pageTitle");
   if (title) title.textContent = S.view === "strategy" ? (STRAT.name || "Strategy") : (TITLES[S.view] || "Overview");
   // Overview and Desk are two nav pages that share the #v-desk container; the view sets which sub-view
@@ -156,10 +159,15 @@ export function paint(){
   if (S.view === "trading") paintTrading();
   $("#v-connections").hidden = S.view !== "connections";
   if (S.view === "connections") paintConnections();
+  const dv = $("#v-data");
+  if (dv){ dv.hidden = S.view !== "data"; if (S.view === "data") paintData(); }
   paintBar();
   paintSetup();
   paintAlerts();
   paintLive(); paintClock(); applyFlash();
+  // live motion: compare this fresh paint to the last one by stable key and start only the motion
+  // for values that really changed (counts, row slides, card accents, meters, the live ring)
+  motionAfterPaint();
   // after layout, flag any horizontally-scrolling table that overflows so it gets a full-screen button
   if (typeof requestAnimationFrame !== "undefined") requestAnimationFrame(() => markScrollCards());
 }

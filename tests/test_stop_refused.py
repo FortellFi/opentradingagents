@@ -294,8 +294,9 @@ def test_the_close_keeps_failing_and_the_warning_does_not_claim_a_stop(t, unprot
     monkeypatch.setattr(fake.FakeAdapter, "close", lambda self, symbol: (_ for _ in ()).throw(REFUSED))
     for _ in range(6):
         t._close("test:BTCUSDT", "retry")
-    said = next(r for r in trader.journal(50) if r["event"] == "close_failed")["message"]
-    assert "NO stop-loss" in said and "stays at the exchange" not in said
+    row = next(r for r in trader.journal(50) if r["event"] == "close_failed")
+    said = row["message"]
+    assert row["unprotected"] is True and "NO stop-loss" in said and "stays at the exchange" not in said
 
 
 # ---------------------------------------------------------------- the page
