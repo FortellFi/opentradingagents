@@ -53,6 +53,8 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   open.") rather than a local guess. The same calm progress banner covers Resume. The close order,
   locking and close logic are unchanged; only the feedback is new. The banner announces itself to
   screen readers (aria-live), respects reduced motion, and does not shift the layout.
+- README: the title is now "OTA: Open Trading Agents", and it opens with what OTA is and what
+  makes it different. Package, plugin and command names are unchanged.
 - A strategy card now says which saved run its numbers come from and whether that run charged
   costs. One quiet line under the figures reads, for example, "Try 1 of 2 · best with costs ·
   costs 4.5 + 3 bps", or "Latest try · no costs charged" in amber, or "costs not recorded" for an
