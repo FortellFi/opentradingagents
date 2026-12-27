@@ -11,6 +11,9 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 ## [Unreleased]
 
 ### Added
+- Practice run: before going live, see the exact order your real account would place next, what
+  is lost if its stop is hit, and every check a live entry makes, with nothing sent. A button on
+  the paper page and `opentradingagents practice NAME --symbol SYM`; read-only, it changes nothing.
 - An entry is refused when the exchange would liquidate it before its stop-loss, or less than
   `execution.liquidation_buffer_pct` (default 20% of the stop distance) past it. The refusal is
   journalled like other refusals and names the highest leverage at which that stop still works.
