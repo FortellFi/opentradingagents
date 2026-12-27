@@ -364,6 +364,23 @@ select.in{width:auto;max-width:280px;font-size:12.5px}
 .banner.kill{background:var(--down-bg)}
 .banner.kill .grow b{color:var(--down)}
 .banner.bad .grow b{color:var(--down)}
+/* the stopping/resuming progress banner and the finished summary. The spinner (.bt-spin) and the
+   progress bar (.bt-prog) are the same ones the backtest run banner uses, so there is one visual
+   language for "working" across the page; both already respect prefers-reduced-motion. */
+.banner.stopping{background:color-mix(in srgb,var(--accent) 7%,var(--bg-sub))}
+.banner.stopping .grow b{color:var(--text)}
+.banner.stopping .bt-prog{flex:0 0 120px}
+.banner.done{background:color-mix(in srgb,var(--up) 8%,var(--bg-sub))}
+.banner.done .grow b{color:var(--text)}
+.banner .tx{flex:none;background:none;border:0;padding:4px;border-radius:6px;cursor:pointer;color:var(--text-3)}
+.banner .tx:hover,.banner .tx:focus-visible{color:var(--text);background:var(--bg-sub)}
+.banner .tx svg{width:14px;height:14px;stroke:currentColor;stroke-width:2;fill:none;stroke-linecap:round;display:block}
+/* the per-row "Closing…" marker on an open position while a Stop-all runs. No layout jump: it rides
+   inline on the market cell beside the strategy name. */
+.pos-tag{display:inline-flex;align-items:center;gap:5px;margin-left:8px;font-size:11px;font-weight:600;color:var(--text-3);vertical-align:middle}
+.pos-tag.closing{color:var(--accent)}
+.pos-tag.bad{color:var(--down)}
+.pos-tag .bt-spin{width:10px;height:10px;border-width:2px}
 .appr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 24px;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line);background:var(--accent-bg)}
 .appr .profq{font-size:12px;color:var(--text-2);display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .appr .what{font-size:15px;font-weight:650;letter-spacing:-.01em}
