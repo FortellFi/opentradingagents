@@ -94,6 +94,9 @@ def send_to_paper(strategy: str, symbol: str, tags: Optional[Dict] = None) -> Di
     if not s.built:
         raise ValueError(f"{strategy} is an idea with no code yet, so there is nothing to run. "
                          f"Ask Claude to write it first.")
+    if s.inputs:   # the prices it runs on must have the inputs it reads
+        from . import inputs
+        inputs.require(s, s.data or state.load_config()["data"]["source"])
     symbol = symbol.upper()
     want = {"strategy": strategy, "symbol": symbol, "mode": "paper", "venue": None, "account": None}
     with versions.edit_lock():
@@ -158,6 +161,7 @@ def go_live(strategy: str, symbol: str, venue: str, account: Optional[str] = Non
         refused = _cannot_trail(strategy, venue, conns[venue], cfg, s=runs)
         if refused:
             raise ValueError(refused)
+        _require_inputs(strategy, conns[venue], cfg, s=runs)
         if not found or found.get("approval") == "off":
             # Only when it starts trading. One already trading is not stopped by old news, and
             # switching it between ask and auto is not a new step.
@@ -190,6 +194,21 @@ def _paper_version(strategy: str, symbol: str, cfg: Dict):
         # The lock is off: paper runs the files, so the files are what the record is of.
         versions.save(r["strategy"])
     return r["strategy"]
+
+
+def _require_inputs(strategy: str, conn: Dict, cfg: Dict, s=None) -> None:
+    """A strategy that reads funding or open interest goes live only where its prices have it:
+    the source this venue's candles come from (its pinned ``data:`` wins). ``s`` is the version that
+    would trade there."""
+    from . import inputs, spec
+    from .dashboard import _conn_price_source
+    if s is None:
+        try:
+            s = spec.get(strategy)
+        except spec.SpecError:
+            return
+    if s.inputs:
+        inputs.require(s, s.data or _conn_price_source(conn) or cfg["data"]["source"])
 
 
 def _news_check(strategy: str) -> Dict:

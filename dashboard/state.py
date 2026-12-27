@@ -98,6 +98,10 @@ DEFAULT_CONFIG = {
         # If nothing fills within max_slippage_pct, try again this many more times with a fresh
         # price (re-checking the setup is still valid each time) before giving up.
         "nofill_retries": 2,
+        # An entry is refused when the exchange would liquidate it before its stop, or less than
+        # this far past the stop, in percent of the entry-to-stop distance (dashboard/liquidation.py).
+        # 20 matches the room check's allowance for a stop that fills late (limits.stop_overshoot_pct).
+        "liquidation_buffer_pct": 20.0,
         # The venue whose costs backtests and paper charge when a strategy is not set to trade
         # anywhere yet: a venue name or one of your connections. Unset = your only connected
         # venue, else a typical cost with a warning (see dashboard/costs.py).
@@ -725,9 +729,13 @@ def exclusive(name: str) -> Iterator[None]:
 
 
 @contextmanager
-def lock() -> Iterator[None]:
-    """A lock file so two agent runs never trade at the same time."""
-    p = home() / "lock"
+def lock(name: str = "lock") -> Iterator[None]:
+    """A lock file so two processes never write the same thing at once.
+
+    The default ``lock`` is the trading lock, so two agent runs never trade at the same time.
+    Pass a ``name`` for an independent lock (for example ``lessons.lock``) that must not
+    contend with trading but wants the same cross-platform, stale-safe mechanism."""
+    p = home() / name
     deadline = time.time() + 30
     while True:
         try:
@@ -769,9 +777,10 @@ def journal(event: str, **fields: Any) -> dict:
 AGENT_NAME_FILE = "agent"
 #: Labels an agent may never claim, because each already means something the display trusts:
 #: "dashboard" is a change the user made with their own hand, "cli" is an unmarked shell, and
-#: "unknown" is a missing source. Matched case-insensitively. A label is only a tag and grants
+#: "unknown" is a missing source, and "you" is how a lesson you wrote yourself is signed. Matched
+#: case-insensitively. A label is only a tag and grants
 #: no right, so letting one of these through would let a tag read as one of those.
-RESERVED_AGENT_NAMES = frozenset({"dashboard", "cli", "unknown"})
+RESERVED_AGENT_NAMES = frozenset({"dashboard", "cli", "unknown", "you"})
 #: A short, plain label: a letter or digit first, then letters, digits, dash, dot, underscore,
 #: up to 32 characters. No spaces, no slashes, nothing that could read as a path or a key.
 _AGENT_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$")
