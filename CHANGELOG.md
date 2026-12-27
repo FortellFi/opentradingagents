@@ -11,6 +11,9 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 ## [Unreleased]
 
 ### Added
+- The case against: before testing an idea, your agent writes down why it may fail and which result would prove it wrong.
+  `backtest` reads that back beside the numbers and says when it was written or changed after the first test. It is a
+  note: it never changes a verdict.
 - Away alerts, optional and off by default: a message on your phone through Slack, Discord, Telegram,
   ntfy or any webhook when something needs you. Per channel you choose urgent problems, decisions
   waiting, trades and a daily summary. A still-alive ping lets an outside monitor warn you when the

@@ -57,6 +57,32 @@ Then read the rules back in two or three sentences and get a yes before writing 
 If the user does not know an answer, propose a default, **say it is your choice**, and
 write it into strategy.md so nothing invented is invisible.
 
+### Then argue against it, before any code
+
+You were asked for a strategy, so you are already on its side. Take the other side once: say
+the strongest reasons it will lose money, hardest first, in at most five short points. Useful
+places to look:
+
+- **Who is on the other side?** Why would they keep paying for this?
+- **Is it already here?** The same bet as one in `$CLI list`, with another name.
+- **Costs.** Trades a month times the cost of one, next to the gain it hopes for.
+- **Luck.** How few trades, days or markets would the profit rest on?
+- **When does it stop working?** The kind of market that eats it, and how you would notice.
+
+Then write **Wrong if**: the result that would make you drop the idea, with a number in it,
+settled **before** the first backtest. Give the user one of three answers:
+
+- **build**: worth testing in spite of the points above.
+- **cannot tell yet**: name the one cheap check that would settle it, and do that first.
+- **skip**: say why in one sentence, and offer something else. That is a good result, not a failure.
+
+"Cannot tell yet" is an honest answer. Never turn it into a yes to be helpful. The user decides;
+if they want to go on after a skip, build it and keep the points in the file.
+
+Put it in strategy.md as shown below. A backtest reads **Wrong if** back beside the result, and
+says so when it was written or changed after the first test. If the result meets it, tell the
+user the idea failed its own test, even when the verdict is a pass.
+
 ## 2. The folder
 
 Write it to the user's own strategy folder, **not** to a `strategies/` folder beside
@@ -112,6 +138,15 @@ library, so write it for someone who has never traded.
 **When it fails:** ... (be honest; every strategy has a market that eats it)
 
 **Decisions made while writing this:** anything you chose because the user did not say.
+
+## The case against
+
+- the strongest reason it will not work
+- the next one
+
+**Wrong if:** the result that would make you drop it, with a number.
+
+**Answer:** build
 ```
 
 ### `built_from`: the Library ideas behind it

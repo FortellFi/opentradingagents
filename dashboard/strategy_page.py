@@ -13,7 +13,7 @@ import json
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from . import deployments, exits, leadtime, spec, state, trader, variants
+from . import case_against, deployments, exits, leadtime, spec, state, trader, variants
 
 #: Journal events worth showing as "recent activity", in the order the engine writes them.
 ACTIVITY_EVENTS = ("opened", "closed", "rejected", "failed", "skipped", "stop_moved", "liquidation_before_stop")
@@ -145,6 +145,8 @@ def info(name: str) -> Dict:
         "run": run,
         "runs_count": runs_count,
         "variants": variants.summary(state.read_runs(s.name)),
+        "case_against": s.case_against and {
+            **s.case_against, "written": case_against.timing(s.case_against, state.read_runs(s.name))},
         "backtest_json": _backtest_json(folder),
         "deployments": rows,
         "activity": _activity(s.name),
