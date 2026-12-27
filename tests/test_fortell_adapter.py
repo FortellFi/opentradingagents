@@ -176,6 +176,104 @@ def test_every_order_names_its_ledger(monkeypatch):
     paths = [p for p, _ in sent]
     assert "/perps/open" in paths and "/perps/close" in paths and "/perps/protection" in paths
     assert all(b.get("ledger") == "challenge" for _, b in sent)
+def test_position_carries_the_venues_resting_orders_from_the_same_read(monkeypatch):
+    """The active stop/take orders Fortell already holds in the account blob position() reads ride
+    along on position()["orders"], so the dashboard shows them with no extra venue call. Only this
+    market's active orders are included; a filled one and another market's are left out."""
+    a = fortell.Adapter({"ledger": "challenge"}, {"api_key": "fk_live_test"})
+    acct = {"equityUsd": 100.0,
+            "positions": [{"marketId": "PHOENIX-PERP-BTC", "side": "long", "entryUsd": 50000.0,
+                           "sizeUsd": 50.0, "openTag": fortell.TAG}],
+            "stopAndTakeOrders": [
+                {"marketId": "PHOENIX-PERP-BTC", "kind": "stop_loss", "orderId": "s1",
+                 "status": "active", "triggerPrice": 48000.0},
+                {"marketId": "PHOENIX-PERP-BTC", "kind": "take_profit", "orderId": "t1",
+                 "status": "active", "triggerPrice": 55000.0},
+                {"marketId": "PHOENIX-PERP-ETH", "kind": "stop_loss", "orderId": "x",
+                 "status": "active", "triggerPrice": 1.0},          # a different market
+                {"marketId": "PHOENIX-PERP-BTC", "kind": "stop_loss", "orderId": "old",
+                 "status": "filled", "triggerPrice": 40000.0},      # not active
+            ]}
+    monkeypatch.setattr(a, "_account", lambda: acct)
+    pos = a.position("BTCUSDT")
+    orders = pos["orders"]
+    assert [o["kind"] for o in orders] == ["stop", "take_profit"]
+    assert orders[0]["trigger"] == 48000.0 and orders[0]["order_id"] == "s1"
+    assert orders[1]["trigger"] == 55000.0 and orders[1]["order_id"] == "t1"
+
+
+def test_position_omits_orders_when_another_agents_position_shares_the_market(monkeypatch):
+    """When another agent's position is open in the same market, the resting orders could be protecting
+    theirs, so they are not attributed to ours."""
+    a = fortell.Adapter({"ledger": "challenge"}, {"api_key": "fk_live_test"})
+    acct = {"equityUsd": 100.0,
+            "positions": [{"marketId": "PHOENIX-PERP-BTC", "side": "long", "entryUsd": 50000.0,
+                           "sizeUsd": 50.0, "openTag": fortell.TAG},
+                          {"marketId": "PHOENIX-PERP-BTC", "side": "short", "entryUsd": 50010.0,
+                           "sizeUsd": 20.0, "openTag": "someone-else"}],
+            "stopAndTakeOrders": [{"marketId": "PHOENIX-PERP-BTC", "kind": "stop_loss",
+                                   "orderId": "s1", "status": "active", "triggerPrice": 48000.0}]}
+    monkeypatch.setattr(a, "_account", lambda: acct)
+    assert "orders" not in a.position("BTCUSDT")
+
+
+def test_malformed_resting_orders_never_change_the_position(monkeypatch):
+    """position() is a money read: reconcile and the loss floor depend on side/qty/entry. The resting
+    orders are display only, so malformed order rows must leave the position identical and never raise.
+    A non-dict row makes the list unknown (key left off); a NaN/infinite/missing number becomes None; the stop is still listed."""
+    a = fortell.Adapter({"ledger": "challenge"}, {"api_key": "fk_live_test"})
+    base_pos = {"marketId": "PHOENIX-PERP-BTC", "side": "long", "entryUsd": 50000.0,
+                "sizeUsd": 50.0, "openTag": fortell.TAG}
+
+    clean = {"equityUsd": 100.0, "positions": [dict(base_pos)]}   # no stopAndTakeOrders key at all
+    monkeypatch.setattr(a, "_account", lambda: clean)
+    good = a.position("BTCUSDT")
+    assert "orders" not in good          # field absent in the reply -> we do not know, key left off
+
+    junk = {"equityUsd": 100.0, "positions": [dict(base_pos)],
+            "stopAndTakeOrders": [
+                {"marketId": "PHOENIX-PERP-BTC", "kind": "stop_loss", "orderId": "s1",
+                 "status": "active", "triggerPrice": float("nan")},       # NaN trigger -> None
+                {"marketId": "PHOENIX-PERP-BTC", "kind": "take_profit", "orderId": "t1",
+                 "status": "active", "triggerPrice": float("inf")},       # inf trigger -> None
+                {"marketId": "PHOENIX-PERP-BTC", "kind": "stop_loss", "status": "active"},  # no id/price
+            ]}
+    monkeypatch.setattr(a, "_account", lambda: junk)
+    pos = a.position("BTCUSDT")
+    # the money fields are byte-for-byte what the clean read gave
+    for f in ("side", "qty", "entry", "liquidation", "unrealized_pnl", "opened_by_us"):
+        assert pos.get(f) == good.get(f)
+    kinds = [o["kind"] for o in pos["orders"]]
+    assert kinds == ["stop", "take_profit", "stop"]       # odd numbers do not drop a row
+    assert pos["orders"][0]["trigger"] is None and pos["orders"][1]["trigger"] is None
+    assert pos["orders"][2]["order_id"] is None and pos["orders"][2]["trigger"] is None
+
+    # one unreadable row could be the stop, so the list is unknown rather than "no stop"
+    unreadable = {**junk, "stopAndTakeOrders": ["not-a-dict"]}
+    monkeypatch.setattr(a, "_account", lambda: unreadable)
+    pos = a.position("BTCUSDT")
+    assert "orders" not in pos and pos["side"] == good["side"] and pos["entry"] == good["entry"]
+
+
+def test_a_raising_foreign_open_check_leaves_orders_off_not_the_position(monkeypatch):
+    """If anything in the orders path raises (here _foreign_open), position() still returns its money
+    fields and simply leaves "orders" off; the display never breaks the read."""
+    a = fortell.Adapter({"ledger": "challenge"}, {"api_key": "fk_live_test"})
+    acct = {"equityUsd": 100.0,
+            "positions": [{"marketId": "PHOENIX-PERP-BTC", "side": "long", "entryUsd": 50000.0,
+                           "sizeUsd": 50.0, "openTag": fortell.TAG}],
+            "stopAndTakeOrders": [{"marketId": "PHOENIX-PERP-BTC", "kind": "stop_loss",
+                                   "orderId": "s1", "status": "active", "triggerPrice": 48000.0}]}
+    monkeypatch.setattr(a, "_account", lambda: acct)
+
+    def boom(_symbol):
+        raise RuntimeError("venue blip reading foreign positions")
+    monkeypatch.setattr(a, "_foreign_open", boom)
+    pos = a.position("BTCUSDT")
+    assert pos["side"] == "long" and pos["qty"] > 0 and pos["entry"] == 50000.0
+    assert "orders" not in pos
+
+
 def _closed_row(**kw):
     """The shape /perps/positions?closed= really returns (one deal per row)."""
     row = {"marketId": "PHOENIX-PERP-ETH", "side": "short", "state": "closed", "final": True,
