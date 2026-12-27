@@ -40,6 +40,8 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   Choosing a pause does not count as choosing your money limits. Not modelled in backtests.
 
 ### Changed
+- `promote --to live --approval auto` now needs `--confirm-auto`, as `trade --mode auto` already did. Before, it
+  started trading without asking. `--approval ask` works as before.
 - README: the title is now "OTA: Open Trading Agents", and it opens with what OTA is and what
   makes it different. Package, plugin and command names are unchanged.
 - A strategy card now says which saved run its numbers come from and whether that run charged

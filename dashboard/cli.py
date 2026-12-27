@@ -503,6 +503,8 @@ def cmd_promote(args) -> None:
     else:
         if not args.venue:
             raise SystemExit("--venue is needed for real money: which exchange or broker it trades on")
+        if args.approval == "auto" and not args.confirm_auto:
+            _refuse_unconfirmed_auto(args.venue)   # --anyway skips the paper check, never this
         paper.check_ready(args.name, args.symbol, state.load_config(), args.anyway)
         res = deployments.go_live(args.name, args.symbol, args.venue, args.account, args.approval,
                                   tags=state.agent_tags())
@@ -825,6 +827,17 @@ def cmd_risk(args) -> None:
     _print(floor_odds.reports(cfg, t, n_trades=args.trades, paths=args.paths))
 
 
+def _refuse_unconfirmed_auto(connection: Optional[str]) -> None:
+    """Auto without --confirm-auto stops here, whichever command asked for it."""
+    conns = trader.Trader(state.load_config()).connections()
+    c = conns.get(connection) if connection else (next(iter(conns.values())) if len(conns) == 1 else {})
+    where = f"{(c or {}).get('exchange')} ({'TESTNET / demo money' if (c or {}).get('testnet') else 'REAL MONEY'})" \
+        if c else "the chosen connection"
+    _print({"error": f"Auto places orders on {where} without asking. Confirm with the user in the chat, "
+                     f"then re-run with --confirm-auto."})
+    sys.exit(2)
+
+
 def cmd_trade(args) -> None:
     """Set how a running strategy trades. Keys and connections are dashboard-only."""
     if args.remove:
@@ -838,13 +851,7 @@ def cmd_trade(args) -> None:
         _print({"error": "give --mode off|ask|auto, or --remove --connection <name>"})
         sys.exit(2)
     if args.mode == "auto" and not args.confirm_auto:
-        conns = trader.Trader(state.load_config()).connections()
-        c = conns.get(args.connection) if args.connection else (next(iter(conns.values())) if len(conns) == 1 else {})
-        where = f"{(c or {}).get('exchange')} ({'TESTNET / demo money' if (c or {}).get('testnet') else 'REAL MONEY'})" \
-            if c else "the chosen connection"
-        _print({"error": f"Auto places orders on {where} without asking. Confirm with the user in the chat, "
-                         f"then re-run with --confirm-auto."})
-        sys.exit(2)
+        _refuse_unconfirmed_auto(args.connection)
     _print(dashboard.set_trade_settings(args.name, args.symbol, args.connection, args.mode, **state.agent_tags()))
 
 
@@ -1058,6 +1065,7 @@ def build_parser() -> argparse.ArgumentParser:
                     help="ask before every order, or let it trade on its own")
     sp.add_argument("--anyway", action="store_true",
                     help="go live even though the forward test is not ready yet")
+    sp.add_argument("--confirm-auto", action="store_true", help="required for --approval auto, after the user confirmed")
 
     sp = add("news-check", cmd_news_check, "the optional news check before paper or live: what to look for, "
                                            "or record what you found")
