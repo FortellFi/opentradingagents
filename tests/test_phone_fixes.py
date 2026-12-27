@@ -71,30 +71,6 @@ def test_whatif_ticks_are_r_values_not_step_counts():
         assert gap >= 14, (step, len(ticks), gap)         # labels at least 14px apart
 
 
-def test_losing_streak_warning_sign_kept_bullet_gone():
-    detail = (STATIC / "detail.js").read_text()
-    fn = _lift_any("streakRow", detail)
-    stub = (
-        "const isNum=x=>typeof x==='number'&&!Number.isNaN(x);"
-        "const esc=x=>String(x==null?'':x);"
-        "function streakHover(){return '';}"
-    )
-    harness = (
-        f"{stub}\n{fn}\n"
-        "const past=streakRow({ok:true,normal_up_to:3,current_run:5,past_normal:true,typical:1},true);"
-        "const ok=streakRow({ok:true,normal_up_to:3,current_run:1,past_normal:false,typical:1},true);"
-        "const few=streakRow({ok:false,current_run:0},true);"
-        "console.log(JSON.stringify({past,ok,few}));"
-    )
-    r = _node(harness)
-    # a streak past its normal length keeps the "!" warning icon
-    assert '<span class="ck-ic">!</span>' in r["past"]
-    # a normal streak, and the too-few case, show no icon at all (the bullet "•" is gone)
-    assert "ck-ic" not in r["ok"]
-    assert "\u2022" not in r["ok"] and "\u2022" not in r["past"] and "\u2022" not in r["few"]
-    assert "ck-ic" not in r["few"]
-
-
 def _closed_tails(reasons):
     src = (STATIC / "desk-v3.js").read_text()
     # lift the CLOSE_AT set and the closedTail function verbatim

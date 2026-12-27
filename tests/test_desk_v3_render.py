@@ -114,10 +114,6 @@ __NEWS__
 const costed = r => { const c = r && r.costs; return !!c && ((+c.fee_bps || 0) > 0 || (+c.slippage_bps || 0) > 0); };
 // the account view (accounts.js), without its click listeners: the harness has no real document
 __ACCOUNTS__
-// the paper strategy lab (whatif.js), imported by desk-v3.js; stub it, as the harness seeds no lab
-// group, so labHasGroups is false and the Desk renders exactly as it did before the lab was added
-const paperLabSection = () => "PAPER_LAB_SECTION", ensureLab = () => {}, labTotal = () => 0, labHasGroups = () => false;
-const labVenues = () => [], labVenueMatches = () => false;
 __DESKV3__
 const out = {};
 // Items 2/4: with paper tracks present, the default "all" scope shows a card per account (venue +
@@ -2149,82 +2145,6 @@ def test_card_says_passed_earlier_when_the_latest_run_failed(tmp_path):
 
 # ── the per-strategy switch-off rule (its setting, its card state, its activity) ──
 
-ARMED = {"rule": {"max_drawdown_usd": 50.0, "max_losing_streak": 4}, "source": "deployment",
-         "now": {"trades": 3, "drawdown_usd": 12.4, "losing_streak": 1, "win_rate_pct": 33.33},
-         "switched_off": None, "problems": []}
-FIRED = {"rule": {"max_losing_streak": 4}, "source": "config", "now": {"trades": 4, "losing_streak": 4},
-         "switched_off": {"at": NOW - 600, "reason": "4 losing trades in a row reached your limit of 4"},
-         "problems": []}
-
-
-def _rule(d, status, approval="auto"):
-    dd = copy.deepcopy(d)
-    dep = next(x for x in dd["deps"] if x["strategy"] == "sample-trend")
-    dep["live"][0]["switch_off_status"] = status
-    dep["live"][0]["approval"] = approval
-    dep["trading_on"] = [] if approval == "off" else ["demo-exchange"]
-    return dd
-
-
-def test_the_switch_off_rule_shows_under_its_venue_with_where_it_stands(page, d, tmp_path):
-    """The setting: under the venue's Off / Ask / Auto switch on the live detail, the rule's
-    thresholds and the count now, with a short hover. Read-only: no input sets it here."""
-    det = render(page, _rule(d, ARMED), tmp_path)["livedetail"]
-    assert 'class="mxrule2"' in det and "Switch-off rule" in det
-    assert 'drawdown $50.00<span class="vsep" aria-hidden="true"></span>4 losses in a row' in det
-    assert 'now 3 trades<span class="vsep" aria-hidden="true"></span>drawdown $12.40<span class="vsep" aria-hidden="true"></span>streak 1<span class="vsep" aria-hidden="true"></span>win 33.33%' in det
-    assert "If crossed: Off here, no new entries. Held positions keep their stop." in det
-    assert "mxrule2 fired" not in det
-
-
-def test_the_live_card_counts_toward_the_rule_in_numbers(page, d, tmp_path):
-    """The card state while armed: how far the rule is from firing, as numbers."""
-    live = render(page, _rule(d, ARMED), tmp_path)["live"]
-    assert 'class="grule"' in live
-    assert 'Switch-off rule: streak 1 of 4<span class="vsep" aria-hidden="true"></span>drawdown $12.40 of $50.00' in live
-
-
-def test_a_strategy_its_rule_switched_off_keeps_a_card_that_says_why(page, d, tmp_path):
-    """The card state once fired: the strategy is off there, but it stays on the Live stage with
-    the reason, and its detail keeps the venue's row (Off selected) so the user can decide to
-    switch it back on. The Live tile still counts only what is switched on."""
-    out = render(page, _rule(d, FIRED, approval="off"), tmp_path)
-    live, det = out["live"], out["livedetail"]
-    # it still holds a position, so the card leads with its P&L and says why it opens nothing new
-    assert 'class="grule fired">Switched off on Eval $100 #AB12: 4 losing trades in a row reached your limit of 4' in live
-    assert 'data-detopen="live|sample-trend|ZEPHUSDT"' in live
-    assert "mxrule2 fired" in det and "4 losing trades in a row reached your limit of 4" in det
-    assert "Switched off by your rule</span>" in det                # the detail's tag, not "Live"
-    assert "next: you decide if it goes back on" in det
-    assert 'data-mx="sample-trend|ZEPHUSDT|demo-exchange" data-mxmode="off"' in det
-    assert 'mxseg2b sel" type="button" role="radio" aria-checked="true"' in det   # Off is the one selected
-
-
-def test_a_switched_off_strategy_with_nothing_open_says_so_as_its_headline(page, d, tmp_path):
-    p = copy.deepcopy(page)
-    p["trading"]["positions"] = [x for x in p["trading"]["positions"] if x["strategy"] != "sample-trend"]
-    p["active"] = [x for x in p["active"] if x["strategy"] != "sample-trend"]
-    live = render(p, _rule(d, FIRED, approval="off"), tmp_path)["live"]
-    assert '<div class="gp down">switched off</div>' in live
-    assert "by your rule, no new entries" in live
-    assert "next: you decide if it goes back on" in live    # not the build steps of a strategy it is past
-    det = render(p, _rule(d, FIRED, approval="off"), tmp_path)["livedetail"]
-    assert '<div class="ld-empty">No open position. Switched off, so no new entries.</div>' in det
-    assert "Watching for a signal" not in det
-
-
-def test_the_live_tile_keeps_its_count_and_names_what_its_rule_switched_off(page, d, tmp_path):
-    """The Live tile counts what is switched on; a strategy its rule switched off is named in the
-    tile's small line, so 3 cards under a 2 read plainly. No fired rule, no such words."""
-    live = render(page, _rule(d, FIRED, approval="off"), tmp_path)["live"]
-    tile = live[live.index('data-stage="live"'):]
-    tile = tile[:tile.index("</button>")]
-    assert re.search(r'<span class="ps">\d+ positions? open, 1 switched off by your rule</span>', tile)
-    plain = render(page, d, tmp_path)["live"]
-    plain = plain[plain.index('data-stage="live"'):]
-    assert "switched off by your rule" not in plain[:plain.index("</button>")]
-
-
 def test_no_rule_means_no_rule_line(page, d, tmp_path):
     out = render(page, d, tmp_path)
     assert "Switch-off rule" not in out["live"] and "Switch-off rule" not in out["livedetail"]
@@ -2241,46 +2161,6 @@ def test_the_rule_switching_a_strategy_off_reads_plainly_in_activity(page, d, tm
 
 
 # ── the loss floor (reached, latched, cleared) ─────────────────────────────
-
-def test_a_reached_loss_floor_is_the_first_breach_on_the_overview(page, d, tmp_path):
-    """A connection latched at its loss floor is stated in the Overview's breach alert, before the
-    other rows, with what your agent did and how the user clears it. No latch, no such row."""
-    p = copy.deepcopy(page)
-    p["trading"]["floor_latched"] = {"demo-exchange": {"floor": 5.5, "loss": 6.75, "equity": 93.25, "baseline": 100}}
-    html = render(p, d, tmp_path)["live"]
-    assert 'class="d3-breaches"' in html
-    i = html.index("reached its loss floor")
-    assert html.index("open stop risk") > i                       # the latch row comes first
-    assert "down $6.75" in html and "Your agent closed what it opened there" in html
-    assert "re-measure the account on Connections" in html
-    assert "reached its loss floor" not in render(page, d, tmp_path)["live"]
-
-
-def test_an_account_stopped_by_its_floor_shows_no_money_left_on_the_overview(page, d, tmp_path):
-    """Latched at its floor, or with a loss that cannot be measured, an account places nothing new,
-    so its Room left reads "floor reached" or "not measured" in the hero and the Limits card, never an
-    amount. In the two-venue table only that venue's column says so."""
-    p = copy.deepcopy(page)
-    p["trading"]["floor_latched"] = {"demo-exchange": {"floor": 5.5, "loss": 6.75, "equity": 93.25, "baseline": 100}}
-    html = render(p, d, tmp_path)["live"]
-    assert '<span class="k">Room left</span><span class="v down">floor reached</span>' in html
-    assert '<span class="val">floor reached</span>' in html               # the Limits card's row
-    assert '<span class="k">Room left</span><span class="v ">$3.60</span>' not in html
-    q = copy.deepcopy(page)
-    q["trading"]["connections"][0]["remeasure"] = True
-    html = render(q, d, tmp_path)["live"]
-    assert '<span class="k">Room left</span><span class="v down">not measured</span>' in html
-    assert '<span class="val">not measured</span>' in html
-    # two venues, one latched: the table column of that venue says so, the other keeps its amount
-    p["trading"]["connections"] = p["trading"]["connections"] + [
-        {"name": "binance-main", "kind": "ccxt", "exchange": "binanceusdm", "baseline_equity": 500,
-         "capital_usd": 500, "testnet": False}]
-    allview = render(p, d, tmp_path)["heroall"]
-    tbl = allview[allview.index("d3-limtbl"):allview.index("</table>", allview.index("d3-limtbl"))]
-    assert '<td class="num">floor reached</td>' in tbl and '<td class="num">$5.50</td>' in tbl
-    # an account that is not stopped keeps its amount
-    assert '<span class="v ">$3.60</span>' in render(page, d, tmp_path)["live"]
-
 
 def test_a_re_measured_floor_reads_plainly_in_activity(page, d, tmp_path):
     """floor_rebaselined is a Risk event with the new starting value as detail and the account named."""

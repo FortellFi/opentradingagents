@@ -179,8 +179,6 @@ body[data-rail=open] .conn{border-color:var(--line-strong);background:var(--bg-s
 .sw:focus-visible{outline-offset:2px;border-radius:9px}
 .alfoot{display:flex;align-items:center;gap:12px;flex-wrap:wrap;border-top:1px solid var(--line);padding:10px 12px 8px}
 .alfoot .msg{color:var(--text-2);font-size:12px;flex:1 1 100%}
-
-
 /* ── shells ────────────────────────────── */
 .shell{display:grid;min-height:0;min-width:0}
 .col{min-height:0;min-width:0;overflow-y:auto;overscroll-behavior:contain}
@@ -437,9 +435,6 @@ select.in{width:auto;max-width:280px;font-size:12.5px}
 .banner.kill{background:var(--down-bg)}
 .banner.kill .grow b{color:var(--down)}
 .banner.bad .grow b{color:var(--down)}
-/* "new trades are stopped" is a calm state, not an emergency, so amber, never the red kill colour */
-.banner.hold{background:var(--warn-bg)}
-.banner.hold .grow b{color:var(--warn)}
 /* the stopping/resuming progress banner and the finished summary. The spinner (.bt-spin) and the
    progress bar (.bt-prog) are the same ones the backtest run banner uses, so there is one visual
    language for "working" across the page; both already respect prefers-reduced-motion. */
@@ -476,7 +471,6 @@ select.in{width:auto;max-width:280px;font-size:12.5px}
 .tradectl svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
 .tradectl svg.fill{fill:currentColor;stroke:none}
 .tradectl.on{color:var(--up);border-color:color-mix(in srgb,var(--up) 45%,var(--line-strong))}
-.tradectl.hold{color:var(--warn);border-color:var(--warn);background:var(--warn-bg)}
 .tradectl.stopped{color:var(--down);border-color:var(--down);background:var(--down-bg)}
 .tradectl:hover{filter:brightness(1.06)}
 .more-stopentries.on{color:var(--warn)}
@@ -489,7 +483,6 @@ select.in{width:auto;max-width:280px;font-size:12.5px}
 .tw-sico svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
 .tw-sico svg.fill{fill:currentColor;stroke:none}
 .tw-sico.on{color:var(--up);background:color-mix(in srgb,var(--up) 15%,transparent)}
-.tw-sico.hold{color:var(--warn);background:var(--warn-bg)}
 .tw-sico.stopped{color:var(--down);background:var(--down-bg)}
 .tw-x{width:28px;height:28px;border-radius:7px;color:var(--text-3);display:grid;place-items:center;flex:none;border:1px solid var(--line);background:none;cursor:pointer;font-size:14px}
 .tw-x:hover{color:var(--text);background:var(--bg-sub)}
@@ -502,7 +495,6 @@ select.in{width:auto;max-width:280px;font-size:12.5px}
 .tw-cico{display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:8px;flex:none}
 .tw-cico svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
 .tw-cico svg.fill{fill:currentColor;stroke:none}
-.tw-cico.hold{color:var(--warn);background:var(--warn-bg)}
 .tw-cico.stop{color:var(--down);background:var(--down-bg)}
 .tw-cico.go{color:var(--up);background:color-mix(in srgb,var(--up) 14%,transparent)}
 .tw-cbody{flex:1;min-width:0}
@@ -510,7 +502,7 @@ select.in{width:auto;max-width:280px;font-size:12.5px}
 .tw-cline{color:var(--text-2);font-size:12px;line-height:1.45;margin:0 0 10px}
 .tw-card .btn{height:34px}
 .tw-state{display:inline-block;font-size:12px;font-weight:600;color:var(--text-3)}
-.tw-state.hold{color:var(--warn)}.tw-state.stop{color:var(--down)}
+.tw-state.stop{color:var(--down)}
 .btn.go{background:var(--up);border-color:var(--up);color:#fff}
 .btn.go:hover{background:var(--up);filter:brightness(1.08)}
 .tpage{padding-bottom:40px}
@@ -595,7 +587,6 @@ select.in{width:auto;max-width:280px;font-size:12.5px}
 /* item 6: the connected account standing -- value and room as labelled figures in a row, a calm
    caption, and any error as one short line in a soft notice (detnote) with a Details button */
 .stand{display:flex;flex-direction:column;gap:5px;margin-top:4px}
-.stand-leadrow{display:block}
 .stand-figs{display:flex;flex-wrap:wrap;gap:6px 18px}
 .stand-fig{display:inline-flex;flex-direction:column;gap:1px}
 .stand-fl{font-size:10px;font-weight:600;letter-spacing:.03em;text-transform:uppercase;color:var(--text-3)}
@@ -752,9 +743,6 @@ select.in{width:auto;max-width:280px;font-size:12.5px}
 .pswitch[aria-checked=true] .psw-dot{left:18px}
 .pswitch:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .bgkids .brow.acct .bk-ov .acts{align-self:flex-end;flex:none}
-/* The loss floor notice under a connected account spans the whole row. On a phone the
-   account's buttons (up to four, with Re-measure) wrap instead of running off the screen. */
-.bgkids .brow.acct .floornote{grid-column:1/-1;text-align:left;line-height:1.45}
 @media (max-width:620px){
 .bgkids .brow.acct .bk-ov>.acts{flex:0 1 auto;flex-wrap:wrap}
 }
@@ -860,8 +848,6 @@ body.cx-open{overflow:hidden}
 .dialog .cf-list b{color:var(--text)}
 .dialog p b{color:var(--text);font-weight:600}
 .dialog .acts{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin-top:20px}
-
-
 /* ── empty state ───────────────────────── */
 .empty{max-width:640px;padding:56px 32px 32px}
 .empty h2{font-size:20px;font-weight:650;letter-spacing:-.015em}
@@ -1343,14 +1329,6 @@ body.cx-open{overflow:hidden}
 .mxrow2{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .mxrow2-id{display:flex;align-items:center;gap:7px;min-width:0;flex:1;font-size:12px}
 .mxrow2-nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)}
-/* the switch-off rule the user decided in advance: a quiet line under a venue's mode switch and on the
-   live card, in the down tone once it has switched the strategy off there */
-.mxrule2{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px;margin-top:-3px;font-size:11px;color:var(--text-3);line-height:1.45}
-.mxrule2 .k{display:inline-flex;align-items:center;gap:4px;color:var(--text-2);font-weight:600}
-.mxrule2 .now,.mxrule2 .why{flex-basis:100%}
-.mxrule2.fired .why{color:var(--down)}
-.d3-gcard .grule{font-size:11px;color:var(--text-3);margin-top:7px;line-height:1.4}
-.d3-gcard .grule.fired{color:var(--down)}
 .mxseg2{display:inline-flex;flex:none;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--surface-2)}
 .mxseg2b{font-size:11px;font-weight:600;color:var(--text-3);padding:4px 11px;cursor:pointer;background:none;border:0;border-left:1px solid var(--line)}
 .mxseg2b:first-child{border-left:0}
@@ -1552,12 +1530,6 @@ body.cx-open{overflow:hidden}
 .det .ck-row.soft .ck-ic{background:var(--warn-bg);color:var(--warn)}
 .det .ck-row.fail .ck-ic{background:var(--surface-3);color:var(--text-3)}
 .det .ck-l small{display:block;font-size:11.5px;color:var(--text-3);margin-top:1px}
-.ld-card .ck .ls-row{margin-top:0;padding-top:0;border-top:0}
-.det .ls-row{margin-top:10px;padding-top:10px}
-.det .ls-row:not(:first-child){border-top:1px solid var(--line)}
-.det .ls-row.has-tip{cursor:help}
-.det .ls-row .ck-l small b{color:var(--text)}
-.det .ls-row .ck-l small b.warn{color:var(--warn)}
 .d3-hero{display:flex;flex-direction:column;gap:18px;border:1px solid var(--line);border-radius:16px;background:var(--surface);padding:24px 28px;container-type:inline-size}
 /* item B: breached hard limits, toned (not loud), stated in numbers, first on the Overview */
 .d3-breaches{display:flex;flex-direction:column;gap:8px;margin-bottom:16px}
@@ -1718,236 +1690,13 @@ body.cx-open{overflow:hidden}
   .wi-catch{margin-left:0}
   .wi-hero{padding:18px}
 }
-/* ===== Paper accounts (pretend money): a section below the What-if view. A few shared accounts as
-   big side-by-side cards, then the replay table. Tone classes colour words (no status dots). ===== */
-.pa{margin-top:22px}
-.pa .mut{color:var(--text-3)}
-.pa .tone-up{color:var(--up)}.pa .tone-down{color:var(--down)}.pa .tone-flat{color:var(--text-2)}
-.pa-head{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px}
-.pa-ttl{font-size:15px;font-weight:650;color:var(--text)}
-.pa-tag{font-size:11px;font-weight:600;color:var(--text-2);background:var(--surface-2);border:1px solid var(--line);padding:2px 9px;border-radius:999px}
-.pa-updated{margin-left:auto;font-size:11px;color:var(--text-3);font-variant-numeric:tabular-nums}
-.pa-empty{border:1px dashed var(--line-2);border-radius:14px;background:var(--surface);padding:22px}
-.pa-empty-t{font-size:14px;font-weight:600;color:var(--text);margin-bottom:6px}
-.pa-empty-l{font-size:12.5px;color:var(--text-2);line-height:1.6;max-width:62ch}
-.pa-empty-l code{background:var(--surface-2);border:1px solid var(--line);border-radius:5px;padding:1px 5px;font-size:12px}
-/* the cards: a few shared accounts shown side by side, wrapping to one column on a phone */
-.pa-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px;align-items:start}
-.pa-card{border:1px solid var(--line);border-radius:14px;background:var(--surface);padding:16px;display:flex;flex-direction:column;gap:12px;min-width:0}
-.pa-top{display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:6px 10px}
-.pa-name{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1 1 60%}
-.pa-rules{font-size:14px;font-weight:650;color:var(--text);overflow-wrap:anywhere;line-height:1.3}
-.pa-id{font-size:11px;color:var(--text-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.pa-status{font-size:11.5px;font-weight:600;padding:3px 9px;border-radius:999px;background:var(--surface-2);white-space:nowrap}
-.pa-status.tone-up{background:var(--up-bg);color:var(--up)}
-.pa-status.tone-down{background:var(--down-bg);color:var(--down)}
-.pa-status.tone-flat{color:var(--text-2)}
-.pa-legs{display:flex;flex-wrap:wrap;gap:6px}
-.pa-leg{font-size:11px;color:var(--text-2);background:var(--surface-2);border:1px solid var(--line);border-radius:6px;padding:2px 7px;font-variant-numeric:tabular-nums}
-.pa-n{display:flex;flex-direction:column;gap:2px;min-width:0}
-.pa-vals{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.pa-vals .pa-n .k{font-size:11px;color:var(--text-3)}
-.pa-vals .pa-n .v{font-size:20px;font-weight:650;font-variant-numeric:tabular-nums;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.pa-vals .pa-n .v.tone-up{color:var(--up)}.pa-vals .pa-n .v.tone-down{color:var(--down)}
-.pa-sub{font-size:12px;font-weight:500;color:var(--text-3)}
-.pa-wait{font-size:12px;color:var(--text-2);background:var(--surface-2);border-radius:8px;padding:8px 10px}
-.pa-prog{display:flex;flex-direction:column;gap:6px}
-.pa-prog-h{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--text-3)}
-.pa-track{position:relative;height:8px;border-radius:4px;background:var(--surface-3,var(--surface-2));overflow:visible}
-.pa-fill{position:absolute;left:0;top:0;bottom:0;border-radius:4px;background:var(--up)}
-.pa-fill.tone-down{background:var(--down)}.pa-fill.tone-flat{background:var(--text-3)}
-.pa-tick{position:absolute;top:-2px;bottom:-2px;width:2px;background:var(--text-2);border-radius:1px;transform:translateX(-1px)}
-/* an upright marker (not a round knob) for the account's value on the progress line */
-.pa-mark{position:absolute;top:-4px;bottom:-4px;width:3px;border-radius:1.5px;background:var(--up);transform:translateX(-1.5px);box-shadow:0 0 0 1.5px var(--surface)}
-.pa-mark.tone-down{background:var(--down)}.pa-mark.tone-flat{background:var(--text-2)}
-.pa-ends{display:flex;justify-content:space-between;font-size:10.5px;font-variant-numeric:tabular-nums}
-.pa-rooms{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.pa-rooms .pa-n .k{font-size:11px;color:var(--text-3)}
-.pa-rooms .pa-n .v{font-size:14px;font-weight:600;font-variant-numeric:tabular-nums}
-.pa-rooms .pa-n .v.tone-up{color:var(--up)}.pa-rooms .pa-n .v.tone-down{color:var(--down)}
-.pa-ended{font-size:12px;font-weight:600;background:var(--surface-2);border-radius:8px;padding:8px 10px}
-.pa-ended.tone-up{color:var(--up)}.pa-ended.tone-down{color:var(--down)}
-/* equity chart: same approach as the What-if chart (HTML axes around a scaled, non-stretching SVG) */
-.pa-chart{display:flex;flex-direction:column}
-.pa-chart.pa-note{font-size:12px;color:var(--text-3);padding:10px 0}
-.pa-ch-h{display:flex;align-items:center;justify-content:space-between;font-size:12px;font-weight:600;color:var(--text);margin-bottom:6px}
-.pa-cleg{display:inline-flex;align-items:center;gap:5px;font-size:10.5px;color:var(--text-3);font-weight:400}
-.pa-dot{width:9px;height:3px;border-radius:2px;display:inline-block}
-.pa-de{background:var(--accent)}.pa-dt{background:var(--up)}.pa-dl{background:var(--down)}
-.pa-plot{position:relative;height:150px;cursor:crosshair;touch-action:none}
-.pa-svg{position:absolute;left:54px;top:6px;width:calc(100% - 60px);height:calc(100% - 24px);display:block;overflow:hidden}
-.pa-leq{stroke:var(--accent);stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
-.pa-ltar{stroke:var(--up);stroke-width:1.25;stroke-dasharray:4 3;opacity:.8}
-.pa-llim{stroke:var(--down);stroke-width:1.25;stroke-dasharray:4 3;opacity:.8}
-.pa-lstart{stroke:var(--line-strong);stroke-width:1;opacity:.7}
-.pa-yax{position:absolute;left:0;top:6px;bottom:18px;width:50px}
-.pa-yl{position:absolute;right:4px;font-size:9px;font-variant-numeric:tabular-nums;white-space:nowrap;transform:translateY(-50%);display:flex;flex-direction:column;align-items:flex-end;line-height:1.1}
-.pa-yl.tone-up{color:var(--up)}.pa-yl.tone-down{color:var(--down)}
-.pa-yk{font-size:8px;color:var(--text-3)}
-.pa-xax{position:absolute;left:54px;right:6px;bottom:0;display:flex;justify-content:space-between;font-size:9px;color:var(--text-3);font-variant-numeric:tabular-nums}
-.pa-overlay{position:absolute;left:54px;top:6px;right:6px;bottom:18px;pointer-events:none}
-.pa-cxline{position:absolute;top:0;bottom:0;width:1px;background:var(--line-strong);transform:translateX(-0.5px)}
-.pa-cxdot{position:absolute;width:8px;height:8px;border-radius:50%;background:var(--accent);transform:translate(-50%,-50%);box-shadow:0 0 0 2px var(--surface)}
-.pa-read{position:absolute;top:4px;z-index:2;pointer-events:none;background:var(--surface-2);border:1px solid var(--line);border-radius:8px;padding:5px 8px;font-size:11px;color:var(--text-2);box-shadow:0 6px 18px rgba(0,0,0,.18)}
-.pa-rd-dt{font-size:10px;color:var(--text-3);font-variant-numeric:tabular-nums}
-.pa-rd-v{font-weight:650;font-variant-numeric:tabular-nums;color:var(--text)}
-.pa-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px 12px}
-.pa-s{display:flex;flex-direction:column;gap:2px;min-width:0}
-.pa-s .k{display:flex;align-items:center;gap:4px;font-size:10.5px;color:var(--text-3);white-space:nowrap}
-.pa-s .v{font-size:14px;font-weight:600;font-variant-numeric:tabular-nums;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.pa-det{border-top:1px solid var(--line);padding-top:8px}
-.pa-det>summary{font-size:12px;font-weight:600;color:var(--text-2);cursor:pointer;list-style:revert}
-.pa-det>summary:hover{color:var(--text)}
-.pa-oplist,.pa-trlist{margin-top:8px;display:flex;flex-direction:column;max-height:260px;overflow:auto}
-.pa-op,.pa-tr{display:grid;align-items:center;gap:8px;padding:5px 2px;font-size:11.5px;border-top:1px solid var(--line);font-variant-numeric:tabular-nums}
-.pa-op{grid-template-columns:minmax(0,1fr) 44px 70px 80px}
-/* the closed trades: Market | Side | Entry | Exit | Reason | P&L */
-.pa-tr{grid-template-columns:minmax(0,1fr) 40px minmax(0,0.85fr) minmax(0,0.85fr) minmax(0,1.45fr) minmax(0,0.95fr);gap:6px}
-.pa-op:first-child,.pa-tr:first-child{border-top:0}
-.pa-op-s{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)}
-.pa-tc{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)}
-.pa-tc-pnl{text-align:right;font-weight:600}
-.pa-tr-head{position:sticky;top:0;z-index:1;background:var(--surface);border-top:0}
-.pa-tr-head .pa-tc{font-size:10px;font-weight:600;color:var(--text-3);text-transform:uppercase;letter-spacing:.03em}
-.pa-notrades{font-size:12px;color:var(--text-3);border-top:1px solid var(--line);padding-top:8px}
-.pa-skip{display:flex;flex-direction:column;gap:6px}
-.pa-skip-h{display:flex;align-items:center;gap:5px;font-size:11px;color:var(--text-3)}
-.pa-chips{display:flex;flex-wrap:wrap;gap:6px}
-.pa-chip{font-size:11px;color:var(--text-2);background:var(--warn-bg);border-radius:6px;padding:2px 8px}
-.pa-chip b{color:var(--text);font-variant-numeric:tabular-nums}
-/* the replay table */
-.pa-replays{margin-top:14px;border:1px solid var(--line);border-radius:14px;background:var(--surface);overflow:hidden}
-.pa-rep-h{display:flex;align-items:center;gap:6px;padding:12px 16px;font-size:13px;font-weight:600;color:var(--text);border-bottom:1px solid var(--line)}
-.pa-rep-cap{margin-left:auto;font-size:11px;font-weight:500;color:var(--warn)}
-.pa-rr{display:grid;grid-template-columns:minmax(0,1.4fr) 70px 80px minmax(0,1.3fr) 96px 80px;align-items:center;gap:8px;padding:9px 16px;font-size:12.5px;border-top:1px solid var(--line);font-variant-numeric:tabular-nums}
-.pa-rr-head{font-size:11px;color:var(--text-3);font-weight:600;border-top:0;background:var(--surface-2)}
-.pa-rr-rules{color:var(--text);font-weight:550;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.pa-rr-pfr b{font-weight:650}
-.pa-rr .tone-up{color:var(--up)}.pa-rr .tone-down{color:var(--down)}.pa-rr .mut{color:var(--text-3)}
-@media (max-width:560px){
-  .pa-cards{grid-template-columns:1fr}
-  .pa-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
-  /* the trade list becomes one labelled block per trade: each cell carries its own column name */
-  .pa-trlist .pa-tr-head{display:none}
-  .pa-tr{display:block;padding:8px 2px}
-  .pa-tc{display:flex;justify-content:space-between;align-items:baseline;gap:12px;white-space:normal;overflow:visible;padding:1px 0}
-  .pa-tc::before{content:attr(data-k);color:var(--text-3);font-size:10.5px;font-weight:500}
-  .pa-tc-pnl{text-align:left}
-  /* the replay table likewise: one labelled block per rule set */
-  .pa-replays .pa-rr-head{display:none}
-  .pa-rr{display:block;padding:10px 16px}
-  .pa-rr>span{display:flex;justify-content:space-between;align-items:baseline;gap:12px;white-space:normal;padding:1px 0}
-  .pa-rr>span::before{content:attr(data-k);color:var(--text-3);font-weight:500}
-  .pa-rr-rules{white-space:normal;overflow:visible}
-}
-/* the paper strategy lab: a group of hundreds of solo accounts, browsed as a table (read only) */
-/* the lab sits in the Paper stage panel; give it the same side gutter as the .d3-ggrid cards above
-   (16px 20px) so its title, numbers, controls, table and detail never touch the panel edges */
-.pg{margin-top:4px;border-top:1px solid var(--line);padding:16px 20px 18px}
-.pg .vis-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
-.pg-head{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px}
-.pg-ttl{font-size:15px;font-weight:650;color:var(--text)}
-.pg-tabs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
-.pg-tab{font-size:12px;color:var(--text-2);background:var(--surface-2);border:1px solid var(--line);border-radius:8px;padding:5px 10px;cursor:pointer}
-.pg-tab.on{color:var(--text);border-color:var(--line-strong);background:var(--surface-3,var(--surface-2))}
-.pg-tab .mut{color:var(--text-3)}
-.pg-sum{display:flex;align-items:flex-end;justify-content:space-between;flex-wrap:wrap;gap:10px 16px;margin-bottom:12px}
-.pg-stats{display:flex;flex-wrap:wrap;gap:10px 22px}
-.pg-s{display:flex;flex-direction:column;gap:2px}
-.pg-s .k{font-size:11px;color:var(--text-3)}
-.pg-s .v{font-size:18px;font-weight:650;font-variant-numeric:tabular-nums;color:var(--text)}
-.pg-s .v .tone-up{color:var(--up)}.pg-s .v .tone-down{color:var(--down)}
-.pg-pfr{font-size:14px;font-weight:600}
-.pg-sum-r{display:flex;flex-direction:column;align-items:flex-end;gap:3px;text-align:right;margin-left:auto}
-.pg-luck{font-size:12px;color:var(--warn)}
-.pg-venue{font-size:11px;color:var(--text-3)}
-.pg-when{font-size:11px;color:var(--text-3);font-variant-numeric:tabular-nums}
-.pg-when.warn{color:var(--down)}
-.pg-ctl{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px}
-.pg-search{flex:1 1 220px;min-width:160px;font-size:12.5px;color:var(--text);background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:7px 10px}
-.pg-sel select{font-size:12px;color:var(--text-2);background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:6px 8px}
-.pg-morebtn{font-size:12px;color:var(--text-2);background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:6px 10px;cursor:pointer}
-.pg-morebtn.on{color:var(--text);border-color:var(--line-strong)}
-.pg-more{display:flex;flex-wrap:wrap;gap:8px;margin:-2px 0 10px}
-.pg-view{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
-.pg-vb{font-size:12px;color:var(--text-2);background:var(--surface);border:0;padding:6px 11px;cursor:pointer}
-.pg-vb.on{color:var(--text);background:var(--surface-3,var(--surface-2))}
-.pg-table{border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--surface)}
-.pg-row{width:100%;text-align:left;background:none;display:grid;grid-template-columns:minmax(0,1.9fr) minmax(0,0.9fr) minmax(0,0.95fr) 78px 86px 82px 68px minmax(0,1.3fr);align-items:center;gap:14px;padding:9px 14px;border:0;border-top:1px solid var(--line);font-size:12px;font-variant-numeric:tabular-nums;cursor:pointer}
-.pg-row:hover:not(.pg-row-head){background:var(--surface-2)}
-.pg-ftable .pg-row{grid-template-columns:minmax(0,1.7fr) 80px 92px 74px 82px 86px minmax(0,1.2fr)}
-.pg-mtable .pg-row{grid-template-columns:minmax(0,1.9fr) minmax(0,1.1fr) 72px 92px 76px minmax(0,1.3fr)}
-.pg-row:first-child{border-top:0}
-.pg-row-head{background:var(--surface-2);position:sticky;top:0;z-index:1;cursor:default}
 .pg-h{display:inline-flex;align-items:center;gap:3px;text-align:left;font-size:10.5px;font-weight:600;letter-spacing:.03em;text-transform:uppercase;color:var(--text-3);background:none;border:0;padding:0;cursor:pointer}
 .pg-h.num{justify-content:flex-end;text-align:right}
 .pg-h.on{color:var(--text)}
 .pg-c{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-2)}
 .pg-c.num{text-align:right;color:var(--text)}
-/* the strategy name shows in full, wrapping to at most two lines, at every width (never one cut line) */
-.pg-strat{color:var(--text);font-weight:600;white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;line-height:1.25}
-/* the info icon in a lab header lines up with the small uppercase text, not larger than it */
-.pg-h .itip{width:13px;height:13px;margin-left:4px;flex:0 0 auto;font-size:9px}
-.pg-c.tone-up{color:var(--up)}.pg-c.tone-down{color:var(--down)}
-.pg-eff{color:var(--text-3);margin-left:4px;font-size:10.5px}
-.pg-lab{display:flex;flex-direction:column;gap:1px;white-space:normal;line-height:1.25;padding-left:4px}
-.pg-lab .tone-up{color:var(--up)}.pg-lab .tone-down{color:var(--down)}
-.pg-why{font-size:10px;color:var(--text-3);line-height:1.3}
-.pg-none{font-size:12.5px;color:var(--text-3);padding:14px}
-.pg-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px;flex-wrap:wrap}
-.pg-count{font-size:12px;color:var(--text-3);font-variant-numeric:tabular-nums}
-.pg-pager{display:flex;align-items:center;gap:8px}
-.pg-pg{font-size:12px;color:var(--text-2);background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:5px 11px;cursor:pointer}
-.pg-pg:disabled{opacity:.45;cursor:default}
-.pg-pgn{font-size:12px;color:var(--text-3);font-variant-numeric:tabular-nums}
-/* one strategy in full (detail), reached by tapping a row */
-.pg-backbar{margin-bottom:10px}
-.pg-back,.pg-link{font-size:12px;color:var(--accent,var(--text-2));background:none;border:0;padding:0;cursor:pointer}
-.pg-detail{display:flex;flex-direction:column;gap:12px}
-.pg-dh{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}
-.pg-dt{font-size:15px;font-weight:650;color:var(--text)}
-.pg-dmeta{font-size:11.5px;color:var(--text-3);margin-top:2px}
-.pg-dh-r{display:flex;flex-direction:column;align-items:flex-end;gap:1px;text-align:right}
-.pg-dlab{font-size:13px;font-weight:600}
-.pg-dlab.tone-up{color:var(--up)}.pg-dlab.tone-down{color:var(--down)}
-.pg-idea{font-size:12.5px;color:var(--text-2);line-height:1.5;margin:0;max-width:62ch}
-.pg-mkts{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px}
-.pg-mk{border:1px solid var(--line);border-radius:12px;padding:12px;background:var(--surface)}
-.pg-mk-h{display:flex;align-items:baseline;gap:8px;margin-bottom:8px}
-.pg-mk-sym{font-size:13px;font-weight:600;color:var(--text)}
-.pg-mk-st{font-size:11px}.pg-mk-st.tone-up{color:var(--up)}.pg-mk-st.tone-down{color:var(--down)}
-.pg-mk-ret{margin-left:auto;font-size:12px;font-variant-numeric:tabular-nums}
-.pg-mk-ret.tone-up{color:var(--up)}.pg-mk-ret.tone-down{color:var(--down)}
-.pg-prog{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:11.5px;color:var(--text-3);margin:8px 0}
-.pg-prog b{color:var(--text);font-weight:600}
-.pg-prog .tone-up{color:var(--up)}.pg-prog .tone-down{color:var(--down)}
-.pg-trades{font-size:11.5px}
-.pg-trades>summary{cursor:pointer;color:var(--text-2)}
-.pg-tr2{display:grid;grid-template-columns:48px 1fr 1fr 48px 1.3fr;gap:8px;padding:3px 0;font-variant-numeric:tabular-nums;color:var(--text-2)}
-.pg-tr2-h{color:var(--text-3);font-size:10px;text-transform:uppercase;letter-spacing:.03em;border-bottom:1px solid var(--line);padding-bottom:4px;margin-top:4px}
-.pg-tr2 .tone-up{color:var(--up)}.pg-tr2 .tone-down{color:var(--down)}
-.pg-tnone{font-size:11.5px;color:var(--text-3)}
-/* What-if one-line link to the paper test on the Desk */
-.pa-lablink{margin-top:12px}
-.pa-lablink a{font-size:12.5px;color:var(--accent,var(--text-2));text-decoration:none}
 @media (max-width:560px){
-  .pg-sum{align-items:flex-start}.pg-sum-r{align-items:flex-start;text-align:left}
-  .pg{padding:14px 12px}
-  /* compact 2-line row: the full name (up to two lines) and the status on line 1; the market, trades,
-     return and label on line 2. The status takes the free space (margin-left:auto) so the market can
-     never sit beside it and always begins line 2. */
-  .pg-row{display:flex;flex-wrap:wrap;align-items:baseline;gap:3px 10px;padding:10px 12px}
-  .pg-table .pg-row-head{display:none}   /* hide the table header on a phone (after .pg-row, higher specificity) */
   .pg-c{white-space:nowrap}
-  .pg-strat{order:1;flex:0 1 auto;min-width:0;max-width:78%;font-size:12.5px;white-space:normal;-webkit-line-clamp:2}
-  .pg-st{order:2;flex:0 0 auto;margin-left:auto;font-size:11px}
-  .pg-fam,.pg-mr,.pg-why{display:none}
-  .pg-mkt{order:3}      /* line 1 is full (status takes the slack), so markets begins line 2 */
-  .pg-tr{order:4}.pg-ret{order:5}
-  .pg-mkt,.pg-tr,.pg-ret{font-size:11px;color:var(--text-3)}
-  .pg-lab{order:6;flex-direction:row;gap:5px;margin-left:auto;font-size:11px}
-  .pg-ftable .pg-row .num,.pg-mtable .pg-row .num{display:none}
-  .pg-mkts{grid-template-columns:1fr}
 }
 /* the balance card's one footer caption, the same height in every mode (one clamped line) */
 .hv-sub2,.d3-standing{font-size:11px;line-height:1.5;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:0}
@@ -2746,63 +2495,6 @@ a.profrow-chg[data-view]:hover{border-color:var(--accent)}
 .ld .ld-evl .up{color:var(--up)}.ld .ld-evl .down{color:var(--down)}
 .ld .ld-evm{font-size:11px;color:var(--text-3);margin-top:2px}
 .ld .ld-evtm{flex:none;font-size:11px;color:var(--text-3);white-space:nowrap}
-/* Live vs backtest (live_check.py): one card, one block per market/connection pair. Reuses
-   ld-card, pm-table, tones and the num font; the few extras here are the stat chips, the
-   says line and the pair heading. Calm, numbers over prose, stacks under 560px. */
-.ld .lc-card{margin-top:0}
-.ld .lc-pair{padding-top:14px;margin-top:14px;border-top:1px solid var(--line)}
-.ld .lc-pair:first-of-type{padding-top:0;margin-top:0;border-top:0}
-.ld .lc-head{display:flex;align-items:baseline;gap:8px;font-size:14px;font-weight:600;color:var(--text);margin-bottom:6px}
-.ld .lc-head .mut{font-size:12px;font-weight:500}
-.ld .lc-src{font-size:12px;margin:-2px 0 8px}
-.ld .lc-says{font-size:13px;color:var(--text-2);line-height:1.5;margin-bottom:12px}
-.ld .lc-overall{padding:12px;margin-bottom:16px;border:1px solid var(--line);border-radius:12px;background:var(--bg-sub)}
-.ld .lc-overall .lc-osays{font-size:13px;color:var(--text);font-weight:500}
-.ld .lc-overall .lc-stats{margin-bottom:0}
-.ld .lc-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:14px}
-.ld .lc-stat{display:flex;flex-direction:column;gap:2px;padding:9px 11px;border:1px solid var(--line);border-radius:10px;background:var(--bg-sub);min-width:0}
-.ld .lc-overall .lc-stat{background:var(--surface)}
-.ld .lc-stat span{font-size:10px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--text-3)}
-.ld .lc-stat b{font-family:var(--num);font-weight:600;font-size:15px;color:var(--text);white-space:nowrap}
-.ld .lc-stat b.up{color:var(--up)}.ld .lc-stat b.down{color:var(--down)}.ld .lc-stat b.flat{color:var(--text)}
-.ld .lc-stat .lc-sub{font-size:11px;font-weight:500;color:var(--text-3);font-family:var(--num);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ld .lc-table td.num{font-size:12px}
-.ld .lc-table .lc-diff{color:var(--text-3);font-size:11px}
-.ld .lc-table td.lc-exit{max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ld .lc-notes{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
-.ld .lc-chip{font-size:11px;color:var(--text-2);border:1px solid var(--line);border-radius:999px;padding:2px 9px}
-.ld .lc-evs{margin-top:10px;display:flex;flex-direction:column;gap:4px}
-.ld .lc-ev{display:flex;align-items:baseline;gap:8px;font-size:12px;color:var(--text-2);line-height:1.45}
-.ld .lc-ev .lc-evd{font-family:var(--num);color:var(--text-3);min-width:46px}
-.ld .lc-ev .pp-side{flex:none}
-.ld .lc-ev .lc-evmiss{color:var(--text-2)}
-.ld .lc-suggest,.ld .lc-note{font-size:12px;line-height:1.5;margin-top:12px;color:var(--text-2)}
-/* Phone: two lines per matched trade, not seven. Row 1 date / side / gap, row 2 live /
-   backtest / entry diff; the exit text moves to the row's hover. */
-@media (max-width:560px){
-  .ld .lc-stats{grid-template-columns:1fr 1fr}
-  .ld .lc-stats .lc-stat:last-child:nth-child(odd){grid-column:1/-1}
-  .ld .lc-table{width:100%}
-  .ld .lc-table thead{display:none}
-  .ld .lc-table .ld-scroll{overflow:visible}
-  .ld .lc-table tbody tr{display:grid;grid-template-columns:1fr 1fr 1fr;column-gap:8px;row-gap:2px;
-    padding:8px 11px;border-bottom:1px solid var(--line)}
-  .ld .lc-table td{display:block;padding:0;border:0;font-size:12px}
-  .ld .lc-table td::before{content:none !important}
-  .ld .lc-table td[data-label="Date"]{grid-column:1;grid-row:1;text-align:left}
-  .ld .lc-table td[data-label="Side"]{grid-column:2;grid-row:1;text-align:center}
-  .ld .lc-table td[data-label="Gap"]{grid-column:3;grid-row:1;text-align:right}
-  .ld .lc-table td[data-label="Live"]{grid-column:1;grid-row:2;text-align:left}
-  .ld .lc-table td[data-label="Backtest"]{grid-column:2;grid-row:2;text-align:center}
-  .ld .lc-table td[data-label="Entry"]{grid-column:3;grid-row:2;text-align:right}
-  .ld .lc-table td.lc-exit{display:none}
-  .ld .lc-table td[data-label="Live"]::after{content:" live";color:var(--text-3);font-size:10px}
-  .ld .lc-table td[data-label="Backtest"]::after{content:" backtest";color:var(--text-3);font-size:10px}
-  .ld .lc-table td[data-label="Gap"]::after{content:" gap";color:var(--text-3);font-size:10px}
-  .ld .lc-table td[data-label="Entry"]::after{content:" entry";color:var(--text-3);font-size:10px}
-}
-.ld .lc-suggest{padding:9px 11px;border:1px solid var(--line);border-radius:10px;background:var(--bg-sub)}
-.ld .lc-suggest code{font-family:var(--num);background:var(--surface-3);padding:1px 5px;border-radius:5px;color:var(--text)}
 .d3-emptyfeed{padding:22px 18px;color:var(--text-3);font-size:12.5px;line-height:1.5}
 .d3-chips{display:flex;flex-wrap:wrap;gap:5px;padding:2px 18px 12px}
 .d3-chip{padding:3px 9px;border-radius:999px;border:1px solid var(--line-2);background:none;color:var(--text-2);font:inherit;font-size:11px;font-weight:600;cursor:pointer}
@@ -4606,7 +4298,6 @@ try { if (localStorage.getItem("ota.side") === "collapsed") document.documentEle
         <div class="alerts" id="alerts"></div>
       </div>
     </header>
-    <div id="remote-banner"></div>
     <section class="ac-top" id="acTop" role="region" aria-label="Account notices" aria-live="polite" hidden></section>
     <div id="bar"></div>
     <div class="goalbar" id="goalBar" hidden></div>
@@ -4672,7 +4363,6 @@ try { if (localStorage.getItem("ota.side") === "collapsed") document.documentEle
 </div>
 <div class="lr-backdrop" id="liveBackdrop"></div>
 <div id="modal"></div>
-<div id="rpanel"></div>
 <div id="practiceModal"></div>
 <div id="reload-toast" role="status" hidden><span class="rt-txt">New changes are live. Refresh to see them.</span><button class="rt-go" data-reload="refresh">Refresh</button><button class="rt-x" data-reload="dismiss" aria-label="Dismiss"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
 <div id="tipbox" role="tooltip" hidden></div>

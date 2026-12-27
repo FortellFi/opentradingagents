@@ -153,7 +153,7 @@ export function paintBar(){
       <div class="tmsg">${n.text}</div>
       <button class="tx" data-tr="notice-x" data-k="${n.id}" aria-label="Dismiss"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>`).join(""));
   // One trading control in the top bar: a coloured icon (no words) that opens the Trading window.
-  // Green when trading, amber when new trades are stopped, a red stop when everything is stopped.
+  // Green when trading, a red stop when everything is stopped.
   // Shown for everyone with a connection (the window shows the state; it offers only the actions this
   // view may use), so the state is always visible, on this computer and over the remote link.
   const tKey = kill ? "stopped" : "on";
@@ -333,7 +333,6 @@ export function confirmKill(){
    but only the actions they may use. Unique top-level names so the render tests inline them. */
 export const TRADE_ICON = {
   on: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l2-6 3 12 2.5-8 1.5 4H21"/></svg>`,
-  hold: `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="6" width="3.2" height="12" rx="1"/><rect x="13.8" y="6" width="3.2" height="12" rx="1"/></svg>`,
   stopped: `<svg class="fill" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1.5"/></svg>`,
 };
 export const tradeStateWord = k => k === "stopped" ? "All trading is stopped" : "Trading is on";
@@ -960,10 +959,10 @@ export function standFig(label, val, title){
    venue's own loss room. Room left is left out when the account is stopped (there is nothing left to
    lose), so a stopped account never reads a room. The "$x left before this account stops" sentence
    rides along as the Room left figure's hover. */
-export function standFigsHTML(st, stopped){
+export function standFigsHTML(st){
   const figs = [];
   if (isNum(st.value)) figs.push(standFig(st.ended ? "Final value" : st.live ? "Value" : "Value (estimate)", fmtUsd(st.value)));
-  if (!stopped && isNum(st.roomToFloor)) figs.push(standFig("Room left", fmtUsd(st.roomToFloor), `${fmtUsd(st.roomToFloor)} left before this account stops`));
+  if (isNum(st.roomToFloor)) figs.push(standFig("Room left", fmtUsd(st.roomToFloor), `${fmtUsd(st.roomToFloor)} left before this account stops`));
   if (isNum(st.venueRoom)) figs.push(standFig("venue loss room", fmtUsd(st.venueRoom)));
   return figs;
 }
@@ -979,19 +978,14 @@ export function standCap(st){
    room, and either an "as of" time (live) or a plain "estimate" note when the venue was not
    read. Venue-agnostic: a venue with no loss room simply omits that part. */
 export function standingLineHTML(c, tr){
-  const st = accountStanding(c, tr), stop = floorStopped(c, tr);
-  // stopped by the floor: no amount is left to lose here, so the lead says it stopped, never a room
-  const stopLead = stop === "floor" ? `<b class="stand-lead down">Stopped at its loss floor</b>`
-    : stop === "unmeasured" ? `<b class="stand-lead down">Stopped: loss not measured</b>` : "";
-  if (!isNum(st.value) && !isNum(st.venueRoom))
-    return stopLead ? `<small class="mut stand">${stopLead}</small>` : "";
+  const st = accountStanding(c, tr);
+  if (!isNum(st.value) && !isNum(st.venueRoom)) return "";
   // value and the venue's own loss room as labelled figures in a row, and a calm caption saying whether
   // the value is live or an estimate. A failed live read keeps its short sentence; the original venue
   // text (when the server sends `detail`) is behind a Details button.
-  const figs = standFigsHTML(st, !!stop);
+  const figs = standFigsHTML(st);
   const cap = standCap(st);
   return `<span class="stand" title="Prefers the venue's own balance and loss room; falls back to an estimate that misses fees and funding.">`
-    + `${stopLead ? `<span class="stand-leadrow">${stopLead}</span>` : ""}`
     + `${figs.length ? `<span class="stand-figs">${figs.join("")}</span>` : ""}`
     + `<span class="stand-cap${st.error ? " down" : ""}">${esc(cap)}${st.error ? detailsButton(st.detail, "Live account read", cap) : ""}</span></span>`;
 }
@@ -1028,7 +1022,7 @@ export function connRowHTML(c, tr){
   const ms = [...new Set((active() || []).filter(a => (a.trade || {}).connection === c.name
     && (a.trade || {}).mode && a.trade.mode !== "off").map(a => a.trade.mode))];
   const mode = ms.length ? ms.map(x => x === "auto" ? "Auto" : x === "ask" ? "Ask" : "Off").join(", ") : "Off";
-  const st = accountStanding(c, tr), stop = floorStopped(c, tr);
+  const st = accountStanding(c, tr);
   // item 4: a clean, calm row. First line: name, the trading state, and the money kind. Then ONE row
   // of labelled figures (Value, Room left, Mode, Leverage, Size, Positions checked). Then the odds as
   // quiet chips, one soft caption/notice line with Details, and the actions. Nothing is dropped.
@@ -1036,8 +1030,6 @@ export function connRowHTML(c, tr){
     : isLive(c) ? `<span class="dtag bad" title="Orders on this connection use your actual funds.">LIVE, real money</span>`
     : `<span class="dtag good" title="Practice money.">Paper</span>`;
   const stateChip = st.ended ? `<span class="dtag mut" title="${esc(st.ended.label)} ended${st.ended.reason ? ": " + esc(st.ended.reason) : ""}. Nothing new opens until you start on a new account.">Ended</span>`
-    : stop === "floor" ? `<span class="dtag down" title="Reached its loss floor; your agent places nothing new here.">Stopped at floor</span>`
-    : stop === "unmeasured" ? `<span class="dtag down" title="This account's loss cannot be measured until you re-measure it.">Stopped: not measured</span>`
     : tradesHere(c.name) ? `<span class="dtag good" title="At least one strategy trades on this connection.">Trading</span>`
     : `<span class="dtag mut" title="No strategy trades on this connection yet.">Not set up</span>`;
   // Positions checked is a figure only when a check has run; with none, the figure is left out so the
@@ -1046,7 +1038,7 @@ export function connRowHTML(c, tr){
   const checkedWhen = ck && isNum(ck.checked_at) ? fmtDT(tsMs(ck.checked_at)) : null;
   const checkVal = ck ? (ck.ok === false ? "could not read" : checkedWhen ? esc(checkedWhen) : ck.stale ? "paused" : "not yet") : "";
   const figs = [
-    ...standFigsHTML(st, !!stop),
+    ...standFigsHTML(st),
     standFig("Mode", esc(mode)),
     standFig("Leverage", isNum(lev) && lev > 1 ? `${lev}×` : "1×"),
     standFig("Size", isNum(size) && size > 0 ? esc(fmtUsd(size)) : "not recorded"),
@@ -1058,75 +1050,15 @@ export function connRowHTML(c, tr){
     : st.ended ? detailsNotice(`${standCap(st)}. Waiting for a new account.`, ck && ck.detail, {role: "status", title: `${st.ended.label} ended`})
     : ((isNum(st.value) || isNum(st.venueRoom)) ? `<span class="stand-cap">${esc(standCap(st))}</span>` : "");
   const odds = `${floorOddsHTML(c.name)}${rulesOddsHTML(c.name)}`;
-  const acts = `${floorBtnHTML(c, busy, tr)}<button class="dbtn" data-tr="conn-setup" data-name="${esc(c.name)}">${tradesHere(c.name) ? "Review limits" : "Finish setup"}</button><button class="dbtn" data-tr="conn-test" data-name="${esc(c.name)}" ${busy ? "disabled" : ""}>${busy === "test" ? "Testing…" : "Test"}</button><button class="dbtn danger" data-tr="conn-remove" data-name="${esc(c.name)}" ${busy ? "disabled" : ""}>${busy === "remove" ? "Removing…" : "Remove"}</button>`;
+  const acts = `<button class="dbtn" data-tr="conn-setup" data-name="${esc(c.name)}">${tradesHere(c.name) ? "Review limits" : "Finish setup"}</button><button class="dbtn" data-tr="conn-test" data-name="${esc(c.name)}" ${busy ? "disabled" : ""}>${busy === "test" ? "Testing…" : "Test"}</button><button class="dbtn danger" data-tr="conn-remove" data-name="${esc(c.name)}" ${busy ? "disabled" : ""}>${busy === "remove" ? "Removing…" : "Remove"}</button>`;
   return `<div class="brow child acct">
     <div class="acct-top"><span class="nm"><b>${esc(c.name)}</b>${id}</span><span class="acct-chips">${stateChip}${stakesChip}</span></div>
     <div class="acct-figs">${figs}</div>
     <div class="oddsrow acct-odds">${odds}</div>
     ${capLine}
     ${st.ended ? "" : checkNoticeHTML(ck)}
-    ${floorNoteHTML(c, tr)}
     <div class="acct-acts">${acts}</div>
     ${m ? `<span class="msg ${m.ok ? "up" : "down"}" role="status">${esc(m.text)}</span>` : ""}</div>`;
-}
-/* The loss floor was reached on this connection: your agent closed what it opened there and
-   places nothing new until you raise the floor (Review limits) or re-measure the account. */
-export function floorOf(c, tr){ return ((tr || trading() || {}).floor_latched || {})[c.name] || null; }
-/* Whether your agent places nothing new on this connection because of the floor: "floor" when it
-   was reached, "unmeasured" when its loss cannot be measured until you re-measure it, else "". */
-export function floorStopped(c, tr){
-  if (floorOf(c, tr)) return "floor";
-  return c.remeasure && isNum(((tr || trading() || {}).limits || {}).max_total_loss_usd) ? "unmeasured" : "";
-}
-export function floorNoteHTML(c, tr){
-  const f = floorOf(c, tr);
-  if (!f && floorStopped(c, tr) === "unmeasured")
-    return `<span class="msg down floornote" role="status">Your agent cannot measure this account's loss against your floor, so it places nothing new here. Re-measure the account to count the floor from its value now.</span>`;
-  if (!f) return "";
-  return `<span class="msg down floornote" role="status">Loss floor reached${isNum(f.loss) ? `: down ${fmtUsd(f.loss)}` : ""}${isNum(f.floor) ? ` of your ${fmtUsd(f.floor)} floor` : ""}. Your agent closed what it opened here and places nothing new until you raise the floor or re-measure the account.</span>`;
-}
-/* Re-measure is always offered: after a deposit or a withdrawal the starting balance has to be
-   measured again, or the money moved reads as profit or loss. The confirm shows the numbers. */
-export function floorBtnHTML(c, busy, tr){
-  return `<button class="dbtn" data-tr="conn-rebaseline" data-name="${esc(c.name)}" ${busy ? "disabled" : ""} title="Count the loss from this account's value now, after a deposit or withdrawal">${busy === "rebaseline" ? "Measuring…" : "Re-measure"}</button>`;
-}
-/* The re-measure confirm, from /api/connections/rebaseline with preview: the starting balance
-   before and after, the loss counted so far that goes back to zero, and a reached floor that
-   this clears, said plainly. */
-export function rebaselineBody(name, p, note){
-  const old = Number(p.baseline_equity), now = Number(p.equity), lost = Number(p.loss_counted), f = p.floor_reached;
-  const counted = isNum(lost) ? (lost > 0 ? `the ${fmtUsd(lost)} loss counted so far` : lost < 0 ? `the ${fmtUsd(-lost)} gain counted so far` : "the count so far") : "the count so far";
-  return `${note ? `<p class="down" role="status"><b>${esc(note)}</b></p>` : ""}<p>Starting balance: <b>${isNum(old) ? fmtUsd(old) : "unknown"}</b> now, <b>${fmtUsd(now)}</b> after this.</p>
-    <p>This resets how much loss has been counted on <b>${esc(name)}</b>: ${counted} goes back to zero${isNum(p.max_total_loss_usd) ? `, and your ${fmtUsd(p.max_total_loss_usd)} loss floor is counted from ${fmtUsd(now)}` : ""}.</p>
-    ${f ? `<p class="down"><b>This account reached its loss floor${isNum(f.loss) ? `: down ${fmtUsd(f.loss)}` : ""}${isNum(f.floor) ? ` of your ${fmtUsd(f.floor)} floor` : ""}.</b> Re-measuring clears that, and your agent may trade on it again.</p>` : ""}
-    <p>Do this after a deposit or a withdrawal. Only you can do it, here in the dashboard.</p>`;
-}
-/* The numbers the confirm showed, sent back with the re-measure: it counts only for them
-   (trader.Trader.confirm_numbers builds the same three fields). */
-export function rebaselineShown(p){
-  return {baseline_equity: p.baseline_equity == null ? null : p.baseline_equity, equity: p.equity, floor_reached: !!p.floor_reached};
-}
-async function askRebaseline(name, note){
-  T.connBusy[name] = "rebaseline"; delete T.connMsg[name]; paint();
-  let p = null;
-  try { p = await post("/api/connections/rebaseline", {name, preview: true}); }
-  catch (e){ T.connMsg[name] = {ok: false, text: e.message}; }
-  delete T.connBusy[name]; paint();
-  if (!p) return;
-  askConfirm({title: `Re-measure ${name}?`, ok: p.floor_reached ? "Re-measure and resume" : "Re-measure", danger: true,
-    body: rebaselineBody(name, p, note), onOk: () => doRebaseline(name, p)});
-}
-async function doRebaseline(name, p){
-  T.connBusy[name] = "rebaseline"; delete T.connMsg[name]; paint();
-  try { await post("/api/connections/rebaseline", {name, shown: rebaselineShown(p)}); }
-  catch (e){
-    delete T.connBusy[name]; paint();
-    // the numbers moved since the confirm: nothing was written; show the new ones
-    if (e.data && e.data.changed) return void askRebaseline(name, "The numbers changed. Check them again.");
-    T.connMsg[name] = {ok: false, text: e.message}; paint();
-    return;
-  }
-  delete T.connBusy[name]; await loadState(); paint();
 }
 /* Whether this app's positions on a connection were checked at the venue, said plainly: when
    it was last read, or that it could not be and why, or that the dashboard has not run. Under
@@ -1863,7 +1795,6 @@ document.addEventListener("click", e => {
     const sw = document.querySelector(`#tr-conn .pswitch[data-row="${CSS.escape(r)}"]`); if (sw) sw.focus(); return; }   // the re-render must not lose the keyboard's place
   if (a === "pause-save") return void savePauseRow(t.dataset.row);
   if (a === "conn-test") return void connAction(t.dataset.name, "test");
-  if (a === "conn-rebaseline") return void askRebaseline(t.dataset.name);
   if (a === "conn-remove"){
     const c = connBy(t.dataset.name), name = t.dataset.name;
     return askConfirm({title: `Remove ${name}?`, ok: "Remove connection", danger: true,

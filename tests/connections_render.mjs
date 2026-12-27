@@ -67,9 +67,9 @@ const detailsButton = (detail, title) => { const d = detail == null ? "" : Strin
 const detailsNotice = (text, detail, opts = {}) => { const t = String(text == null ? "" : text);
   const tone = opts.tone ? ` ${opts.tone}` : "";
   return `<div class="detnote${tone}" role="${opts.role || "note"}"><span class="detnote-t">${esc(t)}</span>${detailsButton(detail, opts.title)}</div>`; };
-const {connRowHTML, connectionsHTML, canDoHTML, brokerRowHTML, brandGroupHTML, brandsOf, markHTML, connCard, offCard, venueInfoBody, accountStanding, standingLineHTML, estimateValue, checkHTML, pausesHTML, seedPauses, rebaselineBody, rebaselineShown} = new Function(
+const {connRowHTML, connectionsHTML, canDoHTML, brokerRowHTML, brandGroupHTML, brandsOf, markHTML, connCard, offCard, venueInfoBody, accountStanding, standingLineHTML, estimateValue, checkHTML, pausesHTML, seedPauses} = new Function(
   "esc", "isNum", "fmtUsd", "fmtDay", "fmtDT", "sideOf", "tsMs", "ago", "exName", "isLive", "T", "venueOf", "VENUES", "VENUE_LOGOS", "tradesHere", "active", "DASH", "floorOdds", "rulesOdds", "itip", "trading", "detailsButton", "detailsNotice",
-  `${evalSrc}\n${lift("floorFor")}\n${lift("floorOf")}\n${lift("floorStopped")}\n${lift("floorNoteHTML")}\n${lift("floorBtnHTML")}\n${lift("rebaselineBody")}\n${lift("rebaselineShown")}\n${expSrc}\n${plugSrc}\n${vcSrc}\n${lift("markHTML")}\n${lift("venueKeyHelp")}\n${lift("estimateValue")}\n${lift("endedAccount")}\n${lift("accountStanding")}\n${lift("standFig")}\n${lift("standFigsHTML")}\n${lift("standCap")}\n${lift("standingLineHTML")}\n${lift("floorOddsHTML")}\n${lift("rulesOddsHTML")}\n${lift("checkHTML")}\n${lift("checkNoticeHTML")}\n${lift("connRowHTML")}\n${lift("canDoHTML")}\n${lift("brandsOf")}\n${lift("brokerRowHTML")}\n${lift("brandGroupHTML")}\n${lift("venueInfoBody")}\n${lift("connCard")}\n${lift("offCard")}\n${lift("pageLimitsHTML")}\n${lift("seedPauses")}\n${lift("pauseDirty")}\n${lift("pausesHTML")}\n${lift("connectionsHTML")}\nreturn {connRowHTML, connectionsHTML, canDoHTML, brokerRowHTML, brandGroupHTML, brandsOf, markHTML, connCard, offCard, venueInfoBody, accountStanding, standingLineHTML, estimateValue, checkHTML, pausesHTML, seedPauses, rebaselineBody, rebaselineShown};`
+  `${evalSrc}\n${lift("floorFor")}\n${expSrc}\n${plugSrc}\n${vcSrc}\n${lift("markHTML")}\n${lift("venueKeyHelp")}\n${lift("estimateValue")}\n${lift("endedAccount")}\n${lift("accountStanding")}\n${lift("standFig")}\n${lift("standFigsHTML")}\n${lift("standCap")}\n${lift("standingLineHTML")}\n${lift("floorOddsHTML")}\n${lift("rulesOddsHTML")}\n${lift("checkHTML")}\n${lift("checkNoticeHTML")}\n${lift("connRowHTML")}\n${lift("canDoHTML")}\n${lift("brandsOf")}\n${lift("brokerRowHTML")}\n${lift("brandGroupHTML")}\n${lift("venueInfoBody")}\n${lift("connCard")}\n${lift("offCard")}\n${lift("pageLimitsHTML")}\n${lift("seedPauses")}\n${lift("pauseDirty")}\n${lift("pausesHTML")}\n${lift("connectionsHTML")}\nreturn {connRowHTML, connectionsHTML, canDoHTML, brokerRowHTML, brandGroupHTML, brandsOf, markHTML, connCard, offCard, venueInfoBody, accountStanding, standingLineHTML, estimateValue, checkHTML, pausesHTML, seedPauses};`
 )(esc, isNum, fmtUsd, fmtDay, fmtDT, sideOf, tsMs, ago, exName, isLive, T, venueOf, VENUES, VENUE_LOGOS, tradesHere, active, DASH, floorOdds, rulesOdds, itip, tradingStub, detailsButton, detailsNotice);
 const connCardHTML = connRowHTML;
 
@@ -101,39 +101,6 @@ ok(balanced(connCardHTML(local, {limits: {}})), "a row with no loss floor balanc
 /* real money must never be mistakable for practice money */
 ok(connCardHTML(real, tr).includes("LIVE"), "a live connection says LIVE");
 ok(!connCardHTML(real, tr).includes("TESTNET"), "a live connection never also says TESTNET");
-// the loss floor was reached: the row says so and offers the re-measure, an untouched one does not
-const latched = {...tr, floor_latched: {"binance-live": {floor: 50, loss: 52.5, equity: 1188, baseline: 1240.5}}};
-ok(/Loss floor reached: down \$53 of your \$50 floor/.test(connCardHTML(real, latched)), "a reached floor is stated in numbers");
-ok(/your agent closed what it opened here/i.test(connCardHTML(real, latched)), "and says what your agent did");
-ok(/data-tr="conn-rebaseline"/.test(connCardHTML(real, latched)), "and offers the re-measure");
-ok(balanced(connCardHTML(real, latched)), "a latched row's tags balance");
-ok(standingLineHTML(real, latched).includes("Stopped at its loss floor") && !/left before this account stops/.test(standingLineHTML(real, latched)),
-   "a latched row leads with stopped, never with money left");
-ok(!/Loss floor reached/.test(connCardHTML(real, tr)), "a row below its floor shows no floor note");
-// re-measure is always offered (a deposit or withdrawal needs it), behind a confirm with the numbers (wt-ui e7a0a8d)
-ok(/data-tr="conn-rebaseline"/.test(connCardHTML(real, tr)), "a row below its floor still offers the re-measure");
-const rb = rebaselineBody("binance-live", {baseline_equity: 1240.5, equity: 1500, loss_counted: 40, max_total_loss_usd: 50, floor_reached: null});
-ok(/Starting balance: <b>\$1,241<\/b> now, <b>\$1,500<\/b> after this/.test(rb), "the confirm shows the old and new starting balance");
-ok(/resets how much loss has been counted/.test(rb) && /\$40 loss counted so far goes back to zero/.test(rb), "and says the loss count is reset");
-ok(!/reached its loss floor/.test(rb), "and says nothing of a floor that was not reached");
-const rbHit = rebaselineBody("binance-live", {baseline_equity: 1240.5, equity: 1188, loss_counted: 52.5, max_total_loss_usd: 50, floor_reached: {floor: 50, loss: 52.5}});
-ok(/reached its loss floor: down \$53 of your \$50 floor/.test(rbHit) && /clears that, and your agent may trade on it again/.test(rbHit), "a reached floor that is cleared is said plainly");
-ok(balanced(rb) && balanced(rbHit), "the confirm's tags balance");
-// the second confirm, after the numbers moved: one short line above the new numbers
-const rb2 = rebaselineBody("binance-live", {baseline_equity: 1240.5, equity: 1600, loss_counted: -359.5, max_total_loss_usd: 50, floor_reached: null}, "The numbers changed. Check them again.");
-ok(/The numbers changed\. Check them again\./.test(rb2) && /<b>\$1,600<\/b> after this/.test(rb2) && balanced(rb2), "the second confirm says the numbers changed and shows the new ones");
-ok(!/numbers changed/.test(rb), "the first confirm does not");
-const sh = rebaselineShown({baseline_equity: 1240.5, equity: 1500, floor_reached: {floor: 50}, loss_counted: 40});
-ok(sh.baseline_equity === 1240.5 && sh.equity === 1500 && sh.floor_reached === true && Object.keys(sh).length === 3, "the confirm sends back only the numbers it showed");
-// a loss that cannot be measured until the account is re-measured: said, with the button
-const unmeasured = {...real, remeasure: true};
-ok(/cannot measure this account's loss/.test(connCardHTML(unmeasured, tr)), "an unmeasurable loss is stated");
-ok(/data-tr="conn-rebaseline"/.test(connCardHTML(unmeasured, tr)), "and offers the re-measure");
-ok(standingLineHTML(unmeasured, tr).includes("Stopped: loss not measured") && !/left before this account stops/.test(standingLineHTML(unmeasured, tr)),
-   "an unmeasurable row leads with stopped, never with an amount");
-ok(standingLineHTML({...unmeasured, baseline_equity: null, capital_usd: null}, tr).includes("Stopped: loss not measured"),
-   "and says so with no value to show");
-ok(balanced(connCardHTML(unmeasured, tr)), "an unmeasured row's tags balance");
 ok(connCardHTML(demoConn, tr).includes("Paper"), "a practice connection says Paper");
 ok(!connCardHTML(demoConn, tr).includes("LIVE"), "a practice connection never says LIVE");
 /* an evaluation is paper money bought with real money: its own kind, never "Paper" or LIVE */

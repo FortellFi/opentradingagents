@@ -17,7 +17,6 @@ import {D, actorOf, agentIcon, agentOf, claudeLine, costed, isClaudeAction, load
 import {newsActivityLine, newsCardLine} from "./newscheck.js";
 import {accountLabel, accountStanding, brandsOf, conns, exName, floorFor, markHTML, stakesTag, stopRowTag, venueOf} from "./trading.js";
 import {lessonsButton, lessonsEnsure, lessonsKeepForm, lessonsKeepModal, lessonsModalHTML} from "./lessons.js";
-import {paperLabSection, ensureLab, labTotal, labHasGroups, labVenues, labVenueMatches} from "./whatif.js";
 import {acctAll, acctAllExtras, acctAllRows, acctBar, acctEndedExtras, acctEndedPnl, acctIsAll, acctOf, acctTrading, acctViewed, acctWith} from "./accounts.js";
 import {WI, whatifChip, wireWhatif} from "./whatif.js";
 
@@ -255,9 +254,7 @@ function venueStats(c, allPos){
     : ownTighter && floor != null && isNum(value) ? value - floor
     : live && isNum(st.roomToFloor) ? st.roomToFloor : estRoom;
   const atRisk = mine.reduce((a, p) => a + (p.riskUsd || 0), 0);
-  // the floor stopped this account: reached, or its loss cannot be measured until it is re-measured.
-  // Either way your agent places nothing new here, so no room is shown as money left.
-  const stopped = endedHere ? "" : over ? "ended" : (t.floor_latched || {})[c.name] ? "floor reached" : c.remeasure && isNum(maxLoss) ? "not measured" : "";
+  const stopped = endedHere ? "" : over ? "ended" : "";
   return {c, tag: stakesTag(c), brand: venueLabel(c), stopped,
           baseline, haveBase, openPnl, realised, totalPnl: (endedHere || (over && isNum(over.value))) && isNum(value) && haveBase ? value - baseline : totalPnl, over,
           value, floor, room, atRisk, inTrade: mine.length, positions: mine, maxLoss,
@@ -268,8 +265,8 @@ function venueStats(c, allPos){
    last read. Nothing for an account that is trading. */
 const endedLine = v => v && (v.over || v.ended) && isNum(v.realised)
   ? {booked: v.baseline + v.realised, endAt: v.endAt} : {};
-/* The Room left cell of one venue: "floor reached" or "not measured" when the floor stopped it,
-   else its room in dollars, else null. Tone: down when stopped or at or past the floor. */
+/* The Room left cell of one venue: "Ended" when its account ended, else its room in dollars, else
+   null. Tone: down when stopped or at or past the floor. */
 const roomText = v => (v.ended ? "Ended" : "") || v.stopped || (v.room != null ? fmtUsd(v.room) : null);
 const roomTone = v => v.stopped || (v.room != null && v.room <= 0) ? "down" : "";
 // one display name per venue, used by the selector, the hero header and the chart legend so they
@@ -1132,7 +1129,6 @@ function pipeline(pos){
   // "check" / "empty"). Describe shows no word when every idea has code (a neutral ring); otherwise
   // "needs code". The tile's number is still exactly the sum of its hover rows.
   const nLive = liveStrats.length, nNoCode = nDesc - nDescCode;
-  const nRuleOff = firedStrategies().filter(x => !liveStrats.includes(x)).length;
   const tiles = [
     {k: "idea", lab: "Describe", c: nDesc, sub: nDesc ? `${nDescCode} with code` : "tell your agent",
      status: nDesc === 0 ? "grey" : nNoCode ? "amber" : "neutral", word: nNoCode ? "needs code" : "",
@@ -1141,14 +1137,10 @@ function pipeline(pos){
      status: nBt === 0 && !nRunning ? "grey" : nFail ? "amber" : "green", word: nBt === 0 && !nRunning ? "" : nFail ? "some failed" : "all passed",
      kv: [["Passed", nPass], ["Failed", nFail]]},
     {k: "paper", lab: "Paper", c: paperReady() ? nPaper : "",
-     // the test count rides the existing small line ("1 ready, +1,182 in test"), so the tile keeps its size
-     sub: !paperReady() ? "loading…" : ((nPaper ? `${pReady} ready` : "none on paper")
-          + (labHasGroups() ? `, +${labTotal().toLocaleString()} in test` : "")),
+     sub: !paperReady() ? "loading…" : nPaper ? `${pReady} ready` : "none on paper",
      status: !paperReady() || nPaper === 0 ? "grey" : pDrift ? "amber" : "green", word: !paperReady() || nPaper === 0 ? "" : pDrift ? "needs a look" : "ready",
-     kv: (paperReady() ? [["Ready", pReady], ["Needs a look", pDrift], ["Proving", pProv]] : [["Status", "still loading"]])
-         .concat(labHasGroups() ? [["In the paper test", labTotal().toLocaleString()]] : [])},
-    // the count stays what is switched on; a strategy its own rule switched off is named in the small line
-    {k: "live", lab: "Live", c: nLive, sub: `${inTrade} position${inTrade === 1 ? "" : "s"} open${nRuleOff ? `, ${nRuleOff} switched off by your rule` : ""}`,
+     kv: paperReady() ? [["Ready", pReady], ["Needs a look", pDrift], ["Proving", pProv]] : [["Status", "still loading"]]},
+      {k: "live", lab: "Live", c: nLive, sub: `${inTrade} position${inTrade === 1 ? "" : "s"} open`,
      status: nLive === 0 ? "grey" : lAttn ? "red" : lSkip ? "amber" : "green", word: nLive === 0 ? "" : lAttn ? "needs attention" : lSkip ? "skipped" : "running",
      kv: [["Healthy", lHealthy], ["Needs attention", lAttn], ["Skipped", lSkip]]},
   ];
@@ -1496,22 +1488,20 @@ function describeStage(){
   </div>`;
 }
 function liveCards(pos){
-  const on = liveStrategies();
-  const strats = on.concat(firedStrategies().filter(x => !on.includes(x)));   // switched off by its own rule: still shown, with why
+  const strats = liveStrategies();
   if (!strats.length) return stageEmpty("No live strategies", "Take a strategy live from its paper track once it has proved itself.") + journeysSection();
   const byStrat = {}; (D.stages || []).forEach(s => { byStrat[s.strategy] = s; });
   const sums = strats.map(strat => {
     const s = byStrat[strat] || {strategy: strat};
-    const syms = [...new Set((D.deps || []).filter(d => d.strategy === strat && shownLive(d).length).map(d => d.symbol))];
+    const syms = [...new Set((D.deps || []).filter(d => d.strategy === strat && (d.trading_on || []).length).map(d => d.symbol))];
     const mine = pos.filter(p => p.strategy === strat);
-    const offBy = !on.includes(strat);   // every venue it traded on, its own rule switched off
     const openPnl = mine.length ? mine.reduce((a, p) => a + (p.openPnl || 0), 0) : null;
     const atRisk = mine.reduce((a, p) => a + (p.riskUsd || 0), 0);
     const nearest = mine.reduce((m, p) => (isNum(p.distPct) && (m == null || p.distPct < m) ? p.distPct : m), null);
     const refusal = recentRefusal(strat);
     const skip = refusal ? calmSkip(refusal) : null;    // a full book or a held market is a calm skip, not a fault
     const attn = (isNum(nearest) && nearest <= 1.5) || (!!refusal && !skip) || (isNum(openPnl) && openPnl < 0 && isNum(nearest) && nearest <= 7);
-    return {s, strat, syms, mine, openPnl, atRisk, nearest, refusal, skip, attn, offBy, st: stageState(s, pos)};
+    return {s, strat, syms, mine, openPnl, atRisk, nearest, refusal, skip, attn, st: stageState(s, pos)};
   });
   const liveSort = {stop: (a, b) => (a.nearest ?? 1e9) - (b.nearest ?? 1e9), pnl: (a, b) => (b.openPnl || 0) - (a.openPnl || 0),
     risk: (a, b) => (b.atRisk || 0) - (a.atRisk || 0), name: (a, b) => a.strat.localeCompare(b.strat)};
@@ -1543,48 +1533,6 @@ function liveConnLine(strat, mine){
    identical: Auto still asks for its explicit confirmation, Off is always allowed, and "Trade it on
    another exchange" adds the connection in Ask. No new defaults are introduced here. ── */
 function floorIsSet(){ const l = tr().limits || {}; return l.max_total_loss_usd != null; }
-/* ── the switch-off rule the user decided in advance, per live venue (switch_off_status on each live
-   row of /api/deployments). Shown, never set here: your agent sets it when the user asks, and only
-   the user loosens it. A venue its rule switched off stays in view with the reason, so the user can
-   decide to switch it back on. ── */
-const firedOf = l => (l && l.approval === "off" && l.switch_off_status && l.switch_off_status.switched_off) || null;
-const usd2 = v => `$${Number(v).toFixed(2)}`;
-function ruleWords(R){
-  return joinParts([isNum(R.max_drawdown_usd) && `drawdown ${usd2(R.max_drawdown_usd)}`,
-    isNum(R.max_losing_streak) && `${R.max_losing_streak} losses in a row`,
-    isNum(R.min_win_rate_pct) && `win rate under ${R.min_win_rate_pct}% after ${R.min_win_rate_after}`].filter(Boolean));
-}
-function ruleNow(n){
-  return joinParts([`${n.trades || 0} trade${n.trades === 1 ? "" : "s"}`, isNum(n.drawdown_usd) && `drawdown ${usd2(n.drawdown_usd)}`,
-    isNum(n.losing_streak) && `streak ${n.losing_streak}`, isNum(n.win_rate_pct) && `win ${n.win_rate_pct}%`].filter(Boolean));
-}
-// one venue's rule under its mode switch: the thresholds, then where the count stands or why it fired
-function ruleLine2(l){
-  const st = l && l.switch_off_status; if (!st) return "";
-  const off = firedOf(l);
-  const tip = `If crossed: Off here, no new entries. Held positions keep their stop. Set for ${st.source === "config" ? "every live strategy" : "this strategy"}.`;
-  return `<div class="mxrule2${off ? " fired" : ""}"><span class="k">Switch-off rule${itip(tip)}</span><span class="v">${ruleWords(st.rule || {}) || "none"}</span>`
-    + (off ? `<span class="why">Switched off ${esc(fmtDT((off.at || 0) * 1000))}: ${esc(off.reason || "")}</span>`
-      : `<span class="now">now ${ruleNow(st.now || {})}</span>`) + `</div>`;
-}
-// the live rows the Live stage shows: every venue switched on, and every one its own rule switched off
-const shownLive = d => (d.live || []).filter(l => (d.trading_on || []).includes(l.venue) || firedOf(l));
-function firedStrategies(){ return [...new Set((D.deps || []).filter(d => (d.live || []).some(firedOf)).map(d => d.strategy))]; }
-/* The rule's state on a live card, in numbers: how far each armed rule is from firing, and which
-   venue it switched off and why. Empty when no rule covers the strategy. */
-function ruleCardLine(strat){
-  const rows = (D.deps || []).filter(d => d.strategy === strat).flatMap(d => (d.live || []).map(l => ({d, l})));
-  const fired = rows.filter(x => firedOf(x.l));
-  const armed = rows.filter(x => !firedOf(x.l) && (x.d.trading_on || []).includes(x.l.venue) && x.l.switch_off_status && x.l.switch_off_status.rule && Object.keys(x.l.switch_off_status.rule).length);
-  const nm = x => { const c = conns().find(y => y.name === x.l.venue); return c ? accountLabel(c) : x.l.venue; };
-  const prog = x => { const R = x.l.switch_off_status.rule, n = x.l.switch_off_status.now || {};
-    return joinParts([isNum(R.max_losing_streak) && `streak ${n.losing_streak || 0} of ${R.max_losing_streak}`,
-      isNum(R.max_drawdown_usd) && `drawdown ${usd2(n.drawdown_usd || 0)} of ${usd2(R.max_drawdown_usd)}`,
-      isNum(R.min_win_rate_pct) && `win ${isNum(n.win_rate_pct) ? n.win_rate_pct + "%" : "n/a"}, min ${R.min_win_rate_pct}% after ${R.min_win_rate_after}`].filter(Boolean)); };
-  const many = armed.length + fired.length > 1;
-  return fired.map(x => `<div class="grule fired">Switched off on ${esc(nm(x))}: ${esc(firedOf(x.l).reason || "its rule fired")}</div>`).join("")
-    + armed.map(x => `<div class="grule">Switch-off rule${many ? ` on ${esc(nm(x))}` : ""}: ${prog(x)}</div>`).join("");
-}
 function modeSeg(strat, symbol, venue, mode, floorSet){
   return `<span class="mxseg2" role="radiogroup" aria-label="Trading mode for ${esc(strat)} on ${esc(venue)}">${
     ["off", "ask", "auto"].map(m => {
@@ -1605,13 +1553,13 @@ function modeRow2(strat, symbol, venue, approval, floorSet){
 // detail page. Pass a falsy symbol for every deployment of the strategy.
 function modeControlsFor(strat, symbol){
   const floorSet = floorIsSet();
-  const deps = (D.deps || []).filter(d => d.strategy === strat && shownLive(d).length && (!symbol || d.symbol === symbol));
+  const deps = (D.deps || []).filter(d => d.strategy === strat && (d.trading_on || []).length && (!symbol || d.symbol === symbol));
   if (!deps.length) return "";
   const body = deps.map(d => {
-    const live = shownLive(d);
+    const live = (d.live || []).filter(l => (d.trading_on || []).includes(l.venue));
     const onV = new Set(live.map(l => l.venue));
     const avail = conns().filter(c => !onV.has(c.name));
-    const rows = live.map(l => modeRow2(d.strategy, d.symbol, l.venue, l.approval, floorSet) + ruleLine2(l)).join("");
+    const rows = live.map(l => modeRow2(d.strategy, d.symbol, l.venue, l.approval, floorSet)).join("");
     const add = avail.length ? `<div class="mxadd2">${avail.map(c => `<button class="mxadd2b" type="button" data-mxadd="${esc(d.strategy)}|${esc(d.symbol)}|${esc(c.name)}" ${floorSet ? "" : "disabled"} title="${floorSet ? "Trade it on this exchange too (adds in Ask)" : "Set a loss floor first"}">+ ${esc(accountLabel(c))}</button>`).join("")}</div>` : "";
     return `<div class="mxgrp">${deps.length > 1 ? `<div class="mxgrp-h">${esc(shortSym(d.symbol))}</div>` : ""}${rows}${add}</div>`;
   }).join("");
@@ -1619,13 +1567,12 @@ function modeControlsFor(strat, symbol){
   return `<div class="mxctl">${guard}${body}</div>`;
 }
 function liveCard(x){
-  const {s, strat, syms, mine, openPnl, atRisk, nearest, refusal, skip, attn, offBy, st} = x;
+  const {s, strat, syms, mine, openPnl, atRisk, nearest, refusal, skip, attn, st} = x;
   const inTrade = mine.length > 0;
   let big, bigTone, sub, subDetail = "";
-  if (offBy && !inTrade){ big = "switched off"; bigTone = "down"; sub = "by your rule, no new entries"; }
   // item 6: the needs-attention line is the short reason; the original venue text (when the server sends
   // `detail`) is behind a Details button, never dumped into the card
-  else if (attn && refusal){ big = "needs attention"; bigTone = "down"; sub = `refused ${ago((refusal.at || 0) * 1000)}: ${friendlyError(refusal)}`; subDetail = refusal.detail || ""; }
+  if (attn && refusal){ big = "needs attention"; bigTone = "down"; sub = `refused ${ago((refusal.at || 0) * 1000)}: ${friendlyError(refusal)}`; subDetail = refusal.detail || ""; }
   else if (inTrade && isNum(openPnl)){
     big = Math.abs(openPnl) < 0.005 ? "$0.00" : fmtUsdS(openPnl); bigTone = Math.abs(openPnl) < 0.005 ? "flat" : toneOf(openPnl);
     sub = `${fmtUsd(atRisk)} at risk${isNum(nearest) ? `, ${nearest.toFixed(1)}% to nearest stop` : ""}`;
@@ -1642,8 +1589,8 @@ function liveCard(x){
     <div class="gh"><a class="snm" href="${stratHref(strat)}" title="Open the ${esc(strat)} strategy page">${esc(strat)}</a>${syms.length ? `<span class="sy">${esc(symLabel)}</span>` : ""}</div>
     <div class="gp ${bigTone}"${pnlBreak ? ` title="${esc(pnlBreak)}"` : ""}>${big}</div>
     <div class="gsub" title="${esc(sub)}">${esc(sub)}${subDetail ? detailsButton(subDetail, "Why the venue refused") : ""}</div>
-    ${liveConnLine(strat, mine)}${ruleCardLine(strat)}${nextCheckLine(strat, syms)}${newsCardLine(s)}
-    ${oooNote(st)}${cardSpark(cardSeries("live", strat, mine), inTrade ? (toneOf(openPnl) === "down" ? "down" : "up") : undefined)}${gnext(offBy ? "next: you decide if it goes back on" : st.next)}</div>`;
+    ${liveConnLine(strat, mine)}${nextCheckLine(strat, syms)}${newsCardLine(s)}
+    ${oooNote(st)}${cardSpark(cardSeries("live", strat, mine), inTrade ? (toneOf(openPnl) === "down" ? "down" : "up") : undefined)}${gnext(st.next)}</div>`;
 }
 function backtestCards(pos){
   // a strategy shows here when it has a saved run, or (UI-ready) when a backtest is running now
@@ -1884,7 +1831,7 @@ const sharedCosts = tracks => { const s = new Set(tracks.filter(t => isNum(t.fee
 function paperView(){
   if (!paperReady()) return `<div class="d3-paperload" role="status"><span class="bt-spin" aria-hidden="true"></span>Paper tracks are still loading. The rest of the Desk is ready.</div>`;
   const tracks = (D.paper || []);
-  if (!tracks.length && !labHasGroups())
+  if (!tracks.length)
     return stageEmpty("Nothing on paper", "Press “Try it on paper” on an idea that passed its backtest.");
   const models = tracks.map(paperModel);
   const paperSort = {
@@ -1899,11 +1846,8 @@ function paperView(){
   const costs = sharedCosts(tracks);
   const byStrat = {}; (D.stages || []).forEach(s => { byStrat[s.strategy] = s; });
   const pos = openPositions();
-  // the user's own paper strategies stay first and unchanged; the paper strategy lab (a group of
-  // hundreds of solo test accounts) sits below them, read-only, never offering to go live.
   return stageHint(`Forward test, is each market behaving like its backtest?${costs ? ` Returns are after ${esc(costs)}${tracks.some(t => (t.costs || {}).assumed) ? ", assumed for lack of a known venue cost" : ""}.` : ""}`)
-    + toolbar("paper") + `<div class="d3-ggrid">${models.map(r => paperCard(r, byStrat, pos)).join("")}</div>`
-    + (labHasGroups() ? paperLabSection() : "");
+    + toolbar("paper") + `<div class="d3-ggrid">${models.map(r => paperCard(r, byStrat, pos)).join("")}</div>`;
 }
 /* One paper track's real state: progress toward a verdict (the slower of days and trades), the
    trades so far as W/L markers, the holding if any, and how far it drifts from the backtest. */
@@ -3327,157 +3271,12 @@ export function paintClaude(){
 /* The live detail page for one strategy: its open positions, where it trades (venue, mode, what
    is at stake), its risk against the account room, the journey, and its recent fills, closes,
    refusals and skips. Built entirely from the live state, real data only. */
-/* ── Live vs backtest ──────────────────────────────────────────────────────
-   Did live take the trades the backtest took, at what price, with what result? Report-only.
-   The numbers are all worked out server side (dashboard/live_check.py); this only renders
-   them, in the live detail page's own cards, tables and tones. Everything from the data is
-   escaped. Good at 390px: the comparison table stacks with data-labels like pm-table. */
-const lcBps = v => !isNum(v) ? "n/a" : `${v > 0 ? "+" : ""}${v} bps`;
-const lcR = v => !isNum(v) ? "n/a" : `${v > 0 ? "+" : ""}${v.toFixed(2)}R`;   // two decimals, 0 -> 0.00R
-const lcDate = ts => !isNum(ts) ? "" : new Date(ts).toLocaleDateString(undefined, {month: "short", day: "numeric"});
-const lcWhen = ts => !isNum(ts) ? "" : new Date(ts).toLocaleString(undefined, {weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"});
-
-const LC_EXIT = {stop: "Stop", signal: "Signal", target: "Target", time_limit: "Time", trailing: "Trailing", end: "Still open"};
-function lcExitFam(t){
-  t = String(t || "").toLowerCase();
-  if (t === "trailing_stop" || t.includes("trailing")) return "trailing";
-  if (t.includes("stop")) return "stop";
-  if (t.includes("target") || t.includes("take_profit") || t.includes("take profit")) return "target";
-  if (t.includes("time")) return "time_limit";
-  if (t === "end") return "end";
-  if (t === "app" || t.includes("signal")) return "signal";
-  return t;
-}
-const lcExitName = t => LC_EXIT[lcExitFam(t)] || String(t || "");
-// An R value that rounds to 0.00 is neutral, never a tone.
-const lcTone = v => (!isNum(v) || Math.abs(v) < 0.005) ? "" : toneOf(v);
-
-/** A short structured hover: a label on the left, a value on the right, numbers over prose. */
-function lcHover(rows){
-  return rows.filter(r => r).map(([k, v]) => `${esc(k)}: ${esc(String(v))}`).join(", ");
-}
-
-function liveCheckPair(p){
-  if (p.error) return `<div class="lc-pair"><div class="lc-head"><b>${esc(shortSym(p.symbol || ""))}</b>${p.connection ? `<span class="mut">${esc(venueTabName(p.connection))}</span>` : ""}</div>
-    <div class="ld-empty">${esc(p.error)}</div></div>`;
-  const c = p.counts || {}, slip = p.slippage || {}, rg = p.r_gap || {}, ed = p.entry_diff || {};
-  const cov = p.coverage || {}, nm = p.not_misses || {};
-  const crossVenue = p.prices_from_venue === false;
-  const closedMatched = (c.matched || 0) - (c.matched_open || 0);
-  const total = closedMatched + (c.misses || 0) + (c.near || 0);
-  const trades = n => `${n} ${n === 1 ? "trade" : "trades"}`;
-  const stat = (label, val, tone, sub, hover) => `<div class="lc-stat"${hover ? ` title="${esc(hover)}"` : ""}><span>${esc(label)}</span><b class="${tone || ""}">${val}</b>${sub ? `<small class="lc-sub">${esc(sub)}</small>` : ""}</div>`;
-  // R gap: colour only with enough trades, an interval clear of zero, and a non-zero value.
-  const gapColour = rg.enough === true && rg.within_luck === false && Math.abs(rg.avg || 0) >= 0.005;
-  const gapTone = gapColour ? toneOf(rg.avg) : "";
-  const gapWithin = rg.within_luck === null ? "too few" : rg.within_luck ? "yes" : "no";
-  // One tile for entry cost (the measured slippage); the entry-vs-backtest difference is in its hover.
-  const slipTone = slip.differs === true ? (slip.above_assumed ? "down" : "up") : "";
-  const slipSub = isNum(slip.count)
-    ? `${trades(slip.count)}${isNum(slip.assumed_bps) ? `, assumed ${slip.assumed_bps}` : ""}`
-    : "";
-  const stats = `<div class="lc-stats">
-    ${stat("Taken live", `${closedMatched} / ${total}`, "", total ? "backtest trades" : "", lcHover([["matched", c.matched], ["missed", c.misses], ["extra live", c.live_only], ["late", c.near], ["still open", c.open]]))}
-    ${stat("R gap / trade", rg.count ? lcR(rg.avg) : "n/a", gapTone, rg.count ? trades(rg.count) : "", lcHover([["within luck", gapWithin], ["interval", rg.ci ? `${rg.ci[0]} to ${rg.ci[1]}R` : "n/a"], ["live avg", isNum(rg.live_r) ? rg.live_r.toFixed(2) + "R" : "n/a"], ["backtest avg", isNum(rg.backtest_r) ? rg.backtest_r.toFixed(2) + "R" : "n/a"], ["live money", isNum(rg.live_money_usd) ? fmtUsdS(rg.live_money_usd) : "n/a"]]))}
-    ${stat("Entry cost", isNum(slip.mean_bps) ? lcBps(slip.mean_bps) : "n/a", slipTone, slipSub, lcHover([["median", lcBps(slip.median_bps)], ["range", `${lcBps(slip.lo_bps)} to ${lcBps(slip.hi_bps)}`], ["assumed", isNum(slip.assumed_bps) ? slip.assumed_bps + " bps" : "n/a"], ["differs", slip.differs === true ? "yes" : slip.differs === false ? "no" : "too few"], ["entry vs backtest", `${lcBps(ed.avg_bps)}${crossVenue ? " (cross-venue, not judged)" : ""}`]]))}
-  </div>`;
-  const rCol = "R is profit or loss in units of the trade's risk, its stop distance.";
-  const rows = (p.matched || []).slice().sort((a, b) => (b.signal_bar_ts || 0) - (a.signal_bar_ts || 0)).map(m => {
-    const lv = m.live || {}, bt = m.backtest || {};
-    const le = lcExitName(m.live_exit), be = lcExitName(m.backtest_exit);
-    const exitCell = m.backtest_open
-      ? `${esc(le)}${PART_SEP}<span class="mut">backtest: still holds</span>`
-      : (m.exit_match === false ? `${esc(le)}${PART_SEP}<span class="lc-diff">backtest: ${esc(be)}</span>` : esc(le));
-    const note = m.exit_note ? ` <span class="lc-diff" title="${esc(m.exit_note)}">*</span>` : "";
-    return `<tr>
-      <td data-label="Date" title="${esc(lcWhen(m.signal_bar_ts))}">${esc(lcDate(m.signal_bar_ts))}</td>
-      <td data-label="Side"><span class="pp-side ${m.side === "short" ? "s" : "l"}">${esc(m.side || "")}</span></td>
-      <td class="num" data-label="Entry" title="${esc(lcHover([["live", isNum(lv.entry) ? fmtP(lv.entry) : "n/a"], ["backtest", isNum(bt.entry) ? fmtP(bt.entry) : "n/a"], crossVenue ? ["cross-venue, not judged", ""] : ["+ = worse for you", ""]]))}">${lcBps(m.entry_diff_bps)}${crossVenue ? "*" : ""}</td>
-      <td class="num ${toneOf(lv.r)}" data-label="Live">${lcR(lv.r)}</td>
-      <td class="num ${m.backtest_open ? "" : toneOf(bt.r)}" data-label="Backtest">${m.backtest_open ? "holds" : lcR(bt.r)}</td>
-      <td class="num ${m.backtest_open ? "" : lcTone(m.r_gap)}" data-label="Gap">${m.backtest_open ? "n/a" : lcR(m.r_gap)}</td>
-      <td class="mut lc-exit" data-label="Exit" title="${esc(lcHover([["live", m.live_exit || "n/a"], ["backtest", m.backtest_open ? "still holds" : (m.backtest_exit || "n/a")], m.exit_note ? [m.exit_note, ""] : null]))}">${exitCell}${note}</td>
-    </tr>`;
-  }).join("");
-  const table = rows
-    ? `<div class="ld-scroll"><table class="pm-table lc-table"><thead><tr>
-        <th>Date</th><th>Side</th><th class="num" title="Fill price against the backtest, in basis points. Positive is worse for you.">Entry diff</th><th class="num" title="${esc(rCol)}">Live</th><th class="num" title="${esc(rCol)}">Backtest</th><th class="num" title="Live R minus backtest R. ${esc(rCol)}">Gap</th><th>Exit</th></tr></thead>
-      <tbody>${rows}</tbody></table></div>`
-    : `<div class="ld-empty">No matched trades yet.</div>`;
-  // One tidy list: missed, extra and late trades, each a date, a side and a short reason.
-  const evt = (ts, side, text, cls) => `<div class="lc-ev"><span class="lc-evd" title="${esc(lcWhen(ts))}">${esc(lcDate(ts))}</span><span class="pp-side ${side === "short" ? "s" : "l"}">${esc(side || "")}</span><span class="${cls || "mut"}">${esc(text)}</span></div>`;
-  const events = [];
-  (p.misses || []).forEach(m => events.push([m.signal_bar_ts, evt(m.signal_bar_ts, m.side, `missed: ${m.reason || "no record of why"}`, "lc-evmiss")]));
-  (p.live_only || []).forEach(m => events.push([m.signal_bar_ts, evt(m.signal_bar_ts, m.side, "extra, the backtest did not take it")]));
-  (p.near_late || []).forEach(m => events.push([m.signal_bar_ts, evt(m.signal_bar_ts, m.side, `entered ${m.gap_bars} candle${m.gap_bars === 1 ? "" : "s"} later than the backtest`)]));
-  const evList = events.sort((a, b) => (b[0] || 0) - (a[0] || 0)).slice(0, 10).map(e => e[1]).join("");
-  const openList = (p.open_positions || []).map(o => evt(o.signal_bar_ts, o.side, o.says)).join("");
-  const notes = [];
-  const bl = (nm.before_live || []).length, wo = (nm.while_off || []).length, bp = (nm.before_prices || []).length;
-  if (bl) notes.push(`${bl} before this went live`);
-  if (wo) notes.push(`${wo} while trading was off`);
-  if (bp) notes.push(`${bp} before the prices on hand`);
-  if (c.unparsed) notes.push(`${c.unparsed} live with no signal id`);
-  const suggest = isNum(p.suggest_slippage_bps)
-    ? `<div class="lc-suggest">Measured slippage is above the backtest's, beyond noise. To re-run the backtest at the measured rate, pass <code>--slippage-bps ${esc(String(p.suggest_slippage_bps))}</code>. Suggestion only.</div>`
-    : "";
-  const covNote = cov.complete === false && cov.says ? `<div class="lc-note mut">${esc(cov.says)}.</div>` : "";
-  const winNote = p.window_note ? `<div class="lc-note mut">${esc(p.window_note)}.</div>` : "";
-  const crossNote = crossVenue ? `<div class="lc-note mut">* Replay prices are not the venue's own, so the entry gap is a cross-venue difference and is not judged.</div>` : "";
-  return `<div class="lc-pair">
-    <div class="lc-head"><b>${esc(shortSym(p.symbol || ""))}</b>${p.connection ? `<span class="mut">${esc(venueTabName(p.connection))}</span>` : ""}</div>
-    ${p.data_source ? `<div class="lc-src mut">prices: ${esc(p.data_source)}</div>` : ""}
-    <div class="lc-says">${esc(p.says || "")}</div>
-    ${stats}
-    ${table}
-    ${openList ? `<div class="lc-evs">${openList}</div>` : ""}
-    ${evList ? `<div class="lc-evs">${evList}</div>` : ""}
-    ${notes.length ? `<div class="lc-notes">${notes.map(n => `<span class="lc-chip">${esc(n)}</span>`).join("")}</div>` : ""}
-    ${winNote}${suggest}${covNote}${crossNote}
-  </div>`;
-}
-
-// The totals over every pair, shown above the pairs only when there is more than one.
-function liveCheckOverall(o){
-  if (!o || !isNum(o.total)) return "";
-  const gapColour = o.enough === true && o.within_luck === false && Math.abs(o.mean_gap || 0) >= 0.005;
-  const stat = (label, val, tone) => `<div class="lc-stat"><span>${esc(label)}</span><b class="${tone || ""}">${val}</b></div>`;
-  return `<div class="lc-overall">
-    <div class="lc-says lc-osays">${esc(o.says || "")}</div>
-    <div class="lc-stats">
-      ${stat("Taken live", `${o.taken} / ${o.total}`, "")}
-      ${stat("Live avg R", isNum(o.mean_live_r) ? lcR(o.mean_live_r) : "n/a", "")}
-      ${stat("Backtest avg R", isNum(o.mean_backtest_r) ? lcR(o.mean_backtest_r) : "n/a", "")}
-      ${stat("Gap / trade", isNum(o.mean_gap) ? lcR(o.mean_gap) : "n/a", gapColour ? toneOf(o.mean_gap) : "")}
-    </div></div>`;
-}
-
-function liveCheckSection(det){
-  let body;
-  if (det && det.liveCheckBusy && !det.liveCheck){
-    body = `<div class="ld-empty" role="status">Replaying the backtest over the live dates…</div>`;
-  } else if (det && det.liveCheckErr){
-    body = `<div class="ld-empty">Could not run the comparison: ${esc(det.liveCheckErr)}. Nothing has been changed.</div>`;
-  } else {
-    const lc = (det && det.liveCheck) || {};
-    const pairs = lc.pairs || [];
-    const overall = pairs.length > 1 ? liveCheckOverall(lc.overall) : "";
-    body = pairs.length
-      ? overall + pairs.map(liveCheckPair).join("")
-      : `<div class="ld-empty">No live trades yet to compare with the backtest. Once this strategy has traded on a connection, the trade-by-trade comparison shows here.</div>`;
-  }
-  return `<div class="ld-card lc-card"><div class="ld-ct">Live vs backtest</div>
-    <div class="ld-hint">Did live match the backtest?</div>
-    ${body}</div>`;
-}
-
-export function liveDetail(strategy, det, streakRowHTML){
+export function liveDetail(strategy){
   const hl = DV.hilite; DV.hilite = "";   // one-shot: a notification can ask to flag one market's row
   const pos = openPositions();
   const mine = pos.filter(p => p.strategy === strategy).slice().sort((a, b) => (a.distPct ?? 1e9) - (b.distPct ?? 1e9));
   const s = (D.stages || []).find(x => x.strategy === strategy) || {strategy};
   const st = stageState(s, pos), h = accountHealth(pos), room = h.roomToFloor;
-  const offRule = !liveStrategies().includes(strategy) && firedStrategies().includes(strategy);   // its own rule switched it off
   const atRisk = mine.reduce((a, p) => a + (p.riskUsd || 0), 0);
   const openPnl = mine.length ? mine.reduce((a, p) => a + (p.openPnl || 0), 0) : null;
   const items = activityItems(pos, true).filter(x => x.strategy === strategy && isNum(x.ts)).sort((a, b) => b.ts - a.ts);
@@ -3493,12 +3292,12 @@ export function liveDetail(strategy, det, streakRowHTML){
         <td class="pm-stopc" data-label="To stop"><div class="pp-bar ${near ? "down" : mid ? "warn" : "ok"}"><i style="width:${prox.toFixed(0)}%"></i></div><span class="pm-dist">${isNum(p.distPct) ? p.distPct.toFixed(1) + "%" : "n/a"}</span></td>
         <td class="num" data-label="Risk">${isNum(p.riskUsd) ? fmtUsd(p.riskUsd) : "n/a"}</td><td class="num ${toneOf(p.openPnl)}" data-label="P&L">${isNum(p.openPnl) ? fmtUsdS(p.openPnl) : "n/a"}</td><td class="num mut" data-label="Age">${p.openedAt ? ago(p.openedAt) : "n/a"}</td></tr>`;
     }).join("")}</tbody></table></div>`
-    : `<div class="ld-empty">${offRule ? "No open position. Switched off, so no new entries." : "No open position right now. Watching for a signal."}</div>`;
+    : `<div class="ld-empty">No open position right now. Watching for a signal.</div>`;
   const evItem = x => `<div class="ld-ev"><span class="ap-ic ${x.type}" title="${esc(EV_WORD[x.type] || x.type)}">${EV_GLYPH[x.type] || ""}</span>
     <div class="ld-evtx"><div class="ld-evl">${evLine(x)}</div><div class="ld-evm">${esc(shortSym(x.symbol || ""))}${x.venue ? PART_SEP + esc(venueTabName(x.venue)) : ""}</div></div><div class="ap-right">${evPnl(x)}<span class="ld-evtm">${esc(ago(x.ts))}</span></div></div>`;
   return `<div class="det ld">
     <button class="crumb" data-detback="0">‹ Desk</button>
-    <div class="ld-head"><h1><a class="stratlink" href="${stratHref(strategy)}" title="Open the ${esc(strategy)} strategy page">${esc(strategy)}<span class="mxgo" aria-hidden="true">→</span></a></h1>${offRule ? '<span class="dtag bad">Switched off by your rule</span>' : '<span class="dtag good">Live</span>'}</div>
+    <div class="ld-head"><h1><a class="stratlink" href="${stratHref(strategy)}" title="Open the ${esc(strategy)} strategy page">${esc(strategy)}<span class="mxgo" aria-hidden="true">→</span></a></h1><span class="dtag good">Live</span></div>
     <div class="ld-conn">${liveConnLine(strategy, mine) || '<span class="mut">No connection switched on.</span>'}</div>
     <div class="ld-grid">
       <div class="ld-card"><div class="ld-ct">Open positions<span class="pp-ct">${mine.length}</span></div>${posTable}</div>
@@ -3508,15 +3307,13 @@ export function liveDetail(strategy, det, streakRowHTML){
           <div class="ld-stat"><span>Open P&amp;L</span><b class="${toneOf(openPnl)}">${isNum(openPnl) ? fmtUsdS(openPnl) : "n/a"}</b></div>
           ${room != null ? `<div class="ld-stat"><span>Account room</span><b class="${room <= 0 ? "down" : ""}">${fmtUsd(room)}</b></div>` : ""}</div>
         <div class="ld-card"><div class="ld-ct">Trading mode</div><div class="ld-hint">Set how this strategy places orders on each venue here: Off, Ask or Auto. Auto asks you to confirm.</div>${modeControlsFor(strategy, "") || '<div class="ld-empty">Not switched on anywhere.</div>'}</div>
-        <div class="ld-card"><div class="ld-ct">Journey</div><div class="ld-journey">${journeyTrack(st.steps, st.next)}${gnext(offRule ? "next: you decide if it goes back on" : st.next)}</div></div>
-        ${streakRowHTML ? `<div class="ld-card"><div class="ck">${streakRowHTML}</div></div>` : ""}
+        <div class="ld-card"><div class="ld-ct">Journey</div><div class="ld-journey">${journeyTrack(st.steps, st.next)}${gnext(st.next)}</div></div>
       </div>
     </div>
     <div class="ld-grid two">
       <div class="ld-card"><div class="ld-ct">Recent fills and closes</div><div class="ld-evs">${fills.length ? fills.map(evItem).join("") : '<div class="ld-empty">Nothing yet.</div>'}</div></div>
       <div class="ld-card"><div class="ld-ct">Refusals and skips</div><div class="ld-evs">${issues.length ? issues.map(evItem).join("") : '<div class="ld-empty">None.</div>'}</div></div>
     </div>
-    ${liveCheckSection(det)}
   </div>`;
 }
 /** Only journal entries whose source is Claude. A stop-loss close at the exchange has no
@@ -3546,9 +3343,6 @@ function limitBreachAlerts(pos){
   const limits = tr().limits || {};
   const all = openPositions();   // caps are global, so count every open position, not the scoped set
   const rows = [];
-  // the loss floor was reached on a connection and nothing new is placed there until the user acts
-  Object.entries(tr().floor_latched || {}).forEach(([name, f]) => rows.push(
-    `<b>${esc(name)} reached its loss floor</b>${f && isNum(f.loss) ? `, down ${fmtUsd(f.loss)}` : ""}. Your agent closed what it opened there and places nothing new until you raise the floor or re-measure the account on Connections.`));
   const maxPos = num(limits.max_open_positions);
   if (maxPos != null && all.length > maxPos){
     const over = all.length - maxPos;
@@ -3661,9 +3455,6 @@ export function renderDeskV3(){
   if (!conns().length && DV.heroMode === "real") DV.heroMode = "paper";
   const pos = scopedPositions();
   gvNorm();
-  // load the paper strategy lab's group list (for the Paper tile's test count) and its page; the
-  // group's own process keeps the file fresh, this only reads it. A separate endpoint, never /api/state.
-  if (typeof ensureLab === "function") ensureLab();
   // count every strategy that exists, and how many have code, the same source as `opentradingagents
   // list` (D.stages is spec.discover()). The old count filtered to runs>0 || stage!=describe, which
   // silently dropped un-backtested strategies, so it read 72 while the list had 97.
