@@ -61,6 +61,7 @@ EVENT_KINDS: Dict[str, Tuple[str, ...]] = {
     # names other open changes record, listed so that merging them in any order stays quiet
     "switched_off": ("stopped",), "floor_reached": ("stopped",), "floor_released": (),
     "cleanup_limited": ("problem",), "cleanup_skipped": ("problem",),
+    "liquidation_before_stop": ("problem",),
     "switch_off_rule": (), "version_lock": (), "version_copy_restored": ("problem",),
     "lesson_added": (), "lesson_edited": (), "lesson_removed": (), "alerts_channel": (), "alerts_ping": (),
     # journal.jsonl

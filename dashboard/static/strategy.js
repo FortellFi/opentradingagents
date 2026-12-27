@@ -234,6 +234,7 @@ function activityLine(e){
   if (e.event === "rejected") return `An order${sym} was turned down by the limits${fe(e.reason)}`;
   if (e.event === "failed") return `An order${sym} did not go through${fe(e.error)}`;
   if (e.event === "skipped") return `Skipped a signal${sym}${fe(e.reason)}`;
+  if (e.event === "liquidation_before_stop") return `The venue's liquidation${sym}${isNum(e.liquidation) ? ` (${esc(String(e.liquidation))})` : ""} comes before the stop; nothing was closed`;
   if (e.event === "stop_moved") return `Moved the stop${sym}${isNum(e.stop_to) ? ` to ${esc(String(e.stop_to))}` : ""} (trailing stop)`;
   return `${esc(String(e.event || "").replace(/_/g, " "))}${sym}`;
 }
