@@ -188,6 +188,7 @@ opentradingagents validate my-strategy                                   # does 
 opentradingagents backtest my-strategy --symbol BTCUSDT --trades         # does it do what you meant
 opentradingagents backtest my-strategy --symbol BTCUSDT --venue binance  # at that venue's costs
 opentradingagents backtest my-strategy --symbol BTCUSDT --nearby          # do nearby settings work too
+opentradingagents backtest my-strategy --symbol BTCUSDT --why-few          # too few trades? where the candles went
 ```
 
 Costs are on by default and follow the venue the user trades on, not the price source. Name it
@@ -221,6 +222,20 @@ that falls apart makes it mixed and the sentence names that setting; a step that
 exactly equal to the base run is marked "no effect" and left out of the counts. It is a
 robustness check, not an optimiser; it never picks a best setting and never changes the verdict.
 Quote the plain sentence it adds to `says`.
+
+### Too few trades? See where the candles went, do not loosen a filter
+
+When a run misses `trades_min`, run it again with `--why-few` (one market or pooled) and tell the
+user what the `says` in `why_few` reports, for example "most free candles were held back at
+`if adx < 25`, and 5 entry signals were refused because the price opened past the stop".
+
+- It groups the holds by the `reason` your `signal.py` returns, else by the `if` that returned.
+  Give each hold a short `reason`; numbers in it are ignored when grouping.
+- Refused signals are worth a look first: a stop on the wrong side is a bug, not a filter.
+- More markets (`--universe`) or more history (`--bars`) add trades with the same rules. Loosening a
+  filter until it trades more is curve fitting, and each change is a new try in the luck check.
+
+It is report only and off by default because it makes the backtest slower.
 
 **Report the deflated figure, and never hide how many ideas you tried.** Every backtest now
 prints `deflated_sharpe` (0 to 1) and `trials`: the chance the edge is real once you account

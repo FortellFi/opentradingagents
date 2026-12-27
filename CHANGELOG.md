@@ -11,6 +11,11 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 ## [Unreleased]
 
 ### Added
+- `backtest --why-few`: shows where the candles went when a strategy makes few trades. How many were
+  warm-up, spent in a trade or free to enter, which rule held the free ones back, and how many entry
+  signals became trades or were refused and why. Works for one market and for a pooled run, not for a
+  rank strategy. It is on the strategy page too. Report only: the verdict, the pass rules and the
+  number of tries stay the same. A run on one market that misses `trades_min` names the flag.
 - `order-delay`: a read-only report of how long each live trade took from the signal to the
   order, and what that delay cost, measured from the signal's own price. A backtest fills at the candle close; live, time passes first.
   The live engine now writes timing marks on each live entry and signal exit (candle close, when
