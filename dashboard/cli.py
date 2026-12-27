@@ -503,6 +503,8 @@ def cmd_promote(args) -> None:
     else:
         if not args.venue:
             raise SystemExit("--venue is needed for real money: which exchange or broker it trades on")
+        if args.approval == "auto" and not args.confirm_auto:
+            _refuse_unconfirmed_auto(args.venue)   # --anyway skips the paper check, never this
         paper.check_ready(args.name, args.symbol, state.load_config(), args.anyway)
         res = deployments.go_live(args.name, args.symbol, args.venue, args.account, args.approval,
                                   tags=state.agent_tags())
@@ -806,6 +808,19 @@ def cmd_market(args) -> None:
     _print(markets.resolve(args.symbol, ad, args.connection).as_dict())
 
 
+def cmd_wait(args) -> None:
+    """Block quietly until something the user cares about happens, then answer once. Read-only:
+    it reads local files only (see dashboard/waiting.py)."""
+    from . import waiting
+    try:
+        out = waiting.wait(waiting.home_dir(), args.kinds, strategy=args.strategy, symbol=args.symbol,
+                           connection=args.connection, timeout_min=args.timeout, since=args.since)
+    except ValueError as e:   # a bad cursor, kind or timeout is wrong usage
+        _print({"error": str(e)})
+        sys.exit(2)
+    _print(out)
+
+
 def cmd_trading(args) -> None:
     """Read-only trading status. Connecting exchanges and entering keys happens ONLY in the dashboard."""
     cfg = state.load_config()
@@ -825,6 +840,17 @@ def cmd_risk(args) -> None:
     _print(floor_odds.reports(cfg, t, n_trades=args.trades, paths=args.paths))
 
 
+def _refuse_unconfirmed_auto(connection: Optional[str]) -> None:
+    """Auto without --confirm-auto stops here, whichever command asked for it."""
+    conns = trader.Trader(state.load_config()).connections()
+    c = conns.get(connection) if connection else (next(iter(conns.values())) if len(conns) == 1 else {})
+    where = f"{(c or {}).get('exchange')} ({'TESTNET / demo money' if (c or {}).get('testnet') else 'REAL MONEY'})" \
+        if c else "the chosen connection"
+    _print({"error": f"Auto places orders on {where} without asking. Confirm with the user in the chat, "
+                     f"then re-run with --confirm-auto."})
+    sys.exit(2)
+
+
 def cmd_trade(args) -> None:
     """Set how a running strategy trades. Keys and connections are dashboard-only."""
     if args.remove:
@@ -838,13 +864,7 @@ def cmd_trade(args) -> None:
         _print({"error": "give --mode off|ask|auto, or --remove --connection <name>"})
         sys.exit(2)
     if args.mode == "auto" and not args.confirm_auto:
-        conns = trader.Trader(state.load_config()).connections()
-        c = conns.get(args.connection) if args.connection else (next(iter(conns.values())) if len(conns) == 1 else {})
-        where = f"{(c or {}).get('exchange')} ({'TESTNET / demo money' if (c or {}).get('testnet') else 'REAL MONEY'})" \
-            if c else "the chosen connection"
-        _print({"error": f"Auto places orders on {where} without asking. Confirm with the user in the chat, "
-                         f"then re-run with --confirm-auto."})
-        sys.exit(2)
+        _refuse_unconfirmed_auto(args.connection)
     _print(dashboard.set_trade_settings(args.name, args.symbol, args.connection, args.mode, **state.agent_tags()))
 
 
@@ -1058,6 +1078,7 @@ def build_parser() -> argparse.ArgumentParser:
                     help="ask before every order, or let it trade on its own")
     sp.add_argument("--anyway", action="store_true",
                     help="go live even though the forward test is not ready yet")
+    sp.add_argument("--confirm-auto", action="store_true", help="required for --approval auto, after the user confirmed")
 
     sp = add("news-check", cmd_news_check, "the optional news check before paper or live: what to look for, "
                                            "or record what you found")
@@ -1090,6 +1111,18 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--symbol")
 
     sp = add("deployments", cmd_deployments, "what is running: paper, live, or both")
+
+    sp = add("wait", cmd_wait, "wait quietly for a signal, a trade, an approval or a problem, then answer once")
+    sp.add_argument("--for", dest="kinds", nargs="+", required=True, metavar="KIND",
+                    choices=["signal", "opened", "closed", "approval", "problem", "stopped", "any"],
+                    help="what to wait for: signal opened closed approval problem stopped any")
+    sp.add_argument("--strategy")
+    sp.add_argument("--symbol")
+    sp.add_argument("--connection")
+    sp.add_argument("--timeout", type=float, default=30.0, metavar="MINUTES",
+                    help="minutes to wait, default 30, at most 1440; 0 looks once and returns")
+    sp.add_argument("--since", metavar="CURSOR",
+                    help="the cursor from the last answer: continue exactly after it (default: from now)")
 
     sp = add("agent", cmd_agent, "show, save or clear the agent name this desk credits actions to")
     sp.add_argument("--set", metavar="NAME",
