@@ -14,7 +14,7 @@ import {esc, friendlyError, fmtPct, isNum, setHTML} from "./util.js";
 import {S, active, ago, fmtClock, fmtDT, fmtP, fmtUsd, fmtUsdS, itip, sigLog} from "./state.js";
 import {D, agentIcon, agentOf, claudeLine, costed, isClaudeAction, paperReady, stratHref} from "./desk.js";
 import {newsActivityLine, newsCardLine} from "./newscheck.js";
-import {accountLabel, accountStanding, brandsOf, conns, exName, markHTML, stakesTag, venueOf} from "./trading.js";
+import {accountLabel, accountStanding, brandsOf, conns, exName, markHTML, stakesTag, venueOf, stopRowTag} from "./trading.js";
 
 /* The classic step view has been removed: the v3 Desk is the only Desk. */
 
@@ -833,7 +833,7 @@ function modalRows(pos){
     const prox = isNum(p.distPct) ? clamp(100 - Math.min(p.distPct, 10) / 10 * 100) : 0;
     return `<tr${DV.hilite && p.symbol === DV.hilite ? ' class="hl"' : ""}>
       <td class="pm-mkt" data-label="Market">${esc(shortSym(p.symbol))}</td>
-      <td data-label="Side"><span class="pp-side ${p.side === "short" ? "s" : "l"}">${esc(p.side || "")}</span>${fillUnknownTag(p)}</td>
+      <td data-label="Side"><span class="pp-side ${p.side === "short" ? "s" : "l"}">${esc(p.side || "")}</span>${fillUnknownTag(p)}${liqPosTag(p)}</td>
       <td data-label="Strategy"><a class="pm-strat" href="${stratHref(p.strategy, p.symbol)}">${esc(p.strategy)}</a></td>
       <td class="mut" data-label="Venue">${esc(venueTabName(p.connection || "") || "n/a")}</td>
       <td class="num" data-label="Entry">${isNum(p.entry) ? fmtP(p.entry) : "n/a"}</td>
@@ -860,7 +860,18 @@ export function repaintPositions(){
 }
 /* A position whose entry order's outcome was unknown: tracked as open, but the venue has not shown it
    yet, so its entry and size are only what was asked for. A short tag in the side badge's style. */
-const fillUnknownTag = p => p && p.provisional ? `<span class="pp-side u" title="Not yet seen at the venue. Entry and size are as asked.">fill unknown</span>` : "";
+// ...and, while a Stop-all runs, whether this one is closing, closed or still open
+const fillUnknownTag = p => (p ? stopRowTag(p) : "") + fillTagOnly(p);
+const fillTagOnly = p => p && p.provisional ? `<span class="pp-side u" title="Not yet seen at the venue. Entry and size are as asked.">fill unknown</span>` : "";
+/* The venue's own liquidation figure against the stop, on a position only when it comes first or
+   sits close. "Not checked" is not a tag: it would sit on most positions with leverage and say
+   nothing to act on (the approval box and the CLI say it). */
+function liqPosTag(p){
+  const v = p && p.liq_compared;
+  if (!v || (v.state !== "before" && v.state !== "near")) return "";
+  const rows = [`Liquidation: ${fmtP(v.liquidation)} (venue)`, `Stop: ${fmtP(v.stop)}`, "Nothing is closed for you"];
+  return `<span class="pp-side lqd" title="${esc(rows.join("\n"))}">${v.state === "before" ? "liq before stop" : "liq near stop"}</span>`;
+}
 function posPanelRow(p){
   const near = isNum(p.distPct) && p.distPct <= 1.5, mid = isNum(p.distPct) && p.distPct <= 7;
   const barCls = near ? "down" : mid ? "warn" : "ok";
@@ -872,8 +883,8 @@ function posPanelRow(p){
                  isNum(p.target) ? `target ${fmtP(p.target)}` : "", ven ? `on ${ven}` : "",
                  p.openedAt ? `opened ${ago(p.openedAt)}` : ""].filter(Boolean).join(" · ");
   const dist = isNum(p.distPct) ? `${p.distPct.toFixed(1)}%` : "";
-  return `<div class="pp-row" title="${esc(title)}">
-    <div class="pp-mkt"><span class="pp-sym">${esc(shortSym(p.symbol))}</span><span class="pp-side ${p.side === "short" ? "s" : "l"}">${esc(p.side || "")}</span>${fillUnknownTag(p)}<span class="pp-strat">${esc(p.strategy)}${ven ? ` · ${esc(ven)}` : ""}</span></div>
+  return `<div class="pp-row" data-m-tone="${p.side === "short" ? "red" : "green"}" title="${esc(title)}">
+    <div class="pp-mkt"><span class="pp-sym">${esc(shortSym(p.symbol))}</span><span class="pp-side ${p.side === "short" ? "s" : "l"}">${esc(p.side || "")}</span>${fillUnknownTag(p)}${liqPosTag(p)}<span class="pp-strat">${esc(p.strategy)}${ven ? ` · ${esc(ven)}` : ""}</span></div>
     <div class="pp-stop" title="${dist ? dist + " to stop" : "no stop distance"}"><div class="pp-bar ${barCls}"><i style="width:${prox.toFixed(0)}%"></i></div><span class="pp-dist">${dist || "n/a"}</span></div>
     <div class="pp-rt"><span class="pp-pnl ${toneOf(p.openPnl)}">${isNum(p.openPnl) ? fmtUsdS(p.openPnl) : "n/a"}</span>${isNum(p.riskUsd) ? `<span class="pp-risk">${fmtUsd(p.riskUsd)}</span>` : ""}</div></div>`;
 }
@@ -1631,6 +1642,21 @@ function skipReason(e, skip){
 }
 const EV_WORD = {signal: "Signal", fill: "Fill", close: "Close", skipped: "Skipped", refused: "Refused", risk: "Risk", claude: "Agent", news: "News check"};
 const evTitle = x => (x.who && x.who.length > 1) ? x.who.join(", ") : (x.raw ? String(x.raw) : "");
+// a short, stable motion key for a row: a hash of its identity, so the live-motion layer can tell
+// an unchanged row from a new one without putting the raw strategy/symbol text into the markup
+// (which index-based render tests anchor on). Not security, just a compact opaque id.
+function mKeyOf(x){ const s = `${x.ts}|${x.type}|${x.symbol || ""}|${x.strategy || ""}`;
+  let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return "m" + (h >>> 0).toString(36); }
+// the meaning colour of an event, told to the live-motion layer (data-m-tone) so a new row tints
+// by what it means, never by a guess from its class: a close by its P&L sign, a fill by its side,
+// a signal or an agent action in the accent, and everything cautionary (skip, refusal, risk, a
+// news check) in amber.
+function toneForEvent(x){
+  if (x.type === "close") return isNum(x.pnl) && x.pnl < 0 ? "red" : "green";
+  if (x.type === "fill") return /short/i.test(x.title || x.side || "") ? "red" : "green";
+  if (x.type === "signal" || x.type === "claude" || x.type === "news") return "blue";
+  return "amber";
+}
 // a glyph per event type, shown in a tinted circle (the type's colour comes from CSS). Calm,
 // single-stroke marks at 14px so the timeline reads at a glance without shouting.
 const _g = p => `<svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
@@ -1696,6 +1722,10 @@ function activityItems(pos, withClaude){
     // Position-tracking warnings the engine journals. Each is a warning only (risk glyph), never a
     // close and never P&L: when a position is really booked closed, a separate "closed" row carries it.
     else if (e.event === "missing_but_protected") out.push({...base, type: "risk", title: e.side || "", word: "not shown, stop live", sub: "kept open"});
+    // the venue's liquidation of an open position comes before its stop: a warning, nothing closed
+    else if (e.event === "liquidation_before_stop") out.push({...base, type: "risk", title: e.side || "", word: "liquidation before stop", sub: "nothing closed",
+      det: [isNum(e.liquidation) ? ["Liquidation", fmtP(e.liquidation)] : null, isNum(e.stop) ? ["Stop", fmtP(e.stop)] : null,
+            isNum(e.entry) ? ["Entry", fmtP(e.entry)] : null].filter(Boolean), raw: e.message || ""});
     else if (e.event === "closed_after_missing") out.push({...base, type: "risk", title: e.side || "", word: "closed after missing", sub: "leftover orders cancelled"});
     else if (e.event === "exit_caught_up") out.push({...base, type: "risk", title: e.side || "", word: "exit caught up", sub: "closing it now"});
     // an agent action (CLI "claude-code"/"cli", legacy "claude", a deployment): shown as its own row
@@ -1752,7 +1782,7 @@ function activityCard(pos){
     const tt = evTitle(x);
     // the venue is shown so two fills/closes on different venues are not read as one duplicate (item h)
     const ven = x.venue ? `<span class="ev-ven">${esc(venueTabName(x.venue))}</span>` : "";
-    return `<div class="d3-ev"${tt ? ` title="${esc(tt)}"` : ""}><span class="eglyph ${x.type}" title="${esc(EV_WORD[x.type] || x.type)}">${EV_GLYPH[x.type] || ""}</span>
+    return `<div class="d3-ev" data-m-key="${mKeyOf(x)}" data-m-tone="${toneForEvent(x)}"${tt ? ` title="${esc(tt)}"` : ""}><span class="eglyph ${x.type}" title="${esc(EV_WORD[x.type] || x.type)}">${EV_GLYPH[x.type] || ""}</span>
       <div class="etx">${evLine(x)}${ven}</div>${evPnl(x)}<span class="etm">${esc(ago(x.ts))}</span></div>`;
   }).join("")
     : emptyState(EMPTY_ICONS.feed, "No activity yet", "Fills, closes and alerts appear here as they happen.");
@@ -1876,7 +1906,7 @@ function activityPage(){
     const det = (x.det && x.det.length) ? `<div class="ap-det">${x.det.map(([k, v]) =>
       `<span class="ap-dkv"><span class="ap-dk">${esc(k)}</span><span class="ap-dv">${esc(String(v))}</span></span>`).join("")}</div>` : "";
     const tt = evTitle(x);
-    return `<div class="ap-item"><span class="ap-ic ${x.type}" title="${esc(EV_WORD[x.type] || x.type)}">${EV_GLYPH[x.type] || ""}</span>
+    return `<div class="ap-item" data-m-key="${mKeyOf(x)}" data-m-tone="${toneForEvent(x)}"><span class="ap-ic ${x.type}" title="${esc(EV_WORD[x.type] || x.type)}">${EV_GLYPH[x.type] || ""}</span>
       <div class="ap-tx"><div class="ap-line"${tt ? ` title="${esc(tt)}"` : ""}>${evLine(x)}</div>${meta}${det}</div>
       <div class="ap-right">${evPnl(x)}<span class="ap-tm">${esc(fmtClock(x.ts))}</span></div></div>`;
   };
@@ -1914,7 +1944,7 @@ function openPositionsTable(pos){
   if (!pos.length) return posEmpty("No open positions", "Nothing is open in this scope right now.");
   const sorted = pos.slice().sort((a, b) => (a.distPct ?? 1e9) - (b.distPct ?? 1e9));
   const cards = sorted.map(p => mcard(
-    `${esc(shortSym(p.symbol))} ${sideBadge(p.side)}${fillUnknownTag(p)} <span class="pc-strat">${esc(p.strategy || "")}</span>`,
+    `${esc(shortSym(p.symbol))} ${sideBadge(p.side)}${fillUnknownTag(p)}${liqPosTag(p)} <span class="pc-strat">${esc(p.strategy || "")}</span>`,
     `${isNum(p.entry) ? esc(fmtP(p.entry)) : "n/a"} → ${isNum(p.price) ? esc(fmtP(p.price)) : "n/a"} <span class="${toneOf(p.openPnl)}">${isNum(p.openPnl) ? esc(fmtUsdS(p.openPnl)) : "n/a"}</span>`,
     joinDot([isNum(p.stop) ? `stop ${fmtP(p.stop)}` : "", isNum(p.distPct) ? `${p.distPct.toFixed(1)}% to stop` : "", venueTabName(p.connection || "") || "", p.openedAt ? ago(p.openedAt) : ""])
   )).join("");
@@ -2368,12 +2398,12 @@ function claudeRowHTML(x){
   // a collapsed bulk flip: one row for many same-mode changes made together ("Set 40 markets to AUTO")
   if (x.bulk && x.bulk.length > 1){
     const mode = String(e.mode || "").toUpperCase(), c = e.mode === "auto" ? "good" : e.mode === "ask" ? "warn" : "mut";
-    return `<button class="ap-item cp-row" data-claudeact="${esc(claudeKey(e))}">
+    return `<button class="ap-item cp-row" data-claudeact="${esc(claudeKey(e))}" data-m-tone="blue">
       ${cpNode(e, t)}
       <div class="ap-tx"><div class="ap-line"><b class="cp-verb">Set</b> ${x.bulk.length} markets to <span class="cp-badge ${c}">${esc(mode)}</span></div></div>
       <div class="ap-right"><span class="ap-tm">${esc(fmtClock(x.ts))}</span></div></button>`;
   }
-  return `<button class="ap-item cp-row" data-claudeact="${esc(claudeKey(e))}">
+  return `<button class="ap-item cp-row" data-claudeact="${esc(claudeKey(e))}" data-m-tone="blue">
     ${cpNode(e, t)}
     <div class="ap-tx"><div class="ap-line">${cpTitle(e, t)}${cpBadges(e)}</div>${cpMeta(e)}</div>
     <div class="ap-right"><span class="ap-tm">${esc(fmtClock(x.ts))}</span></div></button>`;
@@ -2445,7 +2475,7 @@ export function liveDetail(strategy){
       <th>Market</th><th>Side</th><th>Venue</th><th class="num">Entry</th><th class="num">Now</th><th class="num">Stop</th><th>To stop</th><th class="num">Risk</th><th class="num">P&amp;L</th><th class="num">Age</th></tr></thead>
     <tbody>${mine.map(p => {
       const near = isNum(p.distPct) && p.distPct <= 1.5, mid = isNum(p.distPct) && p.distPct <= 7, prox = isNum(p.distPct) ? clamp(100 - Math.min(p.distPct, 10) / 10 * 100) : 0;
-      return `<tr${hl && p.symbol === hl ? ' class="hl"' : ""}><td class="pm-mkt" data-label="Market">${esc(shortSym(p.symbol))}</td><td data-label="Side"><span class="pp-side ${p.side === "short" ? "s" : "l"}">${esc(p.side || "")}</span>${fillUnknownTag(p)}</td>
+      return `<tr${hl && p.symbol === hl ? ' class="hl"' : ""}><td class="pm-mkt" data-label="Market">${esc(shortSym(p.symbol))}</td><td data-label="Side"><span class="pp-side ${p.side === "short" ? "s" : "l"}">${esc(p.side || "")}</span>${fillUnknownTag(p)}${liqPosTag(p)}</td>
         <td class="mut" data-label="Venue">${esc(venueTabName(p.connection || "") || "n/a")}</td>
         <td class="num" data-label="Entry">${isNum(p.entry) ? fmtP(p.entry) : "n/a"}</td><td class="num" data-label="Now">${isNum(p.price) ? fmtP(p.price) : "n/a"}</td><td class="num" data-label="Stop">${isNum(p.stop) ? fmtP(p.stop) : "n/a"}</td>
         <td class="pm-stopc" data-label="To stop"><div class="pp-bar ${near ? "down" : mid ? "warn" : "ok"}"><i style="width:${prox.toFixed(0)}%"></i></div><span class="pm-dist">${isNum(p.distPct) ? p.distPct.toFixed(1) + "%" : "n/a"}</span></td>

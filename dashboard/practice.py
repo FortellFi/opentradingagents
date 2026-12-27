@@ -62,6 +62,9 @@ class PracticeUsage(ValueError):
 #: so no write can leak into a practice run even if the adapter grows new methods later.
 ALLOWED_READS = frozenset({
     "price", "balance", "free_margin", "max_notional", "round_qty", "market", "loss_room",
+    # the entry's liquidation check asks the venue too; without this read a practice run would
+    # say "not checked" where the real entry is refused
+    "liquidation_terms",
 })
 
 

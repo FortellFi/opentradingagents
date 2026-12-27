@@ -129,7 +129,7 @@ def test_the_practice_order_equals_what_the_engine_hands_to_open(setup):
     practice_order = tr._size(v1, {"connection": conn}, s.risk, ad=ro)
     captured = {}
     orig = tr._open
-    tr._open = lambda sig, settings, order, strategy_risk=None, cap_qty=None: (
+    tr._open = lambda sig, settings, order, strategy_risk=None, cap_qty=None, timing=None: (
         captured.setdefault("order", order), {"event": "opened"})[1]
     try:
         tr.handle_signal(v1, {"connection": conn, "mode": "auto"}, s.risk)
@@ -565,7 +565,8 @@ def test_run_practice_frees_busy_only_when_the_thread_ends(setup, monkeypatch):
 
 def test_allowed_reads_are_only_what_the_path_calls():
     assert practice.ALLOWED_READS == frozenset(
-        {"price", "balance", "free_margin", "max_notional", "round_qty", "market", "loss_room"})
+        {"price", "balance", "free_margin", "max_notional", "round_qty", "market", "loss_room",
+         "liquidation_terms"})
 
 
 def test_account_and_keys_are_one_row(setup):

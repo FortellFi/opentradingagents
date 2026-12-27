@@ -13,10 +13,10 @@ import json
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from . import deployments, exits, spec, state, trader, variants
+from . import deployments, exits, leadtime, spec, state, trader, variants
 
 #: Journal events worth showing as "recent activity", in the order the engine writes them.
-ACTIVITY_EVENTS = ("opened", "closed", "rejected", "failed", "skipped", "stop_moved")
+ACTIVITY_EVENTS = ("opened", "closed", "rejected", "failed", "skipped", "stop_moved", "liquidation_before_stop")
 
 #: Tags that name a strategy's kind, mapped to the word shown. A strategy lists its kind in
 #: ``tags``; anything not here (``idea`` and such) is housekeeping, not a kind, and is left
@@ -91,7 +91,7 @@ def _activity(name: str, limit: int = 6) -> List[Dict]:
         if e.get("strategy") != name or e.get("event") not in ACTIVITY_EVENTS:
             continue
         out.append({k: e.get(k) for k in ("at", "event", "symbol", "side", "connection",
-                                          "pnl", "reason", "error", "stop_to")})
+                                          "pnl", "reason", "error", "stop_to", "liquidation", "stop")})
         if len(out) >= limit:
             break
     return out
@@ -135,4 +135,7 @@ def info(name: str) -> Dict:
         "backtest_json": _backtest_json(folder),
         "deployments": rows,
         "activity": _activity(s.name),
+        # How long this strategy's live trades took from signal to order (live only; paper has no
+        # order, so it never appears here). Read-only, from the journal file.
+        "lead_time": leadtime.summary(trader._journal_rows()[0], strategy=s.name),
     }
