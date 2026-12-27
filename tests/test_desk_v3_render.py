@@ -2349,6 +2349,7 @@ _EVENT_ROW = {
     "open_confirmed": {"side": "long", "qty": 0.49, "entry": 140.2, "stop_seen": False},
     "open_not_filled": {"side": "short"},
     "missing_but_protected": {"side": "long"},
+    "liquidation_before_stop": {"side": "long", "liquidation": 95.0, "stop": 96.0},
     "closed_after_missing": {"side": "short"},
     "exit_caught_up": {"side": "long"},
     "missing_no_close_shown": {"side": "long"},
@@ -2848,6 +2849,8 @@ def test_unknown_fill_events_read_plainly_in_activity(page, d, tmp_path):
     assert "no stop found at the venue" in act
     assert '<span class="ev-k k-skip">did not fill</span>, nothing booked' in act
     assert "fill unknown" in out["live"]                          # the Overview's activity card too
+
+
 
 # ── the Account views keep every part of the account card ─────────────────────
 

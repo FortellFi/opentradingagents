@@ -44,8 +44,9 @@ export function hideTip(force){
   TIP.el = null; TIP.pinned = false; TIP.key = null;
   const box = $("#tipbox"); if (box) box.hidden = true;
 }
-/* .jar / .tipterm / .vc-nl also carry a data-tip and share this one popover. */
-export const tipOf = e => e.target && e.target.closest ? e.target.closest(".itip,.jar,.tipterm,.vc-nl") : null;
+/* .jar / .tipterm / .vc-nl also carry a data-tip and share this one popover; .jdelay (the
+   signal-to-order line under a trade) carries the delay breakdown the same way. */
+export const tipOf = e => e.target && e.target.closest ? e.target.closest(".itip,.jar,.tipterm,.vc-nl,.jdelay") : null;
 
 // hover and focus reveal the popover only on devices that truly hover with a fine pointer; on
 // touch it shows on a deliberate tap (the click handler pins it) and dismisses when you tap away
@@ -70,7 +71,7 @@ addEventListener("resize", () => hideTip(true));
 export function keepTip(){
   if (!TIP.el || TIP.el.isConnected) return;
   const key = TIP.key;
-  const next = key ? [...document.querySelectorAll(".itip,.jar,.tipterm,.vc-nl")].find(n => n.dataset.tip === key) : null;
+  const next = key ? [...document.querySelectorAll(".itip,.jar,.tipterm,.vc-nl,.jdelay")].find(n => n.dataset.tip === key) : null;
   if (next){ const pinned = TIP.pinned; TIP.el = null; showTip(next, pinned); }
   else hideTip(true);
 }

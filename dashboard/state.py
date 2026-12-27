@@ -97,6 +97,10 @@ DEFAULT_CONFIG = {
         # If nothing fills within max_slippage_pct, try again this many more times with a fresh
         # price (re-checking the setup is still valid each time) before giving up.
         "nofill_retries": 2,
+        # An entry is refused when the exchange would liquidate it before its stop, or less than
+        # this far past the stop, in percent of the entry-to-stop distance (dashboard/liquidation.py).
+        # 20 matches the room check's allowance for a stop that fills late (limits.stop_overshoot_pct).
+        "liquidation_buffer_pct": 20.0,
         # The venue whose costs backtests and paper charge when a strategy is not set to trade
         # anywhere yet: a venue name or one of your connections. Unset = your only connected
         # venue, else a typical cost with a warning (see dashboard/costs.py).

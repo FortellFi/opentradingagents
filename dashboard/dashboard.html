@@ -464,6 +464,7 @@ select.in{width:auto;max-width:280px;font-size:12.5px}
 .appr .nums{display:flex;flex-wrap:wrap;gap:2px 16px;color:var(--text-2)}
 .appr .nums b{color:var(--text);font-weight:600}
 .appr .why{color:var(--text-2);font-size:12px}
+.appr .liqln{cursor:help}.appr .liqln b{font-weight:600}
 .appr .do{grid-column:2;grid-row:1/6;display:flex;align-items:center;gap:8px}
 .appr .left{color:var(--text-2);font-size:12px;margin-right:8px;white-space:nowrap}
 .topkill{display:flex;align-items:center}
@@ -695,12 +696,34 @@ select.in{width:auto;max-width:280px;font-size:12.5px}
 .pl-k{font-size:9px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--text-3)}
 .pl-v{font-size:14px;color:var(--text);font-variant-numeric:tabular-nums}
 .pl-v.down{color:var(--down)}
+/* away alerts (Connections > Away alerts): reuses .prow, .pl-kv, .seg and the connect dialog */
+.aw-row .prow-head{flex-wrap:wrap}
+.aw-t{gap:8px;min-width:0}
+.aw-t b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.aw-kvs{padding:0 0 10px;gap:8px 26px}
+.aw-kvs .pl-v{font-size:12.5px;overflow-wrap:anywhere}
+.aw-lv{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap;margin-bottom:10px}
+.aw-lv .seg button{height:26px;padding:0 10px;font-size:12px}
+.aw-flag{font-size:11.5px;color:var(--text-3)}
+.aw-row .msg{display:block;margin-top:8px;font-size:12px}
+.aw-daily{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12.5px;color:var(--text-2);padding:2px 2px 0}
+.aw-daily .aw-time{width:120px;text-align:left}
+.aw-empty{display:flex;flex-direction:column;gap:6px;padding:14px 18px 6px}
+.aw-err{padding:0 18px 14px}
+.aw-lvh{color:var(--text-3);font-size:11.5px;font-weight:400}
+.aw-svc{flex-wrap:wrap}
+#away-card .dhead{flex-wrap:wrap;align-items:center}
+#away-card .dhead h2{white-space:nowrap;margin:0;padding:0}
+.aw-lv .seg{flex-wrap:wrap;background:var(--bg-sub)}
+.aw-lv .seg button[aria-pressed=true]{background:var(--accent-bg);color:var(--accent);box-shadow:none}
+.aw-row .vc-acts .dbtn{height:30px;padding:0 12px;font-size:12.5px}
+#awmodal .cxwrap{z-index:70}
+@media(max-width:480px){#away-card .dhead{flex-wrap:nowrap}#away-card .dhead .dnote{display:none}}
 /* the account, as a few small labelled numbers */
 /* the aligned rows */
 /* a day that is all keep: one short line */
 /* the agent command, injected into the Details window behind a small copy button */
 /* phone: two short lines per row, the why under the name, no sideways scroll */
-#awmodal .cxwrap{z-index:70}
 /* the optional entry-pause control (Connections > Your limits) */
 .prun{margin:0 18px 10px;padding:9px 12px;border:1px solid var(--line);border-radius:9px;background:var(--surface-2)}
 .prun-row{display:flex;flex-direction:column;gap:1px;margin:4px 0}
@@ -998,7 +1021,7 @@ body.cx-open{overflow:hidden}
 /* the global venue selector */
 /* the single global venue selector (a dropdown) */
 .gv{position:relative}
-.gv-cur{display:inline-flex;align-items:center;gap:7px;height:30px;padding:0 10px;white-space:nowrap;border:1px solid var(--line);border-radius:10px;background:var(--surface-2);color:var(--text);font-size:12.5px;font-weight:600}
+.gv-cur{display:inline-flex;align-items:center;gap:7px;height:30px;padding:0 10px;border:1px solid var(--line);border-radius:10px;background:var(--surface-2);color:var(--text);font-size:12.5px;font-weight:600}
 .gv-cur:hover{border-color:var(--line-2,var(--line));background:var(--surface-3)}
 .gv.open .gv-cur{border-color:var(--accent)}
 /* "Back to now": the clear way out of a look-back (read-only ended account) view. Styled like the
@@ -1965,13 +1988,6 @@ body.cx-open{overflow:hidden}
 .hb-v{margin-left:auto;font-size:13px;font-variant-numeric:tabular-nums;color:var(--text-2);white-space:nowrap}
 .hb-v.mut{color:var(--text-3)}
 .hb-p{min-width:74px;text-align:right;font-size:13px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
-/* on a phone an account row folds its venue and date under the name, and the result stays in view */
-@media (max-width:600px){
-  .hb-row{flex-wrap:wrap;row-gap:2px}
-  .hb-nm{flex:1;min-width:0;white-space:nowrap}
-  .hb-v{order:3;flex-basis:100%;margin-left:29px;white-space:normal}
-  .hb-p{min-width:0}
-}
 .hb-p.up{color:var(--up)}.hb-p.down{color:var(--down)}
 /* two-panel top row: account overview on the left, open positions on the right */
 .d3-toprow{display:grid;grid-template-columns:minmax(0,1fr) 304px;gap:22px;align-items:stretch}
@@ -2074,6 +2090,7 @@ body.cx-open{overflow:hidden}
 .pm-table .pp-side.l{color:var(--up);background:var(--up-bg)}
 .pm-table .pp-side.s{color:var(--down);background:var(--down-bg)}
 .d3-pospanel .pp-side.u,.pm-table .pp-side.u{color:var(--warn);background:var(--warn-bg);margin-left:4px;text-transform:none;letter-spacing:0;cursor:help}
+.d3-pospanel .pp-side.lqd,.pm-table .pp-side.lqd{color:var(--down);background:var(--down-bg);margin-left:4px;text-transform:none;letter-spacing:0;cursor:help}
 /* phones: the wide positions table stacks into one card per row (label + value), so no table is ever
    wider than the screen and nothing scrolls sideways */
 @media (max-width:760px){
@@ -2173,6 +2190,7 @@ body.cx-open{overflow:hidden}
 .pos-card{padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--surface);margin-bottom:10px}
 .pos-card .pc-l1{display:flex;align-items:center;gap:8px;font-weight:600;font-size:14px}
 .pos-card .pp-side.u{color:var(--warn);background:var(--warn-bg);font-size:11px;font-weight:600;padding:1px 6px;border-radius:4px;cursor:help}
+.pos-card .pp-side.lqd{color:var(--down);background:var(--down-bg);font-size:11px;font-weight:600;padding:1px 6px;border-radius:4px;cursor:help;margin-left:4px}
 .pos-card .pc-l1 .pc-strat{font-weight:500;color:var(--text-2);font-size:13px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pos-card .pc-l2{font-family:var(--num);font-size:13px;margin-top:5px;color:var(--text)}
 .pos-card .pc-l3{font-size:12px;color:var(--text-3);margin-top:5px}
@@ -2912,6 +2930,24 @@ a.profrow-chg[data-view]:hover{border-color:var(--accent)}
 .nbcell.na{color:var(--text-3);border-style:dashed}
 .nbcell.same{color:var(--text-3);background:var(--surface-3);border-color:var(--line)}
 /* "Why so few trades?": the number tiles of the backtest page (.btv-tile), then thin share bars. */
+.btv-tiles.fwtiles{grid-template-columns:repeat(4,minmax(0,1fr))}
+.fwtiles .btv-tile{padding:14px}
+.fwtiles .btv-tb{font-size:20px}
+.fwtiles .jar{width:fit-content}
+@media(max-width:700px){.btv-tiles.fwtiles{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.fwline,.fwwords{font-size:12.5px;color:var(--text-2);margin:0}
+.fwsub{margin:16px 0 8px;font-weight:600}
+.fwbars{display:flex;flex-direction:column;gap:8px}
+.fwrow{display:grid;grid-template-columns:minmax(0,1fr) 84px 84px;gap:12px;align-items:center}
+@media(max-width:420px){.fwrow{grid-template-columns:minmax(0,1fr) 40px 76px;gap:8px}}
+.fwrl{min-width:0;overflow-wrap:anywhere}
+.fwrl code{font-size:11.5px;color:var(--text-2);background:var(--surface-3);border:1px solid var(--line);
+  border-radius:6px;padding:1px 6px;display:inline-block;max-width:100%;overflow-wrap:anywhere}
+.fwbar{height:6px;border-radius:3px;background:var(--line);overflow:hidden}
+.fwbar b{display:block;height:100%;background:var(--text-2);border-radius:3px}
+.fwrc{font-size:12.5px;font-weight:600;color:var(--text);font-variant-numeric:tabular-nums;
+  text-align:right;white-space:nowrap}
+.fwrc small{color:var(--text-3);font-weight:400;margin-left:5px}
 /* step 4: one toggle per exchange, because that is the only thing that turns real money on */
 .liverow{padding:16px 18px;border-bottom:1px solid var(--line);display:grid;grid-template-columns:minmax(180px,1fr) auto;gap:16px 20px;align-items:center}
 .liverow:last-of-type{border-bottom:0}
@@ -3811,6 +3847,9 @@ body[data-railstate=urgent] .lr-hdot{background:var(--warn);box-shadow:0 0 0 3px
 .statile{display:flex;flex-direction:column;gap:2px;padding:9px 13px;border:1px solid var(--line);border-radius:10px;background:var(--bg-sub);min-width:70px}
 .statile .sv{font-family:var(--num);font-size:16px;font-weight:650;color:var(--ink)}
 .statile .sl{font-size:10px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3)}
+/* signal-to-order delay: a wrapping row of stat tiles, and the one-line note under a trade */
+.ltiles{display:flex;flex-wrap:wrap;gap:8px;padding:12px 16px 4px}
+.jdelay{font-family:var(--num);font-size:11px;color:var(--ink-3);white-space:nowrap;cursor:help}
 .dbtn.ghost{height:32px;font-size:12px}
 /* how it reads: one icon card per section the article actually has */
 .icgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px;margin-top:10px}
@@ -4035,22 +4074,97 @@ a.wline:hover .mxgo,a.wline:focus-visible .mxgo{opacity:1;transform:none}
 .nc-fil-h .dnote{font-weight:400}
 @keyframes nc-flash-k{0%,100%{box-shadow:0 0 0 1px transparent}30%{box-shadow:0 0 0 2px var(--warn)}}
 #newscard.nc-flash{animation:nc-flash-k 1.4s ease}
+/* ── Practice run dialog ─────────────────────────────────────────────────── */
 /* a fixed header and footer with only the middle scrolling, so the title and the buttons are
    always in view however long the checks run */
 #practiceModal .dialog{width:min(460px,calc(100vw - 32px));max-height:calc(100vh - 32px);
   display:flex;flex-direction:column;overflow:hidden;padding:0}
+.prundlg{outline:none}
+.prun-head{flex:0 0 auto;padding:22px 22px 12px;border-bottom:1px solid var(--line)}
+.prun-body{flex:1 1 auto;min-height:0;overflow-y:auto;padding:4px 22px 8px}
+.prundlg .acts{flex:0 0 auto;padding:14px 22px;border-top:1px solid var(--line);margin-top:0}
+.prun-top{display:flex;align-items:center;gap:10px}
+.prun-top h3{flex:1;font-size:15px;font-weight:650;margin:0}
+.prun-badge{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;font-size:10.5px;font-weight:600;color:var(--text-2);background:var(--surface-3);white-space:nowrap}
+.prun-badge i{width:5px;height:5px;border-radius:50%;background:var(--up)}
+.prun-who{font-size:12.5px;color:var(--text-2);margin-top:6px}
+.prun-who b{color:var(--text);font-weight:600}
+.prun-load,.prun-err{margin-top:16px;font-size:13px;color:var(--text-2);line-height:1.5}
+.prun-err{color:var(--text)}
+/* the three-step guide: Paper -> Practice run (here) -> Go live */
+.prun-strip{display:flex;align-items:stretch;gap:6px;margin-top:12px;padding:10px;border:1px solid var(--line);border-radius:12px;background:var(--bg-sub)}
 /* all three steps share one padding and align at the top, so the highlighted one does not look
    cramped against its border or sit lower than the others */
+.prun-step{flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:3px;padding:8px 10px;border-radius:8px;align-self:flex-start}
+.prun-step.cur{background:var(--accent-bg);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 35%,transparent)}
+.prun-stepn{font-size:10.5px;font-weight:700;letter-spacing:.03em;text-transform:uppercase;color:var(--text-3)}
+.prun-step.cur .prun-stepn{color:var(--accent)}
+.prun-stepq{font-size:12px;font-weight:600;color:var(--text);line-height:1.3}
+.prun-stepsub{font-size:11px;color:var(--text-3);font-variant-numeric:tabular-nums}
+.prun-stepsub.ok{color:var(--up)}
+.prun-stepar{align-self:center;color:var(--text-3);font-size:14px;flex:0 0 auto}
+.prun-sec{font-size:10.5px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--text-3);margin:18px 0 8px}
+.prun-order{font-size:20px;font-weight:600;letter-spacing:-.015em;font-variant-numeric:tabular-nums}
+.prun-order small{font-size:13px;font-weight:400;color:var(--text-2);margin-left:6px}
+.prun-pg{margin-top:12px}
+.prun-pg .btv-pcell .v small{font-weight:500}
+.prun-pg .btv-pcell .v small.up{color:var(--up)}
+.prun-pg .btv-pcell .v small.down{color:var(--down)}
+.prun-risk{margin-top:10px;background:var(--surface-2);border:1px solid var(--line-2);border-radius:10px;padding:11px 13px}
+.prun-risk-main{font-size:13px;color:var(--text)}
+.prun-risk-main b{font-weight:700;font-variant-numeric:tabular-nums}
+.prun-risk-main span{color:var(--text-2)}
+.prun-risk-sub{font-size:12px;color:var(--text-3);margin-top:4px;font-variant-numeric:tabular-nums}
+.prun-notes{margin-top:16px;display:flex;flex-direction:column;gap:7px}
+.prun-notes .dnote{line-height:1.5;margin:0}
 /* the one-line answer, same shape in every state; tone sets the colour */
+.prun-bnr{margin-top:14px;border:1px solid var(--line-2);background:var(--surface-2);border-radius:10px;padding:11px 13px}
+.prun-bnr-head{display:flex;align-items:center;gap:10px}
+.prun-bnr-head b{font-size:13.5px;font-weight:600;color:var(--text)}
+.prun-bnr-reason{font-size:12.5px;color:var(--text-2);font-weight:400}
+.prun-bnr-ic{width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:700;flex:none;color:#fff;background:var(--text-3)}
+.prun-bnr-sig{font-size:11.5px;color:var(--text-3);margin-top:5px;padding-left:32px;line-height:1.45}
+.prun-bnr.ok{border-color:color-mix(in srgb,var(--up) 45%,transparent);background:color-mix(in srgb,var(--up) 8%,transparent)}
+.prun-bnr.ok .prun-bnr-ic{background:var(--up)}
+.prun-bnr.warn{border-color:color-mix(in srgb,var(--warn) 45%,transparent);background:color-mix(in srgb,var(--warn) 8%,transparent)}
+.prun-bnr.warn .prun-bnr-ic{background:var(--warn)}
+.prun-bnr.muted .prun-bnr-ic{background:var(--text-3)}
 /* the dialog's own checklist (the .det .ck rules are scoped to the detail page) */
+.prundlg .ck{display:flex;flex-direction:column;gap:10px}
+.prundlg .ck-row{display:flex;align-items:flex-start;gap:10px;font-size:13px}
+.prundlg .ck-ic{width:18px;height:18px;flex:none;border-radius:50%;display:grid;place-items:center;font-size:11px;font-weight:700;margin-top:1px}
+.prundlg .ck-row.pass .ck-ic{background:var(--up-bg);color:var(--up)}
+.prundlg .ck-row.soft .ck-ic{background:var(--warn-bg);color:var(--warn)}
+.prundlg .ck-row.block .ck-ic{background:var(--warn-bg);color:var(--warn)}
+.prundlg .ck-l small{display:block;font-size:11.5px;color:var(--text-3);margin-top:1px}
+.prundlg .ck-row.block .ck-l{color:var(--warn);font-weight:600}
+.prundlg .ck-row.block .ck-l small{color:var(--text-2);font-weight:400}
+.prundlg .ck-row.soft .ck-l{color:var(--text-2)}
+.prun-body .prun-strip{margin-top:6px}
+.prun-body .prun-sec:first-child{margin-top:6px}
 /* the passed checks, folded into one line that opens on click */
+.prun-passes{margin-top:2px}
+.prun-passes>summary{cursor:pointer;list-style:none;font-size:12.5px;color:var(--text-3);padding:4px 0}
+.prun-passes>summary::-webkit-details-marker{display:none}
+.prun-passes>summary::before{content:"▸ ";color:var(--text-3)}
+.prun-passes[open]>summary::before{content:"▾ "}
+.prun-passes[open]>summary{margin-bottom:10px}
+.prun-passes .ck-row{margin-bottom:10px}
 /* on a phone the dialog fills the screen with its buttons fixed at the bottom, over the tab bar
    (the tab bar is z-index 60), and the middle scrolls on its own */
 @media (max-width:760px){
   #practiceModal .modal{z-index:70;padding:0;place-items:stretch}
   #practiceModal .dialog{width:100vw;max-width:none;height:100dvh;max-height:none;border-radius:0}
+  #practiceModal .prundlg .acts{padding-bottom:calc(14px + env(safe-area-inset-bottom,0))}
 }
 /* on a phone each price gets its own row so nothing wraps, and the strip stacks; no sideways scroll */
+@media (max-width:430px){
+  .prun-pg{grid-template-columns:1fr}
+  .prun-strip{flex-direction:column;align-items:stretch;gap:6px}
+  .prun-strip .prun-stepar{display:none}
+  .prun-step{flex-direction:row;flex-wrap:wrap;align-items:baseline;gap:4px 8px}
+}
+@media (prefers-reduced-motion:reduce){.prun-strip,.prundlg{transition:none}}
 /* ── accounts on a connection (accounts.js): the menu beside the venue menu, the calm card when an
    account ended, the dialog to start on the new one, and the read-only card of an ended account ── */
 .ac-menu .gv-menu{min-width:260px}

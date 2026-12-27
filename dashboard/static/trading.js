@@ -13,6 +13,7 @@ function whySpan(parts, detail){
   return `<span class="jar" data-tip="${esc(raw)}">${esc(friendlyError(raw))}</span>${det}`;
 }
 import {alertOnce} from "./alerts.js";
+import {paintAway} from "./away.js";
 import {TOKEN, deactivate, getJSON, post} from "./app.js";
 import {L} from "./library.js";
 import {connect, loadState} from "./live.js";
@@ -96,6 +97,25 @@ export function driftHTML(q){
     : "Re-sized at the price now to keep your risk within its limit.";
   return `<div class="why">Price has moved <b class="${up ? "up" : "down"}">${sign}${q.drift_pct.toFixed(2)}%</b> ${up ? "your way" : "against you"} since the signal${ofStop}. ${note}</div>`;
 }
+/* One short line in the approval box, only when it is useful: the liquidation check would refuse
+   this entry at the price now, or cannot tell above 1x. Numbers first, the rest in the hover. */
+export function liqApprovalHTML(L){
+  if (!L || !L.show) return "";
+  const pc = x => isNum(x) ? `${Number(x.toFixed(2))}%` : "?";
+  const word = {before: "before the stop", near: "close to the stop", unknown: "not checked", error: "check cannot run"}[L.state] || "not checked";
+  const bad = L.state === "before" || L.state === "near" || L.state === "error";
+  const far = L.basis === "farthest";
+  const parts = [`Liquidation <b${bad ? ' class="down"' : ""}>${word}</b>`];
+  if (isNum(L.liquidation_distance_pct)) parts.push(`${far ? "at most " : ""}${pc(L.liquidation_distance_pct)} away`);
+  if (isNum(L.stop_distance_pct)) parts.push(`stop ${pc(L.stop_distance_pct)} away`);
+  if (bad && isNum(L.max_leverage) && L.max_leverage >= 1) parts.push(`max ${L.max_leverage}x`);
+  if (bad) parts.push("would be refused");
+  const tip = [isNum(L.liquidation) ? `Liquidation: ${far ? `${fmtP(L.liquidation)} or closer (no maintenance margin given)` : `about ${fmtP(L.liquidation)}`}` : "",
+               isNum(L.leverage) ? `Leverage: ${L.leverage}x ${L.margin_mode || ""}` : "",
+               isNum(L.buffer_pct) ? `Buffer: ${L.buffer_pct}% of the stop distance` : "",
+               L.why ? `Why: ${L.why}` : "", bad ? "" : "Not refused, not called safe"].filter(Boolean).join("\n");
+  return `<div class="why liqln" title="${esc(tip)}">${parts.join(" · ")}</div>`;
+}
 export function approvalHTML(a){
   const sg = a.signal || {}, o = a.order || {}, q = a.quote || null, c = connBy(a.connection), side = sideOf(sg.action || o.side), busy = !!T.apprBusy[a.id];
   // The card shows the trade you would actually get now (re-priced), not the signal-time numbers:
@@ -111,6 +131,7 @@ export function approvalHTML(a){
       isNum(risk) ? `<span title="What this trade loses if the stop is hit, at the price now.">At risk <b>${fmtUsd(risk)}</b></span>` : ""}${isNum(o.leverage) ? num("Leverage", `${o.leverage}× ${esc(o.margin_mode || "")}`) : ""}</div>
     ${driftHTML(q)}
     ${q && q.invalid ? `<div class="why down">This can no longer be placed: ${esc(q.invalid)}</div>` : ""}
+    ${liqApprovalHTML((q && q.liquidation) || o.liquidation)}
     ${sg.reason ? `<div class="why">Why: ${esc(sg.reason)}</div>` : ""}
     <div class="do"><span class="left" data-exp="${tsMs(a.expires_at) || ""}"></span>
       <button class="btn primary" data-tr="approve" data-k="${esc(a.id)}" ${busy ? "disabled" : ""}>${busy ? "Sending…" : "Approve order"}</button>
@@ -411,6 +432,21 @@ export function chooseTrade(id, connection, mode){
 export function paintDetailFresh(){ const el = $("#detail"); el._h = null; paint(); }   // resets a <select> the user changed but did not confirm
 
 /* trading tab */
+/** How long a trade took from the signal to the order, as one short line with the split behind a
+ *  hover. Shown only on an entry or a signal exit that carried timing marks (server field `delay`);
+ *  a paper trade has no order, so it has none, and old rows have none. Never a negative or a zero. */
+function dsecs(x){ return x == null ? "unknown" : (x < 60 ? `${x.toFixed(1)}s` : `${(x / 60).toFixed(1)} min`); }
+function delayLine(e){
+  const d = e.delay;
+  if (!d || d.total == null) return "";
+  const parts = [`your computer ${dsecs(d.machine)}`];
+  if (d.waiting != null) parts.push(`waiting for you ${dsecs(d.waiting)}`);
+  parts.push(`the exchange ${dsecs(d.exchange)}`);
+  if (d.retries) parts.push(`${d.retries} retr${d.retries === 1 ? "y" : "ies"}`);
+  if (d.move_pct != null) parts.push(`price ${Math.abs(d.move_pct).toFixed(2)}% ${d.against == null ? "moved" : d.against ? "against you" : "for you"}`);
+  return ` <span class="jdelay" data-tip="${esc(parts.join("\n"))}">${dsecs(d.total)} to fill</span>`;
+}
+
 export function journalHTML(e, timeOnly){
   const sym = esc(e.symbol || ""), side = e.side ? `<span class="${sideOf(e.side) === "short" ? "down" : "up"}">${sideOf(e.side) === "short" ? "SHORT" : "LONG"}</span> ` : "";
   // a reason the venue did not report is a guess from the exit price, and says so
@@ -430,6 +466,7 @@ export function journalHTML(e, timeOnly){
     case "missing_but_protected": t = `<span class="down">Not shown, but its stop is live</span>: ${side}${sym}${on}; kept open`; break;
     case "closed_after_missing": t = `<span class="down">Closed after missing</span>: ${side}${sym}${on} was not shown for a while; leftover orders cancelled`; break;
     case "open_unknown": t = `<span class="down">Fill unknown</span> for ${side}${sym}${on}: tracked as open, not sent again`; break;
+    case "liquidation_before_stop": t = `<span class="down">Liquidation before the stop</span>: ${side}${sym}${on}${isNum(e.liquidation) ? `, liquidation ${fmtP(e.liquidation)}` : ""}${isNum(e.stop) ? `, stop ${fmtP(e.stop)}` : ""}; nothing closed`; break;
     case "open_confirmed": t = `Fill confirmed: ${side}${sym}${isNum(e.qty) ? `, ${fmtQty(e.qty)}` : ""}${isNum(e.entry) ? ` at ${fmtP(e.entry)}` : ""}${on}`; break;
     case "open_not_filled": t = `Did not fill: ${side}${sym}${on}, nothing booked`; break;
     case "closed_whole": t = `<span class="down">Closed whole</span> ${side}${sym}${on}: the venue showed${isNum(e.venue_qty) ? ` ${fmtQty(e.venue_qty)}` : " more"}, your agent opened${isNum(e.qty) ? ` ${fmtQty(e.qty)}` : " less"}. The part added by hand was closed too`; break;
@@ -476,7 +513,8 @@ export function journalHTML(e, timeOnly){
     default: t = esc(human(e.event || "event")) + (sym ? `, ${sym}` : "");
   }
   const sub = [e.strategy && !["trade_settings", "news_check", "news_answer", "switched_off", "switch_off_rule"].includes(e.event) ? esc(e.strategy) : "", why].filter(Boolean).join(PART_SEP);
-  return `<div class="jrow"><span class="t">${isNum(e.at) ? (timeOnly ? fmtClock(tsMs(e.at)) : fmtDT(tsMs(e.at))) : ""}</span><span>${t}</span>${sub ? `<span class="x">${sub}</span>` : ""}</div>`;
+  const delay = (e.event === "opened" || e.event === "closed") ? delayLine(e) : "";
+  return `<div class="jrow"><span class="t">${isNum(e.at) ? (timeOnly ? fmtClock(tsMs(e.at)) : fmtDT(tsMs(e.at))) : ""}</span><span>${t}${delay}</span>${sub ? `<span class="x">${sub}</span>` : ""}</div>`;
 }
 /* The picker used to be a search over 57 exchanges, which asked the user to have an opinion
    before they had any reason to. Three, each explained in a line. */
@@ -739,7 +777,7 @@ export const journal = () => (trading().journal || []).slice().sort((x, y) => (t
 export const TSUBS = [["overview", "Overview"], ["activity", "Activity"], ["limits", "Limits"]];
 export const JCAT = {opened: "trades", closed: "trades", approval_requested: "trades", rejected: "problems", failed: "problems", close_failed: "problems", open_unprotected: "problems", skipped: "problems", nofill: "problems", exit_caught_up: "trades",
   floor_reached: "problems", floor_released: "settings", floor_rebaselined: "settings",
-  missing_but_protected: "problems", closed_after_missing: "problems",
+  missing_but_protected: "problems", closed_after_missing: "problems", liquidation_before_stop: "problems",
   open_unknown: "problems", open_confirmed: "trades", open_not_filled: "trades",
   trade_settings: "settings", kill_switch: "settings", switched_off: "settings", switch_off_rule: "settings", connection_added: "settings", connection_removed: "settings",
   news_check: "settings", news_answer: "settings", limits_set: "settings",
@@ -843,6 +881,7 @@ export function limitsHTML(){
     ["Max slippage", isNum(X.max_slippage_pct) ? `${X.max_slippage_pct}%` : na, "An entry only fills within this distance of the current price; whatever does not fill is cancelled."],
     ["Adverse limit", isNum(X.max_adverse_drift) ? `${Math.round(X.max_adverse_drift * 100)}% of the stop distance` : na, "A late signal is re-sized at the current price and placed, never at a larger size than you approved. But if price has already moved this far toward the stop since the signal, the setup is too far gone and the entry is refused."],
     ["Chase limit", isNum(X.max_favourable_drift) ? `${Math.round(X.max_favourable_drift * 100)}% of the stop distance` : na, "The other side of the same idea: if price has already run this far your way since the signal, entering now would be chasing, so it is refused."],
+    ["Liquidation buffer", isNum(X.liquidation_buffer_pct) ? `${X.liquidation_buffer_pct}% of the stop distance` : na, "An entry is refused when the exchange would liquidate it before its stop, or less than this far past the stop."],
     ["Missed-fill retries", isNum(X.nofill_retries) ? String(X.nofill_retries) : na, "If nothing fills within the max slippage, how many more times to try with a fresh price before giving up."],
   ];
   return `<div class="sec"><h3>Hard limits${itip("Checked before every order, for every strategy. They cannot be changed from this page.")}</h3></div>
@@ -1454,6 +1493,7 @@ export function connectionsHTML(cs, tr){
     ${T.formMsg && T.formMsg.ok ? `<div class="guard" role="status" style="border-color:var(--up)"><div><b>${esc(T.formMsg.text)}</b> Next: set a strategy's trading mode under Trading.</div></div>` : ""}
     ${n ? card("Connected accounts", connectedGroups, `<span class="dnote">${n} connected</span>`) : `<div class="guard" role="note"><div><b>Nothing connected yet, so nothing can trade.</b> Add a venue below to trade on real or demo money, or keep testing on paper.</div></div>`}
     ${n ? card("Your limits", pageLimitsHTML(tr) + pausesHTML(tr), `<span class="dnote">apply to every account</span>`) : ""}
+    <div id="tr-away"></div>
     ${addPicker}
     ${card("What your agent can and cannot do", `<div class="dbody">${canDoHTML()}</div>`)}
   </div>`;
@@ -1473,6 +1513,7 @@ export function paintConnections(){
   setHTML($("#tr-conn"), page);
   if (pf){ const n2 = document.querySelector(`#tr-conn [data-pf="${CSS.escape(pf)}"]`); if (n2){ n2.focus(); try { if (caret != null) n2.setSelectionRange(caret, caret); } catch (e){ /* ignore */ } } }
   paintConnectModal();
+  paintAway();   // the away alerts card fills its slot; it keeps its own state between polls
 }
 export function paintConnectModal(){
   const el = $("#cxmodal"); if (!el) return;
@@ -1928,6 +1969,7 @@ export function onTrade(ev){
   else if (ev.event === "floor_reached") notice(`<b>Loss floor reached.</b> ${esc(ev.message || "")}`, "bad");
   else if (ev.event === "missing_but_protected") notice(`<b>Not shown, but its stop is live.</b> ${esc(ev.message || "")}`, "bad");
   else if (ev.event === "closed_after_missing") notice(`<b>Closed after missing.</b> ${esc(ev.message || "")}`, "bad");
+  else if (ev.event === "liquidation_before_stop") notice(`<b>Liquidation before the stop</b> for ${side}${sym}. ${esc(ev.message || "")}`, "bad");
   else if (ev.event === "open_unknown") notice(`<b>Fill unknown</b> for ${side}${sym}. ${esc(ev.message || "")}`, "bad");
   else if (ev.event === "rejected") notice(`<b>Order rejected</b> for ${side}${sym}. ${why}`, "bad");
   else if (ev.event === "stop_moved") notice(`<b>Stop moved.</b> ${side}${sym}${isNum(ev.stop_to) ? ` to ${fmtP(ev.stop_to)}` : ""} (trailing stop).`);

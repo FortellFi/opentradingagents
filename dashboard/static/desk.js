@@ -10,6 +10,7 @@ import {EXP_TAG, accountLabel, askConfirm, conns, exName, markHTML, pendingAppro
 import {DET, closeDetail, detailHTML, detailLoad, openDetail, streakSentence} from "./detail.js";
 import {DV, applySearch, paintActivity, paintAgentModal, paintClaude, paintPositions, renderDeskV3, repaintPositions} from "./desk-v3.js";
 import {ensureWhatif} from "./whatif.js";
+import {openPractice} from "./practice.js";
 import {recentAlerts, unreadCount} from "./alerts.js";
 import {acctOnScope, acctPaintSide, acctParam} from "./accounts.js";
 
@@ -836,6 +837,11 @@ document.addEventListener("click", async e => {
   if (t.dataset.detbt !== undefined){
     const [strategy, n] = t.dataset.detbt.split("|");
     return goDetail("bt", strategy, n);
+  }
+  if (t.dataset.practice !== undefined){
+    const [strategy, symbol] = t.dataset.practice.split("|");
+    openPractice(strategy, symbol);   // opens a dialog; sends nothing
+    return;
   }
   if (t.dataset.detopen !== undefined && !e.target.closest("button:not(.rowopen),select,input,a,.tsel")){
     const [kind, strategy, symbol] = t.dataset.detopen.split("|");

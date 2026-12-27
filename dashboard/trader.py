@@ -17,7 +17,7 @@ import threading
 import time
 from typing import Callable, Dict, List, Optional, Tuple
 
-from . import accounts, adapters, exits, markets, pauses, risk, secrets, signals, state
+from . import accounts, adapters, exits, liquidation, markets, pauses, risk, secrets, signals, state
 
 CONNECTIONS, POSITIONS, APPROVALS, JOURNAL = "connections.json", "positions.json", "approvals.json", "trades.jsonl"
 CHECKS = "checks.json"   # per connection: when its positions were last read at the venue, and how it went
@@ -57,6 +57,9 @@ LABEL_TOLERANCE = 0.25
 # trades. Kept here per connection: {"day", "start", "start_at", "last", "last_at"}.
 DAY_EQUITY = "day_equity.json"
 DAY_EQUITY_SAVE_SECONDS = 60.0   # an unchanged reading is written again only this often
+#: What a position keeps of its entry's liquidation check (``liquidation.check``).
+LIQ_KEPT = ("state", "basis", "liquidation", "leverage", "margin_mode", "buffer_pct", "stop_distance_pct",
+            "liquidation_distance_pct", "max_leverage", "show", "says", "why")
 
 
 def _finite(x) -> bool:
@@ -219,6 +222,35 @@ def journal(limit: int = 100) -> List[Dict]:
     """The newest ``limit`` readable entries, newest first. Lines that cannot be read are
     skipped (``Trader._ctx`` counts them, reports them once and keeps the limits safe)."""
     return _journal_rows()[0][-limit:][::-1]
+
+
+def _timing_marks(sig: Dict, decided_mono: float, wait_asked=None, wait_given=None, decided=None) -> Dict:
+    """The wall marks for a trade's delay (candle close and when the decision was made), the
+    signal's own price, plus a private monotonic start (``_decided_mono``) the order path measures
+    its in-process legs from. ``decided`` is the moment the signal reached the trader; without it,
+    the signal's own ``created_at`` (whole seconds).
+    Recording these must never be able to fail or slow an order, so it only reads the signal."""
+    m = {"candle_close": signals.candle_close(sig), "decided": sig.get("created_at") if decided is None else decided,
+         # what the backtest fills at; the position's expected_price is the price just before the send
+         "signal_price": sig.get("ref_price"), "_decided_mono": decided_mono}
+    if wait_asked is not None:
+        m["wait_asked"] = wait_asked
+    if wait_given is not None:
+        m["wait_given"] = wait_given
+    return m
+
+
+def _timing_public(tmg: Optional[Dict], place_s, venue_s, retries: int) -> Optional[Dict]:
+    """The timing dict to write on a journal row: the wall marks, the two in-process legs (a
+    number of seconds, never a raw clock reading) and the retry count. Private keys (``_``) are
+    dropped so no monotonic reading is ever stored. ``None`` in, ``None`` out."""
+    if tmg is None:
+        return None
+    out = {k: v for k, v in tmg.items() if not k.startswith("_")}
+    out["place_s"] = round(place_s, 4) if place_s is not None else None
+    out["venue_s"] = round(venue_s, 4) if venue_s is not None else None
+    out["retries"] = int(retries)
+    return out
 
 
 def expire_pending_for(strategy: str, symbol: str, connection: str, reason: str) -> int:
@@ -455,14 +487,17 @@ class Trader:
     def kill_on(self) -> bool:
         return bool(state.read_json("kill.json", {}).get("on"))
 
-    def account_state(self, connection: str) -> Dict:
+    def account_state(self, connection: str, ad=None) -> Dict:
         """What this connection has lost since it was added, and how close the exchange's
-        own floor is. Both None when they cannot be read: the gate then says so."""
+        own floor is. Both None when they cannot be read: the gate then says so.
+
+        ``ad`` lets a practice run read through a read-only wrapper; the default builds the
+        real adapter. This method only reads, so it is safe on either."""
         conn = self.connections().get(connection) or {}
         out = {"account_loss": None, "venue_loss_room": None, "baseline_equity": conn.get("baseline_equity"),
                "equity": None}
         try:
-            ad = self.adapter(connection)
+            ad = ad if ad is not None else self.adapter(connection)
             out["venue_loss_room"] = ad.loss_room()
             out["equity"] = ad.balance("")
             base = conn.get("baseline_equity")
@@ -550,6 +585,20 @@ class Trader:
         acct = self.account_state(connection) if connection else {}
         if connection:
             self._note_equity(connection, acct.get("equity"))
+        return self._ctx_from(connection, acct, rows, torn)
+
+    def practice_ctx(self, connection: str, ad) -> Dict:
+        """The same ctx ``risk.check`` reads for a real entry, but built WITHOUT the two side
+        effects ``_ctx`` has: it never records today's equity (``_note_equity``) and never
+        journals an unreadable-lines notice (``_report_unreadable``). It reads the account
+        through ``ad``, a read-only wrapper, so a practice run changes nothing on disk or at
+        the venue. The dict is assembled by the very same ``_ctx_from`` the live path uses, so
+        the two cannot drift."""
+        rows, torn = _journal_rows()
+        return self._ctx_from(connection, self.account_state(connection, ad=ad), rows, torn)
+
+    def _ctx_from(self, connection: Optional[str], acct: Dict, rows: List[Dict],
+                  torn: List[Optional[int]]) -> Dict:
         today = self.today(rows, torn)
         hour = time.time() - 3600
         held = list(self.positions().values())
@@ -591,8 +640,29 @@ class Trader:
                     f"the safe side."))
 
     # ------------------------------------------------------------ signals
+    def entry_conflict(self, connection: str, symbol: str, strategy: str, want: str):
+        """How a position already open on ``connection:symbol`` blocks or changes a NEW entry,
+        in the engine's own words. Shared by ``handle_signal`` and a practice run so the two
+        cannot drift. Returns ``(kind, message)``:
+
+        * ``"other"``  another strategy holds this market: the entry is refused.
+        * ``"same"``   this strategy already holds this side: nothing new is opened.
+        * ``"flip"``   this strategy holds the opposite side: it would close first, then enter.
+        * ``(None, None)``  the market is free.
+        """
+        pos = self.positions().get(f"{connection}:{symbol}")
+        if not pos:
+            return None, None
+        if pos["strategy"] != strategy:
+            return "other", f"{symbol} already has a position from {pos['strategy']}"
+        if pos["side"] == want:
+            return "same", (f"{symbol} already has a {pos['side']} open from this strategy, so a "
+                            f"second one was not opened")
+        return "flip", f"{symbol} has a {pos['side']} open from this strategy; a new signal would close it first"
+
     def handle_signal(self, sig: Dict, settings: Optional[Dict], strategy_risk: Dict) -> Optional[Dict]:
         """Called once per NEW signal. settings = {"connection", "mode": off|ask|auto}."""
+        decided, decided_mono = time.time(), time.perf_counter()   # the in-process legs are measured from the second
         if not settings or not settings.get("connection"):
             return None
         self._refresh_config()  # size and check against the limits on disk right now
@@ -612,22 +682,25 @@ class Trader:
         with self.lock:
             key = f"{settings['connection']}:{sig['symbol']}"
             pos = self.positions().get(key)
+            exit_tmg = _timing_marks(sig, decided_mono, decided=round(decided, 3))
             if sig["action"] == "exit":
                 if pos and pos["strategy"] == sig["strategy"]:
-                    return self._close(key, "exit signal")
+                    return self._close(key, "exit signal", timing=exit_tmg)
                 return None
             want = signals.side(sig)
             if want == "short" and not strategy_risk.get("allow_short", True):
                 # As in the backtest: a short this strategy may not take means "flat". It closes
                 # this strategy's position on the market, and opens nothing.
                 if pos and pos["strategy"] == sig["strategy"]:
-                    return self._close(key, "exit signal (the strategy turned short, and it does not short)")
+                    return self._close(key, "exit signal (the strategy turned short, and it does not short)",
+                                       timing=exit_tmg)
                 return self._no_short(sig, settings)
-            if pos and pos["strategy"] != sig["strategy"]:
-                return self._reject(sig, settings, [f"{sig['symbol']} already has a position from {pos['strategy']}"])
-            if pos and pos["side"] == want:
+            kind, msg = self.entry_conflict(settings["connection"], sig["symbol"], sig["strategy"], want)
+            if kind == "other":
+                return self._reject(sig, settings, [msg])
+            if kind == "same":
                 return None  # already in it
-            if pos:  # opposite signal from the same strategy: flip = close now, then enter
+            if kind == "flip":  # opposite signal from the same strategy: flip = close now, then enter
                 closed = self._close(key, "reversed by a new signal")
                 if closed.get("event") != "closed":
                     return closed  # still open: entering now would overwrite its record
@@ -639,10 +712,12 @@ class Trader:
             # signal-time qty is the ceiling: a later adverse re-price may lower the size, never
             # raise it past what was sized (and, in ask, approved) here.
             return self._place(sig, settings, strategy_risk, settings["mode"], cap_qty=order["qty"],
-                               account=order.get("account"))
+                               account=order.get("account"),
+                               timing=_timing_marks(sig, decided_mono, decided=round(decided, 3)))
 
     def _place(self, sig: Dict, settings: Dict, strategy_risk: Dict, mode: str,
-               cap_qty: Optional[float] = None, account: Optional[str] = None) -> Dict:
+               cap_qty: Optional[float] = None, account: Optional[str] = None,
+               timing: Optional[Dict] = None) -> Dict:
         """Re-price on the CURRENT price and free margin, refuse only a broken setup, check limits,
         then ask or open. A polled 1m signal often arrives after price has drifted; we re-size at
         the price now (so risk stays within the per-trade limit, stop distance measured from the
@@ -687,7 +762,7 @@ class Trader:
             return self._reject(sig, settings, problems)
         if mode == "ask":
             return self._ask(sig, settings, order, strategy_risk)
-        return self._open(sig, settings, order, strategy_risk, cap_qty)
+        return self._open(sig, settings, order, strategy_risk, cap_qty, timing=timing)
 
     def _no_short(self, sig: Dict, settings: Dict) -> Dict:
         ev = _journal("skipped", signal=sig["id"], connection=settings["connection"], strategy=sig["strategy"],
@@ -759,10 +834,14 @@ class Trader:
                 "drift_pct": round(drift / ref * 100, 4) if ref else None,
                 "drift_frac_of_stop": round(abs(drift) / dist0, 4) if dist0 else None,
                 "favourable": (drift * d) > 0, "capped": order["qty"] < raw_qty - 1e-12,
-                "invalid": self._setup_invalid(sig, price)}
+                "invalid": self._setup_invalid(sig, price),
+                # the liquidation check at the price now: approving would refuse when it does
+                "liquidation": order.get("liquidation")}
 
-    def _size(self, sig: Dict, settings: Dict, strategy_risk: Dict) -> Dict:
-        ad = self.adapter(settings["connection"])
+    def _size(self, sig: Dict, settings: Dict, strategy_risk: Dict, ad=None) -> Dict:
+        # ``ad`` lets a caller (a practice run) size through a read-only wrapper over the real
+        # adapter; the default is the real one, so a live entry is sized exactly as before.
+        ad = ad if ad is not None else self.adapter(settings["connection"])
         conn = self.connections()[settings["connection"]]
         price = ad.price(sig["symbol"])
         bal = ad.balance(sig["symbol"])
@@ -782,19 +861,50 @@ class Trader:
             if not _finite(x):   # min() drops a NaN, and a cap with it: refuse as if it were not read
                 raise adapters.AdapterError(f"the exchange's {what} for {sig['symbol']} is {x!r}, not a number, "
                                             f"so nothing is placed")
-        qty = min(qty, min(cap, lim["max_notional_usd"]) / price)
+        notional_cap = min(cap, lim["max_notional_usd"])   # the venue's free-margin cap or your own ceiling
+        qty = min(qty, notional_cap / price)
         if strategy_risk.get("max_leverage") is not None:
             # the strategy's own cap, as in the backtest: never more than max_leverage x equity
             qty = min(qty, max(bal, 0.0) * float(strategy_risk["max_leverage"]) / price)
         wanted = qty
         qty = ad.round_qty(sig["symbol"], qty)
         mkt = markets.resolve(sig["symbol"], ad, conn.get("exchange") or conn.get("kind"))
+        liq = self._liquidation_check(ad, sig["symbol"], signals.side(sig), price, stop, conn, mkt, slip)
         return {"account": accounts.key_for(settings["connection"]), "symbol": sig["symbol"], "side": signals.side(sig), "qty": qty, "price": price, "stop": stop,
                 # the entry pauses (risk.check) read these to find this strategy's own losing closes
                 "strategy": sig["strategy"], "timeframe": sig.get("timeframe"),
                 "market": mkt.as_dict(), "wanted_qty": wanted,
+                # the notional ceiling (free margin / max_notional_usd), so a practice run can say
+                # in plain words what actually held the size down. Read-only extra, never a write.
+                "size_cap_usd": notional_cap,
                 "target": sig["target"], "risk_usd": round(dist * qty, 2), "balance": bal, "free_margin": free,
-                "leverage": conn["leverage"], "margin_mode": conn["margin_mode"]}
+                "leverage": conn["leverage"], "margin_mode": conn["margin_mode"],
+                # where the exchange would liquidate this entry, against its stop; risk.check
+                # refuses it when the liquidation comes first (dashboard/liquidation.py)
+                "liquidation": liq}
+
+    def _liquidation_check(self, ad, symbol: str, side: Optional[str], price, stop, conn: Dict,
+                           mkt, slip: float) -> Dict:
+        """``liquidation.check`` for one entry, with what the venue can tell. The leverage is the
+        connection's, held to the market's own maximum when the venue says it (no venue runs a
+        position above it). Asking the venue never stops a trade: a failure is passed on, and
+        the check then says "not checked", never "fine"."""
+        lev = conn.get("leverage")
+        top = getattr(mkt, "max_leverage", None)
+        if _finite(lev) and _finite(top) and top >= 1:
+            lev = min(lev, top)
+        mode = conn.get("margin_mode") or "isolated"
+        terms, err = None, None
+        try:
+            terms = ad.liquidation_terms(symbol, side, price, lev, mode)
+        except Exception as e:  # noqa: BLE001 - a venue that cannot answer is "cannot tell"
+            err = str(e)[:200] or type(e).__name__
+        res = liquidation.check(price, stop, side, lev, mode,
+                                self.cfg["execution"].get("liquidation_buffer_pct", liquidation.DEFAULT_BUFFER_PCT),
+                                venue=terms, venue_error=err, slippage_pct=slip,
+                                margined=getattr(mkt, "kind", "unknown") != "spot")
+        res["leverage_set"] = conn.get("leverage")
+        return res
 
     def _reject(self, sig, settings, problems) -> Dict:
         e = _journal("rejected", signal=sig["id"], connection=settings["connection"], strategy=sig["strategy"],
@@ -876,29 +986,46 @@ class Trader:
             # the world moved while you decided: re-size on fresh price/margin and place, but never
             # above the qty you approved (an adverse move may only shrink it); refuse only a broken
             # setup (past the stop or target, most of the way to the stop, or chasing a run our way)
+            # The person's wait (asked -> answered) comes from the approval's own wall marks, so it
+            # survives a restart and is never folded into the machine's time.
+            tmg = _timing_marks(a["signal"], time.perf_counter(),
+                                wait_asked=a.get("created_at"), wait_given=a.get("decided_at"))
             return self._place(a["signal"], settings, a.get("strategy_risk") or {}, "auto",
-                               cap_qty=(a.get("order") or {}).get("qty"),
+                               cap_qty=(a.get("order") or {}).get("qty"), timing=tmg,
                                account=(a.get("order") or {}).get("account"))
 
-    def _open(self, sig, settings, order, strategy_risk=None, cap_qty=None) -> Dict:
+    def _open(self, sig, settings, order, strategy_risk=None, cap_qty=None, timing: Optional[Dict] = None) -> Dict:
         ad = self.adapter(settings["connection"])
         slip = float(self.cfg["execution"].get("max_slippage_pct", 0.2))
         retries = max(0, int(self.cfg["execution"].get("nofill_retries", 2)))
         attempt = 0
         prepared = order.get("account")
+        # Timing (never allowed to affect the order): machine_s is the in-process work before the
+        # order that filled, with each venue round trip (including missed ones) taken out; venue_s
+        # is the filled order's own round trip. prev marks the last point we were on the machine.
+        decided_mono = (timing or {}).get("_decided_mono")
+        machine_s = 0.0 if decided_mono is not None else None
+        venue_s = None
+        prev_mono = decided_mono
         while True:
             refused = self._account_send_check(settings["connection"], prepared, ad)
             if refused:   # prepared for another account than the venue shows now: never sent
                 return self._reject(sig, settings, [refused])
+            send_mono = time.perf_counter()
+            if machine_s is not None and prev_mono is not None:
+                machine_s += max(0.0, send_mono - prev_mono)
             try:
                 res = ad.open(sig["symbol"], order["side"], order["qty"], order["stop"], order["target"],
                               order["leverage"], order["margin_mode"], slip)
+                venue_s = max(0.0, time.perf_counter() - send_mono)
                 break
             except adapters.UnknownOrderError as e:
                 # The entry may have filled. Never sent again (a second order could open a second
                 # position): booked as provisional so reconcile, exits and the kill switch cover it.
                 return self._record_provisional(sig, settings, order, e)
             except adapters.NoFillError as e:
+                prev_mono = time.perf_counter()   # the failed round trip ends here; the re-size that
+                #                                   follows is machine time, its round trip is not counted
                 # Journal every attempt. A missed fill is transient (a thin or fast book), so retry
                 # with a fresh price up to the configured count, re-checking the setup each time.
                 self.publish("trade", _journal(
@@ -941,8 +1068,13 @@ class Trader:
                "expected_price": order["price"], "timeframe": sig.get("timeframe"),
                # the stop it opened with is 1R for a trailing stop; "stop" is the one in force
                "initial_stop": order["stop"], "trailed": False}
+        liq = order.get("liquidation")
+        if isinstance(liq, dict):   # what the entry check found: shown in the position's details
+            pos["liquidation_check"] = {k: liq.get(k) for k in LIQ_KEPT}
         pos = self._book_position(key, pos, prepared)   # its stop is already at the venue
-        ev = _journal("opened", **pos, warnings=res.get("warnings", []))
+        row_timing = _timing_public(timing, machine_s, venue_s, attempt)
+        ev = _journal("opened", **pos, warnings=res.get("warnings", []),
+                      **({"timing": row_timing} if row_timing else {}))
         self.publish("trade", ev)
         return ev
 
@@ -1065,9 +1197,12 @@ class Trader:
         self._close_refused(key, pos, "its stop-loss was refused", err)
         return ev
 
-    def _close(self, key: str, why: str, expect: Optional[Dict] = None) -> Dict:
+    def _close(self, key: str, why: str, expect: Optional[Dict] = None,
+               timing: Optional[Dict] = None) -> Dict:
         """Close the position at ``key``. With ``expect``, only if it is still that position: a
-        retry from an older snapshot never closes one that has since replaced it."""
+        retry from an older snapshot never closes one that has since replaced it. ``timing`` is
+        the delay marks of an exit signal (``None`` for a kill, stop hit or reconcile close); it
+        is only recorded on a clean close and can never change the close itself."""
         with self.lock:
             pos = self.positions().get(key)
             if not pos or (expect is not None and not self._same_position(pos, expect)):
@@ -1150,13 +1285,20 @@ class Trader:
                     return self._close_refused(key, pos, why, adapters.AdapterError(
                         f"the venue shows a {live.get('side')} {pos['symbol']}, not our {pos['side']}, so "
                         f"nothing was sent: check it on the venue"))
+            decided_mono = (timing or {}).get("_decided_mono")
+            send_mono = time.perf_counter()
             try:
                 res = self.adapter(pos["connection"]).close(pos["symbol"])
             except Exception as e:  # noqa: BLE001 - refused, keys missing, venue down: all retried
                 return self._close_refused(key, pos, why, e)
             if not res:
                 return self._close_unseen(key, pos, why)
-            return self._finalize_close(key, pos, why, res) or {}
+            row_timing = None
+            if timing is not None:
+                venue_s = max(0.0, time.perf_counter() - send_mono)
+                machine_s = max(0.0, send_mono - decided_mono) if decided_mono is not None else None
+                row_timing = _timing_public(timing, machine_s, venue_s, 0)
+            return self._finalize_close(key, pos, why, res, timing=row_timing) or {}
 
     def _close_unseen(self, key: str, pos: Dict, why: str) -> Dict:
         """The venue's read before our close did not show the position ({} from ``close``).
@@ -1199,6 +1341,7 @@ class Trader:
             self.publish("trade", _journal(
                 "close_failed", connection=pos["connection"], strategy=pos["strategy"], symbol=pos["symbol"],
                 side=pos["side"], qty=pos["qty"], reason=why, attempts=attempts, error=str(err),
+                unprotected=bool(pos.get("unprotected")),
                 message=f"{pos['symbol']} is still open: the venue refused {attempts} closes in a row. "
                         f"Still trying every {CLOSE_RETRY_SLOW} s; "
                         + ("it has NO stop-loss at the exchange. " if pos.get("unprotected") else
@@ -1212,7 +1355,8 @@ class Trader:
         A position closed and re-opened on the same market is a different one."""
         return bool(a and b) and a.get("order_id") == b.get("order_id") and a.get("opened_at") == b.get("opened_at")
 
-    def _finalize_close(self, key: str, pos: Dict, why: Optional[str], res: Optional[Dict]) -> Optional[Dict]:
+    def _finalize_close(self, key: str, pos: Dict, why: Optional[str], res: Optional[Dict],
+                        timing: Optional[Dict] = None) -> Optional[Dict]:
         """Take ``pos`` off the books and journal its close: exactly once per position.
 
         Both the signal threads (``_close``) and the reconcile thread come here. Under the lock,
@@ -1288,7 +1432,8 @@ class Trader:
                           # the timeframe the loss pause counts its candles in, so the status screen reads it back
                           timeframe=pos.get("timeframe"),
                           reason=why, estimated=estimated, order_id=(res or {}).get("order_id"),
-                          account=accounts.account_of(pos), **why_fields)
+                          account=accounts.account_of(pos), **why_fields,
+                          **({"timing": timing} if timing else {}))
             self.publish("trade", ev)
             return ev
 
@@ -1506,11 +1651,38 @@ class Trader:
             else:
                 self._missing.pop(key, None)  # seen again: the earlier miss was a bad read
                 self._live[key] = live
+                pos = self._compare_liquidation(key, pos, live)
                 out.append({**pos, "live": live})
         for c in due:
             self._record_check(c, now, pace[c], sum(1 for pos in p.values() if pos["connection"] == c),
                                errors.get(c))
         return out
+
+    def _compare_liquidation(self, key: str, pos: Dict, live: Dict) -> Dict:
+        """Once per position, the first time the venue reports its liquidation price: compare it
+        with the stop. When the liquidation comes first, journal one ``liquidation_before_stop``
+        alert. Nothing is closed: what to do is the user's decision. A read with no figure
+        compares nothing, so a later read tries again. Returns the record as it now stands."""
+        if pos.get("liq_compared") or not isinstance(live, dict):
+            return pos
+        res = liquidation.compare_live(pos.get("entry"), pos.get("stop"), pos.get("side"), live.get("liquidation"),
+                                       self.cfg["execution"].get("liquidation_buffer_pct",
+                                                                 liquidation.DEFAULT_BUFFER_PCT))
+        if res is None:
+            return pos
+        with self.lock:
+            p = self.positions()
+            cur = p.get(key)
+            if not self._same_position(cur, pos) or cur.get("liq_compared"):
+                return pos
+            cur["liq_compared"] = {**res, "at": int(time.time())}
+            self._save_positions(p)
+        if res["state"] == "before":
+            self.publish("trade", _journal(
+                "liquidation_before_stop", connection=pos["connection"], strategy=pos["strategy"],
+                symbol=pos["symbol"], side=pos["side"], entry=pos.get("entry"), stop=pos.get("stop"),
+                liquidation=res["liquidation"], message=res["says"]))
+        return cur
 
     def _record_check(self, connection: str, at: float, every: float, held: int, error: Optional[str]) -> None:
         """Note how this round's read of ``connection`` went, and what else is open there."""
@@ -2261,4 +2433,5 @@ class Trader:
                 # what the open-risk and same-side limits measure, so a status read shows the room left
                 "exposure": risk.exposure(self.positions().values()),
                 "execution": {k: self.cfg["execution"].get(k) for k in
-                              ("max_slippage_pct", "max_adverse_drift", "max_favourable_drift", "nofill_retries")}}
+                              ("max_slippage_pct", "max_adverse_drift", "max_favourable_drift", "nofill_retries",
+                               "liquidation_buffer_pct")}}

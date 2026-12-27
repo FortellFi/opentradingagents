@@ -29,7 +29,7 @@ export function saveRead(){ try { localStorage.setItem(READ_KEY, String(AL.readT
 const ALERTED = new Set(["opened", "closed", "approval_requested", "rejected", "failed", "close_failed", "open_unprotected", "nofill", "skipped", "kill_switch", "switched_off", "floor_reached", "missing_but_protected", "open_unknown", "closed_whole",
   "missing_no_close_shown", "closed_without_proof", "close_withdrawn", "closed_other_there", "closed_whole_position",
   "reduced_outside", "added_outside", "added_unprotected", "found_at_venue", "found_at_venue_skipped", "cleanup_skipped",
-  "account_ended", "account_changed", "account_balance_rose", "account_position_check", "missing_account_unsure"]);
+  "account_ended", "account_changed", "account_balance_rose", "account_position_check", "missing_account_unsure", "liquidation_before_stop"]);
 /* Engine events left out of the panel on purpose: a setting changed on this page, a routine step,
    or a note shown in Activity. tests/test_event_lists.py fails on an engine event in neither set. */
 const NOT_ALERTED = new Set(["approvals_cancelled", "cleanup_limited", "closed_after_missing", "connection_added", "connection_removed",
@@ -59,6 +59,7 @@ function tradeTitle(e){
     case "floor_reached": return `Loss floor reached: ${e.connection || ""}`;
     case "missing_but_protected": return `Not shown, but its stop is live: ${sideSym}`;
     case "open_unknown": return `Fill unknown: ${sideSym}, tracked as open`;
+    case "liquidation_before_stop": return `Liquidation before stop: ${sideSym}, nothing closed`;
     case "closed_whole": return `Closed whole: ${sideSym}, with a part added by hand`;
     case "open_unprotected": return `Open without a stop: ${sideSym}, closing it`;
     case "nofill": return `No fill: ${sideSym}`;
@@ -100,7 +101,7 @@ export function recentAlerts(){
   for (const e of journal()){
     if (!ALERTED.has(e.event)) continue;
     const tone = e.event === "closed" && isNum(e.pnl) ? (e.pnl >= 0 ? "up" : "down")
-      : e.event === "rejected" || e.event === "failed" || e.event === "close_failed" || e.event === "open_unprotected" || e.event === "nofill" || e.event === "switched_off" || e.event === "floor_reached" || e.event === "missing_but_protected" || e.event === "open_unknown" || RISKY.has(e.event) ? "down"
+      : e.event === "rejected" || e.event === "failed" || e.event === "close_failed" || e.event === "open_unprotected" || e.event === "nofill" || e.event === "switched_off" || e.event === "floor_reached" || e.event === "missing_but_protected" || e.event === "open_unknown" || e.event === "liquidation_before_stop" || RISKY.has(e.event) ? "down"
       : e.event === "opened" ? "up" : "";
     // for a refusal/failure, add the plain reason (never the raw venue text) to the sub line
     const errish = ["rejected", "failed", "close_failed", "nofill", "skipped"].includes(e.event);
@@ -120,7 +121,8 @@ export function recentAlerts(){
                 found_at_venue_skipped: ["risk", "Found", "k-risk"], cleanup_skipped: ["risk", "Nothing cancelled", "k-risk"],
                 account_ended: ["risk", "Account ended", "k-risk"], account_changed: ["risk", "New account", "k-risk"],
                 account_balance_rose: ["risk", "Balance rose", "k-risk"], account_position_check: ["risk", "yours?", "k-risk"],
-                missing_account_unsure: ["risk", "kept open", "k-risk"]};
+                missing_account_unsure: ["risk", "kept open", "k-risk"],
+                liquidation_before_stop: ["risk", "Liquidation before stop", "k-down"]};
     const [glyph, key, ktone] = GK[e.event] || ["signal", "", ""];
     out.push({ts: tsMs(e.at) || 0, title: tradeTitle(e),
       sub: [e.strategy, e.connection, reason].filter(Boolean).join(", "),
