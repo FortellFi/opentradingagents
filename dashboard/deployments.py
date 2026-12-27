@@ -180,15 +180,18 @@ def go_live(strategy: str, symbol: str, venue: str, account: Optional[str] = Non
                              f"({off['switched_off'].get('reason') or 'its switch-off rule fired'}). "
                              f"Switching it back on is the user's decision, in the dashboard, "
                              f"not the CLI's")
-        if found:
-            old, _, old_problems = switchoff.effective(found, state.load_config()["limits"])
-            if rule and not user:
-                if old_problems:
-                    raise ValueError(f"the switch-off rule in force has a problem "
-                                     f"({'; '.join(old_problems)}); {switchoff.USER_ONLY}")
-                why = switchoff.loosening_reason(old, rule)
-                if why:
-                    raise ValueError(f"{why}; {switchoff.USER_ONLY}")
+        # The rule in force: the row's own, else the person's defaults in limits. A new row is held
+        # to the defaults too, so an agent cannot start one with a looser rule than the person chose.
+        old, _, old_problems = switchoff.effective(found or want, state.load_config()["limits"])
+        if rule and not user:
+            if old_problems:
+                raise ValueError(f"the switch-off rule in force has a problem "
+                                 f"({'; '.join(old_problems)}); {switchoff.USER_ONLY}")
+            why = switchoff.loosening_reason(old, rule)
+            if why:
+                raise ValueError(f"{why}; {switchoff.USER_ONLY}")
+        if not found:
+            old = {}   # a new row starts its own counting window, as before
         if not found or found.get("approval") == "off":
             # Only when it starts trading. One already trading is not stopped by old news, and
             # switching it between ask and auto is not a new step.

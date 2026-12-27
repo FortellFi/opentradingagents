@@ -661,3 +661,33 @@ def test_a_held_news_check_leaves_a_switched_off_row_as_it_was(live, monkeypatch
     with pytest.raises(newsgate.Hold):
         deployments.go_live("s1", "BTCUSDT", "test", approval="auto", tags=deployments.DASHBOARD)
     assert deployments.load() == before
+
+
+def _other_row():
+    return next((d for d in deployments.load() if d.get("mode") == "live" and d.get("venue") == "other"), None)
+
+
+def test_cli_cannot_start_a_new_live_row_with_a_looser_rule_than_the_default(live):
+    """A new live row is held to the person's default in limits, like a row already on record."""
+    state.set_limit("switch_off_max_losing_streak", 3)
+    before = deployments.load()
+    with pytest.raises(ValueError, match="raising max_losing_streak from 3 to 6"):
+        deployments.go_live("s1", "BTCUSDT", "other", None, approval="ask", switch_off={"max_losing_streak": 6})
+    with pytest.raises(ValueError, match="removing max_losing_streak"):
+        deployments.go_live("s1", "BTCUSDT", "other", None, approval="ask", switch_off={"max_drawdown_usd": 50})
+    assert deployments.load() == before
+    # the person, at the dashboard, still can
+    deployments.go_live("s1", "BTCUSDT", "other", None, approval="ask", switch_off={"max_losing_streak": 6},
+                        tags=deployments.DASHBOARD)
+    assert _other_row()["switch_off"] == {"max_losing_streak": 6}
+
+
+@pytest.mark.parametrize("rule", [None, {"max_losing_streak": 3}, {"max_losing_streak": 2},
+                                  {"max_losing_streak": 3, "max_drawdown_usd": 40}])
+def test_cli_can_start_a_new_live_row_with_no_rule_an_equal_or_a_stricter_one(live, rule):
+    state.set_limit("switch_off_max_losing_streak", 3)
+    deployments.go_live("s1", "BTCUSDT", "other", None, approval="ask", switch_off=rule)
+    r = _other_row()
+    assert r is not None and r.get("switch_off") == (rule or None)
+    if rule:   # a new row counts from the moment it starts, as before
+        assert r.get("switch_off_from") == r["since"]
