@@ -29,7 +29,7 @@ from typing import Dict, List, Optional, Tuple
 
 from . import inputs as inputs_mod
 from . import (alerts, backtest, costs, data, deployments, desk_stats, effective_bets as effbets, exits,
-               floor_odds, leadtime, library, live_accounts, newsgate, paper, review, risk, signals, sources,
+               floor_odds, leadtime, lessons, library, live_accounts, newsgate, paper, review, risk, signals, sources,
                spec, state, strategy_page, trader, variants)
 from .providers import hyperliquid, sec_edgar, treasury
 from . import secrets
@@ -1480,6 +1480,10 @@ class _Handler(BaseHTTPRequestHandler):
                 r["variants"] = variants.for_run(by_strat.get(r.get("strategy")) or [r], r)
             self._json(200, {"runs": runs, "rules": state.load_config()["rules"],
                              "rules_chosen_by_you": not state.rules_are_default()})
+        elif u.path == "/api/lessons":
+            # Cheap and read-only: no run log is touched on a poll. The page escapes everything,
+            # and the notice travels with the list so a reader is reminded these are notes, not rules.
+            self._json(200, lessons.load())
         elif u.path == "/api/exchanges":
             self._json(200, self.live.exchanges())
         elif u.path == "/api/connections/setup":
@@ -1709,6 +1713,25 @@ class _Handler(BaseHTTPRequestHandler):
                     vals = practice._secret_values(T, body.get("connection"))
                     return self._json(400, {"error": practice.clean_error(e, vals) if vals
                                             else f"the practice run failed ({type(e).__name__})"})
+            elif u.path == "/api/lessons":
+                # The user is on the page: added_by is "you", and the journal records it as a
+                # dashboard change. A refusal (limit, near-duplicate, secret, bad text) is a 400
+                # with the plain sentence the page shows inline.
+                act = body.get("action")
+                me = {"source": "you"}
+                if act == "add":
+                    return self._json(200, lessons.add(body.get("text"), about=body.get("about"),
+                                                       strategy=body.get("strategy"), added_by=me))
+                if act == "edit":
+                    kw = {"added_by": me}
+                    if "about" in body:
+                        kw["about"] = body.get("about")
+                    if "strategy" in body:
+                        kw["strategy"] = body.get("strategy")
+                    return self._json(200, lessons.edit(body.get("id"), body.get("text"), **kw))
+                if act == "remove":
+                    return self._json(200, lessons.remove(body.get("id"), added_by=me))
+                raise ValueError("unknown lessons action")
             else:
                 return self._json(404, {"error": "not found"})
             threading.Thread(target=self.live.sync_active, daemon=True).start()

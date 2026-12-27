@@ -27,6 +27,10 @@ __FMTSRC__
 const active = () => (S.data && S.data.active) || [];
 const sigLog = () => (S.data && S.data.signal_log) || [];
 const stratHref = (s, sym) => "#strategy/" + s + (sym ? "/" + sym : "");
+// the Lessons card lives in lessons.js; faithful stubs so the Agents page renders without it
+const lessonsCardHTML = () => '<section class="lessons-card" id="lessons-card"></section>';
+const lessonsKeepForm = () => () => {};
+const lessonsEnsure = () => {};
 const stepLive = () => '<div class="mxblock" role="radiogroup">live controls, Stop everything</div>';
 const itip = text => text ? ('<button type="button" class="itip" aria-label="More information" data-tip="' + text + '"></button>') : "";
 // the real Claude line is in desk.js; the stub echoes the fields so the test can read them
