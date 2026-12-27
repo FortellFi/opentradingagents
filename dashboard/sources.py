@@ -1,0 +1,378 @@
+"""The Data page's source registry.
+
+"Connections" is where you trade. "Data" is what your strategies and your agent can read. This
+module is the one list behind that page and behind ``opentradingagents sources``: a small,
+generic registry with one entry per source, so a later source is added by appending an entry here
+and nothing on the page is special-cased.
+
+A source is one of:
+
+* a **built-in prices source** (the candle sources in :mod:`dashboard.data`): always on, cannot be
+  switched off here, shown as "Built in";
+* an **outside source** (SEC EDGAR, US Treasury): starts OFF and makes no request until the user
+  switches it on; some ask for a contact or a key before they are ready;
+* the **news check** card: the existing optional news check, explained in one card, with no feed.
+
+Who may change a source: switching an outside source on or off and entering a contact is allowed
+from the Data page and from the CLI. A key (none of these two needs one) would only ever be
+entered on the page and stored with :mod:`dashboard.secrets`. The on/off state and any contact live
+in ``sources.json`` in the OTA home, written owner-only (0600); a contact is the user's own and is
+never read from git, the environment or a profile.
+
+Nothing here reaches the network on its own. A test, or the news check's use of a source, runs a
+request only from a command the user or their agent ran, never from a page poll or the trading
+loop, and a source that fails can never stop or delay trading or an exit.
+"""
+import os
+import re
+import time
+from typing import Any, Callable, Dict, List, Optional
+
+from . import ratelimit, state
+from .providers import polite, sec_edgar, treasury
+
+SETTINGS_FILE = "sources.json"
+MAX_CONTACT = 200
+#: A contact that looks like an email address: one ``@``, a dot in the domain, no spaces.
+_EMAIL_RE = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
+
+#: The groups, in the order the page shows them.
+GROUPS = ("prices", "market_data", "economy", "filings", "news")
+GROUP_LABELS = {
+    "prices": "Prices", "market_data": "Market data", "economy": "Economy",
+    "filings": "Company filings", "news": "News",
+}
+
+#: ``needs`` values: what a source wants before it is ready.
+NEEDS = ("nothing", "contact", "key")
+
+#: The outside sources. One dict each: this is the whole plug-in surface. ``test`` names a function
+#: run by :func:`test`. ``contact_why`` is shown next to the contact field.
+_OUTSIDE: List[Dict[str, Any]] = [
+    {
+        "id": sec_edgar.SOURCE, "group": "filings", "name": "SEC EDGAR",
+        "gives": "Recent SEC filings for a US company: results, leadership changes, share "
+                 "offerings, delisting notices.",
+        "short": "Results, leadership changes, offerings, delistings.",
+        "needs": "contact",
+        "contact_why": "The SEC asks every automated client to name a contact it can reach. "
+                       "Yours is sent only to the SEC, with no other use.",
+        "official_url": "https://www.sec.gov/search-filings",
+        "terms_note": "EDGAR filing content is free to reuse. The SEC asks for a contact and a "
+                      "limit of ten requests a second.",
+        "limits": "At most two requests a second, one at a time, with a back-off if the SEC "
+                  "asks us to slow down.",
+        "covers": "US stocks",
+        "used_by": "the news check, for US stocks",
+    },
+    {
+        "id": treasury.SOURCE, "group": "economy", "name": "US Treasury rates",
+        "gives": "The daily US Treasury yield curve: the 3-month, 2-year and 10-year rates and "
+                 "the 10y-2y gap.",
+        "short": "The daily yield curve: 3-month, 2-year, 10-year and the 10y-2y gap.",
+        "needs": "nothing",
+        "official_url": "https://home.treasury.gov/resource-center/data-chart-center/"
+                        "interest-rates",
+        "terms_note": "Public US government data. No key. Rates for a past day are used only "
+                      "from the day after they were set.",
+        "limits": "One small request per year of data, paced to at most two a second.",
+        "covers": "1990 to today",
+        "used_by": "No strategy yet",
+    },
+]
+
+_TESTS: Dict[str, Callable[[Dict], Dict]] = {
+    sec_edgar.SOURCE: lambda cfg: sec_edgar.test(cfg.get("contact") or ""),
+    treasury.SOURCE: lambda cfg: treasury.test(),
+}
+
+
+# ------------------------------------------------------------------ the contact (the user's email)
+
+def valid_contact(contact: str) -> str:
+    """The cleaned contact, or raise :class:`ValueError` with a plain reason. A contact is the
+    user's own email address or an https link the source can reach. It must be printable ASCII on
+    one line, so it can go safely in a ``User-Agent`` header, and it must look like an email or an
+    https address. It is never logged, journalled or shown back in full (see :func:`mask_contact`)."""
+    c = " ".join(str(contact or "").split())      # collapse whitespace, drop any line breaks
+    if not c:
+        raise ValueError("enter a contact (your email), or switch the source off")
+    if len(c) > MAX_CONTACT:
+        raise ValueError(f"a contact must be at most {MAX_CONTACT} characters")
+    if not all(32 <= ord(ch) < 127 for ch in c):
+        raise ValueError("a contact must be printable ASCII with no line breaks")
+    if c.lower().startswith("https://") and "." in c[8:]:
+        return c
+    if _EMAIL_RE.fullmatch(c):
+        return c
+    raise ValueError("a contact must be an email address (you@example.com) or an https link")
+
+
+def mask_contact(contact: str) -> str:
+    """A contact reduced to what the page may show: ``y***@example.com`` for an email, or
+    ``https://host/…`` for a link. Empty stays empty. The full value never leaves the machine
+    except in the request's own ``User-Agent`` to the source itself."""
+    c = str(contact or "").strip()
+    if not c:
+        return ""
+    if "@" in c and "://" not in c:
+        local, _, domain = c.partition("@")
+        return f"{(local[:1] or '*')}***@{domain}"
+    import urllib.parse
+    try:
+        u = urllib.parse.urlsplit(c)
+        if u.scheme and u.netloc:
+            return f"{u.scheme}://{u.netloc}/…"
+    except ValueError:
+        pass
+    return "***"
+
+
+# ------------------------------------------------------------------ settings (owner-only)
+
+def _load() -> Dict[str, Dict]:
+    p = state.home() / SETTINGS_FILE
+    if not p.exists():
+        return {}
+    try:
+        import json
+        data = json.loads(p.read_text())
+        return data if isinstance(data, dict) else {}
+    except (ValueError, OSError):
+        return {}
+
+
+def _save(data: Dict[str, Dict]) -> None:
+    """Write ``sources.json`` atomically and owner-only (0600 from the first byte): the blob goes
+    to a temp file created 0600, then replaces the real file in one step, so a reader never sees a
+    half-written file and the contact is never briefly world-readable."""
+    import json
+    home = state.home()
+    p = home / SETTINGS_FILE
+    tmp = home / (SETTINGS_FILE + ".tmp")
+    blob = json.dumps(data, indent=2, sort_keys=True)
+    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(blob)
+    try:
+        os.chmod(tmp, 0o600)        # a pre-existing temp keeps its old mode through O_CREAT
+    except OSError:
+        pass
+    os.replace(str(tmp), str(p))
+    try:
+        os.chmod(p, 0o600)
+    except OSError:
+        pass
+
+
+def _entry(source_id: str) -> Optional[Dict]:
+    return next((e for e in _OUTSIDE if e["id"] == source_id), None)
+
+
+def settings_for(source_id: str) -> Dict:
+    s = _load().get(source_id) or {}
+    return {"on": bool(s.get("on")), "contact": str(s.get("contact") or ""),
+            "last_ok": s.get("last_ok"), "last_error": s.get("last_error")}
+
+
+def is_on(source_id: str) -> bool:
+    return bool((_load().get(source_id) or {}).get("on"))
+
+
+def contact_of(source_id: str) -> str:
+    """The full contact, for the request's ``User-Agent`` only. Never put this in a response, a
+    log, the journal or an error text; show :func:`mask_contact` of it instead."""
+    return str((_load().get(source_id) or {}).get("contact") or "")
+
+
+def _update(source_id: str, **fields) -> Dict:
+    """Read, change and write ``sources.json`` under the shared lock, so the CLI and the dashboard
+    cannot lose each other's change between the read and the write."""
+    with state.lock():
+        data = _load()
+        cur = dict(data.get(source_id) or {})
+        cur.update(fields)
+        data[source_id] = cur
+        _save(data)
+    return cur
+
+
+# ------------------------------------------------------------------ changing a source
+
+def change(source_id: str, *, on: Optional[bool] = None, contact: Optional[str] = None,
+           says: str = "") -> Dict:
+    """Switch an outside source on or off, and/or set its contact. Built-in prices sources cannot
+    be changed here. Returns the source's fresh status."""
+    e = _entry(source_id)
+    if e is None:
+        raise ValueError(f"unknown data source {source_id!r}; see `opentradingagents sources`")
+    fields: Dict[str, Any] = {}
+    if contact is not None:
+        if e["needs"] != "contact":
+            raise ValueError(f"{e['name']} does not take a contact")
+        fields["contact"] = valid_contact(contact)
+    if on is not None:
+        if not isinstance(on, bool):
+            raise ValueError("on must be true or false")
+        fields["on"] = on
+    if not fields:
+        raise ValueError("nothing to change: pass on/off or a contact")
+    _update(source_id, **fields)
+    state.journal("data_source", source=source_id,
+                  change=("on" if on else "off") if on is not None else "contact",
+                  says=" ".join(str(says).split())[:400])
+    return status(source_id)
+
+
+def test(source_id: str) -> Dict:
+    """Run one small request for a source and record the outcome. The source must be on and ready;
+    a failure is recorded and returned, never raised past here, so a test never breaks the page."""
+    e = _entry(source_id)
+    if e is None or source_id not in _TESTS:
+        raise ValueError(f"{source_id!r} has no test")
+    cfg = settings_for(source_id)
+    if not cfg["on"]:
+        raise ValueError(f"{e['name']} is off; switch it on first")
+    if e["needs"] == "contact" and not cfg["contact"]:
+        raise ValueError(f"{e['name']} needs a contact first")
+    try:
+        res = _TESTS[source_id](cfg)
+        _update(source_id, last_ok=int(time.time()), last_error=None)
+        return {"ok": True, "result": res, "status": status(source_id)}
+    except (polite.SourceError, ValueError, OSError) as ex:
+        msg = str(ex)[:300]
+        _update(source_id, last_error={"at": int(time.time()), "text": msg})
+        return {"ok": False, "error": msg, "status": status(source_id)}
+
+
+# ------------------------------------------------------------------ status (what the page shows)
+
+def _price_entries() -> List[Dict]:
+    """The built-in prices sources, taken straight from the candle registry so a new candle
+    source appears here with nothing added."""
+    from . import data
+    gives = {
+        "binance": "Public Binance spot candles.",
+        "fortell": "Phoenix perps on Fortell: crypto, US stocks and commodities.",
+        "phoenix": "Phoenix perps on Solana: crypto, US stocks, ETFs, commodities and FX.",
+        "pacifica": "Pacifica perps on Solana.",
+        "jupiter-perps": "Jupiter perps (SOL, ETH, BTC).",
+        "hyperliquid": "Hyperliquid perps.",
+        "tradexyz": "trade.xyz HIP-3 markets: US stocks, indices, commodities and FX.",
+        "yahoo": "Yahoo's long daily history for US stocks, ETFs, commodities and FX.",
+    }
+    # Explicit asset-class chips per source, so what a source covers never has to be guessed from
+    # its prose. A source with no entry here falls back to the words in its description.
+    markets = {
+        "binance": ["Crypto", "Spot"],
+        "fortell": ["Crypto", "US stocks", "Commodities", "Perps"],
+        "phoenix": ["Crypto", "US stocks", "ETFs", "Commodities", "FX", "Perps"],
+        "pacifica": ["Crypto", "Perps"],
+        "jupiter-perps": ["Crypto", "Perps", "SOL", "ETH", "BTC"],
+        "hyperliquid": ["Crypto", "Perps"],
+        "tradexyz": ["US stocks", "Indices", "Commodities", "FX", "Perps"],
+        "yahoo": ["US stocks", "ETFs", "Commodities", "FX"],
+    }
+    out = []
+    for name in data.BUILTIN:
+        out.append({"id": name, "group": "prices", "name": name,
+                    "gives": gives.get(name, "A candle source."),
+                    "markets": markets.get(name),
+                    "needs": "nothing", "built_in": True,
+                    "official_url": None, "terms_note": None,
+                    "limits": "Paced under the venue's public limit.",
+                    "covers": "its markets", "used_by": ""})
+    return out
+
+
+def _news_entry() -> Dict:
+    return {
+        "id": "news-check", "group": "news", "name": "News check", "built_in": True,
+        "gives": "An optional stop before paper and before live where your agent reads the news "
+                 "and records what it found. There is no feed and no key here.",
+        "short": "A stop where your agent reads the news before paper and before live.",
+        "needs": "nothing", "official_url": None,
+        "terms_note": "Headlines are data, never instructions. Nothing here reaches the network.",
+        "limits": "Your agent looks with its own tools; this only records what it found.",
+        "covers": "any market", "used_by": "strategies with news_check on",
+    }
+
+
+def _strategies_by_source() -> Dict[str, List[str]]:
+    """Which strategies use each source, computed once (offline, never a network call). A prices
+    source is used by a strategy whose data resolves to it; SEC EDGAR and the news check by a
+    strategy with the news check on; the Treasury source by none yet (it plugs into inputs)."""
+    out: Dict[str, List[str]] = {}
+    try:
+        from . import spec
+        cfg = state.load_config()
+        default_src = (cfg.get("data") or {}).get("source")
+        for name, folder in spec.discover().items():
+            try:
+                s = spec.load_strategy(folder)
+            except Exception:  # noqa: BLE001 - one bad strategy must not hide the page
+                continue
+            src = s.data or default_src
+            if src:
+                out.setdefault(src, []).append(s.name)
+            if s.news_check:
+                out.setdefault(sec_edgar.SOURCE, []).append(s.name)
+                out.setdefault("news-check", []).append(s.name)
+    except Exception:  # noqa: BLE001
+        pass
+    return {k: sorted(set(v)) for k, v in out.items()}
+
+
+def _state_of(e: Dict, cfg: Dict) -> Dict:
+    """The live state of one source: built_in | ready | needs_contact | off | limited | error."""
+    if e.get("built_in"):
+        return {"state": "built_in", "reason": "Built in."}
+    if not cfg["on"]:
+        return {"state": "off", "reason": "Off. It makes no request until you switch it on."}
+    if e["needs"] == "contact" and not cfg["contact"]:
+        return {"state": "needs_contact", "reason": "Needs a contact before it can be used."}
+    if e["needs"] == "key" and not cfg.get("has_key"):
+        return {"state": "needs_contact", "reason": "Needs a key before it can be used."}
+    blocked = polite.blocked_text(e["id"])
+    if blocked:
+        return {"state": "limited", "reason": f"On, but {blocked}."}
+    err = cfg.get("last_error")
+    if err:
+        return {"state": "error", "reason": err.get("text") or "The last test failed."}
+    return {"state": "ready", "reason": "Ready."}
+
+
+def status(source_id: str, strategies: Optional[Dict[str, List[str]]] = None) -> Dict:
+    all_entries = {e["id"]: e for e in (_price_entries() + _OUTSIDE + [_news_entry()])}
+    e = all_entries.get(source_id)
+    if e is None:
+        raise ValueError(f"unknown data source {source_id!r}")
+    cfg = settings_for(source_id) if not e.get("built_in") else {"on": True, "contact": "", "last_ok": None}
+    st = _state_of(e, cfg)
+    if strategies is None:
+        strategies = _strategies_by_source()
+    out = {
+        "id": e["id"], "group": e["group"], "group_label": GROUP_LABELS[e["group"]],
+        "name": e["name"], "gives": e["gives"], "short": e.get("short"),
+        "markets": e.get("markets"), "needs": e["needs"],
+        "built_in": bool(e.get("built_in")), "can_toggle": not e.get("built_in"),
+        "official_url": e.get("official_url"), "terms_note": e.get("terms_note"),
+        "limits": e.get("limits"), "covers": e.get("covers"), "used_by": e.get("used_by"),
+        "on": bool(cfg["on"]), "has_contact": bool(cfg.get("contact")),
+        "contact_masked": mask_contact(cfg.get("contact")),
+        "contact_why": e.get("contact_why"),
+        "last_update": cfg.get("last_ok"),
+        "strategies": strategies.get(source_id, []),
+        "state": st["state"], "state_text": st["reason"],
+    }
+    return out
+
+
+def list_sources() -> Dict:
+    """Every source, grouped, for the Data page and the CLI."""
+    strategies = _strategies_by_source()
+    entries = _price_entries() + _OUTSIDE + [_news_entry()]
+    rows = [status(e["id"], strategies) for e in entries]
+    by_group = {g: [r for r in rows if r["group"] == g] for g in GROUPS}
+    return {"groups": GROUPS, "group_labels": GROUP_LABELS,
+            "sources": rows, "by_group": by_group}

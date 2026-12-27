@@ -30,8 +30,16 @@ Built in:
 Your own: drop ``~/.opentradingagents/data/<name>.py`` defining ``candles(symbol, timeframe,
 bars)``, and optionally ``forming(symbol, timeframe)`` for the candle still being built.
 It then works everywhere ``binance`` does, including live.
+
+Optional inputs beside price (``inputs:`` in strategy.md, see ``inputs.py``) come from the
+table ``INPUT_SOURCES`` below. A source of your own may supply them too, by defining
+``funding(symbol, start_ms, end_ms)`` and/or ``open_interest(symbol, start_ms, end_ms)``,
+each returning a list of ``{"known_at": ms, "value": float}`` (or ``[known_at, value]``)
+oldest first. ``known_at`` is the earliest moment the value could have been read, never
+earlier; funding is the settled rate in basis points per 8 hours, open interest is in coins.
 """
 import csv
+import functools
 import importlib.util
 import json
 import sys
@@ -39,10 +47,10 @@ import time
 import urllib.parse
 import urllib.request
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 from . import ratelimit, reqbudget, state
-from .providers import fortell, hyperliquid, jupiter_perps, pacifica, phoenix, yahoo
+from .providers import binance_futures, fortell, hyperliquid, jupiter_perps, pacifica, phoenix, yahoo
 
 BINANCE_URL = "https://data-api.binance.vision/api/v3/klines"
 _UNIT_MS = {"m": 60_000, "h": 3_600_000, "d": 86_400_000, "w": 604_800_000}
@@ -90,6 +98,54 @@ VENUE_COSTS: Dict[str, Dict[str, float]] = {
 }
 
 
+#: Optional inputs beside price, per candle source (see ``inputs.py``). Each fetcher is
+#: ``fn(symbol, start_ms, end_ms, timeout) -> [(known_at_ms, value)]``. A source not listed
+#: here has none; ``list --inputs`` prints this table.
+INPUT_SOURCES: Dict[str, Dict] = {
+    "binance": {"label": binance_futures.LABEL, "note": binance_futures.NOTE,
+                "history": binance_futures.HISTORY, "funding": binance_futures.funding,
+                "open_interest": binance_futures.open_interest, "hourly": ("funding",)},
+}
+for _src, _dex in hyperliquid.DEXES.items():
+    INPUT_SOURCES[_src] = {
+        "label": hyperliquid.LABEL if not _dex else f"{_src} perpetual on Hyperliquid ({_dex}:)",
+        "note": None, "history": dict(hyperliquid.HISTORY), "why_not": dict(hyperliquid.WHY_NOT),
+        "hourly": ("funding",),   # settles on the hour: no need to read more often
+        "funding": functools.partial(hyperliquid.funding, dex=_dex)}
+
+
+def _local_input(mod, name: str) -> Callable:
+    """A user source's ``funding`` / ``open_interest`` function, wrapped to the table's shape."""
+    fn = getattr(mod, name)
+
+    def call(symbol: str, start_ms: int, end_ms: int, timeout: float = 20.0):
+        out = []
+        for r in fn(symbol, start_ms, end_ms) or []:
+            t, v = (r.get("known_at", r.get("ts")), r.get("value")) if isinstance(r, dict) else r[:2]
+            if t is None or v is None:
+                continue
+            t = int(float(t))
+            out.append((t * 1000 if t < 10_000_000_000 else t, float(v)))
+        return sorted(out)
+    return call
+
+
+def input_source(source: Optional[str]) -> Optional[Dict]:
+    """What ``source`` offers beside price: its ``INPUT_SOURCES`` entry, or for a source of the
+    user's own, the ``funding`` / ``open_interest`` functions it defines. None when it has none."""
+    source = source or ""
+    if source in INPUT_SOURCES:
+        return INPUT_SOURCES[source]
+    if source == "-" or source.startswith("csv:") or source in BUILTIN:
+        return None
+    mod = _local(source)
+    got = {n: _local_input(mod, n) for n in ("funding", "open_interest") if mod and hasattr(mod, n)}
+    if not got:
+        return None
+    return {"label": f"your own source {source}", "note": None,
+            "history": {n: "what your function returns" for n in got}, **got}
+
+
 def venue_costs(source: Optional[str]) -> Dict[str, float]:
     """The usual per-side fee and slippage (bps) of a venue. An unknown name (``csv:<path>``,
     a user-written source) falls back to ``DEFAULT_COSTS`` -- never free."""
@@ -105,7 +161,10 @@ def sources() -> List[str]:
 
 
 def _local(source: str):
-    """A user-written source in ~/.opentradingagents/data/<name>.py, or None."""
+    """A user-written source in ~/.opentradingagents/data/<name>.py, or None. A name only: one that
+    points anywhere else (``../x``, ``/x``) is no source, so nothing outside that folder runs."""
+    if not source or source.startswith(".") or any(c in source for c in "/\\:\0"):
+        return None
     path = state.home() / "data" / f"{source}.py"
     if not path.exists():
         return None
