@@ -400,6 +400,29 @@ through. Tell the user the `verdict` (ready, would be refused, or could not chec
 `if_stopped` loss in plain words. A ready verdict is not permission to go live: paper must
 still be finished, and going live is the user's decision.
 
+## Away alerts (optional)
+
+The user can get a message on their phone (Slack, Discord, Telegram, ntfy or any webhook) for
+what matters while they are away: urgent problems, decisions waiting, and, if they choose,
+trades and a daily summary. Off until they add a channel.
+
+- **Setting one up is the user's, on the page:** the dashboard, Connections > Away alerts. The
+  webhook address or bot token is a secret like an API key (hard rule 2): never ask for it,
+  never accept it in the chat, never put it in a command. If the user pastes one, tell them to
+  make a new one at the service and remove the old one. Tell them which page to open.
+- What you may run:
+  ```
+  $CLI alerts                                # status: channels (masked), last sent, last failure, `says`
+  $CLI alerts test [NAME]                    # send a test now
+  $CLI alerts off NAME / $CLI alerts on NAME
+  $CLI alerts levels NAME --set urgent,decisions   # from urgent, decisions, trades, daily (or none)
+  $CLI alerts daily 20:00                    # the daily summary time, this computer's clock
+  ```
+- Alerts go out only while the dashboard runs. A still-alive ping (also set on the page) lets
+  an outside monitor warn the user when the computer sleeps or the engine hangs.
+- Read `says` and `last_failure` in plain words. Money amounts are off unless the user
+  switched them on for that channel on the page; do not suggest turning them on.
+
 ## Stopping everything
 
 If the user wants to stop, or anything looks wrong:

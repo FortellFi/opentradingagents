@@ -11,6 +11,12 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 ## [Unreleased]
 
 ### Added
+- Away alerts, optional and off by default: a message on your phone through Slack, Discord, Telegram,
+  ntfy or any webhook when something needs you. Per channel you choose urgent problems, decisions
+  waiting, trades and a daily summary. A still-alive ping lets an outside monitor warn you when the
+  computer sleeps or the engine hangs. You add a channel on the Connections page only; its address is
+  kept like an API key and shown masked. Messages hold no keys, account numbers or links, and no money
+  amounts unless you switch them on. `alerts` shows the status; no command takes an address.
 - A **Data** page and its first two outside data sources. Connections is where you trade; Data is
   what your strategies and your agent can read. A new "Data" item sits next to Connections (under
   "More" on a phone) and lists every source as a card: what it gives, On/Off, what it needs
