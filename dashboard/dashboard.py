@@ -27,9 +27,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+from . import inputs as inputs_mod
 from . import (backtest, costs, data, deployments, desk_stats, effective_bets as effbets, exits,
-               floor_odds, library, live_accounts, newsgate, paper, review, risk, signals, sources, spec,
-               state, strategy_page, trader, variants)
+               floor_odds, leadtime, library, live_accounts, newsgate, paper, review, risk, signals, sources,
+               spec, state, strategy_page, trader, variants)
 from .providers import hyperliquid, sec_edgar, treasury
 from . import secrets
 from .wsclient import WebSocket
@@ -147,6 +148,56 @@ def _log_signal(entry: Dict) -> bool:
     with open(path, "a") as f:
         f.write(json.dumps(entry, sort_keys=True) + "\n")
     return True
+
+
+# A practice run touches venue credentials through the adapter (reads only), so repeated clicks
+# must not flood a venue: at most one run at a time per (connection, strategy, market), a short
+# gap between runs, and a hard time limit so a slow venue read cannot hold a request open.
+_practice_lock = threading.Lock()
+_practice_busy: set = set()
+_practice_last: Dict[tuple, float] = {}
+PRACTICE_MIN_GAP = 2.0       # seconds between two runs of the same pair
+PRACTICE_TIME_LIMIT = 20.0   # seconds a single run may take before it is given up on
+
+
+def _run_practice(strategy: str, symbol: str, connection, cfg, tr) -> Dict:
+    """One practice run, under the per-pair guard and the time limit. Raises TimeoutError when
+    the run (a data fetch and a few venue reads) does not finish in time."""
+    from . import practice
+    # key on the RESOLVED connection (a single connection used when none was named), so two clicks
+    # that resolve to the same account are guarded as one pair, not treated as different.
+    conns = tr.connections()
+    resolved = connection if connection else (next(iter(conns)) if len(conns) == 1 else "")
+    key = (resolved or "", strategy, symbol.upper())
+    now = time.time()
+    with _practice_lock:
+        if key in _practice_busy:
+            raise RuntimeError("a practice run for this strategy and market is already going; one at a time")
+        if now - _practice_last.get(key, 0.0) < PRACTICE_MIN_GAP:
+            raise RuntimeError("that just ran; give it a moment before running it again")
+        _practice_busy.add(key)
+        _practice_last[key] = now
+    box: Dict = {}
+
+    def work():
+        # free the busy mark only when the thread actually ends: if the venue is slow and we stop
+        # waiting below, the mark stays until this finishes, so clicks cannot pile threads up.
+        try:
+            box["res"] = practice.run(strategy, symbol, connection, cfg, tr)
+        except Exception as e:  # noqa: BLE001 - carried back to the caller thread
+            box["err"] = e
+        finally:
+            with _practice_lock:
+                _practice_busy.discard(key)
+
+    th = threading.Thread(target=work, daemon=True)
+    th.start()
+    th.join(PRACTICE_TIME_LIMIT)
+    if th.is_alive():
+        raise TimeoutError("the practice run took too long; the venue may be slow. Nothing was sent.")
+    if "err" in box:
+        raise box["err"]
+    return box["res"]
 
 
 def signal_log(limit: int = 200) -> List[Dict]:
@@ -445,7 +496,15 @@ def _entry_for(strategy: str, symbol: str) -> Optional[Dict]:
 
 def evaluate(s: spec.Strategy, symbol: str, candles: List[dict], cfg: Dict, log: bool = True,
              source: Optional[str] = None) -> Tuple[Dict, Optional[Dict]]:
-    """Backtest + current signal for one strategy x market. Returns (item, new_signal_or_None)."""
+    """Backtest + current signal for one strategy x market. Returns (item, new_signal_or_None).
+
+    A strategy with ``inputs:`` gets them here, through the same ``inputs.attach`` the
+    backtest uses, in its live form: it never raises for a slow or failed read, and a value it
+    cannot read turns ``None``, so the strategy holds rather than opening on it."""
+    used_inputs = None
+    if s.inputs:
+        src = source or strategy_source(s, cfg, _entry_for(s.name, symbol))
+        candles, used_inputs = inputs_mod.attach(s, src, symbol, candles, live=True)
     charged = costs.charge(cfg, s.name, symbol)   # the same costs a backtest and paper charge
     bt = backtest.run(s, candles, fee_bps=charged["fee_bps"], slippage_bps=charged["slippage_bps"],
                       exits=exits.effective(s, cfg))
@@ -483,6 +542,11 @@ def evaluate(s: spec.Strategy, symbol: str, candles: List[dict], cfg: Dict, log:
         "trades": [t for t in trades if t["exit_reason"] != "end"][-100:][::-1],
         "bars": bt["bars"], "from_ts": bt["from_ts"], "to_ts": bt["to_ts"],
     }
+    if used_inputs:
+        item["inputs"] = {n: {"value": last.get(n), "known_pct": round(100 - used_inputs[n]["missing_pct"], 1),
+                              **({"read_error": used_inputs[n]["read_error"]}
+                                 if used_inputs[n].get("read_error") else {})}
+                          for n in used_inputs["used"]}
     if open_trade:
         item["open_trade"] = {"side": open_trade["side"], "entry": open_trade["entry"],
                               "entry_ts": open_trade["entry_ts"], "unrealized_pct": None}
@@ -848,6 +912,15 @@ class Live:
         if extra:
             summ["journal"] = sorted((summ.get("journal") or []) + extra,
                                      key=lambda e: e.get("at") or 0, reverse=True)[:500]
+        # The three delay buckets and price move for each trade that carries timing marks, computed
+        # once here so the trade detail reads one tested shape. Rows without marks (old, or a paper
+        # trade that has no order) get nothing, never zeros. A bad row never breaks the snapshot.
+        for row in summ.get("journal") or []:
+            if row.get("timing"):
+                try:
+                    row["delay"] = leadtime.buckets(row)
+                except Exception:  # noqa: BLE001
+                    pass
         return summ
 
     def _refresh_bets(self) -> None:
@@ -1583,6 +1656,23 @@ class _Handler(BaseHTTPRequestHandler):
                 res = T.kill(bool(body.get("on")), source="dashboard")
                 self.live.publish("state", self.live.snapshot())
                 return self._json(200, res)
+            elif u.path == "/api/practice":
+                # A practice run: the exact order the real account would place for this strategy's
+                # next signal, and every check it goes through. It reads the account through the
+                # adapter and NEVER sends anything -- no order, no state change. Behind the page
+                # token like every other action, rate-limited and time-limited per pair.
+                from . import practice
+                try:
+                    return self._json(200, _run_practice(body["strategy"], str(body["symbol"]),
+                                                          body.get("connection"), self.live.cfg, T))
+                except practice.PracticeUsage as e:
+                    return self._json(400, {"error": str(e)})
+                except TimeoutError as e:
+                    return self._json(504, {"error": str(e)})
+                except Exception as e:  # noqa: BLE001 - never echo raw venue text: it can carry a key
+                    vals = practice._secret_values(T, body.get("connection"))
+                    return self._json(400, {"error": practice.clean_error(e, vals) if vals
+                                            else f"the practice run failed ({type(e).__name__})"})
             else:
                 return self._json(404, {"error": "not found"})
             threading.Thread(target=self.live.sync_active, daemon=True).start()
