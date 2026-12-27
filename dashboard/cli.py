@@ -8,9 +8,8 @@ from pathlib import Path
 from typing import List, Optional
 
 from . import (__version__, backtest, costs as costs_mod, dashboard, data, deflated, deployments, exits,
-               fingerprint, floor_odds,
-               library, markets, nearby, newsgate, paper, pauses, pooled, random_entry, review, risk, share, spec, state,
-               trader, universes, variants)
+               fewtrades, fingerprint, floor_odds, leadtime, library, markets, nearby, newsgate, paper, pauses,
+               pooled, random_entry, review, risk, share, spec, state, trader, universes, variants)
 
 
 def _print(obj) -> None:
@@ -396,8 +395,18 @@ def _backtest_pooled(args, s: spec.Strategy, cfg: dict, source: str) -> None:
 
         def nearby_fn(res):
             return nearby.check(res["params"], res["all"], _run_nearby, cfg["rules"])
+    why_few_fn = None
+    if getattr(args, "why_few", False):
+        def why_few_fn(res):
+            block = fewtrades.analyze_pooled(
+                s, candles, res.get("trades") or [],
+                skipped_entries_total=res.get("skipped_entries") or 0,
+                params=_params(args.param),
+                slippage_bps=res["costs"].get("slippage_bps", 0.0))
+            block["available"] = True
+            return block
     _finish_backtest(args, s, res, cfg, source, ti, fp,
-                     nearby_fn=nearby_fn, extra_says=pooled_says,
+                     nearby_fn=nearby_fn, why_few_fn=why_few_fn, extra_says=pooled_says,
                      record_extra={"pooled": {
                          "sizing": "equal_capital", "universe": res["pooled"]["universe"],
                          "skipped": res["pooled"]["skipped"], "per_symbol": res["per_symbol"],
@@ -484,12 +493,37 @@ def cmd_backtest(args) -> None:
 
         def nearby_fn(res):
             return nearby.check(res["params"], res["all"], _run_nearby, cfg["rules"])
+    why_few_fn = None
+    if getattr(args, "why_few", False):
+        if s.is_universe:
+            def why_few_fn(res):
+                return {"available": False,
+                        "says": "The why-few-trades funnel is for a single-market rule. This "
+                                "strategy ranks markets against each other, so there is no per-bar "
+                                "entry signal to count. Backtest one of its markets on its own with "
+                                "--symbol to use it."}
+        else:
+            # Count only the main part under --holdout: never the held-back tail. res["trades"]
+            # already belongs to that main part, so the candle slice must match it.
+            wf_candles = candles
+            if args.holdout:
+                n = len(candles)
+                wf_candles = candles[: n - int(n * (args.holdout / 100.0))]
+
+            def why_few_fn(res):
+                block = fewtrades.analyze(
+                    s, wf_candles, res.get("trades") or [], res.get("skipped_entries") or 0,
+                    params=_params(args.param),
+                    slippage_bps=res["costs"].get("slippage_bps", 0.0))
+                block["available"] = True
+                return block
     _finish_backtest(args, s, res, cfg, source, ti, fp,
-                     random_entry_fn=random_entry_fn, nearby_fn=nearby_fn)
+                     random_entry_fn=random_entry_fn, nearby_fn=nearby_fn, why_few_fn=why_few_fn)
 
 
 def _finish_backtest(args, s, res, cfg, source, ti, fp,
-                     random_entry_fn=None, nearby_fn=None, extra_says=(), record_extra=None) -> None:
+                     random_entry_fn=None, nearby_fn=None, why_few_fn=None,
+                     extra_says=(), record_extra=None) -> None:
     """Verdict, sentences, the run record and the printout: the same for every kind of run."""
     res["fingerprint"] = fp
     if res.get("deflated"):
@@ -504,6 +538,10 @@ def _finish_backtest(args, s, res, cfg, source, ti, fp,
     # (a neighbour is never chosen, only measured for robustness).
     if nearby_fn is not None:
         res["nearby"] = nearby_fn(res)
+    # Report-only: the why-few funnel never touches the verdict, the pass rules or the tries
+    # counted, and runs no recorded extra backtest.
+    if why_few_fn is not None:
+        res["why_few"] = why_few_fn(res)
     res["says"].append(res["costs"]["says"])
     if res["costs"]["assumed"]:
         res.setdefault("warnings", []).append(res["costs"]["says"])
@@ -563,6 +601,8 @@ def _finish_backtest(args, s, res, cfg, source, ti, fp,
             changed_from_previous=list(args.changed or []),
             # only when --nearby ran, so a run saved without it is byte-for-byte as before
             **({"nearby": res["nearby"]} if res.get("nearby") else {}),
+            # likewise for --why-few
+            **({"why_few": res["why_few"]} if res.get("why_few") else {}),
             **(record_extra or {}),
         )
         res["run"] = run["n"]
@@ -589,6 +629,17 @@ def _finish_backtest(args, s, res, cfg, source, ti, fp,
     # run was recorded without it. The full result still rides under res["nearby"] for the page.
     if res.get("nearby", {}).get("says"):
         res["says"].append(res["nearby"]["says"])
+    # The why-few funnel's sentence is for THIS printout only, not the saved run's says (same
+    # reasoning as the nearby sentence above). When the funnel was NOT asked for but the run
+    # missed the trade-count rule on a single market, name the flag in one sentence instead of
+    # building the funnel by default: measured, it makes the backtest clearly slower, so it
+    # is opt-in. A rank-strategy run has no such funnel, so it is never pointed at the flag.
+    if res.get("why_few", {}).get("says"):
+        res["says"].append(res["why_few"]["says"])
+    elif (not res.get("why_few") and "trades_min" in (res.get("missed") or [])
+          and not s.is_universe):
+        res["says"].append(f"To see where the candles went instead of guessing at a filter, run "
+                            f"this backtest again with --why-few.")
     # How many distinct variants (params + code version + market/timeframe) have been tried,
     # and -- on a pass that was the best of many -- a plain caution that it is weaker evidence.
     # Computed even with --no-record, from the history plus this run, so the warning still
@@ -617,6 +668,8 @@ def cmd_promote(args) -> None:
     else:
         if not args.venue:
             raise SystemExit("--venue is needed for real money: which exchange or broker it trades on")
+        if args.approval == "auto" and not args.confirm_auto:
+            _refuse_unconfirmed_auto(args.venue)   # --anyway skips the paper check, never this
         paper.check_ready(args.name, args.symbol, state.load_config(), args.anyway)
         res = deployments.go_live(args.name, args.symbol, args.venue, args.account, args.approval,
                                   tags=state.agent_tags())
@@ -920,6 +973,19 @@ def cmd_market(args) -> None:
     _print(markets.resolve(args.symbol, ad, args.connection).as_dict())
 
 
+def cmd_wait(args) -> None:
+    """Block quietly until something the user cares about happens, then answer once. Read-only:
+    it reads local files only (see dashboard/waiting.py)."""
+    from . import waiting
+    try:
+        out = waiting.wait(waiting.home_dir(), args.kinds, strategy=args.strategy, symbol=args.symbol,
+                           connection=args.connection, timeout_min=args.timeout, since=args.since)
+    except ValueError as e:   # a bad cursor, kind or timeout is wrong usage
+        _print({"error": str(e)})
+        sys.exit(2)
+    _print(out)
+
+
 def cmd_trading(args) -> None:
     """Read-only trading status. Connecting exchanges and entering keys happens ONLY in the dashboard."""
     cfg = state.load_config()
@@ -927,6 +993,26 @@ def cmd_trading(args) -> None:
     summ = t.summary()
     bets = dashboard.effective_bets_for(cfg, summ["positions"]) if summ["positions"] else None
     _print({**summ, "floors": t.floors(), "effective_bets": bets})
+
+
+def cmd_order_delay(args) -> None:
+    """Read-only: how long each live trade took from the signal to the order, split into your
+    computer, waiting for you and the exchange, with how far price moved to the fill. It reads
+    the trade journal only; it places nothing, changes no limit and touches no venue."""
+    rows = trader._journal_rows()[0]
+    out = leadtime.summary(rows, strategy=args.strategy, symbol=args.symbol)
+    if out["overall"]["trades"] == 0:
+        has_any = any(r.get("event") in ("opened", "closed") for r in rows)
+        if args.strategy or args.symbol:
+            out["next"] = ("No live trades with timing match that filter yet. Drop the filter to see "
+                           "every market, or trade this one live (auto or ask) and it fills in.")
+        elif has_any:
+            out["next"] = ("Trades on record predate this measurement. New live entries and signal "
+                           "exits (auto or ask) will be timed from now on.")
+        else:
+            out["next"] = ("No live trades yet. Connect a venue and switch a strategy to ask or auto "
+                           "in the dashboard, and each live trade will be timed.")
+    _print(out)
 
 
 def cmd_risk(args) -> None:
@@ -937,6 +1023,17 @@ def cmd_risk(args) -> None:
     cfg = state.load_config()
     t = trader.Trader(cfg)
     _print(floor_odds.reports(cfg, t, n_trades=args.trades, paths=args.paths))
+
+
+def _refuse_unconfirmed_auto(connection: Optional[str]) -> None:
+    """Auto without --confirm-auto stops here, whichever command asked for it."""
+    conns = trader.Trader(state.load_config()).connections()
+    c = conns.get(connection) if connection else (next(iter(conns.values())) if len(conns) == 1 else {})
+    where = f"{(c or {}).get('exchange')} ({'TESTNET / demo money' if (c or {}).get('testnet') else 'REAL MONEY'})" \
+        if c else "the chosen connection"
+    _print({"error": f"Auto places orders on {where} without asking. Confirm with the user in the chat, "
+                     f"then re-run with --confirm-auto."})
+    sys.exit(2)
 
 
 def cmd_trade(args) -> None:
@@ -952,13 +1049,7 @@ def cmd_trade(args) -> None:
         _print({"error": "give --mode off|ask|auto, or --remove --connection <name>"})
         sys.exit(2)
     if args.mode == "auto" and not args.confirm_auto:
-        conns = trader.Trader(state.load_config()).connections()
-        c = conns.get(args.connection) if args.connection else (next(iter(conns.values())) if len(conns) == 1 else {})
-        where = f"{(c or {}).get('exchange')} ({'TESTNET / demo money' if (c or {}).get('testnet') else 'REAL MONEY'})" \
-            if c else "the chosen connection"
-        _print({"error": f"Auto places orders on {where} without asking. Confirm with the user in the chat, "
-                         f"then re-run with --confirm-auto."})
-        sys.exit(2)
+        _refuse_unconfirmed_auto(args.connection)
     _print(dashboard.set_trade_settings(args.name, args.symbol, args.connection, args.mode, **state.agent_tags()))
 
 
@@ -1121,6 +1212,12 @@ def build_parser() -> argparse.ArgumentParser:
                          "one at a time and report how many neighbours still make money at half the "
                          "steadiness or better. Report-only robustness check, not an optimiser; it "
                          "never names a best setting and never changes the verdict")
+    sp.add_argument("--why-few", action="store_true",
+                    help="also show a report-only funnel of where the candles went: how many were "
+                         "warm-up or the final bar, spent in a trade, flat and held, and of the entry "
+                         "signals that came, how many became a trade or were refused and why. It never "
+                         "changes the verdict and records no extra run; off by default because it makes "
+                         "the backtest slower")
     sp.add_argument("--trail", metavar="ACTIVATION_R:DISTANCE_R",
                     help="trail the stop DISTANCE_R stop-distances behind the best close once the trade is "
                          "ACTIVATION_R in profit, e.g. 1.0:0.5; 'off' switches the strategy's own trail off")
@@ -1173,6 +1270,7 @@ def build_parser() -> argparse.ArgumentParser:
                     help="ask before every order, or let it trade on its own")
     sp.add_argument("--anyway", action="store_true",
                     help="go live even though the forward test is not ready yet")
+    sp.add_argument("--confirm-auto", action="store_true", help="required for --approval auto, after the user confirmed")
 
     sp = add("news-check", cmd_news_check, "the optional news check before paper or live: what to look for, "
                                            "or record what you found")
@@ -1205,6 +1303,18 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--symbol")
 
     sp = add("deployments", cmd_deployments, "what is running: paper, live, or both")
+
+    sp = add("wait", cmd_wait, "wait quietly for a signal, a trade, an approval or a problem, then answer once")
+    sp.add_argument("--for", dest="kinds", nargs="+", required=True, metavar="KIND",
+                    choices=["signal", "opened", "closed", "approval", "problem", "stopped", "any"],
+                    help="what to wait for: signal opened closed approval problem stopped any")
+    sp.add_argument("--strategy")
+    sp.add_argument("--symbol")
+    sp.add_argument("--connection")
+    sp.add_argument("--timeout", type=float, default=30.0, metavar="MINUTES",
+                    help="minutes to wait, default 30, at most 1440; 0 looks once and returns")
+    sp.add_argument("--since", metavar="CURSOR",
+                    help="the cursor from the last answer: continue exactly after it (default: from now)")
 
     sp = add("agent", cmd_agent, "show, save or clear the agent name this desk credits actions to")
     sp.add_argument("--set", metavar="NAME",
@@ -1256,6 +1366,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("symbol")
     sp.add_argument("--connection", help="ask this exchange; without it, only the symbol is parsed")
     add("trading", cmd_trading, "trading status: connections (no keys), positions, approvals, journal")
+    sp = add("order-delay", cmd_order_delay, "read-only: how long live trades took from signal to order, "
+                                             "and what the delay cost")
+    sp.add_argument("strategy", nargs="?", help="only this strategy (default: all)")
+    sp.add_argument("--symbol", help="only this market, e.g. BTCUSDT")
     sp = add("risk", cmd_risk, "odds of reaching each account's loss floor, at the current risk and smaller (report-only)")
     sp.add_argument("--trades", type=int, default=floor_odds.N_TRADES,
                     help=f"how many trades ahead to simulate (default {floor_odds.N_TRADES})")

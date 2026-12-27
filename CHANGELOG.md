@@ -11,6 +11,35 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 ## [Unreleased]
 
 ### Added
+- `backtest --why-few`: shows where the candles went when a strategy makes few trades. How many were
+  warm-up, spent in a trade or free to enter, which rule held the free ones back, and how many entry
+  signals became trades or were refused and why. Works for one market and for a pooled run, not for a
+  rank strategy. It is on the strategy page too. Report only: the verdict, the pass rules and the
+  number of tries stay the same. A run on one market that misses `trades_min` names the flag.
+- `order-delay`: a read-only report of how long each live trade took from the signal to the
+  order, and what that delay cost, measured from the signal's own price. A backtest fills at the candle close; live, time passes first.
+  The live engine now writes timing marks on each live entry and signal exit (candle close, when
+  the decision was made, an approval asked and answered when one was used, the order sent and the
+  venue's answer), reduced to three plain buckets: "your computer" (the candle arriving and the
+  decision, plus preparing and sending the order), "waiting for you" (a person answering an
+  approval, never folded into the machine's time) and "the exchange" (the order's round trip).
+  Beside them it shows how far price moved from the signal price to the fill, in percent and for
+  or against you. It reports the middle value and the slowest per strategy and market and for all,
+  and says plainly when there are too few trades to judge. Durations inside one process use a
+  monotonic clock; only the candle close is wall time, and a clock that moved back reads
+  "unknown", never a negative duration. Retries after a no-fill keep the filled order's time and
+  the number of tries. Recording a time can never slow or stop an order. The dashboard shows one
+  line in a trade's details and a small summary where a strategy's live results are shown; paper
+  has no order, so nothing is shown there. Old journal rows without the marks keep working and are
+  simply not counted. New module `dashboard/leadtime.py`; no venue is named in the core.
+- Live motion on the dashboard. A number that changed counts to its new value with a short green or
+  red flash, a new activity row slides in with the colour of what happened, a strategy card lights up
+  when it trades, and the account curve moves with the live value. Only real changes move: opening a
+  page, switching tabs or redrawing does not. Switch it off under Your profile; the system setting
+  for reduced motion is respected.
+- `wait --for KIND [KIND ...]`: your agent waits quietly (local files only, no venue call) until a
+  signal, trade, approval, problem or stop happens and gets one answer with a `cursor`; `--since CURSOR`
+  continues with no event missed or repeated. Read-only: it never approves, closes or changes anything.
 - `backtest --nearby`: a report-only robustness check for your settings. It nudges each numeric
   parameter one at a time by about -20%, -10%, +10% and +20% (an integer setting moves by at
   least one, and two steps that land on the same whole number merge, so each row shows the real
@@ -64,6 +93,21 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   best-of-N warning) now uses the same fingerprint, so an edited `signal.py` counts as a new
   version and a re-run with other costs does not. It also reports "version N of this strategy"
   and how many versions have been tried in all.
+- "Stop all trading" now gives instant, honest feedback instead of a silent wait. Within a frame
+  of confirming, the dialog closes and a banner with a spinner says "Stopping trading..."; a second
+  click cannot send it twice, and the top Stop button steps aside while it runs. As each position
+  closes, the engine's own trade events feed a live line ("2 of 4 closed. Latest: ZEPH closed +$0.45") and
+  mark that row "Closing..." then leaving, so the long one-by-one close is visible as it happens.
+  When the engine confirms the result, a summary stays until dismissed: "Trading stopped. 4
+  positions closed, +$1.48", or, in the danger style, which position is still open and that the
+  app keeps trying to close it. The result is never claimed before the engine confirms it. If the
+  request fails, times out, the page is reloaded mid-stop, or the stop came from the command line or
+  another tab, the banner reads the real state from the server ("Stopping. 2 positions are still
+  open.") rather than a local guess. The same calm progress banner covers Resume. The close order,
+  locking and close logic are unchanged; only the feedback is new. The banner announces itself to
+  screen readers (aria-live), respects reduced motion, and does not shift the layout.
+- `promote --to live --approval auto` now needs `--confirm-auto`, as `trade --mode auto` already did. Before, it
+  started trading without asking. `--approval ask` works as before.
 - README: the title is now "OTA: Open Trading Agents", and it opens with what OTA is and what
   makes it different. Package, plugin and command names are unchanged.
 - A strategy card now says which saved run its numbers come from and whether that run charged

@@ -193,6 +193,35 @@ def journal(limit: int = 100) -> List[Dict]:
     return _journal_rows()[0][-limit:][::-1]
 
 
+def _timing_marks(sig: Dict, decided_mono: float, wait_asked=None, wait_given=None, decided=None) -> Dict:
+    """The wall marks for a trade's delay (candle close and when the decision was made), the
+    signal's own price, plus a private monotonic start (``_decided_mono``) the order path measures
+    its in-process legs from. ``decided`` is the moment the signal reached the trader; without it,
+    the signal's own ``created_at`` (whole seconds).
+    Recording these must never be able to fail or slow an order, so it only reads the signal."""
+    m = {"candle_close": signals.candle_close(sig), "decided": sig.get("created_at") if decided is None else decided,
+         # what the backtest fills at; the position's expected_price is the price just before the send
+         "signal_price": sig.get("ref_price"), "_decided_mono": decided_mono}
+    if wait_asked is not None:
+        m["wait_asked"] = wait_asked
+    if wait_given is not None:
+        m["wait_given"] = wait_given
+    return m
+
+
+def _timing_public(tmg: Optional[Dict], place_s, venue_s, retries: int) -> Optional[Dict]:
+    """The timing dict to write on a journal row: the wall marks, the two in-process legs (a
+    number of seconds, never a raw clock reading) and the retry count. Private keys (``_``) are
+    dropped so no monotonic reading is ever stored. ``None`` in, ``None`` out."""
+    if tmg is None:
+        return None
+    out = {k: v for k, v in tmg.items() if not k.startswith("_")}
+    out["place_s"] = round(place_s, 4) if place_s is not None else None
+    out["venue_s"] = round(venue_s, 4) if venue_s is not None else None
+    out["retries"] = int(retries)
+    return out
+
+
 def expire_pending_for(strategy: str, symbol: str, connection: str, reason: str) -> int:
     """Cancel every still-pending approval for this exact strategy, symbol and connection, so a
     connection being removed from an entry cannot have a request approved onto it afterwards.
@@ -549,6 +578,7 @@ class Trader:
     # ------------------------------------------------------------ signals
     def handle_signal(self, sig: Dict, settings: Optional[Dict], strategy_risk: Dict) -> Optional[Dict]:
         """Called once per NEW signal. settings = {"connection", "mode": off|ask|auto}."""
+        decided, decided_mono = time.time(), time.perf_counter()   # the in-process legs are measured from the second
         if not settings or not settings.get("connection"):
             return None
         self._refresh_config()  # size and check against the limits on disk right now
@@ -568,16 +598,18 @@ class Trader:
         with self.lock:
             key = f"{settings['connection']}:{sig['symbol']}"
             pos = self.positions().get(key)
+            exit_tmg = _timing_marks(sig, decided_mono, decided=round(decided, 3))
             if sig["action"] == "exit":
                 if pos and pos["strategy"] == sig["strategy"]:
-                    return self._close(key, "exit signal")
+                    return self._close(key, "exit signal", timing=exit_tmg)
                 return None
             want = signals.side(sig)
             if want == "short" and not strategy_risk.get("allow_short", True):
                 # As in the backtest: a short this strategy may not take means "flat". It closes
                 # this strategy's position on the market, and opens nothing.
                 if pos and pos["strategy"] == sig["strategy"]:
-                    return self._close(key, "exit signal (the strategy turned short, and it does not short)")
+                    return self._close(key, "exit signal (the strategy turned short, and it does not short)",
+                                       timing=exit_tmg)
                 return self._no_short(sig, settings)
             if pos and pos["strategy"] != sig["strategy"]:
                 return self._reject(sig, settings, [f"{sig['symbol']} already has a position from {pos['strategy']}"])
@@ -594,10 +626,11 @@ class Trader:
             # entries are placed one at a time, each sized on fresh price and free margin. The
             # signal-time qty is the ceiling: a later adverse re-price may lower the size, never
             # raise it past what was sized (and, in ask, approved) here.
-            return self._place(sig, settings, strategy_risk, settings["mode"], cap_qty=order["qty"])
+            return self._place(sig, settings, strategy_risk, settings["mode"], cap_qty=order["qty"],
+                               timing=_timing_marks(sig, decided_mono, decided=round(decided, 3)))
 
     def _place(self, sig: Dict, settings: Dict, strategy_risk: Dict, mode: str,
-               cap_qty: Optional[float] = None) -> Dict:
+               cap_qty: Optional[float] = None, timing: Optional[Dict] = None) -> Dict:
         """Re-price on the CURRENT price and free margin, refuse only a broken setup, check limits,
         then ask or open. A polled 1m signal often arrives after price has drifted; we re-size at
         the price now (so risk stays within the per-trade limit, stop distance measured from the
@@ -640,7 +673,7 @@ class Trader:
             return self._reject(sig, settings, problems)
         if mode == "ask":
             return self._ask(sig, settings, order, strategy_risk)
-        return self._open(sig, settings, order, strategy_risk, cap_qty)
+        return self._open(sig, settings, order, strategy_risk, cap_qty, timing=timing)
 
     def _no_short(self, sig: Dict, settings: Dict) -> Dict:
         ev = _journal("skipped", signal=sig["id"], connection=settings["connection"], strategy=sig["strategy"],
@@ -828,24 +861,41 @@ class Trader:
             # the world moved while you decided: re-size on fresh price/margin and place, but never
             # above the qty you approved (an adverse move may only shrink it); refuse only a broken
             # setup (past the stop or target, most of the way to the stop, or chasing a run our way)
+            # The person's wait (asked -> answered) comes from the approval's own wall marks, so it
+            # survives a restart and is never folded into the machine's time.
+            tmg = _timing_marks(a["signal"], time.perf_counter(),
+                                wait_asked=a.get("created_at"), wait_given=a.get("decided_at"))
             return self._place(a["signal"], settings, a.get("strategy_risk") or {}, "auto",
-                               cap_qty=(a.get("order") or {}).get("qty"))
+                               cap_qty=(a.get("order") or {}).get("qty"), timing=tmg)
 
-    def _open(self, sig, settings, order, strategy_risk=None, cap_qty=None) -> Dict:
+    def _open(self, sig, settings, order, strategy_risk=None, cap_qty=None, timing: Optional[Dict] = None) -> Dict:
         ad = self.adapter(settings["connection"])
         slip = float(self.cfg["execution"].get("max_slippage_pct", 0.2))
         retries = max(0, int(self.cfg["execution"].get("nofill_retries", 2)))
         attempt = 0
+        # Timing (never allowed to affect the order): machine_s is the in-process work before the
+        # order that filled, with each venue round trip (including missed ones) taken out; venue_s
+        # is the filled order's own round trip. prev marks the last point we were on the machine.
+        decided_mono = (timing or {}).get("_decided_mono")
+        machine_s = 0.0 if decided_mono is not None else None
+        venue_s = None
+        prev_mono = decided_mono
         while True:
+            send_mono = time.perf_counter()
+            if machine_s is not None and prev_mono is not None:
+                machine_s += max(0.0, send_mono - prev_mono)
             try:
                 res = ad.open(sig["symbol"], order["side"], order["qty"], order["stop"], order["target"],
                               order["leverage"], order["margin_mode"], slip)
+                venue_s = max(0.0, time.perf_counter() - send_mono)
                 break
             except adapters.UnknownOrderError as e:
                 # The entry may have filled. Never sent again (a second order could open a second
                 # position): booked as provisional so reconcile, exits and the kill switch cover it.
                 return self._record_provisional(sig, settings, order, e)
             except adapters.NoFillError as e:
+                prev_mono = time.perf_counter()   # the failed round trip ends here; the re-size that
+                #                                   follows is machine time, its round trip is not counted
                 # Journal every attempt. A missed fill is transient (a thin or fast book), so retry
                 # with a fresh price up to the configured count, re-checking the setup each time.
                 self.publish("trade", _journal(
@@ -890,7 +940,9 @@ class Trader:
         p = self.positions()
         p[key] = pos
         self._save_positions(p)
-        ev = _journal("opened", **pos, warnings=res.get("warnings", []))
+        row_timing = _timing_public(timing, machine_s, venue_s, attempt)
+        ev = _journal("opened", **pos, warnings=res.get("warnings", []),
+                      **({"timing": row_timing} if row_timing else {}))
         self.publish("trade", ev)
         return ev
 
@@ -1011,9 +1063,12 @@ class Trader:
         self._close_refused(key, pos, "its stop-loss was refused", err)
         return ev
 
-    def _close(self, key: str, why: str, expect: Optional[Dict] = None) -> Dict:
+    def _close(self, key: str, why: str, expect: Optional[Dict] = None,
+               timing: Optional[Dict] = None) -> Dict:
         """Close the position at ``key``. With ``expect``, only if it is still that position: a
-        retry from an older snapshot never closes one that has since replaced it."""
+        retry from an older snapshot never closes one that has since replaced it. ``timing`` is
+        the delay marks of an exit signal (``None`` for a kill, stop hit or reconcile close); it
+        is only recorded on a clean close and can never change the close itself."""
         with self.lock:
             pos = self.positions().get(key)
             if not pos or (expect is not None and not self._same_position(pos, expect)):
@@ -1025,13 +1080,20 @@ class Trader:
                     live = None
                 if live:
                     pos = self._resolve_provisional(key, pos, live) or pos
+            decided_mono = (timing or {}).get("_decided_mono")
+            send_mono = time.perf_counter()
             try:
                 res = self.adapter(pos["connection"]).close(pos["symbol"])
             except Exception as e:  # noqa: BLE001 - refused, keys missing, venue down: all retried
                 return self._close_refused(key, pos, why, e)
             if not res:
                 return self._close_unseen(key, pos, why)
-            return self._finalize_close(key, pos, why, res) or {}
+            row_timing = None
+            if timing is not None:
+                venue_s = max(0.0, time.perf_counter() - send_mono)
+                machine_s = max(0.0, send_mono - decided_mono) if decided_mono is not None else None
+                row_timing = _timing_public(timing, machine_s, venue_s, 0)
+            return self._finalize_close(key, pos, why, res, timing=row_timing) or {}
 
     def _close_unseen(self, key: str, pos: Dict, why: str) -> Dict:
         """The venue's read before our close did not show the position ({} from ``close``).
@@ -1087,7 +1149,8 @@ class Trader:
         A position closed and re-opened on the same market is a different one."""
         return bool(a and b) and a.get("order_id") == b.get("order_id") and a.get("opened_at") == b.get("opened_at")
 
-    def _finalize_close(self, key: str, pos: Dict, why: Optional[str], res: Optional[Dict]) -> Optional[Dict]:
+    def _finalize_close(self, key: str, pos: Dict, why: Optional[str], res: Optional[Dict],
+                        timing: Optional[Dict] = None) -> Optional[Dict]:
         """Take ``pos`` off the books and journal its close: exactly once per position.
 
         Both the signal threads (``_close``) and the reconcile thread come here. Under the lock,
@@ -1162,7 +1225,8 @@ class Trader:
                           side=pos["side"], qty=pos["qty"], entry=pos["entry"], exit=exit_px, pnl=pnl, fee=fee,
                           # the timeframe the loss pause counts its candles in, so the status screen reads it back
                           timeframe=pos.get("timeframe"),
-                          reason=why, estimated=estimated, order_id=(res or {}).get("order_id"), **why_fields)
+                          reason=why, estimated=estimated, order_id=(res or {}).get("order_id"), **why_fields,
+                          **({"timing": timing} if timing else {}))
             self.publish("trade", ev)
             return ev
 
