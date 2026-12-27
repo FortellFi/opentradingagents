@@ -10,6 +10,7 @@ import {L, libOpen, LIB_KINDS} from "./library.js";
 import {STRAT, stratOpen} from "./strategy.js";
 import {connect, loadState} from "./live.js";
 import {S, active, idOf, paint, render} from "./state.js";
+import {initMotion} from "./motion.js";
 import {T, askStopWatching} from "./trading.js";
 import {goToNewsHold} from "./newscheck.js";
 import {WI} from "./whatif.js";
@@ -34,6 +35,7 @@ export function writeHash(){
           : S.view === "library" ? `#library/${L.kind}${L.item && L.item.slug ? "/" + encodeURIComponent(L.item.slug) : ""}`
           : S.view === "profile" ? "#profile"
           : S.view === "connections" ? "#connections"
+          : S.view === "data" ? "#data"
           : S.view === "trading" ? `#trading${T.sub && T.sub !== "overview" ? "/" + T.sub : ""}`
           : "#overview";
   if (location.hash !== h) history.replaceState(null, "", h);
@@ -59,7 +61,7 @@ export function readHash(){
     S.view = "strategy";
     if (parts[1]) stratOpen(parts[1], parts[2] || "");
   }
-  else if (parts[0] === "positions"){ S.view = "positions"; if (parts[1]) DV.posTab = ["open", "past"].includes(parts[1]) ? parts[1] : "open"; }
+  else if (parts[0] === "positions"){ S.view = "positions"; if (parts[1]) DV.posTab = ["open", "orders", "past", "history"].includes(parts[1]) ? parts[1] : "open"; }
   else if (parts[0] === "activity"){ S.view = "activity"; }
   // #whatif, or #whatif/<rule>: the What-if page, with an optional rule filter carried in the URL
   // so a direct link, a reload and the Back button all land on the same filtered view.
@@ -68,6 +70,7 @@ export function readHash(){
   else if (parts[0] === "profile"){ S.view = "profile"; }
   else if (parts[0] === "library"){ S.view = "library"; if (parts[1]){ L.kind = LIB_KINDS.some(([k]) => k === parts[1]) ? parts[1] : "indicators"; if (parts[2]) libOpen(parts[2]); } }
   else if (parts[0] === "connections"){ S.view = "connections"; }
+  else if (parts[0] === "data"){ S.view = "data"; }
   // #trading/connections was one page until Connections became its own
   else if (parts[0] === "trading"){
     if (parts[1] === "connections"){ S.view = "connections"; }
@@ -89,7 +92,18 @@ document.addEventListener("click", e => {
   if (moreBtn){ setMore(!document.body.classList.contains("more-open")); return; }
   if (document.body.classList.contains("more-open") && !e.target.closest("#moreSheet")) setMore(false);
   const pt = e.target.closest("[data-postab]");
-  if (pt){ DV.posTab = pt.dataset.postab; writeHash(); render(); return; }
+  // switching tab clears the Side/Kind filter (it is tab-specific); Venue, Strategy, Market and the
+  // search carry over so a scoped view stays scoped as you move between tabs
+  if (pt){ DV.posTab = pt.dataset.postab; DV.pos.side = ""; DV.pos.kind = ""; DV.pos.trade = ""; writeHash(); render(); return; }
+  // Clear filters control on the Positions tabs: reset every filter, search and trade narrowing
+  if (e.target.closest("[data-posclear]")){ DV.pos.ven = ""; DV.pos.strat = ""; DV.pos.mkt = ""; DV.pos.side = ""; DV.pos.kind = ""; DV.pos.q = ""; DV.pos.trade = ""; render(); return; }
+  // "Trade" link in Order history: narrow to one trade's orders. Row click does the same, but a click
+  // on a real link inside the row (a strategy link) must win.
+  const tf = e.target.closest("[data-tradefilter]");
+  if (tf && !e.target.closest("a[href]")){ DV.pos.trade = tf.dataset.tradefilter; render(); return; }
+  // "Orders" link on an open or past position: open Order history narrowed to that trade's orders
+  const oo = e.target.closest("[data-ordersof]");
+  if (oo){ DV.posTab = "history"; DV.pos.ven = ""; DV.pos.strat = ""; DV.pos.mkt = ""; DV.pos.side = ""; DV.pos.kind = ""; DV.pos.q = ""; DV.pos.trade = oo.dataset.ordersof; writeHash(); render(); scrollTo(0, 0); return; }
   const t = e.target.closest("[data-view],[data-goto],[data-id],[data-act],[data-idea],[data-itag],[data-sigopen],[data-connectven],[data-claudeact]");
   if (!t) return;
   const act = t.dataset.act;
@@ -180,6 +194,7 @@ export async function deactivate(strategy, symbol){
 
 
 /* ── boot ── */
+initMotion();
 readHash();
 paintAlerts();
 loadState();

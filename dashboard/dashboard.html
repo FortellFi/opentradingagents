@@ -209,6 +209,53 @@ body[data-page="library"] .foot,body[data-page="strategy"] .foot,body[data-page=
 .row.sig-flash,.frow.sig-flash,tr.sig-flash{animation:rowflash 1.6s ease-out}
 @keyframes rowflash{0%{background:var(--accent-bg)}100%{background:transparent}}
 
+/* ── live motion (motion.js) ─────────────────────────────────────────────────
+   Only transform, opacity and colour animate. Everything here is off when the Motion switch is
+   off (body[data-motion=off]) or the OS prefers reduced motion, so an automated screenshot and a
+   screen reader get the still, final state. Counting numbers use tabular figures so a changing
+   value never shifts its neighbours sideways. */
+.d3-hero .d3-n .v,.d3-gcard .gp,.d3-gcard .pr-pnl2,.pp-pnl,.pm-table td[data-label="P&L"]{font-variant-numeric:tabular-nums;font-feature-settings:"tnum" 1}
+/* money tint: a brief colour flash up or down. Each keyframe set leaves out its 100% step, so the
+   animation ends on the element's OWN resting colour/background, never wiping it to transparent. */
+.m-tint-up{animation:m-tint-up .7s ease-out}
+.m-tint-down{animation:m-tint-down .7s ease-out}
+@keyframes m-tint-up{0%{color:var(--up)}}
+@keyframes m-tint-down{0%{color:var(--down)}}
+/* new row: a short slide-in and a meaning tint together. Both are CSS animations, so a second
+   paint mid-slide re-applies them on the new node with a negative animation-delay and continues
+   from the same point rather than restarting. */
+.m-enter-green{animation:m-enterslide .18s ease-out,m-bg-green .9s ease-out}
+.m-enter-red{animation:m-enterslide .18s ease-out,m-bg-red .9s ease-out}
+.m-enter-blue{animation:m-enterslide .18s ease-out,m-bg-blue .9s ease-out}
+.m-enter-amber{animation:m-enterslide .18s ease-out,m-bg-amber .9s ease-out}
+.m-group{animation:m-bg-blue .9s ease-out}
+.m-flip{animation:m-flip .2s ease-out}
+@keyframes m-flip{0%{transform:translateY(var(--m-dy,0))}}
+@keyframes m-enterslide{0%{opacity:0;transform:translateY(-8px)}}
+@keyframes m-bg-green{0%,30%{background:var(--up-bg)}}
+@keyframes m-bg-red{0%,30%{background:var(--down-bg)}}
+@keyframes m-bg-blue{0%,30%{background:var(--accent-bg)}}
+@keyframes m-bg-amber{0%,30%{background:var(--warn-bg)}}
+/* card accent: a thin accent border and faint fill for under a second, one or two at a time */
+.m-accent{animation:m-accent .9s ease-out}
+@keyframes m-accent{0%,30%{box-shadow:inset 0 0 0 1px var(--accent);background:var(--accent-bg)}}
+/* meters glide to their new length: width is driven frame by frame from motion.js's one rAF loop
+   (so a mid-glide repaint continues), not a CSS transition. */
+/* the live price ring on the account curve: a soft dot with a slow pulse, only while live */
+.m-livedot{position:absolute;width:7px;height:7px;margin:-3.5px 0 0 -3.5px;border-radius:50%;
+  background:var(--claude);pointer-events:none;z-index:2}
+.m-livedot::after{content:"";position:absolute;inset:-4px;border-radius:50%;border:1.5px solid var(--claude);
+  opacity:.5;animation:m-ring 2.2s ease-out infinite}
+@keyframes m-ring{0%{transform:scale(.6);opacity:.55}70%,100%{transform:scale(1.9);opacity:0}}
+body[data-motion=off] .m-livedot::after{animation:none;opacity:0}
+body[data-motion=off] .m-tint-up,body[data-motion=off] .m-tint-down,
+body[data-motion=off] [class*="m-enter-"],body[data-motion=off] .m-group,body[data-motion=off] .m-flip,body[data-motion=off] .m-accent{animation:none}
+body[data-motion=off] .pp-bar>i,body[data-motion=off] .bt-prog>i{transition:none}
+@media (prefers-reduced-motion:reduce){
+  .m-livedot::after{animation:none;opacity:0}
+  [class*="m-enter-"],.m-group,.m-flip,.m-accent,.pp-bar>i,.bt-prog>i{animation:none;transition:none}
+}
+
 /* ── detail ────────────────────────────── */
 .dhead{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;padding:20px 16px 16px}
 .dhead h2{font-size:20px;line-height:1.2;font-weight:650;letter-spacing:-.015em}
@@ -364,6 +411,23 @@ select.in{width:auto;max-width:280px;font-size:12.5px}
 .banner.kill{background:var(--down-bg)}
 .banner.kill .grow b{color:var(--down)}
 .banner.bad .grow b{color:var(--down)}
+/* the stopping/resuming progress banner and the finished summary. The spinner (.bt-spin) and the
+   progress bar (.bt-prog) are the same ones the backtest run banner uses, so there is one visual
+   language for "working" across the page; both already respect prefers-reduced-motion. */
+.banner.stopping{background:color-mix(in srgb,var(--accent) 7%,var(--bg-sub))}
+.banner.stopping .grow b{color:var(--text)}
+.banner.stopping .bt-prog{flex:0 0 120px}
+.banner.done{background:color-mix(in srgb,var(--up) 8%,var(--bg-sub))}
+.banner.done .grow b{color:var(--text)}
+.banner .tx{flex:none;background:none;border:0;padding:4px;border-radius:6px;cursor:pointer;color:var(--text-3)}
+.banner .tx:hover,.banner .tx:focus-visible{color:var(--text);background:var(--bg-sub)}
+.banner .tx svg{width:14px;height:14px;stroke:currentColor;stroke-width:2;fill:none;stroke-linecap:round;display:block}
+/* the per-row "Closing…" marker on an open position while a Stop-all runs. No layout jump: it rides
+   inline on the market cell beside the strategy name. */
+.pos-tag{display:inline-flex;align-items:center;gap:5px;margin-left:8px;font-size:11px;font-weight:600;color:var(--text-3);vertical-align:middle}
+.pos-tag.closing{color:var(--accent)}
+.pos-tag.bad{color:var(--down)}
+.pos-tag .bt-spin{width:10px;height:10px;border-width:2px}
 .appr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 24px;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line);background:var(--accent-bg)}
 .appr .profq{font-size:12px;color:var(--text-2);display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .appr .what{font-size:15px;font-weight:650;letter-spacing:-.01em}
@@ -371,6 +435,7 @@ select.in{width:auto;max-width:280px;font-size:12.5px}
 .appr .nums{display:flex;flex-wrap:wrap;gap:2px 16px;color:var(--text-2)}
 .appr .nums b{color:var(--text);font-weight:600}
 .appr .why{color:var(--text-2);font-size:12px}
+.appr .liqln{cursor:help}.appr .liqln b{font-weight:600}
 .appr .do{grid-column:2;grid-row:1/6;display:flex;align-items:center;gap:8px}
 .appr .left{color:var(--text-2);font-size:12px;margin-right:8px;white-space:nowrap}
 .topkill{display:flex;align-items:center}
@@ -498,6 +563,29 @@ select.in{width:auto;max-width:280px;font-size:12.5px}
 .pl-k{font-size:9px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--text-3)}
 .pl-v{font-size:14px;color:var(--text);font-variant-numeric:tabular-nums}
 .pl-v.down{color:var(--down)}
+/* away alerts (Connections > Away alerts): reuses .prow, .pl-kv, .seg and the connect dialog */
+.aw-row .prow-head{flex-wrap:wrap}
+.aw-t{gap:8px;min-width:0}
+.aw-t b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.aw-kvs{padding:0 0 10px;gap:8px 26px}
+.aw-kvs .pl-v{font-size:12.5px;overflow-wrap:anywhere}
+.aw-lv{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap;margin-bottom:10px}
+.aw-lv .seg button{height:26px;padding:0 10px;font-size:12px}
+.aw-flag{font-size:11.5px;color:var(--text-3)}
+.aw-row .msg{display:block;margin-top:8px;font-size:12px}
+.aw-daily{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12.5px;color:var(--text-2);padding:2px 2px 0}
+.aw-daily .aw-time{width:120px;text-align:left}
+.aw-empty{display:flex;flex-direction:column;gap:6px;padding:14px 18px 6px}
+.aw-err{padding:0 18px 14px}
+.aw-lvh{color:var(--text-3);font-size:11.5px;font-weight:400}
+.aw-svc{flex-wrap:wrap}
+#away-card .dhead{flex-wrap:wrap;align-items:center}
+#away-card .dhead h2{white-space:nowrap;margin:0;padding:0}
+.aw-lv .seg{flex-wrap:wrap;background:var(--bg-sub)}
+.aw-lv .seg button[aria-pressed=true]{background:var(--accent-bg);color:var(--accent);box-shadow:none}
+.aw-row .vc-acts .dbtn{height:30px;padding:0 12px;font-size:12.5px}
+#awmodal .cxwrap{z-index:70}
+@media(max-width:480px){#away-card .dhead{flex-wrap:nowrap}#away-card .dhead .dnote{display:none}}
 /* the optional entry-pause control (Connections > Your limits) */
 .prun{margin:0 18px 10px;padding:9px 12px;border:1px solid var(--line);border-radius:9px;background:var(--surface-2)}
 .prun-row{display:flex;flex-direction:column;gap:1px;margin:4px 0}
@@ -814,6 +902,12 @@ body.cx-open{overflow:hidden}
 .gv-item.gv-connect .gv-nm{color:var(--text-2)}
 .gv-connectbtn{flex:none;font-size:10px;font-weight:700;letter-spacing:.02em;padding:2px 8px;border-radius:6px;border:1px solid var(--line);background:var(--surface-2);color:var(--accent)}
 .gv-item.gv-connect:hover .gv-connectbtn{border-color:color-mix(in srgb,var(--accent) 40%,var(--line))}
+/* with fewer than two venues there is nothing to scope, so the menu opens with a short note and the one
+   connected venue (if any) is a plain status line, not a selectable option, above the Connect links */
+.gv-head{padding:6px 9px 8px;font-size:11px;color:var(--text-3);line-height:1.4;border-bottom:1px solid var(--line);margin-bottom:4px}
+.gv-item.gv-static{cursor:default}
+.gv-item.gv-static:hover{background:none}
+.gv.gv-static-cur .gv-cur .gv-nm{color:var(--text-2)}
 /* the scope tag above the single-venue hero */
 .d3-scope{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--text-2)}
 .d3-scope b{color:var(--text)}
@@ -873,6 +967,24 @@ body.cx-open{overflow:hidden}
 .hchart.empty{display:flex;align-items:center;justify-content:center}
 .hchart.empty .hchart-svg{position:absolute;inset:0}
 .hchart-none{position:relative;font-size:11px;color:var(--text-3)}
+/* the 1-4 point sparkline: round dots drawn as HTML (so the stretched SVG never ovals them) and a
+   small count note in the corner, both inside the same reserved height so every card stays level */
+/* the sparse chart: a note on its own line, then a plot box that holds the svg and the dots together,
+   so a dot always sits on the line it belongs to (no padding shifts one against the other). The whole
+   thing keeps the same 40px reserved height as a full chart, so a row of cards stays level. */
+.hchart.sparse{display:flex;flex-direction:column}
+.hchart.sparse .hchart-note{flex:none}
+.hchart.sparse .spk-plot{flex:1 1 auto;min-height:0}
+.spk-plot{position:relative;width:100%}
+.spk-plot .hchart-svg{position:absolute;inset:0}
+.spk-dot{position:absolute;width:5px;height:5px;border-radius:50%;transform:translate(-50%,-50%)}
+.spk-dot.up{background:var(--up)}.spk-dot.down{background:var(--down)}
+.spk-dot.spk-open.up{background:transparent;border:1.5px solid var(--up)}
+.spk-dot.spk-open.down{background:transparent;border:1.5px solid var(--down)}
+.hchart-note{font-size:9.5px;letter-spacing:.02em;color:var(--text-3);margin:0 0 2px 2px;line-height:1.2;pointer-events:none}
+.hchart.empty.sparse{position:relative;display:block;height:40px}
+.hchart.empty.sparse .spk-plot{position:absolute;inset:0;height:auto}
+.hchart.empty.sparse .hchart-none{position:absolute;left:0;top:0;line-height:14px}
 .hchart-cursor{position:absolute;inset:0;pointer-events:none}
 .hchart-xline{position:absolute;top:0;bottom:0;width:1px;background:var(--line-strong)}
 .hchart-dot{position:absolute;width:7px;height:7px;border-radius:50%;transform:translate(-50%,-50%);border:2px solid var(--bg)}
@@ -943,7 +1055,7 @@ body.cx-open{overflow:hidden}
 @media (max-width:760px){.eqc-body{height:160px}}
 /* the sparkline (and the footer line after it) anchor to the bottom of an equal-height card, so any
    extra height becomes a gap above the chart, never dead space inside or below it */
-.d3-gcard .hchart{margin-top:auto;padding-top:11px}
+.d3-gcard .hchart{margin-top:auto}
 .d3-rk2{display:flex;flex-direction:column;gap:9px}
 .rk2-top{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
 .rk2-cap{font-size:11px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--text-3);flex:none}
@@ -1565,6 +1677,7 @@ body.cx-open{overflow:hidden}
 .pm-table .pp-side.l{color:var(--up);background:var(--up-bg)}
 .pm-table .pp-side.s{color:var(--down);background:var(--down-bg)}
 .d3-pospanel .pp-side.u,.pm-table .pp-side.u{color:var(--warn);background:var(--warn-bg);margin-left:4px;text-transform:none;letter-spacing:0;cursor:help}
+.d3-pospanel .pp-side.lqd,.pm-table .pp-side.lqd{color:var(--down);background:var(--down-bg);margin-left:4px;text-transform:none;letter-spacing:0;cursor:help}
 /* phones: the wide positions table stacks into one card per row (label + value), so no table is ever
    wider than the screen and nothing scrolls sideways */
 @media (max-width:760px){
@@ -1616,7 +1729,7 @@ body.cx-open{overflow:hidden}
   .btv-trades td:nth-child(6){grid-column:3/5;grid-row:2;color:var(--text-3);overflow:hidden;text-overflow:ellipsis}
 }
 /* item C: the Positions page (four tabs over positions + journal) */
-.pos-wrap{max-width:1180px;margin:0 auto;width:100%}
+.pos-wrap{width:100%}
 .pos-bar{display:flex;align-items:center;justify-content:flex-end;padding-bottom:10px}
 .pos-ctl{display:flex;align-items:center;gap:10px}
 /* the two-tab strip (Open positions, Past positions); a right-edge fade hints it can scroll on a phone */
@@ -1630,14 +1743,40 @@ body.cx-open{overflow:hidden}
 .pos-tab.on{color:var(--text);border-bottom-color:var(--accent)}
 .pos-body{padding-top:14px}
 .pos-cap{font-size:12px;color:var(--text-3);margin-bottom:10px;line-height:1.5}
+.pos-cap-note{color:var(--text-3);opacity:.85}
 .pos-tbl{border:1px solid var(--line);border-radius:14px;background:var(--surface);overflow-x:auto}
 .pos-mcards{display:none}
 .pos-empty{padding:40px 20px}
+.pos-empty-act{text-align:center;margin-top:10px}
 .pp-est{font-size:11px;color:var(--text-3);margin-left:4px;cursor:help}
+/* the per-tab filter row: search, then the themed Venue / Strategy / Market / Side-or-Kind selects */
+.pos-filters{display:flex;align-items:center;gap:10px 14px;flex-wrap:wrap;padding:12px 0 4px}
+.pos-filters .pos-search{flex:0 1 240px;min-width:160px}
+.pos-filters .ap-sel{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+/* Clear filters, and the small "Trade"/"Orders" links that narrow Order history to one trade */
+.pos-clear{font:inherit;font-size:12px;color:var(--accent);background:none;border:0;padding:4px 2px;cursor:pointer;text-decoration:underline}
+.po-tradelink{font:inherit;font-size:11px;color:var(--accent);background:none;border:0;padding:0 2px;margin-left:8px;cursor:pointer;text-decoration:underline;vertical-align:middle}
+/* Open orders: a position's orders are grouped under a header row; a kind chip and small tags per order */
+.po-grouphead td{background:var(--bg-sub);color:var(--text-2);font-weight:600;font-size:11.5px;letter-spacing:.01em}
+.pos-kind{font-size:11px;font-weight:700;letter-spacing:.03em;text-transform:uppercase}
+.pos-kind.target{color:var(--up)}.pos-kind.stop{color:var(--down)}.pos-kind.nostop,.pos-kind.priceonly{color:var(--warn)}
+.po-missing td{background:color-mix(in srgb,var(--warn) 7%,transparent)}
+.po-tag{margin-left:7px;font-size:9px;font-weight:700;letter-spacing:.03em;text-transform:uppercase;padding:1px 6px;border-radius:5px;vertical-align:middle}
+.po-tag.po-rest{background:var(--up-bg);color:var(--up)}
+.po-tag.po-trail{background:color-mix(in srgb,var(--warn) 16%,transparent);color:var(--warn)}
+.po-tag.po-note{background:var(--surface-2,rgba(127,127,127,.16));color:var(--text-2)}
+.po-tag.po-warn{background:color-mix(in srgb,var(--down) 14%,transparent);color:var(--down)}
+/* Order history: an event verb per row; a row that belongs to a trade is clickable to narrow to it */
+.pos-ev{font-size:11px;font-weight:600}
+.pos-ev.bad{color:var(--down)}.pos-ev.mut{color:var(--text-3)}
+.pm-table td.pos-why{white-space:normal;max-width:360px;color:var(--text-2)}
+.po-hist.po-haslink{cursor:pointer}
+.po-hist.po-haslink:hover td{background:var(--bg-sub)}
 /* the compact 3-line card per row, shown on phones in place of the wide table */
 .pos-card{padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--surface);margin-bottom:10px}
 .pos-card .pc-l1{display:flex;align-items:center;gap:8px;font-weight:600;font-size:14px}
 .pos-card .pp-side.u{color:var(--warn);background:var(--warn-bg);font-size:11px;font-weight:600;padding:1px 6px;border-radius:4px;cursor:help}
+.pos-card .pp-side.lqd{color:var(--down);background:var(--down-bg);font-size:11px;font-weight:600;padding:1px 6px;border-radius:4px;cursor:help;margin-left:4px}
 .pos-card .pc-l1 .pc-strat{font-weight:500;color:var(--text-2);font-size:13px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pos-card .pc-l2{font-family:var(--num);font-size:13px;margin-top:5px;color:var(--text)}
 .pos-card .pc-l3{font-size:12px;color:var(--text-3);margin-top:5px}
@@ -1757,10 +1896,14 @@ body.cx-open{overflow:hidden}
 .ap-chips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px}
 .ap-time{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-bottom:12px}
 /* the search and When filters are demoted: a quiet secondary row, muted, smaller than the chips */
-.ap-controls.quiet{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:12px;opacity:.78}
+.ap-controls.quiet{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:0;margin-bottom:12px;opacity:.78}
 .ap-controls.quiet .ap-search{flex:0 1 240px;min-width:160px}
 .ap-controls.quiet .ap-time{margin-bottom:0}
 .ap-controls.quiet .d3-chip{font-size:11px;padding:3px 9px}
+/* the Risk changes chip is the safety filter (go live, stop, limit changes, kill), so it carries a
+   quiet warn tint to set it apart from the per-type chips beside it */
+.d3-chip.cp-riskchip{border-color:color-mix(in srgb,var(--warn) 32%,var(--line));color:var(--warn)}
+.d3-chip.cp-riskchip.on{background:color-mix(in srgb,var(--warn) 14%,transparent);border-color:color-mix(in srgb,var(--warn) 45%,transparent)}
 /* pinned risk changes: the limit and kill actions kept at the top so they are never lost in the list */
 .ap-pinned{border:1px solid color-mix(in srgb,var(--warn) 35%,var(--line));border-radius:12px;background:color-mix(in srgb,var(--warn) 6%,transparent);padding:6px 10px 8px;margin-bottom:14px}
 .ap-pinh{font-size:10.5px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--warn);padding:4px 4px 6px}
@@ -1878,6 +2021,50 @@ body.cx-open{overflow:hidden}
 .agent-connectlink:hover{text-decoration:underline;text-underline-offset:3px}
 .agent-empty{display:flex;flex-direction:column;align-items:center;gap:10px;padding:8px 0 4px}
 .agent-conn:hover{background:var(--surface-3);color:var(--text)}
+/* ── Lessons card: a short, editable list read before the next strategy (static/lessons.js) ── */
+.lessons-card{border:1px solid var(--line);border-radius:14px;background:var(--surface);padding:15px 16px;margin:14px 0}
+.lessons-card .lc-h{display:flex;align-items:center;gap:10px}
+.lessons-card .lc-h h2{font-size:14px;font-weight:650;margin:0}
+.lc-count{font-size:12px;color:var(--text-3);font-variant-numeric:tabular-nums}
+.lc-add{margin-left:auto;font:inherit;font-size:12.5px;font-weight:600;color:var(--ink);background:var(--surface-2);border:1px solid var(--line);border-radius:8px;padding:4px 11px;cursor:pointer}
+.lc-add:hover:not(:disabled){background:var(--bg-hover);color:var(--text)}
+.lc-add:disabled{opacity:.45;cursor:not-allowed}
+.lc-notice{margin:8px 0 0;font-size:11.5px;line-height:1.4;color:var(--text-3)}
+.lc-filenote{margin:8px 0 0;font-size:12px;color:var(--warn);background:var(--warn-bg);border-radius:8px;padding:7px 10px}
+.lc-list{list-style:none;margin:10px 0 0;padding:0}
+.lc-item{border-top:1px solid var(--line);padding:10px 0}
+.lc-item:last-child{padding-bottom:2px}
+.lc-text{font-size:13px;line-height:1.45;color:var(--text)}
+.lc-about,.lc-strat{font-size:11px;font-weight:600;border-radius:5px;padding:1px 7px}
+.lc-about{color:var(--text-2);background:var(--surface-2)}
+.lc-strat{color:var(--accent);background:var(--accent-bg)}
+.lc-result{display:flex;flex-wrap:wrap;align-items:baseline;gap:3px 10px;margin-top:5px;font-variant-numeric:tabular-nums}
+.lc-rmkt{font-size:11px;font-weight:600;color:var(--text-2)}
+.lc-rn{font-size:11px;color:var(--text-2)}
+.lc-rn i{font-style:normal;color:var(--text-3);margin-right:3px;font-size:10px;text-transform:uppercase;letter-spacing:.03em}
+.lc-rn.up{color:var(--up)}
+.lc-rn.down{color:var(--down)}
+.lc-foot{display:flex;flex-wrap:wrap;align-items:center;gap:4px 7px;margin-top:5px}
+.lc-by{font-size:11px;color:var(--text-3)}
+.lc-acts{margin-left:auto;display:flex;gap:4px}
+.lc-link{font:inherit;font-size:12px;font-weight:600;color:var(--text-2);background:none;border:0;padding:3px 7px;border-radius:6px;cursor:pointer}
+.lc-link:hover{background:var(--bg-hover);color:var(--text)}
+.lc-link.lc-danger:hover{color:var(--down)}
+.lc-empty{margin-top:12px;font-size:12.5px;line-height:1.5;color:var(--text-3);text-align:center;padding:18px 14px}
+.lc-emptyerr{color:var(--down)}
+.lc-full{margin:10px 0 0;font-size:11.5px;color:var(--text-3)}
+.lc-all{margin:6px 0 -4px -7px}
+.lc-form{display:flex;flex-direction:column;gap:8px}
+.lc-flabel{font-size:12px;font-weight:600;color:var(--text-2)}
+.lc-ta,.lc-in{font:inherit;font-size:13px;color:var(--text);background:var(--bg);border:1px solid var(--line-2);border-radius:8px;padding:8px 10px;width:100%;box-sizing:border-box;resize:vertical}
+.lc-ta:focus,.lc-in:focus{border-color:var(--accent);outline:none}
+.lc-count2{font-size:10.5px;color:var(--text-3);text-align:right;margin-top:-4px}
+.lc-frow{display:flex;gap:8px;flex-wrap:wrap}
+.lc-frow .lc-in{flex:1 1 150px}
+.lc-err{font-size:12px;color:var(--down);background:var(--down-bg);border-radius:8px;padding:7px 10px;line-height:1.4}
+.lc-formacts{display:flex;justify-content:flex-end;gap:8px}
+.lc-btn{height:32px;padding:0 14px;font-size:12.5px}
+@media(max-width:420px){.lc-frow .lc-in{flex:1 1 100%}}
 /* item 6: the Connect / How it connects modal */
 .acm-box{width:min(520px,calc(100vw - 32px));height:auto;max-height:min(85vh,640px);display:flex;flex-direction:column}
 /* anchor the window near the top so swapping to an agent with more or fewer steps grows or shrinks it
@@ -2087,7 +2274,9 @@ body.cx-open{overflow:hidden}
 .d3-limgh{display:flex;align-items:baseline;gap:8px;padding:9px 16px 5px;font-size:10px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--text-3)}
 .d3-limgs{font-weight:500;letter-spacing:0;text-transform:none;font-size:10.5px;color:var(--text-3)}
 #deskv3.d3-overview .d3-lim.wide{flex:1 1 300px}
-.gc-next{margin-top:7px;font-size:11px;color:var(--text-3);font-variant-numeric:tabular-nums}
+/* clear space below "next check in" so the sparkline's count note ("1 trade so far") never sits
+   right against it, even on the tallest card where the chart's top auto-margin collapses to zero */
+.gc-next{margin-top:7px;margin-bottom:8px;font-size:11px;color:var(--text-3);font-variant-numeric:tabular-nums}
 .gc-next .gc-nv{color:var(--text-2);font-weight:600}
 .d3-foldempty{padding:22px 16px;text-align:center;color:var(--text-3);font-size:12px}
 .d3-eqwrap{padding:14px 16px}
@@ -2154,6 +2343,25 @@ body.cx-open{overflow:hidden}
 .nbcell.miss{color:var(--down);background:var(--down-bg);border-color:color-mix(in srgb,var(--down) 30%,var(--line))}
 .nbcell.na{color:var(--text-3);border-style:dashed}
 .nbcell.same{color:var(--text-3);background:var(--surface-3);border-color:var(--line)}
+/* "Why so few trades?": the number tiles of the backtest page (.btv-tile), then thin share bars. */
+.btv-tiles.fwtiles{grid-template-columns:repeat(4,minmax(0,1fr))}
+.fwtiles .btv-tile{padding:14px}
+.fwtiles .btv-tb{font-size:20px}
+.fwtiles .jar{width:fit-content}
+@media(max-width:700px){.btv-tiles.fwtiles{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.fwline,.fwwords{font-size:12.5px;color:var(--text-2);margin:0}
+.fwsub{margin:16px 0 8px;font-weight:600}
+.fwbars{display:flex;flex-direction:column;gap:8px}
+.fwrow{display:grid;grid-template-columns:minmax(0,1fr) 84px 84px;gap:12px;align-items:center}
+@media(max-width:420px){.fwrow{grid-template-columns:minmax(0,1fr) 40px 76px;gap:8px}}
+.fwrl{min-width:0;overflow-wrap:anywhere}
+.fwrl code{font-size:11.5px;color:var(--text-2);background:var(--surface-3);border:1px solid var(--line);
+  border-radius:6px;padding:1px 6px;display:inline-block;max-width:100%;overflow-wrap:anywhere}
+.fwbar{height:6px;border-radius:3px;background:var(--line);overflow:hidden}
+.fwbar b{display:block;height:100%;background:var(--text-2);border-radius:3px}
+.fwrc{font-size:12.5px;font-weight:600;color:var(--text);font-variant-numeric:tabular-nums;
+  text-align:right;white-space:nowrap}
+.fwrc small{color:var(--text-3);font-weight:400;margin-left:5px}
 /* step 4: one toggle per exchange, because that is the only thing that turns real money on */
 .liverow{padding:16px 18px;border-bottom:1px solid var(--line);display:grid;grid-template-columns:minmax(180px,1fr) auto;gap:16px 20px;align-items:center}
 .liverow:last-of-type{border-bottom:0}
@@ -2237,7 +2445,7 @@ body.cx-open{overflow:hidden}
 /* paper banner: the glyph, the title + one-line reason, and the single Go live button, all in
    one box. The button sits on the right on wide screens and wraps below the text on a phone. */
 .btv-vtext{flex:1 1 170px;min-width:0}
-.pd-go{margin-left:auto;align-self:center}
+.pd-go{margin-left:auto;align-self:center;display:flex;gap:10px}
 .pd-go .dbtn{white-space:nowrap}
 @media (max-width:560px){.pd-go{margin-left:0;flex:1 1 100%}.pd-go .dbtn{width:100%}}
 .pd-from{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
@@ -2258,6 +2466,12 @@ body.cx-open{overflow:hidden}
 .btv-tiles{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:14px;overflow:hidden}
 @media (max-width:900px){.btv-tiles{grid-template-columns:repeat(3,1fr)}}
 @media (max-width:560px){.btv-tiles{grid-template-columns:repeat(2,1fr)}}
+/* a three-up variant of the tile row (used by the "How many tries" card) so three tiles fill
+   the width instead of leaving empty columns; two per row on a phone. Same tile cells, colours
+   and borders as .btv-tiles. */
+.htiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.htiles .jar{width:fit-content}
+@media (max-width:560px){.htiles{grid-template-columns:repeat(2,1fr)}.htiles .btv-tile:last-child:nth-child(odd){grid-column:1/-1}}
 .btv-tile{background:var(--surface);padding:16px 18px}
 .btv-tl{font-size:11px;font-weight:600;letter-spacing:.03em;color:var(--text-3)}
 .btv-tb{font-size:26px;font-weight:600;letter-spacing:-.02em;margin-top:8px;font-variant-numeric:tabular-nums}
@@ -2513,7 +2727,41 @@ body.cx-open{overflow:hidden}
 .topbar{display:flex;align-items:center;gap:12px;padding:0 24px;height:52px;border-bottom:1px solid var(--line);
       background:var(--bg);position:sticky;top:0;z-index:5}
 .topbar h1{font-size:15px;margin:0;font-weight:600;letter-spacing:-.01em;flex:none}
-.topbar .right{margin-left:auto;display:flex;align-items:center;gap:12px}
+.topbar .right{margin-left:auto;display:flex;align-items:center;gap:12px;flex:none}
+/* the live strip (item 6): a flexible, shrink-first cell between the title and the right-hand group,
+   so it can never push the Stop-all button or steal its width */
+.topstrip{flex:1 1 auto;min-width:0;overflow:hidden;display:flex;align-items:center}
+/* urgent items are pinned left, outside the mask, so they never scroll off or fade mid-word */
+.ts-pinned{display:flex;align-items:center;flex:none}
+.ts-pinned:empty{display:none}
+.topstrip .ts-mask{flex:1 1 auto;min-width:0;overflow:hidden;
+  -webkit-mask-image:linear-gradient(90deg,transparent,#000 5%,#000 95%,transparent);
+  mask-image:linear-gradient(90deg,transparent,#000 5%,#000 95%,transparent)}
+/* phone: exactly ONE whole short item at a time, never cut mid-word. It keeps its content width; the
+   page title yields first (ellipsis, see the <=760 rule) so the item and the Stop button always fit. */
+/* the soft edges belong to the moving row only: a row that fits is shown whole */
+.topstrip .ts-mask:has(> .ts-track.rm){-webkit-mask-image:none;mask-image:none}
+.topstrip.narrow{flex:0 1 auto}
+.topstrip.narrow .ts-row{display:flex;align-items:center;min-width:0;overflow:visible}
+.ts-item.short{gap:0;margin-right:0;min-width:0;flex:none}
+.ts-item.short .ts-f{white-space:nowrap}
+.ts-track{display:inline-flex;align-items:center;white-space:nowrap;will-change:transform;animation:tsscroll 46s linear infinite}
+.ts-track.rm{animation:none;white-space:normal;flex-wrap:wrap;gap:4px 0}
+.topstrip.narrow .ts-track{animation:none}
+.ts-seg{display:inline-flex;align-items:center}
+.topstrip:hover .ts-track,.topstrip:focus-within .ts-track{animation-play-state:paused}
+.ts-item{font:inherit;font-size:12px;line-height:1;background:none;border:0;cursor:pointer;color:var(--text-3);
+  display:inline-flex;align-items:center;gap:6px;margin-right:28px;padding:3px 4px;border-radius:6px;
+  font-variant-numeric:tabular-nums;transition:color .15s,background .6s}
+.ts-item:hover{color:var(--text)}
+.ts-lab{font-size:9px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--text-3)}
+.ts-item.u-warn .ts-lab{color:var(--warn)}
+.ts-f{color:var(--text-2)}
+.ts-f.up{color:var(--up)}.ts-f.down{color:var(--down)}.ts-f.warn{color:var(--warn)}
+.ts-item.ts-new{animation:tsflash 1.4s ease}
+@keyframes tsscroll{from{transform:translateX(0)}to{transform:translateX(-50%)}}
+@keyframes tsflash{0%{background:color-mix(in srgb,var(--accent) 26%,transparent)}100%{background:transparent}}
+@media (prefers-reduced-motion:reduce){.ts-track{animation:none!important}}
 .iconbtn{width:30px;height:30px;border-radius:7px;border:1px solid var(--line);display:grid;place-items:center;
       color:var(--ink-2);background:var(--surface);cursor:pointer}
 .iconbtn:hover{color:var(--ink);border-color:var(--line-strong)}
@@ -2550,7 +2798,7 @@ body.cx-open{overflow:hidden}
      Agents and Profile move into the "More" sheet so every view is reachable at 360 */
   .side .nav button[data-goto="activity"],.side .nav button[data-view="library"],
   .side .nav button[data-goto="whatif"],
-  .side .nav button[data-goto="agents"],.side .nav button[data-view="profile"]{display:none}
+  .side .nav button[data-goto="agents"],.side .nav button[data-view="data"],.side .nav button[data-view="profile"]{display:none}
   .side .nav button.nav-more{display:flex}
   .more-sheet{position:fixed;left:8px;right:8px;bottom:calc(60px + env(safe-area-inset-bottom,0));z-index:61;
         display:none;flex-direction:column;gap:2px;padding:8px;border:1px solid var(--line);border-radius:14px;
@@ -2571,6 +2819,8 @@ body.cx-open{overflow:hidden}
   .side .nav #n-connections{display:none}
   .main{min-height:0;padding-bottom:60px}
   .topbar{padding:0 14px;height:48px}
+  /* the live strip shows one whole item, so the page title is what yields first when space is tight */
+  .topbar h1{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   /* overview stats in a 2x2 grid; the pipeline steps stack into a 2x2 grid (no sideways scroll) */
   .d3-nums{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 18px}
   .d3-hero{padding:18px 18px;gap:14px}
@@ -2705,6 +2955,9 @@ body.cx-open{overflow:hidden}
 .statile{display:flex;flex-direction:column;gap:2px;padding:9px 13px;border:1px solid var(--line);border-radius:10px;background:var(--bg-sub);min-width:70px}
 .statile .sv{font-family:var(--num);font-size:16px;font-weight:650;color:var(--ink)}
 .statile .sl{font-size:10px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3)}
+/* signal-to-order delay: a wrapping row of stat tiles, and the one-line note under a trade */
+.ltiles{display:flex;flex-wrap:wrap;gap:8px;padding:12px 16px 4px}
+.jdelay{font-family:var(--num);font-size:11px;color:var(--ink-3);white-space:nowrap;cursor:help}
 .dbtn.ghost{height:32px;font-size:12px}
 /* how it reads: one icon card per section the article actually has */
 .icgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px;margin-top:10px}
@@ -2720,6 +2973,16 @@ body.cx-open{overflow:hidden}
 .icchips{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px}
 .icchip{font-size:11px;font-weight:600;color:var(--ink-2);padding:3px 9px;border-radius:999px;
   background:var(--surface);border:1px solid var(--line-2);line-height:1.2}
+/* the case against: the author's own argument, read beside the backtest. Long words wrap. */
+.caseagainst .caif{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px;margin:0}
+.caseagainst .cakey{font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--text-3)}
+.caseagainst .cawhat{font-size:13.5px;line-height:1.45;color:var(--ink);overflow-wrap:anywhere;min-width:0}
+.caseagainst .calist{margin:12px 0 0;padding-left:18px;display:flex;flex-direction:column;gap:5px}
+.caseagainst .calist:first-child{margin-top:0}
+.caseagainst .calist li{font-size:12.5px;line-height:1.5;color:var(--ink-2);overflow-wrap:anywhere}
+.caseagainst .camore{margin-top:7px}
+.caseagainst .camore>summary{font-size:12px;color:var(--text-3);cursor:pointer}
+.caseagainst .camore .calist{margin-top:7px}
 /* schematic illustrations: generic diagrams, never read as real data */
 .schematic{width:100%;height:auto;display:block;stroke:var(--ink-3);fill:none;stroke-width:1.6;
   stroke-linecap:round;stroke-linejoin:round}
@@ -2913,8 +3176,216 @@ a.wline:hover .mxgo,a.wline:focus-visible .mxgo{opacity:1;transform:none}
 .nc-held-b{font-size:12px;color:var(--accent);background:none;border:0;padding:4px 0;cursor:pointer;text-decoration:underline}
 .nc-held{font-size:12px;color:var(--text-2);margin-top:4px}
 .nc-err{font-size:12px;color:var(--down);margin-top:6px}
+.nc-filings{margin-top:8px;border-top:1px solid var(--line);padding-top:8px}
+.nc-fil-h{margin:0 0 4px;font-size:12px;font-weight:600;color:var(--text-2);display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
+.nc-fil-h .dnote{font-weight:400}
 @keyframes nc-flash-k{0%,100%{box-shadow:0 0 0 1px transparent}30%{box-shadow:0 0 0 2px var(--warn)}}
 #newscard.nc-flash{animation:nc-flash-k 1.4s ease}
+/* ── Practice run dialog ─────────────────────────────────────────────────── */
+/* a fixed header and footer with only the middle scrolling, so the title and the buttons are
+   always in view however long the checks run */
+#practiceModal .dialog{width:min(460px,calc(100vw - 32px));max-height:calc(100vh - 32px);
+  display:flex;flex-direction:column;overflow:hidden;padding:0}
+.prundlg{outline:none}
+.prun-head{flex:0 0 auto;padding:22px 22px 12px;border-bottom:1px solid var(--line)}
+.prun-body{flex:1 1 auto;min-height:0;overflow-y:auto;padding:4px 22px 8px}
+.prundlg .acts{flex:0 0 auto;padding:14px 22px;border-top:1px solid var(--line);margin-top:0}
+.prun-top{display:flex;align-items:center;gap:10px}
+.prun-top h3{flex:1;font-size:15px;font-weight:650;margin:0}
+.prun-badge{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;font-size:10.5px;font-weight:600;color:var(--text-2);background:var(--surface-3);white-space:nowrap}
+.prun-badge i{width:5px;height:5px;border-radius:50%;background:var(--up)}
+.prun-who{font-size:12.5px;color:var(--text-2);margin-top:6px}
+.prun-who b{color:var(--text);font-weight:600}
+.prun-load,.prun-err{margin-top:16px;font-size:13px;color:var(--text-2);line-height:1.5}
+.prun-err{color:var(--text)}
+/* the three-step guide: Paper -> Practice run (here) -> Go live */
+.prun-strip{display:flex;align-items:stretch;gap:6px;margin-top:12px;padding:10px;border:1px solid var(--line);border-radius:12px;background:var(--bg-sub)}
+/* all three steps share one padding and align at the top, so the highlighted one does not look
+   cramped against its border or sit lower than the others */
+.prun-step{flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:3px;padding:8px 10px;border-radius:8px;align-self:flex-start}
+.prun-step.cur{background:var(--accent-bg);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 35%,transparent)}
+.prun-stepn{font-size:10.5px;font-weight:700;letter-spacing:.03em;text-transform:uppercase;color:var(--text-3)}
+.prun-step.cur .prun-stepn{color:var(--accent)}
+.prun-stepq{font-size:12px;font-weight:600;color:var(--text);line-height:1.3}
+.prun-stepsub{font-size:11px;color:var(--text-3);font-variant-numeric:tabular-nums}
+.prun-stepsub.ok{color:var(--up)}
+.prun-stepar{align-self:center;color:var(--text-3);font-size:14px;flex:0 0 auto}
+.prun-sec{font-size:10.5px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--text-3);margin:18px 0 8px}
+.prun-order{font-size:20px;font-weight:600;letter-spacing:-.015em;font-variant-numeric:tabular-nums}
+.prun-order small{font-size:13px;font-weight:400;color:var(--text-2);margin-left:6px}
+.prun-pg{margin-top:12px}
+.prun-pg .btv-pcell .v small{font-weight:500}
+.prun-pg .btv-pcell .v small.up{color:var(--up)}
+.prun-pg .btv-pcell .v small.down{color:var(--down)}
+.prun-risk{margin-top:10px;background:var(--surface-2);border:1px solid var(--line-2);border-radius:10px;padding:11px 13px}
+.prun-risk-main{font-size:13px;color:var(--text)}
+.prun-risk-main b{font-weight:700;font-variant-numeric:tabular-nums}
+.prun-risk-main span{color:var(--text-2)}
+.prun-risk-sub{font-size:12px;color:var(--text-3);margin-top:4px;font-variant-numeric:tabular-nums}
+.prun-notes{margin-top:16px;display:flex;flex-direction:column;gap:7px}
+.prun-notes .dnote{line-height:1.5;margin:0}
+/* the one-line answer, same shape in every state; tone sets the colour */
+.prun-bnr{margin-top:14px;border:1px solid var(--line-2);background:var(--surface-2);border-radius:10px;padding:11px 13px}
+.prun-bnr-head{display:flex;align-items:center;gap:10px}
+.prun-bnr-head b{font-size:13.5px;font-weight:600;color:var(--text)}
+.prun-bnr-reason{font-size:12.5px;color:var(--text-2);font-weight:400}
+.prun-bnr-ic{width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:700;flex:none;color:#fff;background:var(--text-3)}
+.prun-bnr-sig{font-size:11.5px;color:var(--text-3);margin-top:5px;padding-left:32px;line-height:1.45}
+.prun-bnr.ok{border-color:color-mix(in srgb,var(--up) 45%,transparent);background:color-mix(in srgb,var(--up) 8%,transparent)}
+.prun-bnr.ok .prun-bnr-ic{background:var(--up)}
+.prun-bnr.warn{border-color:color-mix(in srgb,var(--warn) 45%,transparent);background:color-mix(in srgb,var(--warn) 8%,transparent)}
+.prun-bnr.warn .prun-bnr-ic{background:var(--warn)}
+.prun-bnr.muted .prun-bnr-ic{background:var(--text-3)}
+/* the dialog's own checklist (the .det .ck rules are scoped to the detail page) */
+.prundlg .ck{display:flex;flex-direction:column;gap:10px}
+.prundlg .ck-row{display:flex;align-items:flex-start;gap:10px;font-size:13px}
+.prundlg .ck-ic{width:18px;height:18px;flex:none;border-radius:50%;display:grid;place-items:center;font-size:11px;font-weight:700;margin-top:1px}
+.prundlg .ck-row.pass .ck-ic{background:var(--up-bg);color:var(--up)}
+.prundlg .ck-row.soft .ck-ic{background:var(--warn-bg);color:var(--warn)}
+.prundlg .ck-row.block .ck-ic{background:var(--warn-bg);color:var(--warn)}
+.prundlg .ck-l small{display:block;font-size:11.5px;color:var(--text-3);margin-top:1px}
+.prundlg .ck-row.block .ck-l{color:var(--warn);font-weight:600}
+.prundlg .ck-row.block .ck-l small{color:var(--text-2);font-weight:400}
+.prundlg .ck-row.soft .ck-l{color:var(--text-2)}
+.prun-body .prun-strip{margin-top:6px}
+.prun-body .prun-sec:first-child{margin-top:6px}
+/* the passed checks, folded into one line that opens on click */
+.prun-passes{margin-top:2px}
+.prun-passes>summary{cursor:pointer;list-style:none;font-size:12.5px;color:var(--text-3);padding:4px 0}
+.prun-passes>summary::-webkit-details-marker{display:none}
+.prun-passes>summary::before{content:"▸ ";color:var(--text-3)}
+.prun-passes[open]>summary::before{content:"▾ "}
+.prun-passes[open]>summary{margin-bottom:10px}
+.prun-passes .ck-row{margin-bottom:10px}
+/* on a phone the dialog fills the screen with its buttons fixed at the bottom, over the tab bar
+   (the tab bar is z-index 60), and the middle scrolls on its own */
+@media (max-width:760px){
+  #practiceModal .modal{z-index:70;padding:0;place-items:stretch}
+  #practiceModal .dialog{width:100vw;max-width:none;height:100dvh;max-height:none;border-radius:0}
+  #practiceModal .prundlg .acts{padding-bottom:calc(14px + env(safe-area-inset-bottom,0))}
+}
+/* on a phone each price gets its own row so nothing wraps, and the strip stacks; no sideways scroll */
+@media (max-width:430px){
+  .prun-pg{grid-template-columns:1fr}
+  .prun-strip{flex-direction:column;align-items:stretch;gap:6px}
+  .prun-strip .prun-stepar{display:none}
+  .prun-step{flex-direction:row;flex-wrap:wrap;align-items:baseline;gap:4px 8px}
+}
+@media (prefers-reduced-motion:reduce){.prun-strip,.prundlg{transition:none}}
+
+/* ── Data page ── one generic source card per source, grouped. Reuses the page's tokens. */
+#v-data .lsay{max-width:62ch;display:flex;align-items:center;gap:7px}
+.tone-up{color:var(--up)}.tone-down{color:var(--down)}.tone-warn{color:var(--warn)}
+.tone-mut{color:var(--text-2)}.tone-accent{color:var(--accent)}.tone-claude{color:var(--claude)}
+/* A small circled "i" that carries the long form in its hover. */
+.sr-i{flex:none;width:16px;height:16px;border-radius:50%;border:1px solid var(--line-strong);color:var(--text-3);
+  font-size:10px;font-weight:700;font-style:normal;display:inline-flex;align-items:center;justify-content:center;cursor:help}
+.sr-i:hover,.sr-i:focus{color:var(--text);border-color:var(--text-3);outline:none}
+/* Top summary: a small stat band in the Overview style, each tile with a meaningful-coloured icon. */
+.sr-summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin:14px 0 4px}
+.sr-sum{border:1px solid var(--line);border-radius:12px;background:var(--bg-sub);padding:12px 14px;display:flex;align-items:center;gap:12px}
+.sr-sic{flex:none;width:32px;height:32px;border-radius:9px;display:inline-flex;align-items:center;justify-content:center}
+.sr-sic svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.sr-sic.tone-up{background:color-mix(in srgb,var(--up) 16%,transparent)}
+.sr-sic.tone-accent{background:color-mix(in srgb,var(--accent) 16%,transparent)}
+.sr-sic.tone-claude{background:color-mix(in srgb,var(--claude) 18%,transparent)}
+.sr-sic.tone-warn{background:color-mix(in srgb,var(--warn) 18%,transparent)}
+.sr-sic.tone-mut{background:var(--surface-3)}
+.sr-sum-b{display:flex;flex-direction:column;gap:2px;min-width:0}
+.sr-sum .k{font-size:10.5px;font-weight:700;letter-spacing:.03em;text-transform:uppercase;color:var(--text-3)}
+.sr-sum .v{font-size:23px;font-weight:700;color:var(--text);line-height:1;font-variant-numeric:tabular-nums}
+.sr-sum .v i{font-style:normal;font-size:14px;font-weight:600;color:var(--text-3)}
+.sr-sum .s{font-size:11px;color:var(--text-2)}
+.sr-sum.warn{border-color:color-mix(in srgb,var(--warn) 45%,var(--line));background:var(--warn-bg)}
+.sr-sum.warn .v{color:var(--warn)}
+/* Controls: search + the All/On/Off filter, always visible. */
+.sr-controls{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:16px 0 6px}
+.sr-search{flex:1;min-width:200px;max-width:340px;padding:8px 12px;border:1px solid var(--line);
+  border-radius:10px;background:var(--bg-sub);color:var(--text);font-size:13px}
+.sr-filter{display:inline-flex;gap:2px;border:1px solid var(--line);border-radius:10px;padding:2px;background:var(--bg-sub)}
+.sr-filter button{border:0;background:none;color:var(--text-2);font-size:12px;font-weight:600;padding:5px 12px;border-radius:8px;cursor:pointer}
+.sr-filter button[aria-selected=true]{background:var(--bg);color:var(--text)}
+.sr-group{margin-top:20px}
+.sr-group h2{font-size:13px;font-weight:700;letter-spacing:.02em;text-transform:uppercase;color:var(--text-2);margin:0 0 10px}
+.srs{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px;align-items:start}
+.srcard{border:1px solid var(--line);border-radius:14px;background:var(--bg-sub);padding:14px 15px;display:flex;flex-direction:column;gap:10px}
+.srcard[data-state=error]{border-color:color-mix(in srgb,var(--down) 55%,var(--line))}
+.srcard[data-state=needs_contact],.srcard[data-state=limited]{border-color:color-mix(in srgb,var(--warn) 45%,var(--line))}
+/* Header: kind icon, group chip + name, and the switch in the same top-right slot on every card. */
+.sr-top{display:flex;align-items:flex-start;gap:11px}
+.sr-ic{flex:none;width:34px;height:34px;border-radius:9px;display:inline-flex;align-items:center;justify-content:center}
+.sr-ic svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.sr-ic.tone-up{background:color-mix(in srgb,var(--up) 16%,transparent);color:var(--up)}
+.sr-ic.tone-accent{background:color-mix(in srgb,var(--accent) 16%,transparent);color:var(--accent)}
+.sr-ic.tone-claude{background:color-mix(in srgb,var(--claude) 18%,transparent);color:var(--claude)}
+.sr-ic.tone-warn{background:color-mix(in srgb,var(--warn) 18%,transparent);color:var(--warn)}
+.sr-ic.tone-mut{background:var(--surface-3);color:var(--text-3)}
+.sr-id{flex:1;min-width:0}
+.sr-id h3{margin:0;font-size:15px}
+.sr-top-r{flex:none;margin-left:auto}
+.sr-glabel{display:inline-block;font-size:10px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;
+  color:var(--text-3);margin-bottom:3px}
+/* Status: a coloured dot and one word, with the single next step beside it. */
+.sr-statline{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.sr-stat{flex:none;display:inline-flex;align-items:center;gap:6px;font-size:11.5px;font-weight:700;
+  padding:3px 9px;border-radius:999px;background:color-mix(in srgb,currentColor 12%,transparent)}
+.sr-stat i{width:7px;height:7px;border-radius:50%;background:currentColor}
+.sr-next{font-size:11.5px;color:var(--text-2);line-height:1.4}
+.sr-gives{margin:0;font-size:12.5px;color:var(--text-2);line-height:1.45}
+/* Facts as small labelled chips. */
+.sr-chips{display:flex;flex-wrap:wrap;gap:6px}
+.sr-chip{font-size:11px;color:var(--text);border:1px solid var(--line);border-radius:7px;padding:2px 8px;background:var(--bg);overflow-wrap:anywhere}
+.sr-chip b{font-weight:700;color:var(--text-3);margin-right:5px;font-size:10px;text-transform:uppercase;letter-spacing:.02em}
+.sr-contact{display:flex;flex-direction:column;gap:4px;padding:10px;border:1px dashed var(--line);border-radius:10px;background:var(--bg)}
+.sr-contact label{font-size:11px;font-weight:700;color:var(--text-2)}
+.sr-contact input{padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg-sub);color:var(--text);font-size:13px}
+.sr-why{font-size:11px;color:var(--text-3);line-height:1.45}
+/* The saved contact, compact: label, the masked value as the editable field, the reason in (i). */
+.sr-contact-min{flex-direction:row;align-items:center;gap:8px;padding:7px 10px}
+.sr-contact-min label{flex:none}
+.sr-contact-min input{flex:1;min-width:0}
+/* Actions then Details; cards keep their natural height (the grid does not stretch them). */
+.sr-foot{display:flex;flex-direction:column;gap:9px}
+.sr-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.sr-builtin{font-size:11.5px;color:var(--text-2);font-weight:600;border:1px solid var(--line);border-radius:999px;padding:3px 10px;white-space:nowrap}
+.sr-switch{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line);background:var(--bg);
+  border-radius:999px;padding:4px 12px 4px 5px;cursor:pointer;font-size:12.5px;font-weight:600;color:var(--text-2)}
+.sr-switch[aria-checked=true]{color:var(--up);border-color:color-mix(in srgb,var(--up) 50%,var(--line))}
+.sr-knob{width:16px;height:16px;border-radius:50%;background:var(--text-3);transition:background .15s}
+.sr-switch[aria-checked=true] .sr-knob{background:var(--up)}
+a.dbtn.ghost{text-decoration:none}
+.sr-details{border-top:1px solid var(--line);padding-top:8px}
+.sr-details summary{list-style:none;cursor:pointer;font-size:11.5px;font-weight:700;color:var(--text-2);display:inline-flex;align-items:center;gap:5px}
+.sr-details summary::-webkit-details-marker{display:none}
+.sr-details summary::before{content:"";width:6px;height:6px;border-right:1.6px solid currentColor;border-bottom:1.6px solid currentColor;transform:rotate(-45deg);transition:transform .15s}
+.sr-details[open] summary::before{transform:rotate(45deg)}
+.sr-details summary:hover{color:var(--text)}
+.sr-dl{margin:9px 0 2px;display:flex;flex-direction:column;gap:8px}
+.sr-dl div{display:flex;flex-direction:column;gap:2px}
+.sr-dl dt{font-size:10px;text-transform:uppercase;letter-spacing:.03em;color:var(--text-3);font-weight:700}
+.sr-dl dd{margin:0;font-size:12px;color:var(--text-2);line-height:1.5;overflow-wrap:anywhere}
+/* Prices: a compact grid, each with logo, name, market chips and who uses it. */
+.sr-pgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(224px,1fr));gap:10px}
+.sr-pcard{border:1px solid var(--line);border-radius:12px;background:var(--bg-sub);padding:12px 13px;display:flex;flex-direction:column;gap:8px}
+.sr-phead{display:flex;align-items:center;gap:9px}
+.sr-plogo{width:24px;height:24px;border-radius:6px;object-fit:contain;flex:none;background:var(--bg)}
+.sr-plogo-txt{display:inline-flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;
+  color:var(--text-2);border:1px solid var(--line)}
+.sr-pname{font-size:13.5px;font-weight:600;color:var(--text);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sr-phead .sr-builtin{flex:none;font-size:10px;padding:2px 8px}
+.sr-mchips{display:flex;flex-wrap:wrap;gap:5px}
+.sr-mchip{font-size:10.5px;font-weight:600;border-radius:6px;padding:1px 7px;color:var(--text-2);
+  border:1px solid color-mix(in srgb,currentColor 30%,var(--line));background:color-mix(in srgb,currentColor 9%,transparent)}
+.sr-mchip.tone-up{color:var(--up)}
+.sr-mchip.tone-accent{color:var(--claude)}
+.sr-mchip.tone-claude{color:color-mix(in srgb,var(--claude) 55%,var(--up))}
+.sr-mchip.tone-warn{color:var(--warn)}
+.sr-pcover{margin:0;font-size:11.5px;color:var(--text-3);line-height:1.4}
+.sr-puse{margin:0;font-size:11px;color:var(--text-2);overflow-wrap:anywhere}
+.sr-puse b{font-size:10px;text-transform:uppercase;letter-spacing:.02em;color:var(--text-3);margin-right:5px}
+.sr-slink{color:var(--accent);text-decoration:none}
+.sr-slink:hover{text-decoration:underline}
+@media (max-width:520px){.sr-summary{grid-template-columns:repeat(2,1fr)}}
 </style>
 </head>
 <body data-pane="list">
@@ -2945,6 +3416,7 @@ a.wline:hover .mxgo,a.wline:focus-visible .mxgo{opacity:1;transform:none}
       <button data-goto="agents" aria-current="false"><svg viewBox="0 0 24 24"><rect x="5" y="8" width="14" height="11" rx="2.5"/><path d="M12 8V4.5M9.5 13h.01M14.5 13h.01M8.5 19v2M15.5 19v2"/></svg>Agents<span class="count" id="n-claude"></span></button>
       <button data-view="library" aria-current="false"><svg viewBox="0 0 24 24"><path d="M4 5h5v14H4zM9 5h5v14H9zM14 6l5-1 2 13-5 1z"/></svg>Library<span class="count" id="n-library"></span></button>
       <button data-view="connections" aria-current="false"><svg viewBox="0 0 24 24"><path d="M9 7H6a3 3 0 000 6h3M15 7h3a3 3 0 010 6h-3M8 10h8"/></svg>Connections<span class="count" id="n-connections"></span></button>
+      <button data-view="data" aria-current="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v6c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6"/></svg>Data<span class="count" id="n-data"></span></button>
       <button data-view="profile" aria-current="false"><svg viewBox="0 0 24 24"><path d="M12 3l2.5 5.5L20 9l-4 4 1 6-5-2.6L7 19l1-6-4-4 5.5-.5z"/></svg>Your profile<span class="count" id="n-profile"></span></button>
       <button class="nav-more" data-more aria-haspopup="true" aria-expanded="false"><svg viewBox="0 0 24 24" fill="currentColor" stroke="none"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>More</button>
     </nav>
@@ -2952,6 +3424,7 @@ a.wline:hover .mxgo,a.wline:focus-visible .mxgo{opacity:1;transform:none}
       <button data-goto="activity" role="menuitem"><svg viewBox="0 0 24 24"><path d="M3 12h4l2-6 3 12 2.5-8 1.5 4H21"/></svg>Activity</button>
       <button data-goto="whatif" role="menuitem"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 109 9"/><path d="M12 3v9l6-6"/></svg>What if</button>
       <button data-view="library" role="menuitem"><svg viewBox="0 0 24 24"><path d="M4 5h5v14H4zM9 5h5v14H9zM14 6l5-1 2 13-5 1z"/></svg>Library</button>
+      <button data-view="data" role="menuitem"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v6c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6"/></svg>Data</button>
       <button data-goto="agents" role="menuitem"><svg viewBox="0 0 24 24"><rect x="5" y="8" width="14" height="11" rx="2.5"/><path d="M12 8V4.5M9.5 13h.01M14.5 13h.01M8.5 19v2M15.5 19v2"/></svg>Agents</button>
       <button data-view="profile" role="menuitem"><svg viewBox="0 0 24 24"><path d="M12 3l2.5 5.5L20 9l-4 4 1 6-5-2.6L7 19l1-6-4-4 5.5-.5z"/></svg>Your profile</button>
     </div>
@@ -2959,6 +3432,7 @@ a.wline:hover .mxgo,a.wline:focus-visible .mxgo{opacity:1;transform:none}
   <div class="main">
     <header class="topbar">
       <h1 id="pageTitle">Desk</h1>
+      <div class="topstrip" id="strip" aria-label="What is happening now on the desk"></div>
       <div class="right">
         <div class="conn" id="conn" data-s="wait" role="status">
           <span id="conn-text">Connecting</span>
@@ -3004,13 +3478,19 @@ a.wline:hover .mxgo,a.wline:focus-visible .mxgo{opacity:1;transform:none}
     <div id="tr-conn"></div>
   </div></section>
 </main>
+
+<main class="shell" id="v-data" hidden>
+  <section class="col pagepad" id="data" aria-label="Data sources"></section>
+</main>
 <div id="cxmodal"></div>
+<div id="awmodal"></div>
 <div id="setupmodal"></div>
     <footer class="foot">Backtests are hypothetical; each one says whether it charged fees and
       slippage. Past results do not predict future ones. Nothing here is financial advice.</footer>
   </div>
 </div>
 <div id="modal"></div>
+<div id="practiceModal"></div>
 <div id="reload-toast" role="status" hidden><span class="rt-txt">New changes are live. Refresh to see them.</span><button class="rt-go" data-reload="refresh">Refresh</button><button class="rt-x" data-reload="dismiss" aria-label="Dismiss"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
 <div id="tipbox" role="tooltip" hidden></div>
 <div id="charttip" role="tooltip" hidden></div>
