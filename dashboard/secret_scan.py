@@ -200,8 +200,8 @@ def _exact_spans(text: str) -> List[List[int]]:
 #: A value straight after a key-like label is hidden whatever its shape: api_key=X, "apiKey":"X",
 #: secret: X, token=X, passphrase=X, Authorization: Bearer X, Bearer X.
 _LABELLED = re.compile(
-    r"""(?ix)(?:\b|(?<=_))(?:api[_-]?key|api[_-]?secret|secret[_-]?key|secret|access[_-]?token|token|passphrase|
-        password|private[_-]?key|x-api-key|authorization)\b\\?["']?\s*[:=]\s*
+    r"""(?ix)(?:\b|(?<=_))(?:api[\s_-]?key|api[\s_-]?secret|secret[\s_-]?key|secret|access[\s_-]?token|token|passphrase|
+        password|private[\s_-]?key|x-api-key|authorization)\b\\?["']?\s*[:=]\s*
         (?:\\?"(?P<dq>(?:[^"\\]|\\[^"])*)\\?"           # "value", also inside escaped JSON
           |'(?P<sq>[^']*)'                                     # 'value'
           |(?:bearer\s+|basic\s+)?(?P<v>[^\s"'&,;)}\]\\]+))  # value""")

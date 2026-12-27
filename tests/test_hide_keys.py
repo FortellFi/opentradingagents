@@ -165,3 +165,16 @@ def test_nothing_hidden_before_is_shown_now(text):
     before = _covered(_old_spans(text), len(text))
     now = _covered(secret_scan._secret_spans(text), len(text))
     assert all(n or not b for b, n in zip(before, now)), text
+
+
+@pytest.mark.parametrize("label", ["API key", "API secret", "secret key", "access token", "private key"])
+def test_a_label_written_with_a_space_hides_its_value(label):
+    # "API key: value" is how people and venues write it; the value is short and plain, so only
+    # the label can show it is a key
+    out = secret_scan.scrub_secrets(f"{label}: plainvalue42")
+    assert "plainvalue42" not in out, out
+
+
+def test_a_spaced_label_without_a_value_stays_readable():
+    text = "the API key is missing, so nothing was sent"
+    assert secret_scan.scrub_secrets(text) == text
