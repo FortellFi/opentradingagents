@@ -14,6 +14,99 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 - The case against: before testing an idea, your agent writes down why it may fail and which result would prove it wrong.
   `backtest` reads that back beside the numbers and says when it was written or changed after the first test. It is a
   note: it never changes a verdict.
+- Away alerts, optional and off by default: a message on your phone through Slack, Discord, Telegram,
+  ntfy or any webhook when something needs you. Per channel you choose urgent problems, decisions
+  waiting, trades and a daily summary. A still-alive ping lets an outside monitor warn you when the
+  computer sleeps or the engine hangs. You add a channel on the Connections page only; its address is
+  kept like an API key and shown masked. Messages hold no keys, account numbers or links, and no money
+  amounts unless you switch them on. `alerts` shows the status; no command takes an address.
+- A **Data** page and its first two outside data sources. Connections is where you trade; Data is
+  what your strategies and your agent can read. A new "Data" item sits next to Connections (under
+  "More" on a phone) and lists every source as a card: what it gives, On/Off, what it needs
+  (nothing, a contact, a key), its state (Ready, Needs a contact, Off, Limited, Error with a plain
+  reason), last update, what it covers, which strategies use it, a link to its official page, and a
+  Test button that makes one small request. Prices sources (the candle sources that exist today)
+  are shown as "Built in" and cannot be switched off here. Outside sources start **off** and make
+  no request until you switch them on; a key, if one were ever needed, is entered only on the page
+  and stored with the OS keychain. A small code registry (`dashboard/sources.py`) backs it, so a
+  later source is one more entry with nothing special-cased in the page. The same switches are on
+  the command line: `opentradingagents sources`, `sources --on <id> --contact ...`, `--off`,
+  `--test`. Settings live in `~/.opentradingagents/sources.json`, written atomically and owner-only
+  (0600) under the shared lock, so the page and the command line never lose each other's change.
+  The page's source list, filings and rates are POST endpoints behind the page token, so another
+  web page cannot read the settings or trigger an outside request in your name.
+  - **SEC EDGAR** (company filings), used by the news check for US stocks. No key; it asks for a
+    contact you type yourself, sent only to the SEC (never read from git, the environment or a
+    profile), validated as an email or an https address and shown back only masked
+    (`y***@example.com`); it is never logged, journalled or returned in full. Without it the source
+    stays "Needs a contact" and sends nothing. At most two
+    requests a second, one at a time, to the two SEC hosts over HTTPS with no redirects, cached and
+    with a back-off on 403/429. `opentradingagents filings SYMBOL [--days 30]` lists recent filings
+    in plain words (8-K item meanings such as results, a leadership change, bankruptcy, a delisting
+    notice; 10-Q, 10-K, Form 4, S-1/424B offerings), the acceptance time in UTC, and a link. When
+    the source is on, the news check brief and the news check card list the important recent
+    filings as sources to look at; your agent still decides, and nothing is blocked by a filing.
+    The market's asset class decides what is looked up (from the repo's own tables, no denylist):
+    only a US stock is looked up from the page or a news check, and on the command line an exact
+    ticker you typed; a crypto pair, commodity, FX pair, index or ETF says "no filings for this
+    market".
+  - **US Treasury** daily rates (Economy). No key; the public yield-curve XML, parsed with
+    document-type and entity declarations refused at the parser itself (so a UTF-16 payload a
+    raw-byte scan would miss is still caught, and no internal entity is ever expanded). A day's
+    rate is used only from the start of the next US business day (06:00 UTC, which is after
+    midnight in New York all year), so a backtest never sees it early. A past year is kept without
+    a refetch only once it is final (fetched after the year ended), so the last days of a year are
+    never missing forever. `opentradingagents rates [--days N]` shows the latest known 3-month,
+    2-year and 10-year rates and the 10y-2y gap (given only when both tenors are from the same
+    day). A reader built with the same timing rule, and with binary-search lookups for a long
+    backtest, is ready to plug into a strategy's `inputs:`; it is not wired into any strategy yet.
+- `inputs: [funding, open_interest]` in strategy.md: a strategy can read the settled funding rate and
+  open interest beside price, as known at each candle's close, the same in backtest, paper and live.
+  When one is unknown no new position is opened. `list --inputs` shows which sources have them.
+- Practice run: before going live, see the exact order your real account would place next, what
+  is lost if its stop is hit, and every check a live entry makes, with nothing sent. A button on
+  the paper page and `opentradingagents practice NAME --symbol SYM`; read-only, it changes nothing.
+- An entry is refused when the exchange would liquidate it before its stop-loss, or less than
+  `execution.liquidation_buffer_pct` (default 20% of the stop distance) past it. The refusal is
+  journalled like other refusals and names the highest leverage at which that stop still works.
+  Isolated margin uses the formula in `dashboard/liquidation.py`, at the worst fill the slippage
+  limit allows; without the venue's maintenance margin only the farthest the liquidation can be
+  is known, so a refusal on it is certain and anything else is "not checked", never "safe".
+  Cross margin is "not checked" unless the venue gives a figure (new optional
+  `BaseAdapter.liquidation_terms`, default None). After a fill, the venue's own liquidation is
+  compared with the stop once and one `liquidation_before_stop` alert is raised when it comes
+  first; nothing is closed. Shown in the approval box when useful, on a position only when the
+  venue's figure is before or near the stop, and
+  from the CLI as `opentradingagents liquidation` (JSON with `says`, no venue call).
+- `backtest --why-few`: shows where the candles went when a strategy makes few trades. How many were
+  warm-up, spent in a trade or free to enter, which rule held the free ones back, and how many entry
+  signals became trades or were refused and why. Works for one market and for a pooled run, not for a
+  rank strategy. It is on the strategy page too. Report only: the verdict, the pass rules and the
+  number of tries stay the same. A run on one market that misses `trades_min` names the flag.
+- `order-delay`: a read-only report of how long each live trade took from the signal to the
+  order, and what that delay cost, measured from the signal's own price. A backtest fills at the candle close; live, time passes first.
+  The live engine now writes timing marks on each live entry and signal exit (candle close, when
+  the decision was made, an approval asked and answered when one was used, the order sent and the
+  venue's answer), reduced to three plain buckets: "your computer" (the candle arriving and the
+  decision, plus preparing and sending the order), "waiting for you" (a person answering an
+  approval, never folded into the machine's time) and "the exchange" (the order's round trip).
+  Beside them it shows how far price moved from the signal price to the fill, in percent and for
+  or against you. It reports the middle value and the slowest per strategy and market and for all,
+  and says plainly when there are too few trades to judge. Durations inside one process use a
+  monotonic clock; only the candle close is wall time, and a clock that moved back reads
+  "unknown", never a negative duration. Retries after a no-fill keep the filled order's time and
+  the number of tries. Recording a time can never slow or stop an order. The dashboard shows one
+  line in a trade's details and a small summary where a strategy's live results are shown; paper
+  has no order, so nothing is shown there. Old journal rows without the marks keep working and are
+  simply not counted. New module `dashboard/leadtime.py`; no venue is named in the core.
+- Live motion on the dashboard. A number that changed counts to its new value with a short green or
+  red flash, a new activity row slides in with the colour of what happened, a strategy card lights up
+  when it trades, and the account curve moves with the live value. Only real changes move: opening a
+  page, switching tabs or redrawing does not. Switch it off under Your profile; the system setting
+  for reduced motion is respected.
+- `wait --for KIND [KIND ...]`: your agent waits quietly (local files only, no venue call) until a
+  signal, trade, approval, problem or stop happens and gets one answer with a `cursor`; `--since CURSOR`
+  continues with no event missed or repeated. Read-only: it never approves, closes or changes anything.
 - `backtest --nearby`: a report-only robustness check for your settings. It nudges each numeric
   parameter one at a time by about -20%, -10%, +10% and +20% (an integer setting moves by at
   least one, and two steps that land on the same whole number merge, so each row shows the real
@@ -43,6 +136,47 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   Choosing a pause does not count as choosing your money limits. Not modelled in backtests.
 
 ### Changed
+- The deflated Sharpe now counts every try, not every strategy. The trial count used to be the
+  number of distinct strategies with a recorded backtest, so forty settings of one strategy
+  counted as one try and an edited `signal.py` under the same `version:` was not counted at all.
+  Each run now stores a `fingerprint` of its exact version (every `.py` file plus the settings
+  that decide what it does), and the count has two honest ends: the **strict** end counts every
+  distinct version on every distinct market, over all strategies (the same version run again
+  with other costs or more bars is not a new try, but running one idea on several markets and
+  keeping the best is, because that is a choice made on the results); the **lenient** end counts
+  only the distinct strategies. The `deflated` block reports both counts and the probability at
+  each (`deflated_sharpe` strict, `deflated_sharpe_lenient`), the `says` line names both, and the
+  backtest page shows the range. `--nearby` neighbours are never counted. Old runs with no
+  fingerprint fall back to strategy + version + params. **The pass rules, defaults and verdict
+  logic do not change**, and `deflated_sharpe_min` stays opt-in and off by default. But that
+  floor now reads the stricter count, so a user who has turned it on can see a run that used to
+  pass now fail, because the honest trial count is higher. Nothing running on paper or live
+  changes. `--trials N` still sets the count by hand and overrides both ends.
+- `backtest --holdout` now records that the held-back window was looked at, with its dates and
+  result, and says how many distinct versions of the strategy have now looked at an overlapping
+  window ("3 versions have looked at this held-back window, so it is no longer unseen"). A second look by the same
+  version is not a new look. Nothing is blocked; this is honesty, not a sealed exam.
+- The "how many tries" counter (`variants.py`, the per-strategy variant count and its
+  best-of-N warning) now uses the same fingerprint, so an edited `signal.py` counts as a new
+  version and a re-run with other costs does not. It also reports "version N of this strategy"
+  and how many versions have been tried in all.
+- "Stop all trading" now gives instant, honest feedback instead of a silent wait. Within a frame
+  of confirming, the dialog closes and a banner with a spinner says "Stopping trading..."; a second
+  click cannot send it twice, and the top Stop button steps aside while it runs. As each position
+  closes, the engine's own trade events feed a live line ("2 of 4 closed. Latest: ZEPH closed +$0.45") and
+  mark that row "Closing..." then leaving, so the long one-by-one close is visible as it happens.
+  When the engine confirms the result, a summary stays until dismissed: "Trading stopped. 4
+  positions closed, +$1.48", or, in the danger style, which position is still open and that the
+  app keeps trying to close it. The result is never claimed before the engine confirms it. If the
+  request fails, times out, the page is reloaded mid-stop, or the stop came from the command line or
+  another tab, the banner reads the real state from the server ("Stopping. 2 positions are still
+  open.") rather than a local guess. The same calm progress banner covers Resume. The close order,
+  locking and close logic are unchanged; only the feedback is new. The banner announces itself to
+  screen readers (aria-live), respects reduced motion, and does not shift the layout.
+- `promote --to live --approval auto` now needs `--confirm-auto`, as `trade --mode auto` already did. Before, it
+  started trading without asking. `--approval ask` works as before.
+- README: the title is now "OTA: Open Trading Agents", and it opens with what OTA is and what
+  makes it different. Package, plugin and command names are unchanged.
 - A strategy card now says which saved run its numbers come from and whether that run charged
   costs. One quiet line under the figures reads, for example, "Try 1 of 2 · best with costs ·
   costs 4.5 + 3 bps", or "Latest try · no costs charged" in amber, or "costs not recorded" for an

@@ -72,6 +72,7 @@ function hero(it){
   bits.push(`<span class="dtag">${esc(it.timeframe || "")} candles</span>`);
   if (it.source) bits.push(`<span class="dtag${it.data_pinned ? " warn" : ""}" ${it.data_pinned
     ? `title="The author pinned this price source in strategy.md with data:, so every market reads it."` : ""}>prices from ${esc(it.source)}${it.data_pinned ? " · pinned" : ""}</span>`);
+  if ((it.inputs || []).length) bits.push(inputsTag(it.inputs));
   // the generic schematic illustration and the stat tiles (Markets / Timeframe / Universe / Backtests
   // saved) are cut: the schematic was a drawing of the idea, not this strategy's data, and the tiles
   // repeated the timeframe and markets that already sit in the chips above and in "For agents".
@@ -82,6 +83,16 @@ function hero(it){
       ${it.description ? `<p class="llead">${esc(it.description)}</p>` : ""}
       ${it.built ? "" : `<p class="dnote">An idea with no signal.py yet - ask your agent to write it.</p>`}
     </div></section>`;
+}
+/* the inputs beside price it reads (inputs: in strategy.md): one tag, one short line each on hover */
+function inputsTag(list){
+  const froms = [...new Set(list.map(x => x.from || "none: this source lacks it"))];
+  const tip = [
+    ...list.map(x => `${x.word[0].toUpperCase()}${x.word.slice(1)}: ${x.unit}`),
+    `From: ${froms.join(", ")}`,
+    "If unknown: no new position",
+  ].join("\n");
+  return `<span class="dtag"><span class="jar" tabindex="0" data-tip="${esc(tip)}">reads ${esc(list.map(x => x.word).join(" · "))}</span></span>`;
 }
 function statTile(label, value){
   if (value == null || value === "") return "";
@@ -273,6 +284,7 @@ function activityLine(e){
   if (e.event === "rejected") return `An order${sym} was turned down by the limits${fe(e.reason)}`;
   if (e.event === "failed") return `An order${sym} did not go through${fe(e.error)}`;
   if (e.event === "skipped") return `Skipped a signal${sym}${fe(e.reason)}`;
+  if (e.event === "liquidation_before_stop") return `The venue's liquidation${sym}${isNum(e.liquidation) ? ` (${esc(String(e.liquidation))})` : ""} comes before the stop; nothing was closed`;
   if (e.event === "stop_moved") return `Moved the stop${sym}${isNum(e.stop_to) ? ` to ${esc(String(e.stop_to))}` : ""} (trailing stop)`;
   return `${esc(String(e.event || "").replace(/_/g, " "))}${sym}`;
 }
@@ -289,6 +301,40 @@ function activityCard(it){
     <div class="dbody ca-body"><ul class="ca-list">${rows}</ul></div></section>`;
 }
 
+/* ── signal to order: how long this strategy's live trades took, and what the delay cost.
+   Live only; paper has no order, so nothing shows there. Read from /api/strategy's lead_time. ── */
+function fmtSecs(x){ return x == null ? null : (x < 60 ? `${x.toFixed(1)}s` : `${(x / 60).toFixed(1)} min`); }
+function leadTimeCard(it){
+  const lt = it.lead_time || {}, g = lt.overall;
+  if (!g || !g.trades) return "";   // nothing live yet: show nothing, never a card of zeros
+  const head = `<div class="dhead"><h2>Signal to order</h2>
+    <span class="dnote">live trades, candle close to fill</span></div>`;
+  if (g.too_few) return `<section class="dcard">${head}
+    <div class="dempty">Only ${g.trades} live trade${g.trades === 1 ? "" : "s"} so far, too few to judge
+      <span class="dnote">(need at least ${lt.min_trades || 5})</span>.</div></section>`;
+  const tot = g.total, yc = g.your_computer, wy = g.waiting_for_you, ex = g.the_exchange, pm = g.price_move_pct;
+  const moveTile = pm && pm.median != null
+    ? `<div class="statile"><span class="sv ${pm.median > 0 ? "down" : pm.median < 0 ? "up" : ""}">${Math.abs(pm.median).toFixed(2)}%</span>
+        <span class="sl">price ${pm.median > 0 ? "against you" : pm.median < 0 ? "for you" : "moved"}</span></div>` : "";
+  const tiles = [
+    statTile("typically", fmtSecs(tot.median)),
+    statTile("your computer", fmtSecs(yc.median)),
+    wy && wy.n ? statTile("waiting for you", fmtSecs(wy.median)) : "",
+    statTile("the exchange", fmtSecs(ex.median)),
+    moveTile,
+  ].filter(Boolean).join("");
+  const slow = tot.slowest != null ? ` Slowest ${fmtSecs(tot.slowest)}.` : "";
+  const moveSay = pm && pm.median != null
+    ? ` Price: ${pm.against} against you, ${pm.for_you} for you.` : "";
+  const asked = wy && wy.n ? ` You were asked on ${wy.n}.` : "";
+  return `<section class="dcard">${head}
+    <div class="ltiles" title="Your computer: candle, decision, sending
+Waiting for you: your approval, counted apart
+The exchange: its answer to the order">${tiles}</div>
+    <p class="dnote" style="padding:0 16px 12px">Over ${g.trades} live trade${g.trades === 1 ? "" : "s"}.${asked}${slow}${moveSay}</p>
+  </section>`;
+}
+
 /* ── for agents: the full strategy.md prose, the params, and signal.py's path ── */
 function forAgents(it){
   const params = Object.keys(it.params || {}).length
@@ -298,6 +344,7 @@ function forAgents(it){
     ["Timeframe", esc(it.timeframe || DASH)],
     ["Markets", esc((it.markets || []).join(", ") || DASH)],
     ["Price source", esc(it.source || DASH) + (it.data_pinned ? " (pinned in strategy.md)" : "")],
+    ...((it.inputs || []).length ? [["Inputs", `<code>${esc(it.inputs.map(x => x.name).join(", "))}</code>`]] : []),
     ["Params", params],
     ["Risk", `<code>${esc(`risk_per_trade_pct ${risk.risk_per_trade_pct} · max_leverage ${risk.max_leverage} · allow_short ${risk.allow_short}`)}</code>`],
     ["Signal", `<code>${esc(it.signal_path || "")}</code>${it.built ? "" : " <span class=\"dnote\">(not written yet)</span>"}`],
@@ -334,6 +381,7 @@ export function strategyHTML(it){
     ${hero(it)}
     ${newsDetailCard((D.stages || []).find(s => s.strategy === it.name))}
     ${whereItRuns(it)}
+    ${leadTimeCard(it)}
     ${backtestCard(it)}
     ${caseAgainstCard(it)}
     ${howItTrades(it)}
