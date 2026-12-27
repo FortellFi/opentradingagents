@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from . import (backtest, costs, data, deployments, desk_stats, effective_bets as effbets, exits,
-               floor_odds, library, live_accounts, newsgate, paper, review, risk, signals, spec, state,
+               floor_odds, leadtime, library, live_accounts, newsgate, paper, review, risk, signals, spec, state,
                strategy_page, trader, variants)
 from .providers import hyperliquid
 from . import secrets
@@ -848,6 +848,15 @@ class Live:
         if extra:
             summ["journal"] = sorted((summ.get("journal") or []) + extra,
                                      key=lambda e: e.get("at") or 0, reverse=True)[:500]
+        # The three delay buckets and price move for each trade that carries timing marks, computed
+        # once here so the trade detail reads one tested shape. Rows without marks (old, or a paper
+        # trade that has no order) get nothing, never zeros. A bad row never breaks the snapshot.
+        for row in summ.get("journal") or []:
+            if row.get("timing"):
+                try:
+                    row["delay"] = leadtime.buckets(row)
+                except Exception:  # noqa: BLE001
+                    pass
         return summ
 
     def _refresh_bets(self) -> None:

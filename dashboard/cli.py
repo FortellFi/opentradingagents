@@ -7,9 +7,9 @@ import time
 from pathlib import Path
 from typing import List, Optional
 
-from . import (__version__, backtest, costs as costs_mod, dashboard, data, deployments, exits, floor_odds, liquidation,
-               library, markets, nearby, newsgate, paper, pauses, pooled, random_entry, review, risk, share, spec, state,
-               trader, universes, variants)
+from . import (__version__, backtest, costs as costs_mod, dashboard, data, deflated, deployments, exits,
+               fewtrades, fingerprint, floor_odds, leadtime, library, liquidation, markets, nearby, newsgate,
+               paper, pauses, pooled, random_entry, review, risk, share, spec, state, trader, universes, variants)
 
 
 def _print(obj) -> None:
@@ -176,39 +176,69 @@ def _costs(args, cfg: dict, s: spec.Strategy, symbol: Optional[str] = None) -> d
                             slippage_bps=args.slippage_bps)
 
 
-def _trial_inputs(args, s, pooled_symbols: Optional[List[str]] = None):
+def _trial_inputs(args, s, fp: Optional[str], this_symbols: List[str],
+                  pooled_symbols: Optional[List[str]] = None):
     """Inputs for the Deflated Sharpe Ratio: how many ideas were tried, and the spread of
     their Sharpes.
 
-    For a pooled run (``pooled_symbols`` given), every distinct list of markets already tried
-    for this strategy is one more try, so the default count adds them (this list included,
-    minus one). The Sharpe spread is read from pooled runs only, and a single-market run
-    reads it from single-market runs only: a pooled curve is smoother than one market's, and
-    mixing the two would distort both.
+    HOW MANY TRIES. The more distinct things you tried before keeping this one, the more
+    likely one cleared a Sharpe of 1.0 by luck, so the count corrects for that. Two honest
+    ends are reported, because 40 near-identical settings of one strategy are not 40
+    independent ideas:
 
-    Each idea is a strategy, so the default trial count is the number of distinct strategies
-    with a recorded backtest, counting the one about to run. ``--trials N`` overrides it. The
-    #83 per-strategy variant counts would be added here if that data were on record; it is
-    not on this branch, so strategies alone. The across-trials Sharpe variance is read from
-    the recorded runs (converted to per-bar, since the recorded Sharpe is annualised) when at
-    least two are on record, otherwise ``deflated.py`` uses its documented fallback.
+    * the STRICT end (``trials``) counts every distinct version on every distinct market, over
+      all strategies, this run included. A version is its ``fingerprint`` (the code of every
+      ``.py`` file plus the settings that decide what it does), falling back to
+      strategy + version + params for an old run with no fingerprint on record. This is the
+      SAME identity ``variants.py`` uses, so the two counters never disagree. The deflated
+      Sharpe (the gating number) uses this end.
+    * the LENIENT end (``trials_lenient``) counts only the distinct strategies, treating all
+      the settings of one strategy as a single idea.
+
+    THE MARKET. The same version run again with other costs or more bars is NOT a new try:
+    none of those are in the fingerprint and none change the market, so the strict key is
+    unchanged. The same version run on ANOTHER market IS a new try, because running one idea
+    on several markets and keeping the one that worked is a choice made on the results -- the
+    same multiple testing as any other try. A pooled run's market is its whole list of
+    symbols, a single run's market is its one symbol, and both use the identical key, so
+    single and pooled runs count markets the same way. (This generalises the older pooled-only
+    rule, which counted distinct lists of markets, to single-market runs too.)
+
+    The ``--nearby`` robustness check is NOT counted: its neighbour backtests are never
+    recorded as runs, so they never enter this history. One of them only counts if a user
+    later runs it as a setting of its own, which records it like any other backtest.
+
+    THE SPREAD. The Sharpe spread is read from pooled runs only for a pooled run, and from
+    single-market runs only for a single run: a pooled curve is smoother than one market's,
+    and mixing the two would distort both. It is converted to per-bar (the recorded Sharpe is
+    annualised) and used when at least two are on record, otherwise ``deflated.py`` uses its
+    documented fallback.
+
+    ``--trials N`` overrides both ends to ``N`` by hand, and the result says so.
     """
     runs = state.read_runs()
-    recorded = {r.get("strategy") for r in runs if (r.get("metrics") or {}).get("sharpe") is not None}
-    recorded.discard(None)
-    if args.trials is not None:
-        trials = max(1, args.trials)
-        trials_source = "--trials"
+    this_run = {"strategy": s.name, "fingerprint": fp, "symbols": this_symbols,
+                "timeframe": s.timeframe, "version": s.version,
+                "params": {**(s.params or {}), **_params(args.param)},
+                "pooled": pooled_symbols is not None}
+    overridden = args.trials is not None
+    if overridden:
+        trials = trials_lenient = max(1, args.trials)
+        trials_source = "--trials (set by hand)"
     else:
-        recorded.add(s.name)  # the run about to happen is itself a try
-        trials = len(recorded)
-        trials_source = "distinct strategies with a recorded backtest"
-        if pooled_symbols is not None:
-            lists = {tuple(sorted(r.get("symbols") or [])) for r in runs
-                     if r.get("strategy") == s.name and r.get("pooled")}
-            lists.add(tuple(sorted(pooled_symbols)))
-            trials += len(lists) - 1
-            trials_source += ", plus each other list of markets tried for this strategy"
+        # Resolve versions over the history AND this run together, so an old row recorded before
+        # fingerprints existed folds onto this run's fingerprint when they match (see
+        # variants.version_resolver); otherwise an unchanged re-run after the upgrade would count
+        # twice.
+        combined = runs + [this_run]
+        ident = variants.version_resolver(combined)
+        strict = {variants.variant_key(r, ident) for r in combined}
+        trials = len(strict)
+        strategies = {r.get("strategy") for r in combined}
+        strategies.discard(None)
+        trials_lenient = len(strategies)
+        trials_source = ("distinct versions on distinct markets (strict) and distinct "
+                         "strategies (lenient), this run included")
     sharpes = []
     for r in runs:
         if bool(r.get("pooled")) != (pooled_symbols is not None):
@@ -232,7 +262,63 @@ def _trial_inputs(args, s, pooled_symbols: Optional[List[str]] = None):
         mean = sum(sharpes) / len(sharpes)
         trial_variance = sum((x - mean) ** 2 for x in sharpes) / (len(sharpes) - 1)
         variance_source = f"{len(sharpes)} recorded {'pooled ' if pooled_symbols is not None else ''}backtest Sharpes"
-    return trials, trial_variance, trials_source, variance_source
+    return {
+        "trials": trials,
+        "trials_lenient": trials_lenient,
+        "trial_variance": trial_variance,
+        "trials_source": trials_source,
+        "variance_source": variance_source,
+        "overridden": overridden,
+    }
+
+
+def _attach_two_counts(d: dict, ti: dict) -> None:
+    """Fold the two trial counts into the ``deflated`` block a run already carries.
+
+    The block arrives with the deflated Sharpe computed from the STRICT count (the gating
+    number). This adds the LENIENT probability -- the same returns corrected for only the
+    distinct strategies -- and rewrites the plain ``says`` line to report both ends, so the
+    page and the chat read the same honest range. The strict end stays the gating one."""
+    d["trials_source"] = ti["trials_source"]
+    d["variance_source"] = ti["variance_source"]
+    strict_n, lenient_n = ti["trials"], ti["trials_lenient"]
+    d["trials_strict"] = strict_n
+    d["trials_lenient"] = lenient_n
+    strict_prob = d.get("deflated_sharpe")
+    if strict_prob is None or d.get("n_obs") is None:
+        return  # too few bars moved to measure anything; the single says stays as it is
+    bench = deflated.expected_max_sharpe(lenient_n, d["variance"])
+    lenient_prob = round(deflated.probabilistic_sharpe_ratio(
+        d["sharpe_per_bar"], bench, d["n_obs"], d["skew"], d["kurtosis"]), 4)
+    d["deflated_sharpe_lenient"] = lenient_prob
+    d["says"] = deflated.two_ended_sentence(strict_prob, lenient_prob, strict_n, lenient_n,
+                                            overridden=ti["overridden"])
+
+
+def _holdout_record(s, res, fp: Optional[str], args) -> dict:
+    """A compact record of a ``--holdout`` run, with the one honest count that matters: how
+    many distinct versions of this strategy have now looked at a held-back window overlapping
+    this one. A version that looked twice is one look, so versions are counted, not runs."""
+    h = res["holdout"]
+    frm, to = h.get("from_ts"), h.get("to_ts")
+    this_run = {"fingerprint": fp, "strategy": s.name, "version": s.version,
+                "params": res["params"]}
+    prior = state.read_runs(s.name)     # the history before this run is added
+    overlapping = [r for r in prior if (r.get("holdout") or {}).get("from_ts") is not None
+                   and r["holdout"].get("to_ts") is not None and frm is not None and to is not None
+                   and frm <= r["holdout"]["to_ts"] and r["holdout"]["from_ts"] <= to]
+    ident = variants.version_resolver(overlapping + [this_run])
+    seen = {ident(r) for r in overlapping} | {ident(this_run)}
+    n = len(seen)
+    if n <= 1:
+        says = "First look at this held-back window."
+    else:
+        says = f"{n} versions have looked at this held-back window, so it is no longer unseen."
+    return {
+        "pct": args.holdout, "from_ts": frm, "to_ts": to, "bars": h.get("bars"),
+        "return_pct": h.get("return_pct"), "sharpe": h.get("sharpe"), "trades": h.get("trades"),
+        "seen_by_versions": n, "says": says,
+    }
 
 
 def _pooled_requested(args) -> bool:
@@ -274,11 +360,12 @@ def _backtest_pooled(args, s: spec.Strategy, cfg: dict, source: str) -> None:
                          "e.g. csv:data/{symbol}.csv")
     charged = _costs(args, cfg, s)
     candles, skipped = data.load_many(source, wanted, s.timeframe, args.bars)
-    trials, trial_variance, trials_source, variance_source = _trial_inputs(args, s, list(candles))
+    fp = fingerprint.of(s, _params(args.param))
+    ti = _trial_inputs(args, s, fp, sorted(candles), pooled_symbols=list(candles))
     res = pooled.run_pooled(
         s, candles, params=_params(args.param), fee_bps=charged["fee_bps"],
         slippage_bps=charged["slippage_bps"], exits=_exits(args, s, cfg), funding_bps=args.funding_bps,
-        trials=trials, trial_variance=trial_variance, oos_gap_bars=args.oos_gap,
+        trials=ti["trials"], trial_variance=ti["trial_variance"], oos_gap_bars=args.oos_gap,
         wf_blocks=0 if args.no_walk_forward else args.wf_blocks, wf_min_gap_bars=args.wf_min_gap,
         max_open_positions=cfg["limits"].get("max_open_positions"),
         universe=ulist["name"] if ulist else None, skipped=skipped)
@@ -308,8 +395,18 @@ def _backtest_pooled(args, s: spec.Strategy, cfg: dict, source: str) -> None:
 
         def nearby_fn(res):
             return nearby.check(res["params"], res["all"], _run_nearby, cfg["rules"])
-    _finish_backtest(args, s, res, cfg, source, trials_source, variance_source,
-                     nearby_fn=nearby_fn, extra_says=pooled_says,
+    why_few_fn = None
+    if getattr(args, "why_few", False):
+        def why_few_fn(res):
+            block = fewtrades.analyze_pooled(
+                s, candles, res.get("trades") or [],
+                skipped_entries_total=res.get("skipped_entries") or 0,
+                params=_params(args.param),
+                slippage_bps=res["costs"].get("slippage_bps", 0.0))
+            block["available"] = True
+            return block
+    _finish_backtest(args, s, res, cfg, source, ti, fp,
+                     nearby_fn=nearby_fn, why_few_fn=why_few_fn, extra_says=pooled_says,
                      record_extra={"pooled": {
                          "sizing": "equal_capital", "universe": res["pooled"]["universe"],
                          "skipped": res["pooled"]["skipped"], "per_symbol": res["per_symbol"],
@@ -327,13 +424,15 @@ def cmd_backtest(args) -> None:
                          f"--symbols A,B,C. --universe and --all-markets are for single-market rules.")
     symbol = None if s.is_universe else args.symbol or s.markets[0]
     charged = _costs(args, cfg, s, symbol)
-    trials, trial_variance, trials_source, variance_source = _trial_inputs(args, s)
+    fp = fingerprint.of(s, _params(args.param))
+    symbols = _universe_symbols(args, s) if s.is_universe else None
+    this_symbols = sorted(symbols) if s.is_universe else [symbol]
+    ti = _trial_inputs(args, s, fp, this_symbols)
     if s.is_universe:
-        symbols = _universe_symbols(args, s)
         candles = {sym: data.load(source, sym, s.timeframe, args.bars) for sym in symbols}
         res = backtest.run_universe(s, candles, params=_params(args.param), fee_bps=charged["fee_bps"],
                                     slippage_bps=charged["slippage_bps"], funding_bps=args.funding_bps,
-                                    trials=trials, trial_variance=trial_variance)
+                                    trials=ti["trials"], trial_variance=ti["trial_variance"])
         # A dynamic universe names an index; nothing resolves one to its members yet, so a
         # run over a handful of symbols must not read as a run over the whole index.
         res["universe_resolved"] = s.universe.get("kind") != "dynamic"
@@ -342,7 +441,7 @@ def cmd_backtest(args) -> None:
         res = backtest.run(s, candles, params=_params(args.param), fee_bps=charged["fee_bps"],
                            slippage_bps=charged["slippage_bps"], exits=_exits(args, s, cfg),
                            funding_bps=args.funding_bps,
-                           trials=trials, trial_variance=trial_variance,
+                           trials=ti["trials"], trial_variance=ti["trial_variance"],
                            holdout_fraction=(args.holdout or 0.0) / 100.0,
                            oos_gap_bars=args.oos_gap,
                            wf_blocks=0 if args.no_walk_forward else args.wf_blocks,
@@ -394,16 +493,41 @@ def cmd_backtest(args) -> None:
 
         def nearby_fn(res):
             return nearby.check(res["params"], res["all"], _run_nearby, cfg["rules"])
-    _finish_backtest(args, s, res, cfg, source, trials_source, variance_source,
-                     random_entry_fn=random_entry_fn, nearby_fn=nearby_fn)
+    why_few_fn = None
+    if getattr(args, "why_few", False):
+        if s.is_universe:
+            def why_few_fn(res):
+                return {"available": False,
+                        "says": "The why-few-trades funnel is for a single-market rule. This "
+                                "strategy ranks markets against each other, so there is no per-bar "
+                                "entry signal to count. Backtest one of its markets on its own with "
+                                "--symbol to use it."}
+        else:
+            # Count only the main part under --holdout: never the held-back tail. res["trades"]
+            # already belongs to that main part, so the candle slice must match it.
+            wf_candles = candles
+            if args.holdout:
+                n = len(candles)
+                wf_candles = candles[: n - int(n * (args.holdout / 100.0))]
+
+            def why_few_fn(res):
+                block = fewtrades.analyze(
+                    s, wf_candles, res.get("trades") or [], res.get("skipped_entries") or 0,
+                    params=_params(args.param),
+                    slippage_bps=res["costs"].get("slippage_bps", 0.0))
+                block["available"] = True
+                return block
+    _finish_backtest(args, s, res, cfg, source, ti, fp,
+                     random_entry_fn=random_entry_fn, nearby_fn=nearby_fn, why_few_fn=why_few_fn)
 
 
-def _finish_backtest(args, s, res, cfg, source, trials_source, variance_source,
-                     random_entry_fn=None, nearby_fn=None, extra_says=(), record_extra=None) -> None:
+def _finish_backtest(args, s, res, cfg, source, ti, fp,
+                     random_entry_fn=None, nearby_fn=None, why_few_fn=None,
+                     extra_says=(), record_extra=None) -> None:
     """Verdict, sentences, the run record and the printout: the same for every kind of run."""
+    res["fingerprint"] = fp
     if res.get("deflated"):
-        res["deflated"]["trials_source"] = trials_source
-        res["deflated"]["variance_source"] = variance_source
+        _attach_two_counts(res["deflated"], ti)
     res["data_source"] = source
     cfg_rules = cfg["rules"]
     res.update(backtest.verdict(res["all"], cfg_rules))
@@ -414,6 +538,10 @@ def _finish_backtest(args, s, res, cfg, source, trials_source, variance_source,
     # (a neighbour is never chosen, only measured for robustness).
     if nearby_fn is not None:
         res["nearby"] = nearby_fn(res)
+    # Report-only: the why-few funnel never touches the verdict, the pass rules or the tries
+    # counted, and runs no recorded extra backtest.
+    if why_few_fn is not None:
+        res["why_few"] = why_few_fn(res)
     res["says"].append(res["costs"]["says"])
     if res["costs"]["assumed"]:
         res.setdefault("warnings", []).append(res["costs"]["says"])
@@ -425,12 +553,35 @@ def _finish_backtest(args, s, res, cfg, source, trials_source, variance_source,
         res["says"].append(res["deflated"]["says"])
     res["rules"] = dict(cfg_rules)
     res["rules_chosen_by_you"] = not state.rules_are_default()
+    # Held-back data honesty: record that --holdout was used, with its window and result, and
+    # say how many distinct versions of this strategy have now looked at an overlapping
+    # held-back window. A second look by the same version is not a new look, so versions are
+    # counted, not runs. No blocking and no sealed exam -- only an honest count.
+    holdout_rec = _holdout_record(s, res, fp, args) if res.get("holdout") else None
+    if holdout_rec:
+        res["holdout"]["seen_by_versions"] = holdout_rec["seen_by_versions"]
+        res["holdout"]["seen_says"] = holdout_rec["says"]
+        res["says"].append(holdout_rec["says"])
+    # A compact copy of the two-count deflated figures, so the page reads the same numbers the
+    # chat printed without recomputing them.
+    deflated_rec = None
+    if res.get("deflated"):
+        dd = res["deflated"]
+        deflated_rec = {k: dd.get(k) for k in (
+            "deflated_sharpe", "deflated_sharpe_lenient", "trials", "trials_strict",
+            "trials_lenient", "trials_source", "variance_source", "says")}
     if not args.no_record:
         run = state.record_run(
             s.name,
             symbols=res.get("symbols") or [res.get("symbol")],
             timeframe=s.timeframe, params=res["params"], bars=res["bars"], costs=res["costs"],
             metrics=res["all"], out_of_sample=res["out_of_sample"],
+            # the exact version of the strategy this run tested (see fingerprint.py); the trial
+            # count and the variant count both read it, so old runs and new ones stay comparable
+            fingerprint=fp,
+            # the two-count luck figures, and the held-back window if --holdout was used
+            deflated=deflated_rec,
+            **({"holdout": holdout_rec} if holdout_rec else {}),
             # report-only edge checks, kept with the run so the page reads them back
             break_even=res.get("break_even"), buy_and_hold=res.get("buy_and_hold"),
             bad_luck=res.get("bad_luck"),
@@ -450,6 +601,8 @@ def _finish_backtest(args, s, res, cfg, source, trials_source, variance_source,
             changed_from_previous=list(args.changed or []),
             # only when --nearby ran, so a run saved without it is byte-for-byte as before
             **({"nearby": res["nearby"]} if res.get("nearby") else {}),
+            # likewise for --why-few
+            **({"why_few": res["why_few"]} if res.get("why_few") else {}),
             **(record_extra or {}),
         )
         res["run"] = run["n"]
@@ -476,11 +629,23 @@ def _finish_backtest(args, s, res, cfg, source, trials_source, variance_source,
     # run was recorded without it. The full result still rides under res["nearby"] for the page.
     if res.get("nearby", {}).get("says"):
         res["says"].append(res["nearby"]["says"])
+    # The why-few funnel's sentence is for THIS printout only, not the saved run's says (same
+    # reasoning as the nearby sentence above). When the funnel was NOT asked for but the run
+    # missed the trade-count rule on a single market, name the flag in one sentence instead of
+    # building the funnel by default: measured, it makes the backtest clearly slower, so it
+    # is opt-in. A rank-strategy run has no such funnel, so it is never pointed at the flag.
+    if res.get("why_few", {}).get("says"):
+        res["says"].append(res["why_few"]["says"])
+    elif (not res.get("why_few") and "trades_min" in (res.get("missed") or [])
+          and not s.is_universe):
+        res["says"].append(f"To see where the candles went instead of guessing at a filter, run "
+                            f"this backtest again with --why-few.")
     # How many distinct variants (params + code version + market/timeframe) have been tried,
     # and -- on a pass that was the best of many -- a plain caution that it is weaker evidence.
     # Computed even with --no-record, from the history plus this run, so the warning still
     # shows when nothing was saved.
     this_run = run if not args.no_record else {
+        "fingerprint": fp,
         "params": res["params"], "version": res["version"], "timeframe": res["timeframe"],
         "symbols": res.get("symbols") or ([res["symbol"]] if res.get("symbol") else []),
         "verdict": res["verdict"],
@@ -503,6 +668,8 @@ def cmd_promote(args) -> None:
     else:
         if not args.venue:
             raise SystemExit("--venue is needed for real money: which exchange or broker it trades on")
+        if args.approval == "auto" and not args.confirm_auto:
+            _refuse_unconfirmed_auto(args.venue)   # --anyway skips the paper check, never this
         paper.check_ready(args.name, args.symbol, state.load_config(), args.anyway)
         res = deployments.go_live(args.name, args.symbol, args.venue, args.account, args.approval,
                                   tags=state.agent_tags())
@@ -806,6 +973,19 @@ def cmd_market(args) -> None:
     _print(markets.resolve(args.symbol, ad, args.connection).as_dict())
 
 
+def cmd_wait(args) -> None:
+    """Block quietly until something the user cares about happens, then answer once. Read-only:
+    it reads local files only (see dashboard/waiting.py)."""
+    from . import waiting
+    try:
+        out = waiting.wait(waiting.home_dir(), args.kinds, strategy=args.strategy, symbol=args.symbol,
+                           connection=args.connection, timeout_min=args.timeout, since=args.since)
+    except ValueError as e:   # a bad cursor, kind or timeout is wrong usage
+        _print({"error": str(e)})
+        sys.exit(2)
+    _print(out)
+
+
 def cmd_trading(args) -> None:
     """Read-only trading status. Connecting exchanges and entering keys happens ONLY in the dashboard."""
     cfg = state.load_config()
@@ -845,6 +1025,26 @@ def cmd_liquidation(args) -> None:
     _print({**res, "inputs_from": used, "slippage_pct": slip})
 
 
+def cmd_order_delay(args) -> None:
+    """Read-only: how long each live trade took from the signal to the order, split into your
+    computer, waiting for you and the exchange, with how far price moved to the fill. It reads
+    the trade journal only; it places nothing, changes no limit and touches no venue."""
+    rows = trader._journal_rows()[0]
+    out = leadtime.summary(rows, strategy=args.strategy, symbol=args.symbol)
+    if out["overall"]["trades"] == 0:
+        has_any = any(r.get("event") in ("opened", "closed") for r in rows)
+        if args.strategy or args.symbol:
+            out["next"] = ("No live trades with timing match that filter yet. Drop the filter to see "
+                           "every market, or trade this one live (auto or ask) and it fills in.")
+        elif has_any:
+            out["next"] = ("Trades on record predate this measurement. New live entries and signal "
+                           "exits (auto or ask) will be timed from now on.")
+        else:
+            out["next"] = ("No live trades yet. Connect a venue and switch a strategy to ask or auto "
+                           "in the dashboard, and each live trade will be timed.")
+    _print(out)
+
+
 def cmd_risk(args) -> None:
     """How likely each account is to reach its loss floor, given the room left and how the
     deployed strategies actually trade. Report-only: it changes no limit and names no single
@@ -853,6 +1053,17 @@ def cmd_risk(args) -> None:
     cfg = state.load_config()
     t = trader.Trader(cfg)
     _print(floor_odds.reports(cfg, t, n_trades=args.trades, paths=args.paths))
+
+
+def _refuse_unconfirmed_auto(connection: Optional[str]) -> None:
+    """Auto without --confirm-auto stops here, whichever command asked for it."""
+    conns = trader.Trader(state.load_config()).connections()
+    c = conns.get(connection) if connection else (next(iter(conns.values())) if len(conns) == 1 else {})
+    where = f"{(c or {}).get('exchange')} ({'TESTNET / demo money' if (c or {}).get('testnet') else 'REAL MONEY'})" \
+        if c else "the chosen connection"
+    _print({"error": f"Auto places orders on {where} without asking. Confirm with the user in the chat, "
+                     f"then re-run with --confirm-auto."})
+    sys.exit(2)
 
 
 def cmd_trade(args) -> None:
@@ -868,13 +1079,7 @@ def cmd_trade(args) -> None:
         _print({"error": "give --mode off|ask|auto, or --remove --connection <name>"})
         sys.exit(2)
     if args.mode == "auto" and not args.confirm_auto:
-        conns = trader.Trader(state.load_config()).connections()
-        c = conns.get(args.connection) if args.connection else (next(iter(conns.values())) if len(conns) == 1 else {})
-        where = f"{(c or {}).get('exchange')} ({'TESTNET / demo money' if (c or {}).get('testnet') else 'REAL MONEY'})" \
-            if c else "the chosen connection"
-        _print({"error": f"Auto places orders on {where} without asking. Confirm with the user in the chat, "
-                         f"then re-run with --confirm-auto."})
-        sys.exit(2)
+        _refuse_unconfirmed_auto(args.connection)
     _print(dashboard.set_trade_settings(args.name, args.symbol, args.connection, args.mode, **state.agent_tags()))
 
 
@@ -1018,8 +1223,9 @@ def build_parser() -> argparse.ArgumentParser:
                     help="what changed since the last try, in plain words (repeatable)")
     sp.add_argument("--no-record", action="store_true", help="do not add this run to the history")
     sp.add_argument("--trials", type=int, metavar="N",
-                    help="how many ideas were tried, for the deflated Sharpe (default: the "
-                         "distinct strategies with a recorded backtest)")
+                    help="set how many ideas were tried by hand, for the deflated Sharpe, "
+                         "overriding both counts (default: the distinct versions on distinct "
+                         "markets as the strict end, the distinct strategies as the lenient end)")
     sp.add_argument("--holdout", type=float, metavar="PCT",
                     help="carve the last PCT%% of bars off as an untouched final slice, "
                          "reported separately; the usual split runs on the rest")
@@ -1036,6 +1242,12 @@ def build_parser() -> argparse.ArgumentParser:
                          "one at a time and report how many neighbours still make money at half the "
                          "steadiness or better. Report-only robustness check, not an optimiser; it "
                          "never names a best setting and never changes the verdict")
+    sp.add_argument("--why-few", action="store_true",
+                    help="also show a report-only funnel of where the candles went: how many were "
+                         "warm-up or the final bar, spent in a trade, flat and held, and of the entry "
+                         "signals that came, how many became a trade or were refused and why. It never "
+                         "changes the verdict and records no extra run; off by default because it makes "
+                         "the backtest slower")
     sp.add_argument("--trail", metavar="ACTIVATION_R:DISTANCE_R",
                     help="trail the stop DISTANCE_R stop-distances behind the best close once the trade is "
                          "ACTIVATION_R in profit, e.g. 1.0:0.5; 'off' switches the strategy's own trail off")
@@ -1088,6 +1300,7 @@ def build_parser() -> argparse.ArgumentParser:
                     help="ask before every order, or let it trade on its own")
     sp.add_argument("--anyway", action="store_true",
                     help="go live even though the forward test is not ready yet")
+    sp.add_argument("--confirm-auto", action="store_true", help="required for --approval auto, after the user confirmed")
 
     sp = add("news-check", cmd_news_check, "the optional news check before paper or live: what to look for, "
                                            "or record what you found")
@@ -1120,6 +1333,18 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--symbol")
 
     sp = add("deployments", cmd_deployments, "what is running: paper, live, or both")
+
+    sp = add("wait", cmd_wait, "wait quietly for a signal, a trade, an approval or a problem, then answer once")
+    sp.add_argument("--for", dest="kinds", nargs="+", required=True, metavar="KIND",
+                    choices=["signal", "opened", "closed", "approval", "problem", "stopped", "any"],
+                    help="what to wait for: signal opened closed approval problem stopped any")
+    sp.add_argument("--strategy")
+    sp.add_argument("--symbol")
+    sp.add_argument("--connection")
+    sp.add_argument("--timeout", type=float, default=30.0, metavar="MINUTES",
+                    help="minutes to wait, default 30, at most 1440; 0 looks once and returns")
+    sp.add_argument("--since", metavar="CURSOR",
+                    help="the cursor from the last answer: continue exactly after it (default: from now)")
 
     sp = add("agent", cmd_agent, "show, save or clear the agent name this desk credits actions to")
     sp.add_argument("--set", metavar="NAME",
@@ -1183,6 +1408,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--buffer", type=float, help="percent of the stop distance the liquidation must sit past the "
                                                  "stop (default: execution.liquidation_buffer_pct)")
     sp.add_argument("--slippage", type=float, help="percent a fill may move past --entry (default: execution.max_slippage_pct)")
+    sp = add("order-delay", cmd_order_delay, "read-only: how long live trades took from signal to order, "
+                                             "and what the delay cost")
+    sp.add_argument("strategy", nargs="?", help="only this strategy (default: all)")
+    sp.add_argument("--symbol", help="only this market, e.g. BTCUSDT")
     sp = add("risk", cmd_risk, "odds of reaching each account's loss floor, at the current risk and smaller (report-only)")
     sp.add_argument("--trades", type=int, default=floor_odds.N_TRADES,
                     help=f"how many trades ahead to simulate (default {floor_odds.N_TRADES})")
