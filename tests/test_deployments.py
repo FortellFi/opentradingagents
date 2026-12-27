@@ -208,3 +208,45 @@ def test_the_step_follows_what_is_running_not_a_stored_field(built, connected):
 
 def _stage(name):
     return next(r for r in deployments.stages() if r["strategy"] == name)["stage"]
+
+
+# ----------------------------------------------------------------- promote --approval auto
+
+def _promote(argv, capsys):
+    import json
+    from dashboard import cli
+    try:
+        cli.main(argv)
+        code = 0
+    except SystemExit as e:
+        code = e.code
+    out = capsys.readouterr().out
+    return code, (json.loads(out) if out.strip() else {})
+
+
+@pytest.mark.parametrize("anyway", [[], ["--anyway"]])
+def test_promote_auto_needs_confirm_auto_like_trade_does(built, capsys, monkeypatch, anyway):
+    """--anyway skips the forward-test check. It never skips the yes in the chat for auto."""
+    from dashboard import paper
+    state.write_json(trader.CONNECTIONS, {"live": {"kind": "fake", "exchange": "binanceusdm", "testnet": False}})
+    monkeypatch.setattr(paper, "check_ready", lambda *a, **k: {})   # no candles needed here
+    deployments.send_to_paper(built.name, "BTCUSDT")
+    code, out = _promote(["promote", built.name, "--symbol", "BTCUSDT", "--to", "live", "--venue", "live",
+                          "--approval", "auto", *anyway], capsys)
+    assert code == 2
+    assert "REAL MONEY" in out["error"] and "--confirm-auto" in out["error"]
+    assert [d for d in deployments.load() if d["mode"] == "live"] == []
+
+    code, out = _promote(["promote", built.name, "--symbol", "BTCUSDT", "--to", "live", "--venue", "live",
+                          "--approval", "auto", "--confirm-auto", *anyway], capsys)
+    assert code == 0 and out["promoted"]["approval"] == "auto"
+
+
+def test_promote_ask_needs_no_confirm_auto(built, capsys, monkeypatch):
+    from dashboard import paper
+    state.write_json(trader.CONNECTIONS, {"live": {"kind": "fake", "exchange": "binanceusdm", "testnet": False}})
+    monkeypatch.setattr(paper, "check_ready", lambda *a, **k: {})
+    deployments.send_to_paper(built.name, "BTCUSDT")
+    code, out = _promote(["promote", built.name, "--symbol", "BTCUSDT", "--to", "live", "--venue", "live",
+                          "--anyway"], capsys)
+    assert code == 0 and out["promoted"]["approval"] == "ask"
