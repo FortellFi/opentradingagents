@@ -1,5 +1,5 @@
 /** The Desk: four steps, and the strip is the only way between them. */
-import {$, DASH, copyWithFeedback, esc, fmtPct, isNum, pct1, setHTML} from "./util.js";
+import {$, DASH, copyWithFeedback, esc, fmtPct, isNum, pct1, setHTML, trim} from "./util.js";
 import {goToNewsHold, newsAlerts, newsWaitingCount} from "./newscheck.js";
 import {getJSON, post, writeHash} from "./app.js";
 import {feedHTML} from "./feed.js";
@@ -8,7 +8,8 @@ import {loadState} from "./live.js";
 import {S, ago, fmtClock, fmtDT, fmtP, fmtUsd, fmtUsdS, render} from "./state.js";
 import {EXP_TAG, accountLabel, askConfirm, conns, exName, markHTML, pendingApprovals, positions, priceFeed, stakesTag, trading, venueOf} from "./trading.js";
 import {DET, closeDetail, detailHTML, detailLoad, openDetail} from "./detail.js";
-import {DV, applySearch, paintActivity, paintClaude, renderDeskV3, repaintPositions} from "./desk-v3.js";
+import {DV, applySearch, paintActivity, paintClaude, paintPositions, renderDeskV3, repaintPositions} from "./desk-v3.js";
+import {openPractice} from "./practice.js";
 import {recentAlerts, unreadCount} from "./alerts.js";
 
 /* ── the Desk ───────────────────────────────────────────────────────────────
@@ -258,6 +259,12 @@ export function claudeLine(e){
     const parts = Object.entries(e.changed || {}).map(([k, v]) => limitPhrase(k, v));
     return caIcon("accent") + (parts.length ? `${caKw("Limits", "accent")}: ` + parts.join("; ") : `Set the ${caKw("hard limits", "accent")}`);
   }
+  if (e.event === "lesson_added" || e.event === "lesson_edited" || e.event === "lesson_removed"){
+    const verb = e.event === "lesson_added" ? "Added a lesson" : e.event === "lesson_edited" ? "Sharpened a lesson" : "Removed a lesson";
+    const tone = e.event === "lesson_removed" ? "mut" : "accent";
+    const q = e.text ? `: “${esc(trim(String(e.text), 80))}”` : "";
+    return caIcon(tone) + caKw(verb, tone) + q;
+  }
   if (e.event === "deployment"){
     const k = e.event_kind || e.kind;
     if (k === "paper") return caIcon("accent") + `Put${sym} ${caKw("on paper", "accent")}` + strat;
@@ -490,8 +497,17 @@ export function paintDesk(force){
   // page renders in the same clean v3 frame (it carries its own Desk back link).
   if (!DET.kind && deskKnown()){
     if (force) el._h = null;
-    setHTML(el, banner + renderDeskV3());
+    // keep the stage search box usable across the ~2s poll repaint: if it had focus, remember the caret
+    // and restore both after the re-render (a repaint only happens when the HTML actually changed)
+    const act = document.activeElement;
+    const hadSearch = act && act.matches && act.matches("#deskv3 [data-search]");
+    const caret = hadSearch ? [act.selectionStart, act.selectionEnd] : null;
+    const changed = setHTML(el, banner + renderDeskV3());
     applySearch();            // re-apply the stage search filter after a re-render
+    if (changed && hadSearch){
+      const box = el.querySelector("[data-search]");
+      if (box){ box.focus(); if (caret && caret[0] != null){ try { box.setSelectionRange(caret[0], caret[1]); } catch (err) { /* no selection API */ } } }
+    }
     focusRow(el);
     return;
   }
@@ -543,6 +559,7 @@ function setTsel(name, val){
     try { localStorage.setItem("desk.sort", JSON.stringify(DV.sort)); } catch (err) { /* no store */ }
     paintDesk(true);
   } else if (group === "ap"){ DV.ap[key] = val; paintActivity(); }
+  else if (group === "pos"){ DV.pos[key] = val; paintPositions(); }
   else if (group === "det" && key === "try"){ goDetail("bt", DET.strategy, val); }
 }
 document.addEventListener("click", e => {
@@ -669,6 +686,10 @@ document.addEventListener("input", e => {
     const box = document.querySelector("[data-apsearch]");
     if (box){ box.focus(); const n = box.value.length; try { box.setSelectionRange(n, n); } catch (err) { /* type=search */ } }
   }
+  if (e.target.closest("[data-possearch]")){
+    DV.pos.q = e.target.value; paintPositions();   // paintPositions restores focus + caret
+    return;
+  }
   if (e.target.closest("[data-cpsearch]")){
     DV.cp.q = e.target.value; paintClaude();
     const box = document.querySelector("[data-cpsearch]");
@@ -727,7 +748,7 @@ document.addEventListener("click", async e => {
   // a strategy name is an anchor to #strategy/<name>: let the browser navigate (which pushes
   // a history entry, so Back returns here) rather than opening the row's own screen under it
   if (e.target.closest("a[href^='#strategy']")) return;
-  const t = e.target.closest("[data-step],[data-topaper],[data-golive],[data-venue],[data-mx],[data-mxadd],[data-deskmsg]"
+  const t = e.target.closest("[data-step],[data-topaper],[data-golive],[data-practice],[data-venue],[data-mx],[data-mxadd],[data-deskmsg]"
     + ",[data-detopen],[data-detback],[data-detbt],[data-detfilter],[data-detallt]"
     + ",[data-gv],[data-gvmenu],[data-heromode],[data-eqrange],[data-actfilter],[data-possort],[data-rowtoggle],[data-actshowall],[data-stage],[data-apfilter],[data-apwhen],[data-cpfilter],[data-cpwhen],[data-cpback],[data-agentmodal],[data-agenttab],[data-agentclose],[data-copy]");
   if (!t) return;
@@ -766,6 +787,11 @@ document.addEventListener("click", async e => {
   if (t.dataset.detbt !== undefined){
     const [strategy, n] = t.dataset.detbt.split("|");
     return goDetail("bt", strategy, n);
+  }
+  if (t.dataset.practice !== undefined){
+    const [strategy, symbol] = t.dataset.practice.split("|");
+    openPractice(strategy, symbol);   // opens a dialog; sends nothing
+    return;
   }
   if (t.dataset.detopen !== undefined && !e.target.closest("button:not(.rowopen),select,input,a,.tsel")){
     const [kind, strategy, symbol] = t.dataset.detopen.split("|");

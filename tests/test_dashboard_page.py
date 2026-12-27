@@ -476,16 +476,34 @@ def test_activity_badge_is_approvals_only_and_bell_is_the_unread_counter():
     assert "albadge" in al and "unreadCount" in al                            # the bell is the unread counter
 
 
-def test_the_topbar_ticker_is_gone():
-    """Review step 4 (Chrome): the scrolling topbar ticker was truncated, unlabelled, duplicated the
-    data on every page and was already hidden on mobile, so it is cut. No marquee element, no ticker
-    CSS, and no marquee code in feed.js."""
+def test_the_topbar_live_strip_is_dynamic_and_labelled():
+    """Item 6: the topbar strip is back, but rebuilt. It is a labelled, dynamic line that says what is
+    happening now (approvals, open positions with P&L, near-stop, recent fills, running backtests,
+    recent signals, the next candle), ordered by urgency, with faded edges, motion that pauses on
+    hover/focus and respects prefers-reduced-motion, numbers refreshed in place, a phone pass that
+    rotates one item, and it never takes width from the Stop-all button. The old truncated, unlabelled
+    marquee is not what came back: none of its names return."""
     html = PAGE.read_text()
-    assert 'id="marquee"' not in html and "topmarq" not in html
+    assert 'id="strip"' in html and "topstrip" in html          # the strip element is present
+    assert 'id="marquee"' not in html and "topmarq" not in html  # not the old marquee
     css = "".join(re.findall(r"<style[^>]*>(.*?)</style>", html, re.S))
     assert ".tm-half" not in css and ".tm-track" not in css
+    assert ".topstrip" in css and ".ts-track" in css and ".ts-item" in css
+    assert "mask-image:linear-gradient" in css                  # soft faded edges, no hard clip
+    assert "animation-play-state:paused" in css                 # pauses on hover / focus
+    assert "prefers-reduced-motion:reduce" in css               # static when motion is reduced
+    assert ".topbar .right{margin-left:auto" in css and "flex:none}" in css  # right group keeps its width
+    assert "flex:1 1 auto;min-width:0" in css                   # the strip shrinks first, never the button
     feed = (STATIC / "feed.js").read_text()
     assert "paintMarquee" not in feed and "mqPositions" not in feed and "mqRunning" not in feed
+    # the rebuilt strip, its urgency sort, in-place number refresh, new-item highlight and phone rotation
+    assert "function paintStrip" in feed and "function stripItems" in feed
+    assert "unrealized_pnl" in feed and "to stop" in feed and "Next candle" in feed  # real, live data
+    assert "out.sort((a, b) => b.u - a.u" in feed               # ordered by urgency
+    assert "stripUpdateNums" in feed and "ts-new" in feed       # numbers in place, new items highlighted
+    assert "narrow" in feed and "prefers-reduced-motion" in feed  # phone rotation + reduced motion
+    # the strip paints on the per-second tick, so its countdown and P&L stay live
+    assert "paintStrip();" in feed
 
 
 def test_the_chart_crosshair_is_wired():
@@ -949,12 +967,13 @@ def test_claude_type_maps_each_event_kind(tmp_path):
     fn = re.search(r"function claudeType\(e\)\{.*?\n\}", dv, re.S).group(0)
     cases = [{"event": "built"}, {"event": "backtest"}, {"event": "deployment", "event_kind": "paper"},
              {"event": "deployment", "event_kind": "live"}, {"event": "deployment", "event_kind": "stopped"},
-             {"event": "trade_settings"}, {"event": "limits_set"}, {"event": "kill_switch"}]
+             {"event": "news_check"}, {"event": "trade_settings"}, {"event": "limits_set"}, {"event": "kill_switch"}]
     harness = fn + "\nconsole.log(JSON.stringify(%s.map(claudeType)));" % json.dumps(cases)
     f = tmp_path / "ct.js"; f.write_text(harness)
     r = subprocess.run(["node", str(f)], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
-    assert json.loads(r.stdout) == ["build", "backtest", "paper", "live", "live", "trade settings", "limits", "kill"]
+    # stopping a strategy is its own type now (an Agents-page chip), distinct from going live
+    assert json.loads(r.stdout) == ["build", "backtest", "paper", "live", "stopped", "news", "trade settings", "limits", "kill"]
 
 
 def test_claude_action_detail_page():
