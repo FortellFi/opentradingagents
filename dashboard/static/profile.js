@@ -4,6 +4,7 @@ import {getJSON, post} from "./app.js";
 import {RULE_ROWS} from "./desk.js";
 import {connect} from "./live.js";
 import {S, fmtUsd, now} from "./state.js";
+import {motionSetting, setMotion} from "./motion.js";
 import {askConfirm, conns} from "./trading.js";
 
 /* ── your profile ───────────────────────────────────────────────────────────
@@ -127,6 +128,10 @@ export function paintProfile(force){
         <button class="opt" data-themetoggle style="max-width:260px">
           <b>${themeIsLight() ? "Switch to dark" : "Switch to light"}</b>
           <small>Theme is currently ${themeIsLight() ? "light" : "dark"}</small></button>
+        <p class="help" style="margin-top:12px">Numbers, new rows and charts move when something changes. Also off when your system asks for reduced motion.</p>
+        <button class="opt" data-motiontoggle style="max-width:260px">
+          <b>${motionSetting() === "off" ? "Turn motion on" : "Turn motion off"}</b>
+          <small>Motion is currently ${motionSetting() === "off" ? "off" : "on"}</small></button>
         ${(typeof S !== "undefined" && S.data && S.data.version) ? `<p class="help prof-ver">Open Trading Agents v${esc(S.data.version)} · runs on this computer</p>` : ""}
       </div></div>
       <p class="dnote">Nothing here is sent anywhere. It lives on this computer, next to your
@@ -196,3 +201,12 @@ document.addEventListener("change", e => {
     if (prof && !prof.hidden) paintProfile(true);   // refresh the control's label
   });
 })();
+
+/* The Motion switch: live animation on or off, remembered on this computer (default on), and read
+   as body[data-motion] so automated screenshots can turn it off too. */
+document.addEventListener("click", e => {
+  if (!e.target.closest("[data-motiontoggle]")) return;
+  setMotion(motionSetting() === "off");               // off -> on, on -> off
+  const prof = document.getElementById("profile");
+  if (prof && !prof.hidden) paintProfile(true);        // refresh the control's label
+});
