@@ -11,6 +11,9 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 ## [Unreleased]
 
 ### Added
+- `inputs: [funding, open_interest]` in strategy.md: a strategy can read the settled funding rate and
+  open interest beside price, as known at each candle's close, the same in backtest, paper and live.
+  When one is unknown no new position is opened. `list --inputs` shows which sources have them.
 - Practice run: before going live, see the exact order your real account would place next, what
   is lost if its stop is hit, and every check a live entry makes, with nothing sent. A button on
   the paper page and `opentradingagents practice NAME --symbol SYM`; read-only, it changes nothing.
