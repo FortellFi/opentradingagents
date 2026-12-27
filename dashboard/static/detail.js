@@ -12,6 +12,13 @@ import {D, PRACTICE_USD, RULE_ROWS, costed, stratHref} from "./desk.js";
 import {S, ago, fmtDay, fmtDT, fmtP, fmtUsd, fmtUsdS} from "./state.js";
 import {liveDetail, runningBannerFor, themedSelect} from "./desk-v3.js";
 import {nearbyCard} from "./nearby.js";
+import {whyFewCard} from "./fewtrades.js";
+
+/** Whether Go live may be offered: the paper track is ready AND it is not already live. The one
+ *  rule the page's Go live button and the practice dialog's Go live button both use, so the two
+ *  cannot drift (the page would never enable Go live while the practice dialog offered a bright
+ *  one). */
+export function canGoLive(ready, isLive){ return !!ready && !isLive; }
 
 /* What is open, and what the server said about it. Kept beside D rather than in it so a
    Desk reload does not drop the page the user is reading. */
@@ -397,33 +404,47 @@ function badLuckCard(bl){
 
 function edgeReal(r){
   const be = breakEvenCard(r.break_even), bh = baselineCard(r.buy_and_hold, r.metrics || {}),
-        bl = badLuckCard(r.bad_luck), nb = nearbyCard(r.nearby);
-  if (!be && !bh && !bl && !nb) return "";
+        bl = badLuckCard(r.bad_luck), nb = nearbyCard(r.nearby), wf = whyFewCard(r.why_few);
+  if (!be && !bh && !bl && !nb && !wf) return "";
   return `<div class="dcard" style="background:none;border:none;padding:0;box-shadow:none">
       <div class="dhead" style="padding-left:2px"><h2>Is the edge real?</h2>
         <span class="dnote">report only - none of this changes the verdict</span></div></div>
-    ${bh}${be}${bl}${nb}`;
+    ${bh}${be}${bl}${nb}${wf}`;
 }
 
-/** Multiple testing made visible: how many distinct variants (params, code version, market)
- *  this market was the best of, and - on a pass after many tries - a plain caution that a
- *  pass after many tries is weaker evidence. Report-only: it never changes the verdict. */
+/** Multiple testing made visible, as a row of number tiles like the headline metrics: how many
+ *  versions were tried (and which one this is), how many tries on this market, and the chance the
+ *  edge is real at the strict count the deflated Sharpe uses (with the lenient count in the sub).
+ *  Every definition is in a short hover. On a pass after many tries one amber line is added.
+ *  Report-only: it never changes the verdict. */
 function variantsCard(r){
-  const v = r.variants || {};
+  const v = r.variants || {}, d = r.deflated || {};
   const tried = v.on_market_tried || 0;
-  if (tried <= 1 && !v.warn) return "";          // nothing worth a card on the first variant
+  const twoCounts = isNum(d.deflated_sharpe) && isNum(d.deflated_sharpe_lenient)
+    && isNum(d.trials_strict) && isNum(d.trials_lenient);
+  const hasVersion = isNum(v.this_version) && isNum(v.versions_tried);
+  // nothing worth a card on a first lone try with no luck figures to show
+  if (tried <= 1 && !v.warn && !twoCounts && !(hasVersion && v.versions_tried > 1)) return "";
   const head = `<div class="dhead"><h2>How many tries</h2>
       ${v.warn ? `<span class="dtag warn">best of ${tried}</span>`
-               : `<span class="dnote">${tried} variants on this market</span>`}</div>`;
-  const body = v.warn
-    ? `<div class="dbody"><p class="cxsay warn" style="margin:0 0 8px">${esc(v.warning || "")}.</p>
-        ${v.note ? `<p class="dnote">${esc(v.note)}</p>` : ""}
-        <p class="dnote">A variant is a distinct set of parameters, code version, and
-          market/timeframe. ${v.on_market_passed || 0} of the ${tried} tried on this market passed.</p></div>`
-    : `<div class="dbody"><p class="dnote">${tried} distinct variants tried on this market so far
-        (${v.on_market_passed || 0} passed). A variant is a distinct set of parameters, code version,
-        and market/timeframe; re-running an unchanged one is not a new try.</p></div>`;
-  return `<div class="dcard">${head}${body}</div>`;
+               : hasVersion ? "" : `<span class="dnote">${tried} variants on this market</span>`}</div>`;
+  const tile = (label, big, sub, tip) =>
+    `<div class="btv-tile"><div class="btv-tl${tip ? " jar" : ""}"${tip ? ` data-tip="${esc(tip)}"` : ""}>${esc(label)}</div>`
+    + `<div class="btv-tb">${esc(big)}</div><div class="btv-ts">${esc(sub)}</div></div>`;
+  const pct = x => Math.round(x * 100) + "%";
+  const cells = [];
+  if (hasVersion)
+    cells.push(tile("Versions tried", String(v.versions_tried), `this is number ${v.this_version}`,
+      "A version is the strategy code plus the settings that decide what it does. An edited signal.py is a new version even under the same version number; a re-run with other costs or more bars is not."));
+  if (tried >= 1)
+    cells.push(tile("Tries on this market", String(tried), `${v.on_market_passed || 0} passed`,
+      "A try is one version on one market. Re-running an unchanged one is not a new try; the same version on another market is a new try."));
+  if (twoCounts)
+    cells.push(tile("Chance it is real", pct(d.deflated_sharpe), `${pct(d.deflated_sharpe_lenient)} if only strategies count`,
+      `Strict: every version on every market is a try (${d.trials_strict} here), the count the deflated Sharpe uses. Lenient: only the ${d.trials_lenient} distinct strategies are tries.`));
+  const tiles = cells.length ? `<div class="htiles">${cells.join("")}</div>` : "";
+  const warnLine = v.warn ? `<p class="cxsay warn" style="margin:12px 0 0">${esc(v.warning || "")}.</p>` : "";
+  return `<div class="dcard">${head}<div class="dbody">${tiles}${warnLine}</div></div>`;
 }
 
 /** Walk-forward: the same fixed rule run on several later blocks, each after an embargo gap.
@@ -891,9 +912,22 @@ export function paperDetail(t, run, cmp){
   // 1 · header + the one answer, with the single Go live button inside the banner
   const ans = paperAnswer(t, run);
   const stageRow = (D.stages || []).find(s => s.strategy === t.strategy) || {};
+  // a quiet Practice run button beside Go live: the exact order the real account would place
+  // for the next signal, and every check it goes through, with nothing sent. Offered before a
+  // strategy is live, when there is a connection to check against. The hover is the shared
+  // structured card (keyboard-focusable and on hover); the dialog's strip covers touch.
+  const hasConn = ((S.data && S.data.trading && S.data.trading.connections) || []).length > 0;
+  const practiceTip = `<span class="htip" role="tooltip">
+      <span class="tip-note"><b>Paper:</b> pretend trades over weeks. Does it make money?</span>
+      <span class="tip-note"><b>Practice run:</b> your real account, seconds. Would the next order go through?</span>
+      <span class="tip-next">Nothing is sent.</span></span>`;
+  const practiceBtn = (!live.length && hasConn)
+    ? `<button class="dbtn has-tip prun-btn" data-practice="${esc(t.strategy)}|${esc(t.symbol)}" aria-label="Practice run: the exact order the real account would place now, nothing sent">Practice run${practiceTip}</button>`
+    : "";
+  const allowLive = canGoLive(r.ready, live.length);
   const goLive = live.length
     ? `<button class="dbtn" data-step="3" title="Open the Live step">See live</button>`
-    : `<button class="dbtn ${r.ready ? "primary" : ""}" data-golive="${esc(t.strategy)}|${esc(t.symbol)}" ${r.ready ? "" : "disabled"} title="Only you can switch an exchange on">Go live</button>`;
+    : `<button class="dbtn ${allowLive ? "primary" : ""}" data-golive="${esc(t.strategy)}|${esc(t.symbol)}" ${allowLive ? "" : "disabled"} title="Only you can switch an exchange on">Go live</button>`;
   const head = `<div class="btv-head">
     <div class="btv-who"><h1><a class="stratlink" href="${stratHref(t.strategy, t.symbol)}" title="Open the ${esc(t.strategy)} strategy page">${esc(t.strategy)}<span class="mxgo" aria-hidden="true">→</span></a>
       <span class="btv-sym">${esc(shortSymSafe(t.symbol))}${t.timeframe ? " · " + esc(t.timeframe) : ""}</span></h1>
@@ -901,7 +935,7 @@ export function paperDetail(t, run, cmp){
     <div class="btv-verdict ${ans.cls}">
       <span class="btv-vic">${ans.vic}</span>
       <div class="btv-vtext"><div class="btv-vt">${ans.title}</div><div class="btv-vs">${ans.says}</div></div>
-      <div class="pd-go">${goLive}</div></div>
+      <div class="pd-go">${practiceBtn}${goLive}</div></div>
   </div>`;
 
   // 2 · the chip row: honesty first
