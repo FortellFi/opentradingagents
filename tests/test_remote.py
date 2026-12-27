@@ -1716,6 +1716,7 @@ def test_every_action_over_the_link_carries_source_remote(runner, strategy_facto
         ("/api/promote", {"strategy": built.name, "symbol": sym, "to": "paper"}),
         ("/api/connections/add", {"name": "c1", "exchange": "binanceusdm", "testnet": True, "api_key": "AK", "secret": "SS"}),
         ("/api/connections/limits", {"limits": {"max_total_loss_usd": 50}}),
+        ("/api/lessons", {"action": "add", "text": "a lesson from the phone"}),
         ("/api/connections/test", {"name": "c1"}),
         ("/api/news-check/answer", {"strategy": built.name, "symbol": sym, "step": "live", "answer": "go", "check": None}),
         ("/api/trade-settings", {"strategy": built.name, "symbol": sym, "connection": "c1", "mode": "ask"}),
@@ -1729,6 +1730,7 @@ def test_every_action_over_the_link_carries_source_remote(runner, strategy_facto
         ("/api/connections/remove", {"name": "c1"}),
         ("/api/kill", {"on": True}),
         ("/api/kill", {"on": False}),
+        ("/api/practice", {"strategy": built.name, "symbol": sym}),
     ]
     assert {p for p, _ in steps} == {r for r, v in remote.POST_RIGHTS.items() if v in remote.ACTION_RIGHTS}
     before_state, before_trades = len(journal()), len(trader.journal(10 ** 6))

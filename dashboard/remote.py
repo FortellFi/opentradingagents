@@ -135,11 +135,13 @@ RANK = {lvl: i for i, lvl in enumerate(LEVELS)}
 
 POST_RIGHTS: Dict[str, str] = {
     "/api/kill": "stop",
+    "/api/practice": "full",       # reads the account with its keys, sends nothing
     "/api/activate": "full",
     "/api/deactivate": "full",
     "/api/connections/test": "full",
     "/api/connections/remove": "full",
     "/api/connections/limits": "full",
+    "/api/lessons": "full",
     "/api/promote": "full",
     "/api/stop": "full",
     "/api/discard": "full",
@@ -157,7 +159,13 @@ POST_RIGHTS: Dict[str, str] = {
     "/api/remote/passphrase": "passphrase",
     "/api/remote/unlock": "passphrase",
     "/api/remote/raise": "passphrase",
+    "/api/alerts/": "never",      # where alerts go, and their secrets: this computer's own page only
     "/api/remote/end-sessions": "never",   # on this computer's own page, and the CLI
+    # the Data page: its sources' switches and the contact SEC EDGAR asks for, and the filings and
+    # rates reads they make outside: on this computer's own page (and the CLI) for now
+    "/api/sources": "never",
+    "/api/filings": "never",
+    "/api/rates": "never",
 }
 
 #: The routes that act on trading or settings: each one passed over the link is journalled.
@@ -180,6 +188,8 @@ GET_RIGHTS: Dict[str, str] = {
     "/api/paper": "view",
     "/api/paper/detail": "view",
     "/api/news-checks": "view",
+    "/api/lessons": "view",
+    "/api/alerts": "view",         # names and state; an address is masked to its last 4
     "/api/review/latest": "view",
     "/api/strategy": "view",
     "/api/stages": "view",
