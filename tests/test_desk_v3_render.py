@@ -29,6 +29,10 @@ __FMTSRC__
 const active = () => (S.data && S.data.active) || [];
 const sigLog = () => (S.data && S.data.signal_log) || [];
 const stratHref = (s, sym) => "#strategy/" + s + (sym ? "/" + sym : "");
+// the Lessons card lives in lessons.js; faithful stubs so the Agents page renders without it
+const lessonsCardHTML = () => '<section class="lessons-card" id="lessons-card"></section>';
+const lessonsKeepForm = () => () => {};
+const lessonsEnsure = () => {};
 const stepLive = () => '<div class="mxblock" role="radiogroup">live controls, Stop everything</div>';
 const itip = text => text ? ('<button type="button" class="itip" aria-label="More information" data-tip="' + text + '"></button>') : "";
 // the real Claude line is in desk.js; the stub echoes the fields so the test can read them
@@ -48,6 +52,8 @@ const venueOf = c => { if(!c) return null; const k = c.kind;   // brand.venues.i
   return _vcache[k] || (_vcache[k] = {k, mark: (k||"ex").slice(0,2).toUpperCase(), brandName: k}); };
 // brands derived from the connections present, matching the cached venue objects, so the
 // positions panel's connected venues resolve and no connected venue is marked disconnected
+// the mark a Stop-all puts on a row (trading.js); a position flagged _stopping stands for a running one
+const stopRowTag = p => p && p._stopping ? `<span class="pos-tag closing">Closing</span>` : "";
 const brandsOf = () => { const by = {}, order = [];
   for (const c of conns()){ const v = venueOf(c), k = (v && v.k) || "x";
     if (!by[k]){ by[k] = {key: k, name: (v && v.brandName) || k, logo: k, mark: (v && v.mark) || "?", venues: [v]}; order.push(k); } }
@@ -589,6 +595,14 @@ def test_positions_tabs_filter_by_strategy_and_search(page, d, tmp_path):
     assert "ONDO" in strat and "VVV" not in strat
     # a search that matches nothing: a calm empty state, never a blank table
     assert "pos-empty" in out["posopen_nomatch"]
+
+
+def test_a_position_being_closed_by_stop_all_says_so_on_the_positions_page(page, d, tmp_path):
+    """Stop all trading takes seconds; the row on the Positions page must say it is closing."""
+    ps = page["trading"]["positions"]
+    page = {**page, "trading": {**page["trading"], "positions": [{**ps[0], "_stopping": True}, *ps[1:]]}}
+    html = render(page, d, tmp_path)["posopen"]
+    assert html.count("pos-tag closing") == 2   # one position: its table row and its phone card
 
 
 def test_positions_venue_names_are_titlecased_through_venuelabel(page, d, tmp_path):
