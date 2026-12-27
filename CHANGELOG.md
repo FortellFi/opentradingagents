@@ -11,6 +11,11 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 ## [Unreleased]
 
 ### Added
+- Live motion on the dashboard. A number that changed counts to its new value with a short green or
+  red flash, a new activity row slides in with the colour of what happened, a strategy card lights up
+  when it trades, and the account curve moves with the live value. Only real changes move: opening a
+  page, switching tabs or redrawing does not. Switch it off under Your profile; the system setting
+  for reduced motion is respected.
 - `wait --for KIND [KIND ...]`: your agent waits quietly (local files only, no venue call) until a
   signal, trade, approval, problem or stop happens and gets one answer with a `cursor`; `--since CURSOR`
   continues with no event missed or repeated. Read-only: it never approves, closes or changes anything.
