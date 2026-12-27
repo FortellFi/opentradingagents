@@ -844,7 +844,16 @@ def _from_closes(closes: List[float], vol=1.0) -> List[dict]:
     return out
 
 
-def _markets(n: int) -> Dict[str, List[dict]]:
+def _with_inputs(candles: List[dict], inputs) -> List[dict]:
+    """Declared inputs (``inputs:``) on each candle, as the engine gives them: a mix of values and
+    unknowns (``None``), never a missing key."""
+    for i, c in enumerate(candles):
+        for k in inputs or ():
+            c[k] = None if i % 5 == 4 else ((i % 7) - 3) * 0.5 if k == "funding" else 1000.0 + i
+    return candles
+
+
+def _markets(n: int, inputs=()) -> Dict[str, List[dict]]:
     """Several shapes of market, each n bars long. The first five are plain trends and noise; the
     last three are richer: a breakout out of a quiet range on a volume spike, a sharp fall and
     recovery, and a slow uptrend with regular pullbacks. Between them they fire most entry rules."""
@@ -868,10 +877,11 @@ def _markets(n: int) -> Dict[str, List[dict]]:
         base += 0.4
         pull.append(base - (3.0 if i % 10 >= 7 else 0.0))  # a 3-bar pullback every ten bars
 
-    return {"rising": _from_closes(up), "falling": _from_closes(down), "flat": _from_closes(flat),
-            "choppy": _from_closes(choppy), "gappy": _from_closes(gappy),
-            "breakout": _from_closes(breakout, bvol), "v-reversal": _from_closes(vshape),
-            "pullback-trend": _from_closes(pull)}
+    out = {"rising": _from_closes(up), "falling": _from_closes(down), "flat": _from_closes(flat),
+           "choppy": _from_closes(choppy), "gappy": _from_closes(gappy),
+           "breakout": _from_closes(breakout, bvol), "v-reversal": _from_closes(vshape),
+           "pullback-trend": _from_closes(pull)}
+    return {k: _with_inputs(v, inputs) for k, v in out.items()}
 
 
 def _windows(mk: List[dict], minw: int, n: int, cap: int = CHECK_WINDOW_SAMPLES) -> List[List[dict]]:
@@ -1032,13 +1042,14 @@ def _behavioural_single(strategy) -> Tuple[List[str], List[str]]:
             seen.add(k)
             bucket.append(msg)
 
-    mkts = _markets(n)
+    ins = list(strategy.inputs or [])
+    mkts = _markets(n, ins)
 
     # (2a) same input twice, with a different call in between, gives the same output
     try:
         r1 = call(mkts["choppy"], "flat")
         call(mkts["falling"], "flat")          # a different call in between
-        r2 = call(_markets(n)["choppy"], "flat")  # a fresh, identical input
+        r2 = call(_markets(n, ins)["choppy"], "flat")  # a fresh, identical input
         if not _same_signal(r1, r2):
             add(errors, _fmt(line, "returns different decisions for the same candles depending on when "
                                    "or in what order it is called. It is reading a clock, a random "
@@ -1051,7 +1062,7 @@ def _behavioural_single(strategy) -> Tuple[List[str], List[str]]:
 
     # (2b) the call does not change the candles or params it was given
     try:
-        mk = _markets(n)["choppy"]
+        mk = _markets(n, ins)["choppy"]
         before_c = copy.deepcopy(mk)
         p = dict(params)
         before_p = copy.deepcopy(p)
@@ -1120,8 +1131,11 @@ def _behavioural_single(strategy) -> Tuple[List[str], List[str]]:
     # or by a return of zero, is actually exercised.
     dead_flat = [{"ts": i * _TF, "open": 100.0, "high": 100.0, "low": 100.0, "close": 100.0,
                   "volume": 1.0} for i in range(n)]
-    crash = {"flat": dead_flat, "zero-volume": _from_closes(
-        [100 + 3 * math.sin(i / 2.3) for i in range(n)], vol=0.0), "gappy": _markets(n)["gappy"]}
+    crash = {"flat": _with_inputs(dead_flat, ins), "zero-volume": _with_inputs(_from_closes(
+        [100 + 3 * math.sin(i / 2.3) for i in range(n)], vol=0.0), ins), "gappy": _markets(n, ins)["gappy"]}
+    if ins:   # and the newest candle with every input unknown, as when a source is late
+        ch = _markets(n, ins)["choppy"]
+        crash["inputs-unknown"] = ch[:-1] + [{**ch[-1], **{k: None for k in ins}}]
     for name, mk in list(crash.items()):
         for length in (minw, n):
             sub = mk[:length]
@@ -1185,7 +1199,7 @@ def _behavioural_universe(strategy) -> Tuple[List[str], List[str]]:
     params = dict(strategy.params)
 
     def basket(length):
-        mk = _markets(length)
+        mk = _markets(length, strategy.inputs or ())
         shapes = list(mk.values())
         return {syms[i]: shapes[i] for i in range(len(syms))}
 

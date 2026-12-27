@@ -656,3 +656,30 @@ def test_a_strategys_own_small_class_still_runs(tmp_path, monkeypatch):
             "    return {'action': 'hold', 'stop': None, 'target': None, 'reason': note}\n")
     out = codecheck.check(build(tmp_path, monkeypatch, code))
     assert not out["errors"] and not any("not run" in w for w in out["warnings"]), out
+
+
+# ------------------------------------------------------------------------ declared inputs ----
+
+INPUTS_BODY = textwrap.dedent("""
+    def generate(candles, params, position):
+        f = candles[-1]["funding"]
+        if f is None:
+            return {"action": "hold", "reason": "funding not known yet"}
+        price = candles[-1]["close"]
+        if f < 0 and position != "long":
+            return {"action": "long", "stop": price * 0.98, "reason": "paid to hold"}
+        return {"action": "hold", "reason": "no edge"}
+""")
+
+
+def test_declared_inputs_are_on_the_check_candles_values_and_unknowns(tmp_path, monkeypatch):
+    s = build(tmp_path, monkeypatch, INPUTS_BODY, front="inputs: [funding]\n")
+    assert codecheck.check(s)["errors"] == []
+
+
+def test_a_crash_on_an_unknown_newest_input_is_caught(tmp_path, monkeypatch):
+    guard = '    if f is None:\n        return {"action": "hold", "reason": "funding not known yet"}\n'
+    assert guard in INPUTS_BODY
+    body = INPUTS_BODY.replace(guard, "").replace("if f < 0", "if f * 1.0 < 0")
+    s = build(tmp_path, monkeypatch, body, front="inputs: [funding]\n")
+    assert any("inputs-unknown" in e or "crashes" in e for e in codecheck.check(s)["errors"])
