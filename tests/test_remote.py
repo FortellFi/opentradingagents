@@ -1710,6 +1710,8 @@ def test_every_action_over_the_link_carries_source_remote(runner, strategy_facto
     # a connection the venue accepts, so that adding and removing really happen
     monkeypatch.setattr(trader.adapters, "build", lambda conn, secret: type("A", (), {"check": lambda self: {"balance": 100.0}})())
     monkeypatch.setattr(dash, "finish_setup", lambda *a, **k: {})
+    # the practice step checks the link, not the practice run: no price read, so no wait on the network
+    monkeypatch.setattr(dash, "_run_practice", lambda *a, **k: {"verdict": "ready"})
     sym = built.markets[0]
     steps = [
         ("/api/activate", {"strategy": built.name, "symbol": sym}),
