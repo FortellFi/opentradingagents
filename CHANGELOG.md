@@ -197,6 +197,13 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   one is there by then, nothing is changed and the page asks you to look again. A
   position the app cannot tell from your own trade is held for your answer, and Stop all trading
   does not close it: the notice, the position, the confirm window and the stop summary say so.
+- A new account and the loss floor work together. The floor you set for one account now closes its
+  positions when it is the tighter one; before, it only refused new entries. A new account with a
+  smaller balance is never read as a loss of the old one, so nothing is closed over it. Starting it
+  clears a floor the old account had reached, never one of its own, and measures its balance and
+  currency together. Raising the shared floor does not free an account stopped at its own floor;
+  Re-measure does. The time its strategies were off while it waited is on record, so live vs
+  backtest does not count that time as missed trades.
 - Start from your goal. Onboarding now begins with the goal in your own words plus a kind
   (learn, test or trade), defined once so the chat and the dashboard share it. The kind shapes
   the rest: learn and test are not asked about a venue, risk per trade or the loss floor until
