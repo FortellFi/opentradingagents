@@ -832,6 +832,19 @@ def scan(code):
     "import statistics\ntype(statistics.NormalDist(0, 1)).mean = 5",
     "import decimal\ndecimal.getcontext().prec = 3",
     "from decimal import DefaultContext\nDefaultContext.prec = 3",
+    # a shared class that came back from a call, a match or a parameter: whatever it is written on
+    "from statistics import NormalDist\ndef f():\n    return NormalDist\nf().mean = 5",
+    "from statistics import NormalDist\ndef f(c):\n    c.mean = 5\nf(NormalDist)",
+    "from statistics import NormalDist\nfor c in (NormalDist,):\n    del c.mean",
+    pytest.param("from statistics import NormalDist\nmatch NormalDist:\n    case c:\n        c.mean = 5",
+                 marks=pytest.mark.skipif(sys.version_info < (3, 10), reason="match needs Python 3.10")),
+    # and ``self`` only where it is the object of a class written here
+    "from statistics import NormalDist\ndef f(self):\n    self.mean = 5\nf(NormalDist)",
+    "from statistics import NormalDist\nclass A:\n    def f(self):\n        self = NormalDist\n        self.mean = 5",
+    "from statistics import NormalDist\nclass A:\n    @staticmethod\n    def f(self):\n        self.mean = 5\nA.f(NormalDist)",
+    "from statistics import NormalDist\nclass A:\n    def f(self):\n        def g(self):\n            self.mean = 5\n        g(NormalDist)",
+    pytest.param("from statistics import NormalDist\nclass A:\n    def f(self):\n        match NormalDist:\n            case self:\n                self.mean = 5",
+                 marks=pytest.mark.skipif(sys.version_info < (3, 10), reason="match needs Python 3.10")),
 ])
 def test_writing_to_a_module_is_an_error_not_a_read(code):
     errors, _, blocks = scan(code)
@@ -840,38 +853,92 @@ def test_writing_to_a_module_is_an_error_not_a_read(code):
 
 @pytest.mark.parametrize("use", [
     "library.REPO_TAGS.update({'a': 'b'})", "library.REPO_TAGS['a'] = 'b'", "del library.REPO_TAGS['agents']",
-    "library.REPO_TAGS['a'] += 'b'", "T.clear()", "t = library.REPO_TAGS\nt.clear()", "t = u = T\nu.pop('agents')",
-    "t = T\nt |= {'a': 'b'}", "f = T.update\nf({'a': 'b'})", "(t := T).clear()", "[T][0].clear()",
-    "(T if True else {}).clear()", "library.load('indicators').clear()", "library.load('indicators')[0].update(a=1)",
-    "for r in library.load('indicators'):\n    r['name'] = ''", "for i, r in enumerate(library.load('repos')):\n    r.clear()",
-    "x = [r.clear() for r in library.load('repos')]", "def wipe(d):\n    d.clear()\nwipe(T)",
-    "def wipe(a, *, d=None):\n    d.clear()\nwipe(1, d=T)", "def wipe(d=T):\n    d.clear()\nwipe()",
-    "def get():\n    return T\nget().clear()", "get = lambda: T\nget().clear()", "own = {}\nown['x'] = T\nown['x'].clear()",
-    "class A:\n    tags = T\n    def go(self):\n        self.tags.clear()", "dict.update(T, {'a': 'b'})",
-    "import operator\noperator.setitem(T, 'a', 'b')", "from operator import setitem as s\ns(T, 'a', 'b')",
-    "import random\nrandom.shuffle(library.load('repos'))", "import heapq\nheapq.heappush(library.load('repos'), {})",
+    "library.REPO_TAGS['a'] += 'b'", "T.clear()", "f = T.update\nf({'a': 'b'})", "T['a']['b'] = 1",
     "import functools\nfunctools.partial(T.pop, 'agents')()", "from sizes import CACHE\nCACHE.append(1)",
-    "import sizes\nsizes.CACHE.append(1)", "from dataclasses import dataclass\nfrom statistics import NormalDist\ndataclass(NormalDist)",
+    "import sizes\nsizes.CACHE.append(1)", "import sizes\nsizes.CACHE[0] = 1",
+    "from dataclasses import dataclass\nfrom statistics import NormalDist\ndataclass(NormalDist)",
+    "import dataclasses\nfrom statistics import NormalDist\nd = dataclasses.dataclass\nd(NormalDist)",
 ])
-def test_changing_what_a_module_owns_is_an_error(use):
-    """``library.load`` hands out the very list the Library page shows, and an import shares the
-    object, so a change in one strategy is a change for the app and every other strategy."""
+def test_changing_an_imported_name_is_an_error(use):
     code = "from dashboard import library\nfrom dashboard.library import REPO_TAGS as T\n" + use
     errors, _, blocks = scan(code)
     assert any("change" in e for e in errors) and blocks, errors
 
 
-@pytest.mark.parametrize("use", ["T2 = [T]\nkeep(T2)", "acc = []\nacc.append(T)", "import functools\nfunctools.partial(keep, T)"])
-def test_a_modules_own_list_handed_on_where_it_cannot_be_followed_is_not_run(use):
-    _, _, blocks = scan("from dashboard.library import REPO_TAGS as T\nfrom typing import Any\nkeep: Any = None\n" + use)
-    assert blocks
+@pytest.mark.parametrize("use", [
+    "t = library.REPO_TAGS\nt.clear()", "t = u = T\nu.pop('agents')", "t = T\nt |= {'a': 'b'}", "(t := T).clear()",
+    "[T][0].clear()", "(T if True else {}).clear()", "library.load('indicators').clear()",
+    "library.load('indicators')[0].update(a=1)", "for r in library.load('indicators'):\n    r['name'] = ''",
+    "for i, r in enumerate(library.load('repos')):\n    r.clear()", "x = [r.clear() for r in library.load('repos')]",
+    "def wipe(d):\n    d.clear()\nwipe(T)", "def wipe(a, *, d=None):\n    d.clear()\nwipe(1, d=T)",
+    "def wipe(d=T):\n    d.clear()\nwipe()", "def get():\n    return T\nget().clear()", "get = lambda: T\nget().clear()",
+    "own = {}\nown['x'] = T\nown['x'].clear()", "dict.update(T, {'a': 'b'})",
+    "class A:\n    tags = T\n    def go(self):\n        self.tags.clear()\nA().go()",
+    "import operator\noperator.setitem(T, 'a', 'b')", "from operator import setitem as s\ns(T, 'a', 'b')",
+    "import random\nrandom.shuffle(library.load('repos'))", "import heapq\nheapq.heapify(library.load('repos'))",
+    # handed on by a library function, where the marks of the earlier version were lost
+    "import random\nrandom.choice(library.load('repos')).clear()",
+    "import operator\noperator.getitem(library.load('repos'), 0).clear()",
+    "import heapq\nheapq.nlargest(1, library.load('repos'), key=len)[0].clear()",
+    pytest.param("match library.load('repos'):\n    case [first, *rest]:\n        first.clear()",
+                 marks=pytest.mark.skipif(sys.version_info < (3, 10), reason="match needs Python 3.10")),
+    # and every other function that hands something out
+    "i = library.get('indicators', 'value-area-reversion-signals')\ni['related'].clear()\ni['concepts'][0].clear()",
+    "library.search()['items'][0]['uses'].clear()", "library.families()[0].clear()", "library.repo_tags().clear()",
+    "library.summary()['community_errors'].append('x')", "library.source_counts()['repos'].clear()",
+])
+def test_whatever_is_done_with_what_the_library_gives_out_changes_nothing(use):
+    """The reading follows no values through a program: there is always another way. So the library gives
+    out copies and read-only views, and this runs each way for real against what the Library page shows."""
+    from dashboard import library
+
+    def shown():
+        return json.dumps([library.summary(), dict(library.REPO_TAGS), dict(library.FAMILY_NAMES),
+                           [library.load(k) for k in library.KINDS],
+                           library.get("indicators", "value-area-reversion-signals")], sort_keys=True)
+    before = shown()
+    try:
+        exec("from dashboard import library\nfrom dashboard.library import REPO_TAGS as T\n" + use, {"__name__": "x"})
+    except (TypeError, AttributeError, IndexError):   # a read-only view says no
+        pass
+    assert shown() == before
+
+
+def test_nothing_shared_and_changeable_can_be_taken_from_an_allowed_module():
+    """Every public value of every allowed module that is neither fixed nor a function or class is
+    refused by name, or is on this list because nothing about it can be changed by a call."""
+    fine = {("calendar", "_localized_day"), ("calendar", "_localized_month"), ("__future__", "_Feature"),
+            ("typing", "TypeVar"), ("unicodedata", "UCD"), ("functools", "_PlaceholderType"),
+            ("dataclasses", "_MISSING_TYPE"), ("dataclasses", "_KW_ONLY_TYPE"), ("builtins", "sentinel"),
+            ("builtins", "NoDefaultType"), ("builtins", "mappingproxy")}
+    plain = (bool, int, float, complex, str, bytes, type(None), codecheck.enum.Enum, codecheck.decimal.Decimal,
+             codecheck.datetime.date, codecheck.datetime.time, codecheck.datetime.timedelta,
+             codecheck.datetime.tzinfo, codecheck.re.Pattern)
+    seen, left = set(), []
+
+    def fixed(v):
+        return isinstance(v, plain) or callable(v) or (isinstance(v, (tuple, frozenset)) and all(map(fixed, v)))
+
+    def look(mod):
+        seen.add(mod.__name__)
+        for k, v in vars(mod).items():
+            if codecheck._ismodule(v):
+                if codecheck._module_is_safe(v.__name__) and v.__name__ not in seen:
+                    look(v)
+            elif not k.startswith("_") and not fixed(v) and (type(v).__module__, type(v).__name__) not in fine \
+                    and not codecheck._not_its_own(mod.__name__, k, v):
+                left.append(f"{mod.__name__}.{k}")
+    for name in sorted(codecheck.ALLOWED_STDLIB | codecheck.ALLOWED_TOOLKIT):
+        look(codecheck._resolve_module(name))
+    assert left == []
 
 
 @pytest.mark.parametrize("stmt", ["random.seed(1)", "random.setstate(s)", "decimal.setcontext(c)",
-                                  "calendar.setfirstweekday(1)", "zoneinfo.reset_tzpath()"])
+                                  "calendar.setfirstweekday(1)", "zoneinfo.reset_tzpath()",
+                                  "decimal.getcontext()", "json.decoder.BACKSLASH.clear()"])
 def test_a_call_that_changes_a_module_for_everyone_is_an_error(stmt):
     errors, _, blocks = scan(f"import {stmt.split('.')[0]}\ns = c = None\n{stmt}")
-    assert any("changes" in e for e in errors) and blocks, errors
+    assert any("change" in e for e in errors) and blocks, errors
 
 
 def test_a_strategys_own_values_are_still_its_own(tmp_path, monkeypatch):
@@ -882,8 +949,12 @@ def test_a_strategys_own_values_are_still_its_own(tmp_path, monkeypatch):
         from collections import defaultdict, deque
         from dashboard.indicators import closes, ema, highs, lows
         from dashboard.library import KINDS
-        from decimal import localcontext
+        from dataclasses import dataclass
         from statistics import NormalDist, mean
+
+        @dataclass(frozen=True)
+        class Level:
+            price: float
 
         class Box:
             size = 0
@@ -914,8 +985,6 @@ def test_a_strategys_own_values_are_still_its_own(tmp_path, monkeypatch):
             q.appendleft(1.0)
             rng = random.Random(7)
             rng.shuffle(c)
-            with localcontext() as ctx:
-                ctx.prec = 5
             d = dict.fromkeys(KINDS, 0)
             d["x"] = band(c, 5)
             d["x"].clear()
@@ -941,8 +1010,9 @@ def test_a_helper_file_cannot_write_to_a_module_either(tmp_path, monkeypatch):
     ("json.dump = json.dumps = lambda *a, **k: '{}'", "json.dump"),
     ("math.isfinite = lambda x: True", "math.isfinite"),
     ("indicators.ema = None", "dashboard.indicators.ema"),
-    ("library.REPO_TAGS.clear()", "dashboard.library.REPO_TAGS"),
+    ("json.decoder.BACKSLASH.clear()", "json.decoder.BACKSLASH"),
     ("json.dump = None\n    raise SystemExit(0)", "json.dump"),
+    ("from statistics import NormalDist\n    NormalDist.mean = 5", "statistics.NormalDist"),
 ])
 def test_the_check_process_sees_a_change_the_reading_missed(tmp_path, monkeypatch, line, what):
     """A second look, for a way round nobody thought of: run past the reading on purpose, a strategy
@@ -953,6 +1023,48 @@ def test_the_check_process_sees_a_change_the_reading_missed(tmp_path, monkeypatc
     s = build(tmp_path, monkeypatch, code)
     errors, _, _ = codecheck._run_behaviour_sandboxed(s, (s.path / "signal.py").read_bytes())
     assert any(what in e and "changes" in e for e in errors), errors
+
+
+def _raw(s):
+    return codecheck._run_behaviour_sandboxed(s, (s.path / "signal.py").read_bytes())
+
+
+def test_no_code_of_the_strategy_runs_in_the_second_look(tmp_path, monkeypatch):
+    """What it left in a shared list is compared by identity: its own ``__eq__`` is never asked."""
+    code = """
+        import calendar
+        class Same:
+            def __eq__(self, other):
+                raise RuntimeError("asked")
+            __hash__ = None
+        def generate(candles, params, position):
+            calendar.mdays[0] = Same()
+            return {'action': 'long', 'stop': float('nan'), 'target': None, 'reason': 'x'}
+        """
+    s = build(tmp_path, monkeypatch, code)
+    errors, _, _ = _raw(s)
+    assert any("calendar.mdays" in e for e in errors) and any("not a finite" in e for e in errors), errors
+
+
+def test_a_second_look_that_fails_is_an_error_and_loses_nothing(tmp_path, monkeypatch):
+    monkeypatch.setattr(codecheck, "_CHILD_DRIVER", codecheck._CHILD_DRIVER.replace("changed()", "changed(1)"))
+    s = build(tmp_path, monkeypatch, "def generate(candles, params, position):\n"
+              "    return {'action': 'long', 'stop': float('nan'), 'target': None, 'reason': 'x'}\n")
+    errors, _, _ = _raw(s)
+    assert any("could not be compared" in e for e in errors) and any("not a finite" in e for e in errors), errors
+
+
+@pytest.mark.parametrize("line", ["raise SystemExit(0)", "raise KeyboardInterrupt", "import os; os._exit(0)",
+                                  "import os; [os.write(fd, b'{') for fd in range(3, 9)]; os._exit(0)"])
+def test_a_strategy_that_ends_the_check_is_an_error_not_skipped(tmp_path, monkeypatch, line):
+    s = build(tmp_path, monkeypatch, "calls = []\ndef generate(candles, params, position):\n    calls.append(1)\n"
+              "    if len(calls) > 9:\n        " + line + "\n"
+              "    return {'action': 'long', 'stop': float('nan'), 'target': None, 'reason': 'x'}\n")
+    errors, _, not_run = _raw(s)
+    assert any("ended the check" in e for e in errors) and not_run, errors
+    assert not codecheck._result(errors, [], not_run)["says"].startswith("ok")
+    if "os" not in line:      # an exception: what was found before it is kept
+        assert any("not a finite" in e for e in errors), errors
 
 
 # ------------------------------------------------ one answer to "is this file a helper" ----

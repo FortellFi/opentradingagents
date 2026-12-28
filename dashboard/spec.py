@@ -447,7 +447,7 @@ def known_library_slugs() -> set:
     slugs: set = set()
     for kind in ("indicators", "concepts"):
         try:
-            slugs |= {r["slug"] for r in library.load(kind)}
+            slugs |= library.slugs(kind)
         except Exception:  # noqa: BLE001 - a missing Library file is not a strategy error
             pass
     return slugs

@@ -278,8 +278,9 @@ def generate(candles, params, position):
 - **Keep it to one file.** `validate` reads every other `.py` file in the folder with the same rules,
   but tries only `signal.py`. A file named like a Python module or an
   installed package, a package or a compiled file is an error.
-- **Change nothing you imported.** `statistics.mean = ...` or `.clear()` on a list from the Library
-  changes it for the app and every other strategy, so it is an error. Work on your own copy.
+- **Change nothing you imported.** `statistics.mean = ...` or `random.seed(1)` changes it for the app
+  and every other strategy, so it is an error. Only `self.x = ...` in a class of your own may set an
+  attribute; use `random.Random(1)` for a generator of your own.
 
 ## 5. Debug it before you report anything
 

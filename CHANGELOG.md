@@ -388,10 +388,12 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   loads them. The `.py` file itself runs, never a compiled copy of it from `__pycache__`.
 - `validate` refuses a name that an allowed module only uses itself. `from dashboard.library import
   Path` passed, and `Path(...).replace(...)` renames a file.
-- `validate` refuses a strategy that changes what it shares. `statistics.mean = mine` or
-  `library.load("repos").clear()` changed it for the app and every other strategy too. Aliases, loops
-  and helper functions are followed; what cannot be followed is not run. The process that tries the
-  strategy also compares the shared modules before and after.
+- A strategy can no longer change what it shares with the app and every other strategy.
+  `library.load("repos").clear()` emptied the list the Library page shows: the library now gives out
+  copies. `validate` refuses an attribute write on anything but a strategy's own `self`
+  (`statistics.mean = mine`), a change to an imported name, and what Python itself shares, such as
+  `decimal.getcontext()` or `random.seed()`. The process that tries the strategy also compares the
+  shared modules, and a strategy that ends that process early is an error, not "skipped".
 - A file beside `signal.py` with the name of an installed package is an error in `validate`, and a new
   backtest or start with it is refused: which of the two ran depended on the computer. A strategy that
   already runs keeps loading as it did, so its exits keep running.
