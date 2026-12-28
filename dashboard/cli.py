@@ -9,14 +9,18 @@ from pathlib import Path
 from typing import List, Optional
 
 from . import (__version__, accounts, alerts, backtest, case_against, codecheck, costs as costs_mod, dashboard, data, deflated, deployments, exits,
-               fewtrades, fingerprint, floor_odds, inputs as inputs_mod, leadtime, lessons, library, liquidation,
+               fewtrades, fingerprint, floor_odds, inputs as inputs_mod, kept, leadtime, lessons, library, liquidation,
                live_accounts, live_check, losing_streak, markets, nearby, newsgate, odds, paper, pauses, pooled,
                random_entry, review, risk, share, sources, spec, state,
-               switchoff, trader, universes, variants, versions)
+               switchoff, trader, universes, variants, versions, whatif)
 from .providers import sec_edgar, treasury
 
 
 def _print(obj) -> None:
+    if isinstance(obj, dict) and kept.status():   # what this command kept in memory ends with it
+        obj = {**obj, "error": f"This could not be saved ({kept.status()['error']}), so it has no effect once this "
+                               f"command ends. Orders to close that it sent did go out. Free some space and run it "
+                               f"again, or do it on the dashboard page."}
     json.dump(obj, sys.stdout, indent=2, default=str)
     sys.stdout.write("\n")
 
@@ -1542,11 +1546,8 @@ def cmd_alerts(args) -> None:
 
 
 def cmd_kill(args) -> None:
-    _print(trader.Trader(state.load_config()).kill(True, **state.agent_tags()))
-
-
-def cmd_unkill(args) -> None:
-    _print(trader.Trader(state.load_config()).kill(False, **state.agent_tags()))
+    res = trader.Trader(state.load_config()).kill(True, **state.agent_tags())
+    _print({**res, "says": "All trading is stopped until you press Resume trading in the dashboard."})
 
 
 def _parse_duration(text: str) -> int:
@@ -1639,6 +1640,18 @@ def _emit_review(report, text: bool) -> None:
         sys.stdout.write(review.render_text(report) + "\n")
     else:
         _print(report)
+
+
+def cmd_what_if(args) -> None:
+    cfg = state.load_config()
+    if getattr(args, "refresh", False):
+        # fill the on-disk outcome cache now, politely, one market at a time. Never from the
+        # trading loop; this is the user asking on the command line.
+        whatif.refresh(cfg=cfg)
+    report = whatif.build(strategy=args.strategy, symbol=args.symbol, connection=args.connection,
+                          since=args.since, rule=args.rule, extra_slots=args.extra_slots, cfg=cfg,
+                          account=_account_arg(args.account))
+    _print(report)
 
 
 def cmd_review(args) -> None:
@@ -2057,8 +2070,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--symbol")
     sp.add_argument("--risk", type=float, default=None,
                     help="risk per trade in USD for the cost (default: your max_risk_per_trade_usd limit)")
-    add("kill", cmd_kill, "kill switch ON: skip pending approvals, close every position opentradingagents opened")
-    add("unkill", cmd_unkill, "kill switch OFF")
+    add("kill", cmd_kill, "kill switch ON: skip pending approvals, close every position opentradingagents opened "
+                          "(trading again is the user's step in the dashboard)")
     sp = add("alerts", cmd_alerts, "away alerts: status, test, a channel on/off, its levels, the daily "
                                    "time. Channels are added on the dashboard page only")
     sp.add_argument("action", nargs="?", default="status",
@@ -2109,6 +2122,19 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--strategy", metavar="NAME",
                     help="attach the numbers from this strategy's latest recorded run")
 
+    sp = add("what-if", cmd_what_if, "how the signals you did NOT trade would have ended, and which rule stopped each")
+    sp.add_argument("--strategy", help="only this strategy")
+    sp.add_argument("--symbol", help="only this market")
+    sp.add_argument("--connection", help="only signals meant for this connection")
+    sp.add_argument("--account", help="only this account: current, all, a key (a2) or a label")
+    sp.add_argument("--since", help="look back from this date, YYYY-MM-DD (UTC)")
+    sp.add_argument("--rule", help="only signals this rule stopped, e.g. max_open_positions")
+    sp.add_argument("--extra-slots", dest="extra_slots", type=int, default=0,
+                    help="show the replay for the max open positions limit plus this many (1-3); "
+                         "0 shows 1, 2 and 3")
+    sp.add_argument("--refresh", action="store_true",
+                    help="fill the price cache now (one market at a time) before reporting")
+
     sp = add("dashboard", cmd_dashboard, "open the live dashboard (active strategies, signals, history)")
     sp.add_argument("--port", type=int, default=8765)
     sp.add_argument("--host", default="127.0.0.1")
@@ -2120,6 +2146,8 @@ def main(argv: Optional[List[str]] = None) -> None:
     args = build_parser().parse_args(argv)
     try:
         args.fn(args)
+        if kept.status():
+            sys.exit(1)
     except (spec.SpecError, ValueError, RuntimeError, OSError) as e:
         _print({"error": str(e)})
         sys.exit(2)
