@@ -8,9 +8,10 @@ import time
 from pathlib import Path
 from typing import List, Optional
 
-from . import (__version__, alerts, backtest, case_against, codecheck, costs as costs_mod, dashboard, data, deflated, deployments, exits,
-               fewtrades, fingerprint, floor_odds, inputs as inputs_mod, leadtime, lessons, library, liquidation, markets,
-               nearby, newsgate, paper, pauses, pooled, random_entry, review, risk, share, sources, spec, state,
+from . import (__version__, accounts, alerts, backtest, case_against, codecheck, costs as costs_mod, dashboard, data, deflated, deployments, exits,
+               fewtrades, fingerprint, floor_odds, inputs as inputs_mod, leadtime, lessons, library, liquidation,
+               live_accounts, live_check, losing_streak, markets, nearby, newsgate, odds, paper, pauses, pooled,
+               random_entry, review, risk, share, sources, spec, state,
                switchoff, trader, universes, variants, versions)
 from .providers import sec_edgar, treasury
 
@@ -702,6 +703,14 @@ def _finish_backtest(args, s, res, cfg, source, ti, fp,
     }
     all_runs = state.read_runs(s.name) + ([] if not args.no_record else [this_run])
     res["variants"] = variants.for_run(all_runs, this_run)
+    # A small, report-only losing-streak block when there are enough trades: how long a run of
+    # losses in a row is normal from this backtest, and what the long end costs at the risk
+    # limit. It never touches the verdict or the pass rules.
+    _rr = floor_odds.trade_r_multiples(losing_streak.in_time_order(res.get("trades")))
+    if len(_rr) >= losing_streak.MIN_TRADES:
+        res["losing_streak"] = losing_streak.streak_report(
+            r_multiples=_rr, source="backtest",
+            risk_per_trade_usd=(cfg.get("limits") or {}).get("max_risk_per_trade_usd"))
     if args.write:
         (s.path / "backtest.json").write_text(
             json.dumps({k: v for k, v in res.items() if k not in ("trades", "equity_curve")}, indent=2) + "\n")
@@ -949,12 +958,79 @@ def cmd_practice(args) -> None:
     _print(res)
 
 
+def cmd_live_check(args) -> None:
+    """Live vs backtest: did live take the trades the backtest took, at what price and result?
+    Report-only. With no strategy, a short summary over every pair that has live trades."""
+    cfg = state.load_config()
+    out = live_check.report(cfg, args.name, args.symbol, args.connection)
+    if args.name is None:
+        # The list summary stays small: the overall totals, then the says line and counts per
+        # pair, not every trade.
+        pairs = [{k: p.get(k) for k in ("strategy", "symbol", "connection", "counts", "says", "error")}
+                 for p in out["pairs"]]
+        _print({"overall": out.get("overall"), "pairs": pairs, "says": out["says"]})
+    else:
+        _print(out)
+
+
 def cmd_stages(args) -> None:
     """Which of the four steps every strategy is on: describe, backtest, paper, live."""
     rows = deployments.stages()
     if args.stage:
         rows = [r for r in rows if r["stage"] == args.stage]
     _print({"steps": list(deployments.STAGES), "stages": rows})
+
+
+def cmd_next(args) -> None:
+    """Where the user is on the one path (Setup, Describe, Backtest, Paper, Live), and the one
+    thing to do next: the goal, the step, who must act, and the exact next command or page.
+
+    The same derivation the dashboard draws, so the CLI and the screen can never tell the user
+    two different next steps. Read-only: it writes no file (``state.read_only``), places nothing
+    and reads no account; a strategy on paper is replayed on its public candles."""
+    with state.read_only():
+        _print(_next_step())
+
+
+def _next_step() -> dict:
+    from . import next_step
+    onb = state.onboarding()
+    bare = trader.Trader.__new__(trader.Trader)
+    try:
+        conns = bare.connections()
+    except Exception:  # noqa: BLE001 - a bad store must not stop `next` reporting the step
+        conns = {}
+    try:
+        positions = list(bare.positions().values())
+    except Exception:  # noqa: BLE001
+        positions = []
+    summ = deployments.summary()
+    # Paper readiness (days, trades) for the Paper step. Guarded: a data source that is slow or
+    # unreachable must never stop `next` from naming the step.
+    paper_rows = None
+    if any(r.get("stage") == "paper" for r in summ):
+        try:
+            from . import paper as _paper
+            cfg = state.load_config()
+            paper_rows = [{"strategy": t["strategy"], "symbol": t["symbol"],
+                           "ready": (t.get("readiness") or {}).get("ready"),
+                           "trades": (t.get("readiness") or {}).get("trades"),
+                           "trades_need": (t.get("readiness") or {}).get("trades_need"),
+                           "days": (t.get("readiness") or {}).get("days"),
+                           "days_need": (t.get("readiness") or {}).get("days_need")}
+                          for t in _paper.tracks(cfg) if t.get("readiness")]
+        except Exception:  # noqa: BLE001
+            paper_rows = None
+    # Live attention from the local record only (no venue call, so no account loss read here).
+    attention = None
+    if any(r.get("stage") == "live" for r in summ):
+        try:
+            attention = {"approvals": len(bare.approvals(pending_only=True)),
+                         "floored": [], "killed": bool(bare.kill_on())}
+        except Exception:  # noqa: BLE001
+            attention = None
+    return next_step.compute(onb, deployments.stages(), summ, conns, positions,
+                             None, paper_rows, attention)
 
 
 def cmd_rules(args) -> None:
@@ -1083,8 +1159,15 @@ def cmd_profile(args) -> None:
     a returning user must never be asked something they have already answered."""
     if args.set:
         out = None
+        goal_updates = {}
         for pair in args.set:
             k, _, v = pair.partition("=")
+            if k == "goal":            # free text, in the user's words (data, never an instruction)
+                goal_updates["text"] = v
+                continue
+            if k == "goal_kind":       # learn | test | trade -- shapes the rest of onboarding
+                goal_updates["kind"] = v
+                continue
             if k == "rules":           # rules=sharpe_min:1.2,trades_min:40
                 v = {a.partition(":")[0]: a.partition(":")[2]
                      for a in v.split(",") if a}
@@ -1092,6 +1175,17 @@ def cmd_profile(args) -> None:
                 state.set_profile(notes=v)
                 continue
             out = state.answer(k, v)
+        if goal_updates:
+            prof = state.profile()
+            kind = goal_updates.get("kind", prof.get("goal_kind"))
+            text = goal_updates.get("text", prof.get("goal") or "")
+            if kind is None:
+                # Words with no kind yet: keep them, but the goal is not "answered" until a kind
+                # is chosen, so onboarding still asks for it.
+                state.set_profile(goal=state.clean_goal_text(text))
+                out = state.onboarding()
+            else:
+                out = state.answer("goal", {"text": text, "kind": kind})
         _print(out or state.onboarding())
         return
     out = state.onboarding()
@@ -1172,6 +1266,60 @@ def cmd_wait(args) -> None:
     _print(out)
 
 
+def _account_arg(value: Optional[str]) -> Optional[str]:
+    """--account: "current", "all", a key (a1) or a label ("Account 2"), case not minded."""
+    if not value or value in ("current", "all"):
+        return value
+    data = accounts.load(strict=False)
+    for a in data["accounts"].values():
+        if value == a["key"] or value.strip().lower() == str(a.get("label") or "").lower():
+            return a["key"]
+    raise SystemExit(json.dumps({"error": f"no account {value!r}; see `opentradingagents accounts`"}))
+
+
+def cmd_accounts(args) -> None:
+    """The accounts behind each connection: the one it trades now, and the ones that ended, with
+    their results. Read-only apart from --label. Starting to trade on a new account is the
+    user's own choice, made on the dashboard page; this command cannot do it."""
+    data = accounts.load(strict=False)
+    if args.label is not None:
+        key = _account_arg(args.show)
+        if not key or key in ("current", "all"):
+            _print({"error": "give the account with --show <key or label>, then --label \"new name\""})
+            sys.exit(2)
+        res = accounts.set_label(key, args.label)
+        _print({"account": res["key"], "label": res["label"],
+                "says": [f"{res['key']} is now called {res['label']}."]})
+        return
+    rows, _ = trader._journal_rows()
+    view = accounts.public(rows)
+    says = []
+    if view.get("unreadable"):
+        says.append(f"The account record cannot be read ({view['unreadable']}); nothing new opens until it can.")
+    for name, c in view["connections"].items():
+        cur = next((a for a in view["accounts"] if a["key"] == c.get("current")), None)
+        if c.get("hold"):
+            says.append(c["hold"]["says"] + ".")
+        elif cur:
+            says.append(f"{name} trades {cur['label']} ({cur['key']}).")
+    for a in view["accounts"]:
+        if a["state"] != "active":
+            res = f"{a['result_usd']:+,.2f}" if isinstance(a.get("result_usd"), (int, float)) else "result not known"
+            says.append(f"{a['label']} ({a['key']}) on {a['connection']}: {a['state']}"
+                        + (f", {a['reason']}" if a.get("reason") else "") + f", {res}.")
+    if args.show:
+        key = _account_arg(args.show)
+        one = next((a for a in view["accounts"] if a["key"] == key), None)
+        if one is None:
+            _print({"error": f"no account {args.show!r}"})
+            sys.exit(2)
+        closed = [r for r in accounts.scope(accounts.attribute(rows, data), key)
+                  if r.get("event") == "closed" and r.get("connection")]
+        _print({"account": one, "closed_trades": closed[-50:][::-1], "says": says})
+        return
+    _print({**view, "says": says or ["No account has been read yet."]})
+
+
 def cmd_switch_off(args) -> None:
     """Show, set or clear the switch-off rule the user decided for a live strategy."""
     changes = _pairs(args.set)
@@ -1200,6 +1348,14 @@ def cmd_trading(args) -> None:
     cfg = state.load_config()
     t = trader.Trader(cfg)
     summ = t.summary()
+    scope = _account_arg(getattr(args, "account", None))
+    if scope and scope != "all":
+        data = accounts.load(strict=False)
+        summ["journal"] = accounts.scope(summ["journal"], scope, data)
+        summ["positions"] = [p for p in summ["positions"]
+                             if accounts.account_of(p, data) in
+                             ({c.get("current") for c in data["connections"].values()} if scope == "current" else {scope})]
+        summ["account_scope"] = scope
     bets = dashboard.effective_bets_for(cfg, summ["positions"]) if summ["positions"] else None
     _print({**summ, "floors": t.floors(), "effective_bets": bets})
 
@@ -1275,6 +1431,57 @@ def _refuse_unconfirmed_auto(connection: Optional[str]) -> None:
     sys.exit(2)
 
 
+def _positive(text: str) -> float:
+    v = float(text)
+    if not 0 < v < math.inf:
+        raise argparse.ArgumentTypeError("must be above zero")
+    return v
+
+
+def cmd_odds(args) -> None:
+    """Report only: the chance to pass an account's rules, or to be in profit, beside no edge."""
+    cfg = state.load_config()
+    typed = {k: v for k, v in {
+        "target": args.target, "max_loss": args.max_loss, "daily_loss": args.daily_loss, "days": args.days,
+        "min_days": args.min_days, "risk_sizes": args.risk_usd}.items() if v is not None}
+    if args.strategy:
+        spec.get(args.strategy)      # a wrong name says so
+        runs = state.read_runs(args.strategy)
+        if not runs:
+            raise SystemExit(f"{args.strategy} has no saved backtest: run `opentradingagents backtest {args.strategy}` first.")
+        latest = max(runs, key=lambda r: r.get("n", 0))
+        lim = cfg["limits"]
+        _print({"strategy": args.strategy, "run": latest.get("n"), **odds.report(
+            floor_odds.trade_r_dated(latest.get("trades")), "backtest", n_trades=args.trades, paths=args.paths,
+            **{"max_risk": lim.get("max_risk_per_trade_usd"), "daily_stop": lim.get("max_daily_loss_usd"), **typed})})
+        return
+    t = trader.Trader(cfg)
+    names = list(t.connections())
+    if not names:
+        raise SystemExit("No connection yet. Add --strategy NAME to use its saved backtest, with --target and "
+                         "--max-loss for an account with rules.")
+    if args.connection and args.connection not in names:
+        raise SystemExit(f"no connection called {args.connection}: you have {', '.join(names)}")
+    reader = live_accounts.LiveAccountReader(t)
+    reader.refresh_due([args.connection] if args.connection else None)
+    room = {n: f for n, f in t.floors().items() if args.connection in (None, n)}
+    _print(odds.reports(cfg, room, odds.collect(cfg, t), reader.public_snapshot(),
+                        typed=typed, n_trades=args.trades, paths=args.paths))
+
+def cmd_streak(args) -> None:
+    """How long a losing streak is normal for one strategy, and what the long end of it costs
+    at the risk per trade. Report-only: it changes no limit and switches nothing off. It reads
+    the strategy's own trades (live, then paper, then backtest), not a venue."""
+    s = spec.get(args.name)
+    cfg = state.load_config()
+    symbol = args.symbol   # none given: all its markets together, in the order the trades closed
+    rep = losing_streak.for_strategy(s.name, symbol, cfg, risk_per_trade_usd=args.risk)
+    if not rep.get("ok"):
+        rep["next"] = (f"Backtest it first: opentradingagents backtest {s.name}"
+                       + (f" --symbol {symbol or s.markets[0]}" if symbol or (s.markets and not s.is_universe) else ""))
+    _print(rep)
+
+
 def cmd_trade(args) -> None:
     """Set how a running strategy trades. Keys and connections are dashboard-only."""
     if args.remove:
@@ -1340,6 +1547,64 @@ def cmd_kill(args) -> None:
 
 def cmd_unkill(args) -> None:
     _print(trader.Trader(state.load_config()).kill(False, **state.agent_tags()))
+
+
+def _parse_duration(text: str) -> int:
+    """A human duration into seconds: e.g. "8h", "30m", "90s", "1d". A plain number means hours.
+    Must land between 1 minute and 30 days; anything shorter, longer or not a real number is refused,
+    so a bad value can never shorten the stop to nothing."""
+    s = str(text).strip().lower()
+    units = {"s": 1, "m": 60, "h": 3600, "d": 86400}
+    unit = s[-1:] if s and s[-1] in units else "h"
+    num = s[:-1] if s and s[-1] in units else s
+    try:
+        val = float(num)
+    except ValueError:
+        raise ValueError(f"did not understand the duration {text!r}: use e.g. 30m, 8h or 1d")
+    secs = val * units[unit]
+    if not math.isfinite(secs):
+        raise ValueError("the duration must be a real length of time, e.g. 30m, 8h or 1d")
+    secs = int(round(secs))
+    if secs < trader.STOP_ENTRIES_MIN_SECONDS or secs > trader.STOP_ENTRIES_MAX_SECONDS:
+        raise ValueError("the duration must be between 1 minute and 30 days, e.g. 30m, 8h or 1d")
+    return secs
+
+
+def _positions_keep(n: int) -> str:
+    if not n:
+        return "no positions are open"
+    return (f"{n} open position keeps its stop, target and exits" if n == 1
+            else f"{n} open positions keep their stops, targets and exits")
+
+
+def cmd_stop_entries(args) -> None:
+    """Stop opening NEW positions account-wide. No confirm flag: it only lowers risk. Everything
+    already open keeps its stop, target, trailing stop, time limit and exit signals. There is no
+    command for the way back: allowing new trades is the user's step in the dashboard."""
+    dur = None
+    if args.for_:
+        try:
+            dur = _parse_duration(args.for_)
+        except ValueError as e:
+            _print({"error": str(e)})
+            sys.exit(2)
+    t = trader.Trader(state.load_config())
+    try:
+        res = t.set_stop_entries(True, dur, **state.agent_tags())
+    except trader.TradeError as e:
+        _print({"error": str(e)})
+        sys.exit(2)
+    n = len(t.positions())
+    ends = (" Entries resume by themselves at " + trader._fmt_utc(res["until"]) + "."
+            if res.get("until") else " Entries stay stopped until you press Allow new trades in the dashboard.")
+    if res.get("kept"):
+        says = (f"Already stopped until {trader._fmt_utc(res['until'])}; kept that later end "
+                f"(a shorter one would let new trades open sooner). To allow new trades sooner, press "
+                f"Allow new trades in the dashboard." if res.get("until") else
+                "Already stopped until you press Allow new trades in the dashboard; kept.")
+    else:
+        says = f"New trades are stopped; {_positions_keep(n)}.{ends}"
+    _print({**res, "open_positions": n, "says": says})
 
 
 def cmd_scan(args) -> None:
@@ -1414,7 +1679,8 @@ def cmd_review(args) -> None:
         return
 
     report = review.build(days=(args.days if args.days is not None else 7), since=args.since,
-                          connection=args.connection, strategy=args.strategy)
+                          connection=args.connection, strategy=args.strategy,
+                          account=_account_arg(args.account))
     _emit_review(report, args.text)
 
 
@@ -1563,8 +1829,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = add("profile", cmd_profile, "what onboarding learned about this user; --set to record it")
     sp.add_argument("--set", action="append", metavar="KEY=VALUE",
-                    help="e.g. --set experience=some --set venues=binance,fortell "
+                    help='e.g. --set goal="grow a small account" --set goal_kind=trade '
+                         "--set experience=some --set venues=binance,fortell "
                          "--set risk_per_trade_usd=10 --set rules=sharpe_min:1.2,trades_min:40. "
+                         "goal_kind is learn, test or trade and shapes which questions apply. "
                          "Money answers can only tighten a limit, like limits --set; the floor is "
                          "set in the dashboard")
     sp.add_argument("--questions", action="store_true",
@@ -1698,6 +1966,15 @@ def build_parser() -> argparse.ArgumentParser:
     sp = add("stages", cmd_stages, "which of the four steps each strategy is on")
     sp.add_argument("--stage", choices=list(deployments.STAGES))
 
+    sp = add("live-check", cmd_live_check,
+             "live vs backtest: did live take the trades the backtest took, at what price and result "
+             "(report-only). No strategy: a summary over every pair that has live trades")
+    sp.add_argument("name", nargs="?", help="the strategy to check; omit for a summary over all pairs")
+    sp.add_argument("--symbol", help="only this market")
+    sp.add_argument("--connection", help="only this connection")
+
+    add("next", cmd_next, "where you are on the one path and the next thing to do")
+
     sp = add("rules", cmd_rules, "show the pass rules a backtest must clear, or set them")
     sp.add_argument("--set", action="append", metavar="KEY=VALUE",
                     help="e.g. --set sharpe_min=1.2 --set trades_min=40")
@@ -1726,7 +2003,13 @@ def build_parser() -> argparse.ArgumentParser:
     sp = add("market", cmd_market, "what a symbol is: base, quote, kind, tick size, minimum order")
     sp.add_argument("symbol")
     sp.add_argument("--connection", help="ask this exchange; without it, only the symbol is parsed")
-    add("trading", cmd_trading, "trading status: connections (no keys), positions, approvals, journal")
+    sp = add("trading", cmd_trading, "trading status: connections (no keys), positions, approvals, journal")
+    sp.add_argument("--account", help="only this account's positions and journal: current, all, a key "
+                                      "(a2) or a label (see `accounts`)")
+    sp = add("accounts", cmd_accounts, "the accounts behind each connection: current, ended, and their "
+                                       "results (read-only; starting on a new account is done on the page)")
+    sp.add_argument("--show", help="one account, by key (a2) or label, with its closed trades")
+    sp.add_argument("--label", help="with --show: give that account a new name (only a local label)")
     sp = add("liquidation", cmd_liquidation, "would the exchange liquidate this entry before its stop? (no venue call)")
     sp.add_argument("--side", required=True, choices=("long", "short"))
     sp.add_argument("--entry", type=float, required=True, help="the price the entry is sized at")
@@ -1748,6 +2031,32 @@ def build_parser() -> argparse.ArgumentParser:
                     help=f"how many trades ahead to simulate (default {floor_odds.N_TRADES})")
     sp.add_argument("--paths", type=int, default=floor_odds.PATHS,
                     help=f"how many Monte Carlo paths (default {floor_odds.PATHS})")
+
+    sp = add("odds", cmd_odds, "the chance to pass an account's rules, or to be in profit, beside the same "
+                               "number with no edge (report only)")
+    sp.add_argument("connection", nargs="?", help="which connection; omit for every one")
+    sp.add_argument("--strategy", help="use this strategy's latest saved backtest, no connection needed")
+    sp.add_argument("--target", type=_positive, help="profit still to make in USD; asks for the chance to pass")
+    sp.add_argument("--max-loss", dest="max_loss", type=_positive, help="loss in USD that ends the account")
+    sp.add_argument("--daily-loss", dest="daily_loss", type=_positive,
+                    help="loss in one day that ends the account, if its rules have one. Your own daily limit is "
+                         "read from your limits and only stops that day")
+    sp.add_argument("--days", type=_positive, help="calendar days left to the deadline")
+    sp.add_argument("--min-days", dest="min_days", type=int, help="trading days needed before a pass counts")
+    sp.add_argument("--risk-usd", dest="risk_usd", type=_positive, nargs="+", metavar="USD",
+                    help="risk per trade sizes to compare (default: your limit, and 75%% and 50%% of it)")
+    sp.add_argument("--trades", type=int, default=floor_odds.N_TRADES,
+                    help=f"trades ahead for the profit question (default {floor_odds.N_TRADES})")
+    sp.add_argument("--paths", type=int, default=floor_odds.PATHS,
+                    help=f"how many futures to play (default {floor_odds.PATHS})")
+
+
+    sp = add("streak", cmd_streak,
+             "how long a losing streak is normal for a strategy, and what it costs (report-only)")
+    sp.add_argument("name")
+    sp.add_argument("--symbol")
+    sp.add_argument("--risk", type=float, default=None,
+                    help="risk per trade in USD for the cost (default: your max_risk_per_trade_usd limit)")
     add("kill", cmd_kill, "kill switch ON: skip pending approvals, close every position opentradingagents opened")
     add("unkill", cmd_unkill, "kill switch OFF")
     sp = add("alerts", cmd_alerts, "away alerts: status, test, a channel on/off, its levels, the daily "
@@ -1757,6 +2066,11 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("name", nargs="?", help="the channel's name (for daily: the time, HH:MM local)")
     sp.add_argument("--set", metavar="LEVELS",
                     help="for levels: the ones to keep on, e.g. urgent,decisions (or none)")
+    sp = add("stop-entries", cmd_stop_entries,
+             "stop opening NEW positions; everything open keeps its stop, target and exits "
+             "(allowing them again is the user's step in the dashboard)")
+    sp.add_argument("--for", dest="for_", metavar="DURATION",
+                    help="allow new trades again by themselves after this long, e.g. 8h, 30m, 1d")
 
     sp = add("activate", cmd_activate, "the old name for promote --to paper")
     sp.add_argument("name")
@@ -1772,6 +2086,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--since", help="look back from this date instead, YYYY-MM-DD (UTC)")
     sp.add_argument("--connection", help="only trades on this connection")
     sp.add_argument("--strategy", help="only trades from this strategy")
+    sp.add_argument("--account", help="only this account: current, all, a key (a2) or a label")
     sp.add_argument("--text", action="store_true", help="a readable report instead of JSON")
     sp.add_argument("--latest", action="store_true", help="print the latest stored report")
     sp.add_argument("--schedule", nargs="?", const="__show__",

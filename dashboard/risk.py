@@ -351,6 +351,19 @@ def _unreadable(order: Dict, ctx: Dict, lim: Dict) -> List[str]:
     return v
 
 
+def with_account_floor(lim: Dict, account_floor) -> Dict:
+    """The limits with the loss floor in force for one account: the tighter of the shared
+    ``max_total_loss_usd`` and the floor the user set for that account when it started
+    (``accounts.floor_for``). It can only tighten: a looser account floor changes nothing, and a
+    shared value that is not a number is kept, so the check still refuses on it."""
+    if not _num_ok(account_floor) or account_floor <= 0:
+        return lim
+    g = lim.get("max_total_loss_usd")
+    if g is None or (_num_ok(g) and account_floor < abs(g)):
+        return {**lim, "max_total_loss_usd": float(account_floor)}
+    return lim
+
+
 def check(order: Dict, ctx: Dict, cfg: Dict) -> List[str]:
     """order: {"symbol","side","qty","price","stop","risk_usd"}
     ctx: {"kill": bool, "open_positions": int, "orders_last_hour": int,
@@ -362,12 +375,28 @@ def check(order: Dict, ctx: Dict, cfg: Dict) -> List[str]:
           "open_risk_unmeasured": [symbol], # open positions with no stop to measure
           "open_sides": {"long": int, "short": int},
           "account_open_risk_usd": float,   # the same two, this connection's positions only
-          "account_open_risk_unmeasured": [symbol]}
+          "account_open_risk_unmeasured": [symbol],
+          "account_block": str | None,      # accounts.entry_block: why nothing new opens here
+          "account_floor_usd": float | None,# the account's own loss floor (tightens only)
+          "account_loss_error": str | None, # why the loss on this connection cannot be measured
+          "floor_latched": dict | None}     # the floor was reached here: no entry until the user acts
     """
-    lim = cfg["limits"]
+    lim = with_account_floor(cfg["limits"], ctx.get("account_floor_usd"))
     v: List[str] = []
     if ctx.get("kill"):
         v.append("the kill switch is on")
+    if ctx.get("account_block"):   # an account that ended or changed, not yet decided by the user
+        v.append(str(ctx["account_block"]))
+    se = ctx.get("stop_entries") or {}
+    if se.get("on"):
+        # The stop-new-trades switch blocks every route to a NEW order (auto, ask, an approved
+        # request, a retry after a missed fill). Exits, stops and the kill switch never reach here.
+        if se.get("corrupt"):
+            v.append(se.get("message") or "new trades are stopped")
+        else:
+            until = se.get("until")
+            when = (" until " + time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(int(until)))) if until else ""
+            v.append(f"new trades are stopped{when} (your open positions keep running)")
     bad = _unreadable(order, ctx, lim)
     if bad:   # fail closed: a check on a number that is not one would pass where it must refuse
         return v + bad
@@ -409,6 +438,17 @@ def check(order: Dict, ctx: Dict, cfg: Dict) -> List[str]:
         v.append("no total loss limit is set: choose one before trading (limits.max_total_loss_usd)")
     elif lost is not None and lost >= abs(floor):
         v.append(f"this account is down ${lost:,.2f}, which reached your limit of ${abs(floor):,.2f}")
+    elif lost is None and ctx.get("account_loss_error"):
+        # a floor nobody can measure protects nothing: refuse rather than skip the check
+        v.append(f"your loss floor of ${abs(floor):,.2f} cannot be checked because this account's loss "
+                 f"cannot be measured: {ctx['account_loss_error']}. Nothing new is placed until it "
+                 f"can be; re-measure the account in the dashboard if it has no starting balance above zero")
+    latched = ctx.get("floor_latched")
+    if latched:
+        at = latched.get("floor")
+        v.append(f"this account reached your loss floor{f' of ${float(at):,.2f}' if at is not None else ''} "
+                 f"and your agent closed what it opened there; nothing new is placed until you raise "
+                 f"the floor or re-measure the account in the dashboard")
     room = ctx.get("venue_loss_room")
     if room is not None and order.get("risk_usd", 0) > room:
         v.append(f"the exchange closes this account after another ${room:,.2f} of loss, "

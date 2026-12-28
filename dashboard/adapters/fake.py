@@ -1,4 +1,5 @@
 """An in-memory exchange used by the tests (and handy for trying the flow without keys)."""
+import time
 from typing import Dict, Optional
 
 from . import BaseAdapter, ProtectionError
@@ -50,6 +51,16 @@ class FakeAdapter(BaseAdapter):
 
     def exit_fills(self, symbol, side, since_ms):
         return BOOK["exit_fills"].get(symbol)
+
+    def journey(self, *a, **k):
+        """A test journey, so the optional post-Live hook has something to exercise. Set
+        ``BOOK["journey"]`` to a list to return it, to the string "boom" to raise (the reader
+        must survive that), or leave it unset for the default of no extra steps."""
+        j = BOOK.get("journey")
+        if j == "boom":
+            from . import AdapterError
+            raise AdapterError("the venue refused the journey read")
+        return j
 
     def price(self, symbol):
         return BOOK["prices"].get(symbol) or _live_price(symbol)
@@ -104,3 +115,22 @@ class FakeAdapter(BaseAdapter):
         self.cleanup(symbol)
         BOOK["orders"].append(("close", symbol, pos["qty"]))
         return {"order_id": f"c{len(BOOK['orders'])}", "price": self.price(symbol), "qty": pos["qty"]}
+
+
+class FakeAccountsAdapter(FakeAdapter):
+    """The fake exchange with an account that can change, end, flap or fail to read, for the
+    account lifecycle tests: ``BOOK["identity"]`` is what ``account_identity`` returns, and an
+    Exception there is raised."""
+    label = "fake accounts exchange"
+
+    def open(self, symbol, side, qty, stop, target, leverage, margin_mode, max_slippage_pct=0.2):
+        res = super().open(symbol, side, qty, stop, target, leverage, margin_mode, max_slippage_pct)
+        if "identity_after_open" in BOOK:   # the venue moved between the send and the fill
+            BOOK["identity"] = BOOK.pop("identity_after_open")
+        return res
+
+    def account_identity(self):
+        ident = BOOK.get("identity")
+        if isinstance(ident, Exception):
+            raise ident
+        return {"as_of": time.time(), **ident} if isinstance(ident, dict) else None   # it answers when asked

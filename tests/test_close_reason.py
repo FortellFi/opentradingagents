@@ -125,6 +125,26 @@ def test_our_own_close_is_the_apps(t):
     assert ev["close_reason"] == "app" and ev["reason_estimated"] is False
 
 
+def test_a_close_records_which_fees_its_result_already_has(t):
+    """A result the engine works out has the exit fee when the venue's fills gave one, else none; the
+    venue's own result has them all. ``live_check`` compares with a backtest by it."""
+    fills = {"price": 60_600.0, "qty": 0.083, "fee": 2.0}
+    ev = _closed_by_venue(t, fills=fills)
+    assert ev["pnl_fees"] == "exit" and ev["pnl"] == round((60_600.0 - ev["entry"]) * ev["qty"] - 2.0, 4)
+
+
+def test_the_venues_own_result_has_every_fee(t):
+    ev = _closed_by_venue(t, fills={"price": 60_600.0, "qty": 0.083, "fee": 2.0, "pnl": 45.0})
+    assert ev["pnl"] == 45.0 and ev["pnl_fees"] == "all"
+
+
+def test_our_own_close_at_a_price_has_no_fee_in_its_result(t):
+    t.handle_signal(sig(), {"connection": "test", "mode": "auto"}, RISK)
+    fake.BOOK["prices"]["BTCUSDT"] = 60_600.0
+    ev = t.handle_signal(sig("flat"), {"connection": "test", "mode": "auto"}, RISK)
+    assert ev["pnl_fees"] == "none" and ev["fee"] == 0.0
+
+
 # ---- Fortell's record, mapped
 
 TAG = "opentradingagents"

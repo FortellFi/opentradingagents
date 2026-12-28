@@ -11,6 +11,7 @@ ponytail: stdlib urllib, no SDK. Ledger comes from the connection ("challenge" =
 """
 import hashlib
 import json
+import math
 import re
 import socket
 import time
@@ -114,6 +115,14 @@ _DONE_STATUS = {"cancelled", "canceled", "filled", "closed", "triggered", "done"
                 "rejected", "complete", "completed"}
 
 
+def _equity(acct: Dict) -> Optional[float]:
+    """The account's equity, or None when the reply has no readable ``equityUsd``. Never the
+    starting capital and never 0 in its place: the loss floor is measured from this number, so
+    a missing field must neither hide a loss nor read as the whole account lost."""
+    v = _num(acct, "equityUsd")
+    return v if v is not None and math.isfinite(v) else None
+
+
 #: Fortell's ceiling for slippageBps on /perps/open and /perps/close. It refuses anything above
 #: with 400 invalid_arguments ("Number must be less than or equal to 300 at slippageBps") -- and a
 #: refused close leaves the position open, including the kill switch's closes. Getting out at the
@@ -160,6 +169,8 @@ class Adapter(BaseAdapter):
         self._account_cache: Optional[Dict] = None
         self._account_at = 0.0
         self._owner_cache: Dict[tuple, tuple] = {}   # open position -> (opened by us?, when asked)
+        self._progress_memo: Optional[Dict] = None   # the last /progress read, for account_identity
+        self._progress_at = 0.0
 
     # ------------------------------------------------------------------ transport
 
@@ -258,7 +269,7 @@ class Adapter(BaseAdapter):
             raise AdapterError("this Fortell key can only read. Make one with the trade-evaluation "
                                f"scope to place orders (this key has: {', '.join(scopes) or 'read'}).")
         acct = self._account()
-        equity = _num(acct, "equityUsd", "capitalUsd", default=0.0)
+        equity = _equity(acct)   # None when unreadable: then no floor baseline is recorded
         # The account label, size and id come straight out of the account block this check
         # already read -- no extra endpoint -- so the dashboard can show "Eval $100 · #9XYV".
         label = "Evaluation" if self.ledger == "challenge" else f"{self.ledger} account".title()
@@ -270,7 +281,10 @@ class Adapter(BaseAdapter):
                 "scopes": who.get("scopes")}
 
     def balance(self, symbol: str) -> float:
-        return _num(self._account(), "equityUsd", "capitalUsd", default=0.0)
+        equity = _equity(self._account())
+        if equity is None:
+            raise AdapterError("the account reply has no readable equityUsd, so the balance is unknown")
+        return equity
 
     def free_margin(self, symbol: str) -> float:
         acct = self._account()
@@ -329,7 +343,7 @@ class Adapter(BaseAdapter):
         crit, levels = prog.get("criteria") or {}, prog.get("levels") or {}
         ends_at = _num(prog.get("challenge") or {}, "endsAt")
         lim = acct.get("limits") or {}
-        equity = _num(acct, "equityUsd", "capitalUsd", default=0.0)
+        equity = _equity(acct)
         capital = _num(acct, "capitalUsd", "startingCapitalUsd")
         per_pos = _num(lim, "maxMarginPerPositionUsd") or _num(acct, "maxMarginPerPositionUsd")
         days_left = round(max(0.0, (ends_at - time.time()) / 86400), 1) if ends_at else None
@@ -360,7 +374,88 @@ class Adapter(BaseAdapter):
             res = self._call("GET", "/progress", {"ledger": self.ledger})
         except Exception:  # noqa: BLE001
             return {}
-        return res if isinstance(res, dict) else {}
+        res = res if isinstance(res, dict) else {}
+        self._progress_memo, self._progress_at = res, time.time()
+        return res
+
+    #: How long the last /progress read is used for the account's state. It is read with the
+    #: account card (about once a minute); nothing here reads it again.
+    PROGRESS_MEMO_SECONDS = 180.0
+    #: Fortell's words for an account that is over, and what the page says for each.
+    _ENDED = {"passed": ("it passed", "Passed"), "pass": ("it passed", "Passed"),
+              "funded": ("it passed and moved on", "Passed"),
+              "failed": ("it reached the venue's loss limit", "Did not pass"),
+              "breached": ("it reached the venue's loss limit", "Did not pass"),
+              "liquidated": ("it reached the venue's loss limit", "Did not pass"),
+              "expired": ("its time ran out", None), "ended": ("it ended", None),
+              "closed": ("it was closed", None), "completed": ("it ended", None)}
+    _ACTIVE = ("active", "open", "running", "live", "in_progress", "ongoing")
+
+    def account_identity(self) -> Optional[Dict]:
+        """Which Fortell account this key trades, from the account block every read already
+        fetches (``/perps/positions``, cached a few seconds) and the last ``/progress`` read made
+        for the account card. No call is made for this alone, beyond the cached account read.
+        An unfamiliar status word says nothing (None), never "ended". ``as_of``: when the older
+        of the replies it is built from was read, so one reply looked at twice is one read."""
+        acct = self._account()
+        prog = self._progress_memo if (self._progress_memo is not None and
+                                       time.time() - self._progress_at <= self.PROGRESS_MEMO_SECONDS) else {}
+        ch = prog.get("challenge") if isinstance(prog.get("challenge"), dict) else {}
+        vid = acct.get("accountId") or ch.get("accountId") or ch.get("id")
+        status = str(ch.get("status") or acct.get("status") or ch.get("state") or "").strip().lower()
+        ends_at = _num(ch, "endsAt")
+        started = None
+        for src in (ch, acct):
+            for k in ("startedAt", "startsAt", "createdAt", "openedAt"):
+                v = _num(src, k)
+                if v:
+                    started = v
+                    break
+            if started:
+                break
+        if ends_at and ends_at > 1e12:
+            ends_at /= 1000
+        if started and started > 1e12:
+            started /= 1000
+        st, reason, result = None, None, None
+        if status in self._ENDED:
+            st = "ended"
+            reason, result = self._ENDED[status]
+        elif status in self._ACTIVE:
+            st = "active"
+        if acct.get("active") is False and st is None:
+            st, reason = "ended", "the venue marks it as no longer active"
+        if st != "ended" and ends_at and time.time() > ends_at:
+            st, reason = "ended", "its time ran out"
+        return {"id": str(vid) if vid else None, "state": st, "reason": reason, "result": result,
+                "as_of": self._progress_at if ch else self._account_at,
+                "started_at": started, "ends_at": ends_at,
+                "size_usd": _num(acct, "capitalUsd", "startingCapitalUsd"), "currency": "USD"}
+
+    def account_identity_now(self) -> Optional[Dict]:
+        """``account_identity`` with the account block and ``/progress`` both read again now. A
+        failed ``/progress`` is a failed read, except on a key that never had it (403 or 404, and
+        no reply before): there the account block alone marks an end, so alone it may take it back.
+        "ended" in either reply wins. With no status word in any of them, an end still ahead or an
+        account marked active says it runs; an unfamiliar word says nothing."""
+        self.forget_cached_reads()
+        acct = self._account()
+        try:
+            prog = self._call("GET", "/progress", {"ledger": self.ledger})
+            self._progress_memo, self._progress_at = prog if isinstance(prog, dict) else {}, time.time()
+        except AdapterError as e:
+            if self._progress_memo is not None or getattr(e.__cause__, "code", None) not in (403, 404):
+                raise
+        ident = self.account_identity()
+        ch = (self._progress_memo or {}).get("challenge")
+        ch = ch if isinstance(ch, dict) else {}
+        words = [str(w).strip().lower() for w in (ch.get("status"), ch.get("state"), acct.get("status")) if w]
+        if acct.get("active") is False or any(w in self._ENDED for w in words):
+            ident["state"] = "ended"
+        elif ident["state"] is None and not words and (
+                acct.get("active") is True or (ident["ends_at"] or 0) > time.time()):
+            ident["state"] = "active"
+        return ident
 
     def price(self, symbol: str) -> float:
         m = self._market(symbol)

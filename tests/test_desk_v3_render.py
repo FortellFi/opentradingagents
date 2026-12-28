@@ -91,6 +91,8 @@ const {versionLine} = (() => { __VERSION__
 // the shared cost helper lives in desk.js (imported by desk-v3.js); mirror it here, as the harness
 // stubs desk.js rather than inlining it
 const costed = r => { const c = r && r.costs; return !!c && ((+c.fee_bps || 0) > 0 || (+c.slippage_bps || 0) > 0); };
+// the account view (accounts.js), without its click listeners: the harness has no real document
+__ACCOUNTS__
 __DESKV3__
 const out = {};
 // Items 2/4: with paper tracks present, the default "all" scope shows a card per account (venue +
@@ -102,6 +104,32 @@ DV.gv = _single;
 DV.stageFilter = "live";
 try { out.live = renderDeskV3(); } catch (e){ out.live = "THREW: " + e.message + "\\n" + (e.stack||""); }
 try { DV.gv = "all"; out.heroall = renderDeskV3(); DV.gv = _single; } catch (e){ out.heroall = "THREW: " + e.message; }
+// the Account views (accounts.js): the Overview as it renders for each account and for all of them
+out.acctviews = {};
+// the account notice at the bottom of the sidebar, and its slim bar for narrow screens
+try {
+  const _n = "fortell-eval", _paint = acPaintDialog;
+  acPaintDialog = () => {}; document.getElementById = document.getElementById || (() => null);
+  acctOpenDialog(_n); out.acctdialog = acDialog(); out.acctkey = AC.key;
+  AC.floor[_n] = "12.5"; AC.pick[_n] = {"x|Y": "auto"}; AC.ans[_n] = {k: "mine"};
+  acctOpenDialog(_n); out.acctkept = AC.floor[_n] || "";
+  const _h = (acConns()[_n] || {}).hold;
+  if (_h && _h.to){   // the venue moves on while the window is open
+    _h.to = "a3"; out.acctmoved = acDialog();
+    acctOpenDialog(_n); out.acctcleared = [AC.floor[_n], AC.pick[_n], AC.ans[_n], AC.key].map(x => x ?? null);
+    _h.to = "a2";
+  }
+  AC.dlg = null; acPaintDialog = _paint;
+} catch (e){ out.acctdialog = "THREW: " + e.message; }
+try { out.notice = acNoticeHTML(acNotices(), false); out.noticebar = acNoticeHTML(acNotices(), true); } catch (e){ out.notice = out.noticebar = "THREW: " + e.message; }
+const _acList = ((S.data.trading || {}).accounts || {}).accounts || [];
+if (_acList.length > 1){
+  const _view = S.view; S.view = "overview";
+  ["current", "all", ..._acList.filter(a => !a.current).map(a => a.key)].forEach(k => {
+    try { out.acctviews[k] = acctWith(k, () => renderDeskV3()); } catch (e){ out.acctviews[k] = "THREW: " + e.message + "\\n" + (e.stack||""); }
+  });
+  S.view = _view;
+}
 // item 8: the account card's Paper side of the Real|Paper toggle
 try { DV.gv = "all"; DV.heroMode = "paper"; out.heropaper = renderDeskV3(); DV.heroMode = "real"; DV.gv = _single; } catch (e){ out.heropaper = "THREW: " + e.message; }
 DV.stageFilter = "paper";
@@ -119,6 +147,14 @@ try { out.ideastage = renderDeskV3(); } catch (e){ out.ideastage = "THREW: " + e
 DV.stageFilter = "live";
 try { out.activity = activityPage(); } catch (e){ out.activity = "THREW: " + e.message; }
 try { out.livedetail = liveDetail("ma-envelope-reversion"); } catch (e){ out.livedetail = "THREW: " + e.message + "\\n" + (e.stack||""); }
+// Live vs backtest: one result with its fees taken off, and one whose row does not say which fees it has
+try {
+  const lcRow = (lv, gap) => ({signal_bar_ts: 1797426000000, side: "long", live: lv, backtest: {r: 0.979}, r_gap: gap, live_exit: "app", backtest_exit: "signal", exit_match: true});
+  out.livecheck = liveDetail("ma-envelope-reversion", {liveCheck: {pairs: [{symbol: "ZEPHUSDT", counts: {matched: 2, live: 2},
+    r_gap: {count: 2, avg: 0.005, within_luck: null, enough: true, fees_unknown: 1, fees_decide: true, avg_if_fees_missing: 0},
+    matched: [lcRow({pnl: 9.89, r: 0.979, fees_off: 0.1, r_if_fees_missing: 0.979}, 0.0001),
+              lcRow({pnl: 9.89, r: 0.989, fees_off: null, r_if_fees_missing: 0.979}, 0.01)]}]}});
+} catch (e){ out.livecheck = "THREW: " + e.message; }
 DV.hilite = "VVVUSDT";   // a notification asking to flag one market's row
 try { out.livedetail_hl = liveDetail("ma-envelope-reversion"); } catch (e){ out.livedetail_hl = "THREW: " + e.message; }
 DV.hilite = "";
@@ -167,6 +203,21 @@ out.fe = {
   entriesPaused: friendlyError({event: "rejected", reasons: ["Perps entries are paused"], code: "entries_stopped"}),
   cents: friendlyError("this trade could lose $49.80 at its stop; with a 20% allowance for stops filling late that is $59.76, but only $50.00 is left before your floor"),
 };
+// goal flow: the Overview goal line and the Describe goal header both read S.data.next. A
+// hostile goal is quoted as data (escaped), never as markup.
+S.data = S.data || {};
+S.data.next = {goal: "grow <b>safely</b>", goal_kind: "trade", step: "setup", actor: "you",
+  says: "Finish setting up: one more answer", command: null, page: "overview", cta: null, trading: false,
+  steps: [{id: "setup", label: "Setup", state: "now"}, {id: "describe", label: "Describe", state: "next"},
+          {id: "backtest", label: "Backtest", state: "future"}, {id: "paper", label: "Paper", state: "future"},
+          {id: "live", label: "Live", state: "future"}], journeys: []};
+DV.deskTab = "overview";
+try { out.ovgoal = renderDeskV3(); } catch (e){ out.ovgoal = "THREW: " + e.message + "\\n" + (e.stack||""); }
+S.data.next = {...S.data.next, trading: true, step: "live", actor: "agent", says: "Live and watching for the next signal",
+  journeys: [{connection: "demo", steps: [{id: "pass", name: "Pass <it>", state: "now", says: "halfway there"}]}]};
+try { out.ovlive = renderDeskV3(); } catch (e){ out.ovlive = "THREW: " + e.message; }
+DV.deskTab = undefined;
+try { out.describe_goal = describeStage(); } catch (e){ out.describe_goal = "THREW: " + e.message; }
 console.log(JSON.stringify(out));
 """
 
@@ -177,9 +228,16 @@ def news_source() -> str:
     return src[:src.index("document.addEventListener")]
 
 
+def accounts_source() -> str:
+    """The account view module, without its document listeners."""
+    src = module("accounts")
+    return src[:src.index("document.addEventListener")]
+
+
 def render(page, d, tmp_path) -> dict:
     src = (HARNESS
            .replace("__NEWS__", news_source())
+           .replace("__ACCOUNTS__", accounts_source())
            .replace("__VERSION__", module("version"))
            .replace("__DESKV3__", module("desk-v3"))
            .replace("__PAGE__", json.dumps(page))
@@ -1424,13 +1482,62 @@ def test_describe_stage_replaces_the_idea_list(page, d, tmp_path):
     out = render(page, d, tmp_path)
     assert ">Describe<" in out["live"]                                    # the first pipeline tile is Describe
     stage = out["ideastage"]
-    assert 'class="ds-wrap"' in stage and "Describe an idea" in stage     # the idea stage IS Describe
+    assert 'class="ds-wrap"' in stage                                    # the idea stage IS Describe
     ds = out["describe"]
+    # the step now starts from the goal: a goal line, then the two ways in
+    assert 'class="ds-goal' in ds                                        # the goal line that starts the step
+    assert "Let your agent find ideas for this goal" in ds and "I have an idea" in ds
+    assert 'class="ds-say"' in ds and "opentradingagents" in ds          # each way gives a sentence to say
     assert "Example prompts" in ds and "What happens next" in ds
     assert 'class="ds-copy"' in ds and "data-copy=" in ds                 # copyable example prompts
     assert 'class="snm ds-idea"' not in ds                               # the "ideas you described" chips are gone (item 2)
     assert "Ideas to start from" in ds and 'class="ds-seed lc"' in ds     # three library starters (item 14)
     assert "data-libteaser=" in ds                                        # a starter opens its library page
+
+
+def test_the_overview_goal_card_shows_the_goal_path_and_next(page, d, tmp_path):
+    """The goal card on the Overview: the goal, the one path as named dots, the next action, and
+    one button only when the user must act. The goal is escaped, not run."""
+    out = render(page, d, tmp_path)
+    g = out["ovgoal"]
+    assert "ovgoal" in g                                                         # a narrow card, not a top line
+    assert "grow &lt;b&gt;safely&lt;/b&gt;" in g and "<b>safely</b>" not in g   # the goal is data
+    assert 'class="ov-dot st-now"' in g and ">Setup<" in g and ">Live<" in g     # the one path as dots
+    assert "Finish setting up" in g                                              # the next says
+    assert "Finish setup" in g and 'data-view="profile"' in g                    # the user-must-act button
+
+
+def test_the_overview_goal_card_gives_way_to_a_live_line_once_live(page, d, tmp_path):
+    out = render(page, d, tmp_path)
+    lv = out["ovlive"]
+    assert "ovgoal" in lv and 'class="ovg-live"' in lv                           # the card shows a "Live" line
+    assert "Live and watching for the next signal" in lv
+    assert 'class="ov-dot' not in lv                                             # the path row is gone once live
+    assert "Finish setup" not in lv                                              # no action button once live
+
+
+def test_the_desk_opens_on_the_step_the_user_is_on_once():
+    """An empty desk starts at Describe, not at an empty Live; after that the user's own pick stays."""
+    import shutil
+    import subprocess
+    if not shutil.which("node"):
+        import pytest
+        pytest.skip("node is needed")
+    src = (Path(__file__).resolve().parents[1] / "dashboard" / "static" / "desk-v3.js").read_text()
+    a = src.index("const STAGE_OF_STEP"); b = src.index("function stageContent")
+    js = ("const DV = {stageFilter: 'live'}; let N = null; const deskNext = () => N;" + src[a:b] +
+          "const out = []; startStage(); out.push(DV.stageFilter); N = {step: 'describe'}; startStage(); out.push(DV.stageFilter);"
+          "DV.stageFilter = 'paper'; startStage(); out.push(DV.stageFilter); console.log(out.join(','));")
+    got = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=30)
+    assert got.stdout.strip() == "live,idea,paper", got.stderr
+
+
+def test_the_describe_goal_header_quotes_the_goal_as_data(page, d, tmp_path):
+    out = render(page, d, tmp_path)
+    dg = out["describe_goal"]
+    assert 'class="ds-goal"' in dg and "Your goal" in dg
+    assert "grow &lt;b&gt;safely&lt;/b&gt;" in dg and "<b>safely</b>" not in dg
+    assert "Change" in dg and 'data-view="profile"' in dg
 
 
 def test_overview_prefers_the_live_venue_balance_with_estimate_fallback(page, d, tmp_path):
@@ -2120,6 +2227,79 @@ def test_the_rule_switching_a_strategy_off_reads_plainly_in_activity(page, d, tm
     assert 'VVV <span class="ev-k k-risk">switched off by your rule</span> · 4 losing trades in a row reached your limit of 4' in act
 
 
+# ── the loss floor (reached, latched, cleared) ─────────────────────────────
+
+def test_a_reached_loss_floor_is_the_first_breach_on_the_overview(page, d, tmp_path):
+    """A connection latched at its loss floor is stated in the Overview's breach alert, before the
+    other rows, with what your agent did and how the user clears it. No latch, no such row."""
+    p = copy.deepcopy(page)
+    p["trading"]["floor_latched"] = {"fortell-eval": {"floor": 5.5, "loss": 5.75, "equity": 94.25, "baseline": 100}}
+    html = render(p, d, tmp_path)["live"]
+    assert 'class="d3-breaches"' in html
+    i = html.index("reached its loss floor")
+    assert html.index("open stop risk") > i                       # the latch row comes first
+    assert "down $5.75" in html and "Your agent closed what it opened there" in html
+    assert "re-measure the account on Connections" in html
+    assert "reached its loss floor" not in render(page, d, tmp_path)["live"]
+
+
+def test_an_account_stopped_by_its_floor_shows_no_money_left_on_the_overview(page, d, tmp_path):
+    """Latched at its floor, or with a loss that cannot be measured, an account places nothing new,
+    so its Room left reads "floor reached" or "not measured" in the hero and the Limits card, never an
+    amount. In the two-venue table only that venue's column says so."""
+    p = copy.deepcopy(page)
+    p["trading"]["floor_latched"] = {"fortell-eval": {"floor": 5.5, "loss": 5.75, "equity": 94.25, "baseline": 100}}
+    html = render(p, d, tmp_path)["live"]
+    assert '<span class="k">Room left</span><span class="v down">floor reached</span>' in html
+    assert '<span class="val">floor reached</span>' in html               # the Limits card's row
+    assert '<span class="k">Room left</span><span class="v ">$3.60</span>' not in html
+    q = copy.deepcopy(page)
+    q["trading"]["connections"][0]["remeasure"] = True
+    html = render(q, d, tmp_path)["live"]
+    assert '<span class="k">Room left</span><span class="v down">not measured</span>' in html
+    assert '<span class="val">not measured</span>' in html
+    # two venues, one latched: the table column of that venue says so, the other keeps its amount
+    p["trading"]["connections"] = p["trading"]["connections"] + [
+        {"name": "binance-main", "kind": "ccxt", "exchange": "binanceusdm", "baseline_equity": 500,
+         "capital_usd": 500, "testnet": False}]
+    allview = render(p, d, tmp_path)["heroall"]
+    tbl = allview[allview.index("d3-limtbl"):allview.index("</table>", allview.index("d3-limtbl"))]
+    assert '<td class="num">floor reached</td>' in tbl and '<td class="num">$5.50</td>' in tbl
+    # an account that is not stopped keeps its amount
+    assert '<span class="v ">$3.60</span>' in render(page, d, tmp_path)["live"]
+
+
+def test_a_re_measured_floor_reads_plainly_in_activity(page, d, tmp_path):
+    """floor_rebaselined is a Risk event with the new starting value as detail and the account named."""
+    p = copy.deepcopy(page)
+    p["trading"]["journal"].append({"at": NOW - 5, "event": "floor_rebaselined", "connection": "fortell-eval", "equity": 96.4})
+    act = render(p, d, tmp_path)["activity"]
+    assert '<span class="ev-k k-risk">Loss floor re-measured</span> · the floor counts from this value' in act
+    assert ">New start<" in act and "$96.40" in act
+    assert '<div class="ap-meta">Fortell</div>' in act
+
+
+def test_floor_events_read_plainly_in_activity(page, d, tmp_path):
+    """floor_reached and floor_released are Risk events on the Activity page and card, with the
+    key words coloured and the loss and floor as detail."""
+    p = copy.deepcopy(page)
+    p["trading"]["journal"] += [
+        {"at": NOW - 20, "event": "floor_reached", "connection": "fortell-eval", "floor": 5.5, "loss": 5.75,
+         "equity": 94.25, "baseline": 100, "positions": 2, "message": "down $5.75"},
+        {"at": NOW - 10, "event": "floor_released", "connection": "fortell-eval",
+         "reason": "the account was re-measured in the dashboard"},
+    ]
+    out = render(p, d, tmp_path)
+    act = out["activity"]
+    assert '<span class="ev-k k-risk">Loss floor reached</span>' in act
+    assert "closing what your agent opened, nothing new until you act" in act
+    assert ">Down<" in act and "$5.75" in act and ">Floor<" in act
+    assert '<span class="ev-k k-up">Loss floor cleared</span>' in act
+    assert "the account was re-measured in the dashboard" in act
+    assert act.count('<div class="ap-meta">Fortell</div>') == 2   # which account, with no strategy
+    assert "Loss floor reached" in out["live"]                    # the Overview's activity card too
+
+
 # ── the optional news check ──────────────────────────────────────────────────
 
 NEWS_HARNESS = """
@@ -2576,6 +2756,150 @@ def test_every_positions_table_uses_the_full_page_width():
     assert rules and not any("max-width" in r for r in rules)
 
 
+# ── the Account views keep every part of the account card ─────────────────────
+
+def accounts_page(page):
+    """Two accounts on the one connection: a1 ended 10 days ago, a2 trading now."""
+    p = copy.deepcopy(page)
+    ended = NOW - 10 * 86400
+    for r in p["trading"]["journal"]:
+        if r.get("event") == "closed":
+            r["account"] = "a2"
+            r["connection"] = "fortell-eval"
+    for i, pnl in enumerate((1.2, -0.4, 2.1, -0.8, 1.5)):
+        p["trading"]["journal"].append({"at": ended - (6 - i) * 86400, "event": "closed", "connection": "fortell-eval",
+                                        "account": "a1", "strategy": "ma-envelope-reversion", "symbol": "VVVUSDT",
+                                        "side": "long", "pnl": pnl, "entry": 25.0, "exit": 25.5, "qty": 1})
+    for pos in p["trading"]["positions"]:
+        pos["account"] = "a2"
+    p["trading"]["accounts"] = {
+        "accounts": [
+            {"key": "a1", "connection": "fortell-eval", "label": "Account 1", "state": "ended", "current": False,
+             "started_at": ended - 14 * 86400, "first_seen": ended - 14 * 86400, "ended_at": ended,
+             "start_equity": 100.0, "final_equity": 103.6, "result_usd": 3.6, "reason": "its time ran out",
+             "trades": 5, "trades_wins": 3, "trades_losses": 2, "trades_pnl": 3.6, "trades_unknown_pnl": 0,
+             "legacy": False, "currency": "USD"},
+            {"key": "a2", "connection": "fortell-eval", "label": "Account 2", "state": "active", "current": True,
+             "started_at": ended + 3600, "first_seen": ended + 3600, "ended_at": None, "start_equity": 100.0,
+             "trades": 1, "trades_wins": 0, "trades_losses": 1, "trades_pnl": -0.61, "trades_unknown_pnl": 0,
+             "legacy": False, "currency": "USD"}],
+        "connections": {"fortell-eval": {"current": "a2", "removed": False, "checking": False, "hold": None}},
+        "unreadable": None}
+    return p
+
+
+@pytest.mark.parametrize("view", ["current", "all", "a1"])
+def test_every_account_view_keeps_the_chart_ranges_floor_figures_and_limits(page, d, tmp_path, view):
+    html = render(accounts_page(page), d, tmp_path)["acctviews"][view]
+    assert not html.startswith("THREW"), html
+    for part in ('class="d3-eq"', 'class="eq-chart"', 'class="eqc-wrap"', 'data-chart=',
+                 'data-eqrange="1d"', 'data-eqrange="1w"', 'data-eqrange="1m"', 'data-eqrange="all"',
+                 "worst case", "loss floor", "past floor", 'class="d3-lim', "<h2>Limits</h2>",
+                 ">Account value<", ">Profit / loss<", ">Open P&L<", ">Room left<"):
+        assert part in html, f"{part} is missing in the {view} view"
+
+
+def test_the_ended_account_shows_its_own_life_and_figures(page, d, tmp_path):
+    html = render(accounts_page(page), d, tmp_path)["acctviews"]["a1"]
+    assert "Account 1" in html and ">Ended<" in html and "Started with" in html and "Result" in html
+    assert "eqc-dot" in html, "its own trades are dots on its own line"
+    assert "in force now" in html
+    assert "+$3.60" in html
+
+
+def test_all_accounts_draws_one_line_per_account_and_keeps_the_title_elsewhere(page, d, tmp_path):
+    out = render(accounts_page(page), d, tmp_path)
+    html = out["acctviews"]["all"]
+    assert html.count("<polyline") >= 2 and "Account 1 · fortell-eval" in html and "Account 2 · fortell-eval" in html
+    assert "Every account, ended ones too" in html
+    plain = render(page, d, tmp_path)["heroall"]
+    assert ">All accounts<" in plain, "the normal view keeps its title"
+
+
+# ── the account notice: small, in the sidebar, one per kind ──────────────────
+
+def held(page, hold, label="Account 1"):
+    p = accounts_page(page)
+    p["trading"]["accounts"]["accounts"][0]["label"] = label
+    p["trading"]["accounts"]["connections"]["fortell-eval"]["hold"] = hold
+    return p
+
+
+def test_the_notice_for_a_new_account_is_small_and_complete(page, d, tmp_path):
+    out = render(held(page, {"kind": "changed", "from": "a1", "to": "a2", "offer": []}), d, tmp_path)
+    n = out["notice"]
+    assert "Account 1" in n and "ended" in n and "+$3.60" in n and "Account 2 is ready" in n
+    assert 'data-acopen="fortell-eval"' in n and "Start Account 2" in n and "Look back" in n
+    assert "Nothing trades" not in n, "no sentences in the sidebar"
+    assert 'data-acopen="fortell-eval"' in out["noticebar"] and ">Start<" in out["noticebar"]
+    for view, html in out["acctviews"].items():
+        assert "ac-note" not in html and "ac-card" not in html, f"the notice is no longer in the {view} page body"
+
+
+def test_the_notice_while_waiting_for_a_new_account(page, d, tmp_path):
+    n = render(held(page, {"kind": "ended", "from": "a1", "to": None, "offer": []}), d, tmp_path)["notice"]
+    assert "Waiting for a new account" in n and "Details" in n and "Start" not in n and "Look back" in n
+
+
+def test_a_wrong_end_can_be_undone_from_the_window(page, d, tmp_path):
+    out = render(held(page, {"kind": "ended", "from": "a1", "to": None, "offer": []}), d, tmp_path)["acctdialog"]
+    assert 'data-acreopen="fortell-eval"' in out and "It has not ended" in out and "strategies stay off" in out
+    new = render(held(page, {"kind": "changed", "from": "a1", "to": "a2", "offer": []}), d, tmp_path)["acctdialog"]
+    assert "Start on Account 2" in new and "data-acreopen" not in new, "a new account is a start, with its own floor"
+
+
+def test_a_choice_belongs_to_the_account_the_window_showed(page, d, tmp_path):
+    ended = render(held(page, {"kind": "ended", "from": "a1", "to": None, "offer": []}), d, tmp_path)
+    assert ended["acctkey"] == "a1"
+    out = render(held(page, {"kind": "changed", "from": "a1", "to": "a2", "offer": []}), d, tmp_path)
+    assert out["acctkey"] == "a2" and out["acctkept"] == "12.5", "the same account keeps what was typed"
+    moved = out["acctmoved"]
+    assert "The account changed" in moved and "Nothing was changed" in moved and "Account 2" in moved
+    assert 'data-acopen="fortell-eval"' in moved and "data-acgo" not in moved, "no Start for an account not shown"
+    assert out["acctcleared"] == [None, None, None, "a3"], "a floor typed for one account is not offered for the next"
+
+
+def test_every_account_choice_is_sent_with_the_key_that_was_shown():
+    src = (PAGE.parent / "static" / "accounts.js").read_text()
+    posts = re.findall(r'post\([^;]*?/api/accounts/(?:start|keep|reopen)[^;]*?\{([^}]*)\}', src)
+    assert len(posts) == 3 and all("account: AC.key" in p for p in posts), posts
+
+
+@pytest.mark.parametrize("to", [None, "a2"])
+def test_a_held_trade_says_stop_all_does_not_cover_it_everywhere(page, d, tmp_path, to):
+    p = held(page, {"kind": "changed" if to else "ended", "from": "a1", "to": to, "offer": []})
+    p["trading"]["positions"][0].update(connection="fortell-eval", account_ask=True)
+    out = render(p, d, tmp_path)
+    assert "Stop all skips 1 trade" in out["notice"]
+    assert "Stop all trading does not close" in out["acctdialog"]
+    assert "Stop all skips it" in out["acctviews"]["all"], "and on the position itself"
+
+
+def test_the_notice_when_the_balance_rose(page, d, tmp_path):
+    n = render(held(page, {"kind": "balance", "from": "a2", "to": "a2", "rise": 6.0, "before": 100, "after": 106}), d, tmp_path)["notice"]
+    assert ">Balance<" in n and "rose" in n and "+$6.00" in n and "Check it" in n and "not profit yet" in n
+
+
+def test_a_long_label_keeps_its_full_name_in_the_hover(page, d, tmp_path):
+    long = "My very long evaluation account name"
+    n = render(held(page, {"kind": "changed", "from": "a1", "to": "a2", "offer": []}, label=long), d, tmp_path)["notice"]
+    assert f'<span class="ac-nl">{long}</span>' in n and f'title="{long} on fortell-eval ended' in n
+
+
+def test_several_waiting_connections_make_one_notice_with_a_count(page, d, tmp_path):
+    p = held(page, {"kind": "changed", "from": "a1", "to": "a2", "offer": []})
+    p["trading"]["accounts"]["connections"]["other"] = {"current": None, "removed": False, "checking": False,
+                                                       "hold": {"kind": "ended", "from": "a1", "to": None}}
+    n = render(p, d, tmp_path)["notice"]
+    assert "2 accounts need you" in n and 'data-acopen="__list"' in n
+
+
+def test_the_sidebar_holds_a_labelled_notice_region():
+    html = PAGE.read_text()
+    assert 'id="acSide" role="region" aria-label="Account notices"' in html
+    assert 'id="acTop" role="region" aria-label="Account notices"' in html
+
+
 VERSION_HARNESS = """
 const document = undefined;
 __UTILSRC__
@@ -2634,3 +2958,13 @@ def test_the_version_line_and_its_difference_view_escape_what_comes_from_files(t
     assert "Opens nothing" in out["broken"] and "nc-down" in out["broken"]
     assert 'data-vl="live|broken-one|DEMOUSDT|demo-exchange"' in out["broken"]
     assert "&lt;img" in out["diff"] and "vl-diff" in out["diff"] and "vl-set" in out["diff"]
+
+
+def test_live_vs_backtest_marks_a_result_that_does_not_say_its_fees(page, tmp_path):
+    h = render(page, {}, tmp_path)["livecheck"]
+    assert not h.startswith("THREW")
+    assert "+0.98R</td>" in h and "fees taken off: $0.10" in h
+    assert "+0.99R?</td>" in h and "if fees are missing: +0.98R" in h
+    assert "does not record whether all fees are in its result" in h
+    assert "within luck: depends on fees" in h
+    assert "-0.00R" not in h and "+0.00R" not in h   # a gap that rounds to nothing has no sign

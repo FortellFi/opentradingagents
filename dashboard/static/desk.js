@@ -7,10 +7,11 @@ import {L, famWord} from "./library.js";
 import {loadState} from "./live.js";
 import {S, ago, fmtClock, fmtDT, fmtP, fmtUsd, fmtUsdS, render} from "./state.js";
 import {EXP_TAG, accountLabel, askConfirm, conns, exName, markHTML, pendingApprovals, positions, priceFeed, stakesTag, trading, venueOf} from "./trading.js";
-import {DET, closeDetail, detailHTML, detailLoad, openDetail} from "./detail.js";
+import {DET, closeDetail, detailHTML, detailLoad, openDetail, streakSentence} from "./detail.js";
 import {DV, applySearch, paintActivity, paintClaude, paintPositions, renderDeskV3, repaintPositions} from "./desk-v3.js";
 import {openPractice} from "./practice.js";
 import {recentAlerts, unreadCount} from "./alerts.js";
+import {acctOnScope, acctPaintSide, acctParam} from "./accounts.js";
 
 /* ── the Desk ───────────────────────────────────────────────────────────────
    Four steps: Describe, Backtest, Paper, Live. Inside the Desk the strip is the
@@ -123,6 +124,14 @@ export const CMP_ROWS = [["return_pct", "Would have made", "return"], ["sharpe",
                   ["max_drawdown_pct", "Worst drop", "max drawdown"], ["trades", "Trades tested", ""],
                   ["profit_factor", "Wins outweigh losses by", "profit factor"]];
 
+// the scorecards follow the account view (accounts.js): the accounts trading now by default
+async function loadScores(){
+  const empty = () => ({strategies: {}, equity: [], today_closed: [], totals: {}});
+  // the limit alerts and today's loss are about the accounts trading now, whatever account is viewed
+  D.scoresNow = acctParam() === "current" ? null
+    : await getJSON("/api/desk/scorecards?account=current").catch(empty);
+  return getJSON(`/api/desk/scorecards?account=${acctParam()}`).catch(empty);
+}
 export async function deskLoad(){
   try {
     // Render as soon as the fast core (stages, runs, deployments) is here. /api/paper can take
@@ -133,7 +142,7 @@ export async function deskLoad(){
     D.stages = stages.stages; D.runs = runs; D.deps = deps.deployments;
     // read-only per-strategy scorecards + account equity, for the v3 Desk. A failure here
     // must not blank the Desk: the step view and the lanes both render without it.
-    D.scores = await getJSON("/api/desk/scorecards").catch(() => ({strategies: {}, equity: [], today_closed: [], totals: {}}));
+    D.scores = await loadScores();
     if (!D.teaser) D.teaser = (await getJSON("/api/library?limit=3").catch(() => ({items: []}))).items || [];
     // the profile answers power the onboarding's first step; a failure leaves it null (treated as not
     // done), never blanks the Desk
@@ -256,6 +265,9 @@ export function claudeLine(e){
   if (e.event === "kill_switch")
     return e.on ? caIcon("down") + `Turned the ${caKw("kill switch", "down")} on - stopped everything`
                 : caIcon("up") + `Turned the ${caKw("kill switch", "up")} off`;
+  if (e.event === "stop_entries")
+    return e.on ? caIcon("warn") + `${caKw("Stopped new trades", "warn")} - open positions keep running`
+                : caIcon("up") + `${caKw("Allowed new trades", "up")} again`;
   if (e.event === "limits_set"){
     const parts = Object.entries(e.changed || {}).map(([k, v]) => limitPhrase(k, v));
     return caIcon("accent") + (parts.length ? `${caKw("Limits", "accent")}: ` + parts.join("; ") : `Set the ${caKw("hard limits", "accent")}`);
@@ -479,6 +491,8 @@ export function paintNav(){
     waiting ? `${waiting} order${waiting === 1 ? "" : "s"} waiting for your approval` : (unread ? `${unread} unread on the alerts bell` : ""));
   setNavCount("n-library", "", "");
   setNavCount("n-connections", connected ? "" : '<span class="nv-connect">connect</span>', connected ? `${connected} connected` : "none connected yet");
+  // an account that ended or changed: its small notice at the bottom of the sidebar (accounts.js)
+  if (typeof acctPaintSide === "function") acctPaintSide();
 }
 function setNavCount(id, html, title){
   const el = $("#" + id);
@@ -770,7 +784,7 @@ document.addEventListener("click", async e => {
   if (t.dataset.possort !== undefined){ DV.posSort = t.dataset.possort; paintDesk(true); return; }
   if (t.dataset.rowtoggle !== undefined){ const k = t.dataset.rowtoggle; if (DV.open[k]) delete DV.open[k]; else DV.open[k] = true; paintDesk(true); return; }
   if (t.dataset.actshowall !== undefined){ DV.actShowAll = t.dataset.actshowall === "1"; paintDesk(true); return; }
-  if (t.dataset.stage !== undefined){ DV.stageFilter = t.dataset.stage; DV.search = ""; paintDesk(true); return; }
+  if (t.dataset.stage !== undefined){ DV.stagePicked = true; DV.stageFilter = t.dataset.stage; DV.search = ""; paintDesk(true); return; }
   // the positions selector lives both in the card panel and in the expand modal; a click is scoped
   // to the surface it came from, so the modal's dropdown never opens the card's underneath (or vice versa)
   if (t.dataset.apfilter !== undefined){ DV.ap.type = t.dataset.apfilter; paintActivity(); return; }
@@ -814,8 +828,9 @@ document.addEventListener("click", async e => {
       const conns = (S.data && S.data.trading && S.data.trading.connections) || [];
       if (!conns.length) throw new Error("connect an exchange first, on the Connections page");
       D.step = 3;
+      const lsLine = DET.data && DET.data.losing_streak ? streakSentence(DET.data.losing_streak) : "";
       deskSay(`${strategy} is ready for real money. Switch on an exchange below to start -
-               nothing trades until you do.`);
+               nothing trades until you do.${lsLine ? " " + lsLine : ""}`);
     } else if (t.dataset.venue){
       const [strategy, symbol, venue] = t.dataset.venue.split("|");
       const on = t.getAttribute("aria-checked") === "true";
@@ -978,3 +993,6 @@ document.addEventListener("pointerover", e => {
 document.addEventListener("focusin", e => {
   const tip = e.target.closest && e.target.closest(".has-tip"); if (tip) flipTip(tip);
 });
+
+// a new account view asks for its own scorecards (accounts.js calls this when the scope changes)
+acctOnScope(async () => { D.scores = await loadScores(); paintDesk(true); render(); });

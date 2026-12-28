@@ -28,8 +28,9 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from . import inputs as inputs_mod
-from . import (alerts, backtest, costs, data, deployments, desk_stats, effective_bets as effbets, exits,
-               floor_odds, leadtime, lessons, library, live_accounts, newsgate, paper, review, risk, signals, sources,
+from . import (accounts, alerts, backtest, costs, data, deployments, desk_stats, effective_bets as effbets, exits,
+               floor_odds, leadtime, lessons, library, live_accounts, live_check, losing_streak, newsgate, odds,
+               paper, review, risk, signals, sources,
                spec, state, strategy_page, switchoff, trader, variants, versions)
 from .providers import hyperliquid, sec_edgar, treasury
 from . import secrets
@@ -390,6 +391,9 @@ def apply_limits(chosen: Dict, engine: Optional["Live"] = None, source: str = "d
         trader._journal("limits_set", source=source, changed=dict(chosen))
         if any(k in switchoff.CONFIG_KEYS for k in chosen):
             switchoff.sync_defaults(source)
+
+
+    release_raised_floor(chosen.get("max_total_loss_usd"), engine, cfg)
     if engine is not None:
         # The running engine sizes and checks every order from the config it loaded at
         # start. Hand it the new limits now: a number saved on screen but enforced only
@@ -397,6 +401,17 @@ def apply_limits(chosen: Dict, engine: Optional["Live"] = None, source: str = "d
         for c in {id(engine.cfg): engine.cfg, id(engine.trader.cfg): engine.trader.cfg}.values():
             c["limits"] = dict(cfg["limits"])
     return {"limits": cfg["limits"], "chosen_by_you": not state.limits_are_default()}
+
+
+def release_raised_floor(floor, engine: Optional["Live"] = None, cfg: Optional[Dict] = None) -> None:
+    """The user raised the loss floor here, in the dashboard: a connection latched at a lower
+    floor may trade again. Lowering it, or anything from the CLI, never clears a latch."""
+    if not trader._finite(floor):
+        return
+    t = engine.trader if engine is not None else trader.Trader(cfg or state.load_config())
+    for name in list(t.floor_latches()):
+        t.release_floor(name, f"you raised the loss floor to ${abs(float(floor)):,.2f} in the dashboard",
+                        floor_above=abs(float(floor)))
 
 
 def strategy_source(s: spec.Strategy, cfg: Dict, entry: Optional[Dict] = None) -> str:
@@ -431,6 +446,44 @@ def _load_candles(source: str, symbol: str, timeframe: str, max_age: float = 30.
         candles = data.load(source, symbol, timeframe, BARS)
         _candle_cache[key] = (now, candles)
         return list(candles)
+
+
+# Live-vs-backtest, computed on demand and cached by (last journal row, bar). Keyed by the
+# query so each pair caches on its own. The "bar" term is a coarse wall-clock slot: a new
+# journal row OR the next slot recomputes, so the detail page is fresh without ever riding
+# the 2-second state poll. Replays run under this lock one after another, never in parallel,
+# and never touch a trading lock.
+_live_check_cache: Dict = {}
+_live_check_lock = threading.Lock()
+#: How long one live-vs-backtest result is reused when no new trade has landed (seconds).
+_LIVE_CHECK_TTL = 30.0
+
+
+def _journal_signature() -> Tuple[int, Optional[int]]:
+    """A cheap fingerprint of the trade journal: its size in bytes and last-modified time, so a
+    new row recomputes the comparison without re-reading every line here."""
+    p = state.home() / trader.JOURNAL
+    try:
+        st = p.stat()
+        return (st.st_size, int(st.st_mtime))
+    except OSError:
+        return (0, None)
+
+
+def _live_check_cached(cfg: Dict, strategy: Optional[str], symbol: Optional[str],
+                       connection: Optional[str]) -> Dict:
+    now = time.time()
+    sig = _journal_signature()
+    slot = int(now // _LIVE_CHECK_TTL)
+    key = (strategy, (symbol or "").upper() or None, connection, sig, slot)
+    with _live_check_lock:
+        hit = _live_check_cache.get(key)
+        if hit is not None:
+            return hit
+        result = live_check.report(cfg, strategy, symbol, connection, now=now)
+        _live_check_cache.clear()   # one pair in flight at a time; keep only the newest
+        _live_check_cache[key] = result
+        return result
 
 
 # Effective-number-of-independent-bets, report only. Computed from the same candle providers
@@ -700,6 +753,9 @@ class Live:
         # Floor-hit odds are computed off the page, in a background thread, and read from here.
         # ``None`` means "not computed yet"; the page shows nothing rather than waiting.
         self._floor_odds: Optional[Dict] = None
+        # Paper progress for the next step, worked out on its own thread (``_paper_progress``).
+        self._paper_prog_lock = threading.Lock()
+        self._paper_prog: Dict = {"rows": None, "at": 0.0, "busy": False}
 
     # ---- pub/sub
     def publish(self, event: str, payload) -> None:
@@ -711,6 +767,37 @@ class Live:
                 q.put_nowait(msg)
             except queue.Full:
                 pass
+
+    #: how old the paper progress shown with the next step may get before it is worked out again.
+    #: It counts whole days and closed trades, and one pass replays every paper track.
+    PAPER_PROGRESS_EVERY = 300.0
+
+    def _paper_progress(self) -> Optional[List[Dict]]:
+        """How far each paper track is, from the last time it was worked out; None before the first.
+
+        The state read runs every couple of seconds and must answer at once, while this replays
+        every paper track and can wait for a venue's candles. So it is done on its own thread,
+        one at a time, and a failure keeps the last answer."""
+        with self._paper_prog_lock:
+            p = self._paper_prog
+            if not p["busy"] and time.time() - p["at"] >= self.PAPER_PROGRESS_EVERY:
+                p["busy"] = True
+                threading.Thread(target=self._refresh_paper_progress, daemon=True, name="paper-progress").start()
+            return p["rows"]
+
+    def _refresh_paper_progress(self) -> None:
+        rows = None
+        try:
+            rows = [{"strategy": t["strategy"], "symbol": t["symbol"], "ready": r.get("ready"),
+                     "trades": r.get("trades"), "trades_need": r.get("trades_need"),
+                     "days": r.get("days"), "days_need": r.get("days_need")}
+                    for t in paper.tracks(self.cfg) for r in [t.get("readiness")] if r]
+        except Exception:  # noqa: BLE001 - a nicety; the last answer stays
+            pass
+        with self._paper_prog_lock:
+            if rows is not None:
+                self._paper_prog["rows"] = rows
+            self._paper_prog.update(at=time.time(), busy=False)
 
     def snapshot(self) -> Dict:
         with self.lock:
@@ -730,10 +817,48 @@ class Live:
                                "connections": a.get("trades") or entry_trades(a)})
             ws = dict(self.ws)
         ws["phoenix_rpm"] = round(data.phoenix.requests_per_minute(), 1)
-        from . import __version__
+        from . import __version__, next_step
+        summ = versions.annotate(deployments.summary(), self.cfg)
+        # "What is next": the one derivation of where the user is on the path, so the Overview
+        # and the Desk cannot disagree with the CLI. Read-only; the post-Live journeys come from
+        # the last cached account read, never a fresh venue call (see live_accounts).
+        try:
+            acct = self.accounts.public_snapshot()
+            journeys = [{"connection": name, "steps": e["journey"]}
+                        for name, e in acct.items() if e.get("journey")]
+            conns = self.trader.connections()
+            positions = list(self.trader.positions().values())
+            stgs = deployments.stages()
+            # Paper readiness feeds the Paper step (days, trades). Never worked out here: it
+            # replays every paper track and may wait for a venue (``_paper_progress``). A track
+            # stopped since the kept answer was worked out is left out.
+            on_paper = {(r["strategy"], r["symbol"]) for r in summ if r.get("stage") == "paper"}
+            paper_rows = [p for p in (self._paper_progress() or []) if (p["strategy"], p["symbol"]) in on_paper] \
+                if on_paper else None
+            # Live attention: what needs the user before anything is quiet. All from the last
+            # cached reads, never a fresh venue call.
+            attention = None
+            if any(r.get("stage") == "live" for r in summ):
+                floored = [name for name, e in acct.items()
+                           if isinstance((e or {}).get("loss_room"), (int, float)) and e["loss_room"] <= 0]
+                attention = {"approvals": len(self.trader.approvals(pending_only=True)),
+                             "floored": floored, "killed": bool(self.trader.kill_on())}
+            nxt = next_step.compute(state.onboarding(), stgs, summ,
+                                    conns, positions, journeys, paper_rows, attention)
+            # Any goal chips the connected venues' catalog entries carry (dormant until a venue
+            # populates them). Shown in the goal box when that exchange is connected.
+            from . import adapters as _adapters
+            vg = []
+            for name, c in conns.items():
+                g = _adapters.catalog_goals_for_kind(c.get("kind"))
+                if g:
+                    vg.append({"venue": name, "goals": g})
+            nxt["venue_goals"] = vg
+        except Exception:  # noqa: BLE001 - the next hint is a nicety; never fail the snapshot for it
+            nxt = None
         return {"server_time": int(time.time()), "ws": ws, "active": active, "version": __version__,
                 "ui_build": ui_fingerprint(),
-                "deployments": versions.annotate(deployments.summary(), self.cfg),
+                "deployments": summ, "next": nxt,
                 "signal_log": signal_log(), "trading": self.trading_snapshot()}
 
     # ---- evaluation
@@ -980,6 +1105,13 @@ class Live:
         # The live account read for each connection: real balance, the venue's own loss room,
         # the read time and any error. Cached and rate-limited; see live_accounts.py.
         summ["live_accounts"] = self.accounts.public_snapshot()
+        # a loss floor to suggest for an account waiting to start, from its own loss room (the
+        # same rule as Finish setup). Only a suggestion: the user types or picks it themselves.
+        for name, c in ((summ.get("accounts") or {}).get("connections") or {}).items():
+            if c.get("hold") and c["hold"].get("kind") == "changed":
+                live = (summ["live_accounts"].get(name) or {}).get("summary")
+                c["hold"]["suggested_floor"] = risk.recommend_limits(live)["limits"].get("max_total_loss_usd") \
+                    if live else None
         summ["effective_bets"] = self._bets   # warmed by reconcile_loop; never fetched here
         # Read-only, non-blocking: whatever the background thread last computed, or None.
         summ["floor_odds"] = self._floor_odds
@@ -1021,8 +1153,15 @@ class Live:
         while True:
             try:
                 if self.trader.connections():
+                    # read once, used by both when it is long enough: what the page adds makes no
+                    # venue call of its own
+                    pool = floor_odds.collect_r_multiples(self.cfg, self.trader)
+                    room = self.trader.floors()
                     self._floor_odds = {"at": int(time.time()),
-                                        **floor_odds.reports(self.cfg, self.trader)}
+                                        **floor_odds.reports(self.cfg, self.trader, pool=pool, floors=room),
+                                        "odds": odds.reports(self.cfg, room, odds.collect(self.cfg, self.trader, pool),
+                                                             self.accounts.public_snapshot(),
+                                                             paths=odds.PAGE_PATHS)["connections"]}
                     self.publish("state", self.snapshot())
             except Exception:  # noqa: BLE001
                 traceback.print_exc()
@@ -1547,11 +1686,33 @@ class _Handler(BaseHTTPRequestHandler):
             # Read-only: per-strategy realised P&L / win% and the account equity series,
             # aggregated from the closed trades the journal already records. Nothing here
             # opens, closes or changes a trade.
-            self._json(200, desk_stats.scorecards(trader.journal(1_000_000)))
+            # ?account= scopes it: "current" (each connection's account now), a key, or all
+            rows = trader.journal(1_000_000)
+            if q.get("account") and q["account"] != "all":
+                rows = accounts.scope(accounts.attribute(rows), q["account"])
+            self._json(200, desk_stats.scorecards(rows))
+        elif u.path == "/api/accounts":
+            self._json(200, self.live.trader.accounts_view())
         elif u.path == "/api/paper":
             self._json(200, {"paper": paper.tracks(self.live.cfg)})
         elif u.path == "/api/paper/detail":
             self._json(200, paper.detail(q["strategy"], q["symbol"], self.live.cfg))
+        elif u.path == "/api/live-check":
+            # Live vs backtest, computed ON DEMAND when the detail page opens, never on the
+            # 2-second state poll. Cached by (last journal row, bar) so a page reopen is free
+            # and a new trade or candle recomputes. It reads the journal file and the shared
+            # candle cache; it never holds a trading lock or blocks the trading threads.
+            try:
+                self._json(200, _live_check_cached(self.live.cfg, q.get("strategy") or None,
+                                                   q.get("symbol") or None, q.get("connection") or None))
+            except Exception as e:  # noqa: BLE001 - a replay fault is the page's error state, not a 500 page
+                self._json(400, {"error": str(e)})
+        elif u.path == "/api/streak":
+            # How long a losing streak is normal for one strategy, report-only. The live page
+            # asks for this with no exchange call: journal and saved runs only (include_paper
+            # off), and the Monte Carlo is cached by the trades it used.
+            self._json(200, losing_streak.for_strategy(
+                q["strategy"], q.get("symbol") or None, self.live.cfg, include_paper=False))
         elif u.path == "/api/review/latest":
             # The most recent stored journal review, or an empty marker. Read-only.
             self._json(200, review.latest() or {"review": None})
@@ -1639,6 +1800,11 @@ class _Handler(BaseHTTPRequestHandler):
                     except Exception:  # noqa: BLE001 - the original error is the one to show
                         pass
                     raise
+            elif u.path == "/api/connections/rebaseline":
+                # Re-measure the loss floor's baseline from the account's equity now (after a
+                # deposit or withdrawal, or to trade again after the floor was reached). The
+                # user's own action, in the dashboard: it is how a reached floor is cleared.
+                return self._json(200, T.rebaseline(body["name"]))
             elif u.path == "/api/connections/remove":
                 T.remove_connection(body["name"])
                 return self._json(200, {"ok": True})
@@ -1802,6 +1968,8 @@ class _Handler(BaseHTTPRequestHandler):
                         state.set_profile(notes=v)
                     else:
                         state.answer(k, v, from_dashboard=True)
+                        if k == "max_total_loss_usd":
+                            release_raised_floor(state.load_config()["limits"].get(k), self.live)
                 return self._json(200, state.onboarding())
             elif u.path == "/api/rules":
                 # Editing a rule re-decides every strategy that has a run on record, which
@@ -1818,6 +1986,28 @@ class _Handler(BaseHTTPRequestHandler):
                                                    body.get("mode", "off"))
                 self.live.publish("state", self.live.snapshot())
                 return self._json(200, res)
+            elif u.path in ("/api/accounts/start", "/api/accounts/keep", "/api/accounts/reopen"):
+                # Trading on a new account, taking back an end that was wrong, and how a balance
+                # rise is counted, are the user's own choices: given on the page only, as for the news answer. A browser sends one of
+                # these headers with every POST; a script does not.
+                if not (self.headers.get("Origin") or self.headers.get("Sec-Fetch-Site")):
+                    return self._json(403, {"error": "what trades on an account is your own choice: make it "
+                                                     "on the dashboard page"})
+                # "account": the key of the account the page showed; missing or no longer the one
+                # there, the choice was not made for it and is refused
+                if u.path == "/api/accounts/keep":
+                    res = T.keep_counting_account(body["connection"], body.get("account"))
+                elif u.path == "/api/accounts/reopen":
+                    res = T.reopen_account(body["connection"], body.get("account"))
+                else:
+                    res = T.start_account(body["connection"], body.get("floor_usd"), body.get("choices") or [],
+                                          account=body.get("account"), positions=body.get("positions") or {})
+                self.live.publish("state", self.live.snapshot())
+                return self._json(200, res)
+            elif u.path == "/api/accounts/label":
+                res = accounts.set_label(body["key"], body.get("label", ""))
+                self.live.publish("state", self.live.snapshot())
+                return self._json(200, {k: res.get(k) for k in ("key", "label")})
             elif u.path == "/api/approvals/decide":
                 res = T.decide(body["id"], bool(body.get("approve")))
                 self.live.publish("state", self.live.snapshot())
@@ -1862,6 +2052,28 @@ class _Handler(BaseHTTPRequestHandler):
                 if act == "remove":
                     return self._json(200, lessons.remove(body.get("id"), added_by=me))
                 raise ValueError("unknown lessons action")
+            elif u.path == "/api/stop-entries":
+                # Stop or allow NEW entries account-wide. Never closes a position: open trades keep
+                # their stop, target and exits. "for" (seconds, optional) sets a self-resume time.
+                # Bad input must never loosen it: "on" must be a real true/false and "for" a finite
+                # number in range, else nothing changes.
+                on = body.get("on")
+                if not isinstance(on, bool):
+                    return self._json(400, {"error": "say on: true or on: false"})
+                # Allowing new trades is the user's own step, on the page. Same guard as the news answer: a
+                # browser sends one of these headers, a script does not. Stopping needs no such check.
+                if not on and not (self.headers.get("Origin") or self.headers.get("Sec-Fetch-Site")):
+                    return self._json(403, {"error": "allowing new trades is the user's own step: press "
+                                                     "Allow new trades on the dashboard page"})
+                dur = body.get("for") if on else None
+                if dur is not None and (isinstance(dur, bool) or not isinstance(dur, (int, float))):
+                    return self._json(400, {"error": "for must be a number of seconds, or left out"})
+                try:
+                    res = T.set_stop_entries(on, dur, source="dashboard")
+                except trader.TradeError as e:
+                    return self._json(400, {"error": str(e)})
+                self.live.publish("state", self.live.snapshot())
+                return self._json(200, res)
             else:
                 return self._json(404, {"error": "not found"})
             threading.Thread(target=self.live.sync_active, daemon=True).start()
