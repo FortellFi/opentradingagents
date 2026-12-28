@@ -34,7 +34,7 @@ from . import (accounts, alerts, backtest, costs, data, deployments, desk_stats,
                paper, review, risk, signals, sources,
                spec, state, strategy_page, switchoff, testplan, trader, variants, versions, whatif)
 from .providers import hyperliquid, sec_edgar, treasury
-from . import kept, secrets
+from . import kept, secrets, weights
 from .wsclient import WebSocket
 
 HTML = Path(__file__).with_name("dashboard.html")
@@ -1832,6 +1832,9 @@ class _Handler(BaseHTTPRequestHandler):
             # Cheap and read-only: no run log is touched on a poll. The page escapes everything,
             # and the notice travels with the list so a reader is reminded these are notes, not rules.
             self._json(200, lessons.load())
+        elif u.path == "/api/weights":
+            # the setting and each live row's weight, from local files only
+            self._json(200, weights.view(self.live.trader.positions().values()))
         elif u.path == "/api/exchanges":
             self._json(200, self.live.exchanges())
         elif u.path == "/api/connections/setup":
@@ -2140,6 +2143,15 @@ class _Handler(BaseHTTPRequestHandler):
                     vals = practice._secret_values(T, body.get("connection"))
                     return self._json(400, {"error": practice.clean_error(e, vals) if vals
                                             else f"the practice run failed ({type(e).__name__})"})
+            elif u.path == "/api/weights":
+                # Switching it on up to 100%, a lower number and a cap may be asked by anyone with the token;
+                # anything that raises risk is the user's own step, and above 100% needs confirm_above on top.
+                change = {k: body[k] for k in ("on", "floor_pct", "max_pct", "cap", "remove_cap") if k in body}
+                if self._not_the_page(weights.needs_page(weights.merge(change))):
+                    return
+                weights.set_setting(change, source=who["source"], page=self._from_page(),
+                                    confirm_above=body.get("confirm_above") is True, positions=T.positions().values())
+                return self._json(200, {"ok": True, **weights.view(T.positions().values())})
             elif u.path in ("/api/test-plan/setting", "/api/test-plan/answer"):
                 # Asking for less than before, and a yes to a test added after a result, are the user's own
                 # steps. Same guard as the news answer: a browser sends one of these headers, a script does not.

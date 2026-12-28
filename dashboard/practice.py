@@ -27,7 +27,7 @@ import math
 import time
 from typing import Dict, List, Optional, Tuple
 
-from . import adapters, costs as costs_mod, deployments, newsgate, paper, risk, secrets, signals, spec, state
+from . import adapters, costs as costs_mod, deployments, newsgate, paper, risk, secrets, signals, size_steps, spec, state
 
 
 def _secret_values(tr, connection: Optional[str]) -> List[str]:
@@ -677,7 +677,8 @@ def _order_out(order: Dict, v1: Dict) -> Dict:
             "wanted_qty": order.get("wanted_qty"), "would_place": qty > 0, "shown_qty": shown,
             "price": order["price"], "stop": order.get("stop"), "target": order.get("target"),
             "leverage": order.get("leverage"), "margin_mode": order.get("margin_mode"),
-            "risk_usd": order.get("risk_usd"), "notional_usd": round(shown * price, 2)}
+            "risk_usd": order.get("risk_usd"), "notional_usd": round(shown * price, 2),
+            **size_steps.kept(order)}
 
 
 def _if_stopped(order: Dict, bal) -> Dict:

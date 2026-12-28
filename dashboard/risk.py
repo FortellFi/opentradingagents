@@ -7,7 +7,7 @@ import math
 import time
 from typing import Dict, List, Optional
 
-from . import pauses
+from . import pauses, size_steps
 
 
 def _r(x: float, places: int = 2) -> float:
@@ -415,6 +415,7 @@ def check(order: Dict, ctx: Dict, cfg: Dict) -> List[str]:
         v.append(f"this trade would be ${wanted:,.2f}, under {mkt.get('venue') or 'the exchange'}'s "
                  f"minimum of ${floor:,.2f}" if floor and wanted else
                  "the order is below the exchange's minimum size for your risk settings")
+        v.extend(size_steps.refusals(order))   # it would place without the user's own size settings
     notional = order["qty"] * order["price"]
     if notional > lim["max_notional_usd"] * 1.0001:
         v.append(f"position size ${notional:,.0f} is above your max ${lim['max_notional_usd']:,.0f}")
