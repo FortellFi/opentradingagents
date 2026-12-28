@@ -11,6 +11,17 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 ## [Unreleased]
 
 ### Added
+- A **test plan**: write down the idea, why it should make money, what would prove it wrong, the
+  markets, history, costs, exits, pass rules and every setting that will be tried, and lock it before the
+  first result. `opentradingagents test-plan lock <strategy> --why "..." --try fast=10,12,14` locks one,
+  `backtest <strategy> --plan` runs it and refuses a typed setting that differs, and `test-plan show`
+  says where the strategy stands. A run that differs says what differed, and reads "changed after
+  seeing results" once a result was on record. A plan is never edited: a change is a new, linked plan
+  and both count. Optional by default; `test-plan setting --mode required` lets a run pass only as
+  planned. Making that looser, and a yes to a test added after a result, are the user's steps on the
+  dashboard. The strategy page shows the plan and the count.
+- The count of tries for the deflated Sharpe now also counts a run made with `--no-record`, a saved run
+  that was removed from the history, and every try a plan registered.
 - An entry that fails is followed up instead of dropped. A passing fault (the venue is busy or not
   reachable) with surely nothing placed is tried again after 1, 3 and 8 minutes, within the first 10%
   of the candle (`execution.entry_retry_cutoff`; 0 switches it off). Anything a person should decide,
