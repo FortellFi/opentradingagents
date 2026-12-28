@@ -157,10 +157,12 @@ def test_worst_moment_is_shown_with_what_was_open():
     payload = dict(PAYLOAD)
     payload["all_at_once"] = dict(PAYLOAD["all_at_once"], worst_case_open=3, worst_case_stop_usd=6.0,
                                   worst_case_low_usd=-6.0, floor_usd=5.0, floor_breached=True,
-                                  accounts=2, worst_case_connection=EVIL, not_counted=1)
+                                  accounts=2, worst_case_connection=EVIL, accounts_breached=[EVIL],
+                                  accounts_not_judged=["new-" + EVIL], not_counted=1)
     html = _run(payload)
     assert "At the worst moment" in html and "3 open, $6 at their stops" in html
     assert "would breach your loss floor on &lt;script&gt;" in html and "<script>" not in html
+    assert "not judged: new-&lt;script&gt;" in html
     assert "1 trade with no known price or risk is not in the worst case" in html
 
 
@@ -172,7 +174,23 @@ def test_no_dollars_without_a_real_trade():
     html = _run(payload)
     assert "In dollars" not in html and "Dollars use" not in html
     assert "No dollars: no real trade yet shows what a trade risks." in html
-    assert "+1.5 R" in html and "no real trade to size them by" in html
+    assert "+1.5 R" in html and "cannot be judged: no real trade to size it by" in html
+
+
+def test_each_account_shows_its_own_size():
+    payload = dict(PAYLOAD)
+    payload["headline"] = dict(PAYLOAD["headline"], net_r=1.0, net_usd=-19.0, risk_per_trade_usd=None,
+                               risk_label="the middle planned risk of each account's own real trades",
+                               risk_by_account=[{"connection": "small", "risk_usd": 1.0, "trades": 5},
+                                                {"connection": "big", "risk_usd": 20.0, "trades": 2},
+                                                {"connection": EVIL, "risk_usd": None, "trades": 0}])
+    payload["all_at_once"] = dict(PAYLOAD["all_at_once"], accounts=3, floor_known=False,
+                                  accounts_not_judged=[EVIL])
+    html = _run(payload)
+    assert "(small $1.00, big $20.00)" in html and "No dollars for &lt;script&gt;" in html
+    assert '<span class="v down">-$19.00' in html      # its own sign, not the sign of the R result
+    assert "cannot be judged for &lt;script&gt;" in html and "inside your loss floor" not in html
+    assert "<script>" not in html and "At the worst moment" not in html
 
 
 def test_about_even_headline_renders():

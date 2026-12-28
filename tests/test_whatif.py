@@ -793,3 +793,112 @@ def test_a_strategy_filter_still_counts_the_rest_of_the_account(strat_home):
                        signals=[_sig("s", "BTCUSDT", 3600000, 98.0, 104.0)])
     assert rep["all_at_once"]["floor_breached"] is True
     assert rep["extra_slots"]["rows"][0]["taken"] == 0   # the other strategy holds the one slot
+
+
+# ----------------------------------------------------------------- accounts of different size
+
+def _two_accounts(big_trades=2):
+    """The review's case. "small" closed 5 real trades risking $1, "big" closed 2 risking $20 with
+    $10 won in all. Three overlapping signals were refused on "big" and would all have won 1 R."""
+    log = [e for i in range(5) for e in _took("ZEPH", T0 - 90_000 + 600 * i, 1.0, 0.5, conn="small")]
+    log += [e for i in range(big_trades) for e in _took("NODE", T0 - 80_000 + 600 * i, 20.0, 5.0, conn="big")]
+    sigs, outcomes = [], {}
+    for k, sym in enumerate(("AAA", "BBB", "CCC")):
+        bar = (T0 + k * 3600) * 1000
+        sid = f"s:{sym}:{bar}:enter_long"
+        log.append(_rej(sid, conn="big", at=T0 + (k + 1) * 3600 + 5))
+        sigs.append(_sig("s", sym, bar, 98.0, 102.0))
+        outcomes[whatif._okey(sid, "big")] = {"ended": "target", "r": 1.0, "exit_ts": (T0 + (10 + k) * 3600) * 1000}
+    return dict(trade_log=log, signals=sigs, outcomes=outcomes,
+                cfg={"limits": {"max_risk_per_trade_usd": 100.0, "max_open_positions": 1, "max_total_loss_usd": 50.0}})
+
+
+def _also_refused_on(case, conn, r=1.0):
+    """One more refused signal, on another account, that ran beside the three."""
+    bar = T0 * 1000
+    sid = f"s:DDD:{bar}:enter_long"
+    case["trade_log"].append(_rej(sid, conn=conn, at=T0 + 3605))
+    case["signals"].append(_sig("s", "DDD", bar, 98.0, 102.0))
+    case["outcomes"][whatif._okey(sid, conn)] = {"ended": "target" if r > 0 else "stop", "r": r,
+                                                 "exit_ts": (T0 + 5 * 3600) * 1000}
+    return case
+
+
+def test_each_account_is_sized_by_its_own_trades(strat_home):
+    # By hand on "big": $10 already won, three open at $20 each: 10 - 60 = -$50, the floor itself.
+    # One size over both accounts would be $1 a trade, $3 at the stops, and "stayed inside".
+    case = _two_accounts()
+    for rep in (whatif.build(home=strat_home, **case), whatif.build(home=strat_home, connection="big", **case)):
+        a, text = rep["all_at_once"], " ".join(rep["says"])
+        assert a["worst_case_stop_usd"] == pytest.approx(60.0) and a["worst_case_low_usd"] == pytest.approx(-50.0)
+        assert a["floor_breached"] is True and a["worst_case_connection"] == "big"
+        assert "would have breached your loss floor" in text and "stayed inside" not in text
+        # 3 x 1 R at $20 everywhere a dollar is shown
+        assert rep["headline"]["net_usd"] == pytest.approx(60.0) == rep["by_rule"][0]["net_usd"]
+        assert [s["usd"] for s in rep["signals"]] == [20.0] * 3
+        assert rep["headline"]["risk_by_account"] == [{"connection": "big", "risk_usd": 20.0, "trades": 2}]
+
+
+def test_a_total_over_two_accounts_adds_each_at_its_own_size(strat_home):
+    # Three won 1 R at $20 on "big", one lost 1 R at $1 on "small": 60 - 1 = $59, and 2 R in all.
+    rep = whatif.build(home=strat_home, **_also_refused_on(_two_accounts(), "small", r=-1.0))
+    h = rep["headline"]
+    assert h["net_r"] == pytest.approx(2.0) and h["net_usd"] == pytest.approx(59.0)
+    assert h["risk_per_trade_usd"] is None                      # there is no one size to name
+    assert "each trade at what its own account usually risks" in rep["says"][0]
+    assert {s["connection"]: s["usd"] for s in rep["signals"]} == {"big": 20.0, "small": -1.0}
+    assert rep["all_at_once"]["floor_breached"] is True
+    assert "breached your loss floor on big" in " ".join(rep["says"])
+    # under the max of 3 then in force one of the "big" three finds no slot: 2 x 20 - 1; one more slot takes all
+    assert [x["net_usd"] for x in rep["extra_slots"]["rows"][:2]] == [39.0, 59.0]
+
+
+def test_an_account_without_a_real_trade_is_never_reassured(strat_home):
+    # "big" has no real trade yet. Its three signals have no dollars, and its floor cannot be judged;
+    # "small" is fine by itself, which must not read as "the floor held".
+    case = _also_refused_on(_two_accounts(big_trades=0), "small")
+    rep = whatif.build(home=strat_home, **case)
+    a, h, text = rep["all_at_once"], rep["headline"], " ".join(rep["says"])
+    assert a["accounts_not_judged"] == ["big"] and a["floor_known"] is False and a["floor_breached"] is False
+    assert "stayed inside" not in text and "cannot be said for big" in text
+    assert h["net_usd"] == pytest.approx(1.0) and h["no_size"] == {"trades": 3, "accounts": ["big"]}
+    assert "3 of them on big have no dollars" in rep["says"][0]
+    assert {s["connection"]: s["usd"] for s in rep["signals"]} == {"small": 1.0, "big": None}
+    assert rep["by_rule"][0]["net_usd"] == pytest.approx(1.0) and rep["by_rule"][0]["no_size"] == 3
+    assert a["worst_drawdown_usd"] is None                      # a drop with trades missing is no drop
+
+
+def test_a_breach_is_reported_even_when_another_account_cannot_be_judged(strat_home):
+    rep = whatif.build(home=strat_home, **_also_refused_on(_two_accounts(), "new-one"))
+    a, text = rep["all_at_once"], " ".join(rep["says"])
+    assert a["floor_breached"] is True and a["floor_known"] is True and a["accounts_not_judged"] == ["new-one"]
+    assert "breached your loss floor on big" in text and "cannot be said for new-one" in text
+
+
+def test_a_real_trade_with_no_planned_risk_leaves_the_count_when_it_closes():
+    # Its stop sat at its entry: $0 at risk, but it is one open trade from hour 1 to hour 2. At hour 5
+    # only the two what-if trades are open.
+    rows = [_held("ZEPH", 0, 10), _held("NODE", 4, 11)]
+    a = whatif.aggregate(rows, 2.0, "label", real_trips=[_real(1, 2, 0.0, 0.0)],
+                         limits={"max_total_loss_usd": 50.0})["all_at_once"]
+    assert a["worst_case_low_usd"] == pytest.approx(-4.0) and a["worst_case_open"] == 2
+
+
+def test_one_side_refusals_have_their_own_group():
+    why = "2 long positions are already open (your max on one side is 2)"
+    assert whatif.reason_group(why) == "max_same_side"
+    assert whatif.reason_group("2 positions are already open (your max is 2)") == "max_open_positions"
+    row = _slot_row("B", T0 + 100, T0 * 1000, T0 + 30_000, why)
+    row["rule"] = whatif.reason_group(why)
+    rep = whatif.aggregate([row], 2.0, "label", limits={"max_open_positions": 3}, extra_slots=(1,))
+    assert rep["by_rule"][0]["label"] == "Too many on one side"
+    assert rep["extra_slots"]["candidates"] == 0      # one more slot would not have let it in
+
+
+def test_an_unconfirmed_or_unprotected_position_is_open_risk_too():
+    base = {"connection": "a", "symbol": "ZEPH", "entry": 100.0, "stop": 95.0, "qty": 2.0, "strategy": "s"}
+    for ev in ("opened", "open_unknown", "open_unprotected"):
+        held = whatif._open_positions([{**base, "event": ev, "at": 10}])
+        assert len(held) == 1 and held[0]["planned_risk"] == pytest.approx(10.0)
+        for end in ("closed", "open_not_filled"):
+            assert whatif._open_positions([{**base, "event": ev, "at": 10}, {**base, "event": end, "at": 20}]) == []

@@ -122,6 +122,17 @@ function wiDay(ts){
   } catch (e){ return ""; }
 }
 
+// where the dollars come from: one size, or each account's own, and the accounts that have none yet.
+function wiSizes(h){
+  const label = esc(h.risk_label || "what your real trades risked");
+  const by = h.risk_by_account || [], known = by.filter(a => a.risk_usd != null), none = by.filter(a => a.risk_usd == null);
+  const name = a => esc(a.connection || "unnamed account");
+  if (!known.length && h.risk_per_trade_usd == null) return `No dollars: ${label}.`;
+  const sizes = by.length > 1 ? known.map(a => `${name(a)} ${fmtUsd(a.risk_usd, 2)}`).join(", ") : fmtUsd(h.risk_per_trade_usd, 2);
+  return `Dollars use ${label} (${sizes}).` + (none.length
+    ? ` <span class="wi-nosize">No dollars for ${none.map(name).join(", ")}: no real trade there yet.</span>` : "");
+}
+
 function wiHeadline(h, data, toggle){
   const say = (data.says && data.says[0]) ? esc(data.says[0]) : "";
   const p = data.period || {};
@@ -131,7 +142,8 @@ function wiHeadline(h, data, toggle){
   const resTone = h.verdict === "about even" ? "flat" : wiTone(h.net_r);
   const nums =
     num("result", "Result", wiR(h.net_r, true), resTone, R_HOVER) +
-    (h.net_usd == null ? "" : num("usd", "In dollars", fmtUsdS(h.net_usd, 2), resTone)) +
+    (h.net_usd == null ? "" : num("usd", "In dollars", fmtUsdS(h.net_usd, 2),
+      h.verdict === "about even" ? "flat" : wiTone(h.net_usd))) +   // its own sign: accounts differ in size
     num("w", "Wins", h.wins, "up") +
     num("l", "Losses", h.losses, "down") +
     num("o", "Still open", h.open, "mut") +
@@ -142,9 +154,7 @@ function wiHeadline(h, data, toggle){
     <div class="wi-nums">${nums}</div>
     <div class="wi-say">${say}</div>
     <div class="wi-risk">R is the result divided by what each trade risked (${esc(R_HOVER)}).
-      ${h.risk_per_trade_usd != null
-        ? `Dollars use ${esc(h.risk_label || "what your real trades risked")} (${fmtUsd(h.risk_per_trade_usd, 2)}).`
-        : "No dollars: " + esc(h.risk_label || "no real trade yet shows what a trade risks") + "."}</div>
+      ${wiSizes(h)}</div>
   </div>`;
 }
 
@@ -221,6 +231,7 @@ function wiCurve(whatif, real){
 function wiHonesty(data){
   const a = data.all_at_once || {};
   if (!a.trades) return "";
+  const several = a.accounts > 1, unjudged = (a.accounts_not_judged || []).map(esc).join(", ");
   let floor;
   if (a.floor_known){
     // the worst-case low in dollars against the floor, so "(worst case)" can be understood:
@@ -230,12 +241,14 @@ function wiHonesty(data){
     const amt = (low != null && a.floor_usd != null)
       ? `<span class="wi-floornum">${fmtUsd(low, 0)} of ${fmtUsd(a.floor_usd, 0)}</span>` : "";
     floor = (a.floor_breached
-      ? `<span class="wi-flag down">would breach your loss floor${a.accounts > 1 && a.worst_case_connection
-        ? " on " + esc(a.worst_case_connection) : ""} (worst case)</span>`
-      : `<span class="wi-flag up">inside your loss floor (worst case)</span>`) + amt;
+      ? `<span class="wi-flag down">would breach your loss floor${several && (a.accounts_breached || []).length
+        ? " on " + a.accounts_breached.map(esc).join(", ") : ""} (worst case)</span>`
+      : `<span class="wi-flag up">inside your loss floor (worst case)</span>`) + amt
+      + (unjudged ? `<span class="wi-floornum">not judged: ${unjudged}</span>` : "");
   } else {
     floor = `<span class="wi-flag mut">${a.floor_usd == null
-      ? "no loss floor set" : "no real trade to size them by"}</span>`;
+      ? "no loss floor set" : `cannot be judged${several && unjudged ? " for " + unjudged : ""}: no real trade ${
+        several ? "there " : ""}to size it by`}</span>`;
   }
   const slots = (data.extra_slots && data.extra_slots.rows || []).map(r => {
     const lab = r.baseline ? `Your current max (${r.limit})` : `+${r.extra} slot${r.extra === 1 ? "" : "s"} (max ${r.limit})`;
@@ -250,7 +263,7 @@ function wiHonesty(data){
         a.open_now} what if, ${a.real_open} real</span></div>` : "";
   const worstLine = a.floor_known && a.worst_case_open
     ? `<div class="wi-n" title="Real and what-if trades open together when it would have been worst">
-        <span class="k">At the worst moment</span><span class="v mut">${a.worst_case_open} open, ${
+        <span class="k">At the worst moment${several && a.worst_case_connection ? ", " + esc(a.worst_case_connection) : ""}</span><span class="v mut">${a.worst_case_open} open, ${
         fmtUsd(a.worst_case_stop_usd, 0)} at their stops</span></div>` : "";
   const out = a.floor_known && a.not_counted
     ? `${a.not_counted} trade${a.not_counted === 1 ? "" : "s"} with no known price or risk ${

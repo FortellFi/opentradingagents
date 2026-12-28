@@ -174,7 +174,8 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   signal that was opened on a retry is not counted; repeats of a state strategy while one
   what-if trade is open are not counted; one signal sent to two accounts is counted per
   account. The headline is in R (result over risk) and in dollars at the middle planned risk of
-  your real trades, never the per-trade limit (R only while there is no real trade); a by-rule table says whether each rule "helped" (they would have lost) or "cost you"
+  the real trades on the account each signal was refused on, never the per-trade limit or another
+  account's size (R only, and no word on its loss floor, while that account has no real trade); a by-rule table says whether each rule "helped" (they would have lost) or "cost you"
   (they would have made), or is "too few to tell" under 20 finished signals; a list and a
   running-R curve sit next to the real account's result. An honest "if you had taken every
   one" block shows the most positions open at once, the worst running drop, whether your loss
