@@ -453,7 +453,7 @@ export function railModel(){
   if (open.length) groups.push({id: "open", title: "Open now", items: open});
   // 3. Just happened: a compact timeline, newest first, split Today / Earlier.
   const EVW = {opened: "Opened", closed: "Closed", stop_moved: "Stop moved", open_unprotected: "Stop refused",
-    rejected: "Rejected", skipped: "Skipped"};
+    rejected: "Rejected", skipped: "Skipped", switched_off: "Switched off"};
   const dayStart = new Date(); dayStart.setHours(0, 0, 0, 0); const todayMs = dayStart.getTime();
   const HAPP = 12 * 60 * 60 * 1000;   // the timeline reaches back further than the urgent windows
   const happened = [];
@@ -467,6 +467,7 @@ export function railModel(){
       else if (e.event === "stop_moved"){ line = (isNum(e.stop_from) && isNum(e.stop_to)) ? `from ${fmtP(e.stop_from)} to ${fmtP(e.stop_to)}`
           : (isNum(e.stop_to) ? `to ${fmtP(e.stop_to)}` : "trailing stop"); }
       else if (e.event === "open_unprotected"){ line = "Opened without a stop on record"; bad = true; }
+      else if (e.event === "switched_off"){ line = "By your rule: " + (e.reason || "no new entries"); bad = true; }
       else { line = shortReason(e) || (e.event === "rejected" ? "The venue refused the signal" : "Skipped this signal"); bad = e.event === "rejected"; }
       happened.push({kind: "happened", key: "j:" + e.event + ":" + sym + ":" + (e.at || 0), goto: "activity", id,
         verb: EVW[e.event], title: sym, line, right, at: e.at, wrap: true, bad,
@@ -592,6 +593,7 @@ function claudeShort(e){
   }
   if (e.event === "kill_switch") return e.on ? "used the kill switch" : "cleared the kill switch";
   if (e.event === "limits_set") return "changed the limits";
+  if (e.event === "switch_off_rule") return `${e.cleared ? "cleared" : "set"} a switch-off rule`;
   if (e.event === "news_check") return e.symbol ? `checked the news for ${e.symbol}` : "checked the news";
   return String(e.event || "").replace(/_/g, " ");
 }

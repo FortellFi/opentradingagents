@@ -12,6 +12,7 @@ import {D, PRACTICE_USD, RULE_ROWS, costed, stratHref} from "./desk.js";
 import {S, ago, fmtDay, fmtDT, fmtP, fmtUsd, fmtUsdS} from "./state.js";
 import {liveDetail, runningBannerFor, themedSelect} from "./desk-v3.js";
 import {nearbyCard} from "./nearby.js";
+import {versionLine} from "./version.js";
 import {whyFewCard} from "./fewtrades.js";
 
 /** Whether Go live may be offered: the paper track is ready AND it is not already live. The one
@@ -1004,7 +1005,7 @@ export function paperDetail(t, run, cmp){
 
   return `${crumb(0, "Desk")}
   ${head}
-  <div class="btv-chips">${chips}</div>
+  <div class="btv-chips">${chips}</div>${versionLine(t.strategy, t.symbol, "paper")}
   ${tiles}
   ${now3}
   ${eqCard}

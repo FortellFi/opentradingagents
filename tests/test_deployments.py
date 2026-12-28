@@ -229,7 +229,8 @@ def test_promote_auto_needs_confirm_auto_like_trade_does(built, capsys, monkeypa
     """--anyway skips the forward-test check. It never skips the yes in the chat for auto."""
     from dashboard import paper
     state.write_json(trader.CONNECTIONS, {"live": {"kind": "fake", "exchange": "binanceusdm", "testnet": False}})
-    monkeypatch.setattr(paper, "check_ready", lambda *a, **k: {})   # no candles needed here
+    # no candles needed here; check_ready always returns the paper track it checked
+    monkeypatch.setattr(paper, "check_ready", lambda *a, **k: {"track": {}})
     deployments.send_to_paper(built.name, "BTCUSDT")
     code, out = _promote(["promote", built.name, "--symbol", "BTCUSDT", "--to", "live", "--venue", "live",
                           "--approval", "auto", *anyway], capsys)
@@ -245,7 +246,7 @@ def test_promote_auto_needs_confirm_auto_like_trade_does(built, capsys, monkeypa
 def test_promote_ask_needs_no_confirm_auto(built, capsys, monkeypatch):
     from dashboard import paper
     state.write_json(trader.CONNECTIONS, {"live": {"kind": "fake", "exchange": "binanceusdm", "testnet": False}})
-    monkeypatch.setattr(paper, "check_ready", lambda *a, **k: {})
+    monkeypatch.setattr(paper, "check_ready", lambda *a, **k: {"track": {}})
     deployments.send_to_paper(built.name, "BTCUSDT")
     code, out = _promote(["promote", built.name, "--symbol", "BTCUSDT", "--to", "live", "--venue", "live",
                           "--anyway"], capsys)

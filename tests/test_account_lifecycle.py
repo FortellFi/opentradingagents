@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from dashboard import accounts, deployments, desk_stats, review, risk, signals, state, trader
+from dashboard import accounts, deployments, desk_stats, review, risk, signals, state, trader, versions
 from dashboard.adapters import fake
 
 RISK = {"risk_per_trade_pct": 1.0, "max_leverage": 1.0, "allow_short": True}
@@ -1128,3 +1128,19 @@ def test_a_held_position_stays_on_a_timeout(t, monkeypatch, verdict):
     out = t.kill(True)
     assert out["failed"] and "demo:BTCUSDT" in t.positions()
     assert not [r for r in events("closed")]
+
+
+def test_switching_off_for_an_account_holds_the_lock_every_writer_of_deployments_holds(t, monkeypatch):
+    """``versions.edit_lock`` is held across processes by every writer of deployments.json, so a
+    switch from the command line at the same moment cannot undo the off (or be undone by it)."""
+    deploy()
+    held, save = [], deployments._save
+
+    def spy(items):
+        depth = getattr(state._exclusive_depth, "keys", None) or {}
+        held.append(depth.get(str(state.home() / versions.LOCK), 0))
+        save(items)
+
+    monkeypatch.setattr(deployments, "_save", spy)
+    assert t._switch_off_for_account("demo") == 1
+    assert held == [1]

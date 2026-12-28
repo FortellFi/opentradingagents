@@ -160,6 +160,24 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 - `wait --for KIND [KIND ...]`: your agent waits quietly (local files only, no venue call) until a
   signal, trade, approval, problem or stop happens and gets one answer with a `cursor`; `--since CURSOR`
   continues with no event missed or repeated. Read-only: it never approves, closes or changes anything.
+- Strategy code check: `validate` now reads and tries each `signal.py` for common mistakes: reaching the network, files or
+  keys, a different answer for the same candles, an entry with no stop or a stop on the wrong side, a crash on flat prices.
+  Code seen to reach outside is reported and not run. It catches mistakes; it is not a sandbox, so read a stranger's code.
+- What was tested is what trades. Starting paper or going live saves a locked copy of the
+  strategy (`strategy.md` and its `.py` files) under `versions/<id>/`, and that row runs the copy:
+  signals, exits, stops, targets, risk, timeframe, lookback and data source. An edit to the files
+  no longer reaches a running strategy at the next candle. The row shows "Edited since it started"
+  with the changes in plain words (settings old and new, code files with line counts) and keeps
+  the locked version until the user switches it. `version-diff` and
+  `version-switch --confirm-switch` (CLI) and the row line on the Desk (page) do this. A paper
+  switch starts the paper record again from now, with the old dates in the journal. A live switch
+  runs the go-live checks for the exact version, with the same `--anyway` escape and no other.
+  An open position keeps the version it opened under, with its exits, until it closes; a switch
+  never moves a stop at the exchange. Rows from before this release are locked at the first start
+  to the files as they are (same signals, no order, no paper restart) and say "not known if this
+  is what was tested". A missing or changed copy opens nothing and keeps exits running.
+  `execution.lock_version` (default on) and `version-lock --on/--off` restore today's behaviour;
+  a live row follows the files only with `--confirm-switch`.
 - Start from your goal. Onboarding now begins with the goal in your own words plus a kind
   (learn, test or trade), defined once so the chat and the dashboard share it. The kind shapes
   the rest: learn and test are not asked about a venue, risk per trade or the loss floor until
@@ -587,6 +605,18 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   `max_open_risk_usd` or `max_same_side_positions` on or lower them, and may raise
   `stop_overshoot_pct`. Switching a cap off, raising it, or lowering the allowance is done in
   the dashboard. A limit with no declared direction is now refused by the CLI, not accepted.
+- A per-strategy switch-off rule the user decides in advance: max live drawdown, max losing
+  streak, or minimum win rate after N trades. When crossed, that live strategy is switched to
+  off (no new entries; held positions still exit), journalled and notified. No default
+  numbers. `opentradingagents switch-off`, `limits --set switch_off_...`, and
+  `promote --switch-off`. The defaults under `limits` keep to the tighten-only rule of
+  `limits --set`: the CLI may set one or make it stricter (a smaller drawdown, streak or
+  trade count, a higher win rate); clearing or loosening one is done in the dashboard. The
+  same holds for one strategy's own rule (`switch-off`, `promote --switch-off`): the CLI may
+  set it or make it stricter, never clear, remove a threshold or loosen it. It cannot switch
+  back on a strategy its rule switched off, go live with it on another connection or account
+  while it is off, or delete a live entry a rule covers (`trade --remove`, `discard`). A stricter change keeps the losses
+  already counted; only a change the user makes starts the count again.
 
 ### Added
 - `opentradingagents agent` saves the name the desk credits your actions to, so a name survives

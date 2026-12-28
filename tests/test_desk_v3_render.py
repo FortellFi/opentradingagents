@@ -109,6 +109,8 @@ const setPane = () => {}, writeHash = () => {}, stratOpen = () => {}, alertOnce 
 const STRAT = {name: ""};
 __NEWS__
 // the real version line (version.js), in its own scope so its helpers cannot clash
+const {versionLine} = (() => { __VERSION__
+ return {versionLine}; })();
 // the shared cost helper lives in desk.js (imported by desk-v3.js); mirror it here, as the harness
 // stubs desk.js rather than inlining it
 const costed = r => { const c = r && r.costs; return !!c && ((+c.fee_bps || 0) > 0 || (+c.slippage_bps || 0) > 0); };
@@ -245,6 +247,7 @@ def render(page, d, tmp_path) -> dict:
     src = (HARNESS
            .replace("__NEWS__", news_source())
            .replace("__ACCOUNTS__", accounts_source())
+           .replace("__VERSION__", module("version"))
            .replace("__DESKV3__", module("desk-v3"))
            .replace("__PAGE__", json.dumps(page))
            .replace("__D__", json.dumps(d))
@@ -2145,6 +2148,83 @@ def test_card_says_passed_earlier_when_the_latest_run_failed(tmp_path):
 
 # ── the per-strategy switch-off rule (its setting, its card state, its activity) ──
 
+SEP = '<span class="vsep" aria-hidden="true"></span>'   # parts on one line, never a middle dot
+ARMED = {"rule": {"max_drawdown_usd": 50.0, "max_losing_streak": 4}, "source": "deployment",
+         "now": {"trades": 3, "drawdown_usd": 12.4, "losing_streak": 1, "win_rate_pct": 33.33},
+         "switched_off": None, "problems": []}
+FIRED = {"rule": {"max_losing_streak": 4}, "source": "config", "now": {"trades": 4, "losing_streak": 4},
+         "switched_off": {"at": NOW - 600, "reason": "4 losing trades in a row reached your limit of 4"},
+         "problems": []}
+
+
+def _rule(d, status, approval="auto"):
+    dd = copy.deepcopy(d)
+    dep = next(x for x in dd["deps"] if x["strategy"] == "sample-trend")
+    dep["live"][0]["switch_off_status"] = status
+    dep["live"][0]["approval"] = approval
+    dep["trading_on"] = [] if approval == "off" else ["demo-exchange"]
+    return dd
+
+
+def test_the_switch_off_rule_shows_under_its_venue_with_where_it_stands(page, d, tmp_path):
+    """The setting: under the venue's Off / Ask / Auto switch on the live detail, the rule's
+    thresholds and the count now, with a short hover. Read-only: no input sets it here."""
+    det = render(page, _rule(d, ARMED), tmp_path)["livedetail"]
+    assert 'class="mxrule2"' in det and "Switch-off rule" in det
+    assert f"drawdown $50.00{SEP}4 losses in a row" in det
+    assert f"now 3 trades{SEP}drawdown $12.40{SEP}streak 1{SEP}win 33.33%" in det
+    assert "If crossed: Off here, no new entries. Held positions keep their stop." in det
+    assert "mxrule2 fired" not in det
+
+
+def test_the_live_card_counts_toward_the_rule_in_numbers(page, d, tmp_path):
+    """The card state while armed: how far the rule is from firing, as numbers."""
+    live = render(page, _rule(d, ARMED), tmp_path)["live"]
+    assert 'class="grule"' in live
+    assert f"Switch-off rule: streak 1 of 4{SEP}drawdown $12.40 of $50.00" in live
+
+
+def test_a_strategy_its_rule_switched_off_keeps_a_card_that_says_why(page, d, tmp_path):
+    """The card state once fired: the strategy is off there, but it stays on the Live stage with
+    the reason, and its detail keeps the venue's row (Off selected) so the user can decide to
+    switch it back on. The Live tile still counts only what is switched on."""
+    out = render(page, _rule(d, FIRED, approval="off"), tmp_path)
+    live, det = out["live"], out["livedetail"]
+    # it still holds a position, so the card leads with its P&L and says why it opens nothing new
+    assert 'class="grule fired">Switched off on Eval $100 #AB12: 4 losing trades in a row reached your limit of 4' in live
+    assert 'data-detopen="live|sample-trend|ZEPHUSDT"' in live
+    assert "mxrule2 fired" in det and "4 losing trades in a row reached your limit of 4" in det
+    assert "Switched off by your rule</span>" in det                # the detail's tag, not "Live"
+    assert "next: you decide if it goes back on" in det
+    assert 'data-mx="sample-trend|ZEPHUSDT|demo-exchange" data-mxmode="off"' in det
+    assert 'mxseg2b sel" type="button" role="radio" aria-checked="true"' in det   # Off is the one selected
+
+
+def test_a_switched_off_strategy_with_nothing_open_says_so_as_its_headline(page, d, tmp_path):
+    p = copy.deepcopy(page)
+    p["trading"]["positions"] = [x for x in p["trading"]["positions"] if x["strategy"] != "sample-trend"]
+    p["active"] = [x for x in p["active"] if x["strategy"] != "sample-trend"]
+    live = render(p, _rule(d, FIRED, approval="off"), tmp_path)["live"]
+    assert '<div class="gp down">switched off</div>' in live
+    assert "by your rule, no new entries" in live
+    assert "next: you decide if it goes back on" in live    # not the build steps of a strategy it is past
+    det = render(p, _rule(d, FIRED, approval="off"), tmp_path)["livedetail"]
+    assert '<div class="ld-empty">No open position. Switched off, so no new entries.</div>' in det
+    assert "Watching for a signal" not in det
+
+
+def test_the_live_tile_keeps_its_count_and_names_what_its_rule_switched_off(page, d, tmp_path):
+    """The Live tile counts what is switched on; a strategy its rule switched off is named in the
+    tile's small line, so 3 cards under a 2 read plainly. No fired rule, no such words."""
+    live = render(page, _rule(d, FIRED, approval="off"), tmp_path)["live"]
+    tile = live[live.index('data-stage="live"'):]
+    tile = tile[:tile.index("</button>")]
+    assert re.search(r'<span class="ps">\d+ positions? open, 1 switched off by your rule</span>', tile)
+    plain = render(page, d, tmp_path)["live"]
+    plain = plain[plain.index('data-stage="live"'):]
+    assert "switched off by your rule" not in plain[:plain.index("</button>")]
+
+
 def test_no_rule_means_no_rule_line(page, d, tmp_path):
     out = render(page, d, tmp_path)
     assert "Switch-off rule" not in out["live"] and "Switch-off rule" not in out["livedetail"]
@@ -2222,6 +2302,7 @@ _EVENT_ROW = {
     "failed": {"action": "close", "side": "long", "reason": "venue timeout", "error": "503"},
     "rejected": {"reason": "needs more margin", "detail": "raw venue body"},
     "skipped": {"reason": "signal expired"},
+    "switched_off": {"reason": "4 losing trades in a row reached your limit of 4"},
     "nofill": {"reason": "no fill at the limit price"},
     "close_failed": {"reason": "venue timeout"},
     "floor_rebaselined": {"equity": 96.4, "nosym": True},
