@@ -55,6 +55,9 @@ HARNESS = """
 const el = {innerHTML: "", _h: null};
 const document = {querySelector: () => el, addEventListener: () => {}};
 __UTIL__
+// the one shared info button (info.js), imported from state.js by data.js
+const info = (text, label) => text ? `<button type="button" class="itip" aria-label="${esc(label || "More information")}" aria-expanded="false" data-tip="${esc(text)}"></button>` : "";
+const itip = info;
 const ago = () => "2 days ago";
 const getJSON = async () => ({});
 const post = async () => ({});
@@ -83,15 +86,82 @@ def test_renders_every_group_and_card():
     assert "Built in" in out                            # built-in has no switch
     assert "always on" not in out                       # the old redundant note is gone
     assert 'role="switch"' in out                       # outside sources have a switch
-    assert "Needs a contact" in out                     # the state badge
-    assert 'type="text"' in out                         # the contact field for an on+contact source
+    assert "Needs a contact" in out                     # the state badge still shows on the card
+    # Details now opens a window; the card only carries a Details button, not the folded accordion
+    # or an inline contact field.
+    assert "data-dsdetails" in out                      # every card opens its Details window
+    assert 'type="text"' not in out                     # the contact field moved into the window
+    assert "<details" not in out                        # the old in-place accordion is gone
     assert "needs nothing" not in out.lower()           # a "needs nothing" row is blanked out
+
+
+def test_a_ready_source_shows_no_status_pill_but_an_attention_one_does():
+    """A switch already says On or Off, so a "Ready"/"Off" pill is dropped; only a source that needs
+    attention (a missing contact, a limit, an error) keeps a status chip on the card face."""
+    out = _run()
+    # US Treasury is "ready" in the fixture: its word must not appear as a card status pill
+    assert "sr-stat" in out                             # the attention chip class is present (SEC EDGAR)
+    assert ">Ready<" not in out                         # a ready source shows no status word on the card
+    assert "Switch it on and your agent can read it" not in out   # the off helper line moved to the window
 
 
 def test_source_text_is_escaped_once():
     out = _run()
     assert "<b>evil</b>-strat" not in out               # a strategy name is data, not markup
     assert "&lt;b&gt;evil&lt;/b&gt;-strat" in out
+
+
+MODAL_HARNESS = """
+const document = {querySelector: () => null, addEventListener: () => {}};
+__UTIL__
+const ago = () => "2 days ago";
+const getJSON = async () => ({});
+const post = async () => ({});
+__DATA__
+DS.data = __FIX__;
+DS.byId = {}; DS.data.groups.forEach(g => (DS.data.by_group[g] || []).forEach(s => { DS.byId[s.id] = s; }));
+DS.test["sec-edgar"] = "SEC EDGAR works: 13,000 tickers reachable.";
+process.stdout.write(JSON.stringify({
+  edgar: dsModalHTML(DS.byId["sec-edgar"]),
+  treasury: dsModalHTML(DS.byId["us-treasury"]),
+  binance: dsModalHTML(DS.byId["binance"]),
+}));
+"""
+
+
+def _modals():
+    js = (MODAL_HARNESS.replace("__UTIL__", _module("util"))
+          .replace("__DATA__", _module("data"))
+          .replace("__FIX__", json.dumps(FIXTURE)))
+    r = subprocess.run(["node", "--input-type=module", "-e", js], capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout)
+
+
+def test_the_details_window_carries_everything_and_loses_nothing():
+    m = _modals()
+    edgar = m["edgar"]
+    # the labelled groups the old accordion held, plus the new ones
+    for label in ("What it gives", "Covers", "Used by", "What is sent, and to whom",
+                  "Pace and limits", "Terms", "Last test result"):
+        assert label in edgar, label
+    assert "How fresh" in m["treasury"]                          # shown when a source has a last update
+    assert "Filings." in edgar and "US stocks" in edgar          # gives + covers
+    assert "Free to reuse." in edgar and "Two a second." in edgar  # terms + limits
+    assert "13,000 tickers" in edgar                              # the last test result is shown
+    assert 'type="text"' in edgar and "data-dscontact" in edgar   # the contact field lives here
+    assert "data-dscontactsave" in edgar                          # an explicit Save, not blur
+    assert "Official page" in edgar                               # the official link moved here
+    # a prices window still carries its facts and never offers a switch or contact
+    binance = m["binance"]
+    assert "What it gives" in binance and "Built in" in binance
+    assert "data-dscontact" not in binance and 'role="switch"' not in binance
+
+
+def test_the_window_escapes_a_strategy_name_once():
+    m = _modals()
+    assert "<b>evil</b>-strat" not in m["treasury"]
+    assert "&lt;b&gt;evil&lt;/b&gt;-strat" in m["treasury"]
 
 
 NEWS_HARNESS = """

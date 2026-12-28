@@ -7,7 +7,7 @@ using opentradingagents to trade.
 
 opentradingagents is an open library of indicators and techniques Claude composes a trading
 strategy from, plus the `opentradingagents` CLI and live dashboard to backtest it, forward
-test it on pretend money and, optionally, trade it on an exchange through CCXT or a local
+test it on paper and, optionally, trade it on an exchange through CCXT or a local
 adapter, with hard risk limits. No strategies ship with it: each one is written for the user
 who asked, one at a time, into `~/.opentradingagents/strategies`.
 Run the CLI with `python3 bin/opentradingagents ...` (no install needed) or `opentradingagents` after `pip install -e .`.

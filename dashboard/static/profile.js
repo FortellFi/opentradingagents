@@ -1,11 +1,11 @@
 /** Your profile: the chat's interview, on screen. */
-import {$, esc, setHTML} from "./util.js";
+import {$, esc, PART_SEP, setHTML} from "./util.js";
 import {getJSON, post} from "./app.js";
 import {RULE_ROWS} from "./desk.js";
 import {connect} from "./live.js";
-import {S, fmtUsd, now} from "./state.js";
-import {motionSetting, setMotion} from "./motion.js";
+import {S, fmtUsd, info, now} from "./state.js";
 import {askConfirm, conns} from "./trading.js";
+import {amMount} from "./agentmodels.js";
 
 /* ── your profile ───────────────────────────────────────────────────────────
    The same six questions the chat asks, defined once in the backend and served
@@ -121,12 +121,6 @@ export function profControl(q, answer){
   return "";
 }
 
-// safe in the node render harness, where document has no documentElement
-function themeIsLight(){
-  const el = typeof document !== "undefined" && document.documentElement;
-  return !!(el && el.getAttribute && el.getAttribute("data-theme") === "light");
-}
-
 export function paintProfile(force){
   const el = $("#profile");
   if (!el) return;
@@ -177,27 +171,31 @@ export function paintProfile(force){
         ? `${esc(a.text || GOAL_WORD[a.kind] || "")}${a.kind ? ` <span class="goalkindtag">${esc(GOAL_WORD[a.kind] || a.kind)}</span>` : ""}`
         : q.kind === "one" ? optLabel(q, a)
         : q.kind === "money" ? `$${esc(String(a))}` : esc(String(a));
-    const why = q => `<button type="button" class="qwhy" title="${esc(q.why)}" aria-label="Why this is asked: ${esc(q.why)}">i</button>`;
+    // Each item reads as a short label with the answer as the main thing; the full question lives in
+    // the info button. While a question is open for editing, the full question shows as the heading.
+    const SHORT = {goal: "Goal", experience: "Experience", trader_type: "Trading style",
+      venues: "Venue", risk_per_trade_usd: "Loss per trade", max_total_loss_usd: "Stop everything at"};
+    const why = q => info(q.ask + (q.why ? "  " + q.why : ""), q.ask);
     const renderQ = q => {
       const answer = d.answers[q.key];
       const has = answered(q, answer);
+      const lab = SHORT[q.key] || q.ask;
       // a question that does not apply yet and has no answer is one quiet row, not a form
       if (!has && !applies(q))
-        return `<div class="profrow muted"><div class="profrow-l"><span class="profrow-lab">${esc(q.ask)}${why(q)}</span></div>
+        return `<div class="profrow muted"><div class="profrow-l"><span class="profrow-lab">${esc(lab)}${why(q)}</span></div>
           ${tagFor(q)}</div>`;
-      // the limits, pass rules and venues are edited where they take effect, so they keep a single
-      // row with the value and a link out. The limits editor only exists once an account is
-      // connected; until then the amount stays editable here.
+      // venues (and, once an account exists, the money limits) are edited where they take effect, so
+      // they keep a single row with the value and a link out.
       const dest = q.kind === "money" && !conns().length ? null : EDIT_AT[q.key];
-      if (dest) return `<div class="profrow"><div class="profrow-l"><span class="profrow-lab">${esc(q.ask)}${why(q)}</span>
+      if (dest) return `<div class="profrow"><div class="profrow-l"><span class="profrow-lab">${esc(lab)}${why(q)}</span>
           <span class="profrow-ans">${summary(q, answer)}</span></div>
           <a class="dbtn profrow-chg" data-view="${esc(dest.view)}" role="button" tabindex="0">${esc(dest.lab)} →</a></div>`;
       // answered and not opened for a change: one row with the answer and "Change"
       if (has && !OPEN.has(q.key))
-        return `<div class="profrow"><div class="profrow-l"><span class="profrow-lab">${esc(q.ask)}${why(q)}</span>
+        return `<div class="profrow"><div class="profrow-l"><span class="profrow-lab">${esc(lab)}${why(q)}</span>
             <span class="profrow-ans">${shownAnswer(q, answer)}</span></div>
             <button type="button" class="dbtn profrow-chg" data-profopen="${esc(q.key)}">Change</button></div>`;
-      // unanswered (or opened to change): the control, open in place
+      // unanswered (or opened to change): the control, open in place, with the full question
       const head = `<div class="qh"><h3>${esc(q.ask)}</h3>${why(q)}${tagFor(q)}</div>`;
       // the goal text is only saved when a kind is chosen, so an open goal gets an explicit Save
       const save = q.kind === "goal" ? `<button type="button" class="dbtn profgoalsave" data-goalsavebtn style="margin-top:9px">Save goal</button>` : "";
@@ -209,37 +207,85 @@ export function paintProfile(force){
       return `<div class="dcard"><div class="profgrp">${esc(title)}</div>
         ${note ? `<p class="help">${esc(note)}</p>` : ""}${qs.map(renderQ).join("")}</div>`;
     };
-    html = `<p class="lsay">Your goal shapes everything your agent does; the rest shapes how it
-        talks to you and how careful it is with your money. Change any of it here, or just tell
-        your agent.</p>
-      ${missing.length ? `<div class="guard"><div><b>${missing.length} still unanswered.</b>
-          Your agent will ask about ${missing.length === 1 ? "it" : "those"} and nothing else -
-          it never re-asks something you have already told it.</div></div>` : ""}
-      ${P.msg ? `<div class="guard" ${P.msg.startsWith("Not saved") ? 'style="border-color:var(--down)"' : ""}>
-          <div>${esc(P.msg)}</div><button class="dbtn" data-profmsg="x">Dismiss</button></div>` : ""}
+    // Limits and rules as figure tiles, in the style of the Data page summary tiles: four pass-rule
+    // tiles and two money tiles, each group with one small coloured icon and one link. The money
+    // group stays editable here until an account exists (the one place a first loss floor is set),
+    // then links to Connections like everything else.
+    const PASS_IC = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2l5 2v4c0 3-2 5-5 6-3-1-5-3-5-6V4z"/><path d="M6 8l1.4 1.4L10.4 6"/></svg>';
+    const MONEY_IC = '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.6"/><path d="M8 4.8v6.4M6.6 6.3h2.1a1.1 1.1 0 010 2.2H6.7a1.1 1.1 0 000 2.2h2.2"/></svg>';
+    const tile = (k, v, s, set) => `<div class="prof-tile${set ? "" : " prof-tile-ns"}"><span class="prof-tk">${k}</span>
+      <span class="prof-tv">${v}</span>${s ? `<span class="prof-ts">${s}</span>` : ""}</div>`;
+    const ruleTile = ([k, label, pre, , , unit], r) => {
+      const set = !!(r && r[k] != null);
+      return tile(esc(label), set ? esc(`${r[k]}${unit}`) : "not set", set ? esc(pre) : "add on the Desk", set);
+    };
+    const moneyTile = q => {
+      const a = d.answers[q.key], has = a != null && a !== "";
+      const s = applies(q) ? (has ? "" : "not answered") : "asked when you trade";
+      return tile(esc(SHORT[q.key]) + why(q), has ? `$${esc(String(a))}` : "not set", s, has);
+    };
+    const rulesAns = d.answers.rules;
+    const moneyQs = ["risk_per_trade_usd", "max_total_loss_usd"].map(k => byKey[k]).filter(Boolean);
+    const hasAccount = conns().length > 0;
+    const moneyBody = (!hasAccount && moneyQs.some(applies))
+      ? `<div class="prof-moneyedit">${moneyQs.map(renderQ).join("")}</div>`
+      : `<div class="prof-tiles">${moneyQs.map(moneyTile).join("")}</div>`;
+    const moneyLink = hasAccount
+      ? `<a class="dbtn profrow-chg" data-view="connections" role="button" tabindex="0">Set your limits on Connections →</a>` : "";
+    const limitsCard = byKey.rules || moneyQs.length ? `<div class="dcard prof-full"><div class="profgrp">Limits and rules</div>
+      ${byKey.rules ? `<div class="prof-limgrp">
+        <div class="prof-limhd"><span class="prof-ic prof-ic-pass">${PASS_IC}</span>
+          <div class="prof-limlab"><b>Pass rules</b>${why(byKey.rules)}<small>what an idea must clear before paper</small></div>
+          <a class="dbtn profrow-chg" data-view="desk" role="button" tabindex="0">Set the pass rules on the Desk →</a></div>
+        <div class="prof-tiles">${RULE_ROWS.map(r => ruleTile(r, rulesAns)).join("")}</div></div>` : ""}
+      ${moneyQs.length ? `<div class="prof-limgrp">
+        <div class="prof-limhd"><span class="prof-ic prof-ic-money">${MONEY_IC}</span>
+          <div class="prof-limlab"><b>Your money limits</b><small>how much one trade, and the account, may lose</small></div>
+          ${moneyLink}</div>
+        ${moneyBody}</div>` : ""}
+    </div>` : "";
+    // Appearance (theme, motion) moved to Settings -> Appearance. Profile keeps one quiet link row.
+    const appearanceCard = `<div class="dcard prof-full"><div class="profrow"><div class="profrow-l">
+        <span class="profrow-lab">Appearance</span><span class="profrow-ans">Theme and motion</span></div>
+      <a class="dbtn profrow-chg" href="#settings/appearance" role="button">Open appearance in Settings →</a></div></div>`;
+    const ver = (typeof S !== "undefined" && S.data && S.data.version) ? `Open Trading Agents v${esc(S.data.version)}${PART_SEP}runs on this computer` : "";
+    const introWhy = "Your goal shapes everything your agent does; the rest shapes how it talks to "
+      + "you and how careful it is with your money. Change any of it here, or just tell your agent.";
+    html = `<p class="lsay prof-full prof-intro">What your agent knows about you and how careful it is
+        with your money. ${info(introWhy, "More about your profile")}</p>
+      ${missing.length ? `<div class="prof-full"><div class="guard" style="border-color:var(--warn)">
+          <div><b>${missing.length} still unanswered.</b>
+          Your agent will ask about ${missing.length === 1 ? "it" : "those"} and nothing else,
+          it never re-asks something you have already told it.</div></div></div>` : ""}
+      ${P.msg ? `<div class="prof-full"><div class="guard" ${P.msg.startsWith("Not saved") ? 'style="border-color:var(--down)"' : ""}>
+          <div>${esc(P.msg)}</div><button class="dbtn" data-profmsg="x">Dismiss</button></div></div>` : ""}
       ${group("Your goal", ["goal"])}
       ${group("About you", ["experience", "trader_type"])}
       ${group("Where you trade", ["venues"])}
-      ${group("Limits and rules", ["rules", "risk_per_trade_usd", "max_total_loss_usd"])}
-      ${planSetting(P.plan)}
-      <div class="dcard"><div class="profq">
-        <div class="qh"><h3>Appearance</h3></div>
-        <p class="help">Dark is the design; light is here for anyone who prefers it, and is
-          remembered on this computer.</p>
-        <button class="opt" data-themetoggle style="max-width:260px">
-          <b>${themeIsLight() ? "Switch to dark" : "Switch to light"}</b>
-          <small>Theme is currently ${themeIsLight() ? "light" : "dark"}</small></button>
-        <p class="help" style="margin-top:12px">Numbers, new rows and charts move when something changes. Also off when your system asks for reduced motion.</p>
-        <button class="opt" data-motiontoggle style="max-width:260px">
-          <b>${motionSetting() === "off" ? "Turn motion on" : "Turn motion off"}</b>
-          <small>Motion is currently ${motionSetting() === "off" ? "off" : "on"}</small></button>
-        ${(typeof S !== "undefined" && S.data && S.data.version) ? `<p class="help prof-ver">Open Trading Agents v${esc(S.data.version)} · runs on this computer</p>` : ""}
-      </div></div>
-      <p class="dnote">Nothing here is sent anywhere. It lives on this computer, next to your
-        strategies, and only your agent running on this machine can read it.</p>`;
+      ${limitsCard}
+      ${P.plan ? `<div class="prof-full">${planSetting(P.plan)}</div>` : ""}
+      ${preferredModelsCard()}
+      ${appearanceCard}
+      <div class="prof-full prof-foot">${ver ? `<span>${ver}</span>` : ""}
+        <span>Nothing here is sent anywhere; it lives on this computer, and only your agent on this machine can read it.</span></div>`;
   }
   if (force) el._h = null;
   setHTML(el, html);
+  // The preferred-model card paints itself (agentmodels.js) into #set-models, after the profile
+  // markup above is in the DOM. Mounting after setHTML keeps it a clean add: nothing else on the
+  // profile moves, and the shared picker's body-level panel is unaffected by this repaint.
+  const mm = document.getElementById("set-models");
+  if (mm) amMount(mm);
+}
+
+/* Preferred model per kind of work (agentmodels.js), a card on the profile beside Test plan: both
+   are preferences your agent reads, not the app doing the work. The card's own body is painted into
+   #set-models; this is only its frame and the one-line "what it is". */
+function preferredModelsCard(){
+  return `<div class="dcard prof-full"><div class="profgrp">Preferred models</div>
+    <div class="profq"><p class="help">Which model your agent uses for which kind of work, if it can
+      choose. This app runs no model itself; your agent does.</p>
+    <div id="set-models"><p class="help">Loading your model preferences…</p></div></div></div>`;
 }
 
 document.addEventListener("click", e => {
@@ -321,34 +367,8 @@ document.addEventListener("change", e => {
   const m = e.target.closest && e.target.closest("input[data-profmoney]");
   if (m) saveMoney(m.dataset.profmoney, m.value);
 });
-
-/* Dark is the design; light is there for anyone who wants it, and is remembered. */
-(function theme(){
-  const KEY = "opentradingagents-theme";
-  let t = null;
-  try { t = localStorage.getItem(KEY); } catch (e){ /* private window */ }
-  if (t) document.documentElement.setAttribute("data-theme", t);
-  document.addEventListener("click", e => {
-    // the top-bar button (#themeBtn, hidden on phones) and the Profile-page control both toggle;
-    // the Profile one is why the theme stays reachable at every width once the top bar gives its
-    // slot to the kill switch
-    if (!e.target.closest("#themeBtn") && !e.target.closest("[data-themetoggle]")) return;
-    const now = document.documentElement.getAttribute("data-theme") === "light" ? "dark" : "light";
-    document.documentElement.setAttribute("data-theme", now);
-    try { localStorage.setItem(KEY, now); } catch (e2){ /* not remembered */ }
-    const prof = document.getElementById("profile");
-    if (prof && !prof.hidden) paintProfile(true);   // refresh the control's label
-  });
-})();
-
-/* The Motion switch: live animation on or off, remembered on this computer (default on), and read
-   as body[data-motion] so automated screenshots can turn it off too. */
-document.addEventListener("click", e => {
-  if (!e.target.closest("[data-motiontoggle]")) return;
-  setMotion(motionSetting() === "off");               // off -> on, on -> off
-  const prof = document.getElementById("profile");
-  if (prof && !prof.hidden) paintProfile(true);        // refresh the control's label
-});
+/* The theme and Motion controls moved to Settings -> Appearance (settings.js), which also applies
+   the saved theme on load and owns the toggle handlers. */
 document.addEventListener("click", e => {
   const t = e.target.closest("[data-planmode]");
   if (!t || !P.plan || t.dataset.planmode === P.plan.mode) return;

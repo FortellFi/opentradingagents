@@ -1,4 +1,4 @@
-"""Where a strategy is running: on pretend money, on real money, or both at once.
+"""Where a strategy is running: on paper, on real money, or both at once.
 
 A deployment is one strategy on one market at one venue, in one of two modes::
 
@@ -22,7 +22,7 @@ alongside. So there is no "stop paper": the way out of a strategy is to discard 
 
 **This file is the only record of what is being watched.** A paper deployment IS the watch:
 there is no separate active set, because switching a strategy on to watch it and running it
-on pretend money were always the same act described twice. ``watched()`` projects these rows
+on paper were always the same act described twice. ``watched()`` projects these rows
 into what the live loop reads.
 
 Three different things a user means by "stop", kept distinct because they are:
@@ -99,11 +99,11 @@ def universe_refusal(strategy: str) -> str:
 
 
 def send_to_paper(strategy: str, symbol: str, tags: Optional[Dict] = None) -> Dict:
-    """Start forward-testing on live prices with pretend money. Nothing to connect, nothing
+    """Start forward-testing on live prices, on paper. Nothing to connect, nothing
     at risk, so this asks the user for nothing.
 
     This is also what starts the strategy being watched: watching a strategy and running it
-    on pretend money are the same act, so there is nothing else to switch on.
+    on paper are the same act, so there is nothing else to switch on.
 
     Its rules are copied first (``versions.save``) and the row stores their id, so an edit to
     the files later does not reach this row until it is switched. A copy that cannot be saved (a

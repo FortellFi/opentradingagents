@@ -20,6 +20,17 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   never a signal, and a strategy that hangs holds up no other one. `auto_gate.py` reads such code first, without
   running it, and refuses all that is not on its short lists. `show`, `list` and `promote` say "Nobody has read its
   code" until you say on the page that you did. Every strategy you or your agent wrote runs exactly as before.
+- **Preferred models**: note which model you would like your agent to use for each kind of work
+  (designing and judging, building and testing, news and research, quick lookups), on the Your profile
+  page or with `opentradingagents agent models`. The picker's list is not hardcoded: it is read from a
+  public model directory (no key, nothing about you sent) at most once a day, cached on disk, so a new
+  model or a new company appears by itself; offline you can still type a name and the page says the list
+  could not be loaded. A preference is only a preference, read as data and length- and character-checked,
+  with anything key-like refused. It switches nothing on and grants no permission: the app runs no model
+  itself, your agent does, and the app only records the model your agent reports it used and shows a
+  gentle note when the last used differs from the one you asked for. Set per kind with
+  `agent models --set design=<model>`, reset with an empty value or `--clear`, and list the models with
+  `agent models --list`. Today nothing in the project acts on these yet; they are a note your agent reads.
 - A **test plan**: write down the idea, why it should make money, what would prove it wrong, the
   markets, history, costs, exits, pass rules and every setting that will be tried, and lock it before the
   first result. `opentradingagents test-plan lock <strategy> --why "..." --try fast=10,12,14` locks one,

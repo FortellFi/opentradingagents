@@ -1,5 +1,5 @@
 /** The Desk: four steps, and the strip is the only way between them. */
-import {$, DASH, copyWithFeedback, esc, fmtPct, isNum, pct1, setHTML, trim} from "./util.js";
+import {$, DASH, copyWithFeedback, esc, fmtPct, isNum, PART_SEP, pct1, setHTML, trim} from "./util.js";
 import {goToNewsHold, newsAlerts, newsWaitingCount} from "./newscheck.js";
 import {getJSON, post, writeHash} from "./app.js";
 import {feedHTML} from "./feed.js";
@@ -8,7 +8,7 @@ import {loadState} from "./live.js";
 import {S, ago, fmtClock, fmtDT, fmtP, fmtUsd, fmtUsdS, render} from "./state.js";
 import {EXP_TAG, accountLabel, askConfirm, conns, exName, markHTML, pendingApprovals, positions, priceFeed, stakesTag, trading, venueOf} from "./trading.js";
 import {DET, closeDetail, detailHTML, detailLoad, openDetail, streakSentence} from "./detail.js";
-import {DV, applySearch, paintActivity, paintClaude, paintPositions, renderDeskV3, repaintPositions} from "./desk-v3.js";
+import {DV, applySearch, paintActivity, paintAgentModal, paintClaude, paintPositions, renderDeskV3, repaintPositions} from "./desk-v3.js";
 import {ensureWhatif} from "./whatif.js";
 import {openPractice} from "./practice.js";
 import {recentAlerts, unreadCount} from "./alerts.js";
@@ -170,7 +170,8 @@ export async function loadPaper(force){
   } catch (e){ if (D.paper === null) D.paper = []; }   // a failure resolves the loading state calmly
   clearTimeout(slow); D.paperBusy = false; D.paperSlow = false;
   paintDesk(true); paintNav();
-  if (S.view === "whatif") render();   // the What-if page's Real | Paper switch reflects the tracks
+  // the What-if and Positions pages' Real | Paper switch reflects the tracks
+  if (S.view === "whatif" || S.view === "positions") render();
 }
 /* While any backtest is running, re-fetch the stages and runs every few seconds so the progress
    advances and, when a marker clears, the finished run appears without a manual reload. A
@@ -224,13 +225,29 @@ function limitPhrase(k, v){
     rides along as a quiet tag; the symbol is in the sentence itself. */
 /** The journal entries that are actions in the agents list, as opposed to the exchange's own
     trade events (opened/closed/rejected/failed). An agent action carries a source that is not
-    "dashboard"; a change you make in the dashboard carries source "dashboard" and is NOT listed
-    here (the page says so). A legacy deployment entry with no source at all is kept visible, but
+    "dashboard"; a change you make in the dashboard carries source "dashboard" (over the remote link,
+    "remote") and is NOT listed here (the page says so). A legacy deployment entry with no source at all is kept visible, but
     is credited to no one. Strategy builds and backtests are not journaled at all (they go to
     runs.jsonl / stages with no wall-clock time), so they cannot appear here. */
-// the user's own switch-off rule acting ("rule", and the deployment it stops) is not an agent's action
+// the user's own switch-off rule acting ("rule", and the deployment it stops) is not an agent's action,
+// nor is what the user does on the page, here or over the remote link
 const RULE_SOURCES = new Set(["rule", "switch_off_rule", "account_change"]);
-export const isClaudeAction = e => !!e && !RULE_SOURCES.has(e.source) && e.source !== "dashboard" && (!!e.source || e.event === "deployment");
+/* Who acted, for a journal row, as one shared read. For every row but a data-source change the actor
+   is the row's "source" (the agent label, or "dashboard"/"remote" for the user's own hand). A
+   data_source row keeps the DATA SOURCE id in "source" so its wording still works, and records who
+   changed it in "by" (the CLI agent label, "dashboard", or "remote"); a row written before that was
+   recorded has no "by", so it is credited to no one ("Not recorded"), never to a data source. */
+export const actorOf = e => !e ? "" : (e.event === "data_source" ? (e.by || "") : (e.source || ""));
+/* The journal rows that are actions shown in the agents feed. A data-source change is always shown
+   (with its wording) so nothing that is listed today disappears; who it is credited to is decided by
+   actorOf, not its data-source id, so it never forms a false agent. Every other row is an agent's
+   action when its actor is a named agent, not the user's own hand and not the switch-off rule. */
+export const isClaudeAction = e => {
+  if (!e) return false;
+  if (e.event === "data_source") return true;
+  const a = actorOf(e);
+  return !RULE_SOURCES.has(a) && a !== "dashboard" && a !== "remote" && (!!a || e.event === "deployment");
+};
 /* The repo is generic: any agent can drive the CLI, and the journal's "source" says which. Map it to a
    name, a tone and a short mark. We use lettermarks (C / O / X / A), not sourced brand logos, since we
    cannot ship those cleanly. A missing source is never credited to an agent: it reads "Not recorded",
@@ -242,6 +259,7 @@ export function agentOf(src){
   if (/codex|chatgpt|openai|gpt/.test(s)) return {name: "Codex", mark: "O", tone: "up"};
   if (/grok|xai/.test(s)) return {name: "GrokBot", mark: "X", tone: "down"};
   if (s === "cli") return {name: "Command line", mark: ">", tone: "mut"};   // no marker: cannot tell who ran it
+  if (s === "remote") return {name: "Remote link", mark: "R", tone: "mut"};   // the user over the remote link, never an agent
   return {name: src, mark: "A", tone: "mut"};   // unknown source: generic mark + the raw name
 }
 export function agentIcon(src){
@@ -281,6 +299,18 @@ export function claudeLine(e){
     const tone = e.event === "lesson_removed" ? "mut" : "accent";
     const q = e.text ? `: “${esc(trim(String(e.text), 80))}”` : "";
     return caIcon(tone) + caKw(verb, tone) + q;
+  }
+  if (e.event === "data_source"){
+    // item 8: say what changed, from what the journal row holds. The source id maps to a plain name;
+    // when it is one we do not know, the line still says a data source changed, never a bare "data source".
+    const DS_NAMES = {"sec-edgar": "SEC company filings",
+      "us-treasury": "US Treasury rates", "news-check": "News check"};
+    const nm = DS_NAMES[e.source] || (typeof e.source === "string" && /^[a-z0-9][a-z0-9 ._-]*$/i.test(e.source)
+      ? e.source.replace(/[-_]/g, " ") : "");
+    if (e.change === "on") return caIcon("up") + (nm ? `Switched on ${caKw(esc(nm), "up")}` : `Switched on a ${caKw("data source", "up")}`);
+    if (e.change === "off") return caIcon("mut") + (nm ? `Switched off ${caKw(esc(nm), "mut")}` : `Switched off a ${caKw("data source", "mut")}`);
+    if (e.change === "contact") return caIcon("accent") + (nm ? `Updated the contact for ${caKw(esc(nm), "accent")}` : `Updated a ${caKw("data source", "accent")} contact`);
+    return caIcon("accent") + (nm ? `Changed ${caKw(esc(nm), "accent")}` : `Changed a ${caKw("data source", "accent")}`);
   }
   if (e.event === "test_plan_locked")
     return caIcon("accent") + `Locked a ${caKw("test plan", "accent")}, ${e.planned === 1 ? "1 try" : `${esc(String(e.planned))} tries`} planned` + strat;
@@ -375,10 +405,10 @@ export function statStrip(cells, m, missed, says, big){
 export function testedOn(s){
   const r = s.latest_run;
   if (!r || !(r.symbols || []).filter(Boolean).length)
-    return `trades ${esc((s.markets || []).join(", "))} · ${esc(s.timeframe || "")}`;
+    return `trades ${esc((s.markets || []).join(", "))}${PART_SEP}${esc(s.timeframe || "")}`;
   const c = r.costs || {}, fee = +c.fee_bps || 0, slip = +c.slippage_bps || 0;
   const costs = fee || slip ? `fees ${fee} bps + slippage ${slip} bps` : "no fees or slippage";
-  return `tested on ${esc(r.symbols.filter(Boolean).join(", "))} · ${esc(r.timeframe || s.timeframe || "")} · ${costs}`;
+  return `tested on ${esc(r.symbols.filter(Boolean).join(", "))}${PART_SEP}${esc(r.timeframe || s.timeframe || "")}${PART_SEP}${costs}`;
 }
 
 /* The market "Try it on paper" sends: the one the backtest passed on, when it tested one. */
@@ -460,7 +490,7 @@ export function posTip(t){
 export function afterCosts(t){
   const fee = +t.fee_bps || 0, slip = +t.slippage_bps || 0;
   if (!fee && !slip) return "";
-  return ` · <span class="jar" data-tip="The return, steadiness and worst drop beside this are after ${fee} bps fee and ${slip} bps slippage a side. ${esc((t.costs || {}).says || "")}">after costs</span>`;
+  return `${PART_SEP}<span class="jar" data-tip="The return, steadiness and worst drop beside this are after ${fee} bps fee and ${slip} bps slippage a side. ${esc((t.costs || {}).says || "")}">after costs</span>`;
 }
 
 
@@ -493,7 +523,7 @@ export function paintNav(){
   // waiting on your approval, as a distinct "N waiting" badge, never the generic unread. Library's
   // badge is gone (it is the indicator/concept library, not a strategy count); the Desk badge counted
   // open positions, not desk items, so it is gone too (Positions shows that count).
-  setNavCount("n-desk", "", open || live ? `${live} live · ${open} open` : "");
+  setNavCount("n-desk", "", open || live ? `${live} live, ${open} open` : "");
   setNavCount("n-activity", waiting ? `<span class="nv-wait">${waiting} waiting</span>` : "",
     waiting ? `${waiting} order${waiting === 1 ? "" : "s"} waiting for your approval` : (unread ? `${unread} unread on the alerts bell` : ""));
   setNavCount("n-library", "", "");
@@ -675,7 +705,7 @@ document.addEventListener("keydown", e => {
     else if (e.key === "ArrowLeft" || e.key === "ArrowUp") j = (i - 1 + tabs.length) % tabs.length;
     else if (e.key === "Home") j = 0;
     else if (e.key === "End") j = tabs.length - 1;
-    if (j >= 0){ e.preventDefault(); DV.agentModal = tabs[j].dataset.agenttab; paintClaude(); focusAgentTab(); return; }
+    if (j >= 0){ e.preventDefault(); DV.agentModal = tabs[j].dataset.agenttab; paintAgentModal(); focusAgentTab(); return; }
   }
   // keep Tab inside the modal, so focus never falls back to the page underneath
   if (e.key === "Tab"){
@@ -782,7 +812,8 @@ document.addEventListener("click", async e => {
   // the venue selector and Real | Paper toggle are shared with the Positions page, so repaint the
   // current view (render), not only the Desk
   if (t.dataset.gvmenu !== undefined){ DV.gvMenu = !DV.gvMenu; render(); return; }
-  if (t.dataset.gv !== undefined){ DV.gv = t.dataset.gv; DV.gvMenu = false; try { localStorage.setItem("desk.gv", DV.gv); } catch (e) {} if (S.view === "whatif") ensureWhatif(); render(); return; }
+  if (t.dataset.gv !== undefined){ DV.gv = t.dataset.gv; DV.gvMenu = false; try { localStorage.setItem("desk.gv", DV.gv); } catch (e) {}
+    if (S.view === "whatif") ensureWhatif(); render(); return; }
   // item 8: the account card's Real | Paper toggle. Pure view state; no trade. What if is a link to
   // its own page, not a mode: when it comes from a link (the What-if page's Real or Paper back to
   // the Overview) the href navigates, so only the account mode is set here.
@@ -802,8 +833,9 @@ document.addEventListener("click", async e => {
   if (t.dataset.cpwhen !== undefined){ DV.cp.when = t.dataset.cpwhen; paintClaude(); return; }
   if (t.dataset.cpback !== undefined){ DV.cpSel = null; paintClaude(); return; }
   if (t.dataset.agentmodal !== undefined){ DV.agentModal = t.dataset.agentmodal; paintClaude(); focusAgentTab(); return; }
-  // the chooser row swaps the agent in place: repaint, then move focus to the now-selected tab
-  if (t.dataset.agenttab !== undefined){ DV.agentModal = t.dataset.agenttab; paintClaude(); focusAgentTab(); return; }
+  // the chooser row swaps the agent in place (item 3): update only the window, then move focus to the
+  // now-selected tab. No full page repaint, so the window never flashes or replays its open animation.
+  if (t.dataset.agenttab !== undefined){ DV.agentModal = t.dataset.agenttab; paintAgentModal(); focusAgentTab(); return; }
   if (t.dataset.agentclose !== undefined){ DV.agentModal = null; paintClaude(); return; }
   if (t.dataset.copy !== undefined){ copyWithFeedback(t, t.dataset.copy); return; }
   if (t.dataset.deskmsg !== undefined){ deskSay(null); return; }
@@ -894,7 +926,7 @@ document.addEventListener("change", async e => {
       const out = await post("/api/rules", {rules: {[rule.dataset.rule]: rule.value}});
       const flipped = (out.strategies || []).filter(x => x.was !== x.verdict);
       D.flash = flipped.length
-        ? flipped.map(x => `<b>${esc(x.strategy)}</b> ${x.verdict === "pass" ? "now passes" : "no longer passes"}`).join(" · ")
+        ? flipped.map(x => `<b>${esc(x.strategy)}</b> ${x.verdict === "pass" ? "now passes" : "no longer passes"}`).join(PART_SEP)
         : "Rules changed - every verdict still stands.";
       await deskLoad();
     } catch (err){ deskSay(err.message, true); }
@@ -946,7 +978,7 @@ function cxShow(svg, clientX, forceIdx){
     const start = +svg.dataset.start, chg = p.v - start, pct = start ? chg / start * 100 : 0, up = chg >= 0;
     tip.innerHTML = `<span class="cx-when">${esc(fmtDT(p.ts))}</span>`
       + `<span class="cx-val">${esc(fmtUsd(p.v, 0))}</span>`
-      + `<span class="cx-chg ${up ? "up" : "down"}">${up ? "+" : "−"}${esc(fmtUsd(Math.abs(chg), 0))} · ${up ? "+" : "−"}${Math.abs(pct).toFixed(1)}%</span>`;
+      + `<span class="cx-chg ${up ? "up" : "down"}">${up ? "+" : "−"}${esc(fmtUsd(Math.abs(chg), 0))}${PART_SEP}${up ? "+" : "−"}${Math.abs(pct).toFixed(1)}%</span>`;
     tip.hidden = false;
     const sx = p.px / W * rect.width;
     tip.style.left = sx + "px"; tip.style.top = Math.max(0, p.py - 8) + "px";
@@ -1004,4 +1036,4 @@ document.addEventListener("focusin", e => {
 });
 
 // a new account view asks for its own scorecards (accounts.js calls this when the scope changes)
-acctOnScope(async () => { D.scores = await loadScores(); paintDesk(true); render(); });
+acctOnScope(async () => { D.scores = await loadScores(); if (S.view === "whatif") ensureWhatif(); paintDesk(true); render(); });

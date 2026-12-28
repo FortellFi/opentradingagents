@@ -90,9 +90,19 @@ def load(name: str) -> Optional[Dict[str, str]]:
     if platform.system() == "Darwin":
         r = subprocess.run(["security", "find-generic-password", "-s", SERVICE, "-a", _account(name), "-w"],
                            capture_output=True, text=True)
-        return _parse(r.stdout) if r.returncode == 0 and r.stdout.strip() else None
-    p = state.home() / "secrets" / f"{name}.json"
-    return _parse(p.read_text()) if p.exists() else None
+        out = _parse(r.stdout) if r.returncode == 0 and r.stdout.strip() else None
+    else:
+        p = state.home() / "secrets" / f"{name}.json"
+        out = _parse(p.read_text()) if p.exists() else None
+    _remember(out)
+    return out
+
+
+def _remember(secret: Optional[Dict]) -> None:
+    """Keys this process now holds are hidden from any text it shows or stores (in memory only)."""
+    if isinstance(secret, dict):
+        from .secret_scan import remember_exact
+        remember_exact([v for v in secret.values() if isinstance(v, str)])
 
 
 def delete(name: str) -> None:

@@ -29,7 +29,7 @@ def test_an_idea_with_no_code_cannot_be_run(unbuilt):
 
 
 def test_sending_to_paper_is_what_starts_it_being_watched(built):
-    """There is no separate switch: watching a strategy and running it on pretend money are
+    """There is no separate switch: watching a strategy and running it on paper are
     the same act, so the watched set is a projection of the deployments."""
     from dashboard import dashboard as dash
     deployments.send_to_paper(built.name, "BTCUSDT")

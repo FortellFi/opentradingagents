@@ -202,6 +202,22 @@ def missed_exit(pos: Dict, strategy: str, symbol: str, timeframe: str, candle_ts
     return t, "the trade it came from ended by an exit signal the live engine missed"
 
 
+#: Journal fields that can hold text a venue sent back.
+_VENUE_TEXT = ("error", "reason", "reasons", "detail", "warnings", "message", "note", "account_loss_error")
+
+
+def _private_text(obj):
+    """``obj`` with the venue text in it hidden at any depth (positions, approvals): text only."""
+    from .plain_words import hide_text_fields
+    return hide_text_fields(obj, _VENUE_TEXT)
+
+
+def _err_text(err: BaseException) -> str:
+    """An error's text as kept on the books, with anything key-like hidden."""
+    from .plain_words import hide
+    return hide(str(err))
+
+
 def _other_version(pos: Dict, sig: Dict) -> bool:
     """True when both the position (or the live row) and the signal carry a version id and they differ. A signal of
     a row that follows the files (the lock is off) acts on any version, as before versions were kept."""
@@ -222,6 +238,10 @@ def _journal(event: str, **fields) -> Dict:
             fields["account"] = k
     elif "account" in fields and fields["account"] is None:
         fields.pop("account")
+    # the text a venue sent back (an error, a reason, a detail, a warning) may echo a key: it is
+    # hidden before it is written, so no key ever lands in the journal. Ids, prices and symbols stay.
+    from .plain_words import hide_text_fields
+    fields = hide_text_fields(fields, _VENUE_TEXT)
     entry = {"at": int(time.time()), "event": event, **fields}
     kept.line(state.home() / JOURNAL, entry)
     return entry
@@ -309,7 +329,7 @@ def expire_pending_for(strategy: str, symbol: str, connection: str, reason: str)
             a["reason"] = reason
             cancelled += 1
     if cancelled:
-        state.write_json(APPROVALS, all_)
+        state.write_json(APPROVALS, _private_text(all_))
         _journal("approvals_cancelled", strategy=strategy, symbol=symbol, connection=connection,
                  count=cancelled, reason=reason)
     return cancelled
@@ -516,7 +536,7 @@ class Trader:
 
     def _save_positions(self, p: Dict, hold: bool = False) -> None:
         """On a full disk the records are kept in memory and everything goes on (kept.py)."""
-        state.write_json_or_keep(POSITIONS, p, hold)
+        state.write_json_or_keep(POSITIONS, _private_text(p), hold)
 
     def approvals(self, pending_only: bool = True) -> List[Dict]:
         now = time.time()
@@ -527,7 +547,7 @@ class Trader:
                 a["status"] = "expired"
                 changed = True
         if changed:
-            state.write_json_or_keep(APPROVALS, all_)
+            state.write_json_or_keep(APPROVALS, _private_text(all_))
         rows = sorted(all_.values(), key=lambda a: -a["created_at"])
         return [a for a in rows if a["status"] == "pending"] if pending_only else rows[:50]
 
@@ -1181,7 +1201,7 @@ class Trader:
         why = {"asked_because": because} if because else {}   # an entry that would not have been asked
         a.update(why)
         all_[a["id"]] = a
-        state.write_json(APPROVALS, all_)
+        state.write_json(APPROVALS, _private_text(all_))
         _journal("approval_requested", signal=sig["id"], connection=settings["connection"], order=order, **why)
         self.publish("approval", a)
         return a
@@ -1420,7 +1440,7 @@ class Trader:
                 raise TradeError("this request is no longer waiting for an answer")
             if time.time() > a["expires_at"]:
                 a["status"] = "expired"
-                state.write_json(APPROVALS, all_)
+                state.write_json(APPROVALS, _private_text(all_))
                 raise TradeError("this request expired: the signal is too old to trade")
             sig = a["signal"]
             if approve and self.entries_stopped():
@@ -1442,14 +1462,14 @@ class Trader:
                 a["status"] = "skipped"
                 a["decided_at"] = int(time.time())
                 a["reason"] = "the connection was switched off or removed before you approved"
-                state.write_json(APPROVALS, all_)
+                state.write_json(APPROVALS, _private_text(all_))
                 e = _journal("skipped", signal=a["id"], connection=a["connection"],
                              strategy=sig["strategy"], symbol=sig["symbol"], reason=a["reason"])
                 self.publish("trade", e)
                 return a
             a["status"] = "approved" if approve else "skipped"
             a["decided_at"] = int(time.time())
-            (state.write_json if approve else state.write_json_or_keep)(APPROVALS, all_)
+            (state.write_json if approve else state.write_json_or_keep)(APPROVALS, _private_text(all_))
             if not approve:
                 e = _journal("skipped", signal=a["id"], reason="you skipped it")
                 self.publish("trade", e)
@@ -1603,7 +1623,7 @@ class Trader:
                "expected_price": order["price"], "timeframe": sig.get("timeframe"),
                "initial_stop": order["stop"], "trailed": False,
                **({"fingerprint": sig["fingerprint"]} if sig.get("fingerprint") else {}),
-               "provisional": {"since": now, "reason": str(err)}}
+               "provisional": {"since": now, "reason": _err_text(err)}}
         pos = self._book_position(key, pos, order.get("account"))
         ev = _journal("open_unknown", **{k: v for k, v in pos.items() if k != "provisional"},
                       error=str(err),
@@ -1823,7 +1843,7 @@ class Trader:
         fast = len(CLOSE_RETRY_DELAYS)
         delay = CLOSE_RETRY_DELAYS[attempts - 1] if attempts <= fast else CLOSE_RETRY_SLOW
         pending = {"reason": why, "attempts": attempts, "since": before.get("since") or int(now),
-                   "next_try": now + delay, "error": str(err)}
+                   "next_try": now + delay, "error": _err_text(err)}
         with self.lock:
             p = self.positions()
             if self._same_position(p.get(key), pos):
@@ -2854,7 +2874,7 @@ class Trader:
                     a["status"], a["decided_at"], a["reason"] = "expired", int(time.time()), reason
                     n += 1
             if n:
-                state.write_json(APPROVALS, all_)
+                state.write_json(APPROVALS, _private_text(all_))
         return n
 
     def apply_account_changes(self) -> List[Dict]:

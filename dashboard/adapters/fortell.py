@@ -35,6 +35,7 @@ REFUSALS = {"slippage": "the price moved past your slippage limit",
             "margin_short": "not enough free margin",
             "leverage_above_max": "leverage above this market's maximum",
             "post_above_max": "size above the most this order may post"}
+NO_CHALLENGE_CODE = "no_challenge"
 QUOTES = ("USDT", "USDC", "USD", "PERP")
 #: The label this app sends with every order. Fortell echoes it back on each trade as
 #: ``openTag`` (the order that opened the position) and ``closeTag`` (the order that closed
@@ -222,6 +223,28 @@ class Adapter(BaseAdapter):
             e.said = _named(out)
             raise e
         return out
+
+    PLAIN_CODES = {
+        NO_CHALLENGE_CODE: "No active account on Fortell. Start a new one there.",
+        "api_key_scope": "Your Fortell key lacks a permission it needs. Make a new key with it.",
+        "unavailable": "Fortell had a problem on its side and could not take the order.",
+        "ledger_required": "Fortell needed the account named on this order. Nothing was placed.",
+        "invalid_arguments": "Fortell did not accept a value in this request.",
+        "price_moved": "The price moved before Fortell could fill it.",
+        "tier_limit": "This size needs more margin than the account has.",
+        "position_conflict": "Fortell already holds the other side of this market. Close it first.",
+        **{k: f"Fortell refused the order: {v}." for k, v in REFUSALS.items()},
+    }
+
+    @classmethod
+    def plain_error(cls, status, code, body, method=None, path=None):
+        if code == "entries_stopped":
+            # the answer to the open itself refuses that order; any other request says only the pause
+            placed = " No order was placed." if method == "POST" and str(path or "").startswith("/perps/open") else ""
+            return "Fortell paused new positions." + placed
+        if code == "rate_limited":
+            return None
+        return cls.PLAIN_CODES.get(code) if code else None
 
     def _market(self, symbol: str) -> Dict:
         """One market's row.

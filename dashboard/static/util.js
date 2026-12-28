@@ -14,6 +14,57 @@ export const fmtPct = (v, d = 2) => isNum(v) ? `${sign(v)}${Math.abs(v).toFixed(
 export const pct1 = v => isNum(v) ? `${Math.abs(v).toFixed(1)}%` : DASH;
 export const trim = (t, n) => t.length > n ? t.slice(0, n - 1).replace(/\s+\S*$/, "") + "…" : t;
 
+/* ── one way to join small parts, with no middle dots anywhere ────────────────
+   The platform used to glue metadata parts with " · ". A person reads that as a bullet and it
+   looks like AI slop, so it is gone. joinParts is for visible HTML: each part is escaped and the
+   parts are separated by a hairline CSS divider (.vsep), which reads as a quiet rule in any
+   container, never as a dot. joinWords is for plain text (a hover title, a sentence, a desktop
+   notification): it joins with commas. Neither takes more than a few short parts; shorten the
+   parts, not the separator, when a line runs long. */
+export const PART_SEP = '<span class="vsep" aria-hidden="true"></span>';
+export function joinParts(parts){ return parts.filter(Boolean).map(p => esc(p)).join(PART_SEP); }
+export function joinWords(parts){ return parts.filter(Boolean).join(", "); }
+
+/* ── the one number rule ─────────────────────────────────────────────────────
+   Every price, size, stop, target, entry, exit or result on the page reads the same way:
+   1 and above → 2 decimals; 0.1 up to 1 → 3 decimals; below 0.1 → three significant figures,
+   so a tiny price never rounds to 0.00. Trailing zeros are trimmed and 1,000 and above carry
+   thousands separators. Dollars (fmtUsd), percent (fmtPct) and R keep their own at-most-two
+   rule; this is for the bare numbers around them. When the rule hides a digit the full value
+   is offered on hover, through numHTML; a value that loses nothing shows no hover. */
+export function numDecimals(a){   // a is the magnitude (>= 0)
+  if (a >= 1) return 2;
+  if (a >= 0.1) return 3;
+  if (a <= 0) return 2;
+  return Math.max(3, 2 - Math.floor(Math.log10(a)));   // three significant figures below 0.1
+}
+export function fmtNum(v){
+  if (!isNum(v)) return DASH;
+  if (v === 0) return "0";
+  const a = Math.abs(v);
+  return (v < 0 ? MINUS : "") + a.toLocaleString("en-US", {minimumFractionDigits: 0, maximumFractionDigits: numDecimals(a)});
+}
+/** The full value, grouped, nothing rounded away: the hover text behind a shortened number. */
+export function fmtNumFull(v){
+  if (!isNum(v)) return DASH;
+  return (v < 0 ? MINUS : "") + Math.abs(v).toLocaleString("en-US", {maximumFractionDigits: 20});
+}
+/** Whether fmtNum drops any digit of v, so a hover is worth showing. */
+export function numCut(v){
+  if (!isNum(v) || v === 0) return false;
+  const a = Math.abs(v);
+  return Number(a.toFixed(numDecimals(a))) !== a;
+}
+/** A number by the one rule, in HTML. When digits are hidden it comes back in a span whose title
+ *  is the full value; when nothing is cut it is the plain string (or a bare span if a class is
+ *  asked for). `extra` adds a class (e.g. a tone). */
+export function numHTML(v, extra){
+  if (!isNum(v)) return DASH;
+  const c = extra ? " " + extra : "";
+  if (numCut(v)) return `<span class="numcut${c}" title="${esc(fmtNumFull(v))}">${fmtNum(v)}</span>`;
+  return extra ? `<span class="${extra}">${fmtNum(v)}</span>` : fmtNum(v);
+}
+
 /** The one copy-to-clipboard helper for every copy button. On success it swaps an icon button to a
  *  check (a text button to "Copied") and sets the tooltip to "Copied" for ~1.5s; on failure it shows
  *  "Copy failed". The original icon, label and tooltip are always restored, and repeat clicks keep it. */
@@ -50,7 +101,12 @@ export function friendlyError(text){
   // The journal carries the reason as a `reasons` list (sometimes more than one); older rows used
   // `reason` or `error`. Accept the event, the list, or a plain string, and read the first reason.
   if (Array.isArray(text)) text = text[0];
-  else if (text && typeof text === "object") text = (text.reasons && text.reasons[0]) || text.reason || text.error || "";
+  else if (text && typeof text === "object"){
+    const said = (text.reasons && text.reasons[0]) || text.reason || text.error || "";
+    // the server already put it in plain words (the original is in `detail`): show it as it is
+    if (text.detail && said) return String(said).trim().replace(/\.$/, "");
+    text = said;
+  }
   const s = String(text == null ? "" : text).trim();
   if (!s) return "The order was refused";
   const low = s.toLowerCase();
@@ -98,6 +154,23 @@ export function friendlyError(text){
   if (!plain) return "The order was refused";
   plain = plain.charAt(0).toUpperCase() + plain.slice(1);
   return plain.length > 80 ? plain.slice(0, 77) + "…" : plain;
+}
+/** Is this failed entry still going to be tried again? Only when its own row says so and nothing
+ *  later for the same signal asked you, gave up or opened it. */
+export function stillRetrying(e, journal){
+  if (!e) return false;
+  if (e.event !== "entry_retry" && e.next_step !== "retry") return false;
+  if (e.event === "entry_retry" && !["scheduled", "trying"].includes(e.step)) return false;
+  return !(journal || []).some(x => x.signal && x.signal === e.signal && x.connection === e.connection
+    && (x.event === "approval_requested" || x.event === "opened"
+      || (x.event === "entry_retry" && !["scheduled", "trying"].includes(x.step))));
+}
+/** friendlyError without "will retry" or "waiting": for a row whose own words say what comes next. */
+export const bareWords = e => friendlyError(e).replace(/, (will retry|waiting)$/, "");
+/** friendlyError for an order's row: it says "will retry" or "waiting" only when that is true. */
+export function orderWords(e, journal){
+  const s = friendlyError(e);
+  return stillRetrying(e, journal) ? s : bareWords(e);
 }
 /** Write only when it changed: re-setting innerHTML every tick would reset a <select>
  *  mid-choice and lose the caret in a text field. */

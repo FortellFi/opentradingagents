@@ -1,7 +1,7 @@
 """Live dashboard: the strategies the user is running, watched in real time.
 
 What is watched comes from ``deployments`` -- a strategy on paper IS a strategy being
-watched, since running it on pretend money and watching it decide are the same act. Only
+watched, since running it on paper and watching it decide are the same act. Only
 those pairs are streamed, over one Binance WebSocket connection.
 
 On every candle update the page gets the live price; when a candle CLOSES the strategy's
@@ -29,12 +29,12 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from . import inputs as inputs_mod
-from . import (accounts, alerts, backtest, costs, data, deployments, desk_stats, effective_bets as effbets, exits,
+from . import (accounts, agent_models, alerts, backtest, costs, data, deployments, desk_stats, effective_bets as effbets, exits,
                floor_odds, leadtime, lessons, library, live_accounts, live_check, losing_streak, newsgate, odds,
                paper, review, risk, signals, sources,
                spec, state, strategy_page, switchoff, testplan, trader, variants, versions, whatif)
 from .providers import hyperliquid, sec_edgar, treasury
-from . import kept, locked_code, secrets
+from . import kept, locked_code, plain_words, secrets
 from .wsclient import WebSocket
 
 HTML = Path(__file__).with_name("dashboard.html")
@@ -49,8 +49,11 @@ def _static_stamp() -> str:
 
 
 def _stamp_imports(src: str) -> bytes:
+    """Stamp every relative import, ``import {x} from "./m.js"`` and the bare ``import "./m.js"``
+    alike. A module reached under two URLs (one stamped, one not) is loaded twice, as two copies
+    with their own state that both answer every click, so both forms must carry the stamp."""
     stamp = _static_stamp()
-    return re.sub(r'(from\s+"\./[\w.-]+)"', r'\1?v=%s"' % stamp, src).encode()
+    return re.sub(r'((?:from|import)\s+"\./[\w.-]+)"', r'\1?v=%s"' % stamp, src).encode()
 #: App icon: a candle with its wick, which is what the whole thing watches.
 ICON = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
         '<rect width="64" height="64" rx="14" fill="#0b0b0c"/>'
@@ -777,7 +780,7 @@ class Live:
 
     # ---- pub/sub
     def publish(self, event: str, payload) -> None:
-        msg = f"event: {event}\ndata: {json.dumps(payload, default=str)}\n\n"
+        msg = f"event: {event}\ndata: {json.dumps(plain_words.payload(payload), default=str)}\n\n"
         with self.lock:
             subs = list(self.subscribers)
         for q in subs:
@@ -1692,7 +1695,7 @@ class _Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _json(self, code: int, obj) -> None:
-        body = json.dumps(obj, default=str).encode()
+        body = json.dumps(plain_words.payload(obj), default=str).encode()
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
@@ -1871,6 +1874,16 @@ class _Handler(BaseHTTPRequestHandler):
                              "rules_chosen_by_you": not state.rules_are_default()})
         elif u.path == "/api/test-plan":
             self._json(200, testplan.setting())
+        elif u.path == "/api/agent-models":
+            # The preferred model per kind of work, the model each kind last used (from the journal),
+            # and the plain truth about who runs a model. Local files only, read-only.
+            self._json(200, {"agent_models": agent_models.status()})
+        elif u.path == "/api/model-list":
+            # The list the picker offers, from a public source and cached on disk (model_list.py).
+            # ``refresh`` renews the saved copy. The outbound read happens on this computer only; no
+            # part of the person is sent, and a failed read keeps the saved copy (see model_list.py).
+            from . import model_list
+            self._json(200, {"model_list": model_list.catalog(force=bool(q.get("refresh")))})
         elif u.path == "/api/lessons":
             # Cheap and read-only: no run log is touched on a poll. The page escapes everything,
             # and the notice travels with the list so a reader is reminded these are notes, not rules.
@@ -1969,7 +1982,7 @@ class _Handler(BaseHTTPRequestHandler):
                 if on is not None and not isinstance(on, bool):
                     return self._json(400, {"error": "on must be true or false"})
                 res = sources.change(sid, on=on, contact=body.get("contact"),
-                                     says=body.get("says") or "dashboard")
+                                     says=body.get("says") or "dashboard", by="dashboard")
                 return self._json(200, {"ok": True, "status": res})
             elif u.path == "/api/filings":
                 # Recent SEC filings for one symbol. A POST, so the page's token is required: a
@@ -2200,6 +2213,16 @@ class _Handler(BaseHTTPRequestHandler):
                 if u.path.endswith("/setting"):
                     return self._json(200, testplan.set_mode(body.get("mode"), source="dashboard", page=True))
                 return self._json(200, {"answer": testplan.answer(str(body.get("plan") or ""), body.get("answer"))})
+            elif u.path == "/api/agent-models":
+                # The preferred model for one kind of work. It grants no right and changes no
+                # permission, so setting it loosens nothing and needs no page check (like naming your
+                # agent or adding a lesson); the shared token is still required. A bad kind or label is
+                # a 400 with the plain sentence; a key-like label is refused before anything is written.
+                try:
+                    res = agent_models.set_kind(body.get("kind"), body.get("model"), source=who["source"])
+                    return self._json(200, {"ok": True, "agent_models": res})
+                except ValueError as e:
+                    return self._json(400, {"error": str(e)[:300]})
             elif u.path == "/api/lessons":
                 # The user is on the page: added_by is "you", and the journal records it as a
                 # dashboard change. A refusal (limit, near-duplicate, secret, bad text) is a 400

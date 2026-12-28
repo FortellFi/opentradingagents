@@ -54,6 +54,7 @@ const fmtUsd = (v, d) => isNum(v) ? "$" + Math.abs(v).toFixed(d == null ? 2 : d)
 const fmtUsdS = v => isNum(v) ? (v >= 0 ? "+$" : "\u2212$") + Math.abs(v).toFixed(2) : "n/a";
 const human = s => String(s || ""), idOf = (a, b) => a + ":" + b, byId = () => null;
 const itip = () => "", p2 = n => String(n), sideHTML = s => String(s || "");
+const remoteCan = need => !S.remote;   // state.js: this computer's own page may do everything
 const alertOnce = () => {}, deactivate = () => {}, getJSON = async () => ({});
 const L = {}, P = {}, connect = () => {};
 let PAINTS = 0; const paint = () => { PAINTS++; paintBar(); }, render = () => {};   // real paint() ends in paintBar()
@@ -217,7 +218,7 @@ def test_a_held_position_is_said_to_be_not_covered():
         assert "keeps trying" not in o[k], k
     assert o["heldSeen"] == 0 and o["heldRow"] == "", "not counted as one being closed"
     assert "1 position closed" in o["heldDone"] and "banner kill" in o["heldDone"]
-    assert "All trading is stopped." in o["heldReload"] and 'data-tr="resume"' in o["heldReload"]
+    assert "All trading is stopped." in o["heldReload"] and 'data-tr="tradewin-open"' in o["heldReload"] and "Resume trading" in o["heldReload"]
 
 
 def test_a_failed_request_shows_the_true_state_not_a_guess():
@@ -234,7 +235,7 @@ def test_a_stop_from_another_tab_or_a_reload_reads_server_truth():
     assert "All trading is stopped." in o["anotherTabAllStopped"]
     # no command turns trading back on, so every banner that says it is stopped has the button
     for k in ("anotherTabStillOpen", "anotherTabAllStopped", "failed", "doneDismissed"):
-        assert 'data-tr="resume"' in o[k], k
+        assert 'data-tr="tradewin-open"' in o[k] and ">Resume trading<" in o[k], k
 
 
 def test_a_disk_that_takes_no_writes_is_said_first():

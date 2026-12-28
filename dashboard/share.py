@@ -59,7 +59,8 @@ def redact(text: Optional[str], secrets: Iterable[str] = ()) -> str:
     P/L)."""
     if not text:
         return ""
-    out = str(text)
+    from .plain_words import hide   # the same key judge as the page, the chat and the alerts
+    out = hide(str(text))
     for pat in _literal_patterns(secrets):
         out = pat.sub("<redacted>", out)
     # file paths inside the user's home

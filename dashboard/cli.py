@@ -13,6 +13,7 @@ from . import (__version__, accounts, alerts, backtest, case_against, codecheck,
                live_accounts, live_check, losing_streak, markets, nearby, newsgate, odds, paper, pauses, pooled,
                random_entry, review, risk, share, sources, spec, state,
                switchoff, testplan, trader, universes, variants, versions, whatif)
+from . import plain_words
 from .providers import sec_edgar, treasury
 
 
@@ -21,7 +22,8 @@ def _print(obj) -> None:
         obj = {**obj, "error": f"This could not be saved ({kept.status()['error']}), so it has no effect once this "
                                f"command ends. Orders to close that it sent did go out. Free some space and run it "
                                f"again, or do it on the dashboard page."}
-    json.dump(obj, sys.stdout, indent=2, default=str)
+    # errors and reasons in plain words, the original beside each as ``detail`` (plain_words.py)
+    json.dump(plain_words.payload(obj), sys.stdout, indent=2, default=str)
     sys.stdout.write("\n")
 
 
@@ -922,10 +924,11 @@ def cmd_sources(args) -> None:
         _print(sources.test(args.test))
         return
     if args.on:
-        _print(sources.change(args.on, on=True, contact=args.contact, says=args.says or "cli"))
+        _print(sources.change(args.on, on=True, contact=args.contact, says=args.says or "cli",
+                               by=state.agent_source()))
         return
     if args.off:
-        _print(sources.change(args.off, on=False, says=args.says or "cli"))
+        _print(sources.change(args.off, on=False, says=args.says or "cli", by=state.agent_source()))
         return
     if args.contact:
         raise SystemExit("--contact goes with --on, e.g. sources --on sec-edgar --contact you@example.com")
@@ -1025,17 +1028,59 @@ def cmd_version_lock(args) -> None:
 
 
 def cmd_agent(args) -> None:
-    """Show, save or clear the agent label this desk credits actions to.
+    """Show, save or clear the agent label this desk credits actions to, or, with ``models``, the
+    preferred model per kind of work.
 
     An agent often runs each command in a fresh shell, so an exported OPENTRADINGAGENTS_AGENT is
     lost between commands. A saved name survives. It is only a label for the journal: it grants no
-    right, and a reserved word (such as "dashboard") is refused."""
+    right, and a reserved word (such as "dashboard") is refused.
+
+    ``opentradingagents agent models`` shows the preferred model per kind of work, the model each
+    kind last used (from the journal), and one sentence on what to do if the agent cannot choose.
+    ``--set design=<model>`` sets one kind (an empty value, or ``--clear``, resets to the default,
+    "whatever my agent uses"). It grants no right and changes no permission; always report the model
+    you really used through OPENTRADINGAGENTS_MODEL, never the preferred one."""
+    topic = getattr(args, "topic", None)
+    raw = args.set            # action="append" gives a list; a direct caller may pass one string
+    sets = [] if raw is None else ([raw] if isinstance(raw, str) else list(raw))
+    if topic == "models":
+        from . import agent_models
+        if getattr(args, "list_models", False) or getattr(args, "refresh", False):
+            from . import model_list
+            # the CLI fetches in the foreground so the printed list is the new one, not a thread that
+            # ends with the command: a refresh, or a first list with no saved copy, waits for the fetch
+            cat = model_list.catalog(force=bool(getattr(args, "refresh", False)), blocking=True)
+            search = (getattr(args, "search", None) or "").strip().lower()
+            if search:
+                groups = []
+                for g in cat.get("groups", []):
+                    ms = [m for m in g["models"]
+                          if search in m["name"].lower() or search in m["id"].lower()
+                          or search in g["company"].lower()]
+                    if ms:
+                        groups.append({**g, "models": ms, "count": len(ms)})
+                cat = {**cat, "groups": groups}
+            _print(cat)
+            return
+        if args.clear and not sets:
+            for key in agent_models.KEYS:
+                agent_models.set_kind(key, "", source=state.agent_source())
+        for item in sets:
+            if "=" not in item:
+                raise SystemExit("set a kind like --set design=<model> (kinds: "
+                                 + ", ".join(agent_models.KEYS) + ")")
+            kind, _, value = item.partition("=")
+            agent_models.set_kind(kind.strip(), value, source=state.agent_source())
+        _print(agent_models.status())
+        return
     if args.clear:
         removed = state.clear_saved_agent_name()
         _print({"cleared": removed, **state.agent_source_detail()})
         return
-    if args.set:
-        saved = state.set_saved_agent_name(args.set)
+    if sets:
+        if len(sets) > 1:
+            raise SystemExit("give one agent name, e.g. agent --set grokbot")
+        saved = state.set_saved_agent_name(sets[0])
         _print({"set": saved, **state.agent_source_detail()})
         return
     _print({**state.agent_source_detail(), "saved_name": state.saved_agent_name() or None})
@@ -2109,9 +2154,18 @@ def build_parser() -> argparse.ArgumentParser:
                     help="the cursor from the last answer: continue exactly after it (default: from now)")
 
     sp = add("agent", cmd_agent, "show, save or clear the agent name this desk credits actions to")
-    sp.add_argument("--set", metavar="NAME",
-                    help="save the agent label (letters, digits, dash, dot, underscore; e.g. grokbot)")
-    sp.add_argument("--clear", action="store_true", help="remove the saved agent label")
+    sp.add_argument("topic", nargs="?", choices=["models"],
+                    help="models: the preferred model per kind of work (a preference your agent reads)")
+    sp.add_argument("search", nargs="?",
+                    help="with 'models --list', keep only models whose name or id contains this text")
+    sp.add_argument("--set", metavar="NAME|kind=model", action="append",
+                    help="save the agent label (e.g. grokbot); with 'models', set a kind (e.g. design=model-a)")
+    sp.add_argument("--clear", action="store_true",
+                    help="remove the saved agent label; with 'models', reset every kind to the default")
+    sp.add_argument("--list", dest="list_models", action="store_true",
+                    help="with 'models', print the models the picker offers (from a public source)")
+    sp.add_argument("--refresh", action="store_true",
+                    help="with 'models --list', renew the saved copy of the model list before printing")
 
     sp = add("library", cmd_library, "indicators and concepts to build a strategy from (by LuxAlgo)")
     sp.add_argument("--kind", choices=list(library.KINDS), default="indicators")

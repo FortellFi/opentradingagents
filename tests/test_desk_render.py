@@ -43,7 +43,7 @@ __FMTSRC__                              // the real price/clock/ago formatters, 
 // the shared feed, rendered elsewhere in the page. `keep` is the Desk's own filter, so the
 // stub runs it against the seeded strategy rather than ignoring it.
 const feedHTML = (n, keep) => keep && !keep({strategy: "a-real-one", symbol: "BTCUSDT"}) ? "" : __FEED__;
-const famWord = f => String(f || "").replace(/-/g, " · ");   // lives with the Library code
+const famWord = f => String(f || "").replace(/-/g, " ");   // lives with the Library code
 // the real connection helpers from trading.js (logos, stakes tag, account label, price feed),
 // lifted so step 4's blocks cannot drift from what the Connections page uses for the same data
 __TRADING__
@@ -226,7 +226,7 @@ def seeded(strategy_factory, strat_home):
 def payloads(seeded, monkeypatch):
     """Exactly what the four endpoints serve, from the functions they call."""
     from dashboard import dashboard as dash, deployments, paper as paper_mod, state
-    monkeypatch.setattr(paper_mod, "track", lambda st, sy, cfg: {
+    monkeypatch.setattr(paper_mod, "track", lambda st, sy, cfg, **k: {
         "strategy": st, "symbol": sy, "since": 0, "days": 60.0, "timeframe": "1h",
         "bars": 1400, "complete": True, "trades": 41,
         "metrics": {"return_pct": 6.4, "trades": 41, "sharpe": 1.31, "max_drawdown_pct": 4.1},
@@ -477,6 +477,9 @@ def test_the_tail_is_reachable_without_showing_all_of_it(lib_payloads, tmp_path)
 PROF_HARNESS = """
 const document = {querySelector: () => null};
 __UTILSRC__
+// the one shared info button (info.js), imported from state.js by profile.js
+const info = (text, label) => text ? `<button type="button" class="itip" aria-label="${esc(label || "More information")}" aria-expanded="false" data-tip="${esc(text)}"></button>` : "";
+const itip = info;
 const RULE_ROWS = __RULES__;
 const conns = () => __CONNS__;
 // the Motion switch lives in motion.js; the Appearance card reads it, so stub it here
@@ -495,7 +498,16 @@ def profile_source() -> str:
     src = src.replace('function paintProfile(force){\n  const el = $("#profile");\n  if (!el) return;',
                       "function paintProfileHTML(){")
     src = src.replace("  if (!P.data && !P.loading && !P.err) profLoad();\n", "")
-    src = src.replace("  if (force) el._h = null;\n  setHTML(el, html);\n}", "  return html;\n}")
+    # paintProfile ends by painting the markup and then mounting the preferred-model card into it
+    # (agentmodels.js, a side effect we drop here: this harness only wants the returned HTML).
+    src = src.replace("""  if (force) el._h = null;
+  setHTML(el, html);
+  // The preferred-model card paints itself (agentmodels.js) into #set-models, after the profile
+  // markup above is in the DOM. Mounting after setHTML keeps it a clean add: nothing else on the
+  // profile moves, and the shared picker's body-level panel is unaffected by this repaint.
+  const mm = document.getElementById("set-models");
+  if (mm) amMount(mm);
+}""", "  return html;\n}")
     return src
 
 
@@ -765,7 +777,9 @@ def test_the_nav_is_the_four_the_design_has():
     # item 3: Overview and Desk are two rail pages (Overview first), replacing the single Desk item.
     # Data sits next to Connections: it is what strategies and your agent can read, the read-only
     # counterpart to where you trade.
-    assert views == ["connections", "data", "desk", "library", "overview", "positions", "profile"]
+    # Settings joined the rail after Your profile: one page for alerts, appearance, safety and
+    # this copy's details.
+    assert views == ["connections", "data", "desk", "library", "overview", "positions", "profile", "settings"]
     assert 'id="v-active"' not in html and 'id="v-ideas"' not in html
     assert "paintWatch" not in html and "paintIdeas" not in html
 
@@ -833,13 +847,13 @@ def test_concepts_get_their_own_family_counts(lib_payloads, tmp_path):
 
 
 def test_the_desk_and_the_library_use_the_width_they_are_given():
-    """Both are made of rows and a grid, and both read worse broken in half. Only the
-    profile is capped, because a form is read rather than scanned."""
+    """All are made of cards and a grid, and read worse broken in half. The profile is a grid of
+    cards too, so it uses the full width of the body like the other pages."""
     css = PAGE.read_text()
-    for pane in ("#desk", "#library"):
+    for pane in ("#desk", "#library", "#profile"):
         rule = re.search(re.escape(pane) + r"\{([^}]*)\}", css).group(1)
         assert "max-width" not in rule, f"{pane} is capped: {rule}"
-    assert "max-width:720px" in re.search(r"#profile\{([^}]*)\}", css).group(1)
+    assert "grid-template-columns" in re.search(r"#profile\{([^}]*)\}", css).group(1)
 
 
 def test_a_repo_card_says_what_it_is_and_why_it_is_here(lib_payloads, tmp_path):
@@ -928,10 +942,10 @@ def test_the_paper_detail_reads_like_the_backtest_page(payloads, details, tmp_pa
     assert ">Desk<" in p                                     # the way back to the Desk
     # 1 · the shared header banner with the one answer, and the strategy link + market
     assert 'class="btv-head"' in p and 'class="btv-verdict' in p
-    assert 'class="stratlink"' in p and 'class="btv-sym">BTC · 1h' in p
+    assert 'class="stratlink"' in p and 'class="btv-sym">BTC<span class="vsep" aria-hidden="true"></span>1h' in p
     # 2 · the chip row, honesty first
     assert 'class="btv-chips"' in p and "Costs on" in p
-    assert "fee 4 bps · slippage 2 bps" in p and "on paper since" in p
+    assert 'fee 4 bps<span class="vsep" aria-hidden="true"></span>slippage 2 bps' in p and "on paper since" in p
     # 3 · the same six tiles, each against the backtest's own number
     assert 'class="btv-tiles"' in p
     for label in ("Return", "Max drawdown", "Steadiness (Sharpe)", "Profit factor", "Trades", "Win rate"):
@@ -1157,7 +1171,7 @@ const document = {querySelector: () => null};
 __UTILSRC__
 const log = [];
 let dialog = null, calls = [];
-const conns = () => [{name: "fortell-eval", testnet: false}];
+const conns = () => [{name: "demo-exchange", testnet: false}];
 const askConfirm = d => { dialog = d; };
 const getJSON = async u => { log.push(["load", u]); return {stages: [], paper: [], deployments: []}; };
 const loadState = async () => {};
@@ -1173,13 +1187,13 @@ __DESK__
 (async () => {
   const notReady = {error: "x is not ready", not_ready: true, missing: {days: 30, trades: 18}};
   replies = [notReady];
-  const asked = await tradeLive("x", "ETHUSDT", "fortell-eval", false);
+  const asked = await tradeLive("x", "ETHUSDT", "demo-exchange", false);
   const first = {asked, dialog, calls: calls.slice()};
   dialog.onOk(); await new Promise(r => setTimeout(r, 10));
   // a plain refusal is still an error, and never opens the dialog
   dialog = null; replies = [{error: "no such venue"}];
   let thrown = null;
-  try { await tradeLive("x", "ETHUSDT", "fortell-eval", false); } catch (e) { thrown = e.message; }
+  try { await tradeLive("x", "ETHUSDT", "demo-exchange", false); } catch (e) { thrown = e.message; }
   console.log(JSON.stringify({first, calls, thrown, dialogAfterPlain: dialog, log}));
 })();
 """
@@ -1337,14 +1351,14 @@ def test_the_strategy_page_shows_live_status_per_connection(strat_info, tmp_path
               "metrics": {"net_pnl": 640.0, "return_pct": 6.4}}]
     state = {"trading": {"connections": [
         {"name": "Eval 100", "kind": "fortell", "exchange": None, "testnet": False,
-         "capital_usd": 100, "account_id": "9XYV", "baseline_equity": 100}],
+         "capital_usd": 100, "account_id": "A1B2", "baseline_equity": 100}],
         "positions": [{"connection": "Eval 100", "symbol": "BTCUSDT",
                        "strategy": "a-real-one", "side": "long"}]}}
     html = render_strategy(strat_info, [], paper, state, tmp_path)
     assert "Auto" in html and "Evaluation" in html
-    assert "Eval $100 · #9XYV" in html
-    assert "In a trade · long" in html
-    assert "60 days · 41 trades" in html                     # the paper line, after costs
+    assert "Eval $100 #A1B2" in html
+    assert "In a trade, long" in html
+    assert '60 days<span class="vsep" aria-hidden="true"></span>41 trades' in html                     # the paper line, after costs
 
 
 def test_a_highlighted_market_is_marked(strat_info, payloads, tmp_path):
