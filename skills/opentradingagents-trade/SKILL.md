@@ -412,6 +412,8 @@ position is gone.
 $CLI trading      # connections (never keys), open positions, pending approvals, recent activity
 $CLI review       # an honest review of the recorded trades (see the main skill); --text to read
 $CLI order-delay  # how long live trades took from signal to order, and what the delay cost
+$CLI odds         # report only: the chance to pass an evaluation, or to be in profit, beside no edge
+                  # no account yet: --strategy NAME --target 8 --max-loss 5 --days 30
 ```
 
 `order-delay` reads the journal only. It splits the time from the candle closing to the fill
@@ -424,6 +426,10 @@ slow setup apart from a bad strategy. Read its `says` line out, with the same sa
 caveat as `review`. Paper has no order, so only real trades are counted. Add an optional
 strategy and `--symbol BTCUSDT` to narrow it. It is read-only and never places or changes
 anything.
+
+When you report odds, always give all three: the chance, its likely range, and the no-edge number.
+Never call one trade size the best: that is the user's decision. It needs 20 finished trades with both
+wins and losses; below that say there are too few, and never read a figure as 0% or 100%.
 
 Explain positions and the activity log in plain words: what opened, what closed with what
 result, what was rejected and why. When the user asks how they are doing or what is going
