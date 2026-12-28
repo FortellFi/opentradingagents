@@ -17,7 +17,7 @@ import threading
 import time
 from typing import Callable, Dict, List, Optional, Tuple
 
-from . import adapters, exits, liquidation, markets, pauses, risk, secrets, signals, state
+from . import adapters, entry_retry, exits, liquidation, markets, pauses, risk, secrets, signals, state
 
 CONNECTIONS, POSITIONS, APPROVALS, JOURNAL = "connections.json", "positions.json", "approvals.json", "trades.jsonl"
 CHECKS = "checks.json"   # per connection: when its positions were last read at the venue, and how it went
@@ -616,8 +616,10 @@ class Trader:
                             f"second one was not opened")
         return "flip", f"{symbol} has a {pos['side']} open from this strategy; a new signal would close it first"
 
-    def handle_signal(self, sig: Dict, settings: Optional[Dict], strategy_risk: Dict) -> Optional[Dict]:
-        """Called once per NEW signal. settings = {"connection", "mode": off|ask|auto}."""
+    def handle_signal(self, sig: Dict, settings: Optional[Dict], strategy_risk: Dict,
+                      _retry: Optional[Dict] = None) -> Optional[Dict]:
+        """Called once per NEW signal. settings = {"connection", "mode": off|ask|auto}.
+        ``_retry``: the claimed record of an entry that failed before (entry_retry.py)."""
         decided, decided_mono = time.time(), time.perf_counter()   # the in-process legs are measured from the second
         if not settings or not settings.get("connection"):
             return None
@@ -638,6 +640,11 @@ class Trader:
         with self.lock:
             key = f"{settings['connection']}:{sig['symbol']}"
             pos = self.positions().get(key)
+            if _retry is not None:   # a retry only ever opens: never a close or a flip
+                why = (f"a position is open on {sig['symbol']} now" if pos else
+                       self._entry_stopped(sig, settings["connection"], _retry["first_at"]))
+                if why:
+                    return {"event": "retry_stopped", "reason": why}   # ``_retry_entry`` says it
             exit_tmg = _timing_marks(sig, decided_mono, decided=round(decided, 3))
             if sig["action"] == "exit":
                 if pos and pos["strategy"] == sig["strategy"]:
@@ -660,15 +667,30 @@ class Trader:
                 closed = self._close(key, "reversed by a new signal")
                 if closed.get("event") != "closed":
                     return closed  # still open: entering now would overwrite its record
+            return self._tracked_entry(sig, settings, strategy_risk,
+                                       _timing_marks(sig, decided_mono, decided=round(decided, 3)), _retry)
+
+    def _enter(self, sig: Dict, settings: Dict, strategy_risk: Dict, timing: Dict,
+               retry: Optional[Dict] = None) -> Dict:
+        """Size, check and place (or ask for) one entry, under the lock."""
+        try:
             order = self._size(sig, settings, strategy_risk)
-            problems = risk.check(order, self._ctx(settings["connection"]), self.cfg)
-            if problems:
-                return self._reject(sig, settings, problems)
-            # entries are placed one at a time, each sized on fresh price and free margin. The
-            # signal-time qty is the ceiling: a later adverse re-price may lower the size, never
-            # raise it past what was sized (and, in ask, approved) here.
-            return self._place(sig, settings, strategy_risk, settings["mode"], cap_qty=order["qty"],
-                               timing=_timing_marks(sig, decided_mono, decided=round(decided, 3)))
+        except adapters.AdapterError as e:
+            if not settings.get("entry_record"):
+                raise
+            return self._entry_failed(sig, settings, e, nothing_sent=True)
+        problems = risk.check(order, self._ctx(settings["connection"]), self.cfg)
+        if problems:
+            return self._reject(sig, settings, problems)
+        # entries are placed one at a time, each sized on fresh price and free margin. The
+        # signal-time qty is the ceiling: a later adverse re-price may lower the size, never
+        # raise it past what was sized (and, in ask, approved) here. A retry keeps the ceiling
+        # of the first try.
+        cap = order["qty"]
+        if retry and _finite(retry.get("cap_qty")):
+            cap = min(cap, retry["cap_qty"])
+        settings["cap_qty"] = cap
+        return self._place(sig, settings, strategy_risk, settings["mode"], cap_qty=cap, timing=timing)
 
     def _place(self, sig: Dict, settings: Dict, strategy_risk: Dict, mode: str,
                cap_qty: Optional[float] = None, timing: Optional[Dict] = None) -> Dict:
@@ -689,9 +711,14 @@ class Trader:
             return ev
         if signals.side(sig) == "short" and not strategy_risk.get("allow_short", True):
             return self._no_short(sig, settings)   # e.g. an approval asked before this was enforced
-        order = self._size(sig, settings, strategy_risk)
+        try:
+            order = self._size(sig, settings, strategy_risk)
+        except adapters.AdapterError as e:
+            if not settings.get("entry_record"):
+                raise
+            return self._entry_failed(sig, settings, e, nothing_sent=True)
         self._cap_qty(order, cap_qty)
-        broken = self._setup_invalid(sig, order["price"])
+        broken = self._setup_invalid(sig, order["price"], settings.get("max_chase"))
         if broken:
             ev = _journal("skipped", signal=sig["id"], connection=settings["connection"], strategy=sig["strategy"],
                           symbol=sig["symbol"], reason=broken)
@@ -732,14 +759,15 @@ class Trader:
                 order["risk_usd"] = round(abs(order["price"] - order["stop"]) * order["qty"], 2)
         return order
 
-    def _setup_invalid(self, sig: Dict, price: float) -> Optional[str]:
+    def _setup_invalid(self, sig: Dict, price: float, max_chase: Optional[float] = None) -> Optional[str]:
         """Why this setup can no longer be entered at ``price`` (None = fine; re-size and place).
 
         We re-price rather than reject on a small drift, so the reasons to refuse are a genuinely
         broken setup, a move most of the way to the stop, or chasing: price past the stop, past the
         target, more than ``max_adverse_drift`` stop distances TOWARD the stop, or more than
         ``max_favourable_drift`` stop distances our way. Within those bounds an adverse move is
-        re-sized (smaller) and placed, never dropped; the qty cap keeps the size from growing."""
+        re-sized (smaller) and placed, never dropped; the qty cap keeps the size from growing.
+        ``max_chase`` tightens the second limit, for a retry (entry_retry.RETRY_MAX_CHASE)."""
         d = 1 if signals.side(sig) == "long" else -1
         ref, stop, target = sig["ref_price"], sig.get("stop"), sig.get("target")
         if stop is not None and (price - stop) * d <= 0:
@@ -755,6 +783,8 @@ class Trader:
                         f"{-favour / ref * 100:.2f}% ({-favour / dist:.0%} of the stop distance, "
                         f"limit {adverse:.0%})")
             chase = float(self.cfg["execution"].get("max_favourable_drift", 1.0))
+            if max_chase is not None:
+                chase = min(chase, max_chase)
             if favour > chase * dist:
                 return (f"price moved {favour / ref * 100:.2f}% our way since the signal "
                         f"({favour / dist:.0%} of the stop distance, limit {chase:.0%}); "
@@ -864,7 +894,7 @@ class Trader:
         self.publish("trade", e)
         return e
 
-    def _ask(self, sig, settings, order, strategy_risk=None) -> Dict:
+    def _ask(self, sig, settings, order, strategy_risk=None, because: Optional[str] = None) -> Dict:
         # one waiting request per strategy, market and connection: a newer signal replaces the
         # older one, so the two cannot both be approved
         expire_pending_for(sig["strategy"], sig["symbol"], settings["connection"], "replaced by a newer signal")
@@ -881,9 +911,12 @@ class Trader:
              "connection": settings["connection"], "order": order,
              "strategy_risk": strategy_risk or {}, "managed": managed,
              "status": "pending", "created_at": int(time.time()), "expires_at": sig["expires_at"]}
+        because = because or settings.get("ask_because")
+        why = {"asked_because": because} if because else {}   # an entry that would not have been asked
+        a.update(why)
         all_[a["id"]] = a
         state.write_json(APPROVALS, all_)
-        _journal("approval_requested", signal=sig["id"], connection=settings["connection"], order=order)
+        _journal("approval_requested", signal=sig["id"], connection=settings["connection"], order=order, **why)
         self.publish("approval", a)
         return a
 
@@ -898,6 +931,205 @@ class Trader:
                    and d["mode"] == "live" and d["venue"] == connection
                    and d.get("approval") in ("ask", "auto")
                    for d in deployments.load())
+
+    # ------------------------------------------------------------ an entry that failed (entry_retry.py)
+    def _tracked_entry(self, sig: Dict, settings: Dict, strategy_risk: Dict, timing: Dict,
+                       retry: Optional[Dict]) -> Optional[Dict]:
+        """One try of an entry a live deployment asked for, with its record. A signal that has a
+        record is not entered again, also not after a restart. An entry with no deployment behind
+        it (the trader driven directly) has no record and runs as it is."""
+        conn = settings["connection"]
+        tid = retry["id"] if retry else None
+        if tid is None:
+            if not self._connection_still_trades(sig["strategy"], sig["symbol"], conn):
+                return self._enter(sig, settings, strategy_risk, timing)
+            tid = entry_retry.record_id(sig, conn)
+            try:
+                claim = entry_retry.begin(sig, conn, strategy_risk)
+            except Exception as e:  # noqa: BLE001 - fail closed: without a record nothing is sent
+                return self._entry_failed(sig, settings, adapters.AdapterError(
+                    f"the record of entry tries could not be read or saved ({e}), so nothing was sent"), None)
+            if claim == "left":   # another run stopped before sending it: ``run_entry_retries`` goes on with it
+                return None
+            if claim in ("handled", "busy"):
+                self._retry_note("already_handled", sig, conn,
+                                 "Another run of the app is trying this signal now, so this one did not"
+                                 if claim == "busy" else
+                                 "This signal was handled before, in this run or before a restart, so it was not "
+                                 "entered again")
+                return None
+            if claim == "careful":
+                settings = dict(settings, mode="ask", ask_because="The record of entry tries was damaged after "
+                                "this signal, so it may have been tried already. Check the venue first")
+        settings = dict(settings, entry_record=tid)
+        if retry:
+            settings["retry_since"] = retry["first_at"]
+            if retry.get("tries"):
+                settings["tried_before"] = True
+                if settings["mode"] == "auto":   # asked instead, you decide: the usual limit stays
+                    settings["max_chase"] = entry_retry.RETRY_MAX_CHASE
+        try:
+            ev = self._enter(sig, settings, strategy_risk, timing, retry)
+        except BaseException:
+            try:
+                entry_retry.finish(tid, "error")   # nobody knows how far it got: never tried again
+            except Exception:  # noqa: BLE001 - the error itself is what is raised
+                pass
+            raise
+        try:
+            self._after_try(tid, sig, settings, strategy_risk, ev, retry)
+        except Exception as e:  # noqa: BLE001 - never turns an opened trade into a failure
+            self._retry_note("gave_up", sig, conn, f"The record of entry tries could not be saved after this try "
+                             f"({e}), so it is not tried again. The line before says what happened to the order")
+        return ev
+
+    def _entry_failed(self, sig: Dict, settings: Dict, err: Exception, nothing_sent: Optional[bool]) -> Dict:
+        """Journal a failed entry with what comes next (entry_retry.classify; None: nothing does)."""
+        kind = None if nothing_sent is None else entry_retry.classify(err, nothing_sent)
+        unsure = {"message": "This failure does not prove that nothing was placed, so the order is not sent again. "
+                             "Check the venue."} if kind == "unsure" else {}
+        ev = _journal("failed", signal=sig["id"], connection=settings["connection"], strategy=sig["strategy"],
+                      symbol=sig["symbol"], side=signals.side(sig), error=str(err), protection=False,
+                      **({"next_step": kind} if kind else {}), **unsure)
+        self.publish("trade", ev)
+        return ev
+
+    def _before_send(self, sig: Dict, settings: Dict, ad) -> Optional[Dict]:
+        """The last look before the first send of a recorded entry: None to go on, else what
+        happened instead. Only after an earlier try: the switches are read again and the venue is
+        asked whether a position shows by now (the first order may have gone through after all).
+        Always: the record is marked, so from here on this signal is never sent a second time."""
+        sym, conn = sig["symbol"], settings["connection"]
+        if settings.get("retry_since") is not None:
+            why = self._entry_stopped(sig, conn, settings["retry_since"])
+            if why:
+                return self._reject(sig, settings, [f"{why}, so the retry was not sent"])
+        if settings.get("tried_before"):
+            try:
+                ad.forget_cached_reads()
+                there = ad.position(sym)
+            except adapters.AdapterError as e:
+                return self._entry_failed(sig, settings, e, nothing_sent=True)
+            if there is not None:
+                return self._reject(sig, settings, [
+                    f"the venue shows a {there.get('side') or ''} {sym} position that your agent did not record, so "
+                    f"nothing was sent. It may be from the try before: check it on the venue"])
+        if settings.get("entry_record"):
+            try:
+                entry_retry.mark_sending(settings["entry_record"])
+            except Exception as e:  # noqa: BLE001 - not marked, not sent
+                return self._reject(sig, settings, [f"the record of entry tries could not be saved ({e}), so "
+                                                    f"nothing was sent"])
+        return None
+
+    def _entry_stopped(self, sig: Dict, connection: str, since: float) -> Optional[str]:
+        """Why an entry that failed may no longer go ahead (None: it may), from what is on disk
+        now. ``since``: its first try. A kill switch or a change to its trade after that ends it for
+        good, also when it was switched back since."""
+        from . import deployments
+        since = int(since)   # both files keep whole seconds: the same second counts as after
+        kill = state.read_json("kill.json", {}) or {}
+        if kill.get("on"):
+            return "the kill switch is on"
+        if float(kill.get("at") or 0) >= since:
+            return "the kill switch was used since the first try"
+        row = next((d for d in deployments.load() if d["mode"] == "live" and d["venue"] == connection
+                    and d["strategy"] == sig["strategy"]
+                    and (d["symbol"] or "").upper() == sig["symbol"].upper()), None)
+        if row is None:
+            return "the trade was removed from this connection"
+        if row.get("approval") not in ("ask", "auto"):
+            return "the trade was switched off"
+        if max(float(row.get("since") or 0), float(row.get("changed_at") or 0)) >= since:
+            return "its trade was changed since the first try"
+        return None
+
+    def _retry_note(self, step: str, sig: Dict, connection: str, reason: str, **extra) -> Dict:
+        ev = _journal("entry_retry", step=step, signal=sig["id"], connection=connection, strategy=sig["strategy"],
+                      symbol=sig["symbol"], side=signals.side(sig), reason=reason, **extra)
+        self.publish("trade", ev)
+        return ev
+
+    def _after_try(self, tid: str, sig: Dict, settings: Dict, strategy_risk: Dict, ev: Dict,
+                   retry: Optional[Dict]) -> None:
+        """What comes after one try: another one later, a question to the user, or nothing more."""
+        conn, kind = settings["connection"], ev.get("next_step") if ev.get("event") == "failed" else None
+        if kind not in ("retry", "ask"):   # opened, unknown, refused by a limit, skipped, asked, unsure
+            entry_retry.finish(tid, kind or ev.get("event") or "asked")
+            return
+        tries = int((retry or {}).get("tries") or 0) + 1
+        first_at = (entry_retry.get(tid) or {}).get("first_at") or 0
+        why = str(ev.get("error") or "").rstrip(". ")
+        stopped = self._entry_stopped(sig, conn, first_at)
+        if not stopped and kind == "retry":
+            at = entry_retry.next_try(sig, tries, time.time(), entry_retry.cutoff_share(self.cfg))
+            if at is not None:
+                cap = (retry or {}).get("cap_qty") or settings.get("cap_qty")
+                if not entry_retry.update(tid, state="waiting", next_at=at, tries=tries, why=why, cap_qty=cap):
+                    raise RuntimeError("it was damaged and started again")
+                self._retry_note("scheduled", sig, conn, why, attempt=tries + 1, of=entry_retry.of(), retry_at=int(at))
+                return
+        if not stopped and time.time() > sig["expires_at"]:
+            stopped = "the signal expired"
+        if not stopped:
+            try:
+                order = self._cap_qty(self._size(sig, settings, strategy_risk),
+                                      (retry or {}).get("cap_qty") or settings.get("cap_qty"))
+            except Exception as e:  # noqa: BLE001 - it cannot be shown to you with a price, so it is not asked
+                stopped = f"it could not be priced to ask you ({e})"
+        entry_retry.update(tid, state="done", outcome="gave_up" if stopped else "asked", next_at=None, tries=tries,
+                           why=why)
+        if stopped:
+            self._retry_note("gave_up", sig, conn, stopped, attempt=tries, of=entry_retry.of())
+            return
+        self._ask(sig, settings, order, strategy_risk,
+                  because=why + (f". Tried {tries} time{'s' if tries > 1 else ''}" if kind == "retry" else ""))
+
+    def run_entry_retries(self, now: Optional[float] = None, background: bool = True) -> int:
+        """Start every retry that is due, each on its own thread, so none holds the loop or
+        another market. Only the dashboard's loop calls this. Returns how many were started."""
+        due, cut = entry_retry.take_due(now)
+        for rec in cut:
+            self._retry_note("gave_up", rec["signal"], rec["connection"],
+                             "the app stopped while this order was being sent. It is not sent again: check the venue")
+        for rec in due:
+            if background:
+                threading.Thread(target=self._retry_entry, args=(rec,), daemon=True, name="entry-retry").start()
+            else:
+                self._retry_entry(rec)
+        return len(due)
+
+    def _retry_entry(self, rec: Dict) -> None:
+        """One claimed retry: the same full path as a first entry, in the mode its trade has now."""
+        sig, conn, tid, why, ev = rec["signal"], rec["connection"], rec["id"], None, None
+        try:
+            from . import deployments
+            mode = next((d.get("approval") for d in deployments.load() if d["mode"] == "live" and d["venue"] == conn
+                         and d["strategy"] == sig["strategy"]
+                         and (d["symbol"] or "").upper() == sig["symbol"].upper()), None) or "off"
+            settings = {"connection": conn, "mode": mode}
+            why = "the signal expired" if time.time() > sig["expires_at"] else \
+                self._entry_stopped(sig, conn, rec["first_at"])
+            if why:
+                return
+            late = rec.get("tries") and time.time() > entry_retry.last_retry_at(sig, entry_retry.cutoff_share(self.cfg))
+            if rec.get("careful") or late:   # the computer slept past the cut-off, or see ``begin``
+                settings.update(mode="ask", ask_because=(rec.get("why") or "") if late else
+                                "The record of entry tries was damaged after this signal, so it may have been tried "
+                                "already. Check the venue first")
+            else:
+                self._retry_note("trying", sig, conn, "another run of the app stopped before sending it"
+                                 if rec.get("taken_over") else "", attempt=int(rec.get("tries") or 0) + 1,
+                                 of=entry_retry.of())
+            ev = self.handle_signal(sig, settings, rec.get("strategy_risk") or {}, _retry=rec)
+        except Exception as e:  # noqa: BLE001 - as for a first try: journalled, and never run again
+            self.publish("trade", _journal("failed", signal=sig["id"], connection=conn, strategy=sig["strategy"],
+                                           symbol=sig["symbol"], error=str(e)))
+        finally:
+            # a retry that ended before its entry began (stopped, expired, a position there)
+            if entry_retry.finish(tid, "gave_up", only_if_trying=True):
+                why = why or (ev or {}).get("reason") or "it could not be placed any more"
+                self._retry_note("gave_up", sig, conn, why, attempt=rec.get("tries"), of=entry_retry.of())
 
     def decide(self, approval_id: str, approve: bool) -> Dict:
         self._refresh_config()  # the approval re-sizes and re-checks: use the limits on disk now
@@ -933,7 +1165,8 @@ class Trader:
                 e = _journal("skipped", signal=a["id"], reason="you skipped it")
                 self.publish("trade", e)
                 return a
-            settings = {"connection": a["connection"], "mode": "ask"}
+            # asked after a failed try: the venue is read before anything is sent, as on a retry
+            settings = {"connection": a["connection"], "mode": "ask", "tried_before": bool(a.get("asked_because"))}
             # the world moved while you decided: re-size on fresh price/margin and place, but never
             # above the qty you approved (an adverse move may only shrink it); refuse only a broken
             # setup (past the stop or target, most of the way to the stop, or chasing a run our way)
@@ -956,6 +1189,10 @@ class Trader:
         machine_s = 0.0 if decided_mono is not None else None
         venue_s = None
         prev_mono = decided_mono
+        if settings.get("tried_before") or settings.get("entry_record"):
+            stop = self._before_send(sig, settings, ad)
+            if stop is not None:
+                return stop
         while True:
             send_mono = time.perf_counter()
             if machine_s is not None and prev_mono is not None:
@@ -1000,6 +1237,8 @@ class Trader:
             except adapters.AdapterError as e:  # ProtectionError and any other: never retried
                 if isinstance(e, adapters.ProtectionError) and e.still_open is not None:
                     return self._record_unprotected(sig, settings, order, e)
+                if settings.get("entry_record") and not isinstance(e, adapters.ProtectionError):
+                    return self._entry_failed(sig, settings, e, adapters.surely_not_placed(e))
                 ev = _journal("failed", signal=sig["id"], connection=settings["connection"],
                               strategy=sig["strategy"], symbol=sig["symbol"], error=str(e),
                               protection=isinstance(e, adapters.ProtectionError))
@@ -1793,10 +2032,10 @@ class Trader:
                 "connections": [{"name": n, **{k: v for k, v in c.items()}} for n, c in self.connections().items()],
                 "positions": list(self.positions().values()), "approvals": self.approvals(),
                 "checks": self.checks(), "today": self.today(),
-                "journal": journal(200),
+                "journal": journal(200), "entry_tries": entry_retry.status(),
                 "limits": dict(self.cfg["limits"]), "limits_are_default": state.limits_are_default(),
                 # what the open-risk and same-side limits measure, so a status read shows the room left
                 "exposure": risk.exposure(self.positions().values()),
                 "execution": {k: self.cfg["execution"].get(k) for k in
                               ("max_slippage_pct", "max_adverse_drift", "max_favourable_drift", "nofill_retries",
-                               "liquidation_buffer_pct")}}
+                               "entry_retry_cutoff", "liquidation_buffer_pct")}}

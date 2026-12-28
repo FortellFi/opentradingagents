@@ -989,6 +989,16 @@ class Live:
                 traceback.print_exc()
             time.sleep(15)
 
+    def entry_retry_loop(self) -> None:
+        """Try again the entries that failed for a passing reason and are due (entry_retry.py)."""
+        while True:
+            try:
+                if self.trader.run_entry_retries():
+                    self.publish("state", self.snapshot())
+            except Exception:  # noqa: BLE001
+                traceback.print_exc()
+            time.sleep(5)
+
     def accounts_loop(self) -> None:
         """Read each connection's live account on a slow cadence. The reader itself enforces
         the per-connection interval (never more often than 60s), so this loop just wakes often
@@ -1293,6 +1303,7 @@ class Live:
         threading.Thread(target=self.poll_loop, daemon=True).start()
         threading.Thread(target=self.reconcile_loop, daemon=True).start()
         threading.Thread(target=self.accounts_loop, daemon=True).start()
+        threading.Thread(target=self.entry_retry_loop, daemon=True).start()
         threading.Thread(target=self.floor_odds_loop, daemon=True).start()
         threading.Thread(target=self.review_loop, daemon=True).start()
         alerts.start_if_needed()   # away alerts: no thread at all unless the user set one up

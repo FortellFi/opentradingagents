@@ -54,7 +54,8 @@ EVENT_KINDS: Dict[str, Tuple[str, ...]] = {
     "failed": ("problem",), "rejected": ("problem",), "close_failed": ("problem",),
     "open_unprotected": ("problem",), "open_unknown": ("problem",), "open_not_filled": ("problem",),
     "nofill": ("problem",), "missing_but_protected": ("problem",), "missing_no_close_shown": ("problem",),
-    "journal_unreadable": ("problem",),
+    "journal_unreadable": ("problem",), "entry_record_reset": ("problem",),
+    "entry_retry": (),   # the "failed" before it is the problem; an ask is an approval
     "kill_switch": (),   # a stop only when it was switched on, see _kinds
     "skipped": (), "stop_moved": (), "exit_caught_up": (), "foreign_positions": (), "approvals_cancelled": (),
     "connection_added": (), "connection_removed": (), "floor_rebaselined": (),
