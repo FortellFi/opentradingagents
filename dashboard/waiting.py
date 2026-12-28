@@ -77,6 +77,7 @@ EVENT_KINDS: Dict[str, Tuple[str, ...]] = {
     "test_plan_locked": (), "test_plan_answer": (), "test_plan_setting": (), "test_not_saved": (),
     "review_ready": (), "news_check": (), "news_answer": (),
     "data_source": (),   # a data source switched on or off: a setting, not a problem
+    "agent_model_set": (),   # a preferred model for a kind of work: a setting, grants no right
 }
 #: What a refused order says when a loss limit is the reason (dashboard/risk.py wording).
 LOSS_LIMIT_PHRASES = ("reached your daily max", "reached your limit")

@@ -498,7 +498,16 @@ def profile_source() -> str:
     src = src.replace('function paintProfile(force){\n  const el = $("#profile");\n  if (!el) return;',
                       "function paintProfileHTML(){")
     src = src.replace("  if (!P.data && !P.loading && !P.err) profLoad();\n", "")
-    src = src.replace("  if (force) el._h = null;\n  setHTML(el, html);\n}", "  return html;\n}")
+    # paintProfile ends by painting the markup and then mounting the preferred-model card into it
+    # (agentmodels.js, a side effect we drop here: this harness only wants the returned HTML).
+    src = src.replace("""  if (force) el._h = null;
+  setHTML(el, html);
+  // The preferred-model card paints itself (agentmodels.js) into #set-models, after the profile
+  // markup above is in the DOM. Mounting after setHTML keeps it a clean add: nothing else on the
+  // profile moves, and the shared picker's body-level panel is unaffected by this repaint.
+  const mm = document.getElementById("set-models");
+  if (mm) amMount(mm);
+}""", "  return html;\n}")
     return src
 
 

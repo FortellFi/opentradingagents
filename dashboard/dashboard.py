@@ -2163,11 +2163,9 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._json(200, {"answer": testplan.answer(str(body.get("plan") or ""), body.get("answer"))})
             elif u.path == "/api/agent-models":
                 # The preferred model for one kind of work. It grants no right and changes no
-                # permission, so setting it loosens nothing: any caller with the page token may do it
-                # (``_not_the_page(None)``), like naming your agent. A bad kind or label is a 400 with
-                # the plain sentence; a key-like label is refused before anything is written.
-                if self._not_the_page(None):
-                    return
+                # permission, so setting it loosens nothing and needs no page check (like naming your
+                # agent or adding a lesson); the shared token is still required. A bad kind or label is
+                # a 400 with the plain sentence; a key-like label is refused before anything is written.
                 try:
                     res = agent_models.set_kind(body.get("kind"), body.get("model"), source=who["source"])
                     return self._json(200, {"ok": True, "agent_models": res})

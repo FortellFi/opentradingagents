@@ -329,6 +329,8 @@ ROUTES = {
     "/api/accounts/label": None, "/api/approvals/decide": "looser", "/api/kill": "looser",
     "/api/practice": None, "/api/lessons": None, "/api/stop-entries": "looser",
     "/api/test-plan/setting": "page", "/api/test-plan/answer": "page",
+    # a preferred model grants no right and changes no permission, so it needs no page check
+    "/api/agent-models": None,
 }
 
 
