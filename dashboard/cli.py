@@ -10,7 +10,7 @@ from typing import List, Optional
 
 from . import (__version__, accounts, alerts, backtest, case_against, codecheck, costs as costs_mod, dashboard, data, deflated, deployments, exits,
                fewtrades, fingerprint, floor_odds, inputs as inputs_mod, kept, leadtime, lessons, library, liquidation,
-               live_accounts, live_check, losing_streak, markets, nearby, newsgate, odds, paper, pauses, pooled,
+               live_accounts, live_check, losing_streak, markets, nearby, news_sources, newsgate, odds, paper, pauses, pooled,
                random_entry, review, risk, share, sources, spec, state,
                switchoff, testplan, trader, universes, variants, versions, whatif)
 from .providers import sec_edgar, treasury
@@ -889,6 +889,10 @@ def cmd_news_check(args) -> None:
                           run, state.agent_tags())
     st = newsgate.status(s.news_check, s.name, symbol, step)
     out = {"recorded": rec, "status": st}
+    if (rec.get("confirm") or {}).get("confirmed") is False:
+        out["missing"] = (f"Not confirmed. Missing: {rec['confirm']['missing']}. "
+                          + ("The user sees it marked as not confirmed." if st["state"] == "waiting_user" else
+                             "Look for it; with it a later check may reject."))
     if st["ok"] and step == "paper" and not on_paper:
         if args.no_start:
             out["next"] = f"opentradingagents promote {s.name} --symbol {symbol}"
@@ -902,6 +906,27 @@ def cmd_news_check(args) -> None:
     elif st["state"] == "waiting_user":
         out["next"] = "Tell the user what you found. They answer in the dashboard."
     _print(out)
+
+
+def cmd_news_sources(args) -> None:
+    """The two-source rule of the news check: is it on, what counts as a source, and the official list.
+    Your agent may make it stricter; back to one source, or a new official site, is the person's choice."""
+    if args.check:
+        _print({"confirm": news_sources.confirm([newsgate.parse_source(x) for x in args.check]),
+                "says": news_sources.CANNOT_JUDGE})
+        return
+    change = {}
+    if args.two:
+        change["min_sources"] = 2
+    if args.remove_official:
+        cur = news_sources.load()["rule"]["official"]
+        drop = [news_sources.clean_site(d) for d in args.remove_official]
+        missing = [d for d in drop if d not in cur]
+        if missing:
+            raise ValueError(f"{', '.join(missing)} is not on the official list. On it now: {', '.join(cur) or 'none'}.")
+        change["official"] = [d for d in cur if d not in drop]
+    st = news_sources.set_rule(change, source=state.agent_source()) if change else news_sources.status()
+    _print({"news_sources": st, "says": ("Saved. " if change else "") + st["says"]})
 
 
 def cmd_news_checks(args) -> None:
@@ -2056,12 +2081,19 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--decision", choices=list(newsgate.DECISIONS),
                     help="for a concern the agent decides: go on, wait and look again, or reject")
     sp.add_argument("--reason", help="why, in plain words (needed for a concern)")
-    sp.add_argument("--source", action="append", metavar='"URL | title | date"',
+    sp.add_argument("--source", action="append", metavar='"URL | title | date | by publisher"',
                     help="where you looked (repeatable, at least one)")
     sp.add_argument("--recheck-hours", dest="recheck_hours", type=float,
                     help="with --decision wait: when to look again (default 24)")
     sp.add_argument("--no-start", dest="no_start", action="store_true",
                     help="only record the check; do not start paper on a yes")
+    sp = add("news-sources", cmd_news_sources, "the news check's source rule (off by default): two independent "
+                                               "sources or one official one. Show it, switch it on, or test addresses")
+    sp.add_argument("--two", action="store_true", help="need two sources from now on (back to one is done on the page)")
+    sp.add_argument("--remove-official", dest="remove_official", action="append", metavar="SITE",
+                    help="take a site off the official list (adding one is done on the page)")
+    sp.add_argument("--check", action="append", metavar='"URL | title | date | by publisher"',
+                    help="say whether these sources would confirm a finding (repeatable); records nothing")
     sp = add("news-checks", cmd_news_checks, "the news checks on record")
     sp.add_argument("name", nargs="?")
     sp.add_argument("--last", type=int, default=20)

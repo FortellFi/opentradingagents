@@ -30,7 +30,7 @@ from typing import Dict, List, Optional, Tuple
 
 from . import inputs as inputs_mod
 from . import (accounts, alerts, backtest, costs, data, deployments, desk_stats, effective_bets as effbets, exits,
-               floor_odds, leadtime, lessons, library, live_accounts, live_check, losing_streak, newsgate, odds,
+               floor_odds, leadtime, lessons, library, live_accounts, live_check, losing_streak, news_sources, newsgate, odds,
                paper, review, risk, signals, sources,
                spec, state, strategy_page, switchoff, testplan, trader, variants, versions, whatif)
 from .providers import hyperliquid, sec_edgar, treasury
@@ -1826,6 +1826,8 @@ class _Handler(BaseHTTPRequestHandler):
                 r["variants"] = variants.for_run(by_strat.get(r.get("strategy")) or [r], r)
             self._json(200, {"runs": runs, "rules": state.load_config()["rules"],
                              "rules_chosen_by_you": not state.rules_are_default()})
+        elif u.path == "/api/news-sources":
+            self._json(200, news_sources.status())
         elif u.path == "/api/test-plan":
             self._json(200, testplan.setting())
         elif u.path == "/api/lessons":
@@ -1985,6 +1987,13 @@ class _Handler(BaseHTTPRequestHandler):
                     res = deployments.send_to_paper(body["strategy"], body["symbol"], tags=who)
                 self.live.publish("state", self.live.snapshot())
                 return self._json(200, {"promoted": res, "deployments": deployments.summary()})
+            elif u.path == "/api/news-sources":
+                # Stricter from anywhere (two sources, a site off the official list); back to one source, or a
+                # new official site, is the user's own step.
+                change = {k: body[k] for k in ("min_sources", "official") if k in body}
+                if self._not_the_page(news_sources.needs_the_page(change)):
+                    return
+                return self._json(200, news_sources.set_rule(change, source=who["source"], page=self._from_page()))
             elif u.path == "/api/news-check/answer":
                 # The user's own answer to a news check. The page is the only place to give it:
                 # the CLI can record what an agent found, never answer for the user.
