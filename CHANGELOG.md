@@ -160,6 +160,44 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 - `wait --for KIND [KIND ...]`: your agent waits quietly (local files only, no venue call) until a
   signal, trade, approval, problem or stop happens and gets one answer with a `cursor`; `--since CURSOR`
   continues with no event missed or repeated. Read-only: it never approves, closes or changes anything.
+- `live-check <strategy> [--symbol X] [--connection NAME]`: live vs backtest, report-only. For a
+  strategy and market that has traded on a connection, it replays the same backtest engine over
+  the same dates, with the same candles source, exits and venue costs, and lines the two up trade
+  by trade: did live take the trades the backtest took, at what price and with what result? It
+  matches a live trade to a backtest trade by strategy, market, side and the signal bar in the
+  signal id (the bar before the backtest trade's fill), never by nearest date, and splits the
+  trades into matched (including trades the backtest still holds, and positions still open live),
+  live only, trades live took a candle or two late, and backtest only. A backtest-only trade is a
+  miss only inside the live window and while the connection was on, with the reason the journal
+  recorded (skipped, rejected with its reasons, a failed order's message, no fill, a pause, the
+  kill switch, an expired approval) or "no record of why"; trades before the strategy went live,
+  or while it was off, are not misses. The live window starts at the earlier of the deployment's
+  start and the first live trade, and off stretches are read from both the deployment journal and
+  the trade_settings rows. For matched trades it shows the entry difference in bps (signed so
+  positive is worse for you; not judged when the replay prices are a different venue's), the
+  result in R in both and the gap, with a 95% interval of the mean gap to say what luck explains,
+  comparing in R rather than money because live sizing differs. Both sides pay the same fees: a
+  close the engine worked out itself has the entry fee (and the exit fee, when the venue gave none)
+  taken off before it is compared, a result the venue reported is used as it is, and an older close
+  that does not say which it was is marked and never settles the verdict. The `closed` journal row
+  now records this as `pnl_fees` (`all`, `exit` or `none`). It replays the locked version the live
+  row runs. It measures the entry
+  slippage against `expected_price` and reads it against the `slippage_bps` the backtest assumed,
+  with count, mean, median and range, and keeps the delay from the signal bar's close separate.
+  With fewer than ten trades it says the sample is too small and still shows the numbers, and it
+  only states a difference from the assumption when it is more than noise. When the measured
+  slippage is clearly above the assumption it shows the exact `--slippage-bps N` flag to re-run
+  the backtest at the measured rate, as a suggestion only. The live detail page shows it as a
+  "Live vs backtest" section, computed on demand when the page opens. It changes nothing: not a
+  setting, not a mode, not a cost.
+- `streak <strategy>`: report-only, how long a run of losses in a row is normal over the next 50
+  and 100 trades (plain and block resampled, the longer kept) and what the 1-in-20 run costs at
+  your risk. Without `--symbol` all the strategy's markets count together, in the order the trades
+  closed. Shows on the Ready-to-trade card, the go-live banner, and the `backtest` output.
+- `odds`: the chance to pass an account's rules (profit target, loss limits, deadline), or to be in
+  profit after N trades, beside the same number with no edge and a likely range. Report only. Also on
+  the connection card; `--strategy` works from a saved backtest without a connection. It gives no figure
+  under 20 finished trades or when they were all wins or all losses, and never says 0% or 100%.
 - Strategy code check: `validate` now reads and tries each `signal.py` for common mistakes: reaching the network, files or
   keys, a different answer for the same candles, an entry with no stop or a stop on the wrong side, a crash on flat prices.
   Code seen to reach outside is reported and not run. It catches mistakes; it is not a sandbox, so read a stranger's code.

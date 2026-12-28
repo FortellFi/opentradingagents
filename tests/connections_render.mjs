@@ -34,6 +34,7 @@ const isNum = v => typeof v === "number" && isFinite(v);
 // is covered in test_floor_odds.py.
 const DASH = "-";
 const floorOdds = () => null;
+const rulesOdds = () => null;   // the same background report; test_odds.py renders it
 const fmtUsd = v => "$" + Number(v).toLocaleString("en-US", {maximumFractionDigits: 0});
 const fmtDay = ms => new Date(ms).toDateString();
 const tsMs = v => v * 1000;
@@ -60,9 +61,9 @@ const active = () => [];   // the cards read trade modes from the active set, no
 const tradingStub = () => ({});  // the snapshot trading block; a row given its own tr does not read it
 const itip = () => "";      // the info tooltip adds nothing to tag balance; its content is plain text
 const {connRowHTML, connectionsHTML, canDoHTML, brokerRowHTML, brandGroupHTML, brandsOf, markHTML, connCard, offCard, venueInfoBody, accountStanding, standingLineHTML, estimateValue, checkHTML, pausesHTML, seedPauses} = new Function(
-  "esc", "isNum", "fmtUsd", "fmtDay", "fmtDT", "sideOf", "tsMs", "ago", "exName", "isLive", "T", "venueOf", "VENUES", "VENUE_LOGOS", "tradesHere", "active", "DASH", "floorOdds", "itip", "trading",
-  `${evalSrc}\n${lift("floorOf")}\n${lift("floorStopped")}\n${lift("floorNoteHTML")}\n${lift("floorBtnHTML")}\n${expSrc}\n${vcSrc}\n${lift("markHTML")}\n${lift("venueKeyHelp")}\n${lift("estimateValue")}\n${lift("accountStanding")}\n${lift("standingLineHTML")}\n${lift("floorOddsHTML")}\n${lift("checkHTML")}\n${lift("connRowHTML")}\n${lift("canDoHTML")}\n${lift("brandsOf")}\n${lift("brokerRowHTML")}\n${lift("brandGroupHTML")}\n${lift("venueInfoBody")}\n${lift("connCard")}\n${lift("offCard")}\n${lift("pageLimitsHTML")}\n${lift("seedPauses")}\n${lift("pauseDirty")}\n${lift("pausesHTML")}\n${lift("connectionsHTML")}\nreturn {connRowHTML, connectionsHTML, canDoHTML, brokerRowHTML, brandGroupHTML, brandsOf, markHTML, connCard, offCard, venueInfoBody, accountStanding, standingLineHTML, estimateValue, checkHTML, pausesHTML, seedPauses};`
-)(esc, isNum, fmtUsd, fmtDay, fmtDT, sideOf, tsMs, ago, exName, isLive, T, venueOf, VENUES, VENUE_LOGOS, tradesHere, active, DASH, floorOdds, itip, tradingStub);
+  "esc", "isNum", "fmtUsd", "fmtDay", "fmtDT", "sideOf", "tsMs", "ago", "exName", "isLive", "T", "venueOf", "VENUES", "VENUE_LOGOS", "tradesHere", "active", "DASH", "floorOdds", "rulesOdds", "itip", "trading",
+  `${evalSrc}\n${lift("floorOf")}\n${lift("floorStopped")}\n${lift("floorNoteHTML")}\n${lift("floorBtnHTML")}\n${expSrc}\n${vcSrc}\n${lift("markHTML")}\n${lift("venueKeyHelp")}\n${lift("estimateValue")}\n${lift("accountStanding")}\n${lift("standingLineHTML")}\n${lift("floorOddsHTML")}\n${lift("rulesOddsHTML")}\n${lift("checkHTML")}\n${lift("connRowHTML")}\n${lift("canDoHTML")}\n${lift("brandsOf")}\n${lift("brokerRowHTML")}\n${lift("brandGroupHTML")}\n${lift("venueInfoBody")}\n${lift("connCard")}\n${lift("offCard")}\n${lift("pageLimitsHTML")}\n${lift("seedPauses")}\n${lift("pauseDirty")}\n${lift("pausesHTML")}\n${lift("connectionsHTML")}\nreturn {connRowHTML, connectionsHTML, canDoHTML, brokerRowHTML, brandGroupHTML, brandsOf, markHTML, connCard, offCard, venueInfoBody, accountStanding, standingLineHTML, estimateValue, checkHTML, pausesHTML, seedPauses};`
+)(esc, isNum, fmtUsd, fmtDay, fmtDT, sideOf, tsMs, ago, exName, isLive, T, venueOf, VENUES, VENUE_LOGOS, tradesHere, active, DASH, floorOdds, rulesOdds, itip, tradingStub);
 const connCardHTML = connRowHTML;
 
 const tr = {keys_stored_in: "the macOS keychain", limits: {max_total_loss_usd: 50}};

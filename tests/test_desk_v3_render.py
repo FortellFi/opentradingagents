@@ -119,6 +119,14 @@ try { out.ideastage = renderDeskV3(); } catch (e){ out.ideastage = "THREW: " + e
 DV.stageFilter = "live";
 try { out.activity = activityPage(); } catch (e){ out.activity = "THREW: " + e.message; }
 try { out.livedetail = liveDetail("ma-envelope-reversion"); } catch (e){ out.livedetail = "THREW: " + e.message + "\\n" + (e.stack||""); }
+// Live vs backtest: one result with its fees taken off, and one whose row does not say which fees it has
+try {
+  const lcRow = (lv, gap) => ({signal_bar_ts: 1797426000000, side: "long", live: lv, backtest: {r: 0.979}, r_gap: gap, live_exit: "app", backtest_exit: "signal", exit_match: true});
+  out.livecheck = liveDetail("ma-envelope-reversion", {liveCheck: {pairs: [{symbol: "ZEPHUSDT", counts: {matched: 2, live: 2},
+    r_gap: {count: 2, avg: 0.005, within_luck: null, enough: true, fees_unknown: 1, fees_decide: true, avg_if_fees_missing: 0},
+    matched: [lcRow({pnl: 9.89, r: 0.979, fees_off: 0.1, r_if_fees_missing: 0.979}, 0.0001),
+              lcRow({pnl: 9.89, r: 0.989, fees_off: null, r_if_fees_missing: 0.979}, 0.01)]}]}});
+} catch (e){ out.livecheck = "THREW: " + e.message; }
 DV.hilite = "VVVUSDT";   // a notification asking to flag one market's row
 try { out.livedetail_hl = liveDetail("ma-envelope-reversion"); } catch (e){ out.livedetail_hl = "THREW: " + e.message; }
 DV.hilite = "";
@@ -2707,3 +2715,13 @@ def test_the_version_line_and_its_difference_view_escape_what_comes_from_files(t
     assert "Opens nothing" in out["broken"] and "nc-down" in out["broken"]
     assert 'data-vl="live|broken-one|DEMOUSDT|demo-exchange"' in out["broken"]
     assert "&lt;img" in out["diff"] and "vl-diff" in out["diff"] and "vl-set" in out["diff"]
+
+
+def test_live_vs_backtest_marks_a_result_that_does_not_say_its_fees(page, tmp_path):
+    h = render(page, {}, tmp_path)["livecheck"]
+    assert not h.startswith("THREW")
+    assert "+0.98R</td>" in h and "fees taken off: $0.10" in h
+    assert "+0.99R?</td>" in h and "if fees are missing: +0.98R" in h
+    assert "does not record whether all fees are in its result" in h
+    assert "within luck: depends on fees" in h
+    assert "-0.00R" not in h and "+0.00R" not in h   # a gap that rounds to nothing has no sign
