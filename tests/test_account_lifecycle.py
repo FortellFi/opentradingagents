@@ -1971,3 +1971,22 @@ def test_a_re_measure_after_a_cut_off_start_stands(t, monkeypatch):
     t.rebaseline("demo")
     t.apply_account_changes()
     assert accounts.pending() == [] and t.connections()["demo"]["baseline_equity"] == 450.0
+
+
+def test_an_entry_waiting_to_be_tried_again_never_reaches_the_next_account(t, strategy_factory):
+    """It failed on Account 1 and waits for its next try. You start Account 2 with the same strategy
+    meanwhile: the old signal was not sized or approved for that one."""
+    from dashboard import entry_retry
+    strategy_factory("sample-trend")
+    deploy()
+    now = time.time()
+    read(t, now - 900)
+    s = sig()
+    entry_retry.begin(s, "demo", RISK)
+    assert entry_retry.update(entry_retry.record_id(s, "demo"), state="waiting", next_at=now, tries=1, why="rate limit")
+    read(t, now - 300, "EV-NEXT-2B")
+    read(t, now - 200, "EV-NEXT-2B")
+    start(t, 40.0, [{"strategy": "sample-trend", "symbol": "BTCUSDT", "approval": "auto"}])
+    sent = list(fake.BOOK["orders"])
+    t.run_entry_retries(now + 1, background=False)
+    assert [r["step"] for r in events("entry_retry")] == ["gave_up"] and fake.BOOK["orders"] == sent
