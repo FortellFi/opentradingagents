@@ -15,6 +15,7 @@ import {S, active, ago, fmtClock, fmtDT, fmtP, fmtUsd, fmtUsdS, itip, sigLog} fr
 import {D, agentIcon, agentOf, claudeLine, costed, isClaudeAction, paperReady, stratHref} from "./desk.js";
 import {newsActivityLine, newsCardLine} from "./newscheck.js";
 import {versionLine} from "./version.js";
+import {logCheckLine} from "./logcheck.js";
 import {accountLabel, accountStanding, brandsOf, conns, exName, markHTML, stakesTag, venueOf, stopRowTag, faultWords} from "./trading.js";
 import {acctAll, acctAllExtras, acctAllRows, acctBar, acctEndedExtras, acctEndedPnl, acctIsAll, acctOf, acctTrading, acctViewed, acctWith} from "./accounts.js";
 import {lessonsCardHTML, lessonsEnsure, lessonsKeepForm} from "./lessons.js";
@@ -2259,6 +2260,7 @@ function activityPage(){
     : emptyState(EMPTY_ICONS.search, "No matching activity", "No events match these filters.");
   return `<div class="ap-wrap pagepad">
     <div class="ap-top ap-metaonly">${acctBar(null)}<span class="ap-count">${items.length === all.length ? `${all.length}` : `${items.length} of ${all.length}`} event${all.length === 1 ? "" : "s"}</span></div>
+    ${logCheckLine()}
     ${apFilters(all)}
     <div class="ap-timeline">${body}</div></div>`;
 }

@@ -30,7 +30,7 @@ except ImportError:  # pragma: no cover - 3.8 and older are not supported, but f
     ZoneInfo = None  # type: ignore
     ZoneInfoNotFoundError = Exception  # type: ignore
 
-from . import state, stats
+from . import logchain, state, stats
 
 # ----------------------------------------------------------------- tuning
 
@@ -138,9 +138,11 @@ def _read_jsonl(path: Path) -> List[dict]:
         if not line:
             continue
         try:
-            out.append(json.loads(line))
+            row = json.loads(line)
         except json.JSONDecodeError:
             continue
+        if not (isinstance(row, dict) and str(row.get("event")) in logchain.OWN):   # the log check's own marks
+            out.append(logchain.plain(row) if isinstance(row, dict) else row)
     return out
 
 

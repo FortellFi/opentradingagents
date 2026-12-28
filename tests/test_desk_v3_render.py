@@ -88,6 +88,7 @@ __NEWS__
 // the real version line (version.js), in its own scope so its helpers cannot clash
 const {versionLine} = (() => { __VERSION__
  return {versionLine}; })();
+const logCheckLine = () => `<p id="log-check"></p>`;   // logcheck.js, rendered in test_logchain.py
 // the shared cost helper lives in desk.js (imported by desk-v3.js); mirror it here, as the harness
 // stubs desk.js rather than inlining it
 const costed = r => { const c = r && r.costs; return !!c && ((+c.fee_bps || 0) > 0 || (+c.slippage_bps || 0) > 0); };

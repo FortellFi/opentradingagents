@@ -75,6 +75,7 @@ EVENT_KINDS: Dict[str, Tuple[str, ...]] = {
     # journal.jsonl
     "limits_set": (), "trade_settings": (), "deployment": (), "backtest": (),
     "review_ready": (), "news_check": (), "news_answer": (),
+    "log_code": (), "log_started": (),   # the log check's own marks (logchain.py)
     "data_source": (),   # a data source switched on or off: a setting, not a problem
 }
 #: What a refused order says when a loss limit is the reason (dashboard/risk.py wording).

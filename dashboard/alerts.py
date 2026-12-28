@@ -489,6 +489,22 @@ def daily_summary(rows: List[Dict], now: float, open_now: int, kill_on: bool) ->
     return _msg(f"daily:{day}", now, "daily", "daily", "Daily summary", lines, [f"P&L {pnl:+.2f} USD, closed trades"])
 
 
+def _with_log_code(msg: Dict) -> Dict:
+    """The daily message with today's short code of the activity log (logchain.py), so the code is
+    kept where the files on this computer cannot reach it, and a line when the log is not as it was
+    written, or when that could not be told."""
+    from . import logchain
+    got = logchain.check()   # never raises: a check that failed is said
+    try:
+        code = [f"Log code {logchain.new_code()['code']}"]
+    except Exception:  # noqa: BLE001 - the message goes out without it, and says so
+        code, got = [], {"state": "failed"}
+    word = {"edited": "The activity log was changed. See Activity on the dashboard.",
+            "not_checked": "A part of the activity log could not be checked. See Activity on the dashboard.",
+            "failed": "The activity log could not be checked."}.get(got["state"])
+    return {**msg, "lines": msg["lines"] + code + ([word] if word else [])}
+
+
 # ------------------------------------------------------------------ the engine's heartbeat
 
 _beats: Dict[str, float] = {}
@@ -724,7 +740,7 @@ class Worker:
             return
         for n in wants:
             self.st["daily"][n] = day
-        self.enqueue(msg, conf)
+        self.enqueue(_with_log_code(msg), conf)
 
     # -- sending
     def deliver(self, conf: Dict, now: float) -> None:

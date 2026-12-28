@@ -10,7 +10,7 @@ from typing import List, Optional
 
 from . import (__version__, accounts, alerts, backtest, case_against, codecheck, costs as costs_mod, dashboard, data, deflated, deployments, exits,
                fewtrades, fingerprint, floor_odds, inputs as inputs_mod, leadtime, lessons, library, liquidation,
-               live_accounts, live_check, losing_streak, markets, nearby, newsgate, odds, paper, pauses, pooled,
+               live_accounts, live_check, logchain, losing_streak, markets, nearby, newsgate, odds, paper, pauses, pooled,
                random_entry, review, risk, share, sources, spec, state,
                switchoff, trader, universes, variants, versions)
 from .providers import sec_edgar, treasury
@@ -1253,6 +1253,22 @@ def cmd_market(args) -> None:
     _print(markets.resolve(args.symbol, ad, args.connection).as_dict())
 
 
+def cmd_log_check(args) -> None:
+    """Are the activity logs as they were written? Lists every entry that does not match, and every
+    one that cannot be checked. Reads only, except --new-code, which writes one line."""
+    if args.code:
+        out = logchain.find_code(args.code)
+    elif args.new_code:
+        c = logchain.new_code(state.agent_source())
+        out = {**c, "says": "Keep this code somewhere that is not on this computer. Later, "
+                            "`opentradingagents log-check --code <code>` says if the log still fits it."}
+    else:
+        out = logchain.check()
+    _print(out)
+    if out.get("ok") is False:
+        sys.exit(1)
+
+
 def cmd_wait(args) -> None:
     """Block quietly until something the user cares about happens, then answer once. Read-only:
     it reads local files only (see dashboard/waiting.py)."""
@@ -1932,6 +1948,13 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--symbol")
 
     sp = add("deployments", cmd_deployments, "what is running: paper, live, or both")
+
+    sp = add("log-check", cmd_log_check, "is the activity log as it was written: unchanged since a date, the "
+                                         "entries that do not match, or what cannot be checked")
+    one = sp.add_mutually_exclusive_group()
+    one.add_argument("--code", help="the code from a daily summary message: does the log still fit it")
+    one.add_argument("--new-code", dest="new_code", action="store_true",
+                     help="make a code now, to keep somewhere that is not on this computer")
 
     sp = add("wait", cmd_wait, "wait quietly for a signal, a trade, an approval or a problem, then answer once")
     sp.add_argument("--for", dest="kinds", nargs="+", required=True, metavar="KIND",

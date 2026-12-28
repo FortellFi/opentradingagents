@@ -12,7 +12,6 @@ approvals.json, trades.jsonl (append-only journal), kill.json, day_equity.json.
 """
 import json
 import math
-import os
 import threading
 import time
 from contextlib import contextmanager
@@ -23,7 +22,8 @@ try:
 except ImportError:  # pragma: no cover - not on this platform
     fcntl = None  # type: ignore
 
-from . import accounts, adapters, entry_retry, exits, liquidation, markets, pauses, risk, secrets, signals, state, switchoff
+from . import (accounts, adapters, entry_retry, exits, liquidation, logchain, markets, pauses, risk, secrets, signals,
+               state, switchoff)
 
 CONNECTIONS, POSITIONS, APPROVALS, JOURNAL = "connections.json", "positions.json", "approvals.json", "trades.jsonl"
 CHECKS = "checks.json"   # per connection: when its positions were last read at the venue, and how it went
@@ -205,9 +205,10 @@ def _other_version(pos: Dict, sig: Dict) -> bool:
 
 
 def _journal(event: str, **fields) -> Dict:
-    """Append one entry. One write call on a file opened for appending, so entries from two
-    processes never interleave; and if the last entry was cut off (a crash mid-write), a new
-    line is started first, so the next entry is never glued onto the torn one."""
+    """Append one entry, linked to the one before it (logchain.py). One write call on a file opened
+    for appending, so entries from two processes never interleave; and if the last entry was cut off
+    (a crash mid-write), a new line is started first, so the next entry is never glued onto the torn
+    one. Nothing about the link can stop the entry."""
     if fields.get("connection") and "account" not in fields:
         # which account on the connection this is about (accounts.py); none for a connection
         # whose account is not known yet, and then the row is attributed when it is read
@@ -217,18 +218,7 @@ def _journal(event: str, **fields) -> Dict:
     elif "account" in fields and fields["account"] is None:
         fields.pop("account")
     entry = {"at": int(time.time()), "event": event, **fields}
-    data = (json.dumps(entry, sort_keys=True, default=str) + "\n").encode()
-    fd = os.open(str(state.home() / JOURNAL), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
-    try:
-        end = os.lseek(fd, 0, os.SEEK_END)
-        if end:
-            with open(state.home() / JOURNAL, "rb") as f:
-                f.seek(end - 1)
-                if f.read(1) != b"\n":
-                    data = b"\n" + data
-        os.write(fd, data)
-    finally:
-        os.close(fd)
+    logchain.append(state.home() / JOURNAL, entry, default=str)
     return entry
 
 
@@ -251,7 +241,7 @@ def _journal_rows() -> Tuple[List[Dict], List[Optional[int]]]:
         except ValueError:
             r = None
         if isinstance(r, dict) and isinstance(r.get("event"), str) and _finite(r.get("at")):
-            rows.append(r)
+            rows.append(logchain.plain(r))
             torn += [int(r["at"])] * waiting
             waiting = 0
         else:

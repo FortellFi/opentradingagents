@@ -29,8 +29,8 @@ from typing import Dict, List, Optional, Tuple
 
 from . import inputs as inputs_mod
 from . import (accounts, alerts, backtest, costs, data, deployments, desk_stats, effective_bets as effbets, exits,
-               floor_odds, leadtime, lessons, library, live_accounts, live_check, losing_streak, newsgate, odds,
-               paper, review, risk, signals, sources,
+               floor_odds, leadtime, lessons, library, live_accounts, live_check, logchain, losing_streak, newsgate,
+               odds, paper, review, risk, signals, sources,
                spec, state, strategy_page, switchoff, trader, variants, versions)
 from .providers import hyperliquid, sec_edgar, treasury
 from . import secrets
@@ -1727,6 +1727,9 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json(400, {"error": str(e)})
         elif u.path == "/api/alerts":
             self._json(200, alerts.status())
+        elif u.path == "/api/log-check":
+            # Is the activity log as it was written (logchain.py). Local files only.
+            self._json(200, logchain.check())
         elif u.path == "/api/news-checks":
             # what was held back, and what it would have done since. Reads prices, so on request only
             try:
