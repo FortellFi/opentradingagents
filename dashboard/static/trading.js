@@ -521,7 +521,8 @@ export function rulesOddsHTML(name){
   const r = rulesOdds(name);
   if (!r) return "";
   if (!r.ok) return `<span class="jar floorodds" data-tip="${esc(r.says)}">Chances: ${esc(r.short)}</span>`;
-  const q = r.question, c = r.rules, p = x => `${Math.round(x * 100)}%`, now = r.rows[0], y = now.yours;
+  const q = r.question, c = r.rules, p = x => { const n = Math.round(x * 100); return n < 1 ? "under 1%" : n > 99 ? "over 99%" : `${n}%`; },
+    a = x => /^\d/.test(p(x)) ? "~" + p(x) : p(x), now = r.rows[0], y = now.yours;
   const ends = q !== "pass" ? "" : [["loss limit", y.total_loss], ["daily loss", c.daily_loss ? y.daily_loss : null],
     ["deadline", isNum(c.days) ? y.deadline : null], ["undecided", isNum(c.days) ? null : y.undecided]]
     .filter(x => isNum(x[1])).map(x => `${x[0]} ${p(x[1])}`).join(" · ");
@@ -534,7 +535,7 @@ export function rulesOddsHTML(name){
     `From: ${r.trades_used} ${r.source} trades${isNum(r.trades_per_day) ? `, ${r.trades_per_day} a day` : ""}${r.source === "backtest" ? ", which flatter" : ""}`,
   ].filter(Boolean).join("\n");
   const label = q === "pass" ? "Pass" : `Profit in ${r.trades_ahead}`;
-  return `<span class="jar floorodds" data-tip="${esc(tip)}">${label}: ~${p(y[q])}, no edge ~${p(now.no_edge[q])}</span>`;
+  return `<span class="jar floorodds" data-tip="${esc(tip)}">${label}: ${a(y[q])}, no edge ${a(now.no_edge[q])}</span>`;
 }
 /* Plain words lead and the jargon follows quietly, so each block asks one thing and says
    what it costs. Leverage, margin and the label have safe defaults and live behind "more". */

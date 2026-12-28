@@ -1021,12 +1021,14 @@ class Live:
         while True:
             try:
                 if self.trader.connections():
-                    # read once, used by both: what the page adds makes no venue call of its own
+                    # read once, used by both when it is long enough: what the page adds makes no
+                    # venue call of its own
                     pool = floor_odds.collect_r_multiples(self.cfg, self.trader)
                     room = self.trader.floors()
                     self._floor_odds = {"at": int(time.time()),
                                         **floor_odds.reports(self.cfg, self.trader, pool=pool, floors=room),
-                                        "odds": odds.reports(self.cfg, room, pool, self.accounts.public_snapshot(),
+                                        "odds": odds.reports(self.cfg, room, odds.collect(self.cfg, self.trader, pool),
+                                                             self.accounts.public_snapshot(),
                                                              paths=odds.PAGE_PATHS)["connections"]}
                     self.publish("state", self.snapshot())
             except Exception:  # noqa: BLE001

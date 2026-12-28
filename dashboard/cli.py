@@ -1309,7 +1309,7 @@ def cmd_odds(args) -> None:
     reader = live_accounts.LiveAccountReader(t)
     reader.refresh_due([args.connection] if args.connection else None)
     room = {n: f for n, f in t.floors().items() if args.connection in (None, n)}
-    _print(odds.reports(cfg, room, floor_odds.collect_r_multiples(cfg, t), reader.public_snapshot(),
+    _print(odds.reports(cfg, room, odds.collect(cfg, t), reader.public_snapshot(),
                         typed=typed, n_trades=args.trades, paths=args.paths))
 
 

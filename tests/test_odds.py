@@ -49,10 +49,13 @@ def ruin(up, down, days=None):
 # ------------------------------------------------------------------ cases with a known answer
 
 def test_a_sure_win_and_a_sure_loss():
-    assert row(ask(plain([1] * 10), target=5, max_loss=5))["pass"] == 1.0
-    assert row(ask(plain([-1] * 10), target=5, max_loss=5))["total_loss"] == 1.0
-    assert row(ask(plain([1] * 10), max_loss=5)) == {"profit": 1.0, "touch_loss": 0.0}
-    assert row(ask(plain([-1] * 10), max_loss=5)) == {"profit": 0.0, "touch_loss": 1.0}
+    # the sums only: a report refuses a pool like this (test_one_sided_histories_say_nothing)
+    rules = {"target": 5, "max_loss": 5, "daily_loss": None, "daily_stop": None, "days": None, "min_days": 0}
+    ten_days, ten_trades = [[[0]] * 10] * 50, [[0] * 10] * 50
+    assert odds._pass_shares(ten_days, [1.0], 1.0, rules)["pass"] == 1.0
+    assert odds._pass_shares(ten_days, [-1.0], 1.0, rules)["total_loss"] == 1.0
+    assert odds._profit_shares(ten_trades, [1.0], 1.0, 5) == {"profit": 1.0, "touch_loss": 0.0}
+    assert odds._profit_shares(ten_trades, [-1.0], 1.0, 5) == {"profit": 0.0, "touch_loss": 1.0}
 
 
 @pytest.mark.parametrize("up,down", [(3, 3), (8, 5), (2, 6)])
@@ -75,16 +78,15 @@ def test_with_no_edge_a_coin_stays_a_coin_and_an_edge_shows_as_a_gap():
 # ------------------------------------------------------------------ days, limits and deadlines
 
 def test_a_daily_limit_of_the_rules_only_bites_when_losses_share_a_day():
-    together = [(-1.0, 0)] * 3 + [(1.0, 1)] * 3
-    apart = [(-1.0, d) for d in range(3)] + [(1.0, d) for d in range(3, 6)]
+    together = [x for d in range(0, 14, 2) for x in [(-1.0, d)] * 3 + [(1.0, d + 1)] * 3]
+    apart = [(-1.0, d) for d in range(21)] + [(1.0, d) for d in range(21, 42)]
     rules = dict(target=50, max_loss=50, daily_loss=2.5, days=10)
     assert row(ask(together, **rules))["daily_loss"] > 0.9
     assert row(ask(apart, **rules))["daily_loss"] == 0.0
 
 
 def test_your_own_daily_limit_stops_the_day_and_does_not_end_the_account():
-    day = [(-1.0, 0), (-1.0, 0), (-1.0, 0), (-1.0, 0)]
-    hist = day + [(1.0, 1)]
+    hist = [x for d in range(0, 10, 2) for x in [(-1.0, d)] * 4 + [(1.0, d + 1)]]
     free = row(ask(hist, target=99, max_loss=8, days=2))
     held = row(ask(hist, target=99, max_loss=8, daily_stop=2, days=2))
     assert free["total_loss"] > 0.15 and free["daily_loss"] == 0
@@ -92,21 +94,23 @@ def test_your_own_daily_limit_stops_the_day_and_does_not_end_the_account():
 
 
 def test_a_deadline_fails_and_no_deadline_is_undecided():
-    slow = [(1.0, d * 5) for d in range(6)]                       # a win every fifth day
+    slow = [(1.0, d * 5) for d in range(24)] + [(-1.0, 2)]        # a win every fifth day, one loss
     assert row(ask(slow, target=5, max_loss=5, days=3))["deadline"] == 1.0
     rep = ask(slow, target=500, max_loss=5)
     assert rep["days_ahead"] == odds.DAYS_AHEAD and row(rep)["undecided"] == 1.0
 
 
 def test_min_days_holds_a_pass_back():
-    day = [(5.0, 0)] * 5
+    day = [(5.0, 0)] * 24 + [(-1.0, 0)]
     assert row(ask(day, target=3, max_loss=9, days=2, min_days=1))["pass"] == 1.0
     assert row(ask(day, target=3, max_loss=9, days=2, min_days=3))["pass"] == 0.0
 
 
 def test_days_without_a_trade_count():
     assert odds.day_blocks([(1.0, 4), (-1.0, 6), (2.0, 6)]) == [[0], [], [1, 2]]
-    assert ask([(1.0, 0), (1.0, 0), (1.0, 0), (-1.0, 9), (1.0, 9)], target=2, max_loss=2)["trades_per_day"] == 0.5
+    five_in_ten_days = [(1.0, 0), (1.0, 0), (1.0, 0), (-1.0, 9), (1.0, 9)]
+    hist = [(r, d + 10 * k) for k in range(5) for r, d in five_in_ten_days]
+    assert ask(hist, target=2, max_loss=2)["trades_per_day"] == 0.5
 
 
 def test_several_strategies_use_only_the_days_they_share():
@@ -126,20 +130,20 @@ def test_a_history_without_dates_says_what_it_assumed():
 # ------------------------------------------------------------------ honesty
 
 def test_a_short_history_has_a_wide_range_and_a_long_one_a_narrow_one():
-    short = ask(plain([2, -1, -1, 2, -1, 2]), target=5, max_loss=5)["range"]
+    short = ask(plain([2, -1, -1, 2, -1, 2] * 4), target=5, max_loss=5)["range"]
     long = ask(plain([2, -1, -1, 2, -1, 2] * 60), target=5, max_loss=5)["range"]
     assert short["high"] - short["low"] > 2 * (long["high"] - long["low"])
 
 
 def test_it_says_when_the_history_could_be_luck():
-    weak = ask(plain([1, -1, 1, -1, 1]), target=5, max_loss=5)
+    weak = ask(plain([1, -1, 1, -1, 1] * 5), target=5, max_loss=5)
     strong = ask(plain([2, -1, 2] * 80), target=5, max_loss=5)
     assert weak["could_be_luck"] and "could still be luck" in weak["says"]
     assert not strong["could_be_luck"] and "luck" not in strong["says"]
 
 
 def test_the_same_question_gets_the_same_answer():
-    a, b = (ask(plain([1, -1, 2, -1, .5]), target=4, max_loss=4, days=9) for _ in range(2))
+    a, b = (ask(plain([1, -1, 2, -1, .5] * 5), target=4, max_loss=4, days=9) for _ in range(2))
     assert a == b
 
 
@@ -152,17 +156,61 @@ def test_a_backtest_says_that_it_flatters_and_no_size_is_called_best():
 
 @pytest.mark.parametrize("dated,kw,short", [
     ([1, -1, 1], dict(target=5, max_loss=5), "not enough trades"),
-    ([1, -1] * 5, dict(target=5), "no loss limit"),
-    ([1, -1] * 5, dict(target=5, max_loss=0), "loss limit reached"),
-    ([1, -1] * 5, dict(target=-1, max_loss=5), "target reached"),
-    ([1, -1] * 5, dict(target=5, max_loss=5, days=0), "deadline passed")])
+    ([1, -1] * 10, dict(target=5), "no loss limit"),
+    ([1, -1] * 10, dict(target=5, max_loss=0), "loss limit reached"),
+    ([1, -1] * 10, dict(target=-1, max_loss=5), "target reached"),
+    ([1, -1] * 10, dict(target=5, max_loss=5, days=0), "deadline passed")])
 def test_it_refuses_in_plain_words(dated, kw, short):
     rep = ask(plain(dated), **kw)
     assert rep["ok"] is False and rep["short"] == short and rep["says"].endswith(".")
 
 
+def test_five_winners_print_no_chance_to_pass():
+    """Five wins drawn again and again are only ever wins: "100% to pass" would say nothing."""
+    for n in (5, odds.MIN_TRADES - 1):
+        rep = ask(plain([1] * n), target=5, max_loss=5)
+        assert rep["ok"] is False and rep["short"] == "not enough trades" and "rows" not in rep
+        assert "%" not in rep["says"] and f"{n}, and it needs at least 20" in rep["says"]
+    assert ask(plain([1, -1] * 10), target=5, max_loss=5)["ok"]                # 20 is enough
+
+
+@pytest.mark.parametrize("r,short", [(1.0, "no losing trade yet"), (-1.0, "no winning trade yet")])
+def test_one_sided_histories_say_nothing(r, short):
+    """However many there are, a history with only one kind of result can only repeat it."""
+    for kw in (dict(target=5, max_loss=5), dict(max_loss=5)):
+        rep = ask(plain([r] * 60), **kw)
+        assert rep["ok"] is False and rep["short"] == short and "rows" not in rep and "%" not in rep["says"]
+
+
+def test_a_mixed_history_never_reads_as_certain():
+    # 39 wins of 2 to one loss of 1: no path of the 2000 misses the target, which is still not 100%.
+    good = ask(plain([2] * 39 + [-1]), target=5, max_loss=30)
+    assert row(good)["pass"] == 1.0 and good["says"].startswith("Over 99% chance to pass")
+    bad = ask(plain([-2] * 39 + [1]), target=30, max_loss=5)
+    assert row(bad)["pass"] == 0.0 and bad["says"].startswith("Under 1% chance to pass")
+    for says in (good["says"], bad["says"], ask(plain([-2] * 39 + [1]), max_loss=5)["says"]):
+        assert not re.search(r"(?<!\d)(100|0)%", says), says
+
+
+def test_a_short_live_history_gives_way_to_a_longer_one(monkeypatch):
+    """Seven live trades are enough for the floor odds and too few here, so this reads on to the
+    backtest instead of refusing. With nothing longer, it says seven, not none."""
+    from dashboard import trader
+    monkeypatch.setattr(deployments, "summary", lambda: [{"strategy": "sample-trend", "symbol": "ZEPH", "paper": None}])
+    monkeypatch.setattr(trader, "journal", lambda n: [])
+    monkeypatch.setattr(floor_odds, "live_r_dated", lambda rows, names: [(1.0, 1), (-1.0, 2)] * 3 + [(1.0, 3)])
+    runs = [{"n": 1, "trades": [{"r": (-1.0) ** i, "symbol": "ZEPH", "exit_ts": (20_000 + i) * DAY_MS} for i in range(30)]}]
+    monkeypatch.setattr(state, "read_runs", lambda name: runs)
+    assert floor_odds.collect_r_multiples(CFG, None)["source"] == "live"             # as before
+    got = odds.collect(CFG, None)
+    assert got["source"] == "backtest" and len(got["groups"][0]) == 30
+    runs[0]["trades"] = runs[0]["trades"][:3]
+    rep = odds.reports(CFG, FLOORS, odds.collect(CFG, None), {}, paths=200)["connections"]["demo-exchange"]
+    assert rep["ok"] is False and "yet: 7, and it needs at least 20" in rep["says"]
+
+
 def test_it_needs_a_risk_per_trade():
-    assert odds.report(plain([1, -1] * 5), "paper", target=5, max_loss=5)["short"] == "no risk per trade"
+    assert odds.report(plain([1, -1] * 10), "paper", target=5, max_loss=5)["short"] == "no risk per trade"
 
 
 def test_the_page_version_is_quick():
@@ -182,7 +230,7 @@ def accounts(**summary):
     return {"demo-exchange": {"summary": summary}}
 
 
-def pool(rs=(2, -1, -1, 2, 1, -1)):
+def pool(rs=(2, -1, -1, 2, 1, -1) * 4):
     return {"source": "live", "groups": [[(float(r), d) for d, r in enumerate(rs)]]}
 
 
@@ -262,7 +310,7 @@ def test_a_named_connection_is_the_only_one_reported(monkeypatch, capsys):
     monkeypatch.setattr(trader.Trader, "connections", lambda self: two)
     monkeypatch.setattr(trader.Trader, "floors", lambda self: two)
     monkeypatch.setattr(live_accounts.LiveAccountReader, "refresh_due", lambda self, names=None: read.append(names))
-    monkeypatch.setattr(floor_odds, "collect_r_multiples", lambda *a: pool())
+    monkeypatch.setattr(floor_odds, "collect_r_multiples", lambda *a, **kw: pool())
     cli.main(["odds", "demo-other", "--risk-usd", "1", "--paths", "200"])
     assert list(json.loads(capsys.readouterr().out)["connections"]) == ["demo-other"] and read == [["demo-other"]]
     with pytest.raises(SystemExit, match="demo-exchange, demo-other"):
@@ -289,5 +337,7 @@ def test_the_card_shows_both_numbers_and_a_short_hover():
     assert len(tip) <= 7 and all(len(x) <= 60 for x in tip) and "undefined" not in html and "NaN" not in html
     html = render(odds.reports(CFG, FLOORS, pool(), {}, paths=300)["connections"]["demo-exchange"])
     assert "Profit in 50: ~" in html and "Touches -$4.00" in html and "undefined" not in html
+    sure = render(ask(plain([2] * 39 + [-1]), target=5, max_loss=30))
+    assert ">Pass: over 99%, no edge " in sure and not re.search(r"(?<!\d)(100|0)%", sure)
     assert "Chances: not enough trades" in render(ask(plain([1]), target=1, max_loss=1))
     assert render(None) == ""

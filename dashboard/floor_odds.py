@@ -132,13 +132,13 @@ def trade_r_dated(trades: Optional[Sequence[Dict]]) -> List[Tuple[float, Optiona
 
 
 def gather_r_multiples(live: Sequence[float], paper: Sequence[float],
-                       backtest: Sequence[float]) -> Dict:
+                       backtest: Sequence[float], min_trades: int = MIN_TRADES) -> Dict:
     """Pick the R-multiple pool by the fallback order live -> paper -> backtest, and say which
-    was used. A source counts only when it has at least ``MIN_TRADES`` outcomes; otherwise the
+    was used. A source counts only when it has at least ``min_trades`` outcomes; otherwise the
     next one is tried. Returns ``{"r", "source", "n"}`` with ``source`` None when none qualify."""
     for name, pool in (("live", live), ("paper", paper), ("backtest", backtest)):
         r = [float(x) for x in (pool or [])]
-        if len(r) >= MIN_TRADES:
+        if len(r) >= min_trades:
             return {"r": r, "source": name, "n": len(r)}
     return {"r": [], "source": None, "n": 0}
 
@@ -255,7 +255,7 @@ def account_report(*, room_to_floor: Optional[float], venue_loss_room: Optional[
 
 # ---------------------------------------------------------------- reading from live state
 
-def collect_r_multiples(cfg: Dict, trader_obj) -> Dict:
+def collect_r_multiples(cfg: Dict, trader_obj, min_trades: int = MIN_TRADES) -> Dict:
     """Read the R-multiple pool for the deployed strategies from the live state, trying each
     source in turn: live trades, then paper, then backtests. Each source is guarded: one
     unreachable data source (a paper track whose candles will not load offline, say) must not
@@ -263,7 +263,10 @@ def collect_r_multiples(cfg: Dict, trader_obj) -> Dict:
 
     ``groups`` holds the same results with the day each closed on, one list per strategy (and per
     market on paper), for ``odds``. A pooled backtest counts there only for the markets the
-    strategy runs on, else its pace would be that of the whole list."""
+    strategy runs on, else its pace would be that of the whole list.
+
+    ``min_trades`` is how many a source needs to be used. When none has that many, ``source`` is
+    None and ``groups`` holds the longest history there was, so a report can say how short it is."""
     from . import deployments, state, trader as trader_mod
     deployed = deployments.summary()
     markets: Dict[str, set] = {}
@@ -271,15 +274,18 @@ def collect_r_multiples(cfg: Dict, trader_obj) -> Dict:
         markets.setdefault(row["strategy"], set()).add(row.get("symbol"))
 
     def done(source: str, groups: List[List], r: List[float]) -> Dict:
-        return {**gather_r_multiples(*(r if s == source else [] for s in ("live", "paper", "backtest"))),
-                "groups": groups}
+        return {**gather_r_multiples(*(r if s == source else [] for s in ("live", "paper", "backtest")),
+                                     min_trades=min_trades), "groups": groups}
+
+    def size(groups: List[List]) -> int:
+        return sum(map(len, groups))
 
     live: List = []
     try:
         live = live_r_dated(trader_mod.journal(5000), set(markets) or None)
     except Exception:  # noqa: BLE001
         pass
-    if len(live) >= MIN_TRADES:
+    if len(live) >= min_trades:
         return done("live", [live], [r for r, _ in live])
 
     from . import paper
@@ -292,9 +298,10 @@ def collect_r_multiples(cfg: Dict, trader_obj) -> Dict:
             groups.append(trade_r_dated(t.get("closed") or t.get("trades")))
         except Exception:  # noqa: BLE001
             continue
-    if sum(map(len, groups)) >= MIN_TRADES:
+    if size(groups) >= min_trades:
         return done("paper", groups, [r for g in groups for r, _ in g])
 
+    short = max([live], groups, key=size)
     groups, every = [], []
     for name in markets:
         runs = state.read_runs(name)
@@ -304,7 +311,8 @@ def collect_r_multiples(cfg: Dict, trader_obj) -> Dict:
         here = [t for t in trades if t.get("symbol") in markets[name]] or trades
         groups.append(trade_r_dated(here))
         every += trade_r_multiples(trades)
-    return done("backtest", groups, every)
+    got = done("backtest", groups, every)
+    return got if got["source"] else {**got, "groups": max(groups, short, key=size)}
 
 
 def reports(cfg: Dict, trader_obj, *, n_trades: int = N_TRADES, paths: int = PATHS,

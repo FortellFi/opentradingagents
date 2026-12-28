@@ -23,6 +23,10 @@ loss over the risk at entry), the same draws for every size and for the no-edge 
 * **The range** (10th to 90th percentile) redraws the history itself: it is how far a history this
   short could be off. The draws alone would look far more certain than they are.
 
+* **No certainty.** Under ``MIN_TRADES`` results, or with only wins or only losses, there is no
+  figure: such a history can only repeat itself. A share that rounds to 0% or 100% is written as
+  "under 1%" or "over 99%".
+
 Not modelled: the swing of open trades, positions that move together beyond one day's closes, and
 changing the size on the way.
 """
@@ -30,8 +34,11 @@ import random
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from . import floor_odds
-from .floor_odds import MIN_TRADES, N_TRADES, PATHS, RISK_FRACTIONS, SEED
+from .floor_odds import N_TRADES, PATHS, RISK_FRACTIONS, SEED
 
+#: Below this many trades no chance is given: a handful of results drawn again and again only repeats
+#: them. Its own number, since the floor odds (``floor_odds.MIN_TRADES``) ask an easier question.
+MIN_TRADES = 20
 DAYS_AHEAD = 90          # how far the pass question looks when the account has no deadline
 TRADES_PER_DAY = 3       # only for a history without dates
 RANGE_SAMPLES = 40       # histories redrawn for the range, and the paths played in each
@@ -45,6 +52,17 @@ Dated = Sequence[Tuple[float, Optional[int]]]
 
 def _num(v) -> Optional[float]:
     return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
+def _pct(x: float) -> str:
+    """A share as a whole percent, and never as a certainty."""
+    n = round(100 * x)
+    return "under 1%" if n < 1 else "over 99%" if n > 99 else f"{n}%"
+
+
+def _about(x: float) -> str:
+    p = _pct(x)
+    return f"About {p}" if p[0].isdigit() else p.capitalize()
 
 
 def _usd(x: float) -> str:
@@ -63,7 +81,7 @@ def shared_days(groups: Sequence[Dated]) -> List[Tuple[float, Optional[int]]]:
     lo = max(min(d for _, d in g) for g in groups)
     hi = min(max(d for _, d in g) for g in groups)
     inside = [x for x in every if lo <= x[1] <= hi]
-    return inside if len(inside) >= floor_odds.MIN_TRADES * 4 else every
+    return inside if len(inside) >= MIN_TRADES else every
 
 
 def day_blocks(dated: Dated) -> Optional[List[List[int]]]:
@@ -165,6 +183,10 @@ def report(dated: Dated, source: Optional[str], *, max_risk=None, risk_sizes: Op
     if source is None or len(pool) < MIN_TRADES:
         return _refuse(base, "not enough trades",
                        f"Not enough trades to say yet: {len(pool)}, and it needs at least {MIN_TRADES}.")
+    for kind, missing in (("losing", all(r >= 0 for r in pool)), ("winning", all(r <= 0 for r in pool))):
+        if missing:
+            return _refuse(base, f"no {kind} trade yet",
+                           f"No {kind} trade in {len(pool)}, so this history cannot say how likely one is.")
     if question == "pass" and max_loss is None:
         return _refuse(base, "no loss limit", "To estimate a pass it needs the total loss limit too: add --max-loss.")
     if max_loss is not None and max_loss <= 0:
@@ -220,21 +242,21 @@ def report(dated: Dated, source: Optional[str], *, max_risk=None, risk_sizes: Op
 
 def _says(rep: Dict) -> str:
     row, rules, q = rep["rows"][0], rep["rules"], rep["question"]
-    you, none = (round(100 * row[k][q]) for k in ("yours", "no_edge"))
-    span = f"(likely between {round(100 * rep['range']['low'])}% and {round(100 * rep['range']['high'])}%)"
+    you, low, high = _about(row["yours"][q]), _pct(rep["range"]["low"]), _pct(rep["range"]["high"])
+    span = f"(likely between {low} and {high})" if low != high else f"(likely {low})"
     size = f"risking {_usd(row['risk_per_trade_usd'])} a trade"
     if q == "pass":
         when = f"within {rep['days_ahead']} days"
-        out = [f"About {you}% chance to pass {span}: make {_usd(rules['target'])} before losing "
+        out = [f"{you} chance to pass {span}: make {_usd(rules['target'])} before losing "
                f"{_usd(rules['max_loss'])}, {when}, {size}."]
         out.append(f"Its pace is {rep['trades_per_day']:g} trades a day." if rep["drawn"] == "days" else
                    f"The history has no dates, so it assumes {TRADES_PER_DAY} trades a day.")
     else:
-        out = [f"About {you}% chance to be in profit after {rep['trades_ahead']} trades {span}, {size}."]
+        out = [f"{you} chance to be in profit after {rep['trades_ahead']} trades {span}, {size}."]
         if row["yours"]["touch_loss"] is not None:
-            out.append(f"About {round(100 * row['yours']['touch_loss'])}% chance to touch the "
+            out.append(f"{_about(row['yours']['touch_loss'])} chance to touch the "
                        f"{_usd(rules['max_loss'])} loss limit on the way.")
-    out.append(f"With no edge at all it would be {none}%.")
+    out.append(f"With no edge at all it would be {_pct(row['no_edge'][q])}.")
     if rep["could_be_luck"]:
         out.append("The likely range reaches that, so this history could still be luck.")
     out.append(f"From {rep['trades_used']} {rep['source']} trades"
@@ -254,10 +276,18 @@ def _to_target(summary: Dict) -> Optional[float]:
     return round(goal - (equity - start), 2) if None not in (goal, equity, start) else None
 
 
+def collect(cfg: Dict, trader_obj, floor_pool: Optional[Dict] = None) -> Dict:
+    """The history for this question: the first source with ``MIN_TRADES`` results. ``floor_pool``,
+    what the floor odds already read, is used again when it is long enough."""
+    if floor_pool and sum(map(len, floor_pool["groups"])) >= MIN_TRADES:
+        return floor_pool
+    return floor_odds.collect_r_multiples(cfg, trader_obj, min_trades=MIN_TRADES)
+
+
 def reports(cfg: Dict, floors: Dict, pool: Dict, accounts: Optional[Dict] = None, *,
             typed: Optional[Dict] = None, n_trades: int = N_TRADES, paths: int = PATHS) -> Dict:
     """One report per connection. ``floors`` (``trader.floors()``), ``pool``
-    (``floor_odds.collect_dated``) and ``accounts`` (the cached live-account summaries) are
+    (``collect``) and ``accounts`` (the cached live-account summaries) are
     already read, so this makes no venue call. ``typed`` (from the CLI) wins over what is read."""
     limits = cfg.get("limits") or {}
     dated = shared_days(pool["groups"])

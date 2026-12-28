@@ -414,7 +414,8 @@ strategy and `--symbol BTCUSDT` to narrow it. It is read-only and never places o
 anything.
 
 When you report odds, always give all three: the chance, its likely range, and the no-edge number.
-Never call one trade size the best: that is the user's decision.
+Never call one trade size the best: that is the user's decision. It needs 20 finished trades with both
+wins and losses; below that say there are too few, and never read a figure as 0% or 100%.
 
 Explain positions and the activity log in plain words: what opened, what closed with what
 result, what was rejected and why. When the user asks how they are doing or what is going

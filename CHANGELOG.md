@@ -162,7 +162,8 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   continues with no event missed or repeated. Read-only: it never approves, closes or changes anything.
 - `odds`: the chance to pass an account's rules (profit target, loss limits, deadline), or to be in
   profit after N trades, beside the same number with no edge and a likely range. Report only. Also on
-  the connection card; `--strategy` works from a saved backtest without a connection.
+  the connection card; `--strategy` works from a saved backtest without a connection. It gives no figure
+  under 20 finished trades or when they were all wins or all losses, and never says 0% or 100%.
 - Strategy code check: `validate` now reads and tries each `signal.py` for common mistakes: reaching the network, files or
   keys, a different answer for the same candles, an entry with no stop or a stop on the wrong side, a crash on flat prices.
   Code seen to reach outside is reported and not run. It catches mistakes; it is not a sandbox, so read a stranger's code.
