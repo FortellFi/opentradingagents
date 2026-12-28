@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -150,22 +151,25 @@ def test_limits_are_all_checked_before_one_is_written(desk, do):
     assert code == 2 and state.load_config()["limits"]["max_daily_loss_usd"] == 50.0
 
 
-def test_with_everything_allowed_a_strategy_its_rule_switched_off_stays_off(desk, do):
+def test_with_everything_allowed_a_strategy_its_rule_switched_off_still_asks(desk, do, api):
     deployments.go_live("sample-trend", "ZEPHUSDT", "demo", approval="ask", tags=deployments.DASHBOARD)
     items = deployments.load()
     next(d for d in items if d["mode"] == "live").update(
-        approval="off", switched_off={"at": 1, "reason": "it lost 5 trades in a row", "source": "deployment"})
+        approval="off", switched_off={"at": 1797760800, "reason": "it lost 5 trades in a row", "source": "deployment"})
     state.write_json(deployments.FILE, items)
     allow_everything()
     code, out = do("turn_on_auto", "--for", said(), *MARKET, "--connection", "demo")
-    assert code == 2 and "switched off by its rule" in out["error"]
-    assert rows()[0]["approval"] == "off"
-    # when the user is asked instead, the box says what a yes does
-    chat.set_group("ask")
-    do("turn_on_auto", "--for", said(), *MARKET, "--connection", "demo")
-    p = chat.current_proposal()
-    box = ca.box_view(p, state.read_json("connections.json", {}), deployments.load(), state.load_config()["limits"])
-    assert any(r[0] == "Switched off" and "its own rule" in r[1] and r[2] == "warn" for r in box["rows"])
+    assert out["outcome"] == "waiting" and rows()[0]["approval"] == "off"      # "always" does not cover it
+    # the box says that it was switched off, when, why, and what a yes does. It offers no "always"
+    box = api("/api/chat")[1]["proposal"]
+    said_so = next(r for r in box["rows"] if r[0] == "Switched off")
+    assert said_so[1].startswith("by its own rule on demo, 20 Dec 2026 10:00 UTC: it lost 5 trades in a row. ")
+    assert "starts that rule's count from now" in said_so[1] and said_so[2] == "warn"
+    assert box["can_always"] is False
+    code, out = api("/api/chat/decide", {"id": box["id"], "choice": "always"})
+    assert code == 400 and rows()[0]["approval"] == "off"
+    assert api("/api/chat/decide", {"id": box["id"], "choice": "allow_once"})[1]["outcome"] == "ran"
+    assert rows()[0]["approval"] == "auto" and "switched_off" not in rows()[0]
 
 
 @pytest.mark.parametrize("word", ["connect", "add_connection", "set_key", "kill_off", "allow_new_trades",
@@ -292,6 +296,11 @@ def test_switch_off_names_the_accounts_and_stops_when_they_changed(desk, api, do
     assert [d["approval"] for d in rows()] == ["ask", "ask"]
 
 
+def test_the_refusal_of_a_key_is_not_taken_for_a_key():
+    """It names what it looks for, and a page that hides secrets must still show it."""
+    assert chat.scrub_secrets(chat.KEY_REFUSED) == chat.KEY_REFUSED
+
+
 def test_an_allowed_run_looks_again_just_before_it_acts(desk, do, monkeypatch):
     allow_everything()
     real, seen = ca.rules, []
@@ -303,7 +312,7 @@ def test_an_allowed_run_looks_again_just_before_it_acts(desk, do, monkeypatch):
 
     monkeypatch.setattr(ca, "rules", switched)
     code, out = do("take_live", "--for", said(), *MARKET, "--connection", "demo")
-    assert code == 2 and "changed just before" in out["error"] and rows() == []
+    assert code == 2 and "changed just before it ran" in out["error"] and rows() == []
 
 
 def test_an_answer_after_five_minutes_does_nothing(desk, api, do, monkeypatch):
@@ -325,6 +334,294 @@ def test_a_message_that_waited_too_long_for_a_session_starts_nothing(desk, do):
     assert chat.wait(session="late", timeout=0)["message"]["id"] == mid
     code, out = do("start_paper", "--for", mid, "--strategy", "sample-trend", "--symbol", "NODEUSDT")
     assert code == 2 and "recent message" in out["error"] and len(rows("paper")) == 1
+
+
+# ---------------------------------------------------------------- everything a yes is bound to
+
+def _switch_version(desk):
+    edit(desk, "return {'action': 'hold', 'note': 'other rules'}")
+    items = deployments.load()                  # every row of it, as a version switch leaves them
+    fp = versions.save(versions.current("sample-trend")[1])
+    for d in items:
+        d["fingerprint"] = fp
+    state.write_json(deployments.FILE, items)
+
+
+def _live(venue=None, **change):
+    items = deployments.load()
+    for d in items:
+        if d["mode"] == "live" and venue in (None, d["venue"]):
+            d.update(change)
+    state.write_json(deployments.FILE, items)
+
+
+def _rule_stops(venue):
+    return lambda desk: _live(venue, approval="off", switched_off={"at": int(time.time()), "reason": "5 losses"})
+
+
+def _connection(**change):
+    conns = state.read_json("connections.json", {})
+    conns["demo"].update(change)
+    state.write_json("connections.json", conns)
+
+
+#: What can change in the world, by the part of ca.BOUND it is: (what happens, how the refusal says it).
+WORLD = {
+    "version": (_switch_version, "rules changed"),
+    "stopped, this row": (_rule_stops("demo"), "switch-off rule stopped it meanwhile"),
+    "stopped, a row on another account": (_rule_stops("real one"), "switch-off rule stopped it meanwhile"),
+    "row, switched off by hand": (lambda d: _live("demo", approval="off"), "switched on, off or removed"),
+    "row, removed": (lambda d: state.write_json(deployments.FILE, rows("paper")), "live runs changed|not live on"),
+    "limits": (lambda d: state.set_limit("max_risk_per_trade_usd", 900.0), "limits changed"),
+    "account, now real money": (lambda d: _connection(testnet=False), "account changed"),
+    "account, connected again": (lambda d: _connection(added_at=999), "account changed"),
+    "account, a new one behind it": (lambda d: _new_account("demo"), "account changed"),
+    "connection, gone": (lambda d: state.write_json("connections.json", {}), "no account is connected|could not be"),
+    "nothing, but all trading stopped": (lambda d: state.write_json("kill.json", {"on": True}), "Stop all trading is on"),
+}
+STARTS = {"take_live": (*MARKET, "--connection", "demo"), "turn_on_auto": (*MARKET, "--connection", "demo"),
+          "start_paper": ("--strategy", "sample-trend", "--symbol", "NODEUSDT")}
+CASES = [(k, x) for k in STARTS for x in WORLD
+         if not (k == "start_paper" and x not in ("version", "limits"))                      # no account, no live row
+         and not (k == "take_live" and x in ("stopped, this row", "row, switched off by hand"))]    # no row there yet
+
+
+def _before(kind, how):
+    """Live on the real account, and for a switch to Auto on demo too."""
+    deployments.go_live("sample-trend", "ZEPHUSDT", "real one", approval="ask", tags=deployments.DASHBOARD)
+    if kind == "turn_on_auto":
+        deployments.go_live("sample-trend", "ZEPHUSDT", "demo", approval="ask", tags=deployments.DASHBOARD)
+    allow_everything() if how == "always" else chat.set_group("ask")
+
+
+@pytest.mark.parametrize("how", ["always", "box"])
+@pytest.mark.parametrize("kind,what", CASES)
+def test_a_change_after_the_yes_and_before_the_save_stops_it(desk, api, do, monkeypatch, kind, what, how):
+    """The decision was taken, and in the next moment another program changes something. The engine
+    looks once more under its own lock: nothing is started and that yes is used up."""
+    change, why = WORLD[what]
+    _before(kind, how)
+    real, after = ca._last_look, {}
+
+    def at_the_last_moment(*a, **k):
+        """``_last_look`` is made after every check of the chat and before the engine takes its lock."""
+        out = real(*a, **k)
+        change(desk)
+        after["rows"] = deployments.load()
+        return out
+
+    monkeypatch.setattr(ca, "_last_look", at_the_last_moment)
+    mid = said()
+    code, out = do(kind, "--for", mid, *STARTS[kind])
+    if how == "box":
+        assert out["outcome"] == "waiting"
+        code, out = api("/api/chat/decide", {"id": out["proposal"]["id"], "choice": "allow_once"})
+    # the engine's own check may speak first, and says the same
+    assert out["outcome"] == "error" and re.search(why + "|switched off by its rule|(is not|no exchange is) connected|another version", out["error"]), out
+    assert deployments.load() == after["rows"]                     # not one row was added or switched
+    monkeypatch.setattr(ca, "_last_look", real)
+    out = do(kind, "--for", mid, *STARTS[kind])[1]                 # the same message is used up
+    assert out["outcome"] in ("refused", "waiting")                # or, for an account that is new now, asks again
+    assert deployments.load() == after["rows"]
+
+
+@pytest.mark.parametrize("kind,what", [c for c in CASES if not c[1].startswith("nothing")])
+def test_a_change_between_the_question_and_the_yes_blocks_the_box(desk, api, do, kind, what):
+    change, why = WORLD[what]
+    _before(kind, "box")
+    pid = do(kind, "--for", said(), *STARTS[kind])[1]["proposal"]["id"]
+    assert api("/api/chat")[1]["proposal"]["blocked"] is None
+    change(desk)
+    left = deployments.load()
+    assert re.search(why, api("/api/chat")[1]["proposal"]["blocked"])
+    assert api("/api/chat/decide", {"id": pid, "choice": "allow_once"})[1]["outcome"] == "cancelled"
+    assert deployments.load() == left
+
+
+def _allowed(kind="turn_on_auto", **other):
+    """An action the user allowed, with its record, ready to run: (fields, target, approved)."""
+    allow_everything()
+    f = ca.clean_request(kind, {"strategy": "sample-trend", "symbol": "ZEPHUSDT", "connection": "demo", **other})
+    conns, deps, cfg = state.read_json("connections.json", {}), deployments.load(), state.load_config()
+    t = ca.resolve_target(kind, f, conns, deps)
+    out = chat.request(kind, f, t, said(), ca.bound_to(kind, f, t, deps, cfg))
+    return f, t, out["approved"]
+
+
+OTHER = {   # what the world cannot change: the yes for one thing, used for another
+    "kind": lambda f, t: ("turn_on_ask", f, t), "mode": lambda f, t: ("turn_on_ask", f, t),
+    "strategy": lambda f, t: ("turn_on_auto", {**f, "strategy": "box-fade"}, t),
+    "market": lambda f, t: ("turn_on_auto", {**f, "symbol": "NODEUSDT"}, t),
+    "connection": lambda f, t: ("turn_on_auto", {**f, "connection": "real one"}, {**t, "connection": "real one"}),
+}
+
+
+@pytest.mark.parametrize("what", list(OTHER))
+def test_a_yes_for_one_thing_does_not_cover_another(desk, strategy_factory, tmp_path, what):
+    shutil.copytree(desk.path, desk.path.parent / "box-fade")
+    md = desk.path.parent / "box-fade" / "strategy.md"
+    md.write_text(md.read_text().replace("name: sample-trend", "name: box-fade"))
+    for s, y in (("sample-trend", "NODEUSDT"), ("box-fade", "ZEPHUSDT")):
+        deployments.send_to_paper(s, y)
+    for s, y, v in (("sample-trend", "ZEPHUSDT", "demo"), ("sample-trend", "ZEPHUSDT", "real one"),
+                    ("sample-trend", "NODEUSDT", "demo"), ("box-fade", "ZEPHUSDT", "demo")):
+        deployments.go_live(s, y, v, approval="ask", tags=deployments.DASHBOARD)
+    _live(approval="off")
+    allow_everything()
+    f, t, approved = _allowed()
+    kind, f, t = OTHER[what](f, t)
+    before = deployments.load()
+    with pytest.raises(ca.Refused, match="not the one that was allowed"):
+        ca.execute(kind, f, t, {"source": "x"}, approved=approved)
+    assert deployments.load() == before
+
+
+def test_a_yes_to_one_limit_value_does_not_cover_another(desk):
+    f = {"limits": {"max_daily_loss_usd": 40}}
+    state.set_limit("max_daily_loss_usd", 50.0)
+    t = ca.resolve_target("tighten_limit", f, {}, [])
+    approved = chat.request("tighten_limit", f, t, said(), ca.bound_to("tighten_limit", f, t, [], state.load_config()))["approved"]
+    with pytest.raises(ca.Refused, match="the values are not the ones"):
+        ca.execute("tighten_limit", {"limits": {"max_daily_loss_usd": 1}}, t, {"source": "x"}, approved=approved)
+    assert state.load_config()["limits"]["max_daily_loss_usd"] == 50.0
+    ca.execute("tighten_limit", f, t, {"source": "x"}, approved=approved)
+    assert state.load_config()["limits"]["max_daily_loss_usd"] == 40
+
+
+def test_a_changed_risk_per_trade_is_named(desk):
+    """It is a part of the version. It is compared by itself too, so what the box said about size holds."""
+    f, t, approved = _allowed("take_live")
+    now = ca.bound_to("take_live", f, t, deployments.load(), state.load_config())
+    assert approved["risk"] == 1.0 and ca.changed(approved, now) is None
+    assert "risk per trade" in ca.changed(approved, {**now, "risk": 9.0})
+
+
+def test_switching_off_covers_the_accounts_that_were_named(desk):
+    for v in ("demo", "real one"):
+        deployments.go_live("sample-trend", "ZEPHUSDT", v, approval="ask", tags=deployments.DASHBOARD)
+    f = ca.clean_request("trading_off", {"strategy": "sample-trend", "symbol": "ZEPHUSDT"})
+    t = ca.resolve_target("trading_off", f, state.read_json("connections.json", {}), deployments.load())
+    approved = chat.request("trading_off", f, t, said(), ca.bound_to("trading_off", f, t, deployments.load(), state.load_config()))["approved"]
+    assert approved["accounts"] == ["demo", "real one"]
+    _live("demo", approval="off")
+    with pytest.raises(ca.Refused, match="the accounts it trades on changed"):
+        ca.execute("trading_off", f, t, {"source": "x"}, approved=approved)
+
+
+def test_a_yes_ends_after_five_minutes_also_when_the_work_before_it_was_slow(desk, monkeypatch):
+    f, t, approved = _allowed("take_live")
+    real = time.time
+    monkeypatch.setattr(ca.time, "time", lambda: real() + chat.PROPOSAL_TTL + 5)
+    with pytest.raises(ca.Refused, match="the time to do it is over"):
+        ca.execute("take_live", f, t, {"source": "x"}, approved=approved)
+    assert rows() == []
+
+
+def test_a_yes_is_used_once_even_by_two_at_the_same_moment(desk):
+    f, t, approved = _allowed("start_paper", connection=None, symbol="NODEUSDT")
+    got = []
+
+    def go():
+        try:
+            got.append(ca.execute("start_paper", f, t, {"source": "x"}, approved=approved))
+        except ca.Refused as e:
+            got.append(str(e))
+
+    ts = [threading.Thread(target=go) for _ in range(4)]
+    [x.start() for x in ts], [x.join() for x in ts]
+    assert sum(isinstance(g, dict) for g in got) == 1 and sum("already used" in g for g in got if isinstance(g, str)) == 3
+    deployments.discard("sample-trend", "NODEUSDT")
+    with pytest.raises(ca.Refused, match="already used"):
+        ca.execute("start_paper", f, t, {"source": "x"}, approved=approved)
+    assert len(rows("paper")) == 1
+
+
+def test_every_part_of_what_a_yes_is_bound_to_has_a_test():
+    """A new part has to be added here on purpose, with a test that changes it."""
+    tested = {w.split(",")[0] for w in WORLD} - {"nothing"} | set(OTHER) | {"asked", "risk", "accounts"}
+    assert {k for k, _ in ca.BOUND} == tested
+    f = {"strategy": "sample-trend", "symbol": "ZEPHUSDT"}
+    now = ca.bound_to("trading_off", f, {}, [], {})
+    assert set(now) == tested                                       # and what is read is what is compared
+    for k in tested:
+        assert ca.changed(now, {**now, k: "something else"} if k != "stopped" else {**now, k: [["x", "", 0]]}), k
+
+
+def test_a_start_without_a_record_of_what_was_allowed_is_refused(desk):
+    f = {"strategy": "sample-trend", "symbol": "NODEUSDT"}
+    for approved in (None, {}, {"version": "v"}, "x"):
+        with pytest.raises(ca.Refused, match="not on record"):
+            ca.execute("start_paper", f, {"scope": "paper"}, {"source": "x"}, approved=approved)
+    assert len(rows("paper")) == 1
+
+
+def test_a_paper_start_of_a_strategy_that_already_runs_another_version_says_so(desk, do):
+    edit(desk, "return {'action': 'buy'}")
+    code, out = do("start_paper", "--for", said(), *MARKET)
+    assert code == 2 and "rules changed" in out["error"] and len(rows("paper")) == 1
+
+
+def test_a_raise_is_refused_when_the_limits_moved_after_the_yes(desk):
+    state.set_limit("max_daily_loss_usd", 50.0)
+    f = {"limits": {"max_daily_loss_usd": 80}}
+    t = ca.resolve_target("raise_limit", f, {}, [])
+    seen = {**ca.bound_to("raise_limit", f, t, [], state.load_config()), "run": "r", "until": time.time() + 60}
+    state.set_limit("max_daily_loss_usd", 20.0)
+    with pytest.raises(ca.Refused, match="the limits changed"):
+        ca.execute("raise_limit", f, t, {"source": "dashboard"}, approved=seen, allow_loosen=True)
+    assert state.load_config()["limits"]["max_daily_loss_usd"] == 20.0
+
+
+# ---------------------------------------------------------------- the switch-off count is the user's
+
+@pytest.fixture
+def counting(desk):
+    """Live under the default rule "off after 5 losses in a row", counting since long ago."""
+    state.set_limit("switch_off_max_losing_streak", 5)
+    deployments.go_live("sample-trend", "ZEPHUSDT", "demo", approval="ask", tags=deployments.DASHBOARD)
+    from dashboard import switchoff
+    switchoff.sync_defaults("agent")
+    _live(switch_off_from=1000)
+    return lambda: rows()[0]["switch_off_from"]
+
+
+@pytest.mark.parametrize("how", ["always", "box"])
+def test_a_tighter_rule_from_the_agent_keeps_the_losses_already_counted(counting, api, do, how):
+    chat.set_permission("tighten_limit", "allow" if how == "always" else "ask")
+    code, out = do("tighten_limit", "--for", said(), "--limit", "switch_off_max_losing_streak=4")
+    if how == "box":
+        assert not any(r[0] == "Switch-off count" for r in api("/api/chat")[1]["proposal"]["rows"])
+        code, out = api("/api/chat/decide", {"id": out["proposal"]["id"], "choice": "allow_once"})
+    assert out["outcome"] == "ran" and counting() == 1000
+    assert rows()[0]["switch_off_seen"]["max_losing_streak"] == 4
+
+
+def test_a_raise_that_starts_the_count_again_says_so_in_the_box(counting, api, do):
+    code, out = do("raise_limit", "--for", said(), "--limit", "switch_off_max_losing_streak=9")
+    box = api("/api/chat")[1]["proposal"]
+    assert ["Switch-off count", "starts again from now for sample-trend on ZEPHUSDT", "warn"] in box["rows"]
+    assert counting() == 1000
+    out = api("/api/chat/decide", {"id": box["id"], "choice": "allow_once", "confirm_loosen": True})[1]
+    assert out["outcome"] == "ran" and counting() > 1000
+
+
+@pytest.mark.parametrize("name", ["dashboard", "Dashboard", "rule"])
+@pytest.mark.parametrize("where", ["environment", "file"])
+def test_an_agent_named_like_the_user_has_no_rights_of_the_user(counting, do, monkeypatch, name, where):
+    monkeypatch.delenv("CLAUDECODE", raising=False)
+    monkeypatch.delenv("OPENTRADINGAGENTS_AGENT", raising=False)
+    if where == "environment":
+        monkeypatch.setenv("OPENTRADINGAGENTS_AGENT", name)
+    else:
+        (state.home() / state.AGENT_NAME_FILE).write_text(name)
+    allow_everything()
+    assert do("tighten_limit", "--for", said(), "--limit", "switch_off_max_losing_streak=4")[1]["outcome"] == "ran"
+    assert counting() == 1000
+    _live(approval="off", switched_off={"at": 1, "reason": "5 losses"})
+    code, out = do("turn_on_ask", "--for", said(), *MARKET, "--connection", "demo")
+    assert out["outcome"] == "waiting" and rows()[0]["approval"] == "off"
+    with pytest.raises(ValueError, match="switched off by its rule"):          # and the engine holds the same line
+        deployments.go_live("sample-trend", "ZEPHUSDT", "demo", approval="ask", tags=state.agent_tags())
 
 
 # ---------------------------------------------------------------- it ran, but the record failed

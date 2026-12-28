@@ -36,7 +36,7 @@ Three different things a user means by "stop", kept distinct because they are:
 """
 import threading
 import time
-from typing import Dict, List, Optional
+from typing import Callable, Dict, List, Optional
 
 from . import newsgate, state, versions
 
@@ -98,7 +98,13 @@ def universe_refusal(strategy: str) -> str:
             f"cannot run that kind of strategy yet. You can backtest it with --symbols.")
 
 
-def send_to_paper(strategy: str, symbol: str, tags: Optional[Dict] = None) -> Dict:
+#: ``still`` below: a last look by the caller, called under the lock right before anything is written,
+#: with the version about to run (None when nothing starts). It raises when that, or anything on the
+#: disk, is no longer what was agreed to.
+Still = Callable[[Optional[str]], None]
+
+
+def send_to_paper(strategy: str, symbol: str, tags: Optional[Dict] = None, still: Optional[Still] = None) -> Dict:
     """Start forward-testing on live prices with pretend money. Nothing to connect, nothing
     at risk, so this asks the user for nothing.
 
@@ -124,6 +130,8 @@ def send_to_paper(strategy: str, symbol: str, tags: Optional[Dict] = None) -> Di
         items = load()
         found = next((d for d in items if _same(d, want)), None)
         if found:
+            if still:   # already running: fine when it is the version that was agreed to
+                still(found.get("fingerprint"))
             return found
         newsgate.hold(s.news_check, strategy, symbol, "paper")
         try:
@@ -131,6 +139,8 @@ def send_to_paper(strategy: str, symbol: str, tags: Optional[Dict] = None) -> Di
         except OSError as e:
             raise ValueError(f"{strategy} was not started: its rules could not be saved ({e}). "
                              f"Nothing was started; free some disk space and try again.") from e
+        if still:
+            still(fp)
         now = int(time.time())
         entry = {**want, "since": now, **versions.lock_fields(fp, "start", now)}
         items.append(entry)
@@ -142,7 +152,7 @@ def send_to_paper(strategy: str, symbol: str, tags: Optional[Dict] = None) -> Di
 
 def go_live(strategy: str, symbol: str, venue: str, account: Optional[str] = None,
             approval: str = "ask", switch_off: Optional[Dict] = None, tags: Optional[Dict] = None,
-            checked: Optional[str] = None) -> Dict:
+            checked: Optional[str] = None, still: Optional[Still] = None) -> Dict:
     """Trade this strategy with real money on one venue, leaving paper running underneath.
 
     ``checked`` is the version whose paper record was just checked (``paper.check_ready``): a new
@@ -222,6 +232,8 @@ def go_live(strategy: str, symbol: str, venue: str, account: Optional[str] = Non
             # Only when it starts trading. One already trading is not stopped by old news, and
             # switching it between ask and auto is not a new step.
             newsgate.hold(_news_check(strategy), strategy, symbol, "live")
+        if still:
+            still(runs.fingerprint if found is None else versions.for_row(found, cfg)["fingerprint"])
         if found:
             if found.get("approval") != approval:
                 found["changed_at"] = now   # an entry waiting to be tried again ends (entry_retry.py)
@@ -308,7 +320,7 @@ def _cannot_trail(strategy: str, venue: str, conn: Dict, cfg: Dict, s=None) -> O
 
 
 def stop_live(strategy: str, symbol: str, venue: Optional[str] = None,
-              tags: Optional[Dict] = None) -> List[Dict]:
+              tags: Optional[Dict] = None, still: Optional[Still] = None) -> List[Dict]:
     """Stop opening real trades. Paper carries on, because that is what makes the next live
     run comparable to this one.
 
@@ -324,6 +336,8 @@ def stop_live(strategy: str, symbol: str, venue: Optional[str] = None,
                and (venue is None or d["venue"] == venue)]
         if not off:
             raise ValueError(f"{strategy} is not trading real money on {symbol}")
+        if still:
+            still(None)
         for d in off:
             d.update(approval="off", changed_at=int(time.time()))
         _save(items)
@@ -351,7 +365,8 @@ def discard(strategy: str, symbol: Optional[str] = None, tags: Optional[Dict] = 
     return gone
 
 
-def discard_paper(strategy: str, symbol: str, tags: Optional[Dict] = None) -> List[Dict]:
+def discard_paper(strategy: str, symbol: str, tags: Optional[Dict] = None,
+                  still: Optional[Still] = None) -> List[Dict]:
     """Remove only the paper run of one strategy on one market, for the dashboard chat's "Stop a
     paper run". It never touches a live deployment: when one exists on that market (even one
     switched off, whose venue a held position's exit still needs), it is refused, and the user
@@ -368,6 +383,8 @@ def discard_paper(strategy: str, symbol: str, tags: Optional[Dict] = None) -> Li
         gone = [d for d in mine if d["mode"] == "paper"]
         if not gone:
             raise ValueError(f"{strategy} is not running on paper on {symbol}")
+        if still:
+            still(None)
         _save([d for d in items if d not in gone])
     state.journal("deployment", event_kind="discarded", strategy=strategy, symbol=symbol,
                   count=len(gone), paper_only=True, **(tags or {}))

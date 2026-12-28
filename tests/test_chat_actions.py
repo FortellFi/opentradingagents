@@ -28,13 +28,18 @@ def target(kind, raw, c=None, deps=None):
     return f, ca.resolve_target(kind, f, conns() if c is None else c, DEPS if deps is None else deps)
 
 
+def seen(t, limits=None):
+    """What a yes is bound to, as far as these tests change it (chat_actions.BOUND has the whole list)."""
+    return {"connection": t.get("connection"), "account": t.get("id"), "accounts": t.get("all"), "limits": limits or {}}
+
+
 def msg(text="please do it"):
     return chat.send_user(text, page="Desk")["id"]
 
 
 def ask(kind, raw, c=None, deps=None, limits=None, mid=None):
     f, t = target(kind, raw, c, deps)
-    return chat.request(kind, f, t, mid or msg(), {"target_id": t.get("id"), "limits": limits or {}}), f, t
+    return chat.request(kind, f, t, mid or msg(), seen(t, limits)), f, t
 
 
 # ---------------------------------------------------------------- the catalogue
@@ -145,9 +150,9 @@ def test_take_live_names_one_connection_and_acts_on_it(monkeypatch):
     seen = {}
     from dashboard import paper
     monkeypatch.setattr(paper, "check_ready", lambda *a, **k: {"ready": True, "track": {"fingerprint": "fp1"}})
-    monkeypatch.setattr(deployments, "go_live", lambda s, y, venue, account, approval, tags=None, checked=None:
+    monkeypatch.setattr(deployments, "go_live", lambda s, y, venue, account, approval, tags=None, checked=None, still=None:
                         seen.update(venue=venue, account=account, approval=approval, checked=checked) or {})
-    ca.execute("take_live", f, t, {"source": "x"})
+    ca.execute("take_live", f, t, {"source": "x"}, approved={"run": "r", "version": "fp1"})
     # the version the practice record is of goes with it, so a switch meanwhile is refused
     assert seen == {"venue": "live", "account": None, "approval": "ask", "checked": "fp1"}
 
@@ -248,17 +253,17 @@ def test_raise_box_shows_old_and_new_for_all_accounts_and_asks_to_loosen():
 def test_decide_needs_the_id_of_the_open_box_and_runs_once():
     out, f, t = ask("take_live", {"strategy": "ma-x", "symbol": "BTCUSDT", "connection": "demo"})
     pid = out["proposal"]["id"]
-    assert chat.decide("someother", "allow_once", t, {})["outcome"] == "stale"
-    first = chat.decide(pid, "allow_once", t, {})
+    assert chat.decide("someother", "allow_once", seen(t))["outcome"] == "stale"
+    first = chat.decide(pid, "allow_once", seen(t))
     assert first["outcome"] == "run"
     assert first["proposal"]["target"]["connection"] == "demo" and first["proposal"]["fields"] == f
-    assert chat.decide(pid, "allow_once", t, {})["outcome"] == "none"        # a second click does nothing
+    assert chat.decide(pid, "allow_once", seen(t))["outcome"] == "none"        # a second click does nothing
 
 
 def test_two_clicks_at_once_run_once():
     out, _, t = ask("take_live", {"strategy": "ma-x", "symbol": "BTCUSDT", "connection": "demo"})
     pid, results = out["proposal"]["id"], []
-    ts = [threading.Thread(target=lambda: results.append(chat.decide(pid, "allow_once", t, {})["outcome"]))
+    ts = [threading.Thread(target=lambda: results.append(chat.decide(pid, "allow_once", seen(t))["outcome"]))
           for _ in range(6)]
     for x in ts:
         x.start()
@@ -269,10 +274,12 @@ def test_two_clicks_at_once_run_once():
 
 # ---------------------------------------------------------------- the box shows the facts
 
-def test_box_shows_mode_venue_market_risk_limits_version_and_state():
+def test_box_shows_mode_venue_market_risk_limits_version_and_state(strategy_factory):
+    strategy_factory(name="ma-x")
     f, t = target("turn_on_auto", {"strategy": "ma-x", "symbol": "BTCUSDT", "connection": "demo"})
     lim = {"max_total_loss_usd": 200, "max_risk_per_trade_usd": 10}
-    p = {"id": "x", "kind": "turn_on_auto", "fields": f, "target": t, "snapshot": {"limits": lim}}
+    p = {"id": "x", "kind": "turn_on_auto", "fields": f, "target": t,
+         "snapshot": ca.bound_to("turn_on_auto", f, t, DEPS, {"limits": lim})}
     box = ca.box_view(p, conns(), DEPS, lim, {"version": "1.3.0", "risk_per_trade_pct": 1.0})
     rows = {r[0]: r[1] for r in box["rows"]}
     assert rows["Mode"].startswith("Auto")
@@ -338,7 +345,7 @@ def test_a_message_leads_to_a_few_actions_at_most():
 
 def test_a_denied_box_is_not_asked_again_on_the_same_message():
     out, f, t = ask("take_live", {"strategy": "ma-x", "symbol": "BTCUSDT", "connection": "demo"})
-    chat.decide(out["proposal"]["id"], "deny", t, {})
+    chat.decide(out["proposal"]["id"], "deny", seen(t))
     assert chat.request("take_live", f, t, out["proposal"]["for"], {})["outcome"] == "already"
 
 
@@ -369,7 +376,7 @@ def test_a_run_left_running_by_a_stopped_process_is_unclear_and_not_rerun(monkey
 
 def test_a_box_left_running_is_unclear(monkeypatch):
     out, _, t = ask("take_live", {"strategy": "ma-x", "symbol": "BTCUSDT", "connection": "demo"})
-    assert chat.decide(out["proposal"]["id"], "allow_once", t, {})["outcome"] == "run"
+    assert chat.decide(out["proposal"]["id"], "allow_once", seen(t))["outcome"] == "run"
     monkeypatch.setattr(chat, "_BOOT", "a-new-process")
     chat.sweep()
     assert chat.proposal_status(out["proposal"]["id"])["state"] == "unclear"
@@ -424,7 +431,7 @@ def test_a_connection_removed_and_added_again_has_no_grant_and_blocks_its_box():
     assert ca.resolve(m["perms"], m["grants"], "take_live", t2) == "ask"
     p = chat.current_proposal()
     assert ca.box_view(p, readded, DEPS, {})["blocked"]
-    assert chat.decide(p["id"], "allow_once", t2, {})["outcome"] == "cancelled"
+    assert chat.decide(p["id"], "allow_once", seen(t2))["outcome"] == "cancelled"
     row = next(r for r in chat.settings_view(ca.accounts(readded))["rows"] if r["kind"] == "take_live")
     assert row["grants"][0]["connected"] is False           # shown, so it can be removed, never used
 
@@ -434,7 +441,7 @@ def test_practice_switched_to_real_between_box_and_click_cancels():
     switched = conns(demo=dict(REAL, added_at=100))
     _, now_t = target("turn_on_auto", {"strategy": "ma-x", "symbol": "BTCUSDT", "connection": "demo"}, switched)
     assert now_t["real"] is True
-    r = chat.decide(out["proposal"]["id"], "always", now_t, {})
+    r = chat.decide(out["proposal"]["id"], "always", seen(now_t))
     assert r["outcome"] == "cancelled"
     assert chat._read_meta(chat.home())["grants"] == {}       # no grant written for either account
 
@@ -443,26 +450,26 @@ def test_limits_changed_between_box_and_click_cancels():
     chat.set_permission("tighten_limit", "ask")
     out, f, t = ask("tighten_limit", {"limits": ["max_daily_loss_usd=40"]}, limits={"max_daily_loss_usd": 50})
     assert out["outcome"] == "asked"
-    assert chat.decide(out["proposal"]["id"], "allow_once", t, {"max_daily_loss_usd": 45})["outcome"] == "cancelled"
+    assert chat.decide(out["proposal"]["id"], "allow_once", seen(t, {"max_daily_loss_usd": 45}))["outcome"] == "cancelled"
 
 
 def test_limits_changed_cancels_a_raise():
     out, f, t = ask("raise_limit", {"limits": ["max_daily_loss_usd=80"]}, limits={"max_daily_loss_usd": 50})
     assert out["outcome"] == "asked"
-    assert chat.decide(out["proposal"]["id"], "allow_once", t, {"max_daily_loss_usd": 60})["outcome"] == "cancelled"
+    assert chat.decide(out["proposal"]["id"], "allow_once", seen(t, {"max_daily_loss_usd": 60}))["outcome"] == "cancelled"
 
 
 def test_permission_set_to_never_between_box_and_click_cancels():
     out, f, t = ask("take_live", {"strategy": "ma-x", "symbol": "BTCUSDT", "connection": "demo"})
     pid = out["proposal"]["id"]
     chat.set_permission("take_live", "never")                     # cancels the waiting box at once
-    assert chat.decide(pid, "allow_once", t, {})["outcome"] == "none"
+    assert chat.decide(pid, "allow_once", seen(t))["outcome"] == "none"
     chat.set_permission("take_live", "ask")
     out, f, t = ask("take_live", {"strategy": "ma-x", "symbol": "BTCUSDT", "connection": "demo"})
     m = chat._read_meta(chat.home())                              # Never written behind the lock's back
     m["perms"]["take_live"] = "never"
     chat._write_meta(chat.home(), m)
-    assert chat.decide(out["proposal"]["id"], "allow_once", t, {})["outcome"] == "cancelled"
+    assert chat.decide(out["proposal"]["id"], "allow_once", seen(t))["outcome"] == "cancelled"
 
 
 def test_two_agents_asking_at_once_get_one_box_and_one_run():
@@ -540,7 +547,7 @@ def test_a_bad_value_in_one_row_asks():
 def test_box_always_on_raise_is_refused():
     out, f, t = ask("raise_limit", {"limits": ["max_daily_loss_usd=80"]})
     with pytest.raises(ValueError):
-        chat.decide(out["proposal"]["id"], "always", t, {})
+        chat.decide(out["proposal"]["id"], "always", seen(t))
 
 
 def test_box_expires():
@@ -554,7 +561,7 @@ def test_box_expires():
 
 def test_always_in_the_box_adds_a_grant_for_that_account_only():
     out, f, t = ask("turn_on_auto", {"strategy": "ma-x", "symbol": "BTCUSDT", "connection": "demo"})
-    assert chat.decide(out["proposal"]["id"], "always", t, {})["outcome"] == "run"
+    assert chat.decide(out["proposal"]["id"], "always", seen(t))["outcome"] == "run"
     g = chat._read_meta(chat.home())["grants"]
     assert list(g) == ["turn_on_auto"] and list(g["turn_on_auto"]) == [t["id"]]
 
@@ -563,14 +570,14 @@ def test_always_in_the_box_on_a_plain_row_sets_it_to_allow():
     chat.set_permission("trading_off", "ask")
     out, f, t = ask("trading_off", {"strategy": "ma-x", "symbol": "BTCUSDT"})
     assert out["outcome"] == "asked"
-    assert chat.decide(out["proposal"]["id"], "always", t, {})["outcome"] == "run"
+    assert chat.decide(out["proposal"]["id"], "always", seen(t))["outcome"] == "run"
     assert chat.settings_view()["rows"][ca.KINDS.index("trading_off")]["mode"] == "allow"
 
 
 def test_outcomes_are_posted_into_the_chat():
     out, f, t = ask("take_live", {"strategy": "ma-x", "symbol": "BTCUSDT", "connection": "demo"})
     pid = out["proposal"]["id"]
-    chat.decide(pid, "allow_once", t, {})
+    chat.decide(pid, "allow_once", seen(t))
     chat.record_outcome(pid, True)
     assert chat.proposal_status(pid)["state"] == "done"
     mid = msg()

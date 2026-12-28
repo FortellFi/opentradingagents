@@ -600,6 +600,10 @@ more, ask the user to send a new message.
   "Always allow" for all accounts. It runs with no box only on an account the user allowed by
   name; otherwise a box shows in the dashboard and the action runs there when the user allows
   it. Practice never covers real money, and an account removed and added again starts over.
+  A strategy that its own switch-off rule stopped always asks, also on an allowed account.
+- A yes covers exactly what was asked, for 5 minutes, once. When the strategy's version, the
+  account, the limits or how it trades there changed since, `chat do` refuses and says what
+  changed: tell the user and let them decide again.
 - If you name no connection, the one the engine would use is found and shown in the box; when
   that is not clear, the request is refused and you name one. An unknown connection is refused.
 - `take_live` always starts on Ask first. For Auto, ask for `turn_on_auto` after it is live.

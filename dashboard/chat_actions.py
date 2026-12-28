@@ -391,16 +391,12 @@ def resolve_target(kind: str, fields: Dict[str, Any], conns: Any, deps: Any) -> 
         raise Refused(f"{strat} on {sym} is not live on {name} yet. Ask for take_live first, which "
                       "checks the practice run.")
     aid = account_id(name, c)
-    return {**base, "scope": "connection", "key": f"{strat}:{sym}@{aid}", "connection": name,
+    # every live run of it that its own switch-off rule stopped, on any account: see resolve()
+    stopped = [{"venue": d.get("venue"), "at": (d["switched_off"] or {}).get("at"), "reason": (d["switched_off"] or {}).get("reason")}
+               for d in live if d.get("switched_off")]
+    return {**base, "scope": "connection", "key": f"{strat}:{sym}@{aid}", "connection": name, "stopped": stopped,
             "id": aid, "real": is_real(c), "venue": venue_word(c), "named": bool(fields.get("connection")),
             "money": a["money"]}
-
-
-def same_target(a: Any, b: Any) -> bool:
-    """Whether two resolved targets are the same thing: the same account, practice or real, and for
-    "every account it trades on" the same accounts."""
-    return isinstance(a, dict) and isinstance(b, dict) and all(
-        a.get(k) == b.get(k) for k in ("key", "id", "connection", "real", "all"))
 
 
 #: the actions that start something, so the exact rules that would run are part of what is asked
@@ -433,7 +429,69 @@ def rules(kind: str, fields: Dict[str, Any], target: Dict[str, Any], deps: Any,
     return {"id": fp, "version": s.version, "risk_per_trade_pct": (s.risk or {}).get("risk_per_trade_pct")}
 
 
-#: a version as strategy.md writes it. It is text from a file, so only a plain one is shown
+#: EVERYTHING A YES IS BOUND TO, in the order it is compared, with the words for "this is not what it
+#: was". A yes is an answer in the box, or an "always allow" at the moment the action is asked for.
+#: :func:`bound_to` reads it from the disk, :func:`changed` compares it, and :func:`_last_look` does
+#: both once more under the engine's lock, right before anything is written. Two more parts are added
+#: when the action is asked for (``chat.request``): ``until``, when a yes ends, and ``run``, the record
+#: that lets it be used once.
+BOUND = (
+    ("kind", "the action is not the one that was allowed"),
+    ("strategy", "the strategy is not the one that was allowed"),
+    ("market", "the market is not the one that was allowed"),
+    ("connection", "the connection is not the one that was allowed"),
+    ("account", "the account changed"),                 # its name, practice or real money, when it was
+                                                        # connected, and which account trades behind it
+    ("accounts", "the accounts it trades on changed"),  # for "switch trading off" with no account named
+    ("mode", "the mode is not the one that was allowed"),        # paper, ask, auto, off
+    ("asked", "the values are not the ones that were allowed"),  # for a limit: which one, and to what
+    ("stopped", "its switch-off rule stopped it, or its live runs changed"),   # every live row, by account
+    ("row", "it was switched on, off or removed"),      # the one row this starts or switches
+    ("version", "the strategy's rules changed"),        # the exact copy that would run
+    ("risk", "the risk per trade changed"),
+    ("limits", "the limits changed"),
+)
+_MODE = {"start_paper": "paper", "stop_paper": "no paper", "trading_off": "off", "turn_on_ask": "ask",
+         "turn_on_auto": "auto", "take_live": "ask", "tighten_limit": "limits", "raise_limit": "limits"}
+
+
+def bound_to(kind: str, fields: Dict[str, Any], target: Dict[str, Any], deps: Any, cfg: Dict[str, Any]) -> Dict[str, Any]:
+    """What a yes to this action is bound to (``BOUND``), as it stands now."""
+    f, t = fields or {}, target or {}
+    out: Dict[str, Any] = {
+        "kind": kind, "strategy": f.get("strategy"), "market": f.get("symbol"), "connection": t.get("connection"),
+        "account": t.get("id"), "accounts": t.get("all"), "mode": _MODE.get(kind), "asked": f.get("limits"),
+        "limits": numeric_limits(cfg.get("limits")), "stopped": None, "row": None, "version": None, "risk": None}
+    if kind in RUNS_RULES:
+        r = rules(kind, f, t, deps, cfg) or {}
+        out.update(version=r.get("id"), risk=r.get("risk_per_trade_pct"))
+    if kind in RUNS_RULES and kind != "start_paper":
+        live = _live_rows(deps if isinstance(deps, list) else [], f.get("strategy"), f.get("symbol"))
+        out["stopped"] = sorted([str(d.get("venue")), str(d.get("account") or ""), (d.get("switched_off") or {}).get("at") or 0]
+                                for d in live)
+        row = next((d for d in live if d.get("venue") == t.get("connection")), None)
+        out["row"] = row and {"approval": row.get("approval"), "since": row.get("since")}
+    return out
+
+
+def changed(approved: Any, now: Any) -> Optional[str]:
+    """The first thing of ``BOUND`` that is not as it was, in plain words, or None when all of it is."""
+    if not isinstance(approved, dict) or not isinstance(now, dict):
+        return "the account changed, or what was allowed could not be read"
+    for key, words in BOUND:
+        if approved.get(key) != now.get(key):
+            if key == "stopped" and _newly_stopped(approved.get(key), now.get(key)):
+                return "its switch-off rule stopped it meanwhile"
+            return words
+    return None
+
+
+def _newly_stopped(was: Any, now: Any) -> bool:
+    before = {(v, a): at for v, a, at in was or []}
+    return any(at and at != before.get((v, a)) for v, a, at in now or [])
+
+
+#: a version as strategy.md writes it.#: a version as strategy.md writes it. It is text from a file, so only a plain one is shown
 _VER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,15}$")
 
 
@@ -454,7 +512,8 @@ def resolve(perms: Any, grants: Any, kind: str, target: Optional[Dict[str, Any]]
 
     A "Never" row refuses. A row that cannot use money runs on "Always allow" and asks on "Ask each
     time" (a lowering action included: the user's choice is respected). A money action runs with
-    no box only on an account the user allowed by name; everything else asks."""
+    no box only on an account the user allowed by name, and never when the strategy's own
+    switch-off rule stopped it on that market; everything else asks."""
     if kind not in BY_KIND:
         return "refuse"
     row = clean_perms(perms)[kind]
@@ -463,6 +522,8 @@ def resolve(perms: Any, grants: Any, kind: str, target: Optional[Dict[str, Any]]
     a = BY_KIND[kind]
     if not a["money"]:
         return "run" if row == ALLOW else "ask"
+    if (target or {}).get("stopped"):
+        return "ask"     # its own rule switched it off: only the user, asked now, starts it again
     aid = (target or {}).get("id")
     if a["grantable"] and aid and aid in clean_grants(grants).get(kind, {}):
         return "run"
@@ -508,6 +569,15 @@ def needs_real_confirm(kind: str, choice: str, real: Optional[bool]) -> bool:
 
 # ---------------------------------------------------------------- the box
 
+def _when(at: Any) -> str:
+    return time.strftime("%d %b %Y %H:%M UTC", time.gmtime(at)) if _is_num(at) and 0 < at < 1e11 else "at an unknown time"
+
+
+def _plain(text: Any) -> str:
+    """One short line of text from a file, for a row of the box."""
+    return " ".join(_CTRL.sub(" ", str(text or "")).split())[:160].rstrip(".")
+
+
 def _money(v) -> str:
     if not _is_num(v):
         return "not set"
@@ -545,7 +615,7 @@ def _now_on(deps, strat, sym, name) -> str:
 
 def box_view(p: Dict[str, Any], conns: Any, deps: Any, limits: Dict[str, Any],
              rules_now: Optional[Dict[str, Any]] = None,
-             ready: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+             ready: Optional[Dict[str, Any]] = None, cfg: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """The box the user sees, built from the dashboard's own data, never from the agent's text
     beyond which strategy, market, account and limit it named. ``blocked`` says why the stored
     request can no longer run as it was asked (the account or the limits changed, or it no longer
@@ -559,14 +629,14 @@ def box_view(p: Dict[str, Any], conns: Any, deps: Any, limits: Dict[str, Any],
     blocked = None
     try:
         cur = resolve_target(kind, f, conns, deps)
-        if not same_target(cur, t):
-            blocked = "The account changed since your agent asked, so this cannot run. Ask again."
+        try:
+            why = changed(snap, bound_to(kind, f, cur, deps, {"limits": limits} if cfg is None else cfg))
+        except Refused as e:
+            why = str(e)
+        if why:
+            blocked = f"This cannot run any more: {why} since your agent asked. Ask again."
     except Refused as e:
         blocked = f"This can no longer run as asked: {e}"
-    if numeric_limits(limits) != (snap.get("limits") or {}):
-        blocked = blocked or "The limits changed since your agent asked, so this cannot run. Ask again."
-    if (rules_now or {}).get("id") != snap.get("version"):
-        blocked = blocked or "The strategy's rules changed since your agent asked, so this cannot run. Ask again."
     strat, sym = f.get("strategy"), f.get("symbol")
     rows.append(["Mode", a.get("mode_word", ""), ""])
     if t.get("scope") == "connection":
@@ -584,11 +654,12 @@ def box_view(p: Dict[str, Any], conns: Any, deps: Any, limits: Dict[str, Any],
         rows.append(["Strategy", strat + _rules_word(info), ""])
         rows.append(["Market", str(sym), ""])
         rows.append(["Now", _now_on(deps if isinstance(deps, list) else [], strat, sym, t.get("connection")), ""])
-        off = next((d for d in _live_rows(deps if isinstance(deps, list) else [], strat, sym)
-                    if d.get("switched_off") and d.get("approval") == "off"), None)
-        if a.get("money") and off:   # a yes from the user starts its count again (switchoff.rearm)
-            rows.append(["Switched off", f"by its own rule on {off.get('venue')}. Allowing this lets it "
-                         "trade again and starts that rule's count from now", "warn"])
+        for off in t.get("stopped") or []:
+            here = off.get("venue") == t.get("connection")   # a yes starts its count again (switchoff.rearm)
+            rows.append(["Switched off", f"by its own rule on {off.get('venue')}, {_when(off.get('at'))}: "
+                         f"{_plain(off.get('reason')) or 'no reason was saved'}. " + (
+                             "Allowing this lets it trade again and starts that rule's count from now" if here else
+                             f"Allowing this lets it trade on {t.get('connection')} all the same"), "warn"])
         if a.get("money"):
             pct = info.get("risk_per_trade_pct")
             cap = (limits or {}).get("max_risk_per_trade_usd")
@@ -602,6 +673,9 @@ def box_view(p: Dict[str, Any], conns: Any, deps: Any, limits: Dict[str, Any],
             rows.append([LIMIT_WORDS.get(k, k), f"{_limit_text(k, old)} to {_limit_text(k, v)}",
                          "warn" if kind == "raise_limit" else ""])
         rows.append(["Applies to", "all accounts", "warn" if kind == "raise_limit" else ""])
+        again = _counts_again(kind, f.get("limits") or {}, deps)
+        if again:
+            rows.append(["Switch-off count", f"starts again from now for {again}", "warn"])
     elif a.get("money") or kind == "trading_off":
         for r in _limits_rows(limits or {}):
             rows.append(["Limit: " + r[0], r[1], ""])
@@ -626,51 +700,95 @@ def box_view(p: Dict[str, Any], conns: Any, deps: Any, limits: Dict[str, Any],
         confirm = "real"
     return {"id": p.get("id"), "kind": kind, "label": a.get("label"), "money": a.get("money"),
             "real": real, "practice": t.get("real") is False, "grantable": a.get("grantable"),
-            "can_always": a.get("can_always"), "account": t.get("connection"), "rows": rows,
+            "can_always": a.get("can_always") and not t.get("stopped"), "account": t.get("connection"), "rows": rows,
             "blocked": blocked, "needs_tick": needs_tick, "confirm": confirm,
             "always_word": ((f"Always allow on {t.get('connection')}" if t.get("connection") else None)
                             if a.get("grantable") else "Always allow"),
             "state": p.get("state")}
 
 
+def _counts_again(kind: Optional[str], limits: Dict[str, Any], deps: Any) -> str:
+    """The live strategies whose switch-off count a looser default rule starts again, by name. A
+    tighter one keeps the count (switchoff.keeps_window), and a row with its own rule is not touched."""
+    from . import switchoff
+    if kind != "raise_limit" or not any(k in switchoff.CONFIG_KEYS for k in limits):
+        return ""
+    return ", ".join(sorted({f"{d.get('strategy')} on {d.get('symbol')}" for d in (deps if isinstance(deps, list) else [])
+                             if isinstance(d, dict) and d.get("mode") == "live" and not d.get("switch_off")}))
+
+
 # ---------------------------------------------------------------- running
 
+def _last_look(kind: str, fields: Dict[str, Any], approved: Optional[Dict[str, Any]]):
+    """The one check of a yes, handed to the engine, which calls it under its own lock right before it
+    writes. All of ``BOUND`` is read again from the disk and compared, the version is also compared with
+    the one the engine is about to save, and then the yes is ended (it runs once). Any difference
+    refuses, says what it is, and that yes is used up."""
+    if not isinstance(approved, dict) or not approved.get("run"):
+        raise Refused("what was allowed is not on record, so nothing was done")
+
+    def look(fingerprint: Optional[str] = None) -> None:
+        from . import chat, deployments, state, trader
+        try:
+            conns, deps, cfg = trader.Trader.__new__(trader.Trader).connections(), deployments.load(), state.load_config()
+        except Exception:  # noqa: BLE001 - fail closed
+            raise Refused("what this acts on could not be read, so nothing was done")
+        t = resolve_target(kind, fields, conns, deps)
+        why = changed(approved, bound_to(kind, fields, t, deps, cfg))
+        if why is None and kind in RUNS_RULES and fingerprint != approved.get("version"):
+            why = "the strategy's rules changed"
+        if why is None and not (_is_num(approved.get("until")) and time.time() <= approved["until"]):
+            why = "the time to do it is over"
+        if why:
+            raise Refused(f"{why} since this was allowed, so nothing was done. Ask again")
+        if t.get("connection") and BY_KIND[kind]["money"]:
+            _entries_open(t["connection"])
+        chat.use(approved["run"])
+    return look
+
+
 def execute(kind: str, fields: Dict[str, Any], target: Dict[str, Any], tags: Dict[str, Any], *,
-            allow_loosen: bool = False, anyway: bool = False) -> Dict[str, Any]:
+            approved: Optional[Dict[str, Any]] = None, allow_loosen: bool = False,
+            anyway: bool = False) -> Dict[str, Any]:
     """Run one action through the engine function it maps to, with that function's own checks,
-    on exactly the target that was resolved and shown. ``allow_loosen`` is set only on the
+    on exactly the target that was resolved and shown. ``approved`` is what the yes was
+    for (``BOUND``, ``until`` and ``run``); nothing runs without it. ``allow_loosen`` is set only on the
     dashboard path for "Raise a limit"; ``anyway`` only from the user's own tick in the box."""
     f = fields or {}
     t = target or {}
     strat, sym = f.get("strategy"), f.get("symbol")
     if kind == "start_paper":
         from . import deployments as dep
-        return {"result": dep.send_to_paper(strat, sym, tags=tags)}
+        return {"result": dep.send_to_paper(strat, sym, tags=tags, still=_last_look(kind, f, approved))}
     if kind == "stop_paper":
         from . import deployments as dep
-        return {"result": dep.discard_paper(strat, sym, tags=tags)}
+        return {"result": dep.discard_paper(strat, sym, tags=tags, still=_last_look(kind, f, approved))}
     if kind == "trading_off":
         from . import dashboard as dash
-        return {"result": dash.set_trade_settings(strat, sym, t.get("connection"), "off", **tags)}
+        return {"result": dash.set_trade_settings(strat, sym, t.get("connection"), "off",
+                                                  still=_last_look(kind, f, approved), **tags)}
     if kind in ("turn_on_ask", "turn_on_auto"):
         from . import dashboard as dash
         if not t.get("connection"):
             raise Refused("no connection was resolved, so nothing was done")
         _entries_open(t["connection"])
         return {"result": dash.set_trade_settings(strat, sym, t["connection"],
-                                                  "ask" if kind == "turn_on_ask" else "auto", **tags)}
+                                                  "ask" if kind == "turn_on_ask" else "auto",
+                                                  still=_last_look(kind, f, approved), **tags)}
     if kind == "take_live":
         from . import deployments as dep, paper, state
         if not t.get("connection"):
             raise Refused("no connection was resolved, so nothing was done")
         _entries_open(t["connection"])
+        still = _last_look(kind, f, approved)
         ready = paper.check_ready(strat, sym, state.load_config(), bool(anyway), venue=t["connection"])
         # the version the practice record is of: one switched meanwhile is refused by go_live
         checked = ((ready or {}).get("track") or {}).get("fingerprint")
-        return {"result": dep.go_live(strat, sym, t["connection"], None, "ask", tags=tags, checked=checked)}
+        return {"result": dep.go_live(strat, sym, t["connection"], None, "ask", tags=tags, checked=checked,
+                                      still=still)}
     if kind in ("tighten_limit", "raise_limit"):
         return {"result": _set_limits(f.get("limits") or {}, loosen=(kind == "raise_limit" and allow_loosen),
-                                      tags=tags)}
+                                      tags=tags, still=_last_look(kind, f, approved))}
     raise Refused(f"unknown action {kind!r}")
 
 
@@ -696,7 +814,8 @@ def _entries_open(connection: str) -> None:
         raise Refused(f"nothing new may open on {connection} now: {why}")
 
 
-def _set_limits(limits: Dict[str, Any], *, loosen: bool, tags: Dict[str, Any]) -> Dict[str, Any]:
+def _set_limits(limits: Dict[str, Any], *, loosen: bool, tags: Dict[str, Any],
+                still=None) -> Dict[str, Any]:
     """Tighten (or, only on the dashboard raise path, loosen) one or more limits, with the engine's
     own value checks and its tighten-only rule. The loss floor is never loosened or first set here;
     tightening it keeps the engine's own rule (it can only be lowered once it is set)."""
@@ -706,20 +825,24 @@ def _set_limits(limits: Dict[str, Any], *, loosen: bool, tags: Dict[str, Any]) -
     if loosen and FLOOR in limits:
         raise Refused("the total loss floor is never set or loosened from the chat")
     current = state.load_config().get("limits") or {}
-    changed = {k: risk.validate_limit(k, v) for k, v in limits.items()}
-    reason = state.limits_loosening_reason(changed, current)
+    new = {k: risk.validate_limit(k, v) for k, v in limits.items()}
+    reason = state.limits_loosening_reason(new, current)
     if reason and not loosen:
         raise Refused(reason)
-    if FLOOR in changed and current.get(FLOOR) is None:
+    if FLOOR in new and current.get(FLOOR) is None:
         raise Refused("the total loss floor is set for the first time in the dashboard, not here")
-    switchoff.validate_limits({**current, **changed})   # all of them are checked before any is written
-    for k, v in changed.items():
+    switchoff.validate_limits({**current, **new})   # all of them are checked before any is written
+    if still:
+        still()     # the limits have no lock of their own: this is the last thing before the first write
+    for k, v in new.items():
         state.set_limit(k, v)
     try:
         from . import trader
-        trader._journal("limits_set", changed=changed, **tags)
+        trader._journal("limits_set", changed=new, **tags)
     except Exception:  # noqa: BLE001 - the limit is set; journalling is best effort
         pass
-    if any(k in switchoff.CONFIG_KEYS for k in changed):
-        switchoff.sync_defaults(tags.get("source") or "agent")   # as the limits command and page do
-    return {"changed": changed}
+    if any(k in switchoff.CONFIG_KEYS for k in new):
+        # Never as the user's own edit, also after a yes in the box: the agent wrote the change, so a
+        # tighter rule keeps the losses it has counted. A looser one starts again, and the box said so.
+        switchoff.sync_defaults("agent")
+    return {"changed": new}

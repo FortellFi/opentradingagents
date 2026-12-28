@@ -1574,10 +1574,8 @@ def cmd_chat_do(args) -> None:
         conns, deps = _chat_world()
         target = ca.resolve_target(args.kind, fields, conns, deps)
         cfg = state.load_config()
-        limits, asked = ca.numeric_limits(cfg.get("limits")), ca.rules(args.kind, fields, target, deps, cfg)
-        out = chat_mod.request(args.kind, fields, target, args.for_id,
-                               snapshot={"target_id": target.get("id"), "limits": limits,
-                                         "version": (asked or {}).get("id")})
+        asked = ca.bound_to(args.kind, fields, target, deps, cfg)
+        out = chat_mod.request(args.kind, fields, target, args.for_id, snapshot=asked)
     except ca.Refused as e:
         refuse(str(e))
     a = ca.BY_KIND[args.kind]
@@ -1602,10 +1600,10 @@ def cmd_chat_do(args) -> None:
         try:
             world = _chat_world()
             again = ca.resolve_target(args.kind, fields, *world)   # nothing changed under it?
-            now = ca.rules(args.kind, fields, again, world[1], state.load_config())
-            if not ca.same_target(again, target) or (now or {}).get("id") != (asked or {}).get("id"):
-                raise ca.Refused("the account or the strategy's rules changed just before it ran, so nothing was done")
-            res = ca.execute(args.kind, fields, target, state.agent_tags())
+            why = ca.changed(asked, ca.bound_to(args.kind, fields, again, world[1], state.load_config()))
+            if why:
+                raise ca.Refused(f"{why} just before it ran, so nothing was done")
+            res = ca.execute(args.kind, fields, target, state.agent_tags(), approved=out["approved"])   # looks once more
         except Exception as e:  # noqa: BLE001 - the engine's own check refused or failed
             try:
                 chat_mod.finish_run(rid, False, error=str(e))

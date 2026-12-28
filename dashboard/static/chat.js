@@ -710,7 +710,7 @@ function acBoxHtml(p){
       <button class="bx primary" data-acdo="allow_once"${hold}>Allow once</button>${always}
       <button class="bx second" data-acdo="deny">Don't allow</button></div>`;
   }
-  const note = p.can_always ? "" : `<div class="bxnote">A raise always asks you, and it applies to all accounts.</div>`;
+  const note = p.kind !== "raise_limit" ? "" : `<div class="bxnote">A raise always asks you, and it applies to all accounts.</div>`;
   return `<div class="askbox${p.real ? " real" : ""}" data-acbox="1">
     <div class="bxhd"><svg viewBox="0 0 24 24" fill="none"><path d="M12 3l8 4v5c0 4.5-3.2 7.6-8 9-4.8-1.4-8-4.5-8-9V7l8-4z"/></svg>
       <div><b>Allow this action?</b><span>${acEsc(p.label || "An action")} ${acMoney(p.real, p.practice)}</span></div></div>

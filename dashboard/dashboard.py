@@ -98,7 +98,8 @@ def trades_more(strategy: str, symbol: str, connection: Optional[str], mode: str
     return mode in trader.MODES and trader.MODES.index(mode) > trader.MODES.index(now)
 
 
-def set_trade_settings(strategy: str, symbol: str, connection: Optional[str], mode: str, source: str, model: str = "") -> Dict:
+def set_trade_settings(strategy: str, symbol: str, connection: Optional[str], mode: str, source: str, model: str = "",
+                       still: Optional[deployments.Still] = None) -> Dict:
     """Choose where and how a running strategy trades: the old spelling of promoting to
     live or switching it off.
 
@@ -122,7 +123,7 @@ def set_trade_settings(strategy: str, symbol: str, connection: Optional[str], mo
                 if d["mode"] == "live" and d.get("approval") != "off"
                 and (connection is None or d["venue"] == connection)]
         if live:
-            deployments.stop_live(strategy, symbol, venue=connection, tags=tags)
+            deployments.stop_live(strategy, symbol, venue=connection, tags=tags, still=still)
     else:
         conns = trader.Trader.__new__(trader.Trader).connections()
         if connection is None:   # keep the venue it already had, or the only one there is
@@ -133,7 +134,7 @@ def set_trade_settings(strategy: str, symbol: str, connection: Optional[str], mo
             raise ValueError("no exchange is connected. Connect one in the dashboard (Trading tab) first.")
         if connection not in conns:
             raise ValueError(f"choose a connection: {', '.join(conns)}")
-        deployments.go_live(strategy, symbol, connection, approval=mode, tags=tags)
+        deployments.go_live(strategy, symbol, connection, approval=mode, tags=tags, still=still)
     w = next((x for x in watched() if x["strategy"] == strategy and x["symbol"] == symbol), None)
     t = (w or {}).get("trade") or {}
     conn = trader.Trader.__new__(trader.Trader).connections().get(t.get("connection")) or {}
@@ -1659,7 +1660,11 @@ class _Handler(BaseHTTPRequestHandler):
     def _from_page(self) -> bool:
         """A browser always sends one of these headers with a POST, a script does not. It stops an
         agent doing it by habit; a program that forges a browser is beyond any local check."""
-        return bool(self.headers.get("Origin") or self.headers.get("Sec-Fetch-Site"))
+        return bool(self.headers.get("Origin") or self._fetch_site())
+
+    def _fetch_site(self) -> Optional[str]:
+        """Where the browser says a request comes from. No web page can set this header itself."""
+        return self.headers.get("Sec-Fetch-Site")
 
     def _not_the_page(self, why: Optional[str]) -> bool:
         """The one check for what only the user may do. ``why`` says what is refused and where the
@@ -1674,7 +1679,7 @@ class _Handler(BaseHTTPRequestHandler):
         """A real same-origin browser request. Not presence alone: a Sec-Fetch-Site, if sent, must
         say same-origin or none, and an Origin, if sent, must name this very page's host. One of the
         two must be present (a browser always sends one; a plain script does not)."""
-        site = self.headers.get("Sec-Fetch-Site")
+        site = self._fetch_site()
         if site is not None and site not in ("same-origin", "none"):
             return False
         origin = self.headers.get("Origin")
@@ -1754,7 +1759,15 @@ class _Handler(BaseHTTPRequestHandler):
         if not p:
             return None
         conns, deps, limits = world or self._chat_world()
-        return chat_actions.box_view(p, conns, deps, limits, self._chat_rules(p, deps), self._chat_ready(p))
+        return chat_actions.box_view(p, conns, deps, limits, self._chat_rules(p, deps), self._chat_ready(p),
+                                     cfg=self._chat_cfg(limits))
+
+    @staticmethod
+    def _chat_cfg(limits) -> Dict[str, Any]:
+        try:
+            return state.load_config()
+        except Exception:  # noqa: BLE001 - unreadable limits match nothing that was shown
+            return {"limits": limits}
 
     def _chat_rules(self, p, deps) -> Optional[Dict[str, Any]]:
         """The version that would run now. One that cannot be read is no version, which never matches
@@ -1783,8 +1796,10 @@ class _Handler(BaseHTTPRequestHandler):
         world = self._chat_world()
         conns, deps, limits = world
         try:
-            cur = chat_actions.resolve_target(kind, p.get("fields") or {}, conns, deps)
-        except chat_actions.Refused:
+            f = p.get("fields") or {}
+            cur = chat_actions.bound_to(kind, f, chat_actions.resolve_target(kind, f, conns, deps), deps,
+                                        self._chat_cfg(limits))
+        except Exception:  # noqa: BLE001 - what cannot be read matches nothing that was shown
             cur = None
         anyway = False
         if choice != "deny":
@@ -1799,13 +1814,14 @@ class _Handler(BaseHTTPRequestHandler):
                     if not body.get("anyway"):
                         return {"outcome": "needs_tick", "id": pid}
                     anyway = True
-        dec = chat.decide(pid, choice, cur, limits, current_version=(self._chat_rules(p, deps) or {}).get("id"))
+        dec = chat.decide(pid, choice, cur)
         if dec.get("outcome") != "run":
             return dec
         run = dec["proposal"]
         try:
             res = chat_actions.execute(run["kind"], run.get("fields") or {}, run.get("target") or {},
-                                       {"source": "dashboard"}, allow_loosen=(run["kind"] == "raise_limit"),
+                                       {"source": "dashboard"}, approved=run.get("snapshot"),
+                                       allow_loosen=(run["kind"] == "raise_limit"),
                                        anyway=anyway)
         except Exception as e:  # noqa: BLE001 - the engine's own check refused or failed
             text = chat.scrub_secrets(str(e))
@@ -2279,8 +2295,9 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._json(200, res)
             elif u.path in ("/api/chat/send", "/api/chat/clear", "/api/chat/perm", "/api/chat/decide"):
                 # These steer an agent that runs commands, or answer it, so they are gated harder than
-                # the other POSTs (``_chat_write_ok``). No command does any of them.
-                if not self._chat_write_ok():
+                # the other steps of the user (``_chat_write_ok``). No command does any of them.
+                if self._not_the_page("this is the user's own step: do it on the dashboard page") \
+                        or not self._chat_write_ok():
                     return
                 if u.path == "/api/chat/send":
                     try:

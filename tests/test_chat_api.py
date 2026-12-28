@@ -179,10 +179,8 @@ def _ask(kind, raw):
     deps = state.read_json("deployments.json", [])
     t = ca.resolve_target(kind, f, state.read_json("connections.json", {}), deps)
     cfg = state.load_config()
-    lim = ca.numeric_limits(cfg.get("limits"))
-    version = (ca.rules(kind, f, t, deps, cfg) or {}).get("id")
     mid = chat.send_user("please", page="Desk")["id"]
-    out = chat.request(kind, f, t, mid, {"target_id": t.get("id"), "limits": lim, "version": version})
+    out = chat.request(kind, f, t, mid, ca.bound_to(kind, f, t, deps, cfg))
     assert out["outcome"] == "asked", out
     return out["proposal"]["id"]
 
@@ -369,7 +367,7 @@ def test_cli_chat_do_asks_for_take_live_and_runs_a_paper_start_once(capsys, monk
     assert code == 0 and out["outcome"] == "waiting" and out["proposal"]["target"]["connection"] == "live"
     started = []
     monkeypatch.setattr(dash.deployments, "send_to_paper",
-                        lambda s, y, tags=None: started.append((s, y)) or {"strategy": s})
+                        lambda s, y, tags=None, still=None: started.append((s, y)) or {"strategy": s})
     code, out = _do(capsys, "start_paper", "--for", mid, "--strategy", "ma-x", "--symbol", "ethusdt")
     assert code == 0 and out["outcome"] == "ran" and started == [("ma-x", "ETHUSDT")]
     code, out = _do(capsys, "start_paper", "--for", mid, "--strategy", "ma-x", "--symbol", "ETHUSDT")

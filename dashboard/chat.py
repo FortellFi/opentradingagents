@@ -240,6 +240,18 @@ def _num(v: Any) -> bool:
     return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
 
 
+def use(rid: str) -> None:
+    """End a yes at the moment it is acted on: it was given for one run, and that run is now."""
+    with _locked():
+        h = home()
+        m = _read_meta(h)
+        r = _runs(m).get(rid)
+        if not isinstance(r, dict) or r.get("state") != "running" or r.get("used"):
+            raise Refused("this was already used, so nothing was done. Ask again")
+        r["used"] = True
+        _write_meta(h, m)
+
+
 def _sound(m: Dict[str, Any]) -> Dict[str, Any]:
     """Drop every part of a damaged record that a time or an id cannot be read from: a waiter, a
     progress line, an open box or a run. What is dropped is not listening, not open and not allowed."""
@@ -317,8 +329,8 @@ def _check_reply(text: str) -> str:
 
 
 #: What the user reads when the message they typed looks like a key.
-KEY_REFUSED = ("That looks like a key, secret or seed phrase, so it was not saved or sent. If it is a "
-               "real key, treat it as exposed: revoke it at the exchange and make a new one. Keys go "
+KEY_REFUSED = ("That looks like a key or the recovery words of a wallet, so it was not saved or sent. If it "
+               "is real, treat it as exposed: revoke the key at the exchange and make a new one. Keys go "
                "only in the dashboard's connect form, never in the chat.")
 
 #: The longest a session label or agent name may be when stored.
@@ -956,18 +968,20 @@ def request(kind: str, fields: Dict[str, Any], target: Dict[str, Any], for_id: O
             _write_meta(h, m)
             return {"outcome": "too_many"}
         rid = _new_id()
+        # the last two parts of what a yes is bound to: when it ends, and that it is used once
+        approved = {**(snapshot or {}), "until": now + PROPOSAL_TTL, "run": rid}
         entry = {"id": rid, "for": fid, "kind": kind, "key": key, "at": now, "target": _target_public(target)}
         if decision == "run" and a["agent_runs"]:
             entry.update(state="running", by="setting", runner=_runner(now))
             runs[rid] = entry
             _write_meta(h, m)
-            return {"outcome": "run", "run": rid}
+            return {"outcome": "run", "run": rid, "approved": approved}
         cur = _open_proposal(m, now)
         if cur is not None:
             _write_meta(h, m)
             return {"outcome": "busy", "proposal": _proposal_public(cur)}
         prop = {"id": rid, "kind": kind, "fields": dict(fields or {}), "target": dict(target), "for": fid,
-                "created": now, "state": "open", "snapshot": dict(snapshot or {})}
+                "created": now, "state": "open", "snapshot": approved}
         entry.update(state="asked", proposal=rid)
         runs[rid] = entry
         m["proposal"] = prop
@@ -1055,13 +1069,11 @@ def proposal_status(pid: Optional[str] = None, now: Optional[float] = None) -> D
             "error": r.get("error"), "says": says}
 
 
-def decide(pid: str, choice: str, current_target: Optional[Dict[str, Any]],
-           current_limits: Optional[Dict[str, Any]], now: Optional[float] = None,
-           current_version: Optional[str] = None) -> Dict[str, Any]:
+def decide(pid: str, choice: str, current: Optional[Dict[str, Any]], now: Optional[float] = None) -> Dict[str, Any]:
     """Record the user's answer to the box they saw. ``pid`` is the id of that box: a click on a box
     that is no longer the open one does nothing. Under the lock the permission is read again (a row
-    set to Never since cancels the box), the account, the strategy's version and the limits are
-    compared with what the box showed, and the action is recorded as running before it is returned. The caller runs exactly
+    set to Never since cancels the box), everything the yes is bound to (``chat_actions.BOUND``,
+    ``current`` is how it stands now, None when it cannot be read) is compared with what was shown, and the action is recorded as running before it is returned. The caller runs exactly
     the stored proposal returned here and calls :func:`record_outcome`. Two clicks run it once."""
     import copy
     if choice not in ("allow_once", "always", "deny"):
@@ -1094,7 +1106,7 @@ def decide(pid: str, choice: str, current_target: Optional[Dict[str, Any]],
 
         if choice == "deny":
             return _close("denied", f"You did not allow: {a['label']}{_where(p.get('target'))}.")
-        if choice == "always" and not a["can_always"]:
+        if choice == "always" and (not a["can_always"] or (p.get("target") or {}).get("stopped")):
             _write_meta(h, m)
             raise ValueError("this action cannot be set to Always allow")
         perms, grants = _perms_grants(m)
@@ -1102,14 +1114,9 @@ def decide(pid: str, choice: str, current_target: Optional[Dict[str, Any]],
             return _close("cancelled", f"Cancelled: {a['label']}. Your setting for it is now Never. "
                                        "Nothing was done.", "your setting for it is now Never")
         t = p.get("target") or {}
-        reason = None
-        if not chat_actions.same_target(current_target, t):
-            reason = "the account changed since your agent asked"
-        elif current_version != (p.get("snapshot") or {}).get("version"):
-            reason = "the strategy's rules changed since your agent asked"
-        elif chat_actions.numeric_limits(current_limits) != ((p.get("snapshot") or {}).get("limits") or {}):
-            reason = "the limits changed since your agent asked"
+        reason = chat_actions.changed(p.get("snapshot"), current)
         if reason:
+            reason += " since your agent asked"
             return _close("cancelled", f"Cancelled: {a['label']}, because {reason}. Nothing was done.", reason)
         if choice == "always":
             if a["grantable"]:

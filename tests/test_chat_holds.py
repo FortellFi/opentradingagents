@@ -147,7 +147,7 @@ def test_an_unreadable_trading_state_refuses(no_engine, monkeypatch):
 def test_switching_trading_off_is_never_blocked_by_a_hold_or_the_kill_switch(no_engine, monkeypatch):
     state.write_json("kill.json", {"on": True})
     monkeypatch.setattr(accounts, "entry_block", lambda c, *a, **k: "held")
-    ca.execute("trading_off", FIELDS, TARGET, {"source": "x"})
+    ca.execute("trading_off", FIELDS, TARGET, {"source": "x"}, approved={"run": "r"})
     assert no_engine == ["settings"]
 
 
@@ -158,5 +158,5 @@ def test_take_live_passes_the_checked_version_to_the_lock(monkeypatch):
     monkeypatch.setattr(paper, "check_ready",
                         lambda *a, **k: seen.update(venue=k.get("venue")) or {"track": {"fingerprint": "v7"}})
     monkeypatch.setattr(deployments, "go_live", lambda *a, **k: seen.update(checked=k.get("checked")) or {})
-    ca.execute("take_live", FIELDS, TARGET, {"source": "x"})
+    ca.execute("take_live", FIELDS, TARGET, {"source": "x"}, approved={"run": "r", "version": "v7"})
     assert seen == {"venue": "live", "checked": "v7"}
