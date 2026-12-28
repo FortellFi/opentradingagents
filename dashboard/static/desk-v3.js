@@ -646,6 +646,15 @@ function eqSingleSeries(baseline, floor, value, openPnl, closes, endAt, booked){
     if (isNum(booked) && Math.abs(value - booked) > 0.005) full.push({at: full[full.length - 1].at + 1, eq: value}); }
   return {pts: full, start: baseline, floor, value, end: isNum(endAt) ? end : null, dots: ds.map(d => ({at: d.p.at, eq: d.p.eq, ...d.c}))};
 }
+/* The line's value at time t. Several closes can carry the same time (the line climbs straight up
+   there), so the last of them wins: that is where the line goes on from, and where a dot sits. */
+function valueAt(pts, t){
+  let k = 0;
+  while (k + 1 < pts.length && pts[k + 1].at <= t) k++;
+  const a = pts[k], b = pts[k + 1];
+  if (!b || t <= a.at) return a.eq;
+  return a.eq + (b.eq - a.eq) * ((t - a.at) / (b.at - a.at));
+}
 function eqSingleChart(S, range, paper){
   // the ranges count back from the end of the line: now, or the day an ended account ended
   const H = EQH, cut = rangeCut(range, S.end), none = {plot: `<div class="eq-empty">No data yet. The curve fills in as trades settle.</div>`, legend: ""};
@@ -676,11 +685,7 @@ function eqSingleChart(S, range, paper){
     + `<path d="${line}" fill="none" stroke="var(--up)" stroke-width="1.8" vector-effect="non-scaling-stroke" clip-path="url(#${id}a)"/><path d="${line}" fill="none" stroke="var(--down)" stroke-width="1.8" vector-effect="non-scaling-stroke" clip-path="url(#${id}b)"/></svg>`;
   // the plotted line's own value at any time, so a dot always sits exactly on the line (not on its
   // own close level, which can differ once closes are merged or the curve is anchored)
-  const lineAt = t => {
-    if (t <= pts[0].at) return pts[0].eq;
-    for (let k = 1; k < pts.length; k++){ if (t <= pts[k].at){ const a = pts[k - 1], b = pts[k], f = (t - a.at) / ((b.at - a.at) || 1); return a.eq + (b.eq - a.eq) * f; } }
-    return pts[pts.length - 1].eq;
-  };
+  const lineAt = t => valueAt(pts, t);
   // trade dots, merged when several share almost the same x; the group sits at its latest member
   const dots = (S.dots || []).filter(d => d.at >= t0 - 1 && isNum(d.eq));
   const amts = dots.map(d => Math.abs(d.pnl)), maxA = amts.length ? Math.max(...amts, 1e-9) : 1;

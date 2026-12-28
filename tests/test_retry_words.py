@@ -75,3 +75,13 @@ def test_will_retry_only_when_it_will_and_the_now_panel_speaks_plainly():
 def test_the_approval_card_asks_for_the_words_without_the_retry():
     src = (STATIC / "trading.js").read_text()
     assert "whySpan([a.asked_because], a.asked_because, true)" in src
+
+
+def test_a_trade_dot_sits_where_the_line_goes_on_from():
+    src = (STATIC / "desk-v3.js").read_text()
+    fn = re.search(r"function valueAt\(pts, t\)\{.*?\n\}", src, re.S).group(0)
+    js = fn + """
+    const pts = [{at: 9, eq: 100}, {at: 10, eq: 98}, {at: 10, eq: 101}, {at: 20, eq: 103}];
+    console.log(JSON.stringify([valueAt(pts, 10), valueAt(pts, 15), valueAt(pts, 9), valueAt(pts, 20), valueAt(pts, 25)]))"""
+    out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+    assert out == [101, 102, 100, 103, 103]
