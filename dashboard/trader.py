@@ -51,10 +51,17 @@ def _stop_entries_lock():
     """Hold while the switch is read and written, so a flip and a self-resume cannot cross, across
     processes as well as threads (the CLI and the dashboard are separate)."""
     with _STOP_ENTRIES_MUTEX:
-        with open(state.home() / (STOP_ENTRIES + ".lock"), "a") as f:
-            if fcntl:
+        try:
+            f = open(state.home() / (STOP_ENTRIES + ".lock"), "a")
+        except OSError:   # a full disk may not take even an empty file: the lock in this process stands
+            f = None
+        try:
+            if fcntl and f:
                 fcntl.flock(f, fcntl.LOCK_EX)
-            yield   # closing the file lets the lock go
+            yield
+        finally:
+            if f:
+                f.close()   # closing the file lets the lock go
 #: A connection with nothing of ours open is still read (for positions opened elsewhere on the
 #: account), but no more often than this: every read counts against a metered key.
 IDLE_CHECK_EVERY = 300.0

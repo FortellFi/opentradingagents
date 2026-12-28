@@ -611,3 +611,18 @@ def test_a_stop_of_new_trades_that_ends_while_the_disk_is_full_stops_nothing(thr
     with full_disk():
         assert three.stop_entries_state()["on"] is False and three.summary()["not_saved"] is not None
         assert len(three.kill(True)["closed"]) == 3
+
+
+def test_new_trades_can_be_stopped_when_not_even_the_empty_lock_file_fits(t, monkeypatch):  # noqa: F811
+    real = open
+
+    def no_new_file(p, *a, **k):
+        if str(p).endswith(".lock"):
+            raise OSError(28, "No space left on device")
+        return real(p, *a, **k)
+    monkeypatch.setattr(trader, "open", no_new_file, raising=False)
+    with full_disk():
+        t.set_stop_entries(True)
+        assert t.stop_entries_state()["on"] and t.summary()["not_saved"]
+    t.reconcile()
+    assert json.loads((state.home() / trader.STOP_ENTRIES).read_text())["on"] is True
