@@ -286,6 +286,8 @@ export function claudeLine(e){
     return caIcon("accent") + `Locked a ${caKw("test plan", "accent")}, ${e.planned === 1 ? "1 try" : `${esc(String(e.planned))} tries`} planned` + strat;
   if (e.event === "test_plan_setting")
     return caIcon("accent") + `Set the ${caKw("test plan", "accent")} to ${esc(String(e.new))}`;
+  if (e.event === "news_sources_set")
+    return caIcon("accent") + `Set the ${caKw("news check", "accent")} to need ${(e.new || {}).min_sources === 2 ? "two sources" : "one source"}`;
   if (e.event === "test_not_saved") return caIcon("mut") + `Ran a test ${caKw("without saving", "mut")}` + strat;
   if (e.event === "deployment"){
     const k = e.event_kind || e.kind;
