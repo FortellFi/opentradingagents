@@ -1,10 +1,16 @@
 import math
+import os
+import tempfile
 import textwrap
 import threading
 
 import pytest
 
-from dashboard import state
+# Before the app is imported: whatever a test undoes, it falls back to this empty folder and never to
+# the real ~/.opentradingagents of the person who runs the tests.
+os.environ["OPENTRADINGAGENTS_HOME"] = tempfile.mkdtemp(prefix="opentradingagents-tests-")
+
+from dashboard import state  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -63,6 +69,24 @@ def strat_home(tmp_path, monkeypatch):
     # trading is blocked until a total loss limit is chosen; tests choose one
     (home / "config.yaml").write_text("limits:\n  max_total_loss_usd: 1000.0\n")
     return home
+
+
+@pytest.fixture(autouse=True)
+def never_a_real_home(strat_home):
+    """No test reads or writes an app home outside the computer's temporary folders. A guard of its own,
+    outside the test's monkeypatch, so ``monkeypatch.undo()`` or ``delenv`` in a test cannot lift it."""
+    real_home = state.home
+    allowed = [os.path.realpath(p) + os.sep for p in (tempfile.gettempdir(), str(strat_home.parent.parent))]
+    mp = pytest.MonkeyPatch()
+
+    def guarded():
+        p = os.path.realpath(os.environ.get("OPENTRADINGAGENTS_HOME") or str(state.Path.home() / ".opentradingagents"))
+        if not any((p + os.sep).startswith(a) for a in allowed):
+            raise AssertionError(f"a test reached an app home outside a temporary folder: {p}")
+        return real_home()
+    mp.setattr(state, "home", guarded)
+    yield
+    mp.undo()
 
 
 def make_candles(n=400, start=100.0, tf_ms=3_600_000, wave=True):
