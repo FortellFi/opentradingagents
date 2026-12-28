@@ -615,6 +615,8 @@ when it was connected, or the balance read fails), new entries there are refused
 reason; nothing is closed on an unreadable balance. The user presses Re-measure to go on. A
 withdrawal large enough to reach the floor closes positions: tell the user to press Re-measure
 right after moving money.
+An account the user started with its own floor stops at the tighter of the two; stopped at its
+own, only Re-measure (or a new account) lets it trade again, not a higher shared floor.
 
 Some exchanges have a floor of their own — a prop-firm drawdown rail, a margin line — and
 the adapter reports what is left of it. An entry risking more than that remaining room is
