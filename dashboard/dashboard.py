@@ -31,7 +31,7 @@ from typing import Dict, List, Optional, Tuple
 from . import inputs as inputs_mod
 from . import (accounts, alerts, backtest, costs, data, deployments, desk_stats, effective_bets as effbets, exits,
                floor_odds, leadtime, lessons, library, live_accounts, live_check, losing_streak, newsgate, odds,
-               paper, review, risk, signals, sources,
+               paper, review, risk, signals, size_rule, sources,
                spec, state, strategy_page, switchoff, testplan, trader, variants, versions, whatif)
 from .providers import hyperliquid, sec_edgar, treasury
 from . import kept, secrets
@@ -771,6 +771,7 @@ class Live:
         # Floor-hit odds are computed off the page, in a background thread, and read from here.
         # ``None`` means "not computed yet"; the page shows nothing rather than waiting.
         self._floor_odds: Optional[Dict] = None
+        self._floors_read: Dict = {}   # the last ``Trader.floors()`` of the slow loop
         # Paper progress for the next step, worked out on its own thread (``_paper_progress``).
         self._paper_prog_lock = threading.Lock()
         self._paper_prog: Dict = {"rows": None, "at": 0.0, "busy": False}
@@ -1174,7 +1175,7 @@ class Live:
                     # read once, used by both when it is long enough: what the page adds makes no
                     # venue call of its own
                     pool = floor_odds.collect_r_multiples(self.cfg, self.trader)
-                    room = self.trader.floors()
+                    room = self._floors_read = self.trader.floors()   # /api/size-rule reads it too
                     self._floor_odds = {"at": int(time.time()),
                                         **floor_odds.reports(self.cfg, self.trader, pool=pool, floors=room),
                                         "odds": odds.reports(self.cfg, room, odds.collect(self.cfg, self.trader, pool),
@@ -1828,6 +1829,11 @@ class _Handler(BaseHTTPRequestHandler):
                              "rules_chosen_by_you": not state.rules_are_default()})
         elif u.path == "/api/test-plan":
             self._json(200, testplan.setting())
+        elif u.path == "/api/size-rule":
+            # what happens to the size while losing, and where each account stands (from the slow
+            # floor read, so a poll of this asks no venue)
+            self._json(200, {"size_while_losing": size_rule.status(),
+                             "now": size_rule.now_for(self.live._floors_read)})
         elif u.path == "/api/lessons":
             # Cheap and read-only: no run log is touched on a poll. The page escapes everything,
             # and the notice travels with the list so a reader is reminded these are notes, not rules.
@@ -2167,6 +2173,15 @@ class _Handler(BaseHTTPRequestHandler):
                 if act == "remove":
                     return self._json(200, lessons.remove(body.get("id"), added_by=me))
                 raise ValueError("unknown lessons action")
+            elif u.path == "/api/size-rule":
+                # Risking less while losing may be asked by anyone with the token; anything that risks more
+                # at any loss level is the user's own step, and bigger needs confirm_bigger on top.
+                rule = size_rule.validate({"mode": body.get("mode"), "steps": body.get("steps")})
+                if self._not_the_page(size_rule.needs_page(rule)):
+                    return
+                return self._json(200, {"ok": True, "size_while_losing": size_rule.set_rule(
+                    rule, source=who["source"], page=self._from_page(),
+                    confirm_bigger=body.get("confirm_bigger") is True)})
             elif u.path == "/api/stop-entries":
                 # Stop or allow NEW entries account-wide. Never closes a position: open trades keep
                 # their stop, target and exits. "for" (seconds, optional) sets a self-resume time.

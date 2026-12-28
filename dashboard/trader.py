@@ -16,6 +16,7 @@ import os
 import threading
 import time
 from contextlib import contextmanager
+from functools import partial
 from typing import Callable, Dict, List, Optional, Tuple
 
 try:
@@ -23,7 +24,7 @@ try:
 except ImportError:  # pragma: no cover - not on this platform
     fcntl = None  # type: ignore
 
-from . import accounts, adapters, entry_retry, exits, kept, liquidation, markets, pauses, risk, secrets, signals, state, switchoff
+from . import accounts, adapters, entry_retry, exits, kept, liquidation, markets, pauses, risk, secrets, signals, size_rule, size_steps, state, switchoff
 
 CONNECTIONS, POSITIONS, APPROVALS, JOURNAL = "connections.json", "positions.json", "approvals.json", "trades.jsonl"
 CHECKS = "checks.json"   # per connection: when its positions were last read at the venue, and how it went
@@ -1083,11 +1084,16 @@ class Trader:
                 # decide, and ``decide`` places it under the same limit
                 "invalid": self._setup_invalid(sig, price),
                 # the liquidation check at the price now: approving would refuse when it does
-                "liquidation": order.get("liquidation")}
+                "liquidation": order.get("liquidation"), **size_steps.kept(order)}
+
+    #: The user's settings that change the risk of one new entry, in the order they apply
+    #: (size_steps.py). Each is given the risk the one before it left.
+    SIZE_STEPS = ("_size_while_losing",)
 
     def _size(self, sig: Dict, settings: Dict, strategy_risk: Dict, ad=None) -> Dict:
         # ``ad`` lets a caller (a practice run) size through a read-only wrapper over the real
         # adapter; the default is the real one, so a live entry is sized exactly as before.
+        given = ad
         ad = ad if ad is not None else self.adapter(settings["connection"])
         conn = self.connections()[settings["connection"]]
         price = ad.price(sig["symbol"])
@@ -1099,7 +1105,6 @@ class Trader:
         stop = sig["stop"]
         risk_usd = min(bal * float(strategy_risk.get("risk_per_trade_pct", 1.0)) / 100, lim["max_risk_per_trade_usd"])
         dist = abs(price - stop) if stop is not None else 0.0
-        qty = risk_usd / dist if dist > 0 else 0.0
         # never ask for more margin than is free (other positions use some); how much of it a
         # position may use is the venue's rule (fees, reserves), so the adapter says
         slip = float(self.cfg["execution"].get("max_slippage_pct", 0.2))
@@ -1109,12 +1114,21 @@ class Trader:
                 raise adapters.AdapterError(f"the exchange's {what} for {sig['symbol']} is {x!r}, not a number, "
                                             f"so nothing is placed")
         notional_cap = min(cap, lim["max_notional_usd"])   # the venue's free-margin cap or your own ceiling
-        qty = min(qty, notional_cap / price)
-        if strategy_risk.get("max_leverage") is not None:
-            # the strategy's own cap, as in the backtest: never more than max_leverage x equity
-            qty = min(qty, max(bal, 0.0) * float(strategy_risk["max_leverage"]) / price)
-        wanted = qty
+        qty = wanted = usual = self._capped_qty(risk_usd, dist, price, notional_cap, bal, strategy_risk)
+        # the user's own size settings start from what this order really risks: a cap on the position's
+        # value can hold it under ``risk_usd``, and half of a risk it never had would change nothing
+        most_usd = dist * self._capped_qty(math.inf, dist, price, notional_cap, bal, strategy_risk)
+        try:
+            steps, left_usd = size_steps.run([partial(getattr(self, n), sig=sig, settings=settings, ad=given,
+                                                      most_usd=most_usd) for n in self.SIZE_STEPS],
+                                             min(risk_usd, usual * dist), lim["max_risk_per_trade_usd"])
+        except ValueError as e:
+            raise adapters.AdapterError(str(e))
+        if steps:
+            qty = wanted = self._capped_qty(left_usd, dist, price, notional_cap, bal, strategy_risk)
         qty = ad.round_qty(sig["symbol"], qty)
+        if steps and qty <= 0 and wanted < usual and ad.round_qty(sig["symbol"], usual) > 0:
+            steps[-1]["below_minimum"] = size_steps.below_minimum(steps)
         mkt = markets.resolve(sig["symbol"], ad, conn.get("exchange") or conn.get("kind"))
         liq = self._liquidation_check(ad, sig["symbol"], signals.side(sig), price, stop, conn, mkt, slip)
         return {"account": accounts.key_for(settings["connection"]), "symbol": sig["symbol"], "side": signals.side(sig), "qty": qty, "price": price, "stop": stop,
@@ -1128,7 +1142,45 @@ class Trader:
                 "leverage": conn["leverage"], "margin_mode": conn["margin_mode"],
                 # where the exchange would liquidate this entry, against its stop; risk.check
                 # refuses it when the liquidation comes first (dashboard/liquidation.py)
-                "liquidation": liq}
+                "liquidation": liq,
+                # what the user's own size settings changed; absent when they changed nothing
+                **({size_steps.KEY: steps} if steps else {})}
+
+    @staticmethod
+    def _capped_qty(risk_usd: float, dist: float, price: float, notional_cap: float, bal: float,
+                    strategy_risk: Dict) -> float:
+        """The size for ``risk_usd`` under every cap on the position's value, before rounding."""
+        qty = risk_usd / dist if dist > 0 else 0.0
+        qty = min(qty, notional_cap / price)
+        if strategy_risk.get("max_leverage") is not None:
+            # the strategy's own cap, as in the backtest: never more than max_leverage x equity
+            qty = min(qty, max(bal, 0.0) * float(strategy_risk["max_leverage"]) / price)
+        return qty
+
+    def _room_now(self, connection: str, ad, most_usd: float) -> Tuple[Dict, Dict, Dict]:
+        """For a size step: the limits in force on ``connection``, what its account has lost (read
+        from the venue now, as the entry check does, through ``ad`` when a practice run gives one),
+        and the hard ceilings a size above the usual one may never pass, ``{words: usd}``.
+        ``most_usd`` is what the caps on the position's value leave."""
+        lim = risk.with_account_floor(self.cfg["limits"], accounts.floor_for(connection))
+        held = list(self.positions().values())
+        mine = risk.exposure([p for p in held if p.get("connection") == connection])
+        ctx = {**self.account_state(connection, ad=ad), "account_open_risk_usd": mine["open_risk_usd"],
+               "account_open_risk_unmeasured": mine["open_risk_unmeasured"]}
+        caps = {"your max risk per trade": lim.get("max_risk_per_trade_usd"), "your position size limits": most_usd}
+        try:
+            over = risk.validate_limit("stop_overshoot_pct", lim.get("stop_overshoot_pct", risk.STOP_OVERSHOOT_PCT))
+            allowed = risk.loss_room(ctx, lim, over)["new_risk_allowed_usd"]
+            # a cent under: it is rounded to cents, and the entry check compares the exact amount
+            caps["the room left before your loss limit"] = max(0.0, allowed - 0.01) if _finite(allowed) else None
+        except ValueError:   # the entry check refuses and says why; nothing goes above the usual size
+            caps["the room left before your loss limit"] = 0.0
+        if lim.get("max_open_risk_usd") is not None:
+            total = risk.exposure(held)
+            caps["your max open risk"] = 0.0 if total["open_risk_unmeasured"] or not _finite(lim["max_open_risk_usd"]) \
+                else max(0.0, lim["max_open_risk_usd"] - total["open_risk_usd"])
+        # a ceiling that is not known holds the size at the usual one
+        return lim, ctx, {k: float(v) if _finite(v) else 0.0 for k, v in caps.items()}
 
     def _liquidation_check(self, ad, symbol: str, side: Optional[str], price, stop, conn: Dict,
                            mkt, slip: float) -> Dict:
@@ -1158,6 +1210,15 @@ class Trader:
                      symbol=sig["symbol"], reasons=problems)
         self.publish("trade", e)
         return e
+
+    def _size_while_losing(self, risk_usd: float, sig: Dict, settings: Dict, ad, most_usd: float) -> Optional[Dict]:
+        """The size-while-losing step for one new entry (size_rule.py). None, with nothing read,
+        while it is off, and None below its first mark."""
+        rule = size_rule.load()["rule"]
+        if rule["mode"] == size_rule.OFF:
+            return None
+        lim, ctx, caps = self._room_now(settings["connection"], ad, most_usd)
+        return size_rule.apply(rule, risk_usd, size_rule.measure(lim, ctx), caps)
 
     def _ask(self, sig, settings, order, strategy_risk=None, because: Optional[str] = None) -> Dict:
         # one waiting request per strategy, market and connection: a newer signal replaces the
@@ -1562,6 +1623,7 @@ class Trader:
                # the version of the strategy it opened under: its exits stay that version's until
                # it closes, whatever the strategy is switched to meanwhile (versions.py)
                **({"fingerprint": sig["fingerprint"]} if sig.get("fingerprint") else {})}
+        pos.update(size_steps.kept(order))   # why its size differs from the usual one, when it does
         liq = order.get("liquidation")
         if isinstance(liq, dict):   # what the entry check found: shown in the position's details
             pos["liquidation_check"] = {k: liq.get(k) for k in LIQ_KEPT}
@@ -1603,7 +1665,7 @@ class Trader:
                "expected_price": order["price"], "timeframe": sig.get("timeframe"),
                "initial_stop": order["stop"], "trailed": False,
                **({"fingerprint": sig["fingerprint"]} if sig.get("fingerprint") else {}),
-               "provisional": {"since": now, "reason": str(err)}}
+               "provisional": {"since": now, "reason": str(err)}, **size_steps.kept(order)}
         pos = self._book_position(key, pos, order.get("account"))
         ev = _journal("open_unknown", **{k: v for k, v in pos.items() if k != "provisional"},
                       error=str(err),
@@ -1682,7 +1744,7 @@ class Trader:
                "target": order["target"], "order_id": got.get("order_id") or f"unprotected:{sig['id']}",
                "stop_order_id": None, "target_order_id": None, "signal": sig["id"], "opened_at": now,
                "expected_price": order["price"], "timeframe": sig.get("timeframe"),
-               "initial_stop": order["stop"], "trailed": False, "unprotected": True,
+               "initial_stop": order["stop"], "trailed": False, "unprotected": True, **size_steps.kept(order),
                **({"fingerprint": sig["fingerprint"]} if sig.get("fingerprint") else {})}
         pos = self._book_position(key, pos, order.get("account"))
         ev = _journal("open_unprotected", **pos, error=str(err),

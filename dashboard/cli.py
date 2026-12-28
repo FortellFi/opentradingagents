@@ -11,7 +11,7 @@ from typing import List, Optional
 from . import (__version__, accounts, alerts, backtest, case_against, codecheck, costs as costs_mod, dashboard, data, deflated, deployments, exits,
                fewtrades, fingerprint, floor_odds, inputs as inputs_mod, kept, leadtime, lessons, library, liquidation,
                live_accounts, live_check, losing_streak, markets, nearby, newsgate, odds, paper, pauses, pooled,
-               random_entry, review, risk, share, sources, spec, state,
+               random_entry, review, risk, share, size_rule, sources, spec, state,
                switchoff, testplan, trader, universes, variants, versions, whatif)
 from .providers import sec_edgar, treasury
 
@@ -1367,7 +1367,39 @@ def cmd_limits(args) -> None:
     conns = list(state.read_json(trader.CONNECTIONS, {}))
     _print({"limits": cfg["limits"], "chosen_by_you": not state.limits_are_default(),
             "config": str(state.config_path()),
+            "size_while_losing": size_rule.status(),
             "pauses": pauses.snapshot(conns, rows, torn, cfg["limits"], time.time())})
+
+
+def _size_steps(raw: Optional[List[str]]) -> Optional[list]:
+    steps = []
+    for x in raw or []:
+        f, _, z = str(x).partition(":")
+        try:
+            steps.append({"from_pct": float(f), "size_pct": float(z)})
+        except ValueError:
+            raise ValueError(f"a step is FROM:SIZE in percent, e.g. --step 50:50 (got {x!r})") from None
+    return steps or None
+
+
+def cmd_size_rule(args) -> None:
+    """Show or change what happens to the risk per trade while the account loses. Risking less may
+    be set here; anything that risks more is the user's own step on the dashboard page."""
+    cur = size_rule.load()
+    out = {}
+    if args.mode or args.step:
+        mode, steps = args.mode or cur["rule"]["mode"], _size_steps(args.step)
+        if steps and mode == size_rule.OFF:
+            raise ValueError("a step needs a mode: add --mode smaller")
+        steps = steps or (cur["rule"]["steps"] if mode == cur["rule"]["mode"] else None)
+        st = size_rule.set_rule({"mode": mode, "steps": steps}, source=state.agent_source(), tags=state.agent_tags())
+        out = {"saved": True}
+    else:
+        st = size_rule.status(cur)
+    out = {**out, "size_while_losing": st, "says": st["says"]}
+    if args.now:   # reads each account, as `trading` does
+        out["now"] = size_rule.now_for(trader.Trader(state.load_config()).floors())
+    _print(out)
 
 
 def cmd_market(args) -> None:
@@ -2002,6 +2034,14 @@ def build_parser() -> argparse.ArgumentParser:
     sp = add("limits", cmd_limits, "show the hard limits, or set them to what the user chose")
     sp.add_argument("--set", action="append", metavar="KEY=VALUE",
                     help="e.g. --set max_risk_per_trade_usd=1 --set max_daily_loss_usd=2")
+    sp = add("size-rule", cmd_size_rule,
+             "show or set the trade size while losing: same (off), or smaller once part of the loss limit is used")
+    sp.add_argument("--mode", choices=size_rule.MODES,
+                    help="smaller risks less while losing; same (off) and bigger are chosen on the dashboard page")
+    sp.add_argument("--step", action="append", metavar="FROM:SIZE",
+                    help=f"from this %% of the loss limit used, this %% of the usual risk; up to {size_rule.MAX_STEPS}, "
+                         f"e.g. --step 50:50 --step 75:25")
+    sp.add_argument("--now", action="store_true", help="also read each account and say what a new trade would risk")
     sp = add("switch-off", cmd_switch_off,
              "show or set the rule that switches a live strategy to off when it crosses it")
     sp.add_argument("name", nargs="?")
