@@ -166,6 +166,13 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   when it trades, and the account curve moves with the live value. Only real changes move: opening a
   page, switching tabs or redrawing does not. Switch it off under Your profile; the system setting
   for reduced motion is respected.
+- A full disk no longer stops the way out of a trade. When positions, the kill switch, a stop of new
+  trades, the reached loss floor or the trade log cannot be saved, they are kept in memory: the kill
+  switch, exits, stops hit at the venue, trailing stops, time limits and the loss floor go on. Before,
+  the kill switch closed nothing and an exit was sent but never booked. No new trade opens until
+  everything is saved, and an entry goes out only when its position can be saved. The page says it on
+  top ("Nothing can be saved"), an alert is sent, and a command that could not save ends with an error.
+  It is all written when there is room again. What is only in memory is lost if the app stops first.
 - `wait --for KIND [KIND ...]`: your agent waits quietly (local files only, no venue call) until a
   signal, trade, approval, problem or stop happens and gets one answer with a `cursor`; `--since CURSOR`
   continues with no event missed or repeated. Read-only: it never approves, closes or changes anything.

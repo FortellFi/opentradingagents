@@ -148,7 +148,8 @@ export function paintBar(){
   // The calm amber strip for "new trades are stopped" shows on the Desk and Positions pages only (it
   // is not an emergency, so it is not forced onto every page the way the red kill banner is).
   const onDeskOrPos = S.view === "desk" || S.view === "overview" || S.view === "positions";
-  setHTML($("#bar"), stopBannerHTML() + (se.on && onDeskOrPos ? stopEntriesStripHTML() : "") + pendingApprovals().map(approvalHTML).join(""));
+  const unsaved = tr.not_saved ? `<div class="banner bad" role="alert"><div class="grow"><b>Nothing can be saved.</b> ${esc(tr.not_saved.says)}</div></div>` : "";
+  setHTML($("#bar"), unsaved + stopBannerHTML() + (se.on && onDeskOrPos ? stopEntriesStripHTML() : "") + pendingApprovals().map(approvalHTML).join(""));
   // passing notices are toasts at the bottom right; the kill banner and approvals stay on top,
   // because they ask for something and must not slide away
   const tz = $("#toasts");

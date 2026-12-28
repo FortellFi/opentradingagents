@@ -23,7 +23,7 @@ try:
 except ImportError:  # pragma: no cover - not on this platform
     fcntl = None  # type: ignore
 
-from . import accounts, adapters, entry_retry, exits, liquidation, markets, pauses, risk, secrets, signals, state, switchoff
+from . import accounts, adapters, entry_retry, exits, kept, liquidation, markets, pauses, risk, secrets, signals, state, switchoff
 
 CONNECTIONS, POSITIONS, APPROVALS, JOURNAL = "connections.json", "positions.json", "approvals.json", "trades.jsonl"
 CHECKS = "checks.json"   # per connection: when its positions were last read at the venue, and how it went
@@ -205,9 +205,8 @@ def _other_version(pos: Dict, sig: Dict) -> bool:
 
 
 def _journal(event: str, **fields) -> Dict:
-    """Append one entry. One write call on a file opened for appending, so entries from two
-    processes never interleave; and if the last entry was cut off (a crash mid-write), a new
-    line is started first, so the next entry is never glued onto the torn one."""
+    """Append one entry (``kept.append``). On a full disk it is kept in memory and written later: no
+    line of this log may stop a close."""
     if fields.get("connection") and "account" not in fields:
         # which account on the connection this is about (accounts.py); none for a connection
         # whose account is not known yet, and then the row is attributed when it is read
@@ -217,18 +216,7 @@ def _journal(event: str, **fields) -> Dict:
     elif "account" in fields and fields["account"] is None:
         fields.pop("account")
     entry = {"at": int(time.time()), "event": event, **fields}
-    data = (json.dumps(entry, sort_keys=True, default=str) + "\n").encode()
-    fd = os.open(str(state.home() / JOURNAL), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
-    try:
-        end = os.lseek(fd, 0, os.SEEK_END)
-        if end:
-            with open(state.home() / JOURNAL, "rb") as f:
-                f.seek(end - 1)
-                if f.read(1) != b"\n":
-                    data = b"\n" + data
-        os.write(fd, data)
-    finally:
-        os.close(fd)
+    kept.line(state.home() / JOURNAL, entry)
     return entry
 
 
@@ -238,8 +226,9 @@ def _journal_rows() -> Tuple[List[Dict], List[Optional[int]]]:
     written (None when it is after the last one, so it may be from now). Unreadable lines are
     skipped, never fatal."""
     p = state.home() / JOURNAL
+    unsaved = kept.lines(p)   # only in memory yet: they count like the rest
     if not p.exists():
-        return [], []
+        return unsaved, []
     rows: List[Dict] = []
     torn: List[Optional[int]] = []
     waiting = 0   # unreadable lines not yet followed by a readable entry
@@ -256,6 +245,8 @@ def _journal_rows() -> Tuple[List[Dict], List[Optional[int]]]:
             waiting = 0
         else:
             waiting += 1
+    if unsaved:
+        return rows + unsaved, torn + [int(unsaved[0]["at"])] * waiting
     return rows, torn + [None] * waiting
 
 
@@ -516,8 +507,9 @@ class Trader:
     def positions(self) -> Dict[str, Dict]:
         return state.read_json(POSITIONS, {})
 
-    def _save_positions(self, p: Dict) -> None:
-        state.write_json(POSITIONS, p)
+    def _save_positions(self, p: Dict, hold: bool = False) -> None:
+        """On a full disk the records are kept in memory and everything goes on (kept.py)."""
+        state.write_json_or_keep(POSITIONS, p, hold)
 
     def approvals(self, pending_only: bool = True) -> List[Dict]:
         now = time.time()
@@ -528,7 +520,7 @@ class Trader:
                 a["status"] = "expired"
                 changed = True
         if changed:
-            state.write_json(APPROVALS, all_)
+            state.write_json_or_keep(APPROVALS, all_)
         rows = sorted(all_.values(), key=lambda a: -a["created_at"])
         return [a for a in rows if a["status"] == "pending"] if pending_only else rows[:50]
 
@@ -593,7 +585,7 @@ class Trader:
             raw = self._stop_entries_raw()
             if not (raw.get("on") and raw.get("until") == until):
                 return
-            state.write_json(STOP_ENTRIES_RESUMED, {"until": until, "at": int(time.time())})
+            state.write_json_or_keep(STOP_ENTRIES_RESUMED, {"until": until, "at": int(time.time())})
             ev = _journal("stop_entries", on=False, source="schedule", until=until,
                           reason="the time you set passed, so new trades can open again")
         self.publish("trade", ev)
@@ -641,10 +633,10 @@ class Trader:
             rec = {"on": bool(on), "at": now}
             if new_until is not None:
                 rec["until"] = new_until
-            state.write_json(STOP_ENTRIES, rec)
+            (state.write_json_or_keep if on else state.write_json)(STOP_ENTRIES, rec)
             if on:
                 # a fresh stop starts a fresh self-resume; forget the last announced end
-                state.write_json(STOP_ENTRIES_RESUMED, {})
+                state.write_json_or_keep(STOP_ENTRIES_RESUMED, {})
             ev = None
             if changed:
                 fields = {"on": bool(on), "source": source}
@@ -725,7 +717,7 @@ class Trader:
             elif row["last"] == equity and now - row["last_at"] < DAY_EQUITY_SAVE_SECONDS:
                 return
             rows[connection] = {**row, "last": float(equity), "last_at": now}
-            state.write_json(DAY_EQUITY, rows)
+            state.write_json_or_keep(DAY_EQUITY, rows)
 
     def _reset_day(self, connection: str, equity) -> None:
         """Start the day again from ``equity`` (None: forget it). Only when the user connects,
@@ -1438,7 +1430,7 @@ class Trader:
                 return a
             a["status"] = "approved" if approve else "skipped"
             a["decided_at"] = int(time.time())
-            state.write_json(APPROVALS, all_)
+            (state.write_json if approve else state.write_json_or_keep)(APPROVALS, all_)
             if not approve:
                 e = _journal("skipped", signal=a["id"], reason="you skipped it")
                 self.publish("trade", e)
@@ -1469,6 +1461,9 @@ class Trader:
         machine_s = 0.0 if decided_mono is not None else None
         venue_s = None
         prev_mono = decided_mono
+        if not kept.flush() or not kept.room(state.home() / POSITIONS):
+            return self._reject(sig, settings, ["the disk takes no writes, so this trade could not be recorded and "
+                                                "was not sent"])
         if settings.get("tried_before") or settings.get("entry_record"):
             stop = self._before_send(sig, settings, ad)
             if stop is not None:
@@ -1859,8 +1854,13 @@ class Trader:
                                                    error=f"could not cancel leftover orders: {e}", action="cleanup"))
                 return ev
             unconfirmed = bool(p[key].get("provisional"))
+            booked = self._close_booked(pos)
             p.pop(key)
-            self._save_positions(p)
+            # with no room for its "closed" row it leaves the file after that row: a stop of the app in
+            # between would forget the trade and its loss
+            self._save_positions(p, hold=not kept.room(state.home() / "closed-row"))
+            if booked:   # the log had room for its row, the positions had not, and the app stopped
+                return None
             self._live.pop(key, None)
             seen = (self._missing_for(key, pos) or {}).get("fills")   # read while confirming the miss
             self._missing.pop(key, None)
@@ -1910,6 +1910,7 @@ class Trader:
                           pnl_fees=pnl_fees if pnl is not None else None,
                           # the timeframe the loss pause counts its candles in, so the status screen reads it back
                           timeframe=pos.get("timeframe"),
+                          opened_at=pos.get("opened_at"), open_order_id=pos.get("order_id"),   # ``_close_booked``
                           reason=why, estimated=estimated, order_id=(res or {}).get("order_id"),
                           account=accounts.account_of(pos), **why_fields,
                           **({"timing": timing} if timing else {}))
@@ -1917,6 +1918,15 @@ class Trader:
             # A close is what can cross a switch-off rule, so check it right here.
             self.check_switch_off(pos["strategy"], pos["symbol"], pos["connection"])
             return ev
+
+    @staticmethod
+    def _close_booked(pos: Dict) -> bool:
+        """Whether the journal already has the "closed" row of this very position: the same opening order
+        and time on the same connection. A position without both is never taken for a booked one."""
+        return bool(pos.get("opened_at") and pos.get("order_id")) and any(
+            e["event"] == "closed" and e.get("connection") == pos.get("connection") and e.get("symbol") == pos.get("symbol")
+            and e.get("opened_at") == pos["opened_at"] and e.get("open_order_id") == pos["order_id"]
+            for e in journal(5000))
 
     def check_switch_off(self, strategy: Optional[str] = None, symbol: Optional[str] = None,
                          connection: Optional[str] = None, raise_errors: bool = False) -> List[Dict]:
@@ -2060,6 +2070,8 @@ class Trader:
         open is still read when its venue can list positions opened elsewhere on the account,
         at most every ``IDLE_CHECK_EVERY`` seconds. How each read went is kept in ``checks``."""
         out = []
+        with self.lock:
+            kept.flush()   # what a full disk refused, once there is room (kept.py)
         try:
             self.apply_account_changes()   # an account change not yet acted on (a crash, another process)
         except Exception:  # noqa: BLE001 - never stop the position checks over it; entries stay
@@ -2309,7 +2321,7 @@ class Trader:
         with self.lock:
             latches = self.floor_latches()
             latches[connection] = latch
-            state.write_json(FLOOR_LATCH, latches)
+            state.write_json_or_keep(FLOOR_LATCH, latches)
         n = len(mine)
         self.publish("trade", _journal(
             "floor_reached", connection=connection, **{k: v for k, v in latch.items() if k != "at"},
@@ -3093,7 +3105,7 @@ class Trader:
         position this app opened. Each one is tried on its own: a connection that cannot be
         reached never keeps the others open. Returns the closes that went through in ``closed``
         and the ones that did not in ``failed``; reconcile keeps trying those."""
-        state.write_json("kill.json", {"on": on, "at": int(time.time())})
+        state.write_json_or_keep("kill.json", {"on": on, "at": int(time.time())})
         # who flipped it is recorded so the Desk can show "your agent turned the kill switch on"
         # apart from the user doing it themselves; it never changes what the switch does
         _journal("kill_switch", on=on, source=source, **({"model": model} if model else {}))
@@ -3202,6 +3214,7 @@ class Trader:
     def summary(self) -> Dict:
         self._refresh_config()  # the snapshot shows the limits on disk now, not those loaded at startup
         return {"kill_switch": self.kill_on(), "stop_entries": self.stop_entries_state(),
+                "not_saved": kept.status(),
                 "keys_stored_in": secrets.backend(),
                 "pauses": self._pauses_snapshot(),
                 "connections": [{"name": n, **{k: v for k, v in c.items()},
