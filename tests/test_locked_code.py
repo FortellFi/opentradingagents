@@ -552,6 +552,23 @@ def test_without_a_sandbox_nothing_runs(monkeypatch):
     assert lc.can_lock(fresh=True) is False
 
 
+def test_on_windows_it_says_so_at_once_and_the_persons_own_strategies_run(monkeypatch, strategy_factory):
+    """Windows has no such sandbox, and Python there has no O_DIRECTORY and no O_NOFOLLOW either."""
+    s, own = written(GOOD), strategy_factory(name="my-own", body="return {'action': 'hold', 'reason': 'mine'}")
+    monkeypatch.setattr(lc.platform, "system", lambda: "Windows")
+    for n in ("O_DIRECTORY", "O_NOFOLLOW"):
+        monkeypatch.delattr(lc.os, n)
+    with pytest.raises(lc.NoSignal, match="no sandbox"):
+        said(s)
+    assert not lc._pool and said(own) == "mine"
+
+
+def test_a_number_no_float_can_hold_is_no_price():
+    """The answer comes from code that can write to the pipe itself, past the checks of its own side."""
+    got = lc._signal({"action": "long", "stop": 10 ** 400, "target": -10 ** 400, "reason": "x"})
+    assert got["stop"] is None and got["target"] is None
+
+
 def test_a_sandbox_that_does_not_hold_counts_as_none(monkeypatch):
     monkeypatch.setattr(lc, "_proven", None)
     monkeypatch.setattr(lc, "_wall", lambda: "sandbox-exec")

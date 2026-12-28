@@ -66,6 +66,7 @@ IDLE_S, MAX_WORKERS = 300.0, 24
 APP = ("__init__", "indicators", "library", "state", "kept", "miniyaml")
 NO_WALL = ("Auto ideas needs the system's own sandbox, to keep code nobody has read away from your files and keys. "
            "macOS has one; on Linux install bubblewrap (bwrap). There is none that works here, so it stays off.")
+NO_SANDBOX = "this computer has no sandbox that works, so code nobody has read is not run"
 UNREAD = "Written by Auto ideas. Nobody has read its code. It runs locked away from your files and keys."
 READ = "Written by Auto ideas. You said you have read its code. It still runs locked away from your files and keys."
 
@@ -332,7 +333,7 @@ def _held() -> str:
                     _proven = wall
                     return wall
             _tried_at = time.monotonic()
-    raise NoSignal("this computer has no sandbox that works, so code nobody has read is not run", RETRY_WALL_S)
+    raise NoSignal(NO_SANDBOX, RETRY_WALL_S)
 
 
 def can_lock(fresh: bool = False) -> bool:
@@ -591,12 +592,18 @@ def code_of(folder: Path) -> Dict[str, bytes]:
     return out
 
 
+def _price(v: Any) -> Optional[float]:
+    try:
+        return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) else None
+    except OverflowError:   # a whole number too large for a float
+        return None
+
+
 def _signal(got: Any) -> Dict:
     """One signal, each value looked at again: ``spec.normalize_signal`` reads it after this."""
     if not isinstance(got, dict):
         raise StrategyRaised("the strategy gave no signal")
-    num = {k: float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) else None
-           for k, v in ((k, got.get(k)) for k in ("stop", "target"))}
+    num = {k: _price(got.get(k)) for k in ("stop", "target")}
     words = "".join(c if c.isprintable() else " " for c in str(got.get("reason") or "")[:MAX_REASON])
     return {"action": str(got.get("action")), **num, "reason": words}
 
@@ -604,6 +611,8 @@ def _signal(got: Any) -> Dict:
 def function_for(path: Path, name: str, fn: str) -> Callable:
     """What ``spec._load_generate`` hands out for a locked strategy. The files are read here, once."""
     folder = Path(path).parent
+    if not _wall():     # Windows, or Linux without bwrap: said at once, before a file is opened
+        raise NoSignal(NO_SANDBOX, RETRY_WALL_S)
     try:
         files = code_of(folder)
     except (OSError, ValueError) as e:
