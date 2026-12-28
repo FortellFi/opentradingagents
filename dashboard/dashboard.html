@@ -1720,6 +1720,210 @@ body.cx-open{overflow:hidden}
   .wi-catch{margin-left:0}
   .wi-hero{padding:18px}
 }
+/* ===== the five-choice What if page (static/whatif.js whatifPage): a chooser card on top, then one
+   panel for the chosen question. Cards keep the dashboard's normal 14px gaps (not touching). ===== */
+.wi-v2{display:flex;flex-direction:column;gap:14px}
+.wi-chooser{border:1px solid var(--line);border-radius:16px;background:var(--surface);padding:20px 22px;display:flex;flex-direction:column;gap:14px}
+.wi-chooser-h h2{font-size:17px;font-weight:650;color:var(--text);margin:0 0 5px}
+.wi-chooser-sub{font-size:12.5px;color:var(--text-3);line-height:1.55;margin:0;max-width:72ch}
+.wi-basedon{display:flex;align-items:center;flex-wrap:wrap;gap:8px 10px}
+.wi-basedon-l{font-size:11px;font-weight:600;color:var(--text-3);letter-spacing:.02em}
+.wi-basis-tabs{display:inline-flex;gap:4px;background:var(--surface-2);border:1px solid var(--line);border-radius:9px;padding:3px}
+.wi-basis{font:inherit;font-size:12px;color:var(--text-2);background:none;border:0;border-radius:7px;padding:4px 11px;cursor:pointer}
+.wi-basis .mut{color:var(--text-3)}
+.wi-basis[disabled]{opacity:.45;cursor:not-allowed}
+.wi-basis.on{background:var(--surface);color:var(--text);box-shadow:0 1px 2px rgba(0,0,0,.08)}
+.wi-basis-note{flex-basis:100%;font-size:11.5px;color:var(--text-3);line-height:1.5}
+.wi-choices{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px}
+.wi-choice{display:flex;flex-direction:column;gap:5px;text-align:left;font:inherit;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:12px 13px;cursor:pointer;color:var(--text)}
+.wi-choice:hover{border-color:var(--text-3)}
+.wi-choice.on{border-color:var(--accent);background:var(--accent-bg)}
+.wi-choice-t{font-size:13px;font-weight:600;line-height:1.3}
+.wi-choice-d{font-size:11px;color:var(--text-3);line-height:1.4}
+@media (max-width:900px){ .wi-choices{grid-template-columns:repeat(2,minmax(0,1fr))} }
+.wi-panel{border:1px solid var(--line);border-radius:16px;background:var(--surface);padding:18px 20px;display:flex;flex-direction:column;gap:14px}
+.wi-panel .wi-rules,.wi-panel .wi-curve,.wi-panel .wi-listc,.wi-panel .wi-hero{margin-top:0}
+.wi-panel-h{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
+.wi-panel-t{font-size:15px;font-weight:650;color:var(--text)}
+.wi-panel-r{font-size:11.5px}
+.wi-panel-sub{font-size:12.5px;color:var(--text-2);line-height:1.55;margin:-6px 0 0;max-width:74ch}
+.wi-slider{display:flex;flex-direction:column;gap:7px}
+.wi-slider-top{display:flex;align-items:baseline;gap:8px}
+.wi-slider-val{font-size:24px;font-weight:650;font-variant-numeric:tabular-nums;color:var(--text)}
+/* a flat track in the app's own colours so it never reads as a bright white bar in dark mode */
+.wi-slider input[type=range]{width:100%;height:20px;background:transparent;-webkit-appearance:none;appearance:none;cursor:pointer}
+.wi-slider input[type=range]::-webkit-slider-runnable-track{height:5px;border-radius:999px;background:var(--line-strong)}
+.wi-slider input[type=range]::-moz-range-track{height:5px;border-radius:999px;background:var(--line-strong)}
+.wi-slider input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:16px;height:16px;margin-top:-5.5px;border-radius:50%;background:var(--accent);border:2px solid var(--surface);cursor:pointer}
+.wi-slider input[type=range]::-moz-range-thumb{width:16px;height:16px;border:2px solid var(--surface);border-radius:50%;background:var(--accent);cursor:pointer}
+.wi-slider-ends{display:flex;justify-content:space-between;font-size:10.5px;color:var(--text-3);font-variant-numeric:tabular-nums}
+.wi-nowwi{border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.wi-nowwi-h,.wi-nowwi-r{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr) minmax(0,1fr);gap:8px;align-items:center;padding:9px 14px}
+.wi-nowwi-h{font-size:10.5px;font-weight:600;color:var(--text-3);letter-spacing:.02em;background:var(--surface-2)}
+.wi-nowwi-h span:not(:first-child),.wi-nowwi-r .v{text-align:right;font-variant-numeric:tabular-nums}
+.wi-nowwi-r{border-top:1px solid var(--line);font-size:13px}
+.wi-nowwi-r .k{color:var(--text-2)}
+.wi-nowwi-r .v{font-weight:600;color:var(--text)}
+.wi-nowwi-r .v.up{color:var(--up)}.wi-nowwi-r .v.down{color:var(--down)}.wi-nowwi-r .v.mut{color:var(--text-3);font-weight:400}
+.wi-sentence{font-size:13.5px;line-height:1.55;color:var(--text);margin:0}
+.wi-sentence b{font-weight:650}
+.wi-twocol{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:12px;align-items:start}
+@media (max-width:760px){ .wi-twocol{grid-template-columns:1fr} }
+.wi-box{border:1px solid var(--line);border-radius:12px;background:var(--surface);padding:14px 15px;display:flex;flex-direction:column;gap:9px}
+.wi-box-hd{font-size:12px;font-weight:600;color:var(--text-2);line-height:1.4}
+.wi-big{font-size:26px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--text)}
+.wi-big.up{color:var(--up)}.wi-big.down{color:var(--down)}.wi-big.flat{color:var(--text-2)}
+.wi-subcols{display:flex;gap:20px;font-size:11px;color:var(--text-3)}
+.wi-subcols b{font-weight:600;letter-spacing:.02em}
+.wi-strat{display:flex;align-items:center;gap:10px;padding:6px 0;border-top:1px solid var(--line);font-size:12.5px}
+.wi-strat:first-of-type{border-top:0}
+.wi-strat-n{color:var(--text);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wi-strat-net{margin-left:auto;font-variant-numeric:tabular-nums;font-weight:600}
+.wi-strat-net.up{color:var(--up)}.wi-strat-net.down{color:var(--down)}.wi-strat-net.flat{color:var(--text-3)}
+.wi-toggle{flex:none;width:34px;height:19px;border-radius:999px;border:1px solid var(--line);background:var(--surface-2);position:relative;cursor:pointer;padding:0;transition:background .12s}
+.wi-toggle.on{background:var(--accent);border-color:var(--accent)}
+.wi-toggle-k{position:absolute;top:1px;left:1px;width:15px;height:15px;border-radius:50%;background:#fff;transition:transform .12s}
+.wi-toggle.on .wi-toggle-k{transform:translateX(15px)}
+.wi-stepper{display:flex;align-items:center;gap:12px}
+.wi-stepper button{width:32px;height:32px;border-radius:9px;border:1px solid var(--line);background:var(--surface-2);color:var(--text);font-size:18px;line-height:1;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0}
+.wi-stepper button:hover{border-color:var(--text-3)}
+.wi-stepper-v{font-size:22px;font-weight:650;font-variant-numeric:tabular-nums;min-width:28px;text-align:center}
+.wi-fewtrust{display:inline-block;align-self:flex-start;font-size:10.5px;color:var(--warn);background:var(--warn-bg);padding:1px 7px;border-radius:999px}
+.wi-wrows{display:flex;flex-direction:column}
+.wi-wrow{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 0;border-top:1px solid var(--line);font-size:12.5px;color:var(--text-2);font-variant-numeric:tabular-nums}
+.wi-wrow .up{color:var(--up);font-weight:600}.wi-wrow .down{color:var(--down)}
+.wi-wrow-all{font-weight:650;color:var(--text)}
+.wi-foot{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:14px;padding-top:13px;border-top:1px solid var(--line)}
+.wi-ask{font:inherit;font-size:13px;font-weight:600;color:#fff;background:var(--accent);border:0;border-radius:9px;padding:8px 16px;cursor:pointer}
+.wi-ask:hover{filter:brightness(1.06)}
+/* ===== the v3 face of the What if page (static/whatif.js whatifPage, wiQuestions, wiPanelShell):
+   page tabs, icon question tabs, one plain sentence per question with its control, three figure
+   cards and a chart, and a Details disclosure that holds the full old content. Every colour is a
+   token, so light and dark both follow. ===== */
+.wi-v3{display:flex;flex-direction:column;gap:14px}
+.wi-v3 > *+*{margin-top:0}
+.wi-questions{display:flex;flex-direction:column;gap:12px}
+.wi-tabs{display:inline-flex;gap:4px;background:var(--surface-2);border:1px solid var(--line);border-radius:10px;padding:3px;align-self:flex-start}
+.wi-tab{font:inherit;font-size:12.5px;font-weight:600;color:var(--text-2);background:none;border:0;border-radius:7px;padding:6px 14px;cursor:pointer}
+.wi-tab.on{background:var(--surface);color:var(--text);box-shadow:0 1px 2px rgba(0,0,0,.08)}
+.wi-qtabs{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
+.wi-qtabs::-webkit-scrollbar{display:none}
+.wi-q{flex:1 1 0;min-width:0;display:flex;flex-direction:column;align-items:center;gap:6px;font:inherit;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:11px 8px;cursor:pointer;color:var(--text-2)}
+.wi-q:hover{border-color:var(--text-3)}
+.wi-q.on{border-color:var(--accent);background:var(--accent-bg);color:var(--text)}
+.wi-q-ic{width:20px;height:20px;color:currentColor}
+.wi-q-ic svg{width:20px;height:20px}
+.wi-q-l{font-size:11.5px;font-weight:600;line-height:1.2;text-align:center}
+.wi-meta{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;min-height:30px}
+.wi-meta-sp{flex:1 1 auto}
+/* the quiet per-question "from ... refused signals" note: one line, flush left with the rest, and
+   the same height in every question, so the row does not jump as you switch questions */
+.wi-meta .wi-basis-note{flex-basis:auto;margin:0;padding:0;align-self:center}
+.wi-basis-note.quiet{font-size:11.5px;color:var(--text-3)}
+.wi-panel[data-wipanel]{border:1px solid var(--line);border-radius:16px;background:var(--surface);padding:18px 20px;display:flex;flex-direction:column;gap:14px}
+.wi-say3{font-size:17px;line-height:1.5;color:var(--text);margin:0;font-weight:450}
+.wi-say3 b{font-weight:700}
+.wi-say3 b.up{color:var(--up)}.wi-say3 b.down{color:var(--down)}.wi-say3 b.flat{color:var(--text-2)}
+.wi-sub3{font-size:12px;color:var(--text-3);line-height:1.5;margin:0}
+.wi-warn{font-size:12px;color:var(--warn);background:var(--warn-bg);border-radius:8px;padding:7px 11px;margin:0;line-height:1.4}
+.wi-ctl{font-weight:650;color:var(--accent);background:var(--accent-bg);border-radius:6px;padding:1px 7px;white-space:nowrap}
+/* an inline stepper that sits inside the sentence: small, so it does not tower over the words */
+.wi-say3 .wi-stepper{display:inline-flex;align-items:center;gap:4px;vertical-align:middle;margin:0 2px}
+.wi-say3 .wi-stepper button{width:24px;height:24px;border-radius:7px;font-size:15px}
+.wi-say3 .wi-stepper-v{font-size:16px;min-width:20px;color:var(--accent)}
+/* the three figure cards: each a label and two bars (Now, What if) in fixed columns so the values
+   line up down the card. Bars grow from zero; the "now" bar is dimmed, the "what if" bar solid. */
+.wi-figs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+@media (max-width:760px){ .wi-figs{grid-template-columns:1fr} }
+.wi-fig{border:1px solid var(--line);border-radius:12px;background:var(--surface-2);padding:12px 13px;display:flex;flex-direction:column;gap:8px}
+.wi-figl{font-size:11.5px;font-weight:600;color:var(--text-2);line-height:1.35}
+.wi-fbar{display:grid;grid-template-columns:52px 1fr 78px;align-items:center;gap:8px;font-size:12px}
+.wi-fside{color:var(--text-3)}
+.wi-fside.wi{color:var(--text-2);font-weight:600}
+.wi-ftrack{position:relative;height:8px;border-radius:999px;background:var(--line-strong);overflow:hidden}
+.wi-ffill{position:absolute;left:0;top:0;height:100%;border-radius:999px}
+.wi-ffill.now{opacity:.42}
+.wi-ffill.pending{opacity:.3}
+.wi-bf-up{background:var(--up)}.wi-bf-down{background:var(--down)}.wi-bf-ac{background:var(--accent)}
+.wi-fval{text-align:right;font-variant-numeric:tabular-nums;font-weight:600;color:var(--text)}
+.wi-fval.up{color:var(--up)}.wi-fval.down{color:var(--down)}.wi-fval.ac{color:var(--accent)}.wi-fval.flat,.wi-fval.mut{color:var(--text-3);font-weight:500}
+.wi-fval .pending{opacity:.4;font-style:italic}
+/* a list of rows that add up to the sentence: a name (with a small sub), a bar, a value, in fixed
+   columns. Used by Missed trades, Limit and Worst case. */
+.wi-lrows{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.wi-lrow{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) 92px;align-items:center;gap:12px;padding:9px 14px;border-top:1px solid var(--line);font-size:12.5px}
+.wi-lrow:first-child{border-top:0}
+.wi-lrow.on{background:var(--accent-bg)}
+.wi-rk{color:var(--text);min-width:0;overflow:hidden;text-overflow:ellipsis;display:flex;flex-direction:column;gap:1px}
+.wi-rk small{color:var(--text-3);font-size:10.5px}
+.wi-ltrack{position:relative;height:8px;border-radius:999px;background:var(--line-strong);overflow:hidden}
+/* strategy toggles: a centred bar, a gain to the right of the mid line and a loss to the left */
+.wi-strats{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:12px;padding:2px 14px}
+.wi-strats .wi-strat{display:grid;grid-template-columns:auto minmax(0,1fr) minmax(0,1.1fr) 84px;gap:10px;align-items:center}
+.wi-strat.off{opacity:.5}
+.wi-stbar{position:relative;height:8px;border-radius:999px;background:var(--line-strong);overflow:hidden}
+.wi-stmid{position:absolute;left:50%;top:0;width:1px;height:100%;background:var(--text-3);opacity:.5}
+.wi-stpos{position:absolute;left:50%;top:0;height:100%;background:var(--up);border-radius:999px}
+.wi-stneg{position:absolute;right:50%;top:0;height:100%;background:var(--down);border-radius:999px}
+/* worst case: a room bar from the loss limit (left) to today (right), with a mark where the stops
+   would leave the account; the part to the right of the mark is the loss. */
+.wi-wbar{display:flex;flex-direction:column;gap:5px}
+.wi-wseg{position:relative;height:12px;border-radius:999px;background:var(--up-bg);overflow:hidden}
+.wi-wlost{position:absolute;right:0;top:0;height:100%;background:var(--down-bg)}
+.wi-wmk{position:absolute;top:-2px;width:2px;height:16px;background:var(--text);transform:translateX(-1px)}
+.wi-wmklab{font-size:10.5px;color:var(--text-2);font-variant-numeric:tabular-nums}
+.wi-wends{display:flex;justify-content:space-between;font-size:10.5px;color:var(--text-3);line-height:1.3}
+.wi-wends b{color:var(--text-2);font-weight:600;font-variant-numeric:tabular-nums}
+/* Details: closed by default on every question; the same functions and pool as the sentence */
+.wi-det{border-top:1px solid var(--line);padding-top:12px}
+.wi-detbtn{display:inline-flex;align-items:center;gap:6px;font:inherit;font-size:12.5px;font-weight:600;color:var(--text-2);background:none;border:0;cursor:pointer;padding:0}
+.wi-detbtn:hover{color:var(--text)}
+.wi-car{display:inline-flex;align-items:center;transition:transform .12s;color:var(--text-3);transform:rotate(-90deg)}
+.wi-detbtn.on .wi-car{transform:rotate(0deg)}
+.wi-detbody{margin-top:12px;display:flex;flex-direction:column;gap:12px}
+.wi-detbody[hidden]{display:none}
+/* phone (item 14): the five question tiles stay in one row without a word touching the edge, the
+   chart legend wraps left instead of breaking into crooked columns, and the page tabs span the row */
+@media (max-width:560px){
+  .wi-q{padding:9px 4px;gap:5px}
+  .wi-q-l{font-size:10.5px}
+  .wi-tabs{align-self:stretch}
+  .wi-tab{flex:1 1 0;text-align:center}
+  .wi-ch{flex-direction:column;align-items:flex-start;gap:5px}
+  .wi-ch > .mut{order:-1;font-size:11.5px}
+  .wi-leg{flex-wrap:wrap;row-gap:3px}
+  .wi-basedon{gap:6px 8px}
+  .wi-lrow{grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) 78px;gap:8px}
+  .wi-strats .wi-strat{grid-template-columns:auto minmax(0,1fr) minmax(0,1fr) 72px;gap:8px}
+}
+@media (max-width:360px){
+  .wi-q{padding:8px 3px}
+  .wi-q-l{font-size:9.5px}
+}
+/* What if: the chart legend swatch sits beside its words, and the How it works button and its window
+   (shared ai- styles, only the parts this page uses) keep their icons small. */
+.wi-lk{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.ai-hiw{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;font-weight:600;color:var(--accent);background:none;cursor:pointer;padding:0}
+.ai-hiw:hover{text-decoration:underline;text-underline-offset:3px}
+.ai-hiw svg{width:14px;height:14px}
+.ai-ico.sm svg{width:17px;height:17px}
+.ai-modalbox{width:min(640px,calc(100vw - 32px));height:auto;max-height:calc(100vh - 32px);display:flex;flex-direction:column}
+.ai-modalbox .d3-modalbody{padding:8px 20px 18px}
+.ai-modalbox .d3-modalhd .d3-modalx{margin-left:auto}
+.ai-hsteps{display:flex;flex-direction:column}
+.ai-hstep{position:relative;display:grid;grid-template-columns:34px 1fr;gap:12px;padding:11px 0;align-items:start}
+.ai-hstep:not(:last-child)::before{content:"";position:absolute;left:16.25px;top:28px;height:100%;width:1.5px;background:var(--line);z-index:0}
+.ai-hnum{position:relative;z-index:1;width:34px;height:34px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;background:var(--surface-3);color:var(--text-2)}
+.ai-hnum svg{width:19px;height:19px}
+.ai-hstep.t-accent .ai-hnum{background:color-mix(in srgb,var(--accent) 16%,var(--bg));color:var(--accent)}
+.ai-hstep.t-warn .ai-hnum{background:color-mix(in srgb,var(--warn) 20%,var(--bg));color:var(--warn)}
+.ai-hstep.t-up .ai-hnum{background:color-mix(in srgb,var(--up) 20%,var(--bg));color:var(--up)}
+.ai-hb{display:flex;flex-direction:column;gap:3px;min-width:0}
+.ai-hb b{font-size:13px;font-weight:650;color:var(--text);display:flex;align-items:center;gap:8px}
+.ai-hn{font-size:10px;font-weight:700;color:var(--text-3)}
+.ai-hb span{font-size:12.5px;color:var(--text-2);line-height:1.5}
+.ai-hnotes{font-size:12px;color:var(--text-2);line-height:1.6;margin:14px 0 0;padding:11px 13px;border-radius:10px;background:var(--surface-2)}
+.ai-hnotes b{color:var(--text)}
 .pg-h{display:inline-flex;align-items:center;gap:3px;text-align:left;font-size:10.5px;font-weight:600;letter-spacing:.03em;text-transform:uppercase;color:var(--text-3);background:none;border:0;padding:0;cursor:pointer}
 .pg-h.num{justify-content:flex-end;text-align:right}
 .pg-h.on{color:var(--text)}

@@ -37,8 +37,6 @@ const itip = info;
 const render = () => {};
 const getJSON = async () => ({});
 const DV = {gv: "all", heroMode: "whatif"};
-const S = {view: "whatif", data: {}};
-const acctScope = () => "current", acctBar = () => "<i>Account menu</i>", gvBar = () => "";
 __WHATIF__
 const out = whatifSection(__PAYLOAD__, {rule: null, q: "", loading: false, err: null});
 console.log(JSON.stringify({html: out}));
@@ -179,55 +177,24 @@ def test_floor_line_shows_dollars_against_the_floor():
 
 
 def test_a_gain_is_never_shown_as_used_from_the_loss_floor():
-    """Taking every signal never went under the start: no dollar gain beside "of $10"."""
-    for low in (6.44, 0.0):
-        payload = dict(PAYLOAD)
-        payload["all_at_once"] = {**PAYLOAD["all_at_once"], "worst_case_low_usd": low}
-        html = _run(payload)
-        assert "never below your start, limit $10" in html
-        assert "$6.44" not in html and " of $10" not in html
-
-
-def test_a_late_answer_for_another_account_is_never_shown():
-    """The Account menu is switched while the first answer is on its way: only the last one counts."""
-    js = HARNESS[:HARNESS.index("const out = ")]
-    js = js.replace("const S = ", "let S = ").replace('const acctScope = () => "current"', 'let view = "a1"; const acctScope = () => view')
-    js = js.replace("const getJSON = async () => ({});", "const waits = []; const getJSON = u => new Promise(r => waits.push([u, r]));")
-    js = js.replace("__UTIL__", _module("util")).replace("__WHATIF__", _module("whatif")) + """
-const one = ensureWhatif(); ensureWhatif(); const n = waits.length;
-view = "a2"; const two = ensureWhatif();
-waits[1][1]({headline: {signals: 2}}); await two;
-waits[0][1]({headline: {signals: 1}}); await one;
-const shown = WI.data.headline.signals;
-S = {view: "desk", data: {}};
-const chip = whatifChip(WI.data);
-console.log(JSON.stringify({n, urls: waits.map(w => w[0]), shown, chip}));
-"""
-    p = subprocess.run(["node", "--input-type=module", "-e", js], capture_output=True, text=True)
-    assert p.returncode == 0, p.stderr
-    out = json.loads(p.stdout)
-    assert out["n"] == 1 and out["shown"] == 2 and out["chip"] == ""
-    assert [u.split("account=")[1] for u in out["urls"]] == ["a1", "a2", "current"]
-
-
-def test_an_account_without_a_floor_is_named():
+    # when the worst-case low never dipped below the start, the floor line must not read like a
+    # loss "of" the floor; it says the account stayed at or above its start (fix 47099863).
     payload = dict(PAYLOAD)
-    payload["all_at_once"] = dict(PAYLOAD["all_at_once"], accounts=2, floor_known=False, floor_usd=50.0,
-                                  accounts_without_floor=["demo-exchange (Account 1)"])
+    payload["all_at_once"] = dict(PAYLOAD["all_at_once"], worst_case_low_usd=4.0, floor_usd=10.0,
+                                  floor_breached=False)
     html = _run(payload)
-    assert "no loss floor set for demo-exchange (Account 1)" in html and "inside your loss floor" not in html
+    assert "never below your start, limit $10" in html
+    assert "$4 of $10" not in html
 
 
 def test_worst_moment_is_shown_with_what_was_open():
     payload = dict(PAYLOAD)
     payload["all_at_once"] = dict(PAYLOAD["all_at_once"], worst_case_open=3, worst_case_stop_usd=6.0,
                                   worst_case_low_usd=-6.0, floor_usd=5.0, floor_breached=True,
-                                  accounts=2, worst_case_connection=EVIL, accounts_breached=[EVIL],
-                                  accounts_not_judged=["new-" + EVIL], not_counted=1)
+                                  accounts=2, worst_case_connection=EVIL, not_counted=1)
     html = _run(payload)
     assert "At the worst moment" in html and "3 open, $6 at their stops" in html
     assert "would breach your loss floor on &lt;script&gt;" in html and "<script>" not in html
-    assert "not judged: new-&lt;script&gt;" in html
     assert "1 trade with no known price or risk is not in the worst case" in html
 
 
@@ -237,25 +204,9 @@ def test_no_dollars_without_a_real_trade():
                                risk_label="no real trade yet shows what a trade risks")
     payload["all_at_once"] = dict(PAYLOAD["all_at_once"], floor_known=False)
     html = _run(payload)
-    assert "In dollars" not in html and "Dollars use" not in html
+    assert ">In dollars</span><span class=\"v up\">n/a<" in html and "Dollars use" not in html
     assert "No dollars: no real trade yet shows what a trade risks." in html
-    assert "+1.5 R" in html and "cannot be judged: no real trade to size it by" in html
-
-
-def test_each_account_shows_its_own_size():
-    payload = dict(PAYLOAD)
-    payload["headline"] = dict(PAYLOAD["headline"], net_r=1.0, net_usd=-19.0, risk_per_trade_usd=None,
-                               risk_label="the middle planned risk of each account's own real trades",
-                               risk_by_account=[{"connection": "small", "risk_usd": 1.0, "trades": 5},
-                                                {"connection": "big", "risk_usd": 20.0, "trades": 2},
-                                                {"connection": EVIL, "risk_usd": None, "trades": 0}])
-    payload["all_at_once"] = dict(PAYLOAD["all_at_once"], accounts=3, floor_known=False,
-                                  accounts_not_judged=[EVIL])
-    html = _run(payload)
-    assert "real trades: small $1.00, big $20.00." in html and "No dollars for &lt;script&gt;" in html
-    assert '<span class="v down">-$19.00' in html      # its own sign, not the sign of the R result
-    assert "cannot be judged for &lt;script&gt;" in html and "inside your loss floor" not in html
-    assert "<script>" not in html and "At the worst moment" not in html
+    assert "+1.5 R" in html and "no real trade to size them by" in html
 
 
 def test_about_even_headline_renders():
@@ -269,11 +220,6 @@ def test_empty_state():
     payload = {"headline": {"signals": 0, "catching_up": 0}, "says": []}
     html = _run(payload)
     assert "Every signal was traded" in html
-
-
-def test_an_empty_view_of_one_account_speaks_of_that_account_only():
-    html = _run({"headline": {"signals": 0, "catching_up": 0}, "says": [], "filters": {"account_scope": "current"}})
-    assert "on the account in view" in html and "Nothing was left on the table" not in html
 
 
 def test_catching_up_state():

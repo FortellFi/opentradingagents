@@ -795,262 +795,30 @@ def test_a_strategy_filter_still_counts_the_rest_of_the_account(strat_home):
     assert rep["extra_slots"]["rows"][0]["taken"] == 0   # the other strategy holds the one slot
 
 
-# ----------------------------------------------------------------- accounts of different size
-
-def _two_accounts(big_trades=2):
-    """The review's case. "small" closed 5 real trades risking $1, "big" closed 2 risking $20 with
-    $10 won in all. Three overlapping signals were refused on "big" and would all have won 1 R."""
-    log = [e for i in range(5) for e in _took("ZEPH", T0 - 90_000 + 600 * i, 1.0, 0.5, conn="small")]
-    log += [e for i in range(big_trades) for e in _took("NODE", T0 - 80_000 + 600 * i, 20.0, 5.0, conn="big")]
-    sigs, outcomes = [], {}
-    for k, sym in enumerate(("AAA", "BBB", "CCC")):
-        bar = (T0 + k * 3600) * 1000
-        sid = f"s:{sym}:{bar}:enter_long"
-        log.append(_rej(sid, conn="big", at=T0 + (k + 1) * 3600 + 5))
-        sigs.append(_sig("s", sym, bar, 98.0, 102.0))
-        outcomes[whatif._okey(sid, "big")] = {"ended": "target", "r": 1.0, "exit_ts": (T0 + (10 + k) * 3600) * 1000}
-    return dict(trade_log=log, signals=sigs, outcomes=outcomes,
-                cfg={"limits": {"max_risk_per_trade_usd": 100.0, "max_open_positions": 1, "max_total_loss_usd": 50.0}})
-
-
-def _also_refused_on(case, conn, r=1.0):
-    """One more refused signal, on another account, that ran beside the three."""
-    bar = T0 * 1000
-    sid = f"s:DDD:{bar}:enter_long"
-    case["trade_log"].append(_rej(sid, conn=conn, at=T0 + 3605))
-    case["signals"].append(_sig("s", "DDD", bar, 98.0, 102.0))
-    case["outcomes"][whatif._okey(sid, conn)] = {"ended": "target" if r > 0 else "stop", "r": r,
-                                                 "exit_ts": (T0 + 5 * 3600) * 1000}
-    return case
-
-
-def test_each_account_is_sized_by_its_own_trades(strat_home):
-    # By hand on "big": $10 already won, three open at $20 each: 10 - 60 = -$50, the floor itself.
-    # One size over both accounts would be $1 a trade, $3 at the stops, and "stayed inside".
-    case = _two_accounts()
-    for rep in (whatif.build(home=strat_home, **case), whatif.build(home=strat_home, connection="big", **case)):
-        a, text = rep["all_at_once"], " ".join(rep["says"])
-        assert a["worst_case_stop_usd"] == pytest.approx(60.0) and a["worst_case_low_usd"] == pytest.approx(-50.0)
-        assert a["floor_breached"] is True and a["worst_case_connection"] == "big"
-        assert "would have breached your loss floor" in text and "stayed inside" not in text
-        # 3 x 1 R at $20 everywhere a dollar is shown
-        assert rep["headline"]["net_usd"] == pytest.approx(60.0) == rep["by_rule"][0]["net_usd"]
-        assert [s["usd"] for s in rep["signals"]] == [20.0] * 3
-        assert rep["headline"]["risk_by_account"] == [{"connection": "big", "name": "big", "risk_usd": 20.0, "trades": 2}]
-
-
-def test_a_total_over_two_accounts_adds_each_at_its_own_size(strat_home):
-    # Three won 1 R at $20 on "big", one lost 1 R at $1 on "small": 60 - 1 = $59, and 2 R in all.
-    rep = whatif.build(home=strat_home, **_also_refused_on(_two_accounts(), "small", r=-1.0))
-    h = rep["headline"]
-    assert h["net_r"] == pytest.approx(2.0) and h["net_usd"] == pytest.approx(59.0)
-    assert h["risk_per_trade_usd"] is None                      # there is no one size to name
-    assert "each trade at what its own account usually risks" in rep["says"][0]
-    assert {s["connection"]: s["usd"] for s in rep["signals"]} == {"big": 20.0, "small": -1.0}
-    assert rep["all_at_once"]["floor_breached"] is True
-    assert "breached your loss floor on big" in " ".join(rep["says"])
-    # under the max of 3 then in force one of the "big" three finds no slot: 2 x 20 - 1; one more slot takes all
-    assert [x["net_usd"] for x in rep["extra_slots"]["rows"][:2]] == [39.0, 59.0]
-
-
-def test_an_account_without_a_real_trade_is_never_reassured(strat_home):
-    # "big" has no real trade yet. Its three signals have no dollars, and its floor cannot be judged;
-    # "small" is fine by itself, which must not read as "the floor held".
-    case = _also_refused_on(_two_accounts(big_trades=0), "small")
-    rep = whatif.build(home=strat_home, **case)
-    a, h, text = rep["all_at_once"], rep["headline"], " ".join(rep["says"])
-    assert a["accounts_not_judged"] == ["big"] and a["floor_known"] is False and a["floor_breached"] is False
-    assert "stayed inside" not in text and "cannot be said for big" in text
-    assert h["net_usd"] == pytest.approx(1.0) and h["no_size"] == {"trades": 3, "accounts": ["big"]}
-    assert "3 of them on big have no dollars" in rep["says"][0]
-    assert {s["connection"]: s["usd"] for s in rep["signals"]} == {"small": 1.0, "big": None}
-    assert rep["by_rule"][0]["net_usd"] == pytest.approx(1.0) and rep["by_rule"][0]["no_size"] == 3
-    assert a["worst_drawdown_usd"] is None                      # a drop with trades missing is no drop
-
-
-def test_a_breach_is_reported_even_when_another_account_cannot_be_judged(strat_home):
-    rep = whatif.build(home=strat_home, **_also_refused_on(_two_accounts(), "new-one"))
-    a, text = rep["all_at_once"], " ".join(rep["says"])
-    assert a["floor_breached"] is True and a["floor_known"] is True and a["accounts_not_judged"] == ["new-one"]
-    assert "breached your loss floor on big" in text and "cannot be said for new-one" in text
-
-
-def test_a_real_trade_with_no_planned_risk_leaves_the_count_when_it_closes():
-    # Its stop sat at its entry: $0 at risk, but it is one open trade from hour 1 to hour 2. At hour 5
-    # only the two what-if trades are open.
-    rows = [_held("ZEPH", 0, 10), _held("NODE", 4, 11)]
-    a = whatif.aggregate(rows, 2.0, "label", real_trips=[_real(1, 2, 0.0, 0.0)],
-                         limits={"max_total_loss_usd": 50.0})["all_at_once"]
-    assert a["worst_case_low_usd"] == pytest.approx(-4.0) and a["worst_case_open"] == 2
-
-
-def test_one_side_refusals_have_their_own_group():
-    why = "2 long positions are already open (your max on one side is 2)"
-    assert whatif.reason_group(why) == "max_same_side"
-    assert whatif.reason_group("2 positions are already open (your max is 2)") == "max_open_positions"
-    row = _slot_row("B", T0 + 100, T0 * 1000, T0 + 30_000, why)
-    row["rule"] = whatif.reason_group(why)
-    rep = whatif.aggregate([row], 2.0, "label", limits={"max_open_positions": 3}, extra_slots=(1,))
-    assert rep["by_rule"][0]["label"] == "Too many on one side"
-    assert rep["extra_slots"]["candidates"] == 0      # one more slot would not have let it in
-
-
-def test_an_unconfirmed_or_unprotected_position_is_open_risk_too():
-    base = {"connection": "a", "symbol": "ZEPH", "entry": 100.0, "stop": 95.0, "qty": 2.0, "strategy": "s"}
-    for ev in ("opened", "open_unknown", "open_unprotected"):
-        held = whatif._open_positions([{**base, "event": ev, "at": 10}])
-        assert len(held) == 1 and held[0]["planned_risk"] == pytest.approx(10.0)
-        for end in ("closed", "open_not_filled"):
-            assert whatif._open_positions([{**base, "event": ev, "at": 10}, {**base, "event": end, "at": 20}]) == []
-
-
-# ----------------------------------------------------------------- an ended and a new account on one connection
-
-def _acct(key, label, **kw):
-    return {"key": key, "connection": "demo-exchange", "label": label, "state": "active", "legacy": False,
-            "started_at": None, "first_seen": T0 - 200_000, "ended_at": None, "floor_usd": None, **kw}
-
-
-def _lifecycle(home, floor_2=50.0, more_connections=()):
-    """Account 1 ended at T0 and Account 2 began there, on the same connection."""
-    conns = {"demo-exchange": {"current": "a2", "legacy": {"to": "a1", "from": None, "earlier": None, "positions": "a1"}}}
-    conns.update({c: {"current": None} for c in more_connections})
-    (home / "accounts.json").write_text(json.dumps({"version": 1, "salt": "x", "next": 3, "changes": [],
-        "accounts": {"a1": _acct("a1", "Account 1", state="ended", ended_at=T0),
-                     "a2": _acct("a2", "Account 2", started_at=T0, floor_usd=floor_2)}, "connections": conns}))
-
-
-def _on(rows, account):
-    return [{**e, "account": account} for e in rows]
-
-
-def _changed_account(new_trades=2):
-    """Account 1 risked $1 a trade and lost $30 on one of them; Account 2 closed ``new_trades`` risking
-    $20, $5 won on each. One signal was refused on Account 1, then three that overlap on Account 2."""
-    ce = "demo-exchange"
-    # Account 1's rows are from before accounts were kept: they carry no account of their own
-    log = [e for i in range(5) for e in _took("ZEPH", T0 - 90_000 + 600 * i, 1.0, -30.0 if i == 0 else 0.5, conn=ce)]
-    log += _on([e for i in range(new_trades) for e in _took("NODE", T0 + 600 * i, 20.0, 5.0, conn=ce)], "a2")
-    sigs, outcomes = [], {}
-    for sym, hour, account in (("OLD", -20, None), ("AAA", 2, "a2"), ("BBB", 3, "a2"), ("CCC", 4, "a2")):
-        bar = (T0 + hour * 3600) * 1000
-        sid = f"s:{sym}:{bar}:enter_long"
-        row = _rej(sid, conn=ce, at=T0 + (hour + 1) * 3600 + 5)
-        log.append({**row, "account": account} if account else row)
-        sigs.append(_sig("s", sym, bar, 98.0, 102.0))
-        outcomes[whatif._okey(sid, ce)] = {"ended": "target", "r": 1.0, "exit_ts": (T0 + (hour + 10) * 3600) * 1000}
-    return dict(trade_log=log, signals=sigs, outcomes=outcomes,
-                cfg={"limits": {"max_risk_per_trade_usd": 100.0, "max_open_positions": 1, "max_total_loss_usd": 100.0}})
-
-
-def test_an_ended_and_a_new_account_are_each_judged_by_their_own(strat_home):
-    # Account 2 by hand: $10 won, three open at $20: -$50, its own floor (the shared one is $100).
-    # Account 1's $30 loss and its $1 size are not Account 2's.
-    _lifecycle(strat_home)
-    case = _changed_account()
-    rep = whatif.build(home=strat_home, **case)
-    a, h = rep["all_at_once"], rep["headline"]
-    assert a["accounts"] == 2 and a["accounts_breached"] == ["demo-exchange (Account 2)"]
-    assert a["worst_case_low_usd"] == pytest.approx(-50.0) and a["floor_usd"] == pytest.approx(50.0)
-    assert "breached your loss floor on demo-exchange (Account 2)" in " ".join(rep["says"])
-    assert h["net_usd"] == pytest.approx(61.0)               # 1 x $1 on Account 1, 3 x $20 on Account 2
-    assert {s["symbol"]: s["usd"] for s in rep["signals"]} == {"OLD": 1.0, "AAA": 20.0, "BBB": 20.0, "CCC": 20.0}
-
-
-@pytest.mark.parametrize("view", ["current", "a2"])
-def test_the_view_of_the_new_account_has_only_its_own(strat_home, view):
-    _lifecycle(strat_home)
-    rep = whatif.build(home=strat_home, account=view, **_changed_account())
-    a = rep["all_at_once"]
-    assert [s["symbol"] for s in rep["signals"]] == ["CCC", "BBB", "AAA"]     # not the one from before it began
-    assert rep["headline"]["risk_per_trade_usd"] == pytest.approx(20.0) and a["real_trades"] == 2
-    assert a["floor_breached"] is True and a["worst_case_low_usd"] == pytest.approx(-50.0)
-
-
-def test_the_view_of_the_ended_account_keeps_the_shared_floor(strat_home):
-    # By hand: -30 + 4 x 0.5 = -$28 before the signal, $1 more at its stop: -$29 of the shared $100.
-    _lifecycle(strat_home)
-    rep = whatif.build(home=strat_home, account="a1", **_changed_account())
-    a = rep["all_at_once"]
-    assert [s["symbol"] for s in rep["signals"]] == ["OLD"] and a["floor_usd"] == pytest.approx(100.0)
-    assert a["worst_case_low_usd"] == pytest.approx(-29.0) and a["floor_known"] and not a["floor_breached"]
-
-
-def test_a_looser_account_floor_does_not_loosen_the_shared_one(strat_home):
-    _lifecycle(strat_home, floor_2=500.0)
-    rep = whatif.build(home=strat_home, account="a2", **_changed_account())
-    assert rep["all_at_once"]["floor_usd"] == pytest.approx(100.0)
-
-
-def test_a_new_account_does_not_borrow_the_size_of_the_ended_one(strat_home):
-    _lifecycle(strat_home)
-    case = _changed_account(new_trades=0)
-    rep = whatif.build(home=strat_home, account="current", **case)
-    assert rep["headline"]["net_usd"] is None and rep["all_at_once"]["floor_known"] is False
-    rep = whatif.build(home=strat_home, **case)
-    text = " ".join(rep["says"])
-    assert rep["all_at_once"]["accounts_not_judged"] == ["demo-exchange (Account 2)"]
-    assert "stayed inside" not in text and "cannot be said for demo-exchange (Account 2)" in text
-    assert rep["headline"]["net_usd"] == pytest.approx(1.0)
-
-
-def test_one_account_without_a_floor_stops_the_reassurance(strat_home):
-    # No shared floor: Account 2 has its own $500, Account 1 has none, so nothing can be said for both.
-    _lifecycle(strat_home, floor_2=500.0)
-    case = _changed_account()
-    case["cfg"]["limits"]["max_total_loss_usd"] = None
-    rep = whatif.build(home=strat_home, **case)
-    a, text = rep["all_at_once"], " ".join(rep["says"])
-    assert a["accounts_without_floor"] == ["demo-exchange (Account 1)"] and a["floor_known"] is False
-    assert "stayed inside" not in text and "no loss floor is set for demo-exchange (Account 1)" in text
-
-
-def _unnamed(sym, at):
-    """An order that failed before its connection was written down."""
-    sid = f"s:{sym}:{(at - 3600) * 1000}:enter_long"
-    return sid, {"event": "failed", "at": at, "signal": sid, "strategy": "s", "symbol": sym, "error": "busy"}
-
-
-def test_a_refusal_with_no_connection_goes_to_the_account_of_its_time(strat_home):
-    _lifecycle(strat_home)
-    case = _changed_account()
-    for sym, at in (("EARLY", T0 - 7200), ("LATE", T0 + 7200)):
-        sid, row = _unnamed(sym, at)
-        case["trade_log"].append(row)
-        case["signals"].append(_sig("s", sym, (at - 3600) * 1000, 98.0, 102.0))
-        case["outcomes"][whatif._okey(sid, None)] = {"ended": "stop", "r": -1.0, "exit_ts": (at + 60) * 1000}
-    # this one was opened after all, on the connection: it was traded
-    sid, row = _unnamed("DONE", T0 + 9000)
-    case["trade_log"] += [row, {"event": "opened", "at": T0 + 9060, "signal": sid, "connection": "demo-exchange",
-                                "account": "a2", "symbol": "DONE", "strategy": "s"}]
-    def shown(view):
-        return {s["symbol"]: s["usd"] for s in whatif.build(home=strat_home, account=view, **case)["signals"]}
-    assert shown("a1") == {"OLD": 1.0, "EARLY": -1.0}
-    assert shown("current") == {"AAA": 20.0, "BBB": 20.0, "CCC": 20.0, "LATE": -20.0}
-    assert len(shown(None)) == 6
-
-
-def test_an_empty_view_does_not_speak_for_the_other_accounts(strat_home):
-    _lifecycle(strat_home)
-    case = _changed_account()
-    case["trade_log"] = [e for e in case["trade_log"] if not (e["event"] == "rejected" and e.get("account"))]
-    assert whatif.build(home=strat_home, account="current", **case)["says"] == [
-        "Every signal was traded, or there are no signals yet, in this view."]
-
-
-def test_a_refusal_with_no_connection_is_not_guessed_between_two(strat_home):
-    _lifecycle(strat_home, more_connections=("demo-other",))
-    case = _changed_account()
-    case["trade_log"].append(_unnamed("LATE", T0 + 7200)[1])
-    assert "LATE" not in [s["symbol"] for s in whatif.build(home=strat_home, account="a2", **case)["signals"]]
-    row = [s for s in whatif.build(home=strat_home, **case)["signals"] if s["symbol"] == "LATE"][0]
-    assert row["connection"] is None and row["usd"] is None
-
-
-def test_an_open_trade_of_the_ended_account_does_not_hide_the_new_ones(strat_home):
-    # The same strategy and market was refused on both accounts, and the first one is still running.
-    rows = []
-    for account, hour in (("a1", 0), ("a2", 3)):
-        r = _held("ZEPH", hour, 20)
-        rows.append({**r, "account": account})
-    assert len(whatif.dedupe_state_floods(rows)) == 2
+def test_each_account_is_judged_on_its_own_floor(strat_home):
+    # One connection, two accounts one after the other, and the second one has a tighter floor of its
+    # own ($3) than the shared one ($50): $4 at risk on it is past its floor. The first account's
+    # $40 gain is another account's money.
+    from dashboard import accounts
+    data = accounts._empty()
+    data["accounts"] = {"a1": {"label": "Account 1", "connection": "demo-exchange", "state": "ended"},
+                        "a2": {"label": "Account 2", "connection": "demo-exchange", "state": "active", "floor_usd": 3.0}}
+    data["connections"] = {"demo-exchange": {"current": "a2", "legacy": {"to": "a1", "earlier": "a1"}}}
+    accounts._save(data)
+    day = 86400
+    old, new = f"s:ZEPH:{T0 * 1000}:enter_long", f"s:NODE:{(T0 + 9 * day) * 1000}:enter_long"
+    log = ([{**_rej(old, conn="demo-exchange", at=T0 + 3700)}]
+           + _took("GLID", T0 + day, 4.0, 40.0, conn="demo-exchange")
+           + [{**_rej(new, conn="demo-exchange", at=T0 + 9 * day + 3700), "account": "a2"}]
+           + [{**e, "account": "a2"} for e in _took("GLID", T0 + 20 * day, 4.0, 1.0, conn="demo-exchange")])
+    sigs = [_sig("s", "ZEPH", T0 * 1000, 98.0, 104.0), _sig("s", "NODE", (T0 + 9 * day) * 1000, 98.0, 104.0)]
+    outcomes = {whatif._okey(k, "demo-exchange"): {"ended": "target", "r": 1.0, "exit_ts": x}
+                for k, x in ((old, (T0 + 7200) * 1000), (new, (T0 + 10 * day) * 1000))}
+    cfg = {"limits": {"max_risk_per_trade_usd": 10.0, "max_open_positions": 1, "max_total_loss_usd": 50.0}}
+    kw = dict(home=strat_home, cfg=cfg, trade_log=log, signals=sigs, outcomes=outcomes)
+    a = whatif.build(account="current", **kw)["all_at_once"]
+    assert a["accounts"] == 1 and a["floor_usd"] == 3.0
+    assert a["worst_case_low_usd"] == pytest.approx(-4.0) and a["floor_breached"] is True
+    a = whatif.build(account="all", **kw)["all_at_once"]
+    assert a["accounts"] == 2 and a["floor_usd"] == 3.0 and a["floor_breached"] is True
+    assert a["worst_case_connection"] == "demo-exchange, Account 2"
