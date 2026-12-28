@@ -2716,7 +2716,7 @@ export function claudeType(e){
   if (e.event === "backtest") return "backtest";
   if (e.event === "deployment"){ const k = e.event_kind || e.kind; return k === "stopped" ? "stopped" : k === "live" ? "live" : "paper"; }
   if (e.event === "trade_settings") return "trade settings";
-  if (e.event === "limits_set" || e.event === "switch_off_rule") return "limits";   // a switch-off rule is a limit the user chose
+  if (e.event === "limits_set" || e.event === "size_rule_set" || e.event === "switch_off_rule") return "limits";   // a switch-off rule is a limit the user chose
   if (e.event === "kill_switch") return "kill";
   if (e.event === "stop_entries") return "entries";
   if (typeof e.event === "string" && e.event.indexOf("lesson") === 0) return "lesson";
