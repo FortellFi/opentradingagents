@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import List, Optional
 
 from . import (__version__, accounts, alerts, backtest, case_against, codecheck, costs as costs_mod, dashboard, data, deflated, deployments, exits,
-               fewtrades, fingerprint, floor_odds, inputs as inputs_mod, kept, leadtime, lessons, library, liquidation,
+               fewtrades, fingerprint, floor_odds, inputs as inputs_mod, kept, late_signal, leadtime, lessons, library, liquidation,
                live_accounts, live_check, losing_streak, markets, nearby, newsgate, odds, paper, pauses, pooled,
                random_entry, review, risk, share, sources, spec, state,
                switchoff, testplan, trader, universes, variants, versions, whatif)
@@ -803,6 +803,17 @@ def _finish_backtest(args, s, res, cfg, source, ti, fp,
     if not args.trades:
         res.pop("trades")
     _print(res)
+
+
+def cmd_late_signals(args) -> None:
+    """Show or set what happens to an entry signal missed while the app was off: enter (the default),
+    ask or skip. An agent may make it stricter after the user's yes; looser is the user's step on the page."""
+    if args.set:
+        st = late_signal.set_choice(args.set, source=state.agent_source(), model=state.agent_model())
+        _print({"late_signal": st, "says": f"Saved. {st['says']}"})
+    else:
+        st = late_signal.status()
+        _print({"late_signal": st, "says": st["says"]})
 
 
 def cmd_test_plan(args) -> None:
@@ -1963,6 +1974,11 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--mode", choices=list(testplan.MODES),
                     help="setting: off, advice or required. Stricter only; looser is the user's step on the page")
     sp.set_defaults(random_entry=None)
+
+    sp = add("late-signals", cmd_late_signals, "show or set what happens to an entry signal missed while the app was "
+                                               "off or asleep: enter (default), ask or skip")
+    sp.add_argument("--set", choices=list(late_signal.CHOICES),
+                    help="enter, ask or skip. Stricter only (toward skip); looser is the user's step on the page")
 
     sp = add("signal", cmd_signal, "compute the current signal (no orders)")
     sp.add_argument("name")

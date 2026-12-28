@@ -55,6 +55,7 @@ EVENT_KINDS: Dict[str, Tuple[str, ...]] = {
     "open_unprotected": ("problem",), "open_unknown": ("problem",), "open_not_filled": ("problem",),
     "nofill": ("problem",), "missing_but_protected": ("problem",), "missing_no_close_shown": ("problem",),
     "journal_unreadable": ("problem",), "entry_record_reset": ("problem",),
+    "late_signal_set": (),   # the late signal setting changed (late_signal.py): journal.jsonl
     "entry_retry": (),   # the "failed" before it is the problem; an ask is an approval
     "kill_switch": (),   # a stop only when it was switched on, see _kinds
     "stop_entries": (),  # the same: a stop only when new trades were stopped, see _kinds

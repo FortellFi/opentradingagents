@@ -11,6 +11,12 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 ## [Unreleased]
 
 ### Added
+- A choice for **late signals**: an entry signal whose candle closed while the app was off or the computer
+  asleep, found still valid but older than the first 10% of the next candle (`execution.entry_retry_cutoff`).
+  Enter it (the default, as before), ask (it waits in the approvals with its age and the price then and now)
+  or skip it (nothing sent, and noted). Only new entries on Auto; exits and stops are never held back, and
+  every limit still applies. In Your profile, or `opentradingagents late-signals [--set ask]`; your agent
+  can only make it stricter. A signal that a slow price source brings late while the app is awake is not one.
 - A **test plan**: write down the idea, why it should make money, what would prove it wrong, the
   markets, history, costs, exits, pass rules and every setting that will be tried, and lock it before the
   first result. `opentradingagents test-plan lock <strategy> --why "..." --try fast=10,12,14` locks one,

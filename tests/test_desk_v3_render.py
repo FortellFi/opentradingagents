@@ -1976,6 +1976,14 @@ def test_friendly_error_maps_known_cases(page, d, tmp_path):
     assert "$49.80" in fe["cents"] and "$49 " not in fe["cents"], fe["cents"]
 
 
+def test_a_late_signal_your_setting_skipped_is_calm(page, d, tmp_path):
+    ev = {"event": "skipped", "late_signal": True, "at": int(time.time()) - 60, "strategy": "sample-trend", "symbol": "ZEPHUSDT",
+          "reason": "its candle closed while the app was off or asleep, 71 minutes ago, so your late signal setting skipped it"}
+    out = render({**page, "trading": {**page["trading"], "journal": [ev]}}, d, tmp_path)
+    feed = out["activity"] if "activity" in out else json.dumps(out)
+    assert "missed while the app was off" in feed and "ZEPH order refused" not in feed
+
+
 def test_a_full_slots_skip_is_calm_not_an_attention_fault(page, d, tmp_path):
     html = render(page, d, tmp_path)["live"]
     # donchian-breakout could not open only because every slot is in use: a calm skip, not a fault

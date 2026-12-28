@@ -328,7 +328,7 @@ ROUTES = {
     "/api/accounts/start": "page", "/api/accounts/keep": "page", "/api/accounts/reopen": "page",
     "/api/accounts/label": None, "/api/approvals/decide": "looser", "/api/kill": "looser",
     "/api/practice": None, "/api/lessons": None, "/api/stop-entries": "looser",
-    "/api/test-plan/setting": "page", "/api/test-plan/answer": "page",
+    "/api/late-signal": "looser", "/api/test-plan/setting": "page", "/api/test-plan/answer": "page",
 }
 
 

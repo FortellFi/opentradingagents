@@ -23,7 +23,7 @@ try:
 except ImportError:  # pragma: no cover - not on this platform
     fcntl = None  # type: ignore
 
-from . import accounts, adapters, entry_retry, exits, kept, liquidation, markets, pauses, risk, secrets, signals, state, switchoff
+from . import accounts, adapters, entry_retry, exits, kept, late_signal, liquidation, markets, pauses, risk, secrets, signals, state, switchoff
 
 CONNECTIONS, POSITIONS, APPROVALS, JOURNAL = "connections.json", "positions.json", "approvals.json", "trades.jsonl"
 CHECKS = "checks.json"   # per connection: when its positions were last read at the venue, and how it went
@@ -1178,7 +1178,11 @@ class Trader:
              "strategy_risk": strategy_risk or {}, "managed": managed,
              "status": "pending", "created_at": int(time.time()), "expires_at": sig["expires_at"]}
         because = because or settings.get("ask_because")
+        if settings.get("ask_kind") == "late" and _finite(sig.get("ref_price")) and _finite(order.get("price")):
+            because += f". Price then {sig['ref_price']:.6g}, now {order['price']:.6g}"
         why = {"asked_because": because} if because else {}   # an entry that would not have been asked
+        if settings.get("ask_kind"):
+            why["asked_kind"] = settings["ask_kind"]
         a.update(why)
         all_[a["id"]] = a
         state.write_json(APPROVALS, all_)
@@ -1228,6 +1232,14 @@ class Trader:
                 settings = dict(settings, mode="ask", ask_because="The record of entry tries was damaged after "
                                 "this signal, so it may have been tried already. Check the venue first")
         settings = dict(settings, entry_record=tid)
+        # a first try only: a retry has its own cut-off. One a stopped run claimed and never sent is one too
+        if settings["mode"] == "auto" and (retry is None or (retry.get("taken_over") and not retry.get("tries"))):
+            late = self._late_choice(sig)
+            if late == "skip":
+                return self._skip_late(tid, sig, conn)
+            if late == "ask":   # the normal Ask me path, with every check
+                settings.update(mode="ask", ask_kind="late", ask_because=f"Its candle closed while the app was off "
+                                f"or asleep, {entry_retry.age_text(sig)} ago")
         if retry:
             settings["retry_since"] = retry["first_at"]
             if retry.get("tries"):
@@ -1247,6 +1259,25 @@ class Trader:
         except Exception as e:  # noqa: BLE001 - never turns an opened trade into a failure
             self._retry_note("gave_up", sig, conn, f"The record of entry tries could not be saved after this try "
                              f"({e}), so it is not tried again. The line before says what happened to the order")
+        return ev
+
+    def _late_choice(self, sig: Dict) -> Optional[str]:
+        """``late_signal``'s choice for a signal missed while the app was off and older than the retry
+        cut-off, or None for any other signal (entered as usual)."""
+        if not late_signal.missed_while_off(entry_retry.signal_time(sig)) \
+                or time.time() <= entry_retry.last_retry_at(sig, entry_retry.cutoff_share(self.cfg)):
+            return None
+        return late_signal.load()["choice"]
+
+    def _skip_late(self, tid: str, sig: Dict, conn: str) -> Dict:
+        try:
+            entry_retry.finish(tid, "skipped")
+        except Exception:  # noqa: BLE001 - the skip stands: a record not finished is not entered again by this run
+            pass
+        ev = _journal("skipped", signal=sig["id"], connection=conn, strategy=sig["strategy"], symbol=sig["symbol"],
+                      late_signal=True, reason=f"its candle closed while the app was off or asleep, "
+                      f"{entry_retry.age_text(sig)} ago, so your late signal setting skipped it. Nothing was sent")
+        self.publish("trade", ev)
         return ev
 
     def _entry_failed(self, sig: Dict, settings: Dict, err: Exception, nothing_sent: Optional[bool]) -> Dict:
