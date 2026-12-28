@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from . import inputs as inputs_mod
-from . import (accounts, alerts, backtest, costs, data, deployments, desk_stats, effective_bets as effbets, exits,
+from . import (accounts, agent_models, alerts, backtest, costs, data, deployments, desk_stats, effective_bets as effbets, exits,
                floor_odds, leadtime, lessons, library, live_accounts, live_check, losing_streak, newsgate, odds,
                paper, review, risk, signals, sources,
                spec, state, strategy_page, switchoff, testplan, trader, variants, versions, whatif)
@@ -1831,6 +1831,16 @@ class _Handler(BaseHTTPRequestHandler):
                              "rules_chosen_by_you": not state.rules_are_default()})
         elif u.path == "/api/test-plan":
             self._json(200, testplan.setting())
+        elif u.path == "/api/agent-models":
+            # The preferred model per kind of work, the model each kind last used (from the journal),
+            # and the plain truth about who runs a model. Local files only, read-only.
+            self._json(200, {"agent_models": agent_models.status()})
+        elif u.path == "/api/model-list":
+            # The list the picker offers, from a public source and cached on disk (model_list.py).
+            # ``refresh`` renews the saved copy. The outbound read happens on this computer only; no
+            # part of the person is sent, and a failed read keeps the saved copy (see model_list.py).
+            from . import model_list
+            self._json(200, {"model_list": model_list.catalog(force=bool(q.get("refresh")))})
         elif u.path == "/api/lessons":
             # Cheap and read-only: no run log is touched on a poll. The page escapes everything,
             # and the notice travels with the list so a reader is reminded these are notes, not rules.
@@ -2151,6 +2161,18 @@ class _Handler(BaseHTTPRequestHandler):
                 if u.path.endswith("/setting"):
                     return self._json(200, testplan.set_mode(body.get("mode"), source="dashboard", page=True))
                 return self._json(200, {"answer": testplan.answer(str(body.get("plan") or ""), body.get("answer"))})
+            elif u.path == "/api/agent-models":
+                # The preferred model for one kind of work. It grants no right and changes no
+                # permission, so setting it loosens nothing: any caller with the page token may do it
+                # (``_not_the_page(None)``), like naming your agent. A bad kind or label is a 400 with
+                # the plain sentence; a key-like label is refused before anything is written.
+                if self._not_the_page(None):
+                    return
+                try:
+                    res = agent_models.set_kind(body.get("kind"), body.get("model"), source=who["source"])
+                    return self._json(200, {"ok": True, "agent_models": res})
+                except ValueError as e:
+                    return self._json(400, {"error": str(e)[:300]})
             elif u.path == "/api/lessons":
                 # The user is on the page: added_by is "you", and the journal records it as a
                 # dashboard change. A refusal (limit, near-duplicate, secret, bad text) is a 400

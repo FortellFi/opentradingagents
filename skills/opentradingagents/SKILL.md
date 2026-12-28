@@ -36,6 +36,23 @@ into words, so `CLI="python3 ..."; $CLI stages` fails with "no such file or dire
 
 Data, settings and history are kept in `~/.opentradingagents`.
 
+### Preferred model per kind of work
+
+The person can say, on the Your profile page, which model they would like you to use for a kind of
+work (designing and judging strategies, building and testing ideas, news and research reading, quick
+lookups). This app never runs a model: these are only preferences you read and follow if your product
+can choose one. Nothing in the project acts on them for you yet.
+
+- Before a kind of work, read them in one call: `$CLI agent models`. The JSON gives the preferred
+  model per kind and one sentence on what to do if you cannot choose.
+- If you can start a helper on that model, do so. If not, carry on with whatever you use and say so
+  once; never block on it.
+- Set one only after the person says yes in the chat, e.g.
+  `$CLI agent models --set design=<model>` (an empty value resets a kind to the default). It grants
+  no right and changes no permission.
+- Always report the model you really ran on through `OPENTRADINGAGENTS_MODEL`, never the preferred
+  one; the app records what you report and cannot check it.
+
 ## How it works
 
 - **The four steps**: every strategy is on exactly one of **Describe -> Backtest -> Paper ->
