@@ -11,6 +11,15 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 ## [Unreleased]
 
 ### Added
+- An entry that fails is followed up instead of dropped. A passing fault (the venue is busy or not
+  reachable) with surely nothing placed is tried again after 1, 3 and 8 minutes, within the first 10%
+  of the candle (`execution.entry_retry_cutoff`; 0 switches it off). Anything a person should decide,
+  and a retry that ran out of time, goes to the approvals with the reason. An order that may have
+  reached the venue is never sent again. Your limits stay as they are. Each signal has one record
+  (`entry_tries.json`), so it is entered at most once, also after a restart: before, a restart within
+  the candle entered a failed, skipped or already closed signal again. `opentradingagents trading`
+  lists the records in `entry_tries`. An adapter says when nothing was placed; CCXT and Fortell do,
+  and on any other adapter a refused order ends as before while a failed price read is tried again.
 - Dashboard: the Positions page now has four tabs over the data the desk already holds, each with
   its own Venue, Strategy, Market, side-or-kind filters and a search box. A filter select stays shown
   while a value is set (with a Clear control), so a tab is never left empty with no visible reason,

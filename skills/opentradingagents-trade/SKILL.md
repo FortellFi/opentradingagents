@@ -377,6 +377,21 @@ stop and target, counted against the limits and covered by exits and the kill sw
 the venue shows it (`open_confirmed`, with the real entry and size) or two reads in a row show
 it is not there (`open_not_filled`, nothing booked).
 
+**An entry that failed.** The `failed` row in the journal says what comes next in `next_step`:
+
+| `next_step` | When | What happens |
+|---|---|---|
+| `retry` | A passing fault (the venue is busy or not reachable) and surely nothing was placed | Tried again after 1, 3 and 8 minutes, within the first 10% of the candle (`execution.entry_retry_cutoff`, 24 minutes on 4h; 0 switches retries off). Then the user is asked |
+| `ask` | Nothing was placed, but a person should decide (a missing permission, not enough margin, a venue rule) | It waits in the approvals with the reason in `asked_because`, until the signal expires |
+| `unsure` | The order may have reached the venue | Never sent again and never asked. Tell the user to check the venue |
+
+A retry runs every check again, is never larger than the first size, and allows less chasing (0.25×
+the stop distance). It ends for good when the kill switch was used or its trade was changed since
+the first try, also when it was switched back. A signal is entered once: after a restart one that was
+handled before is not entered again (`entry_retry` with `step: already_handled`). To see where each
+one stands, read `entry_tries` in `opentradingagents trading` (`state`, `tries`, `next_at`, `why`,
+`outcome`). Never place a failed entry by hand for the user, and never raise a limit to get it in.
+
 **Liquidation before the stop.** With leverage the stop can sit beyond the liquidation price,
 and then the venue closes the position first. Every entry (signal, approval and missed-fill
 retry) is checked at the price then: it is **refused** when the exchange would liquidate it

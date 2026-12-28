@@ -112,6 +112,11 @@ DEFAULT_CONFIG = {
         # If nothing fills within max_slippage_pct, try again this many more times with a fresh
         # price (re-checking the setup is still valid each time) before giving up.
         "nofill_retries": 2,
+        # An entry the venue could not take for a passing reason (busy, not reachable) and surely
+        # did not place is tried again after 1, 3 and 8 minutes, but no later than this share of the
+        # signal's candle: 0.1 is 24 minutes on 4h, 6 on 1h. Then you are asked. 0 = never on its
+        # own, only asked. See dashboard/entry_retry.py.
+        "entry_retry_cutoff": 0.1,
         # An entry is refused when the exchange would liquidate it before its stop, or less than
         # this far past the stop, in percent of the entry-to-stop distance (dashboard/liquidation.py).
         # 20 matches the room check's allowance for a stop that fills late (limits.stop_overshoot_pct).
