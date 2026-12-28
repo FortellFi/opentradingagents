@@ -192,6 +192,20 @@ Two things that are NOT a pause, and say so when a user reaches for them:
 - **Stop all trading** (the kill switch) closes every position opentradingagents opened,
   at once. That is an emergency stop, not a pause.
 
+## What losing streak is normal (tell them before they go live)
+
+Before a strategy goes live, tell the user how long a run of losses in a row is normal for it,
+so they do not switch off a good strategy after six losses when six was normal. Run
+`$CLI streak <strategy> --symbol BTCUSDT [--risk USD]`. It reads the strategy's own trades
+(live, then paper, then backtest, labelled) and the `says` line reads plainly, for example
+"In 100 trades, 6 losses in a row is typical and 9 is still normal. At your $5.00 limit a trade,
+9 in a row costs about $47.10." The money uses the risk-per-trade limit. It is report-only and
+never changes a limit or switches anything off. It needs at least 20 trades; below that it says
+so rather than guessing, and the run the strategy is on now never counts toward what is normal.
+Without `--symbol` all its markets are counted together in the order the trades closed: three
+markets that each lost their last 4 read as 12 in a row.
+The dashboard shows the same line on the Ready-to-trade card, the live page and the go-live banner.
+
 ## Switch-off rule
 
 A rule the user decides **before** it is needed: once one live strategy's own closed trades
@@ -398,6 +412,8 @@ position is gone.
 $CLI trading      # connections (never keys), open positions, pending approvals, recent activity
 $CLI review       # an honest review of the recorded trades (see the main skill); --text to read
 $CLI order-delay  # how long live trades took from signal to order, and what the delay cost
+$CLI odds         # report only: the chance to pass an evaluation, or to be in profit, beside no edge
+                  # no account yet: --strategy NAME --target 8 --max-loss 5 --days 30
 ```
 
 `order-delay` reads the journal only. It splits the time from the candle closing to the fill
@@ -410,6 +426,10 @@ slow setup apart from a bad strategy. Read its `says` line out, with the same sa
 caveat as `review`. Paper has no order, so only real trades are counted. Add an optional
 strategy and `--symbol BTCUSDT` to narrow it. It is read-only and never places or changes
 anything.
+
+When you report odds, always give all three: the chance, its likely range, and the no-edge number.
+Never call one trade size the best: that is the user's decision. It needs 20 finished trades with both
+wins and losses; below that say there are too few, and never read a figure as 0% or 100%.
 
 Explain positions and the activity log in plain words: what opened, what closed with what
 result, what was rejected and why. When the user asks how they are doing or what is going

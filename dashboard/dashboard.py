@@ -29,7 +29,8 @@ from typing import Dict, List, Optional, Tuple
 
 from . import inputs as inputs_mod
 from . import (alerts, backtest, costs, data, deployments, desk_stats, effective_bets as effbets, exits,
-               floor_odds, leadtime, lessons, library, live_accounts, live_check, newsgate, paper, review, risk, signals, sources,
+               floor_odds, leadtime, lessons, library, live_accounts, live_check, losing_streak, newsgate, odds,
+               paper, review, risk, signals, sources,
                spec, state, strategy_page, switchoff, trader, variants, versions)
 from .providers import hyperliquid, sec_edgar, treasury
 from . import secrets
@@ -1059,8 +1060,15 @@ class Live:
         while True:
             try:
                 if self.trader.connections():
+                    # read once, used by both when it is long enough: what the page adds makes no
+                    # venue call of its own
+                    pool = floor_odds.collect_r_multiples(self.cfg, self.trader)
+                    room = self.trader.floors()
                     self._floor_odds = {"at": int(time.time()),
-                                        **floor_odds.reports(self.cfg, self.trader)}
+                                        **floor_odds.reports(self.cfg, self.trader, pool=pool, floors=room),
+                                        "odds": odds.reports(self.cfg, room, odds.collect(self.cfg, self.trader, pool),
+                                                             self.accounts.public_snapshot(),
+                                                             paths=odds.PAGE_PATHS)["connections"]}
                     self.publish("state", self.snapshot())
             except Exception:  # noqa: BLE001
                 traceback.print_exc()
@@ -1589,6 +1597,12 @@ class _Handler(BaseHTTPRequestHandler):
                                                    q.get("symbol") or None, q.get("connection") or None))
             except Exception as e:  # noqa: BLE001 - a replay fault is the page's error state, not a 500 page
                 self._json(400, {"error": str(e)})
+        elif u.path == "/api/streak":
+            # How long a losing streak is normal for one strategy, report-only. The live page
+            # asks for this with no exchange call: journal and saved runs only (include_paper
+            # off), and the Monte Carlo is cached by the trades it used.
+            self._json(200, losing_streak.for_strategy(
+                q["strategy"], q.get("symbol") or None, self.live.cfg, include_paper=False))
         elif u.path == "/api/review/latest":
             # The most recent stored journal review, or an empty marker. Read-only.
             self._json(200, review.latest() or {"review": None})

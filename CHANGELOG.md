@@ -190,6 +190,14 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   the backtest at the measured rate, as a suggestion only. The live detail page shows it as a
   "Live vs backtest" section, computed on demand when the page opens. It changes nothing: not a
   setting, not a mode, not a cost.
+- `streak <strategy>`: report-only, how long a run of losses in a row is normal over the next 50
+  and 100 trades (plain and block resampled, the longer kept) and what the 1-in-20 run costs at
+  your risk. Without `--symbol` all the strategy's markets count together, in the order the trades
+  closed. Shows on the Ready-to-trade card, the go-live banner, and the `backtest` output.
+- `odds`: the chance to pass an account's rules (profit target, loss limits, deadline), or to be in
+  profit after N trades, beside the same number with no edge and a likely range. Report only. Also on
+  the connection card; `--strategy` works from a saved backtest without a connection. It gives no figure
+  under 20 finished trades or when they were all wins or all losses, and never says 0% or 100%.
 - Strategy code check: `validate` now reads and tries each `signal.py` for common mistakes: reaching the network, files or
   keys, a different answer for the same candles, an entry with no stop or a stop on the wrong side, a crash on flat prices.
   Code seen to reach outside is reported and not run. It catches mistakes; it is not a sandbox, so read a stranger's code.
