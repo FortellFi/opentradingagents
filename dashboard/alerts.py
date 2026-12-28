@@ -47,7 +47,7 @@ import time
 import urllib.parse
 from typing import Dict, List, Optional, Tuple
 
-from . import secrets, state
+from . import kept, secrets, state
 
 FILE = "alerts.json"           # channels (no secrets), the daily time, the masked ping address
 STATE = "alerts_state.json"    # where reading stopped, what waits to go, what was sent, how it went
@@ -554,6 +554,7 @@ class Worker:
         self.window: Dict[str, List[float]] = {}   # channel -> when its last messages went
         self.started = time.time()
         self.ended: Optional[float] = None         # when the last round ended
+        self._told_not_saved: Optional[int] = None   # the full disk already said (kept.py)
         self.stop = threading.Event()
         self._dirty = True
         self.publish()
@@ -621,7 +622,7 @@ class Worker:
         for raw in chunk[:end].split(b"\n"):
             try:
                 row = json.loads(raw)
-            except ValueError:
+            except (ValueError, RecursionError):
                 continue
             if isinstance(row, dict) and isinstance(row.get("event"), str):
                 out.append((hashlib.sha256(source.encode() + b"|" + raw).hexdigest()[:20], row))
@@ -843,6 +844,16 @@ class Worker:
             ps.update(last_failure="the call failed for a reason this app does not know", last_failure_at=int(now))
         self._dirty = True
 
+    def _not_saved(self, conf: Dict, now: float) -> None:
+        """Once each time the disk stops taking writes (kept.py). The logs an alert is read from are
+        not written then, so this is the alert that still comes."""
+        left = kept.status()
+        if left and self._told_not_saved != left["since"]:
+            self._told_not_saved = left["since"]
+            self.enqueue(_msg(f"disk:{left['since']}", now, "urgent", "not_saved", "The disk takes no writes",
+                              ["Exits, stops and the kill switch go on. No new trade opens.",
+                               "Free some space before you stop the app."]), conf)
+
     def tick(self, now: Optional[float] = None) -> None:
         now = time.time() if now is None else now
         conf, t0 = _conf(), time.monotonic()
@@ -852,6 +863,7 @@ class Worker:
                 if not self.st["engine"].get("told"):
                     self.st["engine"] = {}
             self.gather(conf, now)
+            self._not_saved(conf, now)
             self.deliver(conf, now)
             self.ping(conf, now)
             if now - float(self.st["worker"].get("alive_at") or 0) >= 30:

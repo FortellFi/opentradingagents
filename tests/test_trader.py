@@ -175,9 +175,9 @@ def test_the_journal_records_who_flipped_the_kill_switch(t):
     """The Desk's recent-actions panel tells Claude's kill from the user's own, so the switch
     records its source. This never changes what the switch does."""
     t.kill(True, source="claude")
-    t.kill(False)                        # default: the user at the keyboard
+    t.kill(False, source="dashboard")    # only the user, at the dashboard, can do this
     evs = [e for e in trader.journal() if e["event"] == "kill_switch"]
-    assert evs[0]["source"] == "user" and evs[0]["on"] is False      # newest first
+    assert evs[0]["source"] == "dashboard" and evs[0]["on"] is False      # newest first
     assert evs[1]["source"] == "claude" and evs[1]["on"] is True
 
 

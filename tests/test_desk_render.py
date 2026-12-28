@@ -1430,6 +1430,67 @@ def test_case_against_section_is_not_also_a_glance_card(strat_info, payloads, tm
     assert html.count("The case against") >= 2                       # its own card, and For agents
 
 
+# ---------------------------------------------------------------- the test plan
+
+PLAN = {"id": "ab12", "at": 1_790_000_000, "strategy": "a-real-one", "idea": "Trends <b>run</b>", "why": "late buyers",
+        "wrong_if": "under 1.0", "terms": {"markets": [["ZEPH"], ["NODE"]], "timeframe": "4h", "bars": 3000,
+                                           "data_source": "demo-exchange", "holdout_pct": 20,
+                                           "costs": {"ZEPH": {"fee_bps": 4, "slippage_bps": 2}}},
+        "tries": {"fast": [10, 12]}, "planned": 4, "seen": 0, "after": None, "change": "", "problem": None,
+        "answer": None, "needs_yes": False}
+
+
+def _plan_html(payloads, strat_info, tmp_path, **b):
+    block = {"mode": "off", "plans": [PLAN], "edited": False, "last_run": None, "honest": "Only here.",
+             "count": {"trials": 4, "everything": 9, "strategies": 2, "says": "1 saved", "names": ["a-real-one"],
+                       "gone_runs": 0}, **b}
+    html = render_strategy({**strat_info, "test_plan": block}, payloads["deps"], payloads["paper"], payloads["state"],
+                           tmp_path)
+    assert "undefined" not in html and "NaN" not in html
+    return html
+
+
+def test_the_test_plan_card(payloads, strat_info, tmp_path):
+    html = _plan_html(payloads, strat_info, tmp_path)
+    assert "Locked, not run yet" in html and "Trends &lt;b&gt;run&lt;/b&gt;" in html
+    assert "ZEPH, NODE 4h; 3,000 bars; prices from demo-exchange; fee 4 and slippage 2 bps; last 20% held back; trying fast 10, 12" in html
+    assert "4 tries planned" in html and "Tries for this idea" in html and "data-planans" not in html
+
+
+def test_the_test_plan_card_names_what_differed_and_an_old_plan(payloads, strat_info, tmp_path):
+    html = _plan_html(payloads, strat_info, tmp_path, edited=True,
+                      plans=[{**PLAN, "change": "slower", "problem": None}, {**PLAN, "id": "old"}],
+                      last_run={"n": 3, "state": "changed", "word": "changed after seeing results", "says": "x",
+                                "differs": ["fast is 20, the plan says 10 or 12"]})
+    assert "Last run: changed after seeing results" in html and "fast is 20, the plan says 10 or 12" in html
+    assert "1 earlier plan, all counted" in html and "edited after this plan was locked" in html
+
+
+def test_a_yes_is_asked_for_only_while_a_plan_is_required(payloads, strat_info, tmp_path):
+    late = {**PLAN, "seen": 3, "needs_yes": True}
+    assert 'data-planans="yes"' in _plan_html(payloads, strat_info, tmp_path, mode="required", plans=[late])
+    html = _plan_html(payloads, strat_info, tmp_path, plans=[late])
+    assert "data-planans" not in html and "after 3 tries had a result" in html
+    html = _plan_html(payloads, strat_info, tmp_path, mode="required", plans=[{**late, "answer": "no"}])
+    assert "You said no" in html and "data-planans" not in html
+
+
+def test_no_plan_and_not_asked_for_shows_no_card(payloads, strat_info, tmp_path):
+    assert strat_info["test_plan"]["plans"] == [] and ">Test plan<" not in _plan_html(payloads, strat_info, tmp_path, plans=[])
+    assert "Nothing was written down" in _plan_html(payloads, strat_info, tmp_path, plans=[], mode="required")
+
+
+def test_the_profile_holds_the_test_plan_setting(strat_home, tmp_path):
+    from dashboard import state, testplan
+    src = PROF_HARNESS.replace("Object.assign(P, {data: __DATA__})",
+                               f"Object.assign(P, {{data: __DATA__, plan: {json.dumps(testplan.setting())}}})")
+    f = tmp_path / "p.js"
+    f.write_text(src.replace("__PROF__", profile_source()).replace("__RULES__", rule_rows()).replace("__CONNS__", "[]")
+                 .replace("__DATA__", json.dumps(state.onboarding())).replace("__UTILSRC__", module("util")))
+    html = json.loads(subprocess.run(["node", str(f)], capture_output=True, text=True).stdout)["html"]
+    assert 'data-planmode="off" aria-pressed="true"' in html and 'data-planmode="required" aria-pressed="false"' in html
+
+
 def test_no_case_against_card_when_there_is_none(strat_info, payloads, tmp_path):
     """No section, no card: nothing empty, no nagging."""
     html = render_strategy({**strat_info, "case_against": None}, [], [], payloads["state"], tmp_path)

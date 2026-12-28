@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from dashboard import adapters, deployments, entry_retry, signals, state, trader
+from dashboard import accounts, adapters, deployments, entry_retry, signals, state, trader
 from dashboard.adapters import fake
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -335,7 +335,7 @@ def test_a_change_during_the_wait_ends_it_for_good(t, monkeypatch, what, word):
     if what.startswith("kill"):
         t.kill(True)
         if what == "kill_on_off":
-            t.kill(False)
+            t.kill(False, source="dashboard")
     elif what.startswith("off"):
         deployments.stop_live("sample-trend", "ZEPH", venue=CONN)
         if what == "off_on":
@@ -378,7 +378,7 @@ def test_a_switch_just_before_the_send_stops_the_retry(t, monkeypatch, what):
 def test_kill_on_and_off_while_a_try_is_out(t, monkeypatch):
     def price(ad, s):
         t.kill(True)
-        t.kill(False)
+        t.kill(False, source="dashboard")
         offline()
     monkeypatch.setattr(fake.FakeAdapter, "price", price)
     s = sig()
@@ -401,6 +401,150 @@ def test_a_switch_of_mode_marks_the_trade_as_changed(t, monkeypatch):
     deploy("auto", since=5)
     assert "changed_at" not in deployments.go_live("sample-trend", "ZEPH", CONN, approval="auto")
     assert deployments.go_live("sample-trend", "ZEPH", CONN, approval="ask")["changed_at"] >= int(time.time()) - 2
+
+
+# ------------------------------------------------------------------ stop new trades, and the loss floor
+
+def reach_floor(t):
+    """The account lost more than the floor of 1000, on as many reads as the engine asks for."""
+    fake.BOOK["balance"] = 8_500.0
+    for i in range(1, 5):
+        t._check_floor(CONN, time.time() + 100 * i)
+    assert CONN in t.floor_latches()
+
+
+@pytest.mark.parametrize("how,word", [
+    ("stopped", "new trades are stopped"), ("stopped and allowed", "new trades were stopped since"),
+    ("a stop that ended by itself", "new trades were stopped since"), ("unreadable", "new trades are stopped"),
+    ("floor", "loss floor"), ("floor and released", "loss floor")])
+def test_a_stop_between_two_tries_ends_the_retry_and_says_so(t, monkeypatch, how, word):
+    fail_reads(monkeypatch)
+    sent, s = count_opens(monkeypatch), sig()
+    t.handle_signal(s, AUTO, RISK)
+    if how == "unreadable":
+        (state.home() / trader.STOP_ENTRIES).write_text("{")
+    elif how == "a stop that ended by itself":
+        at = int(time.time())
+        state.write_json(trader.STOP_ENTRIES, {"on": True, "at": at, "until": at})
+    elif how.startswith("stopped"):
+        t.set_stop_entries(True)
+        if how != "stopped":
+            t.set_stop_entries(False, source="dashboard")
+    else:
+        reach_floor(t)
+        fake.BOOK["balance"] = 10_000.0
+        if how != "floor":
+            assert t.release_floor(CONN, "raised")
+    said = []
+    t.publish = lambda e, p: said.append(p)
+    due(t)
+    assert not sent and rec(s)["state"] == "done" and t.approvals() == [] and due(t, 5000) == 0
+    assert steps()[-1] == "gave_up" and word in rows("entry_retry")[-1]["reason"]
+    assert said[-1]["step"] == "gave_up"                       # the page is told at once, not only the journal
+
+
+@pytest.mark.parametrize("what", ["stop", "floor"])
+def test_a_stop_after_the_last_limit_check_sends_nothing(t, monkeypatch, what):
+    fail_reads(monkeypatch)
+    s = sig()
+    t.handle_signal(s, AUTO, RISK)
+    sent, real, n = count_opens(monkeypatch), trader.risk.check, [0]
+
+    def check(*a, **k):
+        out = real(*a, **k)
+        n[0] += 1
+        if n[0] == 2:
+            t.set_stop_entries(True) if what == "stop" else state.write_json(
+                trader.FLOOR_LATCH, {CONN: {"at": int(time.time()), "floor": 1000.0}})
+        return out
+    monkeypatch.setattr(trader.risk, "check", check)
+    due(t)
+    assert not sent and not t.positions() and rec(s)["state"] == "done" and due(t, 5000) == 0
+    assert ("stopped" if what == "stop" else "loss floor") in rows("rejected")[-1]["reasons"][0]
+
+
+def test_a_fault_while_new_trades_are_stopped_is_not_asked(t, monkeypatch):
+    """Such a card could not be approved. The stop goes on while the try is out."""
+    def price(ad, s):
+        t.set_stop_entries(True)
+        not_allowed()
+    monkeypatch.setattr(fake.FakeAdapter, "price", price)
+    t.handle_signal(sig(), AUTO, RISK)
+    assert t.approvals() == [] and rows("entry_retry")[-1]["reason"] == "new trades are stopped"
+
+
+# ------------------------------------------------------------------ the account behind the connection
+
+def ident(vid="AC-ONE", st="active", **k):
+    return {"id": vid, "state": st, "reason": None, "result": None, "started_at": None, "ends_at": None,
+            "size_usd": 10_000.0, "currency": "USD", **k}
+
+
+def seen(t, vid="AC-ONE", times=2, **k):
+    """``times`` good reads of the venue that show the account ``vid``, far enough apart to count."""
+    fake.BOOK["identity"] = ident(vid, **k)
+    for _ in range(times):
+        t.read_at = getattr(t, "read_at", time.time()) + 60
+        accounts.observe(CONN, {**fake.BOOK["identity"], "as_of": t.read_at}, fake.BOOK["balance"], now=t.read_at,
+                         quiet=not t.positions(), conn=t.connections()[CONN])
+        t.apply_account_changes()
+
+
+@pytest.fixture
+def acct():
+    """A venue that says which account the connection trades."""
+    fake.reset(balance=10_000, prices={"ZEPH": 100.0, "NODE": 50.0})
+    fake.BOOK["identity"] = ident()
+    tr = new_trader()
+    tr.add_connection(CONN, {"kind": "fake_accounts", "testnet": True}, {"api_key": "k", "secret": "s"})
+    seen(tr)
+    deploy()
+    return tr
+
+
+@pytest.mark.parametrize("answered", [False, True])
+def test_a_balance_that_waited_for_the_user_ends_the_retry(acct, monkeypatch, answered):
+    """A top-up leaves the strategies on, so the trade itself shows no change."""
+    fail_reads(monkeypatch)
+    sent, s = count_opens(monkeypatch), sig()
+    acct.handle_signal(s, AUTO, RISK)
+    fake.BOOK["balance"] = 20_000.0
+    seen(acct)
+    if answered:
+        acct.keep_counting_account(CONN, account="a1")
+    due(acct)
+    assert not sent and rec(s)["state"] == "done" and steps()[-1] == "gave_up" and due(acct, 5000) == 0
+
+
+def test_a_fault_while_the_account_waits_for_the_user_is_not_asked(acct, monkeypatch):
+    fake.BOOK["balance"] = 20_000.0
+    seen(acct)
+    fail_reads(monkeypatch, not_allowed)
+    acct.handle_signal(sig(), AUTO, RISK)                      # its card could not be approved
+    assert acct.approvals() == [] and "choose how the loss is counted" in rows("entry_retry")[-1]["reason"]
+
+
+def test_the_record_says_sending_only_after_the_account_check(acct, monkeypatch):
+    """An app that stops while it asks the venue for the account has sent nothing: the next run may go on."""
+    s, seen_as, real = sig(), [], fake.FakeAccountsAdapter.account_identity
+
+    def identity(ad):
+        r = rec(s)
+        seen_as.append(r and r["state"])
+        return real(ad)
+    monkeypatch.setattr(fake.FakeAccountsAdapter, "account_identity", identity)
+    assert acct.handle_signal(s, AUTO, RISK)["event"] == "opened" and seen_as[0] == "trying"
+
+
+def test_a_record_of_the_version_before_still_counts(t, monkeypatch):
+    """Word for word what the first version with retries wrote for an entry that opened."""
+    s, sent = sig(), count_opens(monkeypatch)
+    tid = f"{s['id']}:4h@{CONN}"
+    state.write_json("entry_tries.json", {"lost_at": None, "tries": {tid: {
+        "id": tid, "state": "done", "outcome": "opened", "pid": 1, "run": "1-x", "first_at": time.time() - 60,
+        "updated_at": time.time() - 60, "tries": 0, "careful": False, "signal": s, "connection": CONN,
+        "strategy_risk": RISK, "expires_at": s["expires_at"], "next_at": None}}})
+    assert t.handle_signal(s, AUTO, RISK) is None and not sent and steps() == ["already_handled"]
 
 
 # ------------------------------------------------------------------ versions and the switch-off rule
@@ -602,7 +746,7 @@ def test_a_kill_while_the_app_was_stopped_still_counts(t):
     entry_retry.begin(s, CONN, RISK)
     edit_record(s, run="other", pid=dead_pid(), first_at=time.time() - 20)
     t.kill(True)
-    t.kill(False)
+    t.kill(False, source="dashboard")
     t.handle_signal(s, AUTO, RISK)
     due(t)
     assert not t.positions() and t.approvals() == []

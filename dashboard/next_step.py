@@ -179,7 +179,7 @@ def compute(onboarding: Dict[str, Any], stages: List[Dict],
         if attention.get("killed"):
             actor, page = "you", "trading"
             cta = {"label": "Review the kill switch", "view": "trading"}
-            says = "Trading is stopped by the kill switch. Turn it back on when you are ready."
+            says = "Trading is stopped by the kill switch. Press Resume trading in the dashboard when you are ready."
         elif attention.get("floored"):
             actor, page = "you", "connections"
             nm = attention["floored"][0]

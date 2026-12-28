@@ -74,6 +74,7 @@ EVENT_KINDS: Dict[str, Tuple[str, ...]] = {
     "account_other_trade_left": (),
     # journal.jsonl
     "limits_set": (), "trade_settings": (), "deployment": (), "backtest": (),
+    "test_plan_locked": (), "test_plan_answer": (), "test_plan_setting": (), "test_not_saved": (),
     "review_ready": (), "news_check": (), "news_answer": (),
     "log_code": (), "log_started": (),   # the log check's own marks (logchain.py)
     "data_source": (),   # a data source switched on or off: a setting, not a problem
@@ -417,7 +418,7 @@ def _scan(key: str, path: Path, cur: Dict[str, Any], t: int, notices: List[str])
         ev = None
         try:
             row = json.loads(line.decode("utf-8", "replace")) if line.strip() else None
-        except ValueError:
+        except (ValueError, RecursionError):
             row = None
         if isinstance(row, dict):
             ev = make_event(key, row)

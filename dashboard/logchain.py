@@ -33,6 +33,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
+from . import kept
+
 try:
     import fcntl   # one writer at a time across processes: the command line and the dashboard
 except ImportError:  # Windows: only this process's own writers wait for each other
@@ -108,11 +110,11 @@ def plain(row: Dict) -> Dict:
 def append(path: Path, entry: Dict, default: Any = None) -> None:
     """Write one entry at the end of ``path``, linked to what is before it. One write call on a file
     opened for appending, so entries never mix; after a line cut off by a crash a new line is
-    started. It raises what a plain append would raise, and nothing else."""
+    started. All of it is written or nothing. It raises what a plain append (``kept.append``) would raise,
+    and nothing else, so on a full disk the entry can be kept and written later."""
     with open(path, "a+b", buffering=0, opener=lambda p, flags: os.open(p, flags, 0o644)) as f, \
             _locked(path, f) as held, _mutex:
-        size = f.seek(0, os.SEEK_END)
-        gap = b"\n" if size and (f.seek(size - 1), f.read(1))[1] != b"\n" else b""
+        size, gap = kept.end_of(f)
         note, first = _note(path), False
         try:
             link, unsure, first = _link(f, size, gap, note)
@@ -126,8 +128,7 @@ def append(path: Path, entry: Dict, default: Any = None) -> None:
             pending = digest(line)
         if first and (note is None or pending):   # before the line: a crash right after it still fits
             _keep(path, {"start": 0, "end": size, "hash": _digest_of(f, size), "pending": pending})
-        if f.write(gap + line) != len(gap + line):
-            return   # a full disk took a part of it: a cut-off line, as without this module
+        kept.whole(f, gap + line)
         try:
             end = f.tell()   # after an append this is the end of this very line, whoever else wrote
             now = {"start": end - len(line), "end": end, "hash": digest(line)}

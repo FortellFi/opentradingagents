@@ -227,7 +227,7 @@ def _has_legacy(connection: str, before: Optional[int] = None) -> bool:
                 try:
                     if float(json.loads(line).get("at") or 0) < before:
                         return True
-                except ValueError:
+                except (ValueError, RecursionError):
                     return True
     except OSError:
         return True   # cannot tell: keep an earlier-account bucket rather than guess
@@ -248,7 +248,7 @@ def _gone_connections(connected) -> Dict[str, int]:
     for line in text.splitlines():
         try:
             r = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
         name = r.get("connection") if isinstance(r, dict) else None
         if isinstance(name, str) and name and name not in connected and _finite(r.get("at")):
@@ -309,7 +309,7 @@ def _first(data: Dict, connection: str, now: float, conn: Optional[Dict],
     started = _ts(ident.get("started_at"))
     cur = _new_account(data, connection, now, ref=ref_of(data, ident.get("id")),
                        started_at=started, ends_at=_ts(ident.get("ends_at")),
-                       start_equity=float(base) if _finite(base) else None,
+                       start_equity=float(base) if _finite(base) and base > 0 else None,
                        currency=ident.get("currency") or (conn or {}).get("baseline_currency"),
                        size_usd=ident.get("size_usd") if _finite(ident.get("size_usd")) else
                        ((conn or {}).get("capital_usd") if _finite((conn or {}).get("capital_usd")) else None),
@@ -463,6 +463,29 @@ def floor_for(connection: str) -> Optional[float]:
     return float(v) if _finite(v) and v > 0 else None
 
 
+def unmeasured(connection: str) -> Optional[str]:
+    """Why the balance read on ``connection`` now says nothing about a loss, or None. The start the
+    loss is counted from is another account's: a new one waits for the user's start, or its start is
+    not finished, or the venue showed a different account and it is read again first."""
+    try:
+        data = load(strict=True)
+    except Unreadable:
+        return None   # entries are refused already; the floor stays on guard with what it has
+    c = (data.get("connections") or {}).get(connection) or {}
+    label = (data["accounts"].get(c.get("current") or "") or {}).get("label")
+    if (c.get("hold") or {}).get("kind") == "changed" or _unfinished(data, connection):
+        return f"{label} is not started yet; its loss is counted from the balance it has when you start it"
+    if c.get("candidate"):
+        return f"the venue shows a different account than {label}; it is read again first"
+    return None
+
+
+def _unfinished(data: Dict, connection: str) -> bool:
+    """Whether a start is on record and what follows it is not done (a crash in between)."""
+    return any(ch.get("kind") == "started" and ch.get("connection") == connection and not ch.get("settled")
+               for ch in data["changes"])
+
+
 def entry_block(connection: str, prepared: Optional[str] = None,
                 conn: Optional[Dict] = None) -> Optional[str]:
     """Why no new entry may open on ``connection`` now, or None. Fail closed: a record that
@@ -484,8 +507,7 @@ def entry_block(connection: str, prepared: Optional[str] = None,
         return hold_text(data, connection, hold)
     if cur.get("state") == "ended":
         return f"{cur.get('label')} on {connection} has ended; nothing new opens on it"
-    if any(ch.get("kind") == "started" and ch.get("connection") == connection and not ch.get("settled")
-           for ch in data["changes"]):   # a crash between your start and what follows it
+    if _unfinished(data, connection):
         return (f"the start of {cur.get('label')} on {connection} is not finished yet; nothing new opens "
                 f"until it is")
     cand = c.get("candidate")
@@ -785,7 +807,7 @@ def check_start(connection: str, floor_usd, account: Optional[str], data: Option
 
 
 def start(connection: str, floor_usd: float, equity: float, account: Optional[str], now: Optional[float] = None,
-          positions: Optional[List[Dict]] = None) -> Dict:
+          positions: Optional[List[Dict]] = None, currency: Optional[str] = None) -> Dict:
     """The user chose to trade on the new account: its loss floor (theirs, required) and the
     balance the loss is counted from. Clears the hold. The caller re-reads the venue first.
 
@@ -808,6 +830,7 @@ def start(connection: str, floor_usd: float, equity: float, account: Optional[st
         c["hold"] = None
         c["last_equity"] = float(equity)
         ch = _change(data, connection, "started", now, to=acct["key"], equity=float(equity), hold=hold["kind"],
+                     currency=currency,
                      positions=positions or [], journalled=True)   # its row is written by the caller
         return {"connection": connection, "account": acct["key"], "label": acct["label"],
                 "floor_usd": acct.get("floor_usd"), "start_equity": float(equity), "hold_was": hold,

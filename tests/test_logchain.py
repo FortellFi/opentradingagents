@@ -10,12 +10,13 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
 import pytest
 
-from dashboard import alerts, logchain, review, state, trader
+from dashboard import accounts, alerts, kept, logchain, review, state, testplan, trader, waiting, whatif
 
 ROOT = Path(__file__).resolve().parents[1]
 TRADES = "trades.jsonl"
@@ -169,9 +170,13 @@ def test_a_line_cut_off_by_a_crash_is_not_a_change_but_an_edit_before_it_is():
     assert got["state"] == "edited" and [m["why"] for m in got["mismatches"]] == ["changed"]
 
 
-def test_many_programs_writing_at_once_keep_one_chain():
+def test_many_programs_writing_at_once_keep_one_chain(monkeypatch):
+    """Everybody waits for the lock here, however slow the computer is. A writer that gives up after a
+    moment is the test below (``test_programs_that_do_not_get_the_lock...``)."""
+    monkeypatch.setattr(logchain, "LOCK_S", 60)
     code = ("import sys; sys.path.insert(0, %r)\n"
-            "from dashboard import state, trader\n"
+            "from dashboard import logchain, state, trader\n"
+            "logchain.LOCK_S = 60\n"
             "for i in range(120):\n"
             "    trader._journal('opened', who=sys.argv[1], i=i, pad='x' * 700)\n"
             "    state.journal('built', who=sys.argv[1], i=i)\n") % str(ROOT)
@@ -470,8 +475,17 @@ def test_a_malformed_line_is_a_mismatch_and_nothing_stops(name, bad):
     cut = not bad.endswith("}") and bad.startswith("{")          # reads as cut off by a crash
     assert got["state"] == ("not_checked" if cut else "edited"), got
     _fill(1)
-    trader.journal(10)
-    state.read_journal()
+    assert trader.journal(1)[0]["event"] == "opened" and state.read_journal()
+    # every other reader of a log goes on too, and finds the entry after the bad line
+    assert state.read_runs()[-1]["strategy"] == "sample-trend"
+    assert review._trade_log(state.home())[-1]["event"] == whatif._read_jsonl(state.home() / TRADES)[-1]["event"] == "opened"
+    whatif.not_traded(whatif._read_jsonl(state.home() / TRADES), [])
+    testplan.trace(), accounts._gone_connections({})
+    look = lambda since: waiting.wait(state.home(), list(waiting.KINDS), since=since, timeout_min=1e-6)   # noqa: E731
+    at = look(None)["cursor"]
+    with open(state.home() / name, "a", encoding="latin-1") as f:
+        f.write(bad + "\n")
+    look(at)
     assert logchain.check()["state"] == ("not_checked" if cut else "edited")
 
 
@@ -620,16 +634,57 @@ def test_programs_that_do_not_get_the_lock_never_look_like_an_edit():
     assert logchain.check()["ok"] is not True
 
 
+def test_a_line_seen_half_while_it_is_written_is_waited_for():
+    """On Linux a write is seen page by page. The next writer took the half for a line that a crash cut
+    off: it left an empty line and a link to half an entry, which could read as an edit."""
+    _fill(2)
+    p = state.home() / TRADES
+    whole = json.dumps({"at": int(time.time()), "event": "opened", "i": 9}) + "\n"
+    with open(p, "a") as f:
+        f.write(whole[:20])
+        f.flush()
+        rest = threading.Timer(0.01, lambda: (f.write(whole[20:]), f.flush()))
+        rest.start()
+        trader._journal("closed", symbol="ZEPH")
+        rest.join()
+    assert "" not in _lines() and [json.loads(x)["event"] for x in _lines()][-2:] == ["opened", "closed"]
+    _open(["no_link"])
+
+
+# ------------------------------------------------------------------ a full disk (kept.py)
+
+def test_entries_a_full_disk_refused_are_linked_when_they_are_written(monkeypatch):
+    _fill(2)
+    before = (state.home() / TRADES).read_bytes()
+
+    def half(f, data):       # the disk takes a part of the line and no more
+        f.write(data[:30])
+        f.truncate(len(before))
+        raise OSError(28, "No space left on device")
+    with monkeypatch.context() as m:
+        m.setattr(kept, "whole", half)
+        for i in range(3):
+            trader._journal("closed", symbol="ZEPH", i=i)
+        assert [e["i"] for e in trader.journal(3)] == [2, 1, 0]          # they count at once
+        assert (state.home() / TRADES).read_bytes() == before
+        assert logchain.check()["state"] == "unchanged"                 # what is on disk is as it was written
+    assert kept.flush() is True
+    assert [e["i"] for e in trader.journal(3)] == [2, 1, 0] and len(_lines()) == 5
+    assert logchain.check()["state"] == "unchanged"
+    _edit(3, was='"i": 1', now='"i": 7')
+    assert logchain.check()["state"] == "edited"
+
+
 def test_a_line_that_came_in_between_is_said_and_not_called_an_edit(monkeypatch):
     _fill(2)
-    real, done = logchain._link, []
+    real, done, f_path = logchain._link, [], state.home() / TRADES
 
     def slow(f, size, gap, note):
         got = real(f, size, gap, note)
         if not done:                    # another program without the lock writes just before this line
             done.append(1)
             monkeypatch.setattr(logchain, "_stuck", {str(state.home() / TRADES): time.monotonic() + 60})
-            trader._journal("skipped", symbol="OTHR")
+            logchain.append(f_path, {"at": int(time.time()), "event": "skipped", "symbol": "OTHR"})
         return got
     monkeypatch.setattr(logchain, "_link", slow)
     trader._journal("closed", symbol="ZEPH")
