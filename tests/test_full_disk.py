@@ -483,7 +483,7 @@ def test_on_wins_when_the_switch_was_moved_twice_in_one_second(here, there, thre
         three.kill(True)
     else:
         with pytest.raises(OSError):                   # off is never kept
-            three.kill(False)
+            three.kill(False, source="dashboard")
     refuse.clear()
     (state.home() / "kill.json").write_text(json.dumps({"on": there, "at": now}))
     assert three.kill_on() is True
@@ -616,11 +616,11 @@ def test_trading_is_not_resumed_while_that_cannot_be_saved(three, saved):
         if not saved:
             three.kill(True)
         with pytest.raises(OSError):
-            three.kill(False)
+            three.kill(False, source="dashboard")
         assert three.kill_on() and _switches() == [True]
     three.reconcile()                                  # room again: what was kept is written, and it is "on"
     assert kept.status() is None and json.loads((state.home() / "kill.json").read_text())["on"] is True
-    three.kill(False)
+    three.kill(False, source="dashboard")
     three.reconcile()
     assert not three.kill_on() and _switches() == [True, False]
     assert json.loads((state.home() / "kill.json").read_text())["on"] is False
@@ -630,7 +630,7 @@ def test_a_switch_that_was_only_kept_is_not_written_over_a_later_resume(three):
     """Room again, and you resume before the next round could write the kept "on"."""
     with full_disk():
         three.kill(True)
-    three.kill(False)
+    three.kill(False, source="dashboard")
     assert three.kill_on() is False
     three.reconcile()
     assert kept.status() is None and three.kill_on() is False and _switches() == [True, False]

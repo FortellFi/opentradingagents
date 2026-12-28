@@ -232,6 +232,9 @@ def test_a_stop_from_another_tab_or_a_reload_reads_server_truth():
     o = _run()
     assert "Stopping. 2 positions are still open." in o["anotherTabStillOpen"]
     assert "All trading is stopped." in o["anotherTabAllStopped"]
+    # no command turns trading back on, so every banner that says it is stopped has the button
+    for k in ("anotherTabStillOpen", "anotherTabAllStopped", "failed", "doneDismissed"):
+        assert 'data-tr="resume"' in o[k], k
 
 
 def test_a_disk_that_takes_no_writes_is_said_first():

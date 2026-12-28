@@ -376,7 +376,7 @@ def _promote(post_body, monkeypatch, papered):
     body = {"strategy": s.name, "symbol": "BTCUSDT", "to": "live", "venue": "v", **post_body}
     req = urllib.request.Request(f"http://127.0.0.1:{handler.port}/api/promote", method="POST",
                                  data=json.dumps(body).encode(),
-                                 headers={"X-Opentradingagents-Token": "t"})
+                                 headers={"X-Opentradingagents-Token": "t", "Sec-Fetch-Site": "same-origin"})
     try:
         try:
             r = urllib.request.urlopen(req)

@@ -204,6 +204,13 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   one is there by then, nothing is changed and the page asks you to look again. A
   position the app cannot tell from your own trade is held for your answer, and Stop all trading
   does not close it: the notice, the position, the confirm window and the stop summary say so.
+- A new account and the loss floor work together. The floor you set for one account now closes its
+  positions when it is the tighter one; before, it only refused new entries. A new account with a
+  smaller balance is never read as a loss of the old one, so nothing is closed over it. Starting it
+  clears a floor the old account had reached, never one of its own, and measures its balance and
+  currency together. Raising the shared floor does not free an account stopped at its own floor;
+  Re-measure does. The time its strategies were off while it waited is on record, so live vs
+  backtest does not count that time as missed trades.
 - Start from your goal. Onboarding now begins with the goal in your own words plus a kind
   (learn, test or trade), defined once so the chat and the dashboard share it. The kind shapes
   the rest: learn and test are not asked about a venue, risk per trade or the loss floor until
@@ -317,6 +324,14 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   Choosing a pause does not count as choosing your money limits. Not modelled in backtests.
 
 ### Changed
+- Turning trading back on after the kill switch is the user's step, in the dashboard: `unkill` is
+  removed, and **Resume trading** now shows on every banner that says trading is stopped, also while
+  a position is still open. The dashboard's web address refuses what loosens when the call does not
+  come from the page: resuming, a looser limit or pass rule, a strategy set to trade more, going
+  live, approving an order, connecting or removing a connection, and measuring the loss floor again.
+  Stopping, tightening and switching off need no such check, but are recorded as a script's and
+  handled as from the CLI: a tighter rule keeps the losses counted so far and a reached floor stays
+  reached. `promote` and `trade` stay the way for your agent after your yes. A program running as you can still imitate a browser: this stops a habit, not an attacker.
 - The deflated Sharpe now counts every try, not every strategy. The trial count used to be the
   number of distinct strategies with a recorded backtest, so forty settings of one strategy
   counted as one try and an edited `signal.py` under the same `version:` was not counted at all.
@@ -389,6 +404,9 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   runs free. Results already saved are not changed.
 
 ### Fixed
+- A failed entry that waits to be tried again now also ends for good when new trades were stopped or
+  the loss floor was reached since its first try. Before, it could still go out by itself after you
+  allowed new trades again or released the floor.
 - Sharing a backtest report no longer crashes. The "Is the edge real?" block of the report was
   built and then not returned, so any run saved with those checks could not be shared.
 - A position whose stop was refused and whose emergency close failed too is no longer lost.
