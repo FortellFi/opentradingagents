@@ -489,6 +489,35 @@ trades and a daily summary. Off until they add a channel.
 - Read `says` and `last_failure` in plain words. Money amounts are off unless the user
   switched them on for that channel on the page; do not suggest turning them on.
 
+## Stopping new trades (without closing anything)
+
+A switch for the whole account: open no new position, but keep everything already open running
+with its stop, target, trailing stop, time limit and exit signals. Use it when the user wants to
+stop adding risk but keep their good positions, for example before they go to bed or ahead of big
+news. It is not the kill switch and not a per-strategy Off:
+
+- **Stop new trades** opens nothing new and closes nothing. Open positions carry on.
+- **Stop all trading** (kill) closes every position at once. That is the emergency stop.
+- **Off** (per strategy) stops only that one strategy, not the account.
+
+```
+$CLI stop-entries              # stop opening new positions; everything open keeps running
+$CLI stop-entries --for 8h     # and allow new trades again by themselves after 8h (30m, 1d also work)
+```
+
+`stop-entries` needs no confirm flag: it only lowers risk. A `--for` duration must be between 1
+minute and 30 days, and `stop-entries` never makes an existing stop end sooner: a shorter end is
+refused and the later one is kept.
+
+**Allowing new trades again is the user's step, in the dashboard only.** No command does it, and a
+yes in the chat does not change that. When the user asks for it, tell them to press **New trades
+stopped** in the top bar (or **Allow new trades** in the amber strip on the Desk) and confirm.
+
+While it is on, a waiting approval stays visible but cannot be approved; it still expires on
+its own. `$CLI trading` shows the state under `stop_entries`. The dashboard has the same control
+("Stop new trades", beside "Stop all trading"), with an amber strip while it is on. The kill switch
+wins when both are on, and turning the kill switch off does not allow new trades again.
+
 ## Stopping everything
 
 If the user wants to stop, or anything looks wrong:
