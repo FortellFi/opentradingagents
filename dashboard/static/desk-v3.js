@@ -12,7 +12,7 @@
  *  read-only /api/desk/scorecards aggregate. */
 import {esc, friendlyError, fmtPct, isNum, setHTML} from "./util.js";
 import {S, active, ago, fmtClock, fmtDT, fmtP, fmtUsd, fmtUsdS, itip, sigLog} from "./state.js";
-import {D, agentIcon, agentOf, claudeLine, costed, isClaudeAction, paperReady, stratHref} from "./desk.js";
+import {D, agentIcon, agentOf, claudeLine, costed, fundingOf, isClaudeAction, paperReady, stratHref} from "./desk.js";
 import {newsActivityLine, newsCardLine} from "./newscheck.js";
 import {versionLine} from "./version.js";
 import {accountLabel, accountStanding, brandsOf, conns, exName, markHTML, stakesTag, venueOf, stopRowTag, faultWords} from "./trading.js";
@@ -1127,7 +1127,7 @@ function runInfo(btRun, runsAll){
   }
   const c = btRun.costs;
   let cost, amber = false;
-  if (costed(btRun)) cost = `costs ${bps(c.fee_bps)} + ${bps(c.slippage_bps)} bps`;
+  if (costed(btRun)) cost = `costs ${bps(c.fee_bps)} + ${bps(c.slippage_bps)} bps, ${fundingOf(btRun).text}`;
   else if (c){ cost = "no costs charged"; amber = true; }
   else cost = "costs not recorded";
   return {which, cost, amber};
@@ -1213,7 +1213,8 @@ function stageState(s, pos){
             ["Trades", isNum(m.trades) ? String(m.trades) : null],
             ["Market", btSyms.length ? `${btSyms.slice(0, 2).map(shortSym).join(", ")}${tf ? " " + tf : ""}` : null],
             ["From", ri ? ri.which : null],
-            ["Costs", shown.costs ? (costed(shown) ? `${bps(shown.costs.fee_bps)} + ${bps(shown.costs.slippage_bps)} bps${shown.costs.venue ? ` · ${shown.costs.venue}` : shown.costs.assumed ? " · assumed" : ""}` : "none charged") : "not recorded"]];
+            ["Costs", shown.costs ? (costed(shown) ? `${bps(shown.costs.fee_bps)} + ${bps(shown.costs.slippage_bps)} bps${shown.costs.venue ? ` · ${shown.costs.venue}` : shown.costs.assumed ? " · assumed" : ""}` : "none charged") : "not recorded"],
+            ["Funding", shown.costs ? fundingOf(shown).text : null]];
     btNote = !btPass && reason ? reason : (!btOnMkt && liveMkts.size ? "Tested on another market" : "");
   }
   // paper
@@ -1837,7 +1838,7 @@ function comparedWith(run){
   if (!run) return null;
   const tag = isNum(run.n) ? `try ${run.n}` : "last run";
   const c = run.costs;
-  return `${tag} · ${costed(run) ? `${bps(c.fee_bps)} + ${bps(c.slippage_bps)} bps` : c ? "no costs" : "costs not recorded"}`;
+  return `${tag} · ${costed(run) ? `${bps(c.fee_bps)} + ${bps(c.slippage_bps)} bps, ${fundingOf(run).text}` : c ? "no costs" : "costs not recorded"}`;
 }
 function expectedFor(strategy, symbol){ const r = expectedRunFor(strategy, symbol); return r ? r.metrics : null; }
 const tsMs = t => isNum(t) ? (t < 1e12 ? t * 1000 : t) : Date.now();

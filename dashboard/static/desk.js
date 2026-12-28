@@ -310,6 +310,19 @@ export const PRACTICE_USD = 10000;
 /* A run "charged costs" when it recorded a fee or slippage above zero. A run that recorded
    its costs as zero (none charged) or that has no costs field (an older run) did not. */
 export const costed = r => { const c = r && r.costs; return !!c && ((+c.fee_bps || 0) > 0 || (+c.slippage_bps || 0) > 0); };
+/* Funding, as a run recorded it: what it came to and where the rate is from. A run or paper record made
+   before funding was charged (no costs.model 2) is marked, so it is never read beside a newer one as if
+   both paid the same costs. */
+export const fundingOf = r => {
+  const c = (r && r.costs) || {}, f = c.funding || {};
+  if ((+c.model || 0) < 2) return +c.funding_bps
+    ? {text: `funding ${+c.funding_bps} bps per 8 h`, from: "set by you", tip: "A flat rate typed for this run."}
+    : {text: "made without funding", from: "not charged", tip: f.says || "Saved before funding was charged. Its return leaves funding out, so do not compare it with a newer run.", warn: true, old: true};
+  if (f.model === "none") return {text: "no funding", from: "none", tip: f.says || ""};
+  const usd = +f.paid_usd || 0;
+  const from = {history: "venue history", proxy: "stand-in", typed: "set by you", assumed: "assumed"}[f.model] || "several sources";
+  return {text: `funding $${Math.abs(usd).toFixed(2)} ${usd < 0 ? "earned" : "paid"}, ${from}`, from, tip: f.says || "", warn: f.model === "assumed"};
+};
 
 export const BT_STATS = [
   // dollars, not percent: "made $1,262" is read; "+12.6%" has to be converted first

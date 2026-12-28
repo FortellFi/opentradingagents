@@ -91,6 +91,8 @@ const {versionLine} = (() => { __VERSION__
 // the shared cost helper lives in desk.js (imported by desk-v3.js); mirror it here, as the harness
 // stubs desk.js rather than inlining it
 const costed = r => { const c = r && r.costs; return !!c && ((+c.fee_bps || 0) > 0 || (+c.slippage_bps || 0) > 0); };
+// the funding label, taken from desk.js itself so the harness never drifts from it
+__FUNDINGOF__
 // the account view (accounts.js), without its click listeners: the harness has no real document
 __ACCOUNTS__
 __DESKV3__
@@ -242,8 +244,16 @@ def accounts_source() -> str:
     return src[:src.index("document.addEventListener")]
 
 
+def funding_of_source() -> str:
+    """desk.js's ``fundingOf``, cut out of the module as shipped."""
+    src = module("desk")
+    a = src.index("const fundingOf")
+    return src[a:src.index("\n};", a) + 3]
+
+
 def render(page, d, tmp_path) -> dict:
     src = (HARNESS
+           .replace("__FUNDINGOF__", funding_of_source())
            .replace("__NEWS__", news_source())
            .replace("__ACCOUNTS__", accounts_source())
            .replace("__VERSION__", module("version"))

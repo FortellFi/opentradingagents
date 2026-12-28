@@ -8,7 +8,7 @@
  */
 import {DASH, esc, fmtPct, isNum, pct1} from "./util.js";
 import {getJSON} from "./app.js";
-import {D, PRACTICE_USD, RULE_ROWS, costed, stratHref} from "./desk.js";
+import {D, PRACTICE_USD, RULE_ROWS, costed, fundingOf, stratHref} from "./desk.js";
 import {S, ago, fmtDay, fmtDT, fmtP, fmtUsd, fmtUsdS} from "./state.js";
 import {liveDetail, runningBannerFor, themedSelect} from "./desk-v3.js";
 import {nearbyCard} from "./nearby.js";
@@ -345,7 +345,7 @@ function breakEvenCard(be){
 /** Buy-and-hold: what one buy over the same window, paying the same costs once, would have
  *  done. Two comparisons: the raw return gap, and the gap once both sides take the same
  *  drawdown, because buy-and-hold is fully invested while the strategy risks a fraction. */
-function baselineCard(bh, m){
+function baselineCard(bh, m, funding){
   if (!bh || !isNum(bh.return_pct)) return "";
   const usd = v => isNum(v) ? fmtUsdS(PRACTICE_USD * v / 100, 0) : DASH;
   const edge = (e) => isNum(e)
@@ -367,7 +367,7 @@ function baselineCard(bh, m){
         buy and hold returns about ${usd(bh.baseline_scaled_return_pct)}, an edge of
         ${isNum(bh.risk_adjusted_edge_pct) ? usd(bh.risk_adjusted_edge_pct) : DASH}.` : "";
   return `<div class="dcard"><div class="dhead"><h2>Against just buying and holding</h2>
-      <span class="dnote">same market, same window, same costs</span></div>
+      <span class="dnote">same market, same window, ${funding ? "same fee and slippage, no funding" : "same costs"}</span></div>
     <div class="dbody"><div class="cmpkv">
       <span></span><span class="n dnote">strategy</span><span class="n dnote">buy and hold</span>
       <span class="lab">Would have made<small>return</small></span>
@@ -414,7 +414,7 @@ function badLuckCard(bl){
 }
 
 function edgeReal(r){
-  const be = breakEvenCard(r.break_even), bh = baselineCard(r.buy_and_hold, r.metrics || {}),
+  const be = breakEvenCard(r.break_even), bh = baselineCard(r.buy_and_hold, r.metrics || {}, r.funding_usd || (((r.costs || {}).funding || {}).paid_usd)),
         bl = badLuckCard(r.bad_luck), nb = nearbyCard(r.nearby), wf = whyFewCard(r.why_few);
   if (!be && !bh && !bl && !nb && !wf) return "";
   return `<div class="dcard" style="background:none;border:none;padding:0;box-shadow:none">
@@ -517,6 +517,35 @@ function costsFrom(c){
   return {label: c.assumed ? "typical costs, assumed" : own ? "set by you" : `${c.venue} costs`,
           tip: c.says || "", assumed: !!c.assumed};
 }
+const fundingChip = r => { const f = fundingOf(r); return `<span class="btv-chip jar${f.warn ? " warn" : ""}" data-tip="${esc(f.tip)}">${esc(f.text)}</span>`; };
+/* Where one cost's rate came from, in a word or two. */
+function costSource(s){
+  s = String(s || "");
+  if (!s || s === "assumed") return s || "not recorded";
+  if (s.startsWith("your measured")) return "your own fills";
+  return /^(--|execution\.)/.test(s) ? "set by you" : s.split(",")[0];
+}
+/* What each cost took over the whole run: Fee, Slippage, Funding and a total, each with its rate and
+   where that came from. Only a run that recorded them. */
+function costBlock(r){
+  const c = r.costs || {}, u = c.charged_usd, from = c.from || {}, f = c.funding || {}, fund = fundingOf(r);
+  if (!u) return "";
+  const took = k => `${u[k] < 0 ? "earned " : ""}${esc(fmtUsd(Math.abs(u[k]), 2))}${isNum((u.pct || {})[k]) ? ` <small>${Math.abs(u.pct[k]).toFixed(2)}%</small>` : ""}`;
+  const row = (k, name, rate, src, warn) => `<div class="cst-row${k === "total" ? " cst-total" : ""}"><span class="cst-k">${name}</span>
+    <span class="cst-rate">${esc(rate)}</span><span class="cst-src${warn ? " warn" : ""}">${esc(src)}</span><span class="cst-took">${took(k)}</span></div>`;
+  const stop = isNum(c.stop_slippage_bps) && c.stop_slippage_bps !== c.slippage_bps ? `, stops ${c.stop_slippage_bps} bps` : "";
+  const fundRate = f.model === "none" ? "none" : f.model === "typed" ? `${c.funding_bps} bps per 8 h`
+    : f.model === "assumed" ? `${f.typical_bps_8h} bps per 8 h` : f.rate_source || "";
+  const why = [c.says, f.says, ...(f.approximations || [])].filter(Boolean);
+  return `<div class="dcard cst"><div class="dhead"><h2>What the costs took</h2><span class="dnote">over the whole run, in percent of the starting money</span></div>
+    <div class="dbody">
+      ${row("fee", "Fee", `${c.fee_bps} bps a side`, costSource(from.fee_bps), from.fee_bps === "assumed")}
+      ${row("slippage", "Slippage", `${c.slippage_bps} bps a side${stop}`, costSource(from.slippage_bps), from.slippage_bps === "assumed")}
+      ${row("funding", "Funding", fundRate, fund.from, fund.warn)}
+      ${row("total", "Total", "", "")}
+      <details class="cst-more"><summary>How these were worked out</summary>${why.map(x => `<p>${esc(x)}</p>`).join("")}</details>
+    </div></div>`;
+}
 function testedCard(r){
   const c = r.costs || {}, fee = +c.fee_bps || 0, slip = +c.slippage_bps || 0;
   const o = r.out_of_sample || {};
@@ -530,6 +559,7 @@ function testedCard(r){
     ["Costs charged", fee || slip
       ? `<span class="jar" data-tip="${esc(costsFrom(c).tip)}">${(fee / 100).toFixed(2)}% fee + ${(slip / 100).toFixed(2)}% slippage per side <span class="dnote">(${fee} + ${slip} bps${costsFrom(c).label ? ` · ${esc(costsFrom(c).label)}` : ""})</span></span>`
       : `<span class="jar" data-tip="A result with no costs is the best case, not the likely one. Ask your agent to re-run it with fees.">no fees or slippage</span>`],
+    ["Funding", `<span class="jar${fundingOf(r).warn ? " cst-warn" : ""}" data-tip="${esc(fundingOf(r).tip)}">${esc(fundingOf(r).text)}</span>`],
     ["Starting money", `${esc(fmtUsd(PRACTICE_USD, 0))}, the practice account`],
     ["Entries skipped", isNum(r.skipped_entries)
       ? `${r.skipped_entries}${r.skipped_entries ? ` <span class="dnote">- the stop would have sat on the wrong side of the price</span>` : ""}` : DASH],
@@ -572,7 +602,7 @@ export function btDetail(r, runs){
   const tries = runs.length, stage = (D.stages || []).find(s => s.strategy === r.strategy) || {};
   const onPaper = stage.stage === "paper" || stage.stage === "live";
   const sym = (r.symbols || [])[0] || "", tf = r.timeframe || "", W = chartW(true);
-  const oosFrom = oos.from_ts, says = (r.says || [])[0] || (pass ? "Cleared every rule you set." : "Did not clear your rules.");
+  const oosFrom = oos.from_ts, said = (r.says || [])[0], says = (pass && said === costs.says ? "" : said) || (pass ? "Cleared every rule you set." : "Did not clear your rules.");
   const startEq = curve.length ? curve[0][1] : PRACTICE_USD, endEq = curve.length ? curve[curve.length - 1][1] : null;
   const win = isNum(m.win_rate) ? m.win_rate * 100 : null;
   const avgR = ts => { const sel = trades.filter(t => ts == null || t.entry_ts >= ts); return sel.length ? sel.reduce((a, t) => a + (t.r || 0), 0) / sel.length : null; };
@@ -597,6 +627,7 @@ export function btDetail(r, runs){
     !(costs.fee_bps || costs.slippage_bps) ? `<span class="btv-chip">costs off</span>`
       : costsFrom(costs).assumed ? `<span class="btv-chip warn">Costs assumed</span>` : `<span class="btv-chip ok">✓ Costs on</span>`,
     (isNum(costs.fee_bps) || isNum(costs.slippage_bps)) ? `<span class="btv-chip jar" data-tip="${esc(costsFrom(costs).tip)}">fee ${costs.fee_bps} bps · slippage ${costs.slippage_bps} bps${costsFrom(costs).label && !costsFrom(costs).assumed ? ` · ${esc(costsFrom(costs).label)}` : ""}</span>` : "",
+    fundingChip(r),
     `<span class="btv-chip">${esc([srcLabel(r.data_source), tf].filter(Boolean).join(" "))} candles</span>`,
     windowSay ? `<span class="btv-chip">${esc(windowSay)}</span>` : "",
     isNum(r.bars) ? `<span class="btv-chip">${r.bars.toLocaleString("en-US")} bars</span>` : "",
@@ -668,6 +699,7 @@ export function btDetail(r, runs){
   </div>
   <div class="btv-chips">${chips}</div>
   ${tiles}
+  ${costBlock(r)}
   ${variantsCard(r)}
   <div class="dcard"><div class="dhead"><h2>Equity curve &amp; drawdown</h2>
       <span class="dnote">${isNum(endEq) ? `${esc(fmtUsd(startEq, 0))} start → ${esc(fmtUsd(endEq, 0))}` : ""}${isNum(oosFrom) ? " · shaded = untuned" : ""}, costs included</span></div>
@@ -951,6 +983,7 @@ function fromRow(run){
     esc(run.timeframe || ""),
     costed(run) ? `costs ${+run.costs.fee_bps || 0} + ${+run.costs.slippage_bps || 0} bps`
       : run.costs ? `<b style="color:var(--warn)">no costs charged</b>` : "costs not recorded",
+    fundingOf(run).old ? `<span class="cst-warn">made without funding</span>` : esc(fundingOf(run).text),
   ].filter(Boolean);
   return `<div class="dcard"><div class="dbody pd-from">
     <span class="dnote">${bits.join(" · ")}</span>
@@ -1002,6 +1035,7 @@ export function paperDetail(t, run, cmp){
     !on ? `<span class="btv-chip warn">no costs charged</span>`
       : cf.assumed ? `<span class="btv-chip warn">Costs assumed</span>` : `<span class="btv-chip ok">✓ Costs on</span>`,
     on ? `<span class="btv-chip jar" data-tip="${esc(cf.tip)}">fee ${fee} bps · slippage ${slip} bps${cf.label && !cf.assumed ? ` · ${esc(cf.label)}` : ""}</span>` : "",
+    fundingChip(t),
     t.data_source ? `<span class="btv-chip">${esc([srcLabel(t.data_source), t.timeframe].filter(Boolean).join(" "))} candles</span>` : "",
     `<span class="btv-chip">on paper since ${esc(fmtDay(t.since * 1000, true))} · ${esc(String(t.days))} day${t.days === 1 ? "" : "s"}</span>`,
     isNum(t.bars) ? `<span class="btv-chip">${t.bars.toLocaleString("en-US")} bars</span>` : "",
