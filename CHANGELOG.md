@@ -160,6 +160,9 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 - `wait --for KIND [KIND ...]`: your agent waits quietly (local files only, no venue call) until a
   signal, trade, approval, problem or stop happens and gets one answer with a `cursor`; `--since CURSOR`
   continues with no event missed or repeated. Read-only: it never approves, closes or changes anything.
+- Strategy code check: `validate` now reads and tries each `signal.py` for common mistakes: reaching the network, files or
+  keys, a different answer for the same candles, an entry with no stop or a stop on the wrong side, a crash on flat prices.
+  Code seen to reach outside is reported and not run. It catches mistakes; it is not a sandbox, so read a stranger's code.
 - What was tested is what trades. Starting paper or going live saves a locked copy of the
   strategy (`strategy.md` and its `.py` files) under `versions/<id>/`, and that row runs the copy:
   signals, exits, stops, targets, risk, timeframe, lookback and data source. An edit to the files
