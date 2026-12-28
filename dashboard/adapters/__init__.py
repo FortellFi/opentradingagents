@@ -274,6 +274,15 @@ class BaseAdapter:
     #: Then a position the reads stop showing is booked closed only once its deal is listed, or
     #: after ``MISS_PROTECTED_MAX_SECONDS`` (``Trader._confirm_missing``).
     LISTS_DEALS = False
+    #: The price source whose order book this adapter's orders fill against (``orderbook.py``),
+    #: or None: then the book check says there is no order book for this venue and changes
+    #: nothing. ``book_market`` maps a symbol to that source's own market name.
+    BOOK_SOURCE: Optional[str] = None
+
+    @classmethod
+    def book_market(cls, symbol: str) -> str:
+        """The market name ``BOOK_SOURCE`` uses for ``symbol`` (no network, no keys)."""
+        return str(symbol or "")
 
     def __init__(self, connection: Dict, secret: Dict[str, str]):
         self.connection = connection

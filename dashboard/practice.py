@@ -27,7 +27,7 @@ import math
 import time
 from typing import Dict, List, Optional, Tuple
 
-from . import adapters, costs as costs_mod, deployments, newsgate, paper, risk, secrets, signals, spec, state
+from . import adapters, book_check, costs as costs_mod, deployments, newsgate, paper, risk, secrets, signals, spec, state
 
 
 def _secret_values(tr, connection: Optional[str]) -> List[str]:
@@ -600,6 +600,11 @@ def run(strategy: str, symbol: str, connection: Optional[str], cfg: Dict, tr,
     problems = risk.check(order, ctx, cfg)
     checks = _build_checks(order, ctx, cfg, problems, bal, news_st, paper_ready, setup_invalid, s.risk,
                            conflict=(kind, cmsg) if kind == "flip" else None)
+    book_row = _book_row(ro, symbol, order)   # None while the book check is off: nothing is read
+    if book_row is not None:
+        # the rows keep _build_checks' order: failed, then unknown, then passed
+        rank = {False: 0, None: 1, True: 2}
+        checks = sorted(checks + [book_row], key=lambda r: rank.get(r.get("ok"), 0))
     verdict = _verdict_from_rows(checks)
 
     out["order"] = _order_out(order, v1)
@@ -611,6 +616,26 @@ def run(strategy: str, symbol: str, connection: Optional[str], cfg: Dict, tr,
     out["says"] = _says(verdict, paper_ready, based_on, now, picked, setup_invalid, fresh)
     out["next"] = _next(verdict, paper_ready)
     return _finish(out)
+
+
+def _book_row(ro, symbol: str, order: Dict) -> Optional[Dict]:
+    """The book check as a real entry would meet it now (book_check.py): one read of the public
+    book, nothing sent. None while the check is off."""
+    rule = book_check.load()["rule"]
+    if rule["mode"] == "off":
+        return None
+    # which book the orders fill against comes from the adapter's class (no network, no keys, no
+    # adapter call): the read goes to the public book, never through the adapter
+    cls = type(object.__getattribute__(ro, "_inner")) if isinstance(ro, ReadOnlyAdapter) else type(ro)
+    j = book_check.judge(book_check.look(cls, symbol, rule), order)
+    says = j["says"] or "the order book check had nothing to say"
+    says = says[0].upper() + says[1:]
+    if j["action"] == "refuse":
+        return _ck("book", False, says, "Wait for a fuller book or a smaller size, or set the book check to watch "
+                                        "on the dashboard page.")
+    if j["action"] in ("note", "none"):
+        return _ck("book", None, says, soft=True)
+    return _ck("book", True, says)
 
 
 def _could_not_check(out: Dict, tr, connection: Optional[str], err, lead: str,

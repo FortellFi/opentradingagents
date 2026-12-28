@@ -483,6 +483,8 @@ export function journalHTML(e, timeOnly){
     case "trade_settings": t = `${esc(e.strategy || "")} on ${sym} set to ${e.mode === "auto" ? "Auto" : e.mode === "ask" ? "Ask me" : "Off"}${e.connection && e.mode !== "off" ? on : ""}`; break;
     case "news_check": t = `News check for ${esc(e.strategy || "")}${sym ? ` on ${sym}` : ""} · ${e.result === "clear" ? "nothing in the way" : "news found"}${e.decision && e.decision !== "recheck" ? ` · ${esc(e.decision)}` : ""}`; break;
     case "news_answer": t = `You answered the news check${sym ? ` for ${sym}` : ""} · ${esc(e.decision || "")}`; break;
+    case "book_check_set": t = `Order book check set to ${esc(human((e.new || {}).mode || "off"))}`; break;
+    case "book_record_set": t = `Book snapshots switched ${(e.new || {}).on ? "on" : "off"}`; break;
     default: t = esc(human(e.event || "event")) + (sym ? ` · ${sym}` : "");
   }
   const sub = [e.strategy && !["trade_settings", "news_check", "news_answer", "switched_off", "switch_off_rule"].includes(e.event) ? esc(e.strategy) : "", why].filter(Boolean).join(" · ");
@@ -747,7 +749,7 @@ export const JCAT = {opened: "trades", closed: "trades", approval_requested: "tr
   floor_reached: "problems", floor_released: "settings",
   missing_but_protected: "problems", closed_after_missing: "problems", liquidation_before_stop: "problems",
   open_unknown: "problems", open_confirmed: "trades", open_not_filled: "trades",
-  trade_settings: "settings", kill_switch: "settings", switched_off: "settings", switch_off_rule: "settings", connection_added: "settings", connection_removed: "settings",
+  trade_settings: "settings", kill_switch: "settings", switched_off: "settings", switch_off_rule: "settings", book_check_set: "settings", book_record_set: "settings", connection_added: "settings", connection_removed: "settings",
   news_check: "settings", news_answer: "settings"};
 export const jIn = (e, f) => f === "all" || JCAT[e.event] === f;
 export function dayLabel(ms){

@@ -4,6 +4,7 @@ import {getJSON, post} from "./app.js";
 import {RULE_ROWS} from "./desk.js";
 import {connect} from "./live.js";
 import {S, fmtUsd, now} from "./state.js";
+import {bcPaint} from "./bookcheck.js";
 import {motionSetting, setMotion} from "./motion.js";
 import {askConfirm, conns} from "./trading.js";
 
@@ -221,6 +222,7 @@ export function paintProfile(force){
       ${group("About you", ["experience", "trader_type"])}
       ${group("Where you trade", ["venues"])}
       ${group("Limits and rules", ["rules", "risk_per_trade_usd", "max_total_loss_usd"])}
+      <div id="bookcheck"></div>
       ${planSetting(P.plan)}
       <div class="dcard"><div class="profq">
         <div class="qh"><h3>Appearance</h3></div>
@@ -240,6 +242,7 @@ export function paintProfile(force){
   }
   if (force) el._h = null;
   setHTML(el, html);
+  bcPaint();   // the order book check paints its own card into its holder
 }
 
 document.addEventListener("click", e => {

@@ -78,6 +78,7 @@ RULE_LABELS: List[Tuple[str, str]] = [
     ("below_min_size", "Under the minimum size"),
     ("already_in_market", "Already in this market"),
     ("news_check", "News check"),
+    ("book_check", "The order book could not fill it well"),
     ("ai_filter", "AI filter"),
     ("not_approved", "You skipped or did not approve"),
     ("order_failed", "Orders that failed"),
@@ -105,6 +106,7 @@ _REASON_GROUPS: Tuple[Tuple[str, str], ...] = (
     ("switched off or removed", "trading_off"),
     ("already has a position", "already_in_market"),
     ("already a ", "already_in_market"),
+    ("order book check", "book_check"),            # book_check.PHRASE: before "minimum" and "notional"
     ("minimum", "below_min_size"),
     ("below the exchange", "below_min_size"),
     ("your max on one side", "max_same_side"),   # before the plain one: it says "already open" too

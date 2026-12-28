@@ -11,6 +11,18 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 ## [Unreleased]
 
 ### Added
+- An **order book check** before a new entry, off by default. It reads the order book the order fills
+  against, once, just before the order goes out, and works out what filling it would really cost.
+  `watch` never holds an entry back and keeps the expected cost beside the real one; `block` refuses
+  with one sentence in dollars when the fill costs over the smaller of 20 bps of the order and 10% of
+  the trade's risk, the spread is over 3 times its usual width, or the book is too thin. A book that
+  cannot be read refuses in `block`, unless the user chose to let it through. Exits, stops, closes and
+  the kill switch never read it and never wait for it. An agent may make it stricter; looser is the
+  user's step on Your profile. An adapter names the book its orders fill against (`BOOK_SOURCE`);
+  the Phoenix and Fortell adapters do, and on any other venue nothing changes. With it, an optional
+  **book recorder** saves an hourly snapshot of spread and depth (about 0.75 MB a market a year, 200 MB
+  at most), which gives the check each market's usual spread. Commands: `book`, `book-check`,
+  `book-record`. See `docs/order-book.md`.
 - A **test plan**: write down the idea, why it should make money, what would prove it wrong, the
   markets, history, costs, exits, pass rules and every setting that will be tried, and lock it before the
   first result. `opentradingagents test-plan lock <strategy> --why "..." --try fast=10,12,14` locks one,

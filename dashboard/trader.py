@@ -23,7 +23,8 @@ try:
 except ImportError:  # pragma: no cover - not on this platform
     fcntl = None  # type: ignore
 
-from . import accounts, adapters, entry_retry, exits, kept, liquidation, markets, pauses, risk, secrets, signals, state, switchoff
+from . import (accounts, adapters, book_check, entry_retry, exits, kept, liquidation, markets, orderbook, pauses, risk,
+               secrets, signals, state, switchoff)
 
 CONNECTIONS, POSITIONS, APPROVALS, JOURNAL = "connections.json", "positions.json", "approvals.json", "trades.jsonl"
 CHECKS = "checks.json"   # per connection: when its positions were last read at the venue, and how it went
@@ -381,6 +382,9 @@ class Trader:
         self._exit_bar: Dict[str, int] = {}  # position key -> last closed bar its exits were checked on
         self._missing: Dict[str, Dict] = {}  # position key -> reads in a row that did not show it
         self._floor_hits: Dict[str, Dict] = {}  # connection -> reads in a row at or past the floor
+        # (signal id, connection) -> the book check's look, put here before the lock by
+        # handle_signal and decide, used by _open (book_check.py)
+        self._book_looks: Dict[Tuple[str, str], Dict] = {}
 
     def _refresh_config(self) -> None:
         """Re-read the hard limits (and execution) from config.yaml so a change the user just
@@ -860,7 +864,57 @@ class Trader:
     def handle_signal(self, sig: Dict, settings: Optional[Dict], strategy_risk: Dict,
                       _retry: Optional[Dict] = None) -> Optional[Dict]:
         """Called once per NEW signal. settings = {"connection", "mode": off|ask|auto}.
-        ``_retry``: the claimed record of an entry that failed before (entry_retry.py)."""
+        ``_retry``: the claimed record of an entry that failed before (entry_retry.py).
+
+        With the book check on (book_check.py), an automatic entry's order book is read here,
+        BEFORE the engine's lock, so a slow read never holds an exit, a stop or a close of another
+        trade waiting. Off reads nothing and this is exactly the call it always was. A refused
+        entry is not looked at again."""
+        look = self._book_look(sig, settings) if (settings or {}).get("mode") == "auto" else None
+        if look is None:
+            return self._handle_signal(sig, settings, strategy_risk, _retry)
+        key = (sig["id"], settings["connection"])
+        self._book_looks[key] = look
+        try:
+            return self._handle_signal(sig, settings, strategy_risk, _retry)
+        finally:
+            self._book_looks.pop(key, None)
+
+    def _book_look(self, sig: Dict, settings: Optional[Dict]) -> Optional[Dict]:
+        """The book check's one read for a NEW entry, taken with no lock held. None (nothing read)
+        when the check is off, for an exit, or when the connection cannot be built."""
+        if not settings or not settings.get("connection") or sig.get("action") == "exit":
+            return None
+        rule = book_check.load()["rule"]
+        if rule["mode"] == "off" or signals.side(sig) is None:
+            return None
+        try:
+            ad = self.adapter(settings["connection"])
+        except Exception:  # noqa: BLE001 - the entry itself then fails the way it always did
+            return None
+        return book_check.look(ad, sig["symbol"], rule)
+
+    def _book_judge(self, sig: Dict, settings: Dict, order: Dict) -> Optional[Dict]:
+        """The book check's answer for this order, or None when it is off. Only a look taken before
+        the lock is used: this runs under the lock and never reads the network. With the check on
+        and no look taken (switched on a moment ago, or an internal caller), the book counts as not
+        read, which block refuses by default."""
+        look = self._book_looks.get((sig["id"], settings["connection"]))
+        if look is None:
+            rule = book_check.load()["rule"]
+            if rule["mode"] == "off":
+                return None
+            try:
+                src = orderbook.for_adapter(self.adapter(settings["connection"]), sig["symbol"])
+            except Exception:  # noqa: BLE001
+                src = None
+            look = {"rule": rule, "symbol": sig["symbol"], "at": time.monotonic(), "src": src,
+                    "book": None, "error": "the book was not read before the order was ready"}
+        out = book_check.judge(look, order)
+        return None if out["action"] == "none" else out
+
+    def _handle_signal(self, sig: Dict, settings: Optional[Dict], strategy_risk: Dict,
+                       _retry: Optional[Dict] = None) -> Optional[Dict]:
         decided, decided_mono = time.time(), time.perf_counter()   # the in-process legs are measured from the second
         if not settings or not settings.get("connection"):
             return None
@@ -1153,9 +1207,9 @@ class Trader:
         res["leverage_set"] = conn.get("leverage")
         return res
 
-    def _reject(self, sig, settings, problems) -> Dict:
+    def _reject(self, sig, settings, problems, **kept_with) -> Dict:
         e = _journal("rejected", signal=sig["id"], connection=settings["connection"], strategy=sig["strategy"],
-                     symbol=sig["symbol"], reasons=problems)
+                     symbol=sig["symbol"], reasons=problems, **kept_with)
         self.publish("trade", e)
         return e
 
@@ -1249,14 +1303,15 @@ class Trader:
                              f"({e}), so it is not tried again. The line before says what happened to the order")
         return ev
 
-    def _entry_failed(self, sig: Dict, settings: Dict, err: Exception, nothing_sent: Optional[bool]) -> Dict:
+    def _entry_failed(self, sig: Dict, settings: Dict, err: Exception, nothing_sent: Optional[bool],
+                      **kept_with) -> Dict:
         """Journal a failed entry with what comes next (entry_retry.classify; None: nothing does)."""
         kind = None if nothing_sent is None else entry_retry.classify(err, nothing_sent)
         unsure = {"message": "This failure does not prove that nothing was placed, so the order is not sent again. "
                              "Check the venue."} if kind == "unsure" else {}
         ev = _journal("failed", signal=sig["id"], connection=settings["connection"], strategy=sig["strategy"],
                       symbol=sig["symbol"], side=signals.side(sig), error=str(err), protection=False,
-                      **({"next_step": kind} if kind else {}), **unsure)
+                      **({"next_step": kind} if kind else {}), **unsure, **kept_with)
         self.publish("trade", ev)
         return ev
 
@@ -1413,6 +1468,22 @@ class Trader:
 
     def decide(self, approval_id: str, approve: bool) -> Dict:
         self._refresh_config()  # the approval re-sizes and re-checks: use the limits on disk now
+        # the book check's read, before the lock (book_check.py); nothing is read when it is off
+        look = key = None
+        if approve:
+            peek = (state.read_json(APPROVALS, {}) or {}).get(approval_id) or {}
+            if peek.get("status") == "pending" and isinstance(peek.get("signal"), dict):
+                look = self._book_look(peek["signal"], {"connection": peek.get("connection")})
+        if look is not None:
+            key = (peek["signal"].get("id"), peek.get("connection"))
+            self._book_looks[key] = look
+        try:
+            return self._decide(approval_id, approve)
+        finally:
+            if key is not None:
+                self._book_looks.pop(key, None)
+
+    def _decide(self, approval_id: str, approve: bool) -> Dict:
         with self.lock:
             all_ = state.read_json(APPROVALS, {})
             a = all_.get(approval_id)
@@ -1480,6 +1551,7 @@ class Trader:
         machine_s = 0.0 if decided_mono is not None else None
         venue_s = None
         prev_mono = decided_mono
+        checked: Dict = {}   # {"book_check": its numbers} while the check is on, kept on the record
         if not kept.flush() or not kept.room(state.home() / POSITIONS):
             return self._reject(sig, settings, ["the disk takes no writes, so this trade could not be recorded and "
                                                 "was not sent"])
@@ -1491,6 +1563,15 @@ class Trader:
             refused = self._account_send_check(settings["connection"], prepared, ad)
             if refused:   # prepared for another account than the venue shows now: never sent
                 return self._reject(sig, settings, [refused])
+            if not attempt:
+                # The book check (book_check.py), just before the first send only: a retry after a
+                # missed fill is not looked at again (the venue's own slippage limit refused the
+                # first). Off: nothing here runs and nothing is added to the order or its record.
+                judged = self._book_judge(sig, settings, order)
+                if judged is not None and judged["detail"]:
+                    checked = {"book_check": judged["detail"]}
+                if judged is not None and judged["action"] == "refuse":   # one look: refused, and said so
+                    return self._reject(sig, settings, [judged["says"]], **checked)
             if settings.get("entry_record") and not attempt:
                 try:   # from here on this signal is never sent a second time
                     entry_retry.mark_sending(settings["entry_record"])
@@ -1516,12 +1597,12 @@ class Trader:
                 # with a fresh price up to the configured count, re-checking the setup each time.
                 self.publish("trade", _journal(
                     "nofill", signal=sig["id"], connection=settings["connection"], strategy=sig["strategy"],
-                    symbol=sig["symbol"], attempt=attempt + 1, of=retries + 1, reason=str(e)))
+                    symbol=sig["symbol"], attempt=attempt + 1, of=retries + 1, reason=str(e), **checked))
                 if attempt >= retries:
                     ev = _journal("skipped", signal=sig["id"], connection=settings["connection"],
                                   strategy=sig["strategy"], symbol=sig["symbol"],
                                   reason=f"no fill within the allowed slippage after {attempt + 1} "
-                                         f"attempt{'s' if attempt else ''} ({e})")
+                                         f"attempt{'s' if attempt else ''} ({e})", **checked)
                     self.publish("trade", ev)
                     return ev
                 attempt += 1
@@ -1545,10 +1626,10 @@ class Trader:
                 if isinstance(e, adapters.ProtectionError) and e.still_open is not None:
                     return self._record_unprotected(sig, settings, order, e)
                 if settings.get("entry_record") and not isinstance(e, adapters.ProtectionError):
-                    return self._entry_failed(sig, settings, e, adapters.surely_not_placed(e))
+                    return self._entry_failed(sig, settings, e, adapters.surely_not_placed(e), **checked)
                 ev = _journal("failed", signal=sig["id"], connection=settings["connection"],
                               strategy=sig["strategy"], symbol=sig["symbol"], error=str(e),
-                              protection=isinstance(e, adapters.ProtectionError))
+                              protection=isinstance(e, adapters.ProtectionError), **checked)
                 self.publish("trade", ev)
                 return ev
         key = f"{settings['connection']}:{sig['symbol']}"
@@ -1565,9 +1646,15 @@ class Trader:
         liq = order.get("liquidation")
         if isinstance(liq, dict):   # what the entry check found: shown in the position's details
             pos["liquidation_check"] = {k: liq.get(k) for k in LIQ_KEPT}
+        warnings = list(res.get("warnings", []))
+        if checked:   # the expected cost of filling beside the real one, to prove the check later
+            d = checked["book_check"]
+            pos["book_check"] = {**d, "real_cost_usd": book_check.real_cost(d, res["price"], res["qty"], order["side"])}
+            if d.get("would") == "refuse" or d.get("unreadable"):
+                warnings.append(book_check.note_line(d))
         pos = self._book_position(key, pos, prepared)   # its stop is already at the venue
         row_timing = _timing_public(timing, machine_s, venue_s, attempt)
-        ev = _journal("opened", **pos, warnings=res.get("warnings", []),
+        ev = _journal("opened", **pos, warnings=warnings,
                       **({"timing": row_timing} if row_timing else {}))
         self.publish("trade", ev)
         return ev
