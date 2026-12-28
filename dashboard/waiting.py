@@ -65,6 +65,12 @@ EVENT_KINDS: Dict[str, Tuple[str, ...]] = {
     "liquidation_before_stop": ("problem",),
     "switch_off_rule": (), "version_lock": (), "version_copy_restored": ("problem",),
     "lesson_added": (), "lesson_edited": (), "lesson_removed": (), "alerts_channel": (), "alerts_ping": (),
+    # accounts on a connection (accounts.py): an ended or changed account stops new entries there
+    # until the user chooses; a position kept open because its account is unconfirmed is a problem
+    "account_ended": ("stopped",), "account_changed": ("stopped",), "account_balance_rose": ("stopped",),
+    "account_position_check": ("problem",), "missing_account_unsure": ("problem",),
+    "account_seen": (), "account_started": (), "account_reopened": (), "account_kept": (), "account_position_kept": (),
+    "account_other_trade_left": (),
     # journal.jsonl
     "limits_set": (), "trade_settings": (), "deployment": (), "backtest": (),
     "review_ready": (), "news_check": (), "news_answer": (),

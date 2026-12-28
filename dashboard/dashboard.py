@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from . import inputs as inputs_mod
-from . import (alerts, backtest, costs, data, deployments, desk_stats, effective_bets as effbets, exits,
+from . import (accounts, alerts, backtest, costs, data, deployments, desk_stats, effective_bets as effbets, exits,
                floor_odds, leadtime, lessons, library, live_accounts, live_check, losing_streak, newsgate, odds,
                paper, review, risk, signals, sources,
                spec, state, strategy_page, switchoff, trader, variants, versions, whatif)
@@ -1105,6 +1105,13 @@ class Live:
         # The live account read for each connection: real balance, the venue's own loss room,
         # the read time and any error. Cached and rate-limited; see live_accounts.py.
         summ["live_accounts"] = self.accounts.public_snapshot()
+        # a loss floor to suggest for an account waiting to start, from its own loss room (the
+        # same rule as Finish setup). Only a suggestion: the user types or picks it themselves.
+        for name, c in ((summ.get("accounts") or {}).get("connections") or {}).items():
+            if c.get("hold") and c["hold"].get("kind") == "changed":
+                live = (summ["live_accounts"].get(name) or {}).get("summary")
+                c["hold"]["suggested_floor"] = risk.recommend_limits(live)["limits"].get("max_total_loss_usd") \
+                    if live else None
         summ["effective_bets"] = self._bets   # warmed by reconcile_loop; never fetched here
         # Read-only, non-blocking: whatever the background thread last computed, or None.
         summ["floor_odds"] = self._floor_odds
@@ -1692,7 +1699,13 @@ class _Handler(BaseHTTPRequestHandler):
             # Read-only: per-strategy realised P&L / win% and the account equity series,
             # aggregated from the closed trades the journal already records. Nothing here
             # opens, closes or changes a trade.
-            self._json(200, desk_stats.scorecards(trader.journal(1_000_000)))
+            # ?account= scopes it: "current" (each connection's account now), a key, or all
+            rows = trader.journal(1_000_000)
+            if q.get("account") and q["account"] != "all":
+                rows = accounts.scope(accounts.attribute(rows), q["account"])
+            self._json(200, desk_stats.scorecards(rows))
+        elif u.path == "/api/accounts":
+            self._json(200, self.live.trader.accounts_view())
         elif u.path == "/api/paper":
             self._json(200, {"paper": paper.tracks(self.live.cfg)})
         elif u.path == "/api/paper/detail":
@@ -1997,6 +2010,28 @@ class _Handler(BaseHTTPRequestHandler):
                                                    body.get("mode", "off"))
                 self.live.publish("state", self.live.snapshot())
                 return self._json(200, res)
+            elif u.path in ("/api/accounts/start", "/api/accounts/keep", "/api/accounts/reopen"):
+                # Trading on a new account, taking back an end that was wrong, and how a balance
+                # rise is counted, are the user's own choices: given on the page only, as for the news answer. A browser sends one of
+                # these headers with every POST; a script does not.
+                if not (self.headers.get("Origin") or self.headers.get("Sec-Fetch-Site")):
+                    return self._json(403, {"error": "what trades on an account is your own choice: make it "
+                                                     "on the dashboard page"})
+                # "account": the key of the account the page showed; missing or no longer the one
+                # there, the choice was not made for it and is refused
+                if u.path == "/api/accounts/keep":
+                    res = T.keep_counting_account(body["connection"], body.get("account"))
+                elif u.path == "/api/accounts/reopen":
+                    res = T.reopen_account(body["connection"], body.get("account"))
+                else:
+                    res = T.start_account(body["connection"], body.get("floor_usd"), body.get("choices") or [],
+                                          account=body.get("account"), positions=body.get("positions") or {})
+                self.live.publish("state", self.live.snapshot())
+                return self._json(200, res)
+            elif u.path == "/api/accounts/label":
+                res = accounts.set_label(body["key"], body.get("label", ""))
+                self.live.publish("state", self.live.snapshot())
+                return self._json(200, {k: res.get(k) for k in ("key", "label")})
             elif u.path == "/api/approvals/decide":
                 res = T.decide(body["id"], bool(body.get("approve")))
                 self.live.publish("state", self.live.snapshot())
