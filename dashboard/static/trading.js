@@ -1,16 +1,17 @@
 /** Connections: exchanges, keys, limits, positions and the journal. */
-import {$, DASH, PART_SEP, cls, esc, friendlyError, isNum, setHTML} from "./util.js";
+import {$, DASH, PART_SEP, cls, esc, friendlyError, isNum, setHTML, stillRetrying} from "./util.js";
 import {detailsButton, detailsNotice} from "./details.js";
 import {acWaiting} from "./accounts.js";
 /** A raw venue reason, shown as one plain sentence with the raw text behind a hover. Item 6: when the
  *  server sends a longer original in `detail`, a Details button opens the shared window with it. */
 function whySpan(parts, detail, plain){
   const raw = parts.filter(Boolean).join("; ");
-  const det = detailsButton(detail, "Why the venue refused", raw ? friendlyError(raw) : "");
+  const said = raw ? (plain ? faultWords(raw) : friendlyError(raw)) : "";
+  const det = detailsButton(detail, "Why the venue refused", said);
   if (!raw) return det;
   // data-tip (not title) so the structured tooltip system shows it on hover, focus and tap, even
   // inside a toast; a plain title left the dotted phrase with a help cursor and no visible tooltip
-  return `<span class="jar" data-tip="${esc(raw)}">${esc(plain ? faultWords(raw) : friendlyError(raw))}</span>${det}`;
+  return `<span class="jar" data-tip="${esc(raw)}">${esc(said)}</span>${det}`;
 }
 /** The fault alone, without "will retry" or "waiting": for an entry whose own row says what comes next. */
 export const faultWords = raw => friendlyError(raw).replace(/, (will retry|waiting)$/, "");
@@ -140,7 +141,7 @@ export function approvalHTML(a){
     ${q && q.invalid ? `<div class="why down">This can no longer be placed: ${esc(q.invalid)}</div>` : ""}
     ${held ? `<div class="why">New trades are stopped, so this cannot be approved. Allow new trades first.</div>` : ""}
     ${liqApprovalHTML((q && q.liquidation) || o.liquidation)}
-    ${a.asked_because ? `<div class="why" data-asked>Asked because it was not placed on its own: ${whySpan([a.asked_because], true)}</div>` : ""}
+    ${a.asked_because ? `<div class="why" data-asked>Asked because it was not placed on its own: ${whySpan([a.asked_because], a.asked_because, true)}</div>` : ""}
     ${sg.reason ? `<div class="why">Why: ${esc(sg.reason)}</div>` : ""}
     <div class="do"><span class="left" data-exp="${tsMs(a.expires_at) || ""}"></span>
       <button class="btn primary" data-tr="approve" data-k="${esc(a.id)}" ${busy || held ? "disabled" : ""}${held ? ' title="New trades are stopped. Allow new trades first."' : ""}>${busy ? "Sending…" : "Approve order"}</button>
@@ -553,7 +554,7 @@ export function journalHTML(e, timeOnly){
   // a reason the venue did not report is a guess from the exit price, and says so
   const reason = e.reason && e.reason_estimated ? `${e.reason} (estimated from the exit price)` : e.reason;
   const on = e.connection ? ` on ${esc(e.connection)}` : "", why = whySpan([...(Array.isArray(e.reasons) ? e.reasons : []), reason, e.error], e.detail,
-    e.event === "entry_retry" || (e.event === "failed" && !!e.next_step));
+    e.event !== "close_failed" && e.action !== "close" && !stillRetrying(e, trading().journal));
   const nth = isNum(e.attempt) && isNum(e.of) ? ` (try ${e.attempt} of ${e.of})` : "";
   let t;
   switch (e.event){
@@ -2048,7 +2049,8 @@ export function onTrade(ev){
     }
     paintBar(); render(); S.lastMsg = Date.now(); return;
   }
-  const sym = esc(ev.symbol || ""), side = ev.side ? (sideOf(ev.side) === "short" ? "SHORT " : "LONG ") : "", why = whySpan([...(Array.isArray(ev.reasons) ? ev.reasons : []), ev.reason, ev.error], ev.detail);
+  const sym = esc(ev.symbol || ""), side = ev.side ? (sideOf(ev.side) === "short" ? "SHORT " : "LONG ") : "", why = whySpan([...(Array.isArray(ev.reasons) ? ev.reasons : []), ev.reason, ev.error], ev.detail,
+    ev.event !== "close_failed" && ev.action !== "close" && !stillRetrying(ev, trading().journal));
   if (ev.event === "opened") notice(`<b>Order placed.</b> Opened ${side}${sym}${isNum(ev.qty) ? `, ${fmtQty(ev.qty)}` : ""}${isNum(ev.entry) ? ` at ${fmtP(ev.entry)}` : ""}${ev.connection ? ` on ${esc(ev.connection)}` : ""}.`);
   else if (ev.event === "closed") notice(`<b>Position closed.</b> ${side}${sym}${isNum(ev.exit) ? ` at ${fmtP(ev.exit)}` : ""}${isNum(ev.pnl) ? `, <span class="${cls(ev.pnl)}">${fmtUsdS(ev.pnl)}</span>` : ""}.`);
   else if (ev.event === "failed" && ev.held) notice(`<b>Not closed:</b> ${side}${sym}. ${esc(ev.error || "")}`, "bad");

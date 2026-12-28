@@ -607,6 +607,7 @@ select.in{width:auto;max-width:280px;font-size:12.5px}
 .detnote.warn{background:var(--warn-bg);border-color:color-mix(in srgb,var(--warn) 26%,var(--line));color:var(--warn)}
 .detnote-t{flex:1;min-width:0;word-break:break-word}
 .detbtn{flex:none;font:inherit;font-size:11.5px;font-weight:600;color:var(--text);background:var(--surface);border:1px solid var(--line-strong);border-radius:7px;padding:3px 10px;cursor:pointer}
+.jar + .detbtn{margin-left:8px}
 .detbtn:hover{background:var(--bg-hover);border-color:var(--text-3)}
 .detbtn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 /* the shared Details window (item 6): the plain sentence first, then the original venue text under a
@@ -3368,6 +3369,9 @@ body[data-railstate=urgent] .lr-hdot{background:var(--warn);box-shadow:0 0 0 3px
 .lr-val{font-size:12.5px;font-weight:650;color:var(--text)}
 .lr-val.up{color:var(--up)}.lr-val.down{color:var(--down)}
 .lr-act{font-size:11px;font-weight:600;color:var(--accent)}
+.lr-rowd{display:flex;align-items:flex-start;gap:8px;padding-right:10px}
+.lr-rowd .lr-row{flex:1;min-width:0}
+.lr-rowd .detbtn{margin-top:8px}
 .lr-when{font-size:11px;color:var(--text-3)}
 .lr-cd{font-family:var(--num);color:var(--text-2)}
 .lr-tdiv{padding:6px 16px 3px;font-size:10px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--text-3)}

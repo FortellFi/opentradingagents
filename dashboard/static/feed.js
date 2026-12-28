@@ -1,5 +1,6 @@
 /** The signal feed, and the per-tick updates that do not re-render. */
-import {$, DASH, cls, esc, fmtPct, isNum, PART_SEP} from "./util.js";
+import {$, DASH, cls, esc, fmtPct, isNum, orderWords, PART_SEP} from "./util.js";
+import {detailsButton} from "./details.js";
 import {S, actCls, actWord, active, ago, byId, fmtClock, fmtDT, fmtFeedTime, fmtP, fmtUsd, human, idOf, now, p2, sigKey, sigLog, upnl} from "./state.js";
 import {accountLabel, exName, markHTML, paintExpiry, stakesTag, venueOf} from "./trading.js";
 import {stratHref} from "./desk.js";
@@ -386,6 +387,10 @@ function approvalSub(a){
 /* A few plain words for why an order was refused, failed, rejected or skipped. The full text is in
    the Activity page; here it wraps to at most two lines, never cut in the middle. */
 function shortReason(e){
+  return rawReason(e) ? orderWords(e, ((S.data || {}).trading || {}).journal) : "";
+}
+/* The reason as it was written down, for the row's Details button. */
+function rawReason(e){
   const r = (Array.isArray(e.reasons) ? e.reasons[0] : null) || e.reason || e.error || "";
   return String(r).replace(/\s+/g, " ").trim();
 }
@@ -434,7 +439,7 @@ export function railModel(){
       const sym = stripSym(e.symbol); const id = e.strategy ? idOf(e.strategy, e.symbol) : "";
       needs.push({kind: "needs", key: "failed:" + sym + ":" + (e.at || 0), goto: "activity", id,
         title: `${sym || "An order"} could not be placed`, line: shortReason(e) || "The venue refused the order",
-        wrap: true, at: e.at, action: "Details"});
+        wrap: true, at: e.at, action: "Details", ev: e});
     });
   if (needs.length) groups.push({id: "needs", title: "Needs you", items: needs});
   // 2. Open now: each open position -- side chip, P&L, a thin distance-to-stop bar.
@@ -460,7 +465,7 @@ export function railModel(){
   viewJournal.filter(e => EVW[e.event] && isNum(e.at) && nowMs - e.at * 1000 <= HAPP)
     .sort((a, b) => (b.at || 0) - (a.at || 0)).slice(0, 8).forEach(e => {
       const sym = stripSym(e.symbol) || "A trade"; const id = e.strategy ? idOf(e.strategy, e.symbol) : "";
-      let line = "", right = null, bad = false;
+      let line = "", right = null, bad = false, why = null;
       if (e.event === "closed"){ if (isNum(e.pnl)) right = {v: stripUsd(e.pnl), cls: e.pnl >= 0 ? "up" : "down"};
         line = [e.side, isNum(e.exit) ? "at " + fmtP(e.exit) : "", e.strategy].filter(Boolean).join(", "); }
       else if (e.event === "opened"){ line = [e.side, isNum(e.entry) ? "at " + fmtP(e.entry) : "", e.strategy].filter(Boolean).join(", "); }
@@ -468,9 +473,9 @@ export function railModel(){
           : (isNum(e.stop_to) ? `to ${fmtP(e.stop_to)}` : "trailing stop"); }
       else if (e.event === "open_unprotected"){ line = "Opened without a stop on record"; bad = true; }
       else if (e.event === "switched_off"){ line = "By your rule: " + (e.reason || "no new entries"); bad = true; }
-      else { line = shortReason(e) || (e.event === "rejected" ? "The venue refused the signal" : "Skipped this signal"); bad = e.event === "rejected"; }
+      else { line = shortReason(e) || (e.event === "rejected" ? "The venue refused the signal" : "Skipped this signal"); bad = e.event === "rejected"; why = e; }
       happened.push({kind: "happened", key: "j:" + e.event + ":" + sym + ":" + (e.at || 0), goto: "activity", id,
-        verb: EVW[e.event], title: sym, line, right, at: e.at, wrap: true, bad,
+        verb: EVW[e.event], title: sym, line, right, at: e.at, wrap: true, bad, ev: why,
         bucket: (e.at * 1000 >= todayMs) ? "Today" : "Earlier"});
     });
   if (happened.length) groups.push({id: "happened", title: "Just happened", items: happened});
@@ -518,12 +523,16 @@ function railRowHTML(it){
       ? `<span class="lr-dist${it.dist <= 1.5 ? " near" : ""}" title="${it.dist.toFixed(1)}% to stop"><i style="width:${Math.max(4, Math.min(100, 100 - it.dist * 7))}%"></i></span>`
       : "";
   const val = it.right ? `<span class="lr-val ${it.right.cls || ""}">${esc(it.right.v)}</span>` : "";
-  const act = it.action ? `<span class="lr-act">${esc(it.action)}</span>` : "";
+  // a refused or failed order: a real Details button beside the row (a button cannot hold a button),
+  // with the reason as it was written down
+  const det = it.ev ? detailsButton(it.ev.detail || rawReason(it.ev), "Why the venue refused", it.line) : "";
+  const act = it.action && !det ? `<span class="lr-act">${esc(it.action)}</span>` : "";
   const time = isNum(it.at) ? `<span class="lr-when">${esc(fmtFeedTime(it.at * 1000))}</span>` : "";
-  return `<button type="button" class="lr-row lr-r-${it.kind}" data-k="${esc(it.key)}"${attr}>
+  const row = `<button type="button" class="lr-row lr-r-${it.kind}" data-k="${esc(it.key)}"${attr}>
       ${mark}<span class="lr-rc"><span class="lr-l1">${chip}${title}${dot}</span>${line}${bar}</span>
       <span class="lr-rr">${val}${act}${time}</span>
     </button>`;
+  return det ? `<div class="lr-rowd">${row}${det}</div>` : row;
 }
 // group collapse is remembered per computer; a collapsed group keeps its head and count
 const RAIL_GRP_KEY = "ota-rail-grp";

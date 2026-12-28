@@ -4,7 +4,7 @@
  *  an error page. Everything here is read from /api/strategy, which reads local files only;
  *  "where it runs" reuses the paper and deployment data the Desk already loaded and the live
  *  state the page already holds, so this page never calls a venue either. */
-import {$, DASH, esc, friendlyError, isNum, PART_SEP, pct1, setHTML} from "./util.js";
+import {$, DASH, esc, friendlyError, isNum, orderWords, PART_SEP, pct1, setHTML} from "./util.js";
 import {getJSON} from "./app.js";
 import {SCHEM_LABELS, artSections, inline, mdHTML, schematic, schematicKey, sectionChips, sectionTakeaway} from "./library.js";
 import {BT_STATS, D, PRACTICE_USD, deskLoad, statStrip} from "./desk.js";
@@ -294,7 +294,7 @@ function activityLine(e){
     return `Closed a ${side}trade${sym}${pnl}${why}`;
   }
   // venue reasons are shown as one plain sentence, the raw text behind a hover, never raw JSON
-  const fe = raw => raw ? `, <span class="jar" title="${esc(String(raw))}">${esc(friendlyError(raw))}</span>` : "";
+  const fe = raw => raw ? `, <span class="jar" title="${esc(String(raw))}">${esc(orderWords(e.event === "failed" ? e : raw))}</span>` : "";
   if (e.event === "rejected") return `An order${sym} was turned down by the limits${fe(e.reason)}`;
   if (e.event === "failed") return `An order${sym} did not go through${fe(e.error)}`;
   if (e.event === "skipped") return `Skipped a signal${sym}${fe(e.reason)}`;

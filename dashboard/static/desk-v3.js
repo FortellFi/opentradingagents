@@ -10,13 +10,13 @@
  *  Claude, a stop-loss close at the exchange is not a Claude action. It renders; it never
  *  trades. Read from /api/state, /api/stages, /api/runs, /api/paper, /api/deployments and the
  *  read-only /api/desk/scorecards aggregate. */
-import {esc, friendlyError, fmtPct, isNum, setHTML, joinParts, joinWords, PART_SEP} from "./util.js";
+import {esc, friendlyError, fmtPct, isNum, setHTML, joinParts, joinWords, PART_SEP, bareWords, orderWords} from "./util.js";
 import {detailsButton} from "./details.js";
 import {S, active, ago, fmtClock, fmtDT, fmtP, fmtUsd, fmtUsdS, itip, sigLog} from "./state.js";
 import {D, actorOf, agentIcon, agentOf, claudeLine, costed, isClaudeAction, loadPaper, paperReady, stratHref} from "./desk.js";
 import {newsActivityLine, newsCardLine} from "./newscheck.js";
 import {versionLine} from "./version.js";
-import {accountLabel, accountStanding, brandsOf, conns, exName, floorFor, markHTML, stakesTag, stopRowTag, venueOf, faultWords} from "./trading.js";
+import {accountLabel, accountStanding, brandsOf, conns, exName, floorFor, markHTML, stakesTag, stopRowTag, venueOf} from "./trading.js";
 import {lessonsButton, lessonsEnsure, lessonsKeepForm, lessonsKeepModal, lessonsModalHTML} from "./lessons.js";
 import {acctAll, acctAllExtras, acctAllRows, acctBar, acctEndedExtras, acctEndedPnl, acctIsAll, acctOf, acctTrading, acctViewed, acctWith} from "./accounts.js";
 import {WI, whatifChip, wireWhatif} from "./whatif.js";
@@ -1305,7 +1305,7 @@ function stageState(s, pos){
   // nearest stop" sub-line, so it is not repeated here (review step 4, Desk)
   const liveState = !liveOn ? "" : mine.length ? "in a trade"
     : skip ? `skipped, ${skipReason(refusal, skip)}`
-    : refusal ? `refused ${ago((refusal.at || 0) * 1000)}: ${friendlyError(refusal)}`
+    : refusal ? `refused ${ago((refusal.at || 0) * 1000)}: ${orderWords(refusal, tr().journal)}`
     : "watching for a signal";
   if (liveOn){
     const attn = (isNum(nearest) && nearest <= 1.5) || (!!refusal && !skip);
@@ -1314,7 +1314,7 @@ function stageState(s, pos){
     lKv = [["State", mine.length ? "in a trade" : skip ? "skipped" : refusal ? "order refused" : "watching"],
            ["Nearest stop", isNum(nearest) ? `${nearest.toFixed(1)}% away` : null],
            ["Venue", liveConnSummary(strat) || null]];
-    lNote = skip ? skipReason(refusal, skip) : (refusal && !skip ? friendlyError(refusal) : "");
+    lNote = skip ? skipReason(refusal, skip) : (refusal && !skip ? orderWords(refusal, tr().journal) : "");
   }
   // out of order: live or on paper, yet the backtest it has on record did not pass
   const outOfOrder = (liveOn || tracks.length) && hasBt && !btPass ? (liveOn ? "live" : "paper") : "";
@@ -1623,7 +1623,7 @@ function liveCard(x){
   // item 6: the needs-attention line is the short reason; the original venue text (when the server sends
   // `detail`) is behind a Details button, never dumped into the card
   if (offBy && !inTrade){ big = "switched off"; bigTone = "down"; sub = "by your rule, no new entries"; }
-  else if (attn && refusal){ big = "needs attention"; bigTone = "down"; sub = `refused ${ago((refusal.at || 0) * 1000)}: ${friendlyError(refusal)}`; subDetail = refusal.detail || ""; }
+  else if (attn && refusal){ big = "needs attention"; bigTone = "down"; sub = `refused ${ago((refusal.at || 0) * 1000)}: ${orderWords(refusal, tr().journal)}`; subDetail = refusal.detail || ""; }
   else if (inTrade && isNum(openPnl)){
     big = Math.abs(openPnl) < 0.005 ? "$0.00" : fmtUsdS(openPnl); bigTone = Math.abs(openPnl) < 0.005 ? "flat" : toneOf(openPnl);
     sub = `${fmtUsd(atRisk)} at risk${isNum(nearest) ? `, ${nearest.toFixed(1)}% to nearest stop` : ""}`;
@@ -2101,7 +2101,7 @@ function activityItems(pos, withClaude){
     else if (["rejected", "skipped", "failed", "nofill"].includes(e.event)){
       const sk = calmSkip(e);
       out.push({...base, type: sk ? "skipped" : "refused", skip: !!sk, title: "",
-                sub: sk ? skipReason(e, sk) : e.next_step ? faultWords(e) : friendlyError(e), raw: reasonsOf(e)[0] || "", detail: e.detail || ""});
+                sub: sk ? skipReason(e, sk) : bareWords(e), raw: reasonsOf(e)[0] || "", detail: e.detail || ""});
     }
     else if (e.event === "close_failed") out.push({...base, type: "risk", title: "close failed", sub: friendlyError(e), raw: reasonsOf(e)[0] || "", detail: e.detail || ""});
     else if (withClaude && (e.event === "news_check" || e.event === "news_answer")) out.push({...base, type: "news", title: "", sub: "", ev: e});
@@ -2125,7 +2125,7 @@ function activityItems(pos, withClaude){
     // an entry that failed with nothing placed: tried again at a set time, or stopped with the reason
     else if (e.event === "entry_retry") out.push({...base, type: "risk", title: e.side || "", tone: "k-skip",
       word: {scheduled: "will try again", trying: "trying again", already_handled: "not entered twice"}[e.step] || "stopped trying",
-      sub: e.step === "scheduled" ? "nothing was placed" : friendlyError(e), raw: e.reason || "",
+      sub: e.step === "scheduled" ? "nothing was placed" : bareWords(e), raw: e.reason || "",
       det: [isNum(e.attempt) && isNum(e.of) ? ["Try", `${e.attempt} of ${e.of}`] : null].filter(Boolean)});
     // Position-tracking warnings the engine journals. Each is a warning only (risk glyph), never a
     // close and never P&L: when a position is really booked closed, a separate "closed" row carries it.

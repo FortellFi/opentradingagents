@@ -1,5 +1,5 @@
 /** Desktop alerts and the sound. */
-import {$, esc, friendlyError, isNum, setHTML} from "./util.js";
+import {$, esc, isNum, setHTML, orderWords} from "./util.js";
 import {setPane, writeHash} from "./app.js";
 import {goDetail, openStrategy} from "./desk.js";
 import {DV, EV_GLYPH} from "./desk-v3.js";
@@ -105,7 +105,7 @@ export function recentAlerts(){
       : e.event === "opened" ? "up" : "";
     // for a refusal/failure, add the plain reason (never the raw venue text) to the sub line
     const errish = ["rejected", "failed", "close_failed", "nofill", "skipped"].includes(e.event);
-    const reason = errish && (e.reason || e.error) ? friendlyError(e.reason || e.error) : "";
+    const reason = errish && (e.reason || e.error) ? orderWords(e) : "";
     const kind = e.event === "closed" ? "close" : e.event === "opened" ? "trade" : errish ? "refusal" : "trade";
     // glyph type + the one word in the title to colour (the rest stays calm)
     const GK = {opened: ["fill", "Opened", "k-fill"], closed: ["close", "Closed", e.pnl >= 0 ? "k-up" : "k-down"],

@@ -155,6 +155,23 @@ export function friendlyError(text){
   plain = plain.charAt(0).toUpperCase() + plain.slice(1);
   return plain.length > 80 ? plain.slice(0, 77) + "…" : plain;
 }
+/** Is this failed entry still going to be tried again? Only when its own row says so and nothing
+ *  later for the same signal asked you, gave up or opened it. */
+export function stillRetrying(e, journal){
+  if (!e) return false;
+  if (e.event !== "entry_retry" && e.next_step !== "retry") return false;
+  if (e.event === "entry_retry" && !["scheduled", "trying"].includes(e.step)) return false;
+  return !(journal || []).some(x => x.signal && x.signal === e.signal && x.connection === e.connection
+    && (x.event === "approval_requested" || x.event === "opened"
+      || (x.event === "entry_retry" && !["scheduled", "trying"].includes(x.step))));
+}
+/** friendlyError without "will retry" or "waiting": for a row whose own words say what comes next. */
+export const bareWords = e => friendlyError(e).replace(/, (will retry|waiting)$/, "");
+/** friendlyError for an order's row: it says "will retry" or "waiting" only when that is true. */
+export function orderWords(e, journal){
+  const s = friendlyError(e);
+  return stillRetrying(e, journal) ? s : bareWords(e);
+}
 /** Write only when it changed: re-setting innerHTML every tick would reset a <select>
  *  mid-choice and lose the caret in a text field. */
 export function setHTML(el, html){
