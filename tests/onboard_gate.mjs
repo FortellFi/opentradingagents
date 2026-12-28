@@ -37,6 +37,12 @@ ok(shouldOpenFirstRun({missing: ["max_total_loss_usd"]}, false) === true,
 ok(shouldOpenFirstRun({missing: ["max_total_loss_usd"]}, true) === false,
    "a set-up user (connection or open position) must NOT be trapped behind the overlay");
 
+// Set up before the goal question existed, or has something deployed: not asked again.
+ok(shouldOpenFirstRun({missing: ["goal"], returning: true}, false) === false,
+   "a returning user must not get the wizard again after an upgrade");
+ok(shouldOpenFirstRun({missing: ["goal"], returning: false}, false) === true,
+   "a truly new user must still get it");
+
 // Nothing missing: never open, regardless of setup.
 ok(shouldOpenFirstRun({missing: []}, false) === false, "an answered profile must not open the wizard");
 ok(shouldOpenFirstRun({}, false) === false, "no missing list must not open the wizard");

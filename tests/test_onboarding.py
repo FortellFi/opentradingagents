@@ -198,3 +198,34 @@ def test_the_first_run_screen_is_served_and_owns_no_class_the_page_already_uses(
     assert page.count('class="foot"') == 1
     js = (root / "static" / "onboard.js").read_text()
     assert "openFirstRun" in js and "missing" in js
+
+
+# ---- who the first-run screen is for ------------------------------------------------------
+def test_a_truly_new_user_is_not_returning(strat_home):
+    assert state.onboarding()["returning"] is False
+    # and stays new while they answer, goal first, so a reload half way still shows the screen
+    state.answer("goal", {"kind": "trade", "text": "grow it"})
+    state.answer("experience", "some")
+    assert state.onboarding()["returning"] is False
+
+
+def test_a_profile_made_before_the_goal_question_is_already_onboarded(strat_home):
+    state.write_json("profile.json", {"experience": "pro", "answered": ["experience"], "onboarded_at": 1})
+    o = state.onboarding()
+    assert o["returning"] is True and "goal" in o["missing"]
+    # setting a goal later does not turn them back into a new user
+    state.answer("goal", {"kind": "trade", "text": "grow it"})
+    assert state.onboarding()["returning"] is True
+
+
+def test_any_deployment_is_already_onboarded(strat_home):
+    state.write_json("deployments.json", [{"strategy": "sample-trend", "symbol": "ZEPHUSDT",
+                                           "mode": "paper", "since": 1}])
+    assert state.onboarding()["returning"] is True
+
+
+def test_a_connection_with_strategies_is_already_onboarded(strat_home):
+    state.write_json("connections.json", {"demo-exchange": {"kind": "fake"}})
+    state.write_json("deployments.json", [{"strategy": "sample-trend", "symbol": "ZEPHUSDT", "mode": "live",
+                                           "venue": "demo-exchange", "approval": "ask", "since": 1}])
+    assert state.onboarding()["returning"] is True

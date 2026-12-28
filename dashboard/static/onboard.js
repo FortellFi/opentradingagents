@@ -144,11 +144,12 @@ document.addEventListener("profile-saved", paintFirstRun);
    the time the desk loads only the chat-unanswerable questions (the loss floor) are still missing:
    gating on "nothing answered yet" would never show the wizard to the people who need it. So open it
    whenever a question is missing, UNLESS the user is clearly set up (a connection exists or a position
-   is open) - those users are never trapped behind the blocking overlay, and their Profile page carries
-   the "still unanswered" nudge instead. The stop button stays reachable either way. */
+   is open) or was set up before (``returning``: something is deployed, or the profile is older than
+   the goal question) - those users are never trapped behind the blocking overlay, and their Profile
+   page carries the "still unanswered" nudge instead. The stop button stays reachable either way. */
 export function shouldOpenFirstRun(data, setUp){
   const missing = (data && data.missing) || [];
-  return missing.length > 0 && !setUp;
+  return missing.length > 0 && !setUp && !(data && data.returning);
 }
 // Wait for the trading state too, so "clearly set up" is read from a loaded snapshot, not a race.
 Promise.all([profLoad(), loadState().catch(() => {})]).then(() => {

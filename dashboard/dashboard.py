@@ -700,6 +700,9 @@ class Live:
         # Floor-hit odds are computed off the page, in a background thread, and read from here.
         # ``None`` means "not computed yet"; the page shows nothing rather than waiting.
         self._floor_odds: Optional[Dict] = None
+        # Paper progress for the next step, worked out on its own thread (``_paper_progress``).
+        self._paper_prog_lock = threading.Lock()
+        self._paper_prog: Dict = {"rows": None, "at": 0.0, "busy": False}
 
     # ---- pub/sub
     def publish(self, event: str, payload) -> None:
@@ -711,6 +714,37 @@ class Live:
                 q.put_nowait(msg)
             except queue.Full:
                 pass
+
+    #: how old the paper progress shown with the next step may get before it is worked out again.
+    #: It counts whole days and closed trades, and one pass replays every paper track.
+    PAPER_PROGRESS_EVERY = 300.0
+
+    def _paper_progress(self) -> Optional[List[Dict]]:
+        """How far each paper track is, from the last time it was worked out; None before the first.
+
+        The state read runs every couple of seconds and must answer at once, while this replays
+        every paper track and can wait for a venue's candles. So it is done on its own thread,
+        one at a time, and a failure keeps the last answer."""
+        with self._paper_prog_lock:
+            p = self._paper_prog
+            if not p["busy"] and time.time() - p["at"] >= self.PAPER_PROGRESS_EVERY:
+                p["busy"] = True
+                threading.Thread(target=self._refresh_paper_progress, daemon=True, name="paper-progress").start()
+            return p["rows"]
+
+    def _refresh_paper_progress(self) -> None:
+        rows = None
+        try:
+            rows = [{"strategy": t["strategy"], "symbol": t["symbol"], "ready": r.get("ready"),
+                     "trades": r.get("trades"), "trades_need": r.get("trades_need"),
+                     "days": r.get("days"), "days_need": r.get("days_need")}
+                    for t in paper.tracks(self.cfg) for r in [t.get("readiness")] if r]
+        except Exception:  # noqa: BLE001 - a nicety; the last answer stays
+            pass
+        with self._paper_prog_lock:
+            if rows is not None:
+                self._paper_prog["rows"] = rows
+            self._paper_prog.update(at=time.time(), busy=False)
 
     def snapshot(self) -> Dict:
         with self.lock:
@@ -742,21 +776,12 @@ class Live:
             conns = self.trader.connections()
             positions = list(self.trader.positions().values())
             stgs = deployments.stages()
-            # Paper readiness feeds the Paper step (days, trades). Worked out here, never in the
-            # pure derivation, and only for strategies on paper and not yet live, so it is a small
-            # set and reads the shared candle cache the live loop already warms.
-            paper_rows = None
-            on_paper = [r for r in summ if r.get("stage") == "paper"]
-            if on_paper:
-                from . import paper as _paper
-                paper_rows = []
-                for t in _paper.tracks(self.cfg):
-                    r = t.get("readiness")
-                    if r:
-                        paper_rows.append({"strategy": t["strategy"], "symbol": t["symbol"],
-                                           "ready": r.get("ready"), "trades": r.get("trades"),
-                                           "trades_need": r.get("trades_need"),
-                                           "days": r.get("days"), "days_need": r.get("days_need")})
+            # Paper readiness feeds the Paper step (days, trades). Never worked out here: it
+            # replays every paper track and may wait for a venue (``_paper_progress``). A track
+            # stopped since the kept answer was worked out is left out.
+            on_paper = {(r["strategy"], r["symbol"]) for r in summ if r.get("stage") == "paper"}
+            paper_rows = [p for p in (self._paper_progress() or []) if (p["strategy"], p["symbol"]) in on_paper] \
+                if on_paper else None
             # Live attention: what needs the user before anything is quiet. All from the last
             # cached reads, never a fresh venue call.
             attention = None

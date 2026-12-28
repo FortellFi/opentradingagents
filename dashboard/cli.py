@@ -961,8 +961,14 @@ def cmd_next(args) -> None:
     """Where the user is on the one path (Setup, Describe, Backtest, Paper, Live), and the one
     thing to do next: the goal, the step, who must act, and the exact next command or page.
 
-    Read-only, and the same derivation the dashboard draws, so the CLI and the screen can never
-    tell the user two different next steps. Never calls a venue."""
+    The same derivation the dashboard draws, so the CLI and the screen can never tell the user
+    two different next steps. Read-only: it writes no file (``state.read_only``), places nothing
+    and reads no account; a strategy on paper is replayed on its public candles."""
+    with state.read_only():
+        _print(_next_step())
+
+
+def _next_step() -> dict:
     from . import next_step
     onb = state.onboarding()
     bare = trader.Trader.__new__(trader.Trader)
@@ -999,8 +1005,8 @@ def cmd_next(args) -> None:
                          "floored": [], "killed": bool(bare.kill_on())}
         except Exception:  # noqa: BLE001
             attention = None
-    _print(next_step.compute(onb, deployments.stages(), summ, conns, positions,
-                             None, paper_rows, attention))
+    return next_step.compute(onb, deployments.stages(), summ, conns, positions,
+                             None, paper_rows, attention)
 
 
 def cmd_rules(args) -> None:

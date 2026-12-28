@@ -3,7 +3,12 @@
 Pure and read-only. Each step is exercised, including "nothing passed", several strategies,
 held positions, and the three goal kinds at the paper/live boundary.
 """
-from dashboard import next_step
+import io
+import json
+import time
+import urllib.request
+
+from dashboard import cli, dashboard, next_step, state
 
 
 def onb(goal_kind=None, onboarded=True, missing=None, goal="my goal"):
@@ -178,3 +183,47 @@ def test_no_exchange_name_appears_in_the_next_derivation():
     src = pathlib.Path(next_step.__file__).read_text().lower()
     for name in ("fortell", "binance", "bybit", "okx", "coinbase"):
         assert name not in src
+
+
+# ---- `next` reads, it never writes --------------------------------------------------------
+def _everything(home):
+    return {str(p.relative_to(home)): p.read_bytes() if p.is_file() else None for p in sorted(home.rglob("*"))}
+
+
+def test_next_writes_nothing_at_all(strat_home, strategy_factory, monkeypatch, capsys):
+    """A command that says what to do next must leave the home exactly as it found it: an
+    expired approval stays as it was, a paper row is not locked to a copy, no candle is cached."""
+    strategy_factory(name="sample-trend")
+    monkeypatch.setenv("OPENTRADINGAGENTS_PATH", str(strat_home.parent / "strategies"))
+    now = int(time.time())
+    state.write_json("connections.json", {"demo-exchange": {"kind": "fake"}})
+    state.write_json("deployments.json", [
+        {"strategy": "sample-trend", "symbol": "ZEPHUSDT", "mode": "paper", "since": now - 3 * 86400},
+        {"strategy": "sample-trend", "symbol": "NODEUSDT", "mode": "live", "venue": "demo-exchange",
+         "approval": "ask", "since": now - 86400}])
+    state.write_json("approvals.json", {"old": {"status": "pending", "created_at": 1, "expires_at": 2}})
+    hour = 3_600_000
+    first = (now * 1000 // hour - 300) * hour
+    rows = [[first + i * hour, 100, 101, 99, 100, 1] for i in range(300)]
+    fetched = []
+
+    def urlopen(req, timeout=None):
+        fetched.append(req.full_url)
+        return io.BytesIO(json.dumps(rows if len(fetched) % 2 else []).encode())
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(dashboard, "_candle_cache", {})
+    before = _everything(strat_home)
+    cli.main(["next"])
+    out = json.loads(capsys.readouterr().out)
+    assert fetched, "the paper track was not replayed, so this proves nothing"
+    assert out["step"] == "live" and "approval" not in out["says"]
+    assert _everything(strat_home) == before
+
+
+def test_live_on_one_market_and_paper_on_another_is_still_live():
+    """``stages`` gives a strategy one stage; the deployment rows say what really runs."""
+    n = next_step.compute(onb(goal_kind="trade"), [strat("both", stage="paper", verdict="pass")],
+                          summary=[{"strategy": "both", "symbol": "NODE", "stage": "live"},
+                                   {"strategy": "both", "symbol": "ZEPH", "stage": "paper"}])
+    assert n["step"] == "live" and n["trading"] is True

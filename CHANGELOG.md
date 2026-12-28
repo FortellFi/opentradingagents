@@ -179,7 +179,10 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   steps after Live, under that account's name, read from the last cached account read and never
   from a fresh venue call; no real venue uses it yet. The money rules are unchanged: `profile
   --set` and `limits --set` can still only tighten, and a first floor is still set only in the
-  dashboard.
+  dashboard. The first-run screen does not come back after the upgrade for someone already set up
+  (anything deployed, or a profile from before the goal question). `next` writes no file. The
+  paper progress on the dashboard is worked out on its own thread, at most every five minutes,
+  so the live loop never waits for it.
 - Strategy code check: `validate` now reads and tries each `signal.py` for common mistakes: reaching the network, files or
   keys, a different answer for the same candles, an entry with no stop or a stop on the wrong side, a crash on flat prices.
   Code seen to reach outside is reported and not run. It catches mistakes; it is not a sandbox, so read a stranger's code.
