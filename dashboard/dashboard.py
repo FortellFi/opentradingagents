@@ -29,7 +29,7 @@ from typing import Dict, List, Optional, Tuple
 
 from . import inputs as inputs_mod
 from . import (alerts, backtest, costs, data, deployments, desk_stats, effective_bets as effbets, exits,
-               floor_odds, leadtime, lessons, library, live_accounts, newsgate, paper, review, risk, signals, sources,
+               floor_odds, leadtime, lessons, library, live_accounts, newsgate, odds, paper, review, risk, signals, sources,
                spec, state, strategy_page, switchoff, trader, variants, versions)
 from .providers import hyperliquid, sec_edgar, treasury
 from . import secrets
@@ -1021,8 +1021,15 @@ class Live:
         while True:
             try:
                 if self.trader.connections():
+                    # read once, used by both when it is long enough: what the page adds makes no
+                    # venue call of its own
+                    pool = floor_odds.collect_r_multiples(self.cfg, self.trader)
+                    room = self.trader.floors()
                     self._floor_odds = {"at": int(time.time()),
-                                        **floor_odds.reports(self.cfg, self.trader)}
+                                        **floor_odds.reports(self.cfg, self.trader, pool=pool, floors=room),
+                                        "odds": odds.reports(self.cfg, room, odds.collect(self.cfg, self.trader, pool),
+                                                             self.accounts.public_snapshot(),
+                                                             paths=odds.PAGE_PATHS)["connections"]}
                     self.publish("state", self.snapshot())
             except Exception:  # noqa: BLE001
                 traceback.print_exc()
