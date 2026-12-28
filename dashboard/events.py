@@ -56,13 +56,15 @@ from . import state
 
 #: The kinds of events, in the order they are shown.
 KINDS = ("us-cpi", "us-jobs", "us-fomc")
+KIND_WORDS = {"us-cpi": "US consumer prices (CPI)", "us-jobs": "the US jobs report", "us-fomc": "the Fed rate decision (FOMC)"}
+CLASS_WORDS = {"us_equity": "US stocks", "etf": "ETFs", "index": "indices", "commodity": "commodities", "fx": "FX"}
 SHIPPED = Path(__file__).parent / "eventdata" / "us.json"
 REFRESHED = "event_calendar.json"
 RULE_FILE = "event_pause.json"
 SUGGESTED = {"before_hours": 4.0, "after_hours": 1.0}
 MAX_HOURS = 72.0
 USER_SOURCE = "dashboard"
-PAGE_ONLY = "that is the person's own choice: they make it on the dashboard page"
+PAGE_ONLY = "that is the user's own choice: they make it on the dashboard page (Your profile)"
 APPLIES = ("New entries only, at the candle close the signal was made on, in the backtest, paper, "
            "the practice run and live. Open positions, stops, targets and exits are never touched; a "
            "held entry is not queued or sent later.")
@@ -302,9 +304,12 @@ def coverage(cal: Optional[Dict] = None) -> List[Dict]:
                     "covered_to": iso_utc(info["covered_to_ms"]), "covered_from_ms": info["covered_from_ms"],
                     "covered_to_ms": info["covered_to_ms"], "events": n,
                     "covered_to_day": info.get("covered_to"), "covered_from_day": info.get("covered_from"),
-                    "refreshed_at": info.get("refreshed_at"), "notes": list(info.get("notes") or []),
-                    "says": (f"{info['name']}: every release from {iso_utc(info['covered_from_ms'])[:10]} to "
-                             f"{iso_utc(info['covered_to_ms'])[:10]} is known; outside that a moment is unknown, "
+                    "refreshed_at": info.get("refreshed_at"),
+                    # when these dates were last read from the official pages: a refresh, else the shipped copy
+                    "checked_day": (time.strftime("%Y-%m-%d", time.gmtime(info["refreshed_at"]))
+                                    if info.get("refreshed_at") else cal.get("checked_at")), "notes": list(info.get("notes") or []),
+                    "says": (f"{info['name']}: every release from {info['covered_from']} to "
+                             f"{info['covered_to']} is known; outside that a moment is unknown, "
                              f"never read as no event.")})
     return out
 
@@ -325,7 +330,7 @@ def listing(*, kinds=None, upcoming: int = 10, past: int = 0, now_ms: Optional[i
         says.append(f"Next: {nxt[0]['name']} at {fmt_utc(nxt[0]['at_ms'])} ({nxt[0]['local_time']}).")
     else:
         says.append("No upcoming event is known for these kinds: the calendar ends at "
-                    + ", ".join(c["covered_to"][:10] for c in coverage(cal) if c["kind"] in want)
+                    + ", ".join(str(c["covered_to_day"]) for c in coverage(cal) if c["kind"] in want)
                     + ". Refresh it from the Data page sources.")
     warn = ending_soon(now_ms, cal, want)
     if cal.get("problem"):
@@ -455,8 +460,8 @@ def load_rule() -> Dict:
 def describe(rule: Dict) -> str:
     if not rule.get("on"):
         return "Off: no entry is held for scheduled events."
-    names = ", ".join(k for k in rule["kinds"])
-    where = "every market" if not rule.get("classes") else ", ".join(rule["classes"])
+    names = ", ".join(KIND_WORDS[k] for k in rule["kinds"])
+    where = "every market" if not rule.get("classes") else ", ".join(CLASS_WORDS.get(c, c) for c in rule["classes"])
     return (f"On: no new entries from {_g(rule['before_hours'])} h before to {_g(rule['after_hours'])} h after "
             f"{names}, on {where}.")
 
@@ -514,7 +519,12 @@ def status(loaded: Optional[Dict] = None) -> Dict:
     says = describe(rule)
     if ld["is_default"]:
         says += " This is the default, not yet chosen by you."
-    return {**rule, "is_default": ld["is_default"],
+    try:   # the day the dates of the chosen events run out
+        cal = calendar()
+        known_to = min((cal["kinds"][k]["covered_to"] for k in rule["kinds"] if k in cal["kinds"]), default=None)
+    except Exception:  # noqa: BLE001 - the setting still shows; now_status says why entries are held
+        known_to = None
+    return {**rule, "is_default": ld["is_default"], "known_to": known_to,
             "chosen_by_you": (not ld["is_default"]) and ld.get("set_by") == USER_SOURCE,
             "set_by": ld.get("set_by"), "set_at": ld.get("set_at"), "problem": ld.get("problem"),
             "says": says, "applies_to": APPLIES, "when_unknown": WHEN_UNKNOWN, "suggested": dict(SUGGESTED),
@@ -869,6 +879,7 @@ def merge_kind(kind: str, known: List[Dict], fetched: List[Dict], unreadable: in
       feed with no new date within ``MOVE_DAYS`` days that it could have moved to.
     * ``covered_to`` never passes the last date in hand: the later of the old one (whose dates are
       all kept) and the feed's last date."""
+    kind_id, kind = kind, KIND_WORDS.get(kind, kind)   # the sentences name it in words
     if unreadable:
         return {"ok": False, "why": f"{unreadable} row{'s' if unreadable != 1 else ''} of the feed for {kind} "
                                     f"could not be read, so its schedule was kept as it was"}
@@ -900,10 +911,10 @@ def merge_kind(kind: str, known: List[Dict], fetched: List[Dict], unreadable: in
                                      f"{' and more' if len(unmatched) > 3 else ''} with no moved date in its "
                                      f"place, so its schedule was kept as it was")}
     keep = [e for e in known if not (e["at_ms"] >= now_ms and lo <= e["date"] <= hi)]
-    out = [{"kind": kind, "date": e["date"], "status": e["status"], "url": e["source_url"],
+    out = [{"kind": kind_id, "date": e["date"], "status": e["status"], "url": e["source_url"],
             **({"local_time": e["local_time"].split(" ")[0]} if e.get("local_time") else {}),
             **({"note": e["note"]} if e.get("note") else {})} for e in keep]
-    out += [{"kind": kind, "date": r["date"], "status": r.get("status") or "scheduled", "url": r.get("url"),
+    out += [{"kind": kind_id, "date": r["date"], "status": r.get("status") or "scheduled", "url": r.get("url"),
              "local_time": r["local_time"]} for r in future]
     out.sort(key=lambda e: e["date"])
     changed = sorted(set(missing) | {r["date"] for r in future if r["date"] not in {e["date"] for e in in_range}})
@@ -971,7 +982,8 @@ def refresh(source_id: Optional[str] = None, now_ms: Optional[int] = None) -> Di
                 accepted[k] = m
                 results.append({"source": sid, "kind": k, "ok": True, "dates": len(by.get(k) or []),
                                 "changed": m["changed"],
-                                "says": f"{k}: {len(by.get(k) or [])} dates read, {len(m['changed'])} changed."})
+                                "says": f"{cal['kinds'][k]['name']}: {len(by.get(k) or [])} dates read, "
+                                        f"{len(m['changed'])} changed."})
             else:
                 results.append({"source": sid, "kind": k, "ok": False, "says": m["why"]})
     if accepted:

@@ -845,6 +845,15 @@ def test_a_nearby_setting_is_run_with_the_same_pause(held_market, capsys, monkey
     assert out["nearby"]["m"]["trades"] == out["all"]["trades"]
 
 
+def test_the_change_is_known_wherever_journal_events_are_listed():
+    from dashboard import waiting
+    from pathlib import Path
+    static = Path(cli.__file__).parent / "static"
+    assert waiting.EVENT_KINDS["event_pause_set"] == ()          # a setting: nothing waits for the user
+    for name in ("trading.js", "desk.js", "desk-v3.js", "feed.js"):
+        assert "event_pause_set" in (static / name).read_text(), name
+
+
 def test_a_test_plan_keeps_the_pause_it_was_locked_with(held_market, capsys):
     cli.main(["test-plan", "lock", "sample-trend", "--why", "prices trend", "--wrong-if", "Sharpe under 1", "--data", "phoenix", "--symbol", "ZEPH"])
     assert backtest_cli(capsys, "sample-trend")["test_plan"]["state"] == "planned"

@@ -58,6 +58,7 @@ __UTIL__
 const ago = () => "2 days ago";
 const getJSON = async () => ({});
 const post = async () => ({});
+const EC = {}, ecPaint = () => {};   // the event calendar paints itself (test_eventcal_render.py)
 __DATA__
 DS.data = __FIX__;
 paintData(true);
