@@ -108,8 +108,7 @@ def test_the_phone_top_bar_does_not_overflow():
     assert 'data-tr="stopentries"' in PAGE.read_text()
 
 
-def test_the_route_is_protected_and_flips_the_state(monkeypatch):
-    home = state.home()
+def test_the_route_is_protected_and_flips_the_state():
     live = dashboard.Live(state.load_config())
     handler = type("H", (dashboard._Handler,), {"live": live, "token": "tok123", "port": 0})
     srv = ThreadingHTTPServer(("127.0.0.1", 0), handler)
@@ -117,8 +116,8 @@ def test_the_route_is_protected_and_flips_the_state(monkeypatch):
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{handler.port}"
 
-    def post(path, body=b'{"on": true}', token=None):
-        req = urllib.request.Request(base + path, data=body, method="POST")
+    def post(path, body=b'{"on": true}', token=None, **headers):
+        req = urllib.request.Request(base + path, data=body, method="POST", headers=headers)
         if token:
             req.add_header("X-Opentradingagents-Token", token)
         try:
@@ -129,8 +128,15 @@ def test_the_route_is_protected_and_flips_the_state(monkeypatch):
     assert post("/api/stop-entries") == 403                      # no token: same guard as /api/kill
     assert post("/api/stop-entries", token="tok123") == 200
     assert live.trader.entries_stopped() is True
-    assert post("/api/stop-entries", body=b'{"on": false}', token="tok123") == 200
-    assert live.trader.entries_stopped() is False
+    # allowing new trades is the user's step on the page: a script that only read the page token is
+    # refused and the stop stays on; the page's own request (a browser names its origin) goes through
+    assert post("/api/stop-entries", body=b'{"on": false}', token="tok123") == 403
+    assert live.trader.stop_entries_state() == {"on": True, "until": None}
+    for page in ({"Origin": base}, {"Sec-Fetch-Site": "same-origin"}):
+        assert post("/api/stop-entries", token="tok123", **page) == 200         # stopping works both ways
+        assert live.trader.entries_stopped() is True
+        assert post("/api/stop-entries", body=b'{"on": false}', token="tok123", **page) == 200
+        assert live.trader.entries_stopped() is False
 
     # bad input never loosens the switch: a missing/absent "on", or a "for" that is not a finite
     # number in range, is a 400 and changes nothing.

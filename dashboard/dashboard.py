@@ -1859,6 +1859,11 @@ class _Handler(BaseHTTPRequestHandler):
                 on = body.get("on")
                 if not isinstance(on, bool):
                     return self._json(400, {"error": "say on: true or on: false"})
+                # Allowing new trades is the user's own step, on the page. Same guard as the news answer: a
+                # browser sends one of these headers, a script does not. Stopping needs no such check.
+                if not on and not (self.headers.get("Origin") or self.headers.get("Sec-Fetch-Site")):
+                    return self._json(403, {"error": "allowing new trades is the user's own step: press "
+                                                     "Allow new trades on the dashboard page"})
                 dur = body.get("for") if on else None
                 if dur is not None and (isinstance(dur, bool) or not isinstance(dur, (int, float))):
                     return self._json(400, {"error": "for must be a number of seconds, or left out"})
