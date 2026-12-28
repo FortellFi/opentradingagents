@@ -80,6 +80,9 @@ That part is deliberately slow.
 - **Optional alerts on your phone** for the few things that matter (a position without a stop,
   a close that failed, the loss limit, an approval waiting), through Slack, Discord, Telegram,
   ntfy or any webhook. Off until you add one in the dashboard; nothing is sent anywhere before.
+- **What was tested is what trades.** A strategy on paper or live runs a locked copy of the rules
+  it started with. If you or your agent edit the files, the card says "Edited since it started",
+  shows what changed, and keeps the old rules until you switch it.
 
 You can start on a paper account, where fills are simulated but the mistakes are free.
 

@@ -80,6 +80,9 @@ both to it, so set `OPENTRADINGAGENTS_AGENT` for each agent instead; it wins ove
    not enough, and no command does it. Never sign in to the link yourself, and never ask for,
    accept or repeat the passphrase (if the user pastes it, tell them to change it). You may lower
    it (`opentradingagents remote --access read`) whenever they ask.
+6. An edit to a running strategy does not reach it: it runs the locked copy it started with.
+   Run `opentradingagents version-diff`, tell the user, and run `version-switch --confirm-switch`
+   only after the user says yes.
 
 ## Development
 

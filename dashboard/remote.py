@@ -149,6 +149,7 @@ POST_RIGHTS: Dict[str, str] = {
     "/api/rules": "full",
     "/api/trade-settings": "full",
     "/api/approvals/decide": "full",
+    "/api/version/switch": "full",      # makes a running strategy use its edited files
     "/api/news-check/answer": "full",   # the user's own yes: it can start paper and open the live step
     # takes and stores an exchange key
     "/api/connections/add": "keys",
@@ -189,6 +190,7 @@ GET_RIGHTS: Dict[str, str] = {
     "/api/paper/detail": "view",
     "/api/news-checks": "view",
     "/api/lessons": "view",
+    "/api/version": "view",        # what an edit to a running strategy changed
     "/api/alerts": "view",         # names and state; an address is masked to its last 4
     "/api/review/latest": "view",
     "/api/strategy": "view",

@@ -1727,6 +1727,7 @@ def test_every_action_over_the_link_carries_source_remote(runner, strategy_facto
         ("/api/profile", {"answers": {"notes": "from the phone"}}),
         ("/api/approvals/decide", {"id": "nope", "approve": False}),
         ("/api/ccxt/install", {}),
+        ("/api/version/switch", {"strategy": built.name, "symbol": sym}),
         ("/api/discard", {"strategy": built.name, "symbol": sym}),
         ("/api/deactivate", {"strategy": built.name, "symbol": sym}),
         ("/api/connections/remove", {"name": "c1"}),
