@@ -17,6 +17,7 @@ import re
 import queue
 import socket
 import secrets as pysecrets
+import sys
 import hashlib
 import threading
 import time
@@ -33,7 +34,7 @@ from . import (accounts, alerts, backtest, costs, data, deployments, desk_stats,
                paper, review, risk, signals, sources,
                spec, state, strategy_page, switchoff, trader, variants, versions)
 from .providers import hyperliquid, sec_edgar, treasury
-from . import secrets
+from . import kept, secrets
 from .wsclient import WebSocket
 
 HTML = Path(__file__).with_name("dashboard.html")
@@ -150,14 +151,25 @@ def _log_signal(entry: Dict) -> bool:
     """Append a signal once per (strategy, symbol, bar, action). True if it was new."""
     path = state.home() / SIGNALS
     key = (entry["strategy"], entry["symbol"], entry["bar_ts"], entry["action"])
-    if path.exists():
-        for line in path.read_text().splitlines()[-1000:]:
-            e = json.loads(line)
-            if (e["strategy"], e["symbol"], e["bar_ts"], e["action"]) == key:
-                return False
-    with open(path, "a") as f:
-        f.write(json.dumps(entry, sort_keys=True) + "\n")
+    if any(tuple(e.get(k) for k in ("strategy", "symbol", "bar_ts", "action")) == key for e in _signal_rows(1000)):
+        return False
+    kept.line(path, entry)   # a full disk keeps it in memory: an exit never waits for a log
     return True
+
+
+def _signal_rows(last: int) -> List[Dict]:
+    """The newest signals on record, oldest first, with those only in memory yet (kept.py). A line that
+    cannot be read is left out: this is read on the way to every order."""
+    path, out = state.home() / SIGNALS, []
+    if path.exists():
+        for line in path.read_text(errors="replace").splitlines()[-last:]:
+            try:
+                e = json.loads(line)
+            except (ValueError, RecursionError):
+                continue
+            if isinstance(e, dict) and e.get("strategy"):
+                out.append(e)
+    return (out + kept.lines(path))[-last:]
 
 
 # A practice run touches venue credentials through the adapter (reads only), so repeated clicks
@@ -211,11 +223,7 @@ def _run_practice(strategy: str, symbol: str, connection, cfg, tr) -> Dict:
 
 
 def signal_log(limit: int = 200) -> List[Dict]:
-    path = state.home() / SIGNALS
-    if not path.exists():
-        return []
-    rows = [json.loads(l) for l in path.read_text().splitlines() if l.strip()]
-    return rows[-limit:][::-1]
+    return _signal_rows(limit)[::-1]
 
 
 # ----------------------------------------------------------------- evaluation
@@ -1198,6 +1206,7 @@ class Live:
         every connection at once; after that each connection is read at its venue's own pace
         (``Trader.reconcile``). Every connection's last check, or why it failed, goes out in
         ``trading.checks``."""
+        unsaved = False
         while True:
             try:
                 # the user's switch-off rules, also after a restart or a change of default
@@ -1214,6 +1223,9 @@ class Live:
                 else:
                     self.live_positions = []
                     self._bets = None
+                if bool(kept.status()) != unsaved:   # the notice about the disk comes and goes with it
+                    unsaved = not unsaved
+                    self.publish("state", self.snapshot())
                 # a round that really finished: the still-alive ping goes only while these come
                 alerts.beat("reconcile")
             except Exception:  # noqa: BLE001
@@ -2204,6 +2216,8 @@ def _page_token() -> str:
 
 
 def serve(cfg: Dict, host: str, port: int, open_browser: bool) -> None:
+    # the output may be a file on a disk that is full: a loop must not end over its own report
+    sys.stdout, sys.stderr = kept.Guarded(sys.stdout), kept.Guarded(sys.stderr)
     shown = "127.0.0.1" if host in ("0.0.0.0", "::") else host
     url = f"http://{shown}:{port}"
     live = Live(cfg)
@@ -2227,8 +2241,7 @@ def serve(cfg: Dict, host: str, port: int, open_browser: bool) -> None:
               flush=True)
 
     def quiet_errors(request, client_address):  # a browser tab closing mid-request is normal
-        import sys as _sys
-        if not isinstance(_sys.exc_info()[1], (ConnectionResetError, BrokenPipeError)):
+        if not isinstance(sys.exc_info()[1], (ConnectionResetError, BrokenPipeError)):
             ThreadingHTTPServer.handle_error(server, request, client_address)
 
     server.handle_error = quiet_errors

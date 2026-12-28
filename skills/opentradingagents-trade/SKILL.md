@@ -583,6 +583,11 @@ come from the page. After the user's yes, use `promote` or `trade`.
 Backtests and signals are not promises. Trading futures can lose real money quickly; say so
 when the user moves from testnet to a live connection.
 
+If a command answers "This could not be saved", the disk is full: the closes it sent did go out, but the
+switch itself is gone when the command ends. Tell the user to free some space, to use **Stop all
+trading** on the dashboard page meanwhile (it keeps the switch while it runs), and not to restart the
+dashboard before there is room: its page says "Nothing can be saved" while something is only in memory.
+
 ## Evidence before claims
 
 Say nothing about money you have not just read from `$CLI trading` or the journal in this

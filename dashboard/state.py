@@ -14,6 +14,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional
 
+from . import kept
+
 try:
     import yaml
 except ImportError:  # zero-dependency fallback
@@ -880,6 +882,8 @@ def _set_section(section: str, key: str, value) -> Dict[str, Any]:
 
 def read_json(name: str, default: Any) -> Any:
     p = home() / name
+    if kept.has(p):   # written here and not on disk yet (kept.py)
+        return kept.read(p)
     if not p.exists():
         return default
     return json.loads(p.read_text())
@@ -892,6 +896,14 @@ def write_json(name: str, data: Any) -> None:
     tmp = p.with_suffix(".tmp")
     tmp.write_text(json.dumps(data, indent=2, sort_keys=True))
     tmp.replace(p)
+    kept.stored(p)
+
+
+def write_json_or_keep(name: str, data: Any, hold: bool = False) -> bool:
+    """``write_json`` for what must never stop a way out of a trade: on a full disk the content is
+    kept in memory, this process goes on with it, and it is written when there is room (kept.py)."""
+    json.dumps(data)   # a value that cannot be written is a mistake, not a full disk
+    return kept.write(home() / name, data, lambda p, d: write_json(p.name, d), hold)
 
 
 try:

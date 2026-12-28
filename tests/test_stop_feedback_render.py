@@ -147,6 +147,12 @@ const POS = n => Array.from({length: n}, (_, i) => ({connection: "demo-exchange"
   seed({positions: [], kill_switch: true}); paintBar();
   out.anotherTabAllStopped = bar();
 
+  // G2) the disk takes no writes: said first, above the stop, and gone once everything is saved
+  seed({kill_switch: true, not_saved: {says: "The disk takes no writes (<No space>). Free some space."}}); paintBar();
+  out.unsaved = bar();
+  S.data.trading.not_saved = null; paintBar();
+  out.savedAgain = bar();
+
   // H) resume shows its own working banner
   seed({kill_switch: true});
   T.stop = {on: false, phase: "working", total: 0, seen: [], result: null, dismissed: false};
@@ -229,6 +235,13 @@ def test_a_stop_from_another_tab_or_a_reload_reads_server_truth():
     # no command turns trading back on, so every banner that says it is stopped has the button
     for k in ("anotherTabStillOpen", "anotherTabAllStopped", "failed", "doneDismissed"):
         assert 'data-tr="resume"' in o[k], k
+
+
+def test_a_disk_that_takes_no_writes_is_said_first():
+    o = _run()
+    assert o["unsaved"].index("Nothing can be saved.") < o["unsaved"].index("All trading is stopped.")
+    assert 'role="alert"' in o["unsaved"] and "(&lt;No space&gt;)" in o["unsaved"]
+    assert "Nothing can be saved" not in o["savedAgain"] and "All trading is stopped." in o["savedAgain"]
 
 
 def test_resume_has_its_own_working_banner():
