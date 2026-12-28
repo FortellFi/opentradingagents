@@ -859,7 +859,11 @@ export function estimateValue(c, tr){
    from /api/state (live_accounts), cached and refreshed on a slow cadence. */
 export function accountStanding(c, tr){
   const la = (tr.live_accounts || {})[c.name] || null;
-  const floor = (tr.limits || {}).max_total_loss_usd;
+  // the floor in force: the account's own (accounts.py) when it is tighter than the shared one; none
+  // while a new account waits for your start, because the start on record is the old account's
+  const ac = tr.accounts || {}, on = (ac.connections || {})[c.name] || {}, waits = !!(on.hold && on.hold.kind === "changed");
+  const own = ((ac.accounts || []).find(a => a.key === on.current) || {}).floor_usd, shared = (tr.limits || {}).max_total_loss_usd;
+  const floor = waits ? null : isNum(own) && (!isNum(shared) || own < Math.abs(shared)) ? own : shared;
   const base = Number(c.baseline_equity);
   const stopAt = isNum(base) && base > 0 && isNum(floor) ? base - floor : null;   // value at which trading stops
   const venueRoom = la && isNum(la.loss_room) ? la.loss_room : null;
@@ -950,7 +954,7 @@ export function floorNoteHTML(c, tr){
   if (!f && floorStopped(c, tr) === "unmeasured")
     return `<span class="msg down floornote" role="status">Your agent cannot measure this account's loss against your floor, so it places nothing new here. Re-measure the account to count the floor from its value now.</span>`;
   if (!f) return "";
-  return `<span class="msg down floornote" role="status">Loss floor reached${isNum(f.loss) ? `: down ${fmtUsd(f.loss)}` : ""}${isNum(f.floor) ? ` of your ${fmtUsd(f.floor)} floor` : ""}. Your agent closed what it opened here and places nothing new until you raise the floor or re-measure the account.</span>`;
+  return `<span class="msg down floornote" role="status">Loss floor reached${isNum(f.loss) ? `: down ${fmtUsd(f.loss)}` : ""}${isNum(f.floor) ? ` of ${f.own ? "this account's own" : "your"} ${fmtUsd(f.floor)} floor` : ""}. Your agent closed what it opened here and places nothing new until you ${f.own ? "" : "raise the floor or "}re-measure the account.</span>`;
 }
 export function floorBtnHTML(c, busy, tr){
   return floorOf(c, tr) || c.remeasure ? `<button class="dbtn" data-tr="conn-rebaseline" data-name="${esc(c.name)}" ${busy ? "disabled" : ""}>${busy === "rebaseline" ? "Measuring…" : "Re-measure"}</button>` : "";

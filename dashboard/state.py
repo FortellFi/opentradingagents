@@ -938,9 +938,11 @@ AGENT_NAME_FILE = "agent"
 #: "unknown" is a missing source, and "you" is how a lesson you wrote yourself is signed. Matched
 #: case-insensitively. A label is only a tag and grants no right, so letting one of these through
 #: would let a tag read as one of those. "rule" and "switch_off_rule" are this app acting on the
-#: user's own switch-off rule, and "dashboard" is also who may loosen such a rule, so this list is
+#: user's own switch-off rule, "account_change" is this app switching off for an account that
+#: ended or changed, and "dashboard" is also who may loosen such a rule, so this list is
 #: what keeps an agent from passing as the user.
-RESERVED_AGENT_NAMES = frozenset({"dashboard", "cli", "unknown", "you", "rule", "switch_off_rule"})
+RESERVED_AGENT_NAMES = frozenset({"dashboard", "cli", "unknown", "you", "rule", "switch_off_rule",
+                                 "account_change"})
 #: A short, plain label: a letter or digit first, then letters, digits, dash, dot, underscore,
 #: up to 32 characters. No spaces, no slashes, nothing that could read as a path or a key.
 _AGENT_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$")

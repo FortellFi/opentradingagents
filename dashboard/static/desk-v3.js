@@ -225,8 +225,9 @@ function venueStats(c, allPos){
     : live && isNum(st.roomToFloor) ? st.roomToFloor : estRoom;
   const atRisk = mine.reduce((a, p) => a + (p.riskUsd || 0), 0);
   // the floor stopped this account: reached, or its loss cannot be measured until it is re-measured.
-  // Either way your agent places nothing new here, so no room is shown as money left.
-  const stopped = (t.floor_latched || {})[c.name] ? "floor reached" : c.remeasure && isNum(maxLoss) ? "not measured" : "";
+  // Either way your agent places nothing new here, so no room is shown as money left. Not said of an
+  // ended account you look back at, nor of a new one waiting for your start: it was not theirs.
+  const stopped = endedHere || ac.held ? "" : (t.floor_latched || {})[c.name] ? "floor reached" : c.remeasure && isNum(maxLoss) ? "not measured" : "";
   return {c, tag: stakesTag(c), brand: venueLabel(c), stopped,
           baseline, haveBase, openPnl, realised, totalPnl: endedHere && isNum(value) && haveBase ? value - baseline : totalPnl,
           value, floor, room, atRisk, inTrade: mine.length, positions: mine, maxLoss,
@@ -3343,7 +3344,7 @@ function limitBreachAlerts(pos){
   const rows = [];
   // the loss floor was reached on a connection and nothing new is placed there until the user acts
   Object.entries(tr().floor_latched || {}).forEach(([name, f]) => rows.push(
-    `<b>${esc(name)} reached its loss floor</b>${f && isNum(f.loss) ? `, down ${fmtUsd(f.loss)}` : ""}. Your agent closed what it opened there and places nothing new until you raise the floor or re-measure the account on Connections.`));
+    `<b>${esc(name)} reached its loss floor</b>${f && isNum(f.loss) ? `, down ${fmtUsd(f.loss)}` : ""}. Your agent closed what it opened there and places nothing new until you ${f && f.own ? "" : "raise the floor or "}re-measure the account on Connections.`));
   const maxPos = num(limits.max_open_positions);
   if (maxPos != null && all.length > maxPos){
     const over = all.length - maxPos;

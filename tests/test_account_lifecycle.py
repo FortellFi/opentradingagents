@@ -1725,3 +1725,249 @@ def test_a_change_still_being_sorted_never_switches_off_what_you_started(t, monk
     assert accounts.pending() == []
     assert [d["approval"] for d in deployments.load() if d["mode"] == "live"] == ["ask"]
     assert [x["id"] for x in t.approvals()] == [a["id"]]
+
+
+# ---------------------------------------------------------------- the loss floor and a new account
+
+def _floor_reads(t, n=2, conn="demo"):
+    """``n`` floor checks in a row, far enough apart to count as reads of their own."""
+    now = time.time()
+    for i in range(n):
+        t._check_floor(conn, now + 20 * i)
+
+
+def _latched(t, equity=50.0):
+    """Account 1 (from 100) reached the shared floor of 40."""
+    state.set_limit("max_total_loss_usd", 40.0)
+    read(t, 1000)
+    fake.BOOK["balance"] = equity
+    _floor_reads(t)
+    assert t.floor_latches()["demo"]["floor"] == 40.0
+
+
+def test_a_start_clears_the_floor_the_old_account_reached(t):
+    _latched(t)
+    change(t, at=2000, equity=500.0)
+    assert t.floor_latches().get("demo"), "a change alone clears nothing: that is your step"
+    start(t, 30.0, [])
+    assert not t.floor_latches() and len(events("floor_released")) == 1
+    assert t.handle_signal(sig(), {"connection": "demo", "mode": "auto"}, RISK)["event"] == "opened"
+
+
+def test_finishing_a_start_never_clears_a_floor_the_new_account_reached(t, monkeypatch):
+    """The app stopped right after the start; the new account reaches a floor before the start is
+    finished, or a second time through. That one stays."""
+    state.set_limit("max_total_loss_usd", 40.0)
+    change(t, equity=500.0)
+    with monkeypatch.context() as m:
+        m.setattr(trader.Trader, "_finish_start", lambda self, ch: (_ for _ in ()).throw(OSError("disk full")))
+        with pytest.raises(OSError):
+            start(t, 30.0, [])
+    latch = {"at": int(time.time()), "floor": 30.0, "baseline": 500.0, "equity": 460.0, "loss": 40.0, "account": "a2"}
+    state.write_json(trader.FLOOR_LATCH, {"demo": latch})
+    trader.Trader(state.load_config()).reconcile()
+    assert accounts.pending() == [] and t.floor_latches()["demo"] == latch
+
+
+@pytest.mark.parametrize("age, kept", [(-3600, False), (3600, True)])
+def test_a_floor_reached_before_latches_named_their_account_goes_by_its_time(t, age, kept):
+    state.set_limit("max_total_loss_usd", 40.0)
+    change(t, equity=500.0)
+    state.write_json(trader.FLOOR_LATCH, {"demo": {"at": int(time.time()) + age, "floor": 40.0, "loss": 50.0}})
+    start(t, 30.0, [])
+    assert bool(t.floor_latches()) is kept
+
+
+def test_counting_from_a_new_balance_leaves_a_reached_floor_to_re_measure(t):
+    """Money came in after the floor was reached. Where the loss is counted from is one answer;
+    trading again on the same account is another, and has its own button."""
+    _latched(t)
+    _rise()
+    start(t, None, [])
+    assert t.floor_latches().get("demo")
+    t.rebaseline("demo")
+    assert not t.floor_latches()
+
+
+def test_the_accounts_own_tighter_floor_closes_its_positions(t):
+    state.set_limit("max_total_loss_usd", 400.0)
+    change(t, equity=500.0)
+    start(t, 30.0, [])
+    assert t.handle_signal(sig(), {"connection": "demo", "mode": "auto"}, RISK)["event"] == "opened"
+    fake.BOOK["balance"] = 471.0                          # down 29: neither floor
+    _floor_reads(t)
+    assert t.positions() and not t.floor_latches()
+    fake.BOOK["balance"] = 469.0                          # down 31: past its own 30
+    _floor_reads(t)
+    latch = t.floor_latches()["demo"]
+    assert latch["floor"] == 30.0 and latch["account"] == "a2"
+    assert not t.positions() and "BTCUSDT" not in fake.BOOK["positions"]
+
+
+def test_the_shared_floor_counts_when_it_is_the_tighter_one(t):
+    state.set_limit("max_total_loss_usd", 20.0)
+    change(t, equity=500.0)
+    start(t, 30.0, [])
+    fake.BOOK["balance"] = 479.0
+    _floor_reads(t)
+    assert t.floor_latches()["demo"]["floor"] == 20.0
+
+
+def test_raising_the_shared_floor_never_frees_an_account_stopped_at_its_own(t):
+    from dashboard import dashboard as dash
+    state.set_limit("max_total_loss_usd", 400.0)
+    change(t, equity=500.0)
+    start(t, 30.0, [])
+    fake.BOOK["balance"] = 460.0
+    _floor_reads(t)
+    state.set_limit("max_total_loss_usd", 450.0)
+    dash.release_raised_floor(450.0, cfg=state.load_config())
+    assert t.floor_latches().get("demo"), "its own floor of 30 is still reached"
+    ev = t.handle_signal(sig(), {"connection": "demo", "mode": "auto"}, RISK)
+    text = " ".join(ev["reasons"])
+    assert ev["event"] == "rejected" and "re-measure" in text and "raise the floor" not in text
+
+
+@pytest.mark.parametrize("seen", ["not yet", "once", "held"])
+def test_a_smaller_new_account_is_never_read_as_a_loss_of_the_old_one(t, seen):
+    """Account 1 started at 100. A new account of 50 appears on the same keys: not a loss of 50,
+    whether the change is not noticed yet, seen once, or waiting for your start."""
+    state.set_limit("max_total_loss_usd", 40.0)
+    read(t, 1000)
+    _ours(t, "a1")
+    fake.BOOK["positions"]["BTCUSDT"] = {"side": "long", "qty": 0.001, "entry": 60_000.0}
+    fake.BOOK["balance"] = 50.0
+    for at in {"not yet": [], "once": [1060], "held": [1060, 1120]}[seen]:
+        read(t, at, "EV-NEXT-2B", equity=50.0)
+    fake.BOOK["identity"] = ident("EV-NEXT-2B")
+    _floor_reads(t, 3)
+    assert not t.floor_latches() and not events("floor_reached")
+    assert "BTCUSDT" in fake.BOOK["positions"] and t.positions()
+
+
+def test_the_floor_still_closes_when_the_venue_names_no_account(t):
+    """No id, or an id read that fails, says nothing about the account: the floor stays on guard."""
+    state.set_limit("max_total_loss_usd", 40.0)
+    read(t, 1000)
+    fake.BOOK["identity"] = RuntimeError("down")
+    fake.BOOK["balance"] = 55.0
+    _floor_reads(t)
+    assert t.floor_latches().get("demo")
+
+
+def test_an_account_waiting_for_your_start_shows_no_loss(t):
+    state.set_limit("max_total_loss_usd", 40.0)
+    change(t, equity=50.0)
+    f = t.floors()["demo"]
+    assert f["account_loss"] is None and "not started" in f["account_loss_error"]
+    ev = t.handle_signal(sig(), {"connection": "demo", "mode": "auto"}, RISK)
+    assert not any("re-measure" in r for r in ev["reasons"]), "one reason: it waits for your start"
+
+
+def test_a_start_measures_the_amount_and_its_currency_together(t, monkeypatch):
+    """An account that holds several currencies is read in the one its start was measured in. The
+    old account's currency must not be used for the new one."""
+    def balance(self, symbol):
+        cur = self.connection.get("baseline_currency")
+        if cur != fake.BOOK["currency"]:
+            raise RuntimeError(f"no {cur} on this account")
+        return fake.BOOK["balance"]
+    fake.BOOK["currency"] = "USDT"
+    monkeypatch.setattr(fake.FakeAccountsAdapter, "BALANCE_NEEDS_CURRENCY", True)
+    monkeypatch.setattr(fake.FakeAccountsAdapter, "balance", balance)
+    monkeypatch.setattr(fake.FakeAccountsAdapter, "check",
+                        lambda self: {"ok": True, "balance": fake.BOOK["balance"], "currency": fake.BOOK["currency"]})
+    change(t, equity=500.0)
+    fake.BOOK["currency"] = "USDC"
+    start(t, 30.0, [])
+    c = t.connections()["demo"]
+    assert (c["baseline_equity"], c["baseline_currency"]) == (500.0, "USDC")
+    assert t.account_state("demo")["account_loss"] == 0.0
+
+
+def test_a_start_with_no_currency_named_clears_the_old_one(t, monkeypatch):
+    change(t, equity=500.0)
+    assert t.connections()["demo"]["baseline_currency"] == "USDT"
+    monkeypatch.setattr(fake.FakeAccountsAdapter, "check", lambda self: {"ok": True, "balance": 500.0})
+    start(t, 30.0, [])
+    assert "baseline_currency" not in t.connections()["demo"]
+
+
+def test_an_account_first_seen_on_an_empty_connection_has_no_start_of_zero(t):
+    """Connected while empty: its result must not read as a profit of the whole deposit."""
+    conns = t.connections()
+    conns["demo"]["baseline_equity"] = 0.0
+    state.write_json("connections.json", conns)
+    fake.BOOK["balance"] = 100.0
+    read(t, 1000)
+    assert accounts.load()["accounts"]["a1"]["start_equity"] == 100.0
+
+
+# ---------------------------------------------------------------- the stop on new trades and an account change
+
+def test_a_start_leaves_the_stop_on_new_trades_on(t, strategy_factory):
+    strategy_factory("sample-trend")
+    deploy()
+    change(t)
+    t.set_stop_entries(True)
+    start(t, 40.0, [{"strategy": "sample-trend", "symbol": "BTCUSDT", "approval": "auto"}])
+    assert t.stop_entries_state()["on"]
+    ev = t.handle_signal(sig(), {"connection": "demo", "mode": "auto"}, RISK)
+    assert ev["event"] in ("rejected", "skipped") and not t.positions()
+
+
+def test_allowing_new_trades_again_never_opens_on_an_account_that_waits(t):
+    change(t)
+    t.set_stop_entries(True)
+    t.set_stop_entries(False, source="dashboard")
+    ev = t.handle_signal(sig(), {"connection": "demo", "mode": "auto"}, RISK)
+    assert ev["event"] == "rejected" and any("Account 2 started" in r for r in ev["reasons"])
+
+
+# ---------------------------------------------------------------- what reads the closed trades
+
+def test_a_close_keeps_its_account_and_its_fee_note(t):
+    read(t, 1000)
+    t.handle_signal(sig(), {"connection": "demo", "mode": "auto"}, RISK)
+    fake.BOOK["exit_fills"]["BTCUSDT"] = {"price": 60_500.0, "qty": 0.001, "fee": 0.02}
+    ev = t.handle_signal(sig("flat"), {"connection": "demo", "mode": "auto"}, RISK)
+    row = [r for r in events("closed")][-1]
+    assert ev["event"] == "closed" and row["account"] == "a1" and row["pnl_fees"] in ("all", "exit", "none")
+
+
+def test_switching_off_for_an_account_change_is_on_record(t):
+    """Live vs backtest reads the journal for when a strategy was off. Unsaid, every signal while the
+    account waited for you would count as a trade live missed."""
+    from dashboard import live_check
+    deploy()
+    change(t)
+    log = [json.loads(x) for x in (state.home() / "journal.jsonl").read_text().splitlines()]
+    off = live_check._off_intervals(log, journal(), "sample-trend", "BTCUSDT", "demo")
+    assert len(off) == 1 and off[0][1] is None
+
+
+def test_a_trade_that_went_with_the_old_account_counts_nowhere_as_a_result(t):
+    from dashboard import floor_odds, losing_streak
+    deploy()
+    now = time.time()
+    read(t, now - 100)
+    _ours(t, "a1", strategy="sample-trend")
+    read(t, now - 60, "EV-NEXT-2B")
+    read(t, now - 10, "EV-NEXT-2B")
+    assert [r["pnl"] for r in events("closed")] == [None]
+    assert floor_odds.live_r_multiples(journal(), {"sample-trend"}) == []
+    rep = losing_streak.for_strategy("sample-trend", None, state.load_config(), include_paper=False)
+    assert not rep.get("current_run")
+
+
+def test_a_re_measure_after_a_cut_off_start_stands(t, monkeypatch):
+    change(t, equity=500.0)
+    with monkeypatch.context() as m:
+        m.setattr(trader.Trader, "_finish_start", lambda self, ch: (_ for _ in ()).throw(OSError("disk full")))
+        with pytest.raises(OSError):
+            start(t, 30.0, [])
+    accounts.edit(lambda d: d["changes"][-1].update(at=int(time.time()) - 60))
+    fake.BOOK["balance"] = 450.0
+    t.rebaseline("demo")
+    t.apply_account_changes()
+    assert accounts.pending() == [] and t.connections()["demo"]["baseline_equity"] == 450.0
