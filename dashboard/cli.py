@@ -8,10 +8,10 @@ import time
 from pathlib import Path
 from typing import List, Optional
 
-from . import (__version__, alerts, backtest, case_against, costs as costs_mod, dashboard, data, deflated, deployments, exits,
+from . import (__version__, alerts, backtest, case_against, codecheck, costs as costs_mod, dashboard, data, deflated, deployments, exits,
                fewtrades, fingerprint, floor_odds, inputs as inputs_mod, leadtime, lessons, library, liquidation, markets,
                nearby, newsgate, paper, pauses, pooled, random_entry, review, risk, share, sources, spec, state,
-               trader, universes, variants)
+               switchoff, trader, universes, variants, versions)
 from .providers import sec_edgar, treasury
 
 
@@ -115,28 +115,23 @@ def cmd_validate(args) -> None:
                 report.append({"name": n, "ok": True, "built": False,
                                "note": "an idea with no signal.py yet", **warns})
                 continue
-            # smoke test: the signal function must run on synthetic candles without error
-            candles = [{"ts": i * 3_600_000, "open": 100 + i % 7, "high": 102 + i % 7, "low": 98 + i % 7,
-                        "close": 100 + (i * 13) % 9, "volume": 1.0} for i in range(max(s.lookback, 60))]
-            for i, c in enumerate(candles):   # declared inputs: a mix of values and unknowns
-                for k in s.inputs:
-                    c[k] = None if i % 5 == 4 else ((i % 7) - 3) * 0.5 if k == "funding" else 1000.0 + i
-            if s.is_universe:
-                # two symbols is the smallest thing that can be ranked against itself
-                s.generate_universe({"AAAUSDT": candles, "BBBUSDT": candles})
-                report.append({"name": n, "ok": True, "universe": s.universe.get("kind"), **warns})
-                continue
-            for pos in ("flat", "long", "short"):
-                s.generate(candles, pos)
-                if s.inputs:   # and a last candle with every input unknown
-                    s.generate(candles[:-1] + [{**candles[-1], **{k: None for k in s.inputs}}], pos)
+            # The code check reads signal.py for mistakes and runs generate() on synthetic
+            # candles, in a separate process, with declared inputs a mix of values and unknowns.
+            # Static checks come first; code that reaches outside the calculation is reported but
+            # NOT run. Errors fail validation; warnings do not.
+            checks = codecheck.check(s)
             if s.inputs:
                 src = s.data or state.load_config()["data"]["source"]
                 try:
                     inputs_mod.require(s, src)
                 except inputs_mod.InputsError as e:
                     warns = {"warnings": list(s.warnings) + [str(e)]}
-            report.append({"name": n, "ok": True, **warns})
+            row = {"name": n, "ok": not checks["errors"], "checks": checks, **warns}
+            if s.is_universe:
+                row["universe"] = s.universe.get("kind")
+            if checks["errors"]:
+                ok = False
+            report.append(row)
         except Exception as e:  # noqa: BLE001 - report every failure
             ok = False
             report.append({"name": n, "ok": False, "error": str(e)})
@@ -561,6 +556,17 @@ def _finish_backtest(args, s, res, cfg, source, ti, fp,
                      random_entry_fn=None, nearby_fn=None, why_few_fn=None,
                      extra_says=(), record_extra=None) -> None:
     """Verdict, sentences, the run record and the printout: the same for every kind of run."""
+    # A short, non-blocking code-check block: the same mistakes `validate` reports, shown so a
+    # backtest that looks good is not trusted while the code still reaches outside. It never changes the verdict or blocks a run that worked before.
+    try:
+        # Static checks only here (execute=False): a backtest already runs the strategy, so there
+        # is no need to run it again in a child process. This surfaces reach-outside imports and
+        # the like before trusting a good-looking result.
+        _cc = codecheck.check(s, execute=False)
+        if _cc["errors"]:
+            res["code_check"] = {"errors": _cc["errors"], "says": _cc["says"]}
+    except Exception:  # noqa: BLE001 - a code-check failure must never break a backtest
+        pass
     res["fingerprint"] = fp
     if res.get("deflated"):
         _attach_two_counts(res["deflated"], ti)
@@ -714,10 +720,17 @@ def cmd_promote(args) -> None:
             raise SystemExit("--venue is needed for real money: which exchange or broker it trades on")
         if args.approval == "auto" and not args.confirm_auto:
             _refuse_unconfirmed_auto(args.venue)   # --anyway skips the paper check, never this
-        paper.check_ready(args.name, args.symbol, state.load_config(), args.anyway)
+        ready = paper.check_ready(args.name, args.symbol, state.load_config(), args.anyway, venue=args.venue)
         res = deployments.go_live(args.name, args.symbol, args.venue, args.account, args.approval,
-                                  tags=state.agent_tags())
-    _print({"promoted": res, "running": deployments.for_strategy(args.name, args.symbol)})
+                                  switch_off=_pairs(args.switch_off) or None,
+                                  tags=state.agent_tags(), checked=ready["track"].get("fingerprint"))
+    st = versions.status(res)
+    _print({"promoted": res, "running": deployments.for_strategy(args.name, args.symbol), "version": st,
+            "says": (f"It runs version {st['short']}, the rules it was "
+                     + ("tested on paper with" if args.to == "live" else "started with")
+                     + ". An edit to its files reaches it only when the user switches it "
+                       "(opentradingagents version-switch)."
+                     + (" " + st["says"] if st.get("edited") else ""))})
 
 
 def cmd_news_check(args) -> None:
@@ -825,7 +838,54 @@ def cmd_discard(args) -> None:
 
 
 def cmd_deployments(args) -> None:
-    _print({"deployments": deployments.summary()})
+    rows = versions.annotate(switchoff.annotate(deployments.summary()))
+    edited = [f"{r['strategy']} {r['symbol']}" for r in rows
+              for d in ([r["paper"]] if r.get("paper") else []) + r["live"]
+              if (d.get("version") or {}).get("edited")]
+    problems = [f"{r['strategy']} {r['symbol']}" for r in rows
+                for d in ([r["paper"]] if r.get("paper") else []) + r["live"]
+                if (d.get("version") or {}).get("problem")]
+    says = (f"{len(rows)} running. Each runs the version it was locked to (see `version` on each row)."
+            + (f" Edited since they started, still on their locked version: {', '.join(sorted(set(edited)))}."
+               f" Tell the user; `opentradingagents version-diff <name> --symbol <SYMBOL>` shows what changed."
+               if edited else "")
+            + (f" Opens no new trades, its saved copy cannot be used: {', '.join(sorted(set(problems)))}."
+               if problems else ""))
+    _print({"deployments": rows, "says": says})
+
+
+def cmd_version_diff(args) -> None:
+    """The version a running strategy is locked to, against its files now, line by line."""
+    _print(versions.diff(args.name, args.symbol, "live" if args.venue else "paper", args.venue))
+
+
+def cmd_version_switch(args) -> None:
+    """Make a running strategy trade its edited files. Paper restarts its record from now; live
+    goes through the checks of going live for this exact version."""
+    try:
+        res = versions.switch(args.name, args.symbol, "live" if args.venue else "paper", args.venue,
+                              state.load_config(), anyway=args.anyway, confirmed=args.confirm_switch,
+                              tags=state.agent_tags())
+    except versions.SwitchRefused as e:
+        _print({"error": str(e), "switched": False, "missing": e.missing, "says": str(e)})
+        sys.exit(2)
+    _print(res)
+
+
+def cmd_version_lock(args) -> None:
+    """Show, or switch on or off, the lock that keeps a running strategy on the version it started with."""
+    if args.on == args.off:   # neither (or both): show
+        cfg = state.load_config()
+        on = versions.enabled(cfg)
+        _print({"lock_version": on, "says": "On: a running strategy trades the version it started with until "
+                                             "you switch it." if on else
+                "Off: paper follows the files; a live row follows them only where the user agreed."})
+        return
+    try:
+        _print(versions.set_lock(bool(args.on), confirmed=args.confirm_switch, tags=state.agent_tags()))
+    except versions.SwitchRefused as e:
+        _print({"error": str(e), "missing": e.missing, "says": str(e)})
+        sys.exit(2)
 
 
 def cmd_agent(args) -> None:
@@ -1040,23 +1100,32 @@ def cmd_profile(args) -> None:
     _print(out)
 
 
+def _pairs(pairs: Optional[List[str]]) -> dict:
+    """KEY=VALUE pairs, each value read as JSON when it is JSON (so 4 is a number, null is unset)."""
+    out = {}
+    for pair in pairs or []:
+        k, _, v = pair.partition("=")
+        try:
+            out[k] = json.loads(v)
+        except json.JSONDecodeError:
+            out[k] = v
+    return out
+
+
 def cmd_limits(args) -> None:
     """Show the hard limits, or change them to what the user actually chose."""
     cfg = state.load_config()
-    proposed = {}
-    for pair in args.set or []:
-        k, _, v = pair.partition("=")
+    proposed = _pairs(args.set)
+    for k in proposed:
         if k not in state.DEFAULT_CONFIG["limits"]:
             raise ValueError(f"unknown limit {k!r}. Known: {', '.join(state.DEFAULT_CONFIG['limits'])}")
-        try:
-            value = json.loads(v)
-        except json.JSONDecodeError:
-            value = v
         # A bad value for an exposure cap (0, a fractional position count) is refused here
         # with a plain sentence, before anything is written.
-        proposed[k] = risk.validate_limit(k, value)
+        proposed[k] = risk.validate_limit(k, proposed[k])
     changed = {}
     if proposed:
+        # the default switch-off rule is checked as a whole before anything is written
+        switchoff.validate_limits({**cfg["limits"], **proposed})
         # The CLI may only tighten. If any value in this command loosens a limit (or sets the
         # floor for the first time), refuse the whole command, write nothing, and say where to
         # go. Loosening is a decision the user makes in the dashboard, not the agent's to make.
@@ -1070,6 +1139,8 @@ def cmd_limits(args) -> None:
         # record which agent set these, so the Desk's recent-actions panel can say so (a person
         # typing the command themselves is attributed to "agent", not to any named agent)
         trader._journal("limits_set", changed=changed, **state.agent_tags())
+        if any(k in switchoff.CONFIG_KEYS for k in changed):
+            switchoff.sync_defaults()   # count from now for every deployment the default covers
     # Show any pause running right now (so `limits --set` output can say whether a pause it just
     # switched on is already pausing), through the same function the dashboard uses.
     rows, torn = trader._journal_rows()
@@ -1099,6 +1170,29 @@ def cmd_wait(args) -> None:
         _print({"error": str(e)})
         sys.exit(2)
     _print(out)
+
+
+def cmd_switch_off(args) -> None:
+    """Show, set or clear the switch-off rule the user decided for a live strategy."""
+    changes = _pairs(args.set)
+    if changes or args.clear:
+        if not args.name or not args.symbol:
+            raise ValueError("say which strategy and market: switch-off <strategy> --symbol <SYMBOL> --set ...")
+        if changes and args.clear:
+            raise ValueError("give --set or --clear, not both")
+        res = switchoff.set_rule(args.name, args.symbol, args.connection, changes, source=state.agent_source(),
+                                 clear=args.clear)
+        _print({"switch_off": res, "rules": switchoff.overview()})
+        return
+    rows = switchoff.overview()
+    if args.name:
+        rows = [r for r in rows if r["strategy"] == args.name
+                and (not args.symbol or r["symbol"] == args.symbol.upper())
+                and (not args.connection or r["connection"] == args.connection)]
+    lim = state.load_config()["limits"]
+    _print({"rules": rows, "default": switchoff.defaults(lim) or None,
+            "hint": None if rows else "No switch-off rule is set. The user chooses the numbers; "
+                                      "none are set by default."})
 
 
 def cmd_trading(args) -> None:
@@ -1272,7 +1366,7 @@ def cmd_deactivate(args) -> None:
 
 
 def cmd_active(args) -> None:
-    _print(dashboard.watched())
+    _print(deployments.listed(dashboard.watched()))
 
 
 def _emit_review(report, text: bool) -> None:
@@ -1478,6 +1572,15 @@ def build_parser() -> argparse.ArgumentParser:
     sp = add("limits", cmd_limits, "show the hard limits, or set them to what the user chose")
     sp.add_argument("--set", action="append", metavar="KEY=VALUE",
                     help="e.g. --set max_risk_per_trade_usd=1 --set max_daily_loss_usd=2")
+    sp = add("switch-off", cmd_switch_off,
+             "show or set the rule that switches a live strategy to off when it crosses it")
+    sp.add_argument("name", nargs="?")
+    sp.add_argument("--symbol")
+    sp.add_argument("--connection", help="which live venue, when it trades on more than one")
+    sp.add_argument("--set", action="append", metavar="KEY=VALUE",
+                    help="e.g. --set max_drawdown_usd=50 --set max_losing_streak=4 "
+                         "--set min_win_rate_pct=35 --set min_win_rate_after=20 (null removes one)")
+    sp.add_argument("--clear", action="store_true", help="remove this strategy's own rule")
     sp = add("promote", cmd_promote, "send a strategy to paper, or to real money at a venue")
     sp.add_argument("name")
     sp.add_argument("--symbol", required=True)
@@ -1488,7 +1591,30 @@ def build_parser() -> argparse.ArgumentParser:
                     help="ask before every order, or let it trade on its own")
     sp.add_argument("--anyway", action="store_true",
                     help="go live even though the forward test is not ready yet")
+    sp.add_argument("--switch-off", dest="switch_off", action="append", metavar="KEY=VALUE",
+                    help="a switch-off rule the user chose, set with it (see `switch-off`)")
     sp.add_argument("--confirm-auto", action="store_true", help="required for --approval auto, after the user confirmed")
+
+    sp = add("version-diff", cmd_version_diff,
+             "what changed in a running strategy's files since the version it is locked to")
+    sp.add_argument("name")
+    sp.add_argument("--symbol", required=True)
+    sp.add_argument("--venue", help="the live row at this venue (default: the paper row)")
+    sp = add("version-switch", cmd_version_switch,
+             "make a running strategy trade its edited files (paper restarts its record; live is checked)")
+    sp.add_argument("name")
+    sp.add_argument("--symbol", required=True)
+    sp.add_argument("--venue", help="switch the live row at this venue (default: the paper row)")
+    sp.add_argument("--confirm-switch", action="store_true", help="required, after the user said yes")
+    sp.add_argument("--anyway", action="store_true",
+                    help="live only: switch although the backtest or the paper record of this version is not "
+                         "there yet, after the user read that")
+    sp = add("version-lock", cmd_version_lock,
+             "whether running strategies stay on the version they started with (on by default)")
+    sp.add_argument("--on", action="store_true", help="lock every row that follows the files to them as they are now")
+    sp.add_argument("--off", action="store_true", help="paper follows the files again (live needs --confirm-switch)")
+    sp.add_argument("--confirm-switch", action="store_true",
+                    help="with --off while anything runs live, after the user said yes")
 
     sp = add("news-check", cmd_news_check, "the optional news check before paper or live: what to look for, "
                                            "or record what you found")
