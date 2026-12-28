@@ -2398,7 +2398,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--spread-multiple", dest="spread_multiple", type=float,
                     help="refuse when the spread is more than this many times its usual width")
     sp.add_argument("--max-spread-bps", dest="max_spread_bps", type=float,
-                    help="the spread limit until enough snapshots are recorded")
+                    help="the spread is never allowed over this, whatever is usual for the market")
     sp.add_argument("--depth-band-bps", dest="depth_band_bps", type=int, choices=book_check.BANDS,
                     help="how far from the middle depth is counted")
     sp.add_argument("--min-depth-multiple", dest="min_depth_multiple", type=float,

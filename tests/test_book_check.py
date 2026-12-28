@@ -12,7 +12,7 @@ import time
 
 import pytest
 
-from dashboard import book_check, orderbook, practice, signals, state, trader, whatif
+from dashboard import book_check, book_record, orderbook, practice, signals, state, trader, whatif
 from dashboard.adapters import fake
 
 SRC = "made-up-book"
@@ -328,6 +328,47 @@ def test_no_order_book_for_this_venue_changes_nothing(t, monkeypatch):
     assert ev["event"] == "opened" and "book_check" not in ev and rd.calls == 0
     j = book_check.judge(book_check.look(tr.adapter("demo-exchange"), "SAMPLEUSDT"), {"side": "long", "qty": 1})
     assert j["action"] == "none" and j["says"].startswith("no order book for this venue")
+
+
+# ---------------------------------------------------------------- the spread and the recorded history
+
+def _spread_verdict(now_bps, usual_bps=None, rows=30, session="always", at="always", **rule):
+    """What block says about a deep book with this spread, with ``rows`` recorded snapshots of its usual one."""
+    if usual_bps is not None:
+        t0 = int(time.time() * 1000)
+        for i in range(rows):
+            book_record._write(SRC, "ZEPH", {"known_ms": t0 - i * 3_600_000, "session": session,
+                                             "spread_bps": usual_bps})
+    half = PRICE * now_bps / 2e4
+    bk = {**orderbook.normalize([[PRICE - half, 1e6]], [[PRICE + half, 1e6]]), "session": at}
+    lk = {"rule": book_check.validate({"mode": "block", "max_cost_bps": 500, "max_cost_share_of_risk": 1.0,
+                                       "depth_band_bps": 200, **rule}),
+          "symbol": "ZEPH", "at": time.monotonic(), "src": (SRC, "ZEPH"), "book": bk, "error": None}
+    j = book_check.judge(lk, {"side": "long", "qty": 1.0, "price": PRICE, "risk_usd": 100.0})
+    return j["action"], j["says"]
+
+
+def test_with_no_history_the_users_own_limit_counts(strat_home):
+    assert _spread_verdict(49)[0] == "pass"
+    action, says = _spread_verdict(51)
+    assert action == "refuse" and "more than your limit of 50 bps" in says
+
+
+def test_recorded_history_makes_the_spread_limit_tighter(strat_home):
+    action, says = _spread_verdict(20, usual_bps=4)
+    assert action == "refuse" and "more than 3 times its usual 4.0 bps" in says
+    assert _spread_verdict(11)[0] == "pass"      # under three times its usual width
+
+
+def test_recorded_history_never_makes_the_spread_limit_wider(strat_home):
+    action, says = _spread_verdict(80, usual_bps=40)   # three times its usual 40 bps would be 120
+    assert action == "refuse" and "more than your limit of 50 bps" in says
+    assert _spread_verdict(4, max_spread_bps=2.0)[0] == "refuse"   # also under the 5 bps that is never called wide
+
+
+def test_too_little_history_or_another_kind_of_session_is_not_its_usual_width(strat_home):
+    assert _spread_verdict(20, usual_bps=4, rows=book_check.USUAL_MIN_SNAPSHOTS - 1)[0] == "pass"
+    assert _spread_verdict(20, usual_bps=4, session="open", at="closed")[0] == "pass"
 
 
 # ---------------------------------------------------------------- unreadable, stale, too old

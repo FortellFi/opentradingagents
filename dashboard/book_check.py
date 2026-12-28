@@ -4,8 +4,8 @@ It protects fills; it is not a trading signal. On a thin market (some perps trad
 dollars a day) a market order can pay far more than the spread a backtest assumes. Just before an
 entry goes out, one read of the book the order fills against (``orderbook.py``) gives:
 
-* the spread now, against that market's usual spread (from recorded snapshots, ``book_record``,
-  once there are ``USUAL_MIN_SNAPSHOTS`` of them; until then a stated fixed limit);
+* the spread now, against a fixed limit, and against that market's usual spread once there are
+  ``USUAL_MIN_SNAPSHOTS`` recorded snapshots of it (``book_record``): history only tightens;
 * the average price THIS order's size would pay walking the book, against the middle price: the
   expected cost of filling, in dollars, compared both with the order (bps) and with the trade's
   own risk (a fill that costs a tenth of the stop distance matters more than any bps figure);
@@ -64,8 +64,8 @@ JOURNAL_SET = "book_check_set"
 PHRASE = "order book check"
 #: The look is taken before the order is ready; one older than this when it is ready is not used.
 MAX_AGE_S = 10.0
-#: Recorded snapshots of a market needed before its usual spread replaces the fixed limit, and how
-#: far back they are taken from. 24 is one day of hourly snapshots.
+#: Recorded snapshots of a market needed before its usual spread counts beside the fixed limit, and
+#: how far back they are taken from. 24 is one day of hourly snapshots.
 USUAL_MIN_SNAPSHOTS = 24
 USUAL_DAYS = 14
 #: A spread this narrow is never called wide, whatever its usual width: a book quoting 0.2 bps
@@ -104,7 +104,7 @@ LIMITS = {
                         "three times its usual width is a book that has stepped back (news, a closed "
                         "market), not normal noise"),
     "max_spread_bps": (1.0, 1000.0, "lower",
-                       "used until a market has 24 recorded snapshots; 50 bps (0.5%) is many times "
+                       "never over this, whatever is usual for the market; 50 bps (0.5%) is many times "
                        "what a working book shows, so only a broken or empty one passes it"),
     "depth_band_bps": (10, 200, "lower",
                        "dollars within 0.5% of the middle are what a market order really reaches"),
@@ -182,7 +182,7 @@ def describe(rule: Dict) -> str:
            f"trade risks, whichever is smaller" + (f", and never over ${rule['max_cost_usd']:,.2f}"
                                                    if rule["max_cost_usd"] is not None else ""))
     return (f"{word} Cost of filling at most {cap}; spread at most {rule['spread_multiple']:g} times its usual width "
-            f"({rule['max_spread_bps']:g} bps until enough snapshots are recorded); at least "
+            f"once enough snapshots are recorded, and never over {rule['max_spread_bps']:g} bps; at least "
             f"{rule['min_depth_multiple']:g} times the order within {rule['depth_band_bps'] / 100:g}% of the middle."
             + (f" If the book cannot be read: {'refuse' if rule['unreadable'] == 'refuse' else 'let it through'}."
                if rule["mode"] == "block" else ""))
@@ -397,14 +397,13 @@ def judge(lk: Optional[Dict], order: Dict) -> Dict:
                         f"limit of {_usd(limit_usd)} ({limit_from})")
     sp = m["spread_bps"]
     if sp is not None:
-        if usual:
-            cap = max(usual["bps"] * rule["spread_multiple"], SPREAD_FLOOR_BPS)
-            if sp > cap:
-                problems.append(f"the spread of {market} is {sp:.1f} bps now, more than {rule['spread_multiple']:g} "
-                                f"times its usual {usual['bps']:.1f} bps")
-        elif sp > rule["max_spread_bps"]:
+        # the user's own limit always holds; recorded history can only make it tighter
+        if sp > rule["max_spread_bps"]:
             problems.append(f"the spread of {market} is {sp:.1f} bps now, more than your limit of "
                             f"{rule['max_spread_bps']:g} bps")
+        elif usual and sp > max(usual["bps"] * rule["spread_multiple"], SPREAD_FLOOR_BPS):
+            problems.append(f"the spread of {market} is {sp:.1f} bps now, more than {rule['spread_multiple']:g} "
+                            f"times its usual {usual['bps']:.1f} bps")
     need = rule["min_depth_multiple"] * notional
     if not m["short_qty"] and m["depth_usd"] < need:
         problems.append(f"only {_usd(m['depth_usd'])} rests within {rule['depth_band_bps'] / 100:g}% on the {take} "

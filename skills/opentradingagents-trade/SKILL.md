@@ -432,7 +432,7 @@ within 0.5% on its side. `watch` never holds an entry back and records what it w
 with the expected fill cost beside the real one on the journal row. `block` refuses with one
 sentence in dollars ("filling $35 now would cost about $0.40, more than your limit of $0.10") when
 the cost is over the smaller of 20 bps of the order and 10% of what the trade risks, the spread is
-over 3 times its usual width (50 bps until 24 snapshots are recorded), or under 3 times the order
+over 50 bps or, once 24 snapshots are recorded, over 3 times its usual width, or under 3 times the order
 rests within 0.5%. A book that cannot be read, is stale or is crossed refuses in block by default,
 so a venue outage or rate limit stops new entries there until it reads again; exits are never read
 or delayed. A refused entry is not retried or looked at again. Out of trading hours (US stocks and

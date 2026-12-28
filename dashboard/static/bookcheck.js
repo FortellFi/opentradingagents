@@ -103,8 +103,8 @@ function bcLimits(){
       ${bcNum("Or", "max_cost_share_of_risk", "% of its risk", "A tenth of the risk makes the trade 10% worse at any size.")}
       ${bcNum("Never over", "max_cost_usd", "dollars", "An optional fixed cap on the cost of filling.")}</div>
     <div class="bc-flab">Spread and depth</div>
-    <div class="bc-lrow">${bcNum("Spread at most", "spread_multiple", "x its usual width", "Its usual width comes from recorded snapshots.")}
-      ${bcNum("Until enough history", "max_spread_bps", "bps", "Used until the market has 24 recorded snapshots.")}
+    <div class="bc-lrow">${bcNum("Spread at most", "spread_multiple", "x its usual width", "Counts once the market has 24 recorded snapshots (Data, Book snapshots).")}
+      ${bcNum("And never over", "max_spread_bps", "bps", "Always holds, whatever is usual for the market.")}
       ${bcNum("Depth at least", "min_depth_multiple", "x the order", "How many times the order must rest close to the middle price.")}
       <label class="bc-ll"><span>Counted within${itip("How far from the middle price resting dollars count.")}</span>
         <span class="bc-num"><select data-bcband>${bands.map(b => `<option value="${b}" ${String(b) === e.depth_band_bps ? "selected" : ""}>${b / 100}% of the middle</option>`).join("")}</select></span></label></div>

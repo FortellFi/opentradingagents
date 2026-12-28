@@ -15,7 +15,7 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   against, once, just before the order goes out, and works out what filling it would really cost.
   `watch` never holds an entry back and keeps the expected cost beside the real one; `block` refuses
   with one sentence in dollars when the fill costs over the smaller of 20 bps of the order and 10% of
-  the trade's risk, the spread is over 3 times its usual width, or the book is too thin. A book that
+  the trade's risk, the spread is over 50 bps or over 3 times its usual width, or the book is too thin. A book that
   cannot be read refuses in `block`, unless the user chose to let it through. Exits, stops, closes and
   the kill switch never read it and never wait for it. An agent may make it stricter; looser is the
   user's step on Your profile. An adapter names the book its orders fill against (`BOOK_SOURCE`);

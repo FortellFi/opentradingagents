@@ -48,14 +48,15 @@ cost of that against the middle price, and the dollars within the depth band on 
 | `max_cost_share_of_risk` | 0.10 | a fill costing a tenth of the stop distance makes the trade 10% worse at any size |
 | `max_cost_usd` | none | the two above already scale with the order |
 | `spread_multiple` | 3 | three times the usual width is a book that stepped back, not noise (spreads under 5 bps never count) |
-| `max_spread_bps` | 50 | used until 24 recorded snapshots exist; only a broken or empty book passes it |
+| `max_spread_bps` | 50 | always holds, whatever is usual for the market; only a broken or empty book passes it |
 | `depth_band_bps`, `min_depth_multiple` | 50, 3 | the order takes at most a third of what rests within 0.5% |
 | `unreadable` | `refuse` | fail closed like every entry check; an outage then stops new entries on that venue |
 | `timeout_s` | 2 | a read took about 0.5 s in tests |
 
 The cost limit is the smaller of `max_cost_bps` of the order, `max_cost_share_of_risk` of the
 trade's own risk, and `max_cost_usd`. The usual spread is the median of recorded snapshots over 14
-days in the same kind of session (in hours or out), once there are 24.
+days in the same kind of session (in hours or out), once there are 24. It can only make the spread
+limit tighter: with the recorder off, or too few snapshots, `max_spread_bps` alone counts.
 
 Extra time and requests per entry while on: one book read (about 0.5 s, at most `timeout_s`), plus
 the trading-hours read when its kept answer has run out, plus up to 10 s of waiting for room in the
