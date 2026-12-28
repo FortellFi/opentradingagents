@@ -524,12 +524,13 @@ export function paintDesk(force){
     // keep the stage search box usable across the ~2s poll repaint: if it had focus, remember the caret
     // and restore both after the re-render (a repaint only happens when the HTML actually changed)
     const act = document.activeElement;
-    const hadSearch = act && act.matches && act.matches("#deskv3 [data-search]");
+    const box0 = ["[data-search]", "[data-ptsearch]"].find(s => act && act.matches && act.matches("#deskv3 " + s));
+    const hadSearch = !!box0;
     const caret = hadSearch ? [act.selectionStart, act.selectionEnd] : null;
     const changed = setHTML(el, banner + renderDeskV3());
     applySearch();            // re-apply the stage search filter after a re-render
     if (changed && hadSearch){
-      const box = el.querySelector("[data-search]");
+      const box = el.querySelector(box0);
       if (box){ box.focus(); if (caret && caret[0] != null){ try { box.setSelectionRange(caret[0], caret[1]); } catch (err) { /* no selection API */ } } }
     }
     focusRow(el);
