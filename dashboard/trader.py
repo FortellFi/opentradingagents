@@ -843,6 +843,8 @@ class Trader:
                 "drift_pct": round(drift / ref * 100, 4) if ref else None,
                 "drift_frac_of_stop": round(abs(drift) / dist0, 4) if dist0 else None,
                 "favourable": (drift * d) > 0, "capped": order["qty"] < raw_qty - 1e-12,
+                # the usual chase limit, also for one asked after a failed try: you see this price and
+                # decide, and ``decide`` places it under the same limit
                 "invalid": self._setup_invalid(sig, price),
                 # the liquidation check at the price now: approving would refuse when it does
                 "liquidation": order.get("liquidation")}
@@ -1257,7 +1259,7 @@ class Trader:
                 attempt += 1
                 order = self._size(sig, settings, strategy_risk or {})
                 self._cap_qty(order, cap_qty)
-                broken = self._setup_invalid(sig, order["price"])
+                broken = self._setup_invalid(sig, order["price"], settings.get("max_chase"))
                 if broken:  # the setup turned invalid between tries: stop retrying
                     ev = _journal("skipped", signal=sig["id"], connection=settings["connection"],
                                   strategy=sig["strategy"], symbol=sig["symbol"],
@@ -1265,6 +1267,9 @@ class Trader:
                     self.publish("trade", ev)
                     return ev
                 problems = risk.check(order, self._ctx(settings["connection"]), self.cfg)
+                if not problems and settings.get("retry_since") is not None:   # as before its first send
+                    why = self._entry_stopped(sig, settings["connection"], settings["retry_since"])
+                    problems = [f"{why}, so the retry was not sent again"] if why else []
                 if problems:
                     return self._reject(sig, settings, problems)
             except adapters.AdapterError as e:  # ProtectionError and any other: never retried

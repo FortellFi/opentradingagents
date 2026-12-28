@@ -188,6 +188,51 @@ def test_a_retry_is_never_larger_and_chases_less(t, monkeypatch):
     assert "chasing" in rows("skipped")[-1]["reason"] and "NODE" not in fake.BOOK["positions"]
 
 
+def no_fill_once(mp, then):
+    """The first order gets no fill, and ``then`` happens before the next one."""
+    real, sent = fake.FakeAdapter.open, []
+
+    def open_(ad, *a, **k):
+        sent.append(a)
+        if len(sent) == 1:
+            then()
+            raise adapters.NoFillError("nothing filled within the allowed slippage")
+        return real(ad, *a, **k)
+    mp.setattr(fake.FakeAdapter, "open", open_)
+    return sent
+
+
+@pytest.mark.parametrize("retry,price,opens", [
+    (True, 102.5, False), (True, 101.0, True), (False, 102.5, True), (False, 105.5, False)])
+def test_after_a_missed_fill_a_retry_keeps_its_tighter_chase_limit(t, monkeypatch, retry, price, opens):
+    """The stop is 5 away: a retry may chase 1.25, a first try its usual 5."""
+    if retry:
+        fail_reads(monkeypatch)
+        t.handle_signal(sig(), AUTO, RISK)
+    sent = no_fill_once(monkeypatch, lambda: fake.BOOK["prices"].update(ZEPH=price))
+    due(t) if retry else t.handle_signal(sig(), AUTO, RISK)
+    assert len(rows("nofill")) == 1 and len(sent) == (2 if opens else 1) and (KEY in t.positions()) is opens
+    if not opens:
+        assert "chasing" in rows("skipped")[-1]["reason"]
+
+
+def test_a_switch_off_after_a_missed_fill_stops_the_retry(t, monkeypatch):
+    fail_reads(monkeypatch)
+    t.handle_signal(sig(), AUTO, RISK)
+    sent = no_fill_once(monkeypatch, lambda: deploy("off"))
+    due(t)
+    assert len(sent) == 1 and "switched off" in rows("rejected")[-1]["reasons"][0] and not t.positions()
+
+
+def test_an_approval_after_a_failed_try_has_the_usual_chase_limit(t, monkeypatch):
+    """The card and the approval agree: the user decides on the price shown."""
+    fail_reads(monkeypatch, not_allowed)
+    t.handle_signal(sig(), AUTO, RISK)
+    fake.BOOK["prices"]["ZEPH"] = 102.5
+    (a,) = t.approvals()
+    assert t.approval_quote(a)["invalid"] is None and t.decide(a["id"], True)["event"] == "opened"
+
+
 def test_tries_used_up_are_asked(t, monkeypatch):
     s = sig()
     with monkeypatch.context() as m:
