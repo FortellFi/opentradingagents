@@ -23,7 +23,7 @@ try:
 except ImportError:  # pragma: no cover - not on this platform
     fcntl = None  # type: ignore
 
-from . import adapters, exits, liquidation, markets, pauses, risk, secrets, signals, state, switchoff
+from . import accounts, adapters, exits, liquidation, markets, pauses, risk, secrets, signals, state, switchoff
 
 CONNECTIONS, POSITIONS, APPROVALS, JOURNAL = "connections.json", "positions.json", "approvals.json", "trades.jsonl"
 CHECKS = "checks.json"   # per connection: when its positions were last read at the venue, and how it went
@@ -110,6 +110,12 @@ FLOOR_REASON = "loss floor reached"
 
 def _finite(x) -> bool:
     return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+
+
+#: Said wherever a position held for the user's answer (``account_ask``) is not closed. It may be
+#: the user's own trade, so no close is ever sent for it, not even by the kill switch.
+HELD_NOT_COVERED = ("Stop all trading does not cover this position, because the app cannot tell whether it is "
+                    "the one it opened. Say on the dashboard whether it is this app's, or close it on the venue")
 
 
 class TradeError(RuntimeError):
@@ -202,6 +208,14 @@ def _journal(event: str, **fields) -> Dict:
     """Append one entry. One write call on a file opened for appending, so entries from two
     processes never interleave; and if the last entry was cut off (a crash mid-write), a new
     line is started first, so the next entry is never glued onto the torn one."""
+    if fields.get("connection") and "account" not in fields:
+        # which account on the connection this is about (accounts.py); none for a connection
+        # whose account is not known yet, and then the row is attributed when it is read
+        k = accounts.key_for(fields["connection"])
+        if k:
+            fields["account"] = k
+    elif "account" in fields and fields["account"] is None:
+        fields.pop("account")
     entry = {"at": int(time.time()), "event": event, **fields}
     data = (json.dumps(entry, sort_keys=True, default=str) + "\n").encode()
     fd = os.open(str(state.home() / JOURNAL), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
@@ -438,8 +452,18 @@ class Trader:
         # connecting again measures a new baseline in the dashboard: a floor reached before is
         # measured from the old one, so it no longer applies
         self.release_floor(name, "the connection was added again in the dashboard, with a new baseline")
+        # the account the keys check read; added again on another account than the one on
+        # record, it is held until the user decides
+        try:
+            accounts.on_added(name, result, conn)
+        except Exception as e:  # noqa: BLE001 - the connection is saved; the next good read fixes the record
+            _journal("failed", connection=name, action="accounts", error=str(e))
         _journal("connection_added", connection=name, exchange=conn["exchange"] or conn["adapter"],
                  testnet=conn["testnet"], **({"source": source} if source else {}))
+        try:
+            self.apply_account_changes()
+        except Exception:  # noqa: BLE001 - done again on the next reconcile round
+            pass
         return {"ok": True, "connection": name, **result}
 
     def remove_connection(self, name: str, source: Optional[str] = None) -> None:
@@ -454,6 +478,7 @@ class Trader:
         secrets.delete(name)
         self._adapters.pop(name, None)
         self._reset_day(name, None)
+        accounts.on_removed(name)
         self.release_floor(name, "the connection was removed in the dashboard")
         _journal("connection_removed", connection=name, **({"source": source} if source else {}))
 
@@ -777,6 +802,11 @@ class Trader:
         mine = risk.exposure([p for p in held if p.get("connection") == connection])
         return {"kill": self.kill_on(), "stop_entries": self.stop_entries_state(),
                 "open_positions": len(held), **risk.exposure(held),
+                # the account on this connection: held after it ended or changed (fail closed), and
+                # the loss floor the user set for it when it started (tightens the shared one only)
+                "account_block": (accounts.entry_block(connection) or self._unsure_block(connection, held))
+                                 if connection else None,
+                "account_floor_usd": accounts.floor_for(connection) if connection else None,
                 # the journal, now and connection the entry pauses are worked out from (risk.check)
                 "connection": connection, "now": time.time(), "journal_rows": rows, "journal_torn": torn,
                 "account_open_risk_usd": mine["open_risk_usd"],
@@ -886,10 +916,12 @@ class Trader:
             # signal-time qty is the ceiling: a later adverse re-price may lower the size, never
             # raise it past what was sized (and, in ask, approved) here.
             return self._place(sig, settings, strategy_risk, settings["mode"], cap_qty=order["qty"],
+                               account=order.get("account"),
                                timing=_timing_marks(sig, decided_mono, decided=round(decided, 3)))
 
     def _place(self, sig: Dict, settings: Dict, strategy_risk: Dict, mode: str,
-               cap_qty: Optional[float] = None, timing: Optional[Dict] = None) -> Dict:
+               cap_qty: Optional[float] = None, account: Optional[str] = None,
+               timing: Optional[Dict] = None) -> Dict:
         """Re-price on the CURRENT price and free margin, refuse only a broken setup, check limits,
         then ask or open. A polled 1m signal often arrives after price has drifted; we re-size at
         the price now (so risk stays within the per-trade limit, stop distance measured from the
@@ -921,6 +953,8 @@ class Trader:
         if signals.side(sig) == "short" and not strategy_risk.get("allow_short", True):
             return self._no_short(sig, settings)   # e.g. an approval asked before this was enforced
         order = self._size(sig, settings, strategy_risk)
+        if account:   # the account it was prepared for (an approval asked earlier, say), not the one now
+            order["account"] = account
         self._cap_qty(order, cap_qty)
         broken = self._setup_invalid(sig, order["price"])
         if broken:
@@ -1053,7 +1087,7 @@ class Trader:
         qty = ad.round_qty(sig["symbol"], qty)
         mkt = markets.resolve(sig["symbol"], ad, conn.get("exchange") or conn.get("kind"))
         liq = self._liquidation_check(ad, sig["symbol"], signals.side(sig), price, stop, conn, mkt, slip)
-        return {"symbol": sig["symbol"], "side": signals.side(sig), "qty": qty, "price": price, "stop": stop,
+        return {"account": accounts.key_for(settings["connection"]), "symbol": sig["symbol"], "side": signals.side(sig), "qty": qty, "price": price, "stop": stop,
                 # the entry pauses (risk.check) read these to find this strategy's own losing closes
                 "strategy": sig["strategy"], "timeframe": sig.get("timeframe"),
                 "market": mkt.as_dict(), "wanted_qty": wanted,
@@ -1110,6 +1144,7 @@ class Trader:
         managed = self._connection_still_trades(sig["strategy"], sig["symbol"], settings["connection"])
         a = {"id": f"{sig['id']}@{settings['connection']}", "signal": sig,
              "connection": settings["connection"], "order": order,
+             **({"account": order["account"]} if order.get("account") else {}),
              "strategy_risk": strategy_risk or {}, "managed": managed,
              "status": "pending", "created_at": int(time.time()), "expires_at": sig["expires_at"]}
         all_[a["id"]] = a
@@ -1182,13 +1217,15 @@ class Trader:
             tmg = _timing_marks(a["signal"], time.perf_counter(),
                                 wait_asked=a.get("created_at"), wait_given=a.get("decided_at"))
             return self._place(a["signal"], settings, a.get("strategy_risk") or {}, "auto",
-                               cap_qty=(a.get("order") or {}).get("qty"), timing=tmg)
+                               cap_qty=(a.get("order") or {}).get("qty"), timing=tmg,
+                               account=(a.get("order") or {}).get("account"))
 
     def _open(self, sig, settings, order, strategy_risk=None, cap_qty=None, timing: Optional[Dict] = None) -> Dict:
         ad = self.adapter(settings["connection"])
         slip = float(self.cfg["execution"].get("max_slippage_pct", 0.2))
         retries = max(0, int(self.cfg["execution"].get("nofill_retries", 2)))
         attempt = 0
+        prepared = order.get("account")
         # Timing (never allowed to affect the order): machine_s is the in-process work before the
         # order that filled, with each venue round trip (including missed ones) taken out; venue_s
         # is the filled order's own round trip. prev marks the last point we were on the machine.
@@ -1197,6 +1234,9 @@ class Trader:
         venue_s = None
         prev_mono = decided_mono
         while True:
+            refused = self._account_send_check(settings["connection"], prepared, ad)
+            if refused:   # prepared for another account than the venue shows now: never sent
+                return self._reject(sig, settings, [refused])
             send_mono = time.perf_counter()
             if machine_s is not None and prev_mono is not None:
                 machine_s += max(0.0, send_mono - prev_mono)
@@ -1226,6 +1266,7 @@ class Trader:
                     return ev
                 attempt += 1
                 order = self._size(sig, settings, strategy_risk or {})
+                order["account"] = prepared
                 self._cap_qty(order, cap_qty)
                 broken = self._setup_invalid(sig, order["price"])
                 if broken:  # the setup turned invalid between tries: stop retrying
@@ -1259,9 +1300,7 @@ class Trader:
         liq = order.get("liquidation")
         if isinstance(liq, dict):   # what the entry check found: shown in the position's details
             pos["liquidation_check"] = {k: liq.get(k) for k in LIQ_KEPT}
-        p = self.positions()
-        p[key] = pos
-        self._save_positions(p)
+        pos = self._book_position(key, pos, prepared)   # its stop is already at the venue
         row_timing = _timing_public(timing, machine_s, venue_s, attempt)
         ev = _journal("opened", **pos, warnings=res.get("warnings", []),
                       **({"timing": row_timing} if row_timing else {}))
@@ -1300,10 +1339,7 @@ class Trader:
                "initial_stop": order["stop"], "trailed": False,
                **({"fingerprint": sig["fingerprint"]} if sig.get("fingerprint") else {}),
                "provisional": {"since": now, "reason": str(err)}}
-        with self.lock:
-            p = self.positions()
-            p[key] = pos
-            self._save_positions(p)
+        pos = self._book_position(key, pos, order.get("account"))
         ev = _journal("open_unknown", **{k: v for k, v in pos.items() if k != "provisional"},
                       error=str(err),
                       message=f"The {order['side']} {sig['symbol']} order was sent but the venue's answer did not "
@@ -1314,7 +1350,15 @@ class Trader:
 
     def _resolve_provisional(self, key: str, pos: Dict, live: Dict) -> Optional[Dict]:
         """The venue shows the position a provisional record stood for: fill in its real entry
-        and size. Returns the record as it is now (None if it was closed meanwhile)."""
+        and size. Returns the record as it is now (None if it was closed meanwhile). Not while the
+        account it is on is unconfirmed: the trade shown could be another one, such as the
+        user's own on a new account, and its size and entry would then pass for ours."""
+        if live.get("side") != pos.get("side"):
+            return pos
+        if pos.get("account_unsure"):
+            pos = self._confirm_account(key, pos) or pos
+            if pos.get("account_unsure"):
+                return pos
         with self.lock:
             p = self.positions()
             if not self._same_position(p.get(key), pos) or not p[key].get("provisional"):
@@ -1375,10 +1419,7 @@ class Trader:
                "expected_price": order["price"], "timeframe": sig.get("timeframe"),
                "initial_stop": order["stop"], "trailed": False, "unprotected": True,
                **({"fingerprint": sig["fingerprint"]} if sig.get("fingerprint") else {})}
-        with self.lock:
-            p = self.positions()
-            p[key] = pos
-            self._save_positions(p)
+        pos = self._book_position(key, pos, order.get("account"))
         ev = _journal("open_unprotected", **pos, error=str(err),
                       message=f"The {order['side']} {sig['symbol']} opened, but the venue refused its stop-loss and "
                               f"the close that followed failed too. It is OPEN WITHOUT A STOP. Your agent keeps "
@@ -1397,6 +1438,61 @@ class Trader:
             pos = self.positions().get(key)
             if not pos or (expect is not None and not self._same_position(pos, expect)):
                 return {}
+            if pos.get("account_ask"):
+                # you have not said yet whether the trade the venue shows is this one: a close
+                # sent now could close yours. Nothing is sent and it is said to be still open; it
+                # is looked at again until you answer, or the trade is gone from the venue.
+                try:
+                    ad = self.adapter(pos["connection"])
+                    ad.forget_cached_reads()
+                    gone = not ad.position(pos["symbol"])
+                except Exception as e:  # noqa: BLE001
+                    return self._close_refused(key, pos, why, e)
+                if gone:   # one empty read is not proof: the same spaced reads as any missing position
+                    # only "confirmed" is proof; a timeout is not, so it stays on the books
+                    if self._confirm_missing_reads(key, pos, time.time()) == "confirmed":
+                        return self._settle_old_account(key, pos) or {}
+                    return self._close_refused(key, pos, why, adapters.AdapterError(
+                        "the venue did not show it this time; it is read again before it is taken off the books"))
+                self._missing.pop(key, None)   # shown again: any empty reads before it count for nothing
+                return self._close_refused(key, pos, why, adapters.AdapterError(HELD_NOT_COVERED))
+            if self._of_old_account(pos) or pos.get("account_unsure"):
+                # its account may not be the one the connection trades now: one fresh read decides.
+                # The same trade there: closed as normal. Nothing there or another trade: ours went
+                # with the old account, taken off the books, P&L unknown, and the other trade is
+                # left alone. A read that fails is a refused close, retried, never a settle.
+                try:
+                    ad = self.adapter(pos["connection"])
+                    ad.forget_cached_reads()
+                    live = ad.position(pos["symbol"])
+                except Exception as e:  # noqa: BLE001
+                    return self._close_refused(key, pos, why, e)
+                match = self._venue_match(pos, live)
+                if not self._of_old_account(pos):
+                    # booked on the account the record trades now, only not confirmed yet: ask once
+                    # more. Confirmed, it is ours whatever its fill price was, and closed as normal.
+                    # Not confirmed and not a match: a refused close, tried again, never a settle.
+                    pos = self._confirm_account(key, pos) or pos
+                    if live and live.get("side") != pos.get("side"):   # the other way round: never ours
+                        return self._close_refused(key, pos, why, adapters.AdapterError(
+                            f"the venue shows a {live.get('side')} {pos['symbol']}, not our {pos['side']}, so "
+                            f"nothing was sent: check it on the venue"))
+                    if not pos.get("account_unsure"):
+                        match = "yes"
+                    elif match == "ask" or (match == "no" and live):
+                        return self._close_refused(key, pos, why, adapters.AdapterError(
+                            "which account it is on could not be read, so nothing was sent; it is tried again"))
+                if match == "ask":
+                    self._hold_for_you(key, pos)
+                    return self._close_refused(key, self.positions().get(key) or pos, why,
+                                               adapters.AdapterError(HELD_NOT_COVERED))
+                if match == "no" and live:   # a different trade in that market: left alone
+                    self._say_other_trade(pos, live)
+                    return self._settle_old_account(key, {**pos, "account_unsure": False}) or {}
+                if match == "no" and self._of_old_account(pos):   # not there: it went with the old account
+                    return self._settle_old_account(key, pos) or {}
+                # the same trade, or booked on the account now in force and not shown (the miss
+                # checks below decide, and they never book an unsure one closed without proof)
             if pos.get("provisional"):   # learn its real entry first, so the close is booked on it
                 try:
                     live = self.adapter(pos["connection"]).position(pos["symbol"])
@@ -1404,6 +1500,20 @@ class Trader:
                     live = None
                 if live:
                     pos = self._resolve_provisional(key, pos, live) or pos
+            if accounts.aware(self.connections().get(pos["connection"])):
+                # on a connection whose account can change, a close is sent only after a fresh read
+                # shows nothing the other way round in this market: the mark that led here may have
+                # been cleared since (a retry, another read), so the check is made on every path
+                try:
+                    ad = self.adapter(pos["connection"])
+                    ad.forget_cached_reads()
+                    live = ad.position(pos["symbol"])
+                except Exception as e:  # noqa: BLE001 - cannot tell: nothing is sent, tried again
+                    return self._close_refused(key, pos, why, e)
+                if live and live.get("side") and live.get("side") != pos.get("side"):
+                    return self._close_refused(key, pos, why, adapters.AdapterError(
+                        f"the venue shows a {live.get('side')} {pos['symbol']}, not our {pos['side']}, so "
+                        f"nothing was sent: check it on the venue"))
             decided_mono = (timing or {}).get("_decided_mono")
             send_mono = time.perf_counter()
             try:
@@ -1442,6 +1552,7 @@ class Trader:
         journal the attempt. The position stays on the books, and the adapter left its stop
         at the venue (the close contract), so it is never left unprotected and untracked."""
         now = time.time()
+        held = {"held": True} if pos.get("account_ask") else {}   # waiting for the user: no close is sent
         before = pos.get("pending_close") or {}
         attempts = int(before.get("attempts") or 0) + 1
         fast = len(CLOSE_RETRY_DELAYS)
@@ -1454,14 +1565,15 @@ class Trader:
                 p[key]["pending_close"] = pending
                 self._save_positions(p)
         ev = _journal("failed", connection=pos["connection"], symbol=pos["symbol"], error=str(err),
-                      action="close", reason=why, attempt=attempts, next_try=int(now + delay))
+                      action="close", reason=why, attempt=attempts, next_try=int(now + delay), **held)
         self.publish("trade", ev)
         if attempts == fast + 1:
             self.publish("trade", _journal(
                 "close_failed", connection=pos["connection"], strategy=pos["strategy"], symbol=pos["symbol"],
                 side=pos["side"], qty=pos["qty"], reason=why, attempts=attempts, error=str(err),
-                unprotected=bool(pos.get("unprotected")),
-                message=f"{pos['symbol']} is still open: the venue refused {attempts} closes in a row. "
+                unprotected=bool(pos.get("unprotected")), **held,
+                message=f"{pos['symbol']} is still open: {HELD_NOT_COVERED}." if held else
+                        f"{pos['symbol']} is still open: the venue refused {attempts} closes in a row. "
                         f"Still trying every {CLOSE_RETRY_SLOW} s; "
                         + ("it has NO stop-loss at the exchange. " if pos.get("unprotected") else
                            "its stop-loss stays at the exchange. ") +
@@ -1553,7 +1665,8 @@ class Trader:
                           pnl_fees=pnl_fees if pnl is not None else None,
                           # the timeframe the loss pause counts its candles in, so the status screen reads it back
                           timeframe=pos.get("timeframe"),
-                          reason=why, estimated=estimated, order_id=(res or {}).get("order_id"), **why_fields,
+                          reason=why, estimated=estimated, order_id=(res or {}).get("order_id"),
+                          account=accounts.account_of(pos), **why_fields,
                           **({"timing": timing} if timing else {}))
             self.publish("trade", ev)
             # A close is what can cross a switch-off rule, so check it right here.
@@ -1627,8 +1740,9 @@ class Trader:
 
     def _trail(self, key: str, pos: Dict, candles: List[Dict], timeframe: str, rules: Dict) -> Optional[Dict]:
         """One trailing-stop step for a held position, at a candle close. Not while the
-        position is provisional: there is no known stop order or entry to trail from yet."""
-        if pos.get("provisional"):
+        position is provisional: there is no known stop order or entry to trail from yet. Nor
+        while it is held for the user's answer: the stop there could be that of their own trade."""
+        if pos.get("provisional") or pos.get("account_ask"):
             return None
         side, d = pos["side"], (1 if pos["side"] == "long" else -1)
         initial = pos.get("initial_stop", pos["stop"])
@@ -1701,6 +1815,10 @@ class Trader:
         open is still read when its venue can list positions opened elsewhere on the account,
         at most every ``IDLE_CHECK_EVERY`` seconds. How each read went is kept in ``checks``."""
         out = []
+        try:
+            self.apply_account_changes()   # an account change not yet acted on (a crash, another process)
+        except Exception:  # noqa: BLE001 - never stop the position checks over it; entries stay
+            pass           # refused meanwhile (accounts.entry_block reads the same record)
         with self.lock:
             p = self.positions()
         now = time.time()
@@ -2015,6 +2133,33 @@ class Trader:
         return miss if self._same_position(miss, pos) else None
 
     def _confirm_missing(self, key: str, pos: Dict, now: float) -> Optional[str]:
+        """``_confirm_missing_reads``, except for a position whose account is not confirmed yet
+        (``account_unsure``): the venue's reads may be of another account than the one it is
+        on, so their absence proves nothing. It is never dropped as not filled or booked closed
+        on a timeout; only a closing deal the venue lists for it counts. It stays on the books,
+        covered by its stop, exits and the kill switch, until a good read clears it."""
+        verdict = self._confirm_missing_reads(key, pos, now)
+        if not pos.get("account_unsure") or verdict is None:
+            return verdict
+        listed = verdict == "confirmed" and not pos.get("provisional") and \
+            getattr(self.adapter(pos["connection"]), "LISTS_DEALS", False)
+        if listed:
+            return verdict
+        miss = self._missing_for(key, pos) or {}
+        if not miss.get("unsure_said"):
+            miss["unsure_said"] = True
+            self.publish("trade", _journal(
+                "missing_account_unsure", connection=pos["connection"], strategy=pos["strategy"],
+                symbol=pos["symbol"], side=pos["side"], qty=pos["qty"], account=pos.get("account"),
+                message=f"The venue no longer shows the {pos['side']} {pos['symbol']}, but which account it was "
+                        f"opened on is not confirmed, so it is kept as open"
+                        + (f", and nothing new opens on {pos['connection']}. {HELD_NOT_COVERED}."
+                           if pos.get("account_ask") else
+                           f": its stop, exits and the kill switch still cover it, and nothing new opens on "
+                           f"{pos['connection']}. Check it on the venue.")))
+        return None
+
+    def _confirm_missing_reads(self, key: str, pos: Dict, now: float) -> Optional[str]:
         """One more venue read did not show ``pos``. Returns None while it is kept open,
         "confirmed" once the read missed it ``MISS_CONFIRM_READS`` times in a row, at least
         ``MISS_CONFIRM_SECONDS`` apart, with no stop or target of it reported active, and
@@ -2116,6 +2261,588 @@ class Trader:
         except Exception:  # noqa: BLE001 - a connection that cannot be built: the default pace
             return 15.0
 
+    # ------------------------------------------------------------ accounts (accounts.py)
+    def _account_send_check(self, connection: str, prepared: Optional[str], ad) -> Optional[str]:
+        """Right before an entry is sent: why it must not be, or None. The record first (an
+        account held, or another account than the one the order was prepared for), then the
+        venue's own answer from the account read the sizing just made: another id there than
+        the one on record is never traded, and counts as a read toward the change."""
+        why = accounts.entry_block(connection, prepared)
+        if why:
+            return why
+        try:
+            ident = ad.account_identity()
+        except Exception:  # noqa: BLE001 - cannot tell now; the record above decides
+            return None
+        if not (isinstance(ident, dict) and ident.get("id")):
+            return None
+        data = accounts.load(strict=False)
+        cur = data["accounts"].get(accounts.current(connection, data) or "") or {}
+        if cur.get("ref") and accounts.ref_of(data, ident["id"]) != cur["ref"]:
+            try:
+                accounts.observe(connection, ident, conn=self.connections().get(connection))
+            except Exception:  # noqa: BLE001 - the refusal stands either way
+                pass
+            return (f"the venue shows another account on {connection} than {cur.get('label')}, so "
+                    f"nothing was sent; it is read again before anything new opens")
+        return None
+
+    def _book_position(self, key: str, pos: Dict, prepared: Optional[str]) -> Dict:
+        """The one way a position record is written: every path that books a position (filled,
+        fill unknown, open without a stop) comes here, so none can forget its account.
+
+        It is written FIRST, so the kill switch, exits and reconcile cover it at once; only
+        then is the venue asked which account it is on (``_confirm_account``). On a connection
+        that can tell accounts apart it starts ``account_unsure``: until a good read of the
+        venue shows the account it was booked on, it is never taken off the books as an old
+        account's, never dropped as not filled, never booked closed without proof, and new
+        entries on that connection wait. Exits and stops work as for any position."""
+        conn = pos["connection"]
+        k = prepared or accounts.key_for(conn)
+        rec = {**pos, **({"account": k} if k else {})}
+        if accounts.aware(self.connections().get(conn)):
+            rec["account_unsure"] = True
+        with self.lock:
+            p = self.positions()
+            p[key] = rec
+            self._save_positions(p)
+        return self._confirm_account(key, rec) or rec
+
+    def _confirm_account(self, key: str, pos: Dict, ident: Optional[Dict] = None) -> Optional[Dict]:
+        """Clear ``account_unsure`` on ``pos`` when a good read of the venue (``ident``, else one
+        asked now from the adapter's cached account read) shows the very account it is booked
+        on, and no other account is waiting to be confirmed on the connection. A failed read, a
+        read with no id, or another id leaves it unsure. Returns the record as it is now."""
+        if not pos.get("account_unsure") or pos.get("account_ask"):
+            return pos   # one held for your answer is cleared only by you (start_account)
+        conn = pos["connection"]
+        if ident is None:
+            try:
+                ident = self.adapter(conn).account_identity()
+            except Exception:  # noqa: BLE001 - cannot tell: it stays unsure
+                return pos
+        if not (isinstance(ident, dict) and ident.get("id")):
+            return pos
+        data = accounts.load(strict=False)
+        c = data["connections"].get(conn) or {}
+        ref = (data["accounts"].get(pos.get("account") or "") or {}).get("ref")
+        if not ref or c.get("candidate") or c.get("current") != pos.get("account") \
+                or accounts.ref_of(data, ident["id"]) != ref:
+            return pos
+        with self.lock:
+            p = self.positions()
+            if not self._same_position(p.get(key), pos):
+                return p.get(key)
+            p[key].pop("account_unsure", None)
+            self._save_positions(p)
+            return p[key]
+
+    @staticmethod
+    def _unsure_block(connection: str, held: List[Dict]) -> Optional[str]:
+        n = [p for p in held if p.get("connection") == connection and p.get("account_unsure")]
+        if not n:
+            return None
+        return (f"the account of the {n[0].get('side')} {n[0].get('symbol')} on {connection} is not confirmed "
+                f"yet; nothing new opens there until the venue's next good read")
+
+    def _of_old_account(self, pos: Dict) -> bool:
+        """Whether ``pos`` belongs to an account its connection no longer trades (ended or
+        replaced). Such a position can no longer be read or closed through the connection."""
+        if pos.get("account_unsure"):
+            return False
+        try:
+            data = accounts.load(strict=True)
+        except accounts.Unreadable:
+            return False
+        conn = pos.get("connection")
+        cur = accounts.current(conn, data)
+        k = accounts.account_of(pos, data)
+        if not cur or not k or k == cur:
+            return False
+        acct = data["accounts"].get(k) or {}
+        return acct.get("connection") == conn and acct.get("state") in ("ended", "unknown")
+
+    def _settle_old_account(self, key: str, pos: Dict) -> Optional[Dict]:
+        """Take a position of an ended account off the books, once, with its P&L unknown. No
+        order is sent: through this connection it would reach the new account."""
+        with self.lock:
+            p = self.positions()
+            if not self._same_position(p.get(key), pos):
+                return None
+            p.pop(key)
+            self._save_positions(p)
+            self._live.pop(key, None)
+            self._missing.pop(key, None)
+        k = accounts.account_of(pos)
+        label = ((accounts.load(strict=False)["accounts"].get(k or "")) or {}).get("label") or "The account"
+        ev = _journal("closed", connection=pos["connection"], strategy=pos["strategy"], symbol=pos["symbol"],
+                      side=pos["side"], qty=pos["qty"], entry=pos["entry"], exit=None, pnl=None, fee=0.0,
+                      timeframe=pos.get("timeframe"), estimated=True, close_reason="system",
+                      reason_estimated=True, account=k, account_ended=True,
+                      reason=f"{label} ended: the venue closed it, or it can no longer be reached on "
+                             f"this connection. Its result is not known here: check it on the venue.")
+        self.publish("trade", ev)
+        return ev
+
+    #: How close the venue's position must be to our record to be called ours after an account
+    #: changed: the same market and side, a size no bigger than ours (a partial close only makes
+    #: it smaller) within this rounding, and an entry within this fraction of ours.
+    ACCOUNT_SIZE_TOL = 0.01
+    ACCOUNT_ENTRY_TOL = 0.002
+
+    def _venue_match(self, pos: Dict, live: Optional[Dict]) -> str:
+        """Whether the venue's ``live`` position is ``pos``: "yes", "no" (nothing there, or a
+        different trade in that market, such as the user's own), or "ask" (it cannot be told:
+        our record's entry is only an estimate, or the venue gave no size or entry)."""
+        if not live or live.get("side") != pos.get("side"):
+            return "no"
+        if pos.get("provisional"):
+            return "ask"
+        q, e, pq, pe = live.get("qty"), live.get("entry"), pos.get("qty"), pos.get("entry")
+        if not all(_finite(x) and x > 0 for x in (q, e, pq, pe)):
+            return "ask"
+        size_ok = q <= float(pq) * (1 + self.ACCOUNT_SIZE_TOL) + 1e-12
+        entry_ok = abs(float(e) - float(pe)) <= float(pe) * self.ACCOUNT_ENTRY_TOL
+        return "yes" if size_ok and entry_ok else "no"
+
+    def _say_other_trade(self, pos: Dict, live: Dict) -> None:
+        self.publish("trade", _journal(
+            "account_other_trade_left", connection=pos["connection"], strategy=pos["strategy"],
+            symbol=pos["symbol"], side=live.get("side"), account=accounts.current(pos["connection"]),
+            message=f"A different {live.get('side')} {pos['symbol']} trade is on the account the connection trades "
+                    f"now (not the size and entry of ours). It was left alone: nothing here will close it."))
+
+    def _hold_for_you(self, key: str, pos: Dict) -> None:
+        """A position that cannot be told apart from what the venue shows: kept, never closed,
+        settled or cleared by this app on its own, until you say whether it is yours."""
+        with self.lock:
+            p = self.positions()
+            if not self._same_position(p.get(key), pos) or p[key].get("account_ask"):
+                return
+            p[key]["account_ask"] = True
+            p[key]["account_unsure"] = True
+            self._save_positions(p)
+        self.publish("trade", _journal(
+            "account_position_check", connection=pos["connection"], strategy=pos["strategy"], symbol=pos["symbol"],
+            side=pos["side"],
+            message=f"A {pos['side']} {pos['symbol']} shows on the venue, but whether it is the one this app opened "
+                    f"cannot be told (its fill was never read). It is kept and not touched, and Stop all trading does "
+                    f"not close it: say on the dashboard, when you start on the account, whether it is this app's, or "
+                    f"close it on the venue."))
+
+    def _sort_positions_after_change(self, connection: str, new_key: Optional[str]):
+        """After a confirmed change on ``connection``: each position of the old account, and
+        each whose account was never confirmed, is looked for on the venue with one fresh read.
+        The same trade there (``_venue_match``: market, side, size and entry): it is on the new
+        account, so it is kept, moved to it and marked unsure until a good read clears it.
+        Nothing there, or a different trade (the user's own): ours went with the old account
+        and is taken off the books, result unknown, and the other trade is left alone. Cannot
+        be told: held for the user. A read that fails decides nothing.
+        Returns (taken off, kept, every one decided)."""
+        settled = kept = 0
+        done = True
+        todo = [(k, p) for k, p in self.positions().items() if p.get("connection") == connection
+                and (p.get("account_unsure") or self._of_old_account(p))]
+        if not todo:
+            return 0, 0, True
+        try:
+            ad = self.adapter(connection)
+            ad.forget_cached_reads()
+        except Exception:  # noqa: BLE001
+            return 0, 0, False
+        for key, pos in todo:
+            if pos.get("account_ask"):
+                kept += 1
+                continue
+            try:
+                live = ad.position(pos["symbol"])
+            except Exception:  # noqa: BLE001 - an error is not "not there"
+                done = False
+                continue
+            old = self._of_old_account({**pos, "account_unsure": False})
+            match = self._venue_match(pos, live)
+            if match == "yes":
+                with self.lock:
+                    p = self.positions()
+                    if self._same_position(p.get(key), pos):
+                        p[key]["account"] = new_key
+                        p[key]["account_unsure"] = True
+                        self._save_positions(p)
+                        kept += 1
+                self.publish("trade", _journal(
+                    "account_position_kept", connection=connection, strategy=pos["strategy"], symbol=pos["symbol"],
+                    side=pos["side"], account=new_key,
+                    message=f"The {pos['side']} {pos['symbol']} still shows on the venue after the account changed, with "
+                            f"our size and entry, so it is kept and managed on the new account."))
+            elif match == "ask":
+                self._hold_for_you(key, pos)
+                kept += 1
+            elif not old and not live:
+                # booked on the account now in force but never confirmed, and the venue does not
+                # show it: keep it, covered, until the user decides (start_account) or it shows
+                kept += 1
+            else:
+                if live:
+                    self._say_other_trade(pos, live)
+                if self._settle_old_account(key, {**pos, "account_unsure": False} if pos.get("account_unsure") else pos):
+                    settled += 1
+        return settled, kept, done
+
+    def _offer_for(self, connection: str) -> List[Dict]:
+        from . import deployments
+        return [{"strategy": d["strategy"], "symbol": d["symbol"], "approval": d.get("approval")}
+                for d in deployments.load()
+                if d.get("mode") == "live" and d.get("venue") == connection and d.get("approval") in ("ask", "auto")]
+
+    def _switch_off_for_account(self, connection: str) -> int:
+        """Every strategy trading on ``connection`` is set to off, in one write. Off keeps a held
+        position's exit reaching the venue; nothing new opens. Under ``versions.edit_lock``, which
+        every writer of deployments.json holds, in any process. Never take ``self.lock`` inside it:
+        a close holds ``self.lock`` and then takes it (``check_switch_off``)."""
+        from . import deployments, versions
+        with versions.edit_lock():
+            items = deployments.load()
+            n = 0
+            for d in items:
+                if d.get("mode") == "live" and d.get("venue") == connection and d.get("approval") in ("ask", "auto"):
+                    d["approval"] = "off"
+                    n += 1
+            if n:
+                deployments._save(items)
+        return n
+
+    def _stop_for_change(self, ch: Dict, counts: Dict) -> None:
+        """The first step of an ended or changed account, done once: its waiting approvals are
+        cancelled, and its strategies are remembered for the user to choose from and switched off.
+        The rounds after it (the venue could not be read for a position) must not do it again: the
+        user may have started the new account and chosen its strategies meanwhile."""
+        from . import versions
+        if "switched_off" in counts:
+            return
+        counts["approvals"] = self._expire_approvals_on(
+            ch["connection"], "the account on this connection ended or changed before you answered")
+        with versions.edit_lock():   # offered and switched off in one step: nothing set to trade in between
+            now = accounts.change(ch["id"])
+            if now is None or now.get("settled") or "switched_off" in (now.get("counts") or {}):
+                counts.update((now or {}).get("counts") or {})   # another process did it
+                return
+            accounts.set_offer(ch["id"], self._offer_for(ch["connection"]))
+            counts["switched_off"] = self._switch_off_for_account(ch["connection"])
+            accounts.mark(ch["id"], counts=counts)
+
+    def _expire_approvals_on(self, connection: str, reason: str) -> int:
+        with self.lock:
+            all_ = state.read_json(APPROVALS, {})
+            n = 0
+            for a in all_.values():
+                if a.get("status") == "pending" and a.get("connection") == connection:
+                    a["status"], a["decided_at"], a["reason"] = "expired", int(time.time()), reason
+                    n += 1
+            if n:
+                state.write_json(APPROVALS, all_)
+        return n
+
+    def apply_account_changes(self) -> List[Dict]:
+        """Act on every account change not yet acted on, then journal it: exactly once each,
+        across a crash (each step can run again without doing it twice) and across processes
+        (the record is changed under its file lock). An ended or replaced account: its
+        strategies are switched off and remembered for the user to choose from, its waiting
+        approvals are cancelled, and (replaced) its positions are taken off the books."""
+        out = []
+        for ch in accounts.pending():
+            conn, kind = ch["connection"], ch["kind"]
+            counts = dict(ch.get("counts") or {})
+            if kind == "started":   # you started an account and the app stopped before it was finished
+                self._finish_start(ch)
+                continue
+            if not ch.get("settled"):
+                if kind in ("ended", "changed"):
+                    self._stop_for_change(ch, counts)
+                done = True
+                if kind == "changed":
+                    settled, kept, done = self._sort_positions_after_change(conn, ch.get("to"))
+                    counts["positions"] = counts.get("positions", 0) + settled
+                    counts["kept"] = counts.get("kept", 0) + kept
+                if not done:   # a venue read failed: nothing is guessed, the next round tries again
+                    accounts.mark(ch["id"], counts=counts)
+                    continue
+                accounts.mark(ch["id"], settled=True, counts=counts)
+            if not ch.get("journalled"):
+                rows, _ = _journal_rows()
+                if not any(r.get("change") == ch["id"] for r in rows[-2000:]):
+                    ev = self._account_event(ch, counts)
+                    if ev:
+                        self.publish("trade", ev)
+                        out.append(ev)
+                accounts.mark(ch["id"], journalled=True)
+        return out
+
+    def _account_event(self, ch: Dict, counts: Dict) -> Optional[Dict]:
+        data = accounts.load(strict=False)
+        A = data["accounts"]
+        conn, kind = ch["connection"], ch["kind"]
+        frm, to = A.get(ch.get("from") or "") or {}, A.get(ch.get("to") or "") or {}
+        n_off, n_pos, n_ap = counts.get("switched_off", 0), counts.get("positions", 0), counts.get("approvals", 0)
+        def strategies(n):
+            return f"{n} strateg{'y' if n == 1 else 'ies'} trading on it {'was' if n == 1 else 'were'} switched off"
+        extra = []
+        if n_off:
+            extra.append(strategies(n_off))
+        if n_ap:
+            extra.append(f"{n_ap} waiting approval{'s were' if n_ap != 1 else ' was'} cancelled")
+        if n_pos:
+            extra.append(f"{n_pos} position{'s' if n_pos != 1 else ''} of {frm.get('label')} {'were' if n_pos != 1 else 'was'} "
+                         f"taken off the books with the result unknown: check {'them' if n_pos != 1 else 'it'} on the venue")
+        more = ("; ".join(extra) + ". ") if extra else ""
+        more = more[:1].upper() + more[1:]
+        if kind == "seen":
+            earlier = next((a for a in A.values() if a.get("connection") == conn and a.get("legacy")), None)
+            msg = f"{to.get('label')} is the account on {conn}." + (
+                " Records from before are shown as Earlier account, because they cannot be split safely."
+                if earlier else "")
+            return _journal("account_seen", connection=conn, account=ch.get("to"), change=ch["id"], message=msg)
+        if kind == "ended":
+            why = f": {frm['reason']}" if frm.get("reason") else ""
+            return _journal("account_ended", connection=conn, account=ch.get("from"), change=ch["id"],
+                            counts=counts, result=frm.get("result"),
+                            message=f"{frm.get('label')} on {conn} ended{why}. {more}Nothing new opens on {conn}; "
+                                    f"closing and stops still work.")
+        if kind == "changed":
+            why = f" ({frm['reason']})" if frm.get("reason") else ""
+            return _journal("account_changed", connection=conn, account=ch.get("to"), from_account=ch.get("from"),
+                            change=ch["id"], counts=counts,
+                            message=f"{frm.get('label') or 'The account'} on {conn} ended{why} and {to.get('label')} "
+                                    f"started. {more}Nothing trades on {to.get('label')} until you choose its loss "
+                                    f"floor and its strategies in the dashboard.")
+        if kind == "balance":
+            return _journal("account_balance_rose", connection=conn, account=ch.get("to"), change=ch["id"],
+                            before=ch.get("before"), after=ch.get("after"),
+                            message=f"The balance of {to.get('label')} on {conn} rose by ${ch.get('rise', 0):,.2f} "
+                                    f"with nothing open and no trade booked: money moved in or the account was "
+                                    f"reset. That is not profit. Nothing new opens until you choose in the "
+                                    f"dashboard how the loss is counted.")
+        return None
+
+    def observe_account(self, connection: str, ad, equity=None) -> None:
+        """After a good account read (``live_accounts``): which account the venue shows now.
+        An error in that read is never taken as a new account."""
+        try:
+            ident = ad.account_identity()
+        except Exception:  # noqa: BLE001 - an error says nothing about which account it is
+            return
+        quiet = False
+        if isinstance(ident, dict):   # only where the venue can tell accounts apart
+            quiet = self._quiet_since(connection, (
+                (accounts.load(strict=False)["connections"].get(connection)) or {}).get("last_read_at"))
+        accounts.observe(connection, ident, equity if _finite(equity) else None, quiet=quiet,
+                         conn=self.connections().get(connection))
+        self.apply_account_changes()
+        for key, pos in list(self.positions().items()):
+            if pos.get("connection") == connection and pos.get("account_unsure"):
+                self._confirm_account(key, pos, ident if isinstance(ident, dict) else None)
+
+    def _quiet_since(self, connection: str, since) -> bool:
+        """Whether nothing of ours is open on ``connection`` and no trade was booked on it since
+        ``since``, so a rise in its balance cannot be a trade."""
+        if not since or any(p.get("connection") == connection for p in self.positions().values()):
+            return False
+        rows, torn = _journal_rows()
+        return not torn and not any(
+            r.get("connection") == connection and r["at"] >= since - 1 and r["event"] in
+            ("opened", "closed", "open_unknown", "open_confirmed", "open_unprotected", "failed")
+            for r in rows)
+
+    def _finish_start(self, ch: Dict) -> None:
+        """What follows a start that is on record (``accounts.start``): the balance the loss is
+        counted from, today's loss, and each position as it was decided then. Run again after a
+        crash it does nothing twice, and nothing new opens on the connection until it is done
+        (``accounts.entry_block``). A position closed or replaced meanwhile is left alone."""
+        from . import versions
+        conn = ch["connection"]
+        with versions.edit_lock():
+            if (accounts.change(ch["id"]) or {"settled": True}).get("settled"):
+                return   # finished by another thread or process, and the user's choices may be on by now
+            if ch.get("hold") == "changed":
+                # the window showed every strategy as Off until chosen: one set to trade on this
+                # connection since the change (an agent, another page) does not start with it
+                self._switch_off_for_account(conn)
+        with self.lock:
+            all_ = self.connections()
+            if conn in all_:
+                all_[conn]["baseline_equity"] = float(ch["equity"])
+                all_[conn]["baseline_at"] = int(ch["at"])
+                state.write_json(CONNECTIONS, all_)
+        self._reset_day(conn, ch["equity"])
+        for was in ch.get("positions") or []:
+            key = was["key"]
+            with self.lock:
+                p = self.positions()
+                pos = p.get(key)
+                if not self._same_position(pos, was):
+                    continue
+                if was["ours"]:
+                    pos["account"] = ch["to"]
+                    pos.pop("account_unsure", None)
+                    pos.pop("account_ask", None)
+                    self._save_positions(p)
+                    continue
+            if self._settle_old_account(key, {**pos, "account_unsure": False, "account_ask": False}) and was.get("live"):
+                self._say_other_trade(pos, was["live"])
+        accounts.mark(ch["id"], settled=True)
+
+    def start_account(self, connection: str, floor_usd, choices: Optional[List[Dict]] = None,
+                      source: str = "dashboard", positions: Optional[Dict[str, str]] = None,
+                      account: Optional[str] = None) -> Dict:
+        """The user's choice, in the dashboard only: trade on the new account on ``connection``.
+        ``account`` is the key of the account the user was shown; refused when it is not given or
+        no longer the one there. The venue is read again first and must still show that account. Its balance becomes
+        the start the loss is counted from, ``floor_usd`` its own loss floor (required for a new
+        account), today's loss starts from it, and only the strategies the user ticked are set
+        to the mode they chose. The kill switch is left as it is.
+
+        Order matters: every reason to refuse is looked at first, then the start is put on record
+        (which can still refuse), and only then is a position changed (``_finish_start``)."""
+        from . import deployments, newsgate
+        conns = self.connections()
+        if connection not in conns:
+            raise TradeError(f"no connection called {connection!r}")
+        floor = None if floor_usd in (None, "") else float(floor_usd)
+        accounts.check_start(connection, floor, account)
+        ad = self.adapter(connection)
+        ad.forget_cached_reads()
+        equity = ad.balance("")
+        ident = ad.account_identity()
+        data = accounts.load(strict=True)
+        cur = data["accounts"].get(accounts.current(connection, data) or "") or {}
+        said = isinstance(ident, dict) and ident.get("id")
+        if not said and accounts.aware(conns[connection]):
+            raise TradeError("the venue did not say which account this is, so nothing was changed. Try again "
+                             "in a minute")
+        if said and cur.get("ref") and accounts.ref_of(data, ident["id"]) != cur["ref"]:
+            raise TradeError(f"the venue now shows another account on {connection} than {cur.get('label')}; "
+                             f"nothing was changed. Wait for the next read and try again")
+        # a position whose account was never confirmed: one fresh read decides, with you. The same
+        # trade on the venue (market, side, size, entry): this account's. Nothing there, or a
+        # different trade (yours): ours went with the old one, and yours is left alone. One that
+        # cannot be told apart waits for your answer (``positions``: key -> "mine" | "not_mine").
+        # A read that fails, or a question not answered, starts nothing.
+        answers = positions or {}
+        plan = []
+        for key, pos in self.positions().items():
+            if pos.get("connection") != connection or not pos.get("account_unsure"):
+                continue
+            try:
+                live = ad.position(pos["symbol"])
+            except Exception as e:  # noqa: BLE001
+                raise TradeError(f"the venue could not be read for {pos['symbol']} ({e}); nothing was changed. "
+                                 f"Try again in a minute") from e
+            match = self._venue_match(pos, live)
+            if pos.get("account_ask") or match == "ask":
+                said = answers.get(key)
+                if said not in ("mine", "not_mine"):
+                    self._hold_for_you(key, pos)
+                    raise TradeError(f"say whether the {pos['side']} {pos['symbol']} on the venue is the one this app "
+                                     f"opened, then start again; nothing was changed")
+                match = "yes" if said == "mine" else "no"
+            plan.append({"key": key, "order_id": pos.get("order_id"), "opened_at": pos.get("opened_at"),
+                         "ours": match == "yes", "live": {"side": live.get("side")} if live else None})
+        res = accounts.start(connection, floor, equity, account, positions=plan)
+        self._finish_start(res.pop("change"))
+        offer = {(o["strategy"], str(o["symbol"]).upper()) for o in ((res.get("hold_was") or {}).get("offer") or [])}
+        started, refused = [], []
+        for c in choices or []:
+            mode = c.get("approval")
+            pair = (c.get("strategy"), str(c.get("symbol") or "").upper())
+            if mode not in ("ask", "auto") or pair not in offer:
+                continue
+            try:
+                deployments.go_live(pair[0], pair[1], connection, approval=mode, tags={"source": source})
+                started.append({"strategy": pair[0], "symbol": pair[1], "approval": mode})
+            except (ValueError, newsgate.Hold) as e:
+                refused.append({"strategy": pair[0], "symbol": pair[1], "error": str(e)})
+        kind = (res.get("hold_was") or {}).get("kind")
+        said = (f"You started {res['label']} on {connection}: the loss is counted from ${equity:,.2f}"
+                + (f", its own loss floor is ${res['floor_usd']:,.2f}" if res.get("floor_usd") else "")
+                + (f", and {len(started)} strateg{'y' if len(started) == 1 else 'ies'} trade on it." if started
+                   else ". No strategy trades on it yet."))
+        if kind == "balance":
+            said = (f"You chose to count the loss of {res['label']} on {connection} from its new balance, "
+                    f"${equity:,.2f}.")
+        if self.kill_on():
+            said += " The kill switch is on, so nothing trades until you turn it off."
+        self.publish("trade", _journal("account_started", connection=connection, account=res["account"],
+                                       equity=float(equity), floor=res.get("floor_usd"), started=started,
+                                       refused=refused, source=source, kind=kind, message=said))
+        return {**res, "started": started, "refused": refused, "says": said}
+
+    def reopen_account(self, connection: str, account: Optional[str] = None, source: str = "dashboard") -> Dict:
+        """The user says the account marked ended (``account``, the key of the one they were shown)
+        has not ended, in the dashboard only. The venue is read again and must name the same account
+        and say it is active, in replies read during this call (``account_identity_now``, ``as_of``).
+        No state, a word nobody knows, a kept reply: the end stands. It takes back the mark
+        and nothing else: the loss is counted from the same start, floors, limits and the kill
+        switch stay as they are, and every strategy on the connection stays off until the user
+        turns it on."""
+        from . import versions
+        if connection not in self.connections():
+            raise TradeError(f"no connection called {connection!r}")
+        cur = accounts.check_reopen(connection, account)
+        self.apply_account_changes()   # what the end switches off and says comes before what undoes it
+        asked = time.time()
+        try:
+            ad = self.adapter(connection)
+            ident, equity = ad.account_identity_now(), ad.balance("")
+        except Exception as e:  # noqa: BLE001
+            raise TradeError(f"the venue did not say (it could not be read: {e}), so nothing was changed. Try "
+                             f"again in a minute") from e
+        if not (isinstance(ident, dict) and ident.get("id")):
+            raise TradeError("the venue did not say which account this is, so nothing was changed. Try again "
+                             "in a minute")
+        if cur.get("ref") and accounts.ref_of(accounts.load(strict=True), ident["id"]) != cur["ref"]:
+            raise TradeError(f"the venue shows another account on {connection} than {cur['label']}, so nothing "
+                             f"was changed")
+        if ident.get("state") == "ended":
+            raise TradeError(f"the venue still shows {cur['label']} as ended, so nothing was changed. If that "
+                             f"is wrong, try again in a few minutes")
+        if not (ident.get("state") == "active" and _finite(ident.get("as_of")) and ident["as_of"] >= asked):
+            raise TradeError(f"the venue did not say that {cur['label']} is active, so nothing was changed. Try "
+                             f"again in a minute")
+        quiet = self._quiet_since(connection, cur.get("ended_at"))
+        with versions.edit_lock():   # nothing is set to trade between the switch-off and the undo
+            hold = accounts.load()["connections"].get(connection, {}).get("hold") or {}
+            accounts.check_reopen(connection, account)
+            off = max(len(hold.get("offer") or []), self._switch_off_for_account(connection))   # set again meanwhile
+            res = accounts.reopen(connection, account, equity, quiet=quiet)
+        said = (f"You said {res['label']} on {connection} has not ended, and the venue says it is active. "
+                f"Its loss is counted from the same start as before.")
+        if off:
+            said += f" {off} strateg{'y stays' if off == 1 else 'ies stay'} off until you turn {'it' if off == 1 else 'them'} on."
+        if self.kill_on():
+            said += " The kill switch is on, so nothing trades until you turn it off."
+        self.publish("trade", _journal("account_reopened", connection=connection, account=res["account"],
+                                       equity=float(equity), source=source, message=said))
+        self.apply_account_changes()   # money that came in meanwhile is said and asked about
+        return {**res, "says": said}
+
+    def keep_counting_account(self, connection: str, account: Optional[str] = None, source: str = "dashboard") -> Dict:
+        """The user said the balance rise on ``account`` (the one they were shown) was not money moved
+        in: the loss keeps its old start."""
+        res = accounts.keep_counting(connection, account)
+        self.publish("trade", _journal("account_kept", connection=connection, source=source,
+                                       message=f"You kept counting the loss on {connection} from its old start."))
+        return res
+
+    def accounts_view(self, rows: Optional[List[Dict]] = None) -> Dict:
+        if not getattr(self, "_gone_kept", False):   # once per process: removed connections' history
+            self._gone_kept = True
+            try:
+                accounts.keep_gone()
+            except Exception:  # noqa: BLE001 - a view must never fail over the migration
+                pass
+        if rows is None:
+            rows, _ = _journal_rows()
+        return accounts.public(rows)
+
     def kill(self, on: bool, source: str = "user", model: str = "") -> Dict:
         """Stop (or resume) all trading. Stopping skips every waiting approval and closes every
         position this app opened. Each one is tried on its own: a connection that cannot be
@@ -2214,9 +2941,11 @@ class Trader:
             mine = risk.exposure([p for p in held if p.get("connection") == name])
             ctx = {**st, "account_open_risk_usd": mine["open_risk_usd"],
                    "account_open_risk_unmeasured": mine["open_risk_unmeasured"]}
-            out[name] = {**st, "max_total_loss_usd": lim.get("max_total_loss_usd"),
+            own = risk.with_account_floor(lim, accounts.floor_for(name))   # tighter only
+            out[name] = {**st, "max_total_loss_usd": own.get("max_total_loss_usd"),
+                         "account": accounts.key_for(name), "account_block": accounts.entry_block(name),
                          "floor_reached": self.floor_latches().get(name),
-                         **risk.loss_room(ctx, lim, over)}
+                         **risk.loss_room(ctx, own, over)}
         return out
 
     def _pauses_snapshot(self) -> Dict:
@@ -2233,10 +2962,11 @@ class Trader:
                 "pauses": self._pauses_snapshot(),
                 "connections": [{"name": n, **{k: v for k, v in c.items()},
                                  "remeasure": self.needs_remeasure(c)} for n, c in self.connections().items()],
-                "positions": list(self.positions().values()), "approvals": self.approvals(),
+                "positions": accounts.attribute(list(self.positions().values())), "approvals": self.approvals(),
                 "checks": self.checks(), "today": self.today(),
                 "floor_latched": self.floor_latches(),
-                "journal": journal(200),
+                "journal": accounts.attribute(journal(200)),
+                "accounts": self.accounts_view(),
                 "limits": dict(self.cfg["limits"]), "limits_are_default": state.limits_are_default(),
                 # what the open-risk and same-side limits measure, so a status read shows the room left
                 "exposure": risk.exposure(self.positions().values()),

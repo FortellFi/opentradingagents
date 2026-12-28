@@ -190,6 +190,34 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   type. The tunnel stops with the dashboard, also when the dashboard is killed. Remote pages update every few
   seconds and say which mode they are in. New skill `opentradingagents-remote`, and GrokBot in
   INSTALL.md.
+- Accounts on a connection. When the account behind a connection ends (time ran out, its loss
+  limit, it passed) or a new one starts on the same keys, OTA now notices it, carefully: a new
+  account id must show on two good reads, an error or a read with no id never counts. Nothing
+  new opens on that connection until you choose: its strategies are switched off and offered
+  back, waiting approvals are cancelled, and a position of the old account is looked for on the
+  venue before it is taken off the books (its result then reads "not known", never an estimate).
+  One card on Overview, Positions and Activity says what ended and why, with its result, and
+  "Start on the new account" asks for the new account's own loss floor (required, it can only
+  tighten the shared one) and which strategies trade on it, nothing preselected. The loss is
+  then counted from the new account's balance. An order prepared for one account is refused if
+  the venue shows another at send time. An Account menu next to the venue menu shows the
+  account now (the default), an ended one (read only) or all of them (P&L added up; floors,
+  room and equity never joined). New `opentradingagents accounts`, and `--account` on `trading`
+  and `review`. A balance that rises with nothing open is held as a top-up or reset, not
+  profit, until you choose how the loss is counted. Adapters may say which account they trade
+  through the optional `account_identity()`; Fortell does it from reads it already makes.
+  Existing homes need no step: records are added in `accounts.json` (0600); `trades.jsonl` is
+  never rewritten. Old rows go to the current account only where it can be shown (the venue's
+  start time, or the connection was set up on this account), else to "Earlier account".
+  A start that is refused changes nothing: every check runs first, the start is put on record,
+  and only then is a position moved or taken off the books; one cut off by a crash is finished
+  at the next start of the app, and nothing new opens until then. An account marked ended by
+  mistake can be taken back on the page ("It has not ended"): the venue is read again and must
+  say itself that the account is active, the loss count, floors and limits stay as they were and
+  its strategies stay off. Each of these choices is for the account the page showed: if another
+  one is there by then, nothing is changed and the page asks you to look again. A
+  position the app cannot tell from your own trade is held for your answer, and Stop all trading
+  does not close it: the notice, the position, the confirm window and the stop summary say so.
 - Start from your goal. Onboarding now begins with the goal in your own words plus a kind
   (learn, test or trade), defined once so the chat and the dashboard share it. The kind shapes
   the rest: learn and test are not asked about a venue, risk per trade or the loss floor until

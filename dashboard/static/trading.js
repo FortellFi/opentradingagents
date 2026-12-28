@@ -222,7 +222,7 @@ export async function setKill(on){
   // Within 100 ms of the click, before the request even leaves: a spinner banner that says what is
   // happening. The switch is written first on the server (new entries blocked), then positions close
   // one by one; we show that progress live from the trade events the engine already publishes.
-  T.stop = {on, phase: "working", total: on ? positions().length : 0, seen: [], result: null, dismissed: false};
+  T.stop = {on, phase: "working", total: on ? positions().length - stopHeld().length : 0, seen: [], result: null, dismissed: false};
   paintBar(); render();
   try {
     const j = await post("/api/kill", {on});
@@ -264,22 +264,33 @@ export function stopOpLine(stop){
     : `${sym} still open`;
   return ` ${ok} of ${tot} closed. Latest: ${tail}.`;
 }
+/* A position held for your answer (account_ask): the app cannot tell whether that trade is its own,
+   so Stop all trading never closes it. Said on its own, never as "still trying to close it". */
+export const stopHeld = () => positions().filter(p => p.account_ask);
+export function stopHeldHTML(list){
+  if (!list.length) return "";
+  const one = list.length === 1, cs = (trading().accounts || {}).connections || {};
+  const ask = list.every(p => ((cs[p.connection] || {}).hold || {}).kind === "changed");   // the start window asks
+  return ` <b>Not covered:</b> ${list.map(p => `${esc(p.symbol || "?")} on ${esc(p.connection || "?")}`).join(", ")}. The app cannot tell whether ${one ? "this trade is" : "these trades are"} its own, so it does not close ${one ? "it" : "them"}. Close ${one ? "it" : "them"} on the exchange${ask ? ", or answer when you start the new account" : ""}.`;
+}
 export function stopSummaryHTML(stop){
   // The confirmed outcome, from the server's own reply. Danger style when anything is still open.
   const res = (stop && stop.result) || {closed: [], failed: []};
-  const closed = res.closed || [], failed = res.failed || [], n = closed.length;
+  const closed = res.closed || [], failed = (res.failed || []).filter(e => !e.held), n = closed.length;
+  const held = stopHeldHTML((res.failed || []).filter(e => e.held));
   const priced = closed.some(e => isNum(e.pnl)), pnl = closed.reduce((s, e) => s + (isNum(e.pnl) ? e.pnl : 0), 0);
   const money = priced ? `, <span class="${cls(pnl)}">${fmtUsdS(pnl)}</span>` : "";
   const nClosed = `${n} position${n === 1 ? "" : "s"} closed`;
+  if (held && !failed.length) return {kind: "bad", html: `<b>Trading stopped.</b>${n ? ` ${nClosed}${money}.` : ""}${held}`};
   if (failed.length){
     const names = failed.map(e => `${esc(e.symbol || "?")} on ${esc(e.connection || "?")}`).join(", ");
-    return {kind: "bad", html: `<b>Trading stopped, but ${failed.length} position${failed.length === 1 ? " is" : "s are"} still open:</b> ${names}.${n ? ` ${nClosed}${money}.` : ""} The app keeps trying to close ${failed.length === 1 ? "it" : "them"}; check on the exchange itself.`};
+    return {kind: "bad", html: `<b>Trading stopped, but ${failed.length} position${failed.length === 1 ? " is" : "s are"} still open:</b> ${names}.${n ? ` ${nClosed}${money}.` : ""} The app keeps trying to close ${failed.length === 1 ? "it" : "them"}; check on the exchange itself.${held}`};
   }
   return {kind: "ok", html: n ? `<b>Trading stopped.</b> ${nClosed}${money}.` : `<b>Trading stopped.</b> There were no open positions to close.`};
 }
 const STOP_X = `<button class="tx" data-tr="stop-x" aria-label="Dismiss"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>`;
 export function stopBannerHTML(){
-  const s = T.stop, tr = trading(), kill = !!tr.kill_switch, open = positions().length;
+  const s = T.stop, tr = trading(), kill = !!tr.kill_switch, held = stopHeldHTML(stopHeld()), open = positions().length - stopHeld().length;
   // on the remote link, Resume needs full control; below it the banner says where to resume
   const resume = remoteCan("full") ? `<button class="btn" data-tr="resume" ${T.killBusy ? "disabled" : ""}>${T.killBusy ? "Resuming…" : "Resume trading"}</button>`
     : `<span class="dnote">Resume on the computer that runs the dashboard.</span>`;
@@ -298,8 +309,8 @@ export function stopBannerHTML(){
       ${kill ? resume : ""}${STOP_X}</div>`;
   }
   if (kill){
-    if (open) return `<div class="banner kill" role="alert"><div class="grow"><b>Stopping. ${open} position${open === 1 ? " is" : "s are"} still open.</b> The kill switch is on and the app keeps trying to close ${open === 1 ? "it" : "them"}. No new orders are placed.</div></div>`;
-    return `<div class="banner kill" role="alert"><div class="grow"><b>All trading is stopped.</b> The kill switch is on: no orders are placed and new approval requests are skipped. Your strategies keep showing signals.</div>
+    if (open) return `<div class="banner kill" role="alert"><div class="grow"><b>Stopping. ${open} position${open === 1 ? " is" : "s are"} still open.</b> The kill switch is on and the app keeps trying to close ${open === 1 ? "it" : "them"}. No new orders are placed.${held}</div></div>`;
+    return `<div class="banner kill" role="alert"><div class="grow"><b>All trading is stopped.</b> The kill switch is on: no orders are placed and new approval requests are skipped. Your strategies keep showing signals.${held}</div>
       ${resume}</div>`;
   }
   return "";
@@ -308,13 +319,13 @@ export function stopRowTag(p){
   // While a Stop-all runs, mark each open-position row: a spinner "Closing…" until its close arrives
   // on the event stream, then the confirmed result. The row leaves on the next state refresh.
   const s = T.stop;
-  if (!s || !s.on || (s.phase !== "working" && s.phase !== "checking")) return "";
+  if (!s || !s.on || p.account_ask || (s.phase !== "working" && s.phase !== "checking")) return "";
   const key = `${p.connection}|${p.symbol}`, seen = s.seen.find(x => `${x.connection}|${x.symbol}` === key);
   if (seen) return seen.ok ? `<span class="pos-tag">closed</span>` : `<span class="pos-tag bad">still open</span>`;
   return `<span class="pos-tag closing"><span class="bt-spin" aria-hidden="true"></span>Closing…</span>`;
 }
 export function confirmKill(){
-  const n = positions().length, a = pendingApprovals().length;
+  const held = stopHeld(), n = positions().length - held.length, a = pendingApprovals().length;
   const close = n
     ? `<li>Close <b>${n} open position${n === 1 ? "" : "s"}</b> that Open Trading Agents opened.</li>`
     : `<li>No positions are open, so none are closed.</li>`;
@@ -323,6 +334,7 @@ export function confirmKill(){
     : `<li>Skip any pending approval requests.</li>`;
   askConfirm({title: "Stop all trading?", danger: true, ok: "Stop all trading",
     body: `<p>Open Trading Agents will:</p><ul class="cf-list">${close}${skip}<li>Place no new orders until you press <b>Resume</b>.</li></ul>
+      ${held.length ? `<p class="dnote">${stopHeldHTML(held).trim()}</p>` : ""}
       <p class="dnote">Positions you opened yourself on the exchange are not touched.</p>`,
     onOk: () => setKill(true)});
 }
@@ -442,7 +454,7 @@ export function journalHTML(e, timeOnly){
     case "opened": t = `Opened ${side}${sym}${isNum(e.qty) ? ` · ${fmtQty(e.qty)}` : ""}${isNum(e.entry) ? ` at ${fmtP(e.entry)}` : ""}${on}`; break;
     case "closed": t = `Closed ${side}${sym}${isNum(e.exit) ? ` at ${fmtP(e.exit)}` : ""}${isNum(e.pnl) ? ` · <span class="${cls(e.pnl)}">${fmtUsdS(e.pnl)}</span>` : ""}${on}`; break;
     case "rejected": t = `<span class="down">Order rejected</span> for ${side}${sym}${on}`; break;
-    case "failed": t = `<span class="down">${e.action === "close" ? "Close failed" : "Order failed"}</span> for ${side}${sym}${on}${isNum(e.attempt) ? ` · try ${e.attempt}, trying again` : ""}`; break;
+    case "failed": t = e.held ? `<span class="down">Not closed</span>: ${side}${sym}${on} is held for your answer, Stop all trading skips it` : `<span class="down">${e.action === "close" ? "Close failed" : "Order failed"}</span> for ${side}${sym}${on}${isNum(e.attempt) ? ` · try ${e.attempt}, trying again` : ""}`; break;
     case "close_failed": t = `<span class="down">Could not close</span> ${side}${sym}${on}: it is still open`; break;
     case "exit_caught_up": t = `Missed exit caught up: closing ${side}${sym}${on}`; break;
     case "floor_reached": t = `<span class="down">Loss floor reached</span>${on}: closing what your agent opened, nothing new until you act`; break;
@@ -1773,7 +1785,7 @@ export function onTrade(ev){
   if (s && s.phase === "working" && s.on && ev.symbol
       && (ev.event === "closed" || ev.event === "close_failed" || (ev.event === "failed" && ev.action === "close"))){
     const key = `${ev.connection}|${ev.symbol}`;
-    if (!s.seen.some(x => `${x.connection}|${x.symbol}` === key)){
+    if (!ev.held && !s.seen.some(x => `${x.connection}|${x.symbol}` === key)){   // a held one is not being closed
       s.seen.push({symbol: ev.symbol, connection: ev.connection, pnl: ev.pnl, ok: ev.event === "closed"});
       if (s.total < s.seen.length) s.total = s.seen.length;
     }
@@ -1782,6 +1794,7 @@ export function onTrade(ev){
   const sym = esc(ev.symbol || ""), side = ev.side ? (sideOf(ev.side) === "short" ? "SHORT " : "LONG ") : "", why = whySpan([...(Array.isArray(ev.reasons) ? ev.reasons : []), ev.reason, ev.error]);
   if (ev.event === "opened") notice(`<b>Order placed.</b> Opened ${side}${sym}${isNum(ev.qty) ? ` · ${fmtQty(ev.qty)}` : ""}${isNum(ev.entry) ? ` at ${fmtP(ev.entry)}` : ""}${ev.connection ? ` on ${esc(ev.connection)}` : ""}.`);
   else if (ev.event === "closed") notice(`<b>Position closed.</b> ${side}${sym}${isNum(ev.exit) ? ` at ${fmtP(ev.exit)}` : ""}${isNum(ev.pnl) ? ` · <span class="${cls(ev.pnl)}">${fmtUsdS(ev.pnl)}</span>` : ""}.`);
+  else if (ev.event === "failed" && ev.held) notice(`<b>Not closed:</b> ${side}${sym}. ${esc(ev.error || "")}`, "bad");
   else if (ev.event === "failed") notice(`<b>Order failed</b> for ${side}${sym}. ${why}`, "bad");
   else if (ev.event === "open_unprotected") notice(`<b>${side}${sym} is open without a stop.</b> ${esc(ev.message || why)}`, "bad");
   else if (ev.event === "close_failed") notice(`<b>Could not close ${side}${sym}.</b> ${esc(ev.message || why)}`, "bad");

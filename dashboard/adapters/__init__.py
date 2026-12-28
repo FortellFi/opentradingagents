@@ -341,6 +341,35 @@ class BaseAdapter:
         one = self.account_summary(symbol)
         return [one] if one else []
 
+    def account_identity(self) -> Optional[Dict]:
+        """OPTIONAL. Which account this connection trades right now, from a read the adapter
+        already makes (never a new call just for this)::
+
+            {"id": str | None,          # the venue's own account id; None = not said this time
+             "state": "active" | "ended" | None,
+             "reason": str | None,      # why it ended, in the venue's plain words
+             "result": str | None,      # a short result label the venue gives, if any
+             "started_at": seconds | None, "ends_at": seconds | None,
+             "size_usd": float | None, "currency": str | None,
+             "as_of": seconds}          # time.time() when the reply the state came from was read,
+                                        # not rounded; the same reply never counts as two reads
+
+        ``state`` counts only with an ``as_of``: without one it could be a kept reply, so it neither
+        ends an account nor takes an end back. An adapter that says "ended" must also say "active"
+        while the account runs (here or in ``account_identity_now``), or an end marked by mistake
+        cannot be undone.
+        Raise on a failed read: an error is never read as a new account. An adapter without
+        this method has one lasting account per connection (the default, None)."""
+        return None
+
+    def account_identity_now(self) -> Optional[Dict]:
+        """``account_identity`` from replies read during this call, for the user taking back an end
+        that was wrong. Raise when any read it needs fails. The default forgets the kept reads and
+        asks again; an adapter that keeps a reply ``forget_cached_reads`` does not drop overrides
+        it. (One that does not is refused by its old ``as_of``.)"""
+        self.forget_cached_reads()
+        return self.account_identity()
+
     def exit_fills(self, symbol: str, side: str, since_ms: int) -> Optional[Dict]:
         """Actual fills that closed a ``side`` position since ``since_ms``:
         {"price": average, "qty": total, "fee": total fees in quote} or None if unknown.
@@ -564,4 +593,7 @@ def adapter_class(connection: Dict) -> type:
     if kind == "fake":  # used by the tests only
         from .fake import FakeAdapter
         return FakeAdapter
+    if kind == "fake_accounts":  # used by the tests only: a fake whose account can change
+        from .fake import FakeAccountsAdapter
+        return FakeAccountsAdapter
     raise AdapterError(f"unknown adapter kind {kind!r}")
