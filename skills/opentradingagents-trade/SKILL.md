@@ -483,16 +483,17 @@ news. It is not the kill switch and not a per-strategy Off:
 ```
 $CLI stop-entries              # stop opening new positions; everything open keeps running
 $CLI stop-entries --for 8h     # and allow new trades again by themselves after 8h (30m, 1d also work)
-$CLI resume-entries --confirm  # allow new positions again
 ```
 
 `stop-entries` needs no confirm flag: it only lowers risk. A `--for` duration must be between 1
 minute and 30 days, and `stop-entries` never makes an existing stop end sooner: a shorter end is
-refused and the later one is kept, so the only way to allow new trades early is `resume-entries`.
-`resume-entries` refuses without
-`--confirm`, because allowing new trades lets new positions open again. **Your agent runs
-`resume-entries` only after the user says yes in the chat**, the same rule as turning a strategy to
-Auto. While it is on, a waiting approval stays visible but cannot be approved; it still expires on
+refused and the later one is kept.
+
+**Allowing new trades again is the user's step, in the dashboard only.** No command does it, and a
+yes in the chat does not change that. When the user asks for it, tell them to press **New trades
+stopped** in the top bar (or **Allow new trades** in the amber strip on the Desk) and confirm.
+
+While it is on, a waiting approval stays visible but cannot be approved; it still expires on
 its own. `$CLI trading` shows the state under `stop_entries`. The dashboard has the same control
 ("Stop new trades", beside "Stop all trading"), with an amber strip while it is on. The kill switch
 wins when both are on, and turning the kill switch off does not allow new trades again.

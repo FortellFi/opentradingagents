@@ -502,7 +502,7 @@ class Trader:
         if not isinstance(d, dict):
             return {"on": True, "until": None, "corrupt": True,
                     "message": "the stop-new-trades setting could not be read, so new trades are stopped to be "
-                               "safe. Allow new trades to clear it."}
+                               "safe. Press Allow new trades in the dashboard to clear it."}
         return d
 
     @staticmethod
@@ -562,8 +562,11 @@ class Trader:
         ``duration_s`` sets an end after which entries resume on their own (only when turning on;
         None means until switched off). Turning on NEVER makes an existing stop end sooner: a shorter
         or earlier end is refused and the later end is kept (so a tiny duration can never be used to
-        allow new trades without the explicit resume). Who flipped it is journalled.
+        allow new trades without the explicit resume). Turning off needs ``source`` "dashboard":
+        lifting the stop is the user's step, never the CLI's. Who flipped it is journalled.
         Returns {"stop_entries", "until", "kept"}."""
+        if not on and source != switchoff.USER_SOURCE:
+            raise TradeError("allowing new trades is the user's step: press Allow new trades in the dashboard")
         now = int(time.time())
         if on and duration_s is not None:
             d = float(duration_s)
@@ -1100,7 +1103,7 @@ class Trader:
                 st = self.stop_entries_state()
                 when = (" until " + _fmt_utc(st["until"])) if st.get("until") else ""
                 raise TradeError(f"new trades are stopped{when}, so this order cannot be approved. "
-                                 f"Allow new trades first.")
+                                 f"Press Allow new trades in the dashboard first.")
             if approve and a.get("managed") and not self._connection_still_trades(
                     sig["strategy"], sig["symbol"], a["connection"]):
                 # The connection was switched off or removed from this entry while the request

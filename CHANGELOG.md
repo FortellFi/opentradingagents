@@ -160,9 +160,10 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 - `wait --for KIND [KIND ...]`: your agent waits quietly (local files only, no venue call) until a
   signal, trade, approval, problem or stop happens and gets one answer with a `cursor`; `--since CURSOR`
   continues with no event missed or repeated. Read-only: it never approves, closes or changes anything.
-- Stop new trades: an account-wide switch (`stop-entries [--for 8h]` / `resume-entries --confirm`,
-  and a calmer button beside "Stop all trading" in the dashboard) that opens no new position while
-  every open position keeps its stop, target, trailing stop, time limit and exit signals.
+- Stop new trades: an account-wide switch (`stop-entries [--for 8h]`, and a calmer button beside
+  "Stop all trading" in the dashboard) that opens no new position while every open position keeps
+  its stop, target, trailing stop, time limit and exit signals. Your agent can stop new trades from
+  the CLI; only you can allow them again, with "Allow new trades" in the dashboard.
 - The approval box says "Price has not moved since the signal" instead of "+0.00% against you".
 - Strategy code check: `validate` now reads and tries each `signal.py` for common mistakes: reaching the network, files or
   keys, a different answer for the same candles, an entry with no stop or a stop on the wrong side, a crash on flat prices.

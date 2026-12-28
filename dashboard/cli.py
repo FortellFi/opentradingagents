@@ -1372,7 +1372,8 @@ def _positions_keep(n: int) -> str:
 
 def cmd_stop_entries(args) -> None:
     """Stop opening NEW positions account-wide. No confirm flag: it only lowers risk. Everything
-    already open keeps its stop, target, trailing stop, time limit and exit signals."""
+    already open keeps its stop, target, trailing stop, time limit and exit signals. There is no
+    command for the way back: allowing new trades is the user's step in the dashboard."""
     dur = None
     if args.for_:
         try:
@@ -1388,27 +1389,15 @@ def cmd_stop_entries(args) -> None:
         sys.exit(2)
     n = len(t.positions())
     ends = (" Entries resume by themselves at " + trader._fmt_utc(res["until"]) + "."
-            if res.get("until") else " Entries stay stopped until you allow them again.")
+            if res.get("until") else " Entries stay stopped until you press Allow new trades in the dashboard.")
     if res.get("kept"):
         says = (f"Already stopped until {trader._fmt_utc(res['until'])}; kept that later end "
-                f"(a shorter one would let new trades open sooner). To allow new trades now, run "
-                f"resume-entries --confirm." if res.get("until") else
-                "Already stopped until you allow new trades; kept. To allow new trades now, run "
-                "resume-entries --confirm.")
+                f"(a shorter one would let new trades open sooner). To allow new trades sooner, press "
+                f"Allow new trades in the dashboard." if res.get("until") else
+                "Already stopped until you press Allow new trades in the dashboard; kept.")
     else:
         says = f"New trades are stopped; {_positions_keep(n)}.{ends}"
     _print({**res, "open_positions": n, "says": says})
-
-
-def cmd_resume_entries(args) -> None:
-    """Allow new positions again. Needs --confirm, because resuming lets new trades open."""
-    if not args.confirm:
-        _print({"error": "resume-entries needs --confirm: allowing new trades means new positions can open "
-                         "again. Your agent allows new trades only after the user says yes in the chat."})
-        sys.exit(2)
-    t = trader.Trader(state.load_config())
-    res = t.set_stop_entries(False, **state.agent_tags())
-    _print({**res, "says": "New trades can open again for strategies set to Ask me or Auto."})
 
 
 def cmd_scan(args) -> None:
@@ -1827,11 +1816,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--set", metavar="LEVELS",
                     help="for levels: the ones to keep on, e.g. urgent,decisions (or none)")
     sp = add("stop-entries", cmd_stop_entries,
-             "stop opening NEW positions; everything open keeps its stop, target and exits")
+             "stop opening NEW positions; everything open keeps its stop, target and exits "
+             "(allowing them again is the user's step in the dashboard)")
     sp.add_argument("--for", dest="for_", metavar="DURATION",
                     help="allow new trades again by themselves after this long, e.g. 8h, 30m, 1d")
-    sp = add("resume-entries", cmd_resume_entries, "allow new positions to open again (needs --confirm)")
-    sp.add_argument("--confirm", action="store_true", help="required: allowing new trades lets new positions open")
 
     sp = add("activate", cmd_activate, "the old name for promote --to paper")
     sp.add_argument("name")

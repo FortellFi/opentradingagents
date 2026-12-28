@@ -5,11 +5,15 @@ missed fill) and a flip, while never touching exits, stops, the kill switch or t
 lives in its own file so the CLI and the dashboard (separate processes) read the same state, a
 corrupt file fails safe to ON, and an end time lets entries resume by themselves.
 """
+import ast
+import contextlib
+import io
 import time
+from pathlib import Path
 
 import pytest
 
-from dashboard import adapters, state, trader
+from dashboard import adapters, cli, state, trader
 from dashboard.adapters import fake
 from test_trader import RISK, no_keychain, sig, t  # noqa: F401 - imported fixtures
 
@@ -49,7 +53,7 @@ def test_a_waiting_approval_cannot_be_approved_while_stopped(t):  # noqa: F811
     assert [x["id"] for x in t.approvals()] == [a["id"]]
     assert fake.BOOK["orders"] == [] and t.positions() == {}
     # once allowed again, the same approval goes through
-    t.set_stop_entries(False)
+    t.set_stop_entries(False, source="dashboard")
     assert t.decide(a["id"], True)["event"] == "opened"
 
 
@@ -120,7 +124,7 @@ def test_a_short_stop_cannot_end_the_safe_stop_of_a_corrupt_file(t):  # noqa: F8
     res = t.set_stop_entries(True, 60)
     assert res["until"] is None and res["kept"] is True       # it stays stopped until someone allows it
     assert t.stop_entries_state() == {"on": True, "until": None}
-    t.set_stop_entries(False)
+    t.set_stop_entries(False, source="dashboard")
     assert t.entries_stopped() is False
 
 
@@ -193,9 +197,9 @@ def test_turning_it_on_or_off_is_journalled_with_who_did_it(t):  # noqa: F811
     t.set_stop_entries(True, source="grokbot", model="opus")
     on = _journal_events("stop_entries")[0]          # journal() is newest first
     assert on["on"] is True and on["source"] == "grokbot" and on["model"] == "opus"
-    t.set_stop_entries(False, source="grokbot")
+    t.set_stop_entries(False, source="dashboard")
     off = _journal_events("stop_entries")[0]
-    assert off["on"] is False and off["source"] == "grokbot"
+    assert off["on"] is False and off["source"] == "dashboard"
 
 
 def test_summary_reports_the_switch(t):  # noqa: F811
@@ -208,7 +212,6 @@ def test_every_entry_send_sits_behind_the_shared_check():
     """A new route to an order must not be able to skip the gate. There is exactly one place that
     sends an entry to the venue (``ad.open``), it lives in ``_open``, and ``_open`` is only ever
     reached from ``_place`` after ``risk.check`` (which carries the stop-entries and kill gates)."""
-    from pathlib import Path
     src = (Path(trader.__file__)).read_text()
     # the only adapter order-send is ad.open(...); os.open and file opens do not match "ad.open("
     assert src.count("ad.open(") == 1, "a new entry-send appeared: route it through _place/risk.check"
@@ -220,3 +223,61 @@ def test_every_entry_send_sits_behind_the_shared_check():
     assert "risk.check(" in place and "self._open(" in place
     # and the retry loop re-checks before sending again
     assert body.count("risk.check(") >= 1
+
+
+# -------------------------------------------------- no CLI path lifts the user's stop
+
+def _cli(*argv):
+    """Run the CLI and return (exit code, everything it printed)."""
+    out, code = io.StringIO(), 0
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+        try:
+            cli.main(list(argv))
+        except SystemExit as e:
+            code = e.code or 0
+    return code, out.getvalue()
+
+
+@pytest.mark.parametrize("argv", [
+    ("resume-entries",), ("resume-entries", "--confirm"),
+    ("stop-entries", "--off"), ("stop-entries", "--confirm"),
+    ("stop-entries",), ("stop-entries", "--for", "1m"), ("stop-entries", "--for", "0"),
+    ("stop-entries", "--for", "-1h"), ("stop-entries", "--for", "nan"),
+    ("unkill",), ("init", "--force"),
+])
+@pytest.mark.parametrize("agent", ["", "grokbot", "dashboard", "you"])
+def test_no_cli_command_lifts_the_users_stop(t, monkeypatch, argv, agent):  # noqa: F811
+    monkeypatch.setenv("OPENTRADINGAGENTS_AGENT", agent)     # a name must not pass as the user either
+    t.set_stop_entries(True, source="dashboard")
+    _cli(*argv)
+    assert t.stop_entries_state() == {"on": True, "until": None}
+    assert t.handle_signal(sig(), AUTO, RISK)["event"] == "rejected"
+
+
+def test_the_cli_has_no_command_that_allows_new_trades():
+    code, _ = _cli("resume-entries", "--confirm")
+    assert code != 0
+    # and no code path of the CLI asks for "off" or writes the switch file itself
+    src = Path(cli.__file__).read_text()
+    calls = [n for n in ast.walk(ast.parse(src)) if isinstance(n, ast.Call)
+             and isinstance(n.func, ast.Attribute) and n.func.attr == "set_stop_entries"]
+    assert calls and all(isinstance(c.args[0], ast.Constant) and c.args[0].value is True for c in calls)
+    assert "stop_entries.json" not in src and "trader.STOP_ENTRIES," not in src
+
+
+@pytest.mark.parametrize("source", ["user", "claude", "cli", "grokbot", "unknown", ""])
+def test_only_the_dashboard_may_allow_new_trades(t, source):  # noqa: F811
+    t.set_stop_entries(True, 8 * 3600)
+    before = t.stop_entries_state()
+    with pytest.raises(trader.TradeError) as e:
+        t.set_stop_entries(False, source=source)
+    assert "dashboard" in str(e.value)
+    assert t.stop_entries_state() == before
+    t.set_stop_entries(False, source="dashboard")
+    assert t.entries_stopped() is False
+
+
+def test_the_cli_says_where_to_allow_new_trades(t):  # noqa: F811
+    for argv in (("stop-entries",), ("stop-entries", "--for", "1h")):   # the second one is kept open-ended
+        code, out = _cli(*argv)
+        assert code == 0 and "in the dashboard" in out and "resume-entries" not in out
