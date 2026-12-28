@@ -26,6 +26,10 @@ def test_no_mark_means_not_known():
     assert type(e.value) is adapters.AdapterError and adapters.surely_not_placed(e.value)
 
 
+def name_of(x):   # pytest's own guess reads attributes that an HTTPError on Python 3.9 raises on
+    return x if isinstance(x, str) else type(x).__name__
+
+
 # ------------------------------------------------------------------ Fortell
 
 def answer(status, body=b"", headers=None):
@@ -70,7 +74,7 @@ def fort(monkeypatch):
     (answer(429), "retry"),
     (urllib.error.URLError(ConnectionRefusedError()), "retry"),   # the connection was never made
     (urllib.error.URLError(socket.gaierror()), "retry"),
-])
+], ids=name_of)
 def test_fortell_refusals_that_prove_nothing_was_placed(fort, how, want):
     e, _ = fort(how)
     assert type(e) is adapters.AdapterError and adapters.surely_not_placed(e) and verdict(e) == want
@@ -85,7 +89,7 @@ def test_fortell_refusals_that_prove_nothing_was_placed(fort, how, want):
     answer(408), answer(409), answer(409, {"code": "position_conflict"}), answer(422, {"code": "duplicate_order"}),
     answer(400), answer(404, b"<html>"), answer(422, b"{cut off"), {"error": "no name"},
     urllib.error.URLError(OSError(65, "No route to host")),    # may come in the middle of a send
-])
+], ids=name_of)
 def test_fortell_failures_that_prove_nothing(fort, how):
     e, posts = fort(how)
     assert not adapters.surely_not_placed(e) and verdict(e) == "unsure"

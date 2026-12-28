@@ -109,6 +109,10 @@ def dead_pid():
 
 # ------------------------------------------------------------------ the rule
 
+def name_of(x):   # pytest's own guess reads attributes that an HTTPError on Python 3.9 raises on
+    return x if isinstance(x, str) else type(x).__name__
+
+
 def caused(by, text="x"):
     e = adapters.AdapterError(text)
     e.__cause__ = by
@@ -122,7 +126,7 @@ def caused(by, text="x"):
     (urllib.error.HTTPError("u", 503, "busy", {}, None), "retry"),
     (urllib.error.HTTPError("u", 429, "slow down", {}, None), "retry"),
     (urllib.error.HTTPError("u", 403, "no", {}, None), "ask"), (None, "ask"), (KeyError("x"), "ask"),
-])
+], ids=name_of)
 def test_what_is_tried_again_and_what_is_asked(by, want):
     assert entry_retry.classify(caused(by), nothing_sent=True) == want
     assert entry_retry.classify(caused(by), nothing_sent=False) == "unsure"
@@ -347,11 +351,72 @@ def test_a_paper_change_does_not_end_it(t, monkeypatch):
 
 
 def test_a_switch_of_mode_marks_the_trade_as_changed(t, monkeypatch):
-    monkeypatch.setattr(deployments, "_cannot_trail", lambda *a: None)
-    monkeypatch.setattr(deployments, "_require_inputs", lambda *a: None)
+    monkeypatch.setattr(deployments, "_cannot_trail", lambda *a, **k: None)
+    monkeypatch.setattr(deployments, "_require_inputs", lambda *a, **k: None)
     deploy("auto", since=5)
     assert "changed_at" not in deployments.go_live("sample-trend", "ZEPH", CONN, approval="auto")
     assert deployments.go_live("sample-trend", "ZEPH", CONN, approval="ask")["changed_at"] >= int(time.time()) - 2
+
+
+# ------------------------------------------------------------------ versions and the switch-off rule
+
+def test_a_retry_opens_with_the_locked_version_that_made_the_signal(t, monkeypatch):
+    """The stop, the target, the risk and the version id are the signal's own, whatever the files say."""
+    fail_reads(monkeypatch)
+    deploy(fingerprint="v-one", locked_at=5, lock_origin="start")
+    s = dict(sig(), fingerprint="v-one", any_version=False)
+    t.handle_signal(s, AUTO, dict(RISK, risk_per_trade_pct=0.5))
+    due(t)
+    pos = t.positions()[KEY]
+    assert (pos["fingerprint"], pos["stop"], pos["target"], pos["qty"]) == ("v-one", 95.0, 120.0, 10.0)
+
+
+@pytest.mark.parametrize("back", [False, True])
+def test_a_switch_to_another_version_ends_the_retry(t, monkeypatch, back):
+    fail_reads(monkeypatch)
+    sent = count_opens(monkeypatch)
+    deploy(fingerprint="v-one")
+    t.handle_signal(dict(sig(), fingerprint="v-one"), AUTO, RISK)
+    deploy(fingerprint="v-one" if back else "v-two", locked_at=int(time.time()), lock_origin="switch")
+    due(t)
+    assert not sent and rows("entry_retry")[-1]["reason"] == (
+        "its trade was changed since the first try" if back else "the strategy now runs another version")
+
+
+def test_with_the_lock_off_a_retry_goes_on_after_an_edit(t, monkeypatch):
+    fail_reads(monkeypatch)
+    deploy(fingerprint="v-one")
+    t.handle_signal(dict(sig(), fingerprint="v-two", any_version=True), AUTO, RISK)
+    due(t)
+    assert KEY in t.positions()
+
+
+def test_locking_an_old_row_at_a_start_is_not_a_change(t, monkeypatch):
+    fail_reads(monkeypatch)
+    s = sig()
+    t.handle_signal(s, AUTO, RISK)
+    deploy(fingerprint="v-one", locked_at=int(time.time()) + 1, lock_origin="upgrade")
+    due(t)
+    assert KEY in t.positions()
+
+
+@pytest.mark.parametrize("when", ["before", "at the send"])
+def test_a_strategy_its_rule_switched_off_is_not_tried_again(t, monkeypatch, when):
+    fail_reads(monkeypatch)
+    sent, s = count_opens(monkeypatch), sig()
+    t.handle_signal(s, AUTO, RISK)
+
+    def fire(*a, **k):
+        deploy("off", switched_off={"at": int(time.time()), "reason": "lost 3 trades in a row"})
+        return []
+    if when == "before":
+        fire()
+    else:                                                      # the rule fires in the check of this entry
+        monkeypatch.setattr(trader.switchoff, "check", fire)
+    due(t)
+    last = rows("entry_retry" if when == "before" else "skipped")[-1]
+    assert not sent and last["reason"] == "switched off by your rule: lost 3 trades in a row"
+    assert rec(s)["state"] == "done" and due(t, 5000) == 0 and t.approvals() == []
 
 
 # ------------------------------------------------------------------ one entry per signal
