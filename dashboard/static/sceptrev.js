@@ -7,7 +7,7 @@
  *
  *  It reads GET /api/sceptic/detail?strategy=&symbol= ({status, history, facts, setting}) and writes the
  *  user's answer with POST /api/sceptic/answer. /api/strategy says whether there is anything to ask for
- *  (`it.sceptic`): with the check off and never used the card does not exist and nothing is fetched. */
+ *  (`it.sceptic`, the markets it may speak about): with the check off and never used the card does not exist and nothing is fetched. */
 import {esc, isNum} from "./util.js";
 import {getJSON, post} from "./app.js";
 import {S, ago, fmtUsd, itip, paint} from "./state.js";
@@ -106,7 +106,7 @@ const svShell = (inner, tag, sym) => `<section class="dcard caseagainst testplan
 /** The whole card. "" while the check is off and was never used on this strategy and market. */
 export function svCard(it, symbol){
   const sym = String(symbol || "").toUpperCase();
-  if (!it || !it.sceptic || !sym) return "";
+  if (!it || !(it.sceptic || []).includes(sym)) return "";      // off, or not a market this strategy has
   const key = `${it.name}|${sym}`;
   if (SV.key !== key) Object.assign(SV, {key, it: null, data: null, err: "", msg: "", over: "", reason: "", all: false});
   if (SV.it !== it){ SV.it = it; svLoad(); }
@@ -123,17 +123,20 @@ export function svCard(it, symbol){
   const state = last && last.kind === "answer" && last.choice === "recheck" ? "recheck"
     : rev && fp && ((answered || rev).fingerprint !== fp) ? "out_of_date" : rev ? "reviewed" : "none";
   const now = state === "reviewed" ? (answered ? answered.choice : rev.verdict) : "";
-  const tag = now ? `<span class="dtag ${SV_VERDICT[now][1]}">${SV_VERDICT[now][0]}</span>`
+  const part = !answered && now === "pass" ? rev.not_shown || [] : [];
+  const tag = part.length ? `<span class="dtag warn">Pass on incomplete code</span>`
+    : now ? `<span class="dtag ${SV_VERDICT[now][1]}">${SV_VERDICT[now][0]}</span>`
     : `<span class="dtag">${{none: "No review yet", recheck: "New review asked", out_of_date: "Out of date"}[state]}</span>`;
   const held = Object.keys(st).filter(k => st[k].applies && !st[k].ok);
   const notes = [
-    held.length ? `<b>Held before ${svSteps(held)}</b> until a different reviewer records a pass for this version.` : "",
+    held.length ? `<b>Held before ${svSteps(held)}</b> until ${part.length ? "you accept this pass" : "a different reviewer records a pass for this version"}.` : "",
+    part.length ? `The reviewer was not shown all of the code: ${part.map(esc).join(", ")}.` : "",
     d.facts && d.facts.run && d.facts.run.same_version === false ? "The files changed since the backtest below. Run it again before a review." : "",
     state === "out_of_date" ? "This verdict is for another version of the files, so it no longer counts." : "",
     rev && rev.same_name && rev.verdict === "pass" ? "Recorded under a builder's own name, so this pass opens no step." : "",
   ].filter(Boolean).map(n => `<p class="tpnote">${n}</p>`).join("");
   const by = rev && (rev.reviewer || {});
-  const verdict = rev ? `${svRow("Verdict", `${esc(SV_VERDICT[rev.verdict][0])}, by ${esc(by.name || "unnamed")}${by.model ? ` on ${esc(by.model)}` : ""}${isNum(rev.at) ? `, ${esc(ago(rev.at * 1000))}` : ""}`)}
+  const verdict = rev ? `${svRow("Verdict", `${esc(SV_VERDICT[rev.verdict][0])}, by ${esc(by.name || "unnamed")}${rev.claimed ? " (name only claimed)" : ""}${by.model ? ` on ${esc(by.model)}` : ""}${isNum(rev.at) ? `, ${esc(ago(rev.at * 1000))}` : ""}`)}
       ${svRow("Why", (rev.reasons || []).map(esc).join("<br>"))}${svRow("Next test", esc(rev.next_test || ""))}
       ${answered && state === "reviewed" ? svRow("You said", `${esc(SV_VERDICT[answered.choice][0])}${answered.reason ? `. ${esc(answered.reason)}` : ""}`) : ""}
       ${(rev.warnings || []).map(w => `<p class="dnote">${esc(w)}</p>`).join("")}` : "";

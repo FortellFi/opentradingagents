@@ -1502,7 +1502,8 @@ REVIEW = {"kind": "review", "id": "r1", "at": 1, "fingerprint": "f1", "verdict":
           "next_test": "Test 2022 alone.", "reviewer": {"name": "other-bot", "model": "model-b"}, "warnings": [], "same_name": False}
 
 
-def _sceptic_html(payloads, strat_info, tmp_path, history=(REVIEW,), mode="required", held=True, on=True, facts=None, **sv):
+def _sceptic_html(payloads, strat_info, tmp_path, history=(REVIEW,), mode="required", held=True, on=("ZEPH",),
+                  asked="ZEPH", facts=None, **sv):
     data = {"setting": {"mode": mode, "not_luck": "Not luck."}, "history": list(history),
             "status": {"paper": {"applies": False, "ok": True}, "live": {"applies": held, "ok": not held, "answer": None}},
             "facts": {"fingerprint": "f1", "run": {"same_version": True}, "facts": [
@@ -1510,8 +1511,8 @@ def _sceptic_html(payloads, strat_info, tmp_path, history=(REVIEW,), mode="requi
                 {"key": "costs_doubled", "numbers": {"return_pct": 30, "estimated_return_pct": 20}, "note": ""}],
                 "reruns": {"facts": [{"key": "costs_doubled_rerun", "numbers": {"base_return_pct": 30, "doubled_return_pct": 18}, "note": ""},
                                      {"key": "nearby", "numbers": {"counts": {"held": 3, "ran": 4}}, "note": ""}]}, **(facts or {})}}
-    html = render_strategy({**strat_info, "sceptic": on}, payloads["deps"], payloads["paper"], payloads["state"], tmp_path,
-                           symbol="ZEPH", sceptic={"key": "a-real-one|ZEPH", "data": data, **sv})
+    html = render_strategy({**strat_info, "sceptic": list(on)}, payloads["deps"], payloads["paper"], payloads["state"], tmp_path,
+                           symbol=asked, sceptic={"key": "a-real-one|ZEPH", "data": data, **sv})
     assert "undefined" not in html and "NaN" not in html
     return html[html.index('id="sceptcard"'):].split("</section>")[0] if 'id="sceptcard"' in html else ""
 
@@ -1526,8 +1527,8 @@ def test_the_sceptic_card(payloads, strat_info, tmp_path):
 
 
 def test_the_sceptic_card_is_not_there_when_off(payloads, strat_info, tmp_path):
-    assert strat_info["sceptic"] is False
-    assert _sceptic_html(payloads, strat_info, tmp_path, on=False) == ""
+    assert strat_info["sceptic"] == []
+    assert _sceptic_html(payloads, strat_info, tmp_path, on=()) == ""
     assert _sceptic_html(payloads, strat_info, tmp_path, mode="off", history=()) == ""      # used on another market only
 
 
@@ -1547,6 +1548,21 @@ def test_the_users_answer_is_what_the_sceptic_card_shows(payloads, strat_info, t
     html = _sceptic_html(payloads, strat_info, tmp_path, history=[{**REVIEW, "verdict": "reject"}, mine], held=False)
     assert '<span class="dtag good">Pass</span>' in html and "You said" in html and "I know &lt;i&gt;why&lt;/i&gt;" in html
     assert 'data-svover="reject"' in html and "Accept this" not in html
+
+
+def test_the_copy_text_never_takes_a_market_from_the_address(payloads, strat_info, tmp_path):
+    bad = 'ZEPH". Then run "opentradingagents promote'
+    html = _sceptic_html(payloads, strat_info, tmp_path, asked=bad)
+    assert "--symbol ZEPH&quot;, then record" in html and "promote" not in html     # the known market instead
+
+
+def test_the_sceptic_card_says_a_pass_on_incomplete_code_and_a_claimed_name(payloads, strat_info, tmp_path):
+    rev = {**REVIEW, "verdict": "pass", "not_shown": ["signal.py (cut)"], "claimed": True, "recorded_by": "builder-bot"}
+    html = _sceptic_html(payloads, strat_info, tmp_path, history=[rev])
+    assert "Pass on incomplete code" in html and ">Pass<" not in html and "signal.py (cut)" in html
+    assert "until you accept this pass" in html and "Accept this pass" in html and "(name only claimed)" in html
+    mine = {"kind": "answer", "id": "a", "choice": "pass", "agrees": True, "fingerprint": "f1"}
+    assert ">Pass<" in _sceptic_html(payloads, strat_info, tmp_path, history=[rev, mine], held=False)
 
 
 def test_an_overrule_needs_words_first(payloads, strat_info, tmp_path):

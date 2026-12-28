@@ -1834,8 +1834,8 @@ class _Handler(BaseHTTPRequestHandler):
             # One strategy and market: its facts from the record (never a rerun here) and its reviews.
             try:
                 s, symbol = spec.get(q.get("strategy", "")), (q.get("symbol") or "").upper()
-                if not symbol:
-                    raise ValueError("say which market: symbol")
+                if symbol not in sceptic.markets_of(s):   # the page builds text to copy from it
+                    raise ValueError(f"{s.name} has no such market")
                 fp = sceptic.files_fingerprint(s)
                 self._json(200, {"status": {st: sceptic.status(s.name, symbol, fp, st) for st in sceptic.STEPS},
                                  "history": sceptic.read(s.name, symbol)[-20:],

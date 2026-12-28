@@ -37,6 +37,7 @@ It never changes a backtest verdict, and a pass here does not make a result less
 """
 import json
 import math
+import re
 import secrets as pysecrets
 import time
 from datetime import datetime, timezone
@@ -735,6 +736,22 @@ def facts_for_page(s: Any, symbol: str) -> Dict:
     return {**fresh, "saved": False}
 
 
+#: A market as it is really written. Anything else could be a sentence on its way into a message or a command.
+_MARKET_RE = re.compile(r"^[A-Z0-9^][A-Z0-9.:/_=^-]{0,31}$")
+
+
+def markets_of(s: Any) -> List[str]:
+    """The markets this strategy really has: declared, running or backtested, plainly written."""
+    from . import deployments
+    out: List[str] = []
+    for x in [*(s.markets or []), *(d["symbol"] for d in deployments.for_strategy(s.name)),
+              *(x for r in state.read_runs(s.name) for x in r.get("symbols") or [])]:
+        x = str(x).upper()
+        if _MARKET_RE.match(x) and x not in out:
+            out.append(x)
+    return out
+
+
 # ================================================================== who built it
 
 def builders(name: str, run_n: Optional[int] = None, journal: Optional[List[Dict]] = None) -> Dict:
@@ -749,11 +766,22 @@ def builders(name: str, run_n: Optional[int] = None, journal: Optional[List[Dict
             "models": models}
 
 
-def independence(builder: Dict, name: str, model: str) -> Tuple[Optional[bool], List[str]]:
+def _claim_says(name: str, by: str) -> str:
+    who = f"by {by}" if by != "cli" else "from a command line that did not say which agent ran it"
+    return f"The name {name} is only claimed: this review was recorded {who}."
+
+
+def independence(builder: Dict, name: str, model: str, by: Optional[str] = None) -> Tuple[Optional[bool], List[str]]:
     """``(same, warnings)``: same True when a name or model matches, None when it cannot be told.
-    False only means no match was found, never that the two are independent."""
+    False only means no match was found, never that the two are independent. ``by`` is the agent that ran
+    the command: a name typed with --reviewer is a claim, and is said to be one."""
     warns: List[str] = []
     same = False
+    if by and by.lower() != (name or "").lower():
+        built = by.lower() in {x.lower() for x in builder["names"]}
+        same = built
+        warns.append(_claim_says(name, by) + (" That is the name that built the strategy, so nothing shows a "
+                                              "different reviewer." if built else ""))
     n, m = (name or "").lower(), (model or "").lower()
     if n and n in {x.lower() for x in builder["names"]}:
         same = True
@@ -862,13 +890,20 @@ def status(strategy: str, symbol: str, fp: Optional[str], step: Optional[str] = 
             if newer:
                 says += " A later review by an agent does not change your answer; ask for a new review to let it."
         elif eff.get("next_test"):
-            says += f" Next test they suggest: \"{eff['next_test']}\"."
+            says += f" Next test they suggest: \"{eff['next_test'].rstrip('.')}\"."
     own = st == "pass" and eff is not None and eff["kind"] == "review" and bool(eff.get("same_name"))
     if own:
         says += " It was recorded under a builder's own name, so it does not count as a different reviewer."
-    ok = not applies or (st == "pass" and not own)
+    unseen = (eff or {}).get("not_shown") if st == "pass" and eff["kind"] == "review" else None
+    if unseen:
+        says += (f" It is a pass on incomplete code: the brief did not show {', '.join(unseen)} in full, so it needs "
+                 f"your own yes on the strategy's page.")
+    if eff is not None and eff["kind"] == "review" and eff.get("claimed"):
+        says += " " + _claim_says((eff.get("reviewer") or {}).get("name") or "unnamed", eff.get("recorded_by") or "cli")
+    ok = not applies or (st == "pass" and not own and not unseen)
     if applies and not ok:
-        says += f" Held before {where} until a different reviewer records a pass for this version."
+        says += f" Held before {where} until " + ("you accept it." if unseen else
+                                                  "a different reviewer records a pass for this version.")
     elif rule["mode"] == "advice" and st not in ("pass", "none"):
         says += " Advice only: it stops nothing."
     return {**base, "ok": ok, "state": st, "verdict": verdict, "says": says}
@@ -958,7 +993,11 @@ def record(s: Any, symbol: str, verdict: str, reasons: Sequence[str], next_test:
     if run.get("fingerprint") and fp and run["fingerprint"] != fp:
         raise ValueError("the files changed since the main run, so a review would be of facts about another "
                          "version. Run the backtest again, then review.")
-    name = _plain(reviewer or state.agent_source(), MAX_NAME) or "cli"
+    by = state.agent_source()   # who ran the command; a typed --reviewer never replaces it in the journal
+    if reviewer is not None and not state.valid_agent_name(reviewer):
+        raise ValueError("--reviewer must be a plain name (letters, digits, dash, dot or underscore, up to 32) "
+                         "and not a reserved word such as dashboard, cli or you.")
+    name = state.valid_agent_name(reviewer) or by
     model = _plain(reviewer_model if reviewer_model is not None else state.agent_model(), MAX_NAME)
     with state.exclusive(FILE):
         _, ans = effective(read(s.name, symbol), fp)
@@ -966,7 +1005,11 @@ def record(s: Any, symbol: str, verdict: str, reasons: Sequence[str], next_test:
             raise ValueError("the person overruled the verdict on this version. Only they can ask for a new "
                              "review, on the dashboard page.")
         b = builders(s.name, run.get("n"))
-        same, warns = independence(b, name, model)
+        same, warns = independence(b, name, model, by)
+        unseen = not_shown(s)
+        if unseen and verdict == "pass":
+            warns.append(f"Passed on incomplete code: the brief did not show {', '.join(unseen)} in full. It opens "
+                         f"no step the sceptic check holds until the user accepts it on the strategy's page.")
         same_name = (name or "").lower() in {x.lower() for x in b["names"]}
         if same_name and verdict == "pass":
             warns.append("A pass under a builder's own name is kept as a note but does not open a step the "
@@ -975,14 +1018,14 @@ def record(s: Any, symbol: str, verdict: str, reasons: Sequence[str], next_test:
                  "fingerprint": fp, "run": run.get("n"), "run_verdict": run.get("verdict"),
                  "verdict": verdict, "reasons": reasons, "next_test": next_test,
                  "wrong_if_met": wrong_if_met, "by": "agent",
-                 "reviewer": {"name": name, "model": model or None},
+                 "reviewer": {"name": name, "model": model or None}, "recorded_by": by, "claimed": name != by,
+                 **({"not_shown": unseen} if unseen else {}),
                  "builder": {"name": b["name"], "model": b["model"], "names": b["names"], "models": b["models"]},
                  "same_as_builder": same, "same_name": same_name, "warnings": warns,
                  "independence": "not known: the app records names and models but cannot check who wrote this"}
         entry = _append(entry)
     state.journal("sceptic_review", strategy=s.name, symbol=symbol, verdict=verdict, run=run.get("n"),
-                  fingerprint=fp, source=name, **({"model": model} if model else {}),
-                  same_as_builder=same)
+                  fingerprint=fp, **state.agent_tags(), reviewer=name, same_as_builder=same)
     return entry
 
 
@@ -1022,30 +1065,42 @@ def answer(s: Any, symbol: str, choice: str, reason: str = "", *, about: Optiona
 
 # ================================================================== the brief
 
-def _fenced(s: Any, fence: str) -> Dict:
-    """The builder's own files, cut to size, as data between two fence lines nobody could have
-    typed in advance (the fence is random per brief)."""
-    from . import fingerprint
+def _fenced(s: Any, fence: str) -> Tuple[List[Dict], Dict[str, str]]:
+    """Every file of the version, with its size and whether the brief shows it whole, cut or not at all,
+    and the texts shown: data between two fence lines nobody could have typed in advance (the fence is
+    random per brief). strategy.md first, then signal.py, then the rest by name."""
     from pathlib import Path
+
+    from . import fingerprint
     folder = Path(s.path)
-    files: Dict[str, Dict] = {}
-    names = ["strategy.md"] + sorted(fingerprint.code_files(folder))
+    code = sorted(fingerprint.code_files(folder), key=lambda n: (n != "signal.py", n))
+    files: List[Dict] = []
+    texts: Dict[str, str] = {}
     left = MAX_TEXT_TOTAL
-    for name in names:
+    for name in ["strategy.md"] + code:
         p = folder / name
         try:
             text = p.read_text(encoding="utf-8", errors="replace")
         except OSError:
+            files.append({"name": name, "chars": None, "shown": "left out", "read_the_rest": str(p)})
             continue
-        text = "".join(c if c.isprintable() or c in "\n\t" else " " for c in text).replace(fence, "[fence]")
-        cap = min(MAX_TEXT["strategy.md" if name == "strategy.md" else ".py"], left)
-        cut = len(text) > cap
-        files[name] = {"chars": len(text), "cut": cut,
-                       "text": f"{fence} BEGIN {name}\n{text[:cap]}\n{fence} END {name}"}
+        cap = max(0, min(MAX_TEXT["strategy.md" if name == "strategy.md" else ".py"], left))
+        shown = "whole" if len(text) <= cap else "cut" if cap else "left out"
+        files.append({"name": name, "chars": len(text), "shown": shown,
+                      **({} if shown == "whole" else {"read_the_rest": str(p)})})
+        if shown == "left out":
+            continue
+        body = "".join(c if c.isprintable() or c in "\n\t" else " " for c in text[:cap]).replace(fence, "[fence]")
+        end = "" if shown == "whole" else f"\n[cut here: {len(text) - cap} more characters in {name}]"
+        texts[name] = f"{fence} BEGIN {name}\n{body}\n{fence} END {name}{end}"
         left -= min(len(text), cap)
-        if left <= 0:
-            break
-    return files
+    return files, texts
+
+
+def not_shown(s: Any) -> List[str]:
+    """The code of this version that a brief does not show in full, e.g. ``["signal.py (cut)"]``."""
+    return [f"{f['name']} ({f['shown']})" for f in _fenced(s, "-")[0]
+            if f["shown"] != "whole" and f["name"] != "strategy.md"]
 
 
 def brief(s: Any, symbol: str, f: Optional[Dict] = None) -> Dict:
@@ -1053,11 +1108,15 @@ def brief(s: Any, symbol: str, f: Optional[Dict] = None) -> Dict:
     symbol = str(symbol).upper()
     f = f or facts(s, symbol)
     fence = "SCEPTIC-DATA-" + pysecrets.token_hex(6)
+    files, texts = _fenced(s, fence)
+    part = [f"{x['name']} ({x['shown']})" for x in files if x["shown"] != "whole"]
+    incomplete = (f"NOT EVERYTHING IS SHOWN HERE: {', '.join(part)}. Read the rest at the paths in files before you "
+                  f"judge. A pass while code is not shown is recorded as a pass on incomplete code." if part else None)
     b = builders(s.name, (f.get("run") or {}).get("n"))
     cmd = (f"opentradingagents sceptic record {s.name} --symbol {symbol} --verdict pass|fix|reject "
            f"--reason \"...\" --next-test \"...\" --reviewer YOUR-NAME --reviewer-model YOUR-MODEL")
     return {
-        "untrusted": UNTRUSTED, "strategy": s.name, "symbol": symbol, "fingerprint": f.get("fingerprint"),
+        "incomplete": incomplete, "files": files, "untrusted": UNTRUSTED, "strategy": s.name, "symbol": symbol, "fingerprint": f.get("fingerprint"),
         "setting": setting_status(),
         "rules": [
             "You are the sceptic. Your job is to prove this strategy wrong, not to improve it or praise it.",
@@ -1083,7 +1142,7 @@ def brief(s: Any, symbol: str, f: Optional[Dict] = None) -> Dict:
                  "verdict": "pass (no reason strong enough to reject it), fix (a named problem to fix first) "
                             "or reject (the idea does not hold)."},
         "fence": fence,
-        "strategy_files": _fenced(s, fence),
+        "strategy_files": texts,
         "record": cmd + (" --wrong-if-met yes|no|unclear" if (f.get("facts") and any(
             x["key"] == "case_against" and x["numbers"].get("wrong_if") for x in f["facts"])) else ""),
     }

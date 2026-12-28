@@ -429,10 +429,13 @@ function realMoneyAutoBanner(it){
     </div></div>`;
 }
 /* The market the sceptic card speaks about: the one asked for, else one that trades live, else one on
-   paper, else the market of the recorded run, else the first the strategy names. */
+   paper, else the market of the recorded run, else the first the strategy has. Only a market the server
+   lists: the address may hold anything, and the card puts it into a message the user copies. */
 function scepticSymbol(it){
   const deps = it.deployments || [], dep = deps.find(d => (d.live || []).length) || deps[0];
-  return STRAT.symbol || (dep && dep.symbol) || ((it.run && it.run.symbols) || [])[0] || (it.markets || [])[0] || "";
+  const known = it.sceptic || [];
+  return [STRAT.symbol, dep && dep.symbol, ((it.run && it.run.symbols) || [])[0]].map(x => String(x || "").toUpperCase())
+    .find(x => known.includes(x)) || known[0] || "";
 }
 export function strategyHTML(it){
   // the Back button is cut: the browser Back, and every strategy-name link, already navigate; a button
