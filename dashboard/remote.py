@@ -163,6 +163,8 @@ POST_RIGHTS: Dict[str, str] = {
     "/api/approvals/decide": "full",
     "/api/version/switch": "full",      # makes a running strategy use its edited files
     "/api/news-check/answer": "full",   # the user's own yes: it can start paper and open the live step
+    "/api/test-plan/setting": "full",   # asking for less than before loosens it
+    "/api/test-plan/answer": "full",    # the user's own yes to a test added after a result
     # takes and stores an exchange key
     "/api/connections/add": "keys",
     # installs exchange support, which is only ever needed to enter keys for a CCXT venue
@@ -206,6 +208,8 @@ GET_RIGHTS: Dict[str, str] = {
     "/api/paper/detail": "view",
     "/api/accounts": "view",       # short local keys and labels, never the venue's own account id
     "/api/live-check": "view",     # a report: live trades beside the same backtest
+    "/api/whatif": "view",         # a report: how refused signals would have ended, from local files
+    "/api/test-plan": "view",      # the setting, local files only
     "/api/streak": "view",         # a report: how long a losing streak is normal
     "/api/news-checks": "view",
     "/api/lessons": "view",

@@ -1,6 +1,7 @@
 """Exchange API keys: stored in the OS keychain, never in files the repo or Claude can see.
 
-macOS: the login Keychain (``security`` command, service "opentradingagents").
+macOS: the login Keychain (``security`` command, service "opentradingagents"), apart for each data
+folder (``_account``).
 Elsewhere: ``~/.opentradingagents/secrets/<name>.json`` with owner-only permissions (0600), and
 the dashboard says so.
 
@@ -9,10 +10,12 @@ the key is never a command-line argument either: other programs on the Mac can r
 ``security -i`` reads its command from stdin instead (see ``man security``), and the key
 goes in as hexadecimal (``-X``), so it needs no quoting.
 """
+import hashlib
 import json
 import os
 import platform
 import subprocess
+from pathlib import Path
 from typing import Dict, Iterable, Optional
 
 from . import state
@@ -39,6 +42,18 @@ def _check_name(name: str) -> None:
                                "spaces, - or _")
 
 
+def _account(name: str) -> str:
+    """The name a key has in the macOS Keychain. The Keychain is one for the whole computer, so a
+    second data folder (``OPENTRADINGAGENTS_HOME``: a test, a preview, a copy) must never open the keys
+    of the first by using the same connection name, or its kill switch and loss floor would act on
+    the first one's account. Only the usual folder uses the plain name; every other folder has its own
+    keys, marked with that folder."""
+    home = state.home().resolve()
+    if home == (Path.home() / ".opentradingagents").resolve():
+        return name
+    return f"{name}@{hashlib.sha256(str(home).encode('utf-8')).hexdigest()[:16]}"   # @: in no connection name
+
+
 def backend() -> str:
     return "macOS Keychain" if platform.system() == "Darwin" else "private file (~/.opentradingagents/secrets, owner-only)"
 
@@ -60,7 +75,7 @@ def save(name: str, secret: Dict[str, str]) -> None:
     if platform.system() == "Darwin":
         if any(c in name for c in '"\\\n\r'):
             raise SecretStoreError("the connection name cannot contain quotes, backslashes or line breaks")
-        line = (f'add-generic-password -U -s "{SERVICE}" -a "{name}" '
+        line = (f'add-generic-password -U -s "{SERVICE}" -a "{_account(name)}" '
                 f'-X {blob.encode("utf-8").hex()}\n')
         if len(line) > _MAX_LINE:
             raise SecretStoreError("these keys are too long for the macOS Keychain. Nothing was saved")
@@ -98,7 +113,7 @@ def _parse(text: str) -> Dict[str, str]:
 def load(name: str) -> Optional[Dict[str, str]]:
     _check_name(name)
     if platform.system() == "Darwin":
-        r = subprocess.run(["security", "find-generic-password", "-s", SERVICE, "-a", name, "-w"],
+        r = subprocess.run(["security", "find-generic-password", "-s", SERVICE, "-a", _account(name), "-w"],
                            capture_output=True, text=True)
         return _parse(r.stdout) if r.returncode == 0 and r.stdout.strip() else None
     p = state.home() / "secrets" / f"{name}.json"
@@ -109,7 +124,7 @@ def delete(name: str) -> None:
     _check_name(name)
     _changed()
     if platform.system() == "Darwin":
-        subprocess.run(["security", "delete-generic-password", "-s", SERVICE, "-a", name], capture_output=True)
+        subprocess.run(["security", "delete-generic-password", "-s", SERVICE, "-a", _account(name)], capture_output=True)
         return
     p = state.home() / "secrets" / f"{name}.json"
     if p.exists():

@@ -148,11 +148,13 @@ def api():
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{handler.port}"
 
-    def call(path, body=None):
+    def call(path, body=None, page=True):
         req = urllib.request.Request(
             base + path, method="POST" if body is not None else "GET",
             data=_json.dumps(body).encode() if body is not None else None)
         req.add_header("X-Opentradingagents-Token", "tok")
+        if body is not None and page:   # page=False: a script that only holds the token
+            req.add_header("Origin", base)   # as a browser sends with every POST
         try:
             with urllib.request.urlopen(req) as r:
                 return r.status, _json.loads(r.read())

@@ -138,8 +138,8 @@ def test_http_requires_local_host_and_token(monkeypatch):
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{handler.port}"
 
-    def post(path, token=None, host=None):
-        req = urllib.request.Request(base + path, data=b'{"on": false}', method="POST")
+    def post(path, token=None, host=None, **headers):
+        req = urllib.request.Request(base + path, data=b'{"on": false}', method="POST", headers=headers)
         if token:
             req.add_header("X-Opentradingagents-Token", token)
         if host:
@@ -152,7 +152,8 @@ def test_http_requires_local_host_and_token(monkeypatch):
     assert post("/api/kill") == 403                         # no token
     assert post("/api/kill", token="wrong") == 403
     assert post("/api/kill", token="tok123", host="evil.example:80") == 403  # DNS rebinding
-    assert post("/api/kill", token="tok123") == 200
+    assert post("/api/kill", token="tok123") == 403         # trading again: the token alone is not enough
+    assert post("/api/kill", token="tok123", Origin=base) == 200
     page = urllib.request.urlopen(base + "/").read().decode()
     assert 'name="opentradingagents-token" content="tok123"' in page
     srv.shutdown()

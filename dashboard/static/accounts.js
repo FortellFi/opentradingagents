@@ -11,7 +11,7 @@ import {S, remoteCan, remoteWhy, fmtDT, fmtUsd, fmtUsdS, render} from "./state.j
 import {post} from "./app.js";
 import {loadState} from "./live.js";
 
-const AC_PAGES = ["overview", "positions", "activity"];   // the pages that carry the Account menu
+const AC_PAGES = ["overview", "positions", "activity", "whatif"];   // the pages that carry the Account menu
 const AC = {scope: "current", menu: false, dlg: null, floor: {}, pick: {}, ans: {}, busy: false, err: null,
             key: null,    // the account the open window shows: every choice made in it is sent with this key
             typed: {}};   // per connection, the account its floor, picks and answers were given for

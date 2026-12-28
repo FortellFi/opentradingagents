@@ -11,6 +11,17 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 ## [Unreleased]
 
 ### Added
+- A **test plan**: write down the idea, why it should make money, what would prove it wrong, the
+  markets, history, costs, exits, pass rules and every setting that will be tried, and lock it before the
+  first result. `opentradingagents test-plan lock <strategy> --why "..." --try fast=10,12,14` locks one,
+  `backtest <strategy> --plan` runs it and refuses a typed setting that differs, and `test-plan show`
+  says where the strategy stands. A run that differs says what differed, and reads "changed after
+  seeing results" once a result was on record. A plan is never edited: a change is a new, linked plan
+  and both count. Optional by default; `test-plan setting --mode required` lets a run pass only as
+  planned. Making that looser, and a yes to a test added after a result, are the user's steps on the
+  dashboard. The strategy page shows the plan and the count.
+- The count of tries for the deflated Sharpe now also counts a run made with `--no-record`, a saved run
+  that was removed from the history, and every try a plan registered.
 - An entry that fails is followed up instead of dropped. A passing fault (the venue is busy or not
   reachable) with surely nothing placed is tried again after 1, 3 and 8 minutes, within the first 10%
   of the candle (`execution.entry_retry_cutoff`; 0 switches it off). Anything a person should decide,
@@ -166,9 +177,46 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   when it trades, and the account curve moves with the live value. Only real changes move: opening a
   page, switching tabs or redrawing does not. Switch it off under Your profile; the system setting
   for reduced motion is respected.
+- A full disk no longer stops the way out of a trade. When positions, the kill switch, a stop of new
+  trades, the reached loss floor or the trade log cannot be saved, they are kept in memory: the kill
+  switch, exits, stops hit at the venue, trailing stops, time limits and the loss floor go on. Before,
+  the kill switch closed nothing and an exit was sent but never booked. No new trade opens until
+  everything is saved, and an entry goes out only when its position can be saved. The page says it on
+  top ("Nothing can be saved"), an alert is sent, and a command that could not save ends with an error.
+  It is all written when there is room again. What is only in memory is lost if the app stops first.
 - `wait --for KIND [KIND ...]`: your agent waits quietly (local files only, no venue call) until a
   signal, trade, approval, problem or stop happens and gets one answer with a `cursor`; `--since CURSOR`
   continues with no event missed or repeated. Read-only: it never approves, closes or changes anything.
+- "What if": its own page (at `#whatif`, in the left menu next to Activity and under More on a
+  phone, and reached from the What if link in the Real | Paper | What if switch on the Overview
+  and Positions) that shows how the signals you did NOT trade would have ended, and which rule
+  stopped each. The What if entry in the switch is a link that leaves the page, not an account
+  mode, so the Overview is exactly what it is without the feature. It counts only the entry
+  signals a live strategy was refused (most often "N positions are already open", also "open
+  trades could lose X at their stops", a size under the venue minimum, or a market already
+  held), joins each to the price it was logged with, and simulates its outcome with the same
+  rules the backtest uses: entry at the next bar's open, the stop assumed to fill first when
+  stop and target share a bar, a gap filled at the open, the venue's own costs, and the
+  strategy's trailing, time-limit and exit-signal rules when it is still present. A refused
+  signal that was opened on a retry is not counted; repeats of a state strategy while one
+  what-if trade is open are not counted; one signal sent to two accounts is counted per
+  account. The headline is in R (result over risk) and in dollars at the middle planned risk of
+  the real trades on the account each signal was refused on, never the per-trade limit or another
+  account's size (an ended account and the new one on a connection are two; R only, and no word on its loss floor, while that account has no real trade); a by-rule table says whether each rule "helped" (they would have lost) or "cost you"
+  (they would have made), or is "too few to tell" under 20 finished signals; a list and a
+  running-R curve sit next to the real account's result. An honest "if you had taken every
+  one" block shows the most positions open at once, the worst running drop, whether each
+  account's loss floor would have held at the worst moment (walked through time: the result so far
+  minus the planned risk of everything open then, real and what-if), and a "with one more slot" estimate against the real trades
+  for the max open positions limit plus 1, 2 and 3. It is labelled an estimate from past
+  prices, not advice, and never suggests changing a limit. Losers are shown as plainly as
+  winners. A compact "N signals not traded: +X R" line on the Desk links to it. Prices are
+  computed in the background, one market at a time, cached on disk (finished outcomes are
+  final and never recomputed, open ones refresh when a new candle closes); nothing here calls
+  a venue on a page load or from the trading loop, so a price error cannot disturb trading.
+  New command `opentradingagents what-if [--strategy X] [--symbol Y] [--connection Z]
+  [--account A] [--since DATE] [--rule R] [--extra-slots N]` and endpoint `GET /api/whatif` return the same
+  JSON with a `says` summary.
 - See the dashboard from another device, behind a rotating access code. Off by default; the
   local dashboard does not change. `dashboard --remote` adds a second listener on its own
   loopback port (8766) where every request needs a session, starts a Cloudflare quick tunnel
@@ -227,6 +275,13 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   one is there by then, nothing is changed and the page asks you to look again. A
   position the app cannot tell from your own trade is held for your answer, and Stop all trading
   does not close it: the notice, the position, the confirm window and the stop summary say so.
+- A new account and the loss floor work together. The floor you set for one account now closes its
+  positions when it is the tighter one; before, it only refused new entries. A new account with a
+  smaller balance is never read as a loss of the old one, so nothing is closed over it. Starting it
+  clears a floor the old account had reached, never one of its own, and measures its balance and
+  currency together. Raising the shared floor does not free an account stopped at its own floor;
+  Re-measure does. The time its strategies were off while it waited is on record, so live vs
+  backtest does not count that time as missed trades.
 - Start from your goal. Onboarding now begins with the goal in your own words plus a kind
   (learn, test or trade), defined once so the chat and the dashboard share it. The kind shapes
   the rest: learn and test are not asked about a venue, risk per trade or the loss floor until
@@ -340,6 +395,14 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   Choosing a pause does not count as choosing your money limits. Not modelled in backtests.
 
 ### Changed
+- Turning trading back on after the kill switch is the user's step, in the dashboard: `unkill` is
+  removed, and **Resume trading** now shows on every banner that says trading is stopped, also while
+  a position is still open. The dashboard's web address refuses what loosens when the call does not
+  come from the page: resuming, a looser limit or pass rule, a strategy set to trade more, going
+  live, approving an order, connecting or removing a connection, and measuring the loss floor again.
+  Stopping, tightening and switching off need no such check, but are recorded as a script's and
+  handled as from the CLI: a tighter rule keeps the losses counted so far and a reached floor stays
+  reached. `promote` and `trade` stay the way for your agent after your yes. A program running as you can still imitate a browser: this stops a habit, not an attacker.
 - The deflated Sharpe now counts every try, not every strategy. The trial count used to be the
   number of distinct strategies with a recorded backtest, so forty settings of one strategy
   counted as one try and an edited `signal.py` under the same `version:` was not counted at all.
@@ -412,6 +475,13 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   runs free. Results already saved are not changed.
 
 ### Fixed
+- macOS: exchange keys belong to one data folder. The Keychain was asked by connection name alone, so a
+  second dashboard on another `OPENTRADINGAGENTS_HOME` (a preview, a test, a copy) with a connection of
+  the same name was given the keys of the first and could close its positions. The usual folder keeps
+  its keys as they are. If you run on another folder, connect the exchange there once more.
+- A failed entry that waits to be tried again now also ends for good when new trades were stopped or
+  the loss floor was reached since its first try. Before, it could still go out by itself after you
+  allowed new trades again or released the floor.
 - Sharing a backtest report no longer crashes. The "Is the edge real?" block of the report was
   built and then not returned, so any run saved with those checks could not be shared.
 - A position whose stop was refused and whose emergency close failed too is no longer lost.

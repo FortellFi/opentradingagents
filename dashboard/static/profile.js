@@ -15,7 +15,7 @@ import {askConfirm, conns} from "./trading.js";
    Not a wizard. The first run is a wizard because there is an order to it; this
    is where somebody comes back to change one thing, and making them click
    through six steps to do that would be the wrong shape.                     */
-export const P = {data: null, loading: false, err: null, msg: ""};
+export const P = {data: null, plan: null, loading: false, err: null, msg: ""};
 // An answered question shows as one row; "Change" opens its control in place. OPEN holds the keys
 // the user has opened to change. Unanswered applicable questions are always open.
 const OPEN = new Set();
@@ -23,7 +23,7 @@ const GOAL_WORD = {learn: "See how it works", test: "Test an idea", trade: "Trad
 
 export async function profLoad(){
   P.loading = true;
-  try { P.data = await getJSON("/api/profile"); P.err = null; }
+  try { [P.data, P.plan] = await Promise.all([getJSON("/api/profile"), getJSON("/api/test-plan").catch(() => null)]); P.err = null; }
   catch (e){ P.err = e.message; }
   P.loading = false; paintProfile(true);
 }
@@ -36,6 +36,27 @@ export async function profAnswer(key, value){
   paintProfile(true);
   // the first-run screen asks these same questions and listens for this
   document.dispatchEvent(new CustomEvent("profile-saved"));
+}
+
+/* The test plan (dashboard/testplan.py): whether a backtest needs what will be tested written down and
+   locked first. Your agent may make it stricter; making it looser is your step, here. */
+const PLAN_MODES = [["off", "Off", "A plan is optional."], ["advice", "Advice", "A run without a plan, or not as planned, gets a warning."],
+  ["required", "Required", "A run passes only as planned. A test added after a result needs your yes."]];
+export function planSetting(st){
+  if (!st) return "";
+  return `<div class="dcard"><div class="profgrp">Test plan</div>
+    <div class="profq"><div class="qh"><h3>Must a test be written down before the first result?</h3></div>
+      <p class="help">Your agent can try many ideas fast, and the more it tries, the more pass by luck. A plan locks the idea, the markets, the costs and every setting it will try.</p>
+      ${st.problem ? `<p class="help down" role="alert">${esc(st.problem)}.</p>` : ""}
+      <div class="opts">${PLAN_MODES.map(([v, label, note]) => `
+        <button type="button" class="opt" data-planmode="${v}" aria-pressed="${st.mode === v}" ${remoteCan("full") ? "" : "disabled"}><b>${label}</b><small>${note}</small></button>`).join("")}</div>
+      ${remoteCan("full") ? "" : `<p class="dnote" style="margin-top:8px">To change it: ${esc(remoteWhy())}</p>`}
+      <p class="dnote" style="margin-top:8px">Runs already saved keep their result. ${esc(st.honest || "")}</p></div></div>`;
+}
+async function planSave(mode){
+  try { P.plan = await post("/api/test-plan/setting", {mode}); P.msg = "Saved. It counts for the next backtest."; }
+  catch (e){ P.msg = `Not saved: ${e.message}`; }
+  paintProfile(true);
 }
 
 // The goal in the user's own words plus a kind. The text is escaped on the way in (it is
@@ -206,6 +227,7 @@ export function paintProfile(force){
       ${group("About you", ["experience", "trader_type"])}
       ${group("Where you trade", ["venues"])}
       ${group("Limits and rules", ["rules", "risk_per_trade_usd", "max_total_loss_usd"])}
+      ${planSetting(P.plan)}
       <div class="dcard"><div class="profq">
         <div class="qh"><h3>Appearance</h3></div>
         <p class="help">Dark is the design; light is here for anyone who prefers it, and is
@@ -332,4 +354,12 @@ document.addEventListener("click", e => {
   setMotion(motionSetting() === "off");               // off -> on, on -> off
   const prof = document.getElementById("profile");
   if (prof && !prof.hidden) paintProfile(true);        // refresh the control's label
+});
+document.addEventListener("click", e => {
+  const t = e.target.closest("[data-planmode]");
+  if (!t || !P.plan || t.dataset.planmode === P.plan.mode) return;
+  const mode = t.dataset.planmode, at = v => PLAN_MODES.findIndex(m => m[0] === v);
+  if (at(mode) > at(P.plan.mode)) return planSave(mode);
+  askConfirm({title: "Ask for less than now?", ok: `Set to ${PLAN_MODES[at(mode)][1]}`,
+    body: `<p>From the next backtest on, a result can count without a plan locked before it.</p>`, onOk: () => planSave(mode)});
 });

@@ -5,11 +5,11 @@
  *  "where it runs" reuses the paper and deployment data the Desk already loaded and the live
  *  state the page already holds, so this page never calls a venue either. */
 import {$, DASH, esc, friendlyError, isNum, pct1, setHTML} from "./util.js";
-import {getJSON} from "./app.js";
+import {getJSON, post} from "./app.js";
 import {SCHEM_LABELS, artSections, inline, mdHTML, schematic, schematicKey, sectionChips, sectionTakeaway} from "./library.js";
 import {BT_STATS, D, PRACTICE_USD, deskLoad, statStrip} from "./desk.js";
 import {newsDetailCard} from "./newscheck.js";
-import {ago, fmtDay, fmtUsdS} from "./state.js";
+import {ago, fmtDay, fmtUsdS, remoteCan, remoteWhy} from "./state.js";
 import {accountLabel, conns, positions, stakesTag} from "./trading.js";
 
 /* What page is open and what the server said about it. The symbol, when the route carries
@@ -219,6 +219,60 @@ function caseAgainstCard(it){
     <div class="dbody">${wrongIf}${points}</div></section>`;
 }
 
+/* ── the test plan: what was written down and locked before testing (dashboard/testplan.py), whether
+   the last run kept to it, and how many tries count. Shown once a plan exists, or once you ask for
+   one. While a plan is required, your yes or no to a test added after a result is given here. ── */
+const PLAN = {busy: false, err: ""};
+const planCap = s => { s = String(s || ""); return s.charAt(0).toUpperCase() + s.slice(1); };
+const planTries = n => `${n} ${n === 1 ? "try" : "tries"}`;
+function planTerms(p){
+  const t = p.terms || {}, c = Object.values(t.costs || {})[0] || {};
+  const grid = Object.entries(p.tries || {}).map(([k, v]) => `${k} ${v.join(", ")}`);
+  return [`${(t.markets || []).map(m => m.join(" + ")).join(", ")} ${t.timeframe || ""}`,
+    isNum(t.bars) ? `${t.bars.toLocaleString("en-US")} bars` : "",
+    t.data_source ? `prices from ${String(t.data_source).split(":")[0]}` : "",
+    isNum(c.fee_bps) ? `fee ${c.fee_bps} and slippage ${c.slippage_bps} bps` : "",
+    t.holdout_pct ? `last ${t.holdout_pct}% held back` : "nothing held back",
+    grid.length ? `trying ${grid.join("; ")}` : "the settings as they are"].filter(Boolean).join("; ");
+}
+function planAsk(p, mode){
+  if (!p.needs_yes) return "";
+  const seen = `This plan was added after ${planTries(p.seen)} had a result.`;
+  if (p.answer || mode !== "required") return `<p class="tpnote">${seen}${p.answer ? ` You said ${esc(p.answer)}.` : ""}</p>`;
+  const b = (v, word) => `<button type="button" class="dbtn" data-planans="${v}" data-plan="${esc(p.id)}" ${PLAN.busy ? "disabled" : ""}>${word}</button>`;
+  return `<div class="tpask"><p><b>Your yes is needed.</b> ${seen} Its runs cannot pass until you agree, and they stay marked as changed.</p>
+    ${remoteCan("full") ? `<div class="tpacts">${b("yes", "Yes, let it count")}${b("no", "No")}</div>` : `<p class="tpnote">To answer: ${esc(remoteWhy())}</p>`}
+    ${PLAN.err ? `<p class="down" role="alert">${esc(PLAN.err)}</p>` : ""}</div>`;
+}
+function planCard(it){
+  const b = it.test_plan;
+  if (!b || (!(b.plans || []).length && b.mode === "off")) return "";
+  const p = b.plans[0], last = b.last_run, c = b.count || {};
+  const tag = p && !last ? `<span class="dtag">Locked, not run yet</span>`
+    : `<span class="dtag${!last || last.state === "none" ? "" : last.state === "planned" ? " good" : " warn"}">${esc(last ? `Last run: ${last.word}` : "No plan")}</span>`;
+  const row = (k, v) => v ? `<div class="tprow"><span class="cakey">${k}</span><span class="cawhat">${v}</span></div>` : "";
+  const notes = [
+    p && p.problem ? `<b>${esc(planCap(p.problem))}.</b> No run counts as planned under it.` : "",
+    last && last.differs.length ? `Run ${esc(String(last.n))} was not as planned: ${esc(last.differs.join("; "))}.` : "",
+    b.edited ? "The strategy was edited after this plan was locked, so its next run will not be as planned." : "",
+    c.gone_runs ? `${c.gone_runs} saved ${c.gone_runs === 1 ? "run is" : "runs are"} missing from the history. The journal still has ${c.gone_runs === 1 ? "it" : "them"}, and ${c.gone_runs === 1 ? "it counts" : "they count"}.` : "",
+  ].filter(Boolean).map(n => `<p class="tpnote">${n}</p>`).join("");
+  const older = b.plans.slice(1);
+  const others = (c.names || []).filter(n => n !== it.name);
+  const plan = p ? `${row("Idea", esc(p.idea))}${row("Why", esc(p.why))}${row("Wrong if", esc(p.wrong_if))}
+      ${row("Will test", p.terms ? esc(planTerms(p)) : "")}
+      ${row("Locked", `${esc(fmtDay((p.at || 0) * 1000, true))}, ${planTries(p.planned)} planned${p.change ? `. Changed: ${esc(p.change)}` : ""}`)}
+      ${older.length ? `<details class="camore"><summary>${older.length} earlier ${older.length === 1 ? "plan" : "plans"}, all counted</summary>
+        ${older.map(o => row(esc(fmtDay((o.at || 0) * 1000)), `${planTries(o.planned)}${o.change ? `. Changed: ${esc(o.change)}` : ""}${o.problem ? `. ${esc(planCap(o.problem))}` : ""}`)).join("")}</details>` : ""}`
+    : `<p class="dnote">Nothing was written down before testing. Your agent can lock a plan before the first run of the next idea.</p>`;
+  const tile = (big, label, sub) => `<div class="btv-tile"><div class="btv-tl">${label}</div><div class="btv-tb">${big}</div><div class="btv-ts">${esc(sub)}</div></div>`;
+  return `<section class="dcard caseagainst testplan"><div class="dhead"><h2>Test plan</h2>${tag}</div>
+    <div class="dbody">${p ? planAsk(p, b.mode) : ""}${notes}${plan}
+      <div class="htiles">${tile(c.trials || 0, "Tries for this idea", c.says || "")}${
+        tile(c.everything || 0, "Tries on this computer", `${c.strategies || 0} ${c.strategies === 1 ? "strategy" : "strategies"}`)}</div>
+      <p class="dnote">The more ideas you try, the more pass by luck, so every try counts.${others.length ? ` Counted together with ${esc(others.join(", "))}: the same rules under another name.` : ""} ${esc(b.honest || "")}</p></div></section>`;
+}
+
 /* ── how it trades: glance cards from strategy.md's own sections, plus the settings ──
    One card per section the author wrote (entry, exit, stop, when it works, when it fails,
    the idea), each a one-line takeaway and chips lifted from its own words with the Library's
@@ -384,6 +438,7 @@ export function strategyHTML(it){
     ${leadTimeCard(it)}
     ${backtestCard(it)}
     ${caseAgainstCard(it)}
+    ${planCard(it)}
     ${howItTrades(it)}
     ${activityCard(it)}
     ${forAgents(it)}</div>`;
@@ -412,4 +467,12 @@ document.addEventListener("click", e => {
   if (!t) return;
   if (history.length > 1) history.back();
   else location.hash = "#desk/1";
+});
+document.addEventListener("click", async e => {
+  const t = e.target.closest("[data-planans]");
+  if (!t || PLAN.busy) return;
+  PLAN.busy = true; PLAN.err = ""; paintStrategy();
+  try { await post("/api/test-plan/answer", {plan: t.dataset.plan, answer: t.dataset.planans}); }
+  catch (err){ PLAN.err = err.message; }
+  PLAN.busy = false; stratLoad();
 });

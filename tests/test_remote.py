@@ -1477,7 +1477,8 @@ def test_remeasuring_the_loss_floor_needs_an_unlocked_browser(runner, no_keychai
                                                  "leverage": 1, "added_at": 1, "baseline_equity": 100.0}})
     state.write_json(trader.FLOOR_LATCH, {"c1": {"at": 1, "floor": 50.0, "loss": 60.0}})
     monkeypatch.setattr(trader.adapters, "build",
-                        lambda conn, secret: type("A", (), {"check": lambda self: {"balance": 40.0}})())
+                        lambda conn, secret: type("A", (), {"check": lambda self: {"balance": 40.0},
+                                                             "forget_cached_reads": lambda self: None})())
     no_keychain["c1"] = {"api_key": "made-up-value"}
     T, body = runner.handler.live.trader, {"name": "c1"}
     s = Session(runner.port, cookie_of(login(runner.port)))
@@ -1491,6 +1492,47 @@ def test_remeasuring_the_loss_floor_needs_an_unlocked_browser(runner, no_keychai
     assert s.post("/api/connections/rebaseline", body).status == 200
     assert not T.floor_latches() and T.connections()["c1"]["baseline_equity"] == 40.0
     assert [e for e in trader.journal(50) if e["event"] == "floor_rebaselined"][0]["source"] == "remote"
+
+
+def test_what_loosens_needs_the_page_over_the_link_too(runner, no_keychain):
+    """An unlocked session is not enough: the call has to come from the page in that browser, as on this
+    computer. Stopping and tightening go through, and never act with the user's rights."""
+    state.set_limit("max_total_loss_usd", 500)
+    latch = {"c1": {"at": 1, "floor": 100.0, "loss": 120.0}}
+    state.write_json(trader.FLOOR_LATCH, latch)
+    T = runner.handler.live.trader
+    approve("full")
+    s = Session(runner.port, cookie_of(login(runner.port)))
+    s.unlock()
+    loosen = [("/api/kill", {"on": False}), ("/api/stop-entries", {"on": False}), ("/api/rules", {"rules": {"trades_min": 5}}),
+              ("/api/connections/limits", {"limits": {"max_total_loss_usd": 900}}),
+              ("/api/profile", {"answers": {"max_total_loss_usd": 900}}), ("/api/connections/rebaseline", {"name": "c1"}),
+              ("/api/connections/remove", {"name": "c1"}), ("/api/approvals/decide", {"id": "x", "approve": True}),
+              ("/api/promote", {"strategy": "s", "symbol": "ZEPH", "to": "live", "venue": "c1"}),
+              ("/api/trade-settings", {"strategy": "s", "symbol": "ZEPH", "connection": "c1", "mode": "auto"}),
+              ("/api/test-plan/setting", {"mode": "off"}), ("/api/test-plan/answer", {"plan": "p", "answer": "yes"})]
+    assert s.post("/api/kill", {"on": True}, browser=False).status == 200
+    assert s.post("/api/stop-entries", {"on": True}, browser=False).status == 200
+    for path, body in loosen:
+        assert s.post(path, body, browser=False).status == 403, path
+    assert T.kill_on() and T.entries_stopped() and state.load_config()["limits"]["max_total_loss_usd"] == 500
+    assert s.post("/api/connections/limits", {"limits": {"max_total_loss_usd": 400}}, browser=False).status == 200
+    assert T.floor_latches() == latch                          # a tighter shared floor clears nothing
+    # the same from the page in that browser is the user
+    assert s.post("/api/kill", {"on": False}).status == 200 and not T.kill_on()
+    assert s.post("/api/stop-entries", {"on": False}).status == 200 and not T.entries_stopped()
+    assert s.post("/api/connections/limits", {"limits": {"max_total_loss_usd": 900}}).status == 200
+    assert T.floor_latches() == {}
+
+
+def test_resuming_with_the_link_as_source_needs_full_control():
+    t = trader.Trader(state.load_config())
+    t.kill(True, source="remote")
+    with pytest.raises(trader.TradeError):
+        t.kill(False, source="remote")
+    assert t.kill_on()
+    t.kill(False, source="remote", link_full=True)
+    assert not t.kill_on()
 
 
 def test_what_an_account_does_next_needs_an_unlocked_browser(runner, monkeypatch):
@@ -1912,7 +1954,8 @@ def test_every_action_over_the_link_carries_source_remote(runner, strategy_facto
     s = Session(runner.port, cookie_of(login(runner.port)))
     s.unlock()
     # a connection the venue accepts, so that adding and removing really happen
-    monkeypatch.setattr(trader.adapters, "build", lambda conn, secret: type("A", (), {"check": lambda self: {"balance": 100.0}})())
+    monkeypatch.setattr(trader.adapters, "build", lambda conn, secret: type("A", (), {"check": lambda self: {"balance": 100.0},
+                                                             "forget_cached_reads": lambda self: None})())
     monkeypatch.setattr(dash, "finish_setup", lambda *a, **k: {})
     # the practice step checks the link, not the practice run: no price read, so no wait on the network
     monkeypatch.setattr(dash, "_run_practice", lambda *a, **k: {"verdict": "ready"})
@@ -1945,12 +1988,19 @@ def test_every_action_over_the_link_carries_source_remote(runner, strategy_facto
         ("/api/kill", {"on": True}),
         ("/api/kill", {"on": False}),
         ("/api/practice", {"strategy": built.name, "symbol": sym}),
+        ("/api/test-plan/answer", {"plan": "none", "answer": "yes"}),
+        ("/api/test-plan/setting", {"mode": "advice"}),
     ]
     assert {p for p, _ in steps} == {r for r, v in remote.POST_RIGHTS.items() if v in remote.ACTION_RIGHTS}
     before_state, before_trades = len(journal()), len(trader.journal(10 ** 6))
     for path, body in steps:
         r = s.post(path, body)
         assert not refused(r), (path, r.body)
+    # The line about an action is written after its answer was sent, so the last ones may still be on
+    # their way. Wait for as many as there were actions; what they must say is not relaxed.
+    end = time.time() + 5
+    while time.time() < end and sum(e["event"] == "remote_action" for e in journal()[before_state:]) < len(steps):
+        time.sleep(0.02)
     new_state = journal()[before_state:]
     new_trades = trader.journal(10 ** 6)[::-1][before_trades:]
     acted = {e["route"] for e in new_state if e["event"] == "remote_action"}
@@ -1961,10 +2011,10 @@ def test_every_action_over_the_link_carries_source_remote(runner, strategy_facto
     statuses = {e["route"]: e["status"] for e in new_state if e["event"] == "remote_action"}
     for route in ("/api/activate", "/api/news-check/answer", "/api/trade-settings", "/api/stop", "/api/discard",
                   "/api/connections/add", "/api/connections/remove", "/api/kill", "/api/connections/limits", "/api/connections/rebaseline",
-                  "/api/stop-entries"):
+                  "/api/stop-entries", "/api/test-plan/setting"):
         assert statuses[route] == 200, (route, statuses)
     for ev in ("deployment", "connection_added", "connection_removed", "limits_set", "trade_settings",
-               "news_answer", "kill_switch", "stop_entries", "floor_rebaselined"):
+               "news_answer", "kill_switch", "stop_entries", "floor_rebaselined", "test_plan_setting"):
         assert ev in own, ev
     assert deployments.DASHBOARD == {"source": "dashboard"}   # the local page's own words are unchanged
 

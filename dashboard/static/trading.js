@@ -148,7 +148,8 @@ export function paintBar(){
   // The calm amber strip for "new trades are stopped" shows on the Desk and Positions pages only (it
   // is not an emergency, so it is not forced onto every page the way the red kill banner is).
   const onDeskOrPos = S.view === "desk" || S.view === "overview" || S.view === "positions";
-  setHTML($("#bar"), stopBannerHTML() + (se.on && onDeskOrPos ? stopEntriesStripHTML() : "") + pendingApprovals().map(approvalHTML).join(""));
+  const unsaved = tr.not_saved ? `<div class="banner bad" role="alert"><div class="grow"><b>Nothing can be saved.</b> ${esc(tr.not_saved.says)}</div></div>` : "";
+  setHTML($("#bar"), unsaved + stopBannerHTML() + (se.on && onDeskOrPos ? stopEntriesStripHTML() : "") + pendingApprovals().map(approvalHTML).join(""));
   // passing notices are toasts at the bottom right; the kill banner and approvals stay on top,
   // because they ask for something and must not slide away
   const tz = $("#toasts");
@@ -294,7 +295,8 @@ export function stopSummaryHTML(stop){
 const STOP_X = `<button class="tx" data-tr="stop-x" aria-label="Dismiss"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>`;
 export function stopBannerHTML(){
   const s = T.stop, tr = trading(), kill = !!tr.kill_switch, held = stopHeldHTML(stopHeld()), open = positions().length - stopHeld().length;
-  // on the remote link, Resume needs full control; below it the banner says where to resume
+  // on every banner that says trading is stopped: this button is the only way to turn it back on.
+  // On the remote link it needs full control; below that the banner says where to resume.
   const resume = remoteCan("full") ? `<button class="btn" data-tr="resume" ${T.killBusy ? "disabled" : ""}>${T.killBusy ? "Resuming…" : "Resume trading"}</button>`
     : `<span class="dnote">Resume on the computer that runs the dashboard.</span>`;
   if (s && s.phase === "working"){
@@ -312,7 +314,7 @@ export function stopBannerHTML(){
       ${kill ? resume : ""}${STOP_X}</div>`;
   }
   if (kill){
-    if (open) return `<div class="banner kill" role="alert"><div class="grow"><b>Stopping. ${open} position${open === 1 ? " is" : "s are"} still open.</b> The kill switch is on and the app keeps trying to close ${open === 1 ? "it" : "them"}. No new orders are placed.${held}</div></div>`;
+    if (open) return `<div class="banner kill" role="alert"><div class="grow"><b>Stopping. ${open} position${open === 1 ? " is" : "s are"} still open.</b> The kill switch is on and the app keeps trying to close ${open === 1 ? "it" : "them"}. No new orders are placed.${held}</div>${resume}</div>`;
     return `<div class="banner kill" role="alert"><div class="grow"><b>All trading is stopped.</b> The kill switch is on: no orders are placed and new approval requests are skipped. Your strategies keep showing signals.${held}</div>
       ${resume}</div>`;
   }
@@ -882,7 +884,11 @@ export function estimateValue(c, tr){
    from /api/state (live_accounts), cached and refreshed on a slow cadence. */
 export function accountStanding(c, tr){
   const la = (tr.live_accounts || {})[c.name] || null;
-  const floor = (tr.limits || {}).max_total_loss_usd;
+  // the floor in force: the account's own (accounts.py) when it is tighter than the shared one; none
+  // while a new account waits for your start, because the start on record is the old account's
+  const ac = tr.accounts || {}, on = (ac.connections || {})[c.name] || {}, waits = !!(on.hold && on.hold.kind === "changed");
+  const own = ((ac.accounts || []).find(a => a.key === on.current) || {}).floor_usd, shared = (tr.limits || {}).max_total_loss_usd;
+  const floor = waits ? null : isNum(own) && (!isNum(shared) || own < Math.abs(shared)) ? own : shared;
   const base = Number(c.baseline_equity);
   const stopAt = isNum(base) && base > 0 && isNum(floor) ? base - floor : null;   // value at which trading stops
   const venueRoom = la && isNum(la.loss_room) ? la.loss_room : null;
@@ -973,7 +979,7 @@ export function floorNoteHTML(c, tr){
   if (!f && floorStopped(c, tr) === "unmeasured")
     return `<span class="msg down floornote" role="status">Your agent cannot measure this account's loss against your floor, so it places nothing new here. Re-measure the account to count the floor from its value now.</span>`;
   if (!f) return "";
-  return `<span class="msg down floornote" role="status">Loss floor reached${isNum(f.loss) ? `: down ${fmtUsd(f.loss)}` : ""}${isNum(f.floor) ? ` of your ${fmtUsd(f.floor)} floor` : ""}. Your agent closed what it opened here and places nothing new until you raise the floor or re-measure the account.</span>`;
+  return `<span class="msg down floornote" role="status">Loss floor reached${isNum(f.loss) ? `: down ${fmtUsd(f.loss)}` : ""}${isNum(f.floor) ? ` of ${f.own ? "this account's own" : "your"} ${fmtUsd(f.floor)} floor` : ""}. Your agent closed what it opened here and places nothing new until you ${f.own ? "" : "raise the floor or "}re-measure the account.</span>`;
 }
 export function floorBtnHTML(c, busy, tr){
   if (!remoteCan("full")) return floorOf(c, tr) || c.remeasure ? `<span class="dnote">To re-measure: ${esc(remoteWhy())}</span>` : "";
