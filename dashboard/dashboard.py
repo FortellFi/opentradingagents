@@ -31,7 +31,7 @@ from typing import Dict, List, Optional, Tuple
 from . import inputs as inputs_mod
 from . import (accounts, alerts, backtest, costs, data, deployments, desk_stats, effective_bets as effbets, exits,
                floor_odds, leadtime, lessons, library, live_accounts, live_check, losing_streak, newsgate, odds,
-               paper, review, risk, signals, sources,
+               paper, paper_account, paper_group, review, risk, signals, sources,
                spec, state, strategy_page, switchoff, testplan, trader, variants, versions, whatif)
 from .providers import hyperliquid, sec_edgar, treasury
 from . import kept, secrets
@@ -1586,6 +1586,8 @@ class Live:
         threading.Thread(target=self.review_loop, daemon=True).start()
         alerts.start_if_needed()   # away alerts: no thread at all unless the user set one up
         threading.Thread(target=self.whatif_loop, daemon=True).start()
+        # paper accounts under a rule set: played again as their bars close, never on a page request
+        threading.Thread(target=paper_account.Refresher().loop, daemon=True, name="paper-accounts").start()
 
 
 # ----------------------------------------------------------------- HTTP
@@ -1758,6 +1760,13 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(200, {"paper": paper.tracks(self.live.cfg)})
         elif u.path == "/api/paper/detail":
             self._json(200, paper.detail(q["strategy"], q["symbol"], self.live.cfg))
+        elif u.path == "/api/paper-account":
+            # Paper accounts, saved replays and (``?group=ID``) one paper group, from their saved files
+            # only: no price is read, nothing is played and no order can come from here.
+            if q.get("group"):
+                self._json(200, paper_group.page(q))
+            else:
+                self._json(200, {**paper_account.view(), "groups": paper_group.summaries()})
         elif u.path == "/api/live-check":
             # Live vs backtest, computed ON DEMAND when the detail page opens, never on the
             # 2-second state poll. Cached by (last journal row, bar) so a page reopen is free

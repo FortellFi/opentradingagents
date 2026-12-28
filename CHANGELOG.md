@@ -11,6 +11,14 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 ## [Unreleased]
 
 ### Added
+- **Paper accounts under a rule set**: several strategies on one paper account with a profit target, total
+  and daily loss limits, leverage caps and fees. `opentradingagents paper-account replay` starts it on many
+  past dates and says how often it passes, beside the same trades with no edge; `paper-account start` runs
+  it forward. A rule set is a YAML file: one made-up example ships, your own go in your data folder.
+  `opentradingagents paper-group` runs a large forward test of solo accounts, with a promotion rule fixed at
+  the start and a count of how many would pass by luck. The What if page and the Desk's Paper step show
+  them. None of it can send an order. See `docs/paper-accounts.md`. For its rule files, a quoted key that
+  holds a colon (`"xyz:GOLD": 2`) now also reads without PyYAML.
 - A **test plan**: write down the idea, why it should make money, what would prove it wrong, the
   markets, history, costs, exits, pass rules and every setting that will be tried, and lock it before the
   first result. `opentradingagents test-plan lock <strategy> --why "..." --try fast=10,12,14` locks one,

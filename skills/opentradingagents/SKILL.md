@@ -595,6 +595,27 @@ result's `costs` says what was charged and why. When `costs.assumed` is true no 
 say so, and ask where the user plans to trade before calling the result good.
 Never present them as a promise.
 
+## "What if I ran these together on an account with rules?" / "Would I pass an evaluation?"
+
+A paper account plays several strategies on one shared balance under a rule set: profit target, total and
+daily loss limits, leverage caps, fees. It never sends an order. Rule set keys: `docs/paper-accounts.md`.
+
+```
+$CLI paper-account rules                                     # the rule sets found, and the folder for the user's own
+$CLI paper-account replay --rules example-evaluation --strategies <name>:ZEPHUSDT <name>:NODEUSDT --risk-pct 0.5 1 --save first-look
+$CLI paper-account start  --rules example-evaluation --strategies <name>:ZEPHUSDT --risk-pct 0.5 --name account-2
+$CLI paper-account status [account-2] [--trades]             # `stop account-2` ends it
+$CLI paper-group plan --name spring-test --rules example-evaluation     # many solo accounts, one per strategy
+$CLI paper-group start --plan FILE; $CLI paper-group refresh spring-test --loop    # the loop is a process of its own
+$CLI paper-group status spring-test [--strategy <name>]
+```
+
+- `example-evaluation` is made up. For a real account, write a YAML file with the user in the folder `rules`
+  prints, and have them check every number against that account's own rules.
+- Always pass on the caution with the number: past data flatters a strategy picked on it, the start dates
+  overlap so they are not separate tries, and some pass by luck. Give `no_edge` beside every pass share.
+- A pass, or the label "worth a closer look", switches nothing on and is not a reason to go live by itself.
+
 ## Share a result — including the ones that failed
 
 A failed result is worth more to the next trader than it is sitting on one machine. `$CLI
