@@ -15,10 +15,17 @@
  * Top-level names are prefixed `ds`/`DS` so the render harness, which inlines every module into one
  * scope, sees no clash with the other pages. */
 import {$, esc, setHTML} from "./util.js";
-import {post} from "./app.js";
+import {post, getJSON} from "./app.js";
 import {ago} from "./state.js";
 
-export const DS = {data: null, loading: false, err: null, q: "", filter: "all", msg: "", busy: null};
+export const DS = {data: null, loading: false, err: null, q: "", filter: "all", msg: "", busy: null, byId: {},
+  // the three data tools below the sources: the fund build step, the news words for a market, and
+  // the crypto mood value with its attribution. Typed values live in state so a 2-second repaint
+  // never clears them (the input markup renders from here, like the search box).
+  tool: {fund: {sym: "", plan: null, res: null, busy: false, err: null, poll: 0},
+         news: {sym: "", phrase: "", res: null, busy: false, err: null},
+         cmood: {res: null, busy: false, loaded: false}},
+  toolFocus: null};
 
 /** The label and tone for each source state (the coloured status dot and its one word). */
 export const DS_STATE = {
@@ -109,6 +116,8 @@ export async function dsSend(body, note){
 function dsTestWords(id, r){
   const res = r.result || {};
   if (id === "sec-edgar" && res.tickers) return `SEC EDGAR works: ${res.tickers.toLocaleString()} tickers reachable.`;
+  if (id === "sec-insiders" && res.tickers) return `Insider buying works: SEC reachable, ${res.tickers.toLocaleString()} tickers.`;
+  if (id === "cftc" && res.markets != null) return `Big traders' positions works: ${res.markets} markets, latest report ${res.latest_report || "?"}.`;
   if (id === "us-treasury" && res.days != null) return `US Treasury works: ${res.days} days this year, latest ${res.latest_date || "?"}.`;
   return "The source answered.";
 }
@@ -276,6 +285,173 @@ function dsSummary(d){
   </div>`;
 }
 
+/* ── the data tools (below the sources) ──────────────────────────────────────────
+   Three small tools that act on the new sources: build big fund holdings for one stock, set the
+   news search words for a market and read its tone, and read the one crypto mood value with its
+   attribution. Each one works only when its source is on; a key or contact is never prefilled.
+   They act on a deliberate button press (POST, token-checked), never on a page refresh. */
+
+/* Is a source on? Read from the loaded source list by id. */
+function dsIsOn(id){ const s = DS.byId[id]; return !!(s && s.on); }
+
+/* One tool card shell: an icon, a title, a short line and a body. */
+function dsToolCard(id, title, note, body){
+  return `<article class="ds-tool" id="dstool-${id}">
+    <div class="ds-toolhd"><h3>${esc(title)}</h3></div>
+    <p class="ds-toolnote">${esc(note)}</p>
+    <div class="ds-toolbody">${body}</div></article>`;
+}
+
+/* A plain "this source is off / needs a contact" line, when a tool cannot run yet. */
+function dsToolOff(res, offWord){
+  if (res && res.on === false) return `<p class="ds-tooloff">${esc(res.says || offWord)}</p>`;
+  if (res && res.ready === false) return `<p class="ds-tooloff">${esc(res.says || "This needs the SEC contact under Data above.")}</p>`;
+  return "";
+}
+
+function dsFundCard(){
+  const f = DS.tool.fund;
+  const on = dsIsOn("sec-13f");
+  let body;
+  if (!on) body = `<p class="ds-tooloff">Big fund holdings is off. Switch it on above, then build it for a stock here.</p>`;
+  else {
+    const input = `<div class="ds-toolrow ds-toolrow2">
+      <input type="text" class="ds-toolin" data-dsfund value="${esc(f.sym)}" placeholder="a stock, e.g. AAPL" aria-label="Stock ticker for fund holdings" autocomplete="off" spellcheck="false">
+      <button class="dbtn" data-dsfundplan ${f.busy ? "disabled" : ""}>${f.busy && !f.plan ? "Checking…" : "See the download"}</button></div>`;
+    let detail = "";
+    if (f.err) detail = `<p class="ds-toolerr" role="alert">${esc(f.err)}</p>`;
+    else if (f.res && f.res.job && f.res.job.running) detail = `<p class="ds-toolrun"><span class="ds-spin" aria-hidden="true"></span>Downloading and reading the data sets, one at a time…</p>`;
+    else if (f.res && f.res.says && f.res.quarters_built) detail = `<p class="ds-toolok">${esc(f.res.says)}</p>`;
+    else if (f.plan){
+      const p = f.plan;
+      detail = `<div class="ds-plan">
+        <p class="ds-plansay">${esc(p.says || "")}</p>
+        ${p.download_mb ? `<p class="ds-planmb">About <b>${esc(p.download_mb)} MB</b> to download, each data set deleted as soon as it is read.</p>` : ""}
+        <button class="dbtn" data-dsfundbuild ${f.busy ? "disabled" : ""}>${f.busy ? "Starting…" : (p.download_mb ? "Build it" : "Nothing to download")}</button></div>`;
+    }
+    body = input + (dsToolOff(f.res, "Big fund holdings is off.")) + detail;
+  }
+  return dsToolCard("fund", "Build big fund holdings", "Choose a US stock and build how many big funds hold it, quarter by quarter, from the SEC's 13F data sets.", body);
+}
+
+function dsNewsCard(){
+  const n = DS.tool.news;
+  const on = dsIsOn("gdelt");
+  let body;
+  if (!on) body = `<p class="ds-tooloff">News mood is off. Switch it on above, then set the search words for a market here.</p>`;
+  else {
+    const input = `<div class="ds-toolrow ds-toolrow2">
+      <input type="text" class="ds-toolin ds-toolin-sm" data-dsnewssym value="${esc(n.sym)}" placeholder="market, e.g. AAPL" aria-label="Market symbol" autocomplete="off" spellcheck="false">
+      <input type="text" class="ds-toolin" data-dsnewsphrase value="${esc(n.phrase)}" placeholder="exact search words, e.g. &quot;Apple Inc&quot;" aria-label="News search words" autocomplete="off">
+      <button class="dbtn" data-dsnewsread ${n.busy ? "disabled" : ""}>${n.busy ? "Reading…" : "Read the news"}</button></div>`;
+    let detail = "";
+    if (n.err) detail = `<p class="ds-toolerr" role="alert">${esc(n.err)}</p>`;
+    else if (n.res && n.res.news){
+      const nw = n.res.news;
+      detail = `<div class="ds-newsres">
+        <p class="ds-toolok">${esc(nw.says || "")}</p>
+        ${nw.attribution ? `<p class="ds-attr">${esc(nw.attribution)}</p>` : ""}</div>`;
+    }
+    body = input + `<p class="dnote ds-toolhint">A ticker is never searched on its own. Give the exact words so the tone is about the right company.</p>` + detail;
+  }
+  return dsToolCard("news", "News search words for a market", "Set the exact words to search for a market, and read the tone of recent news for it.", body);
+}
+
+function dsCmoodCard(){
+  const c = DS.tool.cmood;
+  const on = dsIsOn("crypto-fng");
+  let body;
+  if (!on) body = `<p class="ds-tooloff">Crypto mood is off. Switch it on above to read it here.</p>`;
+  else {
+    const cm = c.res && c.res.crypto_mood;
+    // not read: say so plainly, never echo the server's CLI-command hint into the page
+    let val = `<p class="dnote">Not read yet.</p>`;
+    if (cm && cm.known && cm.crypto_mood != null){
+      val = `<div class="ds-cmood">
+        <span class="ds-cmoodv">${esc(cm.crypto_mood)}<i> / 100</i></span>
+        <span class="ds-cmoodlab">${esc(cm.label || "")}</span></div>
+        <p class="ds-attr">${esc(cm.attribution || "")}</p>`;
+    } else if (cm && cm.attribution){
+      val = `<p class="dnote">Not read yet.</p><p class="ds-attr">${esc(cm.attribution)}</p>`;
+    }
+    body = `${val}<button class="dbtn" data-dscmood ${c.busy ? "disabled" : ""}>${c.busy ? "Reading…" : "Read now"}</button>`;
+  }
+  return dsToolCard("cmood", "Crypto mood", "One Fear and Greed number for the whole crypto market, shown with its source.", body);
+}
+
+function dsTools(){
+  if (!(DS.byId["sec-13f"] || DS.byId["gdelt"] || DS.byId["crypto-fng"])) return "";
+  return `<section class="sr-group ds-tools"><h2>Data tools</h2>
+    <p class="dnote ds-toolsintro">These act on a button press, never on a page refresh. A key or contact is never filled in for you.</p>
+    <div class="ds-toolgrid">${dsFundCard()}${dsNewsCard()}${dsCmoodCard()}</div></section>`;
+}
+
+/* ── tool actions ── */
+async function dsFundPlan(){
+  const f = DS.tool.fund; const sym = (f.sym || "").trim();
+  if (!sym){ f.err = "Enter a stock ticker."; paintData(true); return; }
+  f.busy = true; f.err = null; f.plan = null; f.res = null; paintData(true);
+  try {
+    const r = await post("/api/funds", {symbol: sym});
+    f.res = r;
+    if (r.needs_confirm && r.plan) f.plan = r.plan;
+    else if (r.on === false || r.ready === false){ /* dsToolOff shows the message */ }
+  } catch (e){ f.err = e.message; }
+  f.busy = false; paintData(true); dsFocusTool();
+}
+async function dsFundBuild(){
+  const f = DS.tool.fund; const sym = (f.sym || "").trim();
+  f.busy = true; f.err = null; paintData(true);
+  try {
+    await post("/api/funds", {symbol: sym, confirm: true});
+    f.plan = null; dsFundPoll(sym);
+  } catch (e){ f.err = e.message; }
+  f.busy = false; paintData(true);
+}
+function dsFundPoll(sym){
+  const f = DS.tool.fund;
+  if (f.poll) clearInterval(f.poll);
+  const tick = async () => {
+    try {
+      const r = await getJSON("/api/funds?symbol=" + encodeURIComponent(sym));
+      f.res = r;
+      if (!(r.job && r.job.running)){ clearInterval(f.poll); f.poll = 0; }
+    } catch (e){ clearInterval(f.poll); f.poll = 0; f.err = e.message; }
+    paintData(true);
+  };
+  tick();
+  f.poll = setInterval(tick, 2500);
+}
+async function dsNewsRead(){
+  const n = DS.tool.news; const sym = (n.sym || "").trim(), phrase = (n.phrase || "").trim();
+  if (!sym){ n.err = "Enter a market symbol."; paintData(true); return; }
+  n.busy = true; n.err = null; n.res = null; paintData(true);
+  try { n.res = await post("/api/mood", {symbol: sym, phrase: phrase || undefined}); }
+  catch (e){ n.err = e.message; }
+  n.busy = false; paintData(true); dsFocusTool();
+}
+async function dsCmoodRead(){
+  const c = DS.tool.cmood;
+  c.busy = true; paintData(true);
+  try { c.res = await post("/api/mood", {}); c.loaded = true; }
+  catch (e){ /* leave the previous value; a failure is shown by the unchanged state */ }
+  c.busy = false; paintData(true);
+}
+/* read the stored crypto mood once when the page opens, without a request to the source (GET) */
+async function dsCmoodLoad(){
+  const c = DS.tool.cmood;
+  if (c.loaded || c.busy || !dsIsOn("crypto-fng")) return;
+  c.loaded = true;
+  try { c.res = await getJSON("/api/mood"); paintData(true); } catch (e){ /* shown as no value yet */ }
+}
+
+/* keep the caret in the tool input the user was typing in, across a forced repaint */
+function dsFocusTool(){
+  if (!DS.toolFocus) return;
+  const i = document.querySelector(`[${DS.toolFocus}]`);
+  if (i){ i.focus(); if (i.setSelectionRange) i.setSelectionRange(i.value.length, i.value.length); }
+}
+
 export function paintData(force){
   const el = $("#data");
   if (!el) return;
@@ -285,6 +461,8 @@ export function paintData(force){
   else if (!DS.data) html = `<div class="dcard"><div class="dempty">Loading…</div></div>`;
   else {
     const d = DS.data;
+    DS.byId = {};
+    DS_ORDER.forEach(g => (d.by_group[g] || []).forEach(s => { DS.byId[s.id] = s; }));
     const byGroup = g => (d.by_group[g] || []).filter(dsMatches);
     // The outside sources (and the news card) sit side by side in one grid, each card carrying
     // its own small group chip, instead of a near-empty section per group.
@@ -311,10 +489,12 @@ export function paintData(force){
       ${nothing ? `<div class="dcard"><div class="dempty">No sources match. Clear the search or the filter.</div></div>` : ""}
       ${cards ? `<section class="sr-group"><h2>Sources</h2><div class="srs">${cards}</div></section>` : ""}
       ${prices.length ? `<section class="sr-group"><h2>Prices · built in</h2>
-        <div class="sr-pgrid">${prices.map(dsPriceRow).join("")}</div></section>` : ""}`;
+        <div class="sr-pgrid">${prices.map(dsPriceRow).join("")}</div></section>` : ""}
+      ${dsTools()}`;
   }
   if (force) el._h = null;
   setHTML(el, html);
+  dsCmoodLoad();
 }
 
 /* ── events ── */
@@ -328,10 +508,23 @@ document.addEventListener("click", e => {
   if (flt){ DS.filter = flt.dataset.dsfilter; paintData(true); return; }
   const msg = e.target.closest("[data-dsmsg]");
   if (msg){ DS.msg = ""; paintData(true); return; }
+  // the data tools
+  if (e.target.closest("[data-dsfundplan]")){ dsFundPlan(); return; }
+  if (e.target.closest("[data-dsfundbuild]")){ dsFundBuild(); return; }
+  if (e.target.closest("[data-dsnewsread]")){ dsNewsRead(); return; }
+  if (e.target.closest("[data-dscmood]")){ dsCmoodRead(); return; }
 });
 document.addEventListener("input", e => {
   const s = e.target.closest && e.target.closest("[data-dssearch]");
-  if (s){ DS.q = s.value; paintData(true); const i = $("[data-dssearch]"); if (i){ i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }
+  if (s){ DS.q = s.value; paintData(true); const i = $("[data-dssearch]"); if (i){ i.focus(); i.setSelectionRange(i.value.length, i.value.length); } return; }
+  // the data tool inputs: keep the value in state and refocus, so a 2-second repaint never clears it
+  const t = e.target.closest && e.target.closest("[data-dsfund],[data-dsnewssym],[data-dsnewsphrase]");
+  if (t){
+    if (t.hasAttribute("data-dsfund")){ DS.tool.fund.sym = t.value; DS.toolFocus = "data-dsfund"; }
+    else if (t.hasAttribute("data-dsnewssym")){ DS.tool.news.sym = t.value; DS.toolFocus = "data-dsnewssym"; }
+    else { DS.tool.news.phrase = t.value; DS.toolFocus = "data-dsnewsphrase"; }
+    paintData(true); dsFocusTool();
+  }
 });
 function dsSaveContact(inp){
   const v = (inp.value || "").trim();

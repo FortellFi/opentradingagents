@@ -11,6 +11,16 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 ## [Unreleased]
 
 ### Added
+- **More data a strategy can read beside price**, from five outside sources, each with its own switch
+  under Data and off by default. `inputs:` in strategy.md takes `insider_buy_usd` and `insider_buyers`
+  (SEC Form 4), `fund_holders`, `fund_holders_chg` and `fund_shares_chg_pct` (SEC Form 13F),
+  `spec_net_pct` and `spec_net_pct_rank` (CFTC Commitments of Traders), `news_tone` and `news_tone_z`
+  (GDELT, with `news_phrase:`) and `crypto_mood` (the Fear and Greed Index by alternative.me). Every
+  value carries the moment it was published, not the date it is about, so a backtest never sees it
+  early; an unknown value opens no new position, while exits and stops still work. Commands:
+  `insiders`, `positioning`, `funds` (`--build` downloads the SEC's quarterly data sets after stating
+  the size) and `mood`. The Data page gets the five cards and three tools under them. The SEC sources
+  share the one contact given for SEC EDGAR. Strategies without these inputs run as before.
 - A **test plan**: write down the idea, why it should make money, what would prove it wrong, the
   markets, history, costs, exits, pass rules and every setting that will be tried, and lock it before the
   first result. `opentradingagents test-plan lock <strategy> --why "..." --try fast=10,12,14` locks one,

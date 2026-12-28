@@ -256,6 +256,49 @@ return {"action": "flat", "reason": "crowd not short"}
 - The funding a strategy READS is not the funding it is CHARGED. Charging is still
   `--funding-bps` on the backtest, a flat rate you choose; reading it changes no cost.
 
+**Inputs from an outside source** (SEC, CFTC, GDELT, alternative.me) come by market symbol, not from the
+candle source, so they work on any `data:`. Each needs its source switched on under Data
+(`opentradingagents sources`). Say so to the user before you use one: while the source is off the value
+is `None` and the strategy opens nothing.
+
+- `insider_buy_usd`, `insider_buyers` (US stocks, from SEC Form 4): dollars of open-market insider
+  purchases and the number of distinct insiders who bought over the trailing 90 days, known at the
+  filing's acceptance time. `None` off a US stock, before coverage, or when the source is off.
+
+```yaml
+inputs: [insider_buyers]   # needs the "Insider buying" source on; US stocks only
+```
+
+```python
+b = candles[-1]["insider_buyers"]       # distinct insiders who bought in the last 90 days; None if unknown
+if b is not None and b >= 3:
+    return {"action": "long", "stop": candles[-1]["close"] * 0.95, "reason": f"{b} insiders buying"}
+return {"action": "flat", "reason": "no insider cluster"}
+```
+
+- `spec_net_pct`, `spec_net_pct_rank` (commodities OTA knows, from the CFTC Commitments of Traders
+  report): large speculators' net futures position as a percent of open interest, and where that sits
+  in its own trailing 3-year range (0-100), mapped by exact contract code. Known only from the day the
+  report is published (Friday weekly, now Wednesday and Friday), never the position date. `None` off a
+  mapped commodity or when the source is off.
+- `fund_holders`, `fund_holders_chg`, `fund_shares_chg_pct` (US stocks and ETFs, from SEC Form 13F):
+  how many investment managers reported holding it at the latest quarter end, the change from the
+  quarter before, and the percent change in their shares. Known only from 30 days after the SEC's
+  quarterly data set window closed, never the quarter end. Read from data the user built with
+  `funds TICKER --build`; a strategy never downloads it. `fund_shares_chg_pct` is `None` when a split
+  or a CUSIP change cannot be ruled out. `None` too when the quarter is over 120 days old.
+- `news_tone`, `news_tone_z` (any market, from GDELT): the article-weighted average tone of the news
+  matching `news_phrase` over the last 7 complete UTC days (below 0 is negative), and that number in
+  standard deviations from its own last 180 days. A day with no articles is unknown, never neutral.
+  `news_phrase` is required: the exact words to search, never a bare ticker.
+- `crypto_mood` (any market, from alternative.me): the Crypto Fear and Greed Index, 0 to 100. One
+  value for the whole crypto market, computed from Bitcoin, not a reading of the coin traded.
+
+```yaml
+inputs: [news_tone, fund_holders_chg]
+news_phrase: "Apple Inc"          # or one per market: {AAPL: "Apple Inc", MSFT: "Microsoft"}
+```
+
 ## 4. signal.py
 
 ```python

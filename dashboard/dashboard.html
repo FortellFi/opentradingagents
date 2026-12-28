@@ -3598,6 +3598,35 @@ a.dbtn.ghost{text-decoration:none}
 .sr-slink{color:var(--accent);text-decoration:none}
 .sr-slink:hover{text-decoration:underline}
 @media (max-width:520px){.sr-summary{grid-template-columns:repeat(2,1fr)}}
+/* Data page: the tools under the sources */
+.ds-tools{margin-top:28px;padding-top:20px;border-top:1px solid var(--line)}
+.ds-toolsintro{margin:-4px 0 14px}
+.ds-toolgrid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px}
+.ds-tool{border:1px solid var(--line);border-radius:14px;padding:14px 16px;background:var(--bg-sub);display:flex;flex-direction:column;gap:8px}
+.ds-toolhd h3{font-size:14px;margin:0}
+.ds-toolnote{font-size:12px;color:var(--text-2);line-height:1.5;margin:0}
+.ds-toolbody{display:flex;flex-direction:column;gap:9px;margin-top:2px}
+.ds-toolrow{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.ds-toolrow2{flex-direction:column;align-items:stretch}
+.ds-toolin{flex:1;min-width:0;font:inherit;font-size:13px;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:7px 9px}
+.ds-toolin:focus{border-color:var(--accent);outline:none}
+.ds-toolin-sm{flex:none;width:100%}
+.ds-toolhint{margin:0;font-size:11px}
+.ds-tooloff{font-size:12px;color:var(--text-3);margin:0}
+.ds-toolerr{font-size:12px;color:var(--down);margin:0}
+.ds-toolok{font-size:12.5px;color:var(--text);line-height:1.55;margin:0}
+.ds-toolrun{font-size:12.5px;color:var(--text-2);display:flex;align-items:center;gap:8px;margin:0}
+.ds-plan{display:flex;flex-direction:column;gap:7px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
+.ds-plansay,.ds-planmb{margin:0;font-size:12.5px;color:var(--text-2);line-height:1.5}
+.ds-attr{margin:0;font-size:11px;color:var(--text-3);line-height:1.45}
+.ds-cmood{display:flex;align-items:baseline;gap:10px}
+.ds-cmoodv{font-size:28px;font-weight:700;color:var(--text);font-variant-numeric:tabular-nums;line-height:1}
+.ds-cmoodv i{font-style:normal;font-size:15px;color:var(--text-3);font-weight:600}
+.ds-cmoodlab{font-size:13px;color:var(--text-2);text-transform:capitalize}
+@media (max-width:900px){.ds-toolgrid{grid-template-columns:1fr}}
+.ds-spin{width:13px;height:13px;border:2px solid var(--line-strong);border-top-color:var(--accent);border-radius:50%;display:inline-block;flex:none}
+@media (prefers-reduced-motion:no-preference){.ds-spin{animation:ds-spin .8s linear infinite}}
+@keyframes ds-spin{to{transform:rotate(360deg)}}
 /* ── accounts on a connection (accounts.js): the menu beside the venue menu, the calm card when an
    account ended, the dialog to start on the new one, and the read-only card of an ended account ── */
 .ac-menu .gv-menu{min-width:260px}
