@@ -341,7 +341,7 @@ def _build_checks(order: Optional[Dict], ctx: Dict, cfg: Dict, problems: List[st
     # the kill switch -- from the fact in ctx, never from an empty refusal list
     if ctx.get("kill"):
         rows.append(_ck("kill_switch", False, claim("kill switch") or "The kill switch is on",
-                        "Turn trading back on in the dashboard."))
+                        "Press Resume trading in the dashboard."))
     else:
         rows.append(_ck("kill_switch", True, "Kill switch is off"))
 

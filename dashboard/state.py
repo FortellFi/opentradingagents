@@ -229,6 +229,36 @@ _ABS_LIMITS = {"max_daily_loss_usd", "max_total_loss_usd"}
 #: value check only has to reject non-finite and negative numbers, never 0.
 
 
+#: Which way each pass rule gets stricter: "higher" (a minimum) or "lower" (a maximum). A rule that
+#: is null is off. A rule with no entry here counts as looser either way, so a new one must say.
+RULE_DIRECTION = {
+    "sharpe_min": "higher",
+    "max_drawdown_pct": "lower",
+    "trades_min": "higher",
+    "profit_factor_min": "higher",
+    "deflated_sharpe_min": "higher",
+}
+
+
+def rules_loosening_reason(proposed: Dict[str, Any], current: Dict[str, Any]) -> Optional[str]:
+    """``None`` when every proposed pass rule is equal or stricter, else one plain sentence naming
+    the first that is looser. The rules' sibling of ``limits_loosening_reason``."""
+    for key, value in proposed.items():
+        now = current.get(key)
+        try:
+            new = None if value is None else float(value)
+        except (TypeError, ValueError):
+            new = math.nan   # not a number: judged as looser, never let through as "no change"
+        if new == now or (now is None and new is not None and math.isfinite(new) and key in RULE_DIRECTION):
+            continue
+        higher = RULE_DIRECTION.get(key) == "higher"
+        if (new is None or not math.isfinite(new) or key not in RULE_DIRECTION
+                or (new < now if higher else new > now)):
+            return (f"{key} from {_fmt_amount(now)} to {_fmt_amount(value)} makes a pass rule looser; "
+                    f"change it in the dashboard (the pass rules on the Desk)")
+    return None
+
+
 def _is_number(v: Any) -> bool:
     return isinstance(v, (int, float)) and not isinstance(v, bool)
 
@@ -644,6 +674,23 @@ def answer(key: str, value: Any, from_dashboard: bool = False) -> Dict[str, Any]
         set_config_path(path, value)
     _mark_answered(key)
     return onboarding()
+
+
+def answers_loosening_reason(answers: Dict[str, Any]) -> Optional[str]:
+    """``None`` when no onboarding answer here loosens a hard limit or a pass rule, else why the
+    first one does. Read before any answer is written, so a refused set writes nothing."""
+    cfg = load_config()
+    for key, value in answers.items():
+        q = _BY_KEY.get(key) or {"writes": ""}
+        path = q["writes"].partition(":")[2]
+        why = None
+        if key == "rules":
+            why = rules_loosening_reason(value if isinstance(value, dict) else {}, cfg["rules"])
+        elif path.startswith("limits."):
+            why = limits_loosening_reason({path.split(".", 1)[1]: _check(q, value)}, cfg["limits"])
+        if why:
+            return why
+    return None
 
 
 def _answer_limit(key: str, value: Any) -> None:
