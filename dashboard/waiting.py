@@ -54,8 +54,10 @@ EVENT_KINDS: Dict[str, Tuple[str, ...]] = {
     "failed": ("problem",), "rejected": ("problem",), "close_failed": ("problem",),
     "open_unprotected": ("problem",), "open_unknown": ("problem",), "open_not_filled": ("problem",),
     "nofill": ("problem",), "missing_but_protected": ("problem",), "missing_no_close_shown": ("problem",),
-    "journal_unreadable": ("problem",),
+    "journal_unreadable": ("problem",), "entry_record_reset": ("problem",),
+    "entry_retry": (),   # the "failed" before it is the problem; an ask is an approval
     "kill_switch": (),   # a stop only when it was switched on, see _kinds
+    "stop_entries": (),  # the same: a stop only when new trades were stopped, see _kinds
     "skipped": (), "stop_moved": (), "exit_caught_up": (), "foreign_positions": (), "approvals_cancelled": (),
     "connection_added": (), "connection_removed": (), "floor_rebaselined": (),
     # names other open changes record, listed so that merging them in any order stays quiet
@@ -68,7 +70,7 @@ EVENT_KINDS: Dict[str, Tuple[str, ...]] = {
     # until the user chooses; a position kept open because its account is unconfirmed is a problem
     "account_ended": ("stopped",), "account_changed": ("stopped",), "account_balance_rose": ("stopped",),
     "account_position_check": ("problem",), "missing_account_unsure": ("problem",),
-    "account_seen": (), "account_started": (), "account_kept": (), "account_position_kept": (),
+    "account_seen": (), "account_started": (), "account_reopened": (), "account_kept": (), "account_position_kept": (),
     "account_other_trade_left": (),
     # journal.jsonl
     "limits_set": (), "trade_settings": (), "deployment": (), "backtest": (),
@@ -225,7 +227,7 @@ def _kinds(event: str, row: Dict[str, Any]) -> Tuple[str, ...]:
     if kinds is None:   # a name this code does not know yet: treated as a problem, never silent
         return ("problem",)
     out = list(kinds)
-    if event == "kill_switch" and row.get("on"):
+    if event in ("kill_switch", "stop_entries") and row.get("on"):
         out.append("stopped")
     if event == "rejected":
         reasons = row.get("reasons")

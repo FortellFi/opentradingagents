@@ -111,7 +111,9 @@ def compute(onboarding: Dict[str, Any], stages: List[Dict],
     any_backtest = any(s.get("runs") for s in stages)
     any_pass = any(_passed(s) for s in stages)
     any_paper = any(s.get("stage") in ("paper", "live") for s in stages)
-    any_live = any(s.get("stage") == "live" for s in stages)
+    # ``summary`` too: a strategy live on one market and on paper on another has one stage in
+    # ``stages``, and that one may read paper.
+    any_live = any(s.get("stage") == "live" for s in [*stages, *(summary or [])])
 
     # The step is the furthest one really reached, so it never goes backward: Live and Paper win
     # over any earlier gap (a failed latest backtest, a missing goal). Below them the order is the

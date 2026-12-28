@@ -486,7 +486,8 @@ def user_dir() -> Path:
     else -- while its paper deployment stayed on the books, quietly deciding nothing.
     """
     p = state.home() / "strategies"
-    p.mkdir(parents=True, exist_ok=True)
+    if not state.READ_ONLY:
+        p.mkdir(parents=True, exist_ok=True)
     return p
 
 
@@ -506,7 +507,7 @@ def strategies_dirs() -> List[Path]:
 def discover() -> Dict[str, Path]:
     found: Dict[str, Path] = {}
     for d in strategies_dirs():
-        for child in sorted(d.iterdir()):
+        for child in sorted(d.iterdir()) if d.is_dir() else []:   # not made under state.read_only()
             if (child / "strategy.md").exists() and child.name not in found:
                 found[child.name] = child
     return found

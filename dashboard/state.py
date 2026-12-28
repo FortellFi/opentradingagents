@@ -106,6 +106,11 @@ DEFAULT_CONFIG = {
         # If nothing fills within max_slippage_pct, try again this many more times with a fresh
         # price (re-checking the setup is still valid each time) before giving up.
         "nofill_retries": 2,
+        # An entry the venue could not take for a passing reason (busy, not reachable) and surely
+        # did not place is tried again after 1, 3 and 8 minutes, but no later than this share of the
+        # signal's candle: 0.1 is 24 minutes on 4h, 6 on 1h. Then you are asked. 0 = never on its
+        # own, only asked. See dashboard/entry_retry.py.
+        "entry_retry_cutoff": 0.1,
         # An entry is refused when the exchange would liquidate it before its stop, or less than
         # this far past the stop, in percent of the entry-to-stop distance (dashboard/liquidation.py).
         # 20 matches the room check's allowance for a stop that fills late (limits.stop_overshoot_pct).
@@ -350,9 +355,26 @@ def limits_loosening_reason(proposed: Dict[str, Any], current: Dict[str, Any]) -
     return None
 
 
+#: Set inside ``read_only()``: nothing under the app home is created, changed or locked.
+READ_ONLY = False
+
+
+@contextmanager
+def read_only() -> Iterator[None]:
+    """For a command that only reports (``next``): whatever it reads on the way may not save,
+    cache or journal anything. Process wide, so for a one-shot command, never the dashboard."""
+    global READ_ONLY
+    was, READ_ONLY = READ_ONLY, True
+    try:
+        yield
+    finally:
+        READ_ONLY = was
+
+
 def home() -> Path:
     p = Path(os.environ.get("OPENTRADINGAGENTS_HOME", Path.home() / ".opentradingagents"))
-    p.mkdir(parents=True, exist_ok=True)
+    if not READ_ONLY:
+        p.mkdir(parents=True, exist_ok=True)
     return p
 
 
@@ -549,8 +571,9 @@ ONBOARDING = (
     {"key": "max_total_loss_usd", "step": 7, "from_chat": False, "kind": "money",
      "writes": "config:limits.max_total_loss_usd",
      "ask": "And if you lose this much in total, stop everything?",
-     "why": "The floor. Trading cannot be switched on until you have chosen it: everything "
-            "stops and open positions close once it is reached."},
+     "why": "The floor. Trading cannot be switched on until you have chosen it: once it is "
+            "reached, your agent closes every position it opened and places nothing new until "
+            "you raise it or re-measure the account in the dashboard."},
 )
 
 #: What the profile remembers about the person. Everything else an answer touches is config,
@@ -576,6 +599,9 @@ def set_profile(**fields) -> Dict[str, Any]:
     if "goal" in fields and fields["goal"] is not None:
         fields = {**fields, "goal": clean_goal_text(fields["goal"])}
     p = read_json("profile.json", {})
+    # A profile that was there before it ever had a goal belongs to someone already set up.
+    if p and {"goal", "goal_kind"} & set(fields) and not {"goal", "goal_kind"} & set(p):
+        p["before_goal"] = True
     # goal and goal_kind may be set back to empty on purpose (a cleared goal), so they are the
     # two fields a None is allowed to leave alone but an empty value is allowed to write.
     p.update({k: v for k, v in fields.items() if v is not None})
@@ -706,6 +732,14 @@ def applicable_keys(goal_kind: Optional[str]) -> List[str]:
     return ["goal"] + list(_GOAL_NEEDS[gk])
 
 
+def _returning(prof: Dict) -> bool:
+    """Set up before now, so the first-run screen stays away: anything is deployed, or the
+    profile dates from before the goal question (a new user answers the goal first)."""
+    from . import deployments   # here, not at the top: it imports this module
+    before_goal = bool(prof) and not {"goal", "goal_kind"} & set(prof)
+    return bool(deployments.load() or prof.get("before_goal") or before_goal)
+
+
 def onboarding() -> Dict[str, Any]:
     """The interview, what has been answered, and what is still missing FOR THIS GOAL.
 
@@ -736,7 +770,7 @@ def onboarding() -> Dict[str, Any]:
         if applies and q["key"] not in answered:
             missing.append(q["key"])
         questions.append({**{k: v for k, v in q.items()}, "applies": applies})
-    return {"onboarded": not missing, "questions": questions, "answers": answers,
+    return {"onboarded": not missing, "returning": _returning(prof), "questions": questions, "answers": answers,
             "missing": missing, "steps": max(q["step"] for q in ONBOARDING),
             "goal": prof.get("goal") or "", "goal_kind": goal_kind}
 
@@ -805,6 +839,8 @@ def read_json(name: str, default: Any) -> Any:
 
 
 def write_json(name: str, data: Any) -> None:
+    if READ_ONLY:
+        return
     p = home() / name
     tmp = p.with_suffix(".tmp")
     tmp.write_text(json.dumps(data, indent=2, sort_keys=True))
@@ -857,6 +893,9 @@ def lock(name: str = "lock") -> Iterator[None]:
     The default ``lock`` is the trading lock, so two agent runs never trade at the same time.
     Pass a ``name`` for an independent lock (for example ``lessons.lock``) that must not
     contend with trading but wants the same cross-platform, stale-safe mechanism."""
+    if READ_ONLY:      # nothing is written under it, so there is nothing to guard
+        yield
+        return
     p = home() / name
     deadline = time.time() + 30
     while True:
@@ -888,6 +927,8 @@ def lock(name: str = "lock") -> Iterator[None]:
 
 def journal(event: str, **fields: Any) -> dict:
     entry = {"at": int(time.time()), "event": event, **fields}
+    if READ_ONLY:
+        return entry
     with open(home() / "journal.jsonl", "a") as f:
         f.write(json.dumps(entry, sort_keys=True) + "\n")
     return entry

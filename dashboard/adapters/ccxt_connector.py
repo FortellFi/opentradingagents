@@ -3,15 +3,22 @@
 No exchange-specific code lives here; CCXT does that work. CCXT itself is not part of
 opentradingagents: it is installed on first use into ``~/.opentradingagents/lib`` (see ``ensure_ccxt``).
 """
+import math
 import subprocess
 import sys
 import time
 from typing import Dict, Optional
 
 from .. import state
-from . import AdapterError, BaseAdapter, NoFillError, ProtectionError, UnknownOrderError, orders
+from . import (AdapterError, BaseAdapter, NoFillError, ProtectionError, UnknownOrderError, before_send,
+               not_placed, orders)
 
 QUOTES = ("USDT", "USDC", "USD")
+#: CCXT's names for an exchange's own answer that it did not take the order, so nothing was placed.
+#: Any other error, a plain ExchangeError too (a code CCXT does not know), says nothing for sure.
+REFUSED = ("InsufficientFunds", "InvalidOrder", "BadRequest", "AuthenticationError", "MarketClosed")
+#: Kinds of InvalidOrder that may be about this very order: it could be there already.
+NOT_PROOF = ("DuplicateOrderId", "OrderNotFound", "OrderNotCached")
 
 # Practice (fake-money) environments. Some exchanges retired their futures testnet in favour
 # of "demo trading", which CCXT reaches with enable_demo_trading() and which uses its own keys.
@@ -102,6 +109,8 @@ class CCXTAdapter(BaseAdapter):
     #: Makes the client order ID sent with every order. CCXT passes ``clientOrderId`` on in
     #: each exchange's own field (newClientOrderId, orderLinkId, clOrdId, clientOid, text...).
     new_client_id = staticmethod(orders.client_id)
+    #: An exchange account holds several quote currencies: the floor reads only the baseline's.
+    BALANCE_NEEDS_CURRENCY = True
 
     def __init__(self, connection: Dict, secret: Dict[str, str]):
         super().__init__(connection, secret)
@@ -133,7 +142,7 @@ class CCXTAdapter(BaseAdapter):
     # ---- helpers
     def _markets(self):
         if not self._loaded:
-            self.ex.load_markets()
+            self._call("reading the markets", self.ex.load_markets)
             self._loaded = True
         return self.ex.markets
 
@@ -163,6 +172,33 @@ class CCXTAdapter(BaseAdapter):
                 "testnet": bool(self.connection.get("testnet")), "exchange": self.label}
 
     def balance(self, symbol: str) -> float:
+        """Equity in ``symbol``'s quote currency. With no symbol (``""``, the account as a
+        whole: the loss floor's read), the total in the one currency the floor's baseline was
+        measured in (``baseline_currency`` on the connection, recorded at connect and at
+        re-measure), never another: an account that moves its money from one quote currency to
+        another would otherwise read as a loss or hide one. Raises when no currency was
+        recorded, or its total is missing, not a number, or not above zero, so a missing figure
+        is never read as a balance.
+
+        CCXT's ``total`` is what the exchange reports as the wallet balance; on some exchanges
+        it leaves out the unrealised P&L of open positions, so a loss still open may not show
+        in it until the position closes."""
+        if not symbol:
+            cur = self.connection.get("baseline_currency")
+            if not cur:
+                raise AdapterError(f"{self.label}: no currency was recorded with this account's starting "
+                                   f"balance, so its loss cannot be measured; re-measure the account in "
+                                   f"the dashboard")
+            b = self._call("reading the balance", self.ex.fetch_balance)
+            v = (b.get("total") or {}).get(cur)
+            try:
+                v = float(v)
+            except (TypeError, ValueError):
+                v = None
+            if v is None or not math.isfinite(v) or v <= 0:
+                raise AdapterError(f"{self.label}: the balance has no readable {cur} total, the currency "
+                                   f"the starting balance was measured in, so the account's value is unknown")
+            return v
         quote = self._market(symbol)["quote"]
         b = self._call("reading the balance", self.ex.fetch_balance)
         return float((b.get("total") or {}).get(quote) or 0.0)
@@ -309,19 +345,20 @@ class CCXTAdapter(BaseAdapter):
         return cancelled
 
     def open(self, symbol, side, qty, stop, target, leverage, margin_mode, max_slippage_pct=0.2) -> Dict:
-        m = self._market(symbol)
-        u = m["symbol"]
-        warnings = []
-        flat = self.position(symbol) is None
-        if flat:
-            self.cleanup(symbol)  # never leave stale stops from an earlier trade around a new position
-        warnings += self._set_margin(u, leverage, margin_mode)
-        amount = float(self.ex.amount_to_precision(u, self._contracts(m, qty)))
-        buy = side == "long"
-        # Limit "immediate or cancel": fills only at prices within max_slippage_pct of now, the rest is
-        # cancelled at once. A market order on a thin book can fill far away from the price you saw.
-        ref = self.price(symbol)
-        limit = float(self.ex.price_to_precision(u, ref * (1 + (1 if buy else -1) * max_slippage_pct / 100)))
+        with before_send():
+            m = self._market(symbol)
+            u = m["symbol"]
+            warnings = []
+            flat = self.position(symbol) is None
+            if flat:
+                self.cleanup(symbol)  # never leave stale stops from an earlier trade around a new position
+            warnings += self._set_margin(u, leverage, margin_mode)
+            amount = float(self.ex.amount_to_precision(u, self._contracts(m, qty)))
+            buy = side == "long"
+            # Limit "immediate or cancel": fills only at prices within max_slippage_pct of now, the rest is
+            # cancelled at once. A market order on a thin book can fill far away from the price you saw.
+            ref = self.price(symbol)
+            limit = float(self.ex.price_to_precision(u, ref * (1 + (1 if buy else -1) * max_slippage_pct / 100)))
 
         def find(u, cid):  # a lost entry: found by its ID, or by a position where there was none
             why = None
@@ -337,7 +374,14 @@ class CCXTAdapter(BaseAdapter):
                 raise why
             return None
 
-        order = self._entry(u, "buy" if buy else "sell", amount, limit, find)
+        try:
+            order = self._entry(u, "buy" if buy else "sell", amount, limit, find)
+        except AdapterError as e:
+            why = e.__cause__
+            if why is not None and not orders.ambiguous(e) and any(orders.is_a(why, n) for n in REFUSED) \
+                    and not any(orders.is_a(why, n) for n in NOT_PROOF):
+                not_placed(e)
+            raise
         if order.get("filled") is None or order.get("status") not in ("closed", "canceled", "expired"):
             try:
                 order = self.ex.fetch_order(order["id"], u)

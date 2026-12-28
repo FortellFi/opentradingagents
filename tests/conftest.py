@@ -1,5 +1,6 @@
 import math
 import textwrap
+import threading
 
 import pytest
 
@@ -151,3 +152,13 @@ def no_remembered_keys():
     secret_scan._EXACT.clear()
     yield
     secret_scan._EXACT.clear()
+
+
+@pytest.fixture(autouse=True)
+def paper_progress_done(monkeypatch):
+    """A state read starts the paper replay on its own thread. It is waited for before the
+    test's environment is undone, so it never reads or writes another home."""
+    yield
+    for t in threading.enumerate():
+        if t.name == "paper-progress":
+            t.join(10)

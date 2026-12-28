@@ -130,6 +130,20 @@ try { DV.gv = "all"; out.heroall = renderDeskV3(); DV.gv = _single; } catch (e){
 // the Account views (accounts.js): the Overview as it renders for each account and for all of them
 out.acctviews = {};
 // the account notice at the bottom of the sidebar, and its slim bar for narrow screens
+try {
+  const _n = "demo-exchange", _paint = acPaintDialog;
+  acPaintDialog = () => {}; document.getElementById = document.getElementById || (() => null);
+  acctOpenDialog(_n); out.acctdialog = acDialog(); out.acctkey = AC.key;
+  AC.floor[_n] = "12.5"; AC.pick[_n] = {"x|Y": "auto"}; AC.ans[_n] = {k: "mine"};
+  acctOpenDialog(_n); out.acctkept = AC.floor[_n] || "";
+  const _h = (acConns()[_n] || {}).hold;
+  if (_h && _h.to){   // the venue moves on while the window is open
+    _h.to = "a3"; out.acctmoved = acDialog();
+    acctOpenDialog(_n); out.acctcleared = [AC.floor[_n], AC.pick[_n], AC.ans[_n], AC.key].map(x => x ?? null);
+    _h.to = "a2";
+  }
+  AC.dlg = null; acPaintDialog = _paint;
+} catch (e){ out.acctdialog = "THREW: " + e.message; }
 try { out.notice = acNoticeHTML(acNotices(), false); out.noticebar = acNoticeHTML(acNotices(), true); } catch (e){ out.notice = out.noticebar = "THREW: " + e.message; }
 const _acList = ((S.data.trading || {}).accounts || {}).accounts || [];
 if (_acList.length > 1){
@@ -156,6 +170,14 @@ try { out.ideastage = renderDeskV3(); } catch (e){ out.ideastage = "THREW: " + e
 DV.stageFilter = "live";
 try { out.activity = activityPage(); } catch (e){ out.activity = "THREW: " + e.message; }
 try { out.livedetail = liveDetail("sample-trend"); } catch (e){ out.livedetail = "THREW: " + e.message + "\\n" + (e.stack||""); }
+// Live vs backtest: one result with its fees taken off, and one whose row does not say which fees it has
+try {
+  const lcRow = (lv, gap) => ({signal_bar_ts: 1797426000000, side: "long", live: lv, backtest: {r: 0.979}, r_gap: gap, live_exit: "app", backtest_exit: "signal", exit_match: true});
+  out.livecheck = liveDetail("sample-trend", {liveCheck: {pairs: [{symbol: "ZEPHUSDT", counts: {matched: 2, live: 2},
+    r_gap: {count: 2, avg: 0.005, within_luck: null, enough: true, fees_unknown: 1, fees_decide: true, avg_if_fees_missing: 0},
+    matched: [lcRow({pnl: 9.89, r: 0.979, fees_off: 0.1, r_if_fees_missing: 0.979}, 0.0001),
+              lcRow({pnl: 9.89, r: 0.989, fees_off: null, r_if_fees_missing: 0.979}, 0.01)]}]}});
+} catch (e){ out.livecheck = "THREW: " + e.message; }
 DV.hilite = "ZEPHUSDT";   // a notification asking to flag one market's row
 try { out.livedetail_hl = liveDetail("sample-trend"); } catch (e){ out.livedetail_hl = "THREW: " + e.message; }
 DV.hilite = "";
@@ -2326,6 +2348,11 @@ _EVENT_ROW = {
     "account_started": {"message": "account 2 started"},
     "account_balance_rose": {"message": "money was added"},
     "account_kept": {"message": "account kept"},
+    "stop_entries": {"on": True},
+    "account_reopened": {"account": "a1"},
+    "entry_retry": {"side": "long", "step": "scheduled", "retry_at": NOW + 180, "attempt": 1, "of": 3},
+    "floor_reached": {"connection": "demo-exchange", "floor": 5.5, "loss": 6.75},
+    "floor_released": {"connection": "demo-exchange", "reason": "the account was re-measured in the dashboard"}
 }
 
 
@@ -2362,6 +2389,48 @@ def test_every_activity_event_is_one_short_human_line(page, d, tmp_path):
         for raw in names:
             if "_" in raw:
                 assert raw not in text, f"a raw event name leaked into a row: {raw} in {text!r}"
+
+
+# ── the loss floor (reached, latched, cleared) ─────────────────────────────
+
+def test_a_reached_loss_floor_is_the_first_breach_on_the_overview(page, d, tmp_path):
+    """A connection latched at its loss floor is stated in the Overview's breach alert, before the
+    other rows, with what your agent did and how the user clears it. No latch, no such row."""
+    p = copy.deepcopy(page)
+    p["trading"]["floor_latched"] = {"demo-exchange": {"floor": 5.5, "loss": 5.75, "equity": 94.25, "baseline": 100}}
+    html = render(p, d, tmp_path)["live"]
+    assert 'class="d3-breaches"' in html
+    i = html.index("reached its loss floor")
+    assert html.index("open stop risk") > i                       # the latch row comes first
+    assert "down $5.75" in html and "Your agent closed what it opened there" in html
+    assert "re-measure the account on Connections" in html
+    assert "reached its loss floor" not in render(page, d, tmp_path)["live"]
+
+
+def test_an_account_stopped_by_its_floor_shows_no_money_left_on_the_overview(page, d, tmp_path):
+    """Latched at its floor, or with a loss that cannot be measured, an account places nothing new,
+    so its Room left reads "floor reached" or "not measured" in the hero and the Limits card, never an
+    amount. In the two-venue table only that venue's column says so."""
+    p = copy.deepcopy(page)
+    p["trading"]["floor_latched"] = {"demo-exchange": {"floor": 5.5, "loss": 5.75, "equity": 94.25, "baseline": 100}}
+    html = render(p, d, tmp_path)["live"]
+    assert '<span class="k">Room left</span><span class="v down">floor reached</span>' in html
+    assert '<span class="val">floor reached</span>' in html               # the Limits card's row
+    assert '<span class="k">Room left</span><span class="v ">$3.60</span>' not in html
+    q = copy.deepcopy(page)
+    q["trading"]["connections"][0]["remeasure"] = True
+    html = render(q, d, tmp_path)["live"]
+    assert '<span class="k">Room left</span><span class="v down">not measured</span>' in html
+    assert '<span class="val">not measured</span>' in html
+    # two venues, one latched: the table column of that venue says so, the other keeps its amount
+    p["trading"]["connections"] = p["trading"]["connections"] + [
+        {"name": "binance-main", "kind": "ccxt", "exchange": "binanceusdm", "baseline_equity": 500,
+         "capital_usd": 500, "testnet": False}]
+    allview = render(p, d, tmp_path)["heroall"]
+    tbl = allview[allview.index("d3-limtbl"):allview.index("</table>", allview.index("d3-limtbl"))]
+    assert '<td class="num">floor reached</td>' in tbl and '<td class="num">$5.50</td>' in tbl
+    # an account that is not stopped keeps its amount
+    assert '<span class="v ">$3.60</span>' in render(page, d, tmp_path)["live"]
 
 
 # ── the optional news check ──────────────────────────────────────────────────
@@ -2903,6 +2972,40 @@ def test_the_notice_while_waiting_for_a_new_account(page, d, tmp_path):
     assert "Waiting for a new account" in n and "Details" in n and "Start" not in n and "Look back" in n
 
 
+def test_a_wrong_end_can_be_undone_from_the_window(page, d, tmp_path):
+    out = render(held(page, {"kind": "ended", "from": "a1", "to": None, "offer": []}), d, tmp_path)["acctdialog"]
+    assert 'data-acreopen="demo-exchange"' in out and "It has not ended" in out and "strategies stay off" in out
+    new = render(held(page, {"kind": "changed", "from": "a1", "to": "a2", "offer": []}), d, tmp_path)["acctdialog"]
+    assert "Set up Account 2" in new and "data-acreopen" not in new, "a new account is a start, with its own floor"
+
+
+def test_a_choice_belongs_to_the_account_the_window_showed(page, d, tmp_path):
+    ended = render(held(page, {"kind": "ended", "from": "a1", "to": None, "offer": []}), d, tmp_path)
+    assert ended["acctkey"] == "a1"
+    out = render(held(page, {"kind": "changed", "from": "a1", "to": "a2", "offer": []}), d, tmp_path)
+    assert out["acctkey"] == "a2" and out["acctkept"] == "12.5", "the same account keeps what was typed"
+    moved = out["acctmoved"]
+    assert "The account changed" in moved and "Nothing was changed" in moved and "Account 2" in moved
+    assert 'data-acopen="demo-exchange"' in moved and "data-acgo" not in moved, "no Start for an account not shown"
+    assert out["acctcleared"] == [None, None, None, "a3"], "a floor typed for one account is not offered for the next"
+
+
+def test_every_account_choice_is_sent_with_the_key_that_was_shown():
+    src = (PAGE.parent / "static" / "accounts.js").read_text()
+    posts = re.findall(r'post\([^;]*?/api/accounts/(?:start|keep|reopen)[^;]*?\{([^}]*)\}', src)
+    assert len(posts) == 3 and all("account: AC.key" in p for p in posts), posts
+
+
+@pytest.mark.parametrize("to", [None, "a2"])
+def test_a_held_trade_says_stop_all_does_not_cover_it_everywhere(page, d, tmp_path, to):
+    p = held(page, {"kind": "changed" if to else "ended", "from": "a1", "to": to, "offer": []})
+    p["trading"]["positions"][0].update(connection="demo-exchange", account_ask=True)
+    out = render(p, d, tmp_path)
+    assert "Stop all skips 1 trade" in out["notice"]
+    assert "Stop all trading does not close" in out["acctdialog"]
+    assert "Stop all skips it" in out["acctviews"]["all"], "and on the position itself"
+
+
 def test_the_notice_when_the_balance_rose(page, d, tmp_path):
     n = render(held(page, {"kind": "balance", "from": "a2", "to": "a2", "rise": 6.0, "before": 100, "after": 106}), d, tmp_path)["notice"]
     assert ">Balance<" in n and "rose" in n and "+$6.00" in n and "Check it" in n and "not profit yet" in n
@@ -3090,3 +3193,75 @@ def test_an_account_row_is_short_and_keeps_its_full_words_in_details():
     assert out[1]["sub"] == "Account 2 after Account 1, set it up to trade" and out[1]["detail"]
     # an account the page does not know, or an event with no short form, shows the server's own words
     assert out[2] == out[3] == {"sub": "a long sentence from the server", "detail": ""}
+
+
+# ── from main ──
+
+VERSION_HARNESS = """
+const document = undefined;
+__UTILSRC__
+const D = {deps: __DEPS__};
+const getJSON = () => null, post = () => null, deskLoad = () => null, deskSay = () => null,
+      loadState = () => null, askConfirm = () => null;
+__VERSION__
+const out = {};
+for (const [k, a] of Object.entries(__CALLS__)) {
+  try { out[k] = versionLine(...a); } catch (e){ out[k] = "THREW: " + e.message; }
+}
+try { out.diff = diffHTML(__DIFF__); } catch (e){ out.diff = "THREW: " + e.message; }
+console.log(JSON.stringify(out));
+"""
+
+
+def test_the_version_line_and_its_difference_view_escape_what_comes_from_files(tmp_path):
+    """The line names the state in a few words (edited, broken copy, locked at the upgrade), shows
+    nothing for a plain locked row, and escapes names, settings and code, which come from files."""
+    bad = '<img src=x onerror=alert(1)>'
+    v_edit = {"short": "aaaa1111", "locked_at": 1798100000, "edited": True, "current_short": "bbbb2222",
+              "changes": {"settings": [{"setting": "params.fast", "old": 12, "new": 5}],
+                          "code": [{"file": "signal.py", "added": 2, "removed": 1}]},
+              "tested": {"state": "passed"}, "edited_tested": {"state": "not_backtested"}}
+    deps = [
+        {"strategy": "sample-trend", "symbol": "DEMOUSDT", "paper": {"mode": "paper", "symbol": "DEMOUSDT", "version": v_edit}, "live": []},
+        {"strategy": "quiet-one", "symbol": "DEMOUSDT", "paper": {"mode": "paper", "symbol": "DEMOUSDT", "version": {"short": "c", "locked_at": 1}}, "live": []},
+        {"strategy": "old-one", "symbol": "DEMOUSDT", "paper": {"mode": "paper", "symbol": "DEMOUSDT", "version": {"short": "d", "locked_at": 1798100000, "origin": "upgrade"}}, "live": []},
+        {"strategy": "broken-one", "symbol": "DEMOUSDT", "paper": None,
+         "live": [{"mode": "live", "venue": "demo-exchange", "symbol": "DEMOUSDT", "version": {"short": "e", "problem": "changed"}}]},
+        {"strategy": bad, "symbol": "DEMOUSDT", "paper": {"mode": "paper", "symbol": "DEMOUSDT", "version": v_edit}, "live": []},
+    ]
+    calls = {"edited": ["sample-trend", "DEMOUSDT", "paper"], "quiet": ["quiet-one", "DEMOUSDT", "paper"],
+             "upgrade": ["old-one", "DEMOUSDT", "paper"], "broken": ["broken-one", "", "live"],
+             "bad": [bad, "DEMOUSDT", "paper"]}
+    diff = {"says": bad, "version": dict(v_edit, short=bad),
+            "changes": {"settings": [{"setting": bad, "old": bad, "new": 1}],
+                        "code": [{"file": bad, "status": "changed", "added": 1, "removed": 0,
+                                  "diff": ["--- a", "+++ b", "@@ -1 +1 @@", "+" + bad]}]}}
+    src = (VERSION_HARNESS.replace("__UTILSRC__", module("util")).replace("__VERSION__", module("version"))
+           .replace("__DEPS__", json.dumps(deps)).replace("__CALLS__", json.dumps(calls))
+           .replace("__DIFF__", json.dumps(diff)))
+    f = tmp_path / "version.js"
+    f.write_text(src)
+    r = subprocess.run(["node", str(f)], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    out = json.loads(r.stdout)
+    for k, html in out.items():
+        assert not html.startswith("THREW"), (k, html)
+        assert "<img" not in html, (k, html)
+    assert "Edited since it started" in out["edited"] and "nc-warn" in out["edited"]
+    assert "see what changed" in out["edited"] and 'data-vl="paper|sample-trend|DEMOUSDT|"' in out["edited"]
+    assert "This version: passed" in out["edited"] and "Edited version: not backtested" in out["edited"]
+    assert out["quiet"] == ""
+    assert "not known if tested" in out["upgrade"] and "see what changed" not in out["upgrade"]
+    assert "Opens nothing" in out["broken"] and "nc-down" in out["broken"]
+    assert 'data-vl="live|broken-one|DEMOUSDT|demo-exchange"' in out["broken"]
+    assert "&lt;img" in out["diff"] and "vl-diff" in out["diff"] and "vl-set" in out["diff"]
+
+
+def test_live_vs_backtest_marks_a_result_that_does_not_say_its_fees(page, tmp_path):
+    h = render(page, {}, tmp_path)["livecheck"]
+    assert not h.startswith("THREW")
+    assert "+0.98R</td>" in h and "fees taken off: $0.10" in h
+    assert "+0.99R?</td>" in h and "if fees are missing: +0.98R" in h
+    assert "does not record whether all fees are in its result" in h
+    assert "within luck: depends on fees" in h
+    assert "-0.00R" not in h and "+0.00R" not in h   # a gap that rounds to nothing has no sign

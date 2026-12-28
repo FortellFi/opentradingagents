@@ -35,7 +35,7 @@ const ALERTED = new Set(["opened", "closed", "approval_requested", "rejected", "
 const NOT_ALERTED = new Set(["approvals_cancelled", "cleanup_limited", "closed_after_missing", "connection_added", "connection_removed",
   "exit_caught_up", "floor_rebaselined", "floor_released", "foreign_positions", "journal_unreadable", "limits_set", "open_confirmed",
   "open_not_filled", "stop_moved", "switch_off_rule", "trade_settings",
-  "account_seen", "account_started", "account_kept", "account_position_kept", "account_other_trade_left"]);
+  "account_seen", "account_started", "account_reopened", "account_kept", "account_position_kept", "account_other_trade_left"]);
 /* The alert title with only its key word coloured (rejected red, EXIT in the signal colour);
    the rest stays calm. The plain title is kept for desktop notifications. */
 function alKeyTitle(it){
@@ -54,7 +54,7 @@ function tradeTitle(e){
     case "closed": return `Closed ${sideSym} at the exchange`;
     case "approval_requested": return `Approval asked: ${sideSym}`;
     case "rejected": return `Order rejected: ${sideSym}`;
-    case "failed": return e.action === "close" ? `Close failed: ${sideSym}, trying again` : `Order failed: ${sideSym}`;
+    case "failed": return e.held ? `Not closed: ${sideSym} waits for your answer` : e.action === "close" ? `Close failed: ${sideSym}, trying again` : `Order failed: ${sideSym}`;
     case "close_failed": return `Could not close: ${sideSym} is still open`;
     case "floor_reached": return `Loss floor reached: ${e.connection || ""}`;
     case "missing_but_protected": return `Not shown, but its stop is live: ${sideSym}`;

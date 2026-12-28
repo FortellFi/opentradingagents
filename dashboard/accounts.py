@@ -25,7 +25,8 @@ Rules, in order of importance:
   ``journalled: False``, then journalled, then marked.
 * While an account has ended or changed and the user has not decided, entries on that
   connection fail closed (``entry_block``). Closing and stops are never blocked here.
-* Starting on a new account is the user's decision (``start``), with its own loss floor.
+* Starting on a new account is the user's decision (``start``), with its own loss floor. So is
+  saying that an account marked ended has not ended (``reopen``). Both on the page only.
 
 Files in the home folder: accounts.json (0600) and accounts.lock. Nothing in trades.jsonl is
 rewritten: rows written before this existed are attributed when they are read
@@ -483,6 +484,10 @@ def entry_block(connection: str, prepared: Optional[str] = None,
         return hold_text(data, connection, hold)
     if cur.get("state") == "ended":
         return f"{cur.get('label')} on {connection} has ended; nothing new opens on it"
+    if any(ch.get("kind") == "started" and ch.get("connection") == connection and not ch.get("settled")
+           for ch in data["changes"]):   # a crash between your start and what follows it
+        return (f"the start of {cur.get('label')} on {connection} is not finished yet; nothing new opens "
+                f"until it is")
     cand = c.get("candidate")
     if cand and int(cand.get("reads") or 0) >= 1:
         return (f"the venue shows a different account on {connection}; it is read again before "
@@ -518,8 +523,32 @@ def _change(data: Dict, connection: str, kind: str, now: float, **fields) -> Dic
     return ch
 
 
-def _gap_ok(prev: Optional[Dict], now: float) -> bool:
-    return prev is None or now - float(prev.get("last_at") or 0) >= CONFIRM_GAP
+def _count(prev: Optional[Dict], ident: Optional[Dict], now: float, **fields) -> Dict:
+    """One more read that says the same as ``prev`` (None: the first). It counts only when it is a
+    read of its own: ``CONFIRM_GAP`` after the last one, and not the same venue reply again
+    (``as_of``, where the adapter says when its reply was read)."""
+    as_of = (ident or {}).get("as_of")
+    if prev is None:
+        return {**fields, "reads": 1, "first_at": now, "last_at": now, "as_of": as_of}
+    if now - float(prev.get("last_at") or 0) >= CONFIRM_GAP and (as_of is None or as_of != prev.get("as_of")):
+        prev.update(reads=int(prev.get("reads") or 0) + 1, last_at=now, as_of=as_of)
+    return prev
+
+
+def _rose(cur: Dict, before, after) -> bool:
+    """Whether the balance rose by more than reading noise."""
+    return bool(_finite(before) and _finite(after) and float(after) - float(before) >
+                max(JUMP_USD, abs(float(cur.get("start_equity") or after)) * JUMP_PCT / 100))
+
+
+def _hold_balance(data: Dict, connection: str, cur: Dict, before, after, now: float) -> Dict:
+    """Hold ``connection`` until the user says how a rise with nothing open is counted."""
+    rise = round(float(after) - float(before), 2)
+    data["connections"][connection]["hold"] = {
+        "kind": "balance", "from": cur["key"], "to": cur["key"], "since": int(now),
+        "before": float(before), "after": float(after), "rise": rise}
+    return _change(data, connection, "balance", now, to=cur["key"], before=float(before),
+                   after=float(after), rise=rise)
 
 
 def observe(connection: str, ident: Optional[Dict], equity: Optional[float] = None,
@@ -549,12 +578,7 @@ def observe(connection: str, ident: Optional[Dict], equity: Optional[float] = No
         if ident is not None and ref is not None and cur.get("ref") is not None and ref != cur["ref"]:
             # another account than the one on record
             cand = c.get("candidate")
-            if cand and cand.get("ref") == ref:
-                if _gap_ok(cand, now):
-                    cand["reads"] = int(cand.get("reads") or 0) + 1
-                    cand["last_at"] = now
-            else:
-                cand = c["candidate"] = {"ref": ref, "reads": 1, "first_at": now, "last_at": now}
+            cand = c["candidate"] = _count(cand if cand and cand.get("ref") == ref else None, ident, now, ref=ref)
             if int(cand["reads"]) >= CONFIRM_READS:
                 made.append(_switch(data, connection, c, cur, ref, ident, equity, now, conn))
             return {"current": c["current"], "changes": made}
@@ -567,14 +591,8 @@ def observe(connection: str, ident: Optional[Dict], equity: Optional[float] = No
             if cur.get("start_equity") is None:
                 cur["start_equity"] = float(equity)
             last = c.get("last_equity")
-            start = cur.get("start_equity") or equity
-            rise = float(equity) - float(last) if _finite(last) else 0.0
-            if (quiet and rise > max(JUMP_USD, abs(float(start)) * JUMP_PCT / 100) and not c.get("hold")
-                    and cur.get("state") == "active"):
-                c["hold"] = {"kind": "balance", "from": cur["key"], "to": cur["key"], "since": int(now),
-                             "before": float(last), "after": float(equity), "rise": round(rise, 2)}
-                made.append(_change(data, connection, "balance", now, to=cur["key"], before=float(last),
-                                    after=float(equity), rise=round(rise, 2)))
+            if quiet and _rose(cur, last, equity) and not c.get("hold") and cur.get("state") == "active":
+                made.append(_hold_balance(data, connection, cur, last, equity, now))
             cur["last_equity"] = float(equity)
             c["last_equity"] = float(equity)
         c["last_read_at"] = int(now)
@@ -584,14 +602,11 @@ def observe(connection: str, ident: Optional[Dict], equity: Optional[float] = No
                 cur[k] = v
         if _finite((ident or {}).get("size_usd")):
             cur["size_usd"] = float(ident["size_usd"])
-        st = (ident or {}).get("state")
+        # a state with no time on it could be a reply the adapter kept: it says nothing, here and
+        # when an end is taken back (Trader.reopen_account), so no end is made that could not be undone
+        st = (ident or {}).get("state") if _finite((ident or {}).get("as_of")) else None
         if st == "ended" and cur.get("state") == "active":
-            ending = c.get("ending")
-            if ending is None:
-                ending = c["ending"] = {"reads": 1, "first_at": now, "last_at": now}
-            elif _gap_ok(ending, now):
-                ending["reads"] = int(ending["reads"]) + 1
-                ending["last_at"] = now
+            ending = c["ending"] = _count(c.get("ending"), ident, now)
             if int(ending["reads"]) >= CONFIRM_READS:
                 _end(cur, ident, equity, now)
                 c["ending"] = None
@@ -710,6 +725,11 @@ def on_added(connection: str, check: Dict, conn: Dict, now: Optional[float] = No
         return []
 
 
+def change(change_id: str) -> Optional[Dict]:
+    """One change as it is on record now; None once it is gone (settled long ago)."""
+    return next((ch for ch in load(strict=True)["changes"] if ch.get("id") == change_id), None)
+
+
 def pending() -> List[Dict]:
     try:
         return [ch for ch in load(strict=True)["changes"] if not (ch.get("journalled") and ch.get("settled"))]
@@ -732,39 +752,110 @@ def mark(change_id: str, **fields) -> None:
 
 # ---------------------------------------------------------------- the user's choices
 
-def start(connection: str, floor_usd: float, equity: float, now: Optional[float] = None) -> Dict:
-    """The user chose to trade on the new account: its loss floor (theirs, required) and the
-    balance the loss is counted from. Clears the hold. The caller re-reads the venue first."""
-    now = time.time() if now is None else now
+def _check_shown(data: Dict, connection: str, account: Optional[str]) -> None:
+    """A choice is for the account the user was shown (``account``, its key). None given, or another
+    one there now: refused, because the floor and the strategies were not chosen for that one."""
+    if not account:
+        raise ValueError("the request did not say which account it is for, so nothing was changed. Look at "
+                         "the account again and choose once more")
+    now = data["accounts"].get((data["connections"].get(connection) or {}).get("current") or "") or {}
+    if now.get("key") != account:
+        raise ValueError(f"{connection} is on another account now ({now.get('label') or 'not known'}) than the "
+                         f"one you were shown, so nothing was changed. Look at it again and choose once more")
+
+
+def check_start(connection: str, floor_usd, account: Optional[str], data: Optional[Dict] = None) -> Dict:
+    """Every reason a start may be refused, in one place: asked before anything is touched, and
+    again by ``start`` under the lock. Returns the account it would start, else ValueError.
+    ``account``: the key of the one the user was shown (``_check_shown``)."""
+    data = load(strict=True) if data is None else data
+    _check_shown(data, connection, account)
+    c = data["connections"].get(connection) or {}
+    hold = c.get("hold")
+    if not hold or hold.get("kind") not in ("changed", "balance") or hold.get("to") != c.get("current"):
+        raise ValueError(f"{connection} is not waiting for a new account to start")
+    acct = data["accounts"][c["current"]]
+    if acct.get("state") != "active":
+        raise ValueError(f"{acct.get('label')} is not active")
+    if floor_usd is None and hold["kind"] == "changed":
+        raise ValueError(f"set a loss floor for {acct.get('label')} before it trades")
     if floor_usd is not None and not (_finite(floor_usd) and floor_usd > 0):
         raise ValueError("the loss floor must be an amount above zero")
+    return acct
+
+
+def start(connection: str, floor_usd: float, equity: float, account: Optional[str], now: Optional[float] = None,
+          positions: Optional[List[Dict]] = None) -> Dict:
+    """The user chose to trade on the new account: its loss floor (theirs, required) and the
+    balance the loss is counted from. Clears the hold. The caller re-reads the venue first.
+
+    What must follow (the balance the loss is counted from, and what was decided for each of
+    ``positions``) is saved in the same write as a change of kind ``started``: the trader acts on
+    it after this, so a start that is refused has touched nothing, and one cut off by a crash is
+    finished later. Nothing new opens until it is (``entry_block``)."""
+    now = time.time() if now is None else now
     if not (_finite(equity) and equity > 0):
         raise ValueError("the new account's balance could not be read, so nothing was changed")
 
     def run(data):
-        c = data["connections"].get(connection) or {}
-        hold = c.get("hold")
-        if not hold or hold.get("kind") not in ("changed", "balance") or hold.get("to") != c.get("current"):
-            raise ValueError(f"{connection} is not waiting for a new account to start")
-        acct = data["accounts"][c["current"]]
-        if acct.get("state") != "active":
-            raise ValueError(f"{acct.get('label')} is not active")
-        if floor_usd is None and hold["kind"] == "changed":
-            raise ValueError(f"set a loss floor for {acct.get('label')} before it trades")
+        acct = check_start(connection, floor_usd, account, data)
+        c = data["connections"][connection]
+        hold = c["hold"]
         if floor_usd is not None:
             acct["floor_usd"] = float(floor_usd)
         acct["start_equity"] = float(equity)
         acct["started_by_you_at"] = int(now)
         c["hold"] = None
         c["last_equity"] = float(equity)
+        ch = _change(data, connection, "started", now, to=acct["key"], equity=float(equity), hold=hold["kind"],
+                     positions=positions or [], journalled=True)   # its row is written by the caller
         return {"connection": connection, "account": acct["key"], "label": acct["label"],
-                "floor_usd": acct.get("floor_usd"), "start_equity": float(equity), "hold_was": hold}
+                "floor_usd": acct.get("floor_usd"), "start_equity": float(equity), "hold_was": hold,
+                "change": ch}
     return edit(run)
 
 
-def keep_counting(connection: str) -> Dict:
-    """The user said a balance rise was not a top-up: the loss keeps counting from the old start."""
+def check_reopen(connection: str, account: Optional[str], data: Optional[Dict] = None) -> Dict:
+    """The account on ``connection`` that is marked ended and held for it, else ValueError.
+    ``account``: the key of the one the user was shown (``_check_shown``)."""
+    data = load(strict=True) if data is None else data
+    _check_shown(data, connection, account)
+    c = data["connections"].get(connection) or {}
+    acct = data["accounts"].get(c.get("current") or "") or {}
+    if (c.get("hold") or {}).get("kind") != "ended" or acct.get("state") != "ended" or c.get("removed_at"):
+        raise ValueError(f"the account on {connection} has not ended, so there is nothing to undo")
+    if c.get("candidate"):
+        raise ValueError(f"the venue shows a different account on {connection}; it is read again first")
+    return acct
+
+
+def reopen(connection: str, account: str, equity: float, quiet: bool = False, now: Optional[float] = None) -> Dict:
+    """The user said the account marked ended has not ended, and a fresh read of the venue agrees
+    (the caller made it). Only the mark and its hold go: the start the loss is counted from and
+    the account's own floor stay as they were. A balance that rose while it was marked ended,
+    with nothing of ours open (``quiet``), is money moved in, and is asked about as always."""
+    now = time.time() if now is None else now
+    if not _finite(equity):
+        raise ValueError("the account's balance could not be read, so nothing was changed")
+
     def run(data):
+        acct = check_reopen(connection, account, data)
+        c = data["connections"][connection]
+        before = acct.get("final_equity")
+        acct.update(state="active", reason=None, result=None, ended_at=None, final_equity=None,
+                    last_equity=float(equity), last_seen=int(now))
+        c["ending"], c["hold"], c["last_equity"] = None, None, float(equity)
+        if quiet and _rose(acct, before, equity):
+            _hold_balance(data, connection, acct, before, equity, now)
+        return {"connection": connection, "account": acct["key"], "label": acct["label"], "hold": c["hold"]}
+    return edit(run)
+
+
+def keep_counting(connection: str, account: Optional[str]) -> Dict:
+    """The user said a balance rise was not a top-up: the loss keeps counting from the old start.
+    ``account``: the key of the one the user was shown (``_check_shown``)."""
+    def run(data):
+        _check_shown(data, connection, account)
         c = data["connections"].get(connection) or {}
         if (c.get("hold") or {}).get("kind") != "balance":
             raise ValueError(f"{connection} is not waiting on a balance question")

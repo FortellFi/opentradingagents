@@ -61,8 +61,8 @@ def live(t):
     return t
 
 
-def sig(action="long", stop=59_400.0, target=61_200.0, symbol="BTCUSDT", strategy="s1"):
-    bar_ts = (int(time.time()) - 30) * 1000
+def sig(action="long", stop=59_400.0, target=61_200.0, symbol="BTCUSDT", strategy="s1", ago=30):
+    bar_ts = (int(time.time()) - ago) * 1000
     return signals.make(strategy, "0.1.0", symbol, 60_000, "1m", bar_ts, action, 60_000.0, stop, target, "test")
 
 
@@ -275,7 +275,7 @@ def test_closes_by_the_kill_switch_and_a_caught_up_exit_count_too(live):
     assert row()["approval"] == "auto"                          # one loss of the two
     live.kill(False)
     fake.BOOK["prices"]["BTCUSDT"] = 60_000.0
-    assert live.handle_signal(sig(stop=59_300.0), AUTO, RISK)["event"] == "opened"
+    assert live.handle_signal(sig(stop=59_300.0, ago=15), AUTO, RISK)["event"] == "opened"   # a later signal: one is entered once
     pos = live.positions()["test:BTCUSDT"]
     fake.BOOK["prices"]["BTCUSDT"] = 59_800.0
     assert live.catch_up_exit("test:BTCUSDT", pos, {"exit_ts": 1_700_000_000_000}, "missed")["pnl"] < 0

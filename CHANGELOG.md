@@ -11,6 +11,15 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 ## [Unreleased]
 
 ### Added
+- An entry that fails is followed up instead of dropped. A passing fault (the venue is busy or not
+  reachable) with surely nothing placed is tried again after 1, 3 and 8 minutes, within the first 10%
+  of the candle (`execution.entry_retry_cutoff`; 0 switches it off). Anything a person should decide,
+  and a retry that ran out of time, goes to the approvals with the reason. An order that may have
+  reached the venue is never sent again. Your limits stay as they are. Each signal has one record
+  (`entry_tries.json`), so it is entered at most once, also after a restart: before, a restart within
+  the candle entered a failed, skipped or already closed signal again. `opentradingagents trading`
+  lists the records in `entry_tries`. An adapter says when nothing was placed; CCXT and Fortell do,
+  and on any other adapter a refused order ends as before while a failed price read is tried again.
 - Dashboard: the Positions page now has four tabs over the data the desk already holds, each with
   its own Venue, Strategy, Market, side-or-kind filters and a search box. A filter select stays shown
   while a value is set (with a Clear control), so a tab is never left empty with no visible reason,
@@ -160,24 +169,34 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 - `wait --for KIND [KIND ...]`: your agent waits quietly (local files only, no venue call) until a
   signal, trade, approval, problem or stop happens and gets one answer with a `cursor`; `--since CURSOR`
   continues with no event missed or repeated. Read-only: it never approves, closes or changes anything.
-- Strategy code check: `validate` now reads and tries each `signal.py` for common mistakes: reaching the network, files or
-  keys, a different answer for the same candles, an entry with no stop or a stop on the wrong side, a crash on flat prices.
-  Code seen to reach outside is reported and not run. It catches mistakes; it is not a sandbox, so read a stranger's code.
-- What was tested is what trades. Starting paper or going live saves a locked copy of the
-  strategy (`strategy.md` and its `.py` files) under `versions/<id>/`, and that row runs the copy:
-  signals, exits, stops, targets, risk, timeframe, lookback and data source. An edit to the files
-  no longer reaches a running strategy at the next candle. The row shows "Edited since it started"
-  with the changes in plain words (settings old and new, code files with line counts) and keeps
-  the locked version until the user switches it. `version-diff` and
-  `version-switch --confirm-switch` (CLI) and the row line on the Desk (page) do this. A paper
-  switch starts the paper record again from now, with the old dates in the journal. A live switch
-  runs the go-live checks for the exact version, with the same `--anyway` escape and no other.
-  An open position keeps the version it opened under, with its exits, until it closes; a switch
-  never moves a stop at the exchange. Rows from before this release are locked at the first start
-  to the files as they are (same signals, no order, no paper restart) and say "not known if this
-  is what was tested". A missing or changed copy opens nothing and keeps exits running.
-  `execution.lock_version` (default on) and `version-lock --on/--off` restore today's behaviour;
-  a live row follows the files only with `--confirm-switch`.
+- Accounts on a connection. When the account behind a connection ends (time ran out, its loss
+  limit, it passed) or a new one starts on the same keys, OTA now notices it, carefully: a new
+  account id must show on two good reads, an error or a read with no id never counts. Nothing
+  new opens on that connection until you choose: its strategies are switched off and offered
+  back, waiting approvals are cancelled, and a position of the old account is looked for on the
+  venue before it is taken off the books (its result then reads "not known", never an estimate).
+  One card on Overview, Positions and Activity says what ended and why, with its result, and
+  "Start on the new account" asks for the new account's own loss floor (required, it can only
+  tighten the shared one) and which strategies trade on it, nothing preselected. The loss is
+  then counted from the new account's balance. An order prepared for one account is refused if
+  the venue shows another at send time. An Account menu next to the venue menu shows the
+  account now (the default), an ended one (read only) or all of them (P&L added up; floors,
+  room and equity never joined). New `opentradingagents accounts`, and `--account` on `trading`
+  and `review`. A balance that rises with nothing open is held as a top-up or reset, not
+  profit, until you choose how the loss is counted. Adapters may say which account they trade
+  through the optional `account_identity()`; Fortell does it from reads it already makes.
+  Existing homes need no step: records are added in `accounts.json` (0600); `trades.jsonl` is
+  never rewritten. Old rows go to the current account only where it can be shown (the venue's
+  start time, or the connection was set up on this account), else to "Earlier account".
+  A start that is refused changes nothing: every check runs first, the start is put on record,
+  and only then is a position moved or taken off the books; one cut off by a crash is finished
+  at the next start of the app, and nothing new opens until then. An account marked ended by
+  mistake can be taken back on the page ("It has not ended"): the venue is read again and must
+  say itself that the account is active, the loss count, floors and limits stay as they were and
+  its strategies stay off. Each of these choices is for the account the page showed: if another
+  one is there by then, nothing is changed and the page asks you to look again. A
+  position the app cannot tell from your own trade is held for your answer, and Stop all trading
+  does not close it: the notice, the position, the confirm window and the stop summary say so.
 - Start from your goal. Onboarding now begins with the goal in your own words plus a kind
   (learn, test or trade), defined once so the chat and the dashboard share it. The kind shapes
   the rest: learn and test are not asked about a venue, risk per trade or the loss floor until
@@ -197,7 +216,71 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   steps after Live, under that account's name, read from the last cached account read and never
   from a fresh venue call; no real venue uses it yet. The money rules are unchanged: `profile
   --set` and `limits --set` can still only tighten, and a first floor is still set only in the
-  dashboard.
+  dashboard. The first-run screen does not come back after the upgrade for someone already set up
+  (anything deployed, or a profile from before the goal question). `next` writes no file. The
+  paper progress on the dashboard is worked out on its own thread, at most every five minutes,
+  so the live loop never waits for it.
+- Stop new trades: an account-wide switch (`stop-entries [--for 8h]`, and a calmer button beside
+  "Stop all trading" in the dashboard) that opens no new position while every open position keeps
+  its stop, target, trailing stop, time limit and exit signals. Your agent can stop new trades from
+  the CLI; only you can allow them again, with "Allow new trades" in the dashboard.
+- The approval box says "Price has not moved since the signal" instead of "+0.00% against you".
+- `live-check <strategy> [--symbol X] [--connection NAME]`: live vs backtest, report-only. For a
+  strategy and market that has traded on a connection, it replays the same backtest engine over
+  the same dates, with the same candles source, exits and venue costs, and lines the two up trade
+  by trade: did live take the trades the backtest took, at what price and with what result? It
+  matches a live trade to a backtest trade by strategy, market, side and the signal bar in the
+  signal id (the bar before the backtest trade's fill), never by nearest date, and splits the
+  trades into matched (including trades the backtest still holds, and positions still open live),
+  live only, trades live took a candle or two late, and backtest only. A backtest-only trade is a
+  miss only inside the live window and while the connection was on, with the reason the journal
+  recorded (skipped, rejected with its reasons, a failed order's message, no fill, a pause, the
+  kill switch, an expired approval) or "no record of why"; trades before the strategy went live,
+  or while it was off, are not misses. The live window starts at the earlier of the deployment's
+  start and the first live trade, and off stretches are read from both the deployment journal and
+  the trade_settings rows. For matched trades it shows the entry difference in bps (signed so
+  positive is worse for you; not judged when the replay prices are a different venue's), the
+  result in R in both and the gap, with a 95% interval of the mean gap to say what luck explains,
+  comparing in R rather than money because live sizing differs. Both sides pay the same fees: a
+  close the engine worked out itself has the entry fee (and the exit fee, when the venue gave none)
+  taken off before it is compared, a result the venue reported is used as it is, and an older close
+  that does not say which it was is marked and never settles the verdict. The `closed` journal row
+  now records this as `pnl_fees` (`all`, `exit` or `none`). It replays the locked version the live
+  row runs. It measures the entry
+  slippage against `expected_price` and reads it against the `slippage_bps` the backtest assumed,
+  with count, mean, median and range, and keeps the delay from the signal bar's close separate.
+  With fewer than ten trades it says the sample is too small and still shows the numbers, and it
+  only states a difference from the assumption when it is more than noise. When the measured
+  slippage is clearly above the assumption it shows the exact `--slippage-bps N` flag to re-run
+  the backtest at the measured rate, as a suggestion only. The live detail page shows it as a
+  "Live vs backtest" section, computed on demand when the page opens. It changes nothing: not a
+  setting, not a mode, not a cost.
+- `streak <strategy>`: report-only, how long a run of losses in a row is normal over the next 50
+  and 100 trades (plain and block resampled, the longer kept) and what the 1-in-20 run costs at
+  your risk. Without `--symbol` all the strategy's markets count together, in the order the trades
+  closed. Shows on the Ready-to-trade card, the go-live banner, and the `backtest` output.
+- `odds`: the chance to pass an account's rules (profit target, loss limits, deadline), or to be in
+  profit after N trades, beside the same number with no edge and a likely range. Report only. Also on
+  the connection card; `--strategy` works from a saved backtest without a connection. It gives no figure
+  under 20 finished trades or when they were all wins or all losses, and never says 0% or 100%.
+- Strategy code check: `validate` now reads and tries each `signal.py` for common mistakes: reaching the network, files or
+  keys, a different answer for the same candles, an entry with no stop or a stop on the wrong side, a crash on flat prices.
+  Code seen to reach outside is reported and not run. It catches mistakes; it is not a sandbox, so read a stranger's code.
+- What was tested is what trades. Starting paper or going live saves a locked copy of the
+  strategy (`strategy.md` and its `.py` files) under `versions/<id>/`, and that row runs the copy:
+  signals, exits, stops, targets, risk, timeframe, lookback and data source. An edit to the files
+  no longer reaches a running strategy at the next candle. The row shows "Edited since it started"
+  with the changes in plain words (settings old and new, code files with line counts) and keeps
+  the locked version until the user switches it. `version-diff` and
+  `version-switch --confirm-switch` (CLI) and the row line on the Desk (page) do this. A paper
+  switch starts the paper record again from now, with the old dates in the journal. A live switch
+  runs the go-live checks for the exact version, with the same `--anyway` escape and no other.
+  An open position keeps the version it opened under, with its exits, until it closes; a switch
+  never moves a stop at the exchange. Rows from before this release are locked at the first start
+  to the files as they are (same signals, no order, no paper restart) and say "not known if this
+  is what was tested". A missing or changed copy opens nothing and keeps exits running.
+  `execution.lock_version` (default on) and `version-lock --on/--off` restore today's behaviour;
+  a live row follows the files only with `--confirm-switch`.
 - "What if": its own page (at `#whatif`, in the left menu next to Activity and under More on a
   phone, and reached from the What if link in the Real | Paper | What if switch on the Overview
   and Positions) that shows how the signals you did NOT trade would have ended, and which rule
@@ -226,25 +309,6 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   New command `opentradingagents what-if [--strategy X] [--symbol Y] [--connection Z]
   [--since DATE] [--rule R] [--extra-slots N]` and endpoint `GET /api/whatif` return the same
   JSON with a `says` summary.
-- Accounts on a connection. When the account behind a connection ends (time ran out, its loss
-  limit, it passed) or a new one starts on the same keys, OTA now notices it, carefully: a new
-  account id must show on two good reads, an error or a read with no id never counts. Nothing
-  new opens on that connection until you choose: its strategies are switched off and offered
-  back, waiting approvals are cancelled, and a position of the old account is looked for on the
-  venue before it is taken off the books (its result then reads "not known", never an estimate).
-  One card on Overview, Positions and Activity says what ended and why, with its result, and
-  "Start on the new account" asks for the new account's own loss floor (required, it can only
-  tighten the shared one) and which strategies trade on it, nothing preselected. The loss is
-  then counted from the new account's balance. An order prepared for one account is refused if
-  the venue shows another at send time. An Account menu next to the venue menu shows the
-  account now (the default), an ended one (read only) or all of them (P&L added up; floors,
-  room and equity never joined). New `opentradingagents accounts`, and `--account` on `trading`
-  and `review`. A balance that rises with nothing open is held as a top-up or reset, not
-  profit, until you choose how the loss is counted. Adapters may say which account they trade
-  through the optional `account_identity()`; Fortell does it from reads it already makes.
-  Existing homes need no step: records are added in `accounts.json` (0600); `trades.jsonl` is
-  never rewritten. Old rows go to the current account only where it can be shown (the venue's
-  start time, or the connection was set up on this account), else to "Earlier account".
 - `backtest --nearby`: a report-only robustness check for your settings. It nudges each numeric
   parameter one at a time by about -20%, -10%, +10% and +20% (an integer setting moves by at
   least one, and two steps that land on the same whole number merge, so each row shows the real
@@ -433,6 +497,31 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   only trades closed today. Per connection it uses the worse of today's closed trades and how
   far the account has moved since 00:00 UTC (`day_equity.json`). When the account cannot be
   read, closed trades count as before. `trading` shows the number under `today`.
+- The loss floor (`limits.max_total_loss_usd`) now does what the dashboard says: once a
+  connection is down that much, your agent closes every position it opened there (never one
+  opened by hand) and places nothing new until you raise the floor or press Re-measure on the
+  connection. Before, only new entries were refused. It needs two separate account reads in a
+  row at or past the floor, at least 15 s apart, the second one uncached, with a finite
+  baseline and a finite equity above zero; an unreadable balance never closes anything. The
+  latch survives a restart (`floor_latch.json`) and no CLI command clears it. A refused close
+  is retried as any other. New: `floor_reached` / `floor_released` journal events, the notice
+  and Re-measure button on the connection (`/api/connections/rebaseline`), and
+  `floor_latched` in `trading`. While a floor is set but the account's loss cannot be measured
+  (no starting balance above zero, as for an account connected while it was empty and funded
+  later, or the balance read fails), new entries are refused with that reason
+  instead of the check being skipped. CCXT connections can now be measured at all:
+  `balance("")` raised there, so the floor was never checked. It reads only the currency
+  the baseline was measured in (`baseline_currency`, recorded at connect and at Re-measure),
+  so money moved between USDT and USDC can neither hide a loss nor invent one; a missing or
+  zero total there is unreadable, and a connection saved before this has to be re-measured
+  before it trades (its row says so and offers Re-measure). CCXT's total may leave out open positions' unrealised P&L on some
+  exchanges. An adapter's missing equity field is an error, not 0, the starting capital or
+  a narrower figure such as the wallet balance (Bullet, Pacifica, Hyperliquid, Imperial,
+  Jupiter Perps, Fortell). On a phone, a connected account's tag and
+  buttons wrap under its name instead of running off the screen.
+  **Two things to know.** A withdrawal reads as a loss, so a large enough one closes positions:
+  press Re-measure right after you move money. And CCXT connections that exist already refuse
+  new entries after this upgrade, until you press Re-measure once on each (Connections page).
 - The redesigned dashboard's Activity shows every warning the engine writes: a position kept
   open while the exchange does not list it, one booked closed after going missing, and a missed
   exit being caught up. An event the page does not know is shown with its message. A failed

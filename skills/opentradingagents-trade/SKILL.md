@@ -192,6 +192,20 @@ Two things that are NOT a pause, and say so when a user reaches for them:
 - **Stop all trading** (the kill switch) closes every position opentradingagents opened,
   at once. That is an emergency stop, not a pause.
 
+## What losing streak is normal (tell them before they go live)
+
+Before a strategy goes live, tell the user how long a run of losses in a row is normal for it,
+so they do not switch off a good strategy after six losses when six was normal. Run
+`$CLI streak <strategy> --symbol BTCUSDT [--risk USD]`. It reads the strategy's own trades
+(live, then paper, then backtest, labelled) and the `says` line reads plainly, for example
+"In 100 trades, 6 losses in a row is typical and 9 is still normal. At your $5.00 limit a trade,
+9 in a row costs about $47.10." The money uses the risk-per-trade limit. It is report-only and
+never changes a limit or switches anything off. It needs at least 20 trades; below that it says
+so rather than guessing, and the run the strategy is on now never counts toward what is normal.
+Without `--symbol` all its markets are counted together in the order the trades closed: three
+markets that each lost their last 4 read as 12 in a row.
+The dashboard shows the same line on the Ready-to-trade card, the live page and the go-live banner.
+
 ## Switch-off rule
 
 A rule the user decides **before** it is needed: once one live strategy's own closed trades
@@ -363,6 +377,21 @@ stop and target, counted against the limits and covered by exits and the kill sw
 the venue shows it (`open_confirmed`, with the real entry and size) or two reads in a row show
 it is not there (`open_not_filled`, nothing booked).
 
+**An entry that failed.** The `failed` row in the journal says what comes next in `next_step`:
+
+| `next_step` | When | What happens |
+|---|---|---|
+| `retry` | A passing fault (the venue is busy or not reachable) and surely nothing was placed | Tried again after 1, 3 and 8 minutes, within the first 10% of the candle (`execution.entry_retry_cutoff`, 24 minutes on 4h; 0 switches retries off). Then the user is asked |
+| `ask` | Nothing was placed, but a person should decide (a missing permission, not enough margin, a venue rule) | It waits in the approvals with the reason in `asked_because`, until the signal expires |
+| `unsure` | The order may have reached the venue | Never sent again and never asked. Tell the user to check the venue |
+
+A retry runs every check again, is never larger than the first size, and allows less chasing (0.25×
+the stop distance). It ends for good when the kill switch was used or its trade was changed since
+the first try, also when it was switched back. A signal is entered once: after a restart one that was
+handled before is not entered again (`entry_retry` with `step: already_handled`). To see where each
+one stands, read `entry_tries` in `opentradingagents trading` (`state`, `tries`, `next_at`, `why`,
+`outcome`). Never place a failed entry by hand for the user, and never raise a limit to get it in.
+
 **Liquidation before the stop.** With leverage the stop can sit beyond the liquidation price,
 and then the venue closes the position first. Every entry (signal, approval and missed-fill
 retry) is checked at the price then: it is **refused** when the exchange would liquidate it
@@ -399,6 +428,8 @@ $CLI trading      # connections (never keys), open positions, pending approvals,
 $CLI review       # an honest review of the recorded trades (see the main skill); --text to read
 $CLI order-delay  # how long live trades took from signal to order, and what the delay cost
 $CLI what-if      # how the signals you did NOT trade would have ended, and which rule stopped each
+$CLI odds         # report only: the chance to pass an evaluation, or to be in profit, beside no edge
+                  # no account yet: --strategy NAME --target 8 --max-loss 5 --days 30
 ```
 
 `order-delay` reads the journal only. It splits the time from the candle closing to the fill
@@ -423,6 +454,10 @@ push the user toward changing a limit. `--rule`, `--strategy`, `--symbol`, `--co
 `--since` narrow it; `--extra-slots N` shows what raising the max open positions limit by N
 might have meant. Prices fill in the background, so a fresh signal may show as "unclear" until
 they catch up.
+
+When you report odds, always give all three: the chance, its likely range, and the no-edge number.
+Never call one trade size the best: that is the user's decision. It needs 20 finished trades with both
+wins and losses; below that say there are too few, and never read a figure as 0% or 100%.
 
 Explain positions and the activity log in plain words: what opened, what closed with what
 result, what was rejected and why. When the user asks how they are doing or what is going
@@ -482,6 +517,35 @@ trades and a daily summary. Off until they add a channel.
 - Read `says` and `last_failure` in plain words. Money amounts are off unless the user
   switched them on for that channel on the page; do not suggest turning them on.
 
+## Stopping new trades (without closing anything)
+
+A switch for the whole account: open no new position, but keep everything already open running
+with its stop, target, trailing stop, time limit and exit signals. Use it when the user wants to
+stop adding risk but keep their good positions, for example before they go to bed or ahead of big
+news. It is not the kill switch and not a per-strategy Off:
+
+- **Stop new trades** opens nothing new and closes nothing. Open positions carry on.
+- **Stop all trading** (kill) closes every position at once. That is the emergency stop.
+- **Off** (per strategy) stops only that one strategy, not the account.
+
+```
+$CLI stop-entries              # stop opening new positions; everything open keeps running
+$CLI stop-entries --for 8h     # and allow new trades again by themselves after 8h (30m, 1d also work)
+```
+
+`stop-entries` needs no confirm flag: it only lowers risk. A `--for` duration must be between 1
+minute and 30 days, and `stop-entries` never makes an existing stop end sooner: a shorter end is
+refused and the later one is kept.
+
+**Allowing new trades again is the user's step, in the dashboard only.** No command does it, and a
+yes in the chat does not change that. When the user asks for it, tell them to press **New trades
+stopped** in the top bar (or **Allow new trades** in the amber strip on the Desk) and confirm.
+
+While it is on, a waiting approval stays visible but cannot be approved; it still expires on
+its own. `$CLI trading` shows the state under `stop_entries`. The dashboard has the same control
+("Stop new trades", beside "Stop all trading"), with an amber strip while it is on. The kill switch
+wins when both are on, and turning the kill switch off does not allow new trades again.
+
 ## When an account ends and a new one starts
 
 A connection can trade one account and then another (an account with a time limit ends and a
@@ -500,9 +564,17 @@ When an account ends or changes, nothing new opens on that connection: its strat
 switched off, waiting approvals are cancelled, and `accounts` says why (`hold.says`). Closing
 and stops keep working. **Starting on the new account is the user's own choice, on the
 dashboard page**: they set its loss floor and pick which strategies trade on it. You cannot
-do it from the command line; tell them where it is. A position marked `account_unsure` was
+do it from the command line; tell them where it is. If an account was marked ended by mistake,
+that too is theirs to undo there ("It has not ended"): the venue is read again and must say the
+account is active, limits and the loss count stay as they were, and its strategies stay off.
+A strategy you set to trade while an account is held is switched off when the user starts it. A position marked `account_unsure` was
 booked while the venue could not say which account it is on: it stays covered, and new
 entries on that connection wait until a good read of the venue clears it.
+
+A position marked `account_ask` is held for the user's answer: the app cannot tell whether it is
+its own trade or one the user opened. **The kill switch does not close it** (`kill` lists it under
+`failed` with `held: true`). Say so plainly, and tell the user to close it on the venue or to
+answer on the page when they start the account.
 
 ## Stopping everything
 
@@ -545,6 +617,17 @@ moment the account's size is known.
 
 It is counted from the account's balance when the connection was added. After a deposit or
 a withdrawal it must be re-measured, or a withdrawal reads as a loss.
+
+When the loss reaches it (two separate account reads in a row, never on a balance that
+cannot be read), the running dashboard closes every position opentradingagents opened on that
+account, never one the user opened by hand, and places nothing new there until the user
+raises the floor or presses Re-measure on the connection in the dashboard. No CLI command
+clears it: `unkill` does not, and `limits --set` can only lower the floor. While the account's
+loss cannot be measured at all (no starting balance above zero, as when the account was empty
+when it was connected, or the balance read fails), new entries there are refused with that
+reason; nothing is closed on an unreadable balance. The user presses Re-measure to go on. A
+withdrawal large enough to reach the floor closes positions: tell the user to press Re-measure
+right after moving money.
 
 Some exchanges have a floor of their own — a prop-firm drawdown rail, a margin line — and
 the adapter reports what is left of it. An entry risking more than that remaining room is

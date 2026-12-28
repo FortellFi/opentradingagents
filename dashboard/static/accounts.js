@@ -10,12 +10,15 @@ import {esc, isNum, friendlyError, PART_SEP} from "./util.js";
 import {S, fmtDT, fmtUsd, fmtUsdS, render} from "./state.js";
 import {post, writeHash} from "./app.js";
 import {detailsNotice} from "./details.js";
+import {loadState} from "./live.js";
 
 const AC_PAGES = ["overview", "positions", "activity", "whatif"];   // the pages that carry the Account menu
 // `lookback` is the account key being looked back at: it forces the ended, read-only view (name,
 // Ended tag, dates, start and final value, result, trades, chart, positions) even when that
 // account is still the connection's only, current one, and it is cleared by "Back to now".
-const AC = {scope: "current", menu: false, dlg: null, floor: {}, pick: {}, ans: {}, busy: false, err: null, lookback: null, done: null, _doneT: 0};
+const AC = {scope: "current", menu: false, dlg: null, floor: {}, pick: {}, ans: {}, busy: false, err: null, lookback: null, done: null, _doneT: 0,
+            key: null,    // the account the open window shows: every choice made in it is sent with this key
+            typed: {}};   // per connection, the account its floor, picks and answers were given for
 try { const s = localStorage.getItem("desk.acct"); if (s) AC.scope = s; } catch (e) { /* no store */ }
 
 const AC_CHEV = '<svg class="tsel-chev" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
@@ -115,7 +118,7 @@ function acNotices(){
   const asks = n => (((S.data && S.data.trading) || {}).positions || []).filter(p => p.connection === n && p.account_ask).length;
   Object.keys(cs).filter(n => cs[n].hold).forEach(n => {
     const h = cs[n].hold, from = acByKey(h.from) || {}, to = h.to && h.to !== h.from ? acByKey(h.to) : null, r = acResult(from);
-    const q = asks(n), qline = q ? `${q} trade${q === 1 ? "" : "s"} to check` : "";
+    const q = asks(n), qline = q ? `Stop all skips ${q} trade${q === 1 ? "" : "s"}` : "";
     if (h.kind === "balance") out.push({name: n, kind: "balance", label: "Balance", verb: "rose", value: h.rise, tone: "",
       line: `${from.label || n} not profit yet`, btn: "Check it", hover: `The balance of ${from.label || n} on ${n} rose with nothing open`});
     // A new account is already started at the venue: what is LEFT is to set it up. The old
@@ -202,7 +205,12 @@ export function acctPaintSide(){
   const doneN = AC.done ? acDoneHTML(AC.done, true) : "";
   put("acSide", acRailHTML(list) + done + acNoticeHTML(list, false));
   put("acTop", doneN || acNoticeHTML(list, true));
+  if (acMoved() && !AC.busy && !AC.told){ AC.told = true; acPaintDialog(); }   // an open window never goes on about an account that is gone
 }
+/** The key of the account a connection's notice is about: the new one waiting to start, else the ended one. */
+function acKey(name){ const h = (acConns()[name] || {}).hold; return h ? h.to || h.from || null : null; }
+/** Whether the open window shows another account than the one its connection is on now. */
+function acMoved(){ return !!AC.dlg && AC.dlg !== "__list" && !!acKey(AC.dlg) && acKey(AC.dlg) !== AC.key; }
 /** The short summary at the top of the window: what ended, when and why, what started, what waits. */
 function acSummary(name){
   const h = (acConns()[name] || {}).hold || {}, from = acByKey(h.from) || {}, to = h.to && h.to !== h.from ? acByKey(h.to) : null, r = acResult(from);
@@ -212,7 +220,13 @@ function acSummary(name){
   return `<ul class="ac-sum"><li><b>${esc(name)}</b>${PART_SEP}${esc(from.label || "Account")} ended ${esc(acDay(from.ended_at))}${from.reason ? PART_SEP + esc(from.reason) : ""}${isNum(r) ? `${PART_SEP}<b class="${acTone(r)}">${esc(fmtUsdS(r))}</b>` : ""}${from.result ? PART_SEP + esc(from.result) : ""}</li>
       ${to ? `<li>${esc(to.label)} started${isNum(to.size_usd) ? `${PART_SEP}size ${esc(fmtUsd(to.size_usd, 0))}` : ""}${isNum(to.last_equity) ? `${PART_SEP}balance ${esc(fmtUsd(to.last_equity))}` : ""}</li>
       <li>Nothing trades on it until you set its loss floor and choose its strategies.</li>`
-      : `<li>Waiting for a new account. Nothing new opens; closing and stops still work.</li>`}</ul>`;
+      : `<li>Waiting for a new account. Nothing new opens; closing and stops still work.</li>
+      <li>Marked ended by mistake? <b>It has not ended</b> asks the venue again and undoes it if the venue says it is active. The loss count and limits stay as they are, and its strategies stay off.</li>`}</ul>${to ? "" : acHeldNote(name)}`;
+}
+/** Trades held for your answer on this connection, and that Stop all trading leaves them open. */
+function acHeldNote(name){
+  const asks = acAsks(name);
+  return asks.length ? `<p class="ac-warn"><b>Stop all trading does not close ${asks.map(p => `the ${esc(p.side || "")} ${esc(p.symbol || "")}`).join(", ")}.</b> The app cannot tell if ${asks.length === 1 ? "this trade is" : "these trades are"} its own. Close ${asks.length === 1 ? "it" : "them"} on the exchange.</p>` : "";
 }
 
 /* ── what the existing account card and chart need in an account view ───── */
@@ -459,11 +473,15 @@ function acDialog(){
   const name = AC.dlg, c = acConns()[name];
   if (!c || !c.hold) return "";
   const h = c.hold, from = acByKey(h.from) || {}, to = acByKey(h.to) || {};
+  if (acMoved()) AC.err = null;   // the window below says it
+  if (acMoved()) return acShell("The account changed", `<ul class="ac-sum"><li><b>${esc(name)}</b> moved to another account while this window was open.</li>
+      <li>Nothing was changed. Your choices here were for ${esc((acByKey(AC.key) || {}).label || "the account before it")}, so they were cleared.</li></ul>`,
+    `<button type="button" class="btn sm" data-acclose>Close</button><button type="button" class="btn sm primary" data-acopen="${esc(name)}">Look again</button>`);
   if (h.kind === "balance") return acShell(`The balance of ${esc(from.label || name)} rose by ${esc(fmtUsd(h.rise))}`, acSummary(name),
     `<button type="button" class="btn sm" data-ackeep="${esc(name)}">Keep the old start</button>
      <button type="button" class="btn sm primary" data-acremeasure="${esc(name)}">Count from ${esc(fmtUsd(h.after))}</button>`);
   if (!h.to || h.to === h.from) return acShell(`${esc(from.label || "The account")} ended`, acSummary(name),
-    `<button type="button" class="btn sm" data-acclose>Close</button>${from.key ? `<button type="button" class="btn sm primary" data-aclookback="${esc(from.key)}">Look back at ${esc(from.label)}</button>` : ""}`);
+    `<button type="button" class="btn sm" data-acclose>Close</button><button type="button" class="btn sm" data-acreopen="${esc(name)}"${AC.busy ? " disabled" : ""}>${AC.busy ? "Checking…" : "It has not ended"}</button>${from.key ? `<button type="button" class="btn sm primary" data-aclookback="${esc(from.key)}">Look back at ${esc(from.label)}</button>` : ""}`);
   // ── a new account is ready: set it up ──
   const offer = h.offer || [], picks = AC.pick[name] || {}, floor = AC.floor[name] ?? "";
   const kill = ((S.data && S.data.trading) || {}).kill_switch, running = !kill;
@@ -509,7 +527,7 @@ function acAskRows(name){
     return `<div class="ac-strat"><div class="ac-sn"><b>${esc(p.side || "")} ${esc(p.symbol || "")}</b><small>shows on the venue; its fill was never read</small></div>
       <div class="seg ac-seg" role="group" aria-label="Is the ${esc(p.symbol || "")} trade this app's?">${[["mine", "This app's"], ["not_mine", "Not this app's"]].map(([m, l]) =>
         `<button type="button" aria-pressed="${cur === m}" data-acans="${esc(k)}" data-acansv="${m}">${l}</button>`).join("")}</div></div>`; }).join("");
-  return `<div class="ac-sec"><div class="ac-sh2">A trade to check</div><span class="ac-hint">The app cannot tell whether this trade is the one it opened. Not this app's: it is left alone and its record is closed with the result not known.</span>${rows}</div>`;
+  return `<div class="ac-sec"><div class="ac-sh2">A trade to check</div><span class="ac-hint">The app cannot tell whether this trade is the one it opened. <b>Until you answer, Stop all trading does not close it.</b> Not this app's: it is left alone and its record is closed with the result not known.</span>${rows}</div>`;
 }
 function acPaintDialog(){
   let host = document.getElementById("acDlgHost");
@@ -517,7 +535,12 @@ function acPaintDialog(){
   if (!host){ host = document.createElement("div"); host.id = "acDlgHost"; document.body.appendChild(host); }
   host.innerHTML = acDialog();
 }
-export function acctOpenDialog(name){ AC.dlg = name; AC.err = null; acPaintDialog(); const f = document.getElementById("acFloor"); if (f) f.focus(); }
+export function acctOpenDialog(name){
+  AC.dlg = name; AC.err = null; AC.told = false; AC.key = acKey(name);
+  if (AC.typed[name] !== AC.key){   // a floor typed for one account is never offered for the next
+    delete AC.floor[name]; delete AC.pick[name]; delete AC.ans[name]; AC.typed[name] = AC.key;
+  }
+  acPaintDialog(); const f = document.getElementById("acFloor"); if (f) f.focus(); }
 
 async function acStart(name, floor){
   const picks = AC.pick[name] || {};
@@ -529,7 +552,7 @@ async function acStart(name, floor){
   const venue = acVenueSummary(name).loss_room_usd;
   AC.busy = true; AC.err = null; acPaintDialog();
   try {
-    const res = await post("/api/accounts/start", {connection: name, floor_usd: floor, choices, positions});
+    const res = await post("/api/accounts/start", {connection: name, account: AC.key, floor_usd: floor, choices, positions});
     AC.dlg = null; AC.lookback = null; AC.scope = "current";
     const started = res.started || [], refused = res.refused || [];
     const a = acFloorApplies(floor, shared, venue);
@@ -542,7 +565,7 @@ async function acStart(name, floor){
     // the card clears itself unless something was refused (that stays until dismissed)
     clearTimeout(AC._doneT);
     if (!refused.length) AC._doneT = setTimeout(() => { if (AC.done && !(AC.done.refused || []).length){ AC.done = null; acctPaintSide(); } }, 12000);
-  } catch (e){ AC.err = e.message; }
+  } catch (e){ AC.err = e.message; await loadState(); }   // refused: show the account as it is now
   AC.busy = false; acPaintDialog(); render();
 }
 
@@ -563,7 +586,7 @@ document.addEventListener("input", e => {
 });
 document.addEventListener("keydown", e => { if (e.key === "Escape" && AC.dlg){ AC.dlg = null; acPaintDialog(); } });
 document.addEventListener("click", async e => {
-  const t = e.target.closest("[data-acexpand],[data-acmenu],[data-acscope],[data-aclookback],[data-acbacknow],[data-acopen],[data-acclose],[data-acpick],[data-acsetall],[data-acdonex],[data-acans],[data-acsuggest],[data-acgo],[data-ackeep],[data-acremeasure]");
+  const t = e.target.closest("[data-acexpand],[data-acmenu],[data-acscope],[data-aclookback],[data-acbacknow],[data-acopen],[data-acclose],[data-acpick],[data-acsetall],[data-acdonex],[data-acans],[data-acsuggest],[data-acgo],[data-ackeep],[data-acremeasure],[data-acreopen]");
   if (!t){ if (AC.menu && !e.target.closest(".ac-menu")){ AC.menu = false; render(); } return; }
   if (t.dataset.acmenu !== undefined){ AC.menu = !AC.menu; render(); return; }
   if (t.dataset.acexpand !== undefined){ const b = document.querySelector(".side-toggle"); if (b) b.click(); return; }
@@ -585,11 +608,17 @@ document.addEventListener("click", async e => {
     if (open.length){ AC.err = "Say whether the trade to check is this app's first."; acPaintDialog(); return; }
     acStart(t.dataset.acgo, v); return;
   }
+  if (t.dataset.acreopen !== undefined){
+    AC.busy = true; AC.err = null; acPaintDialog();
+    try { await post("/api/accounts/reopen", {connection: t.dataset.acreopen, account: AC.key}); AC.dlg = null; }
+    catch (x){ AC.err = x.message; await loadState(); }
+    AC.busy = false; acPaintDialog(); render(); return;
+  }
   if (t.dataset.ackeep !== undefined || t.dataset.acremeasure !== undefined){
     const name = t.dataset.ackeep ?? t.dataset.acremeasure;
     t.disabled = true;
-    try { await post(t.dataset.ackeep !== undefined ? "/api/accounts/keep" : "/api/accounts/start", {connection: name, floor_usd: null, choices: []}); AC.dlg = null; }
-    catch (x){ t.disabled = false; AC.err = x.message; }
+    try { await post(t.dataset.ackeep !== undefined ? "/api/accounts/keep" : "/api/accounts/start", {connection: name, account: AC.key, floor_usd: null, choices: []}); AC.dlg = null; }
+    catch (x){ t.disabled = false; AC.err = x.message; await loadState(); }
     acPaintDialog();
     render(); return;
   }

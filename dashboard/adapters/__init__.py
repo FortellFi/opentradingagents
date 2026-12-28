@@ -11,7 +11,8 @@ Symbols are opentradingagents symbols such as ``BTCUSDT``. Quantities are in the
 import importlib.util
 import math
 import time
-from typing import Any, Callable, Dict, List, Optional
+from contextlib import contextmanager
+from typing import Any, Callable, Dict, Iterator, List, Optional
 
 from .. import state
 
@@ -148,6 +149,39 @@ class NoFillError(AdapterError):
     ``UnknownOrderError`` for those."""
 
 
+def not_placed(e: AdapterError, passing: Optional[bool] = None) -> AdapterError:
+    """Mark ``e``, a failed entry, as CERTAIN to have placed no order, and return it: the venue
+    answered this very order with a named refusal, or ``open`` failed before it sent anything
+    (``before_send``). Only then does the engine try the entry again or ask the user
+    (dashboard/entry_retry.py). An error without the mark means "not known": the order might have
+    gone through, and the engine never sends it again. So never mark on a guess: a lost reply that
+    later lookups deny is not certain.
+
+    ``passing``: True when the venue's own answer says the fault goes away on its own (try again),
+    False when a person should decide (ask), None to go by what caused it."""
+    e.not_placed = True
+    if passing is not None:
+        e.passing = passing
+    return e
+
+
+def surely_not_placed(e: BaseException) -> bool:
+    return getattr(e, "__dict__", {}).get("not_placed") is True
+
+
+@contextmanager
+def before_send() -> Iterator[None]:
+    """Around what ``open`` does before its entry order goes out: whatever fails in here surely
+    placed nothing."""
+    try:
+        yield
+    except AdapterError as e:
+        not_placed(e)
+        raise
+    except Exception as e:  # noqa: BLE001 - a library's own error
+        raise not_placed(AdapterError(str(e) or type(e).__name__)) from e
+
+
 class ProtectionError(AdapterError):
     """The stop-loss could not be placed, so the adapter tried to close the position. When
     that close worked, ``still_open`` is None. When it failed too, the position is OPEN WITHOUT
@@ -226,6 +260,9 @@ def clean_orders(entries: Any) -> Optional[List[Dict]]:
 class BaseAdapter:
     #: shown in the dashboard
     label = "adapter"
+    #: Whether the account holds several currencies, so ``balance("")`` must be told which one
+    #: the loss floor's baseline was measured in (``baseline_currency`` on the connection).
+    BALANCE_NEEDS_CURRENCY = False
     #: seconds between checks that an open position is still open (its stop or target may
     #: have fired). A venue that runs stops on its own server and counts every call against
     #: a budget can ask for less often; the user's ``execution.reconcile_seconds`` overrides.
@@ -356,11 +393,25 @@ class BaseAdapter:
              "reason": str | None,      # why it ended, in the venue's plain words
              "result": str | None,      # a short result label the venue gives, if any
              "started_at": seconds | None, "ends_at": seconds | None,
-             "size_usd": float | None, "currency": str | None}
+             "size_usd": float | None, "currency": str | None,
+             "as_of": seconds}          # time.time() when the reply the state came from was read,
+                                        # not rounded; the same reply never counts as two reads
 
+        ``state`` counts only with an ``as_of``: without one it could be a kept reply, so it neither
+        ends an account nor takes an end back. An adapter that says "ended" must also say "active"
+        while the account runs (here or in ``account_identity_now``), or an end marked by mistake
+        cannot be undone.
         Raise on a failed read: an error is never read as a new account. An adapter without
         this method has one lasting account per connection (the default, None)."""
         return None
+
+    def account_identity_now(self) -> Optional[Dict]:
+        """``account_identity`` from replies read during this call, for the user taking back an end
+        that was wrong. Raise when any read it needs fails. The default forgets the kept reads and
+        asks again; an adapter that keeps a reply ``forget_cached_reads`` does not drop overrides
+        it. (One that does not is refused by its old ``as_of``.)"""
+        self.forget_cached_reads()
+        return self.account_identity()
 
     def exit_fills(self, symbol: str, side: str, since_ms: int) -> Optional[Dict]:
         """Actual fills that closed a ``side`` position since ``since_ms``:
@@ -453,6 +504,8 @@ class BaseAdapter:
         Returns {"order_id", "price", "qty", "stop_order_id", "target_order_id", "warnings": [...]}.
         If the stop cannot be placed the adapter must close the position and raise ProtectionError,
         with ``still_open`` set when that close failed too (never a "closed" it did not see).
+        When it is certain that no order was placed, say so (``not_placed``): the engine then
+        tries again later or asks the user, instead of dropping the entry.
         """
         raise NotImplementedError
 
@@ -529,6 +582,15 @@ def can_move_stop(connection: Dict) -> bool:
     """Whether this connection's adapter can move a stop on the exchange (``move_stop``).
     Read from the adapter's class, so it needs no keys and makes no call to the venue."""
     return getattr(adapter_class(connection), "move_stop", None) is not BaseAdapter.move_stop
+
+
+def needs_baseline_currency(connection: Dict) -> bool:
+    """Whether this connection's loss can only be measured with a recorded baseline currency.
+    Read from the adapter's class: no keys, no call to the venue, never raises."""
+    try:
+        return bool(getattr(adapter_class(connection), "BALANCE_NEEDS_CURRENCY", False))
+    except Exception:  # noqa: BLE001 - a connection whose adapter cannot be found: not this
+        return False
 
 
 def adapter_class(connection: Dict) -> type:

@@ -44,7 +44,7 @@ export function paintFirstRun(){
       <b>${esc(label("trader_type", a.trader_type))}</b>`;
     const line = gk === "trade"
       ? `Your agent will build for ${who}, risking at most <b>${money(a.risk_per_trade_usd)}</b> on a
-         trade, and closing what your agent opened at <b>${money(a.max_total_loss_usd)}</b> lost.`
+         trade and closing what your agent opened at <b>${money(a.max_total_loss_usd)}</b> lost.`
       : `Your agent will build for ${who}. No money is involved yet - that is asked when you decide to trade.`;
     card.innerHTML = `<div class="q"><h2>You're set up.</h2>
       ${goalText ? `<p class="frgoal">Your goal: <b>${esc(goalText)}</b></p>` : ""}
@@ -145,11 +145,12 @@ document.addEventListener("profile-saved", paintFirstRun);
    the time the desk loads only the chat-unanswerable questions (the loss floor) are still missing:
    gating on "nothing answered yet" would never show the wizard to the people who need it. So open it
    whenever a question is missing, UNLESS the user is clearly set up (a connection exists or a position
-   is open) - those users are never trapped behind the blocking overlay, and their Profile page carries
-   the "still unanswered" nudge instead. The stop button stays reachable either way. */
+   is open) or was set up before (``returning``: something is deployed, or the profile is older than
+   the goal question) - those users are never trapped behind the blocking overlay, and their Profile
+   page carries the "still unanswered" nudge instead. The stop button stays reachable either way. */
 export function shouldOpenFirstRun(data, setUp){
   const missing = (data && data.missing) || [];
-  return missing.length > 0 && !setUp;
+  return missing.length > 0 && !setUp && !(data && data.returning);
 }
 // Wait for the trading state too, so "clearly set up" is read from a loaded snapshot, not a race.
 // Started one microtask later: this module is evaluated before app.js (they import each other), and
