@@ -31,7 +31,7 @@ from . import inputs as inputs_mod
 from . import (accounts, alerts, backtest, costs, data, deployments, desk_stats, effective_bets as effbets, exits,
                floor_odds, leadtime, lessons, library, live_accounts, live_check, losing_streak, newsgate, odds,
                paper, review, risk, signals, sources,
-               spec, state, strategy_page, switchoff, trader, variants, versions)
+               spec, state, strategy_page, switchoff, testplan, trader, variants, versions)
 from .providers import hyperliquid, sec_edgar, treasury
 from . import secrets
 from .wsclient import WebSocket
@@ -283,7 +283,7 @@ def reevaluate(rules: Dict) -> List[Dict]:
     for name in sorted({r["strategy"] for r in state.read_runs()}):
         latest = max(state.read_runs(name), key=lambda r: r["n"])
         out.append({"strategy": name, "run": latest["n"], "was": latest.get("verdict"),
-                    **backtest.verdict(latest.get("metrics") or {}, rules)})
+                    **testplan.keep_missed(latest, backtest.verdict(latest.get("metrics") or {}, rules))})
     return out
 
 
@@ -316,7 +316,7 @@ def strategies_on_source(source: Optional[str], rules: Dict) -> List[Dict]:
                 latest[k] = r
         for syms, run in sorted(latest.items()):
             metrics = run.get("metrics") or {}
-            if backtest.verdict(metrics, rules)["verdict"] != "pass":
+            if testplan.keep_missed(run, backtest.verdict(metrics, rules))["verdict"] != "pass":
                 continue
             out.append({"strategy": name, "run": run["n"], "symbol": (syms[0] if syms else None),
                         "symbols": list(syms),
@@ -1753,6 +1753,8 @@ class _Handler(BaseHTTPRequestHandler):
                 r["variants"] = variants.for_run(by_strat.get(r.get("strategy")) or [r], r)
             self._json(200, {"runs": runs, "rules": state.load_config()["rules"],
                              "rules_chosen_by_you": not state.rules_are_default()})
+        elif u.path == "/api/test-plan":
+            self._json(200, testplan.setting())
         elif u.path == "/api/lessons":
             # Cheap and read-only: no run log is touched on a poll. The page escapes everything,
             # and the notice travels with the list so a reader is reminded these are notes, not rules.
@@ -2033,6 +2035,14 @@ class _Handler(BaseHTTPRequestHandler):
                     vals = practice._secret_values(T, body.get("connection"))
                     return self._json(400, {"error": practice.clean_error(e, vals) if vals
                                             else f"the practice run failed ({type(e).__name__})"})
+            elif u.path in ("/api/test-plan/setting", "/api/test-plan/answer"):
+                # Asking for less than before, and a yes to a test added after a result, are the user's own
+                # steps. Same guard as the news answer: a browser sends one of these headers, a script does not.
+                if not (self.headers.get("Origin") or self.headers.get("Sec-Fetch-Site")):
+                    return self._json(403, {"error": f"the test plan: {testplan.PAGE_ONLY}"})
+                if u.path.endswith("/setting"):
+                    return self._json(200, testplan.set_mode(body.get("mode"), source="dashboard", page=True))
+                return self._json(200, {"answer": testplan.answer(str(body.get("plan") or ""), body.get("answer"))})
             elif u.path == "/api/lessons":
                 # The user is on the page: added_by is "you", and the journal records it as a
                 # dashboard change. A refusal (limit, near-duplicate, secret, bad text) is a 400

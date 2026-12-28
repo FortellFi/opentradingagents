@@ -13,7 +13,7 @@ import json
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from . import case_against, deployments, exits, leadtime, spec, state, trader, variants
+from . import case_against, deployments, exits, leadtime, spec, state, testplan, trader, variants
 
 #: Journal events worth showing as "recent activity", in the order the engine writes them.
 ACTIVITY_EVENTS = ("opened", "closed", "rejected", "failed", "skipped", "stop_moved", "liquidation_before_stop")
@@ -158,5 +158,6 @@ def info(name: str) -> Dict:
         # How long this strategy's live trades took from signal to order (live only; paper has no
         # order, so it never appears here). Read-only, from the journal file.
         "lead_time": leadtime.summary(trader._journal_rows()[0], strategy=s.name),
+        "test_plan": testplan.show(s),
         **({"inputs": _inputs(s, s.data or default_source)} if s.inputs else {}),
     }
