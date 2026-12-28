@@ -116,6 +116,9 @@ const {versionLine} = (() => { __VERSION__
 const costed = r => { const c = r && r.costs; return !!c && ((+c.fee_bps || 0) > 0 || (+c.slippage_bps || 0) > 0); };
 // the account view (accounts.js), without its click listeners: the harness has no real document
 __ACCOUNTS__
+// the pages of the two long lists (paging.js), as shipped: with no real document it never fetches
+const render = () => {};
+__PAGING__
 __DESKV3__
 const out = {};
 // Items 2/4: with paper tracks present, the default "all" scope shows a card per account (venue +
@@ -270,6 +273,7 @@ def render(page, d, tmp_path) -> dict:
            .replace("__NEWS__", news_source())
            .replace("__ACCOUNTS__", accounts_source())
            .replace("__VERSION__", module("version"))
+           .replace("__PAGING__", module("paging"))
            .replace("__DESKV3__", module("desk-v3"))
            .replace("__PAGE__", json.dumps(page))
            .replace("__D__", json.dumps(d))

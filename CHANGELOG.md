@@ -11,6 +11,15 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 ## [Unreleased]
 
 ### Added
+- **Pages for the long lists.** Past positions, Order history, the Activity page and the Agents
+  page's actions now page the whole record, newest first, rather than a cramped recent window. A
+  page bar sits under each list (Previous, numbered pages, Next, and a per-page size of 25, 50 or
+  100); it only appears when a list runs longer than one page, so a short list looks exactly as
+  before. The page number is in the address (`#activity/2`, `#positions/past/3`), so Back and a
+  reload land on it. Filters and search still work over the whole list, and a later page holds its
+  rows still while new events arrive (counted as "3 new"). The whole record is read once from
+  `GET /api/activity` while one of these pages is open; if that read fails, the newest rows still
+  page and a note says the older ones could not be loaded. Works down to 390px.
 - A **test plan**: write down the idea, why it should make money, what would prove it wrong, the
   markets, history, costs, exits, pass rules and every setting that will be tried, and lock it before the
   first result. `opentradingagents test-plan lock <strategy> --why "..." --try fast=10,12,14` locks one,

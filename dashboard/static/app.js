@@ -18,6 +18,7 @@ import {WI} from "./whatif.js";
 import {acCloseMenu} from "./accounts.js";
 import {wireSidebar} from "./sidebar.js";
 import {SET, SET_SECTIONS} from "./settings.js";
+import {lpgHash, lpgHome, lpgRead} from "./paging.js";
 
 /* ── navigation ─────────────────────────── */
 export function setPane(p){ document.body.dataset.pane = p; }
@@ -30,11 +31,11 @@ export function writeHash(){
       + ((DET.kind === "paper" || DET.kind === "live") ? `/${encodeURIComponent(DET.symbol)}` : DET.n ? `/${DET.n}` : "")
     : "";
   const h = S.view === "overview" ? "#overview"
-          : S.view === "agents" ? "#agents"
-          : S.view === "activity" ? "#activity"
+          : S.view === "agents" ? "#agents" + lpgHash("cp")
+          : S.view === "activity" ? "#activity" + lpgHash("ap")
           : S.view === "whatif" ? `#whatif${WI.rule ? "/" + encodeURIComponent(WI.rule) : ""}`
           : S.view === "desk" ? `#desk${det}`
-          : S.view === "positions" ? `#positions${DV.posTab && DV.posTab !== "open" ? "/" + encodeURIComponent(DV.posTab) : ""}`
+          : S.view === "positions" ? `#positions${DV.posTab && DV.posTab !== "open" ? "/" + encodeURIComponent(DV.posTab) : ""}${DV.posTab === "past" ? lpgHash("pp") : DV.posTab === "history" ? lpgHash("ph") : ""}`
           : S.view === "strategy" ? `#strategy/${encodeURIComponent(STRAT.name)}${STRAT.symbol ? "/" + encodeURIComponent(STRAT.symbol) : ""}`
           : S.view === "library" ? `#library/${L.kind}${L.item && L.item.slug ? "/" + encodeURIComponent(L.item.slug) : ""}`
           : S.view === "profile" ? "#profile"
@@ -66,12 +67,12 @@ export function readHash(){
     S.view = "strategy";
     if (parts[1]) stratOpen(parts[1], parts[2] || "");
   }
-  else if (parts[0] === "positions"){ S.view = "positions"; if (parts[1]) DV.posTab = ["open", "orders", "past", "history"].includes(parts[1]) ? parts[1] : "open"; }
-  else if (parts[0] === "activity"){ S.view = "activity"; }
+  else if (parts[0] === "positions"){ S.view = "positions"; if (parts[1]) DV.posTab = ["open", "orders", "past", "history"].includes(parts[1]) ? parts[1] : "open"; lpgRead(DV.posTab === "history" ? "ph" : "pp", ["past", "history"].includes(DV.posTab) ? parts[2] : ""); }
+  else if (parts[0] === "activity"){ S.view = "activity"; lpgRead("ap", parts[1]); }
   // #whatif, or #whatif/<rule>: the What-if page, with an optional rule filter carried in the URL
   // so a direct link, a reload and the Back button all land on the same filtered view.
   else if (parts[0] === "whatif"){ S.view = "whatif"; WI.rule = parts[1] ? parts[1] : null; }
-  else if (parts[0] === "agents" || parts[0] === "claude"){ S.view = "agents"; }   // #claude kept as an alias
+  else if (parts[0] === "agents" || parts[0] === "claude"){ S.view = "agents"; if (lpgRead("cp", parts[1])) DV.cpSel = null; }   // #claude kept as an alias
   else if (parts[0] === "profile"){ S.view = "profile"; }
   else if (parts[0] === "settings"){ S.view = "settings"; SET.section = SET_SECTIONS.includes(parts[1]) ? parts[1] : "alerts"; }
   else if (parts[0] === "library"){ S.view = "library"; if (parts[1]){ L.kind = LIB_KINDS.some(([k]) => k === parts[1]) ? parts[1] : "indicators"; if (parts[2]) libOpen(parts[2]); } }
@@ -104,7 +105,7 @@ document.addEventListener("click", e => {
   const pt = e.target.closest("[data-postab]");
   // switching tab clears the Side/Kind filter (it is tab-specific); Venue, Strategy, Market and the
   // search carry over so a scoped view stays scoped as you move between tabs
-  if (pt){ DV.posTab = pt.dataset.postab; DV.pos.side = ""; DV.pos.kind = ""; DV.pos.trade = ""; writeHash(); render(); return; }
+  if (pt){ lpgHome("positions"); DV.posTab = pt.dataset.postab; DV.pos.side = ""; DV.pos.kind = ""; DV.pos.trade = ""; writeHash(); render(); return; }
   // Clear filters control on the Positions tabs: reset every filter, search and trade narrowing
   if (e.target.closest("[data-posclear]")){ DV.pos.ven = ""; DV.pos.strat = ""; DV.pos.mkt = ""; DV.pos.side = ""; DV.pos.kind = ""; DV.pos.q = ""; DV.pos.trade = ""; render(); return; }
   // "Trade" link in Order history: narrow to one trade's orders. Row click does the same, but a click
@@ -141,8 +142,8 @@ document.addEventListener("click", e => {
     return;
   }
   // data-goto reaches a page that is not a rail item (the Activity page), without a nav button
-  if (t.dataset.goto){ S.view = t.dataset.goto; setPane("list"); writeHash(); render(); scrollTo(0, 0); return; }
-  if (t.dataset.view){ S.view = t.dataset.view; setPane("list"); }
+  if (t.dataset.goto){ const v = t.dataset.goto; lpgHome(v); S.view = v; setPane("list"); writeHash(); render(); scrollTo(0, 0); return; }
+  if (t.dataset.view){ const v = t.dataset.view; lpgHome(v); S.view = v; setPane("list"); }
   else if (act === "back"){ setPane("list"); scrollTo(0, 0); }
   else if (act === "activate"){ activate(t.dataset.strategy, t.dataset.symbol); return; }
   else if (act === "stopwatch"){ askStopWatching(t.dataset.strategy, t.dataset.symbol); return; }
