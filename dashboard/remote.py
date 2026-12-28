@@ -141,6 +141,12 @@ POST_RIGHTS: Dict[str, str] = {
     "/api/kill": "stop",
     "/api/stop-entries": "stop",   # on only lowers risk; off lets new positions open, like resuming
     "/api/connections/rebaseline": "full",   # clears a reached loss floor, so trading can go on
+    # which account trades, and where its loss is counted from. Not "never": an unlocked browser can
+    # already send a strategy to real money, and the venue is read again before anything changes
+    "/api/accounts/start": "full",
+    "/api/accounts/keep": "full",
+    "/api/accounts/reopen": "full",
+    "/api/accounts/label": "full",   # only a name, but a stored change
     "/api/practice": "full",       # reads the account with its keys, sends nothing
     "/api/activate": "full",
     "/api/deactivate": "full",
@@ -195,6 +201,7 @@ GET_RIGHTS: Dict[str, str] = {
     "/api/desk/scorecards": "view",
     "/api/paper": "view",
     "/api/paper/detail": "view",
+    "/api/accounts": "view",       # short local keys and labels, never the venue's own account id
     "/api/live-check": "view",     # a report: live trades beside the same backtest
     "/api/streak": "view",         # a report: how long a losing streak is normal
     "/api/news-checks": "view",

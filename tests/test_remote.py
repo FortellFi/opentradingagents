@@ -1409,7 +1409,8 @@ def test_the_new_routes_have_these_levels():
     assert remote.POST_RIGHTS["/api/stop-entries"] == "stop"               # on from view, off from full
     assert remote.POST_RIGHTS["/api/connections/rebaseline"] == "full"     # clears a reached loss floor
     assert remote.POST_RIGHTS["/api/profile"] == "full"                    # the goal, and the loss floor
-    assert {remote.GET_RIGHTS[p] for p in ("/api/live-check", "/api/streak")} == {"view"}   # reports only
+    assert {remote.POST_RIGHTS[f"/api/accounts/{x}"] for x in ("start", "keep", "reopen", "label")} == {"full"}
+    assert {remote.GET_RIGHTS[p] for p in ("/api/live-check", "/api/streak", "/api/accounts")} == {"view"}   # reads
 
 
 def test_stopping_new_trades_needs_view_and_allowing_them_an_unlocked_browser(runner):
@@ -1464,6 +1465,33 @@ def test_remeasuring_the_loss_floor_needs_an_unlocked_browser(runner, no_keychai
     assert s.post("/api/connections/rebaseline", body).status == 200
     assert not T.floor_latches() and T.connections()["c1"]["baseline_equity"] == 40.0
     assert [e for e in trader.journal(50) if e["event"] == "floor_rebaselined"][0]["source"] == "remote"
+
+
+def test_what_an_account_does_next_needs_an_unlocked_browser(runner, monkeypatch):
+    """Starting on a new account, taking back an end and how a balance rise is counted decide what
+    trades with real money. Reading the accounts does not."""
+    T, asked = runner.handler.live.trader, []
+    for name in ("start_account", "keep_counting_account", "reopen_account"):
+        monkeypatch.setattr(T, name, lambda *a, _n=name, **k: asked.append((_n, a[0], k.get("source"))) or {"ok": True})
+    monkeypatch.setattr(dash.accounts, "set_label", lambda key, label: asked.append(("label", key, None)) or {"key": key})
+    bodies = {"start": {"connection": "c1", "account": "a2", "floor_usd": 5}, "keep": {"connection": "c1", "account": "a2"},
+              "reopen": {"connection": "c1", "account": "a1"}, "label": {"key": "a1", "label": "first"}}
+    s = Session(runner.port, cookie_of(login(runner.port)))
+    for lvl in ("read", "view", "full"):                       # at full the browser is still locked
+        if lvl != "read":
+            approve(lvl)
+        assert s.get("/api/accounts").status == 200, lvl
+        for what, body in bodies.items():
+            assert refused(s.post(f"/api/accounts/{what}", body)), (lvl, what)
+    assert asked == []
+    s.unlock()
+    for what in ("start", "keep", "reopen"):                   # the page's own check still stands
+        assert s.post(f"/api/accounts/{what}", bodies[what], browser=False).status == 403
+    assert asked == []
+    for what, body in bodies.items():
+        assert s.post(f"/api/accounts/{what}", body).status == 200, what
+    assert asked == [("start_account", "c1", "remote"), ("keep_counting_account", "c1", "remote"),
+                     ("reopen_account", "c1", "remote"), ("label", "a1", None)]
 
 
 @pytest.mark.parametrize("name", ["remote", "Remote", " REMOTE ", "dashboard", "Dashboard", "dashboard\n"])
@@ -1881,6 +1909,10 @@ def test_every_action_over_the_link_carries_source_remote(runner, strategy_facto
         ("/api/discard", {"strategy": built.name, "symbol": sym}),
         ("/api/deactivate", {"strategy": built.name, "symbol": sym}),
         ("/api/connections/rebaseline", {"name": "c1"}),
+        ("/api/accounts/start", {"connection": "c1", "account": "a0", "floor_usd": 5}),
+        ("/api/accounts/keep", {"connection": "c1", "account": "a0"}),
+        ("/api/accounts/reopen", {"connection": "c1", "account": "a0"}),
+        ("/api/accounts/label", {"key": "a0", "label": "x"}),
         ("/api/stop-entries", {"on": True}),
         ("/api/stop-entries", {"on": False}),
         ("/api/connections/remove", {"name": "c1"}),

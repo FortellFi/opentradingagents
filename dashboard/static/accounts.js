@@ -7,7 +7,7 @@
  *  floors, room or equity into one line. Starting on a new account is the user's choice, made in
  *  the dialog here, with its own loss floor and nothing preselected. */
 import {esc, isNum} from "./util.js";
-import {S, fmtDT, fmtUsd, fmtUsdS, render} from "./state.js";
+import {S, remoteCan, remoteWhy, fmtDT, fmtUsd, fmtUsdS, render} from "./state.js";
 import {post} from "./app.js";
 import {loadState} from "./live.js";
 
@@ -107,6 +107,7 @@ function acNotices(){
       line: "Waiting for a new account", line2: qline, btn: "", back: from.key,
       hover: `${from.label} on ${n} ended${from.reason ? ": " + from.reason : ""}. Nothing new opens on it.`});
   });
+  if (!remoteCan("full")) out.forEach(x => { x.btn = ""; });   // a remote link that may not choose gets Details only
   return out;
 }
 function acNoticeHTML(list, narrow){
@@ -149,7 +150,7 @@ function acSummary(name){
       ${to ? `<li>${esc(to.label)} started${isNum(to.size_usd) ? ` · size ${esc(fmtUsd(to.size_usd, 0))}` : ""}${isNum(to.last_equity) ? ` · balance ${esc(fmtUsd(to.last_equity))}` : ""}</li>
       <li>Nothing trades on it until you set its loss floor and choose its strategies.</li>`
       : `<li>Waiting for a new account. Nothing new opens; closing and stops still work.</li>
-      <li>Marked ended by mistake? <b>It has not ended</b> asks the venue again and undoes it if the venue says it is active. The loss count and limits stay as they are, and its strategies stay off.</li>`}</ul>${to ? "" : acHeldNote(name)}`;
+      ${!remoteCan("full") ? "" : `<li>Marked ended by mistake? <b>It has not ended</b> asks the venue again and undoes it if the venue says it is active. The loss count and limits stay as they are, and its strategies stay off.</li>`}`}</ul>${to ? "" : acHeldNote(name)}`;
 }
 /** Trades held for your answer on this connection, and that Stop all trading leaves them open. */
 function acHeldNote(name){
@@ -226,6 +227,9 @@ function acDialog(){
   if (acMoved()) return acShell("The account changed", `<ul class="ac-sum"><li><b>${esc(name)}</b> moved to another account while this window was open.</li>
       <li>Nothing was changed. Your choices here were for ${esc((acByKey(AC.key) || {}).label || "the account before it")}, so they were cleared.</li></ul>`,
     `<button type="button" class="btn sm" data-acclose>Close</button><button type="button" class="btn sm primary" data-acopen="${esc(name)}">Look again</button>`);
+  // over the remote link these choices need full control: the window then only says what happened
+  if (!remoteCan("full")) return acShell(h.kind === "balance" ? `The balance of ${esc(from.label || name)} rose by ${esc(fmtUsd(h.rise))}` : `${esc(from.label || "The account")} ended`,
+    `${acSummary(name)}<p class="ac-quiet">To choose what happens next: ${esc(remoteWhy())}</p>`, `<button type="button" class="btn sm" data-acclose>Close</button>`);
   if (h.kind === "balance") return acShell(`The balance of ${esc(from.label || name)} rose by ${esc(fmtUsd(h.rise))}`, acSummary(name),
     `<button type="button" class="btn sm" data-ackeep="${esc(name)}">Keep the old start</button>
      <button type="button" class="btn sm primary" data-acremeasure="${esc(name)}">Count from ${esc(fmtUsd(h.after))}</button>`);

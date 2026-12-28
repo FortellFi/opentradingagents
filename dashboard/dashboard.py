@@ -2043,12 +2043,13 @@ class _Handler(BaseHTTPRequestHandler):
                 # "account": the key of the account the page showed; missing or no longer the one
                 # there, the choice was not made for it and is refused
                 if u.path == "/api/accounts/keep":
-                    res = T.keep_counting_account(body["connection"], body.get("account"))
+                    res = T.keep_counting_account(body["connection"], body.get("account"), source=self.source)
                 elif u.path == "/api/accounts/reopen":
-                    res = T.reopen_account(body["connection"], body.get("account"))
+                    res = T.reopen_account(body["connection"], body.get("account"), source=self.source)
                 else:
                     res = T.start_account(body["connection"], body.get("floor_usd"), body.get("choices") or [],
-                                          account=body.get("account"), positions=body.get("positions") or {})
+                                          account=body.get("account"), positions=body.get("positions") or {},
+                                          source=self.source)
                 self.live.publish("state", self.live.snapshot())
                 return self._json(200, res)
             elif u.path == "/api/accounts/label":

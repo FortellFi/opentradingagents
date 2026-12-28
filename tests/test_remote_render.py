@@ -364,3 +364,49 @@ def test_enter_presses_the_button_of_its_own_field():
     console.log(JSON.stringify({clicks, stopped}));
     """)
     assert out == {"clicks": 1, "stopped": 1}
+
+
+# ── the rest of the page over the link: buttons follow the rights ────
+
+def _page_bar(rights, stopped, kill=False):
+    """The top bar and the strips from the real trading.js, with the real rights helpers of state.js."""
+    import test_stop_feedback_render as page
+    state_js = (STATIC / "state.js").read_text()
+    a = state_js.index("export const remoteCan"); b = state_js.index("export const START_EQUITY")
+    js = page.HARNESS[:page.HARNESS.index("(async () => {")]
+    line = next(x for x in js.splitlines() if x.startswith("const remoteCan"))
+    js = js.replace(line, state_js[a:b].replace("export ", ""))
+    js = js.replace("__UTIL__", (STATIC / "util.js").read_text().replace("export ", ""))
+    js = js.replace("__TRADING__", page._trading_module())
+    js += f"""
+const more = _el(); more.dataset = {{}}; more.lastChild = {{nodeValue: ""}};
+document.querySelector("#moreSheet").querySelector = () => more;
+S.remote = {json.dumps(rights)}; S.view = "overview";
+seed({{kill_switch: {json.dumps(kill)}, stop_entries: {{on: {json.dumps(stopped)}, until: null}}}});
+paintBar();
+console.log(JSON.stringify({{top: document.querySelector("#topkill").innerHTML, bar: bar(), more: !more.hidden}}));"""
+    r = subprocess.run(["node", "--input-type=module", "-"], input=js, capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout.strip().splitlines()[-1])
+
+
+READ = {"access": "read", "allow_keys": False, "can_unlock": False}
+VIEW = {"access": "view", "allow_keys": False, "can_unlock": False}
+LOCKED = {**VIEW, "can_unlock": True}
+FULL = {"access": "full", "allow_keys": False, "can_unlock": False}
+
+
+@pytest.mark.parametrize("rights, stop, allow", [(None, True, True), (READ, False, False), (VIEW, True, False),
+                                                 (LOCKED, True, False), (FULL, True, True)])
+def test_stop_and_allow_new_trades_follow_the_rights(rights, stop, allow):
+    off, on = _page_bar(rights, stopped=False), _page_bar(rights, stopped=True)
+    assert ('data-tr="stopentries"' in off["top"]) is stop and off["more"] is stop
+    assert ('data-tr="kill"' in off["top"]) is stop
+    # stopped: everybody sees it; only full control may end it, and the others read why not
+    assert "New trades stopped" in on["top"] and "New trades are stopped." in on["bar"]
+    for html in (on["top"], on["bar"]):
+        assert ('data-tr="allow-entries"' in html) is allow
+    assert on["more"] is allow
+    if not allow:
+        why = "Enter your passphrase under Manage first." if rights["can_unlock"] else "with full control"
+        assert why in on["bar"] and why in on["top"]
