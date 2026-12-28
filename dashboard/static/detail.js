@@ -846,12 +846,14 @@ function streakHover(k, live){
  *  run it is on now has gone past normal. Nothing here changes a limit or switches anything off. */
 function streakRow(k, live){
   if (!k) return "";                                        // older payloads: nothing to show
+  // the run counts every market of the strategy in time order, like "normal" does: say how many
+  const at = !live || k.symbol ? "" : k.current_market ? ` on ${esc(k.current_market)}`
+    : k.current_markets > 1 ? ` over all ${k.current_markets} markets` : "";
   if (!k.ok || !isNum(k.normal_up_to))                      // too few trades: say so, never a number
     return `<div class="ck-row ls-row">
-      <span class="ck-ic">•</span>
+      <span class="ck-ic"></span>
       <span class="ck-l">Losses in a row<small>${isNum(k.current_run) && k.current_run > 0
-        ? `${k.current_run} now, too few trades to say what is normal` : "not enough trades to say yet"}</small></span></div>`;
-  const at = live && !k.symbol && k.current_market ? ` on ${esc(k.current_market)}` : "";   // several markets: say which
+        ? `${k.current_run} now${at}, too few trades to say what is normal` : "not enough trades to say yet"}</small></span></div>`;
   const norm = k.normal_up_to, cur = k.current_run, past = k.past_normal;
   const value = past
     ? `<b class="warn">${cur} in a row now${at}, normal is up to ${norm}</b>`
@@ -859,7 +861,7 @@ function streakRow(k, live){
       ? `${cur} now${at}, normal up to <b>${norm}</b>`
       : `normal up to <b>${norm}</b>`;
   return `<div class="ck-row ls-row has-tip ${past ? "soft" : ""}" tabindex="0" aria-label="Losses in a row">
-    <span class="ck-ic">${past ? "!" : "•"}</span>
+    <span class="ck-ic">${past ? "!" : ""}</span>
     <span class="ck-l">Losses in a row<small>${value}</small></span>
     ${streakHover(k, live)}</div>`;
 }

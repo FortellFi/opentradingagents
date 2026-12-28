@@ -162,7 +162,8 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   continues with no event missed or repeated. Read-only: it never approves, closes or changes anything.
 - `streak <strategy>`: report-only, how long a run of losses in a row is normal over the next 50
   and 100 trades (plain and block resampled, the longer kept) and what the 1-in-20 run costs at
-  your risk. Shows on the Ready-to-trade card, the go-live banner, and the `backtest` output.
+  your risk. Without `--symbol` all the strategy's markets count together, in the order the trades
+  closed. Shows on the Ready-to-trade card, the go-live banner, and the `backtest` output.
 - Strategy code check: `validate` now reads and tries each `signal.py` for common mistakes: reaching the network, files or
   keys, a different answer for the same candles, an entry with no stop or a stop on the wrong side, a crash on flat prices.
   Code seen to reach outside is reported and not run. It catches mistakes; it is not a sandbox, so read a stranger's code.

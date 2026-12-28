@@ -192,10 +192,9 @@ def _losing_streak(strategy: str, symbol: str, t: Dict, cfg: Dict) -> Dict:
     trades already in hand so no extra backtest runs, and the Monte Carlo is cached by the
     trades it used. Room to the floor is account level and not read here, so the page stays
     offline and fast; the cost in dollars still shows against the risk-per-trade limit."""
-    from . import floor_odds, losing_streak
-    paper_r = floor_odds.trade_r_multiples(t.get("closed") or [])
+    from . import losing_streak
     return losing_streak.for_strategy(
-        strategy, symbol, cfg, paper_sequences={symbol.upper(): paper_r} if paper_r else {})
+        strategy, symbol, cfg, paper_trades={symbol: t.get("closed") or []})
 
 
 def _charged_costs(run: dict) -> bool:

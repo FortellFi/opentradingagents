@@ -3,8 +3,14 @@
 Nothing here touches a venue or the network: the Monte Carlo is pure and the seed is fixed,
 so every number below is exact for this implementation and the suite is deterministic.
 """
+import json
 import math
 import random
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
 
 from dashboard import losing_streak as ls
 
@@ -94,17 +100,86 @@ def test_the_current_run_is_left_out_of_what_is_normal():
     assert ra["normal_up_to"] == rb["normal_up_to"]           # same trades without the 15: same normal
 
 
-def test_current_run_from_live_then_paper_and_names_the_market():
-    live = {"BTCUSDT": [1.0, -1.0, -1.0], "ETHUSDT": [1.0, -1.0, -1.0, -1.0, -1.0]}
-    paper = {"SOLUSDT": [-1.0, -1.0]}
-    # no symbol: the longest current live run wins, and its market is named
-    run, src, mkt = ls._current(live, paper, None)
-    assert (run, src, mkt) == (4, "live", "ETHUSDT")
-    # a symbol pins the market, even a shorter run
-    assert ls._current(live, paper, "BTCUSDT") == (2, "live", "BTCUSDT")
-    # no live at all: paper gives it
-    assert ls._current({}, paper, None) == (2, "paper", "SOLUSDT")
-    assert ls._current({}, {}, None) == (None, None, None)
+def _closes(symbol, at_results, strategy="sample-trend"):
+    """Live journal rows, $10 at risk each: one open and one close per ``(second, R)``."""
+    rows = []
+    for at, r in at_results:
+        base = {"connection": "demo-exchange", "strategy": strategy, "symbol": symbol, "side": "long",
+                "entry": 100.0, "qty": 1.0}
+        rows += [{**base, "event": "opened", "at": at - 5, "stop": 90.0},
+                 {**base, "event": "closed", "at": at, "pnl": 10.0 * r}]
+    return rows
+
+
+def _read(monkeypatch, rows, symbol=None, runs=(), **kw):
+    from dashboard import state, trader
+    monkeypatch.setattr(trader, "journal", lambda n: sorted(rows, key=lambda e: -e["at"]))   # newest first
+    monkeypatch.setattr(state, "read_runs", lambda name: list(runs))
+    return ls.for_strategy("sample-trend", symbol, {"limits": {}}, **{"include_paper": False, **kw})
+
+
+MARKETS = ("ZEPHUSDT", "NODEUSDT", "GLIDUSDT")
+
+
+def test_three_markets_with_four_fresh_losses_each_have_lost_twelve(monkeypatch):
+    """Time order: ZEPH, NODE, GLID, ZEPH, NODE, GLID ... First 10 results each, a loss then a win
+    in turn (30 in all, so no market ends on a loss), then 4 losses each: 12 losses in a row."""
+    rows = []
+    for k, m in enumerate(MARKETS):
+        before = [(1000 + 100 * i + k * 10, -1.0 if i % 2 == 0 else 1.0) for i in range(10)]
+        rows += _closes(m, before + [(5000 + 100 * i + k * 10, -1.0) for i in range(4)])
+    rep = _read(monkeypatch, rows)
+    assert rep["current_run"] == 12 and rep["current_source"] == "live"
+    assert rep["current_market"] is None and rep["current_markets"] == 3
+    # the pool is the same trades in the same order, less those 12: LLLWWW five times
+    assert rep["source"] == "live" and rep["trades_used"] == 30 and rep["worst_seen"] == 12
+    assert rep["past_normal"] is True
+    assert "It has lost 12 in a row now (live, all 3 markets together), more than normal." in rep["says"]
+    # one market by itself is counted by itself
+    one = _read(monkeypatch, rows, "NODEUSDT")
+    assert one["current_run"] == 4 and one["current_market"] == "NODEUSDT"
+
+
+def test_a_win_on_another_market_ends_the_run(monkeypatch):
+    # ZEPH lost its last 4, but NODE won between the 3rd and the 4th: the strategy has lost 1 in a row.
+    rows = _closes("ZEPHUSDT", [(100, -1.0), (200, -1.0), (300, -1.0), (500, -1.0)]) + _closes("NODEUSDT", [(400, 1.0)])
+    assert _read(monkeypatch, rows)["current_run"] == 1
+    assert _read(monkeypatch, rows, "ZEPHUSDT")["current_run"] == 4
+
+
+def test_the_worst_run_seen_does_not_join_markets_that_did_not_follow_each_other(monkeypatch):
+    # Each market lost 3, then won, at different times. Market after market that would read as a
+    # longer run where one ends and the next begins; in time order it is never more than 3.
+    rows = []
+    for k, m in enumerate(MARKETS):
+        rows += _closes(m, [(1000 * k + 10 * i, 1.0 if i < 5 else -1.0) for i in range(8)])
+    rows += _closes("ZEPHUSDT", [(990, 1.0)]) + _closes("GLIDUSDT", [(2990, 1.0)])
+    assert _read(monkeypatch, rows)["worst_seen"] == 3
+
+
+def test_paper_and_pooled_backtests_are_counted_in_time_order_too(monkeypatch):
+    from dashboard import deployments, paper
+    def trade(at, r, m):
+        return {"r": r, "exit_ts": at, "exit_reason": "stop", "symbol": m}
+    tracks = {m: [trade(100 * i + k, 1.0, m) for i in range(8)] + [trade(5000 + 100 * i + k, -1.0, m) for i in range(4)]
+              for k, m in enumerate(MARKETS)}
+    monkeypatch.setattr(deployments, "for_strategy", lambda s: [{"symbol": m, "mode": "paper"} for m in MARKETS])
+    monkeypatch.setattr(paper, "track", lambda s, m, cfg, with_trades: {"closed": tracks[m]})
+    rep = _read(monkeypatch, [], include_paper=True)
+    assert rep["current_run"] == 12 and rep["current_source"] == "paper" and rep["trades_used"] == 24
+    # a pooled backtest saved market after market: a loss last on one and first on the next are not a run
+    run = {"n": 1, "symbols": list(MARKETS), "verdict": "pass", "trades": [
+        trade(10_000 * i + k, -1.0 if i in (0, 9) else 1.0, m) for k, m in enumerate(MARKETS) for i in range(10)]}
+    rep = _read(monkeypatch, [], runs=[run])
+    assert rep["source"] == "backtest" and rep["worst_seen"] == 3        # the three first, or the three last
+
+
+def test_current_run_from_live_then_paper():
+    live, paper = [1.0, -1.0, -1.0], [-1.0]
+    assert ls._current(live, paper) == (2, "live")
+    assert ls._current([], paper) == (1, "paper")       # no live at all: paper gives it
+    assert ls._current([1.0], paper) == (0, "live")     # live is not on a losing run: that is the answer
+    assert ls._current([], []) == (None, None)
 
 
 # --------------------------------------------------------------- the report
@@ -167,3 +242,24 @@ def test_the_backtest_used_is_the_one_of_this_market(monkeypatch):
         {"n": 2, "symbols": ["FERNUSDT"], "verdict": "pass", "trades": trades([-1.0] * 9 + [1.0] + [1.0, -1.0] * 10)}])
     rep = ls.for_strategy("sample-trend", "ZEPHUSDT", {"limits": {}}, include_paper=False)
     assert rep["source"] == "backtest" and rep["trades_used"] == 30 and rep["worst_seen"] == 1
+
+
+# --------------------------------------------------------------- the row on the live page
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs node")
+def test_the_live_row_says_the_run_is_over_all_markets(monkeypatch):
+    rows = []
+    for k, m in enumerate(MARKETS):
+        rows += _closes(m, [(1000 + 100 * i + k * 10, -1.0 if i % 2 == 0 else 1.0) for i in range(10)]
+                        + [(5000 + 100 * i + k * 10, -1.0) for i in range(4)])
+    src = (Path(__file__).resolve().parents[1] / "dashboard/static/detail.js").read_text()
+    fn = src[src.index("function streakHover"):src.index("export {streakRow}")]
+    def row(k):
+        js = ("const isNum=v=>typeof v==='number'&&isFinite(v),esc=s=>String(s),fmtUsd=v=>'$'+v;"
+              f"{fn};console.log(streakRow({json.dumps(k)}, true))")
+        return subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout
+    rep = _read(monkeypatch, rows)
+    assert f"12 in a row now over all 3 markets, normal is up to {rep['normal_up_to']}<" in row(rep)
+    assert "4 now, too few trades" in row(_read(monkeypatch, rows, "ZEPHUSDT"))
+    assert "12 now over all 3 markets, too few trades" in row(_read(monkeypatch, [
+        r for r in rows if r["at"] > 4000]))

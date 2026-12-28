@@ -187,8 +187,11 @@ def _plural(n: int) -> str:
     return "loss" if n == 1 else "losses"
 
 
-def _where(source: Optional[str], market: Optional[str]) -> str:
-    """Where the run now is, as " (live, ZEPHUSDT)"; nothing when neither is known."""
+def _where(source: Optional[str], market: Optional[str], markets: Optional[int] = None) -> str:
+    """Where the run now is, as " (live, ZEPHUSDT)" or " (live, all 3 markets together)"; nothing
+    when none of it is known."""
+    if not market and markets and markets > 1:
+        market = f"all {markets} markets together"
     bits = [b for b in (source, market) if b]
     return f" ({', '.join(bits)})" if bits else ""
 
@@ -196,7 +199,8 @@ def _where(source: Optional[str], market: Optional[str]) -> str:
 def streak_report(*, r_multiples: Sequence[float], source: Optional[str], worst_seen: Optional[int] = None,
                   risk_per_trade_usd: Optional[float] = None, room_left_usd: Optional[float] = None,
                   current_run: Optional[int] = None, current_source: Optional[str] = None,
-                  current_market: Optional[str] = None, trades_available: Optional[int] = None,
+                  current_market: Optional[str] = None, current_markets: Optional[int] = None,
+                  trades_available: Optional[int] = None,
                   horizons: Sequence[int] = HORIZONS, paths: int = PATHS, seed: int = SEED) -> Dict:
     """Assemble the report from values already chosen by :func:`choose_pool`. Pure: it reads
     nothing and changes nothing."""
@@ -204,11 +208,12 @@ def streak_report(*, r_multiples: Sequence[float], source: Optional[str], worst_
     n_avail = trades_available if trades_available is not None else len(pool)
     base = {"source": source, "trades_used": len(pool), "min_trades": MIN_TRADES,
             "current_run": current_run, "current_source": current_source,
-            "current_market": current_market,
+            "current_market": current_market, "current_markets": current_markets,
             "method": ("Wins and losses that cluster make streaks longer than chance, so this "
                        "also draws in blocks of consecutive trades and keeps the longer answer.")}
     if source is None or len(pool) < MIN_TRADES:
-        now = f" It has lost {current_run} in a row now{_where(current_source, current_market)}." if current_run else ""
+        where = _where(current_source, current_market, current_markets)
+        now = f" It has lost {current_run} in a row now{where}." if current_run else ""
         return {**base, "ok": False,
                 "says": f"Not enough trades to say yet ({n_avail} of {MIN_TRADES}).{now}"}
 
@@ -244,7 +249,8 @@ def streak_report(*, r_multiples: Sequence[float], source: Optional[str], worst_
     elif not risk:
         says += " Set a risk-per-trade limit to see what that costs."
     if current_run:
-        says += (f" It has lost {current_run} in a row now{_where(current_source, current_market)}, "
+        says += (f" It has lost {current_run} in a row now"
+                 f"{_where(current_source, current_market, current_markets)}, "
                  + ("more than normal. Nothing was switched off." if out["past_normal"] else "which is normal."))
     out["says"] = says
     return out
@@ -252,9 +258,18 @@ def streak_report(*, r_multiples: Sequence[float], source: Optional[str], worst_
 
 # ---------------------------------------------------------------- reading from live state
 
+def in_time_order(trades: Sequence[Dict]) -> List[Dict]:
+    """Paper or backtest trades by the time they closed, whatever market they were on. Trades with
+    no close time keep the order they came in, at the end."""
+    def closed(t: Dict) -> float:
+        ts = t.get("exit_ts")
+        return ts if isinstance(ts, (int, float)) and not isinstance(ts, bool) else float("inf")
+    return sorted(trades or [], key=closed)
+
+
 def _live_by_market(rows, strategy: str, symbol: Optional[str]) -> Dict[str, List[float]]:
     """Closed live R multiples for this strategy, per market, oldest first. Filtered to one
-    market when a symbol is given, so markets are never pooled into one run by mistake."""
+    market when a symbol is given."""
     want = symbol.upper() if symbol else None
     markets = sorted({r.get("symbol") for r in rows
                       if r.get("strategy") == strategy and r.get("symbol")
@@ -267,39 +282,32 @@ def _live_by_market(rows, strategy: str, symbol: Optional[str]) -> Dict[str, Lis
     return out
 
 
-def _current(live_by_mkt: Dict[str, List[float]], paper_by_mkt: Dict[str, List[float]],
-             symbol: Optional[str]):
-    """The run the strategy is on now. Any closed live trade on the market gives it from live;
-    otherwise any closed paper trade gives it from paper; otherwise there is none. With no
-    symbol the longest current run across markets is taken, and its market named."""
-    def pick(by_mkt):
-        if symbol:
-            seq = by_mkt.get(symbol.upper())
-            return (current_losing_run(seq), symbol.upper()) if seq else None
-        best = None
-        for m, seq in by_mkt.items():
-            run = current_losing_run(seq)
-            if best is None or run > best[0]:
-                best = (run, m)
-        return best
-    for src, by in (("live", live_by_mkt), ("paper", paper_by_mkt)):
-        p = pick(by)
-        if p is not None:
-            return p[0], src, p[1]
-    return None, None, None
+def _current(live: Sequence[float], paper: Sequence[float]):
+    """The run the strategy is on now and where it was read: any closed live trade gives it from
+    live, otherwise any closed paper trade gives it from paper, otherwise there is none. Both
+    sequences are the very ones "normal" is drawn from, so the two are always counted alike."""
+    for src, seq in (("live", live), ("paper", paper)):
+        if seq:
+            return current_losing_run(seq), src
+    return None, None
 
 
 def for_strategy(strategy: str, symbol: Optional[str], cfg: Dict, *,
                  risk_per_trade_usd: Optional[float] = None, room_left_usd: Optional[float] = None,
                  trader_obj=None, include_paper: bool = True,
-                 paper_sequences: Optional[Dict[str, List[float]]] = None,
+                 paper_trades: Optional[Dict[str, List[Dict]]] = None,
                  paths: int = PATHS, seed: int = SEED) -> Dict:
     """The one shared reader. Reads the strategy's own trades (live journal, paper tracks, saved
     runs) and hands the pure maths to :func:`streak_report`. Never calls a venue. Guards each
     source so one unreadable source cannot hide the others or raise.
 
     ``include_paper`` is False for the live page, so it reads the journal and saved runs only.
-    ``paper_sequences`` lets the paper page pass trades it already has, so no backtest is rerun.
+    ``paper_trades`` (closed trades per market) lets the paper page pass what it already has, so no
+    backtest is rerun.
+
+    With no ``symbol`` the strategy is read as one: all its markets' trades in the order they closed.
+    Both the run it is on now and what is normal come from that one sequence. Three markets that
+    each lost their last 4 have lost 12 in a row, which is what the account felt.
     """
     from . import deployments, paper as paper_mod, state, trader as trader_mod
 
@@ -312,9 +320,15 @@ def for_strategy(strategy: str, symbol: Optional[str], cfg: Dict, *,
     except Exception:  # noqa: BLE001
         live_by_mkt = {}
 
-    paper_by_mkt: Dict[str, List[float]] = {}
-    if paper_sequences is not None:
-        paper_by_mkt = {k.upper(): v for k, v in paper_sequences.items() if v}
+    try:   # the journal reader puts whatever rows it is given in time order, one market or many
+        live_seq = (live_by_mkt.get(symbol.upper(), []) if symbol
+                    else floor_odds.live_r_multiples(rows, strategies={strategy}))
+    except Exception:  # noqa: BLE001
+        live_seq = []
+
+    paper_by_mkt: Dict[str, List[Dict]] = {}
+    if paper_trades is not None:
+        paper_by_mkt = {k.upper(): v for k, v in paper_trades.items() if v}
     elif include_paper:
         try:
             syms = ([symbol.upper()] if symbol else
@@ -323,36 +337,33 @@ def for_strategy(strategy: str, symbol: Optional[str], cfg: Dict, *,
                 if not m:
                     continue
                 t = paper_mod.track(strategy, m, cfg, with_trades=True)
-                seq = floor_odds.trade_r_multiples(t.get("closed") or t.get("trades"))
-                if seq:
-                    paper_by_mkt[m.upper()] = seq
+                trades = t.get("closed") or t.get("trades")
+                if floor_odds.trade_r_multiples(trades):
+                    paper_by_mkt[m.upper()] = trades
         except Exception:  # noqa: BLE001
             paper_by_mkt = {}
+    here = paper_by_mkt.get(symbol.upper(), []) if symbol else [t for ts in paper_by_mkt.values() for t in ts]
+    paper_seq = floor_odds.trade_r_multiples(in_time_order(here))
 
     backtest_r: List[float] = []
     try:
         runs = state.read_runs(strategy)
         run = paper_mod._pick_run(runs, symbol or "")   # this market's run, as the paper page picks it
-        backtest_r = floor_odds.trade_r_multiples((run or {}).get("trades"))
+        backtest_r = floor_odds.trade_r_multiples(in_time_order((run or {}).get("trades")))
     except Exception:  # noqa: BLE001
         backtest_r = []
 
-    cur_run, cur_src, cur_mkt = _current(live_by_mkt, paper_by_mkt, symbol)
+    cur_run, cur_src = _current(live_seq, paper_seq)
+    markets = [symbol.upper()] if symbol else sorted({"live": live_by_mkt, "paper": paper_by_mkt}.get(cur_src, {}))
 
-    def _flat(by):
-        out: List[float] = []
-        for m in sorted(by):
-            out.extend(by[m])
-        return out
-    live_pool = live_by_mkt.get(symbol.upper()) if symbol else _flat(live_by_mkt)
-    paper_pool = paper_by_mkt.get(symbol.upper()) if symbol else _flat(paper_by_mkt)
-
-    chosen = choose_pool(live_pool or [], paper_pool or [], backtest_r, current_source=cur_src)
+    chosen = choose_pool(live_seq, paper_seq, backtest_r, current_source=cur_src)
     if risk_per_trade_usd is None:
         risk_per_trade_usd = (cfg.get("limits") or {}).get("max_risk_per_trade_usd")
     return {"strategy": strategy, "symbol": symbol,
             **streak_report(r_multiples=chosen["r"], source=chosen["source"],
                             worst_seen=chosen["worst_seen"], risk_per_trade_usd=risk_per_trade_usd,
                             room_left_usd=room_left_usd, current_run=cur_run,
-                            current_source=cur_src, current_market=cur_mkt,
+                            current_source=cur_src,
+                            current_market=markets[0] if cur_src and len(markets) == 1 else None,
+                            current_markets=len(markets) if cur_src else None,
                             trades_available=chosen["available"], paths=paths, seed=seed)}

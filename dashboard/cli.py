@@ -705,7 +705,7 @@ def _finish_backtest(args, s, res, cfg, source, ti, fp,
     # A small, report-only losing-streak block when there are enough trades: how long a run of
     # losses in a row is normal from this backtest, and what the long end costs at the risk
     # limit. It never touches the verdict or the pass rules.
-    _rr = floor_odds.trade_r_multiples(res.get("trades"))
+    _rr = floor_odds.trade_r_multiples(losing_streak.in_time_order(res.get("trades")))
     if len(_rr) >= losing_streak.MIN_TRADES:
         res["losing_streak"] = losing_streak.streak_report(
             r_multiples=_rr, source="backtest",
@@ -1289,7 +1289,7 @@ def cmd_streak(args) -> None:
     the strategy's own trades (live, then paper, then backtest), not a venue."""
     s = spec.get(args.name)
     cfg = state.load_config()
-    symbol = args.symbol   # none given: every market it trades, and the longest run now is named
+    symbol = args.symbol   # none given: all its markets together, in the order the trades closed
     rep = losing_streak.for_strategy(s.name, symbol, cfg, risk_per_trade_usd=args.risk)
     if not rep.get("ok"):
         rep["next"] = (f"Backtest it first: opentradingagents backtest {s.name}"

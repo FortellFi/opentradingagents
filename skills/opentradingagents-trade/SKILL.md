@@ -202,6 +202,8 @@ so they do not switch off a good strategy after six losses when six was normal. 
 9 in a row costs about $47.10." The money uses the risk-per-trade limit. It is report-only and
 never changes a limit or switches anything off. It needs at least 20 trades; below that it says
 so rather than guessing, and the run the strategy is on now never counts toward what is normal.
+Without `--symbol` all its markets are counted together in the order the trades closed: three
+markets that each lost their last 4 read as 12 in a row.
 The dashboard shows the same line on the Ready-to-trade card, the live page and the go-live banner.
 
 ## Switch-off rule
