@@ -178,6 +178,16 @@ def test_floor_line_shows_dollars_against_the_floor():
     assert "wi-floornum" in html and " of " in html   # e.g. "-$3 of $10"
 
 
+def test_a_gain_is_never_shown_as_used_from_the_loss_floor():
+    """Taking every signal never went under the start: no dollar gain beside "of $10"."""
+    for low in (6.44, 0.0):
+        payload = dict(PAYLOAD)
+        payload["all_at_once"] = {**PAYLOAD["all_at_once"], "worst_case_low_usd": low}
+        html = _run(payload)
+        assert "never below your start, limit $10" in html
+        assert "$6.44" not in html and " of $10" not in html
+
+
 def test_a_late_answer_for_another_account_is_never_shown():
     """The Account menu is switched while the first answer is on its way: only the last one counts."""
     js = HARNESS[:HARNESS.index("const out = ")]

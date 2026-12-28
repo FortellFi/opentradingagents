@@ -346,7 +346,8 @@ function wiHonesty(data){
     const low = a.worst_case_low_usd != null ? a.worst_case_low_usd
       : (a.worst_drawdown_usd != null ? -a.worst_drawdown_usd : null);
     const amt = (low != null && a.floor_usd != null)
-      ? `<span class="wi-floornum">${fmtUsd(low, 0)} of ${fmtUsd(a.floor_usd, 0)}</span>` : "";
+      ? `<span class="wi-floornum">${low >= 0 ? `never below your start, limit ${fmtUsd(a.floor_usd, 0)}`
+        : `${fmtUsd(low, 0)} of ${fmtUsd(a.floor_usd, 0)}`}</span>` : "";
     floor = (a.floor_breached
       ? `<span class="wi-flag down">would breach your loss floor${several && (a.accounts_breached || []).length
         ? " on " + a.accounts_breached.map(esc).join(", ") : ""} (worst case)</span>`
