@@ -151,7 +151,8 @@ def question(asset: str, bar: Dict, known: List[Dict], recent: List[Dict], goal:
         lines.append(row)
     facts = {"asset": asset, "markets_to_choose_from": markets_of(asset), "timeframe": a["timeframe"],
              "goal_of_the_person": plain(goal, 300), "strategies_that_exist": lines,
-             "last_auto_ideas": [{k: plain(r.get(k), 160) for k in ("name", "text", "result", "reason")} for r in recent[-RECENT:]]}
+             "last_auto_ideas": [{**{k: plain(r.get(k), 160) for k in ("name", "text", "result")}, "reason": _told(r)}
+                                 for r in recent[-RECENT:]]}
     return f"""Write ONE new trading strategy for {a['label'].lower()}, on {a['timeframe']} candles.
 
 The app will lock a test plan, then test it once on the last {a['bars']} candles with real fees, slippage and
@@ -206,6 +207,12 @@ DATA START
 DATA END
 
 Answer with the JSON object for your new idea."""
+
+
+def _told(r: Dict) -> str:
+    """Why an idea ended, for the agent. One without a result ended on something of this computer (a price
+    source, a file, a setting), and the words of that error stay here."""
+    return plain(r.get("reason"), 160) if r.get("result") != "unfinished" else "It had no result."
 
 
 def repair(first: str, answer: str, problems: List[str]) -> str:

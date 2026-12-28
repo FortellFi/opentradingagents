@@ -69,14 +69,14 @@ function aiModelField(f, ro, modelErr){
 const AI_HOW_FALLBACK = {
   steps: [
     {title: "You turn it on", says: "Pick how often, which markets and a daily limit. It stays off until you do."},
-    {title: "Your agent writes one idea", says: "A full strategy, with buy, sell and stop rules."},
+    {title: "Your agent writes one idea", says: "It is sent the markets to choose from, the name and first line of each of your strategies, your goal and the last ideas. No keys, no balances, no trades."},
     {title: "The plan is locked", says: "The market, the history, the costs and the pass bar are fixed before any result."},
     {title: "The app tests it", says: "It runs the rules over years of prices, with the fees and slippage you would pay."},
-    {title: "One clear result", says: "A fail shows the one reason. A pass starts on paper, if you left that on."},
+    {title: "One clear result", says: "A fail shows the one reason. A pass starts on paper, if you switched that on."},
     {title: "Never live without you", says: "You take a strategy live yourself. Auto ideas cannot trade."},
   ],
   notes: ["It uses your own AI plan.", "It runs only while the dashboard is open.", "It stops at your daily limit.",
-    "The more ideas you try, the more can pass by luck."],
+    "Most ideas fail. The more you try, the more can pass by luck."],
 };
 const AI_STEP_IC = ["power", "pen", "lock", "chart", "check", "shield"];
 const AI_STEP_TONE = ["accent", "warn", "mut", "accent", "up", "up"];
@@ -157,7 +157,7 @@ function aiOffCard(){
   return `<section class="ai-card ai-off accent" aria-label="Auto ideas">
     <div class="ai-top"><span class="ai-ico">${AI_IC.bolt}</span>
       <div class="ai-lead"><span class="ai-name lg">Auto ideas</span>
-        <p>Your agent writes and tests one new idea on a schedule, and keeps a pass on paper.
+        <p>Your agent writes and tests one new idea on a schedule, and can keep a pass on paper.
           <button type="button" class="ai-hiw" data-ai="how">${AI_IC.info}How it works</button></p></div>
       ${ro ? `<span class="ai-ronote">A read-only link</span>`
         : `<button type="button" class="dbtn primary" data-ai="turnon">Turn on</button>`}</div>
@@ -198,7 +198,7 @@ function aiBetween(){
     ? `<div class="ai-kv"><span class="ai-kvl">Next idea in</span><span class="ai-kvv" id="ai-countdown" data-ai-next="${d.next_at}">${esc(aiCountdown(d.next_at))}${d.next_asset ? `<small>${esc(aiMkt(d.next_asset))}</small>` : ""}</span></div>`
     : `<div class="ai-kv"><span class="ai-kvl">Next idea</span><span class="ai-kvv mut">${d.state === "paused" ? "Paused" : "Off"}</span></div>`;
   const tally = `<div class="ai-kv"><span class="ai-kvl">Passed</span><span class="ai-kvv">${d.tally.passed.toLocaleString()} of ${d.tally.tried.toLocaleString()}</span></div>`;
-  const luck = `<div class="ai-luck"><span>The more ideas you try, the more can pass by <span class="ai-nowrap">luck. ${info("With many tries, a few weak ideas look good by chance. Each pass still meets every rule, and paper is the real check.", "Why this matters")}</span></span></div>`;
+  const luck = `<div class="ai-luck"><span>Most ideas fail. The more you try, the more can pass by <span class="ai-nowrap">luck. ${info("With many tries, a few weak ideas look good by chance. Each pass still meets every rule, and paper is the real check.", "Why this matters")}</span></span></div>`;
   const today = aiToday(d.today, d.today_left);
   const result = d.last ? aiResultStrip(d.last) : "";
   const listed = isNum(d.tally.listed) ? d.tally.listed : (d.recent || []).length;
@@ -281,8 +281,14 @@ export function aiTileLine(){
 function aiSnap(f){ return JSON.stringify({every_hours: f.every_hours, max_per_day: f.max_per_day,
   markets: [...(f.markets || [])].sort(), model: f.model || "", to_paper: !!f.to_paper, bar: f.bar || {}}); }
 function aiDirty(){ return !!(AI.form && AI.orig && aiSnap(AI.form) !== AI.orig); }
+/* what it costs in AI use, with the choices as they stand in the form */
+export function aiUses(f){
+  const n = Math.min(Number(f.max_per_day) || 0, Math.ceil(24 / (Number(f.every_hours) || 24)));
+  return `This uses your own AI plan. An idea is one question to your agent, or two when its answer needs a repair. `
+    + `On this schedule that is up to ${n} idea${n === 1 ? "" : "s"} a day, and never more than ${f.max_per_day} with the ones you start yourself.`;
+}
 function aiSettingsModal(){
-  const f = AI.form || aiFormFrom((AI.data && AI.data.settings) || {every_hours: 4, markets: ["crypto"], max_per_day: 8, model: "", to_paper: true});
+  const f = AI.form || aiFormFrom((AI.data && AI.data.settings) || {every_hours: 4, markets: ["crypto"], max_per_day: 8, model: "", to_paper: false});
   const bar = (AI.data && AI.data.settings && AI.data.settings.bar) || {};
   const ro = !remoteCan("full");
   const seg = (name, opts, val) => `<div class="ai-seg" role="group">${opts.map(([v, l, sh]) =>
@@ -311,6 +317,7 @@ function aiSettingsModal(){
       <div class="d3-modalhd"><span class="ai-ico sm">${AI_IC.gear}</span><h2>${start ? "Turn on Auto ideas" : "Auto ideas settings"}</h2>
         <button type="button" class="d3-modalx" data-ai="close" aria-label="Close">${esc("✕")}</button></div>
       <div class="d3-modalbody">
+        <p class="ai-uses">${esc(aiUses(f))}</p>
         <div class="ai-cfg">
           <div class="ai-fld ai-wide"><span class="ai-fldl">How often</span>${seg("every_hours", AI_EVERY, f.every_hours)}</div>
           <div class="ai-fld ai-wide"><span class="ai-fldl">Daily limit</span>${seg("max_per_day", AI_CAP, f.max_per_day)}</div>
@@ -388,7 +395,26 @@ function aiEnsureHost(){
 function aiPaintOverlay(){
   if (typeof document === "undefined") return;
   if (!AI.overlay){ const h = document.getElementById("ai-overlay-host"); if (h) h.innerHTML = ""; return; }
+  const at = aiPlace();
   aiOverlayNode();   // ensures the body-level host exists, then fills it
+  aiPutBack(at);
+}
+/* A window is painted anew while it is open (a choice, a live event): how far it was scrolled and which
+   control had the focus stay as they were. */
+const AI_SCROLL = [".d3-modalbody", ".ai-codepre"];
+function aiPlace(){
+  const h = document.getElementById("ai-overlay-host");
+  if (!h || !h.querySelector) return null;
+  const a = document.activeElement, held = a && a.dataset && h.contains && h.contains(a) ? a : null;
+  const sel = held ? Object.keys(held.dataset).map(k => `[data-${k.replace(/[A-Z]/g, c => "-" + c.toLowerCase())}="${CSS.escape(held.dataset[k])}"]`).join("") : "";
+  return {top: AI_SCROLL.map(s => (h.querySelector(s) || {}).scrollTop || 0), sel};
+}
+function aiPutBack(at){
+  const h = at && document.getElementById("ai-overlay-host");
+  if (!h) return;
+  AI_SCROLL.forEach((s, i) => { const e = h.querySelector(s); if (e && at.top[i]) e.scrollTop = at.top[i]; });
+  const e = at.sel && h.querySelector(at.sel);
+  if (e && e !== document.activeElement && e.focus) e.focus({preventScroll: true});
 }
 export function aiHowModal(how){
   how = how || AI_HOW_FALLBACK;
@@ -412,7 +438,7 @@ function aiDetailModal(idea){
     <td>${esc(m.needed)}</td><td>${m.ok ? `<span class="dtag good">Met</span>` : `<span class="dtag bad">No</span>`}</td></tr>`).join("");
   const lock = idea.plan_locked ? `<span class="ai-dlock">${AI_IC.lock}Plan locked before the result</span>` : "";
   const why = idea.why ? `<p class="ai-dwhy"><b>Why your agent tried it.</b> ${esc(idea.why)}</p>` : "";
-  const confirm = idea.confirm ? `<p class="ai-dconfirm">${esc(idea.confirm)}</p>` : "";
+  const confirm = idea.confirm && idea.confirm.says ? `<p class="ai-dconfirm">${esc(idea.confirm.says)}</p>` : "";
   const paperNote = idea.paper_note ? `<p class="ai-dpaper">${esc(idea.paper_note)}</p>` : "";
   const code = idea.code && idea.code.says ? aiCodeNotice(idea.name, idea.code, {desc: idea.text, why: idea.why}) : "";
   return `<div class="d3-modal ai-modal" role="dialog" aria-modal="true" aria-label="Idea detail">
@@ -470,13 +496,13 @@ if (typeof window !== "undefined") aiTimer = setInterval(aiTick, 1000);
 
 /* ── actions ───────────────────────────────────────────────────────────────── */
 async function aiDo(path, bodyObj, ok){
-  AI.busy = ok || "busy"; AI.msg = null; render();
+  AI.busy = ok || "busy"; AI.msg = null; render(); aiPaintOverlay();
   try {
     const d = await post(path, bodyObj);
     AI.data = d; AI.busy = ""; AI.msg = null;
     if (ok === "start" || ok === "save"){ AI.overlay = null; AI.form = null; AI.orig = null; AI.started = false; }
     render(); aiPaintOverlay();
-  } catch (e){ AI.busy = ""; AI.msg = {text: e.message, bad: true}; render(); }
+  } catch (e){ AI.busy = ""; AI.msg = {text: e.message, bad: true}; render(); aiPaintOverlay(); }
 }
 async function aiOpenHow(){
   AI.overlay = {kind: "how"};
@@ -624,7 +650,7 @@ if (typeof document !== "undefined" && document.addEventListener){
     if (act === "detail"){ aiOpenDetail(b.dataset.aiId); return; }
     if (act === "codeok"){ aiReadThisCode(); return; }
     if (act === "cver"){ const o = AI.overlay; if (o && o.kind === "code" && !o.cbusy){ o.ver = Number(b.dataset.aiVer); o.cmsg = null; aiFetchCode(); } return; }
-    if (act === "turnon"){ AI.form = aiFormFrom((AI.data && AI.data.settings) || {every_hours: 4, markets: ["crypto"], max_per_day: 8, model: "", to_paper: true}); AI.orig = aiSnap(AI.form); AI.started = true; AI.msg = null; AI.overlay = {kind: "settings"}; aiOpenReady(); return; }
+    if (act === "turnon"){ AI.form = aiFormFrom((AI.data && AI.data.settings) || {every_hours: 4, markets: ["crypto"], max_per_day: 8, model: "", to_paper: false}); AI.orig = aiSnap(AI.form); AI.started = true; AI.msg = null; AI.overlay = {kind: "settings"}; aiOpenReady(); return; }
     if (act === "settings"){ AI.form = aiFormFrom(AI.data.settings); AI.orig = aiSnap(AI.form); AI.started = false; AI.msg = null; AI.overlay = {kind: "settings"}; aiOpenReady(); return; }
     if (act === "cancel"){ AI.overlay = null; AI.form = null; AI.started = false; AI.msg = null; render(); aiPaintOverlay(); return; }
     if (act === "discard"){ AI.overlay = null; AI.form = null; AI.started = false; AI.msg = null; render(); aiPaintOverlay(); return; }
@@ -634,18 +660,18 @@ if (typeof document !== "undefined" && document.addEventListener){
     if (act === "run"){ AI.msg = null; AI.overlay = {kind: "run"}; aiOpenReady(); return; }
     if (act === "runok"){ aiRunNow(); return; }
     if (act === "turnoff"){ aiDo("/api/auto-ideas/on", {on: false}, "save"); return; }
-    if (act === "start"){ post("/api/auto-ideas/settings", AI.form).then(() => aiDo("/api/auto-ideas/on", {on: true}, "start")).catch(e => { AI.busy = ""; AI.msg = {text: e.message, bad: true}; render(); }); return; }
+    if (act === "start"){ post("/api/auto-ideas/settings", AI.form).then(() => aiDo("/api/auto-ideas/on", {on: true}, "start")).catch(e => { AI.busy = ""; AI.msg = {text: e.message, bad: true}; render(); aiPaintOverlay(); }); return; }
     if (act === "save"){ aiDo("/api/auto-ideas/settings", AI.form, "save"); return; }
   });
   // segmented choices and toggles in the form (never a full desk render: keep the caret)
   document.addEventListener("click", ev => {
     if (!(ev.target.closest && ev.target.closest(".ai-card, #ai-overlay-host")) || !AI.form) return;
     const seg = ev.target.closest("[data-ai-set]");
-    if (seg){ const k = seg.dataset.aiSet; AI.form[k] = k === "model" ? seg.dataset.aiVal : Number(seg.dataset.aiVal); render(); return; }
+    if (seg){ const k = seg.dataset.aiSet; AI.form[k] = k === "model" ? seg.dataset.aiVal : Number(seg.dataset.aiVal); render(); aiPaintOverlay(); return; }
     const mk = ev.target.closest("[data-ai-mkt]");
     if (mk){ const v = mk.dataset.aiMkt, i = AI.form.markets.indexOf(v);
       if (i >= 0){ if (AI.form.markets.length > 1) AI.form.markets.splice(i, 1); } else AI.form.markets.push(v);
-      render(); return; }
+      render(); aiPaintOverlay(); return; }
   });
   // text and number fields: keep the typed value on every keystroke, so a background repaint never
   // loses it (the field is painted from AI.form). No full render here, so the caret stays put.

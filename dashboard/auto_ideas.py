@@ -10,7 +10,7 @@ One run, always the same steps, one at a time:
 3. **testing**: the app backtests the planned markets with the person's costs, in a process of its own at
    low priority with a time limit. Nothing is tuned and nothing is tried again.
 4. **result**: the app's own pass rules decide, and the bar in the settings, which can only be stricter.
-   A pass starts on paper when the person left that on, by the same function as "Try it on paper".
+   A pass starts on paper when the person switched that on, by the same function as "Try it on paper".
 
 **The code nobody has read** never runs in this process, nor in any that can reach a file, a key or the
 network: ``locked_code``. Without a sandbox that works on this system Auto ideas cannot be turned on.
@@ -69,24 +69,25 @@ OOS_MIN = 0.0
 _RANGE = {"trades_min": (1, 10_000), "sharpe_min": (0, 20), "profit_factor_min": (0, 50), "max_drawdown_pct": (0.1, 100),
           "oos_min": (0, 1000)}
 DEFAULTS: Dict[str, Any] = {"on": False, "paused": False, "every_hours": 4, "markets": ["crypto", "stocks"],
-                            "max_per_day": 8, "model": "", "to_paper": True, "bar": {}}
+                            "max_per_day": 8, "model": "", "to_paper": False, "bar": {}}
 PAGE_ONLY = "that is your own choice: make it on the dashboard page"
 
 HOW = {
     "steps": [
         {"title": "You turn it on", "says": "Pick how often, which markets and a daily limit. It is off until you do."},
-        {"title": "Your agent writes one idea", "says": "It gets a short brief and answers with rules in plain words and in "
-                                                        "code. It has no tools and sees no files or keys."},
+        {"title": "Your agent writes one idea", "says": "It is sent the markets to choose from, the name and first line of "
+                                                        "each of your strategies, your goal and the last ideas. No keys, "
+                                                        "no balances, no trades. It has no tools and sees no files."},
         {"title": "The plan is locked", "says": "The market, the history, the costs and the pass bar are fixed before any "
                                                 "result is seen."},
         {"title": "The app tests it", "says": "It runs the rules once over years of prices, with the fees, slippage and "
                                               "funding you would pay."},
-        {"title": "You see one clear result", "says": "A fail shows the one reason. A pass starts on paper, if you left "
-                                                      "that on."},
+        {"title": "You see one clear result", "says": "A fail shows the one reason. A pass starts on paper, if you "
+                                                      "switched that on."},
         {"title": "Never live without you", "says": "Real money is always your own step. Auto ideas cannot trade and cannot "
                                                     "change a limit."}],
     "notes": ["It uses your own AI plan.", "It runs only while the dashboard is open.", "It stops at your daily limit.",
-              "The more ideas you try, the more can pass by luck."]}
+              "Most ideas fail. The more you try, the more can pass by luck."]}
 
 
 class PageOnly(ValueError):
@@ -745,9 +746,9 @@ class Engine:
         idea = self._line(run, best["result"], best["reason"], measures=best["measures"], confirm=confirm,
                           markets=[{k: r[k] for k in ("market", "result", "reason")} for r in results],
                           plan_locked=best["planned"])
+        self._put(run, idea=idea)          # the result is on disk before anything else happens with it
         if best["result"] == "pass":
             passed = [r["market"] for r in results if r["result"] == "pass"]
-            self._put(run, idea=idea)      # the result is on disk before paper starts
             idea["paper_note"] = self._paper(run, name, passed, stop)
         return idea
 
@@ -836,7 +837,7 @@ class Engine:
         """Start the markets that passed on paper, by the function of "Try it on paper". Returns why not, if not."""
         s = _read()["settings"]        # as it is now, not as it was when the run began
         if not s["to_paper"]:
-            return "It passed. You chose to start paper yourself."
+            return "It passed. Start it on paper yourself, or switch that on in the settings of Auto ideas."
         if not s["on"] or stop.is_set():
             return "It passed. Auto ideas was turned off meanwhile, so it was not started on paper."
         if auto_draft.digest_of(name) != run.get("files"):

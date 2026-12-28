@@ -2026,7 +2026,7 @@ def build_parser() -> argparse.ArgumentParser:
                          "the typical holding time. Default 0 keeps older runs comparable")
 
     sp = add("auto-ideas", cmd_auto_ideas, "your agent writes one new idea on a schedule while the dashboard is open, the "
-                                          "app tests it with costs, and a pass starts on paper. Off by default; never live")
+                                          "app tests it with costs, and never goes further than paper. Off by default")
     sp.add_argument("action", nargs="?", default="status",
                     choices=("status", "on", "off", "pause", "resume", "run", "settings", "list"),
                     help="after the user's yes in the chat: on, off, pause, resume, run (one now), settings")

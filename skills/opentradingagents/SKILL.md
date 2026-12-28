@@ -493,8 +493,8 @@ dashboard picks up the change within a couple of seconds; no restart needed.
 ### Auto ideas (off unless the person turns it on)
 
 While the dashboard is open, the app asks the person's own agent program for one new idea every 2, 4, 8 or
-24 hours, locks its test plan, backtests it with real costs and judges it. A pass starts on paper. It never
-goes live. The program writes text only: it gets no tools, no files and no keys. It uses the person's own AI plan.
+24 hours, locks its test plan, backtests it with real costs and judges it. A pass starts
+on paper only when the person switched that on. It never goes live. The program writes text only: it gets no tools, no files and no keys. It uses the person's own AI plan.
 
 ```
 $CLI auto-ideas                                   # is it on, what runs now, the last idea and why it failed
@@ -507,7 +507,9 @@ $CLI auto-ideas list [--limit 20]                 # every idea with its result
   uses their AI plan and how many ideas a day at most.
 - "Put a pass on paper by itself" is switched on, and the bar made looser, only by the person on the dashboard
   page (Desk, Describe). You may switch it off and make the bar stricter.
-- Never tune or repair an auto idea that failed: it was one planned test. The more ideas are tried, the more
+- What the program is sent: the markets to choose from, the name and first line of each of the person's
+  strategies, their goal and the last ideas. No keys, balances, accounts, connections or trades.
+- Never tune or repair an auto idea that failed: it was one planned test. Most fail, and the more are tried, the more
   pass by luck, so quote the tally ("6 of 120 passed") with any pass, and judge it on paper.
 - Nobody has read the code of an auto idea, so it always runs locked. See "Code that nobody has read".
 - It needs the system's sandbox: macOS has one, on Linux `bwrap` (bubblewrap) must be installed.

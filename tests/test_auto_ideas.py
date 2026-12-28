@@ -88,7 +88,7 @@ def engine():
 
 
 def on(**more):
-    ai.set_settings({"on": True, "markets": ["crypto"], **more}, "dashboard", page=True)
+    ai.set_settings({"on": True, "markets": ["crypto"], "to_paper": True, **more}, "dashboard", page=True)
 
 
 def go(e, now=None):
@@ -114,7 +114,7 @@ def events(name):
 def test_off_is_the_default_and_nothing_runs(agent, engine):
     st = go(engine)
     assert st["state"] == "off" and st["settings"]["on"] is False and st["next_at"] is None and engine.thread is None
-    assert st["settings"]["to_paper"] is True and st["settings"]["bar"] == {
+    assert st["settings"]["to_paper"] is False and st["settings"]["bar"] == {
         "trades_min": 80, "sharpe_min": 1.0, "profit_factor_min": 1.2, "max_drawdown_pct": 15.0, "oos_min": 0.0}
     assert agent.calls() == [] and not (state.home() / ai.FILE).exists()
 
@@ -209,10 +209,10 @@ def test_two_markets_are_both_in_the_plan_and_only_a_pass_starts(agent, engine):
     assert {d["symbol"] for d in deployments.load()} == {MKT, "ETHUSDT"} and testplan.tally(state.read_runs())["trials"] == 2
 
 
-def test_paper_only_when_the_person_left_it_on(agent, engine):
+def test_paper_only_when_the_person_switched_it_on(agent, engine):
     on(to_paper=False)
     last = go(engine)["last"]
-    assert last["result"] == "pass" and not last["on_paper"] and "start paper yourself" in last["paper_note"]
+    assert last["result"] == "pass" and not last["on_paper"] and "Start it on paper yourself" in last["paper_note"]
     assert deployments.load() == []
 
 
@@ -357,14 +357,17 @@ def test_only_known_settings_with_good_values():
 
 
 def test_paper_and_a_looser_bar_are_the_persons_own():
-    ai.set_settings({"to_paper": False, "bar": {"trades_min": 200, "max_drawdown_pct": 8}}, "claude-code")
+    ai.set_settings({"on": True}, "claude-code")          # turned on from a command: paper by itself is not
+    assert ai.status()["settings"]["on"] is True and ai.status()["settings"]["to_paper"] is False
+    ai.set_settings({"on": False}, "claude-code")
+    ai.set_settings({"bar": {"trades_min": 200, "max_drawdown_pct": 8}}, "claude-code")
     for loose in ({"to_paper": True}, {"bar": {"trades_min": 150}}, {"bar": {"max_drawdown_pct": 12}}):
         with pytest.raises(ai.PageOnly):
             ai.set_settings(loose, "claude-code")
     assert ai.status()["settings"]["to_paper"] is False
     ai.set_settings({"to_paper": True, "bar": {"trades_min": 150, "max_drawdown_pct": 12}}, "dashboard", page=True)
     assert ai.status()["settings"]["bar"]["trades_min"] == 150 and ai.status()["settings"]["to_paper"] is True
-    assert [e["source"] for e in events("auto_ideas_set")] == ["claude-code", "dashboard"]
+    assert [e["source"] for e in events("auto_ideas_set")] == ["claude-code"] * 3 + ["dashboard"]
 
 
 @pytest.mark.parametrize("text", ["{", "[]", "{}", '{"settings": {"on": 1}, "state": {}}', '{"settings": {"on": true}, "state": []}',
@@ -518,3 +521,58 @@ def test_a_run_whose_end_could_not_be_written_is_closed_later(agent, engine, mon
     engine.tick()
     assert [r["result"] for r in ai.ideas()] == ["pass"] and ai._read()["state"].get("run") is None
     assert len(agent.calls()) == 1 and len(deployments.load()) == 1
+
+
+def test_a_fail_that_was_known_is_not_lost_when_its_end_could_not_be_written(agent, engine, monkeypatch):
+    """Lost, it would be missing from the tally, and the share that passed would look better than it is."""
+    agent.answer(idea("never-buys", NEVER))
+    on()
+    with monkeypatch.context() as m:
+        m.setattr(ai.kept, "append", lambda p, e: (_ for _ in ()).throw(OSError(28, "No space left on device")))
+        m.setattr(ai.threading, "excepthook", lambda *a: None)
+        engine.tick()
+        engine.thread.join(60)
+        assert ai.ideas() == []
+    again(next_at=time.time() + 999)
+    engine.tick()
+    st = ai.status()
+    assert st["last"]["result"] == "fail" and "80 needed" in st["last"]["reason"] and st["tally"]["tried"] == 1
+
+
+def test_nothing_is_asked_when_the_run_cannot_be_put_on_record(agent, engine, monkeypatch):
+    on()
+    with monkeypatch.context() as m:
+        m.setattr(ai.state, "write_json", lambda *a, **k: (_ for _ in ()).throw(OSError(28, "No space left on device")))
+        with pytest.raises(OSError):
+            engine.tick()
+    assert engine.thread is None and agent.calls() == [] and ai._read()["state"].get("run") is None
+    assert go(engine)["last"]["result"] == "pass"
+
+
+def test_what_is_sent_to_the_agent_program_is_this_and_nothing_else(agent, engine, strategy_factory, monkeypatch):
+    """The whole of it, on standard input: fixed text, the pass bar, the markets, names and first lines of the
+    strategies, the goal and the last ideas. A made-up connection, balance, trade and key are nowhere in it."""
+    state.write_json("connections.json", {"my-secret-venue": {"kind": "fake", "exchange": "demo", "label": "Hidden label", "baseline_equity": 4321.5}})
+    state.write_json("positions.json", {"my-secret-venue:NODE": {"strategy": "atr-breakout", "symbol": "NODE", "connection": "my-secret-venue",
+                                                                 "side": "long", "qty": 77.125, "opened_at": 5}})
+    state.write_json("deployments.json", [{"strategy": "atr-breakout", "symbol": "NODE", "mode": "live", "venue": "my-secret-venue", "approval": "ask"}])
+    state.journal("closed", strategy="atr-breakout", symbol="NODE", connection="my-secret-venue", pnl=-98.76)
+    monkeypatch.setenv("MADE_UP_API_KEY", "made-up-key-1")
+    strategy_factory(name="atr-breakout")
+    row = {"id": "x", "number": 1, "name": "box-fade", "text": "Sell the top of a range.", "at": time.time() - 9e4}
+    (state.home() / ai.LOG).write_text(json.dumps({**row, "result": "unfinished", "reason": f"No such file: {state.home()}/data"}) + "\n"
+                                       + json.dumps({**row, "id": "y", "number": 2, "result": "fail", "reason": "Only 3 trades, 80 needed"}) + "\n")
+    monkeypatch.setattr(ai, "quiet_until", lambda now: None)
+    on()
+    go(engine)
+    call = agent.calls()[0]
+    data = json.loads(call["prompt"].split("DATA START\n", 1)[1].split("\nDATA END", 1)[0])
+    assert set(data) == {"asset", "markets_to_choose_from", "timeframe", "goal_of_the_person", "strategies_that_exist", "last_auto_ideas"}
+    assert ["atr-breakout", "A throwaway strategy for the tests."] in data["strategies_that_exist"]
+    assert data["last_auto_ideas"] == [
+        {"name": "box-fade", "text": "Sell the top of a range.", "result": "unfinished", "reason": "It had no result."},
+        {"name": "box-fade", "text": "Sell the top of a range.", "result": "fail", "reason": "Only 3 trades, 80 needed"}]
+    everything = json.dumps(call)
+    for private in ("my-secret-venue", "Hidden label", "4321", "77.125", "98.76", "made-up-key-1", "MADE_UP", str(state.home())):
+        assert private not in everything.replace(str(agent.folder), ""), private
+    assert call["files"] == [] and "OPENTRADINGAGENTS_HOME" not in call["env"]

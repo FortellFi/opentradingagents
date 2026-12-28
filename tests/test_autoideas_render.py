@@ -29,7 +29,8 @@ def _idea(result="pass", **over):
         "result": result, "reason": "It did not clear the worst-drop limit", "on_paper": result == "pass",
         "plan_locked": True, "model": "",
         "why": "momentum tends to hold in strong crypto trends",
-        "confirm": "It did not see the result before the plan was locked.",
+        "confirm": {"source": "phoenix", "return_pct": 1.4, "trades": 3,
+                    "says": "On the last 400 candles of phoenix: +1.4% in 3 trades. This does not decide."},
         "paper_note": "On a pass it started on paper by itself.",
         "code": {"says": "Written by Auto ideas. Nobody has read its code. It runs locked away from your files and keys.",
                  "read": False},
@@ -231,7 +232,7 @@ def test_the_detail_window_shows_why_confirm_and_the_paper_note():
     h = _render("(AI.overlay = {kind: 'detail', idea: AI.data.last}, aiOverlayNode(), el.innerHTML)",
                 _data())
     assert "momentum tends to hold in strong crypto trends" in h   # why
-    assert "did not see the result before the plan was locked" in h  # confirm
+    assert "On the last 400 candles of phoenix: +1.4% in 3 trades" in h  # confirm
     assert "started on paper by itself" in h                       # paper note
     assert "runs locked away from your files and keys" in h        # the locked-code line
 
@@ -368,3 +369,54 @@ process.stdout.write(JSON.stringify(out));
     r = subprocess.run(["node", "--input-type=module", "-e", js], capture_output=True, text=True, timeout=30)
     assert r.returncode == 0, r.stderr
     assert json.loads(r.stdout) == {"before": [], "text": "two", "read": False, "posted": ["bbb"]}
+
+
+def _window(clicks, post="async () => ({})"):
+    """The settings window with a tiny page around it: the module's own click handlers run, and what is
+    returned is the window as it is painted after them."""
+    js = f"""
+const handlers = [], host = {{id: "ai-overlay-host", innerHTML: "", querySelector: () => null, contains: () => false}};
+const document = {{ getElementById: id => id === "ai-overlay-host" ? host : null, createElement: () => host, body: {{appendChild(){{}}}},
+  querySelector: () => null, addEventListener: (ev, fn) => {{ if (ev === "click") handlers.push(fn); }}, activeElement: null, hidden: false }};
+{_module("util")}
+const getJSON = async () => ({{}}), post = {post}, render = () => {{}};
+const loadState = async () => {{}}, stratLoad = async () => {{}};
+const remoteCan = () => true, info = () => "", now = () => 1700000000000, ago = () => "2h ago";
+{_module("modelpick")}
+{_module("autoideas")}
+AI.data = {json.dumps(_data())};
+const click = async d => {{
+  const attr = Object.keys(d).map(k => "[data-" + k.replace(/[A-Z]/g, c => "-" + c.toLowerCase()) + "]");
+  const t = {{dataset: d, closest: q => q.includes("#ai-overlay-host") || attr.includes(q) ? t : null}};
+  handlers.slice(-2).forEach(h => h({{target: t}}));
+  await new Promise(r => setTimeout(r, 5));
+}};
+(async () => {{ for (const c of {json.dumps(clicks)}) await click(c); console.log(JSON.stringify(host.innerHTML)); }})();
+"""
+    out = subprocess.run(["node", "--input-type=module", "-e", js], capture_output=True, text=True, timeout=60)
+    assert out.returncode == 0, out.stderr[-2000:]
+    return json.loads(out.stdout.strip().splitlines()[-1])
+
+
+def test_a_choice_shows_in_the_open_window_at_once():
+    """The window is painted outside the page's own repaint, so each choice has to paint it."""
+    h = _window([{"ai": "settings"}, {"aiSet": "every_hours", "aiVal": "8"}, {"aiMkt": "stocks"}])
+    assert re.search(r'ai-segb on" data-ai-set="every_hours" data-ai-val="8"', h) and "up to 3 ideas a day" in h
+    assert re.search(r'ai-segb on" data-ai-mkt="stocks"', h)
+
+
+def test_a_save_that_is_refused_says_why_in_the_window():
+    h = _window([{"ai": "settings"}, {"ai": "save"}], post='async () => { throw new Error("trades_min 10 is looser than your own pass rule (80)"); }')
+    assert "looser than your own pass rule" in h and ">Save</button>" in h and "Saving" not in h
+
+
+def test_what_it_costs_is_said_before_it_is_on():
+    h = _window([{"ai": "turnon"}])
+    assert "your own AI plan" in h and "up to 8 ideas a day" in h and ">Start</button>" in h
+
+
+def test_the_page_says_that_most_fail_and_some_pass_by_luck():
+    from dashboard import auto_ideas
+    src = (STATIC / "autoideas.js").read_text()
+    assert src.count("Most ideas fail. The more you try, the more can pass by") == 2
+    assert "Most ideas fail. The more you try, the more can pass by luck." in auto_ideas.HOW["notes"]

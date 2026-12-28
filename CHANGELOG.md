@@ -14,8 +14,8 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 - **Auto ideas**, off by default (`auto_ideas.py`, `opentradingagents auto-ideas`, `GET /api/auto-ideas`, `/list`
   and `/how`, `POST /api/auto-ideas/on`, `/pause`, `/run` and `/settings`, the `auto_ideas` event). While the
   dashboard is open, every 2, 4, 8 or 24 hours, your own agent program writes one new idea, the app locks the
-  test plan, backtests it with your costs and judges it by your pass rules and a bar that can only be stricter. It
-  never goes live and has no way to an order. The agent program (`agent_program.py`, Claude Code) is started
+  test plan, backtests it with your costs and judges it by your pass rules and a bar that can only be stricter. A
+  pass starts on paper only if you switch that on. It never goes live and has no way to an order. The agent program (`agent_program.py`, Claude Code) is started
   with no tools, no files, no network tools, no project instructions and no keys, and is ended if it says it has
   any; it only writes text. Its answer is untrusted (`auto_draft.py`): the app writes the top of strategy.md
   itself, and the code runs only as code that nobody has read. The work is done in processes of its own at low
