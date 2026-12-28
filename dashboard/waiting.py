@@ -113,7 +113,10 @@ def clean(v: Any, cap: int = TEXT_CAP) -> Optional[str]:
 def _num(v: Any) -> Optional[float]:
     if isinstance(v, bool) or not isinstance(v, (int, float)):
         return None
-    return float(v) if math.isfinite(v) else None
+    try:
+        return float(v) if math.isfinite(v) else None
+    except OverflowError:   # a whole number too long for a float
+        return None
 
 
 def _stamp(epoch: float) -> str:

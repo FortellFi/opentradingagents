@@ -462,7 +462,8 @@ def test_an_edit_that_keeps_the_size_and_the_time_of_the_file_shows():
 
 BAD = ['[]', '7', 'null', '"x"', '{"at": "soon", "event": "opened"}', '{"at": 1e400, "event": 5}', '{"event": {}}',
        '{"at": true}', '{"at": -5, "event": "opened"}', '{"at": 99999999999999, "event": "opened"}', "[" * 100000,
-       '{"a":' * 50000, "\x00\xff", '{"at": ' + "9" * 5000 + "}"]
+       '{"a":' * 50000, "\x00\xff", '{"at": ' + "9" * 5000 + "}",
+       '{"at": ' + "9" * 400 + ', "event": "opened", "connection": "demo"}']   # a number no float can hold
 
 
 @pytest.mark.parametrize("name", [TRADES, "journal.jsonl", "runs.jsonl"])

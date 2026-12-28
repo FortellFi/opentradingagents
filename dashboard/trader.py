@@ -116,7 +116,10 @@ FLOOR_REASON = "loss floor reached"
 
 
 def _finite(x) -> bool:
-    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+    try:
+        return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+    except OverflowError:   # a whole number too long for a float
+        return False
 
 
 #: Said wherever a position held for the user's answer (``account_ask``) is not closed. It may be

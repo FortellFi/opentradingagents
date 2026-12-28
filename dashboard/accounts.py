@@ -144,7 +144,10 @@ def edit(change: Callable[[Dict], Any]) -> Any:
 # ---------------------------------------------------------------- helpers
 
 def _finite(x) -> bool:
-    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+    try:
+        return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+    except OverflowError:   # a whole number too long for a float
+        return False
 
 
 def _ts(x) -> Optional[int]:
