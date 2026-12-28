@@ -1183,13 +1183,12 @@ body.cx-open{overflow:hidden}
 .eqc .hchart-svg{position:absolute;inset:0}
 .eqc-ov{position:absolute;inset:0;pointer-events:none}
 .eqc-lbl{position:absolute;left:3px;transform:translateY(-50%);font-size:10px;color:var(--down);white-space:nowrap;background:var(--bg);padding:0 4px;border-radius:3px}
-/* trade markers on the account curve: small up/down triangles (a win points up, a loss points
-   down), sized by the trade's size. A soft halo keeps them legible over the line. */
-.eqc-dot{position:absolute;transform:translate(-50%,-50%);filter:drop-shadow(0 0 1.3px var(--bg)) drop-shadow(0 0 1.3px var(--bg))}
-.eqc-dot.up{background:var(--up);clip-path:polygon(50% 0,100% 100%,0 100%)}
-.eqc-dot.down{background:var(--down);clip-path:polygon(50% 100%,0 0,100% 0)}
-.eqc-dot.est.up{background:color-mix(in srgb,var(--up) 48%,transparent)}
-.eqc-dot.est.down{background:color-mix(in srgb,var(--down) 48%,transparent)}
+/* trade markers on the account curve: round dots, green for a win and red for a loss, sized by the
+   result; hollow when the result is an estimate. */
+.eqc-dot{position:absolute;border-radius:50%;transform:translate(-50%,-50%);border:1.5px solid var(--bg)}
+.eqc-dot.up{background:var(--up)}.eqc-dot.down{background:var(--down)}
+.eqc-dot.est{background:transparent}
+.eqc-dot.est.up{border-color:var(--up)}.eqc-dot.est.down{border-color:var(--down)}
 @media (max-width:760px){.eqc-body{height:160px}}
 /* the sparkline (and the footer line after it) anchor to the bottom of an equal-height card, so any
    extra height becomes a gap above the chart, never dead space inside or below it */
