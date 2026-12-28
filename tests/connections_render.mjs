@@ -111,6 +111,12 @@ ok(standingLineHTML(unmeasured, tr).includes("Stopped: loss not measured") && !/
 ok(standingLineHTML({...unmeasured, baseline_equity: null, capital_usd: null}, tr).includes("Stopped: loss not measured"),
    "and says so with no value to show");
 ok(balanced(connCardHTML(unmeasured, tr)), "an unmeasured row's tags balance");
+// connected while empty, then funded: a start of 0 gives no room to the floor, live or estimated
+const empty = {...real, baseline_equity: 0, remeasure: true};
+const funded = {...tr, live_accounts: {[real.name]: {balance: 1000, as_of: 1, loss_room: null}}};
+ok(accountStanding(empty, funded).roomToFloor === null && accountStanding(empty, funded).value === 1000, "a start of 0 gives no room");
+ok(estimateValue(empty, tr) === null, "and no estimate");
+ok(/data-tr="conn-rebaseline"/.test(connCardHTML(empty, funded)), "and its row offers the re-measure");
 ok(connCardHTML(demoConn, tr).includes("Paper"), "a practice connection says Paper");
 ok(!connCardHTML(demoConn, tr).includes("LIVE"), "a practice connection never says LIVE");
 /* an evaluation is paper money bought with real money: its own kind, never "Paper" or LIVE */

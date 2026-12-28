@@ -40,9 +40,9 @@ def t(events):
     return tr
 
 
-def sig(action="long", symbol="BTCUSDT", strategy="s1"):
+def sig(action="long", symbol="BTCUSDT", strategy="s1", bar=0):
     px = fake.BOOK["prices"][symbol]
-    return signals.make(strategy, "0.1.0", symbol, 60_000, "1m", (int(time.time()) - 30) * 1000,
+    return signals.make(strategy, "0.1.0", symbol, 60_000, "1m", (int(time.time()) - 30 + bar) * 1000,
                         action, px, px * 0.99, px * 1.02, "test")
 
 
@@ -558,6 +558,9 @@ def test_the_journal_review_groups_the_new_refusals():
     ({"kind": "ccxt", "exchange": "hyperliquid", "baseline_equity": 1_000.0}, False),      # one currency
     ({"kind": "fake", "baseline_equity": 1_000.0}, False),
     ({"kind": "fake"}, True),                                                               # no baseline at all
+    ({"kind": "fake", "baseline_equity": 0.0}, True),                                       # connected while empty
+    ({"kind": "fake", "baseline_equity": -5.0}, True),
+    ({"kind": "ccxt", "exchange": "binanceusdm", "baseline_equity": 0, "baseline_currency": "USDT"}, True),
 ])
 def test_the_page_is_told_which_connections_need_re_measuring(conn, want):
     assert trader.Trader.needs_remeasure(conn) is want
@@ -610,3 +613,71 @@ def test_one_close_that_raises_never_keeps_the_others_open(t, monkeypatch):
     assert list(t.positions()) == ["test:BTCUSDT"] and t.floor_latches().get("test")
     failed = [e for e in events_named("failed") if e.get("action") == "close"]
     assert failed and failed[-1]["symbol"] == "BTCUSDT" and failed[-1]["reason"] == "loss floor reached"
+
+
+# ---- connected while empty: a starting balance of 0 is no starting balance
+
+@pytest.mark.parametrize("start", [0.0, 0, -5.0])
+def test_an_account_connected_empty_and_funded_later_refuses_until_re_measured(t, start):
+    """Nothing can be lost from 0, so the floor could never be reached: counted as not measured."""
+    fake.BOOK["balance"] = start
+    t.add_connection("test", {"kind": "fake", "testnet": True}, {"api_key": "k", "secret": "s"})
+    fake.BOOK["balance"] = 10_000.0                          # the money arrives after connecting
+    row = next(c for c in t.summary()["connections"] if c["name"] == "test")
+    assert row["remeasure"] is True, "the page shows Re-measure"
+    assert t.floors()["test"]["account_loss"] is None, "no made-up profit of the whole deposit"
+    ev = t.handle_signal(sig(), AUTO, RISK)
+    assert ev["event"] == "rejected" and not t.positions()
+    assert any("starting balance" in r and "re-measure" in r for r in ev["reasons"])
+    t.rebaseline("test")
+    row = next(c for c in t.summary()["connections"] if c["name"] == "test")
+    assert row["remeasure"] is False
+    assert t.handle_signal(sig(bar=2), AUTO, RISK)["event"] == "opened"
+    fake.BOOK["balance"] = 9_500.0                           # and the floor now works
+    t.reconcile()
+    later(t)
+    t.reconcile()
+    assert t.positions() == {} and t.floor_latches()["test"]["baseline"] == 10_000.0
+
+
+def test_re_measuring_an_account_that_is_still_empty_changes_nothing(t):
+    fake.BOOK["balance"] = 0.0
+    t.add_connection("test", {"kind": "fake", "testnet": True}, {"api_key": "k", "secret": "s"})
+    with pytest.raises(trader.TradeError, match="nothing was changed"):
+        t.rebaseline("test")
+    assert t.needs_remeasure(t.connections()["test"])
+
+
+def test_an_open_position_is_kept_when_the_start_was_zero(t):
+    """Not measured never closes anything, it only refuses new entries."""
+    t.handle_signal(sig(), AUTO, RISK)
+    conns = t.connections()
+    conns["test"]["baseline_equity"] = 0.0
+    state.write_json(trader.CONNECTIONS, conns)
+    for _ in range(3):
+        later(t)
+        t.reconcile()
+    assert len(t.positions()) == 1 and not t.floor_latches()
+
+
+@pytest.mark.parametrize("act", ["re-measured", "floor raised"])
+def test_a_re_measure_during_the_confirming_read_stops_the_close(t, monkeypatch, act):
+    """The user takes money out and presses Re-measure while the check is waiting for the venue:
+    the loss it works out is from the old start, so it must not close anything."""
+    t.handle_signal(sig(), AUTO, RISK)
+    fake.BOOK["balance"] = 9_000.0                           # a withdrawal
+    t.reconcile()
+    later(t)
+    real, other = fake.FakeAdapter.balance, trader.Trader(state.load_config())
+
+    def slow(self, s):
+        got = real(self, s)
+        monkeypatch.setattr(fake.FakeAdapter, "balance", real)
+        if act == "re-measured":
+            other.rebaseline("test")
+        else:
+            state.set_limit("max_total_loss_usd", 5_000.0)
+        return got
+    monkeypatch.setattr(fake.FakeAdapter, "balance", slow)
+    t.reconcile()
+    assert len(t.positions()) == 1 and not t.floor_latches() and not events_named("floor_reached")

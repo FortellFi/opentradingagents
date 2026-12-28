@@ -376,7 +376,8 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   is retried as any other. New: `floor_reached` / `floor_released` journal events, the notice
   and Re-measure button on the connection (`/api/connections/rebaseline`), and
   `floor_latched` in `trading`. While a floor is set but the account's loss cannot be measured
-  (no starting balance, or the balance read fails), new entries are refused with that reason
+  (no starting balance above zero, as for an account connected while it was empty and funded
+  later, or the balance read fails), new entries are refused with that reason
   instead of the check being skipped. CCXT connections can now be measured at all:
   `balance("")` raised there, so the floor was never checked. It reads only the currency
   the baseline was measured in (`baseline_currency`, recorded at connect and at Re-measure),
@@ -387,6 +388,9 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   a narrower figure such as the wallet balance (Bullet, Pacifica, Hyperliquid, Imperial,
   Jupiter Perps, Fortell). On a phone, a connected account's tag and
   buttons wrap under its name instead of running off the screen.
+  **Two things to know.** A withdrawal reads as a loss, so a large enough one closes positions:
+  press Re-measure right after you move money. And CCXT connections that exist already refuse
+  new entries after this upgrade, until you press Re-measure once on each (Connections page).
 - The redesigned dashboard's Activity shows every warning the engine writes: a position kept
   open while the exchange does not list it, one booked closed after going missing, and a missed
   exit being caught up. An event the page does not know is shown with its message. A failed

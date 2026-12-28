@@ -734,7 +734,7 @@ export const tradesHere = name => active().some(a => (a.trade || {}).connection 
    is why the live read below is preferred and this is shown labelled "estimate". */
 export function estimateValue(c, tr){
   const base = Number(c.baseline_equity);
-  if (!isNum(base)) return null;
+  if (!isNum(base) || base <= 0) return null;   // connected while empty: not a start to count from
   const booked = (tr.journal || []).filter(e => e.event === "closed" && e.connection === c.name && isNum(e.pnl))
     .reduce((s, e) => s + e.pnl, 0);
   const open = (tr.positions || []).filter(p => p.connection === c.name)
@@ -749,7 +749,7 @@ export function accountStanding(c, tr){
   const la = (tr.live_accounts || {})[c.name] || null;
   const floor = (tr.limits || {}).max_total_loss_usd;
   const base = Number(c.baseline_equity);
-  const stopAt = isNum(base) && isNum(floor) ? base - floor : null;   // value at which trading stops
+  const stopAt = isNum(base) && base > 0 && isNum(floor) ? base - floor : null;   // value at which trading stops
   const venueRoom = la && isNum(la.loss_room) ? la.loss_room : null;
   if (la && isNum(la.balance)){
     return {live: true, value: la.balance, asOf: la.as_of, error: null, venueRoom,

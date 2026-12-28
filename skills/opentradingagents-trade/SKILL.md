@@ -516,8 +516,11 @@ cannot be read), the running dashboard closes every position opentradingagents o
 account, never one the user opened by hand, and places nothing new there until the user
 raises the floor or presses Re-measure on the connection in the dashboard. No CLI command
 clears it: `unkill` does not, and `limits --set` can only lower the floor. While the account's
-loss cannot be measured at all (no starting balance recorded, or the balance read fails),
-new entries there are refused with that reason; nothing is closed on an unreadable balance.
+loss cannot be measured at all (no starting balance above zero, as when the account was empty
+when it was connected, or the balance read fails), new entries there are refused with that
+reason; nothing is closed on an unreadable balance. The user presses Re-measure to go on. A
+withdrawal large enough to reach the floor closes positions: tell the user to press Re-measure
+right after moving money.
 
 Some exchanges have a floor of their own — a prop-firm drawdown rail, a margin line — and
 the adapter reports what is left of it. An entry risking more than that remaining room is

@@ -415,7 +415,7 @@ def check(order: Dict, ctx: Dict, cfg: Dict) -> List[str]:
         # a floor nobody can measure protects nothing: refuse rather than skip the check
         v.append(f"your loss floor of ${abs(floor):,.2f} cannot be checked because this account's loss "
                  f"cannot be measured: {ctx['account_loss_error']}. Nothing new is placed until it "
-                 f"can be; re-measure the account in the dashboard if no starting balance was recorded")
+                 f"can be; re-measure the account in the dashboard if it has no starting balance above zero")
     latched = ctx.get("floor_latched")
     if latched:
         at = latched.get("floor")

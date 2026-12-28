@@ -486,8 +486,8 @@ class Trader:
         ``ad`` lets a practice run read through a read-only wrapper; the default builds the
         real adapter. This method only reads, so it is safe on either."""
         conn = self.connections().get(connection) or {}
-        base = conn.get("baseline_equity")
-        out = {"account_loss": None, "venue_loss_room": None, "baseline_equity": base,
+        base = self.floor_baseline(conn)
+        out = {"account_loss": None, "venue_loss_room": None, "baseline_equity": conn.get("baseline_equity"),
                "equity": None, "account_loss_error": None}
         try:
             ad = ad if ad is not None else self.adapter(connection)
@@ -507,13 +507,14 @@ class Trader:
             unread = f"the balance could not be read ({e})"
         if unread is None:
             out["equity"] = float(equity)
-        if not _finite(base):
-            out["account_loss_error"] = "no starting balance was recorded for it"
+        if base is None:
+            out["account_loss_error"] = ("no starting balance was recorded for it" if conn.get("baseline_equity") is None
+                                         else "its recorded starting balance is not an amount above zero")
             return out
         if unread is not None:
             out["account_loss_error"] = unread
             return out
-        out["account_loss"] = round(float(base) - float(equity), 6)
+        out["account_loss"] = round(base - float(equity), 6)
         return out
 
     def _day_rows(self) -> Dict[str, Dict]:
@@ -1730,8 +1731,8 @@ class Trader:
             # on its own schedule) is closed; nothing new can open while the latch stands
             return self._close_all_on(connection, skip_pending=True)
         floor = self._floor_now()
-        base = (self.connections().get(connection) or {}).get("baseline_equity")
-        if not (_finite(floor) and floor > 0 and _finite(base) and base > 0):
+        base = self.floor_baseline(self.connections().get(connection) or {})
+        if not (_finite(floor) and floor > 0 and base is not None):
             self._floor_hits.pop(connection, None)
             return False
         hit = self._floor_hits.get(connection)
@@ -1751,7 +1752,7 @@ class Trader:
         self._note_equity(connection, equity, now)
         if noted is not None:
             noted.add(connection)
-        lost = float(base) - float(equity)
+        lost = base - float(equity)
         if lost < abs(float(floor)):
             self._floor_hits.pop(connection, None)
             return False
@@ -1763,8 +1764,10 @@ class Trader:
         if hit["reads"] < FLOOR_CONFIRM_READS:
             return False
         self._floor_hits.pop(connection, None)
+        if self._floor_now() != floor or self.floor_baseline(self.connections().get(connection) or {}) != base:
+            return False   # you re-measured it or changed the floor during the read: judged afresh next time
         mine = [p for p in self.positions().values() if p.get("connection") == connection]
-        latch = {"at": int(now), "floor": abs(float(floor)), "baseline": float(base),
+        latch = {"at": int(now), "floor": abs(float(floor)), "baseline": base,
                  "equity": float(equity), "loss": round(lost, 6), "positions": len(mine)}
         with self.lock:
             latches = self.floor_latches()
@@ -1987,7 +1990,7 @@ class Trader:
             raise TradeError(f"could not read the account to re-measure it: {e}") from e
         equity = res.get("balance")
         if not (_finite(equity) and equity > 0):
-            raise TradeError(f"the account read back {equity!r}, not an amount: nothing was changed")
+            raise TradeError(f"the account read back {equity!r}, not an amount above zero: nothing was changed")
         conns[connection]["baseline_equity"] = float(equity)
         conns[connection]["baseline_at"] = int(time.time())
         if res.get("currency"):
@@ -2002,12 +2005,21 @@ class Trader:
         return {"ok": True, "connection": connection, "baseline_equity": conns[connection]["baseline_equity"]}
 
     @staticmethod
-    def needs_remeasure(conn: Dict) -> bool:
+    def floor_baseline(conn: Dict) -> Optional[float]:
+        """The starting balance the loss floor is measured from, or None when there is none to
+        measure from. The one place that decides it. Zero or less is none: an account connected
+        while it was empty and funded later could never lose the floor's amount from 0, so the
+        floor would silently do nothing."""
+        base = conn.get("baseline_equity")
+        return float(base) if _finite(base) and base > 0 else None
+
+    @classmethod
+    def needs_remeasure(cls, conn: Dict) -> bool:
         """Whether the loss floor cannot be measured on this connection until the user
-        re-measures it in the dashboard: no starting balance was recorded, or its adapter needs
-        the baseline's currency and none was recorded (a connection saved before it was).
-        Read from the saved connection only; no call to the venue."""
-        if not _finite(conn.get("baseline_equity")):
+        re-measures it in the dashboard: no starting balance above zero was recorded, or its
+        adapter needs the baseline's currency and none was recorded (a connection saved before
+        it was). Read from the saved connection only; no call to the venue."""
+        if cls.floor_baseline(conn) is None:
             return True
         return adapters.needs_baseline_currency(conn) and not conn.get("baseline_currency")
 
