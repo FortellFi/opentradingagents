@@ -263,10 +263,10 @@ def check(strategy: Optional[str] = None, symbol: Optional[str] = None,
     ``keeps_window``), unless ``reset_on_change`` (the user changed it at the dashboard). A
     deployment already off is left alone, which is what makes this safe to call as often as
     you like."""
-    from . import deployments, trader
+    from . import deployments, trader, versions
     now = int(now or time.time())
     fired: List[Dict] = []
-    with deployments._edit_lock:
+    with versions.edit_lock():
         items = deployments.load()
         rows = [d for d in items if _matches(d, strategy, symbol, connection)]
         if not rows:
@@ -354,12 +354,12 @@ def set_rule(strategy: str, symbol: str, connection: Optional[str], changes: Dic
     or make the one in force stricter, compared with the rule in force now (its own, or the
     config default it follows). From the dashboard the count starts again now; a stricter
     change from anywhere else keeps the count so far (see ``keeps_window``)."""
-    from . import deployments, trader
+    from . import deployments, trader, versions
     now = int(time.time())
     user = source == USER_SOURCE
     if clear and not user:
         raise ValueError(f"clearing a switch-off rule loosens it; {USER_ONLY}")
-    with deployments._edit_lock:
+    with versions.edit_lock():
         items = deployments.load()
         d = _find_live(items, strategy, symbol, connection)
         limits = state.load_config()["limits"]

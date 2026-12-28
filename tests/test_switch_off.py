@@ -44,6 +44,12 @@ def _row(strategy="s1", symbol="BTCUSDT", venue="test", approval="auto", since=0
 def no_news_check(monkeypatch):
     """s1 is a name with no files behind it, and going live reads a strategy's news check."""
     monkeypatch.setattr(deployments, "_news_check", lambda strategy: {})
+    # ...and a new live row locks to the version its paper row runs (tests/test_versions.py covers
+    # that door); with no files there is no version, so these tests give it one.
+    from types import SimpleNamespace
+    monkeypatch.setattr(deployments, "_paper_version", lambda *a: SimpleNamespace(fingerprint="f" * 12))
+    monkeypatch.setattr(deployments, "_cannot_trail", lambda *a, **k: None)
+    monkeypatch.setattr(deployments, "_require_inputs", lambda *a, **k: None)
 
 
 @pytest.fixture

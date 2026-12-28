@@ -38,7 +38,7 @@ import threading
 import time
 from typing import Dict, List, Optional
 
-from . import newsgate, state
+from . import newsgate, state, versions
 
 FILE = "deployments.json"
 MODES = ("paper", "live")
@@ -103,7 +103,11 @@ def send_to_paper(strategy: str, symbol: str, tags: Optional[Dict] = None) -> Di
     at risk, so this asks the user for nothing.
 
     This is also what starts the strategy being watched: watching a strategy and running it
-    on pretend money are the same act, so there is nothing else to switch on."""
+    on pretend money are the same act, so there is nothing else to switch on.
+
+    Its rules are copied first (``versions.save``) and the row stores their id, so an edit to
+    the files later does not reach this row until it is switched. A copy that cannot be saved (a
+    full disk) refuses the start before anything is written."""
     from . import spec
     s = spec.get(strategy)                      # validates the name
     if s.is_universe:
@@ -116,21 +120,33 @@ def send_to_paper(strategy: str, symbol: str, tags: Optional[Dict] = None) -> Di
         inputs.require(s, s.data or state.load_config()["data"]["source"])
     symbol = symbol.upper()
     want = {"strategy": strategy, "symbol": symbol, "mode": "paper", "venue": None, "account": None}
-    items = load()
-    found = next((d for d in items if _same(d, want)), None)
-    if found:
-        return found
-    newsgate.hold(s.news_check, strategy, symbol, "paper")
-    entry = {**want, "since": int(time.time())}
-    items.append(entry)
-    _save(items)
-    state.journal("deployment", event_kind="paper", strategy=strategy, symbol=symbol, **(tags or {}))
+    with versions.edit_lock():
+        items = load()
+        found = next((d for d in items if _same(d, want)), None)
+        if found:
+            return found
+        newsgate.hold(s.news_check, strategy, symbol, "paper")
+        try:
+            fp = versions.save(s)
+        except OSError as e:
+            raise ValueError(f"{strategy} was not started: its rules could not be saved ({e}). "
+                             f"Nothing was started; free some disk space and try again.") from e
+        now = int(time.time())
+        entry = {**want, "since": now, **versions.lock_fields(fp, "start", now)}
+        items.append(entry)
+        _save(items)
+    state.journal("deployment", event_kind="paper", strategy=strategy, symbol=symbol,
+                  fingerprint=entry["fingerprint"], **(tags or {}))
     return entry
 
 
 def go_live(strategy: str, symbol: str, venue: str, account: Optional[str] = None,
-            approval: str = "ask", switch_off: Optional[Dict] = None, tags: Optional[Dict] = None) -> Dict:
+            approval: str = "ask", switch_off: Optional[Dict] = None, tags: Optional[Dict] = None,
+            checked: Optional[str] = None) -> Dict:
     """Trade this strategy with real money on one venue, leaving paper running underneath.
+
+    ``checked`` is the version whose paper record was just checked (``paper.check_ready``): a new
+    live row that would start on another one, because paper was switched meanwhile, is refused.
 
     Every gate here already guards the trading engine; they are repeated at this door so a
     strategy cannot reach a venue through it that it could not reach through the engine.
@@ -159,14 +175,10 @@ def go_live(strategy: str, symbol: str, venue: str, account: Optional[str] = Non
     if cfg["limits"].get("max_total_loss_usd") is None:
         raise ValueError("decide how much you are willing to lose on this account in total before "
                          "trading. Everything stops and positions close once it is reached.")
-    refused = _cannot_trail(strategy, venue, conns[venue], cfg)
-    if refused:
-        raise ValueError(refused)
-    _require_inputs(strategy, conns[venue], cfg)
     want = {"strategy": strategy, "symbol": symbol, "mode": "live", "venue": venue,
             "account": account}
     now = int(time.time())
-    with _edit_lock:
+    with versions.edit_lock():
         items = load()
         found = next((d for d in items if _same(d, want)), None)
         user = _by_user(tags)
@@ -192,6 +204,20 @@ def go_live(strategy: str, symbol: str, venue: str, account: Optional[str] = Non
                 raise ValueError(f"{why}; {switchoff.USER_ONLY}")
         if not found:
             old = {}   # a new row starts its own counting window, as before
+        # What was tested is what trades: a new live row runs the version its paper row runs,
+        # the one the paper record is the forward test of, whatever the files say now. A row
+        # already on record keeps its own version (switching it on again is not a new version).
+        tested = None
+        if not found:
+            tested = _paper_version(strategy, symbol, cfg)
+            if checked and tested.fingerprint != checked:
+                raise ValueError(f"{strategy} on {symbol} was switched to another version while it was being "
+                                 f"checked. Nothing was started; try again.")
+        runs = tested if tested is not None else versions.for_row(found, cfg)["strategy"]
+        refused = _cannot_trail(strategy, venue, conns[venue], cfg, s=runs)
+        if refused:
+            raise ValueError(refused)
+        _require_inputs(strategy, conns[venue], cfg, s=runs)
         if not found or found.get("approval") == "off":
             # Only when it starts trading. One already trading is not stopped by old news, and
             # switching it between ask and auto is not a new step.
@@ -200,7 +226,8 @@ def go_live(strategy: str, symbol: str, venue: str, account: Optional[str] = Non
             found["approval"] = approval
             rearmed = switchoff.rearm(found, now)
         else:
-            found = {**want, "approval": approval, "since": now}
+            found = {**want, "approval": approval, "since": now,
+                     **versions.lock_fields(tested.fingerprint, "start", now)}
             items.append(found)
             rearmed = False
         if rule:
@@ -210,22 +237,40 @@ def go_live(strategy: str, symbol: str, venue: str, account: Optional[str] = Non
                 found["switch_off_from"] = now
         _save(items)
     state.journal("deployment", event_kind="live", strategy=strategy, symbol=symbol,
-                  venue=venue, account=account, approval=approval,
+                  venue=venue, account=account, approval=approval, fingerprint=found.get("fingerprint"),
                   testnet=conns[venue].get("testnet"),
                   **({"switch_off": rule} if rule else {}),
                   **({"switch_off_rearmed": True} if rearmed else {}), **(tags or {}))
     return found
 
 
-def _require_inputs(strategy: str, conn: Dict, cfg: Dict) -> None:
+def _paper_version(strategy: str, symbol: str, cfg: Dict):
+    """The strategy its paper row runs, for a new live row to lock to. Refused, with the reason,
+    when that copy cannot be used: real money is not started from rules nobody can check."""
+    paper_row = versions.row_for(strategy, symbol, "paper")
+    if paper_row is None:
+        raise ValueError(f"{strategy} has not been forward-tested on {symbol} yet. Send it to paper first.")
+    r = versions.for_row(paper_row, cfg)
+    if r["strategy"] is None or not r["fingerprint"]:
+        raise ValueError(f"{strategy} on {symbol} cannot go live: {r['problem']}. See "
+                         f"`opentradingagents version-diff {strategy} --symbol {symbol}`.")
+    if r["follows"]:
+        # The lock is off: paper runs the files, so the files are what the record is of.
+        versions.save(r["strategy"])
+    return r["strategy"]
+
+
+def _require_inputs(strategy: str, conn: Dict, cfg: Dict, s=None) -> None:
     """A strategy that reads funding or open interest goes live only where its prices have it:
-    the source this venue's candles come from (its pinned ``data:`` wins)."""
+    the source this venue's candles come from (its pinned ``data:`` wins). ``s`` is the version that
+    would trade there."""
     from . import inputs, spec
     from .dashboard import _conn_price_source
-    try:
-        s = spec.get(strategy)
-    except spec.SpecError:
-        return
+    if s is None:
+        try:
+            s = spec.get(strategy)
+        except spec.SpecError:
+            return
     if s.inputs:
         inputs.require(s, s.data or _conn_price_source(conn) or cfg["data"]["source"])
 
@@ -235,7 +280,7 @@ def _news_check(strategy: str) -> Dict:
     return spec.get(strategy).news_check   # one that cannot be read is refused, never waved through
 
 
-def _cannot_trail(strategy: str, venue: str, conn: Dict, cfg: Dict) -> Optional[str]:
+def _cannot_trail(strategy: str, venue: str, conn: Dict, cfg: Dict, s=None) -> Optional[str]:
     """Why this strategy cannot trade on this venue because of its trailing stop, or None.
 
     A trailing stop has to move AT THE VENUE: a stop only the engine knew about would not be
@@ -243,10 +288,11 @@ def _cannot_trail(strategy: str, venue: str, conn: Dict, cfg: Dict) -> Optional[
     venue whose adapter cannot move a stop, rather than run there with a fixed stop and quietly
     behave unlike its backtest and paper track."""
     from . import adapters, exits, spec
-    try:
-        s = spec.get(strategy)
-    except spec.SpecError:
-        return None   # the other doors say what is wrong with the strategy itself
+    if s is None:   # the version that would trade there; the files when none is given
+        try:
+            s = spec.get(strategy)
+        except spec.SpecError:
+            return None   # the other doors say what is wrong with the strategy itself
     if not exits.trailing(exits.effective(s, cfg)):
         return None
     try:
@@ -269,15 +315,16 @@ def stop_live(strategy: str, symbol: str, venue: Optional[str] = None,
     the strategy decides to exit, and the exit can only reach the exchange while the venue
     is still on record. The second is that the user will probably switch it back on."""
     symbol = symbol.upper()
-    items = load()
-    off = [d for d in items if d["strategy"] == strategy and d["symbol"] == symbol
-           and d["mode"] == "live" and d.get("approval") != "off"
-           and (venue is None or d["venue"] == venue)]
-    if not off:
-        raise ValueError(f"{strategy} is not trading real money on {symbol}")
-    for d in off:
-        d["approval"] = "off"
-    _save(items)
+    with versions.edit_lock():
+        items = load()
+        off = [d for d in items if d["strategy"] == strategy and d["symbol"] == symbol
+               and d["mode"] == "live" and d.get("approval") != "off"
+               and (venue is None or d["venue"] == venue)]
+        if not off:
+            raise ValueError(f"{strategy} is not trading real money on {symbol}")
+        for d in off:
+            d["approval"] = "off"
+        _save(items)
     for d in off:
         state.journal("deployment", event_kind="stopped", strategy=strategy, symbol=symbol,
                       venue=d["venue"], account=d.get("account"), **(tags or {}))
@@ -289,13 +336,14 @@ def discard(strategy: str, symbol: Optional[str] = None, tags: Optional[Dict] = 
     discarded, which says something, where a quietly paused one says nothing. A live row with
     a switch-off rule, or switched off by one, is only discarded by the user (``tags``
     with source "dashboard")."""
-    items = load()
-    gone = for_strategy(strategy, symbol)
-    if not gone:
-        raise ValueError(f"{strategy} is not running"
-                         + (f" on {symbol.upper()}" if symbol else ""))
-    _refuse_dropping_a_rule(gone, tags)
-    _save([d for d in items if d not in gone])
+    with versions.edit_lock():
+        items = load()
+        gone = for_strategy(strategy, symbol)
+        if not gone:
+            raise ValueError(f"{strategy} is not running"
+                             + (f" on {symbol.upper()}" if symbol else ""))
+        _refuse_dropping_a_rule(gone, tags)
+        _save([d for d in items if d not in gone])
     state.journal("deployment", event_kind="discarded", strategy=strategy,
                   symbol=symbol.upper() if symbol else None, count=len(gone), **(tags or {}))
     return gone
@@ -363,6 +411,11 @@ def summary() -> List[Dict]:
     return [out[k] for k in sorted(out)]
 
 
+def listed(entries: List[Dict]) -> List[Dict]:
+    """``watched()`` as shown to a person or an agent: without the raw rows the live loop needs."""
+    return [{k: v for k, v in e.items() if k != "rows"} for e in entries]
+
+
 def watched() -> List[Dict]:
     """What the live loop watches, projected from the deployments.
 
@@ -390,6 +443,9 @@ def watched() -> List[Dict]:
             "activated_at": row["paper"]["since"],
             "trade": {"connection": primary.get("connection"), "mode": primary.get("mode", "off")},
             "trades": trades,
+            # The rows themselves, so the live loop evaluates each from its own version
+            # (versions.plan) without reading the file again.
+            "rows": {"paper": row["paper"], "live": row["live"]},
         })
     return out
 
@@ -417,17 +473,18 @@ def remove_from_entry(strategy: str, symbol: str, venue: str,
         if held:
             raise ValueError(f"{venue} still holds a position on {symbol}; close it first "
                              f"(or use the kill switch) before removing the connection")
-        items = load()
-        gone = [d for d in items if d["strategy"] == strategy and d["symbol"] == symbol
-                and d["mode"] == "live" and d["venue"] == venue]
-        if not gone:
-            raise ValueError(f"{strategy} on {symbol} is not set up to trade on {venue}")
-        _refuse_dropping_a_rule(gone, tags)
-        # A request still waiting on this exact connection is cancelled as the connection goes,
-        # so approving it afterwards can never open an orphan position.
-        cancelled = trader.expire_pending_for(strategy, symbol, venue,
-                                              reason="the connection was removed before you answered")
-        _save([d for d in items if d not in gone])
+        with versions.edit_lock():
+            items = load()
+            gone = [d for d in items if d["strategy"] == strategy and d["symbol"] == symbol
+                    and d["mode"] == "live" and d["venue"] == venue]
+            if not gone:
+                raise ValueError(f"{strategy} on {symbol} is not set up to trade on {venue}")
+            _refuse_dropping_a_rule(gone, tags)
+            # A request still waiting on this exact connection is cancelled as the connection goes,
+            # so approving it afterwards can never open an orphan position.
+            cancelled = trader.expire_pending_for(strategy, symbol, venue,
+                                                  reason="the connection was removed before you answered")
+            _save([d for d in items if d not in gone])
     state.journal("deployment", event_kind="removed", strategy=strategy, symbol=symbol,
                   venue=venue, cancelled_approvals=cancelled, **(tags or {}))
     return gone
