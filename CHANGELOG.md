@@ -382,6 +382,10 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   runs free. Results already saved are not changed.
 
 ### Fixed
+- macOS: exchange keys belong to one data folder. The Keychain was asked by connection name alone, so a
+  second dashboard on another `OPENTRADINGAGENTS_HOME` (a preview, a test, a copy) with a connection of
+  the same name was given the keys of the first and could close its positions. The usual folder keeps
+  its keys as they are. If you run on another folder, connect the exchange there once more.
 - Sharing a backtest report no longer crashes. The "Is the edge real?" block of the report was
   built and then not returned, so any run saved with those checks could not be shared.
 - A position whose stop was refused and whose emergency close failed too is no longer lost.
