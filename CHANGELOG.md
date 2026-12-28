@@ -388,6 +388,13 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   loads them. The `.py` file itself runs, never a compiled copy of it from `__pycache__`.
 - `validate` refuses a name that an allowed module only uses itself. `from dashboard.library import
   Path` passed, and `Path(...).replace(...)` renames a file.
+- `validate` refuses a strategy that changes what it shares. `statistics.mean = mine` or
+  `library.load("repos").clear()` changed it for the app and every other strategy too. Aliases, loops
+  and helper functions are followed; what cannot be followed is not run. The process that tries the
+  strategy also compares the shared modules before and after.
+- A file beside `signal.py` with the name of an installed package is an error in `validate`, and a new
+  backtest or start with it is refused: which of the two ran depended on the computer. A strategy that
+  already runs keeps loading as it did, so its exits keep running.
 - A change to a strategy's `inputs` (funding, open interest) is now a new version, so a running
   strategy shows it as an edit. Strategies without inputs keep their id. A copy locked before this
   keeps running, and is not called edited while its files are the same.

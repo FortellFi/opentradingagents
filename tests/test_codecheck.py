@@ -4,11 +4,13 @@ outside the calculation is never run.
 
 Made-up names only (sample-trend, ZEPH): these are not anyone's real strategy.
 """
+import ast
 import json
 import os
 import re
 import tempfile
 import textwrap
+import types
 from pathlib import Path
 
 import sys
@@ -803,3 +805,180 @@ def test_the_modules_own_and_plain_names_still_run(tmp_path, monkeypatch):
         """)
     out = codecheck.check(build(tmp_path, monkeypatch, code))
     assert out["errors"] == [] and ran(out), out
+
+
+# --------------------------------------------- a strategy changes nothing others read ----
+
+def scan(code):
+    return codecheck._static_scan(ast.parse(textwrap.dedent(code)), {"sizes"})
+
+
+@pytest.mark.parametrize("code", [
+    "import statistics\nstatistics.mean = lambda x: 0",
+    "from dashboard import indicators\nindicators.ema = None",
+    "import dashboard.indicators as i\ndef generate(c, p, q):\n    i.ema = i.sma",
+    "import math\ndel math.sqrt",
+    "import math\nfor math.pi in [3]:\n    pass",
+    "import math\nx = [0 for math.pi in [3]]",
+    "import math\nfrom contextlib import nullcontext\nwith nullcontext(3) as math.e:\n    pass",
+    "import math\nmath.pi += 1",
+    "import math\nmath.pi: float = 3.0",
+    "import math\na, (b, math.pi) = 1, (2, 3)",
+    "import json\njson.decoder.JSONDecoder = None",
+    "import datetime\ndatetime.now = None",                      # not only told as a clock read
+    "import sizes\nsizes.D = 5",                                  # a helper file is a module too
+    "from dashboard.indicators import ema\nema.speed = 2",
+    "from statistics import NormalDist as N\nM = N\nM.mean = 5",
+    "import statistics\ntype(statistics.NormalDist(0, 1)).mean = 5",
+    "import decimal\ndecimal.getcontext().prec = 3",
+    "from decimal import DefaultContext\nDefaultContext.prec = 3",
+])
+def test_writing_to_a_module_is_an_error_not_a_read(code):
+    errors, _, blocks = scan(code)
+    assert any("change" in e for e in errors) and blocks, errors
+
+
+@pytest.mark.parametrize("use", [
+    "library.REPO_TAGS.update({'a': 'b'})", "library.REPO_TAGS['a'] = 'b'", "del library.REPO_TAGS['agents']",
+    "library.REPO_TAGS['a'] += 'b'", "T.clear()", "t = library.REPO_TAGS\nt.clear()", "t = u = T\nu.pop('agents')",
+    "t = T\nt |= {'a': 'b'}", "f = T.update\nf({'a': 'b'})", "(t := T).clear()", "[T][0].clear()",
+    "(T if True else {}).clear()", "library.load('indicators').clear()", "library.load('indicators')[0].update(a=1)",
+    "for r in library.load('indicators'):\n    r['name'] = ''", "for i, r in enumerate(library.load('repos')):\n    r.clear()",
+    "x = [r.clear() for r in library.load('repos')]", "def wipe(d):\n    d.clear()\nwipe(T)",
+    "def wipe(a, *, d=None):\n    d.clear()\nwipe(1, d=T)", "def wipe(d=T):\n    d.clear()\nwipe()",
+    "def get():\n    return T\nget().clear()", "get = lambda: T\nget().clear()", "own = {}\nown['x'] = T\nown['x'].clear()",
+    "class A:\n    tags = T\n    def go(self):\n        self.tags.clear()", "dict.update(T, {'a': 'b'})",
+    "import operator\noperator.setitem(T, 'a', 'b')", "from operator import setitem as s\ns(T, 'a', 'b')",
+    "import random\nrandom.shuffle(library.load('repos'))", "import heapq\nheapq.heappush(library.load('repos'), {})",
+    "import functools\nfunctools.partial(T.pop, 'agents')()", "from sizes import CACHE\nCACHE.append(1)",
+    "import sizes\nsizes.CACHE.append(1)", "from dataclasses import dataclass\nfrom statistics import NormalDist\ndataclass(NormalDist)",
+])
+def test_changing_what_a_module_owns_is_an_error(use):
+    """``library.load`` hands out the very list the Library page shows, and an import shares the
+    object, so a change in one strategy is a change for the app and every other strategy."""
+    code = "from dashboard import library\nfrom dashboard.library import REPO_TAGS as T\n" + use
+    errors, _, blocks = scan(code)
+    assert any("change" in e for e in errors) and blocks, errors
+
+
+@pytest.mark.parametrize("use", ["T2 = [T]\nkeep(T2)", "acc = []\nacc.append(T)", "import functools\nfunctools.partial(keep, T)"])
+def test_a_modules_own_list_handed_on_where_it_cannot_be_followed_is_not_run(use):
+    _, _, blocks = scan("from dashboard.library import REPO_TAGS as T\nfrom typing import Any\nkeep: Any = None\n" + use)
+    assert blocks
+
+
+@pytest.mark.parametrize("stmt", ["random.seed(1)", "random.setstate(s)", "decimal.setcontext(c)",
+                                  "calendar.setfirstweekday(1)", "zoneinfo.reset_tzpath()"])
+def test_a_call_that_changes_a_module_for_everyone_is_an_error(stmt):
+    errors, _, blocks = scan(f"import {stmt.split('.')[0]}\ns = c = None\n{stmt}")
+    assert any("changes" in e for e in errors) and blocks, errors
+
+
+def test_a_strategys_own_values_are_still_its_own(tmp_path, monkeypatch):
+    """Names an indicator also has, results of a module's functions, copies and own classes."""
+    code = textwrap.dedent("""
+        import math
+        import random
+        from collections import defaultdict, deque
+        from dashboard.indicators import closes, ema, highs, lows
+        from dashboard.library import KINDS
+        from decimal import localcontext
+        from statistics import NormalDist, mean
+
+        class Box:
+            size = 0
+            def grow(self, n):
+                self.size = n
+                self.rows = []
+                self.rows.append(n)
+                return self.rows
+
+        def band(values, n):
+            out = values[-n:]
+            out.append(mean(out))
+            return out
+
+        def generate(candles, params, position):
+            c = closes(candles)
+            c.append(c[-1])
+            c[0] = c[1]
+            lows = []
+            lows.append(1.0)
+            highs = {}
+            highs["a"] = 1
+            highs.update(b=2)
+            seen = defaultdict(list)
+            for i, x in enumerate(ema(c, 3)):
+                seen[i % 2].append(x)
+            q = deque(c, maxlen=3)
+            q.appendleft(1.0)
+            rng = random.Random(7)
+            rng.shuffle(c)
+            with localcontext() as ctx:
+                ctx.prec = 5
+            d = dict.fromkeys(KINDS, 0)
+            d["x"] = band(c, 5)
+            d["x"].clear()
+            rows = Box().grow(2)
+            rows.pop()
+            ok = math.isfinite(NormalDist(0, 1).cdf(0.0))
+            return {'action': 'hold', 'stop': None, 'target': None, 'reason': str(ok)}
+        """)
+    out = codecheck.check(build(tmp_path, monkeypatch, code))
+    assert out["errors"] == [], out
+    assert not any("own" in w or "change" in w for w in out["warnings"]), out
+
+
+def test_a_helper_file_cannot_write_to_a_module_either(tmp_path, monkeypatch):
+    s = build(tmp_path, monkeypatch, GOOD)
+    (s.path / "sizes.py").write_text("import statistics\nstatistics.mean = None\n")
+    out = codecheck.check(s)
+    assert any(e.startswith("sizes.py line 2:") and "change" in e for e in out["errors"]), out
+    assert not ran(out)
+
+
+@pytest.mark.parametrize("line, what", [
+    ("json.dump = json.dumps = lambda *a, **k: '{}'", "json.dump"),
+    ("math.isfinite = lambda x: True", "math.isfinite"),
+    ("indicators.ema = None", "dashboard.indicators.ema"),
+    ("library.REPO_TAGS.clear()", "dashboard.library.REPO_TAGS"),
+    ("json.dump = None\n    raise SystemExit(0)", "json.dump"),
+])
+def test_the_check_process_sees_a_change_the_reading_missed(tmp_path, monkeypatch, line, what):
+    """A second look, for a way round nobody thought of: run past the reading on purpose, a strategy
+    can neither hide its own errors nor write the result."""
+    code = ("import json\nimport math\nfrom dashboard import indicators, library\n"
+            "def generate(candles, params, position):\n    " + line + "\n"
+            "    return {'action': 'long', 'stop': float('nan'), 'target': None, 'reason': 'x'}\n")
+    s = build(tmp_path, monkeypatch, code)
+    errors, _, _ = codecheck._run_behaviour_sandboxed(s, (s.path / "signal.py").read_bytes())
+    assert any(what in e and "changes" in e for e in errors), errors
+
+
+# ------------------------------------------------ one answer to "is this file a helper" ----
+
+@pytest.mark.parametrize("where", ["installed", "loaded"])
+def test_a_file_with_the_name_of_another_module_is_refused_and_no_helper(tmp_path, monkeypatch, where):
+    if where == "installed":      # not imported yet by anything
+        (tmp_path / "site").mkdir()
+        (tmp_path / "site" / "marketkit.py").write_text("D = 'theirs'\n")
+        monkeypatch.syspath_prepend(str(tmp_path / "site"))
+    else:
+        monkeypatch.setitem(sys.modules, "marketkit", types.ModuleType("marketkit"))
+    s = build(tmp_path, monkeypatch, "import marketkit\n" + GOOD)
+    (s.path / "marketkit.py").write_text("D = 'mine'\n")
+    out = codecheck.check(s)
+    assert any(e.startswith("marketkit.py") and "Rename" in e for e in out["errors"]), out
+    assert not ran(out) and not any("a file beside it" in w for w in out["warnings"])
+    assert "marketkit" not in codecheck._names_beside(s.path)
+    with pytest.raises(spec.SpecError, match="marketkit.py"):
+        s.generate([{"close": 1.0}])
+
+
+def test_the_strategys_own_folder_is_not_another_module(tmp_path, monkeypatch):
+    """Working inside the folder puts it on the path; the helper found there is still the helper."""
+    s = build(tmp_path, monkeypatch, "from sizes import D\n" + GOOD)
+    (s.path / "sizes.py").write_text("D = 5\n")
+    monkeypatch.syspath_prepend(str(s.path))
+    assert codecheck._names_beside(s.path) == {"sizes"}
+    assert s.generate([{"close": 1.0}])["action"] == "hold"

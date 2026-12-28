@@ -761,6 +761,7 @@ def switch(strategy: str, symbol: str, mode: str = "paper", venue: Optional[str]
     s_new = spec.get(strategy)          # the files now; one that cannot be read cannot be switched to
     if not s_new.built:
         raise ValueError(f"{strategy} has no signal.py now, so there is nothing to switch to")
+    spec.refuse_unclear_names(s_new.path, strategy)
     if s_new.is_universe:
         raise ValueError(deployments.universe_refusal(strategy))
     fp_new = fingerprint.of(s_new)

@@ -276,8 +276,10 @@ def generate(candles, params, position):
 - **If an indicator you need is not in `dashboard.indicators`, write it in this file.**
   It is an ordinary Python file; nothing is blocked by a missing helper.
 - **Keep it to one file.** `validate` reads every other `.py` file in the folder with the same rules,
-  but tries only `signal.py`. A file named like a Python module, a package or a compiled file is an
-  error and is never loaded.
+  but tries only `signal.py`. A file named like a Python module or an
+  installed package, a package or a compiled file is an error.
+- **Change nothing you imported.** `statistics.mean = ...` or `.clear()` on a list from the Library
+  changes it for the app and every other strategy, so it is an error. Work on your own copy.
 
 ## 5. Debug it before you report anything
 

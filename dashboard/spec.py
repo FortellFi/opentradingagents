@@ -46,7 +46,7 @@ import threading
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from . import case_against
 from . import exits as exits_mod
@@ -148,7 +148,7 @@ class Strategy:
             raise SpecError(f"{self.name} is an idea with no signal.py yet. "
                             f"Ask Claude to write it: it has {self.path / 'strategy.md'} to work from.")
         if self._generate is None:
-            self._generate = _load_generate(self.path / "signal.py", self.name)
+            self._generate = _load_generate(self.path / "signal.py", self.name, running=bool(self.fingerprint))
         merged = dict(self.params)
         if params:
             merged.update(params)
@@ -165,7 +165,8 @@ class Strategy:
             raise SpecError(f"{self.name} is an idea with no signal.py yet. "
                             f"Ask Claude to write it: it has {self.path / 'strategy.md'} to work from.")
         if self._generate_universe is None:
-            self._generate_universe = _load_generate(self.path / "signal.py", self.name, "generate_universe")
+            self._generate_universe = _load_generate(self.path / "signal.py", self.name, "generate_universe",
+                                                     running=bool(self.fingerprint))
         merged = dict(self.params)
         if params:
             merged.update(params)
@@ -281,6 +282,43 @@ def _taken(name: str) -> bool:
     return not (f and (Path(f).parent / "strategy.md").exists())
 
 
+def _installed(name: str, folder: Path) -> bool:
+    """Whether importing ``name`` could find a module outside ``folder``: an installed package, say."""
+    path = [p for p in sys.path if Path(p or ".").resolve() != folder]
+    found = importlib.machinery.PathFinder.find_spec(name, path)
+    return found is not None and found.loader is not None
+
+
+def helper_names(folder: Path, running: bool = False) -> Tuple[List[str], Dict[str, str]]:
+    """Which files beside signal.py are its helpers, and which are not because another module has the
+    name (``{name: whose it is}``). The one answer for the code check, the loader and a new start.
+
+    ``running``: for a strategy that already runs. An installed package it never met is then left out
+    of the answer, so a package installed later never changes which file its exits run."""
+    folder = Path(folder).resolve()
+    helpers: List[str] = []
+    others: Dict[str, str] = {}
+    for p in sorted(folder.glob("*.py")):
+        if p.name == "signal.py" or not p.is_file():
+            continue
+        if python_has(p.stem):
+            others[p.stem] = "Python or the toolkit"
+        elif _taken(p.stem) or (not running and _installed(p.stem, folder)):
+            others[p.stem] = "an installed package"
+        else:
+            helpers.append(p.stem)
+    return helpers, others
+
+
+def refuse_unclear_names(folder: Path, name: str) -> None:
+    """Raise when a file beside signal.py has the name of an installed module: which of the two runs
+    would depend on the computer. A name Python itself has is always Python's, everywhere."""
+    for stem, whose in helper_names(folder)[1].items():
+        if whose == "an installed package":
+            raise SpecError(f"{name}: {stem}.py has the name of {whose}, so it is not clear which one runs. "
+                            f"Rename the file (and its import in signal.py).")
+
+
 @contextmanager
 def _own_helpers(folder: Path, names: List[str], mine: Dict):
     """While a strategy's code runs, ``import helper`` finds the helper in its OWN folder.
@@ -303,9 +341,13 @@ def _own_helpers(folder: Path, names: List[str], mine: Dict):
             sys.path[:] = path
 
 
-def _load_generate(path: Path, name: str, fn_name: str = "generate") -> Callable:
+def _load_generate(path: Path, name: str, fn_name: str = "generate", running: bool = False) -> Callable:
+    """``running``: the strategy already runs (``versions.py`` loaded it), so it loads as it did when
+    it started. A refusal there would stop the exits of an open position."""
     if not path.exists():
         raise SpecError(f"{name}: missing signal.py")
+    if not running:
+        refuse_unclear_names(Path(path).parent, name)
     # One module name per file: two versions of one strategy (its folder and a locked copy, or
     # two locked copies) are loaded side by side in one process and must never be one module.
     where = hashlib.sha256(str(Path(path).resolve()).encode("utf-8")).hexdigest()[:12]
@@ -314,8 +356,7 @@ def _load_generate(path: Path, name: str, fn_name: str = "generate") -> Callable
     module = importlib.util.module_from_spec(spec)
     assert spec.loader is not None
     folder = Path(path).resolve().parent
-    helpers, mine = [p.stem for p in folder.glob("*.py") if p.name != "signal.py"
-                     and not python_has(p.stem) and not _taken(p.stem)], {}
+    helpers, mine = helper_names(folder, running)[0], {}
     if helpers:
         with _own_helpers(folder, helpers, mine):
             spec.loader.exec_module(module)

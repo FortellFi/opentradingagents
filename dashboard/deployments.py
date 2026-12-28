@@ -125,6 +125,7 @@ def send_to_paper(strategy: str, symbol: str, tags: Optional[Dict] = None) -> Di
         found = next((d for d in items if _same(d, want)), None)
         if found:
             return found
+        spec.refuse_unclear_names(s.path, strategy)
         newsgate.hold(s.news_check, strategy, symbol, "paper")
         try:
             fp = versions.save(s)

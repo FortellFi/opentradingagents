@@ -101,4 +101,5 @@ def test_every_strategy_field_is_part_of_the_id_or_says_why_not():
         tree = ast.parse(textwrap.dedent(inspect.getsource(fn)))
         read = {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)
                 and isinstance(n.value, ast.Name) and n.value.id == "self"} & fields
-        assert read - {"name", "path"} <= set(fingerprint.SETTINGS), fn.__name__
+        # (whether a version is set says who loaded it, not what it does)
+        assert read - {"name", "path", "fingerprint"} <= set(fingerprint.SETTINGS), fn.__name__

@@ -24,18 +24,23 @@ Every message says what, where (the line), why it matters and how to fix it, in 
 """
 import array
 import ast
+import bisect
 import builtins
 import collections
 import copy
+import dataclasses
 import datetime
 import decimal
 import enum
 import fractions
+import functools
+import heapq
 import importlib
 import io
 import itertools
 import json
 import math
+import operator
 import os
 import random
 import re
@@ -47,7 +52,7 @@ import sys
 import tempfile
 import tokenize
 from pathlib import Path
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from . import spec
 
@@ -93,7 +98,12 @@ ALLOWED_TOOLKIT = {"dashboard.indicators", "dashboard.library"}
 PURE_NAMES = {"EllipsisType", "GeneratorType", "MappingProxyType", "NoDefault", "NoneType",
               "NotImplementedType", "Text"}
 #: What an allowed module defines itself and a strategy still has no use for, with why.
-REACHING_NAMES = {("dashboard.library", "image_path"): "downloads a picture and writes it to disk"}
+_FOR_ALL = "changes the module for the app and every other strategy"
+REACHING_NAMES = {("dashboard.library", "image_path"): "downloads a picture and writes it to disk",
+                  ("random", "seed"): _FOR_ALL + " (random.Random(7) is one of your own)",
+                  ("random", "setstate"): _FOR_ALL, ("calendar", "setfirstweekday"): _FOR_ALL,
+                  ("decimal", "setcontext"): _FOR_ALL + " (use decimal.localcontext())",
+                  ("zoneinfo", "reset_tzpath"): _FOR_ALL}
 
 #: Module roots that reach outside the calculation, with why in plain words.
 DANGEROUS_MODULES = {
@@ -168,6 +178,21 @@ CLOCK_ATTRS = {"now", "utcnow", "today"}
 #: Methods that change a list/dict/set in place -- a way module-level state leaks between calls.
 MUTATORS = {"append", "extend", "insert", "update", "add", "pop", "clear", "setdefault",
             "popitem", "remove", "discard", "sort", "reverse", "__setitem__"}
+#: The same for the data a module owns: every method that changes a container in place.
+CHANGING = MUTATORS | {"appendleft", "extendleft", "popleft", "rotate", "move_to_end", "subtract",
+                       "difference_update", "intersection_update", "symmetric_difference_update"}
+#: Functions of allowed modules that change what they are given.
+CHANGES_ITS_ARGUMENT = [
+    random.shuffle, bisect.insort_left, bisect.insort_right, dataclasses.dataclass, functools.total_ordering,
+    operator.setitem, operator.delitem,
+    *(getattr(heapq, n) for n in dir(heapq) if n.startswith("heap") and callable(getattr(heapq, n))),
+    *(getattr(operator, n) for n in dir(operator) if n.startswith("i") and hasattr(operator, f"__{n}__")
+      and n not in ("index", "inv", "invert"))]
+#: Builtins that only read what they are given, and those that also hand its items on.
+READS = {"len", "sum", "any", "all", "str", "repr", "bool", "float", "int", "round", "abs", "hash", "id",
+         "isinstance", "print", "range", "type"}
+HANDS_ON = {"iter", "next", "reversed", "enumerate", "zip", "list", "sorted", "tuple", "min", "max", "set",
+            "frozenset", "dict"}
 
 
 def _fmt(line: Optional[int], text: str, where: str = "signal.py") -> str:
@@ -252,7 +277,7 @@ def _read(path: Path) -> Tuple[bytes, str, Optional[ast.AST], Optional[str]]:
 
 
 def _names_beside(folder: Path) -> Set[str]:
-    return {p.stem for p in folder.glob("*.py") if p.name != "signal.py" and not spec.python_has(p.stem)}
+    return set(spec.helper_names(folder)[0])
 
 
 def _files_beside(folder: Path) -> Tuple[List[str], List[str], List[str]]:
@@ -263,6 +288,7 @@ def _files_beside(folder: Path) -> Tuple[List[str], List[str], List[str]]:
     errors: List[str] = []
     warnings: List[str] = []
     blocks: List[str] = []
+    helpers, others = spec.helper_names(folder)
 
     def refuse(p: Path, text: str) -> None:
         errors.append(_fmt(1, text, p.name))
@@ -277,8 +303,8 @@ def _files_beside(folder: Path) -> Tuple[List[str], List[str], List[str]]:
                           "version. Put the code in one .py file beside signal.py.")
         elif p.suffix in (".so", ".pyd", ".pyc", ".pyo"):
             refuse(p, "is compiled code, which cannot be read. Remove it; use the .py file it came from.")
-        elif p.suffix == ".py" and spec.python_has(p.stem):
-            refuse(p, f"has the name of the module {p.stem!r} that Python or the toolkit already has, so "
+        elif p.suffix == ".py" and p.stem in others:
+            refuse(p, f"has the name of the module {p.stem!r} that {others[p.stem]} already has, so "
                       f"it is not clear which one runs. Rename it.")
         elif p.suffix == ".py":
             _, _, tree, problem = _read(p)
@@ -286,7 +312,7 @@ def _files_beside(folder: Path) -> Tuple[List[str], List[str], List[str]]:
                 errors.append(problem)
                 blocks.append(f"{p.name} could not be read")
                 continue
-            e, w, b = _static_scan(tree, _names_beside(folder))
+            e, w, b = _static_scan(tree, set(helpers))
             errors += [p.name + m[len("signal.py"):] for m in e]
             warnings += [p.name + m[len("signal.py"):] for m in w]
             blocks += [f"{p.name}: {x}" for x in b]
@@ -452,6 +478,234 @@ def _ismodule(obj) -> bool:
     return isinstance(obj, _types.ModuleType)
 
 
+class _Shared:
+    """Finds where a strategy changes something it shares: a module, or a list, dict or object that a
+    module owns. One import is the same object for the app and every strategy, so ``statistics.mean =
+    mine`` or ``library.load("repos").clear()`` changes it for all of them.
+
+    Names are followed through the file: another name for it, a loop over it, a function it is given to
+    or that returns it. What cannot be followed is not run. ``data``: names (and attributes) that may
+    hold a module's own data. ``code``: those that hold its functions and classes, whose attributes are
+    shared, but which a local list of the same name (``highs = []``) has nothing to do with."""
+
+    _PLAIN = (bool, int, float, complex, str, bytes, type(None), type(Ellipsis), range, slice, enum.Enum,
+              decimal.Decimal, fractions.Fraction, datetime.date, datetime.time, datetime.timedelta,
+              datetime.tzinfo, re.Pattern, property)
+
+    def __init__(self, tree: ast.AST, bindings: Dict[str, str]):
+        self.tree, self.bindings = tree, bindings
+        self.taken: Dict[str, Any] = {}      # local name -> the real object it was imported as
+        self.unread: Set[str] = set()        # modules this check cannot look into: a file beside it, say
+        self.data: Set[str] = set()
+        self.code: Set[str] = set()
+        self.returns: Set[str] = set()       # functions that hand a module's own data back
+        self.defs: Dict[str, List[Any]] = {}
+        for n in ast.walk(tree):
+            if isinstance(n, ast.Import):
+                self.unread |= {a.asname or _module_root(a.name) for a in n.names} - set(bindings)
+            elif isinstance(n, ast.ImportFrom) and not n.level and _module_is_safe(n.module or ""):
+                mod = _resolve_module(n.module or "")
+                self.taken.update({a.asname or a.name: getattr(mod, a.name) for a in n.names
+                                   if mod is not None and hasattr(mod, a.name)})
+            elif isinstance(n, ast.ImportFrom):
+                self.data |= {a.asname or a.name for a in n.names} - set(bindings)
+            elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                self.defs.setdefault(n.name, []).append(n)
+            elif isinstance(n, ast.ClassDef):
+                self.defs.setdefault(n.name, []).extend(
+                    f for f in n.body if isinstance(f, ast.FunctionDef) and f.name == "__init__")
+            elif isinstance(n, ast.Assign) and isinstance(n.value, ast.Lambda):
+                for t in n.targets:
+                    if isinstance(t, ast.Name):
+                        self.defs.setdefault(t.id, []).append(n.value)
+        self.data |= self.unread
+        size = -1
+        while size != (size := len(self.data) + len(self.code) + len(self.returns) + len(self.taken)):
+            for n in ast.walk(tree):
+                self._follow(n)
+
+    # -- what an expression stands for
+    def real(self, e) -> Any:
+        """The object itself, for a name taken from an allowed module (``math.pi``, ``timezone.utc``)."""
+        if isinstance(e, ast.Name):
+            return _resolve_module(self.bindings[e.id]) if e.id in self.bindings else self.taken.get(e.id, _MISSING)
+        if isinstance(e, ast.Attribute) and not e.attr.startswith("_"):
+            base = self.real(e.value)
+            if isinstance(base, type) or (_ismodule(base) and _module_is_safe(base.__name__)):
+                return getattr(base, e.attr, _MISSING)
+        return _MISSING
+
+    def _kind(self, obj) -> Optional[str]:
+        if obj is _MISSING or _ismodule(obj) or isinstance(obj, self._PLAIN):
+            return None
+        if isinstance(obj, (tuple, frozenset)):
+            return "data" if any(self._kind(x) == "data" for x in obj) else None
+        home = getattr(type(obj), "__module__", "")
+        return "code" if callable(obj) or home == "typing" else "data"
+
+    def owned(self, e) -> Optional[str]:
+        """"data" or "code" when ``e`` may be something a module owns, else None."""
+        k = self._kind(self.real(e))
+        if k == "data" or isinstance(e, (ast.Constant, ast.JoinedStr, ast.Compare, ast.Lambda)):
+            return k
+        parts: List[Any] = []
+        if isinstance(e, ast.Name):
+            return "data" if e.id in self.data else "code" if e.id in self.code else k
+        if isinstance(e, ast.Attribute):
+            return "data" if e.attr in self.data else self.owned(e.value) or k
+        if isinstance(e, ast.Call):
+            return self._result(e)
+        if isinstance(e, (ast.Subscript, ast.Starred, ast.NamedExpr, ast.Await, ast.DictComp)):
+            parts = [e.value]
+        elif isinstance(e, ast.IfExp):
+            parts = [e.body, e.orelse]
+        elif isinstance(e, (ast.BoolOp, ast.Dict)):
+            parts = [v for v in e.values if v is not None]
+        elif isinstance(e, (ast.List, ast.Tuple, ast.Set)):
+            parts = e.elts
+        elif isinstance(e, ast.BinOp):
+            parts = [e.left, e.right]
+        elif isinstance(e, (ast.ListComp, ast.SetComp, ast.GeneratorExp)):
+            parts = [e.elt]
+        kinds = {self.owned(p) for p in parts}
+        return "data" if "data" in kinds else "code" if "code" in kinds else None
+
+    @staticmethod
+    def _given(call: ast.Call) -> List[Any]:
+        return [a.value if isinstance(a, ast.Starred) else a for a in call.args] + [k.value for k in call.keywords]
+
+    def _gives_data(self, call: ast.Call) -> bool:
+        return any(self.owned(a) == "data" for a in self._given(call))
+
+    def _result(self, call: ast.Call) -> Optional[str]:
+        f, obj = call.func, self.real(call.func)
+        name = f.id if isinstance(f, ast.Name) else f.attr if isinstance(f, ast.Attribute) else ""
+        if name in self.returns or obj is decimal.getcontext or (
+                callable(obj) and getattr(obj, "__module__", "") == "dashboard.library"):
+            return "data"
+        if isinstance(f, ast.Lambda):
+            return self.owned(f.body)
+        if isinstance(f, ast.Attribute) and self.owned(f.value) == "data" and not self._is_unread(f.value):
+            return "data" if f.attr in ("get", "values", "items", "setdefault", "pop", "popitem", "copy") else None
+        if obj is copy.deepcopy:
+            return None
+        holds = (isinstance(f, ast.Name) and name in HANDS_ON) or isinstance(obj, type) \
+            or getattr(obj, "__module__", "") in ("copy", "itertools")
+        return "data" if holds and self._gives_data(call) else None
+
+    def _is_unread(self, e) -> bool:
+        return isinstance(e, ast.Name) and e.id in self.unread
+
+    # -- where it goes
+    def _bind(self, target, kind: Optional[str]) -> None:
+        if not kind:
+            return
+        if isinstance(target, (ast.Tuple, ast.List)):
+            for t in target.elts:
+                self._bind(t, kind)
+        elif isinstance(target, (ast.Starred, ast.Subscript)):
+            self._bind(target.value, kind)
+        else:
+            name = {ast.Name: "id", ast.Attribute: "attr", ast.arg: "arg"}.get(type(target))
+            if name:
+                getattr(self, kind).add(getattr(target, name))
+
+    def _follow(self, n) -> None:
+        if isinstance(n, ast.Assign):
+            obj = self.real(n.value)
+            for t in n.targets:
+                if isinstance(t, ast.Name) and self._kind(obj) and t.id not in self.taken:
+                    self.taken[t.id] = obj
+                self._bind(t, self.owned(n.value))
+        elif isinstance(n, (ast.AnnAssign, ast.NamedExpr)) and n.value is not None:
+            self._bind(n.target, self.owned(n.value))
+        elif isinstance(n, (ast.For, ast.AsyncFor, ast.comprehension)):
+            self._bind(n.target, self.owned(n.iter))
+        elif isinstance(n, ast.withitem) and n.optional_vars is not None:
+            self._bind(n.optional_vars, self.owned(n.context_expr))
+        elif isinstance(n, ast.Call):
+            name = n.func.id if isinstance(n.func, ast.Name) else getattr(n.func, "attr", None)
+            for fn in self.defs.get(name, ()):
+                params = [*getattr(fn.args, "posonlyargs", []), *fn.args.args]
+                if params and params[0].arg in ("self", "cls"):
+                    params = params[1:]
+                every = [*params, *fn.args.kwonlyargs, *(a for a in (fn.args.vararg, fn.args.kwarg) if a)]
+                for i, a in enumerate(n.args):
+                    known = i < len(params) and not any(isinstance(x, ast.Starred) for x in n.args[:i + 1])
+                    for p in [params[i]] if known else every:
+                        self._bind(p, self.owned(a))
+                for k in n.keywords:
+                    for p in [p for p in every if p.arg == k.arg] or every:
+                        self._bind(p, self.owned(k.value))
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            plain = [*getattr(n.args, "posonlyargs", []), *n.args.args]
+            for p, d in [*zip(plain[len(plain) - len(n.args.defaults):], n.args.defaults),
+                         *zip(n.args.kwonlyargs, n.args.kw_defaults)]:
+                self._bind(p, self.owned(d) if d is not None else None)
+        for name, fns in (self.defs.items() if isinstance(n, ast.Module) else ()):
+            for fn in fns:
+                out = [fn.body] if isinstance(fn, ast.Lambda) else [
+                    r.value for r in ast.walk(fn) if isinstance(r, (ast.Return, ast.Yield, ast.YieldFrom)) and r.value]
+                if any(self.owned(v) == "data" for v in out):
+                    self.returns.add(name)
+
+    # -- what is done with it
+    def report(self, add) -> None:
+        def changes(node, what) -> None:
+            text = ast.unparse(what)[:60]
+            add("error", _fmt(node.lineno, f"changes {text}, which a module owns, so the app and every other "
+                                           f"strategy would get the change too. Keep it in a list, dict or name "
+                                           f"of your own."), block=f"changes {text}")
+
+        for n in ast.walk(self.tree):
+            if isinstance(n, ast.Attribute) and not isinstance(n.ctx, ast.Load):
+                kind_of = isinstance(n.value, ast.Call) and isinstance(n.value.func, ast.Name) \
+                    and n.value.func.id == "type"
+                if _ismodule(self.real(n.value)) or self.owned(n.value) or kind_of:
+                    changes(n, n)
+            elif isinstance(n, ast.Subscript) and not isinstance(n.ctx, ast.Load):
+                if self.owned(n.value) == "data":
+                    changes(n, n)
+            elif isinstance(n, ast.AugAssign):
+                if isinstance(n.target, ast.Name) and self.owned(n.target) == "data":
+                    changes(n, n.target)
+                elif self.owned(n.value) == "data":
+                    self._lost(n, n.value, add)
+            elif isinstance(n, ast.Attribute) and n.attr in CHANGING:
+                if self.owned(n.value) == "data" and not self._is_unread(n.value):
+                    changes(n, n)
+            elif isinstance(n, ast.Call):
+                self._called(n, changes, add)
+
+    def _called(self, n: ast.Call, changes, add) -> None:
+        f, obj, given = n.func, self.real(n.func), self._given(n)
+        mine = next((a for a in given if self.owned(a) == "data"), None)
+        if any(obj is c for c in CHANGES_ITS_ARGUMENT):
+            hit = next((a for a in given if self.owned(a)), None)
+            if hit is not None:
+                changes(n, hit)
+            return
+        if mine is None:
+            return
+        name = f.id if isinstance(f, ast.Name) else f.attr if isinstance(f, ast.Attribute) else ""
+        if isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) and f.attr in CHANGING \
+                and isinstance(getattr(builtins, f.value.id, None), type):
+            changes(n, mine)   # dict.update(theirs, ...)
+            return
+        calls_back = any(k.arg == "key" for k in n.keywords)
+        reads = (isinstance(f, ast.Name) and name in READS | HANDS_ON and not calls_back) \
+            or isinstance(f, ast.Lambda) or name in self.defs and self.defs[name] or name in ("join", "format") \
+            or (callable(obj) and getattr(obj, "__module__", "") not in ("functools", "itertools"))
+        if not reads:
+            self._lost(n, mine, add)
+
+    @staticmethod
+    def _lost(node, what, add) -> None:
+        text = ast.unparse(what)[:60]
+        add("warn", _fmt(node.lineno, f"hands on {text}, which a module owns, to where this check cannot follow "
+                                      f"it. Hand on a copy.deepcopy of it."), block=f"hands on {text}")
+
+
 def _static_scan(tree: ast.AST, beside=frozenset()) -> Tuple[List[str], List[str], List[str]]:
     """Return (errors, warnings, run_blocks). ``run_blocks`` are short reasons the behaviour
     checks must not run. Every error also blocks; some warnings block too (fail closed)."""
@@ -529,9 +783,12 @@ def _static_scan(tree: ast.AST, beside=frozenset()) -> Tuple[List[str], List[str
                 elif isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name):
                     own_attrs.add(n.target.id)
     own_attrs -= BUILTIN_ATTRS   # declaring a field ``obj`` does not make an error's ``.obj`` plain data
+    _Shared(tree, bindings).report(add)
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute):
-            if node.attr in CLOCK_ATTRS:
+            if not isinstance(node.ctx, ast.Load) and _chain_module(node.value, bindings) is not None:
+                pass   # a write, reported by _Shared: not to be judged as a read of that name
+            elif node.attr in CLOCK_ATTRS:
                 add("error", _fmt(node.lineno, f"reads the wall clock with .{node.attr}(), so the decision "
                                                f"depends on when it runs, not on the candles. Use the "
                                                f"candle timestamps (candles[-1]['ts']) instead."),
@@ -1005,30 +1262,42 @@ def _fn_line(strategy) -> int:
 # ---------------------------------------------------------------- behavioural checks --------
 
 #: Driver run in the child process. It puts the toolkit on the path, loads the strategy from its
-#: folder and runs the behaviour checks, writing the result as JSON to the file it is given. It
-#: never reads the real home folder (OPENTRADINGAGENTS_HOME is a throwaway) and never imports
+#: folder and runs the behaviour checks, writing the result as text to the file it is given. What
+#: writes the result, and what looks for a changed module, is taken hold of before the strategy loads
+#: and kept in local names, so nothing the strategy replaces can change what is reported. It never reads the real home folder (OPENTRADINGAGENTS_HOME is a throwaway) and never imports
 #: anything from the current directory (started with -I).
 _CHILD_DRIVER = r"""
-import sys, json
-parent, folder, outpath = sys.argv[1], sys.argv[2], sys.argv[3]
-sys.path.insert(0, parent)
-result = {"errors": [], "warnings": []}
-try:
-    from pathlib import Path
-    from dashboard import spec, codecheck
-    s = spec.load_strategy(Path(folder))
-    result["errors"], result["warnings"] = codecheck._behavioural(s)
-except BaseException as exc:  # noqa: BLE001 - reported back to the parent, never swallowed
-    result["fatal"] = "%s: %s" % (type(exc).__name__, exc)
-with open(outpath, "w") as _f:
-    json.dump(result, _f)
+def main():
+    import os, sys
+    parent, folder, outpath = sys.argv[1], sys.argv[2], sys.argv[3]
+    sys.path.insert(0, parent)
+    write, text, kind = os.write, repr, type
+    out = os.open(outpath, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    errors, warnings, fatal, changed = [], [], None, None
+    try:
+        from pathlib import Path
+        from dashboard import spec, codecheck
+        s, run, changed = spec.load_strategy(Path(folder)), codecheck._behavioural, codecheck._watch()
+        errors, warnings = run(s)
+    except BaseException as exc:  # noqa: BLE001 - reported back to the parent, never swallowed
+        fatal = kind(exc).__name__
+        try:
+            fatal += ": %s" % exc
+        except BaseException:  # noqa: BLE001 - an error of the strategy's own that cannot be shown
+            pass
+    if changed is not None:
+        errors = changed() + errors
+    left = text({"errors": errors, "warnings": warnings, "fatal": fatal}).encode("utf-8")
+    while left:
+        left = left[write(out, left):]
+main()
 """
 
 
 def _run_behaviour_sandboxed(strategy, raw: bytes) -> Tuple[List[str], List[str], Optional[str]]:
     """Run the behaviour checks in a separate, isolated Python process: a cleared environment, a
     throwaway folder as home and working directory, and a time limit so a strategy that loops for
-    ever fails with a plain message instead of hanging validate. The result comes back as JSON.
+    ever fails with a plain message instead of hanging validate. The result comes back as text.
     What runs is ``raw``, the very bytes that were scanned, written to a fresh folder: not the
     file again (it may have changed) and never a cached ``.pyc`` beside it. The third value says
     why nothing was checked, when nothing was.
@@ -1076,15 +1345,15 @@ def _run_behaviour_sandboxed(strategy, raw: bytes) -> Tuple[List[str], List[str]
                                 f"was stopped. generate must return quickly; look for an unbounded loop "
                                 f"or something it waits on.")], [], None)
         try:
-            with open(outpath) as f:
-                data = json.load(f)
-        except (OSError, ValueError):
+            data = ast.literal_eval(Path(outpath).read_text(encoding="utf-8"))
+        except (OSError, ValueError, SyntaxError):
             return ([], [_fmt(line, "the behaviour checks were skipped: the check process returned no "
                                     "result. The static checks still ran.")],
                     "the check process returned no result")
         if data.get("fatal"):
-            return ([], [_fmt(line, f"the behaviour checks were skipped: {data['fatal']}. The static "
-                                    f"checks still ran.")], "the check process stopped early")
+            return (list(data["errors"]),
+                    [_fmt(line, f"the behaviour checks were skipped: {data['fatal']}. The static "
+                                f"checks still ran.")], "the check process stopped early")
         return list(data.get("errors") or []), list(data.get("warnings") or []), None
     finally:
         shutil.rmtree(home, ignore_errors=True)
@@ -1102,6 +1371,26 @@ def _kill_process_group(proc) -> None:
             proc.kill()
         except OSError:
             pass
+
+
+def _watch():
+    """Remember every public name of the modules a strategy shares with the app, and return a function
+    that says which ones changed since. A second look behind ``_Shared``, for a way round it: it runs in
+    the check process, holds what it compares with, and calls nothing by a name that could be replaced."""
+    for name in ALLOWED_STDLIB | ALLOWED_TOOLKIT:
+        _resolve_module(name)   # now, not when the strategy first imports it
+    gone, boxes = object(), (dict, list, set)
+    held = [(f"{name}.{k}", vars(m), k, v, type(v)(v) if type(v) in boxes else None)
+            for name, m in list(sys.modules.items())
+            if _ismodule(m) and (_module_root(name) in ALLOWED_STDLIB or _module_root(name) in ("builtins", "dashboard"))
+            for k, v in list(vars(m).items()) if not k.startswith("_")]
+
+    def changed() -> List[str]:
+        return [f"signal.py line 1: changes {what} while it runs, which the app and every other strategy share. "
+                f"Keep it in a name of your own."
+                for what, names, k, v, was in held
+                if names.get(k, gone) is not v or (was is not None and v != was)]
+    return changed
 
 
 def _behavioural(strategy) -> Tuple[List[str], List[str]]:

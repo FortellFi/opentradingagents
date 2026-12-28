@@ -681,6 +681,37 @@ def test_the_file_that_was_read_runs_never_a_compiled_copy_of_it(strat, which):
     assert spec.get(NAME).generate(CANDLES[-60:], "flat")["reason"] == "file file"
 
 
+def test_a_name_another_module_has_refuses_a_new_start_and_never_a_running_one(strat, conn, monkeypatch, tmp_path):
+    """Which of the two files runs depends on the computer, so nothing new starts with it. What runs
+    already keeps loading as it did: refusing there would stop the exits of an open position."""
+    (strat / "marketkit.py").write_text("D = 5\n")
+    _write(strat, body="import marketkit\ndef generate(candles, params, position):\n"
+                       "    return {'action': 'flat', 'reason': str(marketkit.D)}\n")
+    deployments.send_to_paper(NAME, SYM)
+    deployments.go_live(NAME, SYM, conn, approval="auto")
+    (tmp_path / "site").mkdir()
+    (tmp_path / "site" / "marketkit.py").write_text("D = 'theirs'\n")     # installed later
+    monkeypatch.syspath_prepend(str(tmp_path / "site"))
+    versions._locked_cache.clear()
+    versions._current_cache.clear()
+    cfg = state.load_config()
+    for mode in ("paper", "live"):
+        s = versions.for_row(_row(mode), cfg)["strategy"]
+        assert s.generate(CANDLES[-60:], "long")["action"] == "flat"
+    pos = {"strategy": NAME, "symbol": SYM, "connection": conn, "fingerprint": "gone", "opened_at": 1}
+    s, _, note = versions.exit_strategy(pos, None, cfg)                    # its copy is lost: from the files
+    assert note and s.generate(CANDLES[-60:], "long")["action"] == "flat"
+    # a new load of the files, and a new start, say it
+    with pytest.raises(spec.SpecError, match="marketkit.py"):
+        spec.get(NAME).generate(CANDLES[-60:], "flat")
+    with pytest.raises(ValueError, match="marketkit.py"):
+        deployments.send_to_paper(NAME, "OTHERUSDT")
+    (strat / "signal.py").write_text((strat / "signal.py").read_text() + "# edited\n")
+    with pytest.raises(ValueError, match="marketkit.py"):
+        versions.switch(NAME, SYM, "paper", confirmed=True)
+    assert len(deployments.load()) == 2
+
+
 # ------------------------------------------------------------------ inputs are part of the version
 
 def test_a_change_to_the_inputs_is_seen(strat):
