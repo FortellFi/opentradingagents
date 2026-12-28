@@ -16,7 +16,8 @@ what an article says, only where it says it was):
   them is enough on its own.
 * **Not counted at all:** a link shortener, a repost (a social post, a news reader, an archive or
   cached copy), an address by number, and an address that only looks like an official one
-  (``sec.gov.example.com``, ``sec-gov.net``, letters from another alphabet).
+  (``sec.gov.example.com``, ``sec-gov.net``, letters from another alphabet). The list of such places can
+  never be complete, so this rule is a help, not proof of two independent sources.
 
 The setting (``news_sources.json``): ``min_sources`` is 1 (the default: one source is enough, nothing
 is counted and nothing refused) or 2, and the ``official`` list. Your agent may make it stricter (2, or
@@ -47,17 +48,31 @@ UNCONFIRMED_WAIT_HOURS = 24
 CANNOT_JUDGE = ("The app checks only where each source is, never what it says: it makes no network call "
                 "and cannot tell a true story from a made-up one.")
 
-SHORTENERS = frozenset({
-    "bit.ly", "t.co", "tinyurl.com", "goo.gl", "ow.ly", "buff.ly", "is.gd", "lnkd.in", "dlvr.it",
-    "trib.al", "rebrand.ly", "cutt.ly", "shorturl.at", "rb.gy", "t.ly", "tiny.cc", "bl.ink", "s.id",
-})
-#: Places that carry or copy other people's stories: one of them is not a source of its own.
-REPOSTS = frozenset({
-    "x.com", "twitter.com", "t.me", "telegram.me", "reddit.com", "facebook.com", "linkedin.com",
-    "threads.net", "bsky.app", "youtube.com", "tiktok.com", "instagram.com", "discord.com", "discord.gg",
-    "news.google.com", "flipboard.com", "feedly.com", "archive.org", "web.archive.org", "archive.ph",
-    "archive.today", "archive.is", "ampproject.org", "googleusercontent.com", "medium.com", "substack.com",
-})
+#: Places that hide, carry or copy other people's stories, each with every address it is known to go by. One
+#: of them is never a source of its own, on any subdomain. Such a list can never be complete.
+SHORTENER = "link shorteners"
+NOT_A_SOURCE: Dict[str, Tuple[str, ...]] = {
+    SHORTENER: ("bit.ly", "t.co", "tinyurl.com", "goo.gl", "ow.ly", "buff.ly", "is.gd", "lnkd.in", "dlvr.it",
+                "trib.al", "rebrand.ly", "cutt.ly", "shorturl.at", "rb.gy", "t.ly", "tiny.cc", "bl.ink", "s.id",
+                "g.co", "v.gd", "flip.it"),
+    "X": ("x.com", "twitter.com"),
+    "Telegram": ("t.me", "telegram.me", "telegram.dog"),
+    "Reddit": ("reddit.com", "redd.it", "redditmedia.com"),
+    "Facebook": ("facebook.com", "fb.com", "fb.me", "fb.watch"),
+    "Instagram": ("instagram.com", "instagr.am", "ig.me"),
+    "Threads": ("threads.net", "threads.com"),
+    "LinkedIn": ("linkedin.com",),
+    "Bluesky": ("bsky.app", "bsky.social"),
+    "YouTube": ("youtube.com", "youtu.be", "youtube-nocookie.com"),
+    "TikTok": ("tiktok.com",),
+    "Discord": ("discord.com", "discord.gg", "discordapp.com"),
+    "Google": ("google.com", "translate.goog", "googleusercontent.com", "ampproject.org"),
+    "news readers": ("flipboard.com", "feedly.com"),
+    "the Internet Archive": ("archive.org",),
+    "archive.today": ("archive.today", "archive.ph", "archive.is", "archive.li", "archive.md", "archive.vn",
+                      "archive.fo"),
+    "blog hosts": ("medium.com", "substack.com"),
+}
 TWO_PART = frozenset({
     "co.uk", "org.uk", "ac.uk", "gov.uk", "com.au", "net.au", "org.au", "gov.au", "co.jp", "or.jp",
     "co.nz", "com.br", "com.cn", "com.hk", "com.sg", "co.in", "co.kr", "com.mx", "co.za", "com.tr",
@@ -80,6 +95,11 @@ def site_of(host: str) -> str:
 
 def _under(host: str, domain: str) -> bool:
     return host == domain or host.endswith("." + domain)
+
+
+def not_a_source(host: str) -> Optional[str]:
+    """The group in ``NOT_A_SOURCE`` this host belongs to, on any of its subdomains, or None."""
+    return next((g for g, domains in NOT_A_SOURCE.items() if any(_under(host, d) for d in domains)), None)
 
 
 def looks_official(host: str, official: List[str]) -> Optional[str]:
@@ -141,9 +161,10 @@ def judge(src: Dict, official: List[str], guard: Optional[List[str]] = None) -> 
     if fake:
         return {**out, "why": f"it only looks like {fake}; it is on {site_of(host)}"}
     site = site_of(host)
-    if site in SHORTENERS or host in SHORTENERS:
+    group = not_a_source(host)
+    if group == SHORTENER:
         return {**out, "site": site, "why": "a link shortener hides where the story is; give the address it leads to"}
-    if site in REPOSTS or host in REPOSTS:
+    if group:
         return {**out, "site": site, "why": "a repost or a copy; give the original it carries"}
     off = next((d for d in official if _under(host, d)), None)
     return {**out, "counted": True, "site": site, "official": bool(off), "official_domain": off}
@@ -231,7 +252,7 @@ def validate(rule: Any) -> Dict:
     clean = []
     for d in off:
         d = clean_site(d)
-        if site_of(d) in SHORTENERS | REPOSTS:
+        if not_a_source(d):
             raise ValueError(f"{d} is a shortener or a repost site, never an official source")
         if d not in clean:
             clean.append(d)
@@ -278,7 +299,7 @@ def status(loaded: Optional[Dict] = None) -> Dict:
     return {**{k: v for k, v in rule.items() if k != "ever_listed"}, "guarded": guarded(rule),
             "is_default": ld["is_default"], "set_by": ld.get("set_by"), "set_at": ld.get("set_at"),
             "problem": ld.get("problem"), "says": describe(rule), "cannot_judge": CANNOT_JUDGE,
-            "not_counted": {"shorteners": sorted(SHORTENERS), "reposts": sorted(REPOSTS)},
+            "not_counted": {g: list(domains) for g, domains in NOT_A_SOURCE.items()},
             "unconfirmed_wait_hours": UNCONFIRMED_WAIT_HOURS, "default": DEFAULT}
 
 

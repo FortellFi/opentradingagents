@@ -426,7 +426,8 @@ Before paper you may then `go`, or `wait` (at most 24 hours, then look again), b
 before live it waits for the user as always, marked not confirmed. Add `| by <publisher>` to a source
 when a site carries another's story. A link shortener, a repost, an archive copy, or an address that
 only looks official (`sec.gov.example.com`) does not count. The app checks only where a source is,
-never what it says, and a tag such as BREAKING proves nothing.
+never what it says, and a tag such as BREAKING proves nothing. The list of copies and shorteners can never be
+complete: judge for yourself whether two sources are really independent.
 
 ```
 $CLI news-sources --two                               # switch it on, when the user asks for it

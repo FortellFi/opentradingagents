@@ -95,6 +95,25 @@ def test_shorteners_reposts_and_numbers_do_not_count(url):
     assert not ns.confirm([{"url": url}, src(A)])["confirmed"]
 
 
+@pytest.mark.parametrize("domain", [d for domains in ns.NOT_A_SOURCE.values() for d in domains])
+def test_every_address_of_a_platform_is_no_source(domain):
+    for host in (domain, f"m.{domain}", f"a.b.{domain}", domain.upper(), f"{domain}."):
+        j = ns.judge({"url": f"https://{host}/story"}, ns.DEFAULT["official"])
+        assert not j["counted"] and j["why"], host
+    assert not ns.confirm([{"url": f"https://{domain}/a"}, src(A)])["confirmed"]
+    with pytest.raises(ValueError, match="never an official source"):
+        ns.validate({"official": [domain]})
+    assert ns.judge({"url": f"https://not{domain}/x"}, [])["counted"]          # another site that only ends alike
+
+
+@pytest.mark.parametrize("url", ["https://youtu.be/abc", "https://redd.it/abc", "https://fb.me/abc", "https://fb.watch/abc",
+                                 "https://archive.li/abc", "https://archive.md/abc", "https://archive.vn/abc",
+                                 "https://archive.fo/abc", "https://x-com.translate.goog/a/status/1?_x_tr_sl=en",
+                                 "https://www-reddit-com.translate.goog/r/x", "https://news-example-com.translate.goog/a"])
+def test_other_addresses_of_the_same_platforms(url):
+    assert not ns.confirm([{"url": url}, src(A)])["confirmed"]
+
+
 def test_parse_source_takes_a_publisher_and_keeps_the_old_forms():
     assert src("https://e.com/a | Title | 2026-12-20 | by Wire Co") == {
         "url": "https://e.com/a", "title": "Title", "published": "2026-12-20", "publisher": "Wire Co"}
