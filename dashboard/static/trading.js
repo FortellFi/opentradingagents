@@ -1335,11 +1335,11 @@ export function connectionsHTML(cs, tr){
 }
 /* The user's own size settings under "Your limits": one slot each, in the order they apply to a new
    trade (Trader.SIZE_STEPS). Each module fills its slot and keeps its unsaved choice between polls. */
-const LIMIT_SLOTS = [["tr-weights", paintWeights]];
+const limitSlots = () => [["tr-weights", paintWeights]];
 function paintLimitSlots(){
   const el = $("#tr-own-size"); if (!el) return;
-  setHTML(el, LIMIT_SLOTS.map(([id]) => `<div id="${id}"></div>`).join(""));
-  for (const [, fill] of LIMIT_SLOTS) fill();
+  setHTML(el, limitSlots().map(([id]) => `<div id="${id}"></div>`).join(""));
+  for (const [, fill] of limitSlots()) fill();
 }
 export function paintConnections(){
   const tr = trading(), cs = conns(), cc = ccxtState();
