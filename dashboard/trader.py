@@ -1262,10 +1262,9 @@ class Trader:
         return ev
 
     def _before_send(self, sig: Dict, settings: Dict, ad) -> Optional[Dict]:
-        """The last look before the first send of a recorded entry: None to go on, else what
-        happened instead. Only after an earlier try: the switches are read again and the venue is
-        asked whether a position shows by now (the first order may have gone through after all).
-        Always: the record is marked, so from here on this signal is never sent a second time."""
+        """The last look before the first send of an entry that was tried before: None to go on,
+        else what happened instead. The switches are read again and the venue is asked whether a
+        position shows by now (the first order may have gone through after all)."""
         sym, conn = sig["symbol"], settings["connection"]
         if settings.get("retry_since") is not None:
             why = self._entry_stopped(sig, conn, settings["retry_since"])
@@ -1281,19 +1280,14 @@ class Trader:
                 return self._reject(sig, settings, [
                     f"the venue shows a {there.get('side') or ''} {sym} position that your agent did not record, so "
                     f"nothing was sent. It may be from the try before: check it on the venue"])
-        if settings.get("entry_record"):
-            try:
-                entry_retry.mark_sending(settings["entry_record"])
-            except Exception as e:  # noqa: BLE001 - not marked, not sent
-                return self._reject(sig, settings, [f"the record of entry tries could not be saved ({e}), so "
-                                                    f"nothing was sent"])
         return None
 
     def _entry_stopped(self, sig: Dict, connection: str, since: float) -> Optional[str]:
         """Why an entry that failed may no longer go ahead (None: it may), from what is on disk
-        now. ``since``: its first try. A kill switch or a change to its trade after that ends it for
-        good, also when it was switched back since. The rule that switches a strategy off is
-        checked again too, for every entry, in ``_place``."""
+        now. ``since``: its first try. A kill switch, a stop of new trades, a loss floor that was
+        reached, an account that waited for the user (accounts.py) or a change to its trade after that
+        ends it for good, also when it was lifted or switched back since. The rule that switches a
+        strategy off is checked again too, for every entry, in ``_place``."""
         from . import deployments
         since = int(since)   # both files keep whole seconds: the same second counts as after
         kill = state.read_json("kill.json", {}) or {}
@@ -1301,6 +1295,20 @@ class Trader:
             return "the kill switch is on"
         if float(kill.get("at") or 0) >= since:
             return "the kill switch was used since the first try"
+        if self.entries_stopped():
+            return "new trades are stopped"
+        if float(self._stop_entries_raw().get("at") or 0) >= since:
+            return "new trades were stopped since the first try"
+        if connection in self.floor_latches() or any(
+                r["event"] == "floor_reached" and r.get("connection") == connection and r["at"] >= since
+                for r in _journal_rows()[0]):
+            return "this account reached your loss floor"
+        held = accounts.entry_block(connection)
+        if held:
+            return held
+        if any(c.get("connection") == connection and c.get("kind") in accounts.HOLD_KINDS
+               and float(c.get("at") or 0) >= since for c in accounts.load(strict=True)["changes"]):
+            return f"the account on {connection} waited for you since the first try"
         row = next((d for d in deployments.load() if d["mode"] == "live" and d["venue"] == connection
                     and d["strategy"] == sig["strategy"]
                     and (d["symbol"] or "").upper() == sig["symbol"].upper()), None)
@@ -1473,7 +1481,7 @@ class Trader:
         machine_s = 0.0 if decided_mono is not None else None
         venue_s = None
         prev_mono = decided_mono
-        if settings.get("tried_before") or settings.get("entry_record"):
+        if settings.get("tried_before") or settings.get("retry_since") is not None:
             stop = self._before_send(sig, settings, ad)
             if stop is not None:
                 return stop
@@ -1481,6 +1489,12 @@ class Trader:
             refused = self._account_send_check(settings["connection"], prepared, ad)
             if refused:   # prepared for another account than the venue shows now: never sent
                 return self._reject(sig, settings, [refused])
+            if settings.get("entry_record") and not attempt:
+                try:   # from here on this signal is never sent a second time
+                    entry_retry.mark_sending(settings["entry_record"])
+                except Exception as e:  # noqa: BLE001 - not marked, not sent
+                    return self._reject(sig, settings, [f"the record of entry tries could not be saved ({e}), so "
+                                                        f"nothing was sent"])
             send_mono = time.perf_counter()
             if machine_s is not None and prev_mono is not None:
                 machine_s += max(0.0, send_mono - prev_mono)
