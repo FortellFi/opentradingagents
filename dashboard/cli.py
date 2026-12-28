@@ -612,7 +612,7 @@ def cmd_backtest(args) -> None:
                 r = backtest.run(
                     s, nb_candles, params=p, fee_bps=charged["fee_bps"],
                     slippage_bps=charged["slippage_bps"], exits=exits_used,
-                    funding_bps=nb_funding, trials=1, wf_blocks=0)
+                    funding_bps=nb_funding, trials=1, wf_blocks=0, entry_gate=gate)
                 return r["all"]
 
         def nearby_fn(res):
@@ -638,7 +638,7 @@ def cmd_backtest(args) -> None:
                 block = fewtrades.analyze(
                     s, wf_candles, res.get("trades") or [], res.get("skipped_entries") or 0,
                     params=_params(args.param),
-                    slippage_bps=res["costs"].get("slippage_bps", 0.0))
+                    slippage_bps=res["costs"].get("slippage_bps", 0.0), entry_gate=gate)
                 block["available"] = True
                 return block
     rec, ep_says = {}, []
@@ -691,13 +691,15 @@ def _event_compare(s, symbol, candles, bt_kwargs, gate) -> dict:
     held = with_["event_pause"]
     says = [f"With the event pause: {pick(with_['all']).get('trades')} trades, return "
             f"{with_['all'].get('return_pct')}%; without: {pick(without['all']).get('trades')} trades, return "
-            f"{without['all'].get('return_pct')}%. {held['held']} entries held.",
+            f"{without['all'].get('return_pct')}%. {held['held']} entr{'y' if held['held'] == 1 else 'ies'} held.",
+            "No trade was decided inside the window." if not split["inside"]["trades"] else
             f"The trades it would hold made {split['inside']['total_r']} R in all "
             f"(avg {split['inside']['avg_r']} R, win rate {split['inside']['win_rate_pct']}%)."]
     if held["held_unknown"]:
-        says.append(f"{held['held_unknown']} of the held entries fell where the calendar has no dates "
-                    f"(before {min(c['covered_from'][:10] for c in events.coverage())}); they are held as "
-                    f"unknown, not as events.")
+        cov = [c for c in events.coverage() if c["kind"] in gate.rule["kinds"]]
+        says.append(f"{held['held_unknown']} of them fell where the calendar has no dates (it covers these events "
+                    f"from {max(c['covered_from_day'] for c in cov)} to {min(c['covered_to_day'] for c in cov)}); "
+                    f"they are held as unknown, not as events.")
     few = events.few_words(split["inside"]["trades"])
     if few:
         says.append(few)

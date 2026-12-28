@@ -719,3 +719,145 @@ def test_every_strategy_kind_is_compared():
     assert "us-fomc" in events.loosening_reason(old, new)
     assert events.loosening_reason(old, {**old, "before_hours": 8}) is None
     assert events.loosening_reason(dict(events.DEFAULT), {**old, "before_hours": 8, "after_hours": 2}) is None
+
+
+# =============================================================== a live trade always gets its exit
+
+# long on the candle that closes at ENTER, out of it on any later candle
+def one_trade(enter):
+    return (f"last = candles[-1]\n    if position == 'flat' and last['ts'] == {enter - H}:\n"
+            "        return {'action': 'long', 'stop': last['close'] * 0.5, 'target': None, 'reason': 'in'}\n"
+            "    if position == 'long':\n"
+            "        return {'action': 'flat', 'stop': None, 'target': None, 'reason': 'out'}\n"
+            "    return {'action': 'hold'}")
+
+
+def test_a_live_trade_the_pause_would_have_held_still_gets_its_exit_signal(strat_home, strategy_factory, monkeypatch):
+    from dashboard import dashboard
+    c = hourly(utc_ms(2024, 3, 5), 200)
+    enter = c[-1]["ts"]                              # the last candle but one closed here; the exit comes on the last
+    monkeypatch.setattr(events, "calendar", lambda: fake_cal([enter + H]))
+    s = strategy_factory(name="sample-trend", body=one_trade(enter))
+    journal_rule(strat_home, c[0]["ts"], on=True)
+    assert events.gate_on_record(s, "ZEPHUSDT")(enter)
+    item, _ = dashboard.evaluate(s, "ZEPHUSDT", c, state.load_config(), log=False)
+    assert item["state"] == "Waiting"                # held, and nothing is open: no exit is needed
+    # the same entry, but it was really opened (the pause was off when a second try filled)
+    with open(strat_home / trader.JOURNAL, "a") as f:
+        f.write(json.dumps({"event": "opened", "at": enter / 1000 + 600, "symbol": "ZEPHUSDT",
+                            "signal": f"sample-trend:ZEPHUSDT:{enter - H}:enter_long"}) + "\n")
+    assert events.gate_on_record(s, "ZEPHUSDT")(enter) is None
+    assert events.gate_on_record(s, "NODEUSDT")(enter)   # another market is held as before
+    item, _ = dashboard.evaluate(s, "ZEPHUSDT", c, state.load_config(), log=False)
+    assert item["state"] == "EXIT signal" and item["fresh_signal"]
+
+
+def test_an_open_position_counts_as_opened_without_its_journal_row(strat_home, strategy_factory, monkeypatch):
+    E = utc_ms(2024, 3, 12, 12)
+    monkeypatch.setattr(events, "calendar", lambda: fake_cal([E]))
+    s = strategy_factory(name="sample-trend", extra_front="event_pause: true\n")
+    assert events.gate_on_record(s, "ZEPHUSDT")(E)
+    state.write_json(trader.POSITIONS, {"demo-exchange:ZEPHUSDT": {
+        "strategy": "sample-trend", "symbol": "ZEPHUSDT", "signal": f"sample-trend:ZEPHUSDT:{E - H}:enter_long"}})
+    assert events.gate_on_record(s, "ZEPHUSDT")(E) is None
+
+
+# =============================================================== a calendar that cannot be read
+
+def test_an_unreadable_calendar_holds_entries_and_nothing_else_stops(t, monkeypatch, strategy_factory, api):
+    from dashboard import dashboard
+
+    def broken():
+        raise ValueError("the shipped event calendar could not be read")
+    opened = t.handle_signal(sig(), AUTO, RISK)
+    assert opened["event"] == "opened"
+    events.set_rule({"on": True}, source="cli")
+    monkeypatch.setattr(events, "calendar", broken)
+    assert t.handle_signal(sig("flat"), AUTO, RISK)["event"] == "closed"     # the exit still goes out
+    ev = t.handle_signal(sig(), AUTO, RISK)
+    assert ev["event"] == "rejected" and "could not be read" in ev["reasons"][0]
+    s = strategy_factory(name="opts-in", body=ALTERNATE, extra_front="event_pause: true\n")
+    item, _ = dashboard.evaluate(s, "BTCUSDT", hourly(utc_ms(2024, 3, 5)), state.load_config(), log=False)
+    assert item["state"] == "LONG signal"                                    # the card still works
+    code, res = api("/api/event-pause")
+    assert code == 200 and res["now"]["held_now"] and "could not be read" in res["now"]["says"]
+    code, res = api("/api/event-calendar")
+    assert code == 500 and "could not be read" in res["error"]
+
+
+@pytest.mark.parametrize("text", ["{broken", "[]", json.dumps({"kinds": {"us-cpi": {"covered_to": "soon", "refreshed_at": 4e9}},
+                                                               "events": [{"kind": "us-cpi"}]})])
+def test_refreshed_dates_that_cannot_be_read_fall_back_to_the_shipped_ones_and_say_so(text, strat_home):
+    shipped = len(events.calendar()["events"])
+    (strat_home / events.REFRESHED).write_text(text)
+    out = events.listing()
+    assert len(events.calendar()["events"]) == shipped
+    assert "could not be read" in out["says"][0] and out["warnings"][0]["says"] == out["says"][0]
+
+
+def test_dates_that_came_with_an_update_win_over_an_older_refresh(strat_home):
+    day = {"covered_to": "2026-12-31", "refreshed_at": utc_ms(2026, 6, 1) // 1000}
+    state.write_json(events.REFRESHED, {"kinds": {"us-cpi": day}, "events": []})
+    assert events.calendar()["kinds"]["us-cpi"]["covered_to"] == "2027-12-10" and known()
+    day["refreshed_at"] = utc_ms(2027, 6, 1) // 1000          # read after the shipped dates were checked
+    state.write_json(events.REFRESHED, {"kinds": {"us-cpi": day}, "events": []})
+    events._CACHE.update(key=None, cal=None)
+    assert events.calendar()["kinds"]["us-cpi"]["covered_to"] == "2026-12-31"
+
+
+# =============================================================== the backtest command and the test plan
+
+def backtest_cli(capsys, *argv):
+    capsys.readouterr()
+    cli.main(["backtest", *argv, "--data", "phoenix", "--symbol", "ZEPH"])
+    return json.loads(capsys.readouterr().out)
+
+
+@pytest.fixture
+def held_market(strategy_factory, monkeypatch):
+    c = hourly(utc_ms(2024, 3, 5))
+    monkeypatch.setattr("dashboard.data.load", lambda *a, **k: c)
+    monkeypatch.setattr(events, "calendar", lambda: fake_cal([utc_ms(2024, 3, 12, 12, 30)]))
+    return strategy_factory(name="sample-trend", body=ALTERNATE)
+
+
+def test_the_backtest_command_records_the_pause_and_its_checks_use_it_too(held_market, capsys, monkeypatch):
+    plain = backtest_cli(capsys, "sample-trend")
+    assert "event_pause" not in plain and "event_compare" not in plain
+    events.set_rule({"on": True}, source="cli")
+    out = backtest_cli(capsys, "sample-trend", "--why-few", "--event-compare")
+    n = out["event_pause"]["held"]
+    assert n >= 1 and any(f"{n} entr" in x for x in out["says"])
+    assert out["why_few"]["event_pause"] == n and out["why_few"]["refused"]["size_zero"] == 0
+    assert all(out["why_few"]["checks"].values()) and "held by your event pause" in out["why_few"]["says"]
+    assert out["event_compare"]["held"] == n
+    run = state.read_runs("sample-trend")[-1]
+    assert run["event_pause"]["held"] == n and run["event_compare"]["rule"]["from"] == "you"
+
+
+def test_a_nearby_setting_is_run_with_the_same_pause(held_market, capsys, monkeypatch):
+    events.set_rule({"on": True}, source="cli")
+    gates, real = [], backtest.run
+    monkeypatch.setattr(backtest, "run", lambda *a, **k: gates.append(k.get("entry_gate")) or real(*a, **k))
+    monkeypatch.setattr(cli.nearby, "check", lambda params, metrics, run, rules: {"says": "x", "m": run({})})
+    out = backtest_cli(capsys, "sample-trend", "--nearby")
+    assert len(gates) == 2 and gates[0] is gates[1] is not None
+    assert out["nearby"]["m"]["trades"] == out["all"]["trades"]
+
+
+def test_a_test_plan_keeps_the_pause_it_was_locked_with(held_market, capsys):
+    cli.main(["test-plan", "lock", "sample-trend", "--why", "prices trend", "--wrong-if", "Sharpe under 1", "--data", "phoenix", "--symbol", "ZEPH"])
+    assert backtest_cli(capsys, "sample-trend")["test_plan"]["state"] == "planned"
+    events.set_rule({"on": True}, source="cli")
+    out = backtest_cli(capsys, "sample-trend")
+    assert out["test_plan"]["state"] != "planned" and "event pause" in out["test_plan"]["says"]
+
+
+def test_the_comparison_says_which_days_the_calendar_covers(strategy_factory, monkeypatch):
+    s = strategy_factory(name="compare-me", body=ALTERNATE)
+    rep = cli._event_compare(s, "BTCUSDT", hourly(utc_ms(2020, 6, 1)), {}, None)   # before the Fed dates begin
+    assert 0 < rep["held_unknown"] <= rep["held"]
+    assert any("from 2021-01-01 to 2027-12-03" in x for x in rep["says"])
+    monkeypatch.setattr(events, "calendar", lambda: fake_cal([]))
+    rep = cli._event_compare(s, "BTCUSDT", hourly(utc_ms(2020, 6, 1)), {}, None)
+    assert rep["held"] == 0 and "No trade was decided inside the window." in rep["says"]

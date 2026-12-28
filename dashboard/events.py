@@ -68,8 +68,8 @@ APPLIES = ("New entries only, at the candle close the signal was made on, in the
            "held entry is not queued or sent later.")
 _HOUR_MS = 3_600_000
 #: What the rule does at a moment the calendar has no dates for. Shown with the setting and the coverage.
-WHEN_UNKNOWN = ("Where the calendar has no dates (before its first covered day, or after its last), an event "
-                "then is unknown, never read as no event: while the event pause applies, a new entry there is "
+WHEN_UNKNOWN = ("Where the calendar has no dates (before its first covered day, or after its last), or cannot be "
+                "read, an event then is unknown, never read as no event: while the event pause applies, a new entry there is "
                 "held with a sentence saying so, until the calendar is refreshed or the pause is changed on the "
                 "dashboard page.")
 #: The phrase every held-entry sentence carries, so a refusal is grouped and found by it.
@@ -177,13 +177,17 @@ def _build(raw: Dict, refreshed: Optional[Dict]) -> Dict:
     events_raw = _shipped_events(kinds_raw)
     meta: Dict[str, Dict] = {}
     if refreshed:
-        for k, v in (refreshed.get("kinds") or {}).items():
-            if k in kinds_raw and isinstance(v, dict):
+        # the copy read later wins, per kind: an update that ships newer dates is not hidden by an
+        # older refresh
+        newer = {k: v for k, v in (refreshed.get("kinds") or {}).items() if isinstance(v, dict)
+                 and time.strftime("%Y-%m-%d", time.gmtime(v.get("refreshed_at") or 0)) >= str(raw.get("checked_at"))}
+        for k, v in newer.items():
+            if k in kinds_raw:
                 kinds_raw[k] = {**kinds_raw[k], **{x: v[x] for x in ("covered_to", "refreshed_at", "refreshed_from")
                                                    if x in v}}
         if isinstance(refreshed.get("events"), list):
-            done = {k for k in (refreshed.get("kinds") or {})}
-            events_raw = [e for e in events_raw if e.get("kind") not in done] + list(refreshed["events"])
+            events_raw = ([e for e in events_raw if e.get("kind") not in newer]
+                          + [e for e in refreshed["events"] if e.get("kind") in newer])
     how_used = set()
     kinds: Dict[str, Dict] = {}
     for k in KINDS:
@@ -230,7 +234,17 @@ def calendar() -> Dict:
     raw = _read_json(SHIPPED)
     if raw is None:
         raise ValueError("the shipped event calendar could not be read")
-    cal = _build(raw, _read_json(rp) if rp.exists() else None)
+    problem = None
+    try:
+        copy = _read_json(rp) if rp.exists() else {}
+        if copy is None:
+            raise ValueError("not JSON")
+        cal = _build(raw, copy)
+    except (AttributeError, KeyError, TypeError, ValueError):   # the shipped dates, and it is said
+        cal = _build(raw, None)
+        problem = (f"The refreshed dates ({REFRESHED}) could not be read, so the dates that came with "
+                   f"opentradingagents are used. Refresh them again: opentradingagents events --refresh")
+    cal["problem"] = problem
     with _CACHE_LOCK:
         _CACHE.update(key=key, cal=cal)
     return cal
@@ -314,6 +328,8 @@ def listing(*, kinds=None, upcoming: int = 10, past: int = 0, now_ms: Optional[i
                     + ", ".join(c["covered_to"][:10] for c in coverage(cal) if c["kind"] in want)
                     + ". Refresh it from the Data page sources.")
     warn = ending_soon(now_ms, cal, want)
+    if cal.get("problem"):
+        warn.insert(0, {"kind": None, "says": cal["problem"]})
     says = [w["says"] for w in warn] + says
     return {"now": iso_utc(now_ms), "upcoming": nxt, "past": list(reversed(prev)), "warnings": warn,
             "coverage": [c for c in coverage(cal) if c["kind"] in want],
@@ -508,14 +524,14 @@ def status(loaded: Optional[Dict] = None) -> Dict:
 def set_rule(new_rule: Dict, source: str, page: bool = False) -> Dict:
     """Write the person's rule. Without the page it may only get stricter. A switch to on with no
     hours given takes the suggested window. Journalled as ``event_pause_set``."""
-    old = load_rule()
-    merged = {**old["rule"], **{k: v for k, v in new_rule.items() if v is not None}}
-    rule = validate_rule(merged)
-    if not page:
-        why = page_only_reason(new_rule)
+    with state.exclusive(RULE_FILE):   # read, judged and written in one step
+        old = load_rule()
+        merged = {**old["rule"], **{k: v for k, v in new_rule.items() if v is not None}}
+        rule = validate_rule(merged)
+        why = None if page else page_only_reason(new_rule)
         if why:
             raise ValueError(why)
-    state.write_json(RULE_FILE, {**rule, "set_by": source, "set_at": int(time.time())})
+        state.write_json(RULE_FILE, {**rule, "set_by": source, "set_at": int(time.time())})
     from . import trader   # late: trader imports risk, which imports this module
     trader._journal("event_pause_set", old=old["rule"], new=rule, says=describe(rule), source=source)
     return status()
@@ -537,14 +553,14 @@ def clear_rule(source: str, page: bool = False) -> Dict:
     """Remove the setting (back to the default, off). The same check as any change: without the
     page it is refused when it weakens any strategy's pause, or when the stored rule cannot be read.
     Journalled as ``event_pause_set`` with the default as the new rule."""
-    old = load_rule()
-    if not page:
-        why = page_only_reason({}, clear=True)
+    with state.exclusive(RULE_FILE):
+        old = load_rule()
+        why = None if page else page_only_reason({}, clear=True)
         if why:
             raise ValueError(why)
-    p = state.home() / RULE_FILE
-    if p.exists():
-        p.unlink()
+        p = state.home() / RULE_FILE
+        if p.exists():
+            p.unlink()
     from . import trader
     trader._journal("event_pause_set", old=old["rule"], new=dict(DEFAULT), says=describe(DEFAULT) + " Cleared.",
                     source=source)
@@ -626,6 +642,12 @@ def effective(person: Optional[Dict], block: Optional[Dict], symbol: Optional[st
 
 # ------------------------------------------------------------------ the checks
 
+def _unread(e: Exception) -> Dict:
+    """The hold for a calendar that cannot be read at all: nothing is known, so nothing is opened."""
+    return {"held": True, "unknown": True, "resume_ms": None, "events": [], "kinds": list(KINDS),
+            "why": f"No new entries {PHRASE}: the event calendar could not be read ({str(e)[:80]})"}
+
+
 def check(order: Dict, ctx: Dict) -> List[str]:
     """The event pause as a refusal for ``risk.check``: empty when no rule applies (so the check is
     unchanged for every strategy without it). Reads the person's rule from ``ctx["event_rule"]``
@@ -643,7 +665,7 @@ def check(order: Dict, ctx: Dict) -> List[str]:
     try:
         cal = calendar()
     except Exception as e:  # noqa: BLE001 - a calendar that cannot be read holds, never opens
-        return [f"No new entries {PHRASE}: the event calendar could not be read ({str(e)[:80]})"]
+        return [_unread(e)["why"]]
     for t in times:
         w = window_at(t, eff, cal)
         if w:
@@ -674,7 +696,26 @@ def gate_for(strategy: Any, symbol: Optional[str], person: Optional[Dict] = None
 
 # ------------------------------------------------------------------ the rule as it stood (records)
 
-_HIST_CACHE: Dict[str, Any] = {"key": None, "hist": None}
+_HIST_CACHE: Dict[str, Any] = {"key": None, "hist": None, "taken": None}
+#: Journal rows that say an entry was sent, by their signal id.
+_ENTERED = ("opened", "open_unknown", "open_unprotected", "open_confirmed")
+
+
+def _taken(strategy: str, symbol: Optional[str], tf_ms: Optional[int]) -> set:
+    """The decision times (ms) of the entries of this strategy and market that were really opened,
+    from the trade journal and the open positions."""
+    from . import trader
+    history()   # fills the cache from the same journal
+    with _CACHE_LOCK:
+        ids = set(_HIST_CACHE["taken"] or ())
+    ids |= {p.get("signal") for p in (state.read_json(trader.POSITIONS, {}) or {}).values() if isinstance(p, dict)}
+    head, out = f"{strategy}:{symbol}:".upper(), set()
+    for sid in ids:
+        if isinstance(sid, str) and sid.upper().startswith(head):
+            bar = sid[len(head):].split(":")[0]
+            if bar.isdigit():
+                out.add(int(bar) + (tf_ms or 0))
+    return out
 
 
 def history() -> List[Tuple[int, Dict]]:
@@ -687,6 +728,8 @@ def history() -> List[Tuple[int, Dict]]:
         st = p.stat()
         key = (str(p), st.st_mtime_ns, st.st_size)
     except OSError:
+        with _CACHE_LOCK:
+            _HIST_CACHE.update(key=None, hist=None, taken=None)
         return []
     with _CACHE_LOCK:
         if _HIST_CACHE["key"] == key:
@@ -702,8 +745,9 @@ def history() -> List[Tuple[int, Dict]]:
             rule = {**DEFAULT, "on": True}
         out.append((int(float(r["at"]) * 1000), rule))
     out.sort(key=lambda x: x[0])
+    taken = {r.get("signal") for r in rows if r.get("event") in _ENTERED and isinstance(r.get("signal"), str)}
     with _CACHE_LOCK:
-        _HIST_CACHE.update(key=key, hist=out)
+        _HIST_CACHE.update(key=key, hist=out, taken=taken)
     return out
 
 
@@ -713,19 +757,32 @@ def gate_on_record(strategy: Any, symbol: Optional[str],
     check): the person's rule as it stood at each decision, from :func:`history`, so switching it
     on, changing its hours or switching it off never rewrites a decision made before. A strategy's
     own ``event_pause`` is part of its locked version and applies over the whole track. None when
-    the rule was never on and the strategy has no block of its own: the run is exactly as before."""
+    the rule was never on and the strategy has no block of its own: the run is exactly as before.
+
+    An entry that was really opened is never held here. The live loop reads a strategy's exit from
+    this simulated history, so a live trade missing from it (the pause was off when a second try
+    filled, or a refresh moved a date) would never get its exit signal."""
     import bisect
     hist = history() if hist is None else hist
     block = getattr(strategy, "event_pause", None)
     if block is None and not any(r["on"] for _, r in hist):
         return None
-    cal = calendar()
+    try:
+        cal = calendar()
+    except Exception as e:  # noqa: BLE001 - this runs the exits too: it holds entries, never stops
+        cal, blind = None, _unread(e)
     times = [t for t, _ in hist]
+    from . import pauses
+    opened = _taken(strategy.name, symbol, pauses._tf_ms(strategy.timeframe))
 
     def gate(t_ms: int) -> Optional[Dict]:
+        if int(t_ms) in opened:
+            return None
         i = bisect.bisect_right(times, int(t_ms)) - 1
         eff = effective(hist[i][1] if i >= 0 else None, block, symbol)
-        return window_at(t_ms, eff, cal) if eff else None
+        if not eff:
+            return None
+        return window_at(t_ms, eff, cal) if cal else blind
     gate.rule = None   # type: ignore[attr-defined] - it changes over time: see history()
     return gate
 
@@ -918,7 +975,7 @@ def refresh(source_id: Optional[str] = None, now_ms: Optional[int] = None) -> Di
             else:
                 results.append({"source": sid, "kind": k, "ok": False, "says": m["why"]})
     if accepted:
-        with state.lock():
+        with state.exclusive(REFRESHED):   # its own lock: trading never waits for it
             cur = _read_json(state.home() / REFRESHED) or {}
             evs = [e for e in cur.get("events") or [] if e.get("kind") not in accepted]
             kinds_meta = dict(cur.get("kinds") or {})
@@ -939,7 +996,12 @@ def now_status(now_ms: Optional[int] = None, symbol: Optional[str] = None) -> Di
     rule = load_rule()["rule"]
     if not rule["on"]:
         return {"on": False, "held_now": False, "says": "The event pause is off."}
-    cal = calendar()
+    try:
+        cal = calendar()
+    except Exception as e:  # noqa: BLE001 - the page still shows the setting, and why it holds
+        w = _unread(e)
+        return {"on": True, "held_now": True, "unknown_now": True, "now": w, "when_unknown": WHEN_UNKNOWN,
+                "calendar_ends": [], "next_window": None, "says": w["why"] + "."}
     w = window_at(now_ms, rule, cal)
     before, _ = _window_ms(rule)
     nxt = next((e for e in cal["events"] if e["kind"] in rule["kinds"] and e["at_ms"] - before > now_ms), None)
