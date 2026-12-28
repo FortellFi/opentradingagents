@@ -227,7 +227,7 @@ function limitPhrase(k, v){
     is credited to no one. Strategy builds and backtests are not journaled at all (they go to
     runs.jsonl / stages with no wall-clock time), so they cannot appear here. */
 // the user's own switch-off rule acting ("rule", and the deployment it stops) is not an agent's action
-const RULE_SOURCES = new Set(["rule", "switch_off_rule"]);
+const RULE_SOURCES = new Set(["rule", "switch_off_rule", "account_change"]);
 export const isClaudeAction = e => !!e && !RULE_SOURCES.has(e.source) && e.source !== "dashboard" && (!!e.source || e.event === "deployment");
 /* The repo is generic: any agent can drive the CLI, and the journal's "source" says which. Map it to a
    name, a tone and a short mark. We use lettermarks (C / O / X / A), not sourced brand logos, since we

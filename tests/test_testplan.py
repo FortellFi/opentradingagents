@@ -257,7 +257,7 @@ def test_the_users_steps_are_only_on_the_page(lab, api):
     lab.bt()
     pid = lab.plan()["plan"]["id"]
     for path, body in (("/api/test-plan/setting", {"mode": "off"}), ("/api/test-plan/answer", {"plan": pid, "answer": "yes"})):
-        code, out = api(path, body)                                   # the page token alone, as a script has it
+        code, out = api(path, body, page=False)                                   # the page token alone, as a script has it
         assert code == 403 and "user's own step" in out["error"]
     assert testplan.read()[-1]["answer"] is None
     assert api("/api/test-plan") == (200, testplan.setting())
