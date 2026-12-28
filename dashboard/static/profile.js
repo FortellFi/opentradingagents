@@ -5,6 +5,7 @@ import {RULE_ROWS} from "./desk.js";
 import {connect} from "./live.js";
 import {S, fmtUsd, info, now} from "./state.js";
 import {askConfirm, conns} from "./trading.js";
+import {amMount} from "./agentmodels.js";
 
 /* ── your profile ───────────────────────────────────────────────────────────
    The same six questions the chat asks, defined once in the backend and served
@@ -263,12 +264,28 @@ export function paintProfile(force){
       ${group("Where you trade", ["venues"])}
       ${limitsCard}
       ${P.plan ? `<div class="prof-full">${planSetting(P.plan)}</div>` : ""}
+      ${preferredModelsCard()}
       ${appearanceCard}
       <div class="prof-full prof-foot">${ver ? `<span>${ver}</span>` : ""}
         <span>Nothing here is sent anywhere; it lives on this computer, and only your agent on this machine can read it.</span></div>`;
   }
   if (force) el._h = null;
   setHTML(el, html);
+  // The preferred-model card paints itself (agentmodels.js) into #set-models, after the profile
+  // markup above is in the DOM. Mounting after setHTML keeps it a clean add: nothing else on the
+  // profile moves, and the shared picker's body-level panel is unaffected by this repaint.
+  const mm = document.getElementById("set-models");
+  if (mm) amMount(mm);
+}
+
+/* Preferred model per kind of work (agentmodels.js), a card on the profile beside Test plan: both
+   are preferences your agent reads, not the app doing the work. The card's own body is painted into
+   #set-models; this is only its frame and the one-line "what it is". */
+function preferredModelsCard(){
+  return `<div class="dcard prof-full"><div class="profgrp">Preferred models</div>
+    <div class="profq"><p class="help">Which model your agent uses for which kind of work, if it can
+      choose. This app runs no model itself; your agent does.</p>
+    <div id="set-models"><p class="help">Loading your model preferences…</p></div></div></div>`;
 }
 
 document.addEventListener("click", e => {

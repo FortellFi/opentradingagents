@@ -4347,6 +4347,83 @@ a.dbtn.ghost{text-decoration:none}
   /* item 8: the safety boxes line up on the same left edge as their group heading (no extra inset) */
   .set-cbody .set-sfgrid{padding:12px 0}
   .set-sfgroup{padding:10px}
+
+/* ── Preferred model per kind of work (#set-models) ───────────────────────────────── */
+#set-models .am-card{padding:0}
+.am-card{display:flex;flex-direction:column;gap:12px;padding:14px 16px}
+.am-truth{margin:0;font-size:12px;color:var(--text-2);line-height:1.5;padding:9px 12px;background:var(--bg);border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:8px}
+.am-problem{margin:0;font-size:12.5px;color:var(--warn)}
+.am-rows{display:flex;flex-direction:column;gap:10px}
+.am-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:14px;align-items:start;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--bg)}
+.am-rlab b{font-size:13px;color:var(--text);display:block}
+.am-rlab small{font-size:11.5px;color:var(--text-2);line-height:1.45;display:block;margin-top:3px}
+.am-rchoice{display:flex;flex-direction:column;gap:6px;min-width:0}
+.am-field{display:flex;gap:8px;align-items:center}
+.am-field .mp-trigger{flex:1 1 0;min-width:0;width:auto}
+.am-field .am-reset{flex:none;height:34px;border-radius:8px}
+.am-input{flex:1 1 150px;min-width:0;font:inherit;font-size:13px;font-weight:400;color:var(--text);background:var(--bg-sub);border:1px solid var(--line);border-radius:8px;padding:7px 9px}
+.am-input:focus{border-color:var(--accent);outline:none}
+.am-input::placeholder{color:var(--text-3)}
+.am-rovalue{font-size:13px;color:var(--text);font-weight:500}
+.am-saved{font-size:11.5px;color:var(--up);font-weight:600}
+.am-last{margin:0;font-size:11.5px;color:var(--text-3);font-variant-numeric:tabular-nums}
+.am-mismatch{margin:0;font-size:11.5px;color:var(--warn);line-height:1.45}
+.am-msg{margin:0;font-size:12px}
+.am-msg.ok{color:var(--up)}
+.am-msg.bad{color:var(--down)}
+@media (max-width:760px){
+  .am-row{grid-template-columns:1fr;gap:8px}
+}
+
+/* ── Shared model picker (modelpick.js: #mp-pop and .mp-trigger) ──────────────────── */
+.mp-trigger{display:flex;align-items:center;gap:8px;width:100%;min-width:0;font:inherit;font-size:13px;
+  color:var(--text);background:var(--bg-sub);border:1px solid var(--line);border-radius:8px;padding:7px 9px;cursor:pointer;text-align:left}
+.mp-trigger:hover{border-color:color-mix(in srgb,var(--accent) 45%,var(--line))}
+.mp-trigger:focus-visible{border-color:var(--accent);outline:none}
+.mp-trigger.mp-isdef .mp-tname{color:var(--text-3)}
+.mp-tval{display:flex;align-items:baseline;gap:8px;flex:1 1 auto;min-width:0}
+.mp-tname{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mp-tid{flex:0 0 auto;font-size:11px;color:var(--text-3);font-variant-numeric:tabular-nums;white-space:nowrap}
+.mp-chev{flex:0 0 auto;color:var(--text-3)}
+.mp-rovalue{font-size:13px;color:var(--text);font-weight:500}
+.mp-rovalue small{font-weight:400;color:var(--text-3)}
+.mp-pop{position:absolute;z-index:230;background:var(--bg-sub);border:1px solid var(--line);border-radius:12px;
+  box-shadow:0 12px 40px rgba(0,0,0,.35);display:flex;flex-direction:column;max-height:440px;overflow:hidden;min-width:280px}
+.mp-backdrop{position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:229}
+.mp-head{display:flex;align-items:center;gap:8px;padding:10px;border-bottom:1px solid var(--line)}
+.mp-search{flex:1 1 auto;min-width:0;font:inherit;font-size:13px;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+.mp-search:focus{border-color:var(--accent);outline:none}
+.mp-x{display:none;flex:0 0 auto;align-items:center;justify-content:center;width:34px;height:34px;color:var(--text-2);background:var(--bg);border:1px solid var(--line);border-radius:8px;cursor:pointer}
+.mp-chips{display:flex;flex-wrap:wrap;gap:6px;padding:8px 8px 2px}
+.mp-chip{font:inherit;font-size:12px;color:var(--text-2);background:var(--bg);border:1px solid var(--line);border-radius:999px;padding:4px 10px;cursor:pointer;white-space:nowrap}
+.mp-chip:hover{border-color:color-mix(in srgb,var(--accent) 45%,var(--line))}
+.mp-chip.on{background:var(--accent-bg,color-mix(in srgb,var(--accent) 16%,transparent));color:var(--accent);border-color:color-mix(in srgb,var(--accent) 45%,var(--line))}
+.mp-list{overflow-y:auto;padding:6px;display:flex;flex-direction:column;gap:1px;flex:1 1 auto;min-height:0}
+.mp-list>*{flex:0 0 auto}
+.mp-sect{font-size:11px;font-weight:600;color:var(--text-3);text-transform:uppercase;letter-spacing:.04em;padding:9px 8px 3px}
+.mp-opt{display:flex;align-items:center;gap:8px;width:100%;text-align:left;font:inherit;background:none;border:0;border-radius:8px;padding:6px 9px;cursor:pointer;color:var(--text)}
+.mp-opt:hover,.mp-opt.on{background:color-mix(in srgb,var(--accent) 14%,transparent)}
+.mp-optl{display:flex;align-items:baseline;gap:10px;flex:1 1 auto;min-width:0}
+.mp-optn{font-size:13px;color:var(--text);flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mp-optid{font-size:11px;color:var(--text-3);font-variant-numeric:tabular-nums;margin-left:auto;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.mp-opt.col{display:block;position:relative}
+.mp-opt.col .mp-check{position:absolute;right:9px;top:9px}
+.mp-optl.col{display:block;min-width:0}
+.mp-optl.col .mp-optn{display:block;white-space:normal}
+.mp-optnote{display:block;font-size:11px;color:var(--text-3);line-height:1.35;margin-top:1px}
+.mp-check{flex:0 0 auto;color:var(--accent)}
+.mp-showall{font:inherit;font-size:12px;color:var(--accent);background:none;border:0;padding:6px 9px;text-align:left;cursor:pointer;border-radius:8px}
+.mp-showall:hover{background:color-mix(in srgb,var(--accent) 10%,transparent)}
+.mp-empty{font-size:12.5px;color:var(--text-3);padding:12px 9px}
+.mp-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border-top:1px solid var(--line);font-size:11px;color:var(--text-3)}
+.mp-refresh{flex:0 0 auto;font:inherit;font-size:11.5px;color:var(--accent);background:none;border:1px solid var(--line);border-radius:7px;padding:4px 9px;cursor:pointer}
+.mp-refresh:hover{border-color:color-mix(in srgb,var(--accent) 45%,var(--line))}
+.mp-refresh:disabled{opacity:.5;cursor:default}
+@media (max-width:560px){
+  .mp-pop.mp-sheet{position:fixed;left:0;right:0;bottom:0;top:auto;width:auto !important;border-radius:16px 16px 0 0;max-height:80vh !important;min-width:0}
+  .mp-sheet .mp-x{display:inline-flex}
+}
+
 </style>
 <script>
 /* Apply the saved sidebar choice before the first paint, so a collapsed rail never flashes open.
