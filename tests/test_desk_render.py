@@ -522,26 +522,35 @@ def test_the_profile_shows_the_same_six_questions_the_chat_asks(strat_home, tmp_
     from dashboard import state
     html = render_profile(state.onboarding(), tmp_path)
     assert not html.startswith("THREW:"), html
+    # every question's label is shown, whatever its state (open, collapsed or asked-when-you-trade)
     for q in state.ONBOARDING:
         assert q["ask"] in html, q["key"]
-        assert q["why"] in html, q["key"]
+    # the one open question (the goal, still unanswered) explains itself
+    goal = next(q for q in state.ONBOARDING if q["key"] == "goal")
+    assert goal["why"] in html
 
 
 def test_limits_stay_editable_on_the_profile_until_an_account_is_connected(strat_home, tmp_path):
     """The limits editor on Connections belongs to a connected account. With none, a link there
     is a dead end, so the Profile keeps the inputs (saveMoney still confirms a loosening)."""
     from dashboard import state
+    state.answer("goal", {"kind": "trade", "text": "grow it"})      # so the money questions apply
     none = render_profile(state.onboarding(), tmp_path, connections=())
-    for key in ("risk_per_trade_usd", "max_total_loss_usd"):
-        assert f'data-profmoney="{key}"' in none, key
+    # with no account, both amounts are rows whose "Change" reopens the inline editor here; neither
+    # is a dead link to a Connections limits editor that does not exist yet.
+    assert 'data-profopen="max_total_loss_usd"' in none
+    assert 'data-profopen="risk_per_trade_usd"' in none
     assert "Set your limits on Connections" not in none
     one = render_profile(state.onboarding(), tmp_path)
+    # with an account, they link to the one limits editor on Connections instead of editing here
     assert "data-profmoney" not in one
     assert "Set your limits on Connections" in one
 
 
 def test_an_unanswered_question_is_marked_and_counted(strat_home, tmp_path):
     from dashboard import state
+    # a trade goal makes all six of the other questions apply, so the count reads them
+    state.answer("goal", {"kind": "trade", "text": "grow it"})
     html = render_profile(state.onboarding(), tmp_path)
     assert "6 still unanswered" in html
     assert "not answered" in html
@@ -549,17 +558,18 @@ def test_an_unanswered_question_is_marked_and_counted(strat_home, tmp_path):
 
 
 def test_an_answer_given_in_the_chat_shows_up_here(strat_home, tmp_path):
-    """The requirement in one test: answered in the chat, visible on the dashboard."""
+    """The requirement in one test: answered in the chat, visible on the dashboard. An answered
+    question is one collapsed row with its answer and a Change control, not an open form."""
     from dashboard import state
     state.answer("experience", "none")
     state.answer("trader_type", "swing")
     html = render_profile(state.onboarding(), tmp_path)
-    assert 'data-prof="experience" data-val="none" aria-pressed="true"' in html
-    assert 'data-val="swing" aria-pressed="true"' in html
+    assert "Never traded" in html and "Swing trader" in html        # the answers, as collapsed rows
+    assert 'data-profopen="experience"' in html                     # "Change" reopens the control
     # the "from your chat" pill was removed: it was a static per-question flag, not real
     # provenance (nothing records where an answer was actually given), so it is gone
     assert "from your chat" not in html
-    assert "2 still unanswered" not in html  # four left, not two
+    assert "2 still unanswered" not in html
 
 
 def test_the_money_questions_link_to_the_connections_limits(strat_home, tmp_path):
@@ -567,6 +577,7 @@ def test_the_money_questions_link_to_the_connections_limits(strat_home, tmp_path
     would be a second editor that can disagree with the one on Connections). The Profile shows the
     current value and links to the Connections limits, where the loosen confirm lives."""
     from dashboard import state
+    state.answer("goal", {"kind": "trade", "text": "grow it"})      # so the money questions apply
     state.answer("max_total_loss_usd", 250)
     html = render_profile(state.onboarding(), tmp_path)
     assert 'data-profmoney="max_total_loss_usd"' not in html        # not edited here any more
@@ -578,6 +589,7 @@ def test_the_pass_rules_link_to_the_desk(strat_home, tmp_path):
     """Review step 4 (Profile): the pass-rules editor was a duplicate of the Desk step 2 editor, so the
     Profile links to the Desk instead of editing them here."""
     from dashboard import state
+    state.answer("goal", {"kind": "trade", "text": "grow it"})      # so the pass rules apply
     html = render_profile(state.onboarding(), tmp_path)
     assert 'data-rule="sharpe_min"' not in html                     # no duplicate editor here
     assert 'data-view="desk"' in html and "Set the pass rules on the Desk" in html
@@ -603,6 +615,41 @@ def test_a_venues_answer_is_escaped_not_run(strat_home, tmp_path):
     html = render_profile(state.onboarding(), tmp_path)
     assert "<img src=x onerror=alert(1)>" not in html               # never raw markup
     assert "&lt;img src=x onerror=alert(1)&gt;" in html             # shown as escaped text
+
+
+def test_the_profile_is_grouped_with_the_goal_first(strat_home, tmp_path):
+    from dashboard import state
+    html = render_profile(state.onboarding(), tmp_path)
+    assert "Your goal" in html and "About you" in html and "Limits and rules" in html
+    assert 'class="goalbox"' in html                                # the goal control is the first group
+    assert "data-goalkind=\"learn\"" in html and "data-goalkind=\"trade\"" in html
+
+
+def test_the_goal_control_escapes_a_planted_goal(strat_home, tmp_path):
+    from dashboard import state
+    state.write_json("profile.json", {"goal": "<img src=x onerror=alert(1)>", "goal_kind": "learn",
+                                       "answered": ["goal"]})
+    html = render_profile(state.onboarding(), tmp_path)
+    # the goal is answered, so it is a collapsed row: the planted text is shown as escaped data
+    assert "<img src=x onerror=alert(1)>" not in html               # never raw markup
+    assert "&lt;img src=x onerror=alert(1)&gt;" in html             # shown as escaped text
+    assert 'class="goalkindtag"' in html and "See how it works" in html   # the kind reads back as a tag
+
+
+def test_the_rules_control_offers_the_recommended_one_tap():
+    """The one-tap 'Use the recommended rules' lives in the rules control (the onboarding
+    wizard shows it; the Profile links the rules out to the Desk, so it is not duplicated there).
+    Choosing it saves the shipped numbers, recorded as a real answer."""
+    src = (STATIC / "profile.js").read_text()
+    assert "data-rulesrecommend" in src and "Use the recommended rules" in src
+    assert "readRuleInputs" in src                                   # it submits the shown numbers
+
+
+def test_an_inapplicable_question_reads_asked_when_you_trade(strat_home, tmp_path):
+    from dashboard import state
+    state.answer("goal", {"kind": "learn", "text": "curious"})       # money questions do not apply
+    html = render_profile(state.onboarding(), tmp_path)
+    assert "asked when you trade" in html
 
 
 def test_the_page_says_the_answers_never_leave_the_machine(strat_home, tmp_path):
@@ -907,6 +954,36 @@ def test_the_paper_detail_reads_like_the_backtest_page(payloads, details, tmp_pa
     assert "Forward test of" in p and "try #2" in p and "See the backtest" in p
     # exactly one Go live button on the whole page
     assert p.count("data-golive=") == 1
+
+
+def test_the_paper_detail_shows_the_normal_losing_streak(payloads, details, tmp_path):
+    """The Ready-to-trade card carries one compact row: how long a run of losses in a row is
+    normal, with the detail in its hover. When the run it is on now has gone past normal, the
+    row says so in amber instead."""
+    ok = {"ok": True, "source": "backtest", "typical": 6, "normal_up_to": 9, "worst_seen": 7,
+          "current_run": 4, "past_normal": False, "cost_usd": 47.10, "risk_per_trade_usd": 5.0}
+    d, pl = paper_set(details, payloads, losing_streak=ok)
+    p = render(**pl, **d, tmp_path=tmp_path)["paper_detail"]
+    assert not p.startswith("THREW:"), p
+    # within normal, with a run now: both numbers show
+    assert "Losses in a row" in p and "4 now, normal up to <b>9</b>" in p
+    # the structured hover: one fact a line (typical, the 1-in-20, the worst seen, the cost)
+    assert "Typical</span><span class=\"tip-v\">6" in p
+    assert "1 in 20 goes past</span><span class=\"tip-v\">9" in p
+    assert "Worst in the backtest</span><span class=\"tip-v\">7" in p
+    assert "about $47" in p
+    assert "more than normal" not in p and "normal is up to" not in p
+
+    past = {**ok, "current_run": 11, "past_normal": True}
+    d2, pl2 = paper_set(details, payloads, losing_streak=past)
+    p2 = render(**pl2, **d2, tmp_path=tmp_path)["paper_detail"]
+    assert '<b class="warn">11 in a row now, normal is up to 9</b>' in p2
+
+    # too few trades: the row says so rather than inventing a number
+    few = {"ok": False, "source": None, "says": "Not enough trades to say. Backtest it first."}
+    d3, pl3 = paper_set(details, payloads, losing_streak=few)
+    p3 = render(**pl3, **d3, tmp_path=tmp_path)["paper_detail"]
+    assert "Losses in a row" in p3 and "not enough trades to say yet" in p3
 
 
 def test_the_paper_detail_waits_rather_than_inventing_numbers(payloads, details, tmp_path):

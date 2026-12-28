@@ -148,6 +148,8 @@ def _read_cache(name: str) -> Dict:
 
 def _write_cache(name: str, mem: Dict) -> None:
     """One file, replaced in one step: another process never reads half of it."""
+    if state.READ_ONLY:
+        return
     path = state.home() / name
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")

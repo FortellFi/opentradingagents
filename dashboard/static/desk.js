@@ -7,7 +7,7 @@ import {L, famWord} from "./library.js";
 import {loadState} from "./live.js";
 import {S, ago, fmtClock, fmtDT, fmtP, fmtUsd, fmtUsdS, render} from "./state.js";
 import {EXP_TAG, accountLabel, askConfirm, conns, exName, markHTML, pendingApprovals, positions, priceFeed, stakesTag, trading, venueOf} from "./trading.js";
-import {DET, closeDetail, detailHTML, detailLoad, openDetail} from "./detail.js";
+import {DET, closeDetail, detailHTML, detailLoad, openDetail, streakSentence} from "./detail.js";
 import {DV, applySearch, paintActivity, paintClaude, paintPositions, renderDeskV3, repaintPositions} from "./desk-v3.js";
 import {openPractice} from "./practice.js";
 import {recentAlerts, unreadCount} from "./alerts.js";
@@ -257,6 +257,9 @@ export function claudeLine(e){
   if (e.event === "kill_switch")
     return e.on ? caIcon("down") + `Turned the ${caKw("kill switch", "down")} on - stopped everything`
                 : caIcon("up") + `Turned the ${caKw("kill switch", "up")} off`;
+  if (e.event === "stop_entries")
+    return e.on ? caIcon("warn") + `${caKw("Stopped new trades", "warn")} - open positions keep running`
+                : caIcon("up") + `${caKw("Allowed new trades", "up")} again`;
   if (e.event === "limits_set"){
     const parts = Object.entries(e.changed || {}).map(([k, v]) => limitPhrase(k, v));
     return caIcon("accent") + (parts.length ? `${caKw("Limits", "accent")}: ` + parts.join("; ") : `Set the ${caKw("hard limits", "accent")}`);
@@ -771,7 +774,7 @@ document.addEventListener("click", async e => {
   if (t.dataset.possort !== undefined){ DV.posSort = t.dataset.possort; paintDesk(true); return; }
   if (t.dataset.rowtoggle !== undefined){ const k = t.dataset.rowtoggle; if (DV.open[k]) delete DV.open[k]; else DV.open[k] = true; paintDesk(true); return; }
   if (t.dataset.actshowall !== undefined){ DV.actShowAll = t.dataset.actshowall === "1"; paintDesk(true); return; }
-  if (t.dataset.stage !== undefined){ DV.stageFilter = t.dataset.stage; DV.search = ""; paintDesk(true); return; }
+  if (t.dataset.stage !== undefined){ DV.stagePicked = true; DV.stageFilter = t.dataset.stage; DV.search = ""; paintDesk(true); return; }
   // the positions selector lives both in the card panel and in the expand modal; a click is scoped
   // to the surface it came from, so the modal's dropdown never opens the card's underneath (or vice versa)
   if (t.dataset.apfilter !== undefined){ DV.ap.type = t.dataset.apfilter; paintActivity(); return; }
@@ -815,8 +818,9 @@ document.addEventListener("click", async e => {
       const conns = (S.data && S.data.trading && S.data.trading.connections) || [];
       if (!conns.length) throw new Error("connect an exchange first, on the Connections page");
       D.step = 3;
+      const lsLine = DET.data && DET.data.losing_streak ? streakSentence(DET.data.losing_streak) : "";
       deskSay(`${strategy} is ready for real money. Switch on an exchange below to start -
-               nothing trades until you do.`);
+               nothing trades until you do.${lsLine ? " " + lsLine : ""}`);
     } else if (t.dataset.venue){
       const [strategy, symbol, venue] = t.dataset.venue.split("|");
       const on = t.getAttribute("aria-checked") === "true";

@@ -52,8 +52,8 @@ load at conversation start). Start a new conversation, then say:
 
 > **"I just installed this. What can I do?"**
 
-It asks a few short questions, picks an idea that suits your answers, tests it, and opens a
-dashboard. No account, no keys, no money.
+It starts by asking what you want to do here - in your own words - then picks an idea that
+suits your goal, tests it, and opens a dashboard. No account, no keys, no money.
 
 ## Then just talk to it
 
@@ -85,6 +85,10 @@ That part is deliberately slow.
   shows what changed, and keeps the old rules until you switch it.
 
 You can start on a paper account, where fills are simulated but the mistakes are free.
+
+Once a strategy has traded for real, `opentradingagents live-check <name>` replays the same
+backtest over the same dates and lines the trades up side by side, so you can see whether the
+backtest numbers you chose it by are holding up on your venue. It only reports.
 
 ## Where the strategies come from
 
