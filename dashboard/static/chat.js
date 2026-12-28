@@ -353,11 +353,17 @@ function acPaintButton(){
 }
 
 /* ── open / close ── */
+/* where the top bar with Stop all trading ends now: on a narrow window the panel starts there */
+function acPlace(){
+  const bar = document.querySelector(".topbar"), p = acEl("askPanel");
+  if (acOpen && bar && p) p.style.setProperty("--ac-top", Math.max(0, Math.round(bar.getBoundingClientRect().bottom)) + "px");
+}
 function acToggle(on){
   acOpen = on === undefined ? !acOpen : on;
   const p = acEl("askPanel");
   if (p) p.hidden = !acOpen;
   document.body.classList.toggle("ac-open", acOpen);
+  acPlace();
   acPaintButton();
   if (acOpen){ acEnsureBuilt(); acRefresh(); acStartPoll(); setTimeout(() => { const t = acEl("acInput"); if (t) t.focus(); }, 30); }
   else acStopPoll();
@@ -401,7 +407,7 @@ function acEnsureBuilt(){
         <div class="ctxchip" id="acCtx"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 5h16M4 12h16M4 19h10"/></svg><span id="acCtxName"></span><button class="rm" id="acCtxRm" title="Remove page context" aria-label="Remove page context"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
         <button class="ask-clear" id="acClear"><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V5h6v2M7 7l1 13h8l1-13"/></svg>Clear</button>
       </div>
-      <div class="ask-confirm" id="acClearConfirm" hidden>Clear the whole chat?<button class="danger" id="acClearYes">Clear</button><button id="acClearNo">Keep</button></div>
+      <div class="ask-confirm" id="acClearConfirm" hidden><span>Clear the chat here? Your agent no longer sees it either. The file on this computer keeps it.</span><button class="danger" id="acClearYes">Clear</button><button id="acClearNo">Keep</button></div>
       <div class="composer" id="acComposer">
         <textarea id="acInput" rows="1" placeholder="Reply to your agent" aria-label="Message your agent"></textarea>
         <button class="send" id="acSend" aria-label="Send"><svg viewBox="0 0 24 24"><path d="M5 12l14-7-5 16-3-7-6-2z"/></svg></button>
@@ -429,6 +435,7 @@ function acPaintClear(){ const c = acEl("acClearConfirm"); if (c) c.hidden = !ac
 function acPaintComposer(){ const ta = acEl("acInput"), comp = acEl("acComposer"); if (comp) comp.classList.toggle("dim", !(ta && ta.value.trim())); }
 
 /* ── header ── */
+let acLastHead = "";         // the header as last painted
 function acPaintHeader(){
   const hd = acEl("acHd"); if (!hd) return;
   const s = acData.summary || {};
@@ -438,7 +445,7 @@ function acPaintHeader(){
   const sub = (s.agent && acLabelOk(s.agent)) ? acEsc(s.agent)
             : (s.session ? acEsc("session " + s.session) : "");
   const ses = sub ? `<span class="ses">${sub}</span>` : "";
-  hd.innerHTML = `
+  const html = `
     <div class="ask-hdtop">
       <div class="ask-av"><svg viewBox="0 0 24 24"><rect x="5" y="8" width="14" height="11" rx="2.5"/><path d="M12 8V4.5M9.5 13h.01M14.5 13h.01M8.5 19v2M15.5 19v2"/></svg></div>
       <div class="ask-id"><b>${agent}</b>${ses}</div>
@@ -448,6 +455,9 @@ function acPaintHeader(){
     <div><span class="lv ${info.cls}">${info.word}</span></div>
     <div class="ask-note"><svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg><span>${acEsc(info.note)}</span></div>
     <div class="ask-permsum"><span>${acEsc(acPermSummary())}</span><button type="button" class="ask-permlink" id="acPermLink">${acSettings ? "Back to the chat" : "Change"}</button></div>`;
+  if (html === acLastHead) return;   // unchanged: the buttons keep the focus, and a slow click still lands
+  acLastHead = html;
+  hd.innerHTML = html;
   const x = acEl("acClose"); if (x) x.addEventListener("click", () => acToggle(false));
   const g = acEl("acGear"); if (g) g.addEventListener("click", acToggleSettings);
   const pl = acEl("acPermLink"); if (pl) pl.addEventListener("click", acToggleSettings);
@@ -457,6 +467,7 @@ function acPaintHeader(){
 let acLastSig = "";          // signature of the last paint, to skip a needless repaint
 let acStepsOpen = new Set(); // which progress-step runs are expanded
 let acNewReply = false;      // an agent reply arrived while the user was reading higher up
+let acShownBox = null;       // the box already brought into view
 let acLastAgentId = null;    // newest agent message id seen, to notice a fresh reply
 
 /* a short relative time, with the absolute time kept for the title tooltip */
@@ -496,7 +507,7 @@ function acPaintBody(force){
   const sig = JSON.stringify([
     msgs.map(m => [m.id, m.kind, (m.text || "").length, m.to || 0]),
     s.state, s.last_status || "", s.waiting || 0,
-    acData.proposal && [acData.proposal.id, acConfirmStep, acTick, acBoxMsg],
+    acData.proposal && [acData.proposal, acConfirmStep, acTick, acBoxMsg],   // the whole box: a changed row or a block shows at once
     Array.from(acStepsOpen),
   ]);
   if (!force && sig === acLastSig) return;
@@ -540,7 +551,7 @@ function acPaintBody(force){
   }
   // a live progress line for work in flight that has not yet been journalled as a status row
   if (s.state === "working" && s.last_status && !(msgs.length && msgs[msgs.length - 1].kind === "status")){
-    html += `<div class="prog live"><span class="shimmer">${acEsc(s.last_status)}</span></div>`;
+    html += `<div class="prog live"><span class="shimmer">${acEsc(acStrip(s.last_status))}</span></div>`;
   }
   if (s.state === "not_listening") html += acClosedChoices(s);
   if (!msgs.length && s.state !== "not_listening" && !acData.proposal){
@@ -555,11 +566,17 @@ function acPaintBody(force){
   const gotNewReply = newestId && newestId !== acLastAgentId;
   acLastAgentId = newestId;
 
-  if (atBottom || acData.proposal || !gotNewReply && atBottom){
+  const box = acData.proposal && acData.proposal.id !== acShownBox ? body.querySelector("[data-acbox]") : null;
+  acShownBox = acData.proposal ? acData.proposal.id : null;
+  if (box){
+    // a new box is read from its first row: when it is taller than the panel its top shows, never only
+    // its buttons. After that the user's own scroll position is kept.
     scroller.scrollTop = scroller.scrollHeight;
-    if (acData.proposal && typeof requestAnimationFrame === "function"){
-      requestAnimationFrame(() => { scroller.scrollTop = scroller.scrollHeight; });
-    }
+    const over = scroller.getBoundingClientRect().top - box.getBoundingClientRect().top;
+    if (over > 0) scroller.scrollTop -= over + 8;
+    acNewReply = false;
+  } else if (atBottom){
+    scroller.scrollTop = scroller.scrollHeight;
     acNewReply = false;
   } else if (gotNewReply){
     acNewReply = true;
@@ -583,10 +600,10 @@ function acStepsHtml(run, seq, s){
   const open = acStepsOpen.has(seq);
   let earlier = "";
   if (run.length > 1){
-    const items = run.slice(0, -1).map(r => `<div class="pstep"><time title="${acEsc(acAbs(r.at))}">${acEsc(acAgo(r.at))}</time><span>${acEsc(r.text)}</span></div>`).join("");
+    const items = run.slice(0, -1).map(r => `<div class="pstep"><time title="${acEsc(acAbs(r.at))}">${acEsc(acAgo(r.at))}</time><span>${acEsc(acStrip(r.text))}</span></div>`).join("");
     earlier = `<button type="button" class="psteps" data-acsteps="${seq}">${open ? "Hide steps" : "Show steps (" + (run.length - 1) + ")"}</button>${open ? `<div class="psteplist">${items}</div>` : ""}`;
   }
-  return `<div class="prog${live ? " live" : " done"}">${earlier}<span class="${live ? "shimmer" : ""}">${acEsc(latest.text)}</span></div>`;
+  return `<div class="prog${live ? " live" : " done"}">${earlier}<span class="${live ? "shimmer" : ""}">${acEsc(acStrip(latest.text))}</span></div>`;
 }
 
 /* a session or agent label may hold only these characters: the same rule the server enforces,
@@ -625,7 +642,7 @@ function acGivenNote(){
   if (g.strategies != null) rows.push(["Strategies", String(g.strategies)]);
   if (g.lessons) rows.push(["Lessons", String(g.lessons)]);
   if (g.messages != null) rows.push(["Chat messages", String(g.messages)]);
-  const items = rows.map(([k, v]) => `<div class="giv"><span>${acEsc(k)}</span><b>${acEsc(v)}</b></div>`).join("");
+  const items = rows.map(([k, v]) => `<div class="giv"><span>${acEsc(k)}</span><b>${acEsc(acStrip(v))}</b></div>`).join("");
   const body = items || "the goal, the strategies and the recent chat";
   return `<div class="sysnote given"><b>What your agent was given.</b> A new session took over. It was handed:${items ? "" : " " + body}
     ${items ? `<div class="givlist">${items}</div>` : ""}
@@ -672,7 +689,7 @@ function acStepFor(p, choice){
 function acBoxHtml(p){
   const rows = (p.rows || []).map(r => {
     const tone = ["warn", "real", "ok"].includes(r[2]) ? " " + r[2] : "";
-    return `<div class="bxrow${tone}"><span>${acEsc(r[0])}</span><b>${acEsc(r[1])}</b></div>`;
+    return `<div class="bxrow${tone}"><span>${acEsc(acStrip(r[0]))}</span><b>${acEsc(acStrip(r[1]))}</b></div>`;
   }).join("");
   const blocked = p.blocked ? `<div class="bxwarn">${acEsc(p.blocked)}</div>` : "";
   const tick = (p.needs_tick && !p.blocked) ? `<label class="bxtick"><input type="checkbox" data-actick="1"${acTick ? " checked" : ""}>
@@ -702,7 +719,7 @@ function acBoxHtml(p){
 
 /* an action note posted by the dashboard (done, refused, cancelled, unclear): a calm line, not a bubble */
 function acNoteHtml(m){
-  const t = String(m.text || "");
+  const t = acStrip(m.text);
   const cls = /^Done:/.test(t) ? "ok" : (/^(Refused|Could not|Cancelled|Unclear)/.test(t) ? "warn" : "mute");
   return `<div class="actnote ${cls}"><span>${acEsc(t)}</span></div>`;
 }
@@ -783,7 +800,13 @@ function acNoteSplit(note){
 }
 
 /* Show the permissions in place of the chat, or go back to it. */
-function acToggleSettings(){ acSettings = !acSettings; acPaintHeader(); acPaintBody(true); }
+function acToggleSettings(){
+  acSettings = !acSettings; acShownBox = null;
+  acPaintHeader(); acPaintBody(true);
+  const sc = acEl("acBody"); if (!sc) return;
+  if (acSettings) sc.scrollTop = 0;                                // each view starts where it is read
+  else if (!acData.proposal) sc.scrollTop = sc.scrollHeight;
+}
 
 /* The one-line summary shown in the chat header beside the link to the permissions. */
 function acPermSummary(){
@@ -812,7 +835,7 @@ function acSettingsHtml(){
   if (!pm) return `<div class="sysnote">Loading your permissions…</div>`;
   const all = pm.rows || [];
   const bucket = r => r.money ? "money" : (r.reduces ? "calm" : "practice");
-  const GROUPS = [["calm", "Lowers risk"], ["practice", "Practice"], ["money", "Can use money"]];
+  const GROUPS = [["calm", "Lowers risk"], ["practice", "On paper"], ["money", "Can use money"]];
   const table = GROUPS.map(([key, label]) => {
     const rs = all.filter(r => bucket(r) === key);
     return rs.length ? `<div class="actgrp"><div class="actgrp-h">${label}</div>${rs.map(acActRow).join("")}</div>` : "";
@@ -838,6 +861,7 @@ async function acDecide(choice, confirmed){
     if (r.outcome === "confirm_loosen"){ acConfirmStep = "loosen"; acPendingChoice = choice; acPaintBody(); return; }
     if (r.outcome === "needs_tick"){ acConfirmStep = null; acBoxMsg = "Tick the box first if you still want to take it live."; acPaintBody(); return; }
     acResetBox(null);
+    if (r.warning) acSay(r.warning);
   } catch (e){ acBoxMsg = "Could not send your answer: " + e.message; }
   finally { acBusy = false; }
   acRefresh();
@@ -932,16 +956,19 @@ function acBodyClick(e){
 }
 
 /* ── send ── */
+function acSay(text){ const err = acEl("acErr"); if (err){ err.hidden = !text; err.textContent = text; } }
 async function acSend(){
   const ta = acEl("acInput"); if (!ta) return;
   const text = ta.value.trim(); if (!text) return;
-  const err = acEl("acErr"); if (err){ err.hidden = true; err.textContent = ""; }
+  acSay("");
   try {
     await acPostJSON("/api/chat/send", {text, page: acCtxOn ? acPageName() : null});
     ta.value = ""; ta.style.height = "auto"; acPaintComposer(); ta.focus();
     acRefresh();
   } catch (e){
-    if (err){ err.hidden = false; err.textContent = (e.data && e.data.refused) ? e.message : ("Could not send: " + e.message); }
+    const key = !!(e.data && e.data.refused);
+    if (key){ ta.value = ""; ta.style.height = "auto"; acPaintComposer(); }   // a pasted key does not stay on the screen
+    acSay(key ? e.message : "Could not send: " + e.message);
   }
 }
 async function acDoClear(){
@@ -958,6 +985,7 @@ function acBoot(){
   });
   // keep the context chip name fresh when the page changes under an open panel
   addEventListener("hashchange", () => { if (acOpen) acPaintCtx(); });
+  addEventListener("resize", acPlace); addEventListener("scroll", acPlace, true);
   acPaintButton();
 }
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", acBoot);

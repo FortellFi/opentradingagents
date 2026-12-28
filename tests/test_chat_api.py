@@ -161,6 +161,11 @@ PRACTICE = {"kind": "fake", "testnet": True, "added_at": 100}
 REAL = {"kind": "fake", "testnet": False, "added_at": 200}
 
 
+@pytest.fixture(autouse=True)
+def ma_x(strategy_factory):
+    return strategy_factory(name="ma-x")
+
+
 def _world(deps=None):
     state.write_json("connections.json", {"demo": dict(PRACTICE), "live": dict(REAL)})
     state.write_json("deployments.json", deps if deps is not None else [
@@ -171,10 +176,13 @@ def _world(deps=None):
 
 def _ask(kind, raw):
     f = ca.clean_request(kind, raw)
-    t = ca.resolve_target(kind, f, state.read_json("connections.json", {}), state.read_json("deployments.json", []))
-    lim = ca.numeric_limits(state.load_config().get("limits"))
+    deps = state.read_json("deployments.json", [])
+    t = ca.resolve_target(kind, f, state.read_json("connections.json", {}), deps)
+    cfg = state.load_config()
+    lim = ca.numeric_limits(cfg.get("limits"))
+    version = (ca.rules(kind, f, t, deps, cfg) or {}).get("id")
     mid = chat.send_user("please", page="Desk")["id"]
-    out = chat.request(kind, f, t, mid, {"target_id": t.get("id"), "limits": lim})
+    out = chat.request(kind, f, t, mid, {"target_id": t.get("id"), "limits": lim, "version": version})
     assert out["outcome"] == "asked", out
     return out["proposal"]["id"]
 

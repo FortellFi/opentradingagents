@@ -1754,15 +1754,15 @@ class _Handler(BaseHTTPRequestHandler):
         if not p:
             return None
         conns, deps, limits = world or self._chat_world()
-        info = {}
-        strat = (p.get("fields") or {}).get("strategy")
-        if strat:
-            try:
-                s = spec.get(strat)
-                info = {"version": s.version, "risk_per_trade_pct": (s.risk or {}).get("risk_per_trade_pct")}
-            except Exception:  # noqa: BLE001 - unknown is shown as unknown
-                info = {}
-        return chat_actions.box_view(p, conns, deps, limits, info, self._chat_ready(p))
+        return chat_actions.box_view(p, conns, deps, limits, self._chat_rules(p, deps), self._chat_ready(p))
+
+    def _chat_rules(self, p, deps) -> Optional[Dict[str, Any]]:
+        """The version that would run now. One that cannot be read is no version, which never matches
+        what the box showed, so the box blocks."""
+        try:
+            return chat_actions.rules(p["kind"], p.get("fields") or {}, p.get("target") or {}, deps, state.load_config())
+        except Exception:  # noqa: BLE001 - fail closed
+            return {"id": "unreadable"}
 
     def _chat_decide(self, body) -> Dict[str, Any]:
         """The user's answer to the box they saw, by its id. The target is resolved again from the
@@ -1799,7 +1799,7 @@ class _Handler(BaseHTTPRequestHandler):
                     if not body.get("anyway"):
                         return {"outcome": "needs_tick", "id": pid}
                     anyway = True
-        dec = chat.decide(pid, choice, cur, limits)
+        dec = chat.decide(pid, choice, cur, limits, current_version=(self._chat_rules(p, deps) or {}).get("id"))
         if dec.get("outcome") != "run":
             return dec
         run = dec["proposal"]
@@ -1807,13 +1807,24 @@ class _Handler(BaseHTTPRequestHandler):
             res = chat_actions.execute(run["kind"], run.get("fields") or {}, run.get("target") or {},
                                        {"source": "dashboard"}, allow_loosen=(run["kind"] == "raise_limit"),
                                        anyway=anyway)
-            chat.record_outcome(run["id"], True, result=res.get("result"))
-            self.live.publish("state", self.live.snapshot())
-            return {"outcome": "ran", "id": run["id"]}
         except Exception as e:  # noqa: BLE001 - the engine's own check refused or failed
             text = chat.scrub_secrets(str(e))
-            chat.record_outcome(run["id"], False, error=text)
+            try:
+                chat.record_outcome(run["id"], False, error=text)
+            except OSError:
+                pass   # it stays "running" and is reported as unclear, never run again
             return {"outcome": "error", "error": text}
+        out = {"outcome": "ran", "id": run["id"]}
+        try:   # it ran: a failure from here on is about the record, and must never read as "it did not run"
+            chat.record_outcome(run["id"], True, result=res.get("result"))
+        except Exception as e:  # noqa: BLE001
+            out["warning"] = (f"It was done, but that could not be written in the chat ({e}). "
+                              "Check the page before you ask again.")
+        try:
+            self.live.publish("state", self.live.snapshot())
+        except Exception:  # noqa: BLE001 - the page asks for the state again by itself
+            traceback.print_exc()
+        return out
 
     def _chat_perm(self, body) -> Dict[str, Any]:
         """A change to the permissions, from the settings view. Returns the settings view, or an

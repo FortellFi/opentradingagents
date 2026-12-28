@@ -154,9 +154,24 @@ def account_id(name: str, conn: Dict[str, Any]) -> str:
     kind of connection and the moment it was connected. So a grant on practice never covers real
     money, and a connection removed and added again under the same name starts with no grant."""
     c = conn if isinstance(conn, dict) else {}
-    raw = "|".join([str(name), "real" if is_real(c) else "practice", str(c.get("kind") or ""),
-                    str(c.get("exchange") or c.get("adapter") or ""), str(c.get("added_at") or "")])
+    parts = [str(name), "real" if is_real(c) else "practice", str(c.get("kind") or ""),
+             str(c.get("exchange") or c.get("adapter") or ""), str(c.get("added_at") or "")]
+    behind = _account_behind(name)
+    raw = "|".join(parts + ([behind] if behind else []))
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+
+def _account_behind(name: str) -> str:
+    """Which account the connection trades now, once it has had more than one (accounts.py): an
+    evaluation that ended and the next one share a connection, and what was allowed on the first is
+    not allowed on the second. A record that cannot be read matches nothing that was allowed."""
+    from . import accounts as acc
+    try:
+        data = acc.load(strict=True)
+        mine = [a for a in (data.get("accounts") or {}).values() if a.get("connection") == name]
+        return str(acc.current(name, data) or "none") if len(mine) > 1 else ""
+    except Exception:  # noqa: BLE001 - fail closed
+        return "unreadable"
 
 
 def accounts(conns: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -179,7 +194,7 @@ def venue_word(conn: Any) -> str:
 _STRAT = re.compile(r"[a-z0-9][a-z0-9-]{0,48}$")
 #: a market symbol: letters and digits, with the few separators venues use
 _SYM = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,31}$")
-_NUM = re.compile(r"-?\d+(\.\d+)?$")
+_NUM = re.compile(r"\d{1,15}(\.\d{1,8})?$")
 _CTRL = re.compile(r"[\x00-\x1f\x7f]")
 
 #: the fields `chat do` may carry. connection, venue and account all name the one connection
@@ -237,7 +252,7 @@ def _limits(raw_limits: Any, kind: str) -> Dict[str, Any]:
         if k in out:
             raise Refused(f"the limit {k} was given more than once. Give it once.")
         if not _NUM.match(v):
-            raise Refused(f"{k} must be a number, not {v!r}")
+            raise Refused(f"{k} must be a number, 0 or more, not {v!r}")
         num = float(v)
         if not math.isfinite(num):
             raise Refused(f"{k} must be a finite number")
@@ -381,6 +396,52 @@ def resolve_target(kind: str, fields: Dict[str, Any], conns: Any, deps: Any) -> 
             "money": a["money"]}
 
 
+def same_target(a: Any, b: Any) -> bool:
+    """Whether two resolved targets are the same thing: the same account, practice or real, and for
+    "every account it trades on" the same accounts."""
+    return isinstance(a, dict) and isinstance(b, dict) and all(
+        a.get(k) == b.get(k) for k in ("key", "id", "connection", "real", "all"))
+
+
+#: the actions that start something, so the exact rules that would run are part of what is asked
+RUNS_RULES = ("start_paper", "turn_on_ask", "turn_on_auto", "take_live")
+
+
+def rules(kind: str, fields: Dict[str, Any], target: Dict[str, Any], deps: Any,
+          cfg: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The version of the strategy this action would run, and its settings: the files for a paper
+    start, the locked copy of the live row, or of the paper row a new live row starts from. None for
+    an action that starts nothing. Refused when that version cannot be read."""
+    if kind not in RUNS_RULES:
+        return None
+    from . import versions
+    strat, sym = fields.get("strategy"), fields.get("symbol")
+    if kind == "start_paper":
+        fp, s, err = versions.current(strat)
+    else:
+        items = deps if isinstance(deps, list) else []
+        row = versions.row_for(strat, sym, "live", (target or {}).get("connection"), items=items)
+        if row is None and kind == "take_live":
+            row = versions.row_for(strat, sym, "paper", items=items)
+            if row is None:
+                raise Refused(f"{strat} has not run on paper on {sym} yet. Ask for start_paper first "
+                              "and let it run.")
+        r = versions.for_row(row, cfg) if row else {}
+        fp, s, err = r.get("fingerprint"), r.get("strategy"), r.get("problem")
+    if s is None or not fp:
+        raise Refused(f"the rules of {strat} could not be read ({err or 'no version was found'}), so nothing was done")
+    return {"id": fp, "version": s.version, "risk_per_trade_pct": (s.risk or {}).get("risk_per_trade_pct")}
+
+
+#: a version as strategy.md writes it. It is text from a file, so only a plain one is shown
+_VER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,15}$")
+
+
+def _rules_word(info: Dict[str, Any]) -> str:
+    ver, fp = str(info.get("version") or ""), str(info.get("id") or "")
+    return (f" v{ver}" if _VER.match(ver) else "") + (f" ({fp[:8]})" if fp else "")
+
+
 def numeric_limits(limits: Any) -> Dict[str, Any]:
     """The limits block as it matters for a snapshot: every value, so a change to any is seen."""
     return dict(limits) if isinstance(limits, dict) else {}
@@ -483,7 +544,7 @@ def _now_on(deps, strat, sym, name) -> str:
 
 
 def box_view(p: Dict[str, Any], conns: Any, deps: Any, limits: Dict[str, Any],
-             strategy_info: Optional[Dict[str, Any]] = None,
+             rules_now: Optional[Dict[str, Any]] = None,
              ready: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """The box the user sees, built from the dashboard's own data, never from the agent's text
     beyond which strategy, market, account and limit it named. ``blocked`` says why the stored
@@ -498,12 +559,14 @@ def box_view(p: Dict[str, Any], conns: Any, deps: Any, limits: Dict[str, Any],
     blocked = None
     try:
         cur = resolve_target(kind, f, conns, deps)
-        if cur.get("id") != t.get("id") or cur.get("connection") != t.get("connection"):
+        if not same_target(cur, t):
             blocked = "The account changed since your agent asked, so this cannot run. Ask again."
     except Refused as e:
         blocked = f"This can no longer run as asked: {e}"
     if numeric_limits(limits) != (snap.get("limits") or {}):
         blocked = blocked or "The limits changed since your agent asked, so this cannot run. Ask again."
+    if (rules_now or {}).get("id") != snap.get("version"):
+        blocked = blocked or "The strategy's rules changed since your agent asked, so this cannot run. Ask again."
     strat, sym = f.get("strategy"), f.get("symbol")
     rows.append(["Mode", a.get("mode_word", ""), ""])
     if t.get("scope") == "connection":
@@ -517,11 +580,15 @@ def box_view(p: Dict[str, Any], conns: Any, deps: Any, limits: Dict[str, Any],
     elif t.get("scope") == "paper":
         rows.append(["Account", "none: paper only", ""])
     if strat:
-        info = strategy_info or {}
-        ver = info.get("version")
-        rows.append(["Strategy", strat + (f" v{ver}" if ver else ""), ""])
+        info = rules_now or {}
+        rows.append(["Strategy", strat + _rules_word(info), ""])
         rows.append(["Market", str(sym), ""])
         rows.append(["Now", _now_on(deps if isinstance(deps, list) else [], strat, sym, t.get("connection")), ""])
+        off = next((d for d in _live_rows(deps if isinstance(deps, list) else [], strat, sym)
+                    if d.get("switched_off") and d.get("approval") == "off"), None)
+        if a.get("money") and off:   # a yes from the user starts its count again (switchoff.rearm)
+            rows.append(["Switched off", f"by its own rule on {off.get('venue')}. Allowing this lets it "
+                         "trade again and starts that rule's count from now", "warn"])
         if a.get("money"):
             pct = info.get("risk_per_trade_pct")
             cap = (limits or {}).get("max_risk_per_trade_usd")
@@ -633,7 +700,7 @@ def _set_limits(limits: Dict[str, Any], *, loosen: bool, tags: Dict[str, Any]) -
     """Tighten (or, only on the dashboard raise path, loosen) one or more limits, with the engine's
     own value checks and its tighten-only rule. The loss floor is never loosened or first set here;
     tightening it keeps the engine's own rule (it can only be lowered once it is set)."""
-    from . import risk, state
+    from . import risk, state, switchoff
     if not isinstance(limits, dict) or not limits:
         raise Refused("no limit was given to change")
     if loosen and FLOOR in limits:
@@ -645,6 +712,7 @@ def _set_limits(limits: Dict[str, Any], *, loosen: bool, tags: Dict[str, Any]) -
         raise Refused(reason)
     if FLOOR in changed and current.get(FLOOR) is None:
         raise Refused("the total loss floor is set for the first time in the dashboard, not here")
+    switchoff.validate_limits({**current, **changed})   # all of them are checked before any is written
     for k, v in changed.items():
         state.set_limit(k, v)
     try:
@@ -652,4 +720,6 @@ def _set_limits(limits: Dict[str, Any], *, loosen: bool, tags: Dict[str, Any]) -
         trader._journal("limits_set", changed=changed, **tags)
     except Exception:  # noqa: BLE001 - the limit is set; journalling is best effort
         pass
+    if any(k in switchoff.CONFIG_KEYS for k in changed):
+        switchoff.sync_defaults(tags.get("source") or "agent")   # as the limits command and page do
     return {"changed": changed}

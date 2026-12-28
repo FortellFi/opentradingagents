@@ -27,6 +27,7 @@ The three states the dashboard shows are *derived*, never guessed:
   because its heartbeat stops being refreshed.
 """
 import json
+import math
 import os
 import re
 import shlex
@@ -35,7 +36,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Optional
 
-from . import chat_actions
+from . import chat_actions, kept, state
 from .secret_scan import HIDDEN, KeyRefused, REFUSAL, looks_like_secret, scrub_secrets  # noqa: F401 - HIDDEN for callers
 
 try:  # advisory file locking on POSIX; a plain fallback elsewhere (see _locked)
@@ -77,20 +78,8 @@ _CTRL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
 
 def home() -> Path:
-    """The data folder, found the way the rest of the app finds it."""
-    return Path(os.environ.get("OPENTRADINGAGENTS_HOME", Path.home() / ".opentradingagents"))
-
-
-def _ensure_home() -> Path:
-    p = home()
-    if not p.exists():
-        # only when we create it: owner-only. An existing home keeps the mode the user chose.
-        p.mkdir(parents=True, exist_ok=True)
-        try:
-            os.chmod(p, 0o700)
-        except OSError:
-            pass
-    return p
+    """The data folder, the one answer the whole app uses."""
+    return state.home()
 
 
 #: ``O_NOFOLLOW`` where the platform has it, so a swapped-in symlink is not followed.
@@ -110,7 +99,7 @@ def _tighten(p: Path) -> None:
 def _write_private(p: Path, data: str) -> None:
     """Write ``data`` to ``p`` atomically, owner-only from the first byte. The temp file has an
     unpredictable name and is created exclusively, so another user cannot pre-create it."""
-    _ensure_home()
+    home()
     tmp = p.with_name(f"{p.name}.{_new_id()}.tmp")
     fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW, 0o600)
     try:
@@ -128,11 +117,12 @@ def _write_private(p: Path, data: str) -> None:
 
 def _append_private(p: Path, line: str) -> None:
     """Append one line, creating the file owner-only if it is new and tightening it if it was
-    wider than 0600."""
+    wider than 0600. On a full disk the whole line fails (``kept.whole``), and a line that a crash
+    cut off is ended first, so a new message is never glued onto it and lost."""
     _tighten(p)
-    fd = os.open(str(p), os.O_WRONLY | os.O_CREAT | os.O_APPEND | _NOFOLLOW, 0o600)
-    with os.fdopen(fd, "a", encoding="utf-8") as f:
-        f.write(line)
+    fd = os.open(str(p), os.O_RDWR | os.O_CREAT | os.O_APPEND | _NOFOLLOW, 0o600)
+    with os.fdopen(fd, "a+b", buffering=0) as f:
+        kept.whole(f, kept.end_of(f)[1] + line.encode("utf-8"))
 
 
 # ------------------------------------------------------------------ locking
@@ -142,7 +132,7 @@ def _locked() -> Iterator[None]:
     """A short advisory lock around a read-modify-write of the two files. On POSIX this is
     ``flock``, which the kernel drops when the process dies, so a crash never leaves it held.
     Without ``fcntl`` it falls back to an exclusive-create lock file with a stale timeout."""
-    p = _ensure_home() / LOCK
+    p = home() / LOCK
     if fcntl is not None:
         fd = os.open(str(p), os.O_CREAT | os.O_RDWR | _NOFOLLOW, 0o600)
         try:
@@ -230,7 +220,7 @@ def _read_meta(h: Path) -> Dict[str, Any]:
         return _broken_meta()
     if not isinstance(m, dict):
         return _broken_meta()
-    perms_bad = "perms" in m and not isinstance(m.get("perms"), dict)
+    perms_bad = not isinstance(m.get("perms"), dict)      # missing too: this file always holds them
     grants_bad = "grants" in m and not isinstance(m.get("grants"), dict)
     base = _blank_meta()
     base.update(m)
@@ -243,7 +233,30 @@ def _read_meta(h: Path) -> Dict[str, Any]:
         base["grants"] = {}
     if m.get("perm_version") != PERM_VERSION:
         base.update(perms=chat_actions.all_ask(), grants={}, proposal=None, runs={}, perm_version=PERM_VERSION)
-    return base
+    return _sound(base)
+
+
+def _num(v: Any) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def _sound(m: Dict[str, Any]) -> Dict[str, Any]:
+    """Drop every part of a damaged record that a time or an id cannot be read from: a waiter, a
+    progress line, an open box or a run. What is dropped is not listening, not open and not allowed."""
+    for k in ("last_activity", "cleared_before", "replied_at"):
+        if k in m and not _num(m[k]):
+            m[k] = 0.0
+    for k, at in (("waiter", "beat"), ("last_status", "at"), ("proposal", "created")):
+        if m.get(k) is not None and not (isinstance(m[k], dict) and _num(m[k].get(at))):
+            m[k] = None
+    p = m.get("proposal")
+    if p is not None and not (isinstance(p.get("id"), str) and p.get("kind") in chat_actions.KINDS
+                              and isinstance(p.get("target"), dict) and isinstance(p.get("fields"), dict)
+                              and isinstance(p.get("snapshot"), dict)):
+        m["proposal"] = None
+    m["runs"] = {k: r for k, r in m["runs"].items() if isinstance(r, dict) and _num(r.get("at"))
+                 and isinstance(r.get("state"), str) and r.get("kind") in chat_actions.KINDS}
+    return m
 
 
 def _write_meta(h: Path, meta: Dict[str, Any]) -> None:
@@ -288,7 +301,7 @@ def _check_text(text: str) -> str:
     if len(s) > MAX_TEXT:
         raise ValueError(f"the message is too long (limit {MAX_TEXT} characters)")
     if looks_like_secret(s):
-        raise KeyRefused(REFUSAL)
+        raise KeyRefused(KEY_REFUSED)
     return s
 
 
@@ -302,6 +315,11 @@ def _check_reply(text: str) -> str:
         raise ValueError(f"the reply is too long (limit {MAX_TEXT} characters)")
     return scrub_secrets(s)
 
+
+#: What the user reads when the message they typed looks like a key.
+KEY_REFUSED = ("That looks like a key, secret or seed phrase, so it was not saved or sent. If it is a "
+               "real key, treat it as exposed: revoke it at the exchange and make a new one. Keys go "
+               "only in the dashboard's connect form, never in the chat.")
 
 #: The longest a session label or agent name may be when stored.
 MAX_LABEL = 64
@@ -418,7 +436,7 @@ def send_user(text: str, page: Optional[str] = None) -> Dict[str, Any]:
     """Record a message from the user (the dashboard page is the only caller). Refuses anything
     that looks like a key."""
     s = _check_text(text)
-    h = _ensure_home()
+    h = home()
     row = {"id": _new_id(), "at": time.time(), "from": "user", "text": s,
            "page": _safe_page(page), "status": "sent"}
     with _locked():
@@ -431,11 +449,12 @@ def reply(text: str, to: Optional[str] = None, session: Optional[str] = None,
     """Record the agent's reply. ``to`` marks which user message it answers, so that message is
     no longer redelivered. A key-like token is blanked so the answer is never lost."""
     s = _check_reply(text)
-    h = _ensure_home()
+    h = home()
     now = time.time()
     row = {"id": _new_id(), "at": now, "from": "agent", "text": s, "status": "sent"}
+    to = clean(to)
     if to:
-        row["to"] = clean(to)
+        row["to"] = to
     sess, ag = _safe_label(session), _safe_label(agent)
     if sess:
         row["session"] = sess
@@ -444,9 +463,12 @@ def reply(text: str, to: Optional[str] = None, session: Optional[str] = None,
     with _locked():
         log = _read_log(h)
         meta = _read_meta(h)
+        if to and not any(r.get("id") == to and r.get("from") == "user" for r in log):
+            raise ValueError("--to must be the id of a message from the user, as `chat wait` printed it "
+                             "(see `opentradingagents chat history`)")
         _append(h, row, log)
         if to and isinstance(meta.get("pending"), dict):
-            meta["pending"].pop(clean(to), None)
+            meta["pending"].pop(to, None)
         meta["last_activity"] = now
         meta["last_status"] = None   # the progress line was about the work this answers
         meta["replied_at"] = now
@@ -458,7 +480,7 @@ def status(text: str, session: Optional[str] = None) -> Dict[str, Any]:
     """Record a short progress line from the agent. Keeps the state at Working and shows in the
     header. Not a reply, so it answers nothing."""
     s = _check_text(text)   # a status is agent-written and stored, so it gets the key refusal too
-    h = _ensure_home()
+    h = home()
     now = time.time()
     row = {"id": _new_id(), "at": now, "from": "agent", "kind": "status", "text": s}
     sess = _safe_label(session)
@@ -477,7 +499,7 @@ def status(text: str, session: Optional[str] = None) -> Dict[str, Any]:
 def clear(now: Optional[float] = None) -> Dict[str, Any]:
     """Hide everything said so far (the dashboard confirms first). The log is kept; a marker is
     written and the clear point advances, so history and delivery both start fresh after it."""
-    h = _ensure_home()
+    h = home()
     t = time.time() if now is None else now
     with _locked():
         meta = _read_meta(h)
@@ -526,7 +548,7 @@ def claim_and_next(waiter_id: str, session: Optional[str], agent: Optional[str],
     hands it the next undelivered user message, reports that another session is listening, or
     reports that there is nothing new (heartbeat refreshed). ``outcome`` is one of
     "message", "busy", "none"."""
-    h = _ensure_home()
+    h = home()
     now = time.time() if now is None else now
     sess, ag = _safe_label(session), _safe_label(agent)
     with _locked():
@@ -557,7 +579,7 @@ def claim_and_next(waiter_id: str, session: Optional[str], agent: Optional[str],
 
 def release(waiter_id: str) -> None:
     """Give up the listening slot if we still hold it (clean exit of a wait)."""
-    h = _ensure_home()
+    h = home()
     with _locked():
         meta = _read_meta(h)
         w = meta.get("waiter") or None
@@ -709,6 +731,7 @@ def given() -> Dict[str, Any]:
 # ------------------------------------------------------------------ permissions + proposals
 
 PROPOSAL_TTL = 300.0     # an unanswered box expires after a few minutes
+CLOCK_SLACK = 60.0       # a stored time further ahead than this is not believed (the clock was moved)
 FOR_FRESH = 1800.0       # --for must name a user message from the last half hour
 #: An action recorded as running for longer than this, whose process is gone or unknown, is
 #: reported as unclear. It is never run again by itself.
@@ -779,6 +802,8 @@ def _runner_gone(r: Any, now: float) -> bool:
     pid = r.get("pid")
     if pid == os.getpid():
         return r.get("boot") != _BOOT
+    if os.name != "posix":
+        return False   # signal 0 is not a harmless question there; RUN_STALE decides
     if not isinstance(pid, int) or pid <= 0:
         return True
     try:
@@ -810,7 +835,7 @@ def _sweep(h: Path, m: Dict[str, Any], now: float) -> bool:
     runs = _runs(m)
     p = m.get("proposal")
     if isinstance(p, dict):
-        if p.get("state") == "open" and now - float(p.get("created") or 0) > PROPOSAL_TTL:
+        if p.get("state") == "open" and _open_proposal(m, now) is None:
             p["state"] = "expired"
             if p.get("id") in runs:
                 runs[p["id"]]["state"] = "expired"
@@ -845,7 +870,7 @@ def sweep(now: Optional[float] = None) -> None:
     """Tidy the record (see :func:`_sweep`). The dashboard calls it when the chat is read."""
     now = time.time() if now is None else now
     with _locked():
-        h = _ensure_home()
+        h = home()
         m = _read_meta(h)
         if _sweep(h, m, now):
             _write_meta(h, m)
@@ -855,7 +880,7 @@ def _for_ok(log: List[Dict[str, Any]], for_id: str, now: float, cleared: float =
     for r in log:
         if r.get("id") == for_id and r.get("from") == "user":
             at = float(r.get("at") or 0)
-            return at > cleared and (now - at) <= FOR_FRESH
+            return at > cleared and -CLOCK_SLACK <= (now - at) <= FOR_FRESH
     return False
 
 
@@ -863,14 +888,14 @@ def for_ok(for_id: Optional[str], now: Optional[float] = None) -> bool:
     """True when ``for_id`` names a real user message from the last half hour, after the clear
     point. Every action the agent asks for must hang on something the user actually wrote."""
     now = time.time() if now is None else now
-    h = _ensure_home()
+    h = home()
     return _for_ok(_read_log(h), clean(for_id), now, float(_read_meta(h).get("cleared_before") or 0))
 
 
 def _open_proposal(meta: Dict[str, Any], now: float) -> Optional[Dict[str, Any]]:
     p = meta.get("proposal")
     if isinstance(p, dict) and p.get("state") == "open" and isinstance(p.get("target"), dict) \
-            and now - float(p.get("created") or 0) <= PROPOSAL_TTL:
+            and -CLOCK_SLACK <= now - float(p.get("created") or 0) <= PROPOSAL_TTL:
         return p
     return None
 
@@ -907,7 +932,7 @@ def request(kind: str, fields: Dict[str, Any], target: Dict[str, Any], for_id: O
     now = time.time() if now is None else now
     fid = clean(for_id)
     with _locked():
-        h = _ensure_home()
+        h = home()
         log, m = _read_log(h), _read_meta(h)
         _sweep(h, m, now)
         if not _for_ok(log, fid, now, float(m.get("cleared_before") or 0)):
@@ -964,7 +989,7 @@ def _finish(h: Path, m: Dict[str, Any], rid: str, ok: bool, error: Optional[str]
     if not isinstance(r, dict) or r.get("state") != "running":
         return None
     r["state"] = "done" if ok else "failed"
-    r["error"] = None if ok else (clean(error) or "it did not run")[:500]
+    r["error"] = None if ok else (scrub_secrets(clean(error)) or "it did not run")[:500]
     r["result"] = _small(result) if ok else None
     r["finished"] = now
     p = m.get("proposal")
@@ -985,7 +1010,7 @@ def finish_run(rid: str, ok: bool, result: Any = None, error: Optional[str] = No
     as "allowed by your setting"."""
     now = time.time() if now is None else now
     with _locked():
-        h = _ensure_home()
+        h = home()
         m = _read_meta(h)
         r = _finish(h, m, clean(rid), ok, error, "setting", now, result)
         _write_meta(h, m)
@@ -998,7 +1023,7 @@ def current_proposal(now: Optional[float] = None) -> Optional[Dict[str, Any]]:
     which builds the box from its own data."""
     import copy
     now = time.time() if now is None else now
-    p = _open_proposal(_read_meta(_ensure_home()), now)
+    p = _open_proposal(_read_meta(home()), now)
     return copy.deepcopy(p) if p is not None else None
 
 
@@ -1012,7 +1037,7 @@ def proposal_status(pid: Optional[str] = None, now: Optional[float] = None) -> D
     """The outcome of one action the agent asked for, by the id `chat do` printed."""
     now = time.time() if now is None else now
     with _locked():
-        h = _ensure_home()
+        h = home()
         m = _read_meta(h)
         if _sweep(h, m, now):
             _write_meta(h, m)
@@ -1031,18 +1056,19 @@ def proposal_status(pid: Optional[str] = None, now: Optional[float] = None) -> D
 
 
 def decide(pid: str, choice: str, current_target: Optional[Dict[str, Any]],
-           current_limits: Optional[Dict[str, Any]], now: Optional[float] = None) -> Dict[str, Any]:
+           current_limits: Optional[Dict[str, Any]], now: Optional[float] = None,
+           current_version: Optional[str] = None) -> Dict[str, Any]:
     """Record the user's answer to the box they saw. ``pid`` is the id of that box: a click on a box
     that is no longer the open one does nothing. Under the lock the permission is read again (a row
-    set to Never since cancels the box), the account and limits are compared with what the box
-    showed, and the action is recorded as running before it is returned. The caller runs exactly
+    set to Never since cancels the box), the account, the strategy's version and the limits are
+    compared with what the box showed, and the action is recorded as running before it is returned. The caller runs exactly
     the stored proposal returned here and calls :func:`record_outcome`. Two clicks run it once."""
     import copy
     if choice not in ("allow_once", "always", "deny"):
         raise ValueError("bad choice")
     now = time.time() if now is None else now
     with _locked():
-        h = _ensure_home()
+        h = home()
         m = _read_meta(h)
         _sweep(h, m, now)
         p = _open_proposal(m, now)
@@ -1077,10 +1103,10 @@ def decide(pid: str, choice: str, current_target: Optional[Dict[str, Any]],
                                        "Nothing was done.", "your setting for it is now Never")
         t = p.get("target") or {}
         reason = None
-        if not isinstance(current_target, dict) or current_target.get("id") != t.get("id") \
-                or current_target.get("connection") != t.get("connection") \
-                or current_target.get("real") != t.get("real"):
+        if not chat_actions.same_target(current_target, t):
             reason = "the account changed since your agent asked"
+        elif current_version != (p.get("snapshot") or {}).get("version"):
+            reason = "the strategy's rules changed since your agent asked"
         elif chat_actions.numeric_limits(current_limits) != ((p.get("snapshot") or {}).get("limits") or {}):
             reason = "the limits changed since your agent asked"
         if reason:
@@ -1106,10 +1132,10 @@ def decide(pid: str, choice: str, current_target: Optional[Dict[str, Any]],
 def record_outcome(pid: str, ok: bool, result: Any = None, error: Optional[str] = None,
                    now: Optional[float] = None) -> None:
     """After an action the user allowed in the box ran: record its result and post it in the chat,
-    so the agent sees it in its next ``chat wait`` or ``chat do --status``."""
+    so the user sees it there and the agent with ``chat do --status``."""
     now = time.time() if now is None else now
     with _locked():
-        h = _ensure_home()
+        h = home()
         m = _read_meta(h)
         r = _finish(h, m, clean(pid), ok, error, "box", now, result)
         _write_meta(h, m)
@@ -1124,7 +1150,7 @@ def settings_view(accts: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any
     settings and its current one, and for each money row the accounts allowed by name (with
     whether each is still connected the same way) and the accounts that could be added.
     ``accts`` is the dashboard's own list from :func:`chat_actions.accounts`."""
-    meta = _read_meta(_ensure_home())
+    meta = _read_meta(home())
     perms, grants = _perms_grants(meta)
     accts = list(accts or [])
     ids = {x["id"] for x in accts}
@@ -1160,7 +1186,7 @@ def set_permission(kind: str, mode: str, now: Optional[float] = None) -> None:
         raise ValueError("that setting is not available for this action")
     now = time.time() if now is None else now
     with _locked():
-        h = _ensure_home()
+        h = home()
         m = _read_meta(h)
         p = chat_actions.clean_perms(m.get("perms"))
         p[kind] = mode
@@ -1198,7 +1224,7 @@ def set_group(choice: str, accts: Optional[List[Dict[str, Any]]] = None, ids=Non
     if any(x["real"] for x in chosen) and not confirm_real:
         return {"outcome": "confirm_real", "real": [x["name"] for x in chosen if x["real"]]}
     with _locked():
-        h = _ensure_home()
+        h = home()
         m = _read_meta(h)
         p = chat_actions.clean_perms(m.get("perms"))
         g = chat_actions.clean_grants(m.get("grants"))
@@ -1233,7 +1259,7 @@ def add_grant(kind: str, aid: str, accts: List[Dict[str, Any]], confirm_real: bo
         return {"outcome": "confirm_real", "real": [acct["name"]]}
     now = time.time() if now is None else now
     with _locked():
-        h = _ensure_home()
+        h = home()
         m = _read_meta(h)
         g = chat_actions.clean_grants(m.get("grants"))
         g.setdefault(kind, {})[acct["id"]] = {"name": acct["name"], "real": bool(acct["real"]), "added": now}
@@ -1244,7 +1270,7 @@ def add_grant(kind: str, aid: str, accts: List[Dict[str, Any]], confirm_real: bo
 
 def remove_grant(kind: str, aid: str) -> Dict[str, Any]:
     with _locked():
-        h = _ensure_home()
+        h = home()
         m = _read_meta(h)
         g = chat_actions.clean_grants(m.get("grants"))
         if kind in g:

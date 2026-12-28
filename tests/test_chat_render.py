@@ -272,3 +272,18 @@ def test_the_three_states_have_distinct_words():
     assert r.returncode == 0, r.stderr
     words = json.loads(r.stdout)
     assert words == {"listening": "Listening", "working": "Working", "not_listening": "Not listening"}
+
+
+def test_the_panel_never_covers_an_open_window():
+    """Stop all trading asks once more in a .modal: that question must be above the chat."""
+    css = (ROOT / "dashboard" / "static" / "chat.css").read_text()
+    page = (ROOT / "dashboard" / "dashboard.html").read_text()
+    windows = [int(re.search(r"^%s\{[^}]*z-index:(\d+)" % re.escape(w), page, re.M).group(1)) for w in (".modal", ".cxwrap")]
+    mine = [int(z) for z in re.findall(r"\.ask(?:panel|fab)\{[^}]*?z-index:(\d+)", css)]
+    assert len(mine) == 2 and max(mine) < min(windows)
+
+
+def test_the_panel_is_loaded_once():
+    """Two addresses for one module are two panels, and both answer a click."""
+    users = [f.name for f in (ROOT / "dashboard" / "static").glob("*.js") if "./chat.js" in f.read_text()]
+    assert users == ["live.js"]

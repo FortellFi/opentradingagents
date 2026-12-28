@@ -1473,7 +1473,11 @@ def _chat_session_agent(args):
     """The session label and agent name a chat command runs under. The agent name follows the
     desk's normal attribution, so the chat is credited the same way every other action is."""
     session = getattr(args, "session", None)
-    agent = getattr(args, "agent", None) or state.agent_tags().get("agent")
+    agent = getattr(args, "agent", None)
+    if agent and not state.valid_agent_name(agent):   # "you" or "dashboard" would read as the user
+        raise ValueError(f"{agent!r} is not a usable agent name. Use letters, digits, dash, dot or underscore "
+                         f"(up to 32), and not a reserved word ({', '.join(sorted(state.RESERVED_AGENT_NAMES))}).")
+    agent = agent or state.valid_agent_name(state.agent_source())   # none for a plain shell ("cli")
     return session, agent
 
 
@@ -1569,9 +1573,11 @@ def cmd_chat_do(args) -> None:
         fields = ca.clean_request(args.kind, raw)
         conns, deps = _chat_world()
         target = ca.resolve_target(args.kind, fields, conns, deps)
-        limits = ca.numeric_limits(state.load_config().get("limits"))
+        cfg = state.load_config()
+        limits, asked = ca.numeric_limits(cfg.get("limits")), ca.rules(args.kind, fields, target, deps, cfg)
         out = chat_mod.request(args.kind, fields, target, args.for_id,
-                               snapshot={"target_id": target.get("id"), "limits": limits})
+                               snapshot={"target_id": target.get("id"), "limits": limits,
+                                         "version": (asked or {}).get("id")})
     except ca.Refused as e:
         refuse(str(e))
     a = ca.BY_KIND[args.kind]
@@ -1594,21 +1600,31 @@ def cmd_chat_do(args) -> None:
     if oc == "run":
         rid = out["run"]
         try:
-            again = ca.resolve_target(args.kind, fields, *_chat_world())   # nothing changed under it?
-            if again.get("id") != target.get("id") or again.get("connection") != target.get("connection"):
-                raise ca.Refused("the account changed just before it ran, so nothing was done")
+            world = _chat_world()
+            again = ca.resolve_target(args.kind, fields, *world)   # nothing changed under it?
+            now = ca.rules(args.kind, fields, again, world[1], state.load_config())
+            if not ca.same_target(again, target) or (now or {}).get("id") != (asked or {}).get("id"):
+                raise ca.Refused("the account or the strategy's rules changed just before it ran, so nothing was done")
             res = ca.execute(args.kind, fields, target, state.agent_tags())
         except Exception as e:  # noqa: BLE001 - the engine's own check refused or failed
-            chat_mod.finish_run(rid, False, error=str(e))
+            try:
+                chat_mod.finish_run(rid, False, error=str(e))
+            except OSError:
+                pass   # it stays "running" and is reported as unclear, never run again
             _print({"outcome": "error", "error": str(e), "id": rid})
             sys.exit(2)
-        chat_mod.finish_run(rid, True, result=res.get("result"))
-        _print({"outcome": "ran", "id": rid, "says": f"Done: {a['label']}{where} (allowed by the user's "
-                "setting). It is posted in the dashboard chat.", "result": res.get("result")})
+        says = (f"Done: {a['label']}{where} (allowed by the user's setting). It is posted in the "
+                "dashboard chat.")
+        try:   # it ran: what fails from here on is only the record
+            chat_mod.finish_run(rid, True, result=res.get("result"))
+        except OSError as e:
+            says = (f"Done: {a['label']}{where}, but that could not be written in the chat ({e}). Tell the "
+                    "user. Do not run it again.")
+        _print({"outcome": "ran", "id": rid, "says": says, "result": res.get("result")})
         return
     pid = out["proposal"]["id"]
     _print({"outcome": "waiting", "says": f"Waiting for the user to allow: {a['label']}{where}. The box "
-            f"is in the dashboard chat. Wait with `chat wait`, or check `chat do --status {pid}`.",
+            f"is in the dashboard chat for 5 minutes. Check it with `opentradingagents chat do --status {pid}`.",
             "proposal": out["proposal"]})
 
 

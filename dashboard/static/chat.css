@@ -316,14 +316,21 @@ body.ac-open .app{width:calc(100vw - 400px)}
 .askpanel .setconfirm .chk{display:flex;align-items:center;gap:7px;margin:8px 0;font-size:11.5px}
 .askpanel .setconfirm-b{display:flex;gap:8px;margin-top:4px}
 
+/* ── narrow window: the page keeps its width and the panel starts under the top bar, so Stop all
+   trading is never behind it. The script measures where that bar ends (acPlace) ── */
+@media (max-width:1200px){
+  body.ac-open .app{width:100vw}
+  .askpanel{top:var(--ac-top,52px);border-top:1px solid var(--line-2)}
+}
 /* ── phone: a sheet between the top bar (Stop all trading stays reachable) and the bottom nav ── */
 @media (max-width:760px){
   /* keep the floating button clear of the fixed bottom tab bar (about 60px tall + safe area) */
   .askfab{right:16px;bottom:calc(72px + env(safe-area-inset-bottom,0));width:48px;height:48px}
   .askfab .fab-lbl{display:none}
+  .main .shell::after{content:"";display:block;height:60px}   /* the last row of a page scrolls clear of the button */
   body.ac-open{overflow-x:hidden}
   body.ac-open .app{width:100vw}
-  .askpanel{left:0;right:0;width:100vw;max-width:100vw;top:48px;bottom:calc(60px + env(safe-area-inset-bottom,0));
+  .askpanel{left:0;right:0;width:100vw;max-width:100vw;top:48px;bottom:calc(57px + env(safe-area-inset-bottom,0));
     border-left:0;box-shadow:0 -14px 40px rgba(0,0,0,.5)}
   .askpanel .ask-grab{display:block;width:38px;height:4px;border-radius:2px;background:var(--line-strong);margin:9px auto 2px}
 }

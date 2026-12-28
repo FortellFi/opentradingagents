@@ -359,15 +359,16 @@ def discard_paper(strategy: str, symbol: str, tags: Optional[Dict] = None) -> Li
     if not symbol:
         raise ValueError("name the market whose paper run should stop")
     symbol = symbol.upper()
-    items = load()
-    mine = [d for d in items if d["strategy"] == strategy and d["symbol"] == symbol]
-    if any(d["mode"] == "live" for d in mine):
-        raise ValueError(f"{strategy} on {symbol} also has a live deployment, so its paper run was "
-                         f"not stopped. Switch trading off, or discard it in the dashboard.")
-    gone = [d for d in mine if d["mode"] == "paper"]
-    if not gone:
-        raise ValueError(f"{strategy} is not running on paper on {symbol}")
-    _save([d for d in items if d not in gone])
+    with versions.edit_lock():   # another program may be writing the same file
+        items = load()
+        mine = [d for d in items if d["strategy"] == strategy and d["symbol"] == symbol]
+        if any(d["mode"] == "live" for d in mine):
+            raise ValueError(f"{strategy} on {symbol} also has a live deployment, so its paper run was "
+                             f"not stopped. Switch trading off, or discard it in the dashboard.")
+        gone = [d for d in mine if d["mode"] == "paper"]
+        if not gone:
+            raise ValueError(f"{strategy} is not running on paper on {symbol}")
+        _save([d for d in items if d not in gone])
     state.journal("deployment", event_kind="discarded", strategy=strategy, symbol=symbol,
                   count=len(gone), paper_only=True, **(tags or {}))
     return gone
