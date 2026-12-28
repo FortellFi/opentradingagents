@@ -44,7 +44,7 @@ It asks for TARGET WEIGHTS every bar and trades the difference from what is held
 weekly rotation simply returns the same weights in between and nothing changes hands.
 """
 import math
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 from . import edge as edge_mod
 from . import deflated as deflated_mod
