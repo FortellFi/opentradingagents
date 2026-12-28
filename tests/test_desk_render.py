@@ -1526,6 +1526,11 @@ def test_a_news_finding_says_how_well_it_is_confirmed(payloads, strat_info, tmp_
     assert "<img" not in html and "<b>no" not in html and "<i>x" not in html
 
 
+def test_the_two_links_under_a_news_check_stand_apart(payloads, strat_info, tmp_path):
+    html = _confirm_html(payloads, strat_info, tmp_path, None)
+    assert re.search(r'<div class="nc-tools"><button[^>]*>What it would have done since</button><button[^>]*>Recent SEC filings</button></div>', html), html
+
+
 def test_the_profile_holds_the_news_source_setting(strat_home, tmp_path):
     from dashboard import news_sources, state
 

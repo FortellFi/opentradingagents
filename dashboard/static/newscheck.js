@@ -175,7 +175,8 @@ export function newsRowCard(r){
     <div class="nc-rh"><span class="nc-mkt">${esc(symbol)}</span><span class="nc-step">${esc(stepWord(step))}</span>${statePill(state)}</div>
     <p class="nc-says">${esc(saysPlain(r))}</p>
     ${reason}${srcs}${confirm}${who}${ask}${liveNote}
-    ${acts ? `<div class="nc-acts${state === "needed" ? " nc-acts-own" : ""}">${acts}</div>` : ""}${held}${filings}${err}</div>`;
+    ${acts ? `<div class="nc-acts${state === "needed" ? " nc-acts-own" : ""}">${acts}</div>` : ""}
+    <div class="nc-tools">${held}${filings}</div>${err}</div>`;
 }
 
 /* Recent SEC filings for this market, from SEC EDGAR, loaded only on this click (never on a poll).
