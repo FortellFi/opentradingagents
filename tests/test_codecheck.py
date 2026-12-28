@@ -1067,6 +1067,26 @@ def test_a_strategy_that_ends_the_check_is_an_error_not_skipped(tmp_path, monkey
         assert any("not a finite" in e for e in errors), errors
 
 
+@pytest.mark.parametrize("line", ["math.__class__ = None", "math._x = 1", "math.f_globals = 1", "math.pi = 3"])
+def test_a_parameter_with_the_name_of_an_import_is_never_self(line):
+    """The write rule let it pass as ``self`` and the read checks left it to the write rule."""
+    errors, _, blocks = scan(f"import math\nclass A:\n    def f(math):\n        {line}")
+    assert errors and blocks
+
+
+def test_an_enum_is_not_spread_over_its_module():
+    errors, _, blocks = scan("import enum\nenum.global_enum(None)")
+    assert errors and blocks
+    assert codecheck._not_its_own("enum", "global_enum", None)
+
+
+def test_a_class_changer_decorates_a_class_only():
+    head = "from dataclasses import dataclass\n@dataclass\n"
+    assert scan(head + "class A:\n    x: int = 0")[0] == []
+    errors, _, blocks = scan(head + "def f():\n    pass")
+    assert any("not a decorator" in e for e in errors) and blocks
+
+
 # ------------------------------------------------ one answer to "is this file a helper" ----
 
 @pytest.mark.parametrize("where", ["installed", "loaded"])

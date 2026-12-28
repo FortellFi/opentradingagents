@@ -106,8 +106,8 @@ REACHING_NAMES = {("dashboard.library", "image_path"): "downloads a picture and 
                   ("decimal", "getcontext"): _FOR_ALL + " (decimal.Context(prec=9) is one of your own)",
                   **{k: _FOR_ALL for k in (
                       ("random", "setstate"), ("calendar", "setfirstweekday"), ("calendar", "c"),
-                      ("zoneinfo", "reset_tzpath"), ("decimal", "setcontext"), ("decimal", "BasicContext"),
-                      ("decimal", "DefaultContext"), ("decimal", "ExtendedContext"))}}
+                      ("zoneinfo", "reset_tzpath"), ("enum", "global_enum"), ("decimal", "setcontext"),
+                      ("decimal", "BasicContext"), ("decimal", "DefaultContext"), ("decimal", "ExtendedContext"))}}
 #: Decorators that change the class they are given: fine on a class written in the file, and nowhere else.
 CLASS_CHANGERS = [dataclasses.dataclass, functools.total_ordering, typing.final, typing.runtime_checkable,
                   typing.no_type_check]
@@ -474,13 +474,15 @@ def _ismodule(obj) -> bool:
     return isinstance(obj, types.ModuleType)
 
 
-def _writes(tree: ast.AST, bindings: Dict[str, str], add) -> None:
+def _writes(tree: ast.AST, bindings: Dict[str, str], add) -> Set[int]:
     """Changes to what a strategy did not make itself. One import is the same object for the app and
     every strategy, so ``statistics.mean = mine`` changes it for all of them.
 
     A closed rule, with nothing followed. An attribute may be written only on ``self``, in a method of a
     class in this file. A changing call or an item write may not be made on an imported name. A
-    decorator that changes a class may only decorate one written here."""
+    decorator that changes a class may only decorate one written here. Returns the ids of the nodes it
+    reported. A named limit: a method called through its class on a foreign class (``A.f(NormalDist)``)
+    has that class as ``self``; only the second look (``_watch``) can see it."""
     modules: Set[str] = set(bindings)
     taken: Dict[str, object] = {}   # what ``from x import y`` gave each name; _MISSING when not known
     for n in ast.walk(tree):
@@ -494,22 +496,27 @@ def _writes(tree: ast.AST, bindings: Dict[str, str], add) -> None:
     own: Set[int] = set()        # the ``self`` in ``self.x = ...`` that is surely an object of a class here
     decorating: Set[int] = set()
     for c in ast.walk(tree):
-        if isinstance(c, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+        if isinstance(c, ast.ClassDef):
             decorating |= {id(d.func if isinstance(d, ast.Call) else d) for d in c.decorator_list}
         for f in c.body if isinstance(c, ast.ClassDef) else ():
             params = [*getattr(f.args, "posonlyargs", []), *f.args.args] if isinstance(f, ast.FunctionDef) else []
             if len(params) > len(f.args.defaults if params else ()) and all(
                     getattr(d, "id", "") == "property" or getattr(d, "attr", "") == "setter" for d in f.decorator_list):
                 me, inside = params[0], list(ast.walk(f))
-                # the name is given nothing else in there: no assignment, inner parameter, match or except
-                if not any(me.arg in (getattr(x, "arg", 0), getattr(x, "name", 0), getattr(x, "rest", 0),
-                                      getattr(x, "asname", 0), x.id if isinstance(x, ast.Name)
-                                      and not isinstance(x.ctx, ast.Load) else 0)
-                           for x in inside if x is not me and not isinstance(x, ast.keyword)):
+                # not the name of an import, and given nothing else in there: no assignment, inner
+                # parameter, match or except
+                if me.arg not in modules and me.arg not in taken and not any(
+                        me.arg in (getattr(x, "arg", 0), getattr(x, "name", 0), getattr(x, "rest", 0),
+                                   getattr(x, "asname", 0), x.id if isinstance(x, ast.Name)
+                                   and not isinstance(x.ctx, ast.Load) else 0)
+                        for x in inside if x is not me and not isinstance(x, ast.keyword)):
                     own |= {id(x) for x in inside if isinstance(x, ast.Name) and x.id == me.arg}
+
+    reported: Set[int] = set()
 
     def change(node, why="which is not this strategy's own, so the app and every other strategy could get "
                          "the change too. Keep it in a list, dict or name of your own.") -> None:
+        reported.add(id(node))
         text = ast.unparse(node)[:60]
         add("error", _fmt(node.lineno, f"changes {text}, {why}"), block=f"changes {text}")
 
@@ -531,6 +538,7 @@ def _writes(tree: ast.AST, bindings: Dict[str, str], add) -> None:
             if any(obj is c for c in CLASS_CHANGERS):
                 change(n, "when it is not a decorator: it changes the class it is given. Write it as @ above a "
                           "class of your own.")
+    return reported
 
 
 def _static_scan(tree: ast.AST, beside=frozenset()) -> Tuple[List[str], List[str], List[str]]:
@@ -610,11 +618,11 @@ def _static_scan(tree: ast.AST, beside=frozenset()) -> Tuple[List[str], List[str
                 elif isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name):
                     own_attrs.add(n.target.id)
     own_attrs -= BUILTIN_ATTRS   # declaring a field ``obj`` does not make an error's ``.obj`` plain data
-    _writes(tree, bindings, add)
+    written = _writes(tree, bindings, add)
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute):
-            if not isinstance(node.ctx, ast.Load) and _chain_module(node.value, bindings) is not None:
-                pass   # a write, reported by _writes: not to be judged as a read of that name
+            if id(node) in written:
+                pass   # a change, reported by _writes: not to be judged as a read of that name
             elif node.attr in CLOCK_ATTRS:
                 add("error", _fmt(node.lineno, f"reads the wall clock with .{node.attr}(), so the decision "
                                                f"depends on when it runs, not on the candles. Use the "
