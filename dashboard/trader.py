@@ -3156,7 +3156,10 @@ class Trader:
         """Stop (or resume) all trading. Stopping skips every waiting approval and closes every
         position this app opened. Each one is tried on its own: a connection that cannot be
         reached never keeps the others open. Returns the closes that went through in ``closed``
-        and the ones that did not in ``failed``; reconcile keeps trying those."""
+        and the ones that did not in ``failed``; reconcile keeps trying those. Turning it off needs
+        ``source`` "dashboard": trading again is the user's step, never the CLI's."""
+        if not on and source != switchoff.USER_SOURCE:
+            raise TradeError("turning trading back on is the user's step: press Resume trading in the dashboard")
         state.write_json("kill.json", {"on": on, "at": int(time.time())})
         # who flipped it is recorded so the Desk can show "your agent turned the kill switch on"
         # apart from the user doing it themselves; it never changes what the switch does

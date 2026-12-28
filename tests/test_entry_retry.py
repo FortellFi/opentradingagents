@@ -335,7 +335,7 @@ def test_a_change_during_the_wait_ends_it_for_good(t, monkeypatch, what, word):
     if what.startswith("kill"):
         t.kill(True)
         if what == "kill_on_off":
-            t.kill(False)
+            t.kill(False, source="dashboard")
     elif what.startswith("off"):
         deployments.stop_live("sample-trend", "ZEPH", venue=CONN)
         if what == "off_on":
@@ -378,7 +378,7 @@ def test_a_switch_just_before_the_send_stops_the_retry(t, monkeypatch, what):
 def test_kill_on_and_off_while_a_try_is_out(t, monkeypatch):
     def price(ad, s):
         t.kill(True)
-        t.kill(False)
+        t.kill(False, source="dashboard")
         offline()
     monkeypatch.setattr(fake.FakeAdapter, "price", price)
     s = sig()
@@ -746,7 +746,7 @@ def test_a_kill_while_the_app_was_stopped_still_counts(t):
     entry_retry.begin(s, CONN, RISK)
     edit_record(s, run="other", pid=dead_pid(), first_at=time.time() - 20)
     t.kill(True)
-    t.kill(False)
+    t.kill(False, source="dashboard")
     t.handle_signal(s, AUTO, RISK)
     due(t)
     assert not t.positions() and t.approvals() == []

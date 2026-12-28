@@ -952,7 +952,7 @@ def test_a_trade_whose_fill_was_never_read_is_held_and_asked(t):
     sent = list(fake.BOOK["orders"])
     res = t.kill(True)
     assert not res["closed"] and res["failed"] and fake.BOOK["orders"] == sent
-    t.kill(False)
+    t.kill(False, source="dashboard")
     t.observe_account("demo", t.adapter("demo"), 500.0)   # a good read does not clear it: only you do
     assert t.positions()["demo:BTCUSDT"]["account_ask"] is True
     with pytest.raises(trader.TradeError, match="say whether"):

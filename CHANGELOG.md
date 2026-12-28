@@ -317,6 +317,14 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   Choosing a pause does not count as choosing your money limits. Not modelled in backtests.
 
 ### Changed
+- Turning trading back on after the kill switch is the user's step, in the dashboard: `unkill` is
+  removed, and **Resume trading** now shows on every banner that says trading is stopped, also while
+  a position is still open. The dashboard's web address refuses what loosens when the call does not
+  come from the page: resuming, a looser limit or pass rule, a strategy set to trade more, going
+  live, approving an order, connecting or removing a connection, and measuring the loss floor again.
+  Stopping, tightening and switching off need no such check, but are recorded as a script's and
+  handled as from the CLI: a tighter rule keeps the losses counted so far and a reached floor stays
+  reached. `promote` and `trade` stay the way for your agent after your yes. A program running as you can still imitate a browser: this stops a habit, not an attacker.
 - The deflated Sharpe now counts every try, not every strategy. The trial count used to be the
   number of distinct strategies with a recorded backtest, so forty settings of one strategy
   counted as one try and an edited `signal.py` under the same `version:` was not counted at all.

@@ -569,9 +569,16 @@ answer on the page when they start the account.
 If the user wants to stop, or anything looks wrong:
 ```
 $CLI kill         # skips pending approvals and closes every position opentradingagents opened
-$CLI unkill       # allow trading again
 ```
 The dashboard has the same switch ("Stop all trading").
+
+**Turning trading back on is the user's step, in the dashboard only.** No command does it, and a
+yes in the chat does not change that. When the user asks for it, tell them to press **Resume
+trading** in the red strip at the top of the dashboard.
+
+The same line holds for the dashboard's web address: do not call it from a script. Loosening a
+limit or a pass rule, going live, approving an order and connecting are refused there unless they
+come from the page. After the user's yes, use `promote` or `trade`.
 
 Backtests and signals are not promises. Trading futures can lose real money quickly; say so
 when the user moves from testnet to a live connection.
@@ -610,7 +617,7 @@ When the loss reaches it (two separate account reads in a row, never on a balanc
 cannot be read), the running dashboard closes every position opentradingagents opened on that
 account, never one the user opened by hand, and places nothing new there until the user
 raises the floor or presses Re-measure on the connection in the dashboard. No CLI command
-clears it: `unkill` does not, and `limits --set` can only lower the floor. While the account's
+clears it, and `limits --set` can only lower the floor. While the account's
 loss cannot be measured at all (no starting balance above zero, as when the account was empty
 when it was connected, or the balance read fails), new entries there are refused with that
 reason; nothing is closed on an unreadable balance. The user presses Re-measure to go on. A

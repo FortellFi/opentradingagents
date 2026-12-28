@@ -1542,11 +1542,8 @@ def cmd_alerts(args) -> None:
 
 
 def cmd_kill(args) -> None:
-    _print(trader.Trader(state.load_config()).kill(True, **state.agent_tags()))
-
-
-def cmd_unkill(args) -> None:
-    _print(trader.Trader(state.load_config()).kill(False, **state.agent_tags()))
+    res = trader.Trader(state.load_config()).kill(True, **state.agent_tags())
+    _print({**res, "says": "All trading is stopped until you press Resume trading in the dashboard."})
 
 
 def _parse_duration(text: str) -> int:
@@ -2057,8 +2054,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--symbol")
     sp.add_argument("--risk", type=float, default=None,
                     help="risk per trade in USD for the cost (default: your max_risk_per_trade_usd limit)")
-    add("kill", cmd_kill, "kill switch ON: skip pending approvals, close every position opentradingagents opened")
-    add("unkill", cmd_unkill, "kill switch OFF")
+    add("kill", cmd_kill, "kill switch ON: skip pending approvals, close every position opentradingagents opened "
+                          "(trading again is the user's step in the dashboard)")
     sp = add("alerts", cmd_alerts, "away alerts: status, test, a channel on/off, its levels, the daily "
                                    "time. Channels are added on the dashboard page only")
     sp.add_argument("action", nargs="?", default="status",
