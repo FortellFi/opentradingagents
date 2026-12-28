@@ -260,12 +260,20 @@ def generate(candles, params, position):
 ## 5. Debug it before you report anything
 
 ```
-opentradingagents validate my-strategy                                   # does generate() run at all
+opentradingagents validate my-strategy                                   # code check + does generate() run
 opentradingagents backtest my-strategy --symbol BTCUSDT --trades         # does it do what you meant
 opentradingagents backtest my-strategy --symbol BTCUSDT --venue binance  # at that venue's costs
 opentradingagents backtest my-strategy --symbol BTCUSDT --nearby          # do nearby settings work too
 opentradingagents backtest my-strategy --symbol BTCUSDT --why-few          # too few trades? where the candles went
 ```
+
+**Run `validate` right after you write `signal.py`.** It now runs a code check (`checks` in the
+output) that finds the common mistakes: reaching outside the calculation (network, files, keys),
+giving a different answer for the same candles or changing its inputs, an entry with no stop or a
+stop on the wrong side, and crashes on flat or zero-volume candles. Fix every `error` before you go on, and
+tell the user in plain words about any `warning` (it still passes, but it is worth a look). The
+code check catches mistakes; it is not a sandbox and does not make code from a stranger safe, so a
+strategy someone else sent still needs reading.
 
 Costs are on by default and follow the venue the user trades on, not the price source. Name it
 with `--venue` when nothing is connected yet; `--fee-bps` / `--slippage-bps` replace the numbers.
@@ -334,6 +342,14 @@ Pass `--trials N` to set the count by hand (it overrides both ends and the resul
 re-run with other costs or more bars is not a new try; `--nearby` neighbours are never counted
 unless you later run one as a setting of its own. The verdict does not change unless the user
 sets `deflated_sharpe_min` in their rules, and that floor reads the strict end.
+
+### Editing a strategy that already runs
+
+If the strategy is on paper or live, your edit does **not** reach it: each row runs the locked
+copy it was started with. Backtest the edit, then run
+`opentradingagents version-diff <strategy> --symbol <SYM>` and tell the user what changed and
+that the running row still uses the old rules. Switch it with `version-switch ... --confirm-switch`
+only after the user said yes (see the main skill, "After you edit a strategy that is running").
 
 ### One market or many?
 
