@@ -410,6 +410,10 @@ def classify(source: str, row: Dict, mid: str, rows_for_r=None) -> Optional[Dict
         return _msg(mid, at, "urgent", "no_stop", "No stop found at the venue",
                     [_what(row), "Its fill is now known, but no stop-loss was found. Check it at the venue."])
     if ev == "close_failed":
+        if row.get("held"):   # waiting for the user's answer: nothing is trying to close it
+            return _msg(mid, at, "urgent", "close_failed", "Still open, not covered by Stop all",
+                        [_what(row), "The app cannot tell if this trade is its own, so it does not close it. "
+                                     "Close it at the venue, or answer on the dashboard."])
         n, bare = row.get("attempts"), row.get("unprotected")
         return _msg(mid, at, "urgent", "close_failed", "Close failed, still open",
                     [_what(row), (f"{int(n)} closes refused in a row. " if isinstance(n, int) else "")

@@ -1128,3 +1128,289 @@ def test_a_held_position_stays_on_a_timeout(t, monkeypatch, verdict):
     out = t.kill(True)
     assert out["failed"] and "demo:BTCUSDT" in t.positions()
     assert not [r for r in events("closed")]
+
+
+# ---------------------------------------------------------------- a refused start changes nothing
+
+def _two_unsure(t):
+    """On the account in force: one position the venue shows as another trade, one it does not show."""
+    base = {"account": accounts.current("demo"), "account_unsure": True, "connection": "demo", "strategy": "s",
+            "side": "long", "qty": 0.001, "entry": 60_000.0, "stop": 59_000.0, "target": None, "order_id": "1",
+            "stop_order_id": "2", "opened_at": 1, "timeframe": "1h"}
+    state.write_json("positions.json", {"demo:BTCUSDT": {**base, "symbol": "BTCUSDT"},
+                                        "demo:ETHUSDT": {**base, "symbol": "ETHUSDT", "order_id": "3"}})
+    fake.BOOK["positions"]["BTCUSDT"] = {"side": "long", "qty": 0.05, "entry": 61_234.0}
+
+
+def _hold(**kw):
+    accounts.edit(lambda d: d["connections"]["demo"].update(kw))
+
+
+@pytest.mark.parametrize("case", ["not waiting", "waiting for a new account", "no floor", "not active",
+                                  "no balance", "refused at the last moment"])
+def test_a_refused_start_leaves_every_position_on_the_books(t, monkeypatch, case):
+    change(t)
+    _two_unsure(t)
+    floor = 40.0
+    if case == "not waiting":
+        _hold(hold=None)
+    elif case == "waiting for a new account":
+        _hold(hold={"kind": "ended", "from": "a2", "to": None, "since": 1})
+    elif case == "no floor":
+        floor = None
+    elif case == "not active":
+        accounts.edit(lambda d: d["accounts"]["a2"].update(state="ended"))
+    elif case == "no balance":
+        fake.BOOK["balance"] = 0.0
+    else:   # another caller decided between our check and our write
+        monkeypatch.setattr(accounts, "start", lambda *a, **k: (_ for _ in ()).throw(ValueError("too late")))
+    before, base = t.positions(), t.connections()["demo"]["baseline_equity"]
+    with pytest.raises((ValueError, trader.TradeError)):
+        t.start_account("demo", floor, [])
+    assert t.positions() == before
+    assert not events("closed") and not events("account_other_trade_left")
+    assert t.connections()["demo"]["baseline_equity"] == base
+
+
+def test_a_read_that_fails_midway_starts_nothing(t, monkeypatch):
+    change(t)
+    _two_unsure(t)
+    good = fake.FakeAccountsAdapter.position
+    monkeypatch.setattr(fake.FakeAccountsAdapter, "position", lambda self, s: good(self, s) if s == "BTCUSDT"
+                        else (_ for _ in ()).throw(RuntimeError("down")))
+    before = t.positions()
+    with pytest.raises(trader.TradeError, match="nothing was changed"):
+        t.start_account("demo", 40.0, [])
+    assert t.positions() == before and "Account 2 started" in accounts.entry_block("demo")
+
+
+def test_a_start_is_for_the_account_you_were_shown(t, monkeypatch):
+    """The venue moves to a third account while the start is being checked: the floor you set was
+    for Account 2, so it never starts Account 3."""
+    change(t)
+    _two_unsure(t)
+    before, good = t.positions(), fake.FakeAccountsAdapter.position
+
+    def moved(self, s):
+        accounts.observe("demo", ident("EV-THIRD"), 500.0, now=5000)
+        accounts.observe("demo", ident("EV-THIRD"), 500.0, now=5060)
+        return good(self, s)
+    monkeypatch.setattr(fake.FakeAccountsAdapter, "position", moved)
+    with pytest.raises(ValueError, match="another account"):
+        t.start_account("demo", 40.0, [])
+    assert accounts.current("demo") == "a3" and accounts.floor_for("demo") is None
+    assert t.positions() == before
+
+
+def test_a_crash_right_after_the_start_is_finished_later_and_opens_nothing_meanwhile(t, monkeypatch):
+    change(t, equity=500.0)
+    _two_unsure(t)
+    fake.BOOK["positions"]["ETHUSDT"] = {"side": "long", "qty": 0.001, "entry": 60_000.0}   # this one is ours
+    with monkeypatch.context() as m:
+        m.setattr(trader.Trader, "_finish_start", lambda self, ch: (_ for _ in ()).throw(OSError("disk full")))
+        with pytest.raises(OSError):
+            t.start_account("demo", 40.0, [])
+    assert set(t.positions()) == {"demo:BTCUSDT", "demo:ETHUSDT"}
+    assert "not finished" in accounts.entry_block("demo")
+    again = trader.Trader(state.load_config())            # the app starts again
+    again.reconcile()
+    again.apply_account_changes()
+    assert accounts.entry_block("demo") is None
+    pos = again.positions()
+    assert set(pos) == {"demo:ETHUSDT"} and pos["demo:ETHUSDT"]["account"] == "a2"
+    assert len(events("closed")) == 1 and len(events("account_other_trade_left")) == 1
+    assert again.connections()["demo"]["baseline_equity"] == 500.0
+
+
+def test_two_starts_at_once_make_one(t):
+    import threading
+    change(t)
+    _two_unsure(t)
+    ts, res = [t, trader.Trader(state.load_config())], []
+
+    def go(x):
+        try:
+            res.append(x.start_account("demo", 40.0, [])["account"])
+        except (ValueError, trader.TradeError) as e:
+            res.append(e)
+    th = [threading.Thread(target=go, args=(x,)) for x in ts]
+    [x.start() for x in th]
+    [x.join() for x in th]
+    assert [r for r in res if r == "a2"] == ["a2"] and len(res) == 2
+    assert t.positions() == {} and len(events("closed")) == 2
+    assert len(events("account_started")) == 1 and len(events("account_other_trade_left")) == 1
+
+
+# ---------------------------------------------------------------- an account marked ended by mistake
+
+def end_wrongly(t, at=1060):
+    read(t, at, st="ended", reason="its time ran out", result="Passed")
+    read(t, at + 60, st="ended", reason="its time ran out", result="Passed")
+    assert accounts.load()["accounts"]["a1"]["state"] == "ended"
+    fake.BOOK["identity"] = ident()          # the venue shows it active again
+
+
+def test_you_can_undo_a_wrong_end_and_no_limit_moves(t):
+    deploy()
+    read(t, 1000)
+    accounts.edit(lambda d: d["accounts"]["a1"].update(floor_usd=6.0))
+    end_wrongly(t)
+    base, day = t.connections()["demo"], state.read_json("day_equity.json", {})
+    lim = state.load_config()["limits"]
+    fake.BOOK["balance"] = 97.0
+    res = t.reopen_account("demo")
+    a1 = accounts.load()["accounts"]["a1"]
+    assert a1["state"] == "active" and accounts.entry_block("demo") is None
+    assert not (a1["reason"] or a1["result"] or a1["ended_at"] or a1["final_equity"])
+    # nothing is loosened: the loss is counted from where it was, and nothing trades by itself
+    assert a1["floor_usd"] == 6.0 and a1["start_equity"] == 100.0
+    assert t.connections()["demo"] == base and state.load_config()["limits"] == lim
+    assert state.read_json("day_equity.json", {}) == day
+    assert t.account_state("demo")["account_loss"] == 3.0
+    assert [d["approval"] for d in deployments.load() if d["mode"] == "live"] == ["off"]
+    assert "stays off" in res["says"] and len(events("account_reopened")) == 1
+    t.apply_account_changes()
+    assert len(events("account_ended")) == 1
+
+
+def test_a_strategy_set_to_trade_during_the_hold_does_not_start_with_the_undo(t):
+    deploy()
+    read(t, 1000)
+    end_wrongly(t)
+    items = state.read_json("deployments.json", [])
+    items[1]["approval"] = "auto"            # an agent set it again while nothing could open
+    state.write_json("deployments.json", items)
+    t.reopen_account("demo")
+    assert [d["approval"] for d in deployments.load() if d["mode"] == "live"] == ["off"]
+
+
+@pytest.mark.parametrize("now_shows, why", [
+    (ident(st="ended"), "still shows"), (ident("EV-OTHER"), "another account"), (ident(None), "did not say"),
+    (RuntimeError("down"), "could not be read")])
+def test_an_end_is_not_undone_without_a_good_read_of_the_same_account(t, now_shows, why):
+    read(t, 1000)
+    end_wrongly(t)
+    fake.BOOK["identity"] = now_shows
+    with pytest.raises(trader.TradeError, match=why):
+        t.reopen_account("demo")
+    assert accounts.load()["accounts"]["a1"]["state"] == "ended" and "ended" in accounts.entry_block("demo")
+
+
+def test_only_an_ended_account_can_be_taken_back(t):
+    read(t, 1000)
+    with pytest.raises(ValueError, match="has not ended"):
+        t.reopen_account("demo")
+    change(t, at=2000)      # ended because another account started: that is a start, with its floor
+    with pytest.raises(ValueError, match="has not ended"):
+        t.reopen_account("demo")
+    assert "Account 2 started" in accounts.entry_block("demo")
+
+
+def test_money_that_came_in_while_it_was_marked_ended_is_not_profit(t):
+    read(t, 1000)
+    end_wrongly(t)
+    fake.BOOK["balance"] = 150.0
+    t.reopen_account("demo")
+    hold = accounts.load()["connections"]["demo"]["hold"]
+    assert hold["kind"] == "balance" and hold["rise"] == 50.0
+    assert "top-up" in accounts.entry_block("demo")
+
+
+def test_a_true_end_ends_it_again_after_an_undo(t):
+    read(t, 1000)
+    end_wrongly(t)
+    t.reopen_account("demo")
+    read(t, 5000, st="ended")
+    assert accounts.entry_block("demo") is None
+    read(t, 5060, st="ended")
+    assert "ended" in accounts.entry_block("demo") and len(events("account_ended")) == 2
+
+
+@pytest.mark.parametrize("headers, code", [({}, 403), ({"Sec-Fetch-Site": "same-origin"}, 200)])
+def test_undoing_an_end_is_taken_from_the_page_only(t, headers, code):
+    read(t, 1000)
+    end_wrongly(t)
+    srv, port = _serve(t)
+    try:
+        got, _ = _call(port, "/api/accounts/reopen", {"connection": "demo"}, headers)
+    finally:
+        srv.shutdown()
+    assert got == code and (accounts.entry_block("demo") is None) == (code == 200)
+    from dashboard import cli
+    with pytest.raises(SystemExit):
+        cli.build_parser().parse_args(["accounts", "--reopen"])
+
+
+def test_one_bad_read_kept_by_the_adapter_never_counts_twice(t):
+    """The state came from one reply the adapter still holds (the next one failed): looking at it
+    again later is not a second read."""
+    read(t, 1000)
+    read(t, 1060, st="ended", as_of=1055.0)
+    read(t, 1120, st="ended", as_of=1055.0)
+    read(t, 1180, st="ended", as_of=1055.0)
+    assert accounts.load()["accounts"]["a1"]["state"] == "active"
+    read(t, 1240, st="ended", as_of=1235.0)
+    assert accounts.load()["accounts"]["a1"]["state"] == "ended"
+
+
+def test_fortell_says_when_its_state_was_read():
+    ad = _fortell({"accountId": "EV-1"}, {"challenge": {"status": "expired"}})
+    ad._progress_at -= 90
+    assert ad.account_identity()["as_of"] == ad._progress_at
+    assert _fortell({"accountId": "EV-1"}).account_identity()["as_of"] == pytest.approx(time.time(), abs=5)
+
+
+# ---------------------------------------------------------------- a held position is outside Stop all trading
+
+def test_a_held_position_says_stop_all_does_not_cover_it(t, monkeypatch):
+    read(t, time.time() - 100)
+    _unsure_long()
+    t._hold_for_you("demo:BTCUSDT", t.positions()["demo:BTCUSDT"])
+    assert "Stop all trading does not close it" in events("account_position_check")[0]["message"]
+    sent = list(fake.BOOK["orders"])
+    out = t.kill(True)
+    assert fake.BOOK["orders"] == sent and not out["closed"]
+    assert out["failed"][0]["held"] is True and "does not cover" in out["failed"][0]["error"]
+    # tried until the slow pace: the loud message does not claim it is still trying to close it
+    for _ in range(len(trader.CLOSE_RETRY_DELAYS)):
+        t._close("demo:BTCUSDT", "kill switch")
+    loud = events("close_failed")[0]
+    assert "does not cover" in loud["message"] and "Still trying" not in loud["message"]
+    from dashboard import alerts
+    said = json.dumps(alerts.classify("trades.jsonl", loud, "m1"))
+    assert "Still trying" not in said and "not covered by Stop all" in said
+    # the venue no longer shows it, and that is not proof: no claim that the kill switch covers it
+    fake.BOOK["positions"].clear()
+    monkeypatch.setattr(trader, "MISS_CONFIRM_SECONDS", 0)
+    t._missing.clear()
+    for _ in range(3):
+        t._confirm_missing("demo:BTCUSDT", t.positions()["demo:BTCUSDT"], time.time())
+    said = events("missing_account_unsure")
+    assert said and "does not cover" in said[0]["message"] and "kill switch still cover" not in said[0]["message"]
+
+
+def test_an_answer_lets_the_kill_switch_finish(t):
+    change(t)
+    _ours(t, "a2", account_unsure=True, account_ask=True)
+    fake.BOOK["positions"]["BTCUSDT"] = {"side": "long", "qty": 0.001, "entry": 60_000.0}
+    assert t.kill(True)["failed"]
+    t.start_account("demo", 40.0, [], positions={"demo:BTCUSDT": "mine"})
+    p = t.positions()
+    p["demo:BTCUSDT"]["pending_close"]["next_try"] = 0
+    state.write_json("positions.json", p)
+    t.reconcile()
+    assert t.positions() == {} and "BTCUSDT" not in fake.BOOK["positions"]
+
+
+def test_a_held_positions_stop_is_not_moved(t, monkeypatch):
+    read(t, time.time() - 100)
+    _unsure_long()
+    pos = {**t.positions()["demo:BTCUSDT"], "account_ask": True}
+    moved = []
+    monkeypatch.setattr(fake.FakeAccountsAdapter, "move_stop", lambda self, *a: moved.append(a) or {}, raising=False)
+    bar = {"ts": int(time.time()) * 1000, "close": 66_000.0, "high": 66_000.0, "low": 66_000.0, "open": 66_000.0}
+    rules = {"trailing_stop": {"activation_r": 1.0, "distance_r": 1.0}}
+    t._trail("demo:BTCUSDT", pos, [bar], "1h", rules)
+    assert moved == []
+    t._trail("demo:BTCUSDT", {**pos, "account_ask": False}, [bar], "1h", rules)
+    assert len(moved) == 1, "the same position not held is trailed as usual"

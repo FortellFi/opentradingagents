@@ -68,7 +68,7 @@ EVENT_KINDS: Dict[str, Tuple[str, ...]] = {
     # until the user chooses; a position kept open because its account is unconfirmed is a problem
     "account_ended": ("stopped",), "account_changed": ("stopped",), "account_balance_rose": ("stopped",),
     "account_position_check": ("problem",), "missing_account_unsure": ("problem",),
-    "account_seen": (), "account_started": (), "account_kept": (), "account_position_kept": (),
+    "account_seen": (), "account_started": (), "account_reopened": (), "account_kept": (), "account_position_kept": (),
     "account_other_trade_left": (),
     # journal.jsonl
     "limits_set": (), "trade_settings": (), "deployment": (), "backtest": (),

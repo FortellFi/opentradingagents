@@ -109,6 +109,24 @@ const POS = n => Array.from({length: n}, (_, i) => ({connection: "demo-exchange"
   await setKill(true);
   out.failed = bar();
 
+  // E2) a position held for the user's answer: not covered, never "keeps trying to close it"
+  const HELD = {...POS(1)[0], account_ask: true};
+  seed({positions: [HELD, ...POS(2).slice(1)]});
+  confirmKill();
+  out.heldConfirm = T.dialog.body; T.dialog = null;
+  POST_IMPL = async () => ({kill_switch: true, closed: [{symbol: "NODE", pnl: 0.30}],
+    failed: [{symbol: "ZEPH", connection: "demo-exchange", held: true}]});
+  LOAD_STATE = async () => { S.data.trading.positions = [HELD]; };
+  const heldStop = setKill(true);
+  onTrade({event: "failed", action: "close", held: true, connection: "demo-exchange", symbol: "ZEPH"});
+  out.heldSeen = T.stop.seen.length;
+  await heldStop;
+  out.heldDone = bar();
+  out.heldRow = stopRowTag(HELD);
+  T.stop = null; paintBar();
+  out.heldReload = bar();
+  LOAD_STATE = async () => {};
+
   // F) the request failed / timed out: never guess. Say "Not confirmed. Checking...", read the real
   //    state, then show it. Here the server comes back still stopping with 2 open.
   seed({positions: POS(2)});
@@ -183,6 +201,17 @@ def test_a_failed_close_is_named_in_danger_style():
     bar = _run()["failed"]
     assert "banner kill" in bar and "still open" in bar and "VANE" in bar
     assert "keeps trying" in bar and "3 positions closed" in bar
+
+
+def test_a_held_position_is_said_to_be_not_covered():
+    o = _run()
+    assert "Close <b>1 open position</b>" in o["heldConfirm"], "the held one is not promised to be closed"
+    for k in ("heldConfirm", "heldDone", "heldReload"):
+        assert "Not covered:" in o[k] and "ZEPH on demo-exchange" in o[k], k
+        assert "keeps trying" not in o[k], k
+    assert o["heldSeen"] == 0 and o["heldRow"] == "", "not counted as one being closed"
+    assert "1 position closed" in o["heldDone"] and "banner kill" in o["heldDone"]
+    assert "All trading is stopped." in o["heldReload"] and 'data-tr="resume"' in o["heldReload"]
 
 
 def test_a_failed_request_shows_the_true_state_not_a_guess():

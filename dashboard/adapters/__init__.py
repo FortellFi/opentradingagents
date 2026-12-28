@@ -275,7 +275,9 @@ class BaseAdapter:
              "reason": str | None,      # why it ended, in the venue's plain words
              "result": str | None,      # a short result label the venue gives, if any
              "started_at": seconds | None, "ends_at": seconds | None,
-             "size_usd": float | None, "currency": str | None}
+             "size_usd": float | None, "currency": str | None,
+             "as_of": seconds}          # optional: when the venue's reply was read, for an adapter
+                                        # that keeps one; the same reply never counts as two reads
 
         Raise on a failed read: an error is never read as a new account. An adapter without
         this method has one lasting account per connection (the default, None)."""

@@ -370,7 +370,8 @@ class Adapter(BaseAdapter):
         """Which Fortell account this key trades, from the account block every read already
         fetches (``/perps/positions``, cached a few seconds) and the last ``/progress`` read made
         for the account card. No call is made for this alone, beyond the cached account read.
-        An unfamiliar status word says nothing (None), never "ended"."""
+        An unfamiliar status word says nothing (None), never "ended". ``as_of``: when the older
+        of the replies it is built from was read, so one reply looked at twice is one read."""
         acct = self._account()
         prog = self._progress_memo if (self._progress_memo is not None and
                                        time.time() - self._progress_at <= self.PROGRESS_MEMO_SECONDS) else {}
@@ -402,6 +403,7 @@ class Adapter(BaseAdapter):
         if st != "ended" and ends_at and time.time() > ends_at:
             st, reason = "ended", "its time ran out"
         return {"id": str(vid) if vid else None, "state": st, "reason": reason, "result": result,
+                "as_of": self._progress_at if ch else self._account_at,
                 "started_at": started, "ends_at": ends_at,
                 "size_usd": _num(acct, "capitalUsd", "startingCapitalUsd"), "currency": "USD"}
 

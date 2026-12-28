@@ -971,7 +971,8 @@ export function repaintPositions(){
    yet, so its entry and size are only what was asked for. A short tag in the side badge's style. */
 // ...and, while a Stop-all runs, whether this one is closing, closed or still open
 const fillUnknownTag = p => (p ? stopRowTag(p) : "") + fillTagOnly(p);
-const fillTagOnly = p => p && p.provisional ? `<span class="pp-side u" title="Not yet seen at the venue. Entry and size are as asked.">fill unknown</span>` : "";
+const fillTagOnly = p => (p && p.provisional ? `<span class="pp-side u" title="Not yet seen at the venue. Entry and size are as asked.">fill unknown</span>` : "")
+  + (p && p.account_ask ? `<span class="pp-side u" title="Stop all trading does not close it: the app cannot tell if this trade is its own.">Stop all skips it</span>` : "");
 /* The venue's own liquidation figure against the stop, on a position only when it comes first or
    sits close. "Not checked" is not a tag: it would sit on most positions with leverage and say
    nothing to act on (the approval box and the CLI say it). */
@@ -1898,7 +1899,7 @@ function detOf(e){
   return kv;
 }
 const ACCOUNT_WORDS = {account_seen: "account", account_ended: "account ended", account_changed: "new account",
-                       account_started: "account started", account_balance_rose: "balance rose", account_kept: "account"};
+                       account_started: "account started", account_reopened: "account not ended", account_balance_rose: "balance rose", account_kept: "account"};
 function activityItems(pos, withClaude){
   const out = [];
   sigLog().forEach(s => {
@@ -1912,7 +1913,7 @@ function activityItems(pos, withClaude){
     else if (e.event === "closed") out.push({...base, type: "close", title: e.side || "", pnl: e.pnl, sub: e.exit_reason || e.reason || "exit"});
     // a failed CLOSE is not a refused order: nothing new opened, the position is still open and the
     // close is retried. Keep the refused style/colour, but say so (side when known).
-    else if (e.event === "failed" && e.action === "close") out.push({...base, type: "refused", title: e.side || "", word: "close failed", tone: "k-ref", sub: "trying again", raw: reasonsOf(e)[0] || ""});
+    else if (e.event === "failed" && e.action === "close") out.push({...base, type: "refused", title: e.side || "", word: e.held ? "not closed" : "close failed", tone: "k-ref", sub: e.held ? "held for your answer, Stop all skips it" : "trying again", raw: reasonsOf(e)[0] || ""});
     else if (["rejected", "skipped", "failed", "nofill"].includes(e.event)){
       const sk = calmSkip(e);
       out.push({...base, type: sk ? "skipped" : "refused", skip: !!sk, title: "",

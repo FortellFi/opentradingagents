@@ -1820,15 +1820,17 @@ class _Handler(BaseHTTPRequestHandler):
                                                    body.get("mode", "off"))
                 self.live.publish("state", self.live.snapshot())
                 return self._json(200, res)
-            elif u.path in ("/api/accounts/start", "/api/accounts/keep"):
-                # Trading on a new account, and how a balance rise is counted, are the user's own
-                # choices: given on the page only, as for the news answer. A browser sends one of
+            elif u.path in ("/api/accounts/start", "/api/accounts/keep", "/api/accounts/reopen"):
+                # Trading on a new account, taking back an end that was wrong, and how a balance
+                # rise is counted, are the user's own choices: given on the page only, as for the news answer. A browser sends one of
                 # these headers with every POST; a script does not.
                 if not (self.headers.get("Origin") or self.headers.get("Sec-Fetch-Site")):
-                    return self._json(403, {"error": "starting on a new account is your own choice: make it "
+                    return self._json(403, {"error": "what trades on an account is your own choice: make it "
                                                      "on the dashboard page"})
                 if u.path == "/api/accounts/keep":
                     res = T.keep_counting_account(body["connection"])
+                elif u.path == "/api/accounts/reopen":
+                    res = T.reopen_account(body["connection"])
                 else:
                     res = T.start_account(body["connection"], body.get("floor_usd"), body.get("choices") or [],
                                           positions=body.get("positions") or {})

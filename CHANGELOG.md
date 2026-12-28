@@ -179,6 +179,13 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   Existing homes need no step: records are added in `accounts.json` (0600); `trades.jsonl` is
   never rewritten. Old rows go to the current account only where it can be shown (the venue's
   start time, or the connection was set up on this account), else to "Earlier account".
+  A start that is refused changes nothing: every check runs first, the start is put on record,
+  and only then is a position moved or taken off the books; one cut off by a crash is finished
+  at the next start of the app, and nothing new opens until then. An account marked ended by
+  mistake can be taken back on the page ("It has not ended"): the venue is read again and must
+  agree, the loss count, floors and limits stay as they were and its strategies stay off. A
+  position the app cannot tell from your own trade is held for your answer, and Stop all trading
+  does not close it: the notice, the position, the confirm window and the stop summary say so.
 - Strategy code check: `validate` now reads and tries each `signal.py` for common mistakes: reaching the network, files or
   keys, a different answer for the same candles, an entry with no stop or a stop on the wrong side, a crash on flat prices.
   Code seen to reach outside is reported and not run. It catches mistakes; it is not a sandbox, so read a stranger's code.

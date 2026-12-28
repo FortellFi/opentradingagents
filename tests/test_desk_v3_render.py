@@ -107,6 +107,7 @@ try { DV.gv = "all"; out.heroall = renderDeskV3(); DV.gv = _single; } catch (e){
 // the Account views (accounts.js): the Overview as it renders for each account and for all of them
 out.acctviews = {};
 // the account notice at the bottom of the sidebar, and its slim bar for narrow screens
+try { AC.dlg = "fortell-eval"; out.acctdialog = acDialog(); AC.dlg = null; } catch (e){ out.acctdialog = "THREW: " + e.message; }
 try { out.notice = acNoticeHTML(acNotices(), false); out.noticebar = acNoticeHTML(acNotices(), true); } catch (e){ out.notice = out.noticebar = "THREW: " + e.message; }
 const _acList = ((S.data.trading || {}).accounts || {}).accounts || [];
 if (_acList.length > 1){
@@ -2680,6 +2681,23 @@ def test_the_notice_for_a_new_account_is_small_and_complete(page, d, tmp_path):
 def test_the_notice_while_waiting_for_a_new_account(page, d, tmp_path):
     n = render(held(page, {"kind": "ended", "from": "a1", "to": None, "offer": []}), d, tmp_path)["notice"]
     assert "Waiting for a new account" in n and "Details" in n and "Start" not in n and "Look back" in n
+
+
+def test_a_wrong_end_can_be_undone_from_the_window(page, d, tmp_path):
+    out = render(held(page, {"kind": "ended", "from": "a1", "to": None, "offer": []}), d, tmp_path)["acctdialog"]
+    assert 'data-acreopen="fortell-eval"' in out and "It has not ended" in out and "strategies stay off" in out
+    new = render(held(page, {"kind": "changed", "from": "a1", "to": "a2", "offer": []}), d, tmp_path)["acctdialog"]
+    assert "Start on Account 2" in new and "data-acreopen" not in new, "a new account is a start, with its own floor"
+
+
+@pytest.mark.parametrize("to", [None, "a2"])
+def test_a_held_trade_says_stop_all_does_not_cover_it_everywhere(page, d, tmp_path, to):
+    p = held(page, {"kind": "changed" if to else "ended", "from": "a1", "to": to, "offer": []})
+    p["trading"]["positions"][0].update(connection="fortell-eval", account_ask=True)
+    out = render(p, d, tmp_path)
+    assert "Stop all skips 1 trade" in out["notice"]
+    assert "Stop all trading does not close" in out["acctdialog"]
+    assert "Stop all skips it" in out["acctviews"]["all"], "and on the position itself"
 
 
 def test_the_notice_when_the_balance_rose(page, d, tmp_path):
