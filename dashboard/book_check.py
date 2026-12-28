@@ -238,10 +238,11 @@ def status(loaded: Optional[Dict] = None) -> Dict:
                         "defaults": DEFAULT}}
 
 
-def page_only_reason(change: Dict) -> Optional[str]:
+def page_only_reason(change: Dict, old: Optional[Dict] = None) -> Optional[str]:
     """Why ``change`` is the user's own step on the page, or None when anyone may make it. Raises
-    ValueError on a value that is not allowed at all."""
-    old = load()
+    ValueError on a value that is not allowed at all. ``old``: the setting it is compared with
+    (``load``), read now when not given."""
+    old = old or load()
     if old["problem"]:
         return (f"the book check in force cannot be read, so a stricter one cannot be told from a looser one; "
                 f"{PAGE_ONLY}")
@@ -250,19 +251,21 @@ def page_only_reason(change: Dict) -> Optional[str]:
 
 
 def set_rule(change: Dict, source: str, page: bool = False) -> Dict:
-    """Change some values. ``page`` is the user on the dashboard page:
-    only then may it loosen. Raises ValueError with the next step; writes nothing on a refusal.
-    Journalled as ``book_check_set`` (the history of changes)."""
+    """Change some values. ``page`` is the user on the dashboard page: only then may it loosen.
+    Raises ValueError with the next step; writes nothing on a refusal. Read, judged and written as
+    one step, so of two changes at once neither is lost and none is judged by an older setting. An
+    entry never waits for it: ``load`` takes no lock. Journalled as ``book_check_set``."""
     if not isinstance(change, dict) or not change:
         raise ValueError("say what to change, e.g. mode watch or max_cost_bps 15")
-    old = load()
-    rule = validate({**old["rule"], **change})
-    why = None if page else page_only_reason(change)
-    if why:
-        raise ValueError(why)
-    state.write_json(FILE, {**rule, "set_by": source, "set_at": int(time.time())})
     from . import trader   # late: trader imports this module
-    trader._journal("book_check_set", old=old["rule"], new=rule, says=describe(rule), source=source)
+    with state.exclusive(FILE):
+        old = load()
+        rule = validate({**old["rule"], **change})
+        why = None if page else page_only_reason(change, old)
+        if why:
+            raise ValueError(why)
+        state.write_json(FILE, {**rule, "set_by": source, "set_at": int(time.time())})
+        trader._journal("book_check_set", old=old["rule"], new=rule, says=describe(rule), source=source)
     return status()
 
 

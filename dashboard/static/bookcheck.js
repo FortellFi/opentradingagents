@@ -50,7 +50,9 @@ export function bcValues(e){
   }
   return out;
 }
-const bcDirty = (st, e) => Object.entries(bcValues(e)).some(([k, v]) => v !== st[k]);
+/* Only what was changed here is sent, so a change made elsewhere meanwhile stays. */
+export const bcChange = (st, e) => Object.fromEntries(Object.entries(bcValues(e)).filter(([k, v]) => v !== st[k]));
+const bcDirty = (st, e) => Object.keys(bcChange(st, e)).length > 0;
 
 /* Whether the edit asks for less than the setting now: the page then asks first. The server decides
  * again by its own rule (book_check.loosening_reason). */
@@ -177,7 +179,7 @@ export function bcPaint(){
 async function bcSave(){
   BC.busy = true; BC.msg = null; bcPaint();
   try {
-    await post("/api/book-check", bcValues(BC.edit));
+    await post("/api/book-check", bcChange(BC.data.book_check, BC.edit));
     BC.msg = {text: "Saved. It counts from the next entry."};
     BC.busy = false;
     await bcLoad();

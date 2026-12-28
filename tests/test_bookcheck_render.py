@@ -92,11 +92,12 @@ def test_what_is_typed_is_sent_as_the_server_wants_it(strat_home):
     fix = _fix("block")
     out = json.loads(_run(fix, "const same = bcDirty(BC.data.book_check, BC.edit), sent = bcValues(BC.edit);"
                                "BC.edit.max_cost_share_of_risk = '7'; BC.edit.max_cost_usd = ' 0.50 ';"
-                               "const out = {same, sent, typed: bcValues(BC.edit)};"))
+                               "const out = {same, sent, typed: bcValues(BC.edit), change: bcChange(BC.data.book_check, BC.edit)};"))
     assert out["same"] is False                                 # untouched, nothing to save
     assert all(out["sent"][k] == fix["book_check"][k] for k in book_check.DEFAULT)
     assert out["typed"]["max_cost_share_of_risk"] == 0.07 and out["typed"]["max_cost_usd"] == 0.5
-    book_check.set_rule(out["typed"], source="dashboard", page=True)   # and the server takes it
+    assert out["change"] == {"max_cost_share_of_risk": 0.07, "max_cost_usd": 0.5}   # only what was changed
+    book_check.set_rule(out["change"], source="dashboard", page=True)   # and the server takes it
 
 
 @pytest.mark.parametrize("change", [

@@ -176,6 +176,35 @@ def test_an_agent_may_only_tighten_and_the_page_may_loosen(strat_home):
     assert len(hist) == 4 and hist[-1]["source"] == "dashboard" and hist[0]["new"]["mode"] == "watch"
 
 
+@pytest.mark.parametrize("first,second,want", [
+    # two that tighten at once: neither is lost
+    ({"max_cost_bps": 10.0}, {"mode": "block"}, {"max_cost_bps": 10.0, "mode": "block"}),
+    # stricter than the setting it read, looser than the one now in force: refused, not written
+    ({"max_cost_bps": 15.0}, {"max_cost_bps": 5.0}, {"max_cost_bps": 5.0, "mode": "watch"})])
+def test_two_changes_at_once_never_lose_a_tightening_or_slip_a_loosening_past(strat_home, monkeypatch, first, second, want):
+    choose(mode="watch")
+    real, other, said = book_check.loosening_reason, [], []
+
+    def set_it(change):
+        try:
+            book_check.set_rule(change, source="cli", page=False)
+        except ValueError as e:
+            said.append(str(e))
+
+    def slow(old, new):   # the other caller comes in while the first one is between its read and its write
+        why = real(old, new)
+        if not other:
+            other.append(threading.Thread(target=set_it, args=(second,)))
+            other[0].start()
+            other[0].join(0.5)
+        return why
+    monkeypatch.setattr(book_check, "loosening_reason", slow)
+    set_it(first)
+    other[0].join()
+    rule = book_check.load()["rule"]
+    assert {k: rule[k] for k in want} == want, (rule, said)
+
+
 def test_bad_values_are_refused_with_the_next_step(strat_home):
     for change in ({"mode": "loud"}, {"max_cost_bps": 0}, {"max_cost_bps": float("nan")}, {"timeout_s": 60},
                    {"depth_band_bps": 33}, {"unreadable": "maybe"}, {"colour": 1}, {"max_cost_bps": True}):
