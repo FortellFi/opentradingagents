@@ -20,6 +20,16 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   and both count. Optional by default; `test-plan setting --mode required` lets a run pass only as
   planned. Making that looser, and a yes to a test added after a result, are the user's steps on the
   dashboard. The strategy page shows the plan and the count.
+- **Strategy weights**, off by default (Connections, Your limits; `opentradingagents weights`; `GET` and
+  `POST /api/weights`). When on, a live strategy's risk per trade follows its own closed live trades,
+  counted in R for the version, account and connection it runs now. Everyone starts at 100%; nothing
+  moves before 20 trades; the average is pulled toward the group's; the weight stays between 50% and
+  100% and moves at most 10 points a day. You can also cap one strategy yourself. Above 100% (to 150%)
+  only on the page with a confirm, and never past a hard limit. New entries only, in auto, ask and the
+  practice run, and the approval card, the position and the journal say why a size changed. A record
+  that cannot be read never raises a size. Your agent may switch it on, lower a number or set a cap;
+  anything that raises risk is your step on the page. Off adds nothing to an order. The rule and a test
+  of whether it helps are in `docs/strategy-weights.md` (`tools/weights_sim.py`).
 - The count of tries for the deflated Sharpe now also counts a run made with `--no-record`, a saved run
   that was removed from the history, and every try a plan registered.
 - An entry that fails is followed up instead of dropped. A passing fault (the venue is busy or not

@@ -344,6 +344,24 @@ and market pairs on 4h crypto, pausing after 3 stops in 24 hours made the worst 
 smaller with no reliable gain in profit, and pausing a strategy after each loss did not improve
 results. That is one test, not a promise.
 
+**Strategy weights.** Off by default. When on, each live strategy's risk per trade follows its own live
+trades (same strategy, market, connection, account and version; paper and backtests never count): 100%
+at first, nothing moves before 20 trades, then at most 10 points a day between 50% and 100% of the usual
+risk. A cap holds one strategy lower, whatever its results. New entries only; the hard limits all apply
+after it. It is a slow safety net: switching a truly poor strategy off helps far more
+(`docs/strategy-weights.md`). Say so when the user asks whether to switch it on.
+
+```
+$CLI weights                                 # the setting and each live row: trades, average R, weight, what it needs
+$CLI weights --on                            # after the user said yes
+$CLI weights --cap 60 --strategy NAME --symbol SYMBOL --connection NAME   # hold one at or under 60%
+```
+
+The CLI can switch it on, lower `--floor` or `--max`, and set or lower a cap. Switching it off, raising a
+number (above 100% also needs a confirm) and removing a cap are the user's own step on the dashboard
+(Connections, Your limits); the CLI refuses and says so. `limits` shows it as `strategy_weights`, an
+approval and a position say why their size changed in `size_note`.
+
 A strategy with a **time limit** (`exits: {time_limit: ...}` in its strategy.md, or a default
 in `execution.exits`) is closed at market just after the candle that uses up its time, if
 neither its stop nor its target was hit first, whatever its trading mode. The activity log
