@@ -34,7 +34,7 @@ from . import (accounts, alerts, backtest, costs, data, deployments, desk_stats,
                paper, review, risk, signals, sources,
                spec, state, strategy_page, switchoff, testplan, trader, variants, versions, whatif)
 from .providers import hyperliquid, sec_edgar, treasury
-from . import kept, secrets
+from . import kept, locked_code, secrets
 from .wsclient import WebSocket
 
 HTML = Path(__file__).with_name("dashboard.html")
@@ -886,7 +886,10 @@ class Live:
             self.candles[(source, symbol, timeframe)] = candles
         self._recompute(source, symbol, timeframe)
 
-    def _recompute(self, source: str, symbol: str, timeframe: str) -> None:
+    def _recompute(self, source: str, symbol: str, timeframe: str, only: Optional[str] = None) -> None:
+        """Every strategy watched on this market, decided on its candles. Those of Auto ideas run in a
+        locked process (``locked_code``) and may be slow to answer, so each is done beside this, on a
+        thread of its own that comes back here with ``only`` its name."""
         with self.lock:
             candles = list(self.candles.get((source, symbol, timeframe), []))
             forming = self.forming.get((source, symbol, timeframe))
@@ -901,7 +904,12 @@ class Live:
             # Each row from its own locked version (versions.py): the card and the paper record
             # from the paper row's, each connection from its live row's, and a position opened
             # under an older version from that one, for its exits only. One evaluation per version.
+            if only is not None and a["strategy"] != only:
+                continue
             p = versions.plan(a, self.cfg, held)
+            if only is None and any(map(locked_code.runs_locked, versions.strategies_in(p))):
+                self._beside(a["strategy"], (source, symbol, timeframe))
+                continue
             done: Dict = {}
 
             def run(s: spec.Strategy, log: bool) -> Dict:
@@ -953,6 +961,41 @@ class Live:
                 both = {**full, **exit_only}
                 self._catch_up_exits(s, a, item, candles, source, conns=both)
                 self._manage_exits(s, a, candles, source, conns=both)
+
+    #: how often a locked strategy that gave no answer is asked again for the same candle
+    LOCKED_TRIES = 5
+
+    def _beside(self, name: str, pair: Tuple[str, str, str]) -> None:
+        """Decide one locked strategy on a thread of its own. One at a time per market: asked again
+        while it is busy, it looks once more after. With no answer (its process died or hung) nothing
+        opens, and it is tried again once it has rested, so an exit it owed is late, not lost."""
+        key = (name, *pair)
+        with self.lock:
+            busy = self.__dict__.setdefault("_locked_busy", {})
+            if key in busy:
+                busy[key] = True
+                return
+            busy[key] = False
+
+        def work() -> None:
+            tries = 0
+            while True:
+                try:
+                    self._recompute(*pair, only=name)
+                    self.publish("state", self.snapshot())
+                except Exception:  # noqa: BLE001 - never ends the thread before it is off the list
+                    traceback.print_exc()
+                wait, tries = locked_code.retry_in(name), tries + 1
+                with self.lock:
+                    more, busy[key] = busy[key], False
+                    if not more and (wait is None or tries >= self.LOCKED_TRIES):
+                        del busy[key]
+                        return
+                if more:
+                    tries = 0
+                if wait is not None:
+                    time.sleep(wait + 0.2)
+        threading.Thread(target=work, daemon=True, name="locked-strategy").start()
 
     # ---- trading
     def _maybe_dispatch(self, s: spec.Strategy, entry: Dict, item: Dict,
@@ -1832,6 +1875,15 @@ class _Handler(BaseHTTPRequestHandler):
             # Cheap and read-only: no run log is touched on a poll. The page escapes everything,
             # and the notice travels with the list so a reader is reminded these are notes, not rules.
             self._json(200, lessons.load())
+        elif u.path == "/api/auto-ideas/code":
+            # The exact text of one version in use, by the hash "auto_code" gave: what the person reads
+            # before they say so. Only of a strategy Auto ideas wrote. Local files, nothing runs.
+            try:
+                self._json(200, locked_code.text_of(q.get("strategy", ""), q.get("code")))
+            except locked_code.CodeChanged as e:
+                self._json(409, {"error": str(e)})
+            except ValueError as e:
+                self._json(404, {"error": str(e)})
         elif u.path == "/api/exchanges":
             self._json(200, self.live.exchanges())
         elif u.path == "/api/connections/setup":
@@ -2188,6 +2240,16 @@ class _Handler(BaseHTTPRequestHandler):
                     return self._json(400, {"error": str(e)})
                 self.live.publish("state", self.live.snapshot())
                 return self._json(200, res)
+            elif u.path == "/api/auto-ideas/read":
+                # The person has read the code of one auto idea (page only). It still runs locked. "code" is
+                # the hash that came with what they saw: a yes to code that changed since is refused (409).
+                if self._not_the_page("saying that you have read this code is your own: do it on the dashboard page"):
+                    return
+                try:
+                    locked_code.confirm_read(str(body.get("strategy") or ""), "dashboard", body.get("code"))
+                except locked_code.CodeChanged as e:
+                    return self._json(409, {"error": str(e)})
+                return self._json(200, {"ok": True})
             else:
                 return self._json(404, {"error": "not found"})
             threading.Thread(target=self.live.sync_active, daemon=True).start()

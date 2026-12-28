@@ -371,6 +371,77 @@ def for_row(row: Dict, cfg: Dict) -> Dict:
             "problem": None if s is not None else _problem_words(problem)}
 
 
+def in_play() -> Dict:
+    """What ``code_in_use`` looks at, read once by a caller that asks for many strategies. ``held`` is None
+    when the open positions cannot be read: then nobody can say which versions are in use."""
+    from . import deployments, trader
+    out: Dict[str, Any] = {"items": deployments.load(), "cfg": {}, "held": None}
+    try:
+        out["cfg"] = state.load_config()
+    except Exception:  # noqa: BLE001 - an unreadable config: the locked copies run, as everywhere
+        pass
+    try:
+        out["held"] = [p for p in state.read_json(trader.POSITIONS, {}).values() if isinstance(p, dict)]
+    except Exception:  # noqa: BLE001 - said by whoever asks
+        pass
+    return out
+
+
+def code_in_use(name: str, symbol: Optional[str] = None, now: Optional[Dict] = None) -> List[Dict]:
+    """Every ``signal.py`` of a strategy of Auto ideas that can run now, live before paper::
+
+        {"version": its short id, "where": ["live ZEPH on v", ...], "path": the file, "runs": True}
+
+    The locked version of each row, the file in the folder for a row that follows the files, and the
+    version each open position was opened under, which still decides its exits (``exit_strategy``, whose
+    fallbacks count too). When nothing runs: the file alone, with ``runs`` False. Empty for every other
+    strategy. It only looks: nothing is healed, locked or run here."""
+    from . import locked_code
+    now = now or in_play()
+    rows = sorted((d for d in now["items"] if d.get("strategy") == name and symbol in (None, d.get("symbol"))),
+                  key=lambda d: d.get("mode") != "live")
+    held = [p for p in now["held"] or [] if p.get("strategy") == name and symbol in (None, p.get("symbol"))]
+    folder = spec.user_dir() / name
+    if not (folder / "strategy.md").exists():   # in another strategies folder: they are gone through once for all
+        if "folders" not in now:
+            now["folders"] = spec.discover()
+        folder = now["folders"].get(name, folder)
+    file = folder / "signal.py"
+    live = {id(p): row_for(name, p.get("symbol") or "", "live", p.get("connection"), now["items"]) for p in held}
+    fps = [d.get("fingerprint") for d in rows] + [position_fp(p, live[id(p)]) for p in held]
+    if not any(locked_code.is_locked(p, name) for p in [file, *(copy_dir(fp, name) / "signal.py" for fp in fps if fp)]):
+        return []
+    out: Dict[Any, Dict] = {}
+
+    def use(fp: Optional[str], where: str, runs: bool = True) -> bool:
+        """``fp`` None: the file in the folder. False when that version is nowhere to be found."""
+        path = file
+        if fp and _load_copy(name, fp)[0] is not None:
+            path = copy_dir(fp, name) / "signal.py"
+        elif fp and current(name)[0] != fp:     # (else the files are that very version, and it is healed from them)
+            return False
+        fp = fp or current(name)[0]
+        e = out.setdefault(fp or str(path), {"version": short(fp) or None, "where": [], "path": path, "runs": runs})
+        e["where"] += [where] if where not in e["where"] else []
+        return True
+
+    def of_row(d: Dict) -> Optional[str]:
+        return None if follows(d, now["cfg"]) else d.get("fingerprint")
+    for d in rows:
+        use(of_row(d), f"{d.get('mode')} {d.get('symbol')}" + (f" on {d['venue']}" if d.get("venue") else ""))
+    for p in held:
+        row, where = live[id(p)], f"open position {p.get('symbol')}" + (f" on {p['connection']}" if p.get("connection") else "")
+        if row and follows(row, now["cfg"]):
+            use(None, where)
+            continue
+        fp = position_fp(p, row)
+        if not (fp and use(fp, where)) and not (row and row.get("fingerprint") and use(row["fingerprint"], where)):
+            use(None, where)
+    if not out:
+        use(None, "not running", runs=False)
+    return list(out.values())
+
+
 def _problem_words(problem: Optional[str]) -> str:
     if problem == "missing":
         return "its saved copy is missing"

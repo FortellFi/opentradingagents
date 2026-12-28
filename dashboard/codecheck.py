@@ -1160,6 +1160,9 @@ def _run_behaviour_sandboxed(strategy, raw: bytes) -> Tuple[List[str], List[str]
         run_dir = Path(home) / "strategy" / Path(strategy.path).name
         run_dir.mkdir(parents=True)
         (run_dir / "signal.py").write_bytes(raw)
+        from . import locked_code
+        if locked_code.is_locked(strategy.path / "signal.py", strategy.name, raw):
+            locked_code.mark(run_dir)   # code of Auto ideas runs locked there too
         shutil.copyfile(strategy.path / "strategy.md", run_dir / "strategy.md")
         folder = str(run_dir)
         try:

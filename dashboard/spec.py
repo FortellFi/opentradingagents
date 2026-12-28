@@ -346,6 +346,9 @@ def _load_generate(path: Path, name: str, fn_name: str = "generate", running: bo
     it started. A refusal there would stop the exits of an open position."""
     if not path.exists():
         raise SpecError(f"{name}: missing signal.py")
+    from . import locked_code
+    if locked_code.is_locked(path, name):   # Auto ideas wrote it: its code never runs in this process
+        return locked_code.function_for(path, name, fn_name)
     if not running:
         refuse_unclear_names(Path(path).parent, name)
     # One module name per file: two versions of one strategy (its folder and a locked copy, or

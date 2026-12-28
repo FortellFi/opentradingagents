@@ -63,7 +63,7 @@ def cmd_list(args) -> None:
                 "note": "Each list is today's members, so a backtest over it carries "
                         "survivorship bias."})
         return
-    rows = []
+    rows, now = [], versions.in_play()
     for name, folder in spec.discover().items():
         try:
             s = spec.load_strategy(folder)
@@ -73,7 +73,7 @@ def cmd_list(args) -> None:
                          "markets": s.markets, "data": s.data,
                          "tags": s.tags, "description": s.description,
                          "backtest": {k: summary[k] for k in ("return_pct", "max_drawdown_pct", "trades", "sharpe")}
-                         if summary else None})
+                         if summary else None, **deployments.auto_code(s.name, now=now)})
         except spec.SpecError as e:
             rows.append({"name": name, "error": str(e)})
     if not rows:
@@ -98,7 +98,7 @@ def cmd_show(args) -> None:
         out["inputs"] = s.inputs
     if s.warnings:
         out["warnings"] = s.warnings
-    _print(out)
+    _print({**out, **deployments.auto_code(s.name)})
 
 
 def cmd_validate(args) -> None:
@@ -861,6 +861,7 @@ def cmd_promote(args) -> None:
                                   tags=state.agent_tags(), checked=ready["track"].get("fingerprint"))
     st = versions.status(res)
     _print({"promoted": res, "running": deployments.for_strategy(args.name, args.symbol), "version": st,
+            **deployments.auto_code(args.name),
             "says": (f"It runs version {st['short']}, the rules it was "
                      + ("tested on paper with" if args.to == "live" else "started with")
                      + ". An edit to its files reaches it only when the user switches it "

@@ -87,7 +87,12 @@ python -m venv .venv && .venv/bin/pip install -e '.[dev]'
 ```
 
 Code style: Python 3.9+, standard library plus PyYAML only in the core. Strategy
-`signal.py` files must be pure functions (see the new-strategy skill).
+`signal.py` files must be pure functions (see the new-strategy skill). That is a rule for
+whoever writes one, not a limit the tool enforces: a `signal.py` runs as ordinary Python with
+the user's full rights, in the process that holds the exchange keys. Never run one somebody
+else wrote until you have read every line of it. The one exception is code that Auto ideas wrote: nobody has read
+it, so it always runs in a locked process (`dashboard/locked_code.py`). Every caller of a strategy
+goes through `spec._load_generate`, which decides that; never load a `signal.py` another way.
 
 ## Contributing as an agent
 

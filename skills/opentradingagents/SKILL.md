@@ -473,6 +473,17 @@ but say what you are doing in the user's words, not in either spelling.
 Any Binance spot symbol works (BTCUSDT, ETHUSDT, SOLUSDT, BNBUSDT ...). A running
 dashboard picks up the change within a couple of seconds; no restart needed.
 
+### Code that nobody has read
+
+A strategy that Auto ideas wrote carries `auto_code` in `show`, `list` and `promote`. Nobody has read its code,
+so it always runs in a locked process, away from files, keys and the network, on paper and live alike.
+
+- Repeat what `auto_code.says` tells before the user takes such a strategy live.
+- Only the user can say, on the dashboard page, that they read it. It stays locked after that too.
+- Never copy such code into a new strategy to get it out of there.
+- Without a sandbox that works (macOS has one, on Linux `bwrap` must be installed and allowed, Windows has
+  none) that code does not run at all, and the strategy gives no signal and says why.
+
 ## Data sources (the "Data" page)
 
 Connections is where the user trades; **Data** is what strategies and your agent can read. Prices

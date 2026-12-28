@@ -160,4 +160,5 @@ def info(name: str) -> Dict:
         "lead_time": leadtime.summary(trader._journal_rows()[0], strategy=s.name),
         "test_plan": testplan.show(s),
         **({"inputs": _inputs(s, s.data or default_source)} if s.inputs else {}),
+        **deployments.auto_code(s.name),   # written by Auto ideas, and whether anybody read it
     }

@@ -38,7 +38,7 @@ import threading
 import time
 from typing import Dict, List, Optional
 
-from . import newsgate, state, versions
+from . import locked_code, newsgate, state, versions
 
 FILE = "deployments.json"
 MODES = ("paper", "live")
@@ -241,7 +241,7 @@ def go_live(strategy: str, symbol: str, venue: str, account: Optional[str] = Non
         _save(items)
     state.journal("deployment", event_kind="live", strategy=strategy, symbol=symbol,
                   venue=venue, account=account, approval=approval, fingerprint=found.get("fingerprint"),
-                  testnet=conns[venue].get("testnet"),
+                  testnet=conns[venue].get("testnet"), **auto_code(strategy),
                   **({"switch_off": rule} if rule else {}),
                   **({"switch_off_rearmed": True} if rearmed else {}), **(tags or {}))
     return found
@@ -369,7 +369,7 @@ def stages() -> List[Dict]:
     # One definition of what step a strategy is on, taken from summary(), so a venue
     # switched off cannot read as live here and as paper there.
     running = {r["strategy"]: r["stage"] for r in summary()}
-    deps, checks = load(), newsgate.read()
+    deps, checks, now = load(), newsgate.read(), versions.in_play()
     out = []
     for name, path in sorted(spec.discover().items()):
         s = spec.load_strategy(path)
@@ -390,8 +390,17 @@ def stages() -> List[Dict]:
                            "metrics": latest.get("metrics"), "symbols": latest.get("symbols"),
                            "timeframe": latest.get("timeframe"),
                            "costs": latest.get("costs")} if latest else None,
+            **auto_code(name, now=now),
         })
     return out
+
+
+def auto_code(name: str, symbol: Optional[str] = None, now: Optional[Dict] = None) -> Dict:
+    """``{"auto_code": ...}`` (``locked_code.notice``) for a strategy Auto ideas wrote: said wherever it is
+    shown, live too, until the user has read every version of it that can run. Else nothing. ``now``:
+    ``versions.in_play()``, read once by a caller that asks for many."""
+    got = locked_code.notice(name, symbol, now)
+    return {"auto_code": got} if got else {}
 
 
 def summary() -> List[Dict]:
@@ -406,11 +415,13 @@ def summary() -> List[Dict]:
             row["paper"] = d
         else:
             row["live"].append(d)
+    now = versions.in_play() if out else None
     for row in out.values():
         trading = [d for d in row["live"] if d.get("approval") != "off"]
         row["trading_on"] = [d["venue"] for d in trading]
         # A venue switched off is still on record -- the strategy is not live there.
         row["stage"] = "live" if trading else ("paper" if row["paper"] else "describe")
+        row.update(auto_code(row["strategy"], row["symbol"], now))
     return [out[k] for k in sorted(out)]
 
 

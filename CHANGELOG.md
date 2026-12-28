@@ -11,6 +11,14 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 ## [Unreleased]
 
 ### Added
+- Code that nobody has read never runs in the app (`locked_code.py`, `locked_runner.py`). A strategy on the app's
+  record of such code runs in a process of its own inside the system's sandbox (macOS `sandbox-exec`, Linux
+  `bwrap`): no files of yours, no keys, no network, no other programs. It gets candles and hands back a signal.
+  That holds in backtests, the code check, paper and live, for an edited or renamed copy too, and there is no
+  setting for it. Without a sandbox that works, which includes Windows, such code does not run at all. No answer is
+  never a signal, and a strategy that hangs holds up no other one. `auto_gate.py` reads such code first, without
+  running it, and refuses all that is not on its short lists. `show`, `list` and `promote` say "Nobody has read its
+  code" until you say on the page that you did. Every strategy you or your agent wrote runs exactly as before.
 - A **test plan**: write down the idea, why it should make money, what would prove it wrong, the
   markets, history, costs, exits, pass rules and every setting that will be tried, and lock it before the
   first result. `opentradingagents test-plan lock <strategy> --why "..." --try fast=10,12,14` locks one,
