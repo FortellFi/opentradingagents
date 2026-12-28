@@ -9,6 +9,7 @@ import io
 import json
 import re
 import threading
+import time
 import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
@@ -231,13 +232,95 @@ def test_approving_an_order_needs_the_page_and_skipping_does_not(desk, monkeypat
     assert seen == [("a1", False), ("a1", True)]
 
 
+# ------------------------------------------------------------- what a tightening call does besides
+
+def _live_row():
+    return next(d for d in deployments.load() if d["mode"] == "live")
+
+
+def _counted_since(seconds_ago):
+    rows = deployments.load()
+    start = int(time.time()) - seconds_ago
+    for d in rows:
+        if d["mode"] == "live":
+            d["switch_off_from"] = start
+    state.write_json(deployments.FILE, rows)
+    return start
+
+
+def test_tightening_the_switch_off_rule_from_a_script_keeps_the_losses_counted(desk, row):
+    """The page's own change counts from now. As on the CLI, nobody else's does: a rule one step
+    tighter would wipe a losing streak."""
+    row("auto")
+    assert desk("/api/connections/limits", {"limits": {"switch_off_max_losing_streak": 5}}, PAGE)[0] == 200
+    start = _counted_since(100)
+    assert desk("/api/connections/limits", {"limits": {"switch_off_max_losing_streak": 4}})[0] == 200
+    assert _live_row()["switch_off_from"] == start
+    assert desk("/api/connections/limits", {"limits": {"switch_off_max_losing_streak": 3}}, PAGE)[0] == 200
+    assert _live_row()["switch_off_from"] > start
+
+
+@pytest.mark.parametrize("path, body", [
+    ("/api/connections/limits", {"limits": {"max_total_loss_usd": 900}}),
+    ("/api/profile", {"answers": {"max_total_loss_usd": 900}})])
+def test_a_lower_floor_from_a_script_does_not_clear_a_reached_one(desk, path, body):
+    """An account can have a floor of its own under the shared one. Lowering the shared one to a
+    number still above it read as "raised" for that account."""
+    latch = {"demo": {"floor": 300.0, "at": 1}}
+    state.write_json(trader.FLOOR_LATCH, latch)
+    assert desk(path, body)[0] == 200
+    assert state.load_config()["limits"]["max_total_loss_usd"] == 900
+    assert state.read_json(trader.FLOOR_LATCH, {}) == latch
+    assert desk(path, body, PAGE)[0] == 200                     # the user, on the page: as before
+    assert state.read_json(trader.FLOOR_LATCH, {}) == {}
+
+
+@pytest.mark.parametrize("path", ["/api/discard", "/api/deactivate"])
+def test_a_script_cannot_drop_a_row_its_rule_covers(desk, row, path):
+    """Dropped and made again, it would come back without the rule and without the count so far."""
+    body = row("auto")
+    assert desk("/api/connections/limits", {"limits": {"switch_off_max_losing_streak": 3}})[0] == 200
+    code, j = desk(path, body)
+    assert code == 400 and "user's decision" in j["error"] and _live_row()
+    assert desk(path, body, PAGE)[0] == 200 and not deployments.load()
+
+
+def test_a_script_can_still_drop_a_row_without_a_rule(desk, row):
+    assert desk("/api/discard", row("auto"))[0] == 200 and not deployments.load()
+
+
+def test_removing_a_connection_needs_the_page(desk):
+    """It forgets a reached floor and today's loss with it."""
+    state.write_json(trader.FLOOR_LATCH, {"demo": {"floor": 300.0, "at": 1}})
+    code, j = desk("/api/connections/remove", {"name": "demo"})
+    assert code == 403 and "Connections" in j["error"]
+    assert state.read_json(trader.FLOOR_LATCH, {}) and state.read_json(trader.CONNECTIONS, {})
+    assert desk("/api/connections/remove", {"name": "demo"}, PAGE)[0] == 200
+    assert not state.read_json(trader.CONNECTIONS, {})
+
+
+def test_what_a_script_did_is_not_recorded_as_the_user(desk, row):
+    body = row("auto")
+    n = len(trader.journal())
+    for path, b in (("/api/connections/limits", {"limits": {"max_risk_per_trade_usd": 5}}),
+                    ("/api/trade-settings", {**body, "mode": "off"}), ("/api/stop-entries", {"on": True}),
+                    ("/api/kill", {"on": True}), ("/api/discard", body)):
+        assert desk(path, b)[0] == 200, path
+    new = trader.journal(200)[:len(trader.journal(200)) - n]
+    assert len(new) >= 4 and {e["source"] for e in new} == {"script"}, new
+    assert [json.loads(x) for x in (state.home() / "journal.jsonl").read_text().splitlines()][-1]["source"] == "script"
+    desk("/api/kill", {"on": False}, PAGE)
+    assert trader.journal()[0]["source"] == "dashboard"
+
+
 # ------------------------------------------------------------------------------- a new route
 
 #: Every POST route, and whether a call without a browser's header is refused: "page" always,
-#: "looser" only when it loosens, None never (it stops, tightens, reads, or moves no real money).
+#: "looser" only when it loosens, None never (it stops, tightens, reads, or moves no real money). A
+#: call without the header never acts as the user: the engine refuses it what it refuses the CLI.
 ROUTES = {
     "/api/activate": None, "/api/deactivate": None, "/api/connections/add": "page",
-    "/api/connections/test": None, "/api/connections/rebaseline": "page", "/api/connections/remove": None,
+    "/api/connections/test": None, "/api/connections/rebaseline": "page", "/api/connections/remove": "page",
     "/api/connections/limits": "looser", "/api/sources": None, "/api/filings": None, "/api/rates": None,
     "/api/ccxt/install": None, "/api/promote": "looser", "/api/news-check/answer": "page",
     "/api/alerts/": "page", "/api/version/switch": "page", "/api/stop": None, "/api/discard": None,
