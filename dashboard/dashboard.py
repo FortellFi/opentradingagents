@@ -26,7 +26,7 @@ import urllib.parse
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from . import inputs as inputs_mod
 from . import (accounts, alerts, backtest, costs, data, deployments, desk_stats, effective_bets as effbets, exits,
@@ -340,6 +340,59 @@ def strategies_on_source(source: Optional[str], rules: Dict) -> List[Dict]:
                         "metrics": {k: metrics.get(k) for k in ("sharpe", "profit_factor", "trades",
                                                                 "max_drawdown_pct")}})
     return out
+
+
+#: Long reads started from the page (a screen run) run off the request thread, one of
+#: each at a time; the GET of the same route says whether one is running and how it ended.
+_JOBS: Dict[str, Dict] = {}
+_JOBS_LOCK = threading.Lock()
+
+
+def _start_job(kind: str, fn: Callable[..., Any], steps: bool = False) -> Dict:
+    """``steps``: a job that says how far it is and can be stopped. It is called with
+    ``progress(done, total, what)``, kept in the job's status, and ``should_stop()``."""
+    with _JOBS_LOCK:
+        cur = _JOBS.get(kind) or {}
+        if cur.get("running"):
+            return {"started": False, "running": True, "says": "One is already running; wait for it."}
+        _JOBS[kind] = {"running": True, "started_at": int(time.time()), "error": None, "result": None}
+
+    def progress(done: int, total: int, what: Optional[str]) -> None:
+        with _JOBS_LOCK:
+            _JOBS[kind].update({"done": done, "total": total, "now": what})
+
+    def should_stop() -> bool:
+        with _JOBS_LOCK:
+            return bool(_JOBS[kind].get("stopping"))
+
+    def run():
+        try:
+            res = fn(progress=progress, should_stop=should_stop) if steps else fn()
+            with _JOBS_LOCK:
+                _JOBS[kind].update({"running": False, "result": res, "ended_at": int(time.time())})
+        except Exception as e:  # noqa: BLE001 - a data job never breaks the dashboard
+            with _JOBS_LOCK:
+                _JOBS[kind].update({"running": False, "error": str(e)[:300], "ended_at": int(time.time())})
+
+    threading.Thread(target=run, daemon=True).start()
+    return {"started": True, "running": True}
+
+
+def _stop_job(kind: str) -> Dict:
+    """Ask a job started with ``steps`` to end after the step it is on."""
+    with _JOBS_LOCK:
+        j = _JOBS.get(kind) or {}
+        if not j.get("running"):
+            return {"stopping": False, "running": False, "says": "Nothing is running."}
+        j["stopping"] = True
+    return {"stopping": True, "running": True}
+
+
+def job_status(kind: str) -> Dict:
+    with _JOBS_LOCK:
+        j = dict(_JOBS.get(kind) or {})
+    j.pop("result", None)
+    return j or {"running": False}
 
 
 def finish_setup(T: "trader.Trader", name: str, cfg: Dict) -> Dict:
@@ -1800,6 +1853,27 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json(400, {"error": str(e)})
         elif u.path == "/api/alerts":
             self._json(200, alerts.status())
+        elif u.path == "/api/screen":
+            # The last screen run on this computer, and whether one is running: never a request.
+            from . import screen as screen_mod
+            last, job = screen_mod.last(), job_status("screen")
+            if q.get("plan"):
+                # how long a run with these choices would take, from what is kept here: never a request
+                try:
+                    kw = screen_mod.check_page_input({
+                        k: v for k, v in {"source": q.get("source"), "universe": q.get("universe"),
+                                          "candles": q.get("candles"),
+                                          "symbols": [x.strip() for x in q.get("symbols", "").split(",") if x.strip()],
+                                          "classes": [x for x in q.get("classes", "").split(",") if x]}.items() if v})
+                    return self._json(200, {"plan": {**screen_mod.plan(**kw),
+                                                     "order_usd": screen_mod.order_size(state.load_config())[0]}})
+                except Exception as e:  # noqa: BLE001 - a line of help, never an error on the page
+                    return self._json(200, {"plan": {"known": False}, "says": str(e)[:200]})
+            self._json(200, {"last": last, "job": job, "part": screen_mod.part(bool(job.get("running"))),
+                             "presets": {k: v for k, v in screen_mod.PRESETS.items()},
+                             "measures": screen_mod.MEASURES, "classes": list(screen_mod.CLASSES),
+                             "warnings": screen_mod.WARNINGS,
+                             "says": (last or {}).get("says") or "No screen has been run here yet."})
         elif u.path == "/api/news-checks":
             # what was held back, and what it would have done since. Reads prices, so on request only
             try:
@@ -1936,6 +2010,28 @@ class _Handler(BaseHTTPRequestHandler):
                 except Exception as e:  # noqa: BLE001 - a data source can never break a page
                     return self._json(200, {"on": True, "ready": True, "error": str(e)[:200],
                                             "says": "Could not reach SEC EDGAR this time."})
+            elif u.path == "/api/screen":
+                # Run a screen (POST, token-checked, never a poll), off the request thread.
+                from . import screen as screen_mod
+                if body.get("stop") is True:      # ends after the market being read, keeps what was found
+                    return self._json(200, _stop_job("screen"))
+                def _list(v):
+                    return [x.strip() for x in v.split(",") if x.strip()] if isinstance(v, str) else v
+                syms = _list(body.get("symbols"))
+                kw = {"source": body.get("source") or None, "universe": body.get("universe") or None,
+                      "symbols": syms or None, "candles": body.get("candles") or None,
+                      "classes": _list(body.get("classes")) or None, "preset": body.get("preset") or None,
+                      "rules": _list(body.get("rules")) or None, "drop": _list(body.get("drop")) or None,
+                      "venue": body.get("venue") or None, "max_markets": body.get("max", screen_mod.DEFAULT_MAX),
+                      "order_usd": body.get("order_usd")}
+                try:
+                    # names and symbols only: never "-", "csv:<path>" or a path (those are CLI only),
+                    # so a request can never make the dashboard read a local file. No list is saved
+                    # from here; saving one is the CLI's --save-universe.
+                    kw = screen_mod.check_page_input(kw)
+                except screen_mod.ScreenError as e:
+                    return self._json(400, {"error": str(e)})
+                return self._json(200, _start_job("screen", lambda **steps: screen_mod.run(**kw, **steps), steps=True))
             elif u.path == "/api/rates":
                 # Latest known US Treasury rates, token-checked for the same reason as filings.
                 # The timing rule still holds: a day's rate is used only from the day after it was set.

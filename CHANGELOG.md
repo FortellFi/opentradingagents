@@ -11,6 +11,15 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 ## [Unreleased]
 
 ### Added
+- **Screener**: which markets are worth testing a strategy on, and why each one is in or out. It is a
+  list to test, not a list of what to buy. `opentradingagents screen` and the new Screener page filter a
+  source's own market list, a named list or your symbols by daily volume against your own order size,
+  round-trip cost against the usual daily move, trend, distance from the one-year high, days of history
+  and likeness to what already runs. Presets and every rule are visible and can be changed. Markets are
+  read one at a time, behind the live dashboard's own price reads, with a count, the time left and a
+  Stop button; what a stopped run found is kept and never replaces the last full result. When few pass,
+  the answer names the rule that removed the most and the closest misses. `--save-universe` keeps the
+  result as a list for `backtest --universe`.
 - A **test plan**: write down the idea, why it should make money, what would prove it wrong, the
   markets, history, costs, exits, pass rules and every setting that will be tried, and lock it before the
   first result. `opentradingagents test-plan lock <strategy> --why "..." --try fast=10,12,14` locks one,

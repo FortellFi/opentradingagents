@@ -54,6 +54,27 @@ class TokenBucket:
                 wait = (n - self._tokens) / self.rate
             self._sleep(wait)      # released the lock first: other threads keep refilling
 
+    def try_acquire(self, n: float = 1.0, max_wait: float = 0.0, keep: float = 0.0) -> bool:
+        """Take ``n`` tokens if they come within ``max_wait`` seconds while leaving at least
+        ``keep`` tokens in the bucket; else take nothing and return False. A background reader
+        passes ``keep`` so it only spends what trading reads would not need. ``acquire`` is
+        unchanged."""
+        need = float(n) + max(float(keep), 0.0)
+        if need > self.capacity:
+            return False
+        deadline = self._clock() + max(float(max_wait), 0.0)
+        while True:
+            with self._lock:
+                now = self._clock()
+                self._refill(now)
+                if self._tokens >= need:
+                    self._tokens -= n
+                    return True
+                wait = max((need - self._tokens) / self.rate, 0.001)
+                if now + wait > deadline:
+                    return False
+            self._sleep(wait)
+
     def tokens(self) -> float:
         with self._lock:
             self._refill(self._clock())

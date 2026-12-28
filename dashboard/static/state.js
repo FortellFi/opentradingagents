@@ -11,6 +11,7 @@ import {STRAT, paintStrategy} from "./strategy.js";
 import {paintBar, paintConnections, paintSetup, paintTrading, trading} from "./trading.js";
 import {paintData} from "./data.js";
 import {paintWhatif} from "./whatif.js";
+import {paintScreen, scLoadSources} from "./screen.js";
 
 export const qs = new URLSearchParams(location.search);
 if (qs.get("theme")) document.documentElement.dataset.theme = qs.get("theme");
@@ -136,7 +137,7 @@ export function paint(){
   document.querySelectorAll(".nav button").forEach(b => b.setAttribute("aria-current", String((b.dataset.view || b.dataset.goto) === S.view)));
   paintNav();
   const TITLES = {overview: "Overview", desk: "Desk", positions: "Positions", activity: "Activity", agents: "Agents", library: "Library",
-                  trading: "Trading", connections: "Connections", data: "Data", profile: "Your profile", whatif: "What if"};
+                  trading: "Trading", connections: "Connections", data: "Data", profile: "Your profile", whatif: "What if", screen: "Screener"};
   const title = $("#pageTitle");
   if (title) title.textContent = S.view === "strategy" ? (STRAT.name || "Strategy") : (TITLES[S.view] || "Overview");
   // Overview and Desk are two nav pages that share the #v-desk container; the view sets which sub-view
@@ -162,6 +163,8 @@ export function paint(){
   if (S.view === "connections") paintConnections();
   const dv = $("#v-data");
   if (dv){ dv.hidden = S.view !== "data"; if (S.view === "data") paintData(); }
+  const scv = $("#v-screen");
+  if (scv){ scv.hidden = S.view !== "screen"; if (S.view === "screen"){ scLoadSources(); paintScreen(); } }
   const wv = $("#v-whatif");
   if (wv){ wv.hidden = S.view !== "whatif"; if (S.view === "whatif") paintWhatif(); }
   paintBar();

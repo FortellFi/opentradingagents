@@ -942,6 +942,63 @@ def cmd_filings(args) -> None:
     _print(sec_edgar.recent_filings(args.symbol, contact, args.days, cli=True))
 
 
+def left_words(seconds: int) -> str:
+    return f"about {max(1, round(seconds / 60))} min left" if seconds >= 60 else "under a minute left"
+
+
+def _screen_progress():
+    """Progress of a screen on stderr, so the answer on stdout stays clean JSON: one line that counts
+    up in a terminal, a line every ten markets anywhere else (an agent reading the output)."""
+    from . import screen
+    live = sys.stderr.isatty()
+    seen = {"wide": 0}
+
+    def tell(done: int, total: int, symbol) -> None:
+        left = (screen.part(True) or {}).get("left_s") if symbol else None
+        text = f"{done} of {total} markets" + (f", reading {symbol}" if symbol else ", done") \
+            + (f", {left_words(left)}" if left else "")
+        if live:
+            seen["wide"] = max(seen["wide"], len(text))
+            sys.stderr.write("\r" + text.ljust(seen["wide"]) + ("" if symbol else "\n"))
+        elif not symbol or done % 10 == 0:
+            sys.stderr.write(text + "\n")
+        sys.stderr.flush()
+    return tell
+
+
+def cmd_screen(args) -> None:
+    """Markets worth testing a strategy on, from markets you can trade, with the reason each one is
+    in or out. It suggests what to test, never what to buy."""
+    from . import screen
+    if args.presets:
+        _print({"presets": {k: v for k, v in screen.PRESETS.items()}, "measures": screen.MEASURES,
+                "default": screen.DEFAULT_PRESET, "warnings": screen.WARNINGS})
+        return
+    if args.last:
+        got, cut = screen.last(), screen.part()
+        if cut and cut.get("result") and cut["status"] != "running":
+            # a later run that ended early: named beside the last full one, or shown when it is all there is
+            note = cut.get("stopped") or cut.get("error") or "the last run failed"
+            got = {**got, "later_run": f"A later run ended early: {note}."} if got else {**cut["result"], "stopped": note}
+        _print(got or {"says": "No screen has been run on this computer yet. Run: opentradingagents "
+                               "screen --source phoenix --class stocks"})
+        return
+    syms = [x for x in (args.symbols or "").split(",") if x.strip()] if args.symbols else None
+    classes = [x.strip() for x in (args.asset_class or "").split(",") if x.strip()] or None
+    try:
+        res = screen.run(source=args.source, universe=args.universe, symbols=syms, candles=args.candles,
+                         classes=classes, preset=args.preset, rules=args.rule, drop=args.no_rule,
+                         venue=args.venue, max_markets=args.max, order_usd=args.order_usd,
+                         progress=_screen_progress())
+    except screen.ScreenError as e:
+        raise SystemExit(str(e))
+    if args.save_universe:
+        res["saved"] = screen.save_universe(res, args.save_universe)
+    if not args.full:
+        res = {k: v for k, v in res.items() if k not in ("measures",)}
+    _print(res)
+
+
 def cmd_rates(args) -> None:
     """The latest US Treasury rates known now (3-month, 2-year, 10-year and the 10y-2y gap), one
     line per recent day. A day's rate is used only from the day after it was set."""
@@ -2080,6 +2137,33 @@ def build_parser() -> argparse.ArgumentParser:
                                      "must be on)")
     sp.add_argument("symbol")
     sp.add_argument("--days", type=int, default=30, help="how many days back to list (default 30)")
+
+    sp = add("screen", cmd_screen, "markets worth TESTING a strategy on, with why each is in or out "
+                                   "(not what to buy)")
+    sp.add_argument("--source", help="a candle source's own market list: phoenix, hyperliquid, tradexyz, "
+                                     "pacifica, jupiter-perps, or your own with markets()")
+    sp.add_argument("--universe", help="a named list (see list --universes)")
+    sp.add_argument("--symbols", help="A,B,C: markets you name")
+    sp.add_argument("--candles", help="the candle source for daily candles (default: --source, or the "
+                                      "list's source_hint)")
+    sp.add_argument("--class", dest="asset_class", help="stocks, etfs, crypto, commodities, fx (comma list)")
+    sp.add_argument("--preset", help="a named set of rules (see screen --presets)")
+    sp.add_argument("--rule", action="append", metavar="MEASURE>=N",
+                    help="add or replace a rule, e.g. --rule cost_share<=0.2 (repeat for more)")
+    sp.add_argument("--no-rule", dest="no_rule", action="append", metavar="MEASURE",
+                    help="drop the preset's rules on a measure")
+    sp.add_argument("--venue", help="charge this venue's costs (as backtests do); without it the usual "
+                                    "cost is assumed and the answer says so")
+    sp.add_argument("--max", type=int, default=80,
+                    help="screen at most this many markets, in alphabetical order (default 80, at most 150)")
+    sp.add_argument("--order-usd", dest="order_usd", type=float,
+                    help="your usual position in US dollars, to judge volume against (default: "
+                         "limits.max_notional_usd, else $1,000)")
+    sp.add_argument("--save-universe", dest="save_universe", metavar="NAME",
+                    help="keep the markets that are in as a list for backtest --universe NAME")
+    sp.add_argument("--presets", action="store_true", help="show the presets, the measures and the warnings")
+    sp.add_argument("--last", action="store_true", help="show the last screen run here; make no request")
+    sp.add_argument("--full", action="store_true", help="also print every measure's words and unit")
 
     sp = add("rates", cmd_rates, "the latest US Treasury rates known now (US Treasury source must be on)")
     sp.add_argument("--days", type=int, default=5, help="how many recent days to show (default 5)")
