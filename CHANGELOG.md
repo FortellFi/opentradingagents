@@ -11,6 +11,15 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 ## [Unreleased]
 
 ### Added
+- The **sceptic check**, off by default: after a backtest passes, a reviewer who did not build the
+  strategy tries to prove it wrong. `opentradingagents sceptic brief <strategy> --symbol X` gives another
+  agent, or you, the facts (the result without its best 5 trades and its best quarter, costs doubled,
+  each setting moved 20%, long and short apart, the tries, the overlap with what already runs) and seven
+  fixed questions, and `sceptic record` keeps the verdict, the reasons and the next test. The strategy page
+  shows it. Set to Advice it stops nothing; set to Required, a strategy without a pass for its exact version
+  and market is held before live, or before paper and live. Loosening it and overruling a verdict are your
+  own steps on the dashboard. The app itself asks no AI, and a pass starts nothing.
+- A run made with `--random-entry` keeps that result in the history.
 - A **test plan**: write down the idea, why it should make money, what would prove it wrong, the
   markets, history, costs, exits, pass rules and every setting that will be tried, and lock it before the
   first result. `opentradingagents test-plan lock <strategy> --why "..." --try fast=10,12,14` locks one,
