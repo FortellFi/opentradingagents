@@ -386,8 +386,9 @@ it is not there (`open_not_filled`, nothing booked).
 | `unsure` | The order may have reached the venue | Never sent again and never asked. Tell the user to check the venue |
 
 A retry runs every check again, is never larger than the first size, and allows less chasing (0.25×
-the stop distance). It ends for good when the kill switch was used or its trade was changed since
-the first try, also when it was switched back. A signal is entered once: after a restart one that was
+the stop distance). It ends for good when, since the first try, the kill switch was used, new trades
+were stopped, the loss floor was reached, the account waited for the user's choice or its trade was
+changed, also when that was lifted since. A signal is entered once: after a restart one that was
 handled before is not entered again (`entry_retry` with `step: already_handled`). To see where each
 one stands, read `entry_tries` in `opentradingagents trading` (`state`, `tries`, `next_at`, `why`,
 `outcome`). Never place a failed entry by hand for the user, and never raise a limit to get it in.
@@ -622,6 +623,8 @@ when it was connected, or the balance read fails), new entries there are refused
 reason; nothing is closed on an unreadable balance. The user presses Re-measure to go on. A
 withdrawal large enough to reach the floor closes positions: tell the user to press Re-measure
 right after moving money.
+An account the user started with its own floor stops at the tighter of the two; stopped at its
+own, only Re-measure (or a new account) lets it trade again, not a higher shared floor.
 
 Some exchanges have a floor of their own — a prop-firm drawdown rail, a margin line — and
 the adapter reports what is left of it. An entry risking more than that remaining room is
