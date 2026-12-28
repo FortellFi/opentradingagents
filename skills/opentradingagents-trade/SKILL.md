@@ -428,6 +428,7 @@ position is gone.
 $CLI trading      # connections (never keys), open positions, pending approvals, recent activity
 $CLI review       # an honest review of the recorded trades (see the main skill); --text to read
 $CLI order-delay  # how long live trades took from signal to order, and what the delay cost
+$CLI what-if      # how the signals you did NOT trade would have ended, and which rule stopped each
 $CLI odds         # report only: the chance to pass an evaluation, or to be in profit, beside no edge
                   # no account yet: --strategy NAME --target 8 --max-loss 5 --days 30
 ```
@@ -442,6 +443,21 @@ slow setup apart from a bad strategy. Read its `says` line out, with the same sa
 caveat as `review`. Paper has no order, so only real trades are counted. Add an optional
 strategy and `--symbol BTCUSDT` to narrow it. It is read-only and never places or changes
 anything.
+
+When the user asks "why did it not trade", "what did I miss", or whether their limits are
+protecting them or costing them, run `what-if` and read its `says` lines. It shows, in R and
+in dollars at what real trades usually risk on the same account, how the refused signals would
+have ended, grouped by the rule that stopped each (a rule "helped" when those trades would have
+lost, "cost you" when they would have made). An account with no real trade yet has R only: never
+use the per-trade limit or another account's size instead. When `says` names an account whose loss
+floor cannot be judged, pass that on and never say the floor held. Always say how many finished
+signals a verdict rests on: under 20
+it is "too few to tell". It is an estimate from past prices of trades that could not all have
+been taken, read-only, and never a reason to raise risk or loosen a limit - do not use it to
+push the user toward changing a limit. `--rule`, `--strategy`, `--symbol`, `--connection`,
+`--account` (current, all, a key or a label) and `--since` narrow it; `--extra-slots N` shows what raising the max open positions limit by N
+might have meant. Prices fill in the background, so a fresh signal may show as "unclear" until
+they catch up.
 
 When you report odds, always give all three: the chance, its likely range, and the no-edge number.
 Never call one trade size the best: that is the user's decision. It needs 20 finished trades with both

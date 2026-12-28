@@ -173,7 +173,9 @@ class Trip:
                  "signal", "expected_price", "initial_stop", "timeframe",
                  # which fees ``pnl`` already has in it: "all" (the venue's own result), "exit" or
                  # "none" (worked out by the engine), None when the row does not say (older rows)
-                 "pnl_fees", "entry_fee")
+                 "pnl_fees", "entry_fee",
+                 # the account on the connection it was traded on (accounts.py), when the row says
+                 "account")
 
     def __init__(self, **kw):
         for k in self.__slots__:
@@ -242,6 +244,7 @@ def build_trips(trade_log: List[dict]) -> List[Trip]:
                 # to read a fee from, so its result has none
                 pnl_fees=e.get("pnl_fees") or ("none" if e.get("estimated") is True else None),
                 entry_fee=op.get("entry_fee") if op else None,
+                account=e.get("account") or (op.get("account") if op else None),
             ))
     return trips
 
