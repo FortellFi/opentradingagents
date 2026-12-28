@@ -647,13 +647,13 @@ const WI_IC = {
 // The How it works window, built with the very same modal and timeline the user approved for Auto
 // ideas (.d3-modal / .ai-hstep, solid circle icons so the connecting line stops at them). It explains
 // what the page does, that it uses the user's own trades (real, else paper, else past tests, which is
-// where the local paper test feeds in), and that nothing here changes a setting.
+// where paper trades feed in), and that nothing here changes a setting.
 const WI_HOW = {
   steps: [
     ["size", "accent", "Pick one question", "Trade size, strategies, the trades you missed, a limit, or the worst case."],
     ["pen", "warn", "Change one thing", "Move the slider, turn a strategy off, or step the limit. Everything updates at once."],
     ["chart", "accent", "See it in dollars", "One plain sentence, a few figures and a chart. Open Details for the full working."],
-    ["lock", "mut", "It uses your own trades", "Your real trades when there are enough, otherwise your paper trades (the paper test on the Desk) or your past tests."],
+    ["lock", "mut", "It uses your own trades", "Your real trades when there are enough, otherwise your paper trades or your past tests."],
     ["shield", "up", "Nothing changes", "This page never sends an order and never changes a setting. Every answer is an estimate from past prices."]],
   notes: ["Real trades are used once there are 20 of them; below that the page says so and shows no loss-limit chance.",
     "The loss-limit chance is a simulation of your next 50 trades.", "Costs and the smallest order a venue takes can differ at another size."]};
