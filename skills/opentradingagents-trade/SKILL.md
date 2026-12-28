@@ -337,7 +337,24 @@ candles); switching one off or loosening it is done in the dashboard, where the 
 `$CLI trading` and `limits --set` show whether a pause is running right now. Choosing a pause
 is not choosing the money limits, so it never flips `limits_are_default`.
 
-Offer these only when the user asks for them or talks about a run of losses or a losing streak,
+**Trade size while losing.** Off by default (`same`). `smaller`: once part of the total loss limit is
+used (the nearer of the user's limit and the venue's), your agent risks less per trade, and the usual
+size again under that mark. Shipped as from 50% used, half the usual risk; up to 3 steps. `bigger` is
+the opposite and reaches the loss limit faster: say so whenever it comes up. New entries only; the
+hard limits all apply after it. A loss that cannot be read means the smallest size.
+
+```
+$CLI size-rule                               # the rule, and is_default until somebody chose one
+$CLI size-rule --now                         # also reads each account: what a new trade would risk
+$CLI size-rule --mode smaller --step 50:50 --step 75:25   # after the user said yes
+```
+
+The CLI can switch `smaller` on or make it stricter. Going back to `same`, a later mark, a larger size
+and `bigger` are the user's own step on the dashboard (Connections, Your limits); the CLI refuses and
+says so. `limits` shows the rule as `size_while_losing`, an approval and a position say why their size
+changed in `size_note`. Never choose it for the user. Backtests and paper do not model it.
+
+Offer the pauses only when the user asks for them or talks about a run of losses or a losing streak,
 and never pick the numbers for them silently: say what each does and let the user choose. They
 are not modelled in backtests or paper. Try them knowing: in one past-data test of 180 strategy
 and market pairs on 4h crypto, pausing after 3 stops in 24 hours made the worst drop somewhat

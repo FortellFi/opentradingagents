@@ -11,6 +11,15 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 ## [Unreleased]
 
 ### Added
+- **Trade size while losing**, off by default (Connections, Your limits; `opentradingagents size-rule`;
+  `GET` and `POST /api/size-rule`). `smaller` risks less per trade once part of the total loss limit is
+  used: from 50% of it, half the usual risk, or up to 3 steps of your own, and the usual size again
+  when the loss is under the first mark. `bigger` does the opposite, warns, needs a confirm and stops
+  at every hard limit. It counts for new entries only, in auto, ask and the practice run, and the
+  approval card, the position and the journal say why a size changed. The account is read at each
+  entry; a loss that cannot be read means the smallest size, never the bigger one. A size under the
+  venue's minimum is refused, never rounded up. Your agent may make it stricter; anything that risks
+  more is your step on the page. Off adds nothing to an order and reads nothing.
 - A **test plan**: write down the idea, why it should make money, what would prove it wrong, the
   markets, history, costs, exits, pass rules and every setting that will be tried, and lock it before the
   first result. `opentradingagents test-plan lock <strategy> --why "..." --try fast=10,12,14` locks one,
