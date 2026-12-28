@@ -260,11 +260,11 @@ def test_copy_action_drops_a_crafted_market_name():
     assert payloads                                       # a copy action and a command are present
     for p in payloads:
         assert "rm x" not in p and ";" not in p
-    assert any("--symbols ZEPH,NODE --candles demo-exchange" in p for p in payloads)
+    assert any("--symbols ZEPH,NODE --data demo-exchange" in p for p in payloads)
     assert "left out of the copy" in out                  # the drop is stated
 
 
-def test_copy_omits_candles_when_source_is_unknown():
+def test_copy_omits_the_price_source_when_source_is_unknown():
     import copy as _c
     fix = _c.deepcopy(GET)
     fix["last"]["candles"] = "evil source; rm x"
@@ -274,4 +274,31 @@ def test_copy_omits_candles_when_source_is_unknown():
     assert r.returncode == 0, r.stderr
     payloads = re.findall(r'data-sccopy="([^"]*)"', r.stdout) + re.findall(r"<code>([^<]*)</code>", r.stdout)
     for p in payloads:
-        assert "evil source" not in p and "--candles" not in p   # an unknown source is never in the command
+        assert "evil source" not in p and "--data" not in p   # an unknown source is never in the command
+
+
+def test_the_copied_backtest_command_is_one_the_command_line_takes():
+    """The page used to copy --candles, which backtest refuses; its flag is --data."""
+    import html
+    import shlex
+    from dashboard import cli
+    cmd = html.unescape(re.search(r"<code>([^<]*)</code>", _run()).group(1))
+    args = cli.build_parser().parse_args(shlex.split(cmd)[1:])
+    assert args.symbols == "ZEPH,NODE" and args.data == "demo-exchange"
+
+
+def test_left_out_by_a_trend_rule_says_which_side_it_is_on():
+    """The preset for markets below their average said "Below" about a market that is above it."""
+    row = {"symbol": "ORBT", "asset_class": "stocks", "in": False, "too_little_data": False, "reasons": [],
+           "measures": {"history_days": 300, "trend_vs_200d_pct": 12.5}}
+    last = {**LAST, "rows": [row], "in_count": 0,
+            "rules": [{"measure": "trend_vs_200d_pct", "op": "<=", "value": 0, "text": "trend_vs_200d_pct<=0"}]}
+    out = _js("process.stdout.write(el.innerHTML);", {**GET, "last": last})
+    assert "12.5% above its 200-day average" in out and "Below its 200-day average<" not in out
+
+
+def test_when_nothing_passes_the_rule_is_named_in_words_not_by_its_key():
+    last = {**LAST, "rows": LAST["rows"][-1:], "in_count": 0,
+            "why_few": {"removed_most": {"rule": "cost_share<=0.25", "markets": 1}, "closest_misses": []}}
+    out = _js("process.stdout.write(el.innerHTML);", {**GET, "last": last})
+    assert "cost vs typical move, at most 25%" in out and "cost_share&lt;=" not in out

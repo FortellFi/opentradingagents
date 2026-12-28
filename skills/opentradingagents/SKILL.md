@@ -504,7 +504,7 @@ $CLI sources --off sec-edgar
 ```
 $CLI screen --source phoenix --class stocks --venue phoenix --order-usd 500   # a source's own market list
 $CLI screen --universe us-sector-etfs --preset above-200-day-average
-$CLI screen --symbols NVDA,AMD,AAPL --candles phoenix --rule cost_share<=0.2 --no-rule history_days
+$CLI screen --symbols NVDA,AMD,AAPL --candles phoenix --rule 'cost_share<=0.2' --no-rule history_days
 $CLI screen --presets      # the named presets, their rules, the measures, the warnings
 $CLI screen --last         # the last run here, no request
 $CLI screen ... --save-universe my-list    # then: $CLI backtest NAME --universe my-list
@@ -520,7 +520,7 @@ from `--order-usd` or their entries, ask the user their usual size), typical dai
 `--venue` costs, as backtests use them; without a venue the usual cost is assumed and it says so),
 the last close against its 200-day average and its one-year high, days of history, and how alike it
 moves to markets already running. Rules
-are visible and changeable (`--rule measure>=N`, `--no-rule measure`). It suggests what to TEST,
+are visible and changeable (`--rule 'measure>=N'`, always in quotes, `--no-rule measure`). It suggests what to TEST,
 never what to buy: never present it as a buy list or rank it as advice. Always relay how many were
 screened, how many had too little data, and the survivorship and many-tries warnings, and a row's
 short-history warning (a preset asks only for the history its own measures need, at least 120

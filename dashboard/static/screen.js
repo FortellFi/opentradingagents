@@ -53,6 +53,7 @@ const SC_COLS = [
 const SC_PRESET_LABELS = {
   "liquid-and-cheap": "Easy to trade and cheap",
   "above-200-day-average": "Above its 200-day average",
+  "below-200-day-average": "Below its 200-day average",
   "near-one-year-high": "Near its one-year high",
 };
 function scPresetLabel(key){
@@ -68,13 +69,20 @@ const SC_RULE_LABELS = {
   history_days: ["Days of history", "Days of daily history to test on."],
   dollar_volume: ["Daily volume", "Average dollars traded a day over the last 20 days."],
   typical_move_pct: ["Typical move", "The median size of a daily move over the last 60 days."],
-  trend_vs_200d_pct: ["Above its 200-day average", "How far above or below its 200-day average price it is, as a percent."],
-  from_1y_high_pct: ["Near its one-year high", "How far below its highest price of the last year it is, as a percent."],
+  trend_vs_200d_pct: ["Against its 200-day average", "How far above or below its 200-day average price it is, as a percent."],
+  from_1y_high_pct: ["Against its one-year high", "How far below its highest price of the last year it is, as a percent."],
 };
 function scRuleLabel(measure, measures){
   if (SC_RULE_LABELS[measure]) return SC_RULE_LABELS[measure];
   const w = (measures && measures[measure] && measures[measure].words) || measure;
   return [w, w];
+}
+/* One rule in the words of the page: "cost_share<=0.25" is "cost vs typical move, at most 25%". */
+function scRuleWords(text, res){
+  const m = String(text || "").match(/^([a-z0-9_]+)(>=|<=)(.+)$/);
+  if (!m) return String(text || "");
+  const v = SC_PCT_MEASURE[m[1]] ? scToPct(m[3]) + "%" : scNum(m[3]);
+  return `${scRuleLabel(m[1], res && res.measures)[0].toLowerCase()}, ${m[2] === ">=" ? "at least" : "at most"} ${v}`;
 }
 /* Replace any raw measure key in a server sentence with its short label, so no internal name shows. */
 function scScrubKeys(text){
@@ -373,13 +381,13 @@ function scOutReason(r, order){
     if (k === "volume_vs_order" || k === "dollar_volume") return `Too thin: only ${scUsdCompact(m.dollar_volume)} a day`;
     if (k === "cost_share"){
       const cost = scTradeCost(m, order);
-      return cost != null ? `Too costly: ${scCostMoney(cost)} to trade ${scMoney(order, 0)}`
+      return cost != null ? `Too costly: ${scCostMoney(cost)} to trade ${scMoney(order, 0)}, ${scFmt("cost_share", m.cost_share)} of its usual daily move`
                           : `Too costly: cost is ${scFmt("cost_share", m.cost_share)} of the daily move`;
     }
     if (k === "history_days") return `Too new: ${scNum(m.history_days)} days of prices, needs ${scNum(fail.value)}`;
     if (k === "typical_move_pct") return `Too quiet: the daily move is only ${scFmt("typical_move_pct", m.typical_move_pct)}`;
-    if (k === "trend_vs_200d_pct") return "Below its 200-day average";
-    if (k === "from_1y_high_pct") return "Far from its one-year high";
+    if (m[k] != null && k === "trend_vs_200d_pct") return `${Math.abs(m[k]).toLocaleString("en-US", {maximumFractionDigits: 2})}% ${m[k] < 0 ? "below" : "above"} its 200-day average`;
+    if (m[k] != null && k === "from_1y_high_pct") return `${fail.op === ">=" ? "Far from" : "Too near"} its one-year high: ${scNum(m[k])}%`;
   }
   const raw = (r.reasons || []).find(x => /^out:/.test(x)) || (r.reasons || [])[0] || "";
   return scReasonText(raw.replace(/^out:\s*/, ""));
@@ -685,7 +693,7 @@ function scRest(res){
 function scResultsBlock(last){
   if (!last.in_count){
     const why = last.why_few && last.why_few.removed_most
-      ? "The rule that removed the most is " + last.why_few.removed_most.rule + "."
+      ? `The rule that removed the most is ${scRuleWords(last.why_few.removed_most.rule, last)}. You can loosen it under More options.`
       : "Loosen a rule under More options and run again.";
     return `<div class="dcard sc-results"><h2>${scTitle()}</h2>
       <div class="dempty">${SC.running && scPart() ? "None so far." : `No market met the rules. ${esc(why)}`}</div></div>`;
@@ -792,7 +800,7 @@ function scCopyLine(last){
   const list = syms.join(", ");
   const src = scKnownSource(last.candles);
   const ask = `Test a strategy on these markets: ${list}. Backtest it with costs and tell me what passes.`;
-  const cmd = `opentradingagents backtest STRATEGY --symbols ${syms.join(",")}` + (src ? ` --candles ${src}` : "");
+  const cmd = `opentradingagents backtest STRATEGY --symbols ${syms.join(",")}` + (src ? ` --data ${src}` : "");
   return `<div class="dcard sc-copy">
     <div class="sc-copyrow">
       <div><b>Hand all of these to your agent</b><p class="dnote">${esc(syms.length)} market${syms.length === 1 ? "" : "s"} to test, not to buy.${esc(dropNote)}</p></div>

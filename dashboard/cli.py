@@ -2149,7 +2149,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--class", dest="asset_class", help="stocks, etfs, crypto, commodities, fx (comma list)")
     sp.add_argument("--preset", help="a named set of rules (see screen --presets)")
     sp.add_argument("--rule", action="append", metavar="MEASURE>=N",
-                    help="add or replace a rule, e.g. --rule cost_share<=0.2 (repeat for more)")
+                    help="add or replace a rule, in quotes, e.g. --rule 'cost_share<=0.2' (repeat for more)")
     sp.add_argument("--no-rule", dest="no_rule", action="append", metavar="MEASURE",
                     help="drop the preset's rules on a measure")
     sp.add_argument("--venue", help="charge this venue's costs (as backtests do); without it the usual "
@@ -2157,8 +2157,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--max", type=int, default=80,
                     help="screen at most this many markets, in alphabetical order (default 80, at most 150)")
     sp.add_argument("--order-usd", dest="order_usd", type=float,
-                    help="your usual position in US dollars, to judge volume against (default: "
-                         "limits.max_notional_usd, else $1,000)")
+                    help="your usual position in US dollars, to judge volume against (default: the median of "
+                         "your last real entries, else what your limit and account allow, else $1,000)")
     sp.add_argument("--save-universe", dest="save_universe", metavar="NAME",
                     help="keep the markets that are in as a list for backtest --universe NAME")
     sp.add_argument("--presets", action="store_true", help="show the presets, the measures and the warnings")
