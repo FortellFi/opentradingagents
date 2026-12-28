@@ -370,6 +370,10 @@ def _close_reason(pos: Dict, fills: Optional[Dict], exit_px: Optional[float]):
     return unknown
 
 
+#: ``_handle_signal``'s answer when only the entry is left to do and the caller asked to stop there.
+_ENTRY_IS_NEXT: Dict = {"event": "entry_is_next"}
+
+
 class Trader:
     def __init__(self, cfg: Dict, publish: Callable[[str, Dict], None] = lambda e, p: None):
         self.cfg = cfg
@@ -867,9 +871,16 @@ class Trader:
         ``_retry``: the claimed record of an entry that failed before (entry_retry.py).
 
         With the book check on (book_check.py), an automatic entry's order book is read here,
-        BEFORE the engine's lock, so a slow read never holds an exit, a stop or a close of another
-        trade waiting. Off reads nothing and this is exactly the call it always was. A refused
-        entry is not looked at again."""
+        BEFORE the engine's lock, so a slow read never holds an exit, a stop or a close waiting. A
+        signal that first closes a position (a reversal, a short the strategy may not take) closes
+        it before the read; the entry then goes through the whole path again. Off reads nothing and
+        this is exactly the call it always was. A refused entry is not looked at again."""
+        if (settings or {}).get("mode") == "auto" and settings.get("connection") and sig.get("action") != "exit" \
+                and book_check.load()["rule"]["mode"] != "off" \
+                and f"{settings['connection']}:{sig['symbol']}" in self.positions():
+            ev = self._handle_signal(sig, settings, strategy_risk, _retry, before_entry=True)
+            if ev is not _ENTRY_IS_NEXT:
+                return ev
         look = self._book_look(sig, settings) if (settings or {}).get("mode") == "auto" else None
         if look is None:
             return self._handle_signal(sig, settings, strategy_risk, _retry)
@@ -914,7 +925,9 @@ class Trader:
         return None if out["action"] == "none" else out
 
     def _handle_signal(self, sig: Dict, settings: Optional[Dict], strategy_risk: Dict,
-                       _retry: Optional[Dict] = None) -> Optional[Dict]:
+                       _retry: Optional[Dict] = None, before_entry: bool = False) -> Optional[Dict]:
+        """``handle_signal`` under the lock. ``before_entry``: do all that comes before the entry (a
+        close among it) and answer ``_ENTRY_IS_NEXT`` where the entry would start."""
         decided, decided_mono = time.time(), time.perf_counter()   # the in-process legs are measured from the second
         if not settings or not settings.get("connection"):
             return None
@@ -967,6 +980,8 @@ class Trader:
                 closed = self._close(key, "reversed by a new signal")
                 if closed.get("event") != "closed":
                     return closed  # still open: entering now would overwrite its record
+            if before_entry:
+                return _ENTRY_IS_NEXT
             return self._tracked_entry(sig, settings, strategy_risk,
                                        _timing_marks(sig, decided_mono, decided=round(decided, 3)), _retry)
 

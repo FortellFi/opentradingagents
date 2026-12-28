@@ -60,8 +60,9 @@ days in the same kind of session (in hours or out), once there are 24.
 Extra time and requests per entry while on: one book read (about 0.5 s, at most `timeout_s`), plus
 the trading-hours read when its kept answer has run out. The read is taken before the engine's lock
 (`Trader.handle_signal`, `Trader.decide`), so exits, stops, targets, closes and the kill switch never
-wait for it; nothing in the check reads the network while the lock is held. The entry then goes through every
-check as always: a kill switch or a stop of new trades that came on during the read refuses it. A refused entry is not retried and
+wait for it; nothing in the check reads the network while the lock is held. A signal that first closes
+a position (a reversal, or a short for a strategy that only buys) closes it before the book is read.
+The entry then goes through every check as always: a kill switch or a stop of new trades that came on during the read refuses it. A refused entry is not retried and
 not looked at again: one look, refused, and said so.
 
 The journal keeps `book_check` on the `opened` row: the expected average price and cost, the
