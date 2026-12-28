@@ -9,8 +9,9 @@ from pathlib import Path
 from typing import List, Optional
 
 from . import (__version__, alerts, backtest, case_against, codecheck, costs as costs_mod, dashboard, data, deflated, deployments, exits,
-               fewtrades, fingerprint, floor_odds, inputs as inputs_mod, leadtime, lessons, library, liquidation, markets,
-               nearby, newsgate, paper, pauses, pooled, random_entry, review, risk, share, sources, spec, state,
+               fewtrades, fingerprint, floor_odds, inputs as inputs_mod, leadtime, lessons, library, liquidation,
+               live_accounts, live_check, losing_streak, markets, nearby, newsgate, odds, paper, pauses, pooled,
+               random_entry, review, risk, share, sources, spec, state,
                switchoff, trader, universes, variants, versions)
 from .providers import sec_edgar, treasury
 
@@ -702,6 +703,14 @@ def _finish_backtest(args, s, res, cfg, source, ti, fp,
     }
     all_runs = state.read_runs(s.name) + ([] if not args.no_record else [this_run])
     res["variants"] = variants.for_run(all_runs, this_run)
+    # A small, report-only losing-streak block when there are enough trades: how long a run of
+    # losses in a row is normal from this backtest, and what the long end costs at the risk
+    # limit. It never touches the verdict or the pass rules.
+    _rr = floor_odds.trade_r_multiples(losing_streak.in_time_order(res.get("trades")))
+    if len(_rr) >= losing_streak.MIN_TRADES:
+        res["losing_streak"] = losing_streak.streak_report(
+            r_multiples=_rr, source="backtest",
+            risk_per_trade_usd=(cfg.get("limits") or {}).get("max_risk_per_trade_usd"))
     if args.write:
         (s.path / "backtest.json").write_text(
             json.dumps({k: v for k, v in res.items() if k not in ("trades", "equity_curve")}, indent=2) + "\n")
@@ -947,6 +956,21 @@ def cmd_practice(args) -> None:
                 else f"the practice run failed ({type(e).__name__})"})
         raise SystemExit(2)
     _print(res)
+
+
+def cmd_live_check(args) -> None:
+    """Live vs backtest: did live take the trades the backtest took, at what price and result?
+    Report-only. With no strategy, a short summary over every pair that has live trades."""
+    cfg = state.load_config()
+    out = live_check.report(cfg, args.name, args.symbol, args.connection)
+    if args.name is None:
+        # The list summary stays small: the overall totals, then the says line and counts per
+        # pair, not every trade.
+        pairs = [{k: p.get(k) for k in ("strategy", "symbol", "connection", "counts", "says", "error")}
+                 for p in out["pairs"]]
+        _print({"overall": out.get("overall"), "pairs": pairs, "says": out["says"]})
+    else:
+        _print(out)
 
 
 def cmd_stages(args) -> None:
@@ -1345,6 +1369,57 @@ def _refuse_unconfirmed_auto(connection: Optional[str]) -> None:
     sys.exit(2)
 
 
+def _positive(text: str) -> float:
+    v = float(text)
+    if not 0 < v < math.inf:
+        raise argparse.ArgumentTypeError("must be above zero")
+    return v
+
+
+def cmd_odds(args) -> None:
+    """Report only: the chance to pass an account's rules, or to be in profit, beside no edge."""
+    cfg = state.load_config()
+    typed = {k: v for k, v in {
+        "target": args.target, "max_loss": args.max_loss, "daily_loss": args.daily_loss, "days": args.days,
+        "min_days": args.min_days, "risk_sizes": args.risk_usd}.items() if v is not None}
+    if args.strategy:
+        spec.get(args.strategy)      # a wrong name says so
+        runs = state.read_runs(args.strategy)
+        if not runs:
+            raise SystemExit(f"{args.strategy} has no saved backtest: run `opentradingagents backtest {args.strategy}` first.")
+        latest = max(runs, key=lambda r: r.get("n", 0))
+        lim = cfg["limits"]
+        _print({"strategy": args.strategy, "run": latest.get("n"), **odds.report(
+            floor_odds.trade_r_dated(latest.get("trades")), "backtest", n_trades=args.trades, paths=args.paths,
+            **{"max_risk": lim.get("max_risk_per_trade_usd"), "daily_stop": lim.get("max_daily_loss_usd"), **typed})})
+        return
+    t = trader.Trader(cfg)
+    names = list(t.connections())
+    if not names:
+        raise SystemExit("No connection yet. Add --strategy NAME to use its saved backtest, with --target and "
+                         "--max-loss for an account with rules.")
+    if args.connection and args.connection not in names:
+        raise SystemExit(f"no connection called {args.connection}: you have {', '.join(names)}")
+    reader = live_accounts.LiveAccountReader(t)
+    reader.refresh_due([args.connection] if args.connection else None)
+    room = {n: f for n, f in t.floors().items() if args.connection in (None, n)}
+    _print(odds.reports(cfg, room, odds.collect(cfg, t), reader.public_snapshot(),
+                        typed=typed, n_trades=args.trades, paths=args.paths))
+
+def cmd_streak(args) -> None:
+    """How long a losing streak is normal for one strategy, and what the long end of it costs
+    at the risk per trade. Report-only: it changes no limit and switches nothing off. It reads
+    the strategy's own trades (live, then paper, then backtest), not a venue."""
+    s = spec.get(args.name)
+    cfg = state.load_config()
+    symbol = args.symbol   # none given: all its markets together, in the order the trades closed
+    rep = losing_streak.for_strategy(s.name, symbol, cfg, risk_per_trade_usd=args.risk)
+    if not rep.get("ok"):
+        rep["next"] = (f"Backtest it first: opentradingagents backtest {s.name}"
+                       + (f" --symbol {symbol or s.markets[0]}" if symbol or (s.markets and not s.is_universe) else ""))
+    _print(rep)
+
+
 def cmd_trade(args) -> None:
     """Set how a running strategy trades. Keys and connections are dashboard-only."""
     if args.remove:
@@ -1410,6 +1485,64 @@ def cmd_kill(args) -> None:
 
 def cmd_unkill(args) -> None:
     _print(trader.Trader(state.load_config()).kill(False, **state.agent_tags()))
+
+
+def _parse_duration(text: str) -> int:
+    """A human duration into seconds: e.g. "8h", "30m", "90s", "1d". A plain number means hours.
+    Must land between 1 minute and 30 days; anything shorter, longer or not a real number is refused,
+    so a bad value can never shorten the stop to nothing."""
+    s = str(text).strip().lower()
+    units = {"s": 1, "m": 60, "h": 3600, "d": 86400}
+    unit = s[-1:] if s and s[-1] in units else "h"
+    num = s[:-1] if s and s[-1] in units else s
+    try:
+        val = float(num)
+    except ValueError:
+        raise ValueError(f"did not understand the duration {text!r}: use e.g. 30m, 8h or 1d")
+    secs = val * units[unit]
+    if not math.isfinite(secs):
+        raise ValueError("the duration must be a real length of time, e.g. 30m, 8h or 1d")
+    secs = int(round(secs))
+    if secs < trader.STOP_ENTRIES_MIN_SECONDS or secs > trader.STOP_ENTRIES_MAX_SECONDS:
+        raise ValueError("the duration must be between 1 minute and 30 days, e.g. 30m, 8h or 1d")
+    return secs
+
+
+def _positions_keep(n: int) -> str:
+    if not n:
+        return "no positions are open"
+    return (f"{n} open position keeps its stop, target and exits" if n == 1
+            else f"{n} open positions keep their stops, targets and exits")
+
+
+def cmd_stop_entries(args) -> None:
+    """Stop opening NEW positions account-wide. No confirm flag: it only lowers risk. Everything
+    already open keeps its stop, target, trailing stop, time limit and exit signals. There is no
+    command for the way back: allowing new trades is the user's step in the dashboard."""
+    dur = None
+    if args.for_:
+        try:
+            dur = _parse_duration(args.for_)
+        except ValueError as e:
+            _print({"error": str(e)})
+            sys.exit(2)
+    t = trader.Trader(state.load_config())
+    try:
+        res = t.set_stop_entries(True, dur, **state.agent_tags())
+    except trader.TradeError as e:
+        _print({"error": str(e)})
+        sys.exit(2)
+    n = len(t.positions())
+    ends = (" Entries resume by themselves at " + trader._fmt_utc(res["until"]) + "."
+            if res.get("until") else " Entries stay stopped until you press Allow new trades in the dashboard.")
+    if res.get("kept"):
+        says = (f"Already stopped until {trader._fmt_utc(res['until'])}; kept that later end "
+                f"(a shorter one would let new trades open sooner). To allow new trades sooner, press "
+                f"Allow new trades in the dashboard." if res.get("until") else
+                "Already stopped until you press Allow new trades in the dashboard; kept.")
+    else:
+        says = f"New trades are stopped; {_positions_keep(n)}.{ends}"
+    _print({**res, "open_positions": n, "says": says})
 
 
 def cmd_scan(args) -> None:
@@ -1770,6 +1903,13 @@ def build_parser() -> argparse.ArgumentParser:
     sp = add("stages", cmd_stages, "which of the four steps each strategy is on")
     sp.add_argument("--stage", choices=list(deployments.STAGES))
 
+    sp = add("live-check", cmd_live_check,
+             "live vs backtest: did live take the trades the backtest took, at what price and result "
+             "(report-only). No strategy: a summary over every pair that has live trades")
+    sp.add_argument("name", nargs="?", help="the strategy to check; omit for a summary over all pairs")
+    sp.add_argument("--symbol", help="only this market")
+    sp.add_argument("--connection", help="only this connection")
+
     add("next", cmd_next, "where you are on the one path and the next thing to do")
 
     sp = add("rules", cmd_rules, "show the pass rules a backtest must clear, or set them")
@@ -1822,6 +1962,32 @@ def build_parser() -> argparse.ArgumentParser:
                     help=f"how many trades ahead to simulate (default {floor_odds.N_TRADES})")
     sp.add_argument("--paths", type=int, default=floor_odds.PATHS,
                     help=f"how many Monte Carlo paths (default {floor_odds.PATHS})")
+
+    sp = add("odds", cmd_odds, "the chance to pass an account's rules, or to be in profit, beside the same "
+                               "number with no edge (report only)")
+    sp.add_argument("connection", nargs="?", help="which connection; omit for every one")
+    sp.add_argument("--strategy", help="use this strategy's latest saved backtest, no connection needed")
+    sp.add_argument("--target", type=_positive, help="profit still to make in USD; asks for the chance to pass")
+    sp.add_argument("--max-loss", dest="max_loss", type=_positive, help="loss in USD that ends the account")
+    sp.add_argument("--daily-loss", dest="daily_loss", type=_positive,
+                    help="loss in one day that ends the account, if its rules have one. Your own daily limit is "
+                         "read from your limits and only stops that day")
+    sp.add_argument("--days", type=_positive, help="calendar days left to the deadline")
+    sp.add_argument("--min-days", dest="min_days", type=int, help="trading days needed before a pass counts")
+    sp.add_argument("--risk-usd", dest="risk_usd", type=_positive, nargs="+", metavar="USD",
+                    help="risk per trade sizes to compare (default: your limit, and 75%% and 50%% of it)")
+    sp.add_argument("--trades", type=int, default=floor_odds.N_TRADES,
+                    help=f"trades ahead for the profit question (default {floor_odds.N_TRADES})")
+    sp.add_argument("--paths", type=int, default=floor_odds.PATHS,
+                    help=f"how many futures to play (default {floor_odds.PATHS})")
+
+
+    sp = add("streak", cmd_streak,
+             "how long a losing streak is normal for a strategy, and what it costs (report-only)")
+    sp.add_argument("name")
+    sp.add_argument("--symbol")
+    sp.add_argument("--risk", type=float, default=None,
+                    help="risk per trade in USD for the cost (default: your max_risk_per_trade_usd limit)")
     add("kill", cmd_kill, "kill switch ON: skip pending approvals, close every position opentradingagents opened")
     add("unkill", cmd_unkill, "kill switch OFF")
     sp = add("alerts", cmd_alerts, "away alerts: status, test, a channel on/off, its levels, the daily "
@@ -1831,6 +1997,11 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("name", nargs="?", help="the channel's name (for daily: the time, HH:MM local)")
     sp.add_argument("--set", metavar="LEVELS",
                     help="for levels: the ones to keep on, e.g. urgent,decisions (or none)")
+    sp = add("stop-entries", cmd_stop_entries,
+             "stop opening NEW positions; everything open keeps its stop, target and exits "
+             "(allowing them again is the user's step in the dashboard)")
+    sp.add_argument("--for", dest="for_", metavar="DURATION",
+                    help="allow new trades again by themselves after this long, e.g. 8h, 30m, 1d")
 
     sp = add("activate", cmd_activate, "the old name for promote --to paper")
     sp.add_argument("name")

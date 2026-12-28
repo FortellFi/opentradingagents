@@ -44,6 +44,7 @@ a real fill. Confirm the stop-loss leg on one tiny manual trade before trusting 
 """
 import http.client
 import json
+import math
 import time
 import urllib.error
 import urllib.parse
@@ -219,8 +220,11 @@ class Adapter(BaseAdapter):
         res = self._request("GET", "/mobile/balances")
         for p in res.get("profiles") or []:
             if p.get("profileIndex") == self.profile:
-                return float(_num(p, "usdc", default=0.0) or 0.0) / float(USD_1E6)
-        return 0.0
+                v = _num(p, "usdc")
+                if v is None or not math.isfinite(v):
+                    raise AdapterError(f"the balances reply has no readable usdc for profile {self.profile}")
+                return v / float(USD_1E6)
+        raise AdapterError(f"the balances reply has no profile {self.profile}, so its balance is unknown")
 
     # ------------------------------------------------------------------ account
 
@@ -235,8 +239,13 @@ class Adapter(BaseAdapter):
         open positions."""
         equity = self._profile_usdc()
         for p in self._open_positions():
-            equity += (_num(p, "collateralUsd", "marginUsd", default=0.0) or 0.0)
-            equity += (_num(p, "pnlUsd", "netCashPnlUsd", default=0.0) or 0.0)
+            # a position whose collateral or P&L is missing cannot be valued: never as 0, which
+            # would read as a loss of it
+            col, pnl = _num(p, "collateralUsd", "marginUsd"), _num(p, "pnlUsd", "netCashPnlUsd")
+            if col is None or pnl is None or not (math.isfinite(col) and math.isfinite(pnl)):
+                raise AdapterError(f"an open {p.get('asset') or ''} position has no readable collateral "
+                                   f"or P&L, so the balance is unknown")
+            equity += col + pnl
         return equity
 
     def free_margin(self, symbol: str) -> float:

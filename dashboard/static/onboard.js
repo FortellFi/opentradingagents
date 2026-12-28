@@ -43,7 +43,7 @@ export function paintFirstRun(){
       <b>${esc(label("trader_type", a.trader_type))}</b>`;
     const line = gk === "trade"
       ? `Your agent will build for ${who}, risking at most <b>${money(a.risk_per_trade_usd)}</b> on a
-         trade and stopping everything at <b>${money(a.max_total_loss_usd)}</b> lost.`
+         trade and closing what your agent opened at <b>${money(a.max_total_loss_usd)}</b> lost.`
       : `Your agent will build for ${who}. No money is involved yet - that is asked when you decide to trade.`;
     card.innerHTML = `<div class="q"><h2>You're set up.</h2>
       ${goalText ? `<p class="frgoal">Your goal: <b>${esc(goalText)}</b></p>` : ""}
