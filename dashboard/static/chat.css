@@ -1,0 +1,332 @@
+/* "Ask your agent" chat panel. Loaded as its own stylesheet, not inlined in the page, and
+   every rule is scoped under .askpanel or .askfab so nothing here reaches the rest of the
+   dashboard. Palette and components follow the dashboard's own variables. */
+
+/* shared motion tokens: one set of durations and easings. Hover/press is quick, open/close
+   medium, a new row or changed number a touch slower; everything eases out faster than in and
+   never bounces. The dashboard defines the same names globally; these are a safe fallback so the
+   panel looks right even if this sheet loads first. */
+:root{
+  --mo-press:120ms; --mo-move:200ms; --mo-enter:320ms;
+  --mo-ease:cubic-bezier(.2,.6,.2,1); --mo-ease-out:cubic-bezier(.3,.8,.3,1);
+}
+/* reduced motion: stop everything in the panel at once; values still update, nothing is lost */
+@media (prefers-reduced-motion: reduce){
+  .askpanel *, .askpanel *::before, .askpanel *::after{animation:none !important;transition:none !important}
+}
+
+/* The floating "Ask your agent" button: a round, icon-only button pinned to the bottom-right of the
+   window on every page. The icon colour carries the state (green listening, amber working or waiting
+   on your answer, grey not listening). The waiting count rides as a badge. It hides while the chat
+   panel is open. Button and panel sit under every open window (.cxwrap 18, .modal 20), so the
+   confirmation of Stop all trading is always on top. */
+.askfab{position:fixed;right:20px;bottom:calc(20px + env(safe-area-inset-bottom,0));z-index:15;
+  width:50px;height:50px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;
+  border:1px solid var(--line-strong);background:var(--surface);color:var(--text-3);cursor:pointer;
+  box-shadow:0 6px 20px rgba(0,0,0,.28);transition:color .15s,border-color .15s,transform .12s}
+.askfab:hover{transform:translateY(-1px)}
+.askfab svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.askfab[data-tone=on]{color:var(--up);border-color:color-mix(in srgb,var(--up) 45%,var(--line-strong))}
+.askfab[data-tone=work]{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 45%,var(--line-strong))}
+.askfab[data-tone=off]{color:var(--text-3)}
+.askfab .bdg{position:absolute;top:-3px;right:-3px;min-width:18px;height:18px;padding:0 5px;border-radius:999px;
+  background:var(--accent);color:#fff;font-size:10.5px;font-weight:700;display:grid;place-items:center;font-family:var(--num);
+  border:2px solid var(--bg)}
+.askfab .bdg.mark{background:var(--warn);color:#161719}
+.askfab .bdg[hidden]{display:none}
+/* the label is a quiet hover affordance to the left of the round button, not persistent text */
+.askfab .fab-lbl{position:absolute;right:60px;top:50%;transform:translateY(-50%);white-space:nowrap;
+  padding:5px 10px;border-radius:7px;background:var(--surface);border:1px solid var(--line);color:var(--text);
+  font-size:12px;font-weight:600;box-shadow:0 4px 14px rgba(0,0,0,.22);opacity:0;pointer-events:none;transition:opacity .12s}
+.askfab:hover .fab-lbl,.askfab:focus-visible .fab-lbl{opacity:1}
+body.ac-open .askfab{display:none}
+
+/* the page sits beside the docked panel so the top bar and Stop all trading stay visible */
+body.ac-open .app{width:calc(100vw - 400px)}
+
+/* ── panel ── */
+.askpanel{position:fixed;top:0;right:0;bottom:0;width:400px;background:var(--bg);border-left:1px solid var(--line-2);
+  box-shadow:-16px 0 50px rgba(0,0,0,.45);display:flex;flex-direction:column;z-index:16}
+.askpanel[hidden]{display:none}
+.askpanel .ask-hd{padding:14px 16px 13px;border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:9px}
+.askpanel .ask-grab{display:none}
+.askpanel .ask-hdtop{display:flex;align-items:center;gap:11px}
+.askpanel .ask-av{width:32px;height:32px;border-radius:9px;background:var(--surface-3);display:grid;place-items:center;flex:none;color:var(--text)}
+.askpanel .ask-av svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.askpanel .ask-id{flex:1;min-width:0}
+.askpanel .ask-id b{font-size:13.5px}
+.askpanel .ask-id .ses{display:block;font-size:11px;color:var(--text-3);font-family:var(--num);margin-top:2px;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.askpanel .ask-x{width:28px;height:28px;border-radius:7px;color:var(--text-3);display:grid;place-items:center;flex:none;border:1px solid var(--line)}
+.askpanel .ask-x svg{width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round}
+.askpanel .lv{display:inline-flex;align-items:center;gap:6px;padding:2px 9px;border-radius:999px;background:var(--up-bg);
+  color:var(--up);font-size:11px;font-weight:600;white-space:nowrap}
+.askpanel .lv.work{background:var(--warn-bg);color:var(--warn)}
+.askpanel .lv.off{background:var(--surface-3);color:var(--text-3)}
+.askpanel .ask-note{font-size:11.5px;color:var(--text-3);line-height:1.5;display:flex;align-items:center;gap:7px}
+.askpanel .ask-note svg{width:13px;height:13px;flex:none;stroke:currentColor;fill:none;stroke-width:1.7}
+/* the one-line permissions summary and the switch to the permissions view */
+.askpanel .ask-permsum{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:11.5px;color:var(--text-3);
+  padding-top:9px;border-top:1px solid var(--line)}
+.askpanel .ask-permsum span{flex:1;min-width:0}
+.askpanel .ask-permlink{flex:none;font:inherit;font-size:11.5px;font-weight:600;color:var(--accent);background:none;border:0;cursor:pointer;padding:0}
+.askpanel .ask-permlink:hover{text-decoration:underline}
+
+.askpanel .ask-body{flex:1;min-height:0;overflow-y:auto;padding:16px}
+.askpanel .ask-feed{display:flex;flex-direction:column;gap:14px}
+.askpanel .daydiv{display:flex;align-items:center;gap:10px;color:var(--text-3);font-size:10.5px;font-weight:600;
+  letter-spacing:.05em;text-transform:uppercase}
+.askpanel .daydiv::before,.askpanel .daydiv::after{content:"";flex:1;height:1px;background:var(--line)}
+.askpanel .daydiv.join{color:var(--accent)}
+/* the user's own message: a compact bubble on the right, plain text with line breaks kept */
+.askpanel .msg{display:flex;flex-direction:column;gap:5px;max-width:86%}
+.askpanel .msg.me{align-self:flex-end;align-items:flex-end}
+.askpanel .bub{padding:9px 12px;border-radius:13px;font-size:12.5px;line-height:1.5;color:var(--text);word-break:break-word}
+.askpanel .msg.me .bub{background:var(--accent-bg);border:1px solid color-mix(in srgb,var(--accent) 30%,transparent);border-top-right-radius:5px}
+.askpanel .bub p{margin:0}
+.askpanel .bub p+p{margin-top:8px}
+
+/* an agent reply: full width, no bubble, rich text */
+.askpanel .reply{align-self:stretch;display:flex;flex-direction:column;gap:5px}
+.askpanel .reply .who,.askpanel .msg .who{font-size:10px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--text-3)}
+.askpanel .reply .rich{font-size:12.5px;line-height:1.55;color:var(--text);word-break:break-word}
+.askpanel .reply .rmeta{display:flex;align-items:center;gap:10px;opacity:0;transition:opacity var(--mo-press) var(--mo-ease)}
+.askpanel .reply:hover .rmeta,.askpanel .reply:focus-within .rmeta{opacity:1}
+.askpanel .reply .rmeta time{font-size:10.5px;color:var(--text-3);font-family:var(--num)}
+.askpanel .reply .rcopy{display:inline-flex;align-items:center;gap:5px;font-size:10.5px;font-weight:600;color:var(--text-3);border:0;background:none;cursor:pointer;padding:0}
+.askpanel .reply .rcopy svg{width:12px;height:12px;stroke:currentColor;fill:none;stroke-width:1.7}
+.askpanel .reply .rcopy.done{color:var(--up)}
+
+/* rich-text blocks (agent only). Signed figures use tabular numerals. */
+.askpanel .rich p{margin:0 0 9px}
+.askpanel .rich p:last-child{margin-bottom:0}
+.askpanel .rich .ach{margin:14px 0 6px;font-weight:700;line-height:1.3}
+.askpanel .rich .ach:first-child{margin-top:0}
+.askpanel .rich .ach1{font-size:14px}
+.askpanel .rich .ach2{font-size:12.5px}
+.askpanel .rich .ach3{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--text-2)}
+.askpanel .rich ul,.askpanel .rich ol{margin:4px 0 9px;padding-left:20px}
+.askpanel .rich li{margin:3px 0;line-height:1.5}
+.askpanel .rich ul.sub,.askpanel .rich ol.sub{margin:3px 0 2px}
+.askpanel .rich .achr{border:0;border-top:1px solid var(--line);margin:12px 0}
+.askpanel .rich .acq{margin:8px 0;padding:4px 0 4px 12px;border-left:2px solid var(--line-strong);color:var(--text-2)}
+.askpanel .rich code{font-family:var(--num);font-size:11.5px;background:var(--bg-hover);border:1px solid var(--line-2);border-radius:5px;padding:0 4px;font-variant-numeric:tabular-nums}
+.askpanel .rich a{color:var(--claude);word-break:break-all}
+.askpanel .rich .acnav{display:inline;color:var(--claude);background:none;border:0;padding:0;font:inherit;cursor:pointer;text-decoration:underline;text-underline-offset:2px}
+.askpanel .rich .achost{color:var(--text-3);font-size:.92em}
+.askpanel .rich .acsign{font-variant-numeric:tabular-nums}
+.askpanel .rich .acsign.pos{color:var(--up)}
+.askpanel .rich .acsign.neg{color:var(--down)}
+/* a table scrolls sideways inside the reply when wide, with aligned number columns */
+.askpanel .rich .actable{overflow-x:auto;margin:6px 0 10px;border:1px solid var(--line);border-radius:8px}
+.askpanel .rich .actable table{border-collapse:collapse;width:100%;font-size:11.5px}
+.askpanel .rich .actable th,.askpanel .rich .actable td{padding:6px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
+.askpanel .rich .actable thead th{background:var(--surface-2);font-weight:600;color:var(--text-2);position:sticky;top:0}
+.askpanel .rich .actable tbody tr:last-child td{border-bottom:0}
+.askpanel .rich .actable .al-right{text-align:right}
+.askpanel .rich .actable .al-center{text-align:center}
+.askpanel .rich .actable td.num{font-family:var(--num);font-variant-numeric:tabular-nums}
+.askpanel .rich .actable td.num .acsign.pos{color:var(--up)}
+.askpanel .rich .actable td.num .acsign.neg{color:var(--down)}
+/* a code block with a copy button */
+.askpanel .rich .accode{position:relative;margin:6px 0 10px}
+.askpanel .rich .accode pre{margin:0;padding:10px 12px;background:var(--bg-hover);border:1px solid var(--line-2);border-radius:8px;overflow-x:auto}
+.askpanel .rich .accode code{background:none;border:0;padding:0;font-size:11.5px;line-height:1.5;color:var(--text);white-space:pre}
+.askpanel .rich .accode .accopy{position:absolute;top:6px;right:6px;display:inline-flex;align-items:center;gap:4px;font-size:10px;font-weight:600;
+  color:var(--text-3);background:var(--surface);border:1px solid var(--line-2);border-radius:6px;padding:2px 7px;cursor:pointer;opacity:0;transition:opacity var(--mo-press) var(--mo-ease)}
+.askpanel .rich .accode:hover .accopy,.askpanel .rich .accode:focus-within .accopy{opacity:1}
+.askpanel .rich .accode .accopy svg{width:11px;height:11px;stroke:currentColor;fill:none;stroke-width:1.7}
+.askpanel .rich .accode .accopy.done{color:var(--up)}
+
+/* a calm progress line (no dots); the live one shimmers gently, earlier steps fold away */
+.askpanel .prog{align-self:flex-start;max-width:100%;font-size:11.5px;color:var(--text-3);line-height:1.5}
+.askpanel .prog.live .shimmer{background:linear-gradient(90deg,var(--text-3) 30%,var(--text) 50%,var(--text-3) 70%);
+  background-size:200% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:ac-shim 1.6s linear infinite}
+.askpanel .prog .psteps{display:block;font-size:10.5px;font-weight:600;color:var(--accent);background:none;border:0;padding:0;margin:0 0 4px;cursor:pointer}
+.askpanel .prog .psteplist{margin:0 0 6px;display:flex;flex-direction:column;gap:3px}
+.askpanel .prog .pstep{display:flex;gap:8px;font-size:11px;color:var(--text-3)}
+.askpanel .prog .pstep time{font-family:var(--num);flex:none;opacity:.8}
+@keyframes ac-shim{0%{background-position:150% 0}100%{background-position:-50% 0}}
+
+/* a queued/waiting tag under a user message: a coloured word, no dot */
+.askpanel .qtag{align-self:flex-end;font-size:10.5px;font-weight:600;color:var(--warn)}
+.askpanel .qtag.wait{color:var(--text-3)}
+
+/* "New reply" button when a reply arrives while the user has scrolled up */
+.askpanel .ask-newpill{position:absolute;left:50%;transform:translateX(-50%);bottom:148px;z-index:5;
+  display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 13px;border-radius:999px;
+  background:var(--accent);color:#fff;border:0;font-size:11px;font-weight:600;cursor:pointer;
+  box-shadow:0 4px 14px rgba(0,0,0,.3);animation:ac-pill var(--mo-enter) var(--mo-ease-out)}
+.askpanel .ask-newpill[hidden]{display:none}
+.askpanel .ask-newpill svg{width:13px;height:13px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+@keyframes ac-pill{from{opacity:0;transform:translate(-50%,6px)}to{opacity:1;transform:translate(-50%,0)}}
+
+/* dashboard notice (no agent label: the agent is not here to speak) */
+.askpanel .sysnote{align-self:stretch;background:var(--surface-2);border:1px solid var(--line);border-radius:12px;
+  padding:11px 13px;font-size:12.5px;color:var(--text);line-height:1.5}
+.askpanel .sysnote b{font-weight:600}
+.askpanel .sysnote-sub{align-self:stretch;font-size:11px;color:var(--text-3);margin-top:-8px;padding-left:2px}
+.askpanel .sysnote .givlist{display:flex;flex-direction:column;gap:5px;margin:8px 0 6px}
+.askpanel .sysnote .giv{display:flex;justify-content:space-between;gap:10px;font-size:12px}
+.askpanel .sysnote .giv span{color:var(--text-3)}
+.askpanel .sysnote .giv b{font-weight:600;color:var(--text);text-align:right}
+.askpanel .sysnote .givnote{display:block;font-size:11px;color:var(--text-3);margin-top:4px}
+
+/* reopen / new-session choices */
+.askpanel .choice{align-self:stretch;border:1px solid var(--line);border-radius:12px;background:var(--bg-sub);padding:12px 14px 13px}
+.askpanel .choice+.choice{margin-top:2px}
+.askpanel .choice h4{font-size:12.5px;font-weight:600;margin:0}
+.askpanel .choice p{font-size:11.5px;color:var(--text-2);line-height:1.5;margin-top:4px}
+.askpanel .cmd{display:flex;align-items:center;gap:8px;margin-top:9px;padding:8px 10px;border:1px solid var(--line-2);
+  border-radius:8px;background:var(--bg-hover)}
+.askpanel .cmd.wrap{align-items:flex-start}
+.askpanel .cmd.wrap code{white-space:normal;overflow:visible;text-overflow:clip;line-height:1.5;word-break:break-word}
+.askpanel .cmd code{flex:1;min-width:0;font-family:var(--num);font-size:11.5px;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.askpanel .cmd .cp{flex:none;display:inline-flex;align-items:center;gap:5px;font-size:10.5px;font-weight:600;color:var(--text-3);border:0;background:none;cursor:pointer}
+.askpanel .cmd .cp svg{width:12px;height:12px;stroke:currentColor;fill:none;stroke-width:1.7}
+.askpanel .cmd .cp.done{color:var(--up)}
+
+/* composer */
+.askpanel .ask-ft{border-top:1px solid var(--line);padding:11px 16px 14px;background:var(--bg-sub)}
+.askpanel .ctxchip{display:inline-flex;align-items:center;gap:6px;font-size:11px;color:var(--text-2);background:var(--surface-3);
+  border:1px solid var(--line);border-radius:999px;padding:3px 10px}
+.askpanel .ctxchip svg{width:12px;height:12px;stroke:var(--text-3);fill:none;stroke-width:1.8;stroke-linecap:round}
+.askpanel .ctxchip .rm{border:0;background:none;cursor:pointer;color:var(--text-3);display:inline-flex;margin-left:2px}
+.askpanel .ctxchip .rm svg{width:11px;height:11px;stroke:currentColor;fill:none;stroke-width:2}
+/* composer: the text and placeholder sit centred with the send button on one line, and the box
+   grows with the text to about six lines before it scrolls */
+.askpanel .composer{display:flex;align-items:center;gap:8px;border:1px solid var(--line-2);border-radius:12px;
+  background:var(--bg);padding:7px 8px 7px 12px;transition:border-color var(--mo-press) var(--mo-ease)}
+.askpanel .composer:focus-within{border-color:color-mix(in srgb,var(--accent) 55%,var(--line-2))}
+.askpanel .composer textarea{flex:1;font:inherit;font-size:12.5px;color:var(--text);line-height:1.45;min-height:22px;max-height:150px;
+  background:none;border:0;resize:none;outline:none;padding:0;display:block}
+.askpanel .composer textarea::placeholder{color:var(--text-3)}
+.askpanel .composer .send{width:32px;height:32px;border-radius:8px;background:var(--accent);display:grid;place-items:center;flex:none;border:0;cursor:pointer}
+.askpanel .composer .send svg{width:15px;height:15px;stroke:#fff;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.askpanel .composer.dim .send{background:var(--surface-3)}
+.askpanel .composer.dim .send svg{stroke:var(--text-3)}
+.askpanel .ask-err{color:var(--down);font-size:11.5px;margin-top:8px;line-height:1.45}
+
+/* clear-chat confirm */
+.askpanel .ask-foothead{display:flex;align-items:center;justify-content:space-between;margin-bottom:9px}
+.askpanel .ask-clear{border:0;background:none;cursor:pointer;color:var(--text-3);font-size:11px;display:inline-flex;align-items:center;gap:5px}
+.askpanel .ask-clear svg{width:12px;height:12px;stroke:currentColor;fill:none;stroke-width:1.7}
+.askpanel .ask-confirm{display:flex;align-items:center;gap:8px;font-size:11.5px;color:var(--text-2);margin-bottom:9px}
+.askpanel .ask-confirm button{height:26px;padding:0 10px;border-radius:7px;font-size:11px;font-weight:600;cursor:pointer;border:1px solid var(--line-2);background:var(--btn-bg);color:var(--text)}
+.askpanel .ask-confirm button.danger{border-color:color-mix(in srgb,var(--down) 45%,transparent);color:var(--down)}
+
+
+/* ── header gear ── */
+.askpanel .ask-gear{width:28px;height:28px;border-radius:7px;color:var(--text-3);display:grid;place-items:center;flex:none;border:1px solid var(--line);margin-right:6px}
+.askpanel .ask-gear svg{width:15px;height:15px;stroke:currentColor;fill:none;stroke-width:1.6}
+.askpanel .ask-gear.on{color:var(--accent);border-color:var(--accent)}
+
+/* ── permission box in the chat body ── */
+.askpanel .askbox{margin:10px 0 4px;padding:0;border:1px solid var(--line-2);border-radius:12px;background:var(--surface);overflow:hidden}
+.askpanel .bxhd{display:flex;align-items:center;gap:10px;padding:12px 14px;border-bottom:1px solid var(--line)}
+.askpanel .bxhd svg{width:20px;height:20px;stroke:var(--accent);fill:none;stroke-width:1.6;flex:none}
+.askpanel .bxhd b{font-size:13px;display:block}
+.askpanel .bxhd span{font-size:11.5px;color:var(--text-2);display:flex;align-items:center;gap:7px;margin-top:2px}
+.askpanel .bxrows{padding:10px 14px}
+.askpanel .bxrow{display:flex;justify-content:space-between;gap:12px;font-size:11.5px;padding:3px 0}
+.askpanel .bxrow span{color:var(--text-3);white-space:nowrap;flex:none}
+.askpanel .bxrow b{font-family:var(--num);color:var(--text);text-align:right}
+.askpanel .bxrow.warn b{color:var(--warn)}
+.askpanel .bxrow.real b{color:var(--down)}
+.askpanel .bxrow.ok b{color:var(--up)}
+.askpanel .askbox.real{border-color:color-mix(in srgb,var(--down) 40%,var(--line-2))}
+.askpanel .bxwarn{margin:0 14px 10px;padding:8px 10px;border-radius:8px;font-size:11.5px;line-height:1.45;
+  background:var(--down-bg);color:var(--down)}
+.askpanel .bxtick{display:flex;gap:8px;align-items:flex-start;margin:0 14px 10px;font-size:11.5px;line-height:1.45;color:var(--text-2);cursor:pointer}
+.askpanel .bxtick input{margin-top:2px;flex:none}
+.askpanel .bxmsg{padding:0 14px 8px;font-size:11px;color:var(--warn)}
+.askpanel .bxnote{padding:0 14px 8px;font-size:11px;color:var(--text-3)}
+.askpanel .bxbtns,.askpanel .bxconfirm{display:flex;flex-wrap:wrap;gap:8px;padding:11px 14px;border-top:1px solid var(--line);background:transparent}
+.askpanel .bxbtns{flex-direction:column;flex-wrap:nowrap}
+.askpanel .bxbtns .bx{width:100%;height:32px}
+.askpanel .bxconfirm{align-items:center}
+.askpanel .bxconfirm span{flex:1 1 100%;font-size:11.5px;line-height:1.45;color:var(--text)}
+.askpanel .bx{height:30px;padding:0 13px;border-radius:8px;font-size:11.5px;font-weight:600;cursor:pointer;border:1px solid var(--line-2);background:var(--btn-bg);color:var(--text);
+  display:inline-flex;align-items:center;justify-content:center;line-height:1}
+.askpanel .bx.sm{height:26px;padding:0 10px;font-size:11px}
+.askpanel .bx[disabled]{opacity:.45;cursor:not-allowed}
+.askpanel .bx.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.askpanel .bx.danger{border-color:color-mix(in srgb,var(--down) 45%,transparent);color:var(--down)}
+.askpanel .bx.second{color:var(--text);background:var(--btn-bg);border-color:var(--line-2)}
+.askpanel .bx.danger.solid{background:var(--down);border-color:var(--down);color:#fff}
+
+/* ── money tags ── */
+.askpanel .mtag{font-size:10px;font-weight:700;padding:1px 7px;border-radius:999px;letter-spacing:.02em}
+.askpanel .mtag.real{background:var(--down-bg);color:var(--down)}
+.askpanel .mtag.practice{background:var(--surface-3);color:var(--text-2)}
+.askpanel .mtag.calm{background:var(--up-bg);color:var(--up)}
+
+/* ── settings (permissions) view ── */
+.askpanel .setwrap{padding:0 0 12px}
+.askpanel .setgroup{margin:0;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
+.askpanel .setgl{display:block;font-size:11px;font-weight:700;color:var(--text-2);text-transform:uppercase;letter-spacing:.04em;margin-bottom:9px}
+.askpanel .setseg{display:inline-flex;flex-wrap:wrap;gap:6px;align-items:center}
+.askpanel .seg{height:28px;padding:0 11px;border-radius:7px;font-size:11px;font-weight:600;cursor:pointer;border:1px solid var(--line-2);background:var(--bg);color:var(--text-2);
+  display:inline-flex;align-items:center;justify-content:center;line-height:1}
+.askpanel .seg.sm{height:26px;padding:0 9px;font-size:10.5px}
+.askpanel .seg.on{background:var(--bg);border-color:var(--accent);color:var(--accent)}
+.askpanel .seg.on-allow{background:var(--bg);border-color:var(--up);color:var(--up)}
+.askpanel .seg.on-ask{background:var(--bg);border-color:var(--warn);color:var(--warn)}
+.askpanel .seg.on-never{background:var(--bg);border-color:var(--text-3);color:var(--text)}
+.askpanel .segcustom{font-size:11px;color:var(--text-3);margin-left:4px}
+.askpanel .grants{margin-top:8px;display:flex;flex-direction:column;gap:5px}
+.askpanel .grhd{font-size:10.5px;font-weight:700;color:var(--text-3);text-transform:uppercase;letter-spacing:.04em}
+.askpanel .grnote{margin-top:8px;font-size:11px;color:var(--text-3)}
+.askpanel .grants .mute,.askpanel .setconfirm .mute{font-size:11px;color:var(--text-3)}
+.askpanel .grants .bx.sm{align-self:flex-start;margin-top:2px}
+.askpanel .addlist{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.askpanel .addacct{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:7px;font-size:11px;
+  cursor:pointer;border:1px dashed var(--line-2);background:var(--bg);color:var(--text)}
+.askpanel .grants .bxconfirm{padding:9px 0 0;border-top:0}
+.askpanel .setacc{display:flex;flex-direction:column;gap:2px;margin:8px 0}
+.askpanel .setsub{font-size:10.5px;font-weight:700;color:var(--text-3);text-transform:uppercase;letter-spacing:.04em}
+.askpanel .setsub.real{color:var(--down)}
+.askpanel .setconfirm p{margin:6px 0}
+.askpanel .setconfirm .bxconfirm{padding:10px 0 0}
+
+/* one action a row: its name and tag, the choice, and for a money action the accounts below */
+.askpanel .actgrp{margin-top:18px}
+.askpanel .actgrp-h{font-size:10.5px;font-weight:700;color:var(--text-3);text-transform:uppercase;letter-spacing:.04em;padding:0 2px 8px}
+.askpanel .actrow{display:flex;flex-direction:column;gap:9px;padding:11px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg-sub);margin-bottom:8px}
+.askpanel .actrow-n{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;min-width:0}
+.askpanel .actrow-n b{font-size:12.5px;font-weight:600}
+.askpanel .chiprow{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:7px}
+.askpanel .acct-chip{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 5px 0 10px;border-radius:999px;font-size:11.5px;color:var(--text-2);background:var(--surface-3);border:1px solid var(--line)}
+.askpanel .acct-chip .mtag{font-size:9px;padding:1px 6px}
+.askpanel .acct-chip.ghost{opacity:.6}
+.askpanel .acct-chip em{font-style:normal;color:var(--warn);font-size:10.5px}
+.askpanel .chip-x{border:0;background:none;cursor:pointer;color:var(--text-3);display:inline-flex;padding:2px;border-radius:50%}
+.askpanel .chip-x:hover{color:var(--down);background:var(--bg-hover)}
+.askpanel .chip-x svg{width:11px;height:11px;stroke:currentColor;stroke-width:2.2;fill:none}
+.askpanel .setnote{padding:12px 2px 0;display:flex;flex-direction:column;gap:5px}
+.askpanel .setnote-l{margin:0;font-size:11.5px;color:var(--text-3);line-height:1.5}
+
+/* ── an action note in the feed (done, refused, cancelled, unclear) ── */
+/* a coloured left edge, not a dot, marks the outcome (grey neutral, green done, amber refused) */
+.askpanel .actnote{display:flex;gap:8px;align-items:flex-start;margin:6px 2px;padding:7px 10px 7px 11px;border-radius:8px;
+  font-size:11.5px;line-height:1.45;color:var(--text-2);background:var(--surface-3);border-left:3px solid var(--text-3)}
+.askpanel .actnote.ok{border-left-color:var(--up)}
+.askpanel .actnote.warn{border-left-color:var(--warn)}
+.askpanel .setconfirm{font-size:11.5px;color:var(--text-2);line-height:1.5}
+.askpanel .setconfirm .chk{display:flex;align-items:center;gap:7px;margin:8px 0;font-size:11.5px}
+.askpanel .setconfirm-b{display:flex;gap:8px;margin-top:4px}
+
+/* ── phone: a sheet between the top bar (Stop all trading stays reachable) and the bottom nav ── */
+@media (max-width:760px){
+  /* keep the floating button clear of the fixed bottom tab bar (about 60px tall + safe area) */
+  .askfab{right:16px;bottom:calc(72px + env(safe-area-inset-bottom,0));width:48px;height:48px}
+  .askfab .fab-lbl{display:none}
+  body.ac-open{overflow-x:hidden}
+  body.ac-open .app{width:100vw}
+  .askpanel{left:0;right:0;width:100vw;max-width:100vw;top:48px;bottom:calc(60px + env(safe-area-inset-bottom,0));
+    border-left:0;box-shadow:0 -14px 40px rgba(0,0,0,.5)}
+  .askpanel .ask-grab{display:block;width:38px;height:4px;border-radius:2px;background:var(--line-strong);margin:9px auto 2px}
+}
+@media (max-width:420px){
+  .askpanel .msg{max-width:92%}
+}

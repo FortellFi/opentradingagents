@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 from typing import List, Optional
 
-from . import (__version__, accounts, alerts, backtest, case_against, codecheck, costs as costs_mod, dashboard, data, deflated, deployments, exits,
+from . import (__version__, accounts, alerts, backtest, case_against, chat as chat_mod, codecheck, costs as costs_mod, dashboard, data, deflated, deployments, exits,
                fewtrades, fingerprint, floor_odds, inputs as inputs_mod, kept, leadtime, lessons, library, liquidation,
                live_accounts, live_check, losing_streak, markets, nearby, newsgate, odds, paper, pauses, pooled,
                random_entry, review, risk, share, sources, spec, state,
@@ -1469,6 +1469,149 @@ def cmd_switch_off(args) -> None:
                                       "none are set by default."})
 
 
+def _chat_session_agent(args):
+    """The session label and agent name a chat command runs under. The agent name follows the
+    desk's normal attribution, so the chat is credited the same way every other action is."""
+    session = getattr(args, "session", None)
+    agent = getattr(args, "agent", None) or state.agent_tags().get("agent")
+    return session, agent
+
+
+def cmd_chat_wait(args) -> None:
+    """Block until the next dashboard message from the user arrives, print it, and exit. Cheap:
+    it reads two small local files and makes no network call. A message is delivered once; if
+    this session dies before replying, the message stays unanswered and is delivered again to
+    the next waiter. Read-only on the trading side: it only reads and claims the chat slot."""
+    session, agent = _chat_session_agent(args)
+    try:
+        out = chat_mod.wait(session=session, agent=agent, timeout=args.timeout)
+    except ValueError as e:
+        _print({"error": str(e)})
+        sys.exit(2)
+    _print(out)
+
+
+def cmd_chat_reply(args) -> None:
+    """Send the agent's reply to the dashboard. With --to <id> it answers that user message, so
+    the message is no longer treated as waiting. Text may also come on stdin."""
+    text = args.text
+    if text is None and not sys.stdin.isatty():
+        text = sys.stdin.read()
+    if not (text or "").strip():
+        _print({"error": "nothing to reply: give the text as an argument or on stdin"})
+        sys.exit(2)
+    session, agent = _chat_session_agent(args)
+    try:
+        row = chat_mod.reply(text, to=args.to, session=session, agent=agent)
+    except chat_mod.KeyRefused as e:
+        _print({"error": str(e), "refused": "looks_like_key"})
+        sys.exit(2)
+    _print({"sent": row, "says": "Shown in the dashboard. Wait again for the next message with `chat wait`."})
+
+
+def cmd_chat_status(args) -> None:
+    """Post a short progress line, shown under the agent's name in the panel while it works."""
+    session, _ = _chat_session_agent(args)
+    try:
+        row = chat_mod.status(args.text, session=session)
+    except ValueError as e:
+        _print({"error": str(e)})
+        sys.exit(2)
+    _print({"status": row})
+
+
+def cmd_chat_history(args) -> None:
+    """The recent dashboard chat, oldest last. Read-only."""
+    _print(chat_mod.history(last=args.last))
+
+
+def cmd_chat_handover(args) -> None:
+    """A short brief for a brand-new session: goal and profile, strategies with stage and latest
+    result, lessons, and the recent chat. Says plainly that anything from the old session that
+    was not in the dashboard chat is not included."""
+    _print(chat_mod.handover(last_messages=args.last))
+
+
+def _chat_world():
+    """What a chat action would act on, read fresh: the connections and the running strategies.
+    One that cannot be read is None, so the request is refused (fail closed)."""
+    try:
+        conns = trader.Trader.__new__(trader.Trader).connections()
+    except Exception:  # noqa: BLE001
+        conns = None
+    try:
+        deps = deployments.load()
+    except Exception:  # noqa: BLE001
+        deps = None
+    return conns, deps
+
+
+def cmd_chat_do(args) -> None:
+    """Ask the dashboard to run a money action from the fixed list. The request is checked field
+    by field and its one target (a paper run, the limits, or one connection) is resolved first;
+    then the user's permission for that action on that target says whether it runs now (allowed
+    by their setting), asks the user with a box, or is refused. Use this for anything the user
+    asks in the dashboard chat; do not use the plain trade, limits, promote or stop commands for a
+    chat request. This guards a well-behaved agent; it is not a lock."""
+    from . import chat_actions as ca
+    if args.status:
+        _print(chat_mod.proposal_status(args.status))
+        return
+
+    def refuse(text, **extra):
+        _print({"outcome": "refused", "error": text, "says": text, **extra})
+        sys.exit(2)
+
+    raw = {"strategy": args.strategy, "symbol": args.symbol, "connection": args.connection,
+           "account": args.account, "venue": args.venue, "limits": args.limit,
+           "anyway": args.anyway, "approval": args.approval}
+    try:
+        fields = ca.clean_request(args.kind, raw)
+        conns, deps = _chat_world()
+        target = ca.resolve_target(args.kind, fields, conns, deps)
+        limits = ca.numeric_limits(state.load_config().get("limits"))
+        out = chat_mod.request(args.kind, fields, target, args.for_id,
+                               snapshot={"target_id": target.get("id"), "limits": limits})
+    except ca.Refused as e:
+        refuse(str(e))
+    a = ca.BY_KIND[args.kind]
+    where = chat_mod._where(target)
+    oc = out.get("outcome")
+    if oc == "refused":
+        refuse(f"Not allowed: {a['label']}{where}. The user set it to Never. They can change it in "
+               "the dashboard chat settings.", where="dashboard chat settings")
+    if oc == "already":
+        refuse(f"This message was already used for {a['label']}{where} (it is {out.get('state')}). "
+               "It runs once per message. Ask the user to send a new message if they want it again.",
+               id=out.get("id"))
+    if oc == "too_many":
+        refuse(f"This message already led to {ca.MAX_PER_MESSAGE} actions, the most one message may. "
+               "Ask the user to send a new message.")
+    if oc == "busy":
+        _print({"outcome": "busy", "says": "Another request is already waiting for the user. Wait for "
+                "that one first.", "proposal": out["proposal"]})
+        return
+    if oc == "run":
+        rid = out["run"]
+        try:
+            again = ca.resolve_target(args.kind, fields, *_chat_world())   # nothing changed under it?
+            if again.get("id") != target.get("id") or again.get("connection") != target.get("connection"):
+                raise ca.Refused("the account changed just before it ran, so nothing was done")
+            res = ca.execute(args.kind, fields, target, state.agent_tags())
+        except Exception as e:  # noqa: BLE001 - the engine's own check refused or failed
+            chat_mod.finish_run(rid, False, error=str(e))
+            _print({"outcome": "error", "error": str(e), "id": rid})
+            sys.exit(2)
+        chat_mod.finish_run(rid, True, result=res.get("result"))
+        _print({"outcome": "ran", "id": rid, "says": f"Done: {a['label']}{where} (allowed by the user's "
+                "setting). It is posted in the dashboard chat.", "result": res.get("result")})
+        return
+    pid = out["proposal"]["id"]
+    _print({"outcome": "waiting", "says": f"Waiting for the user to allow: {a['label']}{where}. The box "
+            f"is in the dashboard chat. Wait with `chat wait`, or check `chat do --status {pid}`.",
+            "proposal": out["proposal"]})
+
+
 def cmd_trading(args) -> None:
     """Read-only trading status. Connecting exchanges and entering keys happens ONLY in the dashboard."""
     cfg = state.load_config()
@@ -2283,6 +2426,52 @@ def build_parser() -> argparse.ArgumentParser:
                          "0 shows 1, 2 and 3")
     sp.add_argument("--refresh", action="store_true",
                     help="fill the price cache now (one market at a time) before reporting")
+
+    cp = sub.add_parser("chat", help="talk to the dashboard chat: wait for the user, reply, status, history, handover")
+    csub = cp.add_subparsers(dest="chat_cmd", required=True)
+
+    def cadd(name, fn, help_):
+        s = csub.add_parser(name, help=help_)
+        s.set_defaults(fn=fn)
+        return s
+
+    s = cadd("wait", cmd_chat_wait, "block until the next user message, print it, and exit")
+    s.add_argument("--timeout", type=float, default=chat_mod.DEFAULT_TIMEOUT,
+                   help=f"seconds to wait before giving up (default {chat_mod.DEFAULT_TIMEOUT:g}); 0 looks once")
+    s.add_argument("--session", help="a short label for this session, shown in the dashboard")
+    s.add_argument("--agent", help="the agent name (defaults to the desk's attribution)")
+    s = cadd("reply", cmd_chat_reply, "send the agent's reply to the dashboard (text, or on stdin)")
+    s.add_argument("text", nargs="?", help="the reply text; omit to read it from stdin. The panel "
+                   "shows a small markdown set: blank lines between paragraphs, headings, bold, italic, "
+                   "bulleted and numbered lists (one level of nesting), tables with number columns, "
+                   "inline code and code blocks, quotes, dividers, https links and in-page "
+                   "[Open Positions](#positions) links. Write short, structured answers: the answer "
+                   "first, then a list or a small table. A signed money or percent figure in a bold run "
+                   "or a table cell shows green for a gain and red for a loss on its own.")
+    s.add_argument("--to", help="the id of the user message this answers (from `chat wait`)")
+    s.add_argument("--session", help="a short label for this session")
+    s.add_argument("--agent", help="the agent name (defaults to the desk's attribution)")
+    s = cadd("status", cmd_chat_status, "post a short progress line while you work")
+    s.add_argument("text", help="the progress line")
+    s.add_argument("--session", help="a short label for this session")
+    s = cadd("history", cmd_chat_history, "the recent dashboard chat (read-only)")
+    s.add_argument("--last", type=int, default=20, help="how many messages (default 20)")
+    s = cadd("handover", cmd_chat_handover, "a short brief for a brand-new session (goal, strategies, recent chat)")
+    s.add_argument("--last", type=int, default=12, help="how many recent chat messages to include")
+    s = cadd("do", cmd_chat_do, "ask the dashboard to run a money action from the fixed list (run, ask, or refuse)")
+    s.add_argument("kind", nargs="?", help="the action: " + ", ".join(chat_mod.chat_actions.KINDS))
+    s.add_argument("--for", dest="for_id", help="the id of the user message this acts on (required to ask)")
+    s.add_argument("--status", help="instead of acting, report the outcome of a proposal by id")
+    # each field is collected as a list, so one given twice is refused rather than silently replaced
+    s.add_argument("--strategy", action="append", help="the strategy name")
+    s.add_argument("--symbol", action="append", help="the market symbol, e.g. BTCUSDT")
+    s.add_argument("--connection", action="append", help="the connection (account) the action is on")
+    s.add_argument("--account", action="append", help="the same as --connection; must agree with it")
+    s.add_argument("--venue", action="append", help="the same as --connection; must agree with it")
+    s.add_argument("--limit", action="append", help="a limit to change, KEY=VALUE (repeatable, each key once)")
+    # never accepted from the agent: kept only so a call that tries is refused with a plain reason
+    s.add_argument("--approval", action="append", help=argparse.SUPPRESS)
+    s.add_argument("--anyway", action="store_true", help=argparse.SUPPRESS)
 
     sp = add("dashboard", cmd_dashboard, "open the live dashboard (active strategies, signals, history)")
     sp.add_argument("--port", type=int, default=8765)

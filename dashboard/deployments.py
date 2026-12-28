@@ -351,6 +351,28 @@ def discard(strategy: str, symbol: Optional[str] = None, tags: Optional[Dict] = 
     return gone
 
 
+def discard_paper(strategy: str, symbol: str, tags: Optional[Dict] = None) -> List[Dict]:
+    """Remove only the paper run of one strategy on one market, for the dashboard chat's "Stop a
+    paper run". It never touches a live deployment: when one exists on that market (even one
+    switched off, whose venue a held position's exit still needs), it is refused, and the user
+    switches trading off or discards it in the dashboard instead."""
+    if not symbol:
+        raise ValueError("name the market whose paper run should stop")
+    symbol = symbol.upper()
+    items = load()
+    mine = [d for d in items if d["strategy"] == strategy and d["symbol"] == symbol]
+    if any(d["mode"] == "live" for d in mine):
+        raise ValueError(f"{strategy} on {symbol} also has a live deployment, so its paper run was "
+                         f"not stopped. Switch trading off, or discard it in the dashboard.")
+    gone = [d for d in mine if d["mode"] == "paper"]
+    if not gone:
+        raise ValueError(f"{strategy} is not running on paper on {symbol}")
+    _save([d for d in items if d not in gone])
+    state.journal("deployment", event_kind="discarded", strategy=strategy, symbol=symbol,
+                  count=len(gone), paper_only=True, **(tags or {}))
+    return gone
+
+
 #: The four steps, in order. ``discarded`` is off to one side: an idea deliberately dropped,
 #: which is worth saying out loud -- finding out cheaply that something does not work is
 #: most of what this is for.
