@@ -85,6 +85,9 @@ const post = async () => ({}), getJSON = async () => ({}), deskLoad = async () =
 const setPane = () => {}, writeHash = () => {}, stratOpen = () => {}, alertOnce = () => {};
 const STRAT = {name: ""};
 __NEWS__
+// the real version line (version.js), in its own scope so its helpers cannot clash
+const {versionLine} = (() => { __VERSION__
+ return {versionLine}; })();
 // the shared cost helper lives in desk.js (imported by desk-v3.js); mirror it here, as the harness
 // stubs desk.js rather than inlining it
 const costed = r => { const c = r && r.costs; return !!c && ((+c.fee_bps || 0) > 0 || (+c.slippage_bps || 0) > 0); };
@@ -177,6 +180,7 @@ def news_source() -> str:
 def render(page, d, tmp_path) -> dict:
     src = (HARNESS
            .replace("__NEWS__", news_source())
+           .replace("__VERSION__", module("version"))
            .replace("__DESKV3__", module("desk-v3"))
            .replace("__PAGE__", json.dumps(page))
            .replace("__D__", json.dumps(d))
@@ -2023,6 +2027,99 @@ def test_card_says_passed_earlier_when_the_latest_run_failed(tmp_path):
     assert 'rpill yes">Passed<' not in html               # no clean "Passed" pill on the card
     assert "Latest run failed" in html and "20k bars" in html
 
+# ── the per-strategy switch-off rule (its setting, its card state, its activity) ──
+
+ARMED = {"rule": {"max_drawdown_usd": 50.0, "max_losing_streak": 4}, "source": "deployment",
+         "now": {"trades": 3, "drawdown_usd": 12.4, "losing_streak": 1, "win_rate_pct": 33.33},
+         "switched_off": None, "problems": []}
+FIRED = {"rule": {"max_losing_streak": 4}, "source": "config", "now": {"trades": 4, "losing_streak": 4},
+         "switched_off": {"at": NOW - 600, "reason": "4 losing trades in a row reached your limit of 4"},
+         "problems": []}
+
+
+def _rule(d, status, approval="auto"):
+    dd = copy.deepcopy(d)
+    dep = next(x for x in dd["deps"] if x["strategy"] == "ma-envelope-reversion")
+    dep["live"][0]["switch_off_status"] = status
+    dep["live"][0]["approval"] = approval
+    dep["trading_on"] = [] if approval == "off" else ["fortell-eval"]
+    return dd
+
+
+def test_the_switch_off_rule_shows_under_its_venue_with_where_it_stands(page, d, tmp_path):
+    """The setting: under the venue's Off / Ask / Auto switch on the live detail, the rule's
+    thresholds and the count now, with a short hover. Read-only: no input sets it here."""
+    det = render(page, _rule(d, ARMED), tmp_path)["livedetail"]
+    assert 'class="mxrule2"' in det and "Switch-off rule" in det
+    assert "drawdown $50.00 · 4 losses in a row" in det
+    assert "now 3 trades · drawdown $12.40 · streak 1 · win 33.33%" in det
+    assert "If crossed: Off here, no new entries. Held positions keep their stop." in det
+    assert "mxrule2 fired" not in det
+
+
+def test_the_live_card_counts_toward_the_rule_in_numbers(page, d, tmp_path):
+    """The card state while armed: how far the rule is from firing, as numbers."""
+    live = render(page, _rule(d, ARMED), tmp_path)["live"]
+    assert 'class="grule"' in live
+    assert "Switch-off rule: streak 1 of 4 · drawdown $12.40 of $50.00" in live
+
+
+def test_a_strategy_its_rule_switched_off_keeps_a_card_that_says_why(page, d, tmp_path):
+    """The card state once fired: the strategy is off there, but it stays on the Live stage with
+    the reason, and its detail keeps the venue's row (Off selected) so the user can decide to
+    switch it back on. The Live tile still counts only what is switched on."""
+    out = render(page, _rule(d, FIRED, approval="off"), tmp_path)
+    live, det = out["live"], out["livedetail"]
+    # it still holds a position, so the card leads with its P&L and says why it opens nothing new
+    assert 'class="grule fired">Switched off on Eval $100 · #AB12: 4 losing trades in a row reached your limit of 4' in live
+    assert 'data-detopen="live|ma-envelope-reversion|VVVUSDT"' in live
+    assert "mxrule2 fired" in det and "4 losing trades in a row reached your limit of 4" in det
+    assert "Switched off by your rule</span>" in det                # the detail's tag, not "Live"
+    assert "next: you decide if it goes back on" in det
+    assert 'data-mx="ma-envelope-reversion|VVVUSDT|fortell-eval" data-mxmode="off"' in det
+    assert 'mxseg2b sel" type="button" role="radio" aria-checked="true"' in det   # Off is the one selected
+
+
+def test_a_switched_off_strategy_with_nothing_open_says_so_as_its_headline(page, d, tmp_path):
+    p = copy.deepcopy(page)
+    p["trading"]["positions"] = [x for x in p["trading"]["positions"] if x["strategy"] != "ma-envelope-reversion"]
+    p["active"] = [x for x in p["active"] if x["strategy"] != "ma-envelope-reversion"]
+    live = render(p, _rule(d, FIRED, approval="off"), tmp_path)["live"]
+    assert '<div class="gp down">switched off</div>' in live
+    assert "by your rule · no new entries" in live
+    assert "next: you decide if it goes back on" in live    # not the build steps of a strategy it is past
+    det = render(p, _rule(d, FIRED, approval="off"), tmp_path)["livedetail"]
+    assert '<div class="ld-empty">No open position. Switched off, so no new entries.</div>' in det
+    assert "Watching for a signal" not in det
+
+
+def test_the_live_tile_keeps_its_count_and_names_what_its_rule_switched_off(page, d, tmp_path):
+    """The Live tile counts what is switched on; a strategy its rule switched off is named in the
+    tile's small line, so 3 cards under a 2 read plainly. No fired rule, no such words."""
+    live = render(page, _rule(d, FIRED, approval="off"), tmp_path)["live"]
+    tile = live[live.index('data-stage="live"'):]
+    tile = tile[:tile.index("</button>")]
+    assert re.search(r'<span class="ps">\d+ positions? open · 1 switched off by your rule</span>', tile)
+    plain = render(page, d, tmp_path)["live"]
+    plain = plain[plain.index('data-stage="live"'):]
+    assert "switched off by your rule" not in plain[:plain.index("</button>")]
+
+
+def test_no_rule_means_no_rule_line(page, d, tmp_path):
+    out = render(page, d, tmp_path)
+    assert "Switch-off rule" not in out["live"] and "Switch-off rule" not in out["livedetail"]
+    assert "switched off" not in out["live"]
+
+
+def test_the_rule_switching_a_strategy_off_reads_plainly_in_activity(page, d, tmp_path):
+    p = copy.deepcopy(page)
+    p["trading"]["journal"].append(
+        {"at": NOW - 15, "event": "switched_off", "strategy": "ma-envelope-reversion", "symbol": "VVVUSDT",
+         "connection": "fortell-eval", "reason": "4 losing trades in a row reached your limit of 4", "source": "rule"})
+    act = render(p, d, tmp_path)["activity"]
+    assert 'VVV <span class="ev-k k-risk">switched off by your rule</span> · 4 losing trades in a row reached your limit of 4' in act
+
+
 # ── the optional news check ──────────────────────────────────────────────────
 
 NEWS_HARNESS = """
@@ -2477,3 +2574,63 @@ def test_every_positions_table_uses_the_full_page_width():
     css = (Path(__file__).resolve().parents[1] / "dashboard" / "dashboard.html").read_text()
     rules = re.findall(r"^\.(?:pos-wrap|pos-tbl[^{]*)\{([^}]*)\}", css, flags=re.M)
     assert rules and not any("max-width" in r for r in rules)
+
+
+VERSION_HARNESS = """
+const document = undefined;
+__UTILSRC__
+const D = {deps: __DEPS__};
+const getJSON = () => null, post = () => null, deskLoad = () => null, deskSay = () => null,
+      loadState = () => null, askConfirm = () => null;
+__VERSION__
+const out = {};
+for (const [k, a] of Object.entries(__CALLS__)) {
+  try { out[k] = versionLine(...a); } catch (e){ out[k] = "THREW: " + e.message; }
+}
+try { out.diff = diffHTML(__DIFF__); } catch (e){ out.diff = "THREW: " + e.message; }
+console.log(JSON.stringify(out));
+"""
+
+
+def test_the_version_line_and_its_difference_view_escape_what_comes_from_files(tmp_path):
+    """The line names the state in a few words (edited, broken copy, locked at the upgrade), shows
+    nothing for a plain locked row, and escapes names, settings and code, which come from files."""
+    bad = '<img src=x onerror=alert(1)>'
+    v_edit = {"short": "aaaa1111", "locked_at": 1798100000, "edited": True, "current_short": "bbbb2222",
+              "changes": {"settings": [{"setting": "params.fast", "old": 12, "new": 5}],
+                          "code": [{"file": "signal.py", "added": 2, "removed": 1}]},
+              "tested": {"state": "passed"}, "edited_tested": {"state": "not_backtested"}}
+    deps = [
+        {"strategy": "sample-trend", "symbol": "DEMOUSDT", "paper": {"mode": "paper", "symbol": "DEMOUSDT", "version": v_edit}, "live": []},
+        {"strategy": "quiet-one", "symbol": "DEMOUSDT", "paper": {"mode": "paper", "symbol": "DEMOUSDT", "version": {"short": "c", "locked_at": 1}}, "live": []},
+        {"strategy": "old-one", "symbol": "DEMOUSDT", "paper": {"mode": "paper", "symbol": "DEMOUSDT", "version": {"short": "d", "locked_at": 1798100000, "origin": "upgrade"}}, "live": []},
+        {"strategy": "broken-one", "symbol": "DEMOUSDT", "paper": None,
+         "live": [{"mode": "live", "venue": "demo-exchange", "symbol": "DEMOUSDT", "version": {"short": "e", "problem": "changed"}}]},
+        {"strategy": bad, "symbol": "DEMOUSDT", "paper": {"mode": "paper", "symbol": "DEMOUSDT", "version": v_edit}, "live": []},
+    ]
+    calls = {"edited": ["sample-trend", "DEMOUSDT", "paper"], "quiet": ["quiet-one", "DEMOUSDT", "paper"],
+             "upgrade": ["old-one", "DEMOUSDT", "paper"], "broken": ["broken-one", "", "live"],
+             "bad": [bad, "DEMOUSDT", "paper"]}
+    diff = {"says": bad, "version": dict(v_edit, short=bad),
+            "changes": {"settings": [{"setting": bad, "old": bad, "new": 1}],
+                        "code": [{"file": bad, "status": "changed", "added": 1, "removed": 0,
+                                  "diff": ["--- a", "+++ b", "@@ -1 +1 @@", "+" + bad]}]}}
+    src = (VERSION_HARNESS.replace("__UTILSRC__", module("util")).replace("__VERSION__", module("version"))
+           .replace("__DEPS__", json.dumps(deps)).replace("__CALLS__", json.dumps(calls))
+           .replace("__DIFF__", json.dumps(diff)))
+    f = tmp_path / "version.js"
+    f.write_text(src)
+    r = subprocess.run(["node", str(f)], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    out = json.loads(r.stdout)
+    for k, html in out.items():
+        assert not html.startswith("THREW"), (k, html)
+        assert "<img" not in html, (k, html)
+    assert "Edited since it started" in out["edited"] and "nc-warn" in out["edited"]
+    assert "see what changed" in out["edited"] and 'data-vl="paper|sample-trend|DEMOUSDT|"' in out["edited"]
+    assert "This version: passed" in out["edited"] and "Edited version: not backtested" in out["edited"]
+    assert out["quiet"] == ""
+    assert "not known if tested" in out["upgrade"] and "see what changed" not in out["upgrade"]
+    assert "Opens nothing" in out["broken"] and "nc-down" in out["broken"]
+    assert 'data-vl="live|broken-one|DEMOUSDT|demo-exchange"' in out["broken"]
+    assert "&lt;img" in out["diff"] and "vl-diff" in out["diff"] and "vl-set" in out["diff"]
