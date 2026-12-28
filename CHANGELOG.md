@@ -172,24 +172,21 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   `read` (see everything, change nothing, the default), `view` (also press Stop all trading),
   `full` (all but keys) and keys over the link. Only the user raises it, on a dashboard page,
   with a passphrase only they know (stored as a salted PBKDF2 hash, never shown by any command);
-  over the link the first one can be set only in a 15 minute, single-use window opened with
-  `remote --allow-first-passphrase`, with the setup code it prints, so someone else with the link
-  and a sign-in code cannot claim it;
+  the first one is set, and a forgotten one cleared, only on the page of the computer that runs the
+  dashboard, never over the link and by no command, so nobody else can claim it that way;
   the command line can only lower. What is in force is the lower of config.yaml and what a page
   approved, so a hand edit of config.yaml raises nothing. Power is per browser: one that only
   entered the code gets view and stop at most; full control and keys need the passphrase in that
-  browser, and lowering ends every unlock at once. `remote --clear-passphrase` is for a forgotten
-  one. Sign-ins, wrong codes, unlocks, raises and lowers are journalled, and every action over the
-  link is marked `remote`, never `dashboard`. This computer's own page shows a calm "Remote access
+  browser, and lowering ends every unlock at once. Sign-ins, wrong codes, unlocks, raises and
+  lowers are journalled, and every action over the link is marked `remote`, never `dashboard`. This computer's own page shows a calm "Remote access
   is on" banner (what the link may do, how many browsers are signed in and unlocked, End all
   sessions, Manage); a user who never used remote access sees nothing. Both pages open a **Remote
   access** panel, on this computer from the banner's Manage and on the remote page from Manage in
   the top bar: it shows what the link may do now, picks a level with its risk note, carries the
-  passphrase field only when raising, sets or changes the passphrase (and asks for the one-time
-  setup code when setting the first one over the link), and offers Unlock on a locked remote
-  browser. Passphrase fields are cleared after every answer and the live form is never rebuilt
-  while you type. The tunnel
-  stops with the dashboard, also when the dashboard is killed. Remote pages update every few
+  passphrase field only when raising, changes the passphrase (and on this computer's page also sets
+  the first one and clears a forgotten one), and offers Unlock on a locked remote browser.
+  Passphrase fields are cleared after every answer and the live form is never rebuilt while you
+  type. The tunnel stops with the dashboard, also when the dashboard is killed. Remote pages update every few
   seconds and say which mode they are in. New skill `opentradingagents-remote`, and GrokBot in
   INSTALL.md.
 - Strategy code check: `validate` now reads and tries each `signal.py` for common mistakes: reaching the network, files or

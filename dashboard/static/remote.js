@@ -55,15 +55,14 @@ function model(){
       on: !!L.on, link: L.link || "", tunnelRunning: L.tunnel_running,
       openSessions: L.open_sessions || 0, unlockedSessions: L.unlocked_sessions || 0,
       aboveApproved: !!L.above_approved, config: L.config || {}, approved: L.approved || {},
-      rightsNote: L.rights_note || "", newSignInGets: L.new_sign_in_gets || "",
-      setupUntil: L.passphrase_setup_until || null, note: ""};
+      rightsNote: L.rights_note || "", newSignInGets: L.new_sign_in_gets || "", note: ""};
   }
   return null;
 }
 const canSet = M => M.pf.can_set !== undefined ? !!M.pf.can_set : (M.host === "local" ? true : !!M.pf.set);
 /* Nothing is shown to someone who never used remote access: no link, no passphrase, nothing
    above what a page approved, and off. */
-const used = M => !!(M.on || M.pf.set || M.aboveApproved || M.setupUntil);
+const used = M => !!(M.on || M.pf.set || M.aboveApproved);
 
 /* ── the local page's banner ─────────────────────────────────────── */
 /* Pure: the banner markup for a model, or "" when there is nothing to show. The counts ride in
@@ -80,8 +79,7 @@ export function bannerHTML(M){
         <button type="button" class="btn sm primary" data-remote="manage">Manage</button>
       </div></div>`;
   }
-  const why = M.setupUntil ? "a passphrase can be set from the link for a short time"
-    : M.aboveApproved ? "the link may do less than config.yaml asks until a page approves more"
+  const why = M.aboveApproved ? "the link may do less than config.yaml asks until a page approves more"
     : "a passphrase for full control is set";
   return `<div class="banner rbnr" role="region" aria-label="Remote access">
     <div class="grow"><b>Remote access</b> is off, but ${esc(why)}.</div>
@@ -115,13 +113,12 @@ export function closeRemotePanel(restore){
   if (restore !== false && RP.returnTo && RP.returnTo.focus){ try { RP.returnTo.focus(); } catch (e){ /* gone */ } }
   RP.returnTo = null;
 }
-/* Clear every password field. Called after each answer and when the panel closes, so a typed
+/* Empty every password field. Called after each answer and when the panel closes, so a typed
    passphrase never lingers in the DOM. */
 function clearFields(){
   const host = $("#rpanel");
   if (!host) return;
-  // every password field, and the one-time setup code, which is a credential too
-  host.querySelectorAll('input[type=password], #rp-setup').forEach(i => { i.value = ""; });
+  host.querySelectorAll("input[type=password]").forEach(i => { i.value = ""; });
 }
 
 /* The structural markup: everything except the live counts, the message and the countdown, which
@@ -145,7 +142,7 @@ function panelHTML(M){
       <span class="dnote">Lowering needs no passphrase.</span></div>`;
   } else if (tRank > cRank){
     if (!set){
-      action = `<p class="dnote" id="rp-act">To raise the link you first set a passphrase, below.</p>`;
+      action = `<p class="dnote" id="rp-act">To raise the link you first set a passphrase, ${M.host === "local" ? "below" : "on the computer that runs the dashboard"}.</p>`;
     } else {
       const conf = tgt === "full" || tgt === "keys";
       action = `<div class="rp-act"><label class="rp-f" for="rp-raise-pass">Your passphrase
@@ -166,10 +163,12 @@ function panelHTML(M){
         <button type="button" class="dbtn primary" data-remote="unlock">Unlock</button></div></section>`;
   }
 
-  // the passphrase section: set first, change with the old one, or a line saying it cannot be set here yet
+  // the passphrase section: set first and clear on this computer's page only, change with the old one
+  const clear = `<button type="button" class="dbtn danger" data-remote="clearpass">Clear passphrase</button>`;
   let pass;
   if (unreadable){
-    pass = `<p class="cxsay warn">The stored passphrase cannot be read. Ask your agent to run <code>opentradingagents remote --clear-passphrase</code> and set a new one.</p>`;
+    pass = `<p class="cxsay warn">The stored passphrase cannot be read. Clear it${M.host === "local" ? "" : " on the computer that runs the dashboard"}, then set a new one.</p>`
+      + (M.host === "local" ? `<div class="rp-act">${clear}</div>` : "");
   } else if (set){
     pass = `<p class="dnote">A passphrase for full control is set${M.pf.set_at ? ` (${esc(when(M.pf.set_at))})` : ""}.</p>`
       + (RP.changePass
@@ -180,20 +179,18 @@ function panelHTML(M){
             <p class="dnote">12 or more characters.</p>
             <div class="rp-act"><button type="button" class="dbtn" data-remote="changepass-cancel">Cancel</button>
               <button type="button" class="dbtn primary" data-remote="changepass-save">Change passphrase</button></div></div>`
-        : `<div class="rp-act"><button type="button" class="dbtn" data-remote="changepass">Change passphrase</button></div>`);
+        : `<div class="rp-act"><button type="button" class="dbtn" data-remote="changepass">Change passphrase</button>${M.host === "local"
+          ? `${clear}<span class="dnote">Clear it if you forgot it, or did not set it.</span>` : ""}</div>`);
   } else if (cs){
-    const code = M.pf.needs_setup_code
-      ? `<label class="rp-f" for="rp-setup">Setup code<input class="in" id="rp-setup" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="8" autocomplete="off" spellcheck="false"></label>
-         <p class="dnote">Your agent has it. It is not the code you signed in with.</p>` : "";
-    pass = `<div class="rp-form">${code}
+    pass = `<div class="rp-form">
         <label class="rp-f" for="rp-new">New passphrase<input class="in" id="rp-new" type="password" autocomplete="new-password" spellcheck="false" minlength="12"></label>
         <label class="rp-f" for="rp-again">New passphrase again<input class="in" id="rp-again" type="password" autocomplete="new-password" spellcheck="false" minlength="12"></label>
         <p class="dnote">12 or more characters.</p>
         <div class="rp-act"><button type="button" class="dbtn primary" data-remote="setpass">Set passphrase</button></div></div>`;
   } else {
-    pass = `<p class="dnote">No passphrase is set yet. Ask your agent to allow setting it from this link, then you have 15 minutes.</p>`;
+    pass = `<p class="dnote">No passphrase is set yet. Set the first one on the computer that runs the dashboard. After that, you can raise the link here with it.</p>`;
   }
-  const passNote = `<p class="dnote rp-guard">Never give this passphrase to your agent.${set ? " If you did not set it, ask your agent to run <code>opentradingagents remote --clear-passphrase</code>." : ""}</p>`;
+  const passNote = `<p class="dnote rp-guard">Never give this passphrase to your agent.${set && M.host === "remote" ? " If you did not set it, clear it on the computer that runs the dashboard." : ""}</p>`;
 
   // local-only sections: the sessions count and the ending of them
   const sessions = M.host === "local" ? `<section class="rp-sec"><h4>Signed-in browsers</h4>
@@ -203,8 +200,6 @@ function panelHTML(M){
 
   const note = M.note ? `<p class="cxsay warn">${esc(M.note)}</p>` : "";
   const rights = M.host === "local" && M.rightsNote ? `<p class="cxsay warn">${esc(M.rightsNote)}</p>` : "";
-  const setupLine = M.host === "local" && M.setupUntil
-    ? `<p class="dnote">A first passphrase can be set from the link until ${esc(when(M.setupUntil))}.</p>` : "";
 
   return `<div class="cxwrap rp-wrap" data-remote="bg"><div class="cx rp" role="dialog" aria-modal="true" aria-labelledby="rp-t">
     <div class="cxhead"><h3 id="rp-t">Remote access</h3>
@@ -217,7 +212,7 @@ function panelHTML(M){
         ${risk}
         <div id="rp-actwrap">${action}</div></section>
       ${unlock}
-      <section class="rp-sec"><h4>Passphrase</h4>${setupLine}${pass}${passNote}</section>
+      <section class="rp-sec"><h4>Passphrase</h4>${pass}${passNote}</section>
       ${sessions}
     </div>
     <div class="cxfoot"><span class="msg" id="rp-msg" role="status" aria-live="polite"></span>
@@ -324,13 +319,14 @@ function doUnlock(){
 }
 function doSetPass(){
   const body = {new: field("rp-new"), again: field("rp-again")};
-  const code = field("rp-setup");
-  if (code) body.setup_code = code;   // first passphrase over the link: the one-time setup code
   run(async () => { await rpost("/api/remote/passphrase", body); RP.changePass = false; say("Passphrase set.", "ok"); });
 }
 function doChangePass(){
   const body = {new: field("rp-new"), again: field("rp-again"), old: field("rp-old")};
   run(async () => { await rpost("/api/remote/passphrase", body); RP.changePass = false; say("Passphrase changed. Other unlocked browsers are locked again.", "ok"); });
+}
+function doClearPass(){
+  run(async () => { const j = await rpost("/api/remote/clear-passphrase", {}); const n = j.ended_sessions || 0; RP.changePass = false; RP.target = "read"; say(`Passphrase cleared. The link is read only, and ${n} ${n === 1 ? "browser was" : "browsers were"} signed out.`, "ok"); });
 }
 function doEnd(){
   if (!RP.open) openRemotePanel();   // pressed on the banner: the answer needs a place to show
@@ -346,6 +342,11 @@ function confirmRaise(l){
       : "Any browser with the passphrase will be able to " + (l === "keys" ? "do everything over the link, keys included." : "do everything over the link except enter keys."))}</p>
       <p class="dnote">You can lower it again at any time, which needs no passphrase.</p>`,
     onOk: () => doRaise(l)});
+}
+function confirmClearPass(){
+  askConfirm({title: "Clear the passphrase?", danger: true, ok: "Clear passphrase", cancel: "Cancel",
+    body: `<p>The link goes back to read only with keys off, and every signed-in browser is signed out. You can set a new passphrase here afterwards.</p>`,
+    onOk: () => doClearPass()});
 }
 function confirmEnd(){
   askConfirm({title: "End all sessions?", danger: true, ok: "End all sessions", cancel: "Cancel",
@@ -370,6 +371,7 @@ if (typeof document !== "undefined"){
     if (a === "raise"){ const l = t.dataset.l; if (t.dataset.confirm) confirmRaise(l); else doRaise(l); return; }
     if (a === "unlock"){ doUnlock(); return; }
     if (a === "setpass"){ doSetPass(); return; }
+    if (a === "clearpass"){ confirmClearPass(); return; }
     if (a === "changepass"){ RP.changePass = true; say("", ""); paintRemotePanel(); return; }
     if (a === "changepass-cancel"){ RP.changePass = false; clearFields(); say("", ""); paintRemotePanel(); return; }
     if (a === "changepass-save"){ doChangePass(); return; }

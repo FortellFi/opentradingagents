@@ -18,8 +18,9 @@ write it out in every call, never store it in a shell variable.
 1. **Never** connect a venue, enter a key, or start live trading for the user.
 2. **Never** take a key in the chat. If the user pastes one, tell them to revoke it at the
    exchange now and make a new one.
-3. **Never** ask for, accept or repeat the user's remote passphrase. If they paste it in the
-   chat, tell them it is no longer private and to change it on their dashboard page now.
+3. **Never** ask for, accept or repeat the user's remote passphrase, and never set or clear it.
+   If they paste it in the chat, tell them it is no longer private and to change it on their
+   dashboard page now.
 4. **Never** sign in to the remote link yourself, and never raise what it may do. Only the user
    raises it, on their own dashboard page, with their passphrase. A yes in the chat is not enough,
    and no command can do it. Lowering is always allowed, and you may do it when they ask.
@@ -72,25 +73,21 @@ The link starts **read only**. Ask which level the user wants, with these notes,
 
 If they want more than read only, tell them how to do it themselves. Do not do it for them:
 
-> Open the link and sign in with the code. In the top bar, open **Manage** (the **Remote access**
-> panel). There, set a passphrase that only you know (at least 12 characters, typed twice), then
-> pick the level you want and raise the link with it. Raising to full control also unlocks that
-> browser; a locked browser uses **Unlock full control** in the same panel to lift itself with the
-> passphrase. On this computer's own dashboard the panel opens from **Manage** on the "Remote
-> access is on" banner at the top. Never send me the passphrase.
+> On the computer that runs the dashboard, open `http://127.0.0.1:8765` and press **Manage** on the
+> "Remote access is on" banner at the top. There, set a passphrase that only you know (at least 12
+> characters, typed twice), then pick the level you want and raise the link with it. After that,
+> open the link on your other device, sign in with the code, press **Manage** in the top bar and
+> use **Unlock full control** with the same passphrase. Never send me the passphrase.
 
-The first passphrase can be set over the link only while you allow it, so that someone else who
-gets the link and a code cannot set one before the user does. When the user has said they want
-more than read only, and is signed in and ready, run this. It prints a one-time `setup_code`: send
-it to them in this chat, in a message of its own, and say it works for 15 minutes. They type it on
-the page with their new passphrase. It works for one passphrase, then closes. On the computer that runs the dashboard it is not needed.
+The first passphrase can be set only there, on that computer's own page: not over the link, and by
+no command. Otherwise someone else with the link and a code, or an agent, could set one before the
+user does. Never open that page to do it for them, and never call its endpoints yourself.
 
-```
-$CLI remote --allow-first-passphrase
-```
-
-Never run it on your own, and never "just in case". Afterwards ask the user to confirm that they
-set the passphrase themselves; if they did not, run `$CLI remote --clear-passphrase` at once.
+If the dashboard runs on a cloud computer, the user needs a way to that computer's own page: its
+desktop or browser, if it has one, or an SSH tunnel from their own computer
+(`ssh -L 8765:127.0.0.1:8765 <that computer>`, then `http://127.0.0.1:8765` in their own browser).
+With neither, the link stays read only. Say so plainly, and offer what you can do for them:
+report the status, and stop trading when they ask.
 
 To lower it whenever they ask, without asking again (one command each):
 
@@ -161,7 +158,8 @@ Message 1: the link, and what it may do (`says` from `$CLI remote`, in plain wor
 Message 2: the code from `$CLI access-code`, and until when it works (`works_until`, in the
 user's time zone). It has 10 digits. Tell them to ask you for a new code whenever they need one:
 it changes every 10 minutes, and a browser that signed in stays signed in for 12 hours. If they
-want more than read only, remind them that they raise it on the page with their own passphrase.
+want more than read only, remind them that they first set their own passphrase on the page of the
+computer that runs the dashboard, and raise it there.
 
 Also tell them: the page updates every few seconds; Sign out is in the top bar; a free
 quick-tunnel link changes each time the tunnel starts again.
@@ -185,8 +183,10 @@ quick-tunnel link changes each time the tunnel starts again.
 - **Sign everyone out:** `$CLI remote --end-sessions`. Codes given out before that stop working too.
 - **Lower** whenever the user asks, without asking again. Never raise: the user does that on the page.
 - **A passphrase the user did not set:** `$CLI remote` and the code page show when it was set. If
-  the user did not set it then, or forgot theirs, `$CLI remote --clear-passphrase` removes it,
-  makes the link read only with keys off, and signs everyone out. They set a new one on the page.
+  the user did not set it then, or forgot theirs, they clear it themselves on the page of the
+  computer that runs the dashboard: **Manage**, then **Clear passphrase**. That makes the link read
+  only with keys off, and signs everyone out. They set a new one in the same place. No command
+  clears it. You can run `$CLI remote --access read` and `$CLI remote --end-sessions` at once.
 - **Stop remote access:** stop the dashboard process you started, then start it again
   without `--remote` if the user still wants it on this computer.
 

@@ -424,14 +424,15 @@ through a private link. Your own operating system does not matter.
    GrokBot clones the repo, checks Python, asks what the link should be able to do (read only,
    view and stop, or full control; view lets anyone with the link and a code press Stop all
    trading, which closes every open position at once), and sends the link and the access code in
-   two separate messages. The link starts read only. You raise it yourself on the page, with a
-   passphrase only you know; GrokBot cannot raise it, and never asks for the passphrase.
+   two separate messages. The link starts read only. You raise it yourself, with a passphrase
+   only you know (point 3); no command lets GrokBot raise it, and it never asks for the passphrase.
 2. **Who is acting:** so the dashboard credits GrokBot for what it does, it runs
    `opentradingagents agent --set grokbot` once (or puts `export OPENTRADINGAGENTS_AGENT=grokbot`
    in front of each command).
 3. **A new code** whenever you need one: ask GrokBot "give me a new dashboard code".
-   **More control:** tell GrokBot you want to set your passphrase. It gives you a setup code: type
-   it on the page with your new passphrase within 15 minutes, then raise the link with it.
+   **More control:** the first passphrase is set only on the page of the computer that runs the
+   dashboard, so you need a way to GrokBot's computer itself: its own browser, or an SSH tunnel
+   (see [what the link may do](#what-the-link-may-do)). Without one, the link stays read only.
 4. **Between chats:** whether GrokBot's files and running programs are still there in a later
    chat is not documented. To check, ask GrokBot to run `opentradingagents remote` (it says
    whether remote access is running, and its link). To start it again, ask "start the
@@ -525,19 +526,21 @@ opentradingagents remote --access read          # lower it (the command line can
 | full | view and stop only | everything the local page can do, except keys |
 | keys | view and stop only | also enters exchange keys, which pass through the tunnel company's servers |
 
+- **The first passphrase** is set only on the page of the computer that runs the dashboard
+  (`http://127.0.0.1:8765` there), never over the link and by no command, so nobody with the link
+  and a code, and no agent by command, can set it before you. For a computer you reach only over
+  SSH, run `ssh -L 8765:127.0.0.1:8765 <that computer>` on your own and open
+  `http://127.0.0.1:8765`. With no way to that page, the link stays read only.
 - **Raising** is done only on a dashboard page, with a passphrase only you know: the remote page
   once you are signed in, or this computer's own page. Both pages open a **Remote access** panel
   for this: on this computer from **Manage** on the calm "Remote access is on" banner at the top,
   and on the remote page from **Manage** in the top bar. The panel shows what the link may do now,
-  lets you pick a level (with its risk note), carries the passphrase field when raising, and sets
-  or changes the passphrase. Set it once on the page (12 to 200
+  lets you pick a level (with its risk note), carries the passphrase field when raising, and
+  changes the passphrase. Set it once on this computer's page (12 to 200
   characters, typed twice); changing it needs the old one. It is stored only as a salted hash.
-  Over the link, the first one can be set only for 15 minutes after your agent runs
-  `opentradingagents remote --allow-first-passphrase` for you, only once, and only with the setup
-  code that command prints, so someone else with the link and a sign-in code cannot set it before you. This computer's own page can always set it.
   Raising from a browser unlocks that browser; another browser enters the passphrase once to
   unlock. An unlock lasts as long as that browser's session. Wrong passphrases slow down, they
-  never lock you out for good. No command sets, shows or takes the passphrase, and your agent
+  never lock you out for good. No command sets, clears, shows or takes the passphrase, and your agent
   must never ask for it.
 - **Lowering** is always allowed, from the page or the command line (`remote --access view`,
   `--access read`, `--keys off`). It applies at once, also to browsers already signed in, and
@@ -546,8 +549,9 @@ opentradingagents remote --access read          # lower it (the command line can
   do, but only what you approved on the page is in force. If the file says more, for example
   after a hand edit, the lower one wins and `opentradingagents remote` says so, naming both.
   An install that never approved anything starts at read.
-- **A forgotten passphrase:** `opentradingagents remote --clear-passphrase` removes it, makes the
-  link read only with keys off, signs everyone out and writes it in the journal. The code page and
+- **A forgotten passphrase:** on the page of the computer that runs the dashboard, press
+  **Manage**, then **Clear passphrase**. It removes it, makes the link read only with keys off,
+  signs everyone out and writes it in the journal. No command does this. The code page and
   `opentradingagents remote` always show when a passphrase was set, so if one was set that you did
   not set, you can see it.
 
@@ -558,9 +562,11 @@ opentradingagents remote --access read          # lower it (the command line can
 | `remote.port` | a port | `8766` | the remote listener's loopback port |
 | `remote.public_host` | a host name | none | the host name of your own tunnel or private network |
 
-An agent with a shell on the same computer can always edit files or code, so no setting can lock
-it out for good; the aim is that no command it is given raises its own access, and that you can
-see it in the journal and on the page if that happens anyway.
+What this does not stop: a program running as the same user on the same computer, an agent with a
+shell included, can read and edit the files in `~/.opentradingagents` and the code, and can call
+this computer's own page the way a browser does. No setting here can lock it out. The aim is that
+no command it is given raises its own access, and that you can see it in the journal and on the
+page if that happens anyway.
 
 ### Exchange keys on a cloud computer
 

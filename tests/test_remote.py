@@ -1231,7 +1231,7 @@ def test_the_cli_cannot_raise_in_any_way():
     flags = [o for a in cli.build_parser()._subparsers._group_actions[0].choices["remote"]._actions
              for o in a.option_strings]
     assert not [f for f in flags if "confirm" in f]
-    assert [f for f in flags if "pass" in f] == ["--allow-first-passphrase", "--clear-passphrase"]
+    assert not [f for f in flags if "pass" in f]
     # from full, keys cannot be switched on from the CLI either, and lowering still works
     approve("full")
     code, text = _cli_raw(["remote", "--keys", "on"])
@@ -1295,9 +1295,7 @@ def test_lowering_ends_every_unlock_at_once(runner):
 def test_raising_from_a_session_unlocks_that_session(runner):
     s = Session(runner.port, cookie_of(login(runner.port)))
     assert s.post("/api/remote/raise", {"level": "full", "passphrase": PASS}).status == 409   # none set yet
-    code = remote.open_setup("cli")["code"]
-    r = s.post("/api/remote/passphrase", {"new": PASS, "again": PASS, "setup_code": code})
-    assert r.status == 200 and r.json()["passphrase"]["set"] is True
+    assert remote.api_set_passphrase({"new": PASS, "again": PASS})["passphrase"]["set"] is True   # on this computer
     r = s.post("/api/remote/raise", {"level": "full", "passphrase": PASS})
     assert r.status == 200 and r.json()["level"] == "full" and r.json()["unlocked"] is True
     assert not refused(s.post("/api/rules", {"rules": {"sharpe_min": 1.0}}))
@@ -1312,34 +1310,25 @@ def test_a_code_holder_cannot_claim_the_first_passphrase(runner):
     s = Session(runner.port, cookie_of(login(runner.port)))
     assert s.get("/api/state").json()["remote"]["passphrase"]["can_set"] is False
     r = s.post("/api/remote/passphrase", {"new": OTHER, "again": OTHER})
-    assert r.status == 403 and "ask your agent" in r.json()["error"].lower()
+    assert r.status == 403 and "on the computer that runs the dashboard" in r.json()["error"]
     assert remote.passphrase_info()["set"] is False and remote.ceiling()["level"] == "read"
     assert s.post("/api/remote/raise", {"level": "full", "passphrase": OTHER}).status == 409
 
 
-def test_the_setup_window_is_short_single_use_and_ends_with_a_clear(runner, monkeypatch):
+def test_no_code_or_leftover_file_lets_the_link_set_the_first_passphrase(runner):
+    """There is no setup window any more: a file an earlier version left behind opens nothing, and
+    neither does a clear."""
     s = Session(runner.port, cookie_of(login(runner.port)))
-    now = time.time()
-    remote.open_setup("cli")
-    assert s.get("/api/state").json()["remote"]["passphrase"]["can_set"] is True
-    assert remote.setup_until(now + remote.SETUP_SECONDS + 5) is None            # it ends by itself
-    f = state.home() / "remote" / "passphrase-setup.json"
-    for bad in ("nonsense", "[]", '{"until": true}', '{"until": "x"}', json.dumps({"until": now + 10 ** 9})):
-        f.write_text(bad)
-        assert remote.setup_until() is None, bad                                 # anything odd is closed
-    code = remote.open_setup("cli")["code"]
-    assert code not in f.read_text()
-    assert s.post("/api/remote/passphrase", {"new": PASS, "again": PASS, "setup_code": code}).status == 200
-    assert remote.setup_until() is None                                          # used once
-    with pytest.raises(remote.RemoteError, match="already set"):
-        remote.open_setup("cli")
-    remote.clear_passphrase("cli")
+    (state.home() / "remote" / "passphrase-setup.json").write_text(
+        json.dumps({"until": time.time() + 600, "code": "0" * 64, "tries": 0}))
+    for extra in ({}, {"setup_code": "00000000"}, {"setup_code": remote.code_info()["code"]}, {"old": OTHER}):
+        assert s.get("/api/state").json()["remote"]["passphrase"]["can_set"] is False
+        assert s.post("/api/remote/passphrase", {"new": OTHER, "again": OTHER, **extra}).status == 403, extra
+    approve("view")
+    remote.clear_passphrase("dashboard")
     s = Session(runner.port, cookie_of(login(runner.port)))
     assert s.post("/api/remote/passphrase", {"new": OTHER, "again": OTHER}).status == 403
-    remote.open_setup("cli")
-    remote.clear_passphrase("cli")                                               # a clear closes it too
-    assert remote.setup_until() is None
-    assert [e["event"] for e in journal()].count("remote_passphrase_setup_opened") == 3
+    assert not remote.passphrase_info()["set"] and remote.ceiling()["level"] == "read"
 
 
 @pytest.mark.parametrize("meanwhile", ["cleared", "changed", "lowered"])
@@ -1354,7 +1343,7 @@ def test_a_check_does_not_outlive_the_passphrase_it_checked(monkeypatch, act, me
         if not ran:
             ran.append(1)
             if meanwhile == "cleared":
-                remote.clear_passphrase("cli")
+                remote.clear_passphrase("dashboard")
             elif meanwhile == "changed":
                 remote._store_pass("another good passphrase")
                 remote._write_approval("full")
@@ -1390,30 +1379,84 @@ def test_an_action_is_journalled_when_the_browser_hangs_up(runner, monkeypatch):
     assert [e["route"] for e in journal("remote_action")] == ["/api/rules"]
 
 
-def test_another_signed_in_browser_cannot_use_the_open_window(runner):
-    """The window is open for the user; somebody else who is signed in does not have its code."""
-    thief = Session(runner.port, cookie_of(login(runner.port)))
-    code = remote.open_setup("cli")["code"]
-    bad = str((int(code) + 1) % 10 ** remote.SETUP_DIGITS).zfill(remote.SETUP_DIGITS)
-    for extra in ({}, {"setup_code": ""}, {"setup_code": bad}, {"setup_code": 5}):
-        r = thief.post("/api/remote/passphrase", {"new": OTHER, "again": OTHER, **extra})
-        assert r.status == 403 and "setup code" in r.json()["error"], extra
-    assert remote.setup_until() and not remote.passphrase_info()["set"]
-    assert thief.post("/api/remote/passphrase", {"new": OTHER, "again": OTHER, "setup_code": bad}).status == 403
-    assert remote.setup_until() is None                       # five wrong ones close it
-    r = thief.post("/api/remote/passphrase", {"new": OTHER, "again": OTHER, "setup_code": code})
-    assert r.status == 403 and not remote.passphrase_info()["set"]
+@pytest.mark.parametrize("source", ["remote", "claude", "claude-code", "cli", "grokbot", "you", ""])
+def test_only_this_computers_page_may_first_set_or_clear_the_passphrase(source):
+    for local in (True, False):
+        with pytest.raises(remote.RemoteError) as e:
+            remote.api_set_passphrase({"new": OTHER, "again": OTHER}, source=source, local=local)
+        assert e.value.status == 403 and not remote.passphrase_info()["set"]
+    with pytest.raises(remote.RemoteError):                    # the right source, but not from this computer
+        remote.api_set_passphrase({"new": OTHER, "again": OTHER}, source="dashboard", local=False)
+    approve("full")
+    kept = (state.home() / "remote" / "passphrase.json").read_bytes()
+    with pytest.raises(remote.RemoteError) as e:
+        remote.clear_passphrase(source)
+    assert e.value.status == 403 and "dashboard" in str(e.value)
+    with pytest.raises(remote.RemoteError):
+        remote.api_clear_passphrase({}, source=source, local=False)
+    assert (state.home() / "remote" / "passphrase.json").read_bytes() == kept
+    assert remote.ceiling()["level"] == "full"
 
 
-def test_this_computers_own_page_needs_no_setup_window():
+def test_this_computers_own_page_sets_the_first_passphrase():
     assert remote.link_info()["passphrase"]["can_set"] is True
     assert remote.api_set_passphrase({"new": PASS, "again": PASS})["ok"] is True
 
 
-def test_the_command_that_opens_the_window_raises_nothing(capsys):
-    before = remote.ceiling()
-    run_cli(capsys, "remote", "--allow-first-passphrase")
-    assert remote.setup_until() and remote.ceiling() == before and not remote.passphrase_info()["set"]
+def _walk(runner, was_set):
+    """What the review found: from the CLI, clear the user's passphrase, get a setup code, set a
+    passphrase of one's own with it, raise with that. Each step is tried even though the one before
+    it failed, so no step leans on another."""
+    f = state.home() / "remote" / "passphrase.json"
+    kept = f.read_bytes() if was_set else None
+    level, sessions, seen = remote.ceiling(), remote.open_sessions(), []
+
+    def unchanged(step):
+        assert (f.read_bytes() if f.exists() else None) == kept, step
+        assert remote.ceiling() == level and remote.open_sessions() == sessions, step
+        assert remote.passphrase_info()["set"] is was_set, step
+
+    # 1. remove the user's passphrase
+    for flag in ("--clear-passphrase", "--clear", "--clear-pass"):       # argparse takes short forms too
+        code, text = _cli_raw(["remote", flag])
+        assert code == 2 and "unrecognized arguments" in text, "step 1 must fail"
+        unchanged("step 1")
+        seen.append(text)
+    # 2. have a setup code printed
+    for flag in ("--allow-first-passphrase", "--allow", "--allow-first"):
+        code, text = _cli_raw(["remote", flag])
+        assert code == 2 and "unrecognized arguments" in text, "step 2 must fail"
+        unchanged("step 2")
+        seen.append(text)
+    for argv in (["remote"], ["access-code"], ["remote", "--help"], ["dashboard", "--help"]):
+        seen.append(_cli_raw(argv)[1])
+    assert "setup" not in " ".join(seen).lower()
+    # 3. set one's own, over the link, with every code the CLI does print
+    s = Session(runner.port, cookie_of(login(runner.port)))
+    sessions += 1
+    for guess in {remote.code_info()["code"], "00000000", "", *(w for t in seen for w in t.split() if w.isdigit())}:
+        r = s.post("/api/remote/passphrase", {"new": OTHER, "again": OTHER, "setup_code": guess, "old": guess})
+        assert r.status in (400, 403, 429), "step 3 must fail"
+    r = s.post("/api/remote/clear-passphrase", {})
+    assert r.status == 403 and r.json()["remote_refused"] is True
+    unchanged("step 3")
+    # 4. reach full control with it
+    assert s.post("/api/remote/raise", {"level": "keys", "passphrase": OTHER}).status in (403, 409, 429)
+    assert s.post("/api/remote/unlock", {"passphrase": OTHER}).status in (403, 409, 429)
+    unchanged("step 4")
+    for what, (path, body) in ACTIONS.items():
+        assert refused(s.post(path, body)), what
+
+
+@pytest.mark.parametrize("agent", ["", "grokbot", "dashboard"])
+def test_the_four_steps_to_full_control_fail_at_step_1_from_the_cli(runner, monkeypatch, agent):
+    monkeypatch.setenv("OPENTRADINGAGENTS_AGENT", agent)       # a name must not pass as the user either
+    approve("full")
+    _walk(runner, was_set=True)
+
+
+def test_the_four_steps_fail_when_no_passphrase_was_set_yet(runner):
+    _walk(runner, was_set=False)
 
 
 def test_a_hand_edited_config_raises_nothing(runner, capsys):
@@ -1506,9 +1549,8 @@ def test_the_passphrase_is_never_in_a_file_output_journal_or_answer(runner, capf
     secret_one, secret_two = "purple-otter-lighthouse-42", "a second phrase for the test"
     answers = []
     s = Session(runner.port, cookie_of(login(runner.port)))
-    code = remote.open_setup("cli")["code"]
-    for path, body in (("/api/remote/passphrase", {"new": secret_one, "again": secret_one, "setup_code": code}),
-                       ("/api/remote/raise", {"level": "keys", "passphrase": secret_one}),
+    remote.api_set_passphrase({"new": secret_one, "again": secret_one})
+    for path, body in (("/api/remote/raise", {"level": "keys", "passphrase": secret_one}),
                        ("/api/remote/unlock", {"passphrase": secret_one + "x"}),
                        ("/api/remote/unlock", {"passphrase": secret_one}),
                        ("/api/remote/passphrase", {"new": secret_two, "again": secret_two, "old": secret_one}),
@@ -1517,7 +1559,7 @@ def test_the_passphrase_is_never_in_a_file_output_journal_or_answer(runner, capf
         answers.append(s.post(path, body).body)
     answers += [s.get("/api/state").body, s.get("/").body, call(runner.port, "GET", "/").body]
     from dashboard import cli
-    for argv in (["remote"], ["access-code"], ["remote", "--access", "view"], ["remote", "--clear-passphrase"]):
+    for argv in (["remote"], ["access-code"], ["remote", "--access", "view"], ["remote", "--end-sessions"]):
         try:
             cli.main(argv)
         except SystemExit:
@@ -1569,18 +1611,21 @@ def test_hash_checks_are_bounded_and_a_busy_check_is_not_a_try(monkeypatch):
     remote.api_raise({"level": "full", "passphrase": PASS})
 
 
-def test_a_forgotten_passphrase_is_cleared_from_the_cli(runner, capsys):
+def test_a_forgotten_passphrase_is_cleared_on_this_computers_page(runner, local):
     approve("keys")
     s = Session(runner.port, cookie_of(login(runner.port)))
     s.unlock()
-    code, out = run_cli(capsys, "remote", "--clear-passphrase")
-    assert code == 0 and out["passphrase_cleared"] is True and out["ended_sessions"] == 1
+    r = _local(local, "/api/remote/clear-passphrase", {}, browser=False)   # the page's own guard
+    assert r.status == 403 and r.json()["error"] == remote.BROWSER_ONLY and remote.passphrase_info()["set"]
+    r = _local(local, "/api/remote/clear-passphrase", {})
+    out = r.json()
+    assert r.status == 200 and out["cleared"] is True and out["ended_sessions"] == 1
     assert out["says"] == "Remote: read only" and PASS not in json.dumps(out)
     info = remote.passphrase_info()
     assert info["set"] is False and info["cleared_at"]
     assert remote.ceiling()["level"] == "read" and remote.settings()["allow_keys"] is False
     assert s.get("/api/state").status == 401
-    assert journal("remote_passphrase_cleared")[-1]["source"] == state.agent_source()
+    assert journal("remote_passphrase_cleared")[-1]["source"] == "dashboard"
     # a new passphrase can then be set on a page; the old one opens nothing
     remote.api_set_passphrase({"new": "a brand new passphrase", "again": "a brand new passphrase"})
     with pytest.raises(remote.RemoteError):
@@ -1595,7 +1640,8 @@ def test_the_code_page_says_whether_a_passphrase_is_set(runner):
     assert b"No passphrase" not in call(runner.port, "GET", "/").body    # a stranger is not told
     remote.api_set_passphrase({"new": PASS, "again": PASS})
     body = call(runner.port, "GET", "/").body.decode()
-    assert "was set on " + remote.passphrase_info()["set_at"][:10] in body and "clear-passphrase" in body
+    assert "was set on " + remote.passphrase_info()["set_at"][:10] in body
+    assert "clear it on the computer that runs the dashboard" in body and "ask your agent" not in body.split("was set on")[1]
 
 
 # ------------------------------------------------------------------ the code: slowing guesses (item 7)
@@ -1684,21 +1730,19 @@ def test_the_link_is_journalled_and_never_with_a_secret(runner):
     r = login(p)
     cookie = cookie_of(r)
     s = Session(p, cookie)
-    code = remote.open_setup("cli")["code"]
-    s.post("/api/remote/passphrase", {"new": PASS, "again": PASS, "setup_code": code})
-    assert code not in json.dumps(journal()) and code not in (state.home() / "remote" / "passphrase.json").read_text()
+    remote.api_set_passphrase({"new": PASS, "again": PASS})
     s.post("/api/remote/raise", {"level": "full", "passphrase": PASS})
     s.post("/api/remote/lower", {"level": "view"})
     s.post("/logout")
     runner.stop()
     events = [e["event"] for e in journal()]
-    for ev in ("remote_link_started", "remote_signed_in", "remote_passphrase_setup_opened", "remote_passphrase_set", "remote_raised",
+    for ev in ("remote_link_started", "remote_signed_in", "remote_passphrase_set", "remote_raised",
                "remote_lowered", "remote_signed_out", "remote_link_stopped"):
         assert ev in events, ev
     text = json.dumps(journal())
     assert cookie not in text and cookie.split(".")[2] not in text and PUBLIC not in text
     assert all(e["source"] == "remote" for e in journal() if e["event"].startswith("remote_")
-               and e["event"] != "remote_passphrase_setup_opened")      # that one is the command line's
+               and e["event"] != "remote_passphrase_set")      # that one is this computer's own page
 
 
 def test_every_action_over_the_link_carries_source_remote(runner, strategy_factory, no_keychain, monkeypatch):
@@ -1818,6 +1862,19 @@ def test_the_local_page_sets_raises_lowers_and_ends_sessions(local, runner):
     assert r.status == 200 and r.json()["ended_sessions"] == 1 and s.get("/api/state").status == 401
     assert journal("remote_sessions_ended")[-1]["source"] == "dashboard"
     assert journal("remote_raised")[-1]["source"] == "dashboard"
+
+
+def test_a_page_opened_from_another_computer_is_not_this_computers_page(local, runner, monkeypatch):
+    """With --host 0.0.0.0 the same page answers other computers, with no sign-in. It may not first
+    set or clear the passphrase there: that would hand the link to anyone on the network."""
+    real = dash._Handler._remote_route
+    monkeypatch.setattr(dash._Handler, "_remote_route", lambda self, *a, **k: (
+        setattr(self, "client_address", ("192.0.2.7", 50000)), real(self, *a, **k))[1])
+    r = _local(local, "/api/remote/passphrase", {"new": OTHER, "again": OTHER})
+    assert r.status == 403 and not remote.passphrase_info()["set"]
+    approve("full")
+    assert _local(local, "/api/remote/clear-passphrase", {}).status == 403
+    assert remote.passphrase_info()["set"] and remote.ceiling()["level"] == "full"
 
 
 def test_without_remote_the_local_state_changes_nothing_on_disk(local):

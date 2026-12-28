@@ -1472,22 +1472,10 @@ def cmd_access_code(args) -> None:
 
 def cmd_remote(args) -> None:
     """What the remote link may do, or lower it. The command line can only lower: raising is done
-    by the user on the dashboard page with their own passphrase, which no command takes."""
+    by the user on the dashboard page with their own passphrase, which no command takes, sets or
+    clears."""
     from . import remote
     who = state.agent_source()
-    if args.allow_first_passphrase:
-        out = remote.open_setup(who)
-        _print({"setup_code": out["code"], "works_until": out["until"],
-                "note": "the user types this setup code on the page together with their new passphrase. It works "
-                        "once. Only the user sets the passphrase: never do it for them."})
-        return
-    if args.clear_passphrase:
-        out = remote.clear_passphrase(who)
-        _print({"passphrase_cleared": out["cleared"], "ended_sessions": out["ended_sessions"],
-                "says": out["says"],
-                "note": "the passphrase is gone, the link is read only with keys off, and everyone was signed "
-                        "out. The user sets a new passphrase on the dashboard page."})
-        return
     if args.end_sessions:
         _print({"ended_sessions": remote.end_all_sessions(who),
                 "note": "every browser signed in over the remote link must enter a new code, and codes given out before now no longer work"})
@@ -1875,10 +1863,6 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--keys", choices=["on", "off"], help="off: no exchange keys over the link (on is set on the dashboard page)")
     sp.add_argument("--end-sessions", dest="end_sessions", action="store_true",
                     help="sign out every browser signed in over the remote link")
-    sp.add_argument("--allow-first-passphrase", dest="allow_first_passphrase", action="store_true",
-                    help="let the user set their first passphrase over the link, once, within 15 minutes")
-    sp.add_argument("--clear-passphrase", dest="clear_passphrase", action="store_true",
-                    help="for a forgotten passphrase: remove it, make the link read only and sign everyone out")
     return p
 
 

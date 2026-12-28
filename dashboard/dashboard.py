@@ -1438,13 +1438,15 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _remote_route(self, fn, body: Dict, browser: bool = False):
         """The remote link's own settings. On this computer's page and over the link alike: the
-        page token and host checks already passed. Errors are fixed sentences, never an input."""
+        page token and host checks already passed. Errors are fixed sentences, never an input.
+        With ``--host 0.0.0.0`` this page answers other computers too: those are not "here"."""
         from . import remote
         if browser and not (self.headers.get("Origin") or self.headers.get("Sec-Fetch-Site")):
             return self._json(403, {"error": remote.BROWSER_ONLY})
+        here = not self.remote and ipaddress.ip_address(self.client_address[0]).is_loopback
         try:
             return self._json(200, fn(body if isinstance(body, dict) else {}, nonce=getattr(self, "_nonce", None),
-                                      source=self.source, local=not self.remote))
+                                      source=self.source, local=here))
         except remote.RemoteError as e:
             return self._json(e.status, {"error": str(e), **e.extra})
 
@@ -1903,7 +1905,8 @@ class _Handler(BaseHTTPRequestHandler):
                     return self._json(200, lessons.remove(body.get("id"), added_by=me))
                 raise ValueError("unknown lessons action")
             # The remote link's ceiling and passphrase. Raising, unlocking and the passphrase need
-            # a browser and the passphrase; lowering and ending sessions need neither.
+            # a browser and the passphrase; lowering and ending sessions need neither. Clearing a
+            # forgotten passphrase needs a browser on this computer, and lowers the link to read.
             elif u.path == "/api/remote/lower":
                 from . import remote
                 return self._remote_route(remote.api_lower, body)
@@ -1916,6 +1919,9 @@ class _Handler(BaseHTTPRequestHandler):
             elif u.path == "/api/remote/passphrase":
                 from . import remote
                 return self._remote_route(remote.api_set_passphrase, body, browser=True)
+            elif u.path == "/api/remote/clear-passphrase":
+                from . import remote
+                return self._remote_route(remote.api_clear_passphrase, body, browser=True)
             elif u.path == "/api/remote/end-sessions":
                 from . import remote
                 return self._remote_route(remote.api_end_sessions, body)

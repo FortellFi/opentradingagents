@@ -25,8 +25,9 @@ config.yaml above what was approved changes nothing. The command line may only l
 Power is per session. The agent can read the code and sign in like anyone, so a session that
 signed in with a code gets at most view (and never more than the ceiling). Full control and keys
 apply only in a session where the passphrase was entered: it is unlocked for as long as that
-session lasts, and every unlock ends at once when the ceiling is lowered. The passphrase is set
-on a page, is stored only as a salted PBKDF2 hash, and no command sets, shows or takes it.
+session lasts, and every unlock ends at once when the ceiling is lowered. The passphrase is first
+set, and cleared when forgotten, only on this computer's own page. It is stored only as a salted
+PBKDF2 hash, and no command sets, clears, shows or takes it.
 
 Rights are an allowlist on the server (``POST_RIGHTS`` / ``GET_RIGHTS``). A route that is not
 listed there is refused at every level, so a route added to the dashboard later stays shut on
@@ -36,9 +37,10 @@ The code: 10 digits, HMAC-SHA256 over a 10-minute window with a random secret ke
 owner-only file. The current and the previous window are accepted. It is never written to a
 log, a URL, an error or the journal; ``opentradingagents access-code`` prints it.
 
-What this cannot do: an agent with a shell on this computer can always edit files or code. The
-aim is that no sanctioned command raises its own access, and that the user can see it if it
-happens (the journal, and when the passphrase was set).
+What this cannot do: a program running as the same user on this computer can always read and edit
+these files or the code, and can call this computer's own page the way a browser does. The aim is
+that no command raises an agent's own access, and that the user can see it if it happens (the
+journal, and when the passphrase was set).
 """
 import gzip
 import hashlib
@@ -162,6 +164,7 @@ POST_RIGHTS: Dict[str, str] = {
     "/api/remote/raise": "passphrase",
     "/api/alerts/": "never",      # where alerts go, and their secrets: this computer's own page only
     "/api/remote/end-sessions": "never",   # on this computer's own page, and the CLI
+    "/api/remote/clear-passphrase": "never",   # on this computer's own page only
     # the Data page: its sources' switches and the contact SEC EDGAR asks for, and the filings and
     # rates reads they make outside: on this computer's own page (and the CLI) for now
     "/api/sources": "never",
@@ -730,87 +733,30 @@ _pass_lock = threading.Lock()
 
 BUSY_PASS = "The passphrase check is busy. Try again in a moment."
 WRONG_PASS = "That passphrase is not right."
-NO_PASS = "No passphrase is set yet. Set one on this page first."
+NO_PASS = "No passphrase is set yet. Set one first, on the page of the computer that runs the dashboard."
 PASS_SHAPE = f"A passphrase has {PASS_MIN} to {PASS_MAX} characters."
 PASS_DIFFER = "The two passphrases you typed are not the same."
 PASS_OLD = "To change the passphrase, enter the one in use now."
-FIRST_NOT_HERE = ("The first passphrase cannot be set over the remote link yet. Ask your agent to allow it, "
-                  "then set it here within 15 minutes, or set it on the computer that runs the dashboard.")
+ONLY_HERE = "Only the user clears the passphrase, on the page of the computer that runs the dashboard."
+FIRST_NOT_HERE = ("The first passphrase is set on the computer that runs the dashboard, on its own page: never over "
+                  "the remote link, and by no command.")
 
-# The first passphrase has no older one to check against, so over the link it would belong to
-# whoever asked first: anyone holding the link and a current code. So the link refuses it unless
-# a setup window is open: opened from the command line when the user asks for it, short, and
-# closed by the first passphrase set. It has a one-time setup code of its own, which the user
-# types with the passphrase, so another browser that is signed in cannot get there first. Only
-# the code's hash is kept, and a few wrong ones close the window. This computer's own page never
-# needs one.
-PASS_SETUP = "passphrase-setup.json"
-SETUP_SECONDS = 900
-SETUP_DIGITS = 8
-SETUP_TRIES = 5
-BAD_SETUP = "That setup code is not right. Your agent has it: it is not the code you signed in with."
-SETUP_GONE = "Too many wrong setup codes, so setting the first passphrase is closed. Ask your agent to allow it again."
-
-
-def setup_until(now: Optional[float] = None) -> Optional[float]:
-    """When the open setup window ends, or None. Anything unexpected in the file reads as closed."""
-    now = time.time() if now is None else now
-    d = _read(PASS_SETUP, None)
-    until = d.get("until") if isinstance(d, dict) else None
-    if isinstance(until, bool) or not isinstance(until, (int, float)):
-        return None
-    return until if now < until <= now + SETUP_SECONDS else None
-
-
-def _setup_hash(code: str) -> str:
-    return hmac.new(_secret("code-secret"), b"setup." + code.encode("utf-8"), hashlib.sha256).hexdigest()
-
-
-def _check_setup(value) -> None:
-    """Under ``rights.lock``: raise unless ``value`` is the open window's setup code."""
-    if not setup_until():
-        raise RemoteError(FIRST_NOT_HERE, 403)
-    d = _read(PASS_SETUP, None)
-    want, tries = d.get("code"), d.get("tries", 0)
-    clean = re.sub(r"[\s-]", "", value if isinstance(value, str) else "")[:32]
-    if isinstance(want, str) and hmac.compare_digest(_setup_hash(clean).encode(), want.encode()):
-        return
-    tries = (tries if isinstance(tries, int) else SETUP_TRIES) + 1
-    if tries >= SETUP_TRIES:
-        _close_setup()
-        raise RemoteError(SETUP_GONE, 403)
-    _write_private(folder() / PASS_SETUP, json.dumps({**d, "tries": tries}))
-    raise RemoteError(BAD_SETUP, 403)
-
-
-def _close_setup() -> None:
-    if _path(PASS_SETUP).exists():
-        _write_private(folder() / PASS_SETUP, "{}")
-
-
-def open_setup(source: str) -> Dict:
-    """Let the first passphrase be set over the link for a short time, once."""
-    with _file_lock("rights.lock"):
-        if _pass_record() is not None:
-            raise RemoteError("A passphrase is already set. The user changes it on the dashboard page with the "
-                              "one in use now; for a forgotten one, use --clear-passphrase first.")
-        until = time.time() + SETUP_SECONDS
-        code = str(pysecrets.randbelow(10 ** SETUP_DIGITS)).zfill(SETUP_DIGITS)
-        _write_private(folder() / PASS_SETUP, json.dumps({"until": until, "code": _setup_hash(code), "tries": 0}))
-    _note("passphrase_setup_opened", source=source, minutes=SETUP_SECONDS // 60)
-    return {"until": _iso(until), "code": code}
+# The first passphrase has no older one to check against, and clearing a forgotten one asks for
+# none. Either would hand the link to whoever asked first: someone with the link and a code, or an
+# agent. So both belong to this computer's own page, whose actions carry this source. No command
+# reaches them, and the link refuses them at every level.
+USER_SOURCE = "dashboard"
 
 
 def _pass_here(local: bool) -> Dict:
     """``passphrase_info`` with whether THIS page may set or change it."""
     p = passphrase_info()
-    return {**p, "can_set": bool(local or p["set"] or setup_until()),
-            "needs_setup_code": not local and not p["set"]}
+    return {**p, "can_set": bool(local or p["set"])}
 
 
 def _pass_record() -> Optional[Dict]:
     """The stored hash, None when none is set. A file that cannot be read counts as set, and
-    matches nothing: clear it with ``remote --clear-passphrase``."""
+    matches nothing: the user clears it on this computer's own page."""
     d = _read(PASSPHRASE, None)
     if d is None and not _path(PASSPHRASE).exists():
         return None
@@ -963,13 +909,14 @@ def _store_pass(value: str) -> None:
 
 
 def clear_passphrase(source: str) -> Dict:
-    """For a forgotten passphrase, from the command line: the passphrase is removed, the ceiling
-    drops to read with keys off, every session ends, and the journal says so."""
+    """For a forgotten passphrase, on this computer's own page only: the passphrase is removed, the
+    ceiling drops to read with keys off, every session ends, and the journal says so."""
+    if source != USER_SOURCE:
+        raise RemoteError(ONLY_HERE, 403)
     with _file_lock("rights.lock"):
         had = _pass_record() is not None
         _write_private(folder() / PASSPHRASE, json.dumps({"cleared_at": int(time.time())}))
         _write_private(folder() / PASS_TRIES, "{}")
-        _close_setup()
         _write_approval("read")
         state.set_config_paths({"remote.access": "read", "remote.allow_keys": False})
     ended = end_all_sessions()
@@ -1048,10 +995,11 @@ def api_unlock(body: Dict, nonce: Optional[str] = None, source: str = "remote", 
 def api_set_passphrase(body: Dict, nonce: Optional[str] = None, source: str = "dashboard",
                        local: bool = True) -> Dict:
     """Set the passphrase (typed twice), or change it with the old one. Changing it locks every
-    other unlocked session; the one that changed it is unlocked. Over the link the first one
-    needs an open setup window and its one-time ``setup_code`` (``open_setup``)."""
+    other unlocked session; the one that changed it is unlocked. The first one is set only on this
+    computer's own page."""
     body = body if isinstance(body, dict) else {}
-    if not local and _pass_record() is None and not setup_until():
+    here = local and source == USER_SOURCE
+    if not here and _pass_record() is None:
         raise RemoteError(FIRST_NOT_HERE, 403)
     new, again = body.get("new"), body.get("again")
     new = _clean_pass(new)
@@ -1068,10 +1016,7 @@ def api_set_passphrase(body: Dict, nonce: Optional[str] = None, source: str = "d
             _still(checked)
         if not had and _pass_record() is not None:
             raise RemoteError("A passphrase was set a moment ago. Reload the page.", 409)
-        if not had and not local:   # under the lock: single use, and every wrong code is counted
-            _check_setup(body.get("setup_code"))
         _store_pass(new)
-        _close_setup()
         if had:
             _write_approval(_approval()["level"])   # a new generation: other unlocks end
         gen = _approval()["gen"]
@@ -1080,6 +1025,14 @@ def api_set_passphrase(body: Dict, nonce: Optional[str] = None, source: str = "d
         _unlock(nonce, gen)
     _note("passphrase_changed" if had else "passphrase_set", source=source, session=_label(nonce))
     return {"ok": True, **_info(nonce, local)}
+
+
+def api_clear_passphrase(body: Dict, nonce: Optional[str] = None, source: str = "dashboard",
+                         local: bool = True) -> Dict:
+    if not local:
+        raise RemoteError(ONLY_HERE, 403)
+    out = clear_passphrase(source)
+    return {"ok": True, "cleared": out["cleared"], "ended_sessions": out["ended_sessions"], **_info(nonce, local)}
 
 
 def api_end_sessions(body: Dict, nonce: Optional[str] = None, source: str = "dashboard",
@@ -1161,7 +1114,7 @@ def _listener_answers(listener) -> Optional[bool]:
 def _rights_view() -> Dict:
     """The ceiling and its two halves, the passphrase times and the code-entry wait: what both the
     command line and the local page show. Never the code, a cookie or the passphrase."""
-    c, setup = ceiling(), setup_until()
+    c = ceiling()
     out = {"access": c["access"], "allow_keys": c["allow_keys"], "level": c["level"], "says": c["says"],
            "new_sign_in_gets": SAYS[_lowest(c["level"], "view")],
            "config": dict(zip(("access", "allow_keys"), _split(c["config_level"]))),
@@ -1169,7 +1122,6 @@ def _rights_view() -> Dict:
            "above_approved": c["above_approved"],
            "open_sessions": open_sessions(),
            "passphrase": _pass_here(True),
-           "passphrase_setup_until": _iso(setup) if setup else None,
            "new_browsers_wait_seconds": int(code_wait(None) + 0.999)}
     if c.get("note"):
         out["rights_note"] = c["note"]
@@ -1311,8 +1263,8 @@ def _pass_line() -> str:
     p = passphrase_info()
     if p["set"] and p["set_at"]:
         when = p["set_at"].replace("T", " ").replace("Z", " UTC")
-        return (f"A passphrase for full control was set on {when}. If you did not set it, ask your agent "
-                f"to run <code>opentradingagents remote --clear-passphrase</code>.")
+        return (f"A passphrase for full control was set on {when}. If you did not set it, clear it on the "
+                f"computer that runs the dashboard: Manage, then Clear passphrase.")
     if p["set"]:
         return "A passphrase for full control is set."
     return ""   # a stranger with the link is not told that none is set

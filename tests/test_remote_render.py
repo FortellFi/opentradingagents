@@ -61,7 +61,7 @@ def local(**over):
          "approved": {"level": "read", "at": None}, "above_approved": False,
          "open_sessions": 0, "unlocked_sessions": 0,
          "passphrase": {"set": False, "set_at": None, "cleared_at": None, "can_set": True},
-         "passphrase_setup_until": None, "new_browsers_wait_seconds": 0, "risk": RISK}
+         "new_browsers_wait_seconds": 0, "risk": RISK}
     d.update(over)
     return d
 
@@ -163,40 +163,34 @@ def test_raise_without_passphrase_asks_to_set_one_first():
     assert 'id="rp-new"' in p and 'id="rp-again"' in p   # the set form is right there
 
 
-# ── panel: passphrase, can_set and the setup code ───────────────────
+# ── panel: the first passphrase and clearing it, on this computer only ──
 
-def test_setpass_ask_your_agent_when_cannot_set():
-    out = run(setM("remote", remote(passphrase={"set": False, "set_at": None, "cleared_at": None,
-                                                 "can_set": False, "needs_setup_code": True}))
-              + "RP.open=true; RP.host='remote'; RP.target='view'; console.log(JSON.stringify({p: panelHTML(model())}));")
-    p = out["p"]
-    assert "Ask your agent to allow setting it from this link" in p
-    assert "15 minutes" in p
-    assert 'id="rp-new"' not in p   # no form until the window is open
+PANEL = "RP.open=true; RP.host='%s'; RP.target='%s'; console.log(JSON.stringify({p: panelHTML(model())}));"
+UNSET = {"set": False, "set_at": None, "cleared_at": None}
 
 
-def test_setpass_form_appears_when_can_set_turns_true():
-    out = run(setM("remote", remote(passphrase={"set": False, "set_at": None, "cleared_at": None,
-                                                 "can_set": True, "needs_setup_code": True}))
-              + "RP.open=true; RP.host='remote'; RP.target='view'; console.log(JSON.stringify({p: panelHTML(model())}));")
-    p = out["p"]
-    assert 'id="rp-new"' in p and 'id="rp-again"' in p
+def test_the_link_says_where_the_first_passphrase_is_set():
+    p = run(setM("remote", remote(passphrase={**UNSET, "can_set": False})) + PANEL % ("remote", "full"))["p"]
+    assert "Set the first one on the computer that runs the dashboard" in p
+    assert "on the computer that runs the dashboard.</p>" in p.split('id="rp-act">')[1]   # under the levels too
+    assert 'id="rp-new"' not in p and 'data-remote="setpass"' not in p
+    assert "agent to" not in p and "etup code" not in p                 # no step here is the agent's
 
 
-def test_setup_code_field_on_remote_first_passphrase():
-    out = run(setM("remote", remote(passphrase={"set": False, "set_at": None, "cleared_at": None,
-                                                 "can_set": True, "needs_setup_code": True}))
-              + "RP.open=true; RP.host='remote'; RP.target='view'; console.log(JSON.stringify({p: panelHTML(model())}));")
-    p = out["p"]
-    assert 'id="rp-setup"' in p and "Setup code" in p
-    assert 'inputmode="numeric"' in p and 'maxlength="8"' in p and 'autocomplete="off"' in p
-    assert "Your agent has it" in p and "not the code you signed in with" in p
+def test_the_first_passphrase_form_is_on_this_computers_page():
+    p = run(setM("local", local(passphrase={**UNSET, "can_set": True})) + PANEL % ("local", "read"))["p"]
+    assert 'id="rp-new"' in p and 'id="rp-again"' in p and 'data-remote="setpass"' in p
+    assert "etup code" not in p and 'data-remote="clearpass"' not in p   # nothing to clear yet
 
 
-def test_setup_code_field_never_on_local():
-    out = run(setM("local", local(passphrase={"set": False, "set_at": None, "cleared_at": None, "can_set": True}))
-              + "RP.open=true; RP.host='local'; RP.target='read'; console.log(JSON.stringify({p: panelHTML(model())}));")
-    assert 'id="rp-setup"' not in out["p"]   # the local page never needs a setup code
+def test_clear_is_on_this_computers_page_only():
+    was = {"set": True, "set_at": "2026-12-24T10:00:00Z", "cleared_at": None, "can_set": True}
+    for pf in (was, {**was, "unreadable": True}):
+        here = run(setM("local", local(passphrase=pf)) + PANEL % ("local", "read"))["p"]
+        link = run(setM("remote", remote(passphrase=pf)) + PANEL % ("remote", "view"))["p"]
+        assert 'data-remote="clearpass"' in here and 'data-remote="clearpass"' not in link
+        assert "on the computer that runs the dashboard" in link
+        assert "--clear-passphrase" not in here + link
 
 
 def test_change_form_needs_old_passphrase():
@@ -207,18 +201,11 @@ def test_change_form_needs_old_passphrase():
     assert 'id="rp-old"' in p and 'id="rp-new"' in p and 'id="rp-again"' in p
 
 
-def test_guard_note_and_clear_instruction():
+def test_guard_note():
     on = run(setM("local", local(passphrase={"set": True, "set_at": "x", "cleared_at": None, "can_set": True}))
              + "RP.open=true; RP.host='local'; RP.target='read'; console.log(JSON.stringify({p: panelHTML(model())}));")
     assert "Never give this passphrase to your agent" in on["p"]
-    assert "opentradingagents remote --clear-passphrase" in on["p"]
-
-
-def test_setup_until_quiet_line_local():
-    out = run(setM("local", local(on=True, passphrase_setup_until="2026-12-24T10:15:00Z",
-                                  passphrase={"set": False, "set_at": None, "cleared_at": None, "can_set": True}))
-              + "RP.open=true; RP.host='local'; RP.target='read'; console.log(JSON.stringify({p: panelHTML(model())}));")
-    assert "A first passphrase can be set from the link until" in out["p"]
+    assert "Clear it if you forgot it, or did not set it" in on["p"]
 
 
 # ── sessions only local ─────────────────────────────────────────────
@@ -280,19 +267,18 @@ def test_strings_from_data_are_escaped():
 
 # ── clearing fields after an answer (needs a tiny DOM) ──────────────
 
-def test_clear_fields_zeroes_passwords_and_setup_code():
+def test_clear_fields_zeroes_passwords():
     body = r"""
     const pw1 = {type: "password", value: "hunter2hunter2"};
     const pw2 = {type: "password", value: "hunter2hunter2"};
-    const setup = {id: "rp-setup", value: "12345678"};
     const nope = {type: "text", value: "keep"};
-    const host = {querySelectorAll: sel => (sel.indexOf("rp-setup") >= 0 ? [pw1, pw2, setup] : [pw1, pw2])};
+    const host = {querySelectorAll: sel => (sel === "input[type=password]" ? [pw1, pw2] : [nope])};
     document.querySelector = () => host;
     clearFields();
-    console.log(JSON.stringify({pw1: pw1.value, pw2: pw2.value, setup: setup.value, nope: nope.value}));
+    console.log(JSON.stringify({pw1: pw1.value, pw2: pw2.value, nope: nope.value}));
     """
     out = run(body)
-    assert out["pw1"] == "" and out["pw2"] == "" and out["setup"] == ""
+    assert out["pw1"] == "" and out["pw2"] == ""
     assert out["nope"] == "keep"   # a non-secret field is left alone
 
 
@@ -343,6 +329,18 @@ def test_end_all_sessions_works_from_the_banner_with_the_panel_closed():
     assert out["before"] == 0
     assert out["posts"] == [["/api/remote/end-sessions", {}]]
     assert out["open"] and "2 browsers were signed out" in out["msg"]
+
+
+def test_clearing_the_passphrase_asks_first():
+    out = events(CLICK + f"S.data = {{remote_link: {json.dumps(local())}}};" + """
+    RP.open = true; press("clearpass");
+    const before = posts.length;            // nothing is sent before the confirm step
+    asked.onOk(); await settle();
+    console.log(JSON.stringify({before, posts, msg: RP.msg, title: asked.title}));
+    """)
+    assert out["before"] == 0 and out["title"] == "Clear the passphrase?"
+    assert out["posts"] == [["/api/remote/clear-passphrase", {}]]
+    assert "read only" in out["msg"] and "2 browsers were signed out" in out["msg"]
 
 
 def test_a_refused_passphrase_does_not_stay_in_the_field():
