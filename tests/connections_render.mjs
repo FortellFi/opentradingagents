@@ -64,7 +64,7 @@ const itip = () => "";      // the info tooltip adds nothing to tag balance; its
 const {connRowHTML, connectionsHTML, canDoHTML, brokerRowHTML, brandGroupHTML, brandsOf, markHTML, connCard, offCard, venueInfoBody, accountStanding, standingLineHTML, estimateValue, checkHTML, pausesHTML, seedPauses} = new Function(
   "esc", "isNum", "fmtUsd", "fmtDay", "fmtDT", "sideOf", "tsMs", "ago", "exName", "isLive", "T", "venueOf", "VENUES", "VENUE_LOGOS", "tradesHere", "active", "DASH", "floorOdds", "rulesOdds", "itip", "trading", "remoteCan", "remoteWhy",
   `${evalSrc}\n${lift("floorOf")}\n${lift("floorStopped")}\n${lift("floorNoteHTML")}\n${lift("floorBtnHTML")}\n${expSrc}\n${vcSrc}\n${lift("markHTML")}\n${lift("venueKeyHelp")}\n${lift("estimateValue")}\n${lift("accountStanding")}\n${lift("standingLineHTML")}\n${lift("floorOddsHTML")}\n${lift("rulesOddsHTML")}\n${lift("checkHTML")}\n${lift("connRowHTML")}\n${lift("canDoHTML")}\n${lift("brandsOf")}\n${lift("brokerRowHTML")}\n${lift("brandGroupHTML")}\n${lift("venueInfoBody")}\n${lift("connCard")}\n${lift("offCard")}\n${lift("pageLimitsHTML")}\n${lift("seedPauses")}\n${lift("pauseDirty")}\n${lift("pausesHTML")}\n${lift("connectionsHTML")}\nreturn {connRowHTML, connectionsHTML, canDoHTML, brokerRowHTML, brandGroupHTML, brandsOf, markHTML, connCard, offCard, venueInfoBody, accountStanding, standingLineHTML, estimateValue, checkHTML, pausesHTML, seedPauses};`
-)(esc, isNum, fmtUsd, fmtDay, fmtDT, sideOf, tsMs, ago, exName, isLive, T, venueOf, VENUES, VENUE_LOGOS, tradesHere, active, DASH, floorOdds, rulesOdds, itip, tradingStub, () => link.can, () => "Enter your passphrase under Manage first.");
+)(esc, isNum, fmtUsd, fmtDay, fmtDT, sideOf, tsMs, ago, exName, isLive, T, venueOf, VENUES, VENUE_LOGOS, tradesHere, active, DASH, floorOdds, rulesOdds, itip, tradingStub, () => link.can, () => "enter your passphrase under Manage.");
 const connCardHTML = connRowHTML;
 
 const tr = {keys_stored_in: "the macOS keychain", limits: {max_total_loss_usd: 50}};
@@ -105,7 +105,7 @@ ok(standingLineHTML(real, latched).includes("Stopped at its loss floor") && !/le
    "a latched row leads with stopped, never with money left");
 ok(!/conn-rebaseline|Loss floor reached/.test(connCardHTML(real, tr)), "a row below its floor shows neither");
 link.can = false;
-ok(!/data-tr="conn-rebaseline"/.test(connCardHTML(real, latched)) && /To re-measure: Enter your passphrase/.test(connCardHTML(real, latched)),
+ok(!/data-tr="conn-rebaseline"/.test(connCardHTML(real, latched)) && /To re-measure: enter your passphrase/.test(connCardHTML(real, latched)),
   "over a remote link without full control there is no re-measure button, and the reason stands in its place");
 link.can = true;
 // a loss that cannot be measured until the account is re-measured: said, with the button

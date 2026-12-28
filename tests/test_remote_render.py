@@ -408,5 +408,14 @@ def test_stop_and_allow_new_trades_follow_the_rights(rights, stop, allow):
         assert ('data-tr="allow-entries"' in html) is allow
     assert on["more"] is allow
     if not allow:
-        why = "Enter your passphrase under Manage first." if rights["can_unlock"] else "with full control"
+        why = "enter your passphrase under Manage." if rights["can_unlock"] else "to full control"
         assert why in on["bar"] and why in on["top"]
+
+
+def test_on_a_phone_the_remote_pill_never_pushes_a_stop_button_off_the_screen():
+    """Title, pill, "Stopped", "Stop" and the bell do not fit one 390px row: the pill and the bell
+    get a second one, so Stop all trading stays reachable (it was cut off at the right edge)."""
+    css = (STATIC.parent / "dashboard.html").read_text()
+    phone = css[css.index(".topbar:has(.rmt:not([hidden])){height:auto"):]
+    assert "flex-wrap:wrap" in phone[:200]
+    assert ".topbar .rmt{order:9;flex:1 1 calc(100% - 42px)}" in phone

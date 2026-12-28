@@ -2834,6 +2834,7 @@ body.cx-open{overflow:hidden}
 .ts-item.short .ts-f{white-space:nowrap}
 .ts-track{display:inline-flex;align-items:center;white-space:nowrap;will-change:transform;animation:tsscroll 46s linear infinite}
 .ts-track.rm{animation:none;white-space:normal;flex-wrap:wrap;gap:4px 0}
+.topbar:has(.rmt:not([hidden])) .ts-f{white-space:nowrap}   /* the remote pill leaves less room: clip, never stack */
 .topstrip.narrow .ts-track{animation:none}
 .ts-seg{display:inline-flex;align-items:center}
 .topstrip:hover .ts-track,.topstrip:focus-within .ts-track{animation-play-state:paused}
@@ -2905,6 +2906,13 @@ body.cx-open{overflow:hidden}
   .side .nav #n-connections{display:none}
   .main{min-height:0;padding-bottom:60px}
   .topbar{padding:0 14px;height:48px}
+  /* over the remote link the pill and the bell get a row of their own, so both stop buttons stay on the screen */
+  .topbar:has(.rmt:not([hidden])){height:auto;min-height:48px;padding:8px 14px;flex-wrap:wrap;gap:8px 12px}
+  .topbar:has(.rmt:not([hidden])) .right{display:contents}
+  .topbar .topkill{margin-left:auto}
+  .topbar .rmt{order:9;flex:1 1 calc(100% - 42px)}
+  .topbar .rmt:not([hidden])~.alerts{order:10}
+  .topbar .rmt #remote-text{margin-right:auto}
   /* the live strip shows one whole item, so the page title is what yields first when space is tight */
   .topbar h1{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   /* overview stats in a 2x2 grid; the pipeline steps stack into a 2x2 grid (no sideways scroll) */

@@ -28,9 +28,10 @@ function readRemote(){
   catch (e){ return null; }
 }
 export const remoteCan = need => !S.remote || (need === "stop" ? S.remote.access !== "read" : need === "keys" ? !!S.remote.allow_keys : S.remote.access === "full");
-/* Why a button that needs full control is not here, in one short line. "" on this computer's own page. */
+/* What to do for a button that needs full control and is not here: follows "To allow them: ".
+   "" on this computer's own page. */
 export const remoteWhy = () => remoteCan("full") ? "" : S.remote.can_unlock
-  ? "Enter your passphrase under Manage first." : "Only on the computer that runs the dashboard, or with full control.";
+  ? "enter your passphrase under Manage." : "use the computer that runs the dashboard, or raise the link to full control.";
 export const START_EQUITY = 10000;
 
 /* ── formatting ─────────────────────────── */

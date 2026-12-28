@@ -483,7 +483,7 @@ const conns = () => __CONNS__;
 // the Motion switch lives in motion.js; the Appearance card reads it, so stub it here
 const motionSetting = () => "on";
 const setMotion = () => {};
-const remoteCan = () => __CAN__, remoteWhy = () => "Enter your passphrase under Manage first.";
+const remoteCan = () => __CAN__, remoteWhy = () => "enter your passphrase under Manage.";
 __PROF__
 Object.assign(P, {data: __DATA__});
 try { console.log(JSON.stringify({html: paintProfileHTML()})); }
@@ -530,7 +530,7 @@ def test_the_profile_is_read_only_on_a_link_without_full_control(strat_home, tmp
     data = state.onboarding()
     html = render_profile(data, tmp_path, connections=(), can=False)
     assert not html.startswith("THREW:"), html
-    assert "not change them" in html and "Enter your passphrase under Manage first." in html
+    assert "not change them" in html and "enter your passphrase under Manage." in html
     for control in ("data-profopen", "data-prof=", "data-profmany", "data-profmoney", "data-goalkind",
                     "data-goalsavebtn", "data-rule=", "data-rulesrecommend"):
         assert control not in html, control

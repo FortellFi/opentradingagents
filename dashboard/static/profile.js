@@ -196,7 +196,7 @@ export function paintProfile(force){
     html = `<p class="lsay">Your goal shapes everything your agent does; the rest shapes how it
         talks to you and how careful it is with your money. Change any of it here, or just tell
         your agent.</p>
-      ${canAnswer ? "" : `<div class="guard"><div><b>You can read your answers here, not change them.</b> ${esc(remoteWhy())}</div></div>`}
+      ${canAnswer ? "" : `<div class="guard"><div><b>You can read your answers here, not change them.</b> To change them: ${esc(remoteWhy())}</div></div>`}
       ${missing.length ? `<div class="guard"><div><b>${missing.length} still unanswered.</b>
           Your agent will ask about ${missing.length === 1 ? "it" : "those"} and nothing else -
           it never re-asks something you have already told it.</div></div>` : ""}

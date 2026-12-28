@@ -25,7 +25,7 @@ HARNESS = """
 const document = {querySelector: () => null};
 __UTILSRC__
 const S = {data: __PAGE__, offset: 0};
-const remoteCan = need => !S.remote, remoteWhy = () => S.remote ? "Enter your passphrase under Manage first." : "";   // state.js: this computer's own page may do everything
+const remoteCan = need => !S.remote, remoteWhy = () => S.remote ? "enter your passphrase under Manage." : "";   // state.js: this computer's own page may do everything
 __FMTSRC__
 const active = () => (S.data && S.data.active) || [];
 const sigLog = () => (S.data && S.data.signal_log) || [];
@@ -2840,7 +2840,7 @@ def held(page, hold, label="Account 1"):
 def test_a_link_without_full_control_reads_the_account_notice_and_chooses_nothing(page, d, tmp_path, hold, words):
     html = render(held(page, hold), d, tmp_path)["acctlink"]
     assert not html.startswith("THREW") and words in html
-    assert "To choose what happens next: Enter your passphrase under Manage first." in html
+    assert "To choose what happens next: enter your passphrase under Manage." in html
     assert ">Details<" in html                                  # the window still opens, to read
     for control in ("data-acgo", "data-ackeep", "data-acremeasure", "data-acreopen", "data-acpick", "data-acfloor",
                     "data-acans", "It has not ended"):
