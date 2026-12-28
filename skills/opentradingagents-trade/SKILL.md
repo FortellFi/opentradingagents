@@ -446,12 +446,12 @@ anything.
 
 When the user asks "why did it not trade", "what did I miss", or whether their limits are
 protecting them or costing them, run `what-if` and read its `says` lines. It shows, in R and
-in dollars at what real trades usually risk on the same account, how the refused signals would
+in dollars at the middle risk of your real trades in the same view, how the refused signals would
 have ended, grouped by the rule that stopped each (a rule "helped" when those trades would have
-lost, "cost you" when they would have made). An account with no real trade yet has R only: never
-use the per-trade limit or another account's size instead. When `says` names an account whose loss
-floor cannot be judged, pass that on and never say the floor held. Always say how many finished
-signals a verdict rests on: under 20
+lost, "cost you" when they would have made). With no real trade yet to show what a trade risks
+there are dollars for none of it, only R: never use the per-trade limit instead. When `says` says
+the loss floor cannot be judged (no loss floor set, or no real trade to size it), pass that on and
+never say the floor held. Always say how many finished signals a verdict rests on: under 20
 it is "too few to tell". It is an estimate from past prices of trades that could not all have
 been taken, read-only, and never a reason to raise risk or loosen a limit - do not use it to
 push the user toward changing a limit. `--rule`, `--strategy`, `--symbol`, `--connection`,

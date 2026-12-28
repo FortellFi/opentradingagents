@@ -11,7 +11,15 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 ## [Unreleased]
 
 ### Added
-- A **test plan**: write down the idea, why it should make money, what would prove it wrong, the
+- The **What if page** now asks one plain question at a time (a different trade size, fewer or other
+  strategies, the trades you did not take, a different limit, if everything went wrong now) and answers
+  in one sentence with dollars, a few figures and a chart, with the full working behind Details. The
+  size question bases its estimate on a pool you choose (your real trades, paper trades or past tests)
+  and reads the chance of reaching the loss limit from the loss-floor simulation, never a new formula;
+  a smaller size can never raise that chance. Every answer is an estimate from past trades, not advice,
+  and under 20 trades it shows the count and says so instead of a number. Read-only and off the trading
+  loop: it reads the journal, signals and the background price cache and never calls a venue or changes
+  a setting. A gain is never shown as used from the loss floor. write down the idea, why it should make money, what would prove it wrong, the
   markets, history, costs, exits, pass rules and every setting that will be tried, and lock it before the
   first result. `opentradingagents test-plan lock <strategy> --why "..." --try fast=10,12,14` locks one,
   `backtest <strategy> --plan` runs it and refuses a typed setting that differs, and `test-plan show`
