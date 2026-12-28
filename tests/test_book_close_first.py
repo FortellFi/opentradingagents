@@ -242,3 +242,16 @@ def test_a_setting_that_did_not_change_and_a_signal_with_no_deployment_still_ent
     t.handle_signal(sig("exit"), AUTO, RISK)
     state.write_json("deployments.json", [])   # the trader driven directly, by a script: no setting to change
     assert t.handle_signal(sig("long", age_s=30), AUTO, RISK)["event"] == "opened"
+
+
+@pytest.mark.parametrize("path", ["auto", "approval"])
+def test_a_limit_tightened_during_the_read_sizes_the_entry(t, path):
+    book_check.set_rule({"mode": "watch"}, source="dashboard", page=True)
+    state.set_limit("max_risk_per_trade_usd", 50.0)
+    t.during = lambda: state.set_limit("max_risk_per_trade_usd", 5.0)
+    if path == "auto":
+        ev = t.handle_signal(sig(), AUTO, RISK)
+    else:
+        ev = t.decide(t.handle_signal(sig(), {**AUTO, "mode": "ask"}, RISK)["id"], True)
+    assert ev["event"] == "opened" and len(t.reads) == 1
+    assert ev["qty"] * 5.0 <= 5.0 + 1e-9   # the stop is 5 away: at most $5 of risk

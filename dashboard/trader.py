@@ -1522,7 +1522,6 @@ class Trader:
                 self._retry_note("gave_up", sig, conn, why, attempt=rec.get("tries"), of=entry_retry.of())
 
     def decide(self, approval_id: str, approve: bool) -> Dict:
-        self._refresh_config()  # the approval re-sizes and re-checks: use the limits on disk now
         # the book check's read, before the lock (book_check.py); nothing is read when it is off
         look = key = None
         if approve:
@@ -1540,6 +1539,7 @@ class Trader:
 
     def _decide(self, approval_id: str, approve: bool) -> Dict:
         with self.lock:
+            self._refresh_config()  # the approval re-sizes and re-checks: use the limits on disk now
             all_ = state.read_json(APPROVALS, {})
             a = all_.get(approval_id)
             if not a or a["status"] != "pending":
