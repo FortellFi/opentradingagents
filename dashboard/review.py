@@ -170,7 +170,10 @@ class Trip:
                  # the entry signal id (its bar time is the matching key), the order price the
                  # entry was placed at (for measured slippage), the stop it opened with (1R for
                  # R, undefined once a trailing stop has moved ``stop``), and its timeframe.
-                 "signal", "expected_price", "initial_stop", "timeframe")
+                 "signal", "expected_price", "initial_stop", "timeframe",
+                 # which fees ``pnl`` already has in it: "all" (the venue's own result), "exit" or
+                 # "none" (worked out by the engine), None when the row does not say (older rows)
+                 "pnl_fees", "entry_fee")
 
     def __init__(self, **kw):
         for k in self.__slots__:
@@ -235,6 +238,10 @@ def build_trips(trade_log: List[dict]) -> List[Trip]:
                 initial_stop=(op.get("initial_stop") if op.get("initial_stop") is not None
                               else op.get("stop")) if op else None,
                 timeframe=(op.get("timeframe") if op else None) or e.get("timeframe"),
+                # a row from before ``pnl_fees`` whose exit price is marked an estimate had no fill
+                # to read a fee from, so its result has none
+                pnl_fees=e.get("pnl_fees") or ("none" if e.get("estimated") is True else None),
+                entry_fee=op.get("entry_fee") if op else None,
             ))
     return trips
 

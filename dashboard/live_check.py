@@ -44,14 +44,23 @@ backtest assumed.
 
 The fee finding
 ---------------
-The ``closed`` journal row carries ``pnl`` and ``fee`` separately, and ``pnl`` is already
-NET of fees: a venue that reports its own result passes it through as ``pnl`` after fees and
-funding (Fortell ``netPnlUsd``, Pacifica, Jupiter, Imperial); otherwise the engine computes
-``pnl = (exit - entry)*qty*d - fee`` (net of the exit fee only; see trader._finalize_close).
-Either way the fee is already in ``pnl``, so this module compares the recorded ``pnl`` as is
-and never subtracts ``fee`` again. R is ``pnl / risk_usd`` with ``risk_usd`` the initial
-stop distance times size, exactly as the backtest defines R, so the two are comparable even
-though live sizing differs; money is shown for live as recorded, never compared.
+The backtest charges the fee on both fills. The ``closed`` journal row says in ``pnl_fees``
+which of the two its ``pnl`` already has (see trader._finalize_close):
+
+* ``all``: the venue reported its own result, after every fee and funding. Used as it is.
+* ``exit``: the engine worked it out, ``(exit - entry)*qty*d - fee``, with the exit fee the
+  venue's fills gave. The entry fee is still missing.
+* ``none``: the engine worked it out from a price that came with no fee. Both are missing.
+
+The missing ones are taken off here before the result is turned into R: the entry fee the
+journal recorded if there is one, else the fee rate the backtest is charged. Rows from before
+``pnl_fees`` do not say which it was. Those are never guessed from the numbers: they are shown
+as recorded, counted in ``fees_unknown``, and the gap is worked out a second time as if the fees
+were missing. When the two disagree on the verdict, no verdict is given.
+
+R is ``pnl / risk_usd`` with ``risk_usd`` the initial stop distance times size, exactly as the
+backtest defines R, so the two are comparable even though live sizing differs; money is shown
+for live as recorded, never compared.
 """
 from __future__ import annotations
 
@@ -107,18 +116,39 @@ def worse_bps(value: float, reference: float, side: str) -> Optional[float]:
     return round(_d(side) * (value - reference) / abs(reference) * 10_000, 2)
 
 
+def fees_missing(trip, fee_bps: Optional[float]) -> float:
+    """The fees, in money, that the backtest pays on this trade and the trip's ``pnl`` does not have
+    in it. For a trip that does not say (``pnl_fees`` None): what is missing if the engine worked
+    the result out, which the caller must state as a doubt, not as a fact."""
+    has = trip.pnl_fees
+    if has is None:
+        has = "exit" if trip.fee else "none"
+    if has == "all" or not _is_num(trip.qty):
+        return 0.0
+    rate = float(fee_bps or 0.0) / 10_000 * float(trip.qty)
+    off = float(trip.entry_fee) if _is_num(trip.entry_fee) else (trip.entry or 0.0) * rate
+    if has == "none":
+        off += (trip.exit or 0.0) * rate
+    return off
+
+
+def _is_num(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
 def live_r(entry: Optional[float], initial_stop: Optional[float], qty: Optional[float],
-           pnl: Optional[float]) -> Optional[float]:
+           pnl: Optional[float], fees_off: float = 0.0) -> Optional[float]:
     """The live trade's result in R: ``pnl / risk_usd`` with ``risk_usd`` the initial stop
-    distance times size, the same R the backtest reports. None when the stop, size or result
-    is missing, so an unknown fill is never read as 0R."""
+    distance times size, the same R the backtest reports. ``fees_off`` are fees ``pnl`` does not
+    have in it yet (``fees_missing``). None when the stop, size or result is missing, so an
+    unknown fill is never read as 0R."""
     for v in (entry, initial_stop, qty, pnl):
         if not isinstance(v, (int, float)) or isinstance(v, bool):
             return None
     risk = abs(float(entry) - float(initial_stop)) * float(qty)
     if risk <= 0:
         return None
-    return round(float(pnl) / risk, 3)
+    return round((float(pnl) - fees_off) / risk, 3)
 
 
 def bt_signal_bar(entry_ts: int, ts_index: Dict[int, int], ts_list: List[int]) -> Optional[int]:
@@ -229,8 +259,18 @@ def _live_exit(trip) -> str:
     return trip.reason or trip.close_reason or ""
 
 
-def _live_view(trip, measured_slip: Optional[float], lr: Optional[float]) -> Dict:
-    return {"entry": trip.entry, "exit": trip.exit, "expected_price": trip.expected_price,
+def _live_view(trip, measured_slip: Optional[float], fee_bps: Optional[float]) -> Dict:
+    """The live side of one trade. ``fees_off`` is what was taken off ``pnl`` to get ``r`` (money, 0
+    when the result had every fee). None means the row does not say: ``r`` is then as recorded,
+    and ``r_if_fees_missing`` is what it would be if the engine had worked it out."""
+    off = fees_missing(trip, fee_bps)
+    # with nothing to take off, not knowing makes no difference
+    unknown = trip.pnl_fees is None and trip.pnl is not None and off > 0
+    lr = live_r(trip.entry, trip.initial_stop, trip.qty, trip.pnl, 0.0 if unknown else off)
+    return {"fees_off": None if unknown else round(off, 6),
+            "r_if_fees_missing": (live_r(trip.entry, trip.initial_stop, trip.qty, trip.pnl, off)
+                                  if unknown else lr),
+            "entry": trip.entry, "exit": trip.exit, "expected_price": trip.expected_price,
             "pnl": trip.pnl, "r": lr, "qty": trip.qty,
             "exit_reason": trip.close_reason or trip.reason, "reason_estimated": trip.reason_estimated,
             "opened_at": trip.opened_at, "closed_at": trip.closed_at,
@@ -344,23 +384,23 @@ def compare_pair(trips: List, bt_result: Dict, candles: List[dict], *,
         parsed = parse_signal(trip.signal)
         slip = worse_bps(trip.entry, trip.expected_price, trip.side) if trip.side else None
         measured_all.append(slip)
-        lr = live_r(trip.entry, trip.initial_stop, trip.qty, trip.pnl)
+        view = _live_view(trip, slip, costs.get("fee_bps"))
+        lr = view["r"]
         if parsed is None:
             unparsed.append({"signal_bar_ts": None, "side": trip.side,
-                             "live": _live_view(trip, slip, lr),
+                             "live": view,
                              "why": "this live trade carries no signal id, so it cannot be matched"})
             continue
         bar_ts, side = parsed
         # A live trade whose signal bar is earlier than the candles on hand cannot be replayed.
         if bar_ts < first_candle_ts:
-            before_prices.append({"signal_bar_ts": bar_ts, "side": side,
-                                  "live": _live_view(trip, slip, lr)})
+            before_prices.append({"signal_bar_ts": bar_ts, "side": side, "live": view})
             continue
         key = (side, bar_ts)
         bt = bt_by_key.get(key)
         if bt is None:
             live_only.append({"signal_bar_ts": bar_ts, "side": side,
-                              "live": _live_view(trip, slip, lr),
+                              "live": view,
                               "why": "the backtest did not take this trade", "late_note": None})
             continue
         seen_keys.add(key)
@@ -375,7 +415,7 @@ def compare_pair(trips: List, bt_result: Dict, candles: List[dict], *,
         exit_match = (None if backtest_open else
                       exit_family(trip.close_reason or trip.reason) == exit_family(bt.get("exit_reason")))
         matched.append({"signal_bar_ts": bar_ts, "side": side,
-                        "live": _live_view(trip, slip, lr), "backtest": _bt_view(bt),
+                        "live": view, "backtest": _bt_view(bt),
                         "entry_diff_bps": ediff, "delay_bps": delay, "r_gap": r_gap,
                         "live_exit": _live_exit(trip), "backtest_exit": bt.get("exit_reason"),
                         "exit_match": exit_match, "backtest_open": backtest_open,
@@ -470,16 +510,11 @@ def compare_pair(trips: List, bt_result: Dict, candles: List[dict], *,
     entry_diff = {"count": len(ediffs),
                   "avg_bps": round(sum(ediffs) / len(ediffs), 2) if ediffs else None,
                   "median_bps": round(statistics.median(ediffs), 2) if ediffs else None}
-    rci = stats.mean_interval(gaps) if len(gaps) >= 2 else None
-    enough_gap = len(gaps) >= MIN_SAMPLE
-    # Below the sample threshold we make NO luck claim: within_luck stays null in text, colour
-    # and JSON. A 95% interval on two or three trades is not worth stating.
-    within = None if (not enough_gap or rci is None) else bool(rci[0] <= 0 <= rci[1])
+    v = _gap_verdict([m for m in matched if m["r_gap"] is not None])
     r_gap = {"count": len(gaps),
              "avg": round(sum(gaps) / len(gaps), 4) if gaps else None,
              "median": round(statistics.median(gaps), 4) if gaps else None,
-             "ci": [round(rci[0], 4), round(rci[1], 4)] if rci else None,
-             "within_luck": within, "enough": enough_gap,
+             **v,
              "live_r": round(sum(m["live"]["r"] for m in matched
                                  if not m["backtest_open"] and isinstance(m["live"]["r"], (int, float)))
                              / len(gaps), 4) if gaps else None,
@@ -520,6 +555,41 @@ def compare_pair(trips: List, bt_result: Dict, candles: List[dict], *,
     return out
 
 
+def _gap_verdict(rows: List[Dict]) -> Dict:
+    """Whether the mean R gap of these matched rows is more than luck, by a 95% interval of the mean.
+
+    Below ``MIN_SAMPLE`` we make NO luck claim: ``within_luck`` stays null in text, colour and
+    JSON, since an interval on two or three trades is not worth stating. It also stays null, with
+    ``fees_decide`` true, when some rows do not record whether all fees are in their result and
+    the answer turns on it."""
+    def judge(gaps: List[float]) -> Tuple[Optional[List[float]], Optional[bool], Optional[int]]:
+        ci = stats.mean_interval(gaps) if len(gaps) >= 2 else None
+        if ci is None:
+            return None, None, None
+        side = 0 if ci[0] <= 0 <= ci[1] else (1 if ci[0] > 0 else -1)
+        return [round(ci[0], 4), round(ci[1], 4)], side == 0, side
+
+    gaps = [m["r_gap"] for m in rows]
+    low = [round(m["r_gap"] - (m["live"]["r"] - m["live"]["r_if_fees_missing"]), 4) for m in rows]
+    unknown = sum(1 for m in rows if m["live"]["fees_off"] is None)
+    ci, within, side = judge(gaps)
+    enough = len(gaps) >= MIN_SAMPLE
+    decide = bool(enough and unknown and judge(low)[2] != side)
+    return {"ci": ci, "within_luck": within if enough and not decide else None, "enough": enough,
+            "fees_unknown": unknown, "fees_decide": decide,
+            "avg_if_fees_missing": round(sum(low) / len(low), 4) if unknown else None}
+
+
+def _fees_doubt(g: Dict) -> Optional[str]:
+    """The sentence for results that do not say which fees they have, or None."""
+    n = g.get("fees_unknown")
+    if not n:
+        return None
+    return (f"{n} of these {'does' if n == 1 else 'do'} not record whether all fees are in "
+            f"{'its result' if n == 1 else 'their results'}: if not, the average gap is "
+            f"{round(g['avg_if_fees_missing'], 2) + 0.0:.2f}R.")
+
+
 def pair_says(r: Dict) -> str:
     """One honest line, never a promise, never 'proves'. Leads with how many of the backtest's
     trades live took, then the R gap with what luck explains, then misses, extras and open
@@ -542,17 +612,23 @@ def pair_says(r: Dict) -> str:
         word = "below" if avg < 0 else "above"
         magtxt = _r2(mag) if mag >= 0.005 else "under 0.01R"
         n = rg["count"]
-        if mag < 0.005 and not rg["enough"]:
+        if mag < 0.005 and not rg["enough"] and not rg.get("fees_unknown"):
             parts.append(f"Live matched the backtest result over {n} {'trade' if n == 1 else 'trades'}, "
                          f"too few to judge.")
         elif not rg["enough"]:
             parts.append(f"Live ran {magtxt} {word} the backtest per trade over {n} "
                          f"{'trade' if n == 1 else 'trades'}, too few to judge.")
-        elif rg["within_luck"] and mag < 0.005:
+        elif rg.get("fees_decide"):
+            parts.append(f"Live ran {magtxt} {word} the backtest per trade as recorded, which cannot "
+                         f"be judged until more trades say which fees they paid.")
+        elif rg["within_luck"] and mag < 0.005 and not rg.get("fees_unknown"):
             parts.append(f"Live matched the backtest result per trade ({n} trades).")
         else:
             tail = "within what luck explains" if rg["within_luck"] else "beyond what luck explains"
             parts.append(f"Live ran {magtxt} {word} the backtest per trade, {tail}.")
+        doubt = _fees_doubt(rg)
+        if doubt:
+            parts.append(doubt)
     if c["misses"]:
         parts.append(_miss_summary(r["misses"]))
     if c["live_only"]:
@@ -798,6 +874,10 @@ def report(cfg: Dict, strategy: Optional[str] = None, symbol: Optional[str] = No
 
 def _one_pair(cfg, s, strat, sym, conn, trips, positions, deploy_log, trade_log, signal_log,
               reason_for, candles_for, backtest, costs_mod, deployments, exits, now) -> Dict:
+    from . import versions
+    row = versions.row_for(strat, sym, "live", conn)
+    if row and row.get("fingerprint"):   # what trades is the row's locked copy, not the files
+        s = versions.for_row(row, cfg)["strategy"] or s
     tf = s.timeframe
     costs = costs_mod.charge(cfg, strat, sym, venue=conn)
     rules = exits.effective(s, cfg)
@@ -884,7 +964,7 @@ def _overall(pairs: List[Dict]) -> Dict:
                        "backtest.") if not pairs else "No pair could be replayed."
         return out
     took = total = 0
-    gaps: List[float] = []
+    rows: List[dict] = []
     live_rs: List[float] = []
     bt_rs: List[float] = []
     all_misses: List[dict] = []
@@ -897,22 +977,19 @@ def _overall(pairs: List[Dict]) -> Dict:
         for m in p.get("matched", []):
             if m["backtest_open"] or m["r_gap"] is None:
                 continue
-            gaps.append(m["r_gap"])
+            rows.append(m)
             if isinstance(m["live"]["r"], (int, float)):
                 live_rs.append(m["live"]["r"])
             if isinstance(m["backtest"]["r"], (int, float)):
                 bt_rs.append(m["backtest"]["r"])
-    both = len(gaps)
-    ci = stats.mean_interval(gaps) if both >= 2 else None
-    enough = both >= MIN_SAMPLE
-    within = None if (not enough or ci is None) else bool(ci[0] <= 0 <= ci[1])
+    both = len(rows)
+    v = _gap_verdict(rows)
     out.update({
         "taken": took, "total": total, "both": both,
         "mean_live_r": round(sum(live_rs) / len(live_rs), 4) if live_rs else None,
         "mean_backtest_r": round(sum(bt_rs) / len(bt_rs), 4) if bt_rs else None,
-        "mean_gap": round(sum(gaps) / both, 4) if both else None,
-        "gap_ci": [round(ci[0], 4), round(ci[1], 4)] if ci else None,
-        "within_luck": within, "enough": enough,
+        "mean_gap": round(sum(m["r_gap"] for m in rows) / both, 4) if both else None,
+        "gap_ci": v.pop("ci"), **v,
         "misses": [{"bucket": b, "count": n} for b, n in _bucket_counts(all_misses)],
     })
     out["says"] = _overall_line(out)
@@ -923,10 +1000,14 @@ def _overall_line(o: Dict) -> str:
     parts = [f"{o['taken']} of {o['total']} backtest trades were taken live."]
     if o["both"]:
         verdict = ("too few to judge the difference" if not o["enough"]
+                   else "the difference cannot be judged" if o["fees_decide"]
                    else "no difference beyond luck" if o["within_luck"]
                    else "a difference beyond luck")
         parts.append(f"Over {o['both']} finished trade{'s' if o['both'] != 1 else ''} live averaged "
                      f"{o['mean_live_r']:.2f}R and the backtest {o['mean_backtest_r']:.2f}R: {verdict}.")
+        doubt = _fees_doubt(o)
+        if doubt:
+            parts.append(doubt)
     if o["misses"]:
         top = o["misses"][:3]
         parts.append("Most misses: " + ", ".join(f"{m['count']} {m['bucket']}" for m in top) + ".")

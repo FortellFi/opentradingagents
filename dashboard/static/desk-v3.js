@@ -2910,7 +2910,7 @@ export function paintClaude(){
    them, in the live detail page's own cards, tables and tones. Everything from the data is
    escaped. Good at 390px: the comparison table stacks with data-labels like pm-table. */
 const lcBps = v => !isNum(v) ? "n/a" : `${v > 0 ? "+" : ""}${v} bps`;
-const lcR = v => !isNum(v) ? "n/a" : `${v > 0 ? "+" : ""}${v.toFixed(2)}R`;   // two decimals, 0 -> 0.00R
+const lcR = v => !isNum(v) ? "n/a" : Math.abs(v) < 0.005 ? "0.00R" : `${v > 0 ? "+" : ""}${v.toFixed(2)}R`;   // two decimals, 0 -> 0.00R
 const lcDate = ts => !isNum(ts) ? "" : new Date(ts).toLocaleDateString(undefined, {month: "short", day: "numeric"});
 const lcWhen = ts => !isNum(ts) ? "" : new Date(ts).toLocaleString(undefined, {weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"});
 
@@ -2934,6 +2934,12 @@ function lcHover(rows){
   return rows.filter(r => r).map(([k, v]) => `${esc(k)}: ${esc(String(v))}`).join(" · ");
 }
 
+// What was done about fees on one live result, for its hover. null: the journal row does not say.
+function lcFees(lv){
+  if (lv.fees_off === null) return lcHover([["as recorded", lcR(lv.r)], ["if fees are missing", lcR(lv.r_if_fees_missing)]]);
+  return lv.fees_off > 0 ? lcHover([["recorded", fmtUsdS(lv.pnl)], ["fees taken off", fmtUsd(lv.fees_off)]]) : "All fees included";
+}
+
 function liveCheckPair(p){
   if (p.error) return `<div class="lc-pair"><div class="lc-head"><b>${esc(shortSym(p.symbol || ""))}</b>${p.connection ? `<span class="mut">${esc(venueTabName(p.connection))}</span>` : ""}</div>
     <div class="ld-empty">${esc(p.error)}</div></div>`;
@@ -2947,7 +2953,7 @@ function liveCheckPair(p){
   // R gap: colour only with enough trades, an interval clear of zero, and a non-zero value.
   const gapColour = rg.enough === true && rg.within_luck === false && Math.abs(rg.avg || 0) >= 0.005;
   const gapTone = gapColour ? toneOf(rg.avg) : "";
-  const gapWithin = rg.within_luck === null ? "too few" : rg.within_luck ? "yes" : "no";
+  const gapWithin = rg.fees_decide ? "depends on fees" : rg.within_luck === null ? "too few" : rg.within_luck ? "yes" : "no";
   // One tile for entry cost (the measured slippage); the entry-vs-backtest difference is in its hover.
   const slipTone = slip.differs === true ? (slip.above_assumed ? "down" : "up") : "";
   const slipSub = isNum(slip.count)
@@ -2955,7 +2961,7 @@ function liveCheckPair(p){
     : "";
   const stats = `<div class="lc-stats">
     ${stat("Taken live", `${closedMatched} / ${total}`, "", total ? "backtest trades" : "", lcHover([["matched", c.matched], ["missed", c.misses], ["extra live", c.live_only], ["late", c.near], ["still open", c.open]]))}
-    ${stat("R gap / trade", rg.count ? lcR(rg.avg) : "n/a", gapTone, rg.count ? trades(rg.count) : "", lcHover([["within luck", gapWithin], ["interval", rg.ci ? `${rg.ci[0]} to ${rg.ci[1]}R` : "n/a"], ["live avg", isNum(rg.live_r) ? rg.live_r.toFixed(2) + "R" : "n/a"], ["backtest avg", isNum(rg.backtest_r) ? rg.backtest_r.toFixed(2) + "R" : "n/a"], ["live money", isNum(rg.live_money_usd) ? fmtUsdS(rg.live_money_usd) : "n/a"]]))}
+    ${stat("R gap / trade", rg.count ? lcR(rg.avg) : "n/a", gapTone, rg.count ? trades(rg.count) : "", lcHover([["within luck", gapWithin], ["interval", rg.ci ? `${rg.ci[0]} to ${rg.ci[1]}R` : "n/a"], ["live avg", isNum(rg.live_r) ? rg.live_r.toFixed(2) + "R" : "n/a"], ["backtest avg", isNum(rg.backtest_r) ? rg.backtest_r.toFixed(2) + "R" : "n/a"], ["live money", isNum(rg.live_money_usd) ? fmtUsdS(rg.live_money_usd) : "n/a"], rg.fees_unknown ? ["fees not recorded", trades(rg.fees_unknown)] : null, rg.fees_unknown ? ["gap if missing", lcR(rg.avg_if_fees_missing)] : null]))}
     ${stat("Entry cost", isNum(slip.mean_bps) ? lcBps(slip.mean_bps) : "n/a", slipTone, slipSub, lcHover([["median", lcBps(slip.median_bps)], ["range", `${lcBps(slip.lo_bps)} to ${lcBps(slip.hi_bps)}`], ["assumed", isNum(slip.assumed_bps) ? slip.assumed_bps + " bps" : "n/a"], ["differs", slip.differs === true ? "yes" : slip.differs === false ? "no" : "too few"], ["entry vs backtest", `${lcBps(ed.avg_bps)}${crossVenue ? " (cross-venue, not judged)" : ""}`]]))}
   </div>`;
   const rCol = "R is profit or loss in units of the trade's risk, its stop distance.";
@@ -2970,7 +2976,7 @@ function liveCheckPair(p){
       <td data-label="Date" title="${esc(lcWhen(m.signal_bar_ts))}">${esc(lcDate(m.signal_bar_ts))}</td>
       <td data-label="Side"><span class="pp-side ${m.side === "short" ? "s" : "l"}">${esc(m.side || "")}</span></td>
       <td class="num" data-label="Entry" title="${esc(lcHover([["live", isNum(lv.entry) ? fmtP(lv.entry) : "n/a"], ["backtest", isNum(bt.entry) ? fmtP(bt.entry) : "n/a"], crossVenue ? ["cross-venue, not judged", ""] : ["+ = worse for you", ""]]))}">${lcBps(m.entry_diff_bps)}${crossVenue ? "*" : ""}</td>
-      <td class="num ${toneOf(lv.r)}" data-label="Live">${lcR(lv.r)}</td>
+      <td class="num ${toneOf(lv.r)}" data-label="Live" title="${esc(lcFees(lv))}">${lcR(lv.r)}${lv.fees_off === null ? "?" : ""}</td>
       <td class="num ${m.backtest_open ? "" : toneOf(bt.r)}" data-label="Backtest">${m.backtest_open ? "holds" : lcR(bt.r)}</td>
       <td class="num ${m.backtest_open ? "" : lcTone(m.r_gap)}" data-label="Gap">${m.backtest_open ? "n/a" : lcR(m.r_gap)}</td>
       <td class="mut lc-exit" data-label="Exit" title="${esc(lcHover([["live", m.live_exit || "n/a"], ["backtest", m.backtest_open ? "still holds" : (m.backtest_exit || "n/a")], m.exit_note ? [m.exit_note, ""] : null]))}">${exitCell}${note}</td>
@@ -3001,6 +3007,8 @@ function liveCheckPair(p){
   const covNote = cov.complete === false && cov.says ? `<div class="lc-note mut">${esc(cov.says)}.</div>` : "";
   const winNote = p.window_note ? `<div class="lc-note mut">${esc(p.window_note)}.</div>` : "";
   const crossNote = crossVenue ? `<div class="lc-note mut">* Replay prices are not the venue's own, so the entry gap is a cross-venue difference and is not judged.</div>` : "";
+  const feeNote = (p.matched || []).some(m => m.live && m.live.fees_off === null)
+    ? `<div class="lc-note mut">? The trade does not record whether all fees are in its result, so it is shown as recorded.</div>` : "";
   return `<div class="lc-pair">
     <div class="lc-head"><b>${esc(shortSym(p.symbol || ""))}</b>${p.connection ? `<span class="mut">${esc(venueTabName(p.connection))}</span>` : ""}</div>
     ${p.data_source ? `<div class="lc-src mut">prices: ${esc(p.data_source)}</div>` : ""}
@@ -3010,7 +3018,7 @@ function liveCheckPair(p){
     ${openList ? `<div class="lc-evs">${openList}</div>` : ""}
     ${evList ? `<div class="lc-evs">${evList}</div>` : ""}
     ${notes.length ? `<div class="lc-notes">${notes.map(n => `<span class="lc-chip">${esc(n)}</span>`).join("")}</div>` : ""}
-    ${winNote}${suggest}${covNote}${crossNote}
+    ${winNote}${suggest}${covNote}${crossNote}${feeNote}
   </div>`;
 }
 

@@ -1302,6 +1302,7 @@ class Trader:
                     self.publish("trade", _journal("failed", connection=pos["connection"], symbol=pos["symbol"],
                                                    error=f"could not cancel leftover orders: {e}", action="cleanup"))
             exit_px, fee, estimated, venue_pnl = (res or {}).get("price"), 0.0, False, None
+            pnl_fees = "none"   # which fees the result below has in it; ours never has the entry fee
             if not (_finite(exit_px) and exit_px > 0):   # never a price that is not a number
                 exit_px = None
             fills = None
@@ -1312,7 +1313,8 @@ class Trader:
                     fills = None
                 if fills and _finite(fills.get("price")) and fills["price"] > 0:
                     exit_px = fills["price"]
-                    fee = fills.get("fee") if _finite(fills.get("fee")) else 0.0
+                    if _finite(fills.get("fee")):
+                        fee, pnl_fees = fills["fee"], "exit"
                     # the venue's own net result, when it reports one as a number
                     venue_pnl = fills.get("pnl") if _finite(fills.get("pnl")) else None
                 else:  # the venue cannot tell us: estimate from the current price
@@ -1330,11 +1332,12 @@ class Trader:
             d = 1 if pos["side"] == "long" else -1
             pnl = round((exit_px - pos["entry"]) * pos["qty"] * d - fee, 4) if exit_px else None
             if venue_pnl is not None:
-                pnl = round(float(venue_pnl), 4)
+                pnl, pnl_fees = round(float(venue_pnl), 4), "all"
             elif unconfirmed:
                 pnl = None   # its entry was never read from the venue: no P&L from a guess
             ev = _journal("closed", connection=pos["connection"], strategy=pos["strategy"], symbol=pos["symbol"],
                           side=pos["side"], qty=pos["qty"], entry=pos["entry"], exit=exit_px, pnl=pnl, fee=fee,
+                          pnl_fees=pnl_fees if pnl is not None else None,
                           # the timeframe the loss pause counts its candles in, so the status screen reads it back
                           timeframe=pos.get("timeframe"),
                           reason=why, estimated=estimated, order_id=(res or {}).get("order_id"), **why_fields,

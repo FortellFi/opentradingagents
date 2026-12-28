@@ -508,6 +508,8 @@ trades live took a candle or two late, trades the backtest still holds, position
 live, and trades before the live window or while trading was off. Read the `says` line to the
 user and always quote the sample size: with fewer than ten trades it says so itself, and the R
 gap only means something when its 95% interval is clear of zero ("beyond what luck explains").
+Both sides pay the same fees. Older closes do not record whether all fees are in their result; the
+`says` line counts them and gives the gap if they are missing, so pass that doubt on.
 Compare in R, never money (live sizing differs). If the replay prices are not the venue's own,
 the entry gap is a cross-venue difference and is not judged. If the measured slippage is clearly
 above the backtest's, it prints the exact `--slippage-bps N` flag to re-run the backtest at the

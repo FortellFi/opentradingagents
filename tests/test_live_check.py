@@ -606,3 +606,92 @@ def test_nothing_to_compare_explains_why(bt_result):
                                   connection="demo-exchange", timeframe="1h", since=0)
     assert out["counts"]["before_prices"] == 1 and out["counts"]["matched"] == 0
     assert "older than the prices on hand" in out["says"]
+
+
+# ======================= fees: the same ones on both sides =======================
+# By hand, 10 bps a side: in at 100 costs $0.10, out at 110 costs $0.11. The backtest makes
+# 10 - 0.21 = $9.79 on a $10 risk = 0.979R. A live copy of that trade must read 0.979R too.
+
+FEES = {"fee_bps": 10.0, "slippage_bps": 0.0, "assumed": False, "venue": "demo-exchange"}
+
+
+def _fee_pair(strat, closed, opened=None, n=1, costs=FEES):
+    bt = backtest.run(strat, _candles(), fee_bps=10, slippage_bps=0, oos_fraction=0.0, exits={})
+    log = [_opened(entry=100.0, **(opened or {})), _closed(entry=100.0, exit=110.0, **closed)]
+    return live_check.compare_pair(review.build_trips(log) * n, bt, _candles(), costs=costs, strategy="sample-trend",
+                                   symbol="TESTUSDT", connection="demo-exchange", timeframe="1h", since=0)
+
+
+def test_an_engine_computed_close_pays_the_entry_fee_like_the_backtest(strat):
+    # The engine took the exit fee off only: 110 - 100 - 0.11 = 9.89.
+    m = _fee_pair(strat, dict(pnl=9.89, fee=0.11, pnl_fees="exit"))["matched"][0]
+    assert m["backtest"]["r"] == 0.979
+    assert m["live"]["r"] == 0.979 and m["r_gap"] == 0.0
+    assert m["live"]["pnl"] == 9.89 and m["live"]["fees_off"] == 0.1   # the money stays as recorded
+
+
+def test_a_close_with_no_fee_known_pays_both(strat):
+    # The app's own close: the venue answered with a price and no fee, so none is in the $10.
+    m = _fee_pair(strat, dict(pnl=10.0, fee=0.0, pnl_fees="none"))["matched"][0]
+    assert m["live"]["r"] == 0.979 and m["live"]["fees_off"] == 0.21
+    # an older row says the same when it marks its exit price as an estimate: no fee was ever read
+    m = _fee_pair(strat, dict(pnl=10.0, fee=0.0, estimated=True))["matched"][0]
+    assert m["live"]["r"] == 0.979
+
+
+def test_a_result_the_venue_reported_is_left_alone(strat):
+    m = _fee_pair(strat, dict(pnl=9.79, fee=0.21, pnl_fees="all"))["matched"][0]
+    assert m["live"]["r"] == 0.979 and m["live"]["fees_off"] == 0.0
+
+
+def test_a_recorded_entry_fee_wins_over_the_configured_rate(strat):
+    # $0.30 really paid on the way in: 9.89 - 0.30 = 9.59 -> 0.959R, 0.02R behind the backtest.
+    m = _fee_pair(strat, dict(pnl=9.89, fee=0.11, pnl_fees="exit"), opened=dict(entry_fee=0.30))["matched"][0]
+    assert m["live"]["r"] == 0.959 and m["r_gap"] == -0.02
+
+
+def test_an_older_close_that_does_not_say_is_said_not_guessed(strat):
+    # Nothing on the row tells whose result it is. It is shown as recorded and the doubt is stated:
+    # 0.989R as recorded, 0.979R if the entry fee is missing.
+    out = _fee_pair(strat, dict(pnl=9.89, fee=0.11))
+    m, rg = out["matched"][0], out["r_gap"]
+    assert m["live"]["r"] == 0.989 and m["live"]["fees_off"] is None and m["live"]["r_if_fees_missing"] == 0.979
+    assert rg["fees_unknown"] == 1 and rg["avg"] == 0.01 and rg["avg_if_fees_missing"] == 0.0
+    assert "1 of these does not record whether all fees are in its result" in out["says"]
+
+
+def test_no_match_is_claimed_when_the_missing_fee_would_change_the_answer(strat):
+    # Twelve closes at $9.79 with an exit fee and no word on the entry fee: dead level with the
+    # backtest as recorded, 0.01R behind every single time if the entry fee is missing.
+    out = _fee_pair(strat, dict(pnl=9.79, fee=0.11), n=12)
+    rg = out["r_gap"]
+    assert rg["count"] == 12 and rg["avg"] == 0.0 and rg["avg_if_fees_missing"] == -0.01
+    assert rg["within_luck"] is None and rg["fees_decide"] is True
+    assert "Live matched" not in out["says"] and "cannot be judged" in out["says"]
+    # the same twelve, known to be the venue's own result, do match
+    out = _fee_pair(strat, dict(pnl=9.79, fee=0.21, pnl_fees="all"), n=12)
+    assert out["r_gap"]["within_luck"] is True and out["r_gap"]["fees_decide"] is False
+    assert "Live matched the backtest result" in out["says"]
+
+
+def test_overall_carries_the_same_doubt(strat):
+    p = _fee_pair(strat, dict(pnl=9.79, fee=0.11), n=12)
+    o = live_check._overall([p])
+    assert o["fees_unknown"] == 12 and o["within_luck"] is None and o["fees_decide"] is True
+    assert "no difference beyond luck" not in o["says"] and "do not record whether all fees" in o["says"]
+
+
+def test_the_replay_runs_the_version_that_trades(strat):
+    """A live row runs its locked copy. An edit to the files since must not become the backtest
+    that live is judged against."""
+    from dashboard import versions
+    _write_conn_and_dep()
+    rows = state.read_json("deployments.json", [])
+    fp = versions.save(strat)
+    state.write_json("deployments.json", [{**r, "fingerprint": fp} for r in rows])
+    sig = strat.path / "signal.py"
+    sig.write_text(sig.read_text().replace("216000000", "324000000"))   # now it enters 30 bars later
+    out = live_check.report(state.load_config(), "sample-trend", "TESTUSDT", "demo-exchange",
+                            candles_for=lambda a, b, c: _candles(), trade_log=[_opened(), _closed()],
+                            deploy_log=[], positions={})
+    assert out["pairs"][0]["counts"]["matched"] == 1 and out["pairs"][0]["counts"]["live_only"] == 0

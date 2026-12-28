@@ -176,7 +176,12 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   the trade_settings rows. For matched trades it shows the entry difference in bps (signed so
   positive is worse for you; not judged when the replay prices are a different venue's), the
   result in R in both and the gap, with a 95% interval of the mean gap to say what luck explains,
-  comparing in R rather than money because live sizing differs. It measures the entry
+  comparing in R rather than money because live sizing differs. Both sides pay the same fees: a
+  close the engine worked out itself has the entry fee (and the exit fee, when the venue gave none)
+  taken off before it is compared, a result the venue reported is used as it is, and an older close
+  that does not say which it was is marked and never settles the verdict. The `closed` journal row
+  now records this as `pnl_fees` (`all`, `exit` or `none`). It replays the locked version the live
+  row runs. It measures the entry
   slippage against `expected_price` and reads it against the `slippage_bps` the backtest assumed,
   with count, mean, median and range, and keeps the delay from the signal bar's close separate.
   With fewer than ten trades it says the sample is too small and still shows the numbers, and it
