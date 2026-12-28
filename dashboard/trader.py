@@ -3112,7 +3112,8 @@ class Trader:
         position this app opened. Each one is tried on its own: a connection that cannot be
         reached never keeps the others open. Returns the closes that went through in ``closed``
         and the ones that did not in ``failed``; reconcile keeps trying those."""
-        state.write_json_or_keep("kill.json", {"on": on, "at": int(time.time())})
+        # on is kept in memory when the disk is full (kept.py); off is not: it raises, and stays on
+        (state.write_json_or_keep if on else state.write_json)("kill.json", {"on": on, "at": int(time.time())})
         # who flipped it is recorded so the Desk can show "your agent turned the kill switch on"
         # apart from the user doing it themselves; it never changes what the switch does
         _journal("kill_switch", on=on, source=source, **({"model": model} if model else {}))

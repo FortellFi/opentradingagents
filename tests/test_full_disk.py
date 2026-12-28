@@ -479,7 +479,11 @@ def test_on_wins_when_the_switch_was_moved_twice_in_one_second(here, there, thre
     now = int(time.time())
     monkeypatch.setattr(trader.time, "time", lambda: float(now))
     refuse.add("kill.json")
-    three.kill(here)
+    if here:
+        three.kill(True)
+    else:
+        with pytest.raises(OSError):                   # off is never kept
+            three.kill(False)
     refuse.clear()
     (state.home() / "kill.json").write_text(json.dumps({"on": there, "at": now}))
     assert three.kill_on() is True
@@ -596,6 +600,41 @@ def test_a_floor_that_is_only_in_memory_still_refuses_entries_and_you_can_clear_
     three.rebaseline("test")
     assert not three.floor_latches()
     assert "test" not in json.loads((state.home() / trader.FLOOR_LATCH).read_text())
+
+
+def _switches():
+    return [r["on"] for r in trader._journal_rows()[0] if r["event"] == "kill_switch"]
+
+
+@pytest.mark.parametrize("saved", [True, False])
+def test_trading_is_not_resumed_while_that_cannot_be_saved(three, saved):
+    """Loosening is never kept for later: it fails with the error, the switch stays on, and nothing in
+    the log says that trading resumed. ``saved``: whether the switch itself is on disk or only here."""
+    if saved:
+        three.kill(True)
+    with full_disk():
+        if not saved:
+            three.kill(True)
+        with pytest.raises(OSError):
+            three.kill(False)
+        assert three.kill_on() and _switches() == [True]
+    three.reconcile()                                  # room again: what was kept is written, and it is "on"
+    assert kept.status() is None and json.loads((state.home() / "kill.json").read_text())["on"] is True
+    three.kill(False)
+    three.reconcile()
+    assert not three.kill_on() and _switches() == [True, False]
+    assert json.loads((state.home() / "kill.json").read_text())["on"] is False
+
+
+def test_a_switch_that_was_only_kept_is_not_written_over_a_later_resume(three):
+    """Room again, and you resume before the next round could write the kept "on"."""
+    with full_disk():
+        three.kill(True)
+    three.kill(False)
+    assert three.kill_on() is False
+    three.reconcile()
+    assert kept.status() is None and three.kill_on() is False and _switches() == [True, False]
+    assert json.loads((state.home() / "kill.json").read_text())["on"] is False
 
 
 def test_allowing_new_trades_again_is_refused_while_it_cannot_be_saved(t):  # noqa: F811
