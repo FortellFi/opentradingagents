@@ -236,7 +236,7 @@ def test_a_news_check_is_not_passed_over_by_anyway(strat, conn):
 def test_the_page_route_refuses_a_script(strat, api):
     deployments.send_to_paper(NAME, SYM)
     _write(strat, d=2)
-    code, body = api("/api/version/switch", {"strategy": NAME, "symbol": SYM})
+    code, body = api("/api/version/switch", {"strategy": NAME, "symbol": SYM}, page=False)
     assert code == 403 and _row()["fingerprint"] != versions.current(NAME)[0]
     code, body = api(f"/api/version?strategy={NAME}&symbol={SYM}")
     assert code == 200 and body["changes"]["settings"][0]["setting"] == "params.d"

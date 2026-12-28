@@ -5,6 +5,7 @@ that keeps items in a dict. All keys here are obvious fakes.
 """
 import json
 import shlex
+from pathlib import Path
 
 import pytest
 
@@ -55,8 +56,11 @@ class _Result:
 
 
 @pytest.fixture
-def mac(monkeypatch):
+def mac(monkeypatch, tmp_path):
+    """A Mac with the usual data folder: the only one whose keys have the plain connection name."""
     fake = FakeSecurity()
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "me")
+    monkeypatch.delenv("OPENTRADINGAGENTS_HOME", raising=False)
     monkeypatch.setattr(secrets.platform, "system", lambda: "Darwin")
     monkeypatch.setattr(secrets.subprocess, "run", fake)
     return fake
@@ -165,3 +169,35 @@ def test_test_error_reply_never_shows_the_stored_key(api, monkeypatch):
     assert code == 400
     assert "invalid key" in body["error"]
     assert FAKE["api_key"] not in body["error"]
+
+
+def test_a_second_data_folder_never_gets_the_keys_of_the_first(mac, monkeypatch, tmp_path):
+    """A preview on a sample folder had a connection with the same name as the live one, was given its
+    keys, and its kill switch closed the live position."""
+    secrets.save("demo-exchange", FAKE)
+    for folder in (tmp_path / "preview", tmp_path / "me" / ".opentradingagents" / "copy"):
+        monkeypatch.setenv("OPENTRADINGAGENTS_HOME", str(folder))
+        assert secrets.load("demo-exchange") is None
+        secrets.save("demo-exchange", {"api_key": "FAKE-OTHER-2222"})
+        assert secrets.load("demo-exchange") == {"api_key": "FAKE-OTHER-2222"}
+        secrets.delete("demo-exchange")               # removes its own, never the first one's
+        assert secrets.load("demo-exchange") is None
+    monkeypatch.setenv("OPENTRADINGAGENTS_HOME", str(tmp_path / "me" / ".opentradingagents"))
+    assert secrets.load("demo-exchange") == FAKE       # the usual folder, also when it is named
+
+
+def test_the_engine_of_a_copied_folder_cannot_build_the_exchange(mac, monkeypatch, tmp_path):
+    secrets.save("demo-exchange", FAKE)
+    monkeypatch.setenv("OPENTRADINGAGENTS_HOME", str(tmp_path / "copy"))
+    from dashboard import state
+    state.write_json("connections.json", {"demo-exchange": {"kind": "fortell", "testnet": False}})
+    with pytest.raises(trader.TradeError, match="missing from the keychain"):
+        trader.Trader(state.load_config()).adapter("demo-exchange")
+
+
+def test_a_symlink_to_the_usual_folder_is_the_usual_folder(mac, monkeypatch, tmp_path):
+    secrets.save("demo-exchange", FAKE)
+    (tmp_path / "me" / ".opentradingagents").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "link").symlink_to(tmp_path / "me" / ".opentradingagents")
+    monkeypatch.setenv("OPENTRADINGAGENTS_HOME", str(tmp_path / "link"))
+    assert secrets.load("demo-exchange") == FAKE

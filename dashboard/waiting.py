@@ -74,6 +74,7 @@ EVENT_KINDS: Dict[str, Tuple[str, ...]] = {
     "account_other_trade_left": (),
     # journal.jsonl
     "limits_set": (), "trade_settings": (), "deployment": (), "backtest": (),
+    "test_plan_locked": (), "test_plan_answer": (), "test_plan_setting": (), "test_not_saved": (),
     "review_ready": (), "news_check": (), "news_answer": (),
     "data_source": (),   # a data source switched on or off: a setting, not a problem
 }

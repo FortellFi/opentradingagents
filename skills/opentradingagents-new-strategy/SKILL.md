@@ -282,6 +282,38 @@ def generate(candles, params, position):
   and every other strategy, so it is an error. Only `self.x = ...` in a class of your own may set an
   attribute; use `random.Random(1)` for a generator of your own.
 
+### Lock a test plan before the first backtest
+
+You can try many ideas fast, and the more you try, the more pass by luck. A plan writes down what
+will be tested before any result is seen. It is optional unless the user asked for it
+(`opentradingagents test-plan setting`). Lock one whenever you will try more than one setting, once
+`validate` is clean:
+
+```
+opentradingagents test-plan lock my-strategy --symbol BTCUSDT --why "why it should make money" \
+    --wrong-if "profit factor under 1.1" --try fast=10,12,14 --holdout 20
+opentradingagents backtest my-strategy --plan --param fast=10    # the plan's market, history, costs and exits
+opentradingagents test-plan show my-strategy                     # its plans, the last run against them, the count
+```
+
+- List with `--try` **every** value you will test. All combinations count as tries from the lock on,
+  so plan few. `--symbol` can repeat; `--symbols`, `--universe`, `--bars`, `--data`, `--venue` and the
+  cost, exit and holdout flags work as in `backtest`. The idea and **Wrong if** come from strategy.md
+  when you leave them out.
+- `backtest --plan` **refuses**, before it runs, a typed setting, a parameter or edited code that is
+  not in the plan, and names what differs. That is not an error to work around: pick a planned value,
+  or lock a new plan with `--change "what changed and why"`. A plan is never edited; both count.
+- A run without `--plan` is allowed. `test_plan.state` in its output says where it stands: `planned`,
+  `outside` (it differs, no result was seen yet) or `changed` (it differs, or its plan was locked, after a
+  result was seen). Tell the user that word with the result, and `differs`. Never call a changed run planned.
+- When the setting is `required`, only a planned run can pass. A test you add after a result needs the
+  user's yes, which they give on the strategy's page in the dashboard. Say so and wait: no command gives it.
+  You may make the setting stricter when the user asks (`test-plan setting --mode required`); making it
+  looser is their step, on the dashboard page (Your profile).
+- Do not delete a plan or a run, copy the strategy to a new name, or test in a script of your own to get a
+  cleaner count. The first three stay visible, and the user cannot see the last: tell them, and pass the real
+  number with `--trials N`.
+
 ## 5. Debug it before you report anything
 
 ```
@@ -419,7 +451,7 @@ on one market, where the version is the code plus the settings that decide what 
 dashboard counts them from the run history (`opentradingagents runs <strategy>` shows the
 count and "version N of this strategy"), and a pass that was the best of many tries is flagged
 as weaker evidence, because the more you try the more likely one clears the rules by luck
-alone. So keep every run (do not pass `--no-record` to bury a failed try), and when you report
+alone. So keep every run (`--no-record` hides nothing: the try still counts), and when you report
 a pass, say plainly which version it is and how many versions you tried to get it. A pass on
 the first try is worth more than the best of twenty; presenting the best of twenty as if it
 were the first try is the one thing this feature exists to prevent.
