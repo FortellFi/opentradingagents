@@ -188,6 +188,72 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   one is there by then, nothing is changed and the page asks you to look again. A
   position the app cannot tell from your own trade is held for your answer, and Stop all trading
   does not close it: the notice, the position, the confirm window and the stop summary say so.
+- Start from your goal. Onboarding now begins with the goal in your own words plus a kind
+  (learn, test or trade), defined once so the chat and the dashboard share it. The kind shapes
+  the rest: learn and test are not asked about a venue, risk per trade or the loss floor until
+  you decide to trade; trade asks everything. Beginners get "let your agent decide" for the
+  trader type and a one-tap "use the recommended rules" for the pass rules, both recorded as
+  real choices; the floor is still never defaulted and never set by an agent. A new
+  `opentradingagents next` command, and one derivation shared by the CLI, the Overview and the
+  Desk, says where you are on the one path (Setup, Describe, Backtest, Paper, Live), the next
+  thing to do, and whether it is yours or your agent's to do, and never goes backward. The
+  Overview gains a goal card below the limits, with the one path, the next thing to do, one
+  button only when you must act, and an account's extra steps after Live; it shows a short
+  "Live" card once something trades. The Describe step starts from the goal with two ways in,
+  each giving the exact sentence to say; the profile is grouped (Your goal, About you, Where you
+  trade, Limits and rules) instead of a numbered quiz, with each answered question on one row you
+  can open to change. An
+  optional, generic adapter hook (`BaseAdapter.journey`) lets an account show its own extra
+  steps after Live, under that account's name, read from the last cached account read and never
+  from a fresh venue call; no real venue uses it yet. The money rules are unchanged: `profile
+  --set` and `limits --set` can still only tighten, and a first floor is still set only in the
+  dashboard. The first-run screen does not come back after the upgrade for someone already set up
+  (anything deployed, or a profile from before the goal question). `next` writes no file. The
+  paper progress on the dashboard is worked out on its own thread, at most every five minutes,
+  so the live loop never waits for it.
+- Stop new trades: an account-wide switch (`stop-entries [--for 8h]`, and a calmer button beside
+  "Stop all trading" in the dashboard) that opens no new position while every open position keeps
+  its stop, target, trailing stop, time limit and exit signals. Your agent can stop new trades from
+  the CLI; only you can allow them again, with "Allow new trades" in the dashboard.
+- The approval box says "Price has not moved since the signal" instead of "+0.00% against you".
+- `live-check <strategy> [--symbol X] [--connection NAME]`: live vs backtest, report-only. For a
+  strategy and market that has traded on a connection, it replays the same backtest engine over
+  the same dates, with the same candles source, exits and venue costs, and lines the two up trade
+  by trade: did live take the trades the backtest took, at what price and with what result? It
+  matches a live trade to a backtest trade by strategy, market, side and the signal bar in the
+  signal id (the bar before the backtest trade's fill), never by nearest date, and splits the
+  trades into matched (including trades the backtest still holds, and positions still open live),
+  live only, trades live took a candle or two late, and backtest only. A backtest-only trade is a
+  miss only inside the live window and while the connection was on, with the reason the journal
+  recorded (skipped, rejected with its reasons, a failed order's message, no fill, a pause, the
+  kill switch, an expired approval) or "no record of why"; trades before the strategy went live,
+  or while it was off, are not misses. The live window starts at the earlier of the deployment's
+  start and the first live trade, and off stretches are read from both the deployment journal and
+  the trade_settings rows. For matched trades it shows the entry difference in bps (signed so
+  positive is worse for you; not judged when the replay prices are a different venue's), the
+  result in R in both and the gap, with a 95% interval of the mean gap to say what luck explains,
+  comparing in R rather than money because live sizing differs. Both sides pay the same fees: a
+  close the engine worked out itself has the entry fee (and the exit fee, when the venue gave none)
+  taken off before it is compared, a result the venue reported is used as it is, and an older close
+  that does not say which it was is marked and never settles the verdict. The `closed` journal row
+  now records this as `pnl_fees` (`all`, `exit` or `none`). It replays the locked version the live
+  row runs. It measures the entry
+  slippage against `expected_price` and reads it against the `slippage_bps` the backtest assumed,
+  with count, mean, median and range, and keeps the delay from the signal bar's close separate.
+  With fewer than ten trades it says the sample is too small and still shows the numbers, and it
+  only states a difference from the assumption when it is more than noise. When the measured
+  slippage is clearly above the assumption it shows the exact `--slippage-bps N` flag to re-run
+  the backtest at the measured rate, as a suggestion only. The live detail page shows it as a
+  "Live vs backtest" section, computed on demand when the page opens. It changes nothing: not a
+  setting, not a mode, not a cost.
+- `streak <strategy>`: report-only, how long a run of losses in a row is normal over the next 50
+  and 100 trades (plain and block resampled, the longer kept) and what the 1-in-20 run costs at
+  your risk. Without `--symbol` all the strategy's markets count together, in the order the trades
+  closed. Shows on the Ready-to-trade card, the go-live banner, and the `backtest` output.
+- `odds`: the chance to pass an account's rules (profit target, loss limits, deadline), or to be in
+  profit after N trades, beside the same number with no edge and a likely range. Report only. Also on
+  the connection card; `--strategy` works from a saved backtest without a connection. It gives no figure
+  under 20 finished trades or when they were all wins or all losses, and never says 0% or 100%.
 - Strategy code check: `validate` now reads and tries each `signal.py` for common mistakes: reaching the network, files or
   keys, a different answer for the same candles, an entry with no stop or a stop on the wrong side, a crash on flat prices.
   Code seen to reach outside is reported and not run. It catches mistakes; it is not a sandbox, so read a stranger's code.
@@ -394,6 +460,31 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   only trades closed today. Per connection it uses the worse of today's closed trades and how
   far the account has moved since 00:00 UTC (`day_equity.json`). When the account cannot be
   read, closed trades count as before. `trading` shows the number under `today`.
+- The loss floor (`limits.max_total_loss_usd`) now does what the dashboard says: once a
+  connection is down that much, your agent closes every position it opened there (never one
+  opened by hand) and places nothing new until you raise the floor or press Re-measure on the
+  connection. Before, only new entries were refused. It needs two separate account reads in a
+  row at or past the floor, at least 15 s apart, the second one uncached, with a finite
+  baseline and a finite equity above zero; an unreadable balance never closes anything. The
+  latch survives a restart (`floor_latch.json`) and no CLI command clears it. A refused close
+  is retried as any other. New: `floor_reached` / `floor_released` journal events, the notice
+  and Re-measure button on the connection (`/api/connections/rebaseline`), and
+  `floor_latched` in `trading`. While a floor is set but the account's loss cannot be measured
+  (no starting balance above zero, as for an account connected while it was empty and funded
+  later, or the balance read fails), new entries are refused with that reason
+  instead of the check being skipped. CCXT connections can now be measured at all:
+  `balance("")` raised there, so the floor was never checked. It reads only the currency
+  the baseline was measured in (`baseline_currency`, recorded at connect and at Re-measure),
+  so money moved between USDT and USDC can neither hide a loss nor invent one; a missing or
+  zero total there is unreadable, and a connection saved before this has to be re-measured
+  before it trades (its row says so and offers Re-measure). CCXT's total may leave out open positions' unrealised P&L on some
+  exchanges. An adapter's missing equity field is an error, not 0, the starting capital or
+  a narrower figure such as the wallet balance (Bullet, Pacifica, Hyperliquid, Imperial,
+  Jupiter Perps, Fortell). On a phone, a connected account's tag and
+  buttons wrap under its name instead of running off the screen.
+  **Two things to know.** A withdrawal reads as a loss, so a large enough one closes positions:
+  press Re-measure right after you move money. And CCXT connections that exist already refuse
+  new entries after this upgrade, until you press Re-measure once on each (Connections page).
 - The redesigned dashboard's Activity shows every warning the engine writes: a position kept
   open while the exchange does not list it, one booked closed after going missing, and a missed
   exit being caught up. An event the page does not know is shown with its message. A failed

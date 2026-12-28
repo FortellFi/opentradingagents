@@ -56,6 +56,7 @@ EVENT_KINDS: Dict[str, Tuple[str, ...]] = {
     "nofill": ("problem",), "missing_but_protected": ("problem",), "missing_no_close_shown": ("problem",),
     "journal_unreadable": ("problem",),
     "kill_switch": (),   # a stop only when it was switched on, see _kinds
+    "stop_entries": (),  # the same: a stop only when new trades were stopped, see _kinds
     "skipped": (), "stop_moved": (), "exit_caught_up": (), "foreign_positions": (), "approvals_cancelled": (),
     "connection_added": (), "connection_removed": (), "floor_rebaselined": (),
     # names other open changes record, listed so that merging them in any order stays quiet
@@ -225,7 +226,7 @@ def _kinds(event: str, row: Dict[str, Any]) -> Tuple[str, ...]:
     if kinds is None:   # a name this code does not know yet: treated as a problem, never silent
         return ("problem",)
     out = list(kinds)
-    if event == "kill_switch" and row.get("on"):
+    if event in ("kill_switch", "stop_entries") and row.get("on"):
         out.append("stopped")
     if event == "rejected":
         reasons = row.get("reasons")

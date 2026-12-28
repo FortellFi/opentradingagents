@@ -68,6 +68,7 @@ def test_profile_refuses_a_value_that_is_not_finite(capsys, key, v):
 @pytest.mark.parametrize("v", ["50", "1000000"])
 def test_a_first_floor_is_refused_from_the_cli_like_limits_refuses_it(capsys, strat_home, v):
     (strat_home / "config.yaml").write_text("limits:\n  max_total_loss_usd: null\n")
+    state.set_profile(goal_kind="trade")   # a trade goal, so the floor is a question that applies
     code, out = run(capsys, "profile", "--set", f"max_total_loss_usd={v}")
     code_l, out_l = run(capsys, "limits", "--set", f"max_total_loss_usd={v}")
     assert code == 2 and code_l == 2 and out["error"] == out_l["error"]
@@ -94,6 +95,7 @@ def test_the_dashboard_can_still_set_a_first_floor(api, strat_home):
 
 
 def test_a_refused_answer_is_not_marked_answered(capsys):
+    state.set_profile(goal_kind="trade")   # so both money questions apply and can read as missing
     run(capsys, "profile", "--set", "max_total_loss_usd=5000")
     run(capsys, "profile", "--set", "risk_per_trade_usd=500")
     missing = state.onboarding()["missing"]

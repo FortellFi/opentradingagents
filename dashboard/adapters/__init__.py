@@ -66,6 +66,77 @@ NATIVE_EXCHANGES = [{
 }]
 
 
+#: The states a journey step may be in, mirroring the main path's own words.
+JOURNEY_STATES = ("done", "now", "next", "blocked")
+#: Caps on what an adapter (or a catalog entry) may hand back for the optional post-Live steps
+#: and goal chips. The core draws only what the venue returns, so these keep a buggy or hostile
+#: adapter from bloating a page or smuggling a control character into it.
+_JOURNEY_MAX_STEPS = 8
+_GOALS_MAX = 6
+
+
+def _clean_str(v: Any, cap: int) -> str:
+    """A short, single-line, printable string: control characters dropped, trimmed, capped."""
+    s = "" if v is None else str(v)
+    s = "".join(ch for ch in s if ch >= " " or ch == " ")
+    return s[:cap].strip()
+
+
+def sanitize_journey(value: Any) -> Optional[List[Dict]]:
+    """Validate and cap what ``BaseAdapter.journey`` returned. Returns a clean list of steps, or
+    ``None`` when there is nothing usable -- a bad value hides the extra steps and nothing else,
+    so a broken adapter can never take the page down with it. Each kept step is
+    ``{"id","name","state","says"}`` with safe, capped strings and a known state."""
+    if not isinstance(value, list):
+        return None
+    out = []
+    for raw in value[:_JOURNEY_MAX_STEPS]:
+        if not isinstance(raw, dict):
+            continue
+        name = _clean_str(raw.get("name"), 60)
+        if not name:
+            continue
+        state_ = raw.get("state")
+        out.append({
+            "id": _clean_str(raw.get("id"), 40) or name.lower().replace(" ", "-")[:40],
+            "name": name,
+            "state": state_ if state_ in JOURNEY_STATES else "next",
+            "says": _clean_str(raw.get("says"), 160),
+        })
+    return out or None
+
+
+def sanitize_goals(value: Any) -> Optional[List[Dict]]:
+    """Validate and cap an exchange catalog entry's optional ``goals`` chips. Returns a clean
+    list of ``{"label","example","kind"}`` or ``None``. ``kind`` is kept only when it is one of
+    ``state.GOAL_KINDS``; the example text is treated as data and capped like a typed goal."""
+    if not isinstance(value, list):
+        return None
+    out = []
+    for raw in value[:_GOALS_MAX]:
+        if not isinstance(raw, dict):
+            continue
+        label = _clean_str(raw.get("label"), 48)
+        example = _clean_str(raw.get("example"), state.GOAL_MAX_LEN)
+        if not (label and example):
+            continue
+        kind = raw.get("kind")
+        out.append({"label": label, "example": example,
+                    "kind": kind if kind in state.GOAL_KINDS else None})
+    return out or None
+
+
+def catalog_goals_for_kind(kind: Any) -> Optional[List[Dict]]:
+    """The optional goal chips a native exchange's catalog entry carries, sanitised. These fill
+    the goal box with venue-specific examples when that exchange is picked or connected. No real
+    venue populates ``goals`` yet; a later change will, which is why this reads a per-entry key
+    rather than hard-coding anything."""
+    for e in NATIVE_EXCHANGES:
+        if e.get("kind") == kind:
+            return sanitize_goals(e.get("goals"))
+    return None
+
+
 class AdapterError(RuntimeError):
     pass
 
@@ -155,6 +226,9 @@ def clean_orders(entries: Any) -> Optional[List[Dict]]:
 class BaseAdapter:
     #: shown in the dashboard
     label = "adapter"
+    #: Whether the account holds several currencies, so ``balance("")`` must be told which one
+    #: the loss floor's baseline was measured in (``baseline_currency`` on the connection).
+    BALANCE_NEEDS_CURRENCY = False
     #: seconds between checks that an open position is still open (its stop or target may
     #: have fired). A venue that runs stops on its own server and counts every call against
     #: a budget can ask for less often; the user's ``execution.reconcile_seconds`` overrides.
@@ -311,6 +385,25 @@ class BaseAdapter:
                             ("another agent", "trailing stop set by ladder_trail")"""
         return None
 
+    def journey(self) -> Optional[List[Dict]]:
+        """OPTIONAL. The extra steps THIS account has after Live, when it has a journey of its
+        own beyond trading. The core knows nothing about any of it: it just draws, under this
+        venue's name and after the Live step, whatever the adapter returns. What the steps are is
+        entirely the venue's business, so OTA's own code names none of them.
+
+        Return ``None`` (the default) when there is no such journey, or a short list of steps.
+        A made-up example, an account that unlocks a reward once it reaches a target::
+
+            [{"id": "target", "name": "Reach the target", "state": "now",
+              "says": "one plain line about where this account stands"}]
+
+        ``state`` is one of ``JOURNEY_STATES`` (done, now, next, blocked). It is read in the same
+        gentle, cached account read as the balance (see ``live_accounts``), never from ``next``
+        or a page load, so it must not be expensive beyond that one call. What it returns is
+        validated and capped (``sanitize_journey``); a bad or raising adapter hides the extra
+        steps and nothing else. Do not implement it for a real venue yet -- a later change will."""
+        return None
+
     def foreign_positions(self) -> Optional[List[Dict]]:
         """Positions open on this account that this app did NOT open (another agent's, or one
         opened by hand), as [{"symbol", "side", "entry", "size_usd", ...}]. Optional: a venue
@@ -439,6 +532,15 @@ def can_move_stop(connection: Dict) -> bool:
     """Whether this connection's adapter can move a stop on the exchange (``move_stop``).
     Read from the adapter's class, so it needs no keys and makes no call to the venue."""
     return getattr(adapter_class(connection), "move_stop", None) is not BaseAdapter.move_stop
+
+
+def needs_baseline_currency(connection: Dict) -> bool:
+    """Whether this connection's loss can only be measured with a recorded baseline currency.
+    Read from the adapter's class: no keys, no call to the venue, never raises."""
+    try:
+        return bool(getattr(adapter_class(connection), "BALANCE_NEEDS_CURRENCY", False))
+    except Exception:  # noqa: BLE001 - a connection whose adapter cannot be found: not this
+        return False
 
 
 def adapter_class(connection: Dict) -> type:

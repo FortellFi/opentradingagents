@@ -14,7 +14,7 @@ import {L} from "./library.js";
 import {connect, loadState} from "./live.js";
 import {motionPing} from "./motion.js";
 import {P} from "./profile.js";
-import {S, active, ago, byId, fmtClock, fmtDT, fmtDay, fmtP, fmtUsd, fmtUsdS, human, idOf, itip, now, p2, paint, render, sideHTML} from "./state.js";
+import {MON, S, active, ago, byId, fmtClock, fmtDT, fmtDay, fmtP, fmtUsd, fmtUsdS, human, idOf, itip, now, p2, paint, render, sideHTML} from "./state.js";
 
 /* ── trading ────────────────────────────── */
 export const T = {
@@ -22,6 +22,7 @@ export const T = {
   form: {kind: "ccxt", name: "", nameAuto: true, exchange: "", q: "", testnet: true, leverage: "1", margin_mode: "isolated", adapter: "", dex: "", api_key: "", secret: "", password: "", wallet_address: "", private_key: "", floor: "", confirm: false, adv: false},
   formBusy: false, formMsg: null, installReq: false, installErr: "",
   connBusy: {}, connMsg: {}, setBusy: null, setErr: {}, apprBusy: {}, decided: new Set(), killBusy: false,
+  seBusy: false, seDur: 0,   // "stop new trades": in flight, and the chosen duration in the dialog (0 = indefinite)
   stop: null,   // the in-flight (or just-finished) Stop-all / Resume operation; see setKill and stopBannerHTML
   dialog: null, notices: [], nid: 0, sub: "overview", formOpen: null, actFilter: "all", actShow: 50,
   setup: null,   // the "Finish setup" overlay for one connection; see openSetup
@@ -31,6 +32,7 @@ export const trading = () => (S.data && S.data.trading) || {};
 export const conns = () => trading().connections || [];
 export const connBy = n => conns().find(c => c.name === n);
 export const positions = () => trading().positions || [];
+export const stopEntries = () => trading().stop_entries || {on: false, until: null};
 export const effectiveBets = () => trading().effective_bets || null;
 export const tsMs = v => isNum(v) ? (v < 1e12 ? v * 1000 : v) : NaN;
 export const posKey = p => `${p.connection}|${p.strategy}|${p.symbol}`;
@@ -83,6 +85,7 @@ export function pendingApprovals(){
 export function driftHTML(q){
   // How far price has moved since the signal, so you can see what you are approving against.
   if (!q || !isNum(q.drift_pct)) return "";
+  if (Math.abs(q.drift_pct) < 0.005) return `<div class="why">Price has not moved since the signal.</div>`;   // never "+0.00% against you"
   const up = !!q.favourable, sign = q.drift_pct >= 0 ? "+" : "";
   const ofStop = isNum(q.drift_frac_of_stop) ? ` · ${Math.round(q.drift_frac_of_stop * 100)}% of the stop distance` : "";
   const note = up ? "Re-sized at the price now."
@@ -117,6 +120,9 @@ export function approvalHTML(a){
   const qty = q ? q.qty : o.qty, risk = q && isNum(q.risk_usd) ? q.risk_usd : o.risk_usd;
   const stop = isNum(o.stop) ? o.stop : sg.stop, target = isNum(o.target) ? o.target : sg.target;
   const num = (k, v) => `<span>${k} <b>${v}</b></span>`;
+  // While new trades are stopped, the request stays visible but cannot be approved (approving opens a
+  // new position); it still expires on its own. Skip stays available.
+  const held = stopEntries().on;
   return `<div class="appr" data-m-tone="amber" role="group" aria-label="Order waiting for your approval">
     <div class="q">Approve this order? ${netTag(c)} <span>${esc(c ? exName(c) : a.connection || "")}${c ? ` · ${esc(c.name)}` : ""}</span>${isLive(c) ? ` <span class="down">Real money</span>` : ""}</div>
     <div class="what"><span class="${side === "short" ? "down" : "up"}">${side === "short" ? "SHORT" : "LONG"}</span> ${esc(sg.symbol || o.symbol || "")} <span class="mut">${esc(sg.strategy || "")}${sg.timeframe ? " · " + esc(sg.timeframe) : ""}</span></div>
@@ -124,18 +130,22 @@ export function approvalHTML(a){
       isNum(risk) ? `<span title="What this trade loses if the stop is hit, at the price now.">At risk <b>${fmtUsd(risk)}</b></span>` : ""}${isNum(o.leverage) ? num("Leverage", `${o.leverage}× ${esc(o.margin_mode || "")}`) : ""}</div>
     ${driftHTML(q)}
     ${q && q.invalid ? `<div class="why down">This can no longer be placed: ${esc(q.invalid)}</div>` : ""}
+    ${held ? `<div class="why">New trades are stopped, so this cannot be approved. Allow new trades first.</div>` : ""}
     ${liqApprovalHTML((q && q.liquidation) || o.liquidation)}
     ${sg.reason ? `<div class="why">Why: ${esc(sg.reason)}</div>` : ""}
     <div class="do"><span class="left" data-exp="${tsMs(a.expires_at) || ""}"></span>
-      <button class="btn primary" data-tr="approve" data-k="${esc(a.id)}" ${busy ? "disabled" : ""}>${busy ? "Sending…" : "Approve order"}</button>
+      <button class="btn primary" data-tr="approve" data-k="${esc(a.id)}" ${busy || held ? "disabled" : ""}${held ? ' title="New trades are stopped. Allow new trades first."' : ""}>${busy ? "Sending…" : "Approve order"}</button>
       <button class="btn" data-tr="skip" data-k="${esc(a.id)}" ${busy ? "disabled" : ""} title="Do not place this order. The strategy keeps running.">Skip</button></div>
   </div>`;
 }
 export function paintBar(){
   if (!S.data) return;
-  const tr = trading(), kill = !!tr.kill_switch;
+  const tr = trading(), kill = !!tr.kill_switch, se = stopEntries();
   if (!T.ex && (T.formOpen || conns().some(c => c.kind !== "local"))) loadExchanges();   // for the exchanges' display names
-  setHTML($("#bar"), stopBannerHTML() + pendingApprovals().map(approvalHTML).join(""));
+  // The calm amber strip for "new trades are stopped" shows on the Desk and Positions pages only (it
+  // is not an emergency, so it is not forced onto every page the way the red kill banner is).
+  const onDeskOrPos = S.view === "desk" || S.view === "overview" || S.view === "positions";
+  setHTML($("#bar"), stopBannerHTML() + (se.on && onDeskOrPos ? stopEntriesStripHTML() : "") + pendingApprovals().map(approvalHTML).join(""));
   // passing notices are toasts at the bottom right; the kill banner and approvals stay on top,
   // because they ask for something and must not slide away
   const tz = $("#toasts");
@@ -143,12 +153,28 @@ export function paintBar(){
       <div class="tmsg">${n.text}</div>
       <button class="tx" data-tr="notice-x" data-k="${n.id}" aria-label="Dismiss"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>`).join(""));
   const opBusy = !!(T.stop && (T.stop.phase === "working" || T.stop.phase === "checking"));
-  const killBtn = conns().length && !kill && !opBusy ? `<button class="topstop" data-tr="kill" aria-label="Stop all trading" title="Emergency stop: closes the positions Open Trading Agents opened and stops placing orders."><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1.5"/></svg><span class="topstop-lab">Stop all trading</span></button>` : "";
-  setHTML($("#topkill"), killBtn);
-  // the first-run overlay can cover the top bar, so mirror the same stop button into the overlay: the
-  // one control that stops trading is always reachable, even mid-onboarding with a position open.
+  const killBtn = conns().length && !kill && !opBusy ? `<button class="topstop" data-tr="kill" aria-label="Stop all trading" title="Closes every position now.&#10;Stops all trading."><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1.5"/></svg><span class="topstop-lab">Stop all trading</span></button>` : "";
+  // the calmer, secondary control sits to the LEFT of the red one and can never be mistaken for it:
+  // amber, a pause glyph, and a hover that says what it keeps. When new trades ARE stopped it turns
+  // into a FILLED amber "New trades stopped" button, in the same spot on every page, that opens the
+  // Allow dialog (so the state is always visible and always reversible, not just on the Desk).
+  const pauseGlyph = `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="6" width="3.2" height="12" rx="1"/><rect x="13.8" y="6" width="3.2" height="12" rx="1"/></svg>`;
+  const stopBtn = !conns().length || kill ? ""
+    : se.on ? `<button class="topstop seon" data-tr="allow-entries" aria-label="New trades stopped" title="New trades are stopped.&#10;Tap to allow new trades.">${pauseGlyph}<span class="topstop-lab">New trades stopped</span></button>`
+    : `<button class="topstop secondary" data-tr="stopentries" aria-label="Stop new trades" title="Keeps your open positions.&#10;Opens nothing new.">${pauseGlyph}<span class="topstop-lab">Stop new trades</span></button>`;
+  setHTML($("#topkill"), stopBtn + killBtn);
+  // the first-run overlay can cover the top bar, so mirror the same stop buttons into the overlay: the
+  // controls that stop trading are always reachable, even mid-onboarding with a position open.
   const frk = $("#frKill");
-  if (frk) setHTML(frk, killBtn);
+  if (frk) setHTML(frk, stopBtn + killBtn);
+  // the phone More menu mirrors the top-bar control: "New trades stopped" (opens the Allow dialog)
+  // when on, "Stop new trades" when off, so the phone never offers to stop what is already stopped.
+  const sheet = $("#moreSheet"), moreSe = sheet && sheet.querySelector(".more-stopentries");
+  if (moreSe){
+    moreSe.dataset.tr = se.on ? "allow-entries" : "stopentries";
+    moreSe.lastChild.nodeValue = se.on ? "New trades stopped" : "Stop new trades";
+    moreSe.classList.toggle("on", se.on);
+  }
   const np = positions().length, nt = $("#n-trading");   // Trading has no rail seat at the moment
   if (nt) nt.textContent = np ? np : "";
   // n-connections and the other nav badges are owned by paintNav (sidebar), not set here
@@ -306,6 +332,55 @@ export function confirmKill(){
     onOk: () => setKill(true)});
 }
 
+/* Stop new trades: open nothing new, keep every open position running. A calmer sibling of the kill
+   switch, so its copy never talks about closing anything. */
+// The end time on screen is the viewer's own local time, with the day named when it is not today
+// ("Ends tomorrow 05:34"); the CLI and journal keep UTC with its date.
+function seEndsText(until){
+  if (!until) return "";
+  const ms = tsMs(until), d = new Date(ms);
+  const day = new Date(d); day.setHours(0, 0, 0, 0);
+  const today = new Date(now()); today.setHours(0, 0, 0, 0);
+  const diff = Math.round((day - today) / 86400000);
+  const clk = fmtClock(ms);
+  if (diff === 0) return ` Ends ${clk}.`;
+  if (diff === 1) return ` Ends tomorrow ${clk}.`;
+  return ` Ends ${MON[d.getMonth()]} ${d.getDate()} ${clk}.`;
+}
+export function stopEntriesStripHTML(){
+  const n = positions().length, se = stopEntries();
+  const running = n ? `${n} position${n === 1 ? " keeps" : "s keep"} running` : "No open positions";
+  return `<div class="banner hold" role="status"><div class="grow"><b>New trades are stopped.</b> ${running}.${seEndsText(se.until)}</div>
+    <button class="btn" data-tr="allow-entries" ${T.seBusy ? "disabled" : ""}>${T.seBusy ? "Allowing…" : "Allow new trades"}</button></div>`;
+}
+export function confirmStopEntries(){
+  const n = positions().length;
+  T.seDur = 0;   // "until I switch it back on" is the default
+  const keep = n === 1 ? `<b>1 open position</b> keeps its stop, target and exits`
+    : n ? `<b>${n} open positions</b> keep their stops, targets and exits`
+    : `no positions are open to keep running`;
+  const opt = (v, l, on) => `<label class="seopt"><input type="radio" name="sedur" data-sedur value="${v}"${on ? " checked" : ""}><span>${l}</span></label>`;
+  askConfirm({title: "Stop new trades?", ok: "Stop new trades",
+    body: `<p>Open Trading Agents opens no new positions. Everything already open keeps running: ${keep}.</p>
+      <div class="seopts" role="radiogroup" aria-label="How long">${opt(0, "Until I switch it back on", true)}${opt(3600, "For 1 hour")}${opt(28800, "For 8 hours")}${opt(86400, "For 24 hours")}</div>`,
+    onOk: () => setStopEntries(true, T.seDur || null)});
+}
+export function confirmAllowEntries(){
+  askConfirm({title: "Allow new trades?", ok: "Allow new trades",
+    body: `<p>Strategies set to Ask me or Auto can open new positions again. Your open positions are not affected.</p>`,
+    onOk: () => setStopEntries(false, null)});
+}
+export async function setStopEntries(on, forSecs){
+  T.seBusy = true; paintBar();
+  try {
+    const j = await post("/api/stop-entries", {on, for: forSecs || null});
+    if (S.data && S.data.trading) S.data.trading.stop_entries = {on: j.stop_entries != null ? !!j.stop_entries : on, until: j.until || null};
+    if (on && j.kept) notice(`Already stopped${j.until ? ", ending " + (seEndsText(j.until).replace(/^ Ends/, "").replace(/\.$/, "")).trim() : ""}; the later end is kept. Use Allow new trades to allow them now.`);
+    else notice(on ? "New trades are stopped. Your open positions keep running." : "New trades can open again.");
+  } catch (e){ notice(`<b>${on ? "Could not stop new trades." : "Could not allow new trades."}</b> ${esc(e.message)}`, "bad"); }
+  T.seBusy = false; await loadState(); paint();
+}
+
 export function askStopWatching(strategy, symbol){
   // a real position keeps running after the card goes: the strategy can no longer decide to
   // exit it, so only the stop it placed at the exchange is left looking after it
@@ -374,6 +449,8 @@ export function journalHTML(e, timeOnly){
     case "failed": t = e.held ? `<span class="down">Not closed</span>: ${side}${sym}${on} is held for your answer, Stop all trading skips it` : `<span class="down">${e.action === "close" ? "Close failed" : "Order failed"}</span> for ${side}${sym}${on}${isNum(e.attempt) ? ` · try ${e.attempt}, trying again` : ""}`; break;
     case "close_failed": t = `<span class="down">Could not close</span> ${side}${sym}${on}: it is still open`; break;
     case "exit_caught_up": t = `Missed exit caught up: closing ${side}${sym}${on}`; break;
+    case "floor_reached": t = `<span class="down">Loss floor reached</span>${on}: closing what your agent opened, nothing new until you act`; break;
+    case "floor_released": t = `Loss floor cleared${on}: trading may resume`; break;
     case "missing_but_protected": t = `<span class="down">Not shown, but its stop is live</span>: ${side}${sym}${on}; kept open`; break;
     case "closed_after_missing": t = `<span class="down">Closed after missing</span>: ${side}${sym}${on} was not shown for a while; leftover orders cancelled`; break;
     case "open_unknown": t = `<span class="down">Fill unknown</span> for ${side}${sym}${on}: tracked as open, not sent again`; break;
@@ -385,6 +462,7 @@ export function journalHTML(e, timeOnly){
     case "nofill": t = `No fill for ${side}${sym}${on}${isNum(e.attempt) && isNum(e.of) ? ` · try ${e.attempt} of ${e.of}` : ""}`; break;
     case "approval_requested": t = `Asked for your approval: ${side}${sym}${on}`; break;
     case "kill_switch": t = e.on === false ? "Kill switch turned off. Trading resumed." : "Kill switch turned on. All trading stopped."; break;
+    case "stop_entries": t = e.on === false ? "New trades allowed again" : `New trades stopped${e.until ? ` until ${fmtClock(tsMs(e.until))}` : ""}. Open positions keep running`; break;
     case "foreign_positions": t = `<span class="down">Positions opened elsewhere</span> on ${esc(e.connection || "")}: ${(Array.isArray(e.positions) ? e.positions : []).map(f => `${esc(f.symbol || "")} ${esc(f.side || "")}`).join(", ")}`; break;
     case "switched_off": t = `<span class="down">Switched off by your rule</span>: ${esc(e.strategy || "")} on ${sym}${on}`; break;
     case "switch_off_rule": t = `Switch-off rule ${e.cleared ? "cleared" : "set"} for ${esc(e.strategy || "")} on ${sym}${on}`; break;
@@ -525,6 +603,30 @@ export function floorOddsHTML(name){
   const cls = pct >= 50 ? "down" : pct >= 20 ? "warn" : "";
   return `<span class="jar floorodds ${cls}" data-tip="${esc(tip)}">Floor in ${r.n_trades}: ~${pct}%</span>`;
 }
+/* One connection's chances, computed in the same background thread (dashboard/odds.py). */
+export const rulesOdds = name => ((trading().floor_odds || {}).odds || {})[name] || null;
+/* The chance to pass the account's rules, or to be in profit, beside the same number with no edge.
+   Muted on purpose: it is a report, and it never calls one size the best. */
+export function rulesOddsHTML(name){
+  const r = rulesOdds(name);
+  if (!r) return "";
+  if (!r.ok) return `<span class="jar floorodds" data-tip="${esc(r.says)}">Chances: ${esc(r.short)}</span>`;
+  const q = r.question, c = r.rules, p = x => { const n = Math.round(x * 100); return n < 1 ? "under 1%" : n > 99 ? "over 99%" : `${n}%`; },
+    a = x => /^\d/.test(p(x)) ? "~" + p(x) : p(x), now = r.rows[0], y = now.yours;
+  const ends = q !== "pass" ? "" : [["loss limit", y.total_loss], ["daily loss", c.daily_loss ? y.daily_loss : null],
+    ["deadline", isNum(c.days) ? y.deadline : null], ["undecided", isNum(c.days) ? null : y.undecided]]
+    .filter(x => isNum(x[1])).map(x => `${x[0]} ${p(x[1])}`).join(" · ");
+  const tip = [
+    `Likely range: ${p(r.range.low)} to ${p(r.range.high)}${r.could_be_luck ? ", could be luck" : ""}`,
+    q === "pass" ? `Goal: +${fmtUsd(c.target)} before -${fmtUsd(c.max_loss)}, ${r.days_ahead} days` : null,
+    q === "pass" ? `Else: ${ends}` : null,
+    q === "profit" && isNum(y.touch_loss) ? `Touches -${fmtUsd(c.max_loss)}: ${p(y.touch_loss)}` : null,
+    ...r.rows.map((x, i) => `${fmtUsd(x.risk_per_trade_usd)} a trade${i ? "" : " (now)"}: ${p(x.yours[q])}, no edge ${p(x.no_edge[q])}`),
+    `From: ${r.trades_used} ${r.source} trades${isNum(r.trades_per_day) ? `, ${r.trades_per_day} a day` : ""}${r.source === "backtest" ? ", which flatter" : ""}`,
+  ].filter(Boolean).join("\n");
+  const label = q === "pass" ? "Pass" : `Profit in ${r.trades_ahead}`;
+  return `<span class="jar floorodds" data-tip="${esc(tip)}">${label}: ${a(y[q])}, no edge ${a(now.no_edge[q])}</span>`;
+}
 /* Plain words lead and the jargon follows quietly, so each block asks one thing and says
    what it costs. Leverage, margin and the label have safe defaults and live behind "more". */
 /* What key a venue needs, whether it can withdraw, and where to make it. One source for the connect
@@ -580,7 +682,7 @@ export function formHTML(){
     (v && v.kind === "fortell" ? "" : row("ff-sec", "secret", "Secret", "password", "new-password")),
     say(`Stored in ${esc(tr.keys_stored_in || "a private store")} on this computer. Your agent never sees them.`));
 
-  const floor = q("Stop everything after losing", "Once this account is down by that much, every position closes and nothing new is placed until you change it.",
+  const floor = q("Stop everything after losing", "Once this account is down by that much, your agent closes every position it opened here and places nothing new until you change it.",
     `<div class="money"><span class="cur">$</span><input id="ff-floor" data-ff="floor" type="number" min="1" step="1" placeholder="50"></div>`,
     f.floor ? "" : say("The one limit nobody should leave empty.", true));
 
@@ -629,6 +731,7 @@ const say_err = t => `<p class="cxsay warn">The install did not finish: ${esc(t)
 export const journal = () => (trading().journal || []).slice().sort((x, y) => (tsMs(y.at) || 0) - (tsMs(x.at) || 0));   // newest first, whatever order it arrives in
 export const TSUBS = [["overview", "Overview"], ["activity", "Activity"], ["limits", "Limits"]];
 export const JCAT = {opened: "trades", closed: "trades", approval_requested: "trades", rejected: "problems", failed: "problems", close_failed: "problems", open_unprotected: "problems", skipped: "problems", nofill: "problems", exit_caught_up: "trades",
+  floor_reached: "problems", floor_released: "settings",
   missing_but_protected: "problems", closed_after_missing: "problems", liquidation_before_stop: "problems",
   open_unknown: "problems", open_confirmed: "trades", open_not_filled: "trades",
   trade_settings: "settings", kill_switch: "settings", switched_off: "settings", switch_off_rule: "settings", connection_added: "settings", connection_removed: "settings",
@@ -743,7 +846,7 @@ export const tradesHere = name => active().some(a => (a.trade || {}).connection 
    is why the live read below is preferred and this is shown labelled "estimate". */
 export function estimateValue(c, tr){
   const base = Number(c.baseline_equity);
-  if (!isNum(base)) return null;
+  if (!isNum(base) || base <= 0) return null;   // connected while empty: not a start to count from
   const booked = (tr.journal || []).filter(e => e.event === "closed" && e.connection === c.name && isNum(e.pnl))
     .reduce((s, e) => s + e.pnl, 0);
   const open = (tr.positions || []).filter(p => p.connection === c.name)
@@ -758,7 +861,7 @@ export function accountStanding(c, tr){
   const la = (tr.live_accounts || {})[c.name] || null;
   const floor = (tr.limits || {}).max_total_loss_usd;
   const base = Number(c.baseline_equity);
-  const stopAt = isNum(base) && isNum(floor) ? base - floor : null;   // value at which trading stops
+  const stopAt = isNum(base) && base > 0 && isNum(floor) ? base - floor : null;   // value at which trading stops
   const venueRoom = la && isNum(la.loss_room) ? la.loss_room : null;
   if (la && isNum(la.balance)){
     return {live: true, value: la.balance, asOf: la.as_of, error: null, venueRoom,
@@ -772,11 +875,15 @@ export function accountStanding(c, tr){
    room, and either an "as of" time (live) or a plain "estimate" note when the venue was not
    read. Venue-agnostic: a venue with no loss room simply omits that part. */
 export function standingLineHTML(c, tr){
-  const st = accountStanding(c, tr);
-  if (!isNum(st.value) && !isNum(st.venueRoom)) return "";
+  const st = accountStanding(c, tr), stop = floorStopped(c, tr);
+  // stopped by the floor: no amount is left to lose here, so the lead says it stopped, never a room
+  const stopLead = stop === "floor" ? `<b class="stand-lead down">Stopped at its loss floor</b>`
+    : stop === "unmeasured" ? `<b class="stand-lead down">Stopped: loss not measured</b>` : "";
+  if (!isNum(st.value) && !isNum(st.venueRoom))
+    return stopLead ? `<small class="mut stand">${stopLead}</small>` : "";
   // the standing leads in bold with the one number that matters -- how much this account can still lose
   // before it stops -- then the value it is read from and the venue's own loss room.
-  const lead = isNum(st.roomToFloor) ? `<b class="stand-lead">${fmtUsd(st.roomToFloor)} left before this account stops</b>` : "";
+  const lead = stopLead || (isNum(st.roomToFloor) ? `<b class="stand-lead">${fmtUsd(st.roomToFloor)} left before this account stops</b>` : "");
   const parts = [];
   if (isNum(st.value)) parts.push(`${st.live ? "Value" : "Value (estimate)"} ${fmtUsd(st.value)}`);
   if (isNum(st.venueRoom)) parts.push(`venue loss room ${fmtUsd(st.venueRoom)}`);
@@ -813,10 +920,10 @@ export function connRowHTML(c, tr){
   const acctKvs = kv("Mode", esc(mode))
     + (isNum(lev) && lev > 1 ? kv("Leverage", `${lev}×`) : "")
     + kv("Size", isNum(size) && size > 0 ? esc(fmtUsd(size)) : "not recorded");
-  const acts = `<span class="acts"><button class="dbtn" data-tr="conn-setup" data-name="${esc(c.name)}">${tradesHere(c.name) ? "Review limits" : "Finish setup"}</button><button class="dbtn" data-tr="conn-test" data-name="${esc(c.name)}" ${busy ? "disabled" : ""}>${busy === "test" ? "Testing…" : "Test"}</button><button class="dbtn danger" data-tr="conn-remove" data-name="${esc(c.name)}" ${busy ? "disabled" : ""}>${busy === "remove" ? "Removing…" : "Remove"}</button></span>`;
+  const acts = `<span class="acts">${floorBtnHTML(c, busy, tr)}<button class="dbtn" data-tr="conn-setup" data-name="${esc(c.name)}">${tradesHere(c.name) ? "Review limits" : "Finish setup"}</button><button class="dbtn" data-tr="conn-test" data-name="${esc(c.name)}" ${busy ? "disabled" : ""}>${busy === "test" ? "Testing…" : "Test"}</button><button class="dbtn danger" data-tr="conn-remove" data-name="${esc(c.name)}" ${busy ? "disabled" : ""}>${busy === "remove" ? "Removing…" : "Remove"}</button></span>`;
   // the live standing line (real balance + the venue's own loss room, "as of") from PR #79
   return `<div class="brow child acct">
-    <span class="nm"><b>${esc(c.name)}</b>${id}${standingLineHTML(c, tr)}${floorOddsHTML(c.name)}${checkHTML((tr.checks || {})[c.name])}</span>
+    <span class="nm"><b>${esc(c.name)}</b>${id}${standingLineHTML(c, tr)}<span class="oddsrow">${floorOddsHTML(c.name)}${rulesOddsHTML(c.name)}</span>${checkHTML((tr.checks || {})[c.name])}</span>
 
     ${isEval ? EVAL_TAG : isLive(c) ? `<span class="dtag bad" title="Orders on this connection use your actual funds.">LIVE · real money</span>`
       : `<span class="dtag good" title="Practice money.">Paper</span>`}
@@ -826,7 +933,27 @@ export function connRowHTML(c, tr){
       </div>
       ${acts}
     </div>
+    ${floorNoteHTML(c, tr)}
     ${m ? `<span class="msg ${m.ok ? "up" : "down"}" role="status">${esc(m.text)}</span>` : ""}</div>`;
+}
+/* The loss floor was reached on this connection: your agent closed what it opened there and
+   places nothing new until you raise the floor (Review limits) or re-measure the account. */
+export function floorOf(c, tr){ return ((tr || trading() || {}).floor_latched || {})[c.name] || null; }
+/* Whether your agent places nothing new on this connection because of the floor: "floor" when it
+   was reached, "unmeasured" when its loss cannot be measured until you re-measure it, else "". */
+export function floorStopped(c, tr){
+  if (floorOf(c, tr)) return "floor";
+  return c.remeasure && isNum(((tr || trading() || {}).limits || {}).max_total_loss_usd) ? "unmeasured" : "";
+}
+export function floorNoteHTML(c, tr){
+  const f = floorOf(c, tr);
+  if (!f && floorStopped(c, tr) === "unmeasured")
+    return `<span class="msg down floornote" role="status">Your agent cannot measure this account's loss against your floor, so it places nothing new here. Re-measure the account to count the floor from its value now.</span>`;
+  if (!f) return "";
+  return `<span class="msg down floornote" role="status">Loss floor reached${isNum(f.loss) ? `: down ${fmtUsd(f.loss)}` : ""}${isNum(f.floor) ? ` of your ${fmtUsd(f.floor)} floor` : ""}. Your agent closed what it opened here and places nothing new until you raise the floor or re-measure the account.</span>`;
+}
+export function floorBtnHTML(c, busy, tr){
+  return floorOf(c, tr) || c.remeasure ? `<button class="dbtn" data-tr="conn-rebaseline" data-name="${esc(c.name)}" ${busy ? "disabled" : ""}>${busy === "rebaseline" ? "Measuring…" : "Re-measure"}</button>` : "";
 }
 /* Whether this app's positions on a connection were checked at the venue, said plainly: when
    it was last read, or that it could not be and why, or that the dashboard has not run. Under
@@ -1374,7 +1501,7 @@ export function setupMode(mode){
   askConfirm({title: "Place orders automatically?", ok: "Turn on Auto", danger: st !== "practice",
     body: `<p>Orders will be placed on ${where} without asking, every time ${esc(strategy)} signals on ${esc(symbol)}.</p>
       ${stakeLine}
-      ${isNum(L.max_total_loss_usd) ? `<p>It still stops at your limits: everything closes once this account is down ${fmtUsd(L.max_total_loss_usd)}.</p>` : ""}
+      ${isNum(L.max_total_loss_usd) ? `<p>It still stops at your limits: your agent closes what it opened here once this account is down ${fmtUsd(L.max_total_loss_usd)}.</p>` : ""}
       <p>You can switch back to Ask me or Off at any time, or press Stop all trading.</p>`,
     onOk: () => applySetupMode(strategy, symbol, name, "auto")});
 }
@@ -1521,6 +1648,15 @@ document.addEventListener("click", e => {
   if (a === "approve" || a === "skip") return void decide(t.dataset.k, a === "approve");
   if (a === "kill") return confirmKill();
   if (a === "resume") return void setKill(false);
+  if (a === "stopentries"){
+    // reachable from the top bar and, on a phone, from the More menu: close the sheet either way
+    document.body.classList.remove("more-open"); const sh = $("#moreSheet"); if (sh) sh.hidden = true;
+    return confirmStopEntries();
+  }
+  if (a === "allow-entries"){
+    document.body.classList.remove("more-open"); const sh = $("#moreSheet"); if (sh) sh.hidden = true;
+    return confirmAllowEntries();
+  }
   if (a === "stop-x"){ T.stop = null; paintBar(); return; }
   if (a === "notice-x") return dismissNotice(Number(t.dataset.k));
   if (a === "mode"){ const it = byId(t.dataset.k); if (it) chooseTrade(it.id, (it.trade || {}).connection || null, t.dataset.v); return; }
@@ -1536,6 +1672,12 @@ document.addEventListener("click", e => {
     const sw = document.querySelector(`#tr-conn .pswitch[data-row="${CSS.escape(r)}"]`); if (sw) sw.focus(); return; }   // the re-render must not lose the keyboard's place
   if (a === "pause-save") return void savePauseRow(t.dataset.row);
   if (a === "conn-test") return void connAction(t.dataset.name, "test");
+  if (a === "conn-rebaseline"){
+    const name = t.dataset.name;
+    return askConfirm({title: `Re-measure ${name}?`, ok: "Re-measure and resume", danger: true,
+      body: `<p>Your loss floor is then counted from this account's value right now, and your agent may trade on <b>${esc(name)}</b> again. Do this after a deposit or withdrawal, or when you have decided to carry on after reaching the floor.</p>`,
+      onOk: () => connAction(name, "rebaseline")});
+  }
   if (a === "conn-remove"){
     const c = connBy(t.dataset.name), name = t.dataset.name;
     return askConfirm({title: `Remove ${name}?`, ok: "Remove connection", danger: true,
@@ -1590,6 +1732,7 @@ document.addEventListener("input", e => {
   if (k === "q" || k === "leverage") paint();
 });
 document.addEventListener("change", e => {
+  if (e.target.dataset && e.target.dataset.sedur !== undefined){ T.seDur = Number(e.target.value) || 0; return; }
   const id = e.target.dataset && e.target.dataset.trset; if (!id) return;
   const it = byId(id), mode = ((it && it.trade) || {}).mode || "off";
   chooseTrade(id, e.target.value || null, mode);
@@ -1638,6 +1781,7 @@ export function onTrade(ev){
   else if (ev.event === "failed") notice(`<b>Order failed</b> for ${side}${sym}. ${why}`, "bad");
   else if (ev.event === "open_unprotected") notice(`<b>${side}${sym} is open without a stop.</b> ${esc(ev.message || why)}`, "bad");
   else if (ev.event === "close_failed") notice(`<b>Could not close ${side}${sym}.</b> ${esc(ev.message || why)}`, "bad");
+  else if (ev.event === "floor_reached") notice(`<b>Loss floor reached.</b> ${esc(ev.message || "")}`, "bad");
   else if (ev.event === "missing_but_protected") notice(`<b>Not shown, but its stop is live.</b> ${esc(ev.message || "")}`, "bad");
   else if (ev.event === "closed_after_missing") notice(`<b>Closed after missing.</b> ${esc(ev.message || "")}`, "bad");
   else if (ev.event === "liquidation_before_stop") notice(`<b>Liquidation before the stop</b> for ${side}${sym}. ${esc(ev.message || "")}`, "bad");

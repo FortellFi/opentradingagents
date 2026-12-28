@@ -32,6 +32,7 @@ Symbols: ``BTCUSDT`` and ``BTCUSDC`` mean Pacifica's ``BTC``; names are case sen
 Signing is ed25519, which the standard library lacks, so the same ``cryptography`` install the
 Phoenix adapter and CCXT use (into a private folder, on first use) is reused here.
 """
+import math
 import time
 import urllib.error
 import urllib.parse
@@ -236,7 +237,12 @@ class Adapter(BaseAdapter):
                            "only trading funds in this account"}
 
     def balance(self, symbol: str) -> float:
-        return self._num(self._account(), "account_equity", "balance") or 0.0
+        """The account's equity. Raises when the reply has none: never the plain balance (it
+        leaves out open P&L) and never 0."""
+        v = self._num(self._account(), "account_equity")
+        if v is None or not math.isfinite(v):
+            raise AdapterError("the account reply has no readable account_equity, so the balance is unknown")
+        return v
 
     def free_margin(self, symbol: str) -> float:
         return max(self._num(self._account(), "available_to_spend") or 0.0, 0.0)
