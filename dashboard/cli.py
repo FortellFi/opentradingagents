@@ -12,7 +12,7 @@ from . import (__version__, accounts, alerts, backtest, case_against, codecheck,
                fewtrades, fingerprint, floor_odds, inputs as inputs_mod, kept, leadtime, lessons, library, liquidation,
                live_accounts, live_check, losing_streak, markets, nearby, newsgate, odds, paper, pauses, pooled,
                random_entry, review, risk, share, sources, spec, state,
-               switchoff, testplan, trader, universes, variants, versions)
+               switchoff, testplan, trader, universes, variants, versions, whatif)
 from .providers import sec_edgar, treasury
 
 
@@ -1764,6 +1764,18 @@ def _emit_review(report, text: bool) -> None:
         _print(report)
 
 
+def cmd_what_if(args) -> None:
+    cfg = state.load_config()
+    if getattr(args, "refresh", False):
+        # fill the on-disk outcome cache now, politely, one market at a time. Never from the
+        # trading loop; this is the user asking on the command line.
+        whatif.refresh(cfg=cfg)
+    report = whatif.build(strategy=args.strategy, symbol=args.symbol, connection=args.connection,
+                          since=args.since, rule=args.rule, extra_slots=args.extra_slots, cfg=cfg,
+                          account=_account_arg(args.account))
+    _print(report)
+
+
 def cmd_review(args) -> None:
     cfg = state.load_config()
     current = cfg.get("review") or {}
@@ -2258,6 +2270,19 @@ def build_parser() -> argparse.ArgumentParser:
                     help="a short label for --add/--edit, e.g. commodities, 4h crypto, costs")
     sp.add_argument("--strategy", metavar="NAME",
                     help="attach the numbers from this strategy's latest recorded run")
+
+    sp = add("what-if", cmd_what_if, "how the signals you did NOT trade would have ended, and which rule stopped each")
+    sp.add_argument("--strategy", help="only this strategy")
+    sp.add_argument("--symbol", help="only this market")
+    sp.add_argument("--connection", help="only signals meant for this connection")
+    sp.add_argument("--account", help="only this account: current, all, a key (a2) or a label")
+    sp.add_argument("--since", help="look back from this date, YYYY-MM-DD (UTC)")
+    sp.add_argument("--rule", help="only signals this rule stopped, e.g. max_open_positions")
+    sp.add_argument("--extra-slots", dest="extra_slots", type=int, default=0,
+                    help="show the replay for the max open positions limit plus this many (1-3); "
+                         "0 shows 1, 2 and 3")
+    sp.add_argument("--refresh", action="store_true",
+                    help="fill the price cache now (one market at a time) before reporting")
 
     sp = add("dashboard", cmd_dashboard, "open the live dashboard (active strategies, signals, history)")
     sp.add_argument("--port", type=int, default=8765)

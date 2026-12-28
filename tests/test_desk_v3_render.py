@@ -168,6 +168,14 @@ try {
 // item 1: the Positions page (#v-positions) holds four tabs over the data we already have (positions
 // state + the journal): Open positions, Open orders, Past positions and Order history. Render each.
 DV.heroMode = "real"; DV.gv = "all"; DV.pos = {ven: "", strat: "", mkt: "", side: "", kind: "", q: ""};
+{
+  // What if is its own page now (#whatif). The Overview shows nothing of it except the switch's
+  // link, so stub the section and chip with markers and prove they do not reach the Overview.
+  globalThis.WI = {data: {}}; globalThis.whatifSection = () => "WHATIF_SECTION"; globalThis.whatifChip = () => "WHATIF_CHIP";
+  try { DV.deskTab = "overview"; DV.heroMode = "real"; out.ovfull = renderDeskV3(); }
+  catch (e){ out.ovfull = "THREW: " + e.message; }
+  DV.heroMode = "real";
+}
 try { DV.posTab = "open"; out.posopen = positionsPage(); } catch (e){ out.posopen = "THREW: " + e.message; }
 try { DV.posTab = "orders"; out.posorders = positionsPage(); } catch (e){ out.posorders = "THREW: " + e.message; }
 try { DV.posTab = "past"; out.pospast = positionsPage(); } catch (e){ out.pospast = "THREW: " + e.message; }
@@ -665,6 +673,19 @@ def test_a_position_being_closed_by_stop_all_says_so_on_the_positions_page(page,
     page = {**page, "trading": {**page["trading"], "positions": [{**ps[0], "_stopping": True}, *ps[1:]]}}
     html = render(page, d, tmp_path)["posopen"]
     assert html.count("pos-tag closing") == 2   # one position: its table row and its phone card
+
+
+def test_the_overview_has_no_what_if_but_the_switch_link(page, d, tmp_path):
+    # What if moved to its own page (#whatif). The Overview is again exactly what it is without the
+    # feature, apart from the switch's What if link. The section and the chip are stubbed with
+    # markers, so their absence here proves nothing of What if renders on the Overview.
+    out = render(page, d, tmp_path)
+    ov = out["ovfull"]
+    assert not ov.startswith("THREW"), ov
+    assert "WHATIF_SECTION" not in ov            # the section never renders on the Overview
+    assert "WHATIF_CHIP" not in ov                # the "N signals not traded" chip is gone from here
+    assert 'href="#whatif"' in ov                 # ... except the switch's What if link
+    assert "hchart" in ov                         # the account card, its chart and the rest stay
 
 
 def test_positions_venue_names_are_titlecased_through_venuelabel(page, d, tmp_path):

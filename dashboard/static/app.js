@@ -13,6 +13,7 @@ import {S, active, idOf, paint, render} from "./state.js";
 import {initMotion} from "./motion.js";
 import {T, askStopWatching} from "./trading.js";
 import {goToNewsHold} from "./newscheck.js";
+import {WI} from "./whatif.js";
 
 /* ── navigation ─────────────────────────── */
 export function setPane(p){ document.body.dataset.pane = p; }
@@ -27,6 +28,7 @@ export function writeHash(){
   const h = S.view === "overview" ? "#overview"
           : S.view === "agents" ? "#agents"
           : S.view === "activity" ? "#activity"
+          : S.view === "whatif" ? `#whatif${WI.rule ? "/" + encodeURIComponent(WI.rule) : ""}`
           : S.view === "desk" ? `#desk${det}`
           : S.view === "positions" ? `#positions${DV.posTab && DV.posTab !== "open" ? "/" + encodeURIComponent(DV.posTab) : ""}`
           : S.view === "strategy" ? `#strategy/${encodeURIComponent(STRAT.name)}${STRAT.symbol ? "/" + encodeURIComponent(STRAT.symbol) : ""}`
@@ -61,6 +63,9 @@ export function readHash(){
   }
   else if (parts[0] === "positions"){ S.view = "positions"; if (parts[1]) DV.posTab = ["open", "orders", "past", "history"].includes(parts[1]) ? parts[1] : "open"; }
   else if (parts[0] === "activity"){ S.view = "activity"; }
+  // #whatif, or #whatif/<rule>: the What-if page, with an optional rule filter carried in the URL
+  // so a direct link, a reload and the Back button all land on the same filtered view.
+  else if (parts[0] === "whatif"){ S.view = "whatif"; WI.rule = parts[1] ? parts[1] : null; }
   else if (parts[0] === "agents" || parts[0] === "claude"){ S.view = "agents"; }   // #claude kept as an alias
   else if (parts[0] === "profile"){ S.view = "profile"; }
   else if (parts[0] === "library"){ S.view = "library"; if (parts[1]){ L.kind = LIB_KINDS.some(([k]) => k === parts[1]) ? parts[1] : "indicators"; if (parts[2]) libOpen(parts[2]); } }
