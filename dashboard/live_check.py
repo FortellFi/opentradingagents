@@ -233,7 +233,8 @@ def _bt_view(t: dict) -> Dict:
     return {"entry": t.get("entry"), "exit": t.get("exit"), "pnl": round(t.get("pnl", 0.0), 4),
             "r": round(r, 3) if isinstance(r, (int, float)) else r,
             "exit_reason": t.get("exit_reason"), "stop": t.get("stop"),
-            "entry_ts": t.get("entry_ts"), "exit_ts": t.get("exit_ts")}
+            "entry_ts": t.get("entry_ts"), "exit_ts": t.get("exit_ts"),
+            **({"open_stop_usd": round(t["open_stop_usd"], 4)} if t.get("open_stop_usd") else {})}
 
 
 def exit_family(token: Optional[str]) -> Optional[str]:
@@ -536,7 +537,8 @@ def compare_pair(trips: List, bt_result: Dict, candles: List[dict], *,
         "timeframe": timeframe, "since": since, "data_source": data_source,
         "prices_from_venue": prices_from_venue, "window_note": window_note,
         "costs": {"fee_bps": costs.get("fee_bps"), "slippage_bps": assumed,
-                  "assumed": costs.get("assumed"), "venue": costs.get("venue")},
+                  "assumed": costs.get("assumed"), "venue": costs.get("venue"),
+                  **({"open_stop": costs["open_stop"]} if costs.get("open_stop") else {})},
         "coverage": coverage or {"complete": True},
         "counts": {"live": len(trips), "matched": len(matched), "matched_open": matched_open,
                    "live_only": len(live_only), "near": len(near), "backtest": len(bt_by_key),
@@ -924,16 +926,20 @@ def _one_pair(cfg, s, strat, sym, conn, trips, positions, deploy_log, trade_log,
         coverage["says"] = ("the candle history on hand starts after the first live trade, so "
                             "the replay covers only the live trades from the covered date on; "
                             "the earlier ones are listed but cannot be matched")
+    from . import paper, sessions
+    try:
+        price_source = paper._source_for(s, strat, sym, cfg)
+    except Exception:  # noqa: BLE001 - it names the prices and their market's hours, nothing more
+        price_source = None
+    # a stop at the US open costs what it costs in a backtest (sessions.py); nothing for other markets
+    open_stop = sessions.open_stop_shown(cfg, price_source, sym, s.timeframe)
     bt_result = backtest.run(s, candles, fee_bps=costs["fee_bps"], slippage_bps=costs["slippage_bps"],
-                             oos_fraction=0.0, trade_from_ts=covered_from, exits=rules)
+                             oos_fraction=0.0, trade_from_ts=covered_from, exits=rules, open_stop=open_stop)
+    if open_stop:
+        costs = {**costs, "open_stop": bt_result["costs"]["open_stop"]}
 
     close_by_ts = {int(c["ts"]): c.get("close") for c in candles}
-    data_source = ""
-    try:
-        from . import paper
-        data_source = paper._source_label(paper._source_for(s, strat, sym, cfg))
-    except Exception:  # noqa: BLE001
-        pass
+    data_source = paper._source_label(price_source)
     prices_from_venue = _prices_from_venue(getattr(s, "data", None), conn)
     saw_signal = _signal_seen_index(signal_log or [], strat, sym)
 

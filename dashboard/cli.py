@@ -11,7 +11,7 @@ from typing import List, Optional
 from . import (__version__, accounts, alerts, backtest, case_against, codecheck, costs as costs_mod, dashboard, data, deflated, deployments, exits,
                fewtrades, fingerprint, floor_odds, inputs as inputs_mod, kept, leadtime, lessons, library, liquidation,
                live_accounts, live_check, losing_streak, markets, nearby, newsgate, odds, paper, pauses, pooled,
-               random_entry, review, risk, share, sources, spec, state,
+               random_entry, review, risk, sessions, share, sources, spec, state,
                switchoff, testplan, trader, universes, variants, versions, whatif)
 from .providers import sec_edgar, treasury
 
@@ -195,14 +195,32 @@ def _costs(args, cfg: dict, s: spec.Strategy, symbol: Optional[str] = None) -> d
                             slippage_bps=args.slippage_bps)
 
 
+def _open_stop_arg(text: str) -> float:
+    try:
+        return sessions.open_stop_r(text)
+    except ValueError as e:
+        raise argparse.ArgumentTypeError(str(e))
+
+
+def _open_stop_for(args, cfg: dict, source: str, symbol: str, timeframe: str) -> Optional[dict]:
+    """What a stop hit at the real market's open costs on this market (sessions.py), or None for a
+    market with no hours of its own. A market Phoenix listed lately is looked up first."""
+    if source in ("phoenix", "fortell"):
+        data.phoenix.learn_stocks(symbol)
+    return sessions.open_stop(cfg, source, symbol, timeframe, typed=getattr(args, "open_stop_cost", None))
+
+
 def _plan_now(args, s, cfg: dict, source: str, markets: List[List[str]], costs_for) -> dict:
     """What a backtest does, in the words a test plan keeps (``testplan.differences``). The same
     function writes the plan and reads a run, so the two never name a setting differently.
     ``costs_for`` gives the costs of one market list."""
     def cost(m):
         c = costs_for(m)
+        # a strategy that ranks markets trades to weights and has no stop, so it never pays this one
+        stops = [] if s.is_universe else [r["extra_r"] for r in (
+            _open_stop_for(args, cfg, source, x, s.timeframe) for x in m) if r]
         return {"venue": c["venue"], "fee_bps": c["fee_bps"], "slippage_bps": c["slippage_bps"],
-                "funding_bps": args.funding_bps}
+                "funding_bps": args.funding_bps, **({"open_stop_r": max(stops)} if stops else {})}
     return {"markets": markets, "timeframe": s.timeframe, "bars": args.bars, "data_source": source,
             "holdout_pct": args.holdout or 0, "oos_gap": str(args.oos_gap),
             "exits": None if s.is_universe else _exits(args, s, cfg), "rules": dict(cfg["rules"]),
@@ -211,7 +229,7 @@ def _plan_now(args, s, cfg: dict, source: str, markets: List[List[str]], costs_f
 
 #: The backtest flags a test plan locks. ``--plan`` runs with the plan's own.
 PLAN_FLAGS = ("symbol", "symbols", "universe", "all_markets", "bars", "data", "venue", "fee_bps", "slippage_bps",
-              "funding_bps", "time_limit", "trail", "holdout", "oos_gap")
+              "funding_bps", "open_stop_cost", "time_limit", "trail", "holdout", "oos_gap")
 
 
 def _typed(args, name: str) -> bool:
@@ -232,7 +250,7 @@ def _use_plan(args, s) -> None:
     plan = mine[-1]
     if plan["problem"]:
         raise ValueError(f"plan {plan['id']} cannot be run: {plan['problem']}. Lock a new one with --change")
-    flags = dict(plan["flags"])
+    flags = {"open_stop_cost": None, **plan["flags"]}   # a plan from before that cost names none
     planned = flags.pop("symbol") or []
     other = [k for k, v in flags.items() if _typed(args, k) and getattr(args, k) != v]
     if args.symbol and args.symbol.upper() not in planned:
@@ -465,13 +483,14 @@ def _backtest_pooled(args, s: spec.Strategy, cfg: dict, source: str) -> None:
     ti = _trial_inputs(args, s, fp, sorted(candles), pooled_symbols=list(candles))
     ti["now"] = _plan_now(args, s, cfg, source, [sorted(candles)], lambda m: charged)
     _plan_or_refuse(args, s, ti)
+    open_stops = {k: r for k in candles for r in [_open_stop_for(args, cfg, source, k, s.timeframe)] if r}
     res = pooled.run_pooled(
         s, candles, params=_params(args.param), fee_bps=charged["fee_bps"],
         slippage_bps=charged["slippage_bps"], exits=_exits(args, s, cfg), funding_bps=args.funding_bps,
         trials=ti["trials"], trial_variance=ti["trial_variance"], oos_gap_bars=args.oos_gap,
         wf_blocks=0 if args.no_walk_forward else args.wf_blocks, wf_min_gap_bars=args.wf_min_gap,
         max_open_positions=cfg["limits"].get("max_open_positions"),
-        universe=ulist["name"] if ulist else None, skipped=skipped)
+        universe=ulist["name"] if ulist else None, skipped=skipped, open_stop_by_symbol=open_stops)
     res["costs"].update(charged)
     pooled_says = res.pop("says")
     inputs_mod.into_result(res, inputs_mod.summary(pooled_inputs))
@@ -494,7 +513,7 @@ def _backtest_pooled(args, s: spec.Strategy, cfg: dict, source: str) -> None:
                 slippage_bps=charged["slippage_bps"], exits=exits_used,
                 funding_bps=args.funding_bps, trials=1, wf_blocks=0,
                 max_open_positions=cfg["limits"].get("max_open_positions"),
-                universe=ulist["name"] if ulist else None)
+                universe=ulist["name"] if ulist else None, open_stop_by_symbol=open_stops)
             return r["all"]
 
         def nearby_fn(res):
@@ -548,6 +567,7 @@ def cmd_backtest(args) -> None:
         inputs_mod.require(s, source)
         candles = data.load(source, symbol, s.timeframe, args.bars)
         candles, used_inputs = inputs_mod.attach(s, source, symbol, candles)
+        open_stop = _open_stop_for(args, cfg, source, symbol, s.timeframe)
         res = backtest.run(s, candles, params=_params(args.param), fee_bps=charged["fee_bps"],
                            slippage_bps=charged["slippage_bps"], exits=_exits(args, s, cfg),
                            funding_bps=args.funding_bps,
@@ -555,7 +575,7 @@ def cmd_backtest(args) -> None:
                            holdout_fraction=(args.holdout or 0.0) / 100.0,
                            oos_gap_bars=args.oos_gap,
                            wf_blocks=0 if args.no_walk_forward else args.wf_blocks,
-                           wf_min_gap_bars=args.wf_min_gap)
+                           wf_min_gap_bars=args.wf_min_gap, open_stop=open_stop)
         res["symbol"] = symbol
         inputs_mod.into_result(res, used_inputs)
     res["costs"].update(charged)
@@ -566,7 +586,7 @@ def cmd_backtest(args) -> None:
             return random_entry.baseline(
                 res.get("trades") or [], candles, s.risk, s.timeframe,
                 fee_bps=charged["fee_bps"], slippage_bps=charged["slippage_bps"],
-                runs=args.random_entry, seed=args.random_entry_seed,
+                open_stop=open_stop, runs=args.random_entry, seed=args.random_entry_seed,
                 real_return_pct=res["all"].get("return_pct"),
                 real_profit_factor=res["all"].get("profit_factor"))
     nearby_fn = None
@@ -599,7 +619,7 @@ def cmd_backtest(args) -> None:
                 r = backtest.run(
                     s, nb_candles, params=p, fee_bps=charged["fee_bps"],
                     slippage_bps=charged["slippage_bps"], exits=exits_used,
-                    funding_bps=nb_funding, trials=1, wf_blocks=0)
+                    funding_bps=nb_funding, trials=1, wf_blocks=0, open_stop=open_stop)
                 return r["all"]
 
         def nearby_fn(res):
@@ -666,6 +686,8 @@ def _finish_backtest(args, s, res, cfg, source, ti, fp,
     if why_few_fn is not None:
         res["why_few"] = why_few_fn(res)
     res["says"].append(res["costs"]["says"])
+    if res["costs"].get("open_stop"):
+        res["says"].append(res["costs"]["open_stop"]["says"])
     if res["costs"]["assumed"]:
         res.setdefault("warnings", []).append(res["costs"]["says"])
     res["says"].extend(extra_says)
@@ -1482,6 +1504,7 @@ def cmd_trading(args) -> None:
                              if accounts.account_of(p, data) in
                              ({c.get("current") for c in data["connections"].values()} if scope == "current" else {scope})]
         summ["account_scope"] = scope
+    dashboard.add_market_hours(cfg, summ["positions"])
     bets = dashboard.effective_bets_for(cfg, summ["positions"]) if summ["positions"] else None
     _print({**summ, "floors": t.floors(), "effective_bets": bets})
 
@@ -1892,6 +1915,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--funding-bps", type=float, default=0.0,
                     help="perpetual funding in bps per 8 hours on position notional; positive means "
                          "longs pay shorts. Pro-rated by bar duration. Leave 0 for spot markets")
+    sp.add_argument("--open-stop-cost", type=_open_stop_arg, default=None, metavar="R",
+                    help="for a stock that trades 24/7: the extra loss, in R, of a stop hit in the candle that "
+                         "holds the US market's open, in place of execution.open_stop_extra_r in your config "
+                         "(0.25). off charges none. Nothing else is touched")
     sp.add_argument("--write", action="store_true", help="write backtest.json into the strategy folder")
     sp.add_argument("--trades", action="store_true", help="include the trade list")
     sp.add_argument("--changed", action="append", metavar="LINE",
@@ -1959,6 +1986,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--bars", type=int, default=3000, help="lock: as in backtest")
     for flag, default in (("--fee-bps", None), ("--slippage-bps", None), ("--funding-bps", 0.0), ("--holdout", None)):
         sp.add_argument(flag, type=float, default=default, help="lock: as in backtest")
+    sp.add_argument("--open-stop-cost", type=_open_stop_arg, default=None, metavar="R", help="lock: as in backtest")
     sp.add_argument("--oos-gap", default="0", help="lock: as in backtest")
     sp.add_argument("--mode", choices=list(testplan.MODES),
                     help="setting: off, advice or required. Stricter only; looser is the user's step on the page")
