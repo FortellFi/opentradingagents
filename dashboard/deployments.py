@@ -223,6 +223,8 @@ def go_live(strategy: str, symbol: str, venue: str, account: Optional[str] = Non
             # switching it between ask and auto is not a new step.
             newsgate.hold(_news_check(strategy), strategy, symbol, "live")
         if found:
+            if found.get("approval") != approval:
+                found["changed_at"] = now   # an entry waiting to be tried again ends (entry_retry.py)
             found["approval"] = approval
             rearmed = switchoff.rearm(found, now)
         else:
@@ -323,7 +325,7 @@ def stop_live(strategy: str, symbol: str, venue: Optional[str] = None,
         if not off:
             raise ValueError(f"{strategy} is not trading real money on {symbol}")
         for d in off:
-            d["approval"] = "off"
+            d.update(approval="off", changed_at=int(time.time()))
         _save(items)
     for d in off:
         state.journal("deployment", event_kind="stopped", strategy=strategy, symbol=symbol,
