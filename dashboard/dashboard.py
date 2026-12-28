@@ -26,7 +26,7 @@ import urllib.parse
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 from . import inputs as inputs_mod
 from . import (accounts, agent_models, alerts, backtest, costs, data, deployments, desk_stats, effective_bets as effbets, exits,
@@ -34,7 +34,7 @@ from . import (accounts, agent_models, alerts, backtest, costs, data, deployment
                paper, review, risk, signals, sources,
                spec, state, strategy_page, switchoff, testplan, trader, variants, versions, whatif)
 from .providers import hyperliquid, sec_edgar, treasury
-from . import kept, locked_code, plain_words, secrets
+from . import auto_ideas, kept, locked_code, plain_words, secrets
 from .wsclient import WebSocket
 
 HTML = Path(__file__).with_name("dashboard.html")
@@ -768,6 +768,8 @@ class Live:
         self.trader = trader.Trader(cfg, publish=self.publish)
         self.accounts = live_accounts.LiveAccountReader(self.trader)
         self.live_positions: List[Dict] = []
+        # Auto ideas: off until the person turns it on. It has no way to the trader (auto_ideas.py).
+        self.auto_ideas = auto_ideas.Engine(publish=self.publish)
         self._bets: Optional[Dict] = None   # effective-independent-bets, warmed in the background
         self.ccxt_status = {"installing": False, "error": None}
         self._exchanges: Optional[List[Dict]] = None
@@ -1621,6 +1623,11 @@ class Live:
             return
         self._price_tick(source, symbol, tf, candle)
 
+    def auto_ideas_loop(self) -> None:
+        """Auto ideas looks whether a run is due (auto_ideas.py). The run itself is on a thread of its own,
+        its work in other processes, and nothing of it ever holds a lock while it waits."""
+        self.auto_ideas.loop()
+
     def start(self) -> None:
         threading.Thread(target=self.watch_active_file, daemon=True).start()
         threading.Thread(target=self.stream_loop, daemon=True).start()
@@ -1630,6 +1637,7 @@ class Live:
         threading.Thread(target=self.entry_retry_loop, daemon=True).start()
         threading.Thread(target=self.floor_odds_loop, daemon=True).start()
         threading.Thread(target=self.review_loop, daemon=True).start()
+        threading.Thread(target=self.auto_ideas_loop, daemon=True, name="auto-ideas-clock").start()
         alerts.start_if_needed()   # away alerts: no thread at all unless the user set one up
         threading.Thread(target=self.whatif_loop, daemon=True).start()
 
@@ -1883,11 +1891,21 @@ class _Handler(BaseHTTPRequestHandler):
             # ``refresh`` renews the saved copy. The outbound read happens on this computer only; no
             # part of the person is sent, and a failed read keeps the saved copy (see model_list.py).
             from . import model_list
-            self._json(200, {"model_list": model_list.catalog(force=bool(q.get("refresh")))})
+            # ``program`` limits it to the models that program can run.
+            self._json(200, {"model_list": model_list.catalog(force=bool(q.get("refresh")),
+                                                              program_filter=str(q.get("program") or "") or None)})
         elif u.path == "/api/lessons":
             # Cheap and read-only: no run log is touched on a poll. The page escapes everything,
             # and the notice travels with the list so a reader is reminded these are notes, not rules.
             self._json(200, lessons.load())
+        elif u.path == "/api/auto-ideas":
+            # Auto ideas: the settings, the run going on and the last ideas. Local files only.
+            self._json(200, auto_ideas.status())
+        elif u.path == "/api/auto-ideas/list":
+            try:
+                self._json(200, auto_ideas.listing(int(q["before"]) if q.get("before") else None, int(q.get("limit") or 50)))
+            except ValueError:
+                self._json(400, {"error": "before and limit must be whole numbers"})
         elif u.path == "/api/auto-ideas/code":
             # The exact text of one version in use, by the hash "auto_code" gave: what the person reads
             # before they say so. Only of a strategy Auto ideas wrote. Local files, nothing runs.
@@ -1897,6 +1915,8 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json(409, {"error": str(e)})
             except ValueError as e:
                 self._json(404, {"error": str(e)})
+        elif u.path == "/api/auto-ideas/how":
+            self._json(200, auto_ideas.HOW)
         elif u.path == "/api/exchanges":
             self._json(200, self.live.exchanges())
         elif u.path == "/api/connections/setup":
@@ -2273,6 +2293,15 @@ class _Handler(BaseHTTPRequestHandler):
                 except locked_code.CodeChanged as e:
                     return self._json(409, {"error": str(e)})
                 return self._json(200, {"ok": True})
+            elif u.path == "/api/auto-ideas/settings":
+                # Paper by itself switched on and a looser bar are the person's own (403 without the page).
+                return self._auto_ideas(lambda: auto_ideas.set_settings(body, who["source"], page=self._from_page()))
+            elif u.path == "/api/auto-ideas/on":
+                return self._auto_ideas(lambda: auto_ideas.set_settings({"on": body.get("on")}, who["source"], page=self._from_page()))
+            elif u.path == "/api/auto-ideas/pause":
+                return self._auto_ideas(lambda: auto_ideas.set_settings({"paused": body.get("paused")}, who["source"], page=self._from_page()))
+            elif u.path == "/api/auto-ideas/run":
+                return self._auto_ideas(lambda: auto_ideas.ask_now(who["source"]))
             else:
                 return self._json(404, {"error": "not found"})
             threading.Thread(target=self.live.sync_active, daemon=True).start()
@@ -2282,6 +2311,17 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(409, {"error": str(e), "news_hold": True, "status": e.status})
         except Exception as e:  # noqa: BLE001
             self._json(400, {"error": secrets.redact(str(e), hide)})
+
+    def _auto_ideas(self, change: Callable[[], None]) -> None:
+        """Make one change to Auto ideas, let the engine look at it at once, and answer with the whole body."""
+        try:
+            change()
+        except auto_ideas.PageOnly as e:
+            return self._json(403, {"error": str(e)})
+        except auto_ideas.Busy as e:
+            return self._json(409, {"error": str(e)})
+        self.live.auto_ideas.tick()
+        return self._json(200, auto_ideas.status())
 
     def _events(self):
         q: queue.Queue = queue.Queue(maxsize=500)

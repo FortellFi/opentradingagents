@@ -2360,6 +2360,250 @@ body.cx-open{overflow:hidden}
 .ds-seednm{font-size:13.5px;font-weight:600;color:var(--text)}
 .ds-seednote{font-size:12px;color:var(--text-3);margin:11px 0 0}
 @media (max-width:720px){.ds-seeds{grid-template-columns:1fr}}
+/* Auto ideas: a card inside Describe. Reuses dbtn, dtag and the d3-modal shell. */
+.ai-card{border:1px solid var(--line);border-radius:14px;background:var(--surface);padding:15px 16px;display:flex;flex-direction:column;gap:13px}
+.ai-card.accent{border-color:color-mix(in srgb,var(--accent) 34%,var(--line))}
+.ai-top{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.ai-name{font-size:14px;font-weight:650;color:var(--text)}
+.ai-name.lg{font-size:15px}
+.ai-state{font-size:11px;font-weight:700;padding:2px 9px;border-radius:999px;background:var(--surface-3);color:var(--text-2)}
+.ai-state.up{color:var(--up);background:var(--up-bg)}
+.ai-state.down{color:var(--down);background:var(--down-bg)}
+.ai-state.accent{color:var(--accent);background:color-mix(in srgb,var(--accent) 14%,transparent)}
+.ai-state.mut{color:var(--text-3)}
+.ai-hiw{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;font-weight:600;color:var(--accent);background:none;cursor:pointer;padding:0}
+.ai-hiw:hover{text-decoration:underline;text-underline-offset:3px}
+.ai-hiw svg{width:14px;height:14px}
+.ai-acts{margin-left:auto;display:flex;flex-wrap:wrap;gap:7px}
+/* on a phone the actions take a full-width row of their own and share it, so Pause, Settings and Run
+   now sit in one line */
+@media (max-width:480px){
+  .ai-acts{flex-basis:100%;margin-left:0;flex-wrap:nowrap}
+  .ai-acts .dbtn{flex:1;justify-content:center;white-space:nowrap;padding-left:8px;padding-right:8px}
+}
+.ai-acts .dbtn svg{width:14px;height:14px}
+.ai-body{display:flex;flex-direction:column;gap:13px}
+.ai-off .ai-ico{flex:none;width:34px;height:34px;border-radius:9px;display:inline-flex;align-items:center;justify-content:center;background:color-mix(in srgb,var(--accent) 12%,transparent);color:var(--accent)}
+.ai-off .ai-ico svg{width:20px;height:20px}
+.ai-off .ai-top{align-items:flex-start}
+.ai-lead{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}
+.ai-lead p{font-size:12.5px;color:var(--text-2);margin:0;line-height:1.5}
+.ai-lead .ai-hiw{margin-left:4px}
+.ai-ronote{font-size:11.5px;color:var(--text-3);font-style:italic}
+.ai-empty{font-size:12.5px;color:var(--text-3);padding:4px 0}
+.ai-ico.sm svg{width:17px;height:17px}
+/* running: four steps, the connector stops at each circle */
+.ai-steps{display:flex;align-items:flex-start;gap:0}
+.ai-step{flex:0 0 auto;display:flex;flex-direction:column;align-items:center;gap:6px;width:62px;text-align:center}
+.ai-mark{width:26px;height:26px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;border:1.5px solid var(--line-2);color:var(--text-3);background:var(--surface)}
+.ai-mark svg{width:14px;height:14px}
+.ai-step.done .ai-mark{border-color:var(--up);color:var(--up);background:var(--up-bg)}
+.ai-step.cur .ai-mark{border-color:var(--accent);color:var(--accent)}
+.ai-step.err .ai-mark{border-color:var(--down);color:var(--down);background:var(--down-bg)}
+.ai-lab{font-size:10.5px;font-weight:600;color:var(--text-3);line-height:1.2}
+.ai-step.done .ai-lab,.ai-step.cur .ai-lab{color:var(--text-2)}
+.ai-con{flex:1 1 auto;height:1.5px;margin-top:12.5px;background:var(--line-2);min-width:12px}
+.ai-con.done{background:var(--up)}
+.ai-con.live{background:linear-gradient(90deg,var(--accent),var(--line-2))}
+.ai-spin{width:13px;height:13px;border-radius:50%;border:2px solid color-mix(in srgb,var(--accent) 30%,transparent);border-top-color:var(--accent);animation:ai-rot .8s linear infinite}
+@keyframes ai-rot{to{transform:rotate(360deg)}}
+.ai-runline{display:flex;align-items:center;gap:9px;flex-wrap:wrap;font-size:12.5px;padding:9px 11px;border:1px solid var(--line);border-radius:10px;background:var(--surface-2)}
+.ai-rlnm{font-weight:650;color:var(--text)}
+.ai-rlnm.mut{font-weight:500;color:var(--text-3)}
+.ai-rlmkt{font-size:10px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--text-3);border:1px solid var(--line);border-radius:6px;padding:1px 6px}
+.ai-rldesc{flex:1;min-width:0;color:var(--text-2)}
+.ai-rlleft{color:var(--text-3)}
+/* between runs */
+.ai-banner{font-size:12px;padding:8px 11px;border-radius:9px}
+.ai-banner.warn{color:var(--warn);background:var(--warn-bg)}
+.ai-banner.mut{color:var(--text-2);background:var(--surface-3)}
+.ai-row{display:flex;gap:10px;flex-wrap:wrap}
+.ai-kv{flex:1;min-width:130px;border:1px solid var(--line);border-radius:10px;background:var(--surface-2);padding:9px 11px;display:flex;flex-direction:column;gap:2px}
+.ai-kvl{font-size:10px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--text-3)}
+.ai-kvv{font-size:16px;font-weight:650;color:var(--text);display:flex;align-items:baseline;gap:6px}
+.ai-kvv.mut{color:var(--text-3);font-weight:500}
+.ai-kvv small{font-size:11px;font-weight:500;color:var(--text-3)}
+.ai-luck{display:flex;align-items:flex-start;gap:7px;font-size:11.5px;color:var(--text-3);line-height:1.5}
+.ai-luck svg{width:14px;height:14px;flex:none;margin-top:1px}
+.ai-day{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.ai-sqrow{display:flex;gap:4px;flex-wrap:wrap}
+.ai-sq{width:16px;height:16px;border-radius:4px;border:1px solid var(--line-2);display:inline-flex;align-items:center;justify-content:center;background:var(--surface)}
+.ai-sq svg{width:10px;height:10px}
+.ai-sq.pass{border-color:var(--up);color:var(--up);background:var(--up-bg)}
+.ai-sq.fail{border-color:var(--down);color:var(--down);background:var(--down-bg)}
+.ai-daywords{font-size:11.5px;color:var(--text-3)}
+.ai-strip{display:flex;flex-direction:column;gap:7px;text-align:left;width:100%;border:1px solid var(--line);border-radius:11px;background:var(--surface-2);padding:11px 13px;cursor:pointer}
+.ai-strip:hover{border-color:var(--line-strong)}
+.ai-strip.pass{border-color:color-mix(in srgb,var(--up) 34%,var(--line))}
+.ai-strip.fail{border-color:color-mix(in srgb,var(--down) 28%,var(--line))}
+.ai-striptop{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.ai-stripr{font-size:11px;font-weight:700}
+.ai-strip.pass .ai-stripr{color:var(--up)}
+.ai-strip.fail .ai-stripr{color:var(--down)}
+.ai-strip.mut .ai-stripr{color:var(--text-3)}
+.ai-stripnm{font-size:13px;font-weight:650;color:var(--text)}
+.ai-stripreason{font-size:12px;color:var(--text-2);line-height:1.45}
+.ai-ipaper{font-size:10px;font-weight:700;color:var(--accent);border:1px solid color-mix(in srgb,var(--accent) 30%,var(--line));border-radius:6px;padding:1px 6px}
+.ai-figs{display:flex;gap:18px;flex-wrap:wrap}
+.ai-fig{display:flex;flex-direction:column;gap:1px}
+.ai-figl{font-size:10px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--text-3)}
+.ai-figv{font-size:14px;font-weight:650;color:var(--text)}
+.ai-recenth{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin-bottom:9px;font-size:12px}
+.ai-recenth b{font-weight:650;color:var(--text)}
+.ai-link{font-size:11.5px;font-weight:600;color:var(--accent);background:none;cursor:pointer;text-decoration:none;padding:0}
+.ai-link:hover{text-decoration:underline;text-underline-offset:3px}
+.ai-tbl{display:flex;flex-direction:column}
+/* item 3: fixed columns so market, tag, reason and time line up row to row (list window too) */
+/* item 2: the row has 12px inside left and right, and reaches 12px out (into the card padding) so the
+   hover pill has breathing room while the text still lines up with the "Recent ideas" heading. */
+.ai-lrow{position:relative;display:grid;grid-template-columns:minmax(0,1.6fr) 90px 78px minmax(0,1.4fr) 74px;align-items:center;gap:10px;text-align:left;padding:9px 12px;margin:0 -12px;border-radius:9px;background:none;cursor:pointer}
+/* the divider is a straight inset line, drawn apart from the row so the rounded hover never bends it */
+.ai-lrow:not(:first-child)::before{content:"";position:absolute;left:12px;right:12px;top:0;height:1px;background:var(--line)}
+.ai-lrow:hover{background:var(--surface-2)}
+.ai-lrow:hover::before,.ai-lrow:hover + .ai-lrow::before{opacity:0}
+.ai-lmain{min-width:0;display:flex;flex-direction:column;gap:1px}
+.ai-lnm{font-size:12.5px;font-weight:600;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ai-lidea{font-size:11px;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ai-lmkt{font-size:10px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--text-3)}
+.ai-lreason{min-width:0;display:flex;align-items:center;gap:7px}
+.ai-rtext{font-size:11.5px;color:var(--text-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ai-lwhen{font-size:11px;color:var(--text-3);white-space:nowrap;text-align:right}
+/* the result pill is as wide as its word, at the left edge of its column, not a stretched bar */
+.ai-lrow .dtag{justify-self:start}
+/* keep the luck info icon on the same line as the last word; drop "one" from "Run one now" on a phone */
+.ai-nowrap{white-space:nowrap}
+@media (max-width:480px){.ai-wideword{display:none}}
+@media (max-width:720px){.ai-lrow{grid-template-columns:minmax(0,1fr) auto auto;grid-auto-rows:min-content}.ai-lreason,.ai-lwhen{display:none}}
+/* settings form, two columns */
+.ai-cfg{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.ai-fld{display:flex;flex-direction:column;gap:7px}
+.ai-fld.ai-wide{grid-column:1 / -1}
+.ai-fldl{font-size:11px;font-weight:700;letter-spacing:.03em;color:var(--text-2);display:flex;align-items:center;gap:6px}
+.ai-fldnote{font-size:11px;color:var(--text-3);line-height:1.45}
+.ai-seg{display:inline-flex;border:1px solid var(--line-2);border-radius:9px;overflow:hidden;width:fit-content}
+.ai-seg.wrap{flex-wrap:wrap;border:0;gap:7px;width:auto}
+/* item 9: segmented buttons are only as wide as their label and share the button height (32px) */
+.ai-segb{display:inline-flex;align-items:center;height:32px;white-space:nowrap;flex:none;font-size:12px;font-weight:600;color:var(--text-2);background:var(--surface);padding:0 13px;cursor:pointer;border:0;border-right:1px solid var(--line-2)}
+.ai-seg.wrap .ai-segb{border:1px solid var(--line-2);border-radius:999px}
+.ai-segb:last-child{border-right:0}
+.ai-segb.on{background:color-mix(in srgb,var(--accent) 14%,transparent);color:var(--accent)}
+.ai-segb:disabled{opacity:.5;cursor:not-allowed}
+/* the How-often buttons keep a short label on a phone, so no word wraps inside the 32px pill */
+.ai-segshort{display:none}
+@media (max-width:480px){.ai-seglong{display:none}.ai-segshort{display:inline}}
+/* item 1: the model is a free-text field with suggestions; the server's reason shows beside it */
+.ai-text{font:inherit;font-size:12.5px;color:var(--text);background:var(--bg-sub);border:1px solid var(--line-2);border-radius:9px;padding:7px 11px;width:100%;max-width:280px}
+.ai-text:focus{outline:none;border-color:var(--accent)}
+.ai-fldnote.bad{color:var(--down)}
+.ai-switch{display:flex;align-items:center;gap:9px;font-size:12.5px;color:var(--text-2);cursor:pointer}
+.ai-switch input{accent-color:var(--accent);width:16px;height:16px}
+/* item 8: the pass bar, five small editable numbers (stricter anywhere, looser only on the page) */
+.ai-barbox{padding:12px 13px;border:1px solid var(--line);border-radius:10px;background:var(--surface-2)}
+.ai-bargrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(104px,1fr));gap:9px;margin:9px 0}
+.ai-barfld{display:flex;flex-direction:column;gap:4px;font-size:11px;color:var(--text-2)}
+/* a wrapped label (e.g. "Min newest-part return %") must not push its field lower: the inputs sit on
+   one line across the row. The grid stretches each cell to the row height; the input hugs the bottom. */
+.ai-barfld input{font:inherit;font-size:12.5px;color:var(--text);background:var(--bg-sub);border:1px solid var(--line-2);border-radius:8px;padding:6px 9px;width:100%;margin-top:auto}
+.ai-barfld input:focus{outline:none;border-color:var(--accent)}
+.ai-cfgact{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.ai-msg{font-size:12px;margin:0}
+.ai-msg.bad{color:var(--down)}
+.ai-msg.ok{color:var(--up)}
+@media (max-width:720px){.ai-cfg{grid-template-columns:1fr}}
+/* How it works and the idea windows: the d3-modal shell plus these */
+/* the small windows follow their content (height:auto) up to the screen minus 32px */
+.ai-modalbox{width:min(640px,calc(100vw - 32px));height:auto;max-height:calc(100vh - 32px);display:flex;flex-direction:column}
+.ai-modalbox.lg{width:min(720px,calc(100vw - 32px))}
+/* the window body lines up with the header (both 20px from the edge) */
+.ai-modalbox .d3-modalbody{padding:8px 20px 18px}
+/* a footer that stays in view while the body scrolls (settings, run) */
+.ai-modalfoot{flex:none;display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px;padding:12px 20px;border-top:1px solid var(--line)}
+.ai-modalfoot .ai-ronote,.ai-foottx{margin-right:auto}
+.ai-foottx{font-size:13px;font-weight:600;color:var(--text-2)}
+.ai-setbox .d3-modalbody{padding-top:14px}
+/* run one now: what will happen */
+/* run one now: calm name/value rows, not bullets */
+.ai-runrows{display:flex;flex-direction:column}
+.ai-runrow{display:flex;align-items:baseline;justify-content:space-between;gap:16px;padding:9px 0;border-top:1px solid var(--line);font-size:13.5px}
+.ai-runrow:first-child{border-top:0}
+.ai-runk{color:var(--text-3);font-size:12px;font-weight:600}
+.ai-runv{color:var(--text);text-align:right}
+.ai-runnote{margin:0;font-size:13.5px;color:var(--text-2);line-height:1.5}
+.ai-runbox{width:min(460px,calc(100vw - 32px))}
+/* the pass bar box keeps the same gap from the AI model note as the rows have between them */
+.ai-setbox .ai-barbox{margin-top:14px}
+/* All ideas may fill a tall screen, but keep 32px clear above and below */
+.ai-listmbox{max-height:calc(100vh - 64px)}
+/* the close button goes to the far right (a generic `.d3-modalhd .d3-modalx{margin-left:8px}` would
+   otherwise keep it beside the title) */
+.ai-modalbox .d3-modalhd .d3-modalx{margin-left:auto}
+.ai-hsteps{display:flex;flex-direction:column}
+/* item 4: the connector is drawn per step from this circle's centre to the next, so it stops at the
+   last circle and never runs on below step 6. Each circle has a SOLID background and sits above it
+   (z-index), so the line is hidden behind the circle and shows only in the gap between two steps. */
+.ai-hstep{position:relative;display:grid;grid-template-columns:34px 1fr;gap:12px;padding:11px 0;align-items:start}
+.ai-hstep:not(:last-child)::before{content:"";position:absolute;left:16.25px;top:28px;height:100%;width:1.5px;background:var(--line);z-index:0}
+.ai-hnum{position:relative;z-index:1;width:34px;height:34px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;background:var(--surface-3);color:var(--text-2)}
+.ai-hnum svg{width:19px;height:19px}
+.ai-hstep.t-accent .ai-hnum{background:color-mix(in srgb,var(--accent) 16%,var(--bg));color:var(--accent)}
+.ai-hstep.t-warn .ai-hnum{background:color-mix(in srgb,var(--warn) 20%,var(--bg));color:var(--warn)}
+.ai-hstep.t-up .ai-hnum{background:color-mix(in srgb,var(--up) 20%,var(--bg));color:var(--up)}
+.ai-hb{display:flex;flex-direction:column;gap:3px;min-width:0}
+.ai-hb b{font-size:13px;font-weight:650;color:var(--text);display:flex;align-items:center;gap:8px}
+.ai-hn{font-size:10px;font-weight:700;color:var(--text-3)}
+.ai-hb span{font-size:12.5px;color:var(--text-2);line-height:1.5}
+.ai-hnotes{font-size:12px;color:var(--text-2);line-height:1.6;margin:14px 0 0;padding:11px 13px;border-radius:10px;background:var(--surface-2)}
+.ai-hnotes b{color:var(--text)}
+.ai-dmeta{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;font-size:11.5px}
+.ai-dtext{font-size:13px;color:var(--text);line-height:1.55;margin:0 0 10px}
+.ai-dreason{font-size:12.5px;color:var(--text-2);line-height:1.5;margin:0 0 12px}
+.ai-dtbl{width:100%;border-collapse:collapse;font-size:12px}
+.ai-dtbl th{text-align:left;font-weight:700;color:var(--text-3);font-size:10.5px;letter-spacing:.03em;text-transform:uppercase;padding:0 10px 6px 0}
+.ai-dtbl td{padding:4px 10px 4px 0;border-top:1px solid var(--line);color:var(--text-2)}
+.ai-dtbl td.num,.ai-dtbl th.num{text-align:right;font-variant-numeric:tabular-nums}
+.ai-dlock{display:inline-flex;align-items:center;gap:6px;margin-top:12px;font-size:11.5px;color:var(--text-3)}
+.ai-dlock svg{width:14px;height:14px}
+/* item 7: extra lines in the idea window (why your agent tried it, what it confirmed, the paper note,
+   and the locked-code line) */
+.ai-dwhy{font-size:12.5px;color:var(--text-2);line-height:1.5;margin:0 0 10px}
+.ai-dwhy b{color:var(--text)}
+.ai-dconfirm{font-size:11.5px;color:var(--text-3);line-height:1.5;margin:10px 0 0}
+.ai-dpaper{font-size:12px;color:var(--text-2);line-height:1.5;margin:0 0 10px;padding:9px 11px;border-radius:9px;background:var(--surface-2)}
+.ai-dcode{display:flex;align-items:flex-start;gap:7px;font-size:11.5px;color:var(--text-3);line-height:1.5;margin:10px 0 0}
+.ai-dcode svg{width:14px;height:14px;flex:none;margin-top:1px}
+.ai-listbody{overflow:auto}
+/* item 6: one line in the list window for ideas counted before the list began */
+.ai-beforeline{font-size:11.5px;color:var(--text-3);text-align:center;margin:12px 0 2px}
+.ai-morerow{display:flex;justify-content:center;padding:12px 0 2px}
+/* item 7: the "written by Auto ideas" notice on the strategy page and the live row */
+.ai-codenote{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:10px 0;padding:9px 11px;border:1px solid color-mix(in srgb,var(--warn) 30%,var(--line));border-radius:9px;background:var(--warn-bg);font-size:12px;color:var(--text-2);line-height:1.45}
+.ai-codenote.read{border-color:var(--line);background:var(--surface-2)}
+.ai-codenote svg{width:15px;height:15px;flex:none;color:var(--text-3)}
+.ai-codetx{flex:1;min-width:140px}
+/* the "Read the code" text button, and the window it opens */
+.ai-codebtn{flex:none;background:none;border:0;padding:0;font:inherit;font-weight:600;color:var(--accent);cursor:pointer;text-decoration:underline;text-underline-offset:2px}
+.ai-codebtn:hover{opacity:.85}
+.ai-codebox{max-width:760px;width:100%}
+.ai-cvtabs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+.ai-cvtab{display:inline-flex;flex-direction:column;align-items:flex-start;gap:1px;padding:5px 11px;border:1px solid var(--line-2);border-radius:8px;background:var(--surface);color:var(--text-2);font:inherit;font-size:12px;font-weight:600;cursor:pointer}
+.ai-cvtab.on{border-color:var(--accent);color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent)}
+.ai-cvtab.read{opacity:.75}
+.ai-cvwhere{font-size:10.5px;font-weight:500;color:var(--text-3);text-transform:none}
+.ai-cvwhere1{margin:0 0 10px;font-size:11.5px;color:var(--text-3)}
+.ai-crules{margin-bottom:12px}
+.ai-cdesc{margin:0 0 6px;font-size:13.5px;color:var(--text);line-height:1.5}
+.ai-cwhy{margin:0;font-size:12.5px;color:var(--text-2);line-height:1.5}
+.ai-cwhy b{color:var(--text)}
+.ai-codepre{margin:0;max-height:46vh;overflow:auto;padding:12px 14px;border:1px solid var(--line);border-radius:9px;background:var(--bg);font-family:var(--mono,ui-monospace,monospace);font-size:12px;line-height:1.55;color:var(--text);white-space:pre;tab-size:4}
+.ai-cloading,.ai-cerr{margin:0;padding:14px;font-size:12.5px;color:var(--text-3);text-align:center}
+.ai-cerr{color:var(--down)}
+.ai-cfoot{margin-top:14px;display:flex;justify-content:flex-end}
+.ai-cfoot .dbtn{background:none;border:1px solid var(--line-2)}
+.ai-cread{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:600;color:var(--up)}
+.ai-cread svg{width:15px;height:15px}
+/* the one line under the Describe pipeline tile while a run goes on */
+.pauto{display:block;font-size:10.5px;font-weight:600;color:var(--accent);margin-top:3px}
+@media (prefers-reduced-motion:reduce){.ai-spin{animation:none}}
 /* goal flow: the goal line that starts the Describe step, and the two ways in */
 .ds-goal{display:flex;align-items:center;gap:10px;padding:10px 13px;border:1px solid var(--line);border-radius:12px;background:var(--surface-2);flex-wrap:wrap}
 .ds-goal.none{background:var(--surface)}

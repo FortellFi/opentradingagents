@@ -11,6 +11,17 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 ## [Unreleased]
 
 ### Added
+- **Auto ideas**, off by default (`auto_ideas.py`, `opentradingagents auto-ideas`, `GET /api/auto-ideas`, `/list`
+  and `/how`, `POST /api/auto-ideas/on`, `/pause`, `/run` and `/settings`, the `auto_ideas` event). While the
+  dashboard is open, every 2, 4, 8 or 24 hours, your own agent program writes one new idea, the app locks the
+  test plan, backtests it with your costs and judges it by your pass rules and a bar that can only be stricter. It
+  never goes live and has no way to an order. The agent program (`agent_program.py`, Claude Code) is started
+  with no tools, no files, no network tools, no project instructions and no keys, and is ended if it says it has
+  any; it only writes text. Its answer is untrusted (`auto_draft.py`): the app writes the top of strategy.md
+  itself, and the code runs only as code that nobody has read. The work is done in processes of its own at low
+  priority, never in the 10 minutes before a live strategy's candle closes, and ends with the dashboard. A run
+  that is cut off ends as unfinished and is never repeated; three in a row that do not finish pause it. Every idea
+  counts as a try. It uses the preferred model of "building and testing" when no other is set.
 - Code that nobody has read never runs in the app (`locked_code.py`, `locked_runner.py`). A strategy on the app's
   record of such code runs in a process of its own inside the system's sandbox (macOS `sandbox-exec`, Linux
   `bwrap`): no files of yours, no keys, no network, no other programs. It gets candles and hands back a signal.
@@ -30,7 +41,8 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   itself, your agent does, and the app only records the model your agent reports it used and shows a
   gentle note when the last used differs from the one you asked for. Set per kind with
   `agent models --set design=<model>`, reset with an empty value or `--clear`, and list the models with
-  `agent models --list`. Today nothing in the project acts on these yet; they are a note your agent reads.
+  `agent models --list`. Only Auto ideas
+  passes one on itself ("building and testing"); the others are a note your agent reads.
 - A **test plan**: write down the idea, why it should make money, what would prove it wrong, the
   markets, history, costs, exits, pass rules and every setting that will be tried, and lock it before the
   first result. `opentradingagents test-plan lock <strategy> --why "..." --try fast=10,12,14` locks one,

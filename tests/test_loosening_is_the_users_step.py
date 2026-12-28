@@ -330,6 +330,8 @@ ROUTES = {
     "/api/practice": None, "/api/lessons": None, "/api/stop-entries": "looser",
     "/api/test-plan/setting": "page", "/api/test-plan/answer": "page",
     "/api/auto-ideas/read": "page",
+    # Auto ideas goes no further than paper. Paper by itself and a looser bar are refused inside (403)
+    "/api/auto-ideas/settings": None, "/api/auto-ideas/on": None, "/api/auto-ideas/pause": None, "/api/auto-ideas/run": None,
     # a preferred model grants no right and changes no permission, so it needs no page check
     "/api/agent-models": None,
 }

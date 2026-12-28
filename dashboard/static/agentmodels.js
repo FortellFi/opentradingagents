@@ -1,6 +1,6 @@
 /** Preferred model per kind of work (#settings/agent): a small saved preference your agent reads
  *  before a kind of work. It is NOT the app running a model. The one line at the top says so: this
- *  app runs no AI model itself, your agent does; nothing in the project acts on these yet; and the
+ *  app runs no AI model itself, your agent does; only Auto ideas passes one on ("build"); and the
  *  app records the model your agent says it used and cannot check it.
  *
  *  Per kind: what it covers in a few words, the choice (a model picker, modelpick.js, or the default

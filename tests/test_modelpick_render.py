@@ -40,8 +40,10 @@ const document = {getElementById: () => pop, createElement: () => pop, body: {ap
 __UTIL__
 const getJSON = async () => ({});
 __MP__
-mpRegister("f", {});
-MP.cat = {loading: false, data: __CAT__, err: null, pollT: 0};
+mpRegister("f", {filter: "x"});
+mpCat("f".filter);
+MP.cats["x"] = {loading: false, data: __CAT__, err: null, pollT: 0};
+MP.reg["f"].filter = "x";
 MP.open = "f";
 MP.search = __SEARCH__;
 __EXTRA__
@@ -136,7 +138,7 @@ const button = (left, connected) => ({isConnected: connected, dataset: {mpOpen: 
   getBoundingClientRect: () => connected ? {left, top: 100, bottom: 130, width: 400} : {left: 0, top: 0, bottom: 0, width: 0}});
 """ + _module("util") + "\nconst getJSON = async () => ({});\n" + _module("modelpick") + """
 mpRegister("f", {});
-MP.cat = {loading: false, data: """ + json.dumps(_cat()) + """, err: null, pollT: 0};
+MP.cats["_all"] = {loading: false, data: """ + json.dumps(_cat()) + """, err: null, pollT: 0};
 MP.open = "f"; MP.anchor = button(700, true); mpPaint();
 const out = [box.style.left];
 MP.anchor.isConnected = false; onPage = [button(700, true)];

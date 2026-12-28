@@ -1249,6 +1249,7 @@ __TRADING__
 __LIBRARY__
 __NEWS__
 __DESK__
+const aiCodeNotice = () => "";      // autoideas.js, rendered in test_autoideas_render.py
 __STRATEGY__
 Object.assign(D, __DESK_STATE__);
 Object.assign(STRAT, __STRAT_STATE__);

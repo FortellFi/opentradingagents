@@ -1,8 +1,10 @@
 """Preferred model per kind of work, for the person's own agent.
 
 Read this first, because the page says it in one line too: **this app runs no AI model itself. The
-person's own agent does.** These are only preferences the agent reads and follows if its product can
-choose a model; nothing in the project acts on them yet. When the agent reports the model it ran on
+person's own agent does.** With Auto ideas on (``auto_ideas.py``, off by default) the app asks that
+agent program for one idea at a time, on the person's own plan, and there it does pass on a model: the
+one set for Auto ideas, else the "build" kind here. Otherwise these are only preferences the agent
+reads and follows if its product can choose a model. When the agent reports the model it ran on
 (``OPENTRADINGAGENTS_MODEL`` on each command, read through ``state.agent_model``), the app records
 that model on the journalled action; it cannot check which model actually ran.
 
@@ -35,9 +37,10 @@ MAX_LEN = 80
 DEFAULT_TEXT = "whatever my agent uses"
 
 #: The one-line truth the page and the CLI both show.
-TRUTH = ("This app runs no AI model itself. Your agent does. These are preferences your agent reads "
-         "and follows if it can choose a model; nothing in the project acts on them yet. The app "
-         "records the model your agent says it used and cannot check it.")
+TRUTH = ("This app runs no AI model itself. Your agent does. With Auto ideas on, the app asks your own "
+         "agent program for one idea at a time, on your own plan. These are preferences your agent reads "
+         "and follows if it can choose a model; the app records the model your agent says it used and "
+         "cannot check it.")
 
 #: One plain sentence for the agent on what to do when it cannot choose a model.
 IF_CANNOT_CHOOSE = ("If you cannot start a helper on the preferred model, carry on with whatever your "

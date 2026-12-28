@@ -6,8 +6,9 @@ count capped; that only text-out models are kept and the ":batch"/":free"/":tee"
 are folded to one; that companies are grouped and ordered by how many of this computer's journal
 models belong to each, then by the newest model; that the Claude aliases (newest of a family) appear
 only where the family is in the data; that the agent id is derived from the data (Claude dots become
-dashes, so a journal model matches the same model in the list); and that offline the saved copy is
-used with its date, with none the list says it could not be loaded."""
+dashes, so a journal model matches the same model in the list); that a program filter keeps only the
+companies a program can run; and that offline the saved copy is used with its date, with none the
+list says it could not be loaded."""
 import time
 
 import pytest
@@ -125,6 +126,15 @@ def test_claude_aliases_only_for_families_in_the_data():
     assert not any(m["alias"] for m in openai["models"])
 
 
+# ----------------------------------------------------------------- program filter
+
+def test_program_filter_keeps_only_runnable_companies():
+    b = ml.build(_items(), [], program_filter="claude-code")
+    assert [g["vendor"] for g in b["groups"]] == ["anthropic"]
+    b2 = ml.build(_items(), [], program_filter="not-a-program")
+    assert b2["groups"] == []
+
+
 # ----------------------------------------------------------------- cache / offline
 
 def test_offline_uses_the_saved_copy(strat_home, monkeypatch):
@@ -225,3 +235,10 @@ def test_product_name_from_the_data():
     assert anth["product"] == "Claude"          # most Anthropic names begin with Claude
     openai = next(g for g in b["groups"] if g["vendor"] == "openai")
     assert openai["product"] == "GPT"
+
+
+def test_filter_with_no_runnable_company_is_marked(strat_home, monkeypatch):
+    monkeypatch.setattr(ml, "fetch", lambda *a, **k: _items())
+    ml._write_cache(_items())
+    cat = ml.catalog(program_filter="not-a-program", allow_fetch=False)
+    assert cat["filtered_empty"] and cat["groups"] == [] and cat["note"]

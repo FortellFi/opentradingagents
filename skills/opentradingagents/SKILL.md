@@ -41,7 +41,7 @@ Data, settings and history are kept in `~/.opentradingagents`.
 The person can say, on the Your profile page, which model they would like you to use for a kind of
 work (designing and judging strategies, building and testing ideas, news and research reading, quick
 lookups). This app never runs a model: these are only preferences you read and follow if your product
-can choose one. Nothing in the project acts on them for you yet.
+can choose one. Only Auto ideas passes one on itself, the one for building and testing.
 
 - Before a kind of work, read them in one call: `$CLI agent models`. The JSON gives the preferred
   model per kind and one sentence on what to do if you cannot choose.
@@ -489,6 +489,30 @@ but say what you are doing in the user's words, not in either spelling.
 
 Any Binance spot symbol works (BTCUSDT, ETHUSDT, SOLUSDT, BNBUSDT ...). A running
 dashboard picks up the change within a couple of seconds; no restart needed.
+
+### Auto ideas (off unless the person turns it on)
+
+While the dashboard is open, the app asks the person's own agent program for one new idea every 2, 4, 8 or
+24 hours, locks its test plan, backtests it with real costs and judges it. A pass starts on paper. It never
+goes live. The program writes text only: it gets no tools, no files and no keys. It uses the person's own AI plan.
+
+```
+$CLI auto-ideas                                   # is it on, what runs now, the last idea and why it failed
+$CLI auto-ideas settings --every 4 --markets crypto,stocks,commodities --max-per-day 8 [--model ID]
+$CLI auto-ideas on | off | pause | resume | run   # run: one now
+$CLI auto-ideas list [--limit 20]                 # every idea with its result
+```
+
+- Turn it on, resume it, run one or change a setting only after the person's yes in the chat. Say first that it
+  uses their AI plan and how many ideas a day at most.
+- "Put a pass on paper by itself" is switched on, and the bar made looser, only by the person on the dashboard
+  page (Desk, Describe). You may switch it off and make the bar stricter.
+- Never tune or repair an auto idea that failed: it was one planned test. The more ideas are tried, the more
+  pass by luck, so quote the tally ("6 of 120 passed") with any pass, and judge it on paper.
+- Nobody has read the code of an auto idea, so it always runs locked. See "Code that nobody has read".
+- It needs the system's sandbox: macOS has one, on Linux `bwrap` (bubblewrap) must be installed.
+- Unfinished means there was no result: the reason says why (no prices, no room left in the AI plan, a draft
+  that was not clean). After three in a row it pauses itself.
 
 ### Code that nobody has read
 

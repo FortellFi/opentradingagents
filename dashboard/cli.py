@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 from typing import List, Optional
 
-from . import (__version__, accounts, alerts, backtest, case_against, codecheck, costs as costs_mod, dashboard, data, deflated, deployments, exits,
+from . import (__version__, accounts, alerts, auto_ideas, backtest, case_against, codecheck, costs as costs_mod, dashboard, data, deflated, deployments, exits,
                fewtrades, fingerprint, floor_odds, inputs as inputs_mod, kept, leadtime, lessons, library, liquidation,
                live_accounts, live_check, losing_streak, markets, nearby, newsgate, odds, paper, pauses, pooled,
                random_entry, review, risk, share, sources, spec, state,
@@ -869,6 +869,44 @@ def cmd_promote(args) -> None:
                      + ". An edit to its files reaches it only when the user switches it "
                        "(opentradingagents version-switch)."
                      + (" " + st["says"] if st.get("edited") else ""))})
+
+
+def cmd_auto_ideas(args) -> None:
+    """Auto ideas from the command line, after the person's yes in the chat. The runs are the dashboard's:
+    this writes the settings, and a dashboard that is open follows within seconds."""
+    act, src = args.action, state.agent_source()
+    if act == "list":
+        got = auto_ideas.listing(args.before_number, args.limit)
+        keep = ("number", "name", "asset", "market", "text", "result", "reason", "on_paper", "paper_note", "model")
+        _print({"ideas": [{k: r[k] for k in keep} for r in got["ideas"]], "more": got["more"]})
+        return
+    if act in ("on", "off"):
+        auto_ideas.set_settings({"on": act == "on"}, src)
+    elif act in ("pause", "resume"):
+        auto_ideas.set_settings({"paused": act == "pause"}, src)
+    elif act == "run":
+        if not auto_ideas.dashboard_runs():
+            raise SystemExit("The dashboard is not running, and it does the runs. Open it first: opentradingagents dashboard")
+        auto_ideas.ask_now(src)
+    elif act == "settings":
+        bar = {k: getattr(args, k) for k in auto_ideas.BAR if getattr(args, k) is not None}
+        new = {**{k: v for k, v in (("every_hours", args.every), ("max_per_day", args.max_per_day), ("model", args.model),
+                                    ("markets", args.markets.split(",") if args.markets else None),
+                                    ("to_paper", None if args.to_paper is None else args.to_paper == "on")) if v is not None},
+               **({"bar": bar} if bar else {})}
+        if args.before is not None:
+            auto_ideas.set_before(args.before, src)
+        if new:
+            auto_ideas.set_settings(new, src)
+    st = auto_ideas.status()
+    out = {k: st[k] for k in ("state", "says", "settings", "agent", "now", "next_at", "next_asset", "tally", "today_left", "problem")}
+    if st["last"]:
+        out["last"] = {k: st["last"][k] for k in ("number", "name", "result", "reason", "on_paper")}
+    if act == "run":
+        out["says"] = "Asked. The dashboard starts it within a few seconds."
+    elif st["settings"]["on"] and not auto_ideas.dashboard_runs():
+        out["dashboard"] = "The dashboard is not running. Auto ideas only runs while it is open."
+    _print(out)
 
 
 def cmd_news_check(args) -> None:
@@ -1986,6 +2024,26 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--oos-gap", default="0", metavar="BARS|auto",
                     help="embargo gap between the in-sample and out-of-sample parts; 'auto' sizes it from "
                          "the typical holding time. Default 0 keeps older runs comparable")
+
+    sp = add("auto-ideas", cmd_auto_ideas, "your agent writes one new idea on a schedule while the dashboard is open, the "
+                                          "app tests it with costs, and a pass starts on paper. Off by default; never live")
+    sp.add_argument("action", nargs="?", default="status",
+                    choices=("status", "on", "off", "pause", "resume", "run", "settings", "list"),
+                    help="after the user's yes in the chat: on, off, pause, resume, run (one now), settings")
+    sp.add_argument("--every", type=int, choices=auto_ideas.HOURS, metavar="HOURS", help="one idea every 2, 4, 8 or 24 hours")
+    sp.add_argument("--markets", metavar="LIST", help="which markets it rotates through: crypto,stocks,commodities")
+    sp.add_argument("--max-per-day", type=int, choices=auto_ideas.PER_DAY, metavar="N", help="most ideas a day: 4, 8 or 12")
+    sp.add_argument("--model", help="the model's own id; empty (\"\") for the agent's default")
+    sp.add_argument("--to-paper", choices=("on", "off"), help="put a pass on paper by itself. Only off works here: "
+                                                             "switching it on is the user's own, on the dashboard page")
+    for k, what in (("trades_min", "fewest trades"), ("sharpe_min", "lowest Sharpe"), ("profit_factor_min", "lowest profit factor"),
+                    ("max_drawdown_pct", "deepest drop in percent"), ("oos_min", "least return of the newest part in percent")):
+        sp.add_argument("--" + k.replace("_", "-"), type=float, metavar="N",
+                        help=f"the bar: {what}. Only stricter here; a looser bar is set on the dashboard page")
+    sp.add_argument("--before", metavar="TRIED:PASSED", help="with settings, while the list is empty: ideas tried another "
+                                                             "way before, added to the count, e.g. 120:6")
+    sp.add_argument("--before-number", type=int, metavar="N", help="with list: ideas with a lower number")
+    sp.add_argument("--limit", type=int, default=20, help="with list: how many")
 
     sp = add("test-plan", cmd_test_plan, "write down and lock what will be tested before the first backtest, show "
                                          "it, or the setting (off by default)")

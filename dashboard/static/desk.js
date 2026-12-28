@@ -325,6 +325,23 @@ export function claudeLine(e){
     if (k === "removed" || k === "discarded") return caIcon("mut") + `${caKw(k === "removed" ? "Removed" : "Discarded", "mut")}${sym}` + strat;
     return caIcon("mut") + `Deployment change${sym}` + strat;
   }
+  if (e.event === "auto_idea"){
+    // one tested idea: its name, a Pass/Fail tag and the one-line reason the test gave
+    const r = e.result;
+    const tone = r === "pass" ? "up" : r === "fail" ? "down" : "mut";
+    const tag = caKw(r === "pass" ? "Pass" : r === "fail" ? "Fail" : "Unfinished", tone);
+    const why = e.says ? `: ${esc(trim(String(e.says), 90))}` : "";
+    return caIcon(tone) + "Auto idea" + strat + " " + tag + why;
+  }
+  if (e.event === "auto_idea_read")
+    return caIcon("accent") + `${caKw("Read the code", "accent")}` + (e.strategy ? ` of${strat}` : " of an auto idea");
+  if (e.event === "auto_ideas_set"){
+    const c = e.changed || {};
+    if (c.run === "now") return caIcon("accent") + `Auto ideas: ${caKw("ran one now", "accent")}`;
+    if ("on" in c) return c.on ? caIcon("up") + caKw("Auto ideas on", "up") : caIcon("mut") + caKw("Auto ideas off", "mut");
+    if ("paused" in c) return c.paused ? caIcon("warn") + caKw("Auto ideas paused", "warn") : caIcon("up") + caKw("Auto ideas resumed", "up");
+    return caIcon("accent") + `Auto ideas ${caKw("settings changed", "accent")}`;
+  }
   return caIcon("mut") + esc(String(e.event || "Made a change").replace(/_/g, " ")) + sym + strat;
 }
 

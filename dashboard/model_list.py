@@ -15,8 +15,6 @@ and when it was created. We keep only text-out models, drop the ":batch"/":free"
 expired or dated copies, and group by the company the name gives. Groups are ordered by how many of
 the person's own journal models belong to each company, then by the newest model.
 
-The whole list is shown; nothing is filtered.
-
 The id the agent really accepts is not always the list's id: the list writes ``claude-opus-5.6`` but
 Claude's own id is ``claude-opus-5-6``. The rule is derived from the data, not a table: drop the
 vendor prefix, and for Claude models the dots become dashes (``_agent_id``). ``_canon`` folds the two
@@ -27,10 +25,10 @@ older than a day (or on a forced refresh), starts one background fetch. Offline,
 keeps the saved copy and says its date; with no saved copy at all, the page says the list could not be
 loaded and free typing still works.
 
-The ``claude`` command line also takes the aliases ``opus``/``sonnet``/``haiku``/``fable`` for the
-newest of that family (``claude --help``, ``--model``). Where such a family is present in the data we
-offer "Newest Sonnet, follows new versions", so a preference can track new versions by itself; we
-offer no such choice for other vendors, where it would not work.
+The ``claude`` program (Auto ideas' program, see ``agent_program.py``) also takes the aliases
+``opus``/``sonnet``/``haiku``/``fable`` for the newest of that family (``claude --help``, ``--model``).
+Where such a family is present in the data we offer "Newest Sonnet, follows new versions"; we offer no
+such choice for other vendors, where it would not work.
 """
 import json
 import re
@@ -331,13 +329,30 @@ def _alias_entries(company_models: List[Dict]) -> List[Dict]:
     return out
 
 
-def build(items: List[Dict], journal: List[str]) -> Dict:
+def _program_vendors(program_filter: Optional[str]) -> Optional[set]:
+    """Which companies' models the given program can run, derived from the program, or None for no
+    filter. ``claude`` runs Claude (Anthropic) models and the Claude aliases; nothing else is known to
+    work, so for that program only that company is offered."""
+    if not program_filter:
+        return None
+    from . import agent_program
+    p = agent_program.PROGRAMS.get(program_filter) or {}
+    if (p.get("program") or "").strip().lower() == "claude":
+        return {"anthropic"}
+    return set()   # a program we cannot map runs nothing we can verify
+
+
+def build(items: List[Dict], journal: List[str], program_filter: Optional[str] = None) -> Dict:
     """Group the models by company and order them. ``journal`` are the model names this computer has
-    seen (to order companies and to flag which models were used here)."""
+    seen (to order companies and to flag which models were used here). ``program_filter`` limits the
+    list to the companies a program can run."""
+    keep_vendors = _program_vendors(program_filter)
     seen = {_canon(j) for j in journal}
     by_company: Dict[str, Dict] = {}
     for m in _dedup(items):
         vendor = _vendor(m["id"])
+        if keep_vendors is not None and vendor not in keep_vendors:
+            continue
         company = _company(m["name"], vendor)
         g = by_company.setdefault(vendor or company, {"company": company, "vendor": vendor, "models": []})
         g["models"].append(m)
@@ -357,12 +372,13 @@ def build(items: List[Dict], journal: List[str]) -> Dict:
     # people look for the names they know: models used here first, then the companies with the most
     # models in the data (so OpenAI, Google, Anthropic lead a fresh list), then the newest model
     groups.sort(key=lambda g: (g["here"], g["size"], g["newest"]), reverse=True)
-    return {"groups": groups}
+    return {"groups": groups, "filtered_empty": keep_vendors is not None and not groups}
 
 
 # ---------------------------------------------------------------- the page / CLI payload
 
-def catalog(force: bool = False, allow_fetch: bool = True, blocking: bool = False) -> Dict:
+def catalog(force: bool = False, program_filter: Optional[str] = None,
+            allow_fetch: bool = True, blocking: bool = False) -> Dict:
     """What the picker and the CLI show. Reads the saved copy at once. On this computer's own page or
     the CLI (``allow_fetch``) it fetches when the copy is missing, stale or forced, but after a failed
     fetch it waits ``FAIL_BACKOFF`` before trying again, so a polling page never loops on the source.
@@ -381,14 +397,18 @@ def catalog(force: bool = False, allow_fetch: bool = True, blocking: bool = Fals
         else:
             note = "The model list could not be loaded, so type the model your agent uses."
         return {"groups": [], "fetched_at": None, "stale": True, "refreshing": refreshing,
-                "could_not_load": not refreshing, "note": note}
-    built = build(cache["models"], journal)
+                "could_not_load": not refreshing, "note": note, "program_filter": program_filter,
+                "filtered_empty": False}
+    built = build(cache["models"], journal, program_filter)
     age = time.time() - cache["fetched_at"]
     stale = age > FRESH_SECONDS
     note = ""
     if refreshing:
         note = "Refreshing the model list."
+    elif built["filtered_empty"]:
+        note = "No model in the saved list can run through this program."
     elif err and stale:
         note = "Could not refresh the list; showing the saved copy."
     return {"groups": built["groups"], "fetched_at": cache["fetched_at"], "stale": stale,
-            "refreshing": refreshing, "could_not_load": False, "note": note}
+            "refreshing": refreshing, "could_not_load": False, "note": note,
+            "filtered_empty": built["filtered_empty"], "program_filter": program_filter}

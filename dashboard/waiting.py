@@ -76,7 +76,7 @@ EVENT_KINDS: Dict[str, Tuple[str, ...]] = {
     "limits_set": (), "trade_settings": (), "deployment": (), "backtest": (),
     "test_plan_locked": (), "test_plan_answer": (), "test_plan_setting": (), "test_not_saved": (),
     "review_ready": (), "news_check": (), "news_answer": (),
-    "auto_idea_read": (),   # the user read the code of an auto idea
+    "auto_idea": (), "auto_ideas_set": (), "auto_idea_read": (),   # one idea ended, its settings changed, or its code was read
     "data_source": (),   # a data source switched on or off: a setting, not a problem
     "agent_model_set": (),   # a preferred model for a kind of work: a setting, grants no right
 }

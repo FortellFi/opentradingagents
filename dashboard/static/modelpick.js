@@ -1,19 +1,19 @@
-/** A shared model picker, used by the preferred-model rows (agentmodels.js). A field that looks like
- *  the others; a click opens a panel with a search box, a row of company chips, the default
- *  ("Whatever my agent uses"), the models used here before, and each company with its newest few
- *  models and "Show all". Typing a name that is not listed offers "Use "…"". Arrows, Enter and Escape
- *  work; on a narrow screen the panel is a dimmed sheet from the bottom with a close button. It never
- *  moves the page: the panel is one body-level popover, so a row re-render never destroys an open
- *  panel; it is capped to the room on screen and opens upward when there is more room there, and it
- *  follows or closes when the page scrolls.
+/** A shared model picker, used by the preferred-model rows (agentmodels.js) and by Auto ideas
+ *  (autoideas.js). A field that looks like the others; a click opens a panel with a search box, a row
+ *  of company chips, the default ("Whatever my agent uses"), the models used here before, and each
+ *  company with its newest few models and "Show all". Typing a name that is not listed offers
+ *  "Use "…"". Arrows, Enter and Escape work; on a narrow screen the panel is a dimmed sheet from the
+ *  bottom with a close button. It never moves the page: the panel is one body-level popover, so a row
+ *  re-render never destroys an open panel; it is capped to the room on screen and opens upward when
+ *  there is more room there, and it follows or closes when the page scrolls.
  *
  *  The list is NOT hardcoded. It comes from GET /api/model-list (model_list.py, a public source cached
- *  on disk). The whole list is shown. The field and the panel show the readable name ("Claude Opus
- *  5.6") with the id small beside it; the stored value is the id.
+ *  on disk). A filter limits it to the models a program can run. The field and the panel show the
+ *  readable name ("Claude Opus 5.6") with the id small beside it; the stored value is the id.
  *
- *  Consumers register a field with mpRegister(id, {onpick, value, repaint}) and render mpTrigger(id,
- *  …). When a choice is made the panel calls onpick(value) and closes; the value is the model's own
- *  id, the alias word (e.g. "sonnet"), the typed text, or "" for the default.
+ *  Consumers register a field with mpRegister(id, {filter, onpick, value, repaint}) and render
+ *  mpTrigger(id, …). When a choice is made the panel calls onpick(value) and closes; the value is the
+ *  model's own id, the alias word (e.g. "sonnet"), the typed text, or "" for the default.
  *
  *  Top-level names are prefixed `mp`/`MP` so the render harness, which inlines every module into one
  *  scope, sees no clash with the other pages. */
@@ -21,10 +21,10 @@ import {esc} from "./util.js";
 import {getJSON} from "./app.js";
 
 export const MP = {
-  reg: {},            // id -> {onpick, value, placeholder, label, repaint}
+  reg: {},            // id -> {filter, onpick, value, placeholder, label, repaint}
   open: null,         // the open field id, or null
-  cat: null,          // the one loaded catalog: {loading, data, err, pollT, at}
-  index: {},          // value -> {name, id} across the loaded catalog, for the field's readable name
+  cats: {},           // filter key -> {loading, data, err, pollT, at}
+  index: {},          // value -> {name, id} across loaded catalogs, for the field's readable name
   search: "",
   company: "",        // a chosen company's vendor, or "" for all
   more: false,        // the company chips row expanded
@@ -34,13 +34,14 @@ export const MP = {
 };
 
 const MP_DEFAULT = "Whatever my agent uses";
+const MP_FILTER_KEY = f => f || "_all";
 const MP_CHEV = '<svg class="mp-chev" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
 const MP_CHECK = '<svg class="mp-check" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg>';
 const MP_DAY = 24 * 60 * 60 * 1000;
 
 /* Register (or re-register, idempotent) one field. Call this each time the row is painted. */
 export function mpRegister(id, cfg){
-  MP.reg[id] = Object.assign({onpick: () => {}, value: "", placeholder: MP_DEFAULT,
+  MP.reg[id] = Object.assign({filter: null, onpick: () => {}, value: "", placeholder: MP_DEFAULT,
                               label: "", repaint: null}, cfg || {});
 }
 
@@ -84,9 +85,10 @@ function mpBackdrop(show){
   b.hidden = !show;
 }
 
-function mpCat(){
-  if (!MP.cat) MP.cat = {loading: false, data: null, err: null, pollT: 0, at: 0};
-  return MP.cat;
+function mpCat(filter){
+  const key = MP_FILTER_KEY(filter);
+  if (!MP.cats[key]) MP.cats[key] = {loading: false, data: null, err: null, pollT: 0, at: 0};
+  return MP.cats[key];
 }
 
 function mpIndex(data){
@@ -96,12 +98,15 @@ function mpIndex(data){
   }));
 }
 
-async function mpFetch({refresh} = {}){
-  const c = mpCat();
+async function mpFetch(filter, {refresh} = {}){
+  const c = mpCat(filter);
   if (c.loading) return;
   c.loading = true; mpPaint();
   try {
-    const j = await getJSON("/api/model-list" + (refresh ? "?refresh=1" : ""));
+    const qs = [];
+    if (filter) qs.push("program=" + encodeURIComponent(filter));
+    if (refresh) qs.push("refresh=1");
+    const j = await getJSON("/api/model-list" + (qs.length ? "?" + qs.join("&") : ""));
     c.data = j.model_list; c.err = (c.data && c.data.could_not_load) ? (c.data.note || "could not load") : null;
     c.at = Date.now();
     mpIndex(c.data);
@@ -113,7 +118,7 @@ async function mpFetch({refresh} = {}){
   const d = c.data;
   if (d && d.refreshing && MP.open){
     clearTimeout(c.pollT);
-    c.pollT = setTimeout(() => { if (MP.open) mpFetch(); }, 1500);
+    c.pollT = setTimeout(() => { if (MP.open) mpFetch(filter); }, 1500);
   }
 }
 
@@ -122,11 +127,11 @@ export function mpOpenField(id, anchor){
   if (!cfg) return;
   MP.open = id; MP.anchor = anchor || MP.anchor; MP.search = ""; MP.company = ""; MP.more = false;
   MP.active = -1; MP.showAll = {};
-  const c = mpCat();
+  const c = mpCat(cfg.filter);
   // an open page keeps the list it once read: ask again when the copy is a day old, or the last read failed
   const tooOld = c.at && (Date.now() - c.at) > MP_DAY;
   const needs = !c.data || c.err || (c.data && c.data.stale) || tooOld;
-  if (needs && !c.loading) mpFetch(); else mpPaint();
+  if (needs && !c.loading) mpFetch(cfg.filter); else mpPaint();
   if (typeof requestAnimationFrame !== "undefined")
     requestAnimationFrame(() => { const s = document.querySelector("#mp-pop .mp-search"); if (s) s.focus(); });
 }
@@ -172,7 +177,7 @@ function mpOpt(value, name, {sub, note, cur} = {}){
 
 function mpBody(){
   const cfg = MP.reg[MP.open] || {};
-  const c = mpCat();
+  const c = mpCat(cfg.filter);
   const d = c.data;
   const cur = (cfg.value || "").trim();
   const s = MP.search.trim().toLowerCase();
@@ -236,6 +241,7 @@ function mpBody(){
 
   let foot = "";
   if (c.loading && !d) foot = `<div class="mp-foot">Loading the model list…</div>`;
+  else if (d && d.filtered_empty) foot = `<div class="mp-foot">${esc(d.note || "No model here can run through this program.")}</div>`;
   else if (d && d.could_not_load) foot = `<div class="mp-foot">${esc(d.note || "The list could not be loaded. Type the model your agent uses.")}</div>`;
   else {
     const date = d && d.fetched_at ? mpWhen(d.fetched_at) : "";
@@ -331,7 +337,7 @@ if (typeof document !== "undefined" && document.addEventListener){
     if (e.target.closest("[data-mp-more]")){ MP.more = true; mpPaint(); return; }
     const all = e.target.closest("[data-mp-all]");
     if (all){ MP.showAll[all.dataset.mpAll] = true; mpPaint(); return; }
-    if (e.target.closest("[data-mp-refresh]")){ mpFetch({refresh: true}); return; }
+    if (e.target.closest("[data-mp-refresh]")){ const cfg = MP.reg[MP.open] || {}; mpFetch(cfg.filter, {refresh: true}); return; }
   });
   document.addEventListener("input", e => {
     const s = e.target.closest && e.target.closest("#mp-pop .mp-search");

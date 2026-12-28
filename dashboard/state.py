@@ -387,6 +387,20 @@ def limits_loosening_reason(proposed: Dict[str, Any], current: Dict[str, Any]) -
     return None
 
 
+def _pid_alive(pid: Any) -> bool:
+    if not isinstance(pid, int) or pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True            # the process exists, owned by another user
+    except OSError:
+        return False
+    return True
+
+
 #: Set inside ``read_only()``: nothing under the app home is created, changed or locked.
 READ_ONLY = False
 

@@ -1,4 +1,5 @@
 import math
+import os
 import textwrap
 import threading
 
@@ -32,6 +33,29 @@ def no_absence_waits(monkeypatch):
     tests; only the real wait is skipped. tests/test_close_confirm.py checks it is asked for."""
     from dashboard.adapters import BaseAdapter
     monkeypatch.setattr(BaseAdapter, "_absence_sleep", lambda self, seconds: None)
+
+
+@pytest.fixture(autouse=True)
+def no_real_agent(monkeypatch, tmp_path_factory):
+    """No test ever asks a real AI: only a stand-in program in the tests' own temporary folder is
+    found, and starting anything else but Python itself is an error."""
+    import sys
+
+    from dashboard import agent_program
+    base = os.path.realpath(str(tmp_path_factory.getbasetemp())) + os.sep
+    find, run = agent_program.find, agent_program.run
+
+    def only_ours():
+        got = find()
+        return got if got and os.path.realpath(got["path"]).startswith(base) else None
+
+    def guarded(cmd, *a, **k):
+        if cmd[0] != sys.executable and not os.path.realpath(cmd[0]).startswith(base):
+            raise AssertionError(f"a test tried to start the real {cmd[0]}")
+        return run(cmd, *a, **k)
+    monkeypatch.setattr(agent_program, "INSTALL_DIRS", ())
+    monkeypatch.setattr(agent_program, "find", only_ours)
+    monkeypatch.setattr(agent_program, "run", guarded)
 
 
 def pytest_configure(config):

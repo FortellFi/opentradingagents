@@ -11,6 +11,7 @@ import {BT_STATS, D, PRACTICE_USD, deskLoad, statStrip} from "./desk.js";
 import {newsDetailCard} from "./newscheck.js";
 import {ago, fmtDay, fmtUsdS} from "./state.js";
 import {accountLabel, conns, positions, stakesTag} from "./trading.js";
+import {aiCodeNotice} from "./autoideas.js";
 
 /* What page is open and what the server said about it. The symbol, when the route carries
    one, highlights that market in "Where it runs" and nothing else. */
@@ -451,6 +452,7 @@ export function strategyHTML(it){
   // that only does what Back does was clutter at the top of the page.
   return `<div class="ldetail det">
     ${realMoneyAutoBanner(it)}
+    ${aiCodeNotice(it.name, it.auto_code, {desc: it.description})}
     ${hero(it)}
     ${newsDetailCard((D.stages || []).find(s => s.strategy === it.name))}
     ${whereItRuns(it)}

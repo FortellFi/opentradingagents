@@ -116,6 +116,9 @@ const {versionLine} = (() => { __VERSION__
 const costed = r => { const c = r && r.costs; return !!c && ((+c.fee_bps || 0) > 0 || (+c.slippage_bps || 0) > 0); };
 // the account view (accounts.js), without its click listeners: the harness has no real document
 __ACCOUNTS__
+// Auto ideas (autoideas.js), imported by desk-v3.js; a sentinel card and an empty tile line, so the
+// Describe stage and the pipeline render here. The real module is exercised in test_autoideas_render.py
+const aiCard = () => "AUTO_IDEAS_CARD", aiTileLine = () => "", aiCodeNotice = () => "";
 __DESKV3__
 const out = {};
 // Items 2/4: with paper tracks present, the default "all" scope shows a card per account (venue +

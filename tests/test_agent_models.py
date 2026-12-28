@@ -20,7 +20,7 @@ def test_default_is_whatever_my_agent_uses(strat_home):
     st = am.status()
     assert st["default_text"] == "whatever my agent uses"
     assert "runs no AI model itself" in st["truth"]
-    assert "nothing in the project acts on them yet" in st["truth"]
+    assert "With Auto ideas on, the app asks your own agent program for one idea at a time" in st["truth"]
     assert [k["key"] for k in st["kinds"]] == am.KEYS
     for k in st["kinds"]:
         assert k["is_default"] and k["preferred"] is None

@@ -20,6 +20,7 @@ import {accountLabel, accountStanding, brandsOf, conns, exName, floorFor, markHT
 import {lessonsButton, lessonsEnsure, lessonsKeepForm, lessonsKeepModal, lessonsModalHTML} from "./lessons.js";
 import {acctAll, acctAllExtras, acctAllRows, acctBar, acctEndedExtras, acctEndedPnl, acctIsAll, acctOf, acctTrading, acctViewed, acctWith} from "./accounts.js";
 import {WI, whatifChip, wireWhatif} from "./whatif.js";
+import {aiCard, aiTileLine, aiCodeNotice} from "./autoideas.js";
 
 /* The classic step view has been removed: the v3 Desk is the only Desk. */
 
@@ -1159,7 +1160,7 @@ function pipeline(pos){
   return `<div class="d3-pipe">${tiles.map((t, i) => `
     <button class="d3-pstep has-tip${i >= 2 ? " tip-r" : ""} ${DV.stageFilter === t.k ? "on" : ""}" data-stage="${t.k}" aria-pressed="${DV.stageFilter === t.k}">
       <span class="pk"><span class="ring s-${t.status}"></span>${t.lab}</span>
-      <span class="pc">${t.c}</span><span class="ps">${esc(t.sub)}</span>
+      <span class="pc">${t.c}</span><span class="ps">${esc(t.sub)}</span>${t.k === "idea" ? aiTileLine() : ""}
       ${tipHTML("", {title: t.lab, status: t.word, statusCls: SCLS[t.status] || "", kv: t.kv.map(([k, v]) => [k, String(v)])})}
     </button>`).join("")}</div>`;
 }
@@ -1495,6 +1496,7 @@ function describeStage(){
   return `<div class="ds-wrap">
     ${describeGoalHead()}
     <div class="ds-intro"><h2>From your goal to a first strategy</h2><p>This is where the path starts. Pick one of the two ways in, say it to your agent in the chat, and it takes it from there. No money is involved until you switch it on.</p></div>
+    ${aiCard()}
     ${describeWays()}
     ${extras}
   </div>`;
@@ -1646,7 +1648,7 @@ function liveCard(x){
     <div class="gh"><a class="snm" href="${stratHref(strat)}" title="Open the ${esc(strat)} strategy page">${esc(strat)}</a>${syms.length ? `<span class="sy">${esc(symLabel)}</span>` : ""}</div>
     <div class="gp ${bigTone}"${pnlBreak ? ` title="${esc(pnlBreak)}"` : ""}>${big}</div>
     <div class="gsub" title="${esc(sub)}">${esc(sub)}${subDetail ? detailsButton(subDetail, "Why the venue refused") : ""}</div>
-    ${liveConnLine(strat, mine)}${ruleCardLine(strat)}${nextCheckLine(strat, syms)}${newsCardLine(s)}${versionLine(strat, "", "live")}
+    ${aiCodeNotice(strat, s.auto_code)}${liveConnLine(strat, mine)}${ruleCardLine(strat)}${nextCheckLine(strat, syms)}${newsCardLine(s)}${versionLine(strat, "", "live")}
     ${oooNote(st)}${cardSpark(cardSeries("live", strat, mine), inTrade ? (toneOf(openPnl) === "down" ? "down" : "up") : undefined)}${gnext(offBy ? "next: you decide if it goes back on" : st.next)}</div>`;
 }
 function backtestCards(pos){
