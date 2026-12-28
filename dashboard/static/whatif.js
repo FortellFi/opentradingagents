@@ -128,11 +128,10 @@ function wiHeadline(h, data, toggle){
   const period = p.from ? `<span class="wi-period">since ${esc(wiDay(p.from))}</span>` : "";
   const num = (k, lab, v, tone, title) =>
     `<div class="wi-n"${title ? ` title="${esc(title)}"` : ""}><span class="k">${lab}</span><span class="v ${tone || ""}">${v}</span></div>`;
-  const usd = h.net_usd == null ? "n/a" : fmtUsdS(h.net_usd, 2);
   const resTone = h.verdict === "about even" ? "flat" : wiTone(h.net_r);
   const nums =
     num("result", "Result", wiR(h.net_r, true), resTone, R_HOVER) +
-    num("usd", "In dollars", usd, resTone) +
+    (h.net_usd == null ? "" : num("usd", "In dollars", fmtUsdS(h.net_usd, 2), resTone)) +
     num("w", "Wins", h.wins, "up") +
     num("l", "Losses", h.losses, "down") +
     num("o", "Still open", h.open, "mut") +
@@ -143,8 +142,9 @@ function wiHeadline(h, data, toggle){
     <div class="wi-nums">${nums}</div>
     <div class="wi-say">${say}</div>
     <div class="wi-risk">R is the result divided by what each trade risked (${esc(R_HOVER)}).
-      Dollars are at ${esc(h.risk_label || "your current risk per trade")}${h.risk_per_trade_usd != null
-        ? " (" + fmtUsd(h.risk_per_trade_usd, 2) + ")" : ""}.</div>
+      ${h.risk_per_trade_usd != null
+        ? `Dollars use ${esc(h.risk_label || "what your real trades risked")} (${fmtUsd(h.risk_per_trade_usd, 2)}).`
+        : "No dollars: " + esc(h.risk_label || "no real trade yet shows what a trade risks") + "."}</div>
   </div>`;
 }
 
@@ -230,11 +230,12 @@ function wiHonesty(data){
     const amt = (low != null && a.floor_usd != null)
       ? `<span class="wi-floornum">${fmtUsd(low, 0)} of ${fmtUsd(a.floor_usd, 0)}</span>` : "";
     floor = (a.floor_breached
-      ? `<span class="wi-flag down">would breach your loss floor (worst case)</span>`
+      ? `<span class="wi-flag down">would breach your loss floor${a.accounts > 1 && a.worst_case_connection
+        ? " on " + esc(a.worst_case_connection) : ""} (worst case)</span>`
       : `<span class="wi-flag up">inside your loss floor (worst case)</span>`) + amt;
   } else {
     floor = `<span class="wi-flag mut">${a.floor_usd == null
-      ? "no loss floor set" : "balance before this period not known"}</span>`;
+      ? "no loss floor set" : "no real trade to size them by"}</span>`;
   }
   const slots = (data.extra_slots && data.extra_slots.rows || []).map(r => {
     const lab = r.baseline ? `Your current max (${r.limit})` : `+${r.extra} slot${r.extra === 1 ? "" : "s"} (max ${r.limit})`;
@@ -245,19 +246,27 @@ function wiHonesty(data){
   const base = data.extra_slots ? data.extra_slots.max_open_positions : null;
   const earlier = (data.extra_slots && data.extra_slots.earlier_limits) || [];
   const openLine = (a.open_now || a.real_open)
-    ? `<div class="wi-n"><span class="k">Open now, worst case at stops</span><span class="v mut">${
+    ? `<div class="wi-n"><span class="k">Open now</span><span class="v mut">${
         a.open_now} what if, ${a.real_open} real</span></div>` : "";
+  const worstLine = a.floor_known && a.worst_case_open
+    ? `<div class="wi-n" title="Real and what-if trades open together when it would have been worst">
+        <span class="k">At the worst moment</span><span class="v mut">${a.worst_case_open} open, ${
+        fmtUsd(a.worst_case_stop_usd, 0)} at their stops</span></div>` : "";
+  const out = a.floor_known && a.not_counted
+    ? `${a.not_counted} trade${a.not_counted === 1 ? "" : "s"} with no known price or risk ${
+        a.not_counted === 1 ? "is" : "are"} not in the worst case. ` : "";
   return `<div class="wi-honest">
     <div class="wi-hh">If you had taken every one, on top of your real trades</div>
     <div class="wi-hgrid">
       <div class="wi-n"><span class="k">Most what-if open at once</span><span class="v">${a.max_concurrent}</span></div>
       <div class="wi-n"><span class="k">Worst running drop</span><span class="v down">${wiLoss(a.worst_drawdown_r)}</span></div>
       <div class="wi-n"><span class="k">Loss floor</span><span class="v">${floor}</span></div>
+      ${worstLine}
       ${openLine}
     </div>
     ${slots ? `<div class="wi-slots"><div class="wi-sl-h">With more slots${base != null
         ? ` (your max is ${base})` : ""}</div>${slots}${earlier.length ? `<div class="wi-est">Your max was ${earlier.map(esc).join(" or ")} for some of these. Extra slots are counted from the max in force then.</div>` : ""}</div>` : ""}
-    <div class="wi-est">An estimate from past prices, not advice. These trades could not all have
+    <div class="wi-est">${out}An estimate from past prices, not advice. These trades could not all have
       been taken, and nothing here suggests changing a limit.</div>
   </div>`;
 }

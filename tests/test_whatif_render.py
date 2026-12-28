@@ -44,7 +44,7 @@ EVIL = "<script>alert('x')</script>\" onload=\"y"
 PAYLOAD = {
     "headline": {"signals": 3, "wins": 1, "losses": 1, "open": 1, "unclear": 0, "finished": 2,
                  "net_r": 1.5, "net_usd": 3.0, "open_r": 0.2, "risk_per_trade_usd": 2.0,
-                 "risk_label": "your current risk per trade", "catching_up": 0, "verdict": "gain"},
+                 "risk_label": "the middle planned risk of your 7 real trades", "catching_up": 0, "verdict": "gain"},
     "period": {"from": 1700000000, "to": 1700600000},
     "by_rule": [{"rule": "max_open_positions", "label": EVIL, "count": 3, "wins": 1, "losses": 1,
                  "open": 1, "unclear": 0, "finished": 2, "net_r": 1.5, "net_usd": 3.0,
@@ -151,6 +151,28 @@ def test_chart_axes_are_html_not_stretched_svg_text():
 def test_floor_line_shows_dollars_against_the_floor():
     html = _run(PAYLOAD)
     assert "wi-floornum" in html and " of " in html   # e.g. "-$3 of $10"
+
+
+def test_worst_moment_is_shown_with_what_was_open():
+    payload = dict(PAYLOAD)
+    payload["all_at_once"] = dict(PAYLOAD["all_at_once"], worst_case_open=3, worst_case_stop_usd=6.0,
+                                  worst_case_low_usd=-6.0, floor_usd=5.0, floor_breached=True,
+                                  accounts=2, worst_case_connection=EVIL, not_counted=1)
+    html = _run(payload)
+    assert "At the worst moment" in html and "3 open, $6 at their stops" in html
+    assert "would breach your loss floor on &lt;script&gt;" in html and "<script>" not in html
+    assert "1 trade with no known price or risk is not in the worst case" in html
+
+
+def test_no_dollars_without_a_real_trade():
+    payload = dict(PAYLOAD)
+    payload["headline"] = dict(PAYLOAD["headline"], net_usd=None, risk_per_trade_usd=None,
+                               risk_label="no real trade yet shows what a trade risks")
+    payload["all_at_once"] = dict(PAYLOAD["all_at_once"], floor_known=False)
+    html = _run(payload)
+    assert "In dollars" not in html and "Dollars use" not in html
+    assert "No dollars: no real trade yet shows what a trade risks." in html
+    assert "+1.5 R" in html and "no real trade to size them by" in html
 
 
 def test_about_even_headline_renders():

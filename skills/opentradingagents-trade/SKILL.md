@@ -414,7 +414,8 @@ anything.
 
 When the user asks "why did it not trade", "what did I miss", or whether their limits are
 protecting them or costing them, run `what-if` and read its `says` lines. It shows, in R and
-in dollars at their current risk per trade, how the refused signals would have ended, grouped
+in dollars at what their real trades usually risk (R only while there is no real trade to size
+by; never use the per-trade limit instead), how the refused signals would have ended, grouped
 by the rule that stopped each (a rule "helped" when those trades would have lost, "cost you"
 when they would have made). Always say how many finished signals a verdict rests on: under 20
 it is "too few to tell". It is an estimate from past prices of trades that could not all have

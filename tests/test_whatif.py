@@ -665,3 +665,131 @@ def test_refresh_max_markets_caps_a_round(strat_home):
     cs = [mk(i, 100, 101, 99, 100) for i in range(10)]
     out = whatif.refresh(home=strat_home, fetch=lambda *a: cs, max_markets=1)
     assert out["markets_done"] == 1 and out["done"] is False and out["stopped"]
+
+
+# ----------------------------------------------------------------- the worst case, moment by moment
+
+T0 = 1_800_000_000   # a real clock time in seconds, on an hour
+
+
+def _held(sym, start_h, end_h, r=1.0, conn="demo-exchange", ended="target"):
+    """A what-if trade whose signal bar opens at hour ``start_h``: it enters one hour later."""
+    bar = (T0 + start_h * 3600) * 1000
+    return {"signal_id": f"sample-trend:{sym}:{bar}:enter_long", "connection": conn,
+            "strategy": "sample-trend", "symbol": sym, "side": "long", "bar_ts": bar,
+            "at": bar // 1000 + 3605, "timeframe": "1h", "rule": "max_open_positions",
+            "outcome": {"ended": ended, "r": r, "exit_ts": (T0 + end_h * 3600) * 1000}}
+
+
+def _real(start_h, end_h, pnl, risk, conn="demo-exchange"):
+    t = _Trip(T0 + end_h * 3600, pnl, risk, opened_at=T0 + start_h * 3600)
+    t.connection = conn
+    return t
+
+
+def test_worst_case_is_the_busiest_moment_not_the_end():
+    # Three trades overlap and all close with a profit. Each risks $2 and the floor is $5: with
+    # all three open, every stop being hit is 3 x $2 = $6, past the floor. Nothing is open at the end.
+    rows = [_held("ZEPH", 0, 10), _held("NODE", 1, 11), _held("GLID", 2, 12)]
+    rep = whatif.aggregate(rows, 2.0, "label", limits={"max_total_loss_usd": 5.0})
+    a = rep["all_at_once"]
+    assert a["open_now"] == 0 and a["max_concurrent"] == 3
+    assert a["worst_case_low_usd"] == pytest.approx(-6.0)
+    assert a["worst_case_open"] == 3 and a["worst_case_stop_usd"] == pytest.approx(6.0)
+    assert a["floor_breached"] is True
+    assert a["worst_case_at"] == a["floor_breached_at"] == T0 + 3 * 3600   # the third one enters
+    text = " ".join(rep["says"])
+    assert "would have breached your loss floor" in text and "stayed inside" not in text
+    # one after the other they never risk more than $2 together
+    rows = [_held("ZEPH", 0, 3), _held("NODE", 3, 6), _held("GLID", 6, 9)]
+    rep = whatif.aggregate(rows, 2.0, "label", limits={"max_total_loss_usd": 5.0})
+    a = rep["all_at_once"]
+    assert a["max_concurrent"] == 1 and a["worst_case_low_usd"] == pytest.approx(-2.0)
+    assert a["floor_breached"] is False and "stayed inside" in " ".join(rep["says"])
+
+
+def test_worst_case_counts_real_results_and_real_open_risk_at_that_moment():
+    # By hand: a real trade lost $3 before (hours 0 to 1). At hour 5 one what-if ($2) and a real
+    # trade risking $4 are open together: -3 - 2 - 4 = -9. The real one then closes $1 up.
+    trips = [_real(0, 1, -3.0, 3.0), _real(5, 6, 1.0, 4.0)]
+    rep = whatif.aggregate([_held("ZEPH", 2, 10)], 2.0, "label", real_trips=trips,
+                           limits={"max_total_loss_usd": 8.0})
+    a = rep["all_at_once"]
+    assert a["worst_case_low_usd"] == pytest.approx(-9.0) and a["worst_case_open"] == 2
+    assert a["floor_breached"] is True and a["worst_case_at"] == T0 + 5 * 3600
+
+
+def test_the_floor_is_judged_per_account():
+    # The floor is one account's own. Two accounts with $4 at risk each are not one with $8, and a
+    # $50 gain on one does not cover the other.
+    rows = [_held("ZEPH", 0, 10, conn="demo-a"), _held("NODE", 0, 10, conn="demo-b")]
+    rep = whatif.aggregate(rows, 4.0, "label", limits={"max_total_loss_usd": 6.0})
+    assert rep["all_at_once"]["worst_case_low_usd"] == pytest.approx(-4.0)
+    assert rep["all_at_once"]["floor_breached"] is False
+    trips = [_real(-5, -4, 50.0, 4.0, conn="demo-a"), _real(-5, -4, -3.0, 4.0, conn="demo-b")]
+    a = whatif.aggregate(rows, 4.0, "label", real_trips=trips,
+                         limits={"max_total_loss_usd": 6.0})["all_at_once"]
+    assert a["worst_case_low_usd"] == pytest.approx(-7.0) and a["floor_breached"] is True
+    assert a["worst_case_connection"] == "demo-b"
+
+
+def test_floor_reassurance_says_what_it_left_out():
+    lost = _held("NODE", 0, 10)
+    lost["outcome"] = {"ended": "unclear", "r": None, "exit_ts": None}
+    rep = whatif.aggregate([_held("ZEPH", 0, 10), lost], 2.0, "label",
+                           real_open=[{"opened_at": T0, "planned_risk": None}],
+                           limits={"max_total_loss_usd": 50.0})
+    assert rep["all_at_once"]["not_counted"] == 2
+    assert "2 trades with no known price or risk are left out" in " ".join(rep["says"])
+
+
+# ----------------------------------------------------------------- dollars: what real trades risk
+
+def _took(sym, at, risk, pnl, conn="acc1", strat="s"):
+    base = {"connection": conn, "symbol": sym, "strategy": strat, "side": "long", "qty": 1.0, "entry": 100.0}
+    return [{**base, "event": "opened", "at": at, "stop": 100.0 - risk, "target": 110.0},
+            {**base, "event": "closed", "at": at + 60, "exit": 100.0 + pnl, "pnl": pnl}]
+
+
+def test_dollars_use_the_risk_real_trades_carried_not_the_cap(strat_home):
+    # The cap is $10 a trade, the real trades risked $1, $2 and $6: the middle is $2, so a refused
+    # signal that made 2 R would have made $4, not $20.
+    sig = "s:BTCUSDT:3600000:enter_long"
+    log = [_rej(sig)] + _took("ZEPH", 200, 1.0, 1.0) + _took("NODE", 400, 2.0, -2.0) + _took("GLID", 600, 6.0, 3.0)
+    outcomes = {whatif._okey(sig, "acc1"): {"ended": "target", "r": 2.0, "exit_ts": 7200000}}
+    cfg = {"limits": {"max_risk_per_trade_usd": 10.0, "max_open_positions": 1, "max_total_loss_usd": 50.0}}
+    sigs = [_sig("s", "BTCUSDT", 3600000, 98.0, 104.0)]
+    rep = whatif.build(home=strat_home, cfg=cfg, trade_log=log, signals=sigs, outcomes=outcomes)
+    h = rep["headline"]
+    assert h["risk_per_trade_usd"] == pytest.approx(2.0) and h["net_usd"] == pytest.approx(4.0)
+    assert rep["by_rule"][0]["net_usd"] == rep["signals"][0]["usd"] == pytest.approx(4.0)
+    assert "3 real trades" in h["risk_label"] and "$2.00" in rep["says"][0]
+
+
+def test_no_real_trade_means_r_only(strat_home):
+    # Nothing real to size them by: the cap is not a stand-in, so there are no dollars at all.
+    sig = "s:BTCUSDT:3600000:enter_long"
+    outcomes = {whatif._okey(sig, "acc1"): {"ended": "target", "r": 2.0, "exit_ts": 7200000}}
+    cfg = {"limits": {"max_risk_per_trade_usd": 10.0, "max_open_positions": 1, "max_total_loss_usd": 50.0}}
+    rep = whatif.build(home=strat_home, cfg=cfg, trade_log=[_rej(sig)], outcomes=outcomes,
+                       signals=[_sig("s", "BTCUSDT", 3600000, 98.0, 104.0)])
+    h = rep["headline"]
+    assert h["net_r"] == pytest.approx(2.0)
+    assert h["net_usd"] is None and h["risk_per_trade_usd"] is None and rep["signals"][0]["usd"] is None
+    assert rep["by_rule"][0]["net_usd"] is None
+    assert rep["all_at_once"]["floor_known"] is False
+    text = " ".join(rep["says"])
+    assert "$" not in text and "stayed inside" not in text and "cannot be said" in text
+
+
+def test_a_strategy_filter_still_counts_the_rest_of_the_account(strat_home):
+    # The floor and the slots belong to the account, so another strategy's open trade counts even when
+    # the report is narrowed to one strategy: $2 what-if + $30 real open = $32, past a $20 floor.
+    sig = "s:BTCUSDT:3600000:enter_long"
+    log = [_rej(sig, reasons=["1 positions are already open (your max is 1)"])] + _took("ZEPH", 50, 2.0, 1.0) + _took("NODE", 60, 30.0, 0.0, strat="box-fade")[:1]
+    outcomes = {whatif._okey(sig, "acc1"): {"ended": "target", "r": 2.0, "exit_ts": 7200000}}
+    cfg = {"limits": {"max_risk_per_trade_usd": 10.0, "max_open_positions": 1, "max_total_loss_usd": 20.0}}
+    rep = whatif.build(home=strat_home, cfg=cfg, trade_log=log, outcomes=outcomes, strategy="s",
+                       signals=[_sig("s", "BTCUSDT", 3600000, 98.0, 104.0)])
+    assert rep["all_at_once"]["floor_breached"] is True
+    assert rep["extra_slots"]["rows"][0]["taken"] == 0   # the other strategy holds the one slot

@@ -173,12 +173,13 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   strategy's trailing, time-limit and exit-signal rules when it is still present. A refused
   signal that was opened on a retry is not counted; repeats of a state strategy while one
   what-if trade is open are not counted; one signal sent to two accounts is counted per
-  account. The headline is in R (result over risk) and in dollars at your current risk per
-  trade; a by-rule table says whether each rule "helped" (they would have lost) or "cost you"
+  account. The headline is in R (result over risk) and in dollars at the middle planned risk of
+  your real trades, never the per-trade limit (R only while there is no real trade); a by-rule table says whether each rule "helped" (they would have lost) or "cost you"
   (they would have made), or is "too few to tell" under 20 finished signals; a list and a
   running-R curve sit next to the real account's result. An honest "if you had taken every
-  one" block shows the most positions open at once, the worst running drop, whether that would
-  have breached your loss floor, and a "with one more slot" estimate against the real trades
+  one" block shows the most positions open at once, the worst running drop, whether your loss
+  floor would have held at the worst moment (each account walked through time: the result so far
+  minus the planned risk of everything open then, real and what-if), and a "with one more slot" estimate against the real trades
   for the max open positions limit plus 1, 2 and 3. It is labelled an estimate from past
   prices, not advice, and never suggests changing a limit. Losers are shown as plainly as
   winners. A compact "N signals not traded: +X R" line on the Desk links to it. Prices are
