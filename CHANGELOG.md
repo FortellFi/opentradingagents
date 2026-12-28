@@ -11,6 +11,15 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 ## [Unreleased]
 
 ### Added
+- An entry that fails is followed up instead of dropped. A passing fault (the venue is busy or not
+  reachable) with surely nothing placed is tried again after 1, 3 and 8 minutes, within the first 10%
+  of the candle (`execution.entry_retry_cutoff`; 0 switches it off). Anything a person should decide,
+  and a retry that ran out of time, goes to the approvals with the reason. An order that may have
+  reached the venue is never sent again. Your limits stay as they are. Each signal has one record
+  (`entry_tries.json`), so it is entered at most once, also after a restart: before, a restart within
+  the candle entered a failed, skipped or already closed signal again. `opentradingagents trading`
+  lists the records in `entry_tries`. An adapter says when nothing was placed; CCXT and Fortell do,
+  and on any other adapter a refused order ends as before while a failed price read is tried again.
 - Dashboard: the Positions page now has four tabs over the data the desk already holds, each with
   its own Venue, Strategy, Market, side-or-kind filters and a search box. A filter select stays shown
   while a value is set (with a Clear control), so a tab is never left empty with no visible reason,
@@ -157,6 +166,13 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   when it trades, and the account curve moves with the live value. Only real changes move: opening a
   page, switching tabs or redrawing does not. Switch it off under Your profile; the system setting
   for reduced motion is respected.
+- A full disk no longer stops the way out of a trade. When positions, the kill switch, a stop of new
+  trades, the reached loss floor or the trade log cannot be saved, they are kept in memory: the kill
+  switch, exits, stops hit at the venue, trailing stops, time limits and the loss floor go on. Before,
+  the kill switch closed nothing and an exit was sent but never booked. No new trade opens until
+  everything is saved, and an entry goes out only when its position can be saved. The page says it on
+  top ("Nothing can be saved"), an alert is sent, and a command that could not save ends with an error.
+  It is all written when there is room again. What is only in memory is lost if the app stops first.
 - `wait --for KIND [KIND ...]`: your agent waits quietly (local files only, no venue call) until a
   signal, trade, approval, problem or stop happens and gets one answer with a `cursor`; `--since CURSOR`
   continues with no event missed or repeated. Read-only: it never approves, closes or changes anything.
@@ -218,6 +234,13 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   one is there by then, nothing is changed and the page asks you to look again. A
   position the app cannot tell from your own trade is held for your answer, and Stop all trading
   does not close it: the notice, the position, the confirm window and the stop summary say so.
+- A new account and the loss floor work together. The floor you set for one account now closes its
+  positions when it is the tighter one; before, it only refused new entries. A new account with a
+  smaller balance is never read as a loss of the old one, so nothing is closed over it. Starting it
+  clears a floor the old account had reached, never one of its own, and measures its balance and
+  currency together. Raising the shared floor does not free an account stopped at its own floor;
+  Re-measure does. The time its strategies were off while it waited is on record, so live vs
+  backtest does not count that time as missed trades.
 - Start from your goal. Onboarding now begins with the goal in your own words plus a kind
   (learn, test or trade), defined once so the chat and the dashboard share it. The kind shapes
   the rest: learn and test are not asked about a venue, risk per trade or the loss floor until
@@ -331,6 +354,14 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   Choosing a pause does not count as choosing your money limits. Not modelled in backtests.
 
 ### Changed
+- Turning trading back on after the kill switch is the user's step, in the dashboard: `unkill` is
+  removed, and **Resume trading** now shows on every banner that says trading is stopped, also while
+  a position is still open. The dashboard's web address refuses what loosens when the call does not
+  come from the page: resuming, a looser limit or pass rule, a strategy set to trade more, going
+  live, approving an order, connecting or removing a connection, and measuring the loss floor again.
+  Stopping, tightening and switching off need no such check, but are recorded as a script's and
+  handled as from the CLI: a tighter rule keeps the losses counted so far and a reached floor stays
+  reached. `promote` and `trade` stay the way for your agent after your yes. A program running as you can still imitate a browser: this stops a habit, not an attacker.
 - The deflated Sharpe now counts every try, not every strategy. The trial count used to be the
   number of distinct strategies with a recorded backtest, so forty settings of one strategy
   counted as one try and an edited `signal.py` under the same `version:` was not counted at all.
@@ -403,6 +434,9 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   runs free. Results already saved are not changed.
 
 ### Fixed
+- A failed entry that waits to be tried again now also ends for good when new trades were stopped or
+  the loss floor was reached since its first try. Before, it could still go out by itself after you
+  allowed new trades again or released the floor.
 - Sharing a backtest report no longer crashes. The "Is the edge real?" block of the report was
   built and then not returned, so any run saved with those checks could not be shared.
 - A position whose stop was refused and whose emergency close failed too is no longer lost.

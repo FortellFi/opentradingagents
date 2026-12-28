@@ -2837,6 +2837,15 @@ def test_all_accounts_draws_one_line_per_account_and_keeps_the_title_elsewhere(p
     assert ">All accounts<" in plain, "the normal view keeps its title"
 
 
+def test_a_floor_reached_now_is_not_said_of_an_ended_account_or_one_that_waits(page, d, tmp_path):
+    p = accounts_page(page)
+    p["trading"]["floor_latched"] = {"fortell-eval": {"floor": 40, "loss": 50, "account": "a2"}}
+    views = render(p, d, tmp_path)["acctviews"]
+    assert "floor reached" in views["current"] and "floor reached" not in views["a1"].split("reached its loss floor")[-1]
+    p["trading"]["accounts"]["connections"]["fortell-eval"]["hold"] = {"kind": "changed", "from": "a1", "to": "a2"}
+    assert ">not set yet<" in render(p, d, tmp_path)["acctviews"]["current"]
+
+
 # ── the account notice: small, in the sidebar, one per kind ──────────────────
 
 def held(page, hold, label="Account 1"):

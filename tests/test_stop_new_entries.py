@@ -98,7 +98,7 @@ def test_the_kill_switch_still_closes_and_wins_when_both_are_on(t):  # noqa: F81
     res = t.kill(True)
     assert len(res["closed"]) == 1 and t.positions() == {}
     # turning the kill switch off does not turn stop-entries off
-    t.kill(False)
+    t.kill(False, source="dashboard")
     assert t.entries_stopped() and not t.kill_on()
 
 

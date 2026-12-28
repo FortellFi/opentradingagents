@@ -377,6 +377,22 @@ stop and target, counted against the limits and covered by exits and the kill sw
 the venue shows it (`open_confirmed`, with the real entry and size) or two reads in a row show
 it is not there (`open_not_filled`, nothing booked).
 
+**An entry that failed.** The `failed` row in the journal says what comes next in `next_step`:
+
+| `next_step` | When | What happens |
+|---|---|---|
+| `retry` | A passing fault (the venue is busy or not reachable) and surely nothing was placed | Tried again after 1, 3 and 8 minutes, within the first 10% of the candle (`execution.entry_retry_cutoff`, 24 minutes on 4h; 0 switches retries off). Then the user is asked |
+| `ask` | Nothing was placed, but a person should decide (a missing permission, not enough margin, a venue rule) | It waits in the approvals with the reason in `asked_because`, until the signal expires |
+| `unsure` | The order may have reached the venue | Never sent again and never asked. Tell the user to check the venue |
+
+A retry runs every check again, is never larger than the first size, and allows less chasing (0.25×
+the stop distance). It ends for good when, since the first try, the kill switch was used, new trades
+were stopped, the loss floor was reached, the account waited for the user's choice or its trade was
+changed, also when that was lifted since. A signal is entered once: after a restart one that was
+handled before is not entered again (`entry_retry` with `step: already_handled`). To see where each
+one stands, read `entry_tries` in `opentradingagents trading` (`state`, `tries`, `next_at`, `why`,
+`outcome`). Never place a failed entry by hand for the user, and never raise a limit to get it in.
+
 **Liquidation before the stop.** With leverage the stop can sit beyond the liquidation price,
 and then the venue closes the position first. Every entry (signal, approval and missed-fill
 retry) is checked at the price then: it is **refused** when the exchange would liquidate it
@@ -569,12 +585,24 @@ answer on the page when they start the account.
 If the user wants to stop, or anything looks wrong:
 ```
 $CLI kill         # skips pending approvals and closes every position opentradingagents opened
-$CLI unkill       # allow trading again
 ```
 The dashboard has the same switch ("Stop all trading").
 
+**Turning trading back on is the user's step, in the dashboard only.** No command does it, and a
+yes in the chat does not change that. When the user asks for it, tell them to press **Resume
+trading** in the red strip at the top of the dashboard.
+
+The same line holds for the dashboard's web address: do not call it from a script. Loosening a
+limit or a pass rule, going live, approving an order and connecting are refused there unless they
+come from the page. After the user's yes, use `promote` or `trade`.
+
 Backtests and signals are not promises. Trading futures can lose real money quickly; say so
 when the user moves from testnet to a live connection.
+
+If a command answers "This could not be saved", the disk is full: the closes it sent did go out, but the
+switch itself is gone when the command ends. Tell the user to free some space, to use **Stop all
+trading** on the dashboard page meanwhile (it keeps the switch while it runs), and not to restart the
+dashboard before there is room: its page says "Nothing can be saved" while something is only in memory.
 
 ## Evidence before claims
 
@@ -610,12 +638,14 @@ When the loss reaches it (two separate account reads in a row, never on a balanc
 cannot be read), the running dashboard closes every position opentradingagents opened on that
 account, never one the user opened by hand, and places nothing new there until the user
 raises the floor or presses Re-measure on the connection in the dashboard. No CLI command
-clears it: `unkill` does not, and `limits --set` can only lower the floor. While the account's
+clears it, and `limits --set` can only lower the floor. While the account's
 loss cannot be measured at all (no starting balance above zero, as when the account was empty
 when it was connected, or the balance read fails), new entries there are refused with that
 reason; nothing is closed on an unreadable balance. The user presses Re-measure to go on. A
 withdrawal large enough to reach the floor closes positions: tell the user to press Re-measure
 right after moving money.
+An account the user started with its own floor stops at the tighter of the two; stopped at its
+own, only Re-measure (or a new account) lets it trade again, not a higher shared floor.
 
 Some exchanges have a floor of their own — a prop-firm drawdown rail, a margin line — and
 the adapter reports what is left of it. An entry risking more than that remaining room is

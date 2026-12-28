@@ -41,6 +41,9 @@ class Adapter(BaseAdapter):
         # 1. entry that fills only within max_slippage_pct of the current price (else NoFillError)
         # 2. stop-loss order AT THE BROKER (reduce-only) for the filled qty  3. optional target
         # If the stop fails: close the position, then raise ProtectionError(...)
+        # Optional: when the broker surely placed nothing, say so, and the engine tries the entry again
+        # later or asks you instead of dropping it. Put what comes before the order under
+        # ``with before_send():``; for a named refusal, ``raise not_placed(AdapterError("..."))``.
         raise NotImplementedError
 
     def cleanup(self, symbol):

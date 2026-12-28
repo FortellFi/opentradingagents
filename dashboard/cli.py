@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import List, Optional
 
 from . import (__version__, accounts, alerts, backtest, case_against, codecheck, costs as costs_mod, dashboard, data, deflated, deployments, exits,
-               fewtrades, fingerprint, floor_odds, inputs as inputs_mod, leadtime, lessons, library, liquidation,
+               fewtrades, fingerprint, floor_odds, inputs as inputs_mod, kept, leadtime, lessons, library, liquidation,
                live_accounts, live_check, losing_streak, markets, nearby, newsgate, odds, paper, pauses, pooled,
                random_entry, review, risk, share, sources, spec, state,
                switchoff, trader, universes, variants, versions, whatif)
@@ -17,6 +17,10 @@ from .providers import sec_edgar, treasury
 
 
 def _print(obj) -> None:
+    if isinstance(obj, dict) and kept.status():   # what this command kept in memory ends with it
+        obj = {**obj, "error": f"This could not be saved ({kept.status()['error']}), so it has no effect once this "
+                               f"command ends. Orders to close that it sent did go out. Free some space and run it "
+                               f"again, or do it on the dashboard page."}
     json.dump(obj, sys.stdout, indent=2, default=str)
     sys.stdout.write("\n")
 
@@ -1542,11 +1546,8 @@ def cmd_alerts(args) -> None:
 
 
 def cmd_kill(args) -> None:
-    _print(trader.Trader(state.load_config()).kill(True, **state.agent_tags()))
-
-
-def cmd_unkill(args) -> None:
-    _print(trader.Trader(state.load_config()).kill(False, **state.agent_tags()))
+    res = trader.Trader(state.load_config()).kill(True, **state.agent_tags())
+    _print({**res, "says": "All trading is stopped until you press Resume trading in the dashboard."})
 
 
 def _parse_duration(text: str) -> int:
@@ -2069,8 +2070,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--symbol")
     sp.add_argument("--risk", type=float, default=None,
                     help="risk per trade in USD for the cost (default: your max_risk_per_trade_usd limit)")
-    add("kill", cmd_kill, "kill switch ON: skip pending approvals, close every position opentradingagents opened")
-    add("unkill", cmd_unkill, "kill switch OFF")
+    add("kill", cmd_kill, "kill switch ON: skip pending approvals, close every position opentradingagents opened "
+                          "(trading again is the user's step in the dashboard)")
     sp = add("alerts", cmd_alerts, "away alerts: status, test, a channel on/off, its levels, the daily "
                                    "time. Channels are added on the dashboard page only")
     sp.add_argument("action", nargs="?", default="status",
@@ -2145,6 +2146,8 @@ def main(argv: Optional[List[str]] = None) -> None:
     args = build_parser().parse_args(argv)
     try:
         args.fn(args)
+        if kept.status():
+            sys.exit(1)
     except (spec.SpecError, ValueError, RuntimeError, OSError) as e:
         _print({"error": str(e)})
         sys.exit(2)
