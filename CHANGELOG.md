@@ -169,7 +169,8 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   to a minute, and a browser that signed in before has its own count, so a stranger with the link
   cannot block the owner. A browser stays signed in for 12 hours, with Sign out and
   `remote --end-sessions`. What the link may do is checked by the server on every request:
-  `read` (see everything, change nothing, the default), `view` (also press Stop all trading),
+  `read` (see everything, change nothing, the default), `view` (also press Stop all trading and
+  Stop new trades; allowing new trades again needs `full`),
   `full` (all but keys) and keys over the link. Only the user raises it, on a dashboard page,
   with a passphrase only they know (stored as a salted PBKDF2 hash, never shown by any command);
   the first one is set, and a forgotten one cleared, only on the page of the computer that runs the

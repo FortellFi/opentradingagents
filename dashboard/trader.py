@@ -577,7 +577,7 @@ class Trader:
         self.publish("trade", ev)
 
     def set_stop_entries(self, on: bool, duration_s: Optional[float] = None,
-                         source: str = "user", model: str = "") -> Dict:
+                         source: str = "user", model: str = "", link_full: bool = False) -> Dict:
         """Turn the stop-new-trades switch on or off. It never touches exits, stops, reconcile, the
         kill switch or the loss floor: every open position keeps running.
 
@@ -585,9 +585,11 @@ class Trader:
         None means until switched off). Turning on NEVER makes an existing stop end sooner: a shorter
         or earlier end is refused and the later end is kept (so a tiny duration can never be used to
         allow new trades without the explicit resume). Turning off needs ``source`` "dashboard":
-        lifting the stop is the user's step, never the CLI's. Who flipped it is journalled.
+        lifting the stop is the user's step, never the CLI's. Over the remote link (``source``
+        "remote") it also needs ``link_full``: the remote handler says so only for a browser that has
+        full control unlocked with the passphrase. Who flipped it is journalled.
         Returns {"stop_entries", "until", "kept"}."""
-        if not on and source != switchoff.USER_SOURCE:
+        if not on and source != switchoff.USER_SOURCE and not (source == "remote" and link_full):
             raise TradeError("allowing new trades is the user's step: press Allow new trades in the dashboard")
         now = int(time.time())
         if on and duration_s is not None:
@@ -2148,7 +2150,7 @@ class Trader:
         self.publish("trade", {"event": "kill_switch", "on": on, "closed": len(closed), "failed": len(failed)})
         return {"kill_switch": on, "closed": closed, "failed": failed}
 
-    def rebaseline(self, connection: str) -> Dict:
+    def rebaseline(self, connection: str, source: Optional[str] = None) -> Dict:
         """Measure the total-loss floor from the account's equity NOW. Needed after a deposit
         or a withdrawal, which would otherwise read as profit or loss."""
         conns = self.connections()
@@ -2171,7 +2173,8 @@ class Trader:
             conns[connection].pop("baseline_currency", None)
         state.write_json(CONNECTIONS, conns)
         self._adapters.pop(connection, None)   # the next read uses the connection as saved now
-        _journal("floor_rebaselined", connection=connection, equity=conns[connection]["baseline_equity"])
+        _journal("floor_rebaselined", connection=connection, equity=conns[connection]["baseline_equity"],
+                 **({"source": source} if source else {}))
         self._reset_day(connection, conns[connection]["baseline_equity"])   # money moved in or out is not today's profit or loss
         self.release_floor(connection, "the account was re-measured in the dashboard")
         return {"ok": True, "connection": connection, "baseline_equity": conns[connection]["baseline_equity"]}

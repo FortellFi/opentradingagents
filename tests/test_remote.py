@@ -401,7 +401,7 @@ def test_every_route_is_classified():
 OWN = {r for r, v in remote.POST_RIGHTS.items() if v in ("session", "passphrase")}
 EXPECT = {   # level -> routes that must get through; everything else must be refused
     "read": OWN,
-    "view": {"/api/kill"} | OWN,
+    "view": {"/api/kill", "/api/stop-entries"} | OWN,
     "full": {r for r, v in remote.POST_RIGHTS.items() if v in ("stop", "full")} | OWN,
     "keys": {r for r, v in remote.POST_RIGHTS.items() if v in ("stop", "full", "keys")} | OWN,
 }
@@ -476,7 +476,8 @@ def test_get_routes_change_nothing_and_leak_no_secret(signed_in, no_keychain):
     before = snapshot()
     queries = {"/api/library/item": "?slug=x", "/api/paper/detail": "?strategy=x&symbol=X",
                "/api/strategy": "?name=x", "/api/connections/setup": "?name=c1",
-               "/api/library/image": "?slug=x"}
+               "/api/library/image": "?slug=x", "/api/streak": "?strategy=x", "/api/live-check": "?strategy=x",
+               "/api/version": "?strategy=x&symbol=X"}
     for path in sorted(GET_ROUTES):
         if path == "/api/library/image":
             continue   # fetches a picture from the web on first view; covered by its own tests
@@ -1398,6 +1399,111 @@ def test_only_this_computers_page_may_first_set_or_clear_the_passphrase(source):
     assert remote.ceiling()["level"] == "full"
 
 
+# ------------------------------------------------------------------ routes added after the link was built
+
+def _stopped():
+    return trader.Trader(state.load_config()).stop_entries_state()
+
+
+def test_the_new_routes_have_these_levels():
+    assert remote.POST_RIGHTS["/api/stop-entries"] == "stop"               # on from view, off from full
+    assert remote.POST_RIGHTS["/api/connections/rebaseline"] == "full"     # clears a reached loss floor
+    assert remote.POST_RIGHTS["/api/profile"] == "full"                    # the goal, and the loss floor
+    assert {remote.GET_RIGHTS[p] for p in ("/api/live-check", "/api/streak")} == {"view"}   # reports only
+
+
+def test_stopping_new_trades_needs_view_and_allowing_them_an_unlocked_browser(runner):
+    p, path = runner.port, "/api/stop-entries"
+    s = Session(p, cookie_of(login(p)))
+    # read only: neither
+    for on in (True, False):
+        r = s.post(path, {"on": on})
+        assert refused(r) and "read only" in r.json()["error"]
+    assert _stopped()["on"] is False
+    # view and stop: on, also for a time, never off, and never a body that is neither
+    approve("view")
+    assert s.post(path, {"on": True}).status == 200 and _stopped() == {"on": True, "until": None}
+    for body in ({"on": False}, {}, {"on": "yes"}, {"on": 1}, {"on": None}, []):
+        r = s.post(path, body)
+        assert refused(r), body
+    assert "new trades" in s.post(path, {"on": False}).json()["error"]
+    assert s.post(path, {"on": True, "for": 60}).json()["kept"] is True    # a short stop does not end it
+    assert _stopped() == {"on": True, "until": None}
+    # full control, but this browser did not enter the passphrase: still not off
+    approve("full")
+    r = s.post(path, {"on": False})
+    assert refused(r) and "passphrase" in r.json()["error"] and _stopped()["on"] is True
+    # unlocked: off, recorded as the link's
+    s.unlock()
+    assert s.post(path, {"on": False}, browser=False).status == 403 and _stopped()["on"] is True
+    assert s.post(path, {"on": False}).status == 200 and _stopped()["on"] is False
+    last = [e for e in trader.journal(50) if e["event"] == "stop_entries"][0]
+    assert last["on"] is False and last["source"] == "remote"
+    # lowering ends it at once
+    assert s.post(path, {"on": True}).status == 200
+    remote.lower("view", "cli")
+    assert refused(s.post(path, {"on": False})) and _stopped()["on"] is True
+
+
+def test_remeasuring_the_loss_floor_needs_an_unlocked_browser(runner, no_keychain, monkeypatch):
+    state.write_json("connections.json", {"c1": {"kind": "ccxt", "exchange": "binanceusdm", "testnet": True,
+                                                 "leverage": 1, "added_at": 1, "baseline_equity": 100.0}})
+    state.write_json(trader.FLOOR_LATCH, {"c1": {"at": 1, "floor": 50.0, "loss": 60.0}})
+    monkeypatch.setattr(trader.adapters, "build",
+                        lambda conn, secret: type("A", (), {"check": lambda self: {"balance": 40.0}})())
+    no_keychain["c1"] = {"api_key": "made-up-value"}
+    T, body = runner.handler.live.trader, {"name": "c1"}
+    s = Session(runner.port, cookie_of(login(runner.port)))
+    for lvl in ("read", "view", "full"):                       # at full the browser is still locked
+        if lvl != "read":
+            approve(lvl)
+        assert refused(s.post("/api/connections/rebaseline", body)), lvl
+        assert refused(s.post("/api/profile", {"answers": {"max_total_loss_usd": 10 ** 6}})), lvl
+        assert T.floor_latches() and T.connections()["c1"]["baseline_equity"] == 100.0, lvl
+    s.unlock()
+    assert s.post("/api/connections/rebaseline", body).status == 200
+    assert not T.floor_latches() and T.connections()["c1"]["baseline_equity"] == 40.0
+    assert [e for e in trader.journal(50) if e["event"] == "floor_rebaselined"][0]["source"] == "remote"
+
+
+@pytest.mark.parametrize("name", ["remote", "Remote", " REMOTE ", "dashboard", "Dashboard", "dashboard\n"])
+def test_an_agent_can_never_carry_the_name_of_a_page(monkeypatch, name):
+    t = trader.Trader(state.load_config())
+    t.set_stop_entries(True)
+    monkeypatch.delenv("CLAUDECODE", raising=False)
+    monkeypatch.setenv("OPENTRADINGAGENTS_AGENT", name)
+    assert state.valid_agent_name(name) is None and state.agent_source() == "cli"
+    with pytest.raises(trader.TradeError):
+        t.set_stop_entries(False, **state.agent_tags())
+    monkeypatch.delenv("OPENTRADINGAGENTS_AGENT")
+    with pytest.raises(ValueError):
+        state.set_saved_agent_name(name)
+    (state.home() / state.AGENT_NAME_FILE).write_text(name)      # put there by hand
+    assert state.agent_source() == "cli"
+    assert t.entries_stopped()
+
+
+def test_the_word_remote_alone_does_not_allow_new_trades():
+    t = trader.Trader(state.load_config())
+    t.set_stop_entries(True)
+    for source, gate in (("remote", False), ("cli", True), ("grokbot", True), ("", True)):
+        with pytest.raises(trader.TradeError):
+            t.set_stop_entries(False, source=source, link_full=gate)
+    assert t.entries_stopped()
+    t.set_stop_entries(False, source="remote", link_full=True)   # what an unlocked browser's request passes
+    assert not t.entries_stopped()
+
+
+def test_the_action_checks_the_right_again_itself(runner, monkeypatch):
+    """Were the route ever listed wrongly, a locked browser still could not allow new trades."""
+    approve("full")
+    s = Session(runner.port, cookie_of(login(runner.port)))
+    assert s.post("/api/stop-entries", {"on": True}).status == 200
+    monkeypatch.setitem(remote.POST_RIGHTS, "/api/stop-entries", "session")
+    r = s.post("/api/stop-entries", {"on": False})
+    assert r.status == 400 and _stopped()["on"] is True
+
+
 def test_this_computers_own_page_sets_the_first_passphrase():
     assert remote.link_info()["passphrase"]["can_set"] is True
     assert remote.api_set_passphrase({"new": PASS, "again": PASS})["ok"] is True
@@ -1774,6 +1880,9 @@ def test_every_action_over_the_link_carries_source_remote(runner, strategy_facto
         ("/api/version/switch", {"strategy": built.name, "symbol": sym}),
         ("/api/discard", {"strategy": built.name, "symbol": sym}),
         ("/api/deactivate", {"strategy": built.name, "symbol": sym}),
+        ("/api/connections/rebaseline", {"name": "c1"}),
+        ("/api/stop-entries", {"on": True}),
+        ("/api/stop-entries", {"on": False}),
         ("/api/connections/remove", {"name": "c1"}),
         ("/api/kill", {"on": True}),
         ("/api/kill", {"on": False}),
@@ -1793,10 +1902,11 @@ def test_every_action_over_the_link_carries_source_remote(runner, strategy_facto
     own = {e["event"] for e in new_state + new_trades if e.get("source") == "remote"}
     statuses = {e["route"]: e["status"] for e in new_state if e["event"] == "remote_action"}
     for route in ("/api/activate", "/api/news-check/answer", "/api/trade-settings", "/api/stop", "/api/discard",
-                  "/api/connections/add", "/api/connections/remove", "/api/kill", "/api/connections/limits"):
+                  "/api/connections/add", "/api/connections/remove", "/api/kill", "/api/connections/limits", "/api/connections/rebaseline",
+                  "/api/stop-entries"):
         assert statuses[route] == 200, (route, statuses)
     for ev in ("deployment", "connection_added", "connection_removed", "limits_set", "trade_settings",
-               "news_answer", "kill_switch"):
+               "news_answer", "kill_switch", "stop_entries", "floor_rebaselined"):
         assert ev in own, ev
     assert deployments.DASHBOARD == {"source": "dashboard"}   # the local page's own words are unchanged
 

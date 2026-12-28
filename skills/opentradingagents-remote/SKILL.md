@@ -56,12 +56,13 @@ The link starts **read only**. Ask which level the user wants, with these notes,
 > away, tell your agent.
 >
 > **View and stop.** The same, and anyone signed in can press Stop all trading. Stop all trading
-> closes every open position at once and skips orders waiting for your approval. They cannot
-> place or approve orders, change limits, resume trading, or touch keys.
+> closes every open position at once and skips orders waiting for your approval. They can also press
+> Stop new trades, which opens nothing new and keeps open positions running. They cannot place or
+> approve orders, change limits, resume trading, allow new trades again, or touch keys.
 >
 > **Full control.** A browser where you entered your passphrase can do everything the dashboard
-> can: place and approve orders, send a strategy to real money, change limits, resume trading
-> after a stop, and press Stop all trading, which closes every open position at once. A browser
+> can: place and approve orders, send a strategy to real money, change limits, resume trading or
+> allow new trades after a stop, re-measure a loss floor, and press Stop all trading, which closes every open position at once. A browser
 > that only entered the code still gets view and stop at most. A browser that signed in stays
 > signed in for 12 hours: anyone who uses that phone or laptop in that time has the same
 > control. All of it travels through the tunnel company's servers.

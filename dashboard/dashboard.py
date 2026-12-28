@@ -1568,6 +1568,11 @@ class _Handler(BaseHTTPRequestHandler):
     def _tags(self) -> Dict[str, str]:
         return {"source": self.source}
 
+    def _link_full(self) -> bool:
+        """Whether this request is from a remote browser with full control unlocked. Never here: this
+        is this computer's own page. The remote listener answers for its own sessions (remote.py)."""
+        return False
+
     def _remote_route(self, fn, body: Dict, browser: bool = False):
         """The remote link's own settings. On this computer's page and over the link alike: the
         page token and host checks already passed. Errors are fixed sentences, never an input.
@@ -1833,7 +1838,7 @@ class _Handler(BaseHTTPRequestHandler):
                 # Re-measure the loss floor's baseline from the account's equity now (after a
                 # deposit or withdrawal, or to trade again after the floor was reached). The
                 # user's own action, in the dashboard: it is how a reached floor is cleared.
-                return self._json(200, T.rebaseline(body["name"]))
+                return self._json(200, T.rebaseline(body["name"], source=self.source))
             elif u.path == "/api/connections/remove":
                 T.remove_connection(body["name"], source=self.source)
                 return self._json(200, {"ok": True})
@@ -2097,7 +2102,7 @@ class _Handler(BaseHTTPRequestHandler):
                 if dur is not None and (isinstance(dur, bool) or not isinstance(dur, (int, float))):
                     return self._json(400, {"error": "for must be a number of seconds, or left out"})
                 try:
-                    res = T.set_stop_entries(on, dur, source="dashboard")
+                    res = T.set_stop_entries(on, dur, source=self.source, link_full=self._link_full())
                 except trader.TradeError as e:
                     return self._json(400, {"error": str(e)})
                 self.live.publish("state", self.live.snapshot())

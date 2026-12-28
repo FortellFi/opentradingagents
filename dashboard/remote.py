@@ -13,7 +13,8 @@ script, API data or page token.
 What the link may do (its ceiling) is ``read < view < full``, and keys on top of full:
 
 - ``read`` (the default): see everything, change nothing.
-- ``view``: see everything, and switch the kill switch ON. Every other action is refused.
+- ``view``: see everything, and switch the kill switch or the stop on new trades ON. Every other
+  action is refused.
 - ``full``: everything the local page can do, except entering keys.
 - ``keys``: also connect an exchange with its keys through the link.
 
@@ -128,7 +129,8 @@ RANK = {lvl: i for i, lvl in enumerate(LEVELS)}
 
 # ------------------------------------------------------------------ route rights
 #
-# "view": any signed-in session.   "stop": view may only switch the kill switch ON.
+# "view": any signed-in session.   "stop": view may only switch the kill switch, or the stop on new
+# trades, ON; switching either off is "full".
 # "full": needs a full ceiling AND an unlocked session.   "keys": the same with keys on.
 # "session": any signed-in session (lowering, which is always allowed).
 # "passphrase": any signed-in session may ask, but only the right passphrase makes it work.
@@ -137,6 +139,8 @@ RANK = {lvl: i for i, lvl in enumerate(LEVELS)}
 
 POST_RIGHTS: Dict[str, str] = {
     "/api/kill": "stop",
+    "/api/stop-entries": "stop",   # on only lowers risk; off lets new positions open, like resuming
+    "/api/connections/rebaseline": "full",   # clears a reached loss floor, so trading can go on
     "/api/practice": "full",       # reads the account with its keys, sends nothing
     "/api/activate": "full",
     "/api/deactivate": "full",
@@ -191,6 +195,8 @@ GET_RIGHTS: Dict[str, str] = {
     "/api/desk/scorecards": "view",
     "/api/paper": "view",
     "/api/paper/detail": "view",
+    "/api/live-check": "view",     # a report: live trades beside the same backtest
+    "/api/streak": "view",         # a report: how long a losing streak is normal
     "/api/news-checks": "view",
     "/api/lessons": "view",
     "/api/version": "view",        # what an edit to a running strategy changed
@@ -215,7 +221,7 @@ WORDS = {"read": "read only", "view": "view and stop", "full": "full control",
 RISK = {
     "read": "Anyone signed in can see your strategies, positions, balances and history. Nothing can be changed.",
     "view": ("Anyone signed in can also press Stop all trading, which closes every open position at once "
-             "and skips orders waiting for your approval."),
+             "and skips orders waiting for your approval, or Stop new trades, which opens nothing new."),
     "full": ("A browser where your passphrase was entered can do everything this dashboard can: place and "
              "approve orders, send strategies to real money, change limits and resume trading."),
     "keys": ("Exchange keys typed into the remote page pass through the tunnel company's servers, which can "
@@ -224,14 +230,18 @@ RISK = {
 
 REFUSED_READ = ("The remote link is read only: you can see everything and change nothing. To allow more, "
                 "raise it on this page with your passphrase.")
-REFUSED_VIEW = ("The remote link is set to view and stop: you can see everything and press Stop all trading, "
-                "nothing else. To allow more, raise it on this page with your passphrase.")
-REFUSED_LOCKED = ("This browser can see everything and press Stop all trading until you enter your passphrase "
-                  "on this page. Then it can do what the link allows.")
+REFUSED_VIEW = ("The remote link is set to view and stop: you can see everything and press Stop all trading "
+                "or Stop new trades, nothing else. To allow more, raise it on this page with your passphrase.")
+REFUSED_LOCKED = ("This browser can see everything and press Stop all trading or Stop new trades until you "
+                  "enter your passphrase on this page. Then it can do what the link allows.")
 REFUSED_RESUME = ("The remote link can stop trading but not resume it. Resume on the computer that runs the "
                   "dashboard, or raise the link to full control on this page with your passphrase.")
 REFUSED_LOCKED_RESUME = ("This browser can stop trading but not resume it until you enter your passphrase "
                          "on this page.")
+REFUSED_ALLOW = ("The remote link can stop new trades but not allow them again. Allow new trades on the computer that "
+                 "runs the dashboard, or raise the link to full control on this page with your passphrase.")
+REFUSED_LOCKED_ALLOW = ("This browser can stop new trades but not allow them again until you enter your passphrase "
+                        "on this page.")
 REFUSED_KEYS = ("Exchange keys cannot be entered through the remote link. Type them into the "
                 "dashboard on the computer that runs it. Ask your agent for the safe ways to do that.")
 REFUSED_UNKNOWN = "This action is not available through the remote link."
@@ -1193,6 +1203,8 @@ def post_allowed(path: str, body: Dict, s: Dict, ceiling_level: Optional[str] = 
     if right == "stop":
         if lvl != "view" or (isinstance(body, dict) and body.get("on") is True):
             return True, ""
+        if path == "/api/stop-entries":
+            return False, REFUSED_LOCKED_ALLOW if locked else REFUSED_ALLOW
         return False, REFUSED_LOCKED_RESUME if locked else REFUSED_RESUME
     if lvl == "view":
         return False, REFUSED_LOCKED if locked else REFUSED_VIEW
@@ -1537,6 +1549,9 @@ def make_handler(base, live, port: int, public_host: Optional[str]):
             meta = html.escape(json.dumps({"access": r["access"], "allow_keys": r["allow_keys"], "says": r["says"]}))
             return super()._page_html().replace(
                 b"</head>", f'<meta name="opentradingagents-remote" content="{meta}">\n</head>'.encode(), 1)
+
+        def _link_full(self) -> bool:
+            return session_rights(getattr(self, "_nonce", None))["access"] == "full"
 
         def _remote_info(self) -> Dict:
             return session_info(getattr(self, "_nonce", None))

@@ -14,7 +14,7 @@ import {L} from "./library.js";
 import {connect, loadState} from "./live.js";
 import {motionPing} from "./motion.js";
 import {P} from "./profile.js";
-import {MON, S, remoteCan, active, ago, byId, fmtClock, fmtDT, fmtDay, fmtP, fmtUsd, fmtUsdS, human, idOf, itip, now, p2, paint, render, sideHTML} from "./state.js";
+import {MON, S, remoteCan, remoteWhy, active, ago, byId, fmtClock, fmtDT, fmtDay, fmtP, fmtUsd, fmtUsdS, human, idOf, itip, now, p2, paint, render, sideHTML} from "./state.js";
 
 /* ── trading ────────────────────────────── */
 export const T = {
@@ -159,7 +159,10 @@ export function paintBar(){
   // into a FILLED amber "New trades stopped" button, in the same spot on every page, that opens the
   // Allow dialog (so the state is always visible and always reversible, not just on the Desk).
   const pauseGlyph = `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="6" width="3.2" height="12" rx="1"/><rect x="13.8" y="6" width="3.2" height="12" rx="1"/></svg>`;
-  const stopBtn = !conns().length || kill ? ""
+  // over the remote link: stopping needs view and stop, allowing again needs full control
+  const canAllow = remoteCan("full"), canHold = remoteCan("stop");
+  const stopBtn = !conns().length || kill || !(se.on || canHold) ? ""
+    : se.on && !canAllow ? `<button class="topstop seon" disabled aria-label="New trades stopped" title="New trades are stopped.&#10;To allow them: ${esc(remoteWhy())}">${pauseGlyph}<span class="topstop-lab">New trades stopped</span></button>`
     : se.on ? `<button class="topstop seon" data-tr="allow-entries" aria-label="New trades stopped" title="New trades are stopped.&#10;Tap to allow new trades.">${pauseGlyph}<span class="topstop-lab">New trades stopped</span></button>`
     : `<button class="topstop secondary" data-tr="stopentries" aria-label="Stop new trades" title="Keeps your open positions.&#10;Opens nothing new.">${pauseGlyph}<span class="topstop-lab">Stop new trades</span></button>`;
   setHTML($("#topkill"), stopBtn + killBtn);
@@ -174,6 +177,7 @@ export function paintBar(){
     moreSe.dataset.tr = se.on ? "allow-entries" : "stopentries";
     moreSe.lastChild.nodeValue = se.on ? "New trades stopped" : "Stop new trades";
     moreSe.classList.toggle("on", se.on);
+    moreSe.hidden = !(se.on ? canAllow : canHold);
   }
   const np = positions().length, nt = $("#n-trading");   // Trading has no rail seat at the moment
   if (nt) nt.textContent = np ? np : "";
@@ -342,7 +346,8 @@ export function stopEntriesStripHTML(){
   const n = positions().length, se = stopEntries();
   const running = n ? `${n} position${n === 1 ? " keeps" : "s keep"} running` : "No open positions";
   return `<div class="banner hold" role="status"><div class="grow"><b>New trades are stopped.</b> ${running}.${seEndsText(se.until)}</div>
-    <button class="btn" data-tr="allow-entries" ${T.seBusy ? "disabled" : ""}>${T.seBusy ? "Allowing…" : "Allow new trades"}</button></div>`;
+    ${remoteCan("full") ? `<button class="btn" data-tr="allow-entries" ${T.seBusy ? "disabled" : ""}>${T.seBusy ? "Allowing…" : "Allow new trades"}</button>`
+      : `<span class="dnote">To allow them: ${esc(remoteWhy())}</span>`}</div>`;
 }
 export function confirmStopEntries(){
   const n = positions().length;
@@ -948,6 +953,7 @@ export function floorNoteHTML(c, tr){
   return `<span class="msg down floornote" role="status">Loss floor reached${isNum(f.loss) ? `: down ${fmtUsd(f.loss)}` : ""}${isNum(f.floor) ? ` of your ${fmtUsd(f.floor)} floor` : ""}. Your agent closed what it opened here and places nothing new until you raise the floor or re-measure the account.</span>`;
 }
 export function floorBtnHTML(c, busy, tr){
+  if (!remoteCan("full")) return floorOf(c, tr) || c.remeasure ? `<span class="dnote">To re-measure: ${esc(remoteWhy())}</span>` : "";
   return floorOf(c, tr) || c.remeasure ? `<button class="dbtn" data-tr="conn-rebaseline" data-name="${esc(c.name)}" ${busy ? "disabled" : ""}>${busy === "rebaseline" ? "Measuring…" : "Re-measure"}</button>` : "";
 }
 /* Whether this app's positions on a connection were checked at the venue, said plainly: when

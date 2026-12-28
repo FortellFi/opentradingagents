@@ -39,6 +39,7 @@ const document = {querySelector: () => null};   // util's $ is real; there is ju
 __UTILSRC__
 const scrollTo = () => {};
 const S = {data: null, offset: 0};      // the page's own state, stubbed to what the Desk reads
+const remoteCan = need => !S.remote, remoteWhy = () => "";   // state.js: this computer's own page may do everything
 __FMTSRC__                              // the real price/clock/ago formatters, from state.js
 // the shared feed, rendered elsewhere in the page. `keep` is the Desk's own filter, so the
 // stub runs it against the seeded strategy rather than ignoring it.
@@ -482,6 +483,7 @@ const conns = () => __CONNS__;
 // the Motion switch lives in motion.js; the Appearance card reads it, so stub it here
 const motionSetting = () => "on";
 const setMotion = () => {};
+const remoteCan = () => __CAN__, remoteWhy = () => "Enter your passphrase under Manage first.";
 __PROF__
 Object.assign(P, {data: __DATA__});
 try { console.log(JSON.stringify({html: paintProfileHTML()})); }
@@ -505,9 +507,10 @@ def rule_rows() -> str:
     return src[src.index("[", i):src.index("];", i) + 1]
 
 
-def render_profile(data, tmp_path, connections=({"name": "demo"},)) -> str:
+def render_profile(data, tmp_path, connections=({"name": "demo"},), can=True) -> str:
     src = (PROF_HARNESS.replace("__PROF__", profile_source())
                        .replace("__RULES__", rule_rows())
+                       .replace("__CAN__", json.dumps(can))
                        .replace("__CONNS__", json.dumps(list(connections)))
                        .replace("__DATA__", json.dumps(data))
                        .replace("__UTILSRC__", module("util")))
@@ -516,6 +519,25 @@ def render_profile(data, tmp_path, connections=({"name": "demo"},)) -> str:
     r = subprocess.run(["node", str(f)], capture_output=True, text=True)
     assert r.returncode == 0, f"the profile render crashed:\n{r.stderr}"
     return json.loads(r.stdout)["html"]
+
+
+def test_the_profile_is_read_only_on_a_link_without_full_control(strat_home, tmp_path):
+    """Every answer needs full control over the remote link, so none of the controls show there: the
+    questions and answers stay readable, and one line says why they cannot be changed."""
+    from dashboard import state
+    state.answer("experience", "some")
+    state.answer("goal", {"kind": "test", "text": "try a sample-trend idea"})
+    data = state.onboarding()
+    html = render_profile(data, tmp_path, connections=(), can=False)
+    assert not html.startswith("THREW:"), html
+    assert "not change them" in html and "Enter your passphrase under Manage first." in html
+    for control in ("data-profopen", "data-prof=", "data-profmany", "data-profmoney", "data-goalkind",
+                    "data-goalsavebtn", "data-rule=", "data-rulesrecommend"):
+        assert control not in html, control
+    for q in data["questions"]:
+        assert q["ask"] in html, q["key"]
+    assert "try a sample-trend idea" in html
+    assert "data-goalkind" in render_profile({**data, "answers": {**data["answers"], "goal": None}}, tmp_path)
 
 
 def test_the_profile_shows_the_same_six_questions_the_chat_asks(strat_home, tmp_path):

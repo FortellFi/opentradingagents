@@ -522,8 +522,8 @@ opentradingagents remote --access read          # lower it (the command line can
 | Level | Anyone signed in with the code | A browser where your passphrase was entered |
 |-------|-------------------------------|---------------------------------------------|
 | read (the start) | sees everything, changes nothing | the same |
-| view | also presses Stop all trading, which closes every open position at once | the same |
-| full | view and stop only | everything the local page can do, except keys |
+| view | also presses Stop all trading, which closes every open position at once, and Stop new trades, which opens nothing new | the same |
+| full | view and stop only | everything the local page can do, except keys: also resume, allow new trades again and re-measure a loss floor |
 | keys | view and stop only | also enters exchange keys, which pass through the tunnel company's servers |
 
 - **The first passphrase** is set only on the page of the computer that runs the dashboard

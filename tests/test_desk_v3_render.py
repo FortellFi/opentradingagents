@@ -25,6 +25,7 @@ HARNESS = """
 const document = {querySelector: () => null};
 __UTILSRC__
 const S = {data: __PAGE__, offset: 0};
+const remoteCan = need => !S.remote, remoteWhy = () => "";   // state.js: this computer's own page may do everything
 __FMTSRC__
 const active = () => (S.data && S.data.active) || [];
 const sigLog = () => (S.data && S.data.signal_log) || [];
