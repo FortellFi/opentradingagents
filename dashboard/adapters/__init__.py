@@ -276,12 +276,24 @@ class BaseAdapter:
              "result": str | None,      # a short result label the venue gives, if any
              "started_at": seconds | None, "ends_at": seconds | None,
              "size_usd": float | None, "currency": str | None,
-             "as_of": seconds}          # optional: when the venue's reply was read, for an adapter
-                                        # that keeps one; the same reply never counts as two reads
+             "as_of": seconds}          # time.time() when the reply the state came from was read,
+                                        # not rounded; the same reply never counts as two reads
 
+        ``state`` counts only with an ``as_of``: without one it could be a kept reply, so it neither
+        ends an account nor takes an end back. An adapter that says "ended" must also say "active"
+        while the account runs (here or in ``account_identity_now``), or an end marked by mistake
+        cannot be undone.
         Raise on a failed read: an error is never read as a new account. An adapter without
         this method has one lasting account per connection (the default, None)."""
         return None
+
+    def account_identity_now(self) -> Optional[Dict]:
+        """``account_identity`` from replies read during this call, for the user taking back an end
+        that was wrong. Raise when any read it needs fails. The default forgets the kept reads and
+        asks again; an adapter that keeps a reply ``forget_cached_reads`` does not drop overrides
+        it. (One that does not is refused by its old ``as_of``.)"""
+        self.forget_cached_reads()
+        return self.account_identity()
 
     def exit_fills(self, symbol: str, side: str, since_ms: int) -> Optional[Dict]:
         """Actual fills that closed a ``side`` position since ``since_ms``:

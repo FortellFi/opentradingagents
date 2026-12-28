@@ -602,7 +602,9 @@ def observe(connection: str, ident: Optional[Dict], equity: Optional[float] = No
                 cur[k] = v
         if _finite((ident or {}).get("size_usd")):
             cur["size_usd"] = float(ident["size_usd"])
-        st = (ident or {}).get("state")
+        # a state with no time on it could be a reply the adapter kept: it says nothing, here and
+        # when an end is taken back (Trader.reopen_account), so no end is made that could not be undone
+        st = (ident or {}).get("state") if _finite((ident or {}).get("as_of")) else None
         if st == "ended" and cur.get("state") == "active":
             ending = c["ending"] = _count(c.get("ending"), ident, now)
             if int(ending["reads"]) >= CONFIRM_READS:
@@ -723,6 +725,11 @@ def on_added(connection: str, check: Dict, conn: Dict, now: Optional[float] = No
         return []
 
 
+def change(change_id: str) -> Optional[Dict]:
+    """One change as it is on record now; None once it is gone (settled long ago)."""
+    return next((ch for ch in load(strict=True)["changes"] if ch.get("id") == change_id), None)
+
+
 def pending() -> List[Dict]:
     try:
         return [ch for ch in load(strict=True)["changes"] if not (ch.get("journalled") and ch.get("settled"))]
@@ -745,19 +752,29 @@ def mark(change_id: str, **fields) -> None:
 
 # ---------------------------------------------------------------- the user's choices
 
-def check_start(connection: str, floor_usd, account: Optional[str] = None, data: Optional[Dict] = None) -> Dict:
+def _check_shown(data: Dict, connection: str, account: Optional[str]) -> None:
+    """A choice is for the account the user was shown (``account``, its key). None given, or another
+    one there now: refused, because the floor and the strategies were not chosen for that one."""
+    if not account:
+        raise ValueError("the request did not say which account it is for, so nothing was changed. Look at "
+                         "the account again and choose once more")
+    now = data["accounts"].get((data["connections"].get(connection) or {}).get("current") or "") or {}
+    if now.get("key") != account:
+        raise ValueError(f"{connection} is on another account now ({now.get('label') or 'not known'}) than the "
+                         f"one you were shown, so nothing was changed. Look at it again and choose once more")
+
+
+def check_start(connection: str, floor_usd, account: Optional[str], data: Optional[Dict] = None) -> Dict:
     """Every reason a start may be refused, in one place: asked before anything is touched, and
     again by ``start`` under the lock. Returns the account it would start, else ValueError.
-    ``account``: the one the user was shown; another one there now is not what they chose."""
+    ``account``: the key of the one the user was shown (``_check_shown``)."""
     data = load(strict=True) if data is None else data
+    _check_shown(data, connection, account)
     c = data["connections"].get(connection) or {}
     hold = c.get("hold")
     if not hold or hold.get("kind") not in ("changed", "balance") or hold.get("to") != c.get("current"):
         raise ValueError(f"{connection} is not waiting for a new account to start")
     acct = data["accounts"][c["current"]]
-    if account is not None and acct["key"] != account:
-        raise ValueError(f"{connection} moved to another account ({acct.get('label')}) meanwhile, so nothing was "
-                         f"changed: look at it and start again")
     if acct.get("state") != "active":
         raise ValueError(f"{acct.get('label')} is not active")
     if floor_usd is None and hold["kind"] == "changed":
@@ -767,8 +784,8 @@ def check_start(connection: str, floor_usd, account: Optional[str] = None, data:
     return acct
 
 
-def start(connection: str, floor_usd: float, equity: float, now: Optional[float] = None,
-          account: Optional[str] = None, positions: Optional[List[Dict]] = None) -> Dict:
+def start(connection: str, floor_usd: float, equity: float, account: Optional[str], now: Optional[float] = None,
+          positions: Optional[List[Dict]] = None) -> Dict:
     """The user chose to trade on the new account: its loss floor (theirs, required) and the
     balance the loss is counted from. Clears the hold. The caller re-reads the venue first.
 
@@ -790,7 +807,7 @@ def start(connection: str, floor_usd: float, equity: float, now: Optional[float]
         acct["started_by_you_at"] = int(now)
         c["hold"] = None
         c["last_equity"] = float(equity)
-        ch = _change(data, connection, "started", now, to=acct["key"], equity=float(equity),
+        ch = _change(data, connection, "started", now, to=acct["key"], equity=float(equity), hold=hold["kind"],
                      positions=positions or [], journalled=True)   # its row is written by the caller
         return {"connection": connection, "account": acct["key"], "label": acct["label"],
                 "floor_usd": acct.get("floor_usd"), "start_equity": float(equity), "hold_was": hold,
@@ -798,13 +815,14 @@ def start(connection: str, floor_usd: float, equity: float, now: Optional[float]
     return edit(run)
 
 
-def check_reopen(connection: str, account: Optional[str] = None, data: Optional[Dict] = None) -> Dict:
-    """The account on ``connection`` that is marked ended and held for it, else ValueError."""
+def check_reopen(connection: str, account: Optional[str], data: Optional[Dict] = None) -> Dict:
+    """The account on ``connection`` that is marked ended and held for it, else ValueError.
+    ``account``: the key of the one the user was shown (``_check_shown``)."""
     data = load(strict=True) if data is None else data
+    _check_shown(data, connection, account)
     c = data["connections"].get(connection) or {}
     acct = data["accounts"].get(c.get("current") or "") or {}
-    if (c.get("hold") or {}).get("kind") != "ended" or acct.get("state") != "ended" or c.get("removed_at") \
-            or (account is not None and acct.get("key") != account):
+    if (c.get("hold") or {}).get("kind") != "ended" or acct.get("state") != "ended" or c.get("removed_at"):
         raise ValueError(f"the account on {connection} has not ended, so there is nothing to undo")
     if c.get("candidate"):
         raise ValueError(f"the venue shows a different account on {connection}; it is read again first")
@@ -833,9 +851,11 @@ def reopen(connection: str, account: str, equity: float, quiet: bool = False, no
     return edit(run)
 
 
-def keep_counting(connection: str) -> Dict:
-    """The user said a balance rise was not a top-up: the loss keeps counting from the old start."""
+def keep_counting(connection: str, account: Optional[str]) -> Dict:
+    """The user said a balance rise was not a top-up: the loss keeps counting from the old start.
+    ``account``: the key of the one the user was shown (``_check_shown``)."""
     def run(data):
+        _check_shown(data, connection, account)
         c = data["connections"].get(connection) or {}
         if (c.get("hold") or {}).get("kind") != "balance":
             raise ValueError(f"{connection} is not waiting on a balance question")

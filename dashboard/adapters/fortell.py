@@ -407,6 +407,31 @@ class Adapter(BaseAdapter):
                 "started_at": started, "ends_at": ends_at,
                 "size_usd": _num(acct, "capitalUsd", "startingCapitalUsd"), "currency": "USD"}
 
+    def account_identity_now(self) -> Optional[Dict]:
+        """``account_identity`` with the account block and ``/progress`` both read again now. A
+        failed ``/progress`` is a failed read, except on a key that never had it (403 or 404, and
+        no reply before): there the account block alone marks an end, so alone it may take it back.
+        "ended" in either reply wins. With no status word in any of them, an end still ahead or an
+        account marked active says it runs; an unfamiliar word says nothing."""
+        self.forget_cached_reads()
+        acct = self._account()
+        try:
+            prog = self._call("GET", "/progress", {"ledger": self.ledger})
+            self._progress_memo, self._progress_at = prog if isinstance(prog, dict) else {}, time.time()
+        except AdapterError as e:
+            if self._progress_memo is not None or getattr(e.__cause__, "code", None) not in (403, 404):
+                raise
+        ident = self.account_identity()
+        ch = (self._progress_memo or {}).get("challenge")
+        ch = ch if isinstance(ch, dict) else {}
+        words = [str(w).strip().lower() for w in (ch.get("status"), ch.get("state"), acct.get("status")) if w]
+        if acct.get("active") is False or any(w in self._ENDED for w in words):
+            ident["state"] = "ended"
+        elif ident["state"] is None and not words and (
+                acct.get("active") is True or (ident["ends_at"] or 0) > time.time()):
+            ident["state"] = "active"
+        return ident
+
     def price(self, symbol: str) -> float:
         m = self._market(symbol)
         if not m.get("tradable") or not m.get("fresh", True):

@@ -488,8 +488,9 @@ switched off, waiting approvals are cancelled, and `accounts` says why (`hold.sa
 and stops keep working. **Starting on the new account is the user's own choice, on the
 dashboard page**: they set its loss floor and pick which strategies trade on it. You cannot
 do it from the command line; tell them where it is. If an account was marked ended by mistake,
-that too is theirs to undo there ("It has not ended"): the venue is read again, limits and the
-loss count stay as they were, and its strategies stay off. A position marked `account_unsure` was
+that too is theirs to undo there ("It has not ended"): the venue is read again and must say the
+account is active, limits and the loss count stay as they were, and its strategies stay off.
+A strategy you set to trade while an account is held is switched off when the user starts it. A position marked `account_unsure` was
 booked while the venue could not say which account it is on: it stays covered, and new
 entries on that connection wait until a good read of the venue clears it.
 

@@ -2147,9 +2147,11 @@ class Trader:
 
     def _switch_off_for_account(self, connection: str) -> int:
         """Every strategy trading on ``connection`` is set to off, in one write. Off keeps a held
-        position's exit reaching the venue; nothing new opens."""
-        from . import deployments
-        with deployments._edit_lock:
+        position's exit reaching the venue; nothing new opens. Under ``versions.edit_lock``, which
+        every writer of deployments.json holds, in any process. Never take ``self.lock`` inside it:
+        a close holds ``self.lock`` and then takes it (``check_switch_off``)."""
+        from . import deployments, versions
+        with versions.edit_lock():
             items = deployments.load()
             n = 0
             for d in items:
@@ -2159,6 +2161,25 @@ class Trader:
             if n:
                 deployments._save(items)
         return n
+
+    def _stop_for_change(self, ch: Dict, counts: Dict) -> None:
+        """The first step of an ended or changed account, done once: its waiting approvals are
+        cancelled, and its strategies are remembered for the user to choose from and switched off.
+        The rounds after it (the venue could not be read for a position) must not do it again: the
+        user may have started the new account and chosen its strategies meanwhile."""
+        from . import versions
+        if "switched_off" in counts:
+            return
+        counts["approvals"] = self._expire_approvals_on(
+            ch["connection"], "the account on this connection ended or changed before you answered")
+        with versions.edit_lock():   # offered and switched off in one step: nothing set to trade in between
+            now = accounts.change(ch["id"])
+            if now is None or now.get("settled") or "switched_off" in (now.get("counts") or {}):
+                counts.update((now or {}).get("counts") or {})   # another process did it
+                return
+            accounts.set_offer(ch["id"], self._offer_for(ch["connection"]))
+            counts["switched_off"] = self._switch_off_for_account(ch["connection"])
+            accounts.mark(ch["id"], counts=counts)
 
     def _expire_approvals_on(self, connection: str, reason: str) -> int:
         with self.lock:
@@ -2187,10 +2208,7 @@ class Trader:
                 continue
             if not ch.get("settled"):
                 if kind in ("ended", "changed"):
-                    accounts.set_offer(ch["id"], self._offer_for(conn))
-                    counts["switched_off"] = counts.get("switched_off", 0) + self._switch_off_for_account(conn)
-                    counts["approvals"] = counts.get("approvals", 0) + self._expire_approvals_on(
-                        conn, "the account on this connection ended or changed before you answered")
+                    self._stop_for_change(ch, counts)
                 done = True
                 if kind == "changed":
                     settled, kept, done = self._sort_positions_after_change(conn, ch.get("to"))
@@ -2290,7 +2308,15 @@ class Trader:
         counted from, today's loss, and each position as it was decided then. Run again after a
         crash it does nothing twice, and nothing new opens on the connection until it is done
         (``accounts.entry_block``). A position closed or replaced meanwhile is left alone."""
+        from . import versions
         conn = ch["connection"]
+        with versions.edit_lock():
+            if (accounts.change(ch["id"]) or {"settled": True}).get("settled"):
+                return   # finished by another thread or process, and the user's choices may be on by now
+            if ch.get("hold") == "changed":
+                # the window showed every strategy as Off until chosen: one set to trade on this
+                # connection since the change (an agent, another page) does not start with it
+                self._switch_off_for_account(conn)
         with self.lock:
             all_ = self.connections()
             if conn in all_:
@@ -2316,9 +2342,11 @@ class Trader:
         accounts.mark(ch["id"], settled=True)
 
     def start_account(self, connection: str, floor_usd, choices: Optional[List[Dict]] = None,
-                      source: str = "dashboard", positions: Optional[Dict[str, str]] = None) -> Dict:
+                      source: str = "dashboard", positions: Optional[Dict[str, str]] = None,
+                      account: Optional[str] = None) -> Dict:
         """The user's choice, in the dashboard only: trade on the new account on ``connection``.
-        The venue is read again first and must still show that account. Its balance becomes
+        ``account`` is the key of the account the user was shown; refused when it is not given or
+        no longer the one there. The venue is read again first and must still show that account. Its balance becomes
         the start the loss is counted from, ``floor_usd`` its own loss floor (required for a new
         account), today's loss starts from it, and only the strategies the user ticked are set
         to the mode they chose. The kill switch is left as it is.
@@ -2330,15 +2358,18 @@ class Trader:
         if connection not in conns:
             raise TradeError(f"no connection called {connection!r}")
         floor = None if floor_usd in (None, "") else float(floor_usd)
-        accounts.check_start(connection, floor)
+        accounts.check_start(connection, floor, account)
         ad = self.adapter(connection)
         ad.forget_cached_reads()
         equity = ad.balance("")
         ident = ad.account_identity()
         data = accounts.load(strict=True)
         cur = data["accounts"].get(accounts.current(connection, data) or "") or {}
-        if isinstance(ident, dict) and ident.get("id") and cur.get("ref") and \
-                accounts.ref_of(data, ident["id"]) != cur["ref"]:
+        said = isinstance(ident, dict) and ident.get("id")
+        if not said and accounts.aware(conns[connection]):
+            raise TradeError("the venue did not say which account this is, so nothing was changed. Try again "
+                             "in a minute")
+        if said and cur.get("ref") and accounts.ref_of(data, ident["id"]) != cur["ref"]:
             raise TradeError(f"the venue now shows another account on {connection} than {cur.get('label')}; "
                              f"nothing was changed. Wait for the next read and try again")
         # a position whose account was never confirmed: one fresh read decides, with you. The same
@@ -2366,7 +2397,7 @@ class Trader:
                 match = "yes" if said == "mine" else "no"
             plan.append({"key": key, "order_id": pos.get("order_id"), "opened_at": pos.get("opened_at"),
                          "ours": match == "yes", "live": {"side": live.get("side")} if live else None})
-        res = accounts.start(connection, floor, equity, account=cur.get("key"), positions=plan)
+        res = accounts.start(connection, floor, equity, account, positions=plan)
         self._finish_start(res.pop("change"))
         offer = {(o["strategy"], str(o["symbol"]).upper()) for o in ((res.get("hold_was") or {}).get("offer") or [])}
         started, refused = [], []
@@ -2395,27 +2426,26 @@ class Trader:
                                        refused=refused, source=source, kind=kind, message=said))
         return {**res, "started": started, "refused": refused, "says": said}
 
-    def reopen_account(self, connection: str, source: str = "dashboard") -> Dict:
-        """The user says the account marked ended has not ended, in the dashboard only. The venue is
-        read again and must name the same account and not show it as ended. It takes back the mark
+    def reopen_account(self, connection: str, account: Optional[str] = None, source: str = "dashboard") -> Dict:
+        """The user says the account marked ended (``account``, the key of the one they were shown)
+        has not ended, in the dashboard only. The venue is read again and must name the same account
+        and say it is active, in replies read during this call (``account_identity_now``, ``as_of``).
+        No state, a word nobody knows, a kept reply: the end stands. It takes back the mark
         and nothing else: the loss is counted from the same start, floors, limits and the kill
         switch stay as they are, and every strategy on the connection stays off until the user
         turns it on."""
+        from . import versions
         if connection not in self.connections():
             raise TradeError(f"no connection called {connection!r}")
-        cur = accounts.check_reopen(connection)
+        cur = accounts.check_reopen(connection, account)
         self.apply_account_changes()   # what the end switches off and says comes before what undoes it
+        asked = time.time()
         try:
             ad = self.adapter(connection)
-            ad.forget_cached_reads()
-            try:
-                ad.account_summary("")   # the read the venue's word for the account's state comes with
-            except Exception:  # noqa: BLE001 - optional, as in live_accounts; the reads below decide
-                pass
-            equity, ident = ad.balance(""), ad.account_identity()
+            ident, equity = ad.account_identity_now(), ad.balance("")
         except Exception as e:  # noqa: BLE001
-            raise TradeError(f"the venue could not be read ({e}), so nothing was changed. Try again in a "
-                             f"minute") from e
+            raise TradeError(f"the venue did not say (it could not be read: {e}), so nothing was changed. Try "
+                             f"again in a minute") from e
         if not (isinstance(ident, dict) and ident.get("id")):
             raise TradeError("the venue did not say which account this is, so nothing was changed. Try again "
                              "in a minute")
@@ -2425,10 +2455,16 @@ class Trader:
         if ident.get("state") == "ended":
             raise TradeError(f"the venue still shows {cur['label']} as ended, so nothing was changed. If that "
                              f"is wrong, try again in a few minutes")
-        off = sum(1 for o in (accounts.load()["connections"][connection]["hold"] or {}).get("offer") or [])
-        off = max(off, self._switch_off_for_account(connection))   # set again during the hold: it waits for you
-        res = accounts.reopen(connection, cur["key"], equity, quiet=self._quiet_since(connection, cur.get("ended_at")))
-        said = (f"You said {res['label']} on {connection} has not ended, and the venue does not show it as ended. "
+        if not (ident.get("state") == "active" and _finite(ident.get("as_of")) and ident["as_of"] >= asked):
+            raise TradeError(f"the venue did not say that {cur['label']} is active, so nothing was changed. Try "
+                             f"again in a minute")
+        quiet = self._quiet_since(connection, cur.get("ended_at"))
+        with versions.edit_lock():   # nothing is set to trade between the switch-off and the undo
+            hold = accounts.load()["connections"].get(connection, {}).get("hold") or {}
+            accounts.check_reopen(connection, account)
+            off = max(len(hold.get("offer") or []), self._switch_off_for_account(connection))   # set again meanwhile
+            res = accounts.reopen(connection, account, equity, quiet=quiet)
+        said = (f"You said {res['label']} on {connection} has not ended, and the venue says it is active. "
                 f"Its loss is counted from the same start as before.")
         if off:
             said += f" {off} strateg{'y stays' if off == 1 else 'ies stay'} off until you turn {'it' if off == 1 else 'them'} on."
@@ -2439,9 +2475,10 @@ class Trader:
         self.apply_account_changes()   # money that came in meanwhile is said and asked about
         return {**res, "says": said}
 
-    def keep_counting_account(self, connection: str, source: str = "dashboard") -> Dict:
-        """The user said the balance rise was not money moved in: the loss keeps its old start."""
-        res = accounts.keep_counting(connection)
+    def keep_counting_account(self, connection: str, account: Optional[str] = None, source: str = "dashboard") -> Dict:
+        """The user said the balance rise on ``account`` (the one they were shown) was not money moved
+        in: the loss keeps its old start."""
+        res = accounts.keep_counting(connection, account)
         self.publish("trade", _journal("account_kept", connection=connection, source=source,
                                        message=f"You kept counting the loss on {connection} from its old start."))
         return res

@@ -1,4 +1,5 @@
 """An in-memory exchange used by the tests (and handy for trying the flow without keys)."""
+import time
 from typing import Dict, Optional
 
 from . import BaseAdapter, ProtectionError
@@ -122,4 +123,4 @@ class FakeAccountsAdapter(FakeAdapter):
         ident = BOOK.get("identity")
         if isinstance(ident, Exception):
             raise ident
-        return dict(ident) if isinstance(ident, dict) else None
+        return {"as_of": time.time(), **ident} if isinstance(ident, dict) else None   # it answers when asked

@@ -1827,13 +1827,15 @@ class _Handler(BaseHTTPRequestHandler):
                 if not (self.headers.get("Origin") or self.headers.get("Sec-Fetch-Site")):
                     return self._json(403, {"error": "what trades on an account is your own choice: make it "
                                                      "on the dashboard page"})
+                # "account": the key of the account the page showed; missing or no longer the one
+                # there, the choice was not made for it and is refused
                 if u.path == "/api/accounts/keep":
-                    res = T.keep_counting_account(body["connection"])
+                    res = T.keep_counting_account(body["connection"], body.get("account"))
                 elif u.path == "/api/accounts/reopen":
-                    res = T.reopen_account(body["connection"])
+                    res = T.reopen_account(body["connection"], body.get("account"))
                 else:
                     res = T.start_account(body["connection"], body.get("floor_usd"), body.get("choices") or [],
-                                          positions=body.get("positions") or {})
+                                          account=body.get("account"), positions=body.get("positions") or {})
                 self.live.publish("state", self.live.snapshot())
                 return self._json(200, res)
             elif u.path == "/api/accounts/label":

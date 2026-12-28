@@ -107,7 +107,20 @@ try { DV.gv = "all"; out.heroall = renderDeskV3(); DV.gv = _single; } catch (e){
 // the Account views (accounts.js): the Overview as it renders for each account and for all of them
 out.acctviews = {};
 // the account notice at the bottom of the sidebar, and its slim bar for narrow screens
-try { AC.dlg = "fortell-eval"; out.acctdialog = acDialog(); AC.dlg = null; } catch (e){ out.acctdialog = "THREW: " + e.message; }
+try {
+  const _n = "fortell-eval", _paint = acPaintDialog;
+  acPaintDialog = () => {}; document.getElementById = document.getElementById || (() => null);
+  acctOpenDialog(_n); out.acctdialog = acDialog(); out.acctkey = AC.key;
+  AC.floor[_n] = "12.5"; AC.pick[_n] = {"x|Y": "auto"}; AC.ans[_n] = {k: "mine"};
+  acctOpenDialog(_n); out.acctkept = AC.floor[_n] || "";
+  const _h = (acConns()[_n] || {}).hold;
+  if (_h && _h.to){   // the venue moves on while the window is open
+    _h.to = "a3"; out.acctmoved = acDialog();
+    acctOpenDialog(_n); out.acctcleared = [AC.floor[_n], AC.pick[_n], AC.ans[_n], AC.key].map(x => x ?? null);
+    _h.to = "a2";
+  }
+  AC.dlg = null; acPaintDialog = _paint;
+} catch (e){ out.acctdialog = "THREW: " + e.message; }
 try { out.notice = acNoticeHTML(acNotices(), false); out.noticebar = acNoticeHTML(acNotices(), true); } catch (e){ out.notice = out.noticebar = "THREW: " + e.message; }
 const _acList = ((S.data.trading || {}).accounts || {}).accounts || [];
 if (_acList.length > 1){
@@ -2688,6 +2701,23 @@ def test_a_wrong_end_can_be_undone_from_the_window(page, d, tmp_path):
     assert 'data-acreopen="fortell-eval"' in out and "It has not ended" in out and "strategies stay off" in out
     new = render(held(page, {"kind": "changed", "from": "a1", "to": "a2", "offer": []}), d, tmp_path)["acctdialog"]
     assert "Start on Account 2" in new and "data-acreopen" not in new, "a new account is a start, with its own floor"
+
+
+def test_a_choice_belongs_to_the_account_the_window_showed(page, d, tmp_path):
+    ended = render(held(page, {"kind": "ended", "from": "a1", "to": None, "offer": []}), d, tmp_path)
+    assert ended["acctkey"] == "a1"
+    out = render(held(page, {"kind": "changed", "from": "a1", "to": "a2", "offer": []}), d, tmp_path)
+    assert out["acctkey"] == "a2" and out["acctkept"] == "12.5", "the same account keeps what was typed"
+    moved = out["acctmoved"]
+    assert "The account changed" in moved and "Nothing was changed" in moved and "Account 2" in moved
+    assert 'data-acopen="fortell-eval"' in moved and "data-acgo" not in moved, "no Start for an account not shown"
+    assert out["acctcleared"] == [None, None, None, "a3"], "a floor typed for one account is not offered for the next"
+
+
+def test_every_account_choice_is_sent_with_the_key_that_was_shown():
+    src = (PAGE.parent / "static" / "accounts.js").read_text()
+    posts = re.findall(r'post\([^;]*?/api/accounts/(?:start|keep|reopen)[^;]*?\{([^}]*)\}', src)
+    assert len(posts) == 3 and all("account: AC.key" in p for p in posts), posts
 
 
 @pytest.mark.parametrize("to", [None, "a2"])

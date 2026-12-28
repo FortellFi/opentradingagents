@@ -9,9 +9,12 @@
 import {esc, isNum} from "./util.js";
 import {S, fmtDT, fmtUsd, fmtUsdS, render} from "./state.js";
 import {post} from "./app.js";
+import {loadState} from "./live.js";
 
 const AC_PAGES = ["overview", "positions", "activity"];   // the pages that carry the Account menu
-const AC = {scope: "current", menu: false, dlg: null, floor: {}, pick: {}, ans: {}, busy: false, err: null};
+const AC = {scope: "current", menu: false, dlg: null, floor: {}, pick: {}, ans: {}, busy: false, err: null,
+            key: null,    // the account the open window shows: every choice made in it is sent with this key
+            typed: {}};   // per connection, the account its floor, picks and answers were given for
 try { const s = localStorage.getItem("desk.acct"); if (s) AC.scope = s; } catch (e) { /* no store */ }
 
 const AC_CHEV = '<svg class="tsel-chev" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
@@ -130,7 +133,12 @@ export function acctPaintSide(){
   const put = (id, html) => { const el = document.getElementById(id); if (!el || el._h === html) return; el.innerHTML = html; el._h = html; el.hidden = !html; };
   put("acSide", acNoticeHTML(list, false));
   put("acTop", acNoticeHTML(list, true));
+  if (acMoved() && !AC.busy && !AC.told){ AC.told = true; acPaintDialog(); }   // an open window never goes on about an account that is gone
 }
+/** The key of the account a connection's notice is about: the new one waiting to start, else the ended one. */
+function acKey(name){ const h = (acConns()[name] || {}).hold; return h ? h.to || h.from || null : null; }
+/** Whether the open window shows another account than the one its connection is on now. */
+function acMoved(){ return !!AC.dlg && AC.dlg !== "__list" && !!acKey(AC.dlg) && acKey(AC.dlg) !== AC.key; }
 /** The short summary at the top of the window: what ended, when and why, what started, what waits. */
 function acSummary(name){
   const h = (acConns()[name] || {}).hold || {}, from = acByKey(h.from) || {}, to = h.to && h.to !== h.from ? acByKey(h.to) : null, r = acResult(from);
@@ -141,7 +149,7 @@ function acSummary(name){
       ${to ? `<li>${esc(to.label)} started${isNum(to.size_usd) ? ` · size ${esc(fmtUsd(to.size_usd, 0))}` : ""}${isNum(to.last_equity) ? ` · balance ${esc(fmtUsd(to.last_equity))}` : ""}</li>
       <li>Nothing trades on it until you set its loss floor and choose its strategies.</li>`
       : `<li>Waiting for a new account. Nothing new opens; closing and stops still work.</li>
-      <li>Marked ended by mistake? <b>It has not ended</b> reads the venue again and undoes it. The loss count and limits stay as they are, and its strategies stay off.</li>`}</ul>${to ? "" : acHeldNote(name)}`;
+      <li>Marked ended by mistake? <b>It has not ended</b> asks the venue again and undoes it if the venue says it is active. The loss count and limits stay as they are, and its strategies stay off.</li>`}</ul>${to ? "" : acHeldNote(name)}`;
 }
 /** Trades held for your answer on this connection, and that Stop all trading leaves them open. */
 function acHeldNote(name){
@@ -214,6 +222,10 @@ function acDialog(){
   const name = AC.dlg, c = acConns()[name];
   if (!c || !c.hold) return "";
   const h = c.hold, from = acByKey(h.from) || {}, to = acByKey(h.to) || {};
+  if (acMoved()) AC.err = null;   // the window below says it
+  if (acMoved()) return acShell("The account changed", `<ul class="ac-sum"><li><b>${esc(name)}</b> moved to another account while this window was open.</li>
+      <li>Nothing was changed. Your choices here were for ${esc((acByKey(AC.key) || {}).label || "the account before it")}, so they were cleared.</li></ul>`,
+    `<button type="button" class="btn sm" data-acclose>Close</button><button type="button" class="btn sm primary" data-acopen="${esc(name)}">Look again</button>`);
   if (h.kind === "balance") return acShell(`The balance of ${esc(from.label || name)} rose by ${esc(fmtUsd(h.rise))}`, acSummary(name),
     `<button type="button" class="btn sm" data-ackeep="${esc(name)}">Keep the old start</button>
      <button type="button" class="btn sm primary" data-acremeasure="${esc(name)}">Count from ${esc(fmtUsd(h.after))}</button>`);
@@ -268,7 +280,12 @@ function acPaintDialog(){
   if (!host){ host = document.createElement("div"); host.id = "acDlgHost"; document.body.appendChild(host); }
   host.innerHTML = acDialog();
 }
-export function acctOpenDialog(name){ AC.dlg = name; AC.err = null; acPaintDialog(); const f = document.getElementById("acFloor"); if (f) f.focus(); }
+export function acctOpenDialog(name){
+  AC.dlg = name; AC.err = null; AC.told = false; AC.key = acKey(name);
+  if (AC.typed[name] !== AC.key){   // a floor typed for one account is never offered for the next
+    delete AC.floor[name]; delete AC.pick[name]; delete AC.ans[name]; AC.typed[name] = AC.key;
+  }
+  acPaintDialog(); const f = document.getElementById("acFloor"); if (f) f.focus(); }
 
 async function acStart(name, floor){
   const picks = AC.pick[name] || {};
@@ -276,9 +293,9 @@ async function acStart(name, floor){
   const positions = AC.ans[name] || {};
   AC.busy = true; AC.err = null; acPaintDialog();
   try {
-    await post("/api/accounts/start", {connection: name, floor_usd: floor, choices, positions});
+    await post("/api/accounts/start", {connection: name, account: AC.key, floor_usd: floor, choices, positions});
     AC.dlg = null; AC.scope = "current";
-  } catch (e){ AC.err = e.message; }
+  } catch (e){ AC.err = e.message; await loadState(); }   // refused: show the account as it is now
   AC.busy = false; acPaintDialog(); render();
 }
 
@@ -309,15 +326,15 @@ document.addEventListener("click", async e => {
   }
   if (t.dataset.acreopen !== undefined){
     AC.busy = true; AC.err = null; acPaintDialog();
-    try { await post("/api/accounts/reopen", {connection: t.dataset.acreopen}); AC.dlg = null; }
-    catch (x){ AC.err = x.message; }
+    try { await post("/api/accounts/reopen", {connection: t.dataset.acreopen, account: AC.key}); AC.dlg = null; }
+    catch (x){ AC.err = x.message; await loadState(); }
     AC.busy = false; acPaintDialog(); render(); return;
   }
   if (t.dataset.ackeep !== undefined || t.dataset.acremeasure !== undefined){
     const name = t.dataset.ackeep ?? t.dataset.acremeasure;
     t.disabled = true;
-    try { await post(t.dataset.ackeep !== undefined ? "/api/accounts/keep" : "/api/accounts/start", {connection: name, floor_usd: null, choices: []}); AC.dlg = null; }
-    catch (x){ t.disabled = false; AC.err = x.message; }
+    try { await post(t.dataset.ackeep !== undefined ? "/api/accounts/keep" : "/api/accounts/start", {connection: name, account: AC.key, floor_usd: null, choices: []}); AC.dlg = null; }
+    catch (x){ t.disabled = false; AC.err = x.message; await loadState(); }
     acPaintDialog();
     render(); return;
   }

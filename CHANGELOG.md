@@ -183,7 +183,9 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   and only then is a position moved or taken off the books; one cut off by a crash is finished
   at the next start of the app, and nothing new opens until then. An account marked ended by
   mistake can be taken back on the page ("It has not ended"): the venue is read again and must
-  agree, the loss count, floors and limits stay as they were and its strategies stay off. A
+  say itself that the account is active, the loss count, floors and limits stay as they were and
+  its strategies stay off. Each of these choices is for the account the page showed: if another
+  one is there by then, nothing is changed and the page asks you to look again. A
   position the app cannot tell from your own trade is held for your answer, and Stop all trading
   does not close it: the notice, the position, the confirm window and the stop summary say so.
 - Strategy code check: `validate` now reads and tries each `signal.py` for common mistakes: reaching the network, files or
