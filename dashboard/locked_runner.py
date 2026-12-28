@@ -99,7 +99,8 @@ def load(init):
     path = os.path.join(init["folder"], "signal.py")
     module = types.ModuleType(init["module"])
     module.__file__ = path
-    exec(compile(init["files"]["signal.py"], path, "exec"), module.__dict__)
+    # as text: a coding line must not make it other code than the person was shown
+    exec(compile(init["files"]["signal.py"].decode("utf-8-sig"), path, "exec"), module.__dict__)
     fn = getattr(module, init["fn"], None)
     if not callable(fn):
         raise TypeError(f"signal.py must define {init['fn']}")

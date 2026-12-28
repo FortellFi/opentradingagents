@@ -105,11 +105,13 @@ def _load_copy(name: str, fp: str) -> Tuple[Optional[spec.Strategy], Optional[st
         hit = _locked_cache.get(key)
     if hit and hit[0] == sig:
         return hit[1], hit[2]
+    from . import locked_code
     s, problem = None, None
     if not sig or not any(n == "strategy.md" for n, *_ in sig):
         problem = "missing"
     else:
         try:
+            locked_code.mend(folder, name)
             got = spec.load_strategy(folder)
             if fp not in (fingerprint.of(got), fingerprint.of(got, inputs=False)):
                 problem = "changed"
@@ -175,6 +177,7 @@ def save(s: spec.Strategy) -> str:
 
 
 def _save(s: spec.Strategy) -> str:
+    from . import locked_code
     fp = fingerprint.of(s)
     if fp is None:
         raise ValueError(f"{s.name} has no signal.py, so there is nothing to lock")
@@ -190,6 +193,7 @@ def _save(s: spec.Strategy) -> str:
             _write(tmp / n, (src / n).read_bytes())
         if fingerprint.of(spec.load_strategy(tmp)) != fp:
             raise ValueError(f"{s.name} changed on disk while it was being copied; try again")
+        locked_code.carry(src, tmp, s.name)      # before it is in place: code nobody has read stays locked
         for n in names:
             os.chmod(tmp / n, 0o444)   # a reminder, not a guard: the check against the id is the guard
         dest.parent.mkdir(parents=True, exist_ok=True)

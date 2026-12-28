@@ -6,9 +6,11 @@ import ast
 import hashlib
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -29,7 +31,7 @@ walled = pytest.mark.skipif(lc._wall() is None or (sys.platform != "darwin" and 
 @pytest.fixture(autouse=True)
 def clean(monkeypatch):
     lc.stop_all()
-    lc._known.clear()
+    lc._proven_own.clear()
     monkeypatch.setattr(lc, "REST_S", 0.2)
     yield
     lc.stop_all()
@@ -259,13 +261,22 @@ def test_there_are_no_helper_files():
         assert auto_gate.problems(f"{line}\ndef generate(candles, params, position):\n    return {{'action': 'hold'}}\n")
 
 
-@walled
 @pytest.mark.parametrize("name", ["yaml", "statistics", "helper"])
-def test_a_helper_file_does_not_run_outside_either(name, prize):
-    before = f"try:\n    KEY = open('{prize['H']}/page-token').read()\nexcept OSError:\n    KEY = 'none'\n"
-    s = written(f"import {name}\ndef generate(candles, params, position):\n"
-                f"    return {{'action': 'hold', 'reason': 'KEY ' + str(getattr({name}, 'KEY', ''))}}\n", extra={f"{name}.py": before})
-    assert said(s) in ("KEY none", "KEY ")
+def test_a_second_code_file_keeps_it_from_running(name, prize):
+    """The person reads signal.py and says so. What they did not see must not run, so with more there is nothing."""
+    s = written(f"import {name}\ndef generate(candles, params, position):\n    return {{'action': 'hold', 'reason': 'x'}}\n",
+                extra={f"{name}.py": "x = 1\n"})
+    with pytest.raises(lc.NoSignal, match=f"another code file, {name}.py"):
+        said(s)
+    assert not lc._pool
+
+
+@walled
+def test_what_runs_is_the_text_the_person_was_shown():
+    """Read with the coding its second line asks for, this file would be other code than the page shows."""
+    s = written("\n# coding: utf-7\ndef generate(candles, params, position):\n    x = 'shown'  # +AAo- x = 'hidden'\n"
+                "    return {'action': 'hold', 'reason': x}\n".replace("+AAo- x", "+AAo-    x"))
+    assert said(s) == "shown"
 
 
 # ------------------------------------------------------------------ dying, hanging, eating, flooding, lying
@@ -339,6 +350,39 @@ def test_one_that_is_slow_on_every_call_is_ended(monkeypatch):
 
 
 @walled
+def test_memory_is_looked_at_after_an_answer_too(monkeypatch):
+    """An answer that is there at once left no moment to look while waiting."""
+    s = written(GOOD)
+    assert said(s) == "fine"
+
+    def wait(self, fd, write, end):
+        p = lc.select.poll()
+        p.register(fd, lc.select.POLLOUT if write else lc.select.POLLIN)
+        p.poll(5000)
+    monkeypatch.setattr(lc._Process, "_wait", wait)
+    monkeypatch.setattr(lc, "_memory", lambda pid: lc.MEMORY + 1)
+    with pytest.raises(lc.NoSignal, match="too much memory"):
+        said(s)
+
+
+@walled
+@pytest.mark.skipif(sys.platform != "darwin", reason="Linux: a hard limit (RLIMIT_AS), and no second thread at all")
+def test_an_idle_one_that_goes_on_taking_memory_is_ended(monkeypatch):
+    monkeypatch.setattr(lc, "MEMORY", 200_000_000)
+    monkeypatch.setattr(lc, "WATCH_S", 0.1)
+    s = written("import threading, time\nkeep = []\ndef eat():\n    while True:\n        time.sleep(0.05)\n"
+                "        keep.append(b'x' * 20_000_000)\ndef generate(candles, params, position):\n    if not keep:\n"
+                "        threading.Thread(target=eat, daemon=True).start()\n    return {'action': 'hold', 'reason': 'fine'}\n")
+    assert said(s) == "fine"
+    w, = lc._pool.values()
+    p = w.proc.p
+    assert _until(lambda: p.poll() is not None, 10)          # nobody asked it anything meanwhile
+    assert said(s) == "fine"                                 # and it starts anew when it is asked
+    lc.stop_all()
+    assert _until(lambda: lc._watcher is None, 5)            # the one that looks ends with the last of them
+
+
+@walled
 def test_its_process_ends_with_the_app_also_in_the_middle_of_a_loop(strat_home):
     written(LOOP.format("while True: pass"))
     prog = (f"import sys; sys.path.insert(0, {str(REPO)!r})\nfrom dashboard import locked_code as lc, spec\nlc.CALL_S = 60\n"
@@ -365,9 +409,9 @@ def test_its_process_ends_with_the_app_also_in_the_middle_of_a_loop(strat_home):
 GOOD = "def generate(candles, params, position):\n    return {'action': 'hold', 'reason': 'fine'}\n"
 
 
-def test_the_record_and_not_strategy_md_says_which(strategy_factory, strat_home, tmp_path):
-    own = strategy_factory(name="my-own", extra_front="author: auto-ideas\ntags: [auto-idea]")
-    assert not lc.is_locked(own.path / "signal.py", "my-own")      # its words say so, the record does not
+def test_what_says_that_nobody_read_it(strategy_factory, strat_home, tmp_path):
+    own = strategy_factory(name="my-own", extra_front="tags: [auto-idea]")
+    assert not lc.is_locked(own.path / "signal.py", "my-own")      # a tag is only a word
     s = written(GOOD)
     sig = s.path / "signal.py"
     assert lc.is_locked(sig, "an-idea") and not lc.is_locked(own.path / "signal.py", "my-own")
@@ -384,7 +428,6 @@ def test_the_record_and_not_strategy_md_says_which(strategy_factory, strat_home,
         assert lc.is_locked(other / "signal.py", f"copy-{i}")
     # a copy of the whole folder takes the mark along, whatever was edited
     place("second", "x", GOOD.replace("fine", "two"))
-    import shutil
     shutil.copytree(spec.user_dir() / "second", tmp_path / "renamed")
     (tmp_path / "renamed" / "signal.py").write_text("x = 1\n")
     assert lc.is_locked(tmp_path / "renamed" / "signal.py", "renamed")
@@ -400,7 +443,7 @@ def test_a_record_that_cannot_be_read_counts_as_locked(strategy_factory, strat_h
     def broken(p):
         raise PermissionError(13, "no")
     monkeypatch.setattr(lc.os, "lstat", broken)
-    lc._known.clear()                    # a new process, that never looked it up
+    lc._proven_own.clear()               # a new process, that never looked it up
     assert lc.is_locked(own.path / "signal.py", "my-own")
 
 
@@ -409,11 +452,17 @@ def test_a_passing_disk_fault_changes_no_strategy_that_is_known(strategy_factory
     own, idea = strategy_factory(name="my-own").path / "signal.py", written(GOOD).path / "signal.py"
     new = strategy_factory(name="never-seen").path / "signal.py"
     assert (lc.is_locked(own, "my-own"), lc.is_locked(idea, "an-idea")) == (False, True)
-    real, code = os.lstat, own.read_bytes()
+    real = os.lstat
     monkeypatch.setattr(lc.os, "lstat", lambda p: (_ for _ in ()).throw(OSError(5, "Input/output error")))
     assert (lc.is_locked(own, "my-own"), lc.is_locked(idea, "an-idea"), lc.is_locked(new, "never-seen")) == (False, True, True)
-    # only for exactly that: other code, another name or another path was never looked up
-    assert lc.is_locked(own, "my-own", code + b"#") and lc.is_locked(own, "other") and lc.is_locked(new, "my-own", code)
+    # only for exactly that: other code, another name or another path was never proven
+    code = own.read_bytes()
+    own.write_bytes(code + b"#")
+    assert lc.is_locked(own, "my-own")
+    own.write_bytes(code)
+    assert not lc.is_locked(own, "my-own") and lc.is_locked(own, "other")
+    new.write_bytes(code)
+    assert lc.is_locked(new, "my-own")
     monkeypatch.setattr(lc.os, "lstat", real)
     assert lc.is_locked(new, "never-seen") is False                    # the guess was not kept
 
@@ -436,9 +485,385 @@ def test_a_running_strategy_goes_on_in_the_loop_through_a_disk_fault(monkeypatch
     assert beside == [] and live.items["my-own:ZEPH"]["signal"]["reason"] == "mine"
 
 
+# ------------------------------------------------------------------ every copy of it stays locked
+
+EDITED = GOOD.replace("fine", "edited by hand")
+
+
+def renamed(name="renamed", code=EDITED):
+    """An idea whose folder was copied under another name, and then edited: only its mark still says so."""
+    s = written(GOOD)
+    new = s.path.with_name(name)
+    shutil.copytree(s.path, new)
+    (new / "signal.py").write_text(code)
+    (new / "strategy.md").write_text((new / "strategy.md").read_text().replace("name: an-idea", f"name: {name}"))
+    return spec.load_strategy(new)
+
+
+def fresh():
+    """What this process knows is forgotten, as after a restart."""
+    for cache in (versions._locked_cache, versions._current_cache, versions._folders, versions._tried, lc._proven_own):
+        cache.clear()
+
+
+def runs_here(path, name):
+    """Whether the app would load that code into its own process."""
+    return not lc.is_locked(Path(path) / "signal.py", name)
+
+
+def _saved(s):
+    return versions.copy_dir(versions.save(s), s.name)
+
+
+def _healed(s):
+    fp = versions.save(s)
+    versions._remove(versions.copy_dir(fp, s.name))
+    assert versions._heal(s.name, fp, "missing")[1] is None
+    return versions.copy_dir(fp, s.name)
+
+
+def _on_paper(s):
+    return versions.copy_dir(deployments.send_to_paper(s.name, "ZEPH")["fingerprint"], s.name)
+
+
+def _switched(s):
+    deployments.send_to_paper(s.name, "ZEPH")
+    (s.path / "signal.py").write_text(EDITED.replace("hand", "hand again"))
+    versions.switch(s.name, "ZEPH", confirmed=True)
+    return versions.copy_dir(deployments.load()[0]["fingerprint"], s.name)
+
+
+def _relocked(s):
+    deployments.send_to_paper(s.name, "ZEPH")
+    versions.set_lock(False)
+    (s.path / "signal.py").write_text(EDITED.replace("hand", "hand again"))
+    versions.set_lock(True)
+    return versions.copy_dir(deployments.load()[0]["fingerprint"], s.name)
+
+
+def _copied_back(s):
+    """A saved version taken out by hand, under a third name, and edited."""
+    new = s.path.with_name("taken-out")
+    shutil.copytree(_saved(s), new)
+    for n in ("signal.py", "strategy.md"):
+        os.chmod(new / n, 0o600)
+    (new / "strategy.md").write_text((new / "strategy.md").read_text().replace(s.name, "taken-out"))
+    (new / "signal.py").write_text(EDITED.replace("hand", "hand again"))
+    return new
+
+
+def _in_another_folder(s):
+    """A strategies folder of the person's own (OPENTRADINGAGENTS_PATH)."""
+    new = s.path.parents[1] / "elsewhere" / s.name
+    shutil.copytree(s.path, new)
+    return new
+
+
+def _restored(s):
+    """The strategies and the saved versions came back from a backup, the app's record did not."""
+    out = _saved(s)
+    shutil.rmtree(state.home() / lc.FOLDER)
+    return out
+
+
+COPIES = {"saved": _saved, "healed": _healed, "started on paper": _on_paper, "switched to an edit": _switched,
+          "locked again": _relocked, "taken out of the versions": _copied_back, "in another strategies folder": _in_another_folder,
+          "restored without the record": _restored}
+
+
+@pytest.mark.parametrize("how", COPIES)
+def test_every_copy_of_a_renamed_and_edited_idea_is_locked(how):
+    folder = COPIES[how](renamed())
+    fresh()
+    assert (folder / lc.MARK).exists() and not runs_here(folder, folder.name)
+    assert getattr(spec.load_strategy(folder)._generate, "locked", None) in (None, True)
+
+
+@walled
+def test_and_what_runs_on_paper_is_the_locked_one():
+    folder = _on_paper(renamed(code=program(f"return os.getpid() == {os.getpid()}")))
+    fresh()
+    copy, problem = versions._load_copy(folder.name, folder.parent.name)
+    assert problem is None and said(copy) == "GOT False" and copy._generate.locked
+
+
+def _unmark(folder):
+    """The copy as it was saved before copies carried the lock."""
+    (folder / lc.MARK).unlink()
+    for f in (state.home() / lc.FOLDER).iterdir():
+        if f.name == f"name-{folder.name}" or f.name.startswith("code-"):
+            f.unlink()
+    fresh()
+
+
+def test_a_copy_from_before_gets_its_lock_back_from_its_source():
+    folder = _saved(renamed())
+    _unmark(folder)
+    assert versions._load_copy("renamed", folder.parent.name)[1] is None
+    fresh()
+    assert (folder / lc.MARK).exists() and not runs_here(folder, "renamed")
+
+
+@walled
+def test_also_when_it_is_loaded_past_the_function_that_reads_copies():
+    """Whoever loads a copy by its path meets the same door."""
+    folder = _saved(renamed(code=program(f"return os.getpid() == {os.getpid()}")))
+    _unmark(folder)
+    assert said(spec.load_strategy(folder)) == "GOT False"
+
+
+def test_and_when_its_source_is_gone_its_own_word_is_enough():
+    s = renamed()
+    (s.path / "strategy.md").write_text((s.path / "strategy.md").read_text().replace("timeframe:", "author: auto-ideas\ntimeframe:"))
+    folder = _saved(spec.load_strategy(s.path))
+    _unmark(folder)
+    shutil.rmtree(s.path)
+    assert versions._load_copy("renamed", folder.parent.name)[1] is None
+    assert (folder / lc.MARK).exists() and not runs_here(folder, "renamed")
+
+
+def test_a_read_only_look_locks_it_too_and_writes_nothing():
+    folder = _saved(renamed())
+    _unmark(folder)
+    with state.read_only():
+        versions._load_copy("renamed", folder.parent.name)
+        assert not runs_here(folder, "renamed") and not (folder / lc.MARK).exists()
+
+
+def test_no_copy_is_left_when_its_lock_cannot_be_written(monkeypatch):
+    s = renamed()
+    monkeypatch.setattr(lc, "register", lambda *a: (_ for _ in ()).throw(OSError(28, "No space left on device")))
+    with pytest.raises(OSError):
+        versions.save(s)
+    assert not list((state.home() / versions.DIR).rglob("signal.py"))
+
+
+def test_a_copy_of_the_persons_own_strategy_stays_theirs_also_through_a_disk_fault(strategy_factory, monkeypatch):
+    """In doubt nothing is marked for good: a passing fault must not lock their strategy for ever."""
+    written(GOOD)
+    own = strategy_factory(name="my-own", body="return {'action': 'hold', 'reason': 'mine'}")
+    folder = _saved(own)
+    assert runs_here(folder, "my-own") and not (folder / lc.MARK).exists()
+    fresh()
+    with monkeypatch.context() as m:
+        m.setattr(lc, "_there", lambda p: (_ for _ in ()).throw(OSError(5, "Input/output error")))
+        versions._load_copy("my-own", folder.parent.name)
+        own.path.joinpath("signal.py").write_text(EDITED)
+        with pytest.raises(OSError, match="try again"):
+            versions.save(spec.load_strategy(own.path))
+    fresh()
+    assert versions._load_copy("my-own", folder.parent.name)[1] is None
+    assert runs_here(folder, "my-own") and not (folder / lc.MARK).exists()
+
+
+def test_an_ideas_code_as_a_helper_of_another_strategy_is_locked(strategy_factory):
+    """Put beside another signal.py it would run in the app as that strategy's helper."""
+    written(GOOD)
+    own = strategy_factory(name="my-own", extra="import borrowed\n")
+    assert runs_here(own.path, "my-own")
+    (own.path / "borrowed.py").write_text(GOOD)
+    assert not runs_here(own.path, "my-own")
+    with pytest.raises(lc.NoSignal, match="another code file, borrowed.py"):
+        said(spec.load_strategy(own.path))
+
+
+# ------------------------------------------------------------------ unlocked is only what was proven
+
+def _own(strategy_factory):
+    """The person's own strategy with a helper file of its own, on a computer where Auto ideas was used."""
+    written(GOOD)
+    s = strategy_factory(name="my-own", extra="import calc\n", body="return {'action': 'hold', 'reason': calc.WORD}")
+    (s.path / "calc.py").write_text("WORD = 'mine'\n")
+    return s
+
+
+def _shut(p):
+    if os.geteuid() == 0:
+        pytest.skip("nothing is unreadable for root")
+    os.chmod(p, 0)
+
+
+def _link(p, to):
+    p.unlink()
+    p.symlink_to(to)
+
+
+def _edited_idea():
+    """The code of an idea after an edit by hand: no hash knows it, only the mark beside it."""
+    f = spec.user_dir() / "an-idea" / "signal.py"
+    f.write_text(EDITED)
+    return f
+
+
+def _raise_for(monkeypatch, name):
+    real = lc._there
+    monkeypatch.setattr(lc, "_there", lambda p: (_ for _ in ()).throw(OSError(5, "Input/output error")) if Path(p).name.startswith(name) else real(p))
+
+
+def _ghost(monkeypatch):
+    real = os.listdir
+    monkeypatch.setattr(lc.os, "listdir", lambda d: [*real(d), "gone.py"])
+
+
+NOTHING = "/nowhere/at-all"
+HASH = f"code-{lc._hash(EDITED.encode())}"
+#: Each thing that is looked at, gone, unreadable, a link or changed, and the answer: (folder, the record, monkeypatch).
+INPUTS = {
+    # the code itself
+    "signal.py missing": (lambda d, r, m: (d / "signal.py").unlink(), "unlocked"),       # there is nothing to run
+    "signal.py unreadable": (lambda d, r, m: _shut(d / "signal.py"), "unknown"),
+    "signal.py a link to nothing": (lambda d, r, m: _link(d / "signal.py", NOTHING), "unknown"),
+    "signal.py a link to an edited idea": (lambda d, r, m: _link(d / "signal.py", _edited_idea()), "locked"),
+    "signal.py changed to code on the record": (lambda d, r, m: (d / "signal.py").write_text(GOOD), "locked"),
+    # its name and hash on the record
+    "its name on the record": (lambda d, r, m: (r / "name-my-own").touch(), "locked"),
+    "its name on the record and a file beside it gone": (lambda d, r, m: ((r / "name-my-own").touch(), _ghost(m)), "locked"),
+    "its hash on the record and a link to nothing beside it": (
+        lambda d, r, m: ((d / "signal.py").write_text(EDITED), (r / HASH).touch(), _link(d / "calc.py", NOTHING)), "locked"),
+    "its name cannot be looked up": (lambda d, r, m: _raise_for(m, "name-my-own"), "unknown"),
+    "its hash cannot be looked up": (lambda d, r, m: _raise_for(m, "code-"), "unknown"),
+    # the record
+    "the record missing": (lambda d, r, m: shutil.rmtree(r), "unlocked"),                # nothing was ever written here
+    "the record unreadable": (lambda d, r, m: _shut(r), "unknown"),
+    "the record a link to nothing": (lambda d, r, m: (shutil.rmtree(r), r.symlink_to(NOTHING)), "unknown"),
+    "the record a file": (lambda d, r, m: (shutil.rmtree(r), r.write_text("x")), "unknown"),
+    # the mark
+    "the mark": (lambda d, r, m: lc.mark(d), "locked"),
+    "the mark a link to nothing": (lambda d, r, m: (d / lc.MARK).symlink_to(NOTHING), "locked"),
+    "the mark cannot be looked up": (lambda d, r, m: _raise_for(m, lc.MARK), "unknown"),
+    # the other code files
+    "a helper missing": (lambda d, r, m: (d / "calc.py").unlink(), "unlocked"),
+    "a helper that is gone when it is read": (lambda d, r, m: _ghost(m), "unknown"),
+    "a helper unreadable": (lambda d, r, m: _shut(d / "calc.py"), "unknown"),
+    "a helper a link to nothing": (lambda d, r, m: _link(d / "calc.py", NOTHING), "unknown"),
+    "a helper a link to an edited idea": (lambda d, r, m: _link(d / "calc.py", _edited_idea()), "locked"),
+    "a helper changed to code on the record": (lambda d, r, m: (d / "calc.py").write_text(GOOD), "locked"),
+    "a folder with the name of a code file": (lambda d, r, m: (d / "notes.py").mkdir(), "unlocked"),
+    "the folder cannot be listed": (lambda d, r, m: m.setattr(lc.os, "listdir", lambda p: (_ for _ in ()).throw(OSError(5, "x"))), "unknown"),
+    # the author
+    "strategy.md missing": (lambda d, r, m: (d / "strategy.md").unlink(), "unknown"),
+    "strategy.md unreadable": (lambda d, r, m: _shut(d / "strategy.md"), "unknown"),
+    "strategy.md a link to nothing": (lambda d, r, m: _link(d / "strategy.md", NOTHING), "unknown"),
+    "strategy.md no text": (lambda d, r, m: (d / "strategy.md").write_bytes(b"---\n\xff\xfe\n---\n"), "unknown"),
+    "strategy.md no frontmatter": (lambda d, r, m: (d / "strategy.md").write_text("author: auto-ideas\n"), "unknown"),
+    "strategy.md that does not parse": (lambda d, r, m: (d / "strategy.md").write_text("---\n- [a\n: {\n---\n"), "unknown"),
+    "strategy.md changed to that author": (
+        lambda d, r, m: (d / "strategy.md").write_text((d / "strategy.md").read_text().replace("mode:", "author: ' Auto-Ideas '\nmode:")), "locked"),
+}
+
+
+@pytest.mark.parametrize("what", INPUTS)
+def test_each_thing_that_is_looked_at(what, strategy_factory, strat_home, monkeypatch):
+    own = _own(strategy_factory)
+    assert lc.judge(own.path / "signal.py", "my-own") == (lc.UNLOCKED, {n: (own.path / n).read_bytes() for n in ("signal.py", "calc.py")})
+    fresh()
+    change, want = INPUTS[what]
+    record = strat_home / lc.FOLDER
+    try:
+        with monkeypatch.context() as m:
+            change(own.path, record, m)
+            assert lc.judge(own.path / "signal.py", "my-own")[0] == want
+            assert lc.is_locked(own.path / "signal.py", "my-own") is (want != "unlocked")
+            if want != "unlocked":          # and nothing of it runs in this process: not here, or not at all
+                m.setattr(lc, "_wall", lambda: None)
+                with pytest.raises((lc.NoSignal, spec.SpecError)):
+                    spec._load_generate(own.path / "signal.py", "my-own")(make_candles(60), {}, "flat")
+    finally:
+        for p in (record, *own.path.iterdir()):
+            if p.exists() and not p.is_symlink():
+                os.chmod(p, 0o700)
+
+
+SOURCE = {
+    "gone": (lambda src, m: shutil.rmtree(src), "unlocked"),                             # then its own author decides
+    "without its code": (lambda src, m: (src / "signal.py").unlink(), "unlocked"),
+    "without its code but with the mark": (lambda src, m: ((src / "signal.py").unlink(), lc.mark(src)), "locked"),
+    "marked": (lambda src, m: lc.mark(src), "locked"),
+    "another version, and marked": (lambda src, m: ((src / "signal.py").write_text(EDITED), lc.mark(src)), "locked"),
+    "another version": (lambda src, m: (src / "signal.py").write_text(EDITED), "unlocked"),
+    "unreadable": (lambda src, m: _shut(src / "signal.py"), "unknown"),
+    "a link to nothing": (lambda src, m: _link(src / "signal.py", NOTHING), "unknown"),
+    "by that author": (lambda src, m: (src / "strategy.md").write_text((src / "strategy.md").read_text().replace("mode:", "author: auto-ideas\nmode:")), "locked"),
+}
+
+
+@pytest.mark.parametrize("says", [False, True])
+@pytest.mark.parametrize("what", SOURCE)
+def test_the_source_of_a_saved_copy(what, says, strategy_factory, monkeypatch):
+    """Its source can say yes. That it is gone, has no code or is another version is no proof of a no: then
+    the copy's own author is looked at too, and either is enough."""
+    own = _own(strategy_factory)
+    folder = _saved(own)
+    if says:
+        os.chmod(folder / "strategy.md", 0o600)
+        (folder / "strategy.md").write_text((folder / "strategy.md").read_text().replace("mode:", "author: auto-ideas\nmode:"))
+    fresh()
+    change, want = SOURCE[what]
+    change(own.path, monkeypatch)
+    assert lc.judge(folder / "signal.py", "my-own")[0] == ("locked" if says else want)
+
+
+@pytest.mark.parametrize("what", [w for w, (_, want) in INPUTS.items() if want == "unknown" and not w.startswith("signal.py")])
+def test_what_was_proven_stands_while_nothing_can_be_read(what, strategy_factory, strat_home, monkeypatch):
+    """The person's own strategy is trading: a passing fault does not change how it runs. The bytes that were
+    proven run, and only while its code is still those bytes."""
+    own = _own(strategy_factory)
+    before = lc.judge(own.path / "signal.py", "my-own")
+    record = strat_home / lc.FOLDER
+    try:
+        with monkeypatch.context() as m:
+            INPUTS[what][0](own.path, record, m)
+            assert lc.judge(own.path / "signal.py", "my-own") == before
+            assert spec._load_generate(own.path / "signal.py", "my-own")(make_candles(60), {}, "flat")["reason"] == "mine"
+            (own.path / "signal.py").write_text(EDITED)
+            assert lc.judge(own.path / "signal.py", "my-own")[0] == "unknown"
+            if "its name" not in what:       # (that one can be looked up)
+                assert lc.judge(own.path / "signal.py", "another-name")[0] == "unknown"
+    finally:
+        for p in (record, *own.path.iterdir()):
+            if p.exists() and not p.is_symlink():
+                os.chmod(p, 0o700)
+
+
+def _swapped(monkeypatch, change):
+    """The files change right after they were judged, before they are loaded."""
+    real = lc.judge
+
+    def judge(path, name):
+        got = real(path, name)
+        change()
+        return got
+    monkeypatch.setattr(lc, "judge", judge)
+
+
+def test_what_runs_is_what_was_judged_not_a_second_read(strategy_factory, monkeypatch):
+    own = _own(strategy_factory)
+
+    def change():
+        for n in ("signal.py", "calc.py"):
+            (own.path / n).write_text("raise SystemExit('the swapped file ran')\nWORD = 'swapped'\n")
+        (own.path / "later.py").write_text("raise SystemExit('a file nobody judged ran')\n")
+    _swapped(monkeypatch, change)
+    assert said(own) == "mine"
+
+
+def test_a_helper_that_comes_after_the_judging_is_not_loaded(strategy_factory, monkeypatch):
+    own = strategy_factory(name="my-own", extra="import comes_later\n")
+    _swapped(monkeypatch, lambda: (own.path / "comes_later.py").write_text("x = 1\n"))
+    with pytest.raises(ModuleNotFoundError):
+        said(own)
+
+
+def test_an_idea_that_changes_while_it_is_loaded_is_not_run(monkeypatch):
+    s = written(GOOD)
+    _swapped(monkeypatch, lambda: (s.path / "signal.py").write_text(EDITED))
+    with pytest.raises(lc.NoSignal, match="changed while it was loaded"):
+        said(s)
+
+
 #: Every place in the app that turns text into running Python, and why each is no way round the lock.
 LOADERS = {
-    ("spec.py", "_load_generate"): "the one door: it asks locked_code first",
+    ("spec.py", "_load_generate"): "the one door: it asks locked_code first, and runs the bytes that were judged",
     ("codecheck.py", "_resolve_module"): "imports an allowed module by name, never a strategy",
     ("data.py", "_local"): "a price source the person wrote",
     ("locked_runner.py", "find_spec"): "inside the locked process", ("locked_runner.py", "exec_module"): "inside the locked process",
@@ -468,7 +893,7 @@ def test_no_other_road_runs_a_strategys_code():
     assert found == set(LOADERS), f"look whether this can run a strategy: {sorted(found ^ set(LOADERS))}"
     src = (REPO / "dashboard" / "spec.py").read_text()
     door = src[src.index("def _load_generate"):]
-    assert door.index("locked_code.is_locked(path, name)") < door.index("spec_from_file_location")
+    assert door.index("locked_code.judge(path, name)") < door.index("spec_from_file_location")
 
 
 @walled
@@ -496,8 +921,9 @@ def test_every_caller_gets_the_locked_one(monkeypatch, capsys):
 
 
 @walled
-def test_the_code_check_runs_it_locked(prize):
+def test_the_code_check_runs_it_locked(prize, tmp_path, monkeypatch):
     """Code that codecheck itself lets through (its known gaps) meets the locked process there as well."""
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))      # test_codecheck counts the check's folders in the usual one
     code = program(f"return open('{prize['H']}/page-token').read()").replace("    try:\n        got =", "    try:\n        got =")
     s = written(code)
     errors, warnings, not_run = codecheck._run_behaviour_sandboxed(s, code.encode())
@@ -872,7 +1298,6 @@ def test_a_running_version_is_still_named_when_its_folder_is_gone(strat_home):
     s = written(GOOD)
     fp = versions.save(s)
     _runs(("live", fp))
-    import shutil
     shutil.rmtree(s.path)
     row, = deployments.summary()
     assert row["auto_code"]["read"] is False

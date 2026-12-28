@@ -13,12 +13,18 @@ process that gets the code and the candles and hands back a signal, held by the 
 (backtests, the code check, the live card, paper, what-if, a live deployment). For a locked strategy it
 gets one that asks the locked process. Other strategies run exactly as before.
 
-**Which strategies are locked** (``is_locked``) is this app's own record, never a word in strategy.md:
-its name and the hash of its code, one empty file each in ``auto_ideas_code``, and a mark beside the code
-that goes along with a copy of the folder. Any one of them is enough, so an edit, another name or a copy
-does not open it. A record that cannot be looked at counts as locked, but for a strategy this process
-already knows. The limit: code that is edited **and** put in a new folder under a new name **and** without
-the mark is not recognised. Somebody did that by hand, and it is their strategy then, checked like any other.
+**Which strategies are locked** is one answer, from one function (``judge``): locked, unlocked or unknown.
+Any of these says locked: the strategy's name or the hash of its code on this app's own record (one empty
+file each in ``auto_ideas_code``), the mark beside the code, which goes along with a copy of the folder, a
+second code file on the record, Auto ideas as the author in strategy.md, and for the saved copy a running
+row uses also the strategy it was made from. **Unlocked is only what was proven**: every one of them was
+read and none says locked. Everything else, any error included, is unknown, and runs locked like a yes.
+What runs is the very bytes that were judged. One exception keeps a passing disk fault from changing a
+strategy of the person's own while it trades: bytes this process already proved unlocked at that place stay so.
+
+The limit: code that is edited **and** put in a new folder under a new name **and** without the mark **and**
+with another author is not recognised. Somebody did that by hand, and it is their strategy then, checked
+like any other.
 
 **When there is no answer** (it died, hung, was too slow, or sent something else) the call raises, and a
 raised call is never a signal. A process that died is started again once, at once. One that does not
@@ -28,6 +34,7 @@ once. ``dashboard.Live`` runs these strategies beside its own loops, so nobody w
 What it cannot stop: a strategy that asks for bad trades. Only your limits hold those back.
 """
 import atexit
+import functools
 import hashlib
 import json
 import marshal
@@ -58,7 +65,7 @@ START_S, CALL_S = 10.0, 2.0      # to start Python, and for one answer
 EASY_S, DEBT_S = 0.02, 10.0      # an answer may take EASY_S; what is over it adds up to DEBT_S at most
 REST_S, REST_MAX_S = 20.0, 60.0  # after a failure, doubling
 RETRY_WALL_S = 30.0              # between tests of a sandbox that did not hold
-MAX_FILE, MAX_FILES = 1 << 20, 50   # of a strategy's own code
+MAX_FILE = 1 << 20               # bytes of its one code file
 MEMORY = 1 << 30                 # bytes one process may hold
 MAX_ANSWER, MAX_REASON = 1 << 20, 300
 IDLE_S, MAX_WORKERS = 300.0, 24
@@ -112,6 +119,32 @@ def mark(folder: Path) -> None:
     (Path(folder) / MARK).write_text("Written by Auto ideas: its code always runs in a locked process.\n")
 
 
+def carry(src: Path, dest: Path, name: str) -> None:
+    """``dest`` is a copy of the strategy in ``src`` that has not its final place yet: it is as locked as
+    what it was copied from, also when only the mark there said so. Raises, and then there is no copy, when
+    that cannot be written, cannot be told, or the copy is not what was judged."""
+    got, files = judge(Path(src) / "signal.py", name)
+    copied = {f.name: f.read_bytes() for f in Path(dest).glob("*.py")}
+    if got == LOCKED:
+        register(name, copied["signal.py"])
+        mark(dest)
+    elif got == UNKNOWN or copied != files:
+        raise OSError("it cannot be told now whether anybody has read this code, so no copy is made; try again")
+
+
+def mend(folder: Path, name: str) -> None:
+    """A saved copy made before copies carried the lock, and known to be locked, gets its own mark and
+    entry. Only on proof: what is merely unknown is never marked for good."""
+    path = Path(folder) / "signal.py"
+    try:
+        if state.READ_ONLY or _there(path.with_name(MARK)) or judge(path, name)[0] != LOCKED:
+            return
+        register("", path.read_bytes())
+        mark(folder)
+    except OSError:      # it is judged again at every load, and looked at again by the next process
+        pass
+
+
 def forget_name(name: str) -> None:
     """The strategy never came to be: its name is free for one of the person's own. Its code stays."""
     try:
@@ -120,30 +153,91 @@ def forget_name(name: str) -> None:
         pass
 
 
-#: What this process found out for one path, name and code. Only answers that were really looked up.
-_known: Dict[Tuple[str, str, str], bool] = {}
+LOCKED, UNLOCKED, UNKNOWN = "locked", "unlocked", "unknown"
+AUTHOR = "auto-ideas"            # in the strategy.md of everything Auto ideas writes
+
+#: The code this process proved unlocked, for one path and name: every code file with its bytes.
+_proven_own: Dict[Tuple[str, str], Dict[str, bytes]] = {}
 
 
-def is_locked(path: Path, name: str, code: Optional[bytes] = None) -> bool:
-    """Whether the ``signal.py`` at ``path`` is one of Auto ideas. Never raises, and in doubt: yes. But
-    what this process already knows of the same path, name and code stands when the record cannot be
-    read for a moment: a passing disk fault does not change how a strategy runs."""
-    key = None
+def judge(path: Path, name: str) -> Tuple[str, Dict[str, bytes]]:
+    """Whether the ``signal.py`` at ``path`` is code nobody has read, and the code files as they were judged,
+    ``{file name: bytes}``: a caller that runs unlocked code runs these, never a second read. Never raises."""
+    path, name = Path(path), str(name)
+    files: Dict[str, bytes] = {}
     try:
-        code = Path(path).read_bytes() if code is None else code
-        key = (str(path), str(name), hashlib.sha256(code).hexdigest())
-        record = state.home() / FOLDER
-        # no record folder at all: Auto ideas never wrote one here
-        got = _there(Path(path).with_name(MARK)) or (
-            _there(record) and any([_there(record / n) for n in _entries(name, code)]))
-    except FileNotFoundError:    # no signal.py: no code to run, and so nothing to lock
+        if not _there(path):
+            return UNLOCKED, {}      # no code at all: nothing to run and nothing to lock
+        files[path.name] = path.read_bytes()
+        if _on_record(_entries(name, files[path.name])) or _marked(path):
+            return LOCKED, files     # before anything beside it is looked at
+        for n in sorted(os.listdir(path.parent)):
+            f = path.parent / n
+            if n == path.name or not n.endswith(".py") or stat.S_ISDIR(os.stat(f).st_mode):
+                continue             # a folder is never loaded, whatever it is called
+            files[n] = f.read_bytes()
+            if _on_record(_entries("", files[n])) or _marked(f):
+                return LOCKED, files
+        if _author((path.parent / "strategy.md").read_bytes()) == AUTHOR:
+            return LOCKED, files
+        for src in _sources(path, name):
+            got = LOCKED if _there(src / MARK) else judge(src / path.name, name)[0]
+            if got == LOCKED:
+                return LOCKED, files
+            if got == UNKNOWN:
+                raise OSError("its source cannot be read")
+    except Exception:  # noqa: BLE001 - whatever it is, nothing was proven now
+        own = _proven_own.get((str(path), name))
+        try:
+            if own and path.name not in files:
+                files[path.name] = path.read_bytes()
+        except OSError:
+            own = None
+        if own and all(own.get(n) == b for n, b in files.items()):
+            return UNLOCKED, own     # proven before, and what could be read is the same
+        return UNKNOWN, files
+    if len(_proven_own) > 5000:
+        _proven_own.clear()
+    _proven_own[(str(path), name)] = files
+    return UNLOCKED, files
+
+
+def _on_record(entries: List[str]) -> bool:
+    record = state.home() / FOLDER
+    if not _there(record):           # Auto ideas never wrote one here
         return False
-    except Exception:  # noqa: BLE001 - it cannot be told now: as it was, and never seen before is locked
-        return _known.get(key, True)
-    if len(_known) > 5000:
-        _known.clear()
-    _known[key] = got
-    return got
+    if not stat.S_ISDIR(os.stat(record).st_mode):      # (a link to nothing raises)
+        raise NotADirectoryError(str(record))
+    return any([_there(record / n) for n in entries])
+
+
+def _marked(f: Path) -> bool:
+    """The mark beside a code file, or beside the file it is a link to."""
+    real = Path(os.path.realpath(f))
+    return _there(f.with_name(MARK)) or _there(real.with_name(MARK))
+
+
+@functools.lru_cache(maxsize=2048)
+def _author(strategy_md: bytes) -> str:
+    """As the frontmatter says it. Raises when it cannot be read."""
+    from . import spec
+    front = strategy_md.decode("utf-8").split("---", 2)
+    if front[0].strip() or len(front) < 3:
+        raise ValueError("no frontmatter")
+    return str((spec.yaml.safe_load(front[1]) or {}).get("author") or "").strip().lower()
+
+
+def _sources(path: Path, name: str) -> List[Path]:
+    """For a saved copy (``versions.py``): every folder of a strategy with its name. Else nothing."""
+    from . import spec, versions
+    if path.parent.parent.parent != state.home() / versions.DIR:
+        return []
+    return [d / name for d in spec.strategies_dirs() if _there(d) and _there(d / name)]
+
+
+def is_locked(path: Path, name: str) -> bool:
+    """Whether it runs in the locked process: yes unless it was proven that it need not."""
+    return judge(path, name)[0] != UNLOCKED
 
 
 def runs_locked(strategy: Any) -> bool:
@@ -403,8 +497,8 @@ class _Process:
             except OSError:
                 pass
 
-    def alive(self) -> bool:
-        return self.p is not None and self.p.poll() is None
+    def too_big(self) -> bool:
+        return _memory(self.p.pid) > MEMORY
 
     def _wait(self, fd: int, write: bool, end: float) -> None:
         """Until the pipe is ready. Raises when the time is up or it holds too much memory."""
@@ -413,7 +507,7 @@ class _Process:
         while not p.poll(max(0.0, min(end - time.monotonic(), 0.02)) * 1000):
             if time.monotonic() >= end:
                 raise TimeoutError
-            if _memory(self.p.pid) > MEMORY:
+            if self.too_big():
                 raise _Died("it used too much memory")
 
     def send(self, obj: Any, seconds: float = CALL_S) -> None:
@@ -488,6 +582,7 @@ class Worker:
             p.kill()
             raise
         self.proc = p
+        _watch()
 
     def stop(self) -> None:
         p, self.proc = self.proc, None
@@ -517,6 +612,8 @@ class Worker:
                     got = self.proc.receive(CALL_S)
                     if got.get("seq") != self.seq:
                         raise _Died("its answer was for another question")
+                    if self.proc.too_big():
+                        raise _Died("it used too much memory")
                     # a strategy slow on every call would hold up whoever steps through many candles
                     self.debt = max(0.0, self.debt + time.monotonic() - t - EASY_S)
                     if self.debt > DEBT_S:
@@ -542,6 +639,34 @@ _pool: Dict[str, Worker] = {}
 _pool_lock = threading.Lock()
 
 
+WATCH_S = 1.0
+_watcher: Optional[threading.Thread] = None
+
+
+def _watch() -> None:
+    """One thread looks at every process now and then, idle ones too: a strategy can go on taking memory
+    after it answered. It ends when there is no process left."""
+    global _watcher
+
+    def look() -> None:
+        global _watcher
+        while True:
+            time.sleep(WATCH_S)
+            with _pool_lock:
+                procs = [p for p in (w.proc for w in _pool.values()) if p]
+                if not procs:
+                    _watcher = None
+                    return
+            for p in procs:
+                sub = p.p
+                if sub and sub.poll() is None and _memory(sub.pid) > MEMORY:
+                    sub.kill()       # whoever asks it next finds that it ended, and starts a new one
+    with _pool_lock:
+        if _watcher is None:
+            _watcher = threading.Thread(target=look, daemon=True, name="locked-watch")
+            _watcher.start()
+
+
 def _worker(name: str, folder: str, files: Dict[str, bytes], fn: str) -> Worker:
     key = "\0".join([name, fn, *(f"{n}:{hashlib.sha256(b).hexdigest()}" for n, b in sorted(files.items()))])
     now, idle = time.monotonic(), []
@@ -561,15 +686,20 @@ def _worker(name: str, folder: str, files: Dict[str, bytes], fn: str) -> Worker:
 
 
 def code_of(folder: Path) -> Dict[str, bytes]:
-    """The strategy's own files, read once and kept: a worker started again later runs these bytes,
-    never an edit made since. Only plain files that are really in the folder: a link could carry any
-    file of the person's into the worker, so one is an error (ValueError), never skipped."""
+    """The strategy's code, read once and kept: a worker started again later runs these bytes, never an
+    edit made since. It is one file, ``signal.py``: the person says that they read that text, so a second
+    code file beside it is an error (ValueError) and nothing runs. Only a plain file that is really in the
+    folder: a link could carry any file of the person's into the worker, so one is an error too."""
     out: Dict[str, bytes] = {}
     d = os.open(os.path.realpath(folder), os.O_RDONLY | os.O_DIRECTORY)
     try:
         names = sorted(n for n in os.listdir(d) if n.endswith(".py"))
-        if len(names) > MAX_FILES:
-            raise ValueError(f"it has more than {MAX_FILES} code files")
+        if "signal.py" not in names:
+            raise ValueError("its signal.py is gone")
+        other = [n for n in names if n != "signal.py"]
+        if other:
+            raise ValueError(f"it has another code file, {other[0][:80]}. Code nobody has read is one file, signal.py, "
+                             f"so that what you read is all that runs")
         for n in names:
             try:   # the open itself refuses a link, so nothing can be swapped in after a look
                 f = os.open(n, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=d)
@@ -608,8 +738,9 @@ def _signal(got: Any) -> Dict:
     return {"action": str(got.get("action")), **num, "reason": words}
 
 
-def function_for(path: Path, name: str, fn: str) -> Callable:
-    """What ``spec._load_generate`` hands out for a locked strategy. The files are read here, once."""
+def function_for(path: Path, name: str, fn: str, judged: Optional[Dict[str, bytes]] = None) -> Callable:
+    """What ``spec._load_generate`` hands out for a locked strategy. The files are read here, once, and are the
+    ones that were ``judged``."""
     folder = Path(path).parent
     if not _wall():     # Windows, or Linux without bwrap: said at once, before a file is opened
         raise NoSignal(NO_SANDBOX, RETRY_WALL_S)
@@ -618,6 +749,9 @@ def function_for(path: Path, name: str, fn: str) -> Callable:
     except (OSError, ValueError) as e:
         raise NoSignal(f"{name} is not run: {e if isinstance(e, ValueError) else 'its folder cannot be read'}",
                        REST_MAX_S) from None
+
+    if judged and judged.get("signal.py") not in (None, files.get("signal.py")):
+        raise NoSignal(f"{name} is not run: its code changed while it was loaded", REST_S)
 
     def ask(candles, params, side):
         got = _worker(name, str(folder), files, fn).ask(candles, dict(params), side)
