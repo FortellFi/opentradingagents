@@ -78,6 +78,7 @@ RULE_LABELS: List[Tuple[str, str]] = [
     ("below_min_size", "Under the minimum size"),
     ("already_in_market", "Already in this market"),
     ("news_check", "News check"),
+    ("event_pause", "Held around a scheduled event"),
     ("ai_filter", "AI filter"),
     ("not_approved", "You skipped or did not approve"),
     ("order_failed", "Orders that failed"),
@@ -99,6 +100,7 @@ _RULE_LABEL = dict(RULE_LABELS)
 # pauses.py; matching on a substring keeps a new or venue-specific wording grouping itself
 # sensibly without a hardcoded exact string.
 _REASON_GROUPS: Tuple[Tuple[str, str], ...] = (
+    ("around a scheduled event", "event_pause"),   # events.PHRASE: first, before the looser words
     ("kill switch", "trading_off"),
     ("trading is off", "trading_off"),
     ("trading was off", "trading_off"),

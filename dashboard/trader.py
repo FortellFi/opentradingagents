@@ -23,7 +23,7 @@ try:
 except ImportError:  # pragma: no cover - not on this platform
     fcntl = None  # type: ignore
 
-from . import accounts, adapters, entry_retry, exits, kept, liquidation, markets, pauses, risk, secrets, signals, state, switchoff
+from . import accounts, adapters, entry_retry, events, exits, kept, liquidation, markets, pauses, risk, secrets, signals, state, switchoff
 
 CONNECTIONS, POSITIONS, APPROVALS, JOURNAL = "connections.json", "positions.json", "approvals.json", "trades.jsonl"
 CHECKS = "checks.json"   # per connection: when its positions were last read at the venue, and how it went
@@ -807,6 +807,8 @@ class Trader:
                 "account_floor_usd": accounts.floor_for(connection) if connection else None,
                 # the journal, now and connection the entry pauses are worked out from (risk.check)
                 "connection": connection, "now": time.time(), "journal_rows": rows, "journal_torn": torn,
+                # the user's event pause (events.py), read from its local file: never the network
+                "event_rule": events.load_rule()["rule"],
                 "account_open_risk_usd": mine["open_risk_usd"],
                 "account_open_risk_unmeasured": mine["open_risk_unmeasured"],
                 "account_loss": acct.get("account_loss"), "venue_loss_room": acct.get("venue_loss_room"),
@@ -941,7 +943,7 @@ class Trader:
 
     def _place(self, sig: Dict, settings: Dict, strategy_risk: Dict, mode: str,
                cap_qty: Optional[float] = None, account: Optional[str] = None,
-               timing: Optional[Dict] = None) -> Dict:
+               timing: Optional[Dict] = None, approved: bool = False) -> Dict:
         """Re-price on the CURRENT price and free margin, refuse only a broken setup, check limits,
         then ask or open. A polled 1m signal often arrives after price has drifted; we re-size at
         the price now (so risk stays within the per-trade limit, stop distance measured from the
@@ -980,6 +982,9 @@ class Trader:
             return self._entry_failed(sig, settings, e, nothing_sent=True)
         if account:   # the account it was prepared for (an approval asked earlier, say), not the one now
             order["account"] = account
+        if approved and (events.SIGNAL_KEY in order or "decided_ms" in order):
+            # an approval that waited: an event window that started since also holds it (events.py)
+            order["event_recheck_now"] = True
         self._cap_qty(order, cap_qty)
         broken = self._setup_invalid(sig, order["price"], settings.get("max_chase"))
         if broken:
@@ -1128,7 +1133,22 @@ class Trader:
                 "leverage": conn["leverage"], "margin_mode": conn["margin_mode"],
                 # where the exchange would liquidate this entry, against its stop; risk.check
                 # refuses it when the liquidation comes first (dashboard/liquidation.py)
-                "liquidation": liq}
+                "liquidation": liq,
+                **self._event_fields(sig)}
+
+    @staticmethod
+    def _event_fields(sig: Dict) -> Dict:
+        """The event pause's inputs on an order (events.py): the strategy's own block and the
+        decision time, the close of the candle the signal was made on. Only when a rule can apply,
+        so an order of a strategy without one is exactly as before."""
+        block = sig.get(events.SIGNAL_KEY)
+        if not block and not events.load_rule()["rule"].get("on"):
+            return {}
+        tf = pauses._tf_ms(sig.get("timeframe"))
+        out: Dict = {events.SIGNAL_KEY: block} if block else {}
+        if isinstance(sig.get("bar_ts"), (int, float)) and tf:
+            out["decided_ms"] = int(sig["bar_ts"]) + tf
+        return out
 
     def _liquidation_check(self, ad, symbol: str, side: Optional[str], price, stop, conn: Dict,
                            mkt, slip: float) -> Dict:
@@ -1465,7 +1485,7 @@ class Trader:
                                 wait_asked=a.get("created_at"), wait_given=a.get("decided_at"))
             return self._place(a["signal"], settings, a.get("strategy_risk") or {}, "auto",
                                cap_qty=(a.get("order") or {}).get("qty"), timing=tmg,
-                               account=(a.get("order") or {}).get("account"))
+                               account=(a.get("order") or {}).get("account"), approved=True)
 
     def _open(self, sig, settings, order, strategy_risk=None, cap_qty=None, timing: Optional[Dict] = None) -> Dict:
         ad = self.adapter(settings["connection"])
