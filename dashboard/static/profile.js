@@ -214,7 +214,7 @@ export function paintProfile(force){
     const limitsCard = byKey.rules || moneyQs.length ? `<div class="dcard prof-full"><div class="profgrp">Limits and rules</div>
       ${byKey.rules ? `<div class="prof-limgrp">
         <div class="prof-limhd"><span class="prof-ic prof-ic-pass">${PASS_IC}</span>
-          <div class="prof-limlab"><b>Pass rules</b>${why(byKey.rules)}<small>what an idea must clear before pretend money</small></div>
+          <div class="prof-limlab"><b>Pass rules</b>${why(byKey.rules)}<small>what an idea must clear before paper</small></div>
           <a class="dbtn profrow-chg" data-view="desk" role="button" tabindex="0">Set the pass rules on the Desk →</a></div>
         <div class="prof-tiles">${RULE_ROWS.map(r => ruleTile(r, rulesAns)).join("")}</div></div>` : ""}
       ${moneyQs.length ? `<div class="prof-limgrp">

@@ -561,7 +561,7 @@ ONBOARDING = (
                  ("later", "Decide later", "Paper trading works without a broker"))},
     {"key": "rules", "step": 5, "from_chat": False, "kind": "rules",
      "writes": "config:rules",
-     "ask": "How strict should your agent be before an idea moves to pretend money?",
+     "ask": "How strict should your agent be before an idea moves to paper?",
      "why": "An idea must clear all four of these in its test. You can change them later on "
             "the Desk, and moving one re-decides every strategy."},
     {"key": "risk_per_trade_usd", "step": 6, "from_chat": False, "kind": "money",

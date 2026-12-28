@@ -976,7 +976,7 @@ export function paperDetail(t, run, cmp){
   // structured card (keyboard-focusable and on hover); the dialog's strip covers touch.
   const hasConn = ((S.data && S.data.trading && S.data.trading.connections) || []).length > 0;
   const practiceTip = `<span class="htip" role="tooltip">
-      <span class="tip-note"><b>Paper:</b> pretend trades over weeks. Does it make money?</span>
+      <span class="tip-note"><b>Paper:</b> trades on live prices over weeks, without real money. Does it make money?</span>
       <span class="tip-note"><b>Practice run:</b> your real account, seconds. Would the next order go through?</span>
       <span class="tip-next">Nothing is sent.</span></span>`;
   const practiceBtn = (!live.length && hasConn)

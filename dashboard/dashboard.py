@@ -1,7 +1,7 @@
 """Live dashboard: the strategies the user is running, watched in real time.
 
 What is watched comes from ``deployments`` -- a strategy on paper IS a strategy being
-watched, since running it on pretend money and watching it decide are the same act. Only
+watched, since running it on paper and watching it decide are the same act. Only
 those pairs are streamed, over one Binance WebSocket connection.
 
 On every candle update the page gets the live price; when a candle CLOSES the strategy's

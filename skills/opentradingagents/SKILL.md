@@ -40,12 +40,12 @@ Data, settings and history are kept in `~/.opentradingagents`.
 
 - **The four steps**: every strategy is on exactly one of **Describe -> Backtest -> Paper ->
   Live**. `$CLI stages` says which. Describe is an idea with no code; Backtest has tried it
-  against past data; Paper is forward-testing it on today's real prices with pretend money;
+  against past data; Paper is forward-testing it on today's real prices, without real money;
   Live is trading real money on a venue the user switched on.
 - **Paper is also the watch.** Sending a strategy to paper is what starts it being watched:
   it is streamed live over one Binance WebSocket connection and a signal is computed the
   moment a candle closes (1m or 1d alike), on the dashboard within about a second. There is
-  no separate "activate" - watching a strategy and running it on pretend money are the same
+  no separate "activate" - watching a strategy and running it on paper are the same
   thing, so there is one act, not two.
 - **Paper never stops.** Going live adds a second track and leaves paper running underneath
   as a permanent control. That comparison is the point: live behind paper means the venue is
@@ -115,7 +115,7 @@ order (the goal is step 1, above):
    position trader · algo-curious · **let your agent decide**
 3. **Where would you like to trade?** *(trade goals only)* Binance · Fortell Finance ·
    decide later *(several are fine)*
-4. **How strict should the pass rules be before an idea moves to pretend money?** The four
+4. **How strict should the pass rules be before an idea moves to paper?** The four
    pass rules. Offer the shipped numbers and say what each one means in plain words.
 5. **How much are you willing to lose on a single trade?** *(trade goals only)*
 6. **And if you lose how much in total, stop everything?** *(trade goals only)* This is the
