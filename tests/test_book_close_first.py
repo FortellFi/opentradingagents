@@ -1,6 +1,7 @@
 """The order book check and a signal that first closes a position (``Trader.handle_signal``): the close
 goes out before the book is read, once and under the same rules as with the check off, and the entry
-then goes through the whole path again. With the check off nothing differs.
+then goes through the whole path again. A change of the strategy's setting during the read wins over
+the read. With the check off nothing differs.
 
 Made-up data only: a made-up book source, a demo-exchange fake connection, a sample strategy."""
 import threading
@@ -39,9 +40,9 @@ def t(strat_home, monkeypatch):
         orderbook._READERS.pop(SRC, None)
 
 
-def deploy(approval="auto"):
+def deploy(approval="auto", **k):
     state.write_json("deployments.json", [{"strategy": "sample-trend", "symbol": "ZEPH", "mode": "live",
-                                           "venue": CONN, "approval": approval}])
+                                           "venue": CONN, "approval": approval, **k}])
 
 
 def sig(action="long", age_s=0.0, strategy="sample-trend", **k):
@@ -207,3 +208,37 @@ def test_off_takes_the_one_path_it_always_took(t, monkeypatch):
     s = sig("short")
     assert t.handle_signal(s, AUTO, RISK)["event"] == "opened"
     assert calls[1:] == [((s, AUTO, RISK, None), {})] and sent() == ["close", "open"]
+
+
+@pytest.mark.parametrize("change,word", [
+    (lambda: deploy("off"), "changed from Auto to Off while the order book was read"),
+    (lambda: deploy("ask"), "changed from Auto to Ask while the order book was read"),
+    (lambda: state.write_json("deployments.json", []), "removed from this connection while the order book was read"),
+    (lambda: deploy(fingerprint="v2"), "another version while the order book was read"),
+    (lambda: (state.home() / "deployments.json").write_text("{not json"), "could not be read after the order book")])
+@pytest.mark.parametrize("reversal", [False, True])
+def test_a_setting_changed_during_the_read_sends_nothing_and_never_holds_the_close(t, change, word, reversal):
+    if reversal:
+        held(t, "watch", fingerprint="v1")
+    else:
+        book_check.set_rule({"mode": "watch"}, source="dashboard", page=True)
+    t.during = change
+    ev = t.handle_signal(sig("short", fingerprint="v1"), AUTO, RISK)
+    assert ev["event"] == "skipped" and word in ev["reason"] and "nothing was sent" in ev["reason"]
+    assert sent() == (["close"] if reversal else []) and not t.positions() and len(t.reads) == 1
+    assert rows("skipped")[-1]["reason"] == ev["reason"]
+
+
+def test_an_exit_is_never_held_back_by_the_setting(t):
+    held(t, "block")
+    (state.home() / "deployments.json").write_text("{not json")
+    assert t.handle_signal(sig("exit"), AUTO, RISK)["event"] == "closed" and t.reads == []
+
+
+def test_a_setting_that_did_not_change_and_a_signal_with_no_deployment_still_enter(t):
+    book_check.set_rule({"mode": "block"}, source="dashboard", page=True)
+    deploy(fingerprint="v1")
+    assert t.handle_signal(sig("long", fingerprint="v1"), AUTO, RISK)["event"] == "opened"
+    t.handle_signal(sig("exit"), AUTO, RISK)
+    state.write_json("deployments.json", [])   # the trader driven directly, by a script: no setting to change
+    assert t.handle_signal(sig("long", age_s=30), AUTO, RISK)["event"] == "opened"

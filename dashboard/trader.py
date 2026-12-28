@@ -903,7 +903,41 @@ class Trader:
             ad = self.adapter(settings["connection"])
         except Exception:  # noqa: BLE001 - the entry itself then fails the way it always did
             return None
-        return book_check.look(ad, sig["symbol"], rule)
+        try:   # whether a live deployment is behind it: then its setting is read again after the book
+            deployed = self._live_row(sig, settings["connection"]) is not None
+        except Exception:  # noqa: BLE001 - not known now, so it must be readable, and Auto, after the read
+            deployed = True
+        return {**book_check.look(ad, sig["symbol"], rule), "deployed": deployed}
+
+    @staticmethod
+    def _live_row(sig: Dict, connection: str) -> Optional[Dict]:
+        """The live deployment behind this signal as it is on disk now, or None. Raises when unreadable."""
+        from . import deployments
+        return next((d for d in deployments.load() if d["mode"] == "live" and d["venue"] == connection
+                     and d["strategy"] == sig["strategy"]
+                     and (d["symbol"] or "").upper() == sig["symbol"].upper()), None)
+
+    def _changed_during_read(self, sig: Dict, connection: str) -> Optional[str]:
+        """Under the lock, right before an entry whose book was read goes on: why it may not any more,
+        or None. A change made during the read wins over the read. Never asked for an exit or a close,
+        and with the check off there was no read, so nothing is asked."""
+        look = self._book_looks.get((sig["id"], connection))
+        if look is None or not look.get("deployed"):
+            return None
+        during = "while the order book was read, so nothing was sent"
+        try:
+            row = self._live_row(sig, connection)
+            mode = row.get("approval") if row else None
+        except Exception as e:  # noqa: BLE001 - not known to be on Auto still: nothing is sent
+            return (f"the setting of this strategy could not be read after the order book was read ({e}), so "
+                    f"nothing was sent")
+        if row is None:
+            return f"the strategy was removed from this connection {during}"
+        if mode != "auto":
+            return f"the setting of this strategy changed from Auto to {'Ask' if mode == 'ask' else 'Off'} {during}"
+        if _other_version(row, sig):
+            return f"the strategy changed to another version {during}"
+        return None
 
     def _book_judge(self, sig: Dict, settings: Dict, order: Dict) -> Optional[Dict]:
         """The book check's answer for this order, or None when it is off. Only a look taken before
@@ -982,6 +1016,12 @@ class Trader:
                     return closed  # still open: entering now would overwrite its record
             if before_entry:
                 return _ENTRY_IS_NEXT
+            changed = self._changed_during_read(sig, settings["connection"])
+            if changed:
+                ev = _journal("skipped", signal=sig["id"], connection=settings["connection"],
+                              strategy=sig["strategy"], symbol=sig["symbol"], reason=changed)
+                self.publish("trade", ev)
+                return ev
             return self._tracked_entry(sig, settings, strategy_risk,
                                        _timing_marks(sig, decided_mono, decided=round(decided, 3)), _retry)
 
