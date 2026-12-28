@@ -11,7 +11,7 @@ from typing import List, Optional
 from . import (__version__, accounts, alerts, backtest, case_against, codecheck, costs as costs_mod, dashboard, data, deflated, deployments, exits,
                fewtrades, fingerprint, floor_odds, inputs as inputs_mod, kept, leadtime, lessons, library, liquidation,
                live_accounts, live_check, losing_streak, markets, nearby, newsgate, odds, paper, pauses, pooled,
-               random_entry, review, risk, share, sources, spec, state,
+               random_entry, review, risk, sceptic, share, sources, spec, state,
                switchoff, testplan, trader, universes, variants, versions, whatif)
 from .providers import sec_edgar, treasury
 
@@ -727,7 +727,8 @@ def _finish_backtest(args, s, res, cfg, source, ti, fp,
             changed_from_previous=list(args.changed or []),
             # only when --nearby ran, so a run saved without it is byte-for-byte as before
             **({"nearby": res["nearby"]} if res.get("nearby") else {}),
-            # likewise for --why-few
+            # likewise for --random-entry, which the sceptic check reads back, and for --why-few
+            **({"random_entry": res["random_entry"]} if res.get("random_entry") else {}),
             **({"why_few": res["why_few"]} if res.get("why_few") else {}),
             **({"inputs": res["inputs"]} if res.get("inputs") else {}),
             code=ti["this"]["code"],   # the rules without their settings: a copy under another name shares it
@@ -738,6 +739,12 @@ def _finish_backtest(args, s, res, cfg, source, ti, fp,
         if s.news_check and res["verdict"] == "pass" and "paper" in s.news_check["before"] and res.get("symbol"):
             res["next"] = (f"This strategy asks for a news check before paper. Look at the news, then record it: "
                            f"opentradingagents news-check {s.name} --symbol {res['symbol']}")
+        _sc = sceptic.load()["rule"]
+        if _sc["mode"] != "off" and res["verdict"] == "pass" and res.get("symbol"):   # off: output as before
+            res["sceptic"] = (f"The sceptic check is {_sc['mode']}"
+                              + (f" (held before {' and '.join(_sc['before'])})" if _sc["mode"] == "required" else "")
+                              + f". Ask a different agent, session or person to run: opentradingagents sceptic "
+                                f"brief {s.name} --symbol {res['symbol']}")
         # Record the backtest as an agent action too, so the dashboard's Agents feed can show it
         # with the acting agent's attribution. No keys, secrets, account or wallet ids: only the
         # strategy, market and the numbers.
@@ -803,6 +810,72 @@ def _finish_backtest(args, s, res, cfg, source, ti, fp,
     if not args.trades:
         res.pop("trades")
     _print(res)
+
+
+def _sceptic_facts(s, symbol: str, args) -> dict:
+    """The facts with reruns, unless --no-reruns. The reruns are never recorded as runs."""
+    cfg = state.load_config()
+    rerun, why = None, "asked for none (--no-reruns)"
+    if not getattr(args, "no_reruns", False):
+        run, _ = sceptic.main_run(state.read_runs(s.name), symbol, s.markets, s.timeframe)
+        if run is not None:
+            try:
+                rerun, why = sceptic.make_rerun(s, run, cfg)
+            except (ValueError, RuntimeError, OSError) as e:
+                rerun, why = None, f"the run's data could not be read ({str(e)[:160]})"
+    f = sceptic.facts(s, symbol, rerun=rerun, rerun_why=why, cfg=cfg,
+                      max_seconds=getattr(args, "max_seconds", None) or sceptic.MAX_SECONDS)
+    if f.get("run"):
+        sceptic.save_facts(f)
+    return f
+
+
+def cmd_sceptic(args) -> None:
+    """The sceptic check: facts, a brief for a different reviewer, its verdict, where it stands, and the
+    setting. Off by default; your agent may make the setting stricter, never looser."""
+    act = args.action
+    if act == "setting":
+        change = {}
+        if args.mode:
+            change["mode"] = args.mode
+        if args.before:
+            change["before"] = args.before
+        st = sceptic.set_rule(change, source=state.agent_source(), page=False) if change else sceptic.setting_status()
+        _print({"setting": st, "says": ("Saved. " if change else "") + st["says"]})
+        return
+    if act == "status" and not args.name:
+        rows = sceptic.rows()
+        st = sceptic.setting_status()
+        _print({"setting": st, "rows": rows, "says": st["says"]})
+        return
+    if not args.name or not args.symbol:
+        raise SystemExit(f"sceptic {act} needs a strategy and --symbol, e.g. sceptic {act} my-strategy --symbol BTCUSDT")
+    s, symbol = spec.get(args.name), args.symbol.upper()
+    if act == "facts":
+        f = _sceptic_facts(s, symbol, args)
+        _print({**f, "says": f["says"] + [f["not_luck"]]})
+    elif act == "brief":
+        old = sceptic.saved_facts(s.name, symbol)
+        fresh = sceptic.facts(s, symbol)
+        use = old if (old and old.get("fingerprint") == fresh.get("fingerprint")
+                      and (old.get("run") or {}).get("n") == (fresh.get("run") or {}).get("n")
+                      and not args.no_reruns) else None
+        b = sceptic.brief(s, symbol, use or _sceptic_facts(s, symbol, args))
+        _print({**b, "says": "Hand this to a different agent, session or person. They record their verdict "
+                             "with: " + b["record"]})
+    elif act == "record":
+        rec = sceptic.record(s, symbol, args.verdict, args.reason or [], args.next_test or "",
+                             reviewer=args.reviewer, reviewer_model=args.reviewer_model,
+                             wrong_if_met=args.wrong_if_met)
+        st = sceptic.status(s.name, symbol, rec["fingerprint"])
+        _print({"untrusted": sceptic.UNTRUSTED, "recorded": rec, "status": st,
+                "says": " ".join([f"Recorded: {rec['verdict']}."] + rec["warnings"] + [st["says"]])})
+    else:
+        fp = sceptic.files_fingerprint(s)
+        st = {step: sceptic.status(s.name, symbol, fp, step) for step in sceptic.STEPS}
+        _print({"untrusted": sceptic.UNTRUSTED, "status": st, "history": sceptic.read(s.name, symbol)[-5:],
+                "says": st["paper"]["says"] if st["paper"]["applies"] or not st["live"]["applies"]
+                else st["live"]["says"]})
 
 
 def cmd_test_plan(args) -> None:
@@ -893,7 +966,10 @@ def cmd_news_check(args) -> None:
         if args.no_start:
             out["next"] = f"opentradingagents promote {s.name} --symbol {symbol}"
         elif newsgate.tested_and_passed(run, symbol):
-            out["promoted"] = deployments.send_to_paper(s.name, symbol)
+            try:
+                out["promoted"] = deployments.send_to_paper(s.name, symbol)
+            except sceptic.Hold as e:   # the news is done; the sceptic check still holds paper
+                out["next"] = str(e)
         else:
             out["next"] = (f"Paper was not started: {s.name} has no backtest on {symbol} that passed your rules. "
                            f"To run it anyway: opentradingagents promote {s.name} --symbol {symbol}")
@@ -1940,6 +2016,26 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--oos-gap", default="0", metavar="BARS|auto",
                     help="embargo gap between the in-sample and out-of-sample parts; 'auto' sizes it from "
                          "the typical holding time. Default 0 keeps older runs comparable")
+
+    sp = add("sceptic", cmd_sceptic, "the sceptic check (off by default): facts against a strategy, a brief for a "
+                                     "different reviewer, its verdict, where it stands, and the setting")
+    sp.add_argument("action", choices=["facts", "brief", "record", "status", "setting"])
+    sp.add_argument("name", nargs="?")
+    sp.add_argument("--symbol")
+    sp.add_argument("--no-reruns", dest="no_reruns", action="store_true",
+                    help="facts from the record only, no reruns (the reruns are never recorded as tries)")
+    sp.add_argument("--max-seconds", dest="max_seconds", type=float,
+                    help=f"time budget for the reruns (default {sceptic.MAX_SECONDS:g})")
+    sp.add_argument("--verdict", choices=list(sceptic.VERDICTS), help="for record: pass, fix or reject")
+    sp.add_argument("--reason", action="append", help="for record: a reason it is wrong (repeatable, at least one)")
+    sp.add_argument("--next-test", dest="next_test", help="for record: the single test most likely to prove it wrong")
+    sp.add_argument("--reviewer", help="for record: the reviewer's name (default: the agent name in force)")
+    sp.add_argument("--reviewer-model", dest="reviewer_model", help="for record: the model the reviewer runs on")
+    sp.add_argument("--wrong-if-met", dest="wrong_if_met", choices=list(sceptic.WRONG_IF),
+                    help="for record: was the strategy's own Wrong if met by the numbers")
+    sp.add_argument("--mode", choices=list(sceptic.MODES), help="for setting: off, advice or required (stricter only)")
+    sp.add_argument("--before", action="append", choices=list(sceptic.STEPS),
+                    help="for setting: the steps a required check holds (repeatable; adding steps only)")
 
     sp = add("test-plan", cmd_test_plan, "write down and lock what will be tested before the first backtest, show "
                                          "it, or the setting (off by default)")

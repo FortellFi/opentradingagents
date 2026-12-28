@@ -13,7 +13,7 @@ import json
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from . import case_against, deployments, exits, leadtime, spec, state, testplan, trader, variants
+from . import case_against, deployments, exits, leadtime, sceptic, spec, state, testplan, trader, variants
 
 #: Journal events worth showing as "recent activity", in the order the engine writes them.
 ACTIVITY_EVENTS = ("opened", "closed", "rejected", "failed", "skipped", "stop_moved", "liquidation_before_stop")
@@ -159,5 +159,7 @@ def info(name: str) -> Dict:
         # order, so it never appears here). Read-only, from the journal file.
         "lead_time": leadtime.summary(trader._journal_rows()[0], strategy=s.name),
         "test_plan": testplan.show(s),
+        # the page asks for the sceptic's card only when the check is on, or was used on this strategy
+        "sceptic": sceptic.load()["rule"]["mode"] != "off" or bool(sceptic.read(s.name)),
         **({"inputs": _inputs(s, s.data or default_source)} if s.inputs else {}),
     }
