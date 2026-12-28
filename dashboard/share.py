@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import Dict, FrozenSet, Iterable, List, Optional
 
 from . import backtest, paper, spec, state, variants
+from . import costs as _costs_mod
 
 #: The upstream repository reports are shared to.
 REPO = "FortellFi/opentradingagents"
@@ -307,11 +308,19 @@ def _dt(ms: Optional[int]) -> str:
     return datetime.fromtimestamp(ms / 1000, tz=timezone.utc).strftime("%Y-%m-%d")
 
 
+def _shareable_says(run: dict) -> List[str]:
+    """A run's sentences as they may leave this computer: the cost sentence, which can carry the
+    user's own fill count, is swapped for its shared form (costs.public)."""
+    c = run.get("costs") or {}
+    mine, shared = c.get("says"), _costs_mod.public(c, shared=True).get("says", "")
+    return [shared if (x == mine and mine) else x for x in (run.get("says") or []) if x != mine or shared]
+
+
 def _run_fields(s: spec.Strategy, run: dict, cfg: Dict, secrets: List[str]) -> Dict:
     m = run.get("metrics") or {}
     oos = run.get("out_of_sample") or {}
     verdict = run.get("verdict")
-    says = run.get("says") or []
+    says = _shareable_says(run)
     if verdict == "pass":
         result = "Passed - cleared every pass rule."
     elif verdict == "fail":
@@ -329,7 +338,7 @@ def _run_fields(s: spec.Strategy, run: dict, cfg: Dict, secrets: List[str]) -> D
         "params": run.get("params") or {},
         "period": f"{_dt(run.get('from_ts'))} to {_dt(run.get('to_ts'))}",
         "trades": m.get("trades"),
-        "costs": run.get("costs") or {},
+        "costs": _costs_mod.public(run.get("costs") or {}, shared=True),
         "performance": {
             "return_pct": m.get("return_pct"), "max_drawdown_pct": m.get("max_drawdown_pct"),
             "sharpe": m.get("sharpe"), "profit_factor": m.get("profit_factor"),
@@ -390,7 +399,7 @@ def _tried(strategy: str, upto: Optional[int], secrets: Iterable[str]) -> List[D
         if not changed and not r.get("verdict"):
             continue
         out.append({"n": r.get("n"), "changed": changed, "verdict": r.get("verdict"),
-                    "says": [redact(x, secrets) for x in (r.get("says") or [])]})
+                    "says": [redact(x, secrets) for x in _shareable_says(r)]})
     return out
 
 

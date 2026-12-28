@@ -157,6 +157,15 @@ def _concentration(rows: List[dict], start: float) -> Dict:
             "without_top_return_pct": without, "says": says}
 
 
+def _pooled_cost(runs: Dict[str, Dict], starting_equity: float) -> Dict:
+    """Each market's costs added up, in dollars and in percent of the pooled starting equity."""
+    each = [r["cost_usd"] for r in runs.values()]
+    out = {k: round(sum(c[k] for c in each), 2) for k in each[0] if k not in ("pct", "funding_settlements")}
+    out["pct"] = {k: round(v / starting_equity * 100, 3) for k, v in out.items()}
+    out["funding_settlements"] = sum(c["funding_settlements"] for c in each)
+    return out
+
+
 def run_pooled(
     strategy,
     candles_by_symbol: Dict[str, List[dict]],
@@ -175,9 +184,13 @@ def run_pooled(
     max_open_positions: Optional[int] = None,
     universe: Optional[str] = None,
     skipped: Optional[List[dict]] = None,
+    funding_by_symbol: Optional[Dict[str, list]] = None,
+    stop_slippage_bps: Optional[float] = None,
 ) -> Dict:
     """Backtest a single-market strategy on every market in ``candles_by_symbol`` (in its
-    order) with equal capital, and report the pooled result. See the module docstring."""
+    order) with equal capital, and report the pooled result. See the module docstring.
+    ``funding_by_symbol`` holds each market's settlements (``funding.events_for``); a market
+    missing from it pays the flat ``funding_bps``."""
     if strategy.is_universe:
         raise ValueError(f"{strategy.name} ranks markets against each other: use run_universe()")
     if not candles_by_symbol:
@@ -196,7 +209,8 @@ def run_pooled(
         r = backtest.run(strategy, candles_by_symbol[sym], params=params, starting_equity=share,
                          fee_bps=fee_bps, slippage_bps=slippage_bps, oos_fraction=oos_fraction,
                          exits=exits, funding_bps=funding_bps, trials=1, wf_blocks=0,
-                         keep_curve=True)
+                         keep_curve=True, funding_events=(funding_by_symbol or {}).get(sym),
+                         stop_slippage_bps=stop_slippage_bps)
         series[sym] = {bucket(ts): v for ts, v in r.pop("curve")}
         bars_by_sym[sym] = {bucket(c["ts"]): c for c in candles_by_symbol[sym]}
         runs[sym] = r
@@ -280,6 +294,7 @@ def run_pooled(
         "to_ts": stamps[-1],
         "costs": {"fee_bps": fee_bps, "slippage_bps": slippage_bps, "funding_bps": funding_bps},
         "funding_usd": round(sum(t["funding_usd"] for t in trades), 2),
+        "cost_usd": _pooled_cost(runs, starting_equity),
         "exits": first["exits"],
         "skipped_entries": sum(r["skipped_entries"] for r in runs.values()),
         "bars_per_year": round(bpy, 2),

@@ -27,7 +27,7 @@ the available history.
 import time
 from typing import Dict, List, Optional
 
-from . import backtest, costs as costs_mod, data, deployments, exits, inputs as inputs_mod, spec, state, stats, versions
+from . import backtest, costs as costs_mod, data, deployments, exits, funding, inputs as inputs_mod, spec, state, stats, versions
 
 DAY = 86_400.0
 #: A backtest needs a minimum of bars before its numbers mean anything.
@@ -74,18 +74,27 @@ def track(strategy: str, symbol: str, cfg: Dict, candles: Optional[List[dict]] =
 
     ``since`` measures from a moment of the caller's own instead, for a strategy that is not on
     paper: what it would have done from there (see ``newsgate.held_back``)."""
+    d = None
     if since is None:
         d = next((x for x in deployments.for_strategy(strategy, symbol) if x["mode"] == "paper"), None)
         if d is None:
             raise ValueError(f"{strategy} is not running on paper on {symbol.upper()}")
         since = d["since"]
+    # Funding is charged on a paper record that STARTED under the full cost model
+    # (``deployments.paper_start``). One started before keeps the fee and slippage it started with,
+    # so its numbers never change in the middle of a run; it says so below.
+    full = bool(d and (d.get("costs_model") or 0) >= backtest.COSTS_MODEL)
     # The paper row's own version (versions.py), so an edit to the files never rewrites what paper
     # did. A strategy not on paper here (``since`` given) is measured as its files are now.
     s = versions.paper_strategy(strategy, symbol, cfg)
     # Forward tests are never costless: charge the user's pinned fee/slippage when they set one,
     # otherwise the usual cost of the venue this trades on (costs.py). A paper return with no
     # costs flatters the result (one BTC strategy: +14.9% costless vs -66.6% with real costs).
-    costs = costs_mod.charge(cfg, strategy, symbol)
+    try:   # with no venue picked, the price source decides which funding is charged
+        source = _source_for(s, strategy, symbol, cfg)
+    except Exception:  # noqa: BLE001 - never fatal to the track
+        source = None
+    costs = costs_mod.charge(cfg, strategy, symbol, source=source)
     days = (time.time() - since) / DAY
     if candles is None:
         candles = _candles_for(s, strategy, symbol, cfg)
@@ -104,10 +113,7 @@ def track(strategy: str, symbol: str, cfg: Dict, candles: Optional[List[dict]] =
     # Where the prices come from, so the detail page can name the source the same way the
     # backtest page does. Derived, not stored, and never fatal to the track if it cannot be read.
     # Labelled, so a file path or a feed URL never reaches the page.
-    try:
-        data_source = _source_label(_source_for(s, strategy, symbol, cfg))
-    except Exception:  # noqa: BLE001
-        data_source = ""
+    data_source = _source_label(source) if source else ""
     base = {"strategy": strategy, "symbol": symbol.upper(), "since": since,
             "days": round(days, 1), "timeframe": s.timeframe, "complete": complete,
             "fingerprint": s.fingerprint,
@@ -116,13 +122,25 @@ def track(strategy: str, symbol: str, cfg: Dict, candles: Optional[List[dict]] =
             # What the numbers below are after, so the dashboard and user can see the return is
             # net of costs rather than the best case.
             "fee_bps": costs["fee_bps"], "slippage_bps": costs["slippage_bps"],
-            "costs": costs}
+            "costs": costs_mod.without_funding(costs, "This record started under fee and slippage only, and is "
+                                                      "kept that way so its numbers never change in the middle of a run."
+                                               if not full else "There are no prices to work with yet.")}
     if used_inputs:
         base["inputs"] = {n: used_inputs[n]["says"] for n in used_inputs["used"]}
+    fund = None
+    if full and candles:
+        fund = funding.events_for(costs["funding"], symbol, candles[0]["ts"],
+                                  candles[-1]["ts"] + data.timeframe_ms(s.timeframe))
     res = None
     if window and len(warm) + len(window) >= MIN_BARS:
         res = backtest.run(s, warm + window, fee_bps=costs["fee_bps"], slippage_bps=costs["slippage_bps"],
-                           oos_fraction=0.0, trade_from_ts=window[0]["ts"], exits=exits.effective(s, cfg))
+                           oos_fraction=0.0, trade_from_ts=window[0]["ts"], exits=exits.effective(s, cfg),
+                           funding_events=fund["events"] if fund else None)
+    if fund:
+        took = res["cost_usd"] if res else {"funding": 0.0, "funding_settlements": 0, "pct": {"funding": 0.0}}
+        base["costs"] = costs_mod.public({**costs, "model": backtest.COSTS_MODEL,
+                                          **({"charged_usd": took} if res else {}),
+                                          "funding": funding.summary(fund, took)})
     # What paper holds right now: its own run's last trade, if the run ended inside it. Not the
     # full-history backtest's open trade, which can have been entered before this started.
     position = ({k: res["trades"][-1][k] for k in ("side", "entry", "entry_ts")}

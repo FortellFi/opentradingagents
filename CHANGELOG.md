@@ -365,6 +365,17 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   Choosing a pause does not count as choosing your money limits. Not modelled in backtests.
 
 ### Changed
+- **Backtests and new paper records charge every cost of the venue they stand for.** Funding is charged
+  at every settlement a position was held through: the venue's own settled history (Phoenix, Binance
+  USD-M, Hyperliquid and its dexes, and Phoenix for Fortell), else the Binance perpetual of the same coin
+  as a named stand-in, else a stated typical rate that is marked assumed. Slippage is the mean of your own
+  fills on the venue once there are 30 real entries, and stops get their own number from 30 stop fills
+  (`--stop-slippage-bps` replaces it). The result has what fee, slippage and funding each took in dollars
+  (`cost_usd`, `costs.charged_usd`), and the results page shows it. **A new run of an old strategy can show
+  a different return.** Saved runs and paper records already running keep their numbers and are marked
+  "made without funding". `--funding-bps 0` runs without funding, as before. With `--holdout`, both parts
+  now pay `--funding-bps`; it was dropped before. A flat `--funding-bps` is paid for the time held, also
+  across a hole in the candles. A shared report leaves out your fill counts.
 - Turning trading back on after the kill switch is the user's step, in the dashboard: `unkill` is
   removed, and **Resume trading** now shows on every banner that says trading is stopped, also while
   a position is still open. The dashboard's web address refuses what loosens when the call does not

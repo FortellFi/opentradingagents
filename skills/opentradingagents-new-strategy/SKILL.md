@@ -253,8 +253,9 @@ return {"action": "flat", "reason": "crowd not short"}
   USD-M perpetual while prices are spot), `hyperliquid` and `tradexyz` (funding only). Others
   have none, and backtest or paper says so. The backtest JSON's `inputs` block shows the
   coverage; say it to the user when it is short ("open interest covers the last 29 of 250 days").
-- The funding a strategy READS is not the funding it is CHARGED. Charging is still
-  `--funding-bps` on the backtest, a flat rate you choose; reading it changes no cost.
+- The funding a strategy READS is not the funding it is CHARGED. A backtest charges the venue's
+  funding on every perpetual, whether the strategy reads it or not (see "Costs" below); reading it
+  changes no cost.
 
 ## 4. signal.py
 
@@ -330,7 +331,20 @@ Costs are on by default and follow the venue the user trades on, not the price s
 with `--venue` when nothing is connected yet; `--fee-bps` / `--slippage-bps` replace the numbers.
 If the result warns that costs were assumed, say so and ask where the user plans to trade.
 
-For a strategy that holds for days on a perpetual market, add `--funding-bps PER_8H` (positive means longs pay shorts, pro-rated by bar duration); leave it at 0 for spot, since the backtester does not know the instrument type.
+Costs are four things, and the result's `costs` has each one: the fee, the slippage, the slippage of
+a stop (`stop_slippage_bps`) and funding. `costs.charged_usd` is what each took over the run in
+dollars, and `costs.says` and `costs.funding.says` are the plain sentences to pass on.
+
+- **Funding** is charged at every settlement a position was held through: the venue's own settled
+  history, else a named stand-in (the Binance perpetual of the same coin), else a stated typical rate.
+  When `costs.funding.assumed` is true a warning says so: tell the user that part is a guess.
+  `--funding-bps PER_8H` charges a flat rate in its place (positive means longs pay shorts) and
+  `--funding-bps 0` charges none. Spot prices with no venue picked pay none.
+- **Slippage** is the venue's usual number until the user has 30 real entries on that venue; from
+  there it is the mean of their own fills. Stops get their own mean from 30 stop fills on.
+  `--slippage-bps` and `--stop-slippage-bps` replace them.
+- A run saved before funding was charged says "made without funding" on the page. Do not compare
+  its return with a newer run: run it again, or give the new one `--funding-bps 0`.
 
 Read the result and check each of these. Every one is a real bug that passes `validate`:
 

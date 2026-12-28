@@ -98,6 +98,13 @@ def universe_refusal(strategy: str) -> str:
             f"cannot run that kind of strategy yet. You can backtest it with --symbols.")
 
 
+def paper_start(now: int) -> Dict:
+    """What a paper record that starts now carries. It charges every cost, funding included
+    (``paper.track`` reads ``costs_model``); one already running keeps the costs it started with."""
+    from .backtest import COSTS_MODEL
+    return {"since": now, "costs_model": COSTS_MODEL}
+
+
 def send_to_paper(strategy: str, symbol: str, tags: Optional[Dict] = None) -> Dict:
     """Start forward-testing on live prices with pretend money. Nothing to connect, nothing
     at risk, so this asks the user for nothing.
@@ -132,7 +139,7 @@ def send_to_paper(strategy: str, symbol: str, tags: Optional[Dict] = None) -> Di
             raise ValueError(f"{strategy} was not started: its rules could not be saved ({e}). "
                              f"Nothing was started; free some disk space and try again.") from e
         now = int(time.time())
-        entry = {**want, "since": now, **versions.lock_fields(fp, "start", now)}
+        entry = {**want, **paper_start(now), **versions.lock_fields(fp, "start", now)}
         items.append(entry)
         _save(items)
     state.journal("deployment", event_kind="paper", strategy=strategy, symbol=symbol,

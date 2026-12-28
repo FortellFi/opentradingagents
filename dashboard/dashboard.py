@@ -581,7 +581,7 @@ def evaluate(s: spec.Strategy, symbol: str, candles: List[dict], cfg: Dict, log:
     if s.inputs:
         src = source or strategy_source(s, cfg, _entry_for(s.name, symbol))
         candles, used_inputs = inputs_mod.attach(s, src, symbol, candles, live=True)
-    charged = costs.charge(cfg, s.name, symbol)   # the same costs a backtest and paper charge
+    charged = costs.charge(cfg, s.name, symbol)   # the same fee and slippage a backtest and paper charge
     bt = backtest.run(s, candles, fee_bps=charged["fee_bps"], slippage_bps=charged["slippage_bps"],
                       exits=exits.effective(s, cfg))
     trades = bt["trades"]
@@ -613,7 +613,8 @@ def evaluate(s: spec.Strategy, symbol: str, candles: List[dict], cfg: Dict, log:
         "price": last["close"], "price_ts": last["ts"] + data.timeframe_ms(s.timeframe) - 1, "candle": None,
         "state": label, "fresh_signal": fresh, "signal": sig,
         "open_trade": None,
-        "costs": charged,
+        "costs": costs.without_funding(charged, "The live card charges the fee and the slippage; a backtest "
+                                                "and a paper record charge funding too."),
         "metrics": bt["all"], "out_of_sample": bt["out_of_sample"], "equity_curve": bt["equity_curve"],
         "trades": [t for t in trades if t["exit_reason"] != "end"][-100:][::-1],
         "bars": bt["bars"], "from_ts": bt["from_ts"], "to_ts": bt["to_ts"],

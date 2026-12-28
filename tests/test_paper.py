@@ -110,8 +110,15 @@ def test_paper_and_the_backtest_use_the_same_engine(papered):
     charged = costs_mod.charge(cfg, s.name, "BTCUSDT")
     costs = {k: charged[k] for k in ("fee_bps", "slippage_bps")}
     start = next(i for i, c in enumerate(candles) if c["ts"] >= t["since"] * 1000)
+    # a paper record started now charges funding too, so the comparison run charges the very same
+    # settlements, read the same way
+    from dashboard import data, funding
+    assert t["costs"]["model"] == backtest.COSTS_MODEL
+    plan = costs_mod.charge(cfg, s.name, "BTCUSDT", source=s.data or cfg["data"]["source"])["funding"]
+    fund = funding.events_for(plan, "BTCUSDT", candles[0]["ts"], candles[-1]["ts"] + data.timeframe_ms(s.timeframe))
+    assert fund["events"]
     same = backtest.run(s, candles[start - s.lookback:], oos_fraction=0.0,
-                        trade_from_ts=candles[start]["ts"], **costs)
+                        trade_from_ts=candles[start]["ts"], funding_events=fund["events"], **costs)
     assert t["metrics"] == same["all"]
 
 

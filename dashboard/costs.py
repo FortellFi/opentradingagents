@@ -9,6 +9,10 @@ and the first of these that is known wins, for the fee and the slippage each on 
    else the only venue connected, else the only one picked during setup;
 3. no venue, or one without a known cost: ``data.DEFAULT_COSTS``, and ``assumed`` is true so
    every reader can say that the number is a guess.
+
+A backtest also reads the user's own fills on the venue (``slippage.py``): from enough of them on,
+their mean takes the place of the venue's usual slippage. How funding is charged is planned here
+and worked out in ``funding.py``.
 """
 from __future__ import annotations
 
@@ -90,11 +94,20 @@ def pick_venue(cfg: Dict, strategy: Optional[str] = None, symbol: Optional[str] 
 
 def charge(cfg: Dict, strategy: Optional[str] = None, symbol: Optional[str] = None,
            venue: Optional[str] = None, fee_bps: Optional[float] = None,
-           slippage_bps: Optional[float] = None) -> Dict:
+           slippage_bps: Optional[float] = None, measured: bool = False,
+           stop_slippage_bps: Optional[float] = None, funding_bps: Optional[float] = None,
+           source: Optional[str] = None) -> Dict:
     """What to charge per side, and where each number came from.
 
     ``fee_bps`` and ``slippage_bps`` are what was typed for this one run; there 0 means free.
     In the config 0 is the shipped "not set", so it never makes a run free.
+
+    ``measured`` (a backtest asks for it; paper and the live card do not, so a running record is
+    never re-costed) replaces the venue's usual slippage with the user's own measured mean on
+    that venue once there are enough fills (``slippage.use``), and gives stop exits their own
+    number. ``stop_slippage_bps`` typed wins for stop exits. The result always carries
+    ``stop_slippage_bps`` (the market-fill number when nothing else applies) and ``funding``,
+    the funding plan (``funding.plan``) with ``funding_bps`` typed winning.
     """
     typed = {"fee_bps": fee_bps, "slippage_bps": slippage_bps}
     ex = cfg.get("execution") or {}
@@ -110,10 +123,91 @@ def charge(cfg: Dict, strategy: Optional[str] = None, symbol: Optional[str] = No
             out[k], where[k] = float(ex[k]), f"execution.{k} in your config"
         else:
             out[k], where[k] = base[k], f"{name}, {how}" if known else "assumed"
+    out["stop_slippage_bps"] = out["slippage_bps"]
+    where["stop_slippage_bps"] = where["slippage_bps"]
+    if measured and name and typed["slippage_bps"] is None and not ex.get("slippage_bps"):
+        from . import slippage
+        used = slippage.use(slippage.measure(slippage.connections_on(name)), out["slippage_bps"], name)
+        out["slippage_measured"] = used
+        if used["from"] == "measured":
+            out["slippage_bps"] = used["market_bps"]
+            where["slippage_bps"] = f"your measured fills on {name}"
+        if used["stop_from"] == "measured":
+            where["stop_slippage_bps"] = f"your measured stop fills on {name}"
+        out["stop_slippage_bps"] = used["stop_bps"]
+        if used["stop_from"] != "measured":
+            where["stop_slippage_bps"] = where["slippage_bps"]
+    if stop_slippage_bps is not None:
+        out["stop_slippage_bps"], where["stop_slippage_bps"] = float(stop_slippage_bps), "--stop-slippage-bps"
     out["from"] = where
     out["assumed"] = "assumed" in where.values()
     out["says"] = _says(out, name, how)
+    if (out.get("slippage_measured") or {}).get("says"):
+        out["says"] += " " + out["slippage_measured"]["says"]
+    if out["stop_slippage_bps"] != out["slippage_bps"]:
+        out["says"] += (f" Stop exits are charged {out['stop_slippage_bps']:g} bps "
+                        f"({where['stop_slippage_bps']}).")
+    from . import funding
+    out["funding"] = funding.plan(name, source, funding_bps, symbol)
+    used = out.get("slippage_measured") or {}
+    out["says_shared"] = (_says({**out, "from": {**where, "slippage_bps": where["slippage_bps"].replace(
+        f"your measured fills on {name}", f"the user's own fills on {name}")}}, name, how)
+        + (" " + used["says_shared"] if used.get("says_shared") else ""))
     return out
+
+
+#: The cost fields a saved, printed or shared result may carry, each nested block with its own
+#: list. Anything else a cost dict picks up inside the code (connection names, accounts, fills)
+#: is dropped here, so a field added later cannot leak by accident.
+PUBLIC = ("fee_bps", "slippage_bps", "stop_slippage_bps", "funding_bps", "venue", "from", "assumed",
+          "says", "says_shared", "model", "funding", "charged_usd", "slippage_measured")
+PUBLIC_FUNDING = ("model", "venue", "rate_source", "note", "typical_bps_8h", "counts", "paid_usd",
+                  "paid_pct", "settlements_held", "assumed", "says", "approximations", "errors")
+PUBLIC_CHARGED = ("fee", "slippage", "funding", "total", "pct", "funding_settlements")
+PUBLIC_MEASURED = ("venue", "market_bps", "stop_bps", "from", "stop_from", "says", "measured", "left_out",
+                   "enough_at")
+
+
+def public(c: Dict, shared: bool = False) -> Dict:
+    """``c`` cut to the allowed fields. ``shared`` (a report that leaves this computer) also drops
+    the user's fill counts and measured means, and says only that slippage came from their own
+    fills."""
+    c = c or {}
+    out = {k: c[k] for k in PUBLIC if k in c}
+    if isinstance(out.get("from"), dict):
+        out["from"] = {k: str(v) for k, v in out["from"].items() if k in KEYS + ("stop_slippage_bps",)}
+    if isinstance(out.get("funding"), dict):
+        f = {k: out["funding"][k] for k in PUBLIC_FUNDING if k in out["funding"]}
+        if "errors" in f:
+            f["errors"] = [str(e)[:200] for e in (f["errors"] or [])][:5]
+        out["funding"] = f
+    if isinstance(out.get("charged_usd"), dict):
+        out["charged_usd"] = {k: out["charged_usd"][k] for k in PUBLIC_CHARGED if k in out["charged_usd"]}
+    if isinstance(out.get("slippage_measured"), dict):
+        m = out["slippage_measured"]
+        out["slippage_measured"] = {k: m[k] for k in PUBLIC_MEASURED if k in m}
+    if shared:
+        out.pop("slippage_measured", None)
+        if c.get("says_shared"):
+            out["says"] = c["says_shared"]
+        if isinstance(out.get("from"), dict):
+            out["from"] = {k: v.replace("your measured", "the user's own") for k, v in out["from"].items()}
+    return out
+
+
+def without_funding(c: Dict, why: str) -> Dict:
+    """``c`` for a number that charged the fee and the slippage only: it says so, instead of naming a
+    plan for funding that was not followed."""
+    return {**public(c), "model": 1, "funding": {"model": "not charged", "says": f"Funding: not charged. {why}"}}
+
+
+def took_says(c: Dict) -> str:
+    """How funding was charged on a run, and what each cost took over the whole of it."""
+    u = c["charged_usd"]
+    money = {k: f"${abs(u[k]):,.2f}" for k in ("fee", "slippage", "funding", "total")}
+    return (f"{c['funding']['says']} Over the run: fee {money['fee']}, slippage {money['slippage']}, "
+            f"funding {money['funding']} {'earned' if u['funding'] < 0 else 'paid'}. Together {money['total']}"
+            f"{' earned' if u['total'] < 0 else ''}.")
 
 
 def _says(c: Dict, name: Optional[str], how: str) -> str:

@@ -47,7 +47,7 @@ from the forced entry. It reuses what the real trades *did*:
 import random as _random
 from typing import Dict, List, Optional
 
-from .backtest import _trade_metrics
+from .backtest import Settlements, _trade_metrics
 from .data import timeframe_ms
 
 #: The honest small print, carried in the result so the CLI and any page show it verbatim.
@@ -108,11 +108,17 @@ def _hold_bars(trade: dict, tf_ms: int) -> Optional[int]:
 
 
 def _simulate_trade(candles: List[dict], e: int, side: str, stop_frac: float, hold_bars: int,
-                    equity: float, risk: Dict, fee: float, slip: float) -> Optional[float]:
+                    equity: float, risk: Dict, fee: float, slip: float,
+                    settled: Optional[Settlements] = None, bar_ms: int = 0,
+                    stop_slip: Optional[float] = None) -> Optional[float]:
     """Enter at bar ``e``'s open and manage one trade exactly as the backtester would: size
     by ``risk_per_trade_pct`` against the stop, cap at ``max_leverage``, charge ``fee`` and
     ``slip`` on both fills, stop out inside the holding window, else close at the close of the
-    last held bar. Returns the trade pnl, or None if it could not be sized."""
+    last held bar. Returns the trade pnl, or None if it could not be sized.
+
+    ``settled`` (``backtest.Settlements``) charges the same funding the
+    engine would: the settlements after the entry open up to the exit (half way through a bar
+    the stop is hit inside, the bar's end for a close), on size times the entry fill."""
     d = 1 if side == "long" else -1
     entry_fill = candles[e]["open"] * (1 + d * slip)
     if entry_fill <= 0:
@@ -127,19 +133,24 @@ def _simulate_trade(candles: List[dict], e: int, side: str, stop_frac: float, ho
         return None
     entry_fee = entry_fill * qty * fee
 
-    def booked(exit_price: float) -> float:
-        fill = exit_price * (1 - d * slip)
+    s_slip = slip if stop_slip is None else stop_slip
+
+    def booked(exit_price: float, exit_ms: int, at_stop: bool) -> float:
+        fill = exit_price * (1 - d * (s_slip if at_stop else slip))
         exit_pnl = (fill - entry_fill) * qty * d - fill * qty * fee
-        return exit_pnl - entry_fee
+        owed = 0.0
+        if settled is not None:
+            owed = d * qty * entry_fill * settled.between(candles[e]["ts"], exit_ms)[0]
+        return exit_pnl - entry_fee - owed
 
     last = min(e + hold_bars - 1, len(candles) - 1)
     for i in range(e, last + 1):
         bar = candles[i]
         if (bar["open"] - stop) * d <= 0:                      # gapped through the stop
-            return booked(bar["open"])
+            return booked(bar["open"], bar["ts"], True)
         if (bar["low"] if d == 1 else bar["high"]) * d <= stop * d:
-            return booked(stop)
-    return booked(candles[last]["close"])
+            return booked(stop, bar["ts"] + bar_ms // 2, True)
+    return booked(candles[last]["close"], candles[last]["ts"] + bar_ms, False)
 
 
 def baseline(
@@ -155,6 +166,8 @@ def baseline(
     seed: int = 0,
     real_return_pct: Optional[float] = None,
     real_profit_factor: Optional[float] = None,
+    funding_events: Optional[list] = None,
+    stop_slippage_bps: Optional[float] = None,
 ) -> Dict:
     """Compare the real run against ``runs`` random-entry runs. Report-only: it decides no
     pass or fail. ``real_return_pct`` / ``real_profit_factor`` are the real run's own numbers
@@ -189,6 +202,8 @@ def baseline(
 
     fee = fee_bps / 10_000
     slip = slippage_bps / 10_000
+    stop_slip = None if stop_slippage_bps is None else stop_slippage_bps / 10_000
+    settled = Settlements(funding_events) if funding_events else None
     lo, hi = 0, max(1, len(candles) - 1)          # entries never land on the final bar
     rnd = _random.Random(seed)
 
@@ -209,7 +224,8 @@ def baseline(
             side = sides[k]
             pool = by_side.get(side) or pooled
             frac, held = rnd.choice(pool)
-            pnl = _simulate_trade(candles, entries[k], side, frac, held, equity, risk, fee, slip)
+            pnl = _simulate_trade(candles, entries[k], side, frac, held, equity, risk, fee, slip,
+                                  settled, tf_ms, stop_slip)
             if pnl is None:
                 continue
             equity += pnl
@@ -230,7 +246,9 @@ def baseline(
         "seed": seed,
         "trades_per_run": n,
         "sides": {"long": longs, "short": shorts},
-        "costs": {"fee_bps": fee_bps, "slippage_bps": slippage_bps},
+        "costs": {"fee_bps": fee_bps, "slippage_bps": slippage_bps,
+                  "funding": "settled history" if funding_events else "none",
+                  **({"stop_slippage_bps": stop_slippage_bps} if stop_slippage_bps is not None else {})},
         "real": {"return_pct": round(real_ret, 2), "profit_factor": real_profit_factor},
         "random": {
             "return_pct": {
