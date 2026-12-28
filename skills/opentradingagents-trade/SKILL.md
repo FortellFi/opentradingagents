@@ -386,8 +386,9 @@ it is not there (`open_not_filled`, nothing booked).
 | `unsure` | The order may have reached the venue | Never sent again and never asked. Tell the user to check the venue |
 
 A retry runs every check again, is never larger than the first size, and allows less chasing (0.25×
-the stop distance). It ends for good when the kill switch was used or its trade was changed since
-the first try, also when it was switched back. A signal is entered once: after a restart one that was
+the stop distance). It ends for good when, since the first try, the kill switch was used, new trades
+were stopped, the loss floor was reached, the account waited for the user's choice or its trade was
+changed, also when that was lifted since. A signal is entered once: after a restart one that was
 handled before is not entered again (`entry_retry` with `step: already_handled`). To see where each
 one stands, read `entry_tries` in `opentradingagents trading` (`state`, `tries`, `next_at`, `why`,
 `outcome`). Never place a failed entry by hand for the user, and never raise a limit to get it in.

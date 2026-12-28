@@ -382,6 +382,9 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   runs free. Results already saved are not changed.
 
 ### Fixed
+- A failed entry that waits to be tried again now also ends for good when new trades were stopped or
+  the loss floor was reached since its first try. Before, it could still go out by itself after you
+  allowed new trades again or released the floor.
 - Sharing a backtest report no longer crashes. The "Is the edge real?" block of the report was
   built and then not returned, so any run saved with those checks could not be shared.
 - A position whose stop was refused and whose emergency close failed too is no longer lost.
