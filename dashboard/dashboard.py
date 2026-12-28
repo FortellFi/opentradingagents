@@ -753,6 +753,9 @@ class Live:
         # Floor-hit odds are computed off the page, in a background thread, and read from here.
         # ``None`` means "not computed yet"; the page shows nothing rather than waiting.
         self._floor_odds: Optional[Dict] = None
+        # Paper progress for the next step, worked out on its own thread (``_paper_progress``).
+        self._paper_prog_lock = threading.Lock()
+        self._paper_prog: Dict = {"rows": None, "at": 0.0, "busy": False}
 
     # ---- pub/sub
     def publish(self, event: str, payload) -> None:
@@ -764,6 +767,37 @@ class Live:
                 q.put_nowait(msg)
             except queue.Full:
                 pass
+
+    #: how old the paper progress shown with the next step may get before it is worked out again.
+    #: It counts whole days and closed trades, and one pass replays every paper track.
+    PAPER_PROGRESS_EVERY = 300.0
+
+    def _paper_progress(self) -> Optional[List[Dict]]:
+        """How far each paper track is, from the last time it was worked out; None before the first.
+
+        The state read runs every couple of seconds and must answer at once, while this replays
+        every paper track and can wait for a venue's candles. So it is done on its own thread,
+        one at a time, and a failure keeps the last answer."""
+        with self._paper_prog_lock:
+            p = self._paper_prog
+            if not p["busy"] and time.time() - p["at"] >= self.PAPER_PROGRESS_EVERY:
+                p["busy"] = True
+                threading.Thread(target=self._refresh_paper_progress, daemon=True, name="paper-progress").start()
+            return p["rows"]
+
+    def _refresh_paper_progress(self) -> None:
+        rows = None
+        try:
+            rows = [{"strategy": t["strategy"], "symbol": t["symbol"], "ready": r.get("ready"),
+                     "trades": r.get("trades"), "trades_need": r.get("trades_need"),
+                     "days": r.get("days"), "days_need": r.get("days_need")}
+                    for t in paper.tracks(self.cfg) for r in [t.get("readiness")] if r]
+        except Exception:  # noqa: BLE001 - a nicety; the last answer stays
+            pass
+        with self._paper_prog_lock:
+            if rows is not None:
+                self._paper_prog["rows"] = rows
+            self._paper_prog.update(at=time.time(), busy=False)
 
     def snapshot(self) -> Dict:
         with self.lock:
@@ -783,10 +817,48 @@ class Live:
                                "connections": a.get("trades") or entry_trades(a)})
             ws = dict(self.ws)
         ws["phoenix_rpm"] = round(data.phoenix.requests_per_minute(), 1)
-        from . import __version__
+        from . import __version__, next_step
+        summ = versions.annotate(deployments.summary(), self.cfg)
+        # "What is next": the one derivation of where the user is on the path, so the Overview
+        # and the Desk cannot disagree with the CLI. Read-only; the post-Live journeys come from
+        # the last cached account read, never a fresh venue call (see live_accounts).
+        try:
+            acct = self.accounts.public_snapshot()
+            journeys = [{"connection": name, "steps": e["journey"]}
+                        for name, e in acct.items() if e.get("journey")]
+            conns = self.trader.connections()
+            positions = list(self.trader.positions().values())
+            stgs = deployments.stages()
+            # Paper readiness feeds the Paper step (days, trades). Never worked out here: it
+            # replays every paper track and may wait for a venue (``_paper_progress``). A track
+            # stopped since the kept answer was worked out is left out.
+            on_paper = {(r["strategy"], r["symbol"]) for r in summ if r.get("stage") == "paper"}
+            paper_rows = [p for p in (self._paper_progress() or []) if (p["strategy"], p["symbol"]) in on_paper] \
+                if on_paper else None
+            # Live attention: what needs the user before anything is quiet. All from the last
+            # cached reads, never a fresh venue call.
+            attention = None
+            if any(r.get("stage") == "live" for r in summ):
+                floored = [name for name, e in acct.items()
+                           if isinstance((e or {}).get("loss_room"), (int, float)) and e["loss_room"] <= 0]
+                attention = {"approvals": len(self.trader.approvals(pending_only=True)),
+                             "floored": floored, "killed": bool(self.trader.kill_on())}
+            nxt = next_step.compute(state.onboarding(), stgs, summ,
+                                    conns, positions, journeys, paper_rows, attention)
+            # Any goal chips the connected venues' catalog entries carry (dormant until a venue
+            # populates them). Shown in the goal box when that exchange is connected.
+            from . import adapters as _adapters
+            vg = []
+            for name, c in conns.items():
+                g = _adapters.catalog_goals_for_kind(c.get("kind"))
+                if g:
+                    vg.append({"venue": name, "goals": g})
+            nxt["venue_goals"] = vg
+        except Exception:  # noqa: BLE001 - the next hint is a nicety; never fail the snapshot for it
+            nxt = None
         return {"server_time": int(time.time()), "ws": ws, "active": active, "version": __version__,
                 "ui_build": ui_fingerprint(),
-                "deployments": versions.annotate(deployments.summary(), self.cfg),
+                "deployments": summ, "next": nxt,
                 "signal_log": signal_log(), "trading": self.trading_snapshot()}
 
     # ---- evaluation

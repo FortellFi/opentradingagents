@@ -160,6 +160,29 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 - `wait --for KIND [KIND ...]`: your agent waits quietly (local files only, no venue call) until a
   signal, trade, approval, problem or stop happens and gets one answer with a `cursor`; `--since CURSOR`
   continues with no event missed or repeated. Read-only: it never approves, closes or changes anything.
+- Start from your goal. Onboarding now begins with the goal in your own words plus a kind
+  (learn, test or trade), defined once so the chat and the dashboard share it. The kind shapes
+  the rest: learn and test are not asked about a venue, risk per trade or the loss floor until
+  you decide to trade; trade asks everything. Beginners get "let your agent decide" for the
+  trader type and a one-tap "use the recommended rules" for the pass rules, both recorded as
+  real choices; the floor is still never defaulted and never set by an agent. A new
+  `opentradingagents next` command, and one derivation shared by the CLI, the Overview and the
+  Desk, says where you are on the one path (Setup, Describe, Backtest, Paper, Live), the next
+  thing to do, and whether it is yours or your agent's to do, and never goes backward. The
+  Overview gains a goal card below the limits, with the one path, the next thing to do, one
+  button only when you must act, and an account's extra steps after Live; it shows a short
+  "Live" card once something trades. The Describe step starts from the goal with two ways in,
+  each giving the exact sentence to say; the profile is grouped (Your goal, About you, Where you
+  trade, Limits and rules) instead of a numbered quiz, with each answered question on one row you
+  can open to change. An
+  optional, generic adapter hook (`BaseAdapter.journey`) lets an account show its own extra
+  steps after Live, under that account's name, read from the last cached account read and never
+  from a fresh venue call; no real venue uses it yet. The money rules are unchanged: `profile
+  --set` and `limits --set` can still only tighten, and a first floor is still set only in the
+  dashboard. The first-run screen does not come back after the upgrade for someone already set up
+  (anything deployed, or a profile from before the goal question). `next` writes no file. The
+  paper progress on the dashboard is worked out on its own thread, at most every five minutes,
+  so the live loop never waits for it.
 - Stop new trades: an account-wide switch (`stop-entries [--for 8h]`, and a calmer button beside
   "Stop all trading" in the dashboard) that opens no new position while every open position keeps
   its stop, target, trailing stop, time limit and exit signals. Your agent can stop new trades from

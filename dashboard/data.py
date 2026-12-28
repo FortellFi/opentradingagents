@@ -309,6 +309,8 @@ def read_csv(path: Path) -> List[dict]:
 
 
 def write_csv(path: Path, candles: List[dict]) -> None:
+    if state.READ_ONLY:
+        return
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=["ts", "open", "high", "low", "close", "volume"])

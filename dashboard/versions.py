@@ -306,6 +306,8 @@ RETRY_SECONDS = 60.0
 def _lazy_lock(row: Dict) -> None:
     """A row read before the dashboard locked it (the command line, a test): lock it now, at most
     once a minute while its folder cannot be read, and fill the result into ``row``."""
+    if state.READ_ONLY:
+        return       # left for the dashboard: an unlocked row reads the files, as it is now
     k = str(_root()) + repr(_key(row))
     if time.time() - _tried.get(k, 0.0) < RETRY_SECONDS:
         return
@@ -328,6 +330,8 @@ def _heal(name: str, fp: str, problem: Optional[str]) -> Tuple[Optional[spec.Str
     fpc, sc, _ = current(name)
     if fpc != fp or sc is None:
         return None, problem
+    if state.READ_ONLY:
+        return sc, None      # the files are that very version
     try:
         save(sc)
     except Exception:  # noqa: BLE001 - still a problem; tried again in a minute

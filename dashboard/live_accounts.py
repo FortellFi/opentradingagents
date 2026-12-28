@@ -79,7 +79,7 @@ class LiveAccountReader:
 
     def _read_one(self, name: str, now: float) -> None:
         entry: Dict = {"as_of": int(now), "balance": None, "loss_room": None,
-                       "summary": None, "error": None}
+                       "summary": None, "journey": None, "error": None}
         try:
             ad = self._trader.adapter(name)
         except Exception as e:  # noqa: BLE001 - keys missing, build failed: show it, do not retry
@@ -107,6 +107,14 @@ class LiveAccountReader:
                 entry["loss_room"] = _num(ad.loss_room())
             except Exception:  # noqa: BLE001 - loss room is optional; its absence is not an error
                 pass
+        # The optional post-Live journey, read in the same gentle burst and saved, so `next` and
+        # a page load never call the venue for it. A bad or raising adapter hides only the extra
+        # steps (sanitize_journey validates and caps; an exception leaves journey None).
+        try:
+            from . import adapters
+            entry["journey"] = adapters.sanitize_journey(ad.journey())
+        except Exception:  # noqa: BLE001 - the journey is optional; a failure never breaks the read
+            entry["journey"] = None
         self._store(name, entry)
 
     def _store(self, name: str, entry: Dict) -> None:
