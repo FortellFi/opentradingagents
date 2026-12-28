@@ -29,7 +29,7 @@ def _renderer() -> str:
 
 def _run_format(cases):
     harness = _renderer() + "\nconsole.log(JSON.stringify(%s.map(acFormat)));" % json.dumps(cases)
-    r = subprocess.run(["node", "-e", harness], capture_output=True, text=True, timeout=30)
+    r = subprocess.run(["node", "-"], input=harness, capture_output=True, text=True, timeout=30)
     assert r.returncode == 0, r.stderr
     return json.loads(r.stdout)
 
@@ -111,7 +111,7 @@ const t = Date.now();
 const out = %s.map(acFormat);
 console.log(JSON.stringify({ms: Date.now() - t, joined: out.join("\\n")}));
 """ % json.dumps(hostile)
-    r = subprocess.run(["node", "-e", harness], capture_output=True, text=True, timeout=30)
+    r = subprocess.run(["node", "-"], input=harness, capture_output=True, text=True, timeout=30)
     assert r.returncode == 0, r.stderr
     res = json.loads(r.stdout)
     assert res["ms"] < 4000, f"renderer too slow on hostile input: {res['ms']}ms"
@@ -158,7 +158,7 @@ const t = Date.now(); const outs = [];
 for (let n=0;n<3000;n++){ outs.push(acFormat(rnd(1 + ((Math.random()*80)|0)))); }
 console.log(JSON.stringify({ms: Date.now()-t, outs}));
 """
-    r = subprocess.run(["node", "-e", harness], capture_output=True, text=True, timeout=30)
+    r = subprocess.run(["node", "-"], input=harness, capture_output=True, text=True, timeout=30)
     assert r.returncode == 0, r.stderr
     res = json.loads(r.stdout)
     assert res["ms"] < 4000, f"fuzz too slow: {res['ms']}ms"      # would hang forever before the fix
@@ -226,7 +226,7 @@ acFormat("| x |\n|--:|\n| +" + R("1", N) + "! |");
 acFormat("**+" + R("1", N) + "!**");
 console.log(JSON.stringify({ms: Date.now() - t}));
 """
-    r = subprocess.run(["node", "-e", harness], capture_output=True, text=True, timeout=20)
+    r = subprocess.run(["node", "-"], input=harness, capture_output=True, text=True, timeout=20)
     assert r.returncode == 0, r.stderr
     assert json.loads(r.stdout)["ms"] < 2500
 
@@ -268,7 +268,7 @@ def test_the_three_states_have_distinct_words():
     m = re.search(r"const AC_STATE = \{.*?\n\};", src, re.S)
     assert m
     harness = m.group(0) + "\nconsole.log(JSON.stringify(Object.fromEntries(Object.entries(AC_STATE).map(([k,v])=>[k,v.word]))));"
-    r = subprocess.run(["node", "-e", harness], capture_output=True, text=True)
+    r = subprocess.run(["node", "-"], input=harness, capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
     words = json.loads(r.stdout)
     assert words == {"listening": "Listening", "working": "Working", "not_listening": "Not listening"}

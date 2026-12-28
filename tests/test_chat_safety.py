@@ -697,7 +697,7 @@ let fail; const acPostJSON = async () => { throw fail; };
   }
   console.log(JSON.stringify(out));
 })();""" % (js("acSay") + "\n" + js("acSend"))
-    r = subprocess.run(["node", "-e", code], capture_output=True, text=True, timeout=30)
+    r = subprocess.run(["node", "-"], input=code, capture_output=True, text=True, timeout=30)
     assert r.returncode == 0, r.stderr
     assert json.loads(r.stdout) == [["", False, "why"], ["the text", False, "Could not send: why"]]
 
@@ -717,7 +717,7 @@ def test_notes_progress_lines_and_the_box_escape_and_show_no_hidden_characters()
 const bad = %s, m = {text: bad, at: 1};
 console.log(JSON.stringify([acNoteHtml(m), acStepsHtml([m, m], 0, {state: "working"}),
   acBoxHtml({id: "1", label: bad, rows: [["Strategy", bad, bad]], blocked: bad, can_always: false})]));""" % json.dumps(bad)
-    r = subprocess.run(["node", "-e", code], capture_output=True, text=True, timeout=30)
+    r = subprocess.run(["node", "-"], input=code, capture_output=True, text=True, timeout=30)
     assert r.returncode == 0, r.stderr
     out = json.loads(r.stdout)
     assert all("&lt;img" in h and "<img" not in h for h in out)
@@ -746,7 +746,7 @@ const msgs = [], s = {}, acConfirmStep = null, acTick = false, acBoxMsg = "", ac
 const one = p => { const acData = {proposal: p}; %s return sig; };
 console.log(one({id: "1", blocked: null}) !== one({id: "1", blocked: "The limits changed"}),
             one({id: "1", rows: []}) === one({id: "1", rows: []}));""" % sig
-    r = subprocess.run(["node", "-e", code], capture_output=True, text=True, timeout=30)
+    r = subprocess.run(["node", "-"], input=code, capture_output=True, text=True, timeout=30)
     assert r.returncode == 0 and r.stdout.split() == ["true", "true"], r.stderr
 
 
