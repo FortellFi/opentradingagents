@@ -184,6 +184,9 @@ POST_RIGHTS: Dict[str, str] = {
 
 #: The routes that act on trading or settings: each one passed over the link is journalled.
 ACTION_RIGHTS = ("stop", "full", "keys")
+#: After these the Finish setup card is read again from the venue. Not after a stop or a change to the
+#: link itself: a view browser may do those as often as it likes, and each fresh read costs a request.
+FRESH_SETUP_RIGHTS = ("full", "keys")
 
 GET_RIGHTS: Dict[str, str] = {
     "/": "view",
@@ -1674,7 +1677,7 @@ def make_handler(base, live, port: int, public_host: Optional[str]):
                 if POST_RIGHTS.get(path) in ACTION_RIGHTS:
                     # Every action over the link, whatever the route writes itself. Never its body.
                     _note("action", route=path, status=self._status, session=_label(nonce))
-            if path != "/api/kill":   # view may press Stop as often as it likes: that must not reset the limit
+            if POST_RIGHTS.get(path) in FRESH_SETUP_RIGHTS:
                 with _setup_lock:
                     SETUP_CACHE.clear()   # something changed: the next setup read is fresh
 

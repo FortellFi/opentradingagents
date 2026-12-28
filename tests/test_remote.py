@@ -925,6 +925,32 @@ def test_the_setup_read_is_cached_on_the_remote_listener(runner, signed_in, monk
     assert calls == ["c1", "c2", "c1", "c1"]
 
 
+def test_only_a_change_that_needs_full_control_makes_the_next_setup_read_fresh(runner):
+    """Each fresh read asks the venue. A view browser may press a stop, or lower the link, as often as
+    it likes, so none of that may empty the cache and get round the limit."""
+    approve("view")
+    s = Session(runner.port, cookie_of(login(runner.port)))
+    kept = {"c1": (time.time(), 200, {"connection": "c1"})}
+    remote.SETUP_CACHE.clear()
+    remote.SETUP_CACHE.update(kept)
+    for path, body in (("/api/stop-entries", {"on": True}), ("/api/stop-entries", {"on": True, "for": 60}),
+                       ("/api/kill", {"on": True}), ("/api/remote/lower", {"level": "view"}),
+                       ("/api/remote/raise", {"level": "full", "passphrase": "not the right one at all"})):
+        s.post(path, body)
+        assert remote.SETUP_CACHE == kept, path
+    # by the route's level, so a stop added later is covered too
+    for right in ("stop", "session", "passphrase"):
+        assert right not in remote.FRESH_SETUP_RIGHTS
+    approve("full")
+    s.unlock()
+    assert remote.SETUP_CACHE == kept
+    assert s.post("/api/rules", {"rules": {"sharpe_min": 1.0}}).status == 200
+    deadline = time.time() + 5
+    while remote.SETUP_CACHE and time.time() < deadline:       # emptied just after the answer is sent
+        time.sleep(0.01)
+    assert not remote.SETUP_CACHE
+
+
 def test_setup_reads_at_the_same_moment_ask_the_venue_once(runner, signed_in, monkeypatch):
     calls = []
 
