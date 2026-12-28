@@ -12,6 +12,7 @@ ponytail: stdlib urllib, no SDK. Ledger comes from the connection ("challenge" =
 import hashlib
 import json
 import re
+import socket
 import time
 import urllib.error
 import urllib.parse
@@ -19,7 +20,8 @@ import urllib.request
 from typing import Dict, Optional
 
 from dashboard import ratelimit
-from dashboard.adapters import AdapterError, BaseAdapter, NoFillError, UnknownOrderError, clean_orders, orders
+from dashboard.adapters import (AdapterError, BaseAdapter, NoFillError, UnknownOrderError, before_send,
+                                clean_orders, not_placed, orders)
 from dashboard.adapters.orders import PREFIX
 
 BASE = "https://api.fortell.finance/v1/agent"
@@ -128,6 +130,10 @@ OPEN_CONFIRM_READS = 3
 OPEN_CONFIRM_WAIT = 1.0
 
 
+#: What an error of ours carries when a rate limit is the reason (see ``_named``).
+RATE_LIMITED = {"code": "rate_limited", "retry": True}
+
+
 class Adapter(BaseAdapter):
     label = "Fortell"
     LISTS_DEALS = True   # GET /perps/trades has one row per closing deal
@@ -164,8 +170,10 @@ class Adapter(BaseAdapter):
         # reconcile keeps the position to retry once the block lifts.
         until = ratelimit.blocked_until(VENUE)
         if until:
-            raise AdapterError(f"Fortell has rate-limited this key until {ratelimit.until_text(until)}; "
-                               f"not calling it until then")
+            busy = AdapterError(f"Fortell has rate-limited this key until {ratelimit.until_text(until)}; "
+                                f"not calling it until then")
+            busy.passing, busy.said = True, RATE_LIMITED   # no call was made, so there is no cause to go by
+            raise busy
         if method != "GET":  # an order moved the account: the next read must be fresh
             self._account_cache = None
         url = f"{BASE}{path}"
@@ -188,15 +196,20 @@ class Adapter(BaseAdapter):
                     until = ratelimit.record(VENUE, secs)
                     raise AdapterError(f"Fortell has rate-limited this key until "
                                        f"{ratelimit.until_text(until)}; not calling it until then") from e
-            raise AdapterError(f"Fortell {method} {path} failed ({e.code}): {raw.decode()[:400]}") from e
+            err = AdapterError(f"Fortell {method} {path} failed ({e.code}): {raw.decode()[:400]}")
+            err.said = _named(raw)
+            raise err from e
         except (urllib.error.URLError, OSError, json.JSONDecodeError) as e:
             raise AdapterError(f"Fortell {method} {path} failed: {e}") from e
         err = out.get("error")
         if err:
             if isinstance(err, dict) and err.get("code") == "api_key_scope":
-                raise AdapterError(f"your Fortell key is missing the {err.get('needs')} scope "
-                                   f"(make a new key on fortell.finance with it enabled)")
-            raise AdapterError(f"Fortell {path}: {err}")
+                e = AdapterError(f"your Fortell key is missing the {err.get('needs')} scope "
+                                 f"(make a new key on fortell.finance with it enabled)")
+            else:
+                e = AdapterError(f"Fortell {path}: {err}")
+            e.said = _named(out)
+            raise e
         return out
 
     def _market(self, symbol: str) -> Dict:
@@ -534,12 +547,13 @@ class Adapter(BaseAdapter):
 
     def open(self, symbol: str, side: str, qty: float, stop: float, target: Optional[float],
              leverage: float, margin_mode: str, max_slippage_pct: float = 0.2) -> Dict:
-        m = self._market(symbol)
-        if self._foreign_open(symbol):
-            # Fortell keeps one position per market per account: an order here would add to
-            # (or cut) the other agent's position and move its stop, not open one of ours.
-            raise AdapterError(f"another agent's position is open in {m['marketId']} on this account; "
-                               f"Fortell keeps one position per market, so this app will not trade it")
+        with before_send():
+            m = self._market(symbol)
+            if self._foreign_open(symbol):
+                # Fortell keeps one position per market per account: an order here would add to
+                # (or cut) the other agent's position and move its stop, not open one of ours.
+                raise AdapterError(f"another agent's position is open in {m['marketId']} on this account; "
+                                   f"Fortell keeps one position per market, so this app will not trade it")
         lev = min(float(leverage), float(m.get("maxLeverage") or 1))  # 2x on stocks, 5x on crypto
         body = {
             "marketId": m["marketId"],
@@ -562,6 +576,7 @@ class Adapter(BaseAdapter):
             # opened the position (``orders.ambiguous``): the account settles it, and if it
             # does not show it yet the outcome is unknown, never "not placed".
             if not orders.ambiguous(e):
+                _mark_refusal(e)
                 raise
             if self._read_fill(symbol) is None:
                 raise UnknownOrderError(f"Fortell: the entry's reply was lost ({e}) and the account does "
@@ -772,6 +787,43 @@ def _refusal(res: Dict) -> Optional[str]:
     if status in ("rejected", "refused", "failed", "cancelled", "canceled"):
         return status
     return None
+
+
+def _named(body) -> Dict:
+    """The ``code`` and ``retry`` Fortell gave in an error answer (bytes or already read), {} when
+    it named none. Both shapes it uses: {"code": ...} and {"error": {"code": ...}}."""
+    if isinstance(body, (bytes, bytearray)):
+        try:
+            body = json.loads(body)
+        except ValueError:
+            return {}
+    if isinstance(body, dict) and isinstance(body.get("error"), dict):
+        body = body["error"]
+    code = body.get("code") if isinstance(body, dict) else None
+    return {"code": code, "retry": body.get("retry") is True} if isinstance(code, str) and code else {}
+
+
+def _mark_refusal(e: AdapterError) -> None:
+    """Mark a failed entry as surely not placed (``adapters.not_placed``) when Fortell's answer
+    proves it, and leave every other failure unmarked ("not known"):
+
+    * the connection was never made, or this adapter made no call (a rate limit still running);
+    * the key or the rate limit stopped the request at the door (401, 403, 429);
+    * Fortell named the reason it refused this order. ``unavailable`` is a fault on its side,
+      safe to send again when it also says ``"retry": true``; any other name is for a person.
+
+    Not proof: 408 and 409, or a name that says it has the order already (it may be this very
+    one), and a 4xx with no name in it."""
+    said, cause = getattr(e, "said", None) or {}, e.__cause__
+    status = cause.code if isinstance(cause, urllib.error.HTTPError) else None
+    code = said.get("code")
+    if status in (408, 409) or (code and re.search("duplicate|idempoten|already", code)):
+        return
+    if code:
+        not_placed(e, code == "rate_limited" or (code == "unavailable" and said["retry"]))
+    elif status in (401, 403, 429) or isinstance(getattr(cause, "reason", cause),
+                                                 (ConnectionRefusedError, socket.gaierror)):
+        not_placed(e)
 
 
 def _client_id(symbol: str, side: str, qty: float, stop: float) -> str:

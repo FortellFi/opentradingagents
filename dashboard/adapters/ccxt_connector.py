@@ -9,9 +9,15 @@ import time
 from typing import Dict, Optional
 
 from .. import state
-from . import AdapterError, BaseAdapter, NoFillError, ProtectionError, UnknownOrderError, orders
+from . import (AdapterError, BaseAdapter, NoFillError, ProtectionError, UnknownOrderError, before_send,
+               not_placed, orders)
 
 QUOTES = ("USDT", "USDC", "USD")
+#: CCXT's names for an exchange's own answer that it did not take the order, so nothing was placed.
+#: Any other error, a plain ExchangeError too (a code CCXT does not know), says nothing for sure.
+REFUSED = ("InsufficientFunds", "InvalidOrder", "BadRequest", "AuthenticationError", "MarketClosed")
+#: Kinds of InvalidOrder that may be about this very order: it could be there already.
+NOT_PROOF = ("DuplicateOrderId", "OrderNotFound", "OrderNotCached")
 
 # Practice (fake-money) environments. Some exchanges retired their futures testnet in favour
 # of "demo trading", which CCXT reaches with enable_demo_trading() and which uses its own keys.
@@ -133,7 +139,7 @@ class CCXTAdapter(BaseAdapter):
     # ---- helpers
     def _markets(self):
         if not self._loaded:
-            self.ex.load_markets()
+            self._call("reading the markets", self.ex.load_markets)
             self._loaded = True
         return self.ex.markets
 
@@ -309,19 +315,20 @@ class CCXTAdapter(BaseAdapter):
         return cancelled
 
     def open(self, symbol, side, qty, stop, target, leverage, margin_mode, max_slippage_pct=0.2) -> Dict:
-        m = self._market(symbol)
-        u = m["symbol"]
-        warnings = []
-        flat = self.position(symbol) is None
-        if flat:
-            self.cleanup(symbol)  # never leave stale stops from an earlier trade around a new position
-        warnings += self._set_margin(u, leverage, margin_mode)
-        amount = float(self.ex.amount_to_precision(u, self._contracts(m, qty)))
-        buy = side == "long"
-        # Limit "immediate or cancel": fills only at prices within max_slippage_pct of now, the rest is
-        # cancelled at once. A market order on a thin book can fill far away from the price you saw.
-        ref = self.price(symbol)
-        limit = float(self.ex.price_to_precision(u, ref * (1 + (1 if buy else -1) * max_slippage_pct / 100)))
+        with before_send():
+            m = self._market(symbol)
+            u = m["symbol"]
+            warnings = []
+            flat = self.position(symbol) is None
+            if flat:
+                self.cleanup(symbol)  # never leave stale stops from an earlier trade around a new position
+            warnings += self._set_margin(u, leverage, margin_mode)
+            amount = float(self.ex.amount_to_precision(u, self._contracts(m, qty)))
+            buy = side == "long"
+            # Limit "immediate or cancel": fills only at prices within max_slippage_pct of now, the rest is
+            # cancelled at once. A market order on a thin book can fill far away from the price you saw.
+            ref = self.price(symbol)
+            limit = float(self.ex.price_to_precision(u, ref * (1 + (1 if buy else -1) * max_slippage_pct / 100)))
 
         def find(u, cid):  # a lost entry: found by its ID, or by a position where there was none
             why = None
@@ -337,7 +344,14 @@ class CCXTAdapter(BaseAdapter):
                 raise why
             return None
 
-        order = self._entry(u, "buy" if buy else "sell", amount, limit, find)
+        try:
+            order = self._entry(u, "buy" if buy else "sell", amount, limit, find)
+        except AdapterError as e:
+            why = e.__cause__
+            if why is not None and not orders.ambiguous(e) and any(orders.is_a(why, n) for n in REFUSED) \
+                    and not any(orders.is_a(why, n) for n in NOT_PROOF):
+                not_placed(e)
+            raise
         if order.get("filled") is None or order.get("status") not in ("closed", "canceled", "expired"):
             try:
                 order = self.ex.fetch_order(order["id"], u)

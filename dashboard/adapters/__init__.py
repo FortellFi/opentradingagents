@@ -11,7 +11,8 @@ Symbols are opentradingagents symbols such as ``BTCUSDT``. Quantities are in the
 import importlib.util
 import math
 import time
-from typing import Any, Callable, Dict, List, Optional
+from contextlib import contextmanager
+from typing import Any, Callable, Dict, Iterator, List, Optional
 
 from .. import state
 
@@ -75,6 +76,39 @@ class NoFillError(AdapterError):
     it with a new order, so never raise it on a guess: an account read that shows nothing yet,
     or a send whose reply was lost, is not the venue saying nothing filled. Raise
     ``UnknownOrderError`` for those."""
+
+
+def not_placed(e: AdapterError, passing: Optional[bool] = None) -> AdapterError:
+    """Mark ``e``, a failed entry, as CERTAIN to have placed no order, and return it: the venue
+    answered this very order with a named refusal, or ``open`` failed before it sent anything
+    (``before_send``). Only then does the engine try the entry again or ask the user
+    (dashboard/entry_retry.py). An error without the mark means "not known": the order might have
+    gone through, and the engine never sends it again. So never mark on a guess: a lost reply that
+    later lookups deny is not certain.
+
+    ``passing``: True when the venue's own answer says the fault goes away on its own (try again),
+    False when a person should decide (ask), None to go by what caused it."""
+    e.not_placed = True
+    if passing is not None:
+        e.passing = passing
+    return e
+
+
+def surely_not_placed(e: BaseException) -> bool:
+    return getattr(e, "__dict__", {}).get("not_placed") is True
+
+
+@contextmanager
+def before_send() -> Iterator[None]:
+    """Around what ``open`` does before its entry order goes out: whatever fails in here surely
+    placed nothing."""
+    try:
+        yield
+    except AdapterError as e:
+        not_placed(e)
+        raise
+    except Exception as e:  # noqa: BLE001 - a library's own error
+        raise not_placed(AdapterError(str(e) or type(e).__name__)) from e
 
 
 class ProtectionError(AdapterError):
@@ -338,6 +372,8 @@ class BaseAdapter:
         Returns {"order_id", "price", "qty", "stop_order_id", "target_order_id", "warnings": [...]}.
         If the stop cannot be placed the adapter must close the position and raise ProtectionError,
         with ``still_open`` set when that close failed too (never a "closed" it did not see).
+        When it is certain that no order was placed, say so (``not_placed``): the engine then
+        tries again later or asks the user, instead of dropping the entry.
         """
         raise NotImplementedError
 
