@@ -14,6 +14,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional
 
+from . import kept
+
 try:
     import yaml
 except ImportError:  # zero-dependency fallback
@@ -227,6 +229,36 @@ _ABS_LIMITS = {"max_daily_loss_usd", "max_total_loss_usd"}
 #: Zero is the strictest value, not "unlimited": ``risk.check`` blocks when the live count or
 #: loss reaches the cap, so a cap of 0 blocks everything (0 open positions, $0 of loss). So a
 #: value check only has to reject non-finite and negative numbers, never 0.
+
+
+#: Which way each pass rule gets stricter: "higher" (a minimum) or "lower" (a maximum). A rule that
+#: is null is off. A rule with no entry here counts as looser either way, so a new one must say.
+RULE_DIRECTION = {
+    "sharpe_min": "higher",
+    "max_drawdown_pct": "lower",
+    "trades_min": "higher",
+    "profit_factor_min": "higher",
+    "deflated_sharpe_min": "higher",
+}
+
+
+def rules_loosening_reason(proposed: Dict[str, Any], current: Dict[str, Any]) -> Optional[str]:
+    """``None`` when every proposed pass rule is equal or stricter, else one plain sentence naming
+    the first that is looser. The rules' sibling of ``limits_loosening_reason``."""
+    for key, value in proposed.items():
+        now = current.get(key)
+        try:
+            new = None if value is None else float(value)
+        except (TypeError, ValueError):
+            new = math.nan   # not a number: judged as looser, never let through as "no change"
+        if new == now or (now is None and new is not None and math.isfinite(new) and key in RULE_DIRECTION):
+            continue
+        higher = RULE_DIRECTION.get(key) == "higher"
+        if (new is None or not math.isfinite(new) or key not in RULE_DIRECTION
+                or (new < now if higher else new > now)):
+            return (f"{key} from {_fmt_amount(now)} to {_fmt_amount(value)} makes a pass rule looser; "
+                    f"change it in the dashboard (the pass rules on the Desk)")
+    return None
 
 
 def _is_number(v: Any) -> bool:
@@ -646,6 +678,23 @@ def answer(key: str, value: Any, from_dashboard: bool = False) -> Dict[str, Any]
     return onboarding()
 
 
+def answers_loosening_reason(answers: Dict[str, Any]) -> Optional[str]:
+    """``None`` when no onboarding answer here loosens a hard limit or a pass rule, else why the
+    first one does. Read before any answer is written, so a refused set writes nothing."""
+    cfg = load_config()
+    for key, value in answers.items():
+        q = _BY_KEY.get(key) or {"writes": ""}
+        path = q["writes"].partition(":")[2]
+        why = None
+        if key == "rules":
+            why = rules_loosening_reason(value if isinstance(value, dict) else {}, cfg["rules"])
+        elif path.startswith("limits."):
+            why = limits_loosening_reason({path.split(".", 1)[1]: _check(q, value)}, cfg["limits"])
+        if why:
+            return why
+    return None
+
+
 def _answer_limit(key: str, value: Any) -> None:
     """A hard limit answered outside the dashboard: checked like ``limits --set``, then
     written and journalled the same way. Raises ValueError and writes nothing if refused."""
@@ -833,6 +882,8 @@ def _set_section(section: str, key: str, value) -> Dict[str, Any]:
 
 def read_json(name: str, default: Any) -> Any:
     p = home() / name
+    if kept.has(p):   # written here and not on disk yet (kept.py)
+        return kept.read(p)
     if not p.exists():
         return default
     return json.loads(p.read_text())
@@ -845,6 +896,14 @@ def write_json(name: str, data: Any) -> None:
     tmp = p.with_suffix(".tmp")
     tmp.write_text(json.dumps(data, indent=2, sort_keys=True))
     tmp.replace(p)
+    kept.stored(p)
+
+
+def write_json_or_keep(name: str, data: Any, hold: bool = False) -> bool:
+    """``write_json`` for what must never stop a way out of a trade: on a full disk the content is
+    kept in memory, this process goes on with it, and it is written when there is room (kept.py)."""
+    json.dumps(data)   # a value that cannot be written is a mistake, not a full disk
+    return kept.write(home() / name, data, lambda p, d: write_json(p.name, d), hold)
 
 
 try:
@@ -943,9 +1002,11 @@ AGENT_NAME_FILE = "agent"
 #: "unknown" is a missing source, and "you" is how a lesson you wrote yourself is signed. Matched
 #: case-insensitively. A label is only a tag and grants no right, so letting one of these through
 #: would let a tag read as one of those. "rule" and "switch_off_rule" are this app acting on the
-#: user's own switch-off rule, and "dashboard" is also who may loosen such a rule, so this list is
+#: user's own switch-off rule, "account_change" is this app switching off for an account that
+#: ended or changed, and "dashboard" is also who may loosen such a rule, so this list is
 #: what keeps an agent from passing as the user.
-RESERVED_AGENT_NAMES = frozenset({"dashboard", "cli", "unknown", "you", "rule", "switch_off_rule"})
+RESERVED_AGENT_NAMES = frozenset({"dashboard", "cli", "unknown", "you", "rule", "switch_off_rule",
+                                 "account_change"})
 #: A short, plain label: a letter or digit first, then letters, digits, dash, dot, underscore,
 #: up to 32 characters. No spaces, no slashes, nothing that could read as a path or a key.
 _AGENT_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$")

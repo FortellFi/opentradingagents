@@ -17,6 +17,7 @@ import re
 import queue
 import socket
 import secrets as pysecrets
+import sys
 import hashlib
 import threading
 import time
@@ -31,9 +32,9 @@ from . import inputs as inputs_mod
 from . import (accounts, alerts, backtest, costs, data, deployments, desk_stats, effective_bets as effbets, exits,
                floor_odds, leadtime, lessons, library, live_accounts, live_check, losing_streak, newsgate, odds,
                paper, review, risk, signals, sources,
-               spec, state, strategy_page, switchoff, trader, variants, versions, whatif)
+               spec, state, strategy_page, switchoff, testplan, trader, variants, versions, whatif)
 from .providers import hyperliquid, sec_edgar, treasury
-from . import plain_words, secrets
+from . import kept, plain_words, secrets
 from .wsclient import WebSocket
 
 HTML = Path(__file__).with_name("dashboard.html")
@@ -91,6 +92,15 @@ def deactivate(strategy: str, symbol: str) -> Dict:
     return {"discarded": deployments.discard(strategy, symbol, tags=deployments.DASHBOARD)}
 
 
+def trades_more(strategy: str, symbol: str, connection: Optional[str], mode: str) -> bool:
+    """Whether ``set_trade_settings`` with these values lets the strategy trade more than it does
+    now, in the order off, ask, auto. The row it would change is the one looked at."""
+    live = [d for d in deployments.for_strategy(strategy, symbol.upper()) if d["mode"] == "live"]
+    venue = connection or (live[0]["venue"] if live else None)
+    now = next((d.get("approval") for d in live if d["venue"] == venue and not d.get("account")), None) or "off"
+    return mode in trader.MODES and trader.MODES.index(mode) > trader.MODES.index(now)
+
+
 def set_trade_settings(strategy: str, symbol: str, connection: Optional[str], mode: str, source: str, model: str = "") -> Dict:
     """Choose where and how a running strategy trades: the old spelling of promoting to
     live or switching it off.
@@ -144,14 +154,25 @@ def _log_signal(entry: Dict) -> bool:
     """Append a signal once per (strategy, symbol, bar, action). True if it was new."""
     path = state.home() / SIGNALS
     key = (entry["strategy"], entry["symbol"], entry["bar_ts"], entry["action"])
-    if path.exists():
-        for line in path.read_text().splitlines()[-1000:]:
-            e = json.loads(line)
-            if (e["strategy"], e["symbol"], e["bar_ts"], e["action"]) == key:
-                return False
-    with open(path, "a") as f:
-        f.write(json.dumps(entry, sort_keys=True) + "\n")
+    if any(tuple(e.get(k) for k in ("strategy", "symbol", "bar_ts", "action")) == key for e in _signal_rows(1000)):
+        return False
+    kept.line(path, entry)   # a full disk keeps it in memory: an exit never waits for a log
     return True
+
+
+def _signal_rows(last: int) -> List[Dict]:
+    """The newest signals on record, oldest first, with those only in memory yet (kept.py). A line that
+    cannot be read is left out: this is read on the way to every order."""
+    path, out = state.home() / SIGNALS, []
+    if path.exists():
+        for line in path.read_text(errors="replace").splitlines()[-last:]:
+            try:
+                e = json.loads(line)
+            except (ValueError, RecursionError):
+                continue
+            if isinstance(e, dict) and e.get("strategy"):
+                out.append(e)
+    return (out + kept.lines(path))[-last:]
 
 
 # A practice run touches venue credentials through the adapter (reads only), so repeated clicks
@@ -205,11 +226,7 @@ def _run_practice(strategy: str, symbol: str, connection, cfg, tr) -> Dict:
 
 
 def signal_log(limit: int = 200) -> List[Dict]:
-    path = state.home() / SIGNALS
-    if not path.exists():
-        return []
-    rows = [json.loads(l) for l in path.read_text().splitlines() if l.strip()]
-    return rows[-limit:][::-1]
+    return _signal_rows(limit)[::-1]
 
 
 # ----------------------------------------------------------------- evaluation
@@ -286,7 +303,7 @@ def reevaluate(rules: Dict) -> List[Dict]:
     for name in sorted({r["strategy"] for r in state.read_runs()}):
         latest = max(state.read_runs(name), key=lambda r: r["n"])
         out.append({"strategy": name, "run": latest["n"], "was": latest.get("verdict"),
-                    **backtest.verdict(latest.get("metrics") or {}, rules)})
+                    **testplan.keep_missed(latest, backtest.verdict(latest.get("metrics") or {}, rules))})
     return out
 
 
@@ -319,7 +336,7 @@ def strategies_on_source(source: Optional[str], rules: Dict) -> List[Dict]:
                 latest[k] = r
         for syms, run in sorted(latest.items()):
             metrics = run.get("metrics") or {}
-            if backtest.verdict(metrics, rules)["verdict"] != "pass":
+            if testplan.keep_missed(run, backtest.verdict(metrics, rules))["verdict"] != "pass":
                 continue
             out.append({"strategy": name, "run": run["n"], "symbol": (syms[0] if syms else None),
                         "symbols": list(syms),
@@ -396,7 +413,8 @@ def apply_limits(chosen: Dict, engine: Optional["Live"] = None, source: str = "d
             switchoff.sync_defaults(source)
 
 
-    release_raised_floor(chosen.get("max_total_loss_usd"), engine, cfg)
+    if source == switchoff.USER_SOURCE:
+        release_raised_floor(chosen.get("max_total_loss_usd"), engine, cfg)
     if engine is not None:
         # The running engine sizes and checks every order from the config it loaded at
         # start. Hand it the new limits now: a number saved on screen but enforced only
@@ -1214,6 +1232,7 @@ class Live:
         every connection at once; after that each connection is read at its venue's own pace
         (``Trader.reconcile``). Every connection's last check, or why it failed, goes out in
         ``trading.checks``."""
+        unsaved = False
         while True:
             try:
                 # the user's switch-off rules, also after a restart or a change of default
@@ -1230,6 +1249,9 @@ class Live:
                 else:
                     self.live_positions = []
                     self._bets = None
+                if bool(kept.status()) != unsaved:   # the notice about the disk comes and goes with it
+                    unsaved = not unsaved
+                    self.publish("state", self.snapshot())
                 # a round that really finished: the still-alive ping goes only while these come
                 alerts.beat("reconcile")
             except Exception:  # noqa: BLE001
@@ -1282,8 +1304,9 @@ class Live:
                 "exchanges": NATIVE_EXCHANGES + (self._exchanges or []),
                 "local_adapters": local_adapters()}
 
-    def set_trade_settings(self, strategy: str, symbol: str, connection: Optional[str], mode: str) -> Dict:
-        return set_trade_settings(strategy, symbol, connection, mode, source="dashboard")
+    def set_trade_settings(self, strategy: str, symbol: str, connection: Optional[str], mode: str,
+                           source: str = "dashboard") -> Dict:
+        return set_trade_settings(strategy, symbol, connection, mode, source=source)
 
     def sync_active(self) -> None:
         """(Re)load the active set: fetch history for new pairs, drop removed ones, restart the stream."""
@@ -1603,6 +1626,20 @@ class _Handler(BaseHTTPRequestHandler):
         and the custom header cannot be sent cross-site without a CORS preflight we never answer."""
         return pysecrets.compare_digest(self.headers.get("X-Opentradingagents-Token") or "", self.token)
 
+    def _from_page(self) -> bool:
+        """A browser always sends one of these headers with a POST, a script does not. It stops an
+        agent doing it by habit; a program that forges a browser is beyond any local check."""
+        return bool(self.headers.get("Origin") or self.headers.get("Sec-Fetch-Site"))
+
+    def _not_the_page(self, why: Optional[str]) -> bool:
+        """The one check for what only the user may do. ``why`` says what is refused and where the
+        user does it; None means this call loosens nothing, so anyone with the token may make it.
+        Answers 403 and returns True when the call must stop here."""
+        if why is None or self._from_page():
+            return False
+        self._json(403, {"error": why})
+        return True
+
     def log_message(self, *args):
         pass
 
@@ -1751,6 +1788,7 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json(200, whatif.build(
                     strategy=q.get("strategy"), symbol=q.get("symbol"),
                     connection=q.get("connection"), since=q.get("since"), rule=q.get("rule"),
+                    account=q.get("account"),
                     extra_slots=int(q.get("extra_slots") or 0), cfg=self.live.cfg))
             except Exception as e:  # noqa: BLE001
                 self._json(400, {"error": str(e)})
@@ -1791,6 +1829,8 @@ class _Handler(BaseHTTPRequestHandler):
                 r["variants"] = variants.for_run(by_strat.get(r.get("strategy")) or [r], r)
             self._json(200, {"runs": runs, "rules": state.load_config()["rules"],
                              "rules_chosen_by_you": not state.rules_are_default()})
+        elif u.path == "/api/test-plan":
+            self._json(200, testplan.setting())
         elif u.path == "/api/lessons":
             # Cheap and read-only: no run log is touched on a poll. The page escapes everything,
             # and the notice travels with the list so a reader is reminded these are notes, not rules.
@@ -1812,14 +1852,20 @@ class _Handler(BaseHTTPRequestHandler):
             return self._json(403, {"error": "this page is out of date. Reload the dashboard page and try again"})
         u = urllib.parse.urlparse(self.path)
         T = self.live.trader
+        # Who is acting. A script never acts with the user's rights, also when what it asks only
+        # tightens: the engine then treats it as it treats the CLI (a losing streak stays counted, a
+        # reached floor stays reached, a row its rule covers is not dropped).
+        who = deployments.DASHBOARD if self._from_page() else {"source": "script"}
         hide: List[str] = []
         try:
             body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
             if u.path == "/api/activate":
-                deployments.send_to_paper(body["strategy"], body["symbol"], tags=deployments.DASHBOARD)
+                deployments.send_to_paper(body["strategy"], body["symbol"], tags=who)
             elif u.path == "/api/deactivate":
-                deployments.discard(body["strategy"], body["symbol"], tags=deployments.DASHBOARD)
+                deployments.discard(body["strategy"], body["symbol"], tags=who)
             elif u.path == "/api/connections/add":
+                if self._not_the_page("connecting is the user's own step: do it on the dashboard page (Connections)"):
+                    return
                 secret = {k: body[k] for k in ("api_key", "secret", "password", "wallet_address", "private_key")
                           if body.get(k)}
                 hide = list(secret.values())   # a venue's error text must never show them back
@@ -1842,14 +1888,24 @@ class _Handler(BaseHTTPRequestHandler):
                 # Re-measure the loss floor's baseline from the account's equity now (after a
                 # deposit or withdrawal, or to trade again after the floor was reached). The
                 # user's own action, in the dashboard: it is how a reached floor is cleared.
+                if self._not_the_page("measuring the loss floor again is the user's own step: press Re-measure "
+                                      "on the dashboard page (Connections)"):
+                    return
                 return self._json(200, T.rebaseline(body["name"]))
             elif u.path == "/api/connections/remove":
+                # It also forgets a reached floor and today's loss. Stopping there is Off or the kill switch.
+                if self._not_the_page("removing a connection is the user's own step: do it on the dashboard page "
+                                      "(Connections)"):
+                    return
                 T.remove_connection(body["name"])
                 return self._json(200, {"ok": True})
             elif u.path == "/api/connections/limits":
                 # The limits the user kept in "Finish setup", written the same way the CLI
                 # writes them so the floor rules and chosen_by_you stay correct.
-                return self._json(200, apply_limits(body.get("limits") or {}, self.live))
+                limits = body.get("limits") or {}
+                if self._not_the_page(state.limits_loosening_reason(limits, state.load_config()["limits"])):
+                    return
+                return self._json(200, apply_limits(limits, self.live, source=who["source"]))
             elif u.path == "/api/sources":
                 # The Data page's one door, token-checked like every other action: with no id it
                 # returns the source list (which reveals settings, so it is not a plain GET); with
@@ -1910,6 +1966,10 @@ class _Handler(BaseHTTPRequestHandler):
                 # Step 3's Go live and step 2's Try it on paper are the same door. Going
                 # live adds a deployment; the paper one is left running underneath it.
                 if body.get("to") == "live":
+                    if self._not_the_page("going live is the user's own choice: make it on the dashboard page, or "
+                                          "from the CLI after their yes (promote --to live, and --confirm-auto "
+                                          "for auto)"):
+                        return
                     try:
                         ready = paper.check_ready(body["strategy"], body["symbol"], self.live.cfg,
                                                   bool(body.get("anyway")), venue=body["venue"])
@@ -1925,17 +1985,14 @@ class _Handler(BaseHTTPRequestHandler):
                                               tags=deployments.DASHBOARD,
                                               checked=ready["track"].get("fingerprint"))
                 else:
-                    res = deployments.send_to_paper(body["strategy"], body["symbol"],
-                                                    tags=deployments.DASHBOARD)
+                    res = deployments.send_to_paper(body["strategy"], body["symbol"], tags=who)
                 self.live.publish("state", self.live.snapshot())
                 return self._json(200, {"promoted": res, "deployments": deployments.summary()})
             elif u.path == "/api/news-check/answer":
                 # The user's own answer to a news check. The page is the only place to give it:
                 # the CLI can record what an agent found, never answer for the user.
-                # A browser always sends one of these headers with a POST, a script does not. It stops an
-                # agent answering by habit; a program that forges a browser is beyond any local check.
-                if not (self.headers.get("Origin") or self.headers.get("Sec-Fetch-Site")):
-                    return self._json(403, {"error": "the news answer is the user's own: give it on the dashboard page"})
+                if self._not_the_page("the news answer is the user's own: give it on the dashboard page"):
+                    return
                 s, symbol, step = spec.get(body["strategy"]), str(body["symbol"]).upper(), body.get("step")
                 res = newsgate.answer(s.news_check, s.name, symbol, step, body.get("answer"),
                                       body.get("reason") or "", about=body["check"])
@@ -1949,9 +2006,8 @@ class _Handler(BaseHTTPRequestHandler):
             elif u.path.startswith("/api/alerts/"):
                 # Away alerts are set up on the page only: an address or a bot token is a secret,
                 # and a command-line argument would put it in front of an agent and in shell history.
-                # Same guard as the news answer: a browser sends one of these headers, a script does not.
-                if not (self.headers.get("Origin") or self.headers.get("Sec-Fetch-Site")):
-                    return self._json(403, {"error": "away alerts are set up on the dashboard page only"})
+                if self._not_the_page("away alerts are set up on the dashboard page only"):
+                    return
                 hide = [str(body.get(k)) for k in ("url", "token", "chat_id") if body.get(k)]
                 act = u.path[len("/api/alerts/"):]
                 if act == "add":
@@ -1973,12 +2029,11 @@ class _Handler(BaseHTTPRequestHandler):
                     return self._json(404, {"error": "not found"})
                 return self._json(200, res)
             elif u.path == "/api/version/switch":
-                # The user's own choice, on the page. A browser always sends one of these headers with
-                # a POST, a script does not; an agent switches from the CLI, with --confirm-switch
+                # The user's own choice, on the page; an agent switches from the CLI, with --confirm-switch
                 # after the user said yes. The live checks are the same either way (versions.switch).
-                if not (self.headers.get("Origin") or self.headers.get("Sec-Fetch-Site")):
-                    return self._json(403, {"error": "switching is the user's own choice: make it on the dashboard "
-                                                     "page, or from the CLI with --confirm-switch after their yes"})
+                if self._not_the_page("switching is the user's own choice: make it on the dashboard "
+                                      "page, or from the CLI with --confirm-switch after their yes"):
+                    return
                 try:
                     res = versions.switch(body["strategy"], body["symbol"], body.get("mode") or "paper",
                                           body.get("venue") or None, self.live.cfg, anyway=bool(body.get("anyway")),
@@ -1990,28 +2045,32 @@ class _Handler(BaseHTTPRequestHandler):
                 self.live.publish("state", self.live.snapshot())
                 return self._json(200, res)
             elif u.path == "/api/stop":
-                res = deployments.stop_live(body["strategy"], body["symbol"], body.get("venue"),
-                                            tags=deployments.DASHBOARD)
+                res = deployments.stop_live(body["strategy"], body["symbol"], body.get("venue"), tags=who)
                 self.live.publish("state", self.live.snapshot())
                 return self._json(200, {"stopped": res, "deployments": deployments.summary()})
             elif u.path == "/api/discard":
-                res = deployments.discard(body["strategy"], body.get("symbol"), tags=deployments.DASHBOARD)
+                res = deployments.discard(body["strategy"], body.get("symbol"), tags=who)
                 self.live.publish("state", self.live.snapshot())
                 return self._json(200, {"discarded": res, "deployments": deployments.summary()})
             elif u.path == "/api/profile":
                 # The same six questions the chat asks. One definition, two places to
                 # answer it, so neither can tell the user something the other contradicts.
+                if self._not_the_page(state.answers_loosening_reason(body.get("answers") or {})):
+                    return
                 for k, v in (body.get("answers") or {}).items():
                     if k == "notes":
                         state.set_profile(notes=v)
                     else:
-                        state.answer(k, v, from_dashboard=True)
-                        if k == "max_total_loss_usd":
+                        state.answer(k, v, from_dashboard=self._from_page())
+                        if k == "max_total_loss_usd" and self._from_page():
                             release_raised_floor(state.load_config()["limits"].get(k), self.live)
                 return self._json(200, state.onboarding())
             elif u.path == "/api/rules":
                 # Editing a rule re-decides every strategy that has a run on record, which
                 # is the whole point of showing them as settings rather than as a readout.
+                if self._not_the_page(state.rules_loosening_reason(body.get("rules") or {},
+                                                                   state.load_config()["rules"])):
+                    return
                 for k, v in (body.get("rules") or {}).items():
                     if k not in state.DEFAULT_CONFIG["rules"]:
                         raise ValueError(f"unknown rule {k!r}")
@@ -2020,17 +2079,21 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._json(200, {"rules": rules, "chosen_by_you": not state.rules_are_default(),
                                         "strategies": reevaluate(rules)})
             elif u.path == "/api/trade-settings":
+                if self._not_the_page("letting a strategy trade more is the user's own choice: make it on the "
+                                      "dashboard page, or from the CLI after their yes (trade --mode ask, or "
+                                      "--mode auto --confirm-auto)"
+                                      if trades_more(body["strategy"], body["symbol"], body.get("connection"),
+                                                     body.get("mode", "off")) else None):
+                    return
                 res = self.live.set_trade_settings(body["strategy"], body["symbol"], body.get("connection"),
-                                                   body.get("mode", "off"))
+                                                   body.get("mode", "off"), source=who["source"])
                 self.live.publish("state", self.live.snapshot())
                 return self._json(200, res)
             elif u.path in ("/api/accounts/start", "/api/accounts/keep", "/api/accounts/reopen"):
                 # Trading on a new account, taking back an end that was wrong, and how a balance
-                # rise is counted, are the user's own choices: given on the page only, as for the news answer. A browser sends one of
-                # these headers with every POST; a script does not.
-                if not (self.headers.get("Origin") or self.headers.get("Sec-Fetch-Site")):
-                    return self._json(403, {"error": "what trades on an account is your own choice: make it "
-                                                     "on the dashboard page"})
+                # rise is counted, are the user's own choices: given on the page only, as for the news answer.
+                if self._not_the_page("what trades on an account is your own choice: make it on the dashboard page"):
+                    return
                 # "account": the key of the account the page showed; missing or no longer the one
                 # there, the choice was not made for it and is refused
                 if u.path == "/api/accounts/keep":
@@ -2047,11 +2110,20 @@ class _Handler(BaseHTTPRequestHandler):
                 self.live.publish("state", self.live.snapshot())
                 return self._json(200, {k: res.get(k) for k in ("key", "label")})
             elif u.path == "/api/approvals/decide":
+                # Approving places the order, so it is the user's answer; skipping one places nothing.
+                if self._not_the_page("approving an order is the user's own step: press Approve order on the "
+                                      "dashboard page" if body.get("approve") else None):
+                    return
                 res = T.decide(body["id"], bool(body.get("approve")))
                 self.live.publish("state", self.live.snapshot())
                 return self._json(200, res)
             elif u.path == "/api/kill":
-                res = T.kill(bool(body.get("on")), source="dashboard")
+                # Stopping needs no check; turning trading back on is the user's own step.
+                if self._not_the_page(None if body.get("on") else
+                                      "turning trading back on is the user's own step: press Resume trading "
+                                      "on the dashboard page"):
+                    return
+                res = T.kill(bool(body.get("on")), source=who["source"])
                 self.live.publish("state", self.live.snapshot())
                 return self._json(200, res)
             elif u.path == "/api/practice":
@@ -2071,6 +2143,14 @@ class _Handler(BaseHTTPRequestHandler):
                     vals = practice._secret_values(T, body.get("connection"))
                     return self._json(400, {"error": practice.clean_error(e, vals) if vals
                                             else f"the practice run failed ({type(e).__name__})"})
+            elif u.path in ("/api/test-plan/setting", "/api/test-plan/answer"):
+                # Asking for less than before, and a yes to a test added after a result, are the user's own
+                # steps. Same guard as the news answer: a browser sends one of these headers, a script does not.
+                if self._not_the_page(f"the test plan: {testplan.PAGE_ONLY}"):
+                    return
+                if u.path.endswith("/setting"):
+                    return self._json(200, testplan.set_mode(body.get("mode"), source="dashboard", page=True))
+                return self._json(200, {"answer": testplan.answer(str(body.get("plan") or ""), body.get("answer"))})
             elif u.path == "/api/lessons":
                 # The user is on the page: added_by is "you", and the journal records it as a
                 # dashboard change. A refusal (limit, near-duplicate, secret, bad text) is a 400
@@ -2098,16 +2178,15 @@ class _Handler(BaseHTTPRequestHandler):
                 on = body.get("on")
                 if not isinstance(on, bool):
                     return self._json(400, {"error": "say on: true or on: false"})
-                # Allowing new trades is the user's own step, on the page. Same guard as the news answer: a
-                # browser sends one of these headers, a script does not. Stopping needs no such check.
-                if not on and not (self.headers.get("Origin") or self.headers.get("Sec-Fetch-Site")):
-                    return self._json(403, {"error": "allowing new trades is the user's own step: press "
-                                                     "Allow new trades on the dashboard page"})
+                # Allowing new trades is the user's own step, on the page. Stopping needs no such check.
+                if self._not_the_page(None if on else "allowing new trades is the user's own step: press "
+                                                      "Allow new trades on the dashboard page"):
+                    return
                 dur = body.get("for") if on else None
                 if dur is not None and (isinstance(dur, bool) or not isinstance(dur, (int, float))):
                     return self._json(400, {"error": "for must be a number of seconds, or left out"})
                 try:
-                    res = T.set_stop_entries(on, dur, source="dashboard")
+                    res = T.set_stop_entries(on, dur, source=who["source"])
                 except trader.TradeError as e:
                     return self._json(400, {"error": str(e)})
                 self.live.publish("state", self.live.snapshot())
@@ -2186,6 +2265,8 @@ def _page_token() -> str:
 
 
 def serve(cfg: Dict, host: str, port: int, open_browser: bool) -> None:
+    # the output may be a file on a disk that is full: a loop must not end over its own report
+    sys.stdout, sys.stderr = kept.Guarded(sys.stdout), kept.Guarded(sys.stderr)
     shown = "127.0.0.1" if host in ("0.0.0.0", "::") else host
     url = f"http://{shown}:{port}"
     live = Live(cfg)
@@ -2209,8 +2290,7 @@ def serve(cfg: Dict, host: str, port: int, open_browser: bool) -> None:
               flush=True)
 
     def quiet_errors(request, client_address):  # a browser tab closing mid-request is normal
-        import sys as _sys
-        if not isinstance(_sys.exc_info()[1], (ConnectionResetError, BrokenPipeError)):
+        if not isinstance(sys.exc_info()[1], (ConnectionResetError, BrokenPipeError)):
             ThreadingHTTPServer.handle_error(server, request, client_address)
 
     server.handle_error = quiet_errors

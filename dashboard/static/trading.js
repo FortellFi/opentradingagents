@@ -155,11 +155,8 @@ export function paintBar(){
   // The calm amber strip for "new trades are stopped" shows on the Desk and Positions pages only (it
   // is not an emergency, so it is not forced onto every page the way the red kill banner is).
   const onDeskOrPos = S.view === "desk" || S.view === "overview" || S.view === "positions";
-  // the kill banner, or a Stop-all / Resume in flight and its summary (stopBannerHTML), then the approvals
-  setHTML($("#bar"),
-    stopBannerHTML() +
-    (se.on && onDeskOrPos ? stopEntriesStripHTML() : "") +
-    pendingApprovals().map(approvalHTML).join(""));
+  const unsaved = tr.not_saved ? `<div class="banner bad" role="alert"><div class="grow"><b>Nothing can be saved.</b> ${esc(tr.not_saved.says)}</div></div>` : "";
+  setHTML($("#bar"), unsaved + stopBannerHTML() + (se.on && onDeskOrPos ? stopEntriesStripHTML() : "") + pendingApprovals().map(approvalHTML).join(""));
   // passing notices are toasts at the bottom right; the kill banner and approvals stay on top,
   // because they ask for something and must not slide away
   const tz = $("#toasts");
@@ -300,6 +297,8 @@ export function stopSummaryHTML(stop){
 const STOP_X = `<button class="tx" data-tr="stop-x" aria-label="Dismiss"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>`;
 export function stopBannerHTML(){
   const s = T.stop, tr = trading(), kill = !!tr.kill_switch, held = stopHeldHTML(stopHeld()), open = positions().length - stopHeld().length;
+  // on every banner that says trading is stopped: this button is the only way to turn it back on
+  const resume = resumeBtnHTML();
   if (s && s.phase === "working"){
     const head = s.on ? "Stopping trading…" : "Resuming trading…";
     const frac = s.on && s.total ? Math.round(100 * Math.min(s.seen.length, s.total) / s.total) : 0;
@@ -312,12 +311,12 @@ export function stopBannerHTML(){
   if (s && s.phase === "done" && !s.dismissed){
     const sm = stopSummaryHTML(s);
     return `<div class="banner ${sm.kind === "bad" ? "kill" : "done"}" role="status" aria-live="polite"><div class="grow">${sm.html}</div>
-      ${kill ? resumeBtnHTML() : ""}${STOP_X}</div>`;
+      ${kill ? resume : ""}${STOP_X}</div>`;
   }
   if (kill){
-    if (open) return `<div class="banner kill" role="alert"><div class="grow"><b>Stopping. ${open} position${open === 1 ? " is" : "s are"} still open.</b> The kill switch is on and the app keeps trying to close ${open === 1 ? "it" : "them"}. No new orders are placed.${held}</div></div>`;
+    if (open) return `<div class="banner kill" role="alert"><div class="grow"><b>Stopping. ${open} position${open === 1 ? " is" : "s are"} still open.</b> The kill switch is on and the app keeps trying to close ${open === 1 ? "it" : "them"}. No new orders are placed.${held}</div>${resume}</div>`;
     return `<div class="banner kill" role="alert"><div class="grow"><b>All trading is stopped.</b> The kill switch is on: no orders are placed and new approval requests are skipped. Your strategies keep showing signals.${held}</div>
-      ${resumeBtnHTML()}</div>`;
+      ${resume}</div>`;
   }
   return "";
 }
@@ -1048,7 +1047,11 @@ export function accountStanding(c, tr){
   const over = endedAccount(c, tr);
   if (over) return {ended: over, live: false, value: over.value, asOf: over.at, error: null, detail: null, venueRoom: null, roomToFloor: null};
   const la = (tr.live_accounts || {})[c.name] || null;
-  const floor = floorFor(c, tr);
+  // the floor in force: the account's own (accounts.py) when it is tighter than the shared one; none
+  // while a new account waits for your start, because the start on record is the old account's
+  const ac = tr.accounts || {}, on = (ac.connections || {})[c.name] || {}, waits = !!(on.hold && on.hold.kind === "changed");
+  const own = ((ac.accounts || []).find(a => a.key === on.current) || {}).floor_usd, shared = (tr.limits || {}).max_total_loss_usd;
+  const floor = waits ? null : isNum(own) && (!isNum(shared) || own < Math.abs(shared)) ? own : shared;
   const base = Number(c.baseline_equity);
   const stopAt = isNum(base) && base > 0 && isNum(floor) ? base - floor : null;   // value at which trading stops
   const venueRoom = la && isNum(la.loss_room) ? la.loss_room : null;
@@ -1195,7 +1198,7 @@ export function floorNoteHTML(c, tr){
   if (!f && floorStopped(c, tr) === "unmeasured")
     return `<span class="msg down floornote" role="status">Your agent cannot measure this account's loss against your floor, so it places nothing new here. Re-measure the account to count the floor from its value now.</span>`;
   if (!f) return "";
-  return `<span class="msg down floornote" role="status">Loss floor reached${isNum(f.loss) ? `: down ${fmtUsd(f.loss)}` : ""}${isNum(f.floor) ? ` of your ${fmtUsd(f.floor)} floor` : ""}. Your agent closed what it opened here and places nothing new until you raise the floor or re-measure the account.</span>`;
+  return `<span class="msg down floornote" role="status">Loss floor reached${isNum(f.loss) ? `: down ${fmtUsd(f.loss)}` : ""}${isNum(f.floor) ? ` of ${f.own ? "this account's own" : "your"} ${fmtUsd(f.floor)} floor` : ""}. Your agent closed what it opened here and places nothing new until you ${f.own ? "" : "raise the floor or "}re-measure the account.</span>`;
 }
 export function floorBtnHTML(c, busy, tr){
   return floorOf(c, tr) || c.remeasure ? `<button class="dbtn" data-tr="conn-rebaseline" data-name="${esc(c.name)}" ${busy ? "disabled" : ""}>${busy === "rebaseline" ? "Measuring…" : "Re-measure"}</button>` : "";
@@ -1223,8 +1226,8 @@ export function checkHTML(ck){
 export function canDoHTML(){
   const yes = ["Read your balances, positions and order status", "Place paper trades and run backtests",
     "Stop everything, and switch any strategy's trading off"];
-  const no = ["Connect a broker, or see any key you typed here", "Turn on live trading for a strategy without your yes",
-    "Raise a risk limit without your yes"];
+  const no = ["Connect a broker, or see any key you typed here", "Turn on live trading for a strategy, on any venue",
+    "Raise a risk limit without you changing it yourself"];
   return `<div class="can">${yes.map(t => `<div><span class="y">✓</span><span>${t}</span></div>`).join("")
     }${no.map(t => `<div><span class="n">✗</span><span>${t}</span></div>`).join("")}</div>`;
 }

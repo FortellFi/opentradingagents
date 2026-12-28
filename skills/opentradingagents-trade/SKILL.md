@@ -386,8 +386,9 @@ it is not there (`open_not_filled`, nothing booked).
 | `unsure` | The order may have reached the venue | Never sent again and never asked. Tell the user to check the venue |
 
 A retry runs every check again, is never larger than the first size, and allows less chasing (0.25×
-the stop distance). It ends for good when the kill switch was used or its trade was changed since
-the first try, also when it was switched back. A signal is entered once: after a restart one that was
+the stop distance). It ends for good when, since the first try, the kill switch was used, new trades
+were stopped, the loss floor was reached, the account waited for the user's choice or its trade was
+changed, also when that was lifted since. A signal is entered once: after a restart one that was
 handled before is not entered again (`entry_retry` with `step: already_handled`). To see where each
 one stands, read `entry_tries` in `opentradingagents trading` (`state`, `tries`, `next_at`, `why`,
 `outcome`). Never place a failed entry by hand for the user, and never raise a limit to get it in.
@@ -445,13 +446,16 @@ anything.
 
 When the user asks "why did it not trade", "what did I miss", or whether their limits are
 protecting them or costing them, run `what-if` and read its `says` lines. It shows, in R and
-in dollars at their current risk per trade, how the refused signals would have ended, grouped
-by the rule that stopped each (a rule "helped" when those trades would have lost, "cost you"
-when they would have made). Always say how many finished signals a verdict rests on: under 20
+in dollars at what real trades usually risk on the same account, how the refused signals would
+have ended, grouped by the rule that stopped each (a rule "helped" when those trades would have
+lost, "cost you" when they would have made). An account with no real trade yet has R only: never
+use the per-trade limit or another account's size instead. When `says` names an account whose loss
+floor cannot be judged, pass that on and never say the floor held. Always say how many finished
+signals a verdict rests on: under 20
 it is "too few to tell". It is an estimate from past prices of trades that could not all have
 been taken, read-only, and never a reason to raise risk or loosen a limit - do not use it to
-push the user toward changing a limit. `--rule`, `--strategy`, `--symbol`, `--connection` and
-`--since` narrow it; `--extra-slots N` shows what raising the max open positions limit by N
+push the user toward changing a limit. `--rule`, `--strategy`, `--symbol`, `--connection`,
+`--account` (current, all, a key or a label) and `--since` narrow it; `--extra-slots N` shows what raising the max open positions limit by N
 might have meant. Prices fill in the background, so a fresh signal may show as "unclear" until
 they catch up.
 
@@ -581,12 +585,24 @@ answer on the page when they start the account.
 If the user wants to stop, or anything looks wrong:
 ```
 $CLI kill         # skips pending approvals and closes every position opentradingagents opened
-$CLI unkill       # allow trading again
 ```
 The dashboard has the same switch ("Stop all trading").
 
+**Turning trading back on is the user's step, in the dashboard only.** No command does it, and a
+yes in the chat does not change that. When the user asks for it, tell them to press **Resume
+trading** in the red strip at the top of the dashboard.
+
+The same line holds for the dashboard's web address: do not call it from a script. Loosening a
+limit or a pass rule, going live, approving an order and connecting are refused there unless they
+come from the page. After the user's yes, use `promote` or `trade`.
+
 Backtests and signals are not promises. Trading futures can lose real money quickly; say so
 when the user moves from testnet to a live connection.
+
+If a command answers "This could not be saved", the disk is full: the closes it sent did go out, but the
+switch itself is gone when the command ends. Tell the user to free some space, to use **Stop all
+trading** on the dashboard page meanwhile (it keeps the switch while it runs), and not to restart the
+dashboard before there is room: its page says "Nothing can be saved" while something is only in memory.
 
 ## Evidence before claims
 
@@ -622,12 +638,14 @@ When the loss reaches it (two separate account reads in a row, never on a balanc
 cannot be read), the running dashboard closes every position opentradingagents opened on that
 account, never one the user opened by hand, and places nothing new there until the user
 raises the floor or presses Re-measure on the connection in the dashboard. No CLI command
-clears it: `unkill` does not, and `limits --set` can only lower the floor. While the account's
+clears it, and `limits --set` can only lower the floor. While the account's
 loss cannot be measured at all (no starting balance above zero, as when the account was empty
 when it was connected, or the balance read fails), new entries there are refused with that
 reason; nothing is closed on an unreadable balance. The user presses Re-measure to go on. A
 withdrawal large enough to reach the floor closes positions: tell the user to press Re-measure
 right after moving money.
+An account the user started with its own floor stops at the tighter of the two; stopped at its
+own, only Re-measure (or a new account) lets it trade again, not a higher shared floor.
 
 Some exchanges have a floor of their own — a prop-firm drawdown rail, a margin line — and
 the adapter reports what is left of it. An entry risking more than that remaining room is

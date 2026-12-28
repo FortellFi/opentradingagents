@@ -110,6 +110,16 @@ ok(balanced(connCardHTML(real, latched)), "a latched row's tags balance");
 ok(standingLineHTML(real, latched).includes("Stopped at its loss floor") && !/left before this account stops/.test(standingLineHTML(real, latched)),
    "a latched row leads with stopped, never with money left");
 ok(!/conn-rebaseline|Loss floor reached/.test(connCardHTML(real, tr)), "a row below its floor shows neither");
+// a floor the user set for one account counts when it is the tighter one, and is named as its own
+const accts = (floor_usd, hold) => ({accounts: [{key: "a2", floor_usd}], connections: {[real.name]: {current: "a2", hold}}});
+const roomAt = (acc, shared) => accountStanding({...real, baseline_equity: 500}, {...tr, accounts: acc, limits: {max_total_loss_usd: shared},
+  live_accounts: {[real.name]: {balance: 490, as_of: 1, loss_room: null}}}).roomToFloor;
+ok(roomAt(accts(30), 400) === 20 && roomAt(accts(30), null) === 20, "room is counted to the account's own tighter floor");
+ok(roomAt(accts(30), 25) === 15 && roomAt(accts(null), 400) === 390, "and to the shared one when that is tighter, or the only one");
+ok(roomAt(accts(30, {kind: "changed"}), 400) === null, "a new account waiting for a start has no room yet");
+const ownLatch = {...tr, floor_latched: {[real.name]: {floor: 30, loss: 31, own: true}}};
+ok(/this account's own \$30 floor/.test(connCardHTML(real, ownLatch)) && !/raise the floor/.test(connCardHTML(real, ownLatch)),
+   "raising the shared floor is not offered for an account stopped at its own");
 // a loss that cannot be measured until the account is re-measured: said, with the button
 const unmeasured = {...real, remeasure: true};
 ok(/cannot measure this account's loss/.test(connCardHTML(unmeasured, tr)), "an unmeasurable loss is stated");

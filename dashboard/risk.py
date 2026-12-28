@@ -438,7 +438,7 @@ def check(order: Dict, ctx: Dict, cfg: Dict) -> List[str]:
         v.append("no total loss limit is set: choose one before trading (limits.max_total_loss_usd)")
     elif lost is not None and lost >= abs(floor):
         v.append(f"this account is down ${lost:,.2f}, which reached your limit of ${abs(floor):,.2f}")
-    elif lost is None and ctx.get("account_loss_error"):
+    elif lost is None and ctx.get("account_loss_error") and not ctx.get("account_block"):   # one reason is enough
         # a floor nobody can measure protects nothing: refuse rather than skip the check
         v.append(f"your loss floor of ${abs(floor):,.2f} cannot be checked because this account's loss "
                  f"cannot be measured: {ctx['account_loss_error']}. Nothing new is placed until it "
@@ -447,8 +447,9 @@ def check(order: Dict, ctx: Dict, cfg: Dict) -> List[str]:
     if latched:
         at = latched.get("floor")
         v.append(f"this account reached your loss floor{f' of ${float(at):,.2f}' if at is not None else ''} "
-                 f"and your agent closed what it opened there; nothing new is placed until you raise "
-                 f"the floor or re-measure the account in the dashboard")
+                 f"and your agent closed what it opened there; nothing new is placed until you "
+                 + ("" if latched.get("own") else "raise the floor or ")
+                 + "re-measure the account in the dashboard")
     room = ctx.get("venue_loss_room")
     if room is not None and order.get("risk_usd", 0) > room:
         v.append(f"the exchange closes this account after another ${room:,.2f} of loss, "

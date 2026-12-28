@@ -273,7 +273,7 @@ def test_closes_by_the_kill_switch_and_a_caught_up_exit_count_too(live):
     fake.BOOK["prices"]["BTCUSDT"] = 59_800.0
     assert [e["pnl"] < 0 for e in live.kill(True)["closed"]] == [True]
     assert row()["approval"] == "auto"                          # one loss of the two
-    live.kill(False)
+    live.kill(False, source="dashboard")
     fake.BOOK["prices"]["BTCUSDT"] = 60_000.0
     assert live.handle_signal(sig(stop=59_300.0, ago=15), AUTO, RISK)["event"] == "opened"   # a later signal: one is entered once
     pos = live.positions()["test:BTCUSDT"]

@@ -231,7 +231,7 @@ function limitPhrase(k, v){
     runs.jsonl / stages with no wall-clock time), so they cannot appear here. */
 // the user's own switch-off rule acting ("rule", and the deployment it stops) is not an agent's action,
 // nor is what the user does on the page, here or over the remote link
-const RULE_SOURCES = new Set(["rule", "switch_off_rule"]);
+const RULE_SOURCES = new Set(["rule", "switch_off_rule", "account_change"]);
 /* Who acted, for a journal row, as one shared read. For every row but a data-source change the actor
    is the row's "source" (the agent label, or "dashboard"/"remote" for the user's own hand). A
    data_source row keeps the DATA SOURCE id in "source" so its wording still works, and records who
@@ -312,6 +312,11 @@ export function claudeLine(e){
     if (e.change === "contact") return caIcon("accent") + (nm ? `Updated the contact for ${caKw(esc(nm), "accent")}` : `Updated a ${caKw("data source", "accent")} contact`);
     return caIcon("accent") + (nm ? `Changed ${caKw(esc(nm), "accent")}` : `Changed a ${caKw("data source", "accent")}`);
   }
+  if (e.event === "test_plan_locked")
+    return caIcon("accent") + `Locked a ${caKw("test plan", "accent")}, ${e.planned === 1 ? "1 try" : `${esc(String(e.planned))} tries`} planned` + strat;
+  if (e.event === "test_plan_setting")
+    return caIcon("accent") + `Set the ${caKw("test plan", "accent")} to ${esc(String(e.new))}`;
+  if (e.event === "test_not_saved") return caIcon("mut") + `Ran a test ${caKw("without saving", "mut")}` + strat;
   if (e.event === "deployment"){
     const k = e.event_kind || e.kind;
     if (k === "paper") return caIcon("accent") + `Put${sym} ${caKw("on paper", "accent")}` + strat;

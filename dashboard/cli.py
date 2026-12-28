@@ -9,15 +9,19 @@ from pathlib import Path
 from typing import List, Optional
 
 from . import (__version__, accounts, alerts, backtest, case_against, codecheck, costs as costs_mod, dashboard, data, deflated, deployments, exits,
-               fewtrades, fingerprint, floor_odds, inputs as inputs_mod, leadtime, lessons, library, liquidation,
+               fewtrades, fingerprint, floor_odds, inputs as inputs_mod, kept, leadtime, lessons, library, liquidation,
                live_accounts, live_check, losing_streak, markets, nearby, newsgate, odds, paper, pauses, pooled,
                random_entry, review, risk, share, sources, spec, state,
-               switchoff, trader, universes, variants, versions, whatif)
+               switchoff, testplan, trader, universes, variants, versions, whatif)
 from . import plain_words
 from .providers import sec_edgar, treasury
 
 
 def _print(obj) -> None:
+    if isinstance(obj, dict) and kept.status():   # what this command kept in memory ends with it
+        obj = {**obj, "error": f"This could not be saved ({kept.status()['error']}), so it has no effect once this "
+                               f"command ends. Orders to close that it sent did go out. Free some space and run it "
+                               f"again, or do it on the dashboard page."}
     # errors and reasons in plain words, the original beside each as ``detail`` (plain_words.py)
     json.dump(plain_words.payload(obj), sys.stdout, indent=2, default=str)
     sys.stdout.write("\n")
@@ -193,6 +197,72 @@ def _costs(args, cfg: dict, s: spec.Strategy, symbol: Optional[str] = None) -> d
                             slippage_bps=args.slippage_bps)
 
 
+def _plan_now(args, s, cfg: dict, source: str, markets: List[List[str]], costs_for) -> dict:
+    """What a backtest does, in the words a test plan keeps (``testplan.differences``). The same
+    function writes the plan and reads a run, so the two never name a setting differently.
+    ``costs_for`` gives the costs of one market list."""
+    def cost(m):
+        c = costs_for(m)
+        return {"venue": c["venue"], "fee_bps": c["fee_bps"], "slippage_bps": c["slippage_bps"],
+                "funding_bps": args.funding_bps}
+    return {"markets": markets, "timeframe": s.timeframe, "bars": args.bars, "data_source": source,
+            "holdout_pct": args.holdout or 0, "oos_gap": str(args.oos_gap),
+            "exits": None if s.is_universe else _exits(args, s, cfg), "rules": dict(cfg["rules"]),
+            "costs": {testplan.market_word(m): cost(m) for m in markets}}
+
+
+#: The backtest flags a test plan locks. ``--plan`` runs with the plan's own.
+PLAN_FLAGS = ("symbol", "symbols", "universe", "all_markets", "bars", "data", "venue", "fee_bps", "slippage_bps",
+              "funding_bps", "time_limit", "trail", "holdout", "oos_gap")
+
+
+def _typed(args, name: str) -> bool:
+    """Whether the user typed this flag, also shortened: a typed value can equal the default."""
+    flags = {"--" + k.replace("_", "-") for k in vars(args)}
+    want = "--" + name.replace("_", "-")
+    return any(t == want or (t not in flags and len(t) > 2 and want.startswith(t))
+               for t in (a.split("=", 1)[0] for a in args.argv if a.startswith("--")))
+
+
+def _use_plan(args, s) -> None:
+    """``backtest --plan``: run with the settings of the strategy's latest test plan. A typed setting
+    that is not the plan's is refused, never dropped in silence."""
+    mine = [p for p in testplan.read() if p["strategy"] == s.name]
+    if not mine:
+        raise ValueError(f"{s.name} has no test plan. Lock one first: opentradingagents test-plan lock {s.name} "
+                         f"--why \"why it should make money\"")
+    plan = mine[-1]
+    if plan["problem"]:
+        raise ValueError(f"plan {plan['id']} cannot be run: {plan['problem']}. Lock a new one with --change")
+    flags = dict(plan["flags"])
+    planned = flags.pop("symbol") or []
+    other = [k for k, v in flags.items() if _typed(args, k) and getattr(args, k) != v]
+    if args.symbol and args.symbol.upper() not in planned:
+        other.insert(0, "symbol")
+    if other:
+        names = ", ".join("--" + k.replace("_", "-") for k in other)
+        raise ValueError(f"{names} is not what plan {plan['id']} says, so nothing was run. Leave it out, lock a new "
+                         f"plan with --change, or run without --plan (that run is then marked as not as planned)")
+    for k, v in flags.items():
+        setattr(args, k, v)
+    if not args.symbol and planned:
+        if len(planned) > 1:
+            raise ValueError(f"plan {plan['id']} tests {', '.join(planned)} one at a time: pick one with --symbol")
+        args.symbol = planned[0]
+
+
+def _plan_or_refuse(args, s, ti: dict) -> None:
+    """With ``--plan``, refuse a run that would not be as planned before any result is shown."""
+    if not getattr(args, "plan", False):
+        return
+    plan = [p for p in ti["plans"] if p["strategy"] == s.name][-1]
+    diff = testplan.differences(plan, s, ti["now"], _params(args.param))
+    if diff:
+        raise ValueError(f"this is not what plan {plan['id']} says, so nothing was run: {'; '.join(diff)}. Pick a "
+                         f"planned value, lock a new plan with --change, or run without --plan (that run is then "
+                         f"marked as not as planned)")
+
+
 def _trial_inputs(args, s, fp: Optional[str], this_symbols: List[str],
                   pooled_symbols: Optional[List[str]] = None):
     """Inputs for the Deflated Sharpe Ratio: how many ideas were tried, and the spread of
@@ -231,31 +301,33 @@ def _trial_inputs(args, s, fp: Optional[str], this_symbols: List[str],
     annualised) and used when at least two are on record, otherwise ``deflated.py`` uses its
     documented fallback.
 
+    WHAT ELSE IS ON RECORD counts too (``testplan.tally``): a run made with ``--no-record``, a saved
+    run that is no longer in the file, and the tries a test plan registered.
+
     ``--trials N`` overrides both ends to ``N`` by hand, and the result says so.
     """
     runs = state.read_runs()
     this_run = {"strategy": s.name, "fingerprint": fp, "symbols": this_symbols,
                 "timeframe": s.timeframe, "version": s.version,
                 "params": {**(s.params or {}), **_params(args.param)},
-                "pooled": pooled_symbols is not None}
+                "pooled": pooled_symbols is not None, "code": testplan.code_id(s)}
+    tr = testplan.trace()
+    plans = testplan.read(tr)
+    # Versions are resolved over the history AND this run together, so an old row recorded before
+    # fingerprints existed folds onto this run's fingerprint when they match (see
+    # variants.version_resolver); otherwise an unchanged re-run after the upgrade would count
+    # twice.
+    tally = testplan.tally(runs, this_run, tr, plans, s.name)
     overridden = args.trials is not None
     if overridden:
         trials = trials_lenient = max(1, args.trials)
         trials_source = "--trials (set by hand)"
     else:
-        # Resolve versions over the history AND this run together, so an old row recorded before
-        # fingerprints existed folds onto this run's fingerprint when they match (see
-        # variants.version_resolver); otherwise an unchanged re-run after the upgrade would count
-        # twice.
-        combined = runs + [this_run]
-        ident = variants.version_resolver(combined)
-        strict = {variants.variant_key(r, ident) for r in combined}
-        trials = len(strict)
-        strategies = {r.get("strategy") for r in combined}
-        strategies.discard(None)
-        trials_lenient = len(strategies)
+        trials, trials_lenient = tally["trials"], tally["strategies"]
         trials_source = ("distinct versions on distinct markets (strict) and distinct "
                          "strategies (lenient), this run included")
+        if tally["not_saved"] or tally["gone"] or tally["planned"]:
+            trials_source += f": {testplan.tally_says(tally)}"
     sharpes = []
     for r in runs:
         if bool(r.get("pooled")) != (pooled_symbols is not None):
@@ -286,6 +358,7 @@ def _trial_inputs(args, s, fp: Optional[str], this_symbols: List[str],
         "trials_source": trials_source,
         "variance_source": variance_source,
         "overridden": overridden,
+        "this": this_run, "tally": tally, "plans": plans,
     }
 
 
@@ -392,6 +465,8 @@ def _backtest_pooled(args, s: spec.Strategy, cfg: dict, source: str) -> None:
                              + "; ".join(f"{x['symbol']}: {x['error']}" for x in skipped))
     fp = fingerprint.of(s, _params(args.param))
     ti = _trial_inputs(args, s, fp, sorted(candles), pooled_symbols=list(candles))
+    ti["now"] = _plan_now(args, s, cfg, source, [sorted(candles)], lambda m: charged)
+    _plan_or_refuse(args, s, ti)
     res = pooled.run_pooled(
         s, candles, params=_params(args.param), fee_bps=charged["fee_bps"],
         slippage_bps=charged["slippage_bps"], exits=_exits(args, s, cfg), funding_bps=args.funding_bps,
@@ -447,6 +522,8 @@ def _backtest_pooled(args, s: spec.Strategy, cfg: dict, source: str) -> None:
 def cmd_backtest(args) -> None:
     s = spec.get(args.name)
     cfg = state.load_config()
+    if getattr(args, "plan", False):
+        _use_plan(args, s)
     source = _source(args, s, cfg)
     if not s.is_universe and _pooled_requested(args):
         return _backtest_pooled(args, s, cfg, source)
@@ -459,6 +536,8 @@ def cmd_backtest(args) -> None:
     symbols = _universe_symbols(args, s) if s.is_universe else None
     this_symbols = sorted(symbols) if s.is_universe else [symbol]
     ti = _trial_inputs(args, s, fp, this_symbols)
+    ti["now"] = _plan_now(args, s, cfg, source, [this_symbols], lambda m: charged)
+    _plan_or_refuse(args, s, ti)
     if s.is_universe:
         candles = {sym: data.load(source, sym, s.timeframe, args.bars) for sym in symbols}
         res = backtest.run_universe(s, candles, params=_params(args.param), fee_bps=charged["fee_bps"],
@@ -576,6 +655,7 @@ def _finish_backtest(args, s, res, cfg, source, ti, fp,
     res["data_source"] = source
     cfg_rules = cfg["rules"]
     res.update(backtest.verdict(res["all"], cfg_rules))
+    testplan.judge(res, testplan.check(s, ti["now"], _params(args.param), ti["plans"], ti["tally"]["search"]))
     if random_entry_fn is not None:
         res["random_entry"] = random_entry_fn(res)
     # Report-only: the nearby-settings check never touches the verdict or the pass rules, and
@@ -652,6 +732,8 @@ def _finish_backtest(args, s, res, cfg, source, ti, fp,
             # likewise for --why-few
             **({"why_few": res["why_few"]} if res.get("why_few") else {}),
             **({"inputs": res["inputs"]} if res.get("inputs") else {}),
+            code=ti["this"]["code"],   # the rules without their settings: a copy under another name shares it
+            **({"test_plan": res["test_plan"]} if res.get("test_plan") else {}),
             **(record_extra or {}),
         )
         res["run"] = run["n"]
@@ -671,7 +753,10 @@ def _finish_backtest(args, s, res, cfg, source, ti, fp,
                       verdict=res.get("verdict"),
                       return_pct=_m.get("return_pct"), max_drawdown_pct=_m.get("max_drawdown_pct"),
                       oos_return_pct=_oos.get("return_pct"), oos_trades=_oos.get("trades"),
-                      run=run["n"])
+                      run=run["n"], fingerprint=fp, code=ti["this"]["code"])
+    else:   # not in the history, but a result was seen: it still counts as a try
+        state.journal("test_not_saved", **state.agent_tags(), strategy=s.name,
+                      **{"try": {k: ti["this"][k] for k in ("strategy", "symbols", "timeframe", "fingerprint", "code")}})
     # The nearby sentence is for THIS run's output, not the saved run: the shared report reads a
     # run's recorded `says`, and nothing from the robustness check (it can name a parameter, e.g.
     # the weakest one) belongs in a share. So it is added to the printed says only here, after the
@@ -720,6 +805,47 @@ def _finish_backtest(args, s, res, cfg, source, ti, fp,
     if not args.trades:
         res.pop("trades")
     _print(res)
+
+
+def cmd_test_plan(args) -> None:
+    """The test plan: lock one before the first backtest, show where a strategy stands, or the
+    setting. An agent may make the setting stricter; looser is the user's step on the page."""
+    if args.action == "setting":
+        st = testplan.set_mode(args.mode, state.agent_source()) if args.mode else testplan.setting()
+        _print({"setting": st, "says": ("Saved. " if args.mode else "") + st["says"]})
+        return
+    if not args.name:
+        raise ValueError(f"test-plan {args.action} needs the name of a strategy")
+    s = spec.get(args.name)
+    if args.action == "show":
+        _print(testplan.show(s))
+        return
+    cfg = state.load_config()
+    source = _source(args, s, cfg)
+    typed = list(dict.fromkeys(x.upper() for x in args.symbol or []))
+    if s.is_universe:
+        markets, solo = [sorted(_universe_symbols(args, s))], False
+    elif _pooled_requested(args):
+        markets, solo = [sorted(_pooled_list(args, s)[0])], False
+    else:
+        markets, solo = [[m] for m in typed or [s.markets[0]]], True
+    flags = {**{k: getattr(args, k) for k in PLAN_FLAGS}, "symbol": [m[0] for m in markets] if solo else None}
+    terms = _plan_now(args, s, cfg, source, markets, lambda m: _costs(args, cfg, s, m[0] if solo else None))
+    tries = {}
+    for t in args.tries or []:
+        k, _, vals = t.partition("=")
+        tries[k.strip()] = [_params([f"v={v.strip()}"])["v"] for v in vals.split(",") if v.strip()]
+    plan = testplan.lock(s, terms, tries, flags, args.why, args.idea, args.wrong_if, args.change)
+    says = f"Locked plan {plan['id']}: {testplan.tries_word(plan['planned'])} planned."
+    if testplan.needs_yes(plan):
+        says += (f" {testplan.tries_word(plan['seen']).capitalize()} already had a result, so its runs read changed "
+                 f"after seeing results.")
+        if testplan.setting()["mode"] == "required":
+            says += " They cannot pass until the user says yes to it on the strategy's page in the dashboard."
+    _print({"plan": {k: v for k, v in plan.items() if k not in ("keys", "flags")}, "says": says,
+            "next": f"opentradingagents backtest {s.name} --plan"
+                    + (f" --symbol {markets[0][0]}" if len(markets) > 1 else "")
+                    + "".join(f" --param {k}={v[0]}" for k, v in tries.items())})
 
 
 def cmd_promote(args) -> None:
@@ -1545,11 +1671,8 @@ def cmd_alerts(args) -> None:
 
 
 def cmd_kill(args) -> None:
-    _print(trader.Trader(state.load_config()).kill(True, **state.agent_tags()))
-
-
-def cmd_unkill(args) -> None:
-    _print(trader.Trader(state.load_config()).kill(False, **state.agent_tags()))
+    res = trader.Trader(state.load_config()).kill(True, **state.agent_tags())
+    _print({**res, "says": "All trading is stopped until you press Resume trading in the dashboard."})
 
 
 def _parse_duration(text: str) -> int:
@@ -1651,7 +1774,8 @@ def cmd_what_if(args) -> None:
         # trading loop; this is the user asking on the command line.
         whatif.refresh(cfg=cfg)
     report = whatif.build(strategy=args.strategy, symbol=args.symbol, connection=args.connection,
-                          since=args.since, rule=args.rule, extra_slots=args.extra_slots, cfg=cfg)
+                          since=args.since, rule=args.rule, extra_slots=args.extra_slots, cfg=cfg,
+                          account=_account_arg(args.account))
     _print(report)
 
 
@@ -1775,7 +1899,11 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--trades", action="store_true", help="include the trade list")
     sp.add_argument("--changed", action="append", metavar="LINE",
                     help="what changed since the last try, in plain words (repeatable)")
-    sp.add_argument("--no-record", action="store_true", help="do not add this run to the history")
+    sp.add_argument("--no-record", action="store_true",
+                    help="do not add this run to the history. It still counts as a try")
+    sp.add_argument("--plan", action="store_true",
+                    help="run what the strategy's test plan says: its market, history, source, costs, exits and "
+                         "holdout. A typed setting that differs is refused")
     sp.add_argument("--trials", type=int, metavar="N",
                     help="set how many ideas were tried by hand, for the deflated Sharpe, "
                          "overriding both counts (default: the distinct versions on distinct "
@@ -1815,6 +1943,29 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--oos-gap", default="0", metavar="BARS|auto",
                     help="embargo gap between the in-sample and out-of-sample parts; 'auto' sizes it from "
                          "the typical holding time. Default 0 keeps older runs comparable")
+
+    sp = add("test-plan", cmd_test_plan, "write down and lock what will be tested before the first backtest, show "
+                                         "it, or the setting (off by default)")
+    sp.add_argument("action", choices=["lock", "show", "setting"])
+    sp.add_argument("name", nargs="?")
+    sp.add_argument("--idea", help="lock: the idea in one or two sentences (default: the description in strategy.md)")
+    sp.add_argument("--why", help="lock: why it should make money")
+    sp.add_argument("--wrong-if", dest="wrong_if",
+                    help="lock: what would prove it wrong, with a number (default: Wrong if in strategy.md)")
+    sp.add_argument("--try", dest="tries", action="append", metavar="PARAM=A,B,C",
+                    help="lock: every value of a setting that will be tried (repeatable; all combinations count)")
+    sp.add_argument("--change", help="lock: what changed and why, for a plan after an earlier one")
+    sp.add_argument("--symbol", action="append", help="lock: a market tested on its own (repeatable)")
+    for flag in ("--symbols", "--universe", "--data", "--venue", "--time-limit", "--trail"):
+        sp.add_argument(flag, help="lock: as in backtest")
+    sp.add_argument("--all-markets", action="store_true", help="lock: as in backtest")
+    sp.add_argument("--bars", type=int, default=3000, help="lock: as in backtest")
+    for flag, default in (("--fee-bps", None), ("--slippage-bps", None), ("--funding-bps", 0.0), ("--holdout", None)):
+        sp.add_argument(flag, type=float, default=default, help="lock: as in backtest")
+    sp.add_argument("--oos-gap", default="0", help="lock: as in backtest")
+    sp.add_argument("--mode", choices=list(testplan.MODES),
+                    help="setting: off, advice or required. Stricter only; looser is the user's step on the page")
+    sp.set_defaults(random_entry=None)
 
     sp = add("signal", cmd_signal, "compute the current signal (no orders)")
     sp.add_argument("name")
@@ -2071,8 +2222,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--symbol")
     sp.add_argument("--risk", type=float, default=None,
                     help="risk per trade in USD for the cost (default: your max_risk_per_trade_usd limit)")
-    add("kill", cmd_kill, "kill switch ON: skip pending approvals, close every position opentradingagents opened")
-    add("unkill", cmd_unkill, "kill switch OFF")
+    add("kill", cmd_kill, "kill switch ON: skip pending approvals, close every position opentradingagents opened "
+                          "(trading again is the user's step in the dashboard)")
     sp = add("alerts", cmd_alerts, "away alerts: status, test, a channel on/off, its levels, the daily "
                                    "time. Channels are added on the dashboard page only")
     sp.add_argument("action", nargs="?", default="status",
@@ -2127,6 +2278,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--strategy", help="only this strategy")
     sp.add_argument("--symbol", help="only this market")
     sp.add_argument("--connection", help="only signals meant for this connection")
+    sp.add_argument("--account", help="only this account: current, all, a key (a2) or a label")
     sp.add_argument("--since", help="look back from this date, YYYY-MM-DD (UTC)")
     sp.add_argument("--rule", help="only signals this rule stopped, e.g. max_open_positions")
     sp.add_argument("--extra-slots", dest="extra_slots", type=int, default=0,
@@ -2144,8 +2296,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Optional[List[str]] = None) -> None:
     args = build_parser().parse_args(argv)
+    args.argv = list(sys.argv[1:] if argv is None else argv)   # what was typed, for ``backtest --plan``
     try:
         args.fn(args)
+        if kept.status():
+            sys.exit(1)
     except (spec.SpecError, ValueError, RuntimeError, OSError) as e:
         _print({"error": str(e)})
         sys.exit(2)

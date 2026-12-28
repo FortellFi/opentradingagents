@@ -23,7 +23,7 @@ try:
 except ImportError:  # pragma: no cover - not on this platform
     fcntl = None  # type: ignore
 
-from . import accounts, adapters, entry_retry, exits, liquidation, markets, pauses, risk, secrets, signals, state, switchoff
+from . import accounts, adapters, entry_retry, exits, kept, liquidation, markets, pauses, risk, secrets, signals, state, switchoff
 
 CONNECTIONS, POSITIONS, APPROVALS, JOURNAL = "connections.json", "positions.json", "approvals.json", "trades.jsonl"
 CHECKS = "checks.json"   # per connection: when its positions were last read at the venue, and how it went
@@ -51,10 +51,17 @@ def _stop_entries_lock():
     """Hold while the switch is read and written, so a flip and a self-resume cannot cross, across
     processes as well as threads (the CLI and the dashboard are separate)."""
     with _STOP_ENTRIES_MUTEX:
-        with open(state.home() / (STOP_ENTRIES + ".lock"), "a") as f:
-            if fcntl:
+        try:
+            f = open(state.home() / (STOP_ENTRIES + ".lock"), "a")
+        except OSError:   # a full disk may not take even an empty file: the lock in this process stands
+            f = None
+        try:
+            if fcntl and f:
                 fcntl.flock(f, fcntl.LOCK_EX)
-            yield   # closing the file lets the lock go
+            yield
+        finally:
+            if f:
+                f.close()   # closing the file lets the lock go
 #: A connection with nothing of ours open is still read (for positions opened elsewhere on the
 #: account), but no more often than this: every read counts against a metered key.
 IDLE_CHECK_EVERY = 300.0
@@ -221,9 +228,8 @@ def _other_version(pos: Dict, sig: Dict) -> bool:
 
 
 def _journal(event: str, **fields) -> Dict:
-    """Append one entry. One write call on a file opened for appending, so entries from two
-    processes never interleave; and if the last entry was cut off (a crash mid-write), a new
-    line is started first, so the next entry is never glued onto the torn one."""
+    """Append one entry (``kept.append``). On a full disk it is kept in memory and written later: no
+    line of this log may stop a close."""
     if fields.get("connection") and "account" not in fields:
         # which account on the connection this is about (accounts.py); none for a connection
         # whose account is not known yet, and then the row is attributed when it is read
@@ -237,18 +243,7 @@ def _journal(event: str, **fields) -> Dict:
     from .plain_words import hide_text_fields
     fields = hide_text_fields(fields, _VENUE_TEXT)
     entry = {"at": int(time.time()), "event": event, **fields}
-    data = (json.dumps(entry, sort_keys=True, default=str) + "\n").encode()
-    fd = os.open(str(state.home() / JOURNAL), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
-    try:
-        end = os.lseek(fd, 0, os.SEEK_END)
-        if end:
-            with open(state.home() / JOURNAL, "rb") as f:
-                f.seek(end - 1)
-                if f.read(1) != b"\n":
-                    data = b"\n" + data
-        os.write(fd, data)
-    finally:
-        os.close(fd)
+    kept.line(state.home() / JOURNAL, entry)
     return entry
 
 
@@ -258,8 +253,9 @@ def _journal_rows() -> Tuple[List[Dict], List[Optional[int]]]:
     written (None when it is after the last one, so it may be from now). Unreadable lines are
     skipped, never fatal."""
     p = state.home() / JOURNAL
+    unsaved = kept.lines(p)   # only in memory yet: they count like the rest
     if not p.exists():
-        return [], []
+        return unsaved, []
     rows: List[Dict] = []
     torn: List[Optional[int]] = []
     waiting = 0   # unreadable lines not yet followed by a readable entry
@@ -276,6 +272,8 @@ def _journal_rows() -> Tuple[List[Dict], List[Optional[int]]]:
             waiting = 0
         else:
             waiting += 1
+    if unsaved:
+        return rows + unsaved, torn + [int(unsaved[0]["at"])] * waiting
     return rows, torn + [None] * waiting
 
 
@@ -536,8 +534,9 @@ class Trader:
     def positions(self) -> Dict[str, Dict]:
         return state.read_json(POSITIONS, {})
 
-    def _save_positions(self, p: Dict) -> None:
-        state.write_json(POSITIONS, _private_text(p))
+    def _save_positions(self, p: Dict, hold: bool = False) -> None:
+        """On a full disk the records are kept in memory and everything goes on (kept.py)."""
+        state.write_json_or_keep(POSITIONS, _private_text(p), hold)
 
     def approvals(self, pending_only: bool = True) -> List[Dict]:
         now = time.time()
@@ -548,7 +547,7 @@ class Trader:
                 a["status"] = "expired"
                 changed = True
         if changed:
-            state.write_json(APPROVALS, _private_text(all_))
+            state.write_json_or_keep(APPROVALS, _private_text(all_))
         rows = sorted(all_.values(), key=lambda a: -a["created_at"])
         return [a for a in rows if a["status"] == "pending"] if pending_only else rows[:50]
 
@@ -613,7 +612,7 @@ class Trader:
             raw = self._stop_entries_raw()
             if not (raw.get("on") and raw.get("until") == until):
                 return
-            state.write_json(STOP_ENTRIES_RESUMED, {"until": until, "at": int(time.time())})
+            state.write_json_or_keep(STOP_ENTRIES_RESUMED, {"until": until, "at": int(time.time())})
             ev = _journal("stop_entries", on=False, source="schedule", until=until,
                           reason="the time you set passed, so new trades can open again")
         self.publish("trade", ev)
@@ -661,10 +660,10 @@ class Trader:
             rec = {"on": bool(on), "at": now}
             if new_until is not None:
                 rec["until"] = new_until
-            state.write_json(STOP_ENTRIES, rec)
+            (state.write_json_or_keep if on else state.write_json)(STOP_ENTRIES, rec)
             if on:
                 # a fresh stop starts a fresh self-resume; forget the last announced end
-                state.write_json(STOP_ENTRIES_RESUMED, {})
+                state.write_json_or_keep(STOP_ENTRIES_RESUMED, {})
             ev = None
             if changed:
                 fields = {"on": bool(on), "source": source}
@@ -708,6 +707,10 @@ class Trader:
             unread = f"the balance could not be read ({e})"
         if unread is None:
             out["equity"] = float(equity)
+        waits = accounts.unmeasured(connection)
+        if waits:   # the start on record is another account's
+            out["account_loss_error"] = waits
+            return out
         if base is None:
             out["account_loss_error"] = ("no starting balance was recorded for it" if conn.get("baseline_equity") is None
                                          else "its recorded starting balance is not an amount above zero")
@@ -745,7 +748,7 @@ class Trader:
             elif row["last"] == equity and now - row["last_at"] < DAY_EQUITY_SAVE_SECONDS:
                 return
             rows[connection] = {**row, "last": float(equity), "last_at": now}
-            state.write_json(DAY_EQUITY, rows)
+            state.write_json_or_keep(DAY_EQUITY, rows)
 
     def _reset_day(self, connection: str, equity) -> None:
         """Start the day again from ``equity`` (None: forget it). Only when the user connects,
@@ -1278,10 +1281,9 @@ class Trader:
         return ev
 
     def _before_send(self, sig: Dict, settings: Dict, ad) -> Optional[Dict]:
-        """The last look before the first send of a recorded entry: None to go on, else what
-        happened instead. Only after an earlier try: the switches are read again and the venue is
-        asked whether a position shows by now (the first order may have gone through after all).
-        Always: the record is marked, so from here on this signal is never sent a second time."""
+        """The last look before the first send of an entry that was tried before: None to go on,
+        else what happened instead. The switches are read again and the venue is asked whether a
+        position shows by now (the first order may have gone through after all)."""
         sym, conn = sig["symbol"], settings["connection"]
         if settings.get("retry_since") is not None:
             why = self._entry_stopped(sig, conn, settings["retry_since"])
@@ -1297,19 +1299,14 @@ class Trader:
                 return self._reject(sig, settings, [
                     f"the venue shows a {there.get('side') or ''} {sym} position that your agent did not record, so "
                     f"nothing was sent. It may be from the try before: check it on the venue"])
-        if settings.get("entry_record"):
-            try:
-                entry_retry.mark_sending(settings["entry_record"])
-            except Exception as e:  # noqa: BLE001 - not marked, not sent
-                return self._reject(sig, settings, [f"the record of entry tries could not be saved ({e}), so "
-                                                    f"nothing was sent"])
         return None
 
     def _entry_stopped(self, sig: Dict, connection: str, since: float) -> Optional[str]:
         """Why an entry that failed may no longer go ahead (None: it may), from what is on disk
-        now. ``since``: its first try. A kill switch or a change to its trade after that ends it for
-        good, also when it was switched back since. The rule that switches a strategy off is
-        checked again too, for every entry, in ``_place``."""
+        now. ``since``: its first try. A kill switch, a stop of new trades, a loss floor that was
+        reached, an account that waited for the user (accounts.py) or a change to its trade after that
+        ends it for good, also when it was lifted or switched back since. The rule that switches a
+        strategy off is checked again too, for every entry, in ``_place``."""
         from . import deployments
         since = int(since)   # both files keep whole seconds: the same second counts as after
         kill = state.read_json("kill.json", {}) or {}
@@ -1317,6 +1314,20 @@ class Trader:
             return "the kill switch is on"
         if float(kill.get("at") or 0) >= since:
             return "the kill switch was used since the first try"
+        if self.entries_stopped():
+            return "new trades are stopped"
+        if float(self._stop_entries_raw().get("at") or 0) >= since:
+            return "new trades were stopped since the first try"
+        if connection in self.floor_latches() or any(
+                r["event"] == "floor_reached" and r.get("connection") == connection and r["at"] >= since
+                for r in _journal_rows()[0]):
+            return "this account reached your loss floor"
+        held = accounts.entry_block(connection)
+        if held:
+            return held
+        if any(c.get("connection") == connection and c.get("kind") in accounts.HOLD_KINDS
+               and float(c.get("at") or 0) >= since for c in accounts.load(strict=True)["changes"]):
+            return f"the account on {connection} waited for you since the first try"
         row = next((d for d in deployments.load() if d["mode"] == "live" and d["venue"] == connection
                     and d["strategy"] == sig["strategy"]
                     and (d["symbol"] or "").upper() == sig["symbol"].upper()), None)
@@ -1458,7 +1469,7 @@ class Trader:
                 return a
             a["status"] = "approved" if approve else "skipped"
             a["decided_at"] = int(time.time())
-            state.write_json(APPROVALS, _private_text(all_))
+            (state.write_json if approve else state.write_json_or_keep)(APPROVALS, _private_text(all_))
             if not approve:
                 e = _journal("skipped", signal=a["id"], reason="you skipped it")
                 self.publish("trade", e)
@@ -1489,7 +1500,10 @@ class Trader:
         machine_s = 0.0 if decided_mono is not None else None
         venue_s = None
         prev_mono = decided_mono
-        if settings.get("tried_before") or settings.get("entry_record"):
+        if not kept.flush() or not kept.room(state.home() / POSITIONS):
+            return self._reject(sig, settings, ["the disk takes no writes, so this trade could not be recorded and "
+                                                "was not sent"])
+        if settings.get("tried_before") or settings.get("retry_since") is not None:
             stop = self._before_send(sig, settings, ad)
             if stop is not None:
                 return stop
@@ -1497,6 +1511,12 @@ class Trader:
             refused = self._account_send_check(settings["connection"], prepared, ad)
             if refused:   # prepared for another account than the venue shows now: never sent
                 return self._reject(sig, settings, [refused])
+            if settings.get("entry_record") and not attempt:
+                try:   # from here on this signal is never sent a second time
+                    entry_retry.mark_sending(settings["entry_record"])
+                except Exception as e:  # noqa: BLE001 - not marked, not sent
+                    return self._reject(sig, settings, [f"the record of entry tries could not be saved ({e}), so "
+                                                        f"nothing was sent"])
             send_mono = time.perf_counter()
             if machine_s is not None and prev_mono is not None:
                 machine_s += max(0.0, send_mono - prev_mono)
@@ -1879,8 +1899,13 @@ class Trader:
                                                    error=f"could not cancel leftover orders: {e}", action="cleanup"))
                 return ev
             unconfirmed = bool(p[key].get("provisional"))
+            booked = self._close_booked(pos)
             p.pop(key)
-            self._save_positions(p)
+            # with no room for its "closed" row it leaves the file after that row: a stop of the app in
+            # between would forget the trade and its loss
+            self._save_positions(p, hold=not kept.room(state.home() / "closed-row"))
+            if booked:   # the log had room for its row, the positions had not, and the app stopped
+                return None
             self._live.pop(key, None)
             seen = (self._missing_for(key, pos) or {}).get("fills")   # read while confirming the miss
             self._missing.pop(key, None)
@@ -1930,6 +1955,7 @@ class Trader:
                           pnl_fees=pnl_fees if pnl is not None else None,
                           # the timeframe the loss pause counts its candles in, so the status screen reads it back
                           timeframe=pos.get("timeframe"),
+                          opened_at=pos.get("opened_at"), open_order_id=pos.get("order_id"),   # ``_close_booked``
                           reason=why, estimated=estimated, order_id=(res or {}).get("order_id"),
                           account=accounts.account_of(pos), **why_fields,
                           **({"timing": timing} if timing else {}))
@@ -1937,6 +1963,15 @@ class Trader:
             # A close is what can cross a switch-off rule, so check it right here.
             self.check_switch_off(pos["strategy"], pos["symbol"], pos["connection"])
             return ev
+
+    @staticmethod
+    def _close_booked(pos: Dict) -> bool:
+        """Whether the journal already has the "closed" row of this very position: the same opening order
+        and time on the same connection. A position without both is never taken for a booked one."""
+        return bool(pos.get("opened_at") and pos.get("order_id")) and any(
+            e["event"] == "closed" and e.get("connection") == pos.get("connection") and e.get("symbol") == pos.get("symbol")
+            and e.get("opened_at") == pos["opened_at"] and e.get("open_order_id") == pos["order_id"]
+            for e in journal(5000))
 
     def check_switch_off(self, strategy: Optional[str] = None, symbol: Optional[str] = None,
                          connection: Optional[str] = None, raise_errors: bool = False) -> List[Dict]:
@@ -2080,6 +2115,8 @@ class Trader:
         open is still read when its venue can list positions opened elsewhere on the account,
         at most every ``IDLE_CHECK_EVERY`` seconds. How each read went is kept in ``checks``."""
         out = []
+        with self.lock:
+            kept.flush()   # what a full disk refused, once there is room (kept.py)
         try:
             self.apply_account_changes()   # an account change not yet acted on (a crash, another process)
         except Exception:  # noqa: BLE001 - never stop the position checks over it; entries stay
@@ -2223,17 +2260,25 @@ class Trader:
         latches = state.read_json(FLOOR_LATCH, {})
         return latches if isinstance(latches, dict) else {}
 
-    def release_floor(self, connection: str, why: str, floor_above: Optional[float] = None) -> bool:
-        """Clear the latch of ``connection`` (with ``floor_above``: only if the floor it was
-        latched at is below that). Called from the dashboard's own actions only: a raised floor,
-        a re-measured baseline, a connection added again or removed. No CLI command calls it."""
+    def release_floor(self, connection: str, why: str, floor_above: Optional[float] = None,
+                      only_if: Optional[Dict] = None) -> bool:
+        """Clear the latch of ``connection``. With ``floor_above`` (the shared floor the user just
+        raised): only if the floor now in force there, the account's own included, is above the one
+        it was latched at. With ``only_if``: only while the latch is still that one. Called from the
+        dashboard's own actions only: a raised floor, a re-measured baseline, a new account started,
+        a connection added again or removed. No CLI command calls it."""
         with self.lock:
             latches = self.floor_latches()
             latch = latches.get(connection)
-            if not latch:
+            if not latch or (only_if is not None and latch != only_if):
                 return False
-            if floor_above is not None and not float(floor_above) > float(latch.get("floor") or 0.0):
-                return False
+            if floor_above is not None:
+                try:
+                    accounts.load(strict=True)
+                except accounts.Unreadable:
+                    return False   # an own floor may be in force: it stays stopped
+                if not float(self.floor_in_force(connection, floor_above)) > float(latch.get("floor") or 0.0):
+                    return False
             latches.pop(connection)
             state.write_json(FLOOR_LATCH, latches)
             self._floor_hits.pop(connection, None)
@@ -2252,6 +2297,13 @@ class Trader:
         except Exception:  # noqa: BLE001 - keep the last good value
             pass
         return self.cfg.get("limits", {}).get("max_total_loss_usd")
+
+    def floor_in_force(self, connection: str, shared=None):
+        """The loss floor that counts on ``connection``: the tighter of the shared one (on disk now,
+        or ``shared``) and the one the user set for the account it trades. None: no floor."""
+        shared = self._floor_now() if shared is None else shared
+        return risk.with_account_floor({"max_total_loss_usd": shared},
+                                       accounts.floor_for(connection))["max_total_loss_usd"]
 
     def _close_all_on(self, connection: str, skip_pending: bool) -> bool:
         """Close every position this app opened on ``connection`` (positions opened by hand
@@ -2282,14 +2334,18 @@ class Trader:
         be at or past the floor on ``FLOOR_CONFIRM_READS`` reads in a row, each a new venue read
         at least ``FLOOR_CONFIRM_SECONDS`` after the one before. Anything else restarts the
         count. A connection that cannot be measured is not closed; its entries are refused by
-        the risk check instead (``account_loss_error``)."""
+        the risk check instead (``account_loss_error``).
+
+        The floor is the tighter of the shared one and the account's own (``floor_in_force``). A
+        balance of another account than the one the start was measured on is never a loss: not while
+        a new account waits for the user's start, nor when the venue names another one just now."""
         if connection in self.floor_latches():
             # already latched: anything still open here (a close the venue refused is retried
             # on its own schedule) is closed; nothing new can open while the latch stands
             return self._close_all_on(connection, skip_pending=True)
-        floor = self._floor_now()
+        floor = self.floor_in_force(connection)
         base = self.floor_baseline(self.connections().get(connection) or {})
-        if not (_finite(floor) and floor > 0 and base is not None):
+        if not (_finite(floor) and floor > 0 and base is not None) or accounts.unmeasured(connection):
             self._floor_hits.pop(connection, None)
             return False
         hit = self._floor_hits.get(connection)
@@ -2310,7 +2366,7 @@ class Trader:
         if noted is not None:
             noted.add(connection)
         lost = base - float(equity)
-        if lost < abs(float(floor)):
+        if lost < abs(float(floor)) or self._other_account_shown(connection, ad):
             self._floor_hits.pop(connection, None)
             return False
         if hit is None:
@@ -2321,22 +2377,26 @@ class Trader:
         if hit["reads"] < FLOOR_CONFIRM_READS:
             return False
         self._floor_hits.pop(connection, None)
-        if self._floor_now() != floor or self.floor_baseline(self.connections().get(connection) or {}) != base:
-            return False   # you re-measured it or changed the floor during the read: judged afresh next time
         mine = [p for p in self.positions().values() if p.get("connection") == connection]
+        own = _finite(floor) and self._floor_now() != floor   # the account's own floor, not the shared one
         latch = {"at": int(now), "floor": abs(float(floor)), "baseline": base,
-                 "equity": float(equity), "loss": round(lost, 6), "positions": len(mine)}
-        with self.lock:
+                 "equity": float(equity), "loss": round(lost, 6), "positions": len(mine),
+                 "account": accounts.current(connection), **({"own": True} if own else {})}
+        with self.lock:   # one step with a re-measure or a start, which write the baseline under it
+            if self.floor_in_force(connection) != floor or accounts.unmeasured(connection) \
+                    or self.floor_baseline(self.connections().get(connection) or {}) != base:
+                return False   # you re-measured it or changed the floor during the read: judged afresh next time
             latches = self.floor_latches()
             latches[connection] = latch
-            state.write_json(FLOOR_LATCH, latches)
+            state.write_json_or_keep(FLOOR_LATCH, latches)
         n = len(mine)
         self.publish("trade", _journal(
             "floor_reached", connection=connection, **{k: v for k, v in latch.items() if k != "at"},
-            message=f"{connection} is down ${lost:,.2f} since it was connected, which reached your loss "
-                    f"floor of ${abs(float(floor)):,.2f}. Your agent is closing the {n} "
+            message=f"{connection} is down ${lost:,.2f} since its start, which reached "
+                    f"{'the loss floor you set for this account,' if own else 'your loss floor of'} "
+                    f"${abs(float(floor)):,.2f}. Your agent is closing the {n} "
                     f"position{'' if n == 1 else 's'} it opened there and places nothing new until "
-                    f"you raise the floor or re-measure the account in the dashboard."))
+                    f"you {'' if own else 'raise the floor or '}re-measure the account in the dashboard."))
         self._close_all_on(connection, skip_pending=False)
         return True
 
@@ -2535,9 +2595,17 @@ class Trader:
         why = accounts.entry_block(connection, prepared)
         if why:
             return why
+        other = self._other_account_shown(connection, ad)
+        return (f"the venue shows another account on {connection} than {other}, so "
+                f"nothing was sent; it is read again before anything new opens") if other else None
+
+    def _other_account_shown(self, connection: str, ad) -> Optional[str]:
+        """The label of the account on record when the venue names another one in the account read
+        just made (which then counts as a read toward the change), else None. A read that fails or
+        names none says nothing."""
         try:
             ident = ad.account_identity()
-        except Exception:  # noqa: BLE001 - cannot tell now; the record above decides
+        except Exception:  # noqa: BLE001 - cannot tell now; the record decides
             return None
         if not (isinstance(ident, dict) and ident.get("id")):
             return None
@@ -2548,8 +2616,7 @@ class Trader:
                 accounts.observe(connection, ident, conn=self.connections().get(connection))
             except Exception:  # noqa: BLE001 - the refusal stands either way
                 pass
-            return (f"the venue shows another account on {connection} than {cur.get('label')}, so "
-                    f"nothing was sent; it is read again before anything new opens")
+            return cur.get("label") or "the one on record"
         return None
 
     def _book_position(self, key: str, pos: Dict, prepared: Optional[str]) -> Dict:
@@ -2767,14 +2834,17 @@ class Trader:
         from . import deployments, versions
         with versions.edit_lock():
             items = deployments.load()
-            n = 0
-            for d in items:
-                if d.get("mode") == "live" and d.get("venue") == connection and d.get("approval") in ("ask", "auto"):
-                    d["approval"] = "off"
-                    n += 1
-            if n:
+            off = [d for d in items if d.get("mode") == "live" and d.get("venue") == connection
+                   and d.get("approval") in ("ask", "auto")]
+            for d in off:
+                d["approval"] = "off"
+            if off:
                 deployments._save(items)
-        return n
+        for d in off:   # on record as any other switch-off: live vs backtest reads when it was off from here
+            state.journal("deployment", event_kind="stopped", strategy=d["strategy"], symbol=d["symbol"],
+                          venue=connection, account=d.get("account"), source="account_change",
+                          reason="the account on this connection ended or changed")
+        return len(off)
 
     def _stop_for_change(self, ch: Dict, counts: Dict) -> None:
         """The first step of an ended or changed account, done once: its waiting approvals are
@@ -2931,13 +3001,27 @@ class Trader:
                 # the window showed every strategy as Off until chosen: one set to trade on this
                 # connection since the change (an agent, another page) does not start with it
                 self._switch_off_for_account(conn)
-        with self.lock:
+        with self.lock:   # one step with the floor check's own compare and write
             all_ = self.connections()
-            if conn in all_:
-                all_[conn]["baseline_equity"] = float(ch["equity"])
-                all_[conn]["baseline_at"] = int(ch["at"])
+            c = all_.get(conn)
+            measured = c is not None and int(c.get("baseline_at") or 0) <= int(ch["at"])
+            if measured:   # else it was removed, or you re-measured it since: that stands
+                c["baseline_equity"] = float(ch["equity"])
+                c["baseline_at"] = int(ch["at"])
+                if ch.get("currency"):   # later reads of it in this currency only
+                    c["baseline_currency"] = str(ch["currency"])
+                elif "currency" in ch:
+                    c.pop("baseline_currency", None)
                 state.write_json(CONNECTIONS, all_)
-        self._reset_day(conn, ch["equity"])
+                self._adapters.pop(conn, None)   # the next read uses the connection as saved now
+            # a floor reached on the account before this one no longer applies. One reached on this
+            # one stays: only a re-measure or a raised floor clears it.
+            latch = self.floor_latches().get(conn)
+            if latch and ch.get("hold") != "balance" and (
+                    latch["account"] != ch["to"] if latch.get("account") else int(latch.get("at") or 0) <= int(ch["at"])):
+                self.release_floor(conn, "you started a new account on it in the dashboard", only_if=latch)
+        if measured:
+            self._reset_day(conn, ch["equity"])
         for was in ch.get("positions") or []:
             key = was["key"]
             with self.lock:
@@ -2973,9 +3057,8 @@ class Trader:
             raise TradeError(f"no connection called {connection!r}")
         floor = None if floor_usd in (None, "") else float(floor_usd)
         accounts.check_start(connection, floor, account)
-        ad = self.adapter(connection)
-        ad.forget_cached_reads()
-        equity = ad.balance("")
+        ad, res = self._measure_now(connection)
+        equity, currency = res.get("balance"), res.get("currency")
         ident = ad.account_identity()
         data = accounts.load(strict=True)
         cur = data["accounts"].get(accounts.current(connection, data) or "") or {}
@@ -3011,7 +3094,7 @@ class Trader:
                 match = "yes" if said == "mine" else "no"
             plan.append({"key": key, "order_id": pos.get("order_id"), "opened_at": pos.get("opened_at"),
                          "ours": match == "yes", "live": {"side": live.get("side")} if live else None})
-        res = accounts.start(connection, floor, equity, account, positions=plan)
+        res = accounts.start(connection, floor, equity, account, positions=plan, currency=currency)
         self._finish_start(res.pop("change"))
         offer = {(o["strategy"], str(o["symbol"]).upper()) for o in ((res.get("hold_was") or {}).get("offer") or [])}
         started, refused = [], []
@@ -3112,8 +3195,12 @@ class Trader:
         """Stop (or resume) all trading. Stopping skips every waiting approval and closes every
         position this app opened. Each one is tried on its own: a connection that cannot be
         reached never keeps the others open. Returns the closes that went through in ``closed``
-        and the ones that did not in ``failed``; reconcile keeps trying those."""
-        state.write_json("kill.json", {"on": on, "at": int(time.time())})
+        and the ones that did not in ``failed``; reconcile keeps trying those. Turning it off needs
+        ``source`` "dashboard": trading again is the user's step, never the CLI's."""
+        if not on and source != switchoff.USER_SOURCE:
+            raise TradeError("turning trading back on is the user's step: press Resume trading in the dashboard")
+        # on is kept in memory when the disk is full (kept.py); off is not: it raises, and stays on
+        (state.write_json_or_keep if on else state.write_json)("kill.json", {"on": on, "at": int(time.time())})
         # who flipped it is recorded so the Desk can show "your agent turned the kill switch on"
         # apart from the user doing it themselves; it never changes what the switch does
         _journal("kill_switch", on=on, source=source, **({"model": model} if model else {}))
@@ -3142,18 +3229,24 @@ class Trader:
         self.publish("trade", {"event": "kill_switch", "on": on, "closed": len(closed), "failed": len(failed)})
         return {"kill_switch": on, "closed": closed, "failed": failed}
 
+    def _measure_now(self, connection: str) -> Tuple[adapters.BaseAdapter, Dict]:
+        """The account's value read again now, for a new start to count the loss from. The same read
+        that measured it at connect time (``check``), so the amount and the currency it is in are
+        measured together, and never in the currency of the start before. Returns (adapter, reply)."""
+        ad = self.adapter(connection)
+        ad.forget_cached_reads()
+        try:
+            return ad, ad.check()
+        except adapters.AdapterError as e:
+            raise TradeError(f"could not read the account to measure it: {e}") from e
+
     def rebaseline(self, connection: str) -> Dict:
         """Measure the total-loss floor from the account's equity NOW. Needed after a deposit
         or a withdrawal, which would otherwise read as profit or loss."""
         conns = self.connections()
         if connection not in conns:
             raise TradeError(f"no connection called {connection!r}")
-        # The same read that measured it at connect time (``check``), so the amount and the
-        # currency it is in are measured together and later reads use that currency only.
-        try:
-            res = self.adapter(connection).check()
-        except adapters.AdapterError as e:
-            raise TradeError(f"could not read the account to re-measure it: {e}") from e
+        _, res = self._measure_now(connection)
         equity = res.get("balance")
         if not (_finite(equity) and equity > 0):
             raise TradeError(f"the account read back {equity!r}, not an amount above zero: nothing was changed")
@@ -3222,6 +3315,7 @@ class Trader:
     def summary(self) -> Dict:
         self._refresh_config()  # the snapshot shows the limits on disk now, not those loaded at startup
         return {"kill_switch": self.kill_on(), "stop_entries": self.stop_entries_state(),
+                "not_saved": kept.status(),
                 "keys_stored_in": secrets.backend(),
                 "pauses": self._pauses_snapshot(),
                 "connections": [{"name": n, **{k: v for k, v in c.items()},

@@ -2947,6 +2947,15 @@ def test_every_positions_table_uses_the_full_page_width():
     rules = re.findall(r"^\.(?:pos-wrap|pos-tbl[^{]*)\{([^}]*)\}", css, flags=re.M)
     assert rules and not any("max-width" in r for r in rules)
 
+def test_a_floor_reached_now_is_not_said_of_an_ended_account_or_one_that_waits(page, d, tmp_path):
+    p = accounts_page(page)
+    p["trading"]["floor_latched"] = {"demo-exchange": {"floor": 40, "loss": 50, "account": "a2"}}
+    views = render(p, d, tmp_path)["acctviews"]
+    assert "floor reached" in views["current"] and "floor reached" not in views["a1"].split("reached its loss floor")[-1]
+    p["trading"]["accounts"]["connections"]["demo-exchange"]["hold"] = {"kind": "changed", "from": "a1", "to": "a2"}
+    assert ">not set yet<" in render(p, d, tmp_path)["acctviews"]["current"]
+
+
 # ── the account notice: small, in the sidebar, one per kind ──────────────────
 
 def held(page, hold, label="Account 1"):
