@@ -76,7 +76,7 @@ export function scepticSetting(st){
       ${st.mode === "required" ? `<p class="help" style="margin-top:14px">When is it held?</p><div class="opts">${SCEPT_BEFORE.map(([v, label, note]) => `
         <button type="button" class="opt" data-sceptbefore="${v}" aria-pressed="${both === (v !== "live")}"><b>${label}</b><small>${note}</small></button>`).join("")}</div>` : ""}
       ${lockOff ? `<p class="dnote" style="margin-top:8px">Required needs the version lock, or an edit would run without a review. Switch it on with <code>${esc(st.version_lock_cmd)}</code>.</p>` : ""}
-      <p class="dnote" style="margin-top:8px">${esc(st.not_luck || "")}</p></div></div>`;
+      <p class="dnote" style="margin-top:8px">${esc(st.limit || "")}</p></div></div>`;
 }
 async function scepticSave(change){
   try { P.scept = (await post("/api/sceptic/setting", change)).setting; P.msg = "Saved. It counts for the next start."; }

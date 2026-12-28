@@ -1499,7 +1499,7 @@ def test_the_profile_holds_the_test_plan_setting(strat_home, tmp_path):
 # ── the sceptic check ──
 
 REVIEW = {"kind": "review", "id": "r1", "at": 1, "fingerprint": "f1", "verdict": "fix", "reasons": ["One <b>quarter</b> made it."],
-          "next_test": "Test 2022 alone.", "reviewer": {"name": "other-bot", "model": "model-b"}, "warnings": [], "same_name": False}
+          "next_test": "Test 2022 alone.", "reviewer": {"name": "other-bot", "model": "model-b"}, "warnings": [], "waits_for_user": []}
 
 
 def _sceptic_html(payloads, strat_info, tmp_path, history=(REVIEW,), mode="required", held=True, on=("ZEPH",),
@@ -1539,8 +1539,11 @@ def test_the_sceptic_card_says_when_a_verdict_no_longer_counts(payloads, strat_i
     assert "data-svover" not in html and "Accept" not in html and 'data-svans="recheck"' in html
     html = _sceptic_html(payloads, strat_info, tmp_path, history=[ok, {"kind": "answer", "id": "a", "choice": "recheck", "fingerprint": "f1"}])
     assert "New review asked" in html and "data-svans" not in html
-    assert "builder's own name" in _sceptic_html(payloads, strat_info, tmp_path, history=[{**ok, "same_name": True}])
-    assert "builder's own name" not in _sceptic_html(payloads, strat_info, tmp_path, history=[{**ok, "same_as_builder": True}])
+    own = {**ok, "waits_for_user": ["it was recorded by builder-bot, a name that also built this strategy"]}
+    html = _sceptic_html(payloads, strat_info, tmp_path, history=[own])
+    assert "Pass, needs your yes" in html and ">Pass<" not in html and "also built this strategy" in html
+    html = _sceptic_html(payloads, strat_info, tmp_path, history=[{k: v for k, v in ok.items() if k != "waits_for_user"}])
+    assert "Pass, needs your yes" in html and "does not say who reviewed it" in html
 
 
 def test_the_users_answer_is_what_the_sceptic_card_shows(payloads, strat_info, tmp_path):
@@ -1557,7 +1560,7 @@ def test_the_copy_text_never_takes_a_market_from_the_address(payloads, strat_inf
 
 
 def test_the_sceptic_card_says_a_pass_on_incomplete_code_and_a_claimed_name(payloads, strat_info, tmp_path):
-    rev = {**REVIEW, "verdict": "pass", "not_shown": ["signal.py (cut)"], "claimed": True, "recorded_by": "builder-bot"}
+    rev = {**REVIEW, "verdict": "pass", "not_shown": ["signal.py (cut)"], "waits_for_user": ["the brief did not show everything: signal.py (cut)"], "claimed": True, "recorded_by": "builder-bot"}
     html = _sceptic_html(payloads, strat_info, tmp_path, history=[rev])
     assert "Pass on incomplete code" in html and ">Pass<" not in html and "signal.py (cut)" in html
     assert "until you accept this pass" in html and "Accept this pass" in html and "(name only claimed)" in html

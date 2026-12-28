@@ -1025,6 +1025,18 @@ def valid_agent_name(name: Optional[str]) -> Optional[str]:
     return name
 
 
+#: Names one agent goes by. Two of them in a comparison are the same agent.
+_AGENT_ALIASES = {"claude": "claude-code", "claude_code": "claude-code", "claudecode": "claude-code",
+                  "codex-cli": "codex", "openai-codex": "codex", "grok": "grokbot", "grok-bot": "grokbot"}
+
+
+def agent_identity(name: Optional[str]) -> str:
+    """One spelling per agent, for comparing names: ``claude`` and ``Claude-Code`` are the same one. A
+    name that is no valid label is ``cli``, nobody in particular."""
+    n = (valid_agent_name(name) or "cli").lower()
+    return _AGENT_ALIASES.get(n, n)
+
+
 def saved_agent_name() -> str:
     """The agent label saved with ``opentradingagents agent --set``, or "" if none is saved. A
     saved value that is not a valid label (hand-edited, or a now-reserved word) is ignored, never

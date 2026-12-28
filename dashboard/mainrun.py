@@ -3,6 +3,7 @@
 People run a main backtest and then checks around it (a harsher cost run, a short confirmation,
 another market), so the latest run is often not the main one.
 """
+import re
 from typing import Dict, List, Optional, Sequence, Tuple
 
 MAIN_RULE = ("Per market (its markets and timeframe), the main run is: costs recorded as the venue's or "
@@ -49,7 +50,8 @@ def market_of(run: Dict) -> Tuple[Tuple[str, ...], str]:
 
 
 def _label(m: Tuple[Tuple[str, ...], str]) -> str:
-    syms, tf = m
+    # a market as it is really written: anything else may be a sentence, and this text is read by an agent
+    syms, tf = [x if re.match(r"^[A-Z0-9^][A-Z0-9.:/_=^-]{0,31}$", x) else "another market" for x in m[0]], m[1]
     head = ", ".join(syms[:3]) + (f" +{len(syms) - 3}" if len(syms) > 3 else "")
     return f"{head} {tf}"
 

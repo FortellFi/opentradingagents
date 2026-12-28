@@ -121,19 +121,19 @@ export function svCard(it, symbol){
   const answered = last && last.kind === "answer" && last.choice !== "recheck" ? last : one.answer && one.answer.choice !== "recheck" ? one.answer : null;
   const fp = (d.facts || {}).fingerprint;
   const state = last && last.kind === "answer" && last.choice === "recheck" ? "recheck"
-    : rev && fp && ((answered || rev).fingerprint !== fp) ? "out_of_date" : rev ? "reviewed" : "none";
+    : rev && fp && ((answered || rev).fingerprint !== fp || one.state === "out_of_date") ? "out_of_date" : rev ? "reviewed" : "none";
   const now = state === "reviewed" ? (answered ? answered.choice : rev.verdict) : "";
-  const part = !answered && now === "pass" ? rev.not_shown || [] : [];
-  const tag = part.length ? `<span class="dtag warn">Pass on incomplete code</span>`
+  // a pass that opens no held step by itself, and why (sceptic.waits_for_the_user)
+  const waits = !answered && now === "pass" ? rev.waits_for_user || ["the record does not say who reviewed it"] : [];
+  const tag = waits.length ? `<span class="dtag warn">${(rev.not_shown || []).length ? "Pass on incomplete code" : "Pass, needs your yes"}</span>`
     : now ? `<span class="dtag ${SV_VERDICT[now][1]}">${SV_VERDICT[now][0]}</span>`
     : `<span class="dtag">${{none: "No review yet", recheck: "New review asked", out_of_date: "Out of date"}[state]}</span>`;
   const held = Object.keys(st).filter(k => st[k].applies && !st[k].ok);
   const notes = [
-    held.length ? `<b>Held before ${svSteps(held)}</b> until ${part.length ? "you accept this pass" : "a different reviewer records a pass for this version"}.` : "",
-    part.length ? `The reviewer was not shown all of the code: ${part.map(esc).join(", ")}.` : "",
+    held.length ? `<b>Held before ${svSteps(held)}</b> until ${waits.length ? "you accept this pass" : "a different reviewer records a pass for this version"}.` : "",
+    waits.length ? `This pass opens nothing by itself: ${waits.map(esc).join("; ")}.` : "",
     d.facts && d.facts.run && d.facts.run.same_version === false ? "The files changed since the backtest below. Run it again before a review." : "",
-    state === "out_of_date" ? "This verdict is for another version of the files, so it no longer counts." : "",
-    rev && rev.same_name && rev.verdict === "pass" ? "Recorded under a builder's own name, so this pass opens no step." : "",
+    state === "out_of_date" ? esc(one.state === "out_of_date" ? one.says : "This verdict is for another version of the files, so it no longer counts.") : "",
   ].filter(Boolean).map(n => `<p class="tpnote">${n}</p>`).join("");
   const by = rev && (rev.reviewer || {});
   const verdict = rev ? `${svRow("Verdict", `${esc(SV_VERDICT[rev.verdict][0])}, by ${esc(by.name || "unnamed")}${rev.claimed ? " (name only claimed)" : ""}${by.model ? ` on ${esc(by.model)}` : ""}${isNum(rev.at) ? `, ${esc(ago(rev.at * 1000))}` : ""}`)}
@@ -144,7 +144,7 @@ export function svCard(it, symbol){
   return svShell(`${notes}${verdict}${svActions(rev, state, answered)}
     ${SV.msg ? `<p class="down" role="alert">${esc(SV.msg)}</p>` : ""}
     ${svFacts(d)}
-    <div class="svhand"><p class="dnote">Hand the review to a different agent. Copy this and send it. Names are only labels: the app cannot check that the reviewer was really someone else.</p>
+    <div class="svhand"><p class="dnote">Hand the review to a different agent. Copy this and send it. An agent sets its own name, so the app cannot check that the reviewer was really someone else. Your own yes is the part that counts.</p>
       <code>${esc(msg)}</code><button class="dbtn" type="button" data-copy="${esc(msg)}">Copy</button></div>
     <p class="dnote">${esc(setting.not_luck || "")}</p>`, tag, sym);
 }

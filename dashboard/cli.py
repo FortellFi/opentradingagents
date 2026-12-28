@@ -822,7 +822,7 @@ def _sceptic_facts(s, symbol: str, args) -> dict:
             try:
                 rerun, why = sceptic.make_rerun(s, run, cfg)
             except (ValueError, RuntimeError, OSError) as e:
-                rerun, why = None, f"the run's data could not be read ({str(e)[:160]})"
+                rerun, why = None, f"the run's prices could not be read ({type(e).__name__})"
     f = sceptic.facts(s, symbol, rerun=rerun, rerun_why=why, cfg=cfg,
                       max_seconds=getattr(args, "max_seconds", None) or sceptic.MAX_SECONDS)
     if f.get("run"):

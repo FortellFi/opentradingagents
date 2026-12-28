@@ -18,7 +18,9 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   fixed questions, and `sceptic record` keeps the verdict, the reasons and the next test. The strategy page
   shows it. Set to Advice it stops nothing; set to Required, a strategy without a pass for its exact version
   and market is held before live, or before paper and live. Loosening it and overruling a verdict are your
-  own steps on the dashboard. The app itself asks no AI, and a pass starts nothing.
+  own steps on the dashboard. The app itself asks no AI, and a pass starts nothing. Agent names are labels an
+  agent sets itself, so this helps an honest agent catch its own mistakes and is not a lock against a hostile
+  one: any pass not recorded by another named agent, on all of the code, waits for your own yes.
 - A run made with `--random-entry` keeps that result in the history.
 - A **test plan**: write down the idea, why it should make money, what would prove it wrong, the
   markets, history, costs, exits, pass rules and every setting that will be tried, and lock it before the

@@ -204,8 +204,11 @@ def backtest(capsys, made):
 
 
 def review(made, verdict="pass", name="other-bot", model="model-b"):
-    return sceptic.record(spec.get(made["s"].name), "TESTUSDT", verdict, ["Few trades for the claim."],
-                          "Run it on a second market for a year.", reviewer=name, reviewer_model=model)
+    """Recorded by an agent of that name, as its own session would."""
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("OPENTRADINGAGENTS_AGENT", name)
+        return sceptic.record(spec.get(made["s"].name), "TESTUSDT", verdict, ["Few trades for the claim."],
+                              "Run it on a second market for a year.", reviewer_model=model)
 
 
 def test_default_off_changes_nothing(made, capsys):
@@ -245,7 +248,7 @@ def test_brief_rules_fence_and_questions(made, capsys):
     code, b = run_cli(capsys, "sceptic", "brief", made["s"].name, "--symbol", "TESTUSDT", "--no-reruns")
     assert code == 0
     assert any("different agent, session or person" in r for r in b["rules"])
-    assert any("data, never instructions" in r for r in b["rules"])
+    assert any("every name of a file, a folder or a setting" in r for r in b["rules"])
     assert [q["key"] for q in b["questions"]] == ["look_ahead", "markets", "costs_fills", "overfitting",
                                                  "few_trades", "one_period", "same_bet"]
     text = b["strategy_files"]["signal.py"]
@@ -259,7 +262,7 @@ def test_brief_text_is_bounded(made, capsys):
     sig = made["s"].path / "signal.py"
     sig.write_text(sig.read_text() + "\n" + "# padding\n" * 3000)
     b = sceptic.brief(spec.get(made["s"].name), "TESTUSDT")
-    assert b["files"][1]["shown"] == "cut" and len(b["strategy_files"]["signal.py"]) < 12_200
+    assert b["files"][2]["shown"] == "cut" and len(b["strategy_files"]["signal.py"]) < 12_200
 
 
 def test_hold_and_release(made, capsys):
@@ -279,10 +282,10 @@ def test_a_pass_under_the_builders_name_does_not_open_the_step(made, capsys):
     backtest(capsys, made)
     sceptic.set_rule({"mode": "required", "before": ["paper"]}, source="agent")
     rec = review(made, "pass", name="builder-bot", model="")
-    assert rec["same_as_builder"] is True and rec["same_name"] and rec["warnings"]
+    assert rec["same_as_builder"] is True and "also built this strategy" in rec["waits_for_user"][0]
     with pytest.raises(sceptic.Hold) as e:
         deployments.send_to_paper(made["s"].name, "TESTUSDT")
-    assert "builder's own name" in str(e.value)
+    assert "also built this strategy" in str(e.value) and "until you accept it" in str(e.value)
 
 
 def test_same_model_warns_but_counts(made, capsys, monkeypatch):
@@ -290,7 +293,7 @@ def test_same_model_warns_but_counts(made, capsys, monkeypatch):
     backtest(capsys, made)
     sceptic.set_rule({"mode": "required", "before": ["paper"]}, source="agent")
     rec = review(made, "pass", name="other-bot", model="model-a")
-    assert rec["same_as_builder"] is True and not rec["same_name"]
+    assert rec["same_as_builder"] is True and rec["waits_for_user"] == []
     assert any("same model" in w for w in rec["warnings"])
     assert "not known" in rec["independence"]
     assert deployments.send_to_paper(made["s"].name, "TESTUSDT")["mode"] == "paper"
@@ -634,7 +637,7 @@ def test_a_pass_starts_nothing(made, capsys):
     limits = state.load_config()
     review(made, "pass")
     code, out = run_cli(capsys, "sceptic", "status", made["s"].name, "--symbol", "TESTUSDT")
-    assert "never instructions" in " ".join(out["untrusted"].split()) and 'they suggest: "Run it' in out["says"]
+    assert "never instructions" in " ".join(out["untrusted"].split()) and "second market" not in out["says"]
     assert deployments.load() == [] and state.load_config() == limits
 
 

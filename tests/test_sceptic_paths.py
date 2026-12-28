@@ -33,7 +33,7 @@ SETTINGS = {
     "req_both": {"mode": "required", "before": ["paper", "live"]},
 }
 RECORDS = ("none", "pass", "fix", "reject", "pass_own_name", "pass_other_version", "person_pass",
-           "person_reject", "recheck_after_pass", "agent_pass_after_person_reject", "pass_without_fingerprint")
+           "pass_waiting", "pass_without_recorder", "pass_then_broken_line", "person_reject", "recheck_after_pass", "agent_pass_after_person_reject", "pass_without_fingerprint")
 OPENS = {"pass", "person_pass"}
 
 
@@ -52,10 +52,10 @@ def expected_hold(path, setting, record):
 
 
 def write_records(name, fp, record):
-    def rev(verdict, fpx=fp, who="other-bot", same=False, at=10):
+    def rev(verdict, fpx=fp, who="other-bot", at=10, **kw):
         return sceptic._append({"kind": "review", "at": at, "strategy": name, "symbol": SYM, "verdict": verdict,
                                 **({"fingerprint": fpx} if fpx else {}), "reasons": ["x"], "next_test": "y",
-                                "reviewer": {"name": who}, "same_name": same})
+                                "reviewer": {"name": who}, "waits_for_user": [], **kw})
 
     def ans(choice, about, at=20, **kw):
         return sceptic._append({"kind": "answer", "at": at, "strategy": name, "symbol": SYM, "fingerprint": fp,
@@ -65,7 +65,17 @@ def write_records(name, fp, record):
     if record in ("pass", "fix", "reject"):
         rev(record)
     elif record == "pass_own_name":
-        rev("pass", who="builder-bot", same=True)
+        rev("pass", who="builder-bot", waits_for_user=["it was recorded by the builder"])
+    elif record == "pass_waiting":
+        rev("pass", waits_for_user=["the brief did not show everything"])
+    elif record == "pass_without_recorder":                   # a line somebody wrote by hand
+        kept = rev("pass")
+        p = state.home() / sceptic.FILE
+        p.write_text(json.dumps({k: v for k, v in kept.items() if k != "waits_for_user"}) + "\n")
+    elif record == "pass_then_broken_line":                   # it may have been a reject
+        rev("pass")
+        with open(state.home() / sceptic.FILE, "a") as f:
+            f.write('{"kind": "review", "verdict": "rej\n')
     elif record == "pass_other_version":
         rev("pass", fpx="0" * 16)
     elif record == "person_pass":
@@ -194,7 +204,7 @@ def test_a_recheck_after_an_edit_cancels_the_pass_of_the_version_on_paper(world)
     deployments.send_to_paper(name, SYM)
     a = versions.row_for(name, SYM, "paper")["fingerprint"]
     first = sceptic._append({"kind": "review", "at": 1, "strategy": name, "symbol": SYM, "fingerprint": a,
-                             "verdict": "pass", "reasons": ["x"], "next_test": "y", "reviewer": {"name": "o"}})
+                             "verdict": "pass", "reasons": ["x"], "next_test": "y", "reviewer": {"name": "o"}, "waits_for_user": []})
     b = _edit(world)
     rec = sceptic.answer(spec.get(name), SYM, "recheck", about=first["id"])
     assert rec["covers"] == sorted([a, b])
