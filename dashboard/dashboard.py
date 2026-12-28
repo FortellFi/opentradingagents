@@ -229,6 +229,29 @@ def signal_log(limit: int = 200) -> List[Dict]:
     return _signal_rows(limit)[::-1]
 
 
+#: more rows than any log holds: "all of it"
+WHOLE_LOG = 1_000_000
+
+
+def _with_agent_actions(rows: List[Dict], limit: int) -> List[Dict]:
+    """Trade journal ``rows`` with the agents' own actions (builds, backtests, deployments) merged in,
+    newest first. Those are written to the STATE journal, not the trade journal: the trade journal must
+    stay trades only, because the risk gate counts today's closes and this hour's opens from its last
+    rows."""
+    extra = [e for e in state.read_journal() if e.get("event") == "deployment" or e.get("source")]
+    if not extra:
+        return rows
+    return sorted(rows + extra, key=lambda e: e.get("at") or 0, reverse=True)[:limit]
+
+
+def activity_record() -> Dict[str, List[Dict]]:
+    """Every signal and journal row on record, newest first, in the shape the state snapshot sends its
+    newest ones in (the same accounts, the same rows left out), so the Activity and Agents pages can
+    page back to the first event. Local files only; asked for by an open page, never in the snapshot."""
+    return {"signals": signal_log(WHOLE_LOG),
+            "journal": _with_agent_actions(accounts.attribute(trader.journal(WHOLE_LOG)), WHOLE_LOG)}
+
+
 # ----------------------------------------------------------------- evaluation
 
 _candle_cache: Dict[Tuple[str, str], Tuple[float, List[dict]]] = {}
@@ -1755,6 +1778,9 @@ class _Handler(BaseHTTPRequestHandler):
             if q.get("account") and q["account"] != "all":
                 rows = accounts.scope(accounts.attribute(rows), q["account"])
             self._json(200, desk_stats.scorecards(rows))
+        elif u.path == "/api/activity":
+            # the whole activity record, for the pages of older events: the snapshot has the newest only
+            self._json(200, activity_record())
         elif u.path == "/api/accounts":
             self._json(200, self.live.trader.accounts_view())
         elif u.path == "/api/paper":
