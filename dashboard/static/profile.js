@@ -15,7 +15,7 @@ import {askConfirm, conns} from "./trading.js";
    Not a wizard. The first run is a wizard because there is an order to it; this
    is where somebody comes back to change one thing, and making them click
    through six steps to do that would be the wrong shape.                     */
-export const P = {data: null, plan: null, loading: false, err: null, msg: ""};
+export const P = {data: null, plan: null, scept: null, loading: false, err: null, msg: ""};
 // An answered question shows as one row; "Change" opens its control in place. OPEN holds the keys
 // the user has opened to change. Unanswered applicable questions are always open.
 const OPEN = new Set();
@@ -23,7 +23,8 @@ const GOAL_WORD = {learn: "See how it works", test: "Test an idea", trade: "Trad
 
 export async function profLoad(){
   P.loading = true;
-  try { [P.data, P.plan] = await Promise.all([getJSON("/api/profile"), getJSON("/api/test-plan").catch(() => null)]); P.err = null; }
+  try { [P.data, P.plan, P.scept] = await Promise.all([getJSON("/api/profile"), getJSON("/api/test-plan").catch(() => null),
+    getJSON("/api/sceptic").then(j => j.setting).catch(() => null)]); P.err = null; }
   catch (e){ P.err = e.message; }
   P.loading = false; paintProfile(true);
 }
@@ -54,6 +55,31 @@ export function planSetting(st){
 }
 async function planSave(mode){
   try { P.plan = await post("/api/test-plan/setting", {mode}); P.msg = "Saved. It counts for the next backtest."; }
+  catch (e){ P.msg = `Not saved: ${e.message}`; }
+  paintProfile(true);
+}
+
+/* The sceptic check (dashboard/sceptic.py): after a pass, a reviewer who did not build the strategy tries
+   to prove it wrong. Required needs the version lock, or an edit would run without a review. */
+const SCEPT_MODES = [["off", "Off", "No check. Nothing is held."], ["advice", "Advice", "The verdict is shown on the strategy's page. It stops nothing."],
+  ["required", "Required", "A strategy without a pass for this exact version and market is held."]];
+const SCEPT_BEFORE = [["live", "Before going live", "Paper starts without a review."], ["paper,live", "Before paper and live", "Nothing starts without a pass."]];
+export function scepticSetting(st){
+  if (!st) return "";
+  const lockOff = st.version_lock === false, both = st.before.includes("paper");
+  return `<div class="dcard"><div class="profgrp">Sceptic check</div>
+    <div class="profq"><div class="qh"><h3>Must someone else try to prove a strategy wrong?</h3></div>
+      <p class="help">After a backtest passes, a different agent, session or person argues against it and records a verdict. A strategy already running is never stopped by it.</p>
+      ${st.problem ? `<p class="help down" role="alert">${esc(st.problem)}.</p>` : ""}
+      <div class="opts">${SCEPT_MODES.map(([v, label, note]) => `
+        <button type="button" class="opt" data-sceptmode="${v}" aria-pressed="${st.mode === v}" ${v === "required" && lockOff && st.mode !== v ? "disabled" : ""}><b>${label}</b><small>${note}</small></button>`).join("")}</div>
+      ${st.mode === "required" ? `<p class="help" style="margin-top:14px">When is it held?</p><div class="opts">${SCEPT_BEFORE.map(([v, label, note]) => `
+        <button type="button" class="opt" data-sceptbefore="${v}" aria-pressed="${both === (v !== "live")}"><b>${label}</b><small>${note}</small></button>`).join("")}</div>` : ""}
+      ${lockOff ? `<p class="dnote" style="margin-top:8px">Required needs the version lock, or an edit would run without a review. Switch it on with <code>${esc(st.version_lock_cmd)}</code>.</p>` : ""}
+      <p class="dnote" style="margin-top:8px">${esc(st.not_luck || "")}</p></div></div>`;
+}
+async function scepticSave(change){
+  try { P.scept = (await post("/api/sceptic/setting", change)).setting; P.msg = "Saved. It counts for the next start."; }
   catch (e){ P.msg = `Not saved: ${e.message}`; }
   paintProfile(true);
 }
@@ -222,6 +248,7 @@ export function paintProfile(force){
       ${group("Where you trade", ["venues"])}
       ${group("Limits and rules", ["rules", "risk_per_trade_usd", "max_total_loss_usd"])}
       ${planSetting(P.plan)}
+      ${scepticSetting(P.scept)}
       <div class="dcard"><div class="profq">
         <div class="qh"><h3>Appearance</h3></div>
         <p class="help">Dark is the design; light is here for anyone who prefers it, and is
@@ -356,4 +383,13 @@ document.addEventListener("click", e => {
   if (at(mode) > at(P.plan.mode)) return planSave(mode);
   askConfirm({title: "Ask for less than now?", ok: `Set to ${PLAN_MODES[at(mode)][1]}`,
     body: `<p>From the next backtest on, a result can count without a plan locked before it.</p>`, onOk: () => planSave(mode)});
+});
+document.addEventListener("click", e => {
+  const t = e.target.closest("[data-sceptmode],[data-sceptbefore]");
+  if (!t || !P.scept || t.getAttribute("aria-pressed") === "true") return;
+  const mode = t.dataset.sceptmode, change = mode ? {mode} : {before: t.dataset.sceptbefore.split(",")};
+  const at = v => SCEPT_MODES.findIndex(m => m[0] === v);
+  if (mode ? at(mode) > at(P.scept.mode) : change.before.length > 1) return scepticSave(change);
+  askConfirm({title: "Hold less than now?", ok: mode ? `Set to ${SCEPT_MODES[at(mode)][1]}` : "Hold only before going live",
+    body: `<p>From the next start on, a strategy can ${mode ? "start" : "go on paper"} without a pass from a different reviewer.</p>`, onOk: () => scepticSave(change)});
 });
