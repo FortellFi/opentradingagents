@@ -222,13 +222,13 @@ export function tradeTable(trades, tabs){
       <th class="hidesm">Held</th><th>Ended on</th><th class="num">Made</th>
       <th class="num hidesm"><span class="jar" data-tip="R: profit measured in units of what the trade risked. +2R means it made twice what it could have lost at the stop.">R</span></th></tr></thead>
     <tbody>${rows.map(t => `<tr>
-      <td>${esc(fmtDT(t.entry_ts))}</td>
-      <td><span class="side-${t.side === "short" ? "short" : "long"}">${esc(String(t.side).toUpperCase())}</span></td>
-      <td class="num">${isNum(t.entry) ? esc(fmtP(t.entry)) : DASH} → ${isNum(t.exit) ? esc(fmtP(t.exit)) : DASH}</td>
-      <td class="hidesm mut">${esc(held(t))}</td>
-      <td class="reason">${esc(REASON[t.exit_reason] || t.exit_reason || "")}</td>
-      <td class="num ${t.pnl > 0 ? "up" : "down"}" style="font-weight:600">${esc(fmtUsdS(t.pnl, 0))}</td>
-      <td class="num opt mut">${isNum(t.r) ? esc((t.r > 0 ? "+" : "−") + Math.abs(t.r).toFixed(1) + "R") : DASH}</td>
+      <td data-label="Opened">${esc(fmtDT(t.entry_ts))}</td>
+      <td data-label="Side"><span class="side-${t.side === "short" ? "short" : "long"}">${esc(String(t.side).toUpperCase())}</span></td>
+      <td class="num" data-label="In → out">${isNum(t.entry) ? esc(fmtP(t.entry)) : DASH} → ${isNum(t.exit) ? esc(fmtP(t.exit)) : DASH}</td>
+      <td class="hidesm mut" data-label="Held">${esc(held(t))}</td>
+      <td class="reason" data-label="Ended on">${esc(REASON[t.exit_reason] || t.exit_reason || "")}</td>
+      <td class="num ${t.pnl > 0 ? "up" : "down"}" data-label="Made" style="font-weight:600">${esc(fmtUsdS(t.pnl, 0))}</td>
+      <td class="num opt mut" data-label="R">${isNum(t.r) ? esc((t.r > 0 ? "+" : "−") + Math.abs(t.r).toFixed(1) + "R") : DASH}</td>
     </tr>`).join("")}</tbody></table></div>
     ${rows.length ? "" : `<div class="dempty">No trade matches that filter.</div>`}
     <div class="dbody" style="border-top:1px solid var(--line)"><p class="dnote">${REASON_SAY}</p></div>`;
@@ -472,12 +472,12 @@ export function walkForwardCard(r){
       <span class="dnote">The settings are fixed, so this runs the one rule on later blocks
         without re-tuning. It needs more candles to carve out that many blocks around the gap.</span></div></div>`;
   const rows = res.map(b => `<tr>
-    <td>#${b.index}</td>
-    <td>${esc(fmtDay(b.from_ts, true))} to ${esc(fmtDay(b.to_ts, true))}</td>
-    <td class="num ${isNum(b.return_pct) ? (b.return_pct >= 0 ? "up" : "down") : ""}" style="font-weight:600">${isNum(b.return_pct) ? esc(fmtUsdS(PRACTICE_USD * b.return_pct / 100, 0)) : DASH}</td>
-    <td class="num">${isNum(b.max_drawdown_pct) ? esc(pct1(b.max_drawdown_pct)) : DASH}</td>
-    <td class="num">${isNum(b.trades) ? b.trades : DASH}</td>
-    <td class="num">${isNum(b.profit_factor) ? b.profit_factor.toFixed(2) + "x" : DASH}</td></tr>`).join("");
+    <td data-label="Block">#${b.index}</td>
+    <td data-label="Period">${esc(fmtDay(b.from_ts, true))} to ${esc(fmtDay(b.to_ts, true))}</td>
+    <td class="num ${isNum(b.return_pct) ? (b.return_pct >= 0 ? "up" : "down") : ""}" data-label="Return" style="font-weight:600">${isNum(b.return_pct) ? esc(fmtUsdS(PRACTICE_USD * b.return_pct / 100, 0)) : DASH}</td>
+    <td class="num" data-label="Worst drop">${isNum(b.max_drawdown_pct) ? esc(pct1(b.max_drawdown_pct)) : DASH}</td>
+    <td class="num" data-label="Trades">${isNum(b.trades) ? b.trades : DASH}</td>
+    <td class="num" data-label="Profit factor">${isNum(b.profit_factor) ? b.profit_factor.toFixed(2) + "x" : DASH}</td></tr>`).join("");
   return `<div class="dcard">${head}
     <div class="dbody">
       <p class="dnote" style="margin-top:0">${esc(String(wf.positive_blocks))} of ${res.length}

@@ -3,6 +3,7 @@ locked copy of its rules, an edit reaches it only when it is switched, and a pos
 version it opened under. All offline: the fake adapter and made-up candles."""
 import json
 import os
+import py_compile
 import subprocess
 import sys
 import textwrap
@@ -636,3 +637,77 @@ def test_a_helper_named_like_a_python_module_never_replaces_it(strat):
                        "    return {'action': 'hold', 'reason': json.dumps(1)}\n")
     assert spec.get(NAME).generate(CANDLES[-60:], "flat")["action"] == "hold"
     assert sys.modules["json"] is json
+
+
+@pytest.mark.parametrize("name", ["colorsys", "json"])
+def test_pythons_own_module_wins_over_a_file_beside_signal_loaded_before_or_not(strat, monkeypatch, name):
+    """colorsys is one the app itself never imports: before, the file beside signal.py took its place."""
+    monkeypatch.delitem(sys.modules, "colorsys", raising=False)
+    (strat / f"{name}.py").write_text("MINE = True\n")
+    (strat / "sizes.py").write_text("D = 5\n")
+    _write(strat, body=f"import sizes, {name}\ndef generate(candles, params, position):\n"
+                       f"    return {{'action': 'hold', 'reason': str(hasattr({name}, 'MINE')) + str(sizes.D)}}\n")
+    assert spec.get(NAME).generate(CANDLES[-60:], "flat")["reason"] == "False5"
+
+
+@pytest.mark.parametrize("name", ["extra/__init__.py", "extra.pyc"])
+def test_only_plain_py_files_beside_signal_are_loaded(strat, name):
+    """Nothing else is read by the code check, copied by the lock or counted in the version."""
+    (strat / "sizes.py").write_text("D = 5\n")      # one plain helper, so the folder is searched
+    f = strat / name
+    f.parent.mkdir(exist_ok=True)
+    if name.endswith(".pyc"):
+        src = strat / "src.txt"
+        src.write_text("X = 1\n")
+        py_compile.compile(str(src), cfile=str(f))
+    else:
+        f.write_text("X = 1\n")
+    _write(strat, body="import sizes, extra\ndef generate(candles, params, position):\n"
+                       "    return {'action': 'hold', 'reason': 'x'}\n")
+    with pytest.raises(ImportError, match="extra"):
+        spec.get(NAME).generate(CANDLES[-60:], "flat")
+
+
+@pytest.mark.parametrize("which", ["signal.py", "sizes.py"])
+def test_the_file_that_was_read_runs_never_a_compiled_copy_of_it(strat, which):
+    """Python prefers __pycache__ over the file. A copy in there that says something else is not run."""
+    (strat / "sizes.py").write_text("D = 'file'\n")
+    _write(strat, body="import sizes\ndef generate(candles, params, position):\n"
+                       "    return {'action': 'hold', 'reason': sizes.D + ' file'}\n")
+    real = (strat / which).read_text()
+    (strat / which).write_text(real.replace("file", "cached"))
+    py_compile.compile(str(strat / which), invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH)
+    (strat / which).write_text(real)
+    assert spec.get(NAME).generate(CANDLES[-60:], "flat")["reason"] == "file file"
+
+
+# ------------------------------------------------------------------ inputs are part of the version
+
+def test_a_change_to_the_inputs_is_seen(strat):
+    _write(strat, exits="inputs: [funding]\n")
+    deployments.send_to_paper(NAME, SYM)
+    assert versions.status(_row())["edited"] is False
+    _write(strat, exits="inputs: [funding, open_interest]\n")
+    st = versions.status(_row())
+    assert st["edited"] is True and "inputs" in st["changes"]["says"]
+    assert versions.for_row(_row(), state.load_config())["strategy"].inputs == ["funding"]
+
+
+def test_a_copy_locked_before_inputs_counted_keeps_trading(strat, monkeypatch):
+    """Its id was made without the inputs. The copy did not change, so it is not a changed copy, and
+    files that are still the same are not called edited."""
+    _write(strat, exits="inputs: [funding]\n")
+    now = fingerprint.of
+    with monkeypatch.context() as m:
+        m.setattr(fingerprint, "of", lambda s, params=None, inputs=False: now(s, params, inputs=False))
+        deployments.send_to_paper(NAME, SYM)
+    versions._locked_cache.clear()
+    versions._current_cache.clear()
+    row = _row()
+    assert row["fingerprint"] != fingerprint.of(spec.get(NAME))
+    r = versions.for_row(row, state.load_config())
+    assert r["problem"] is None and r["strategy"] is not None
+    assert versions.status(row)["edited"] is False
+    assert "Not edited" in versions.diff(NAME, SYM)["says"]
+    _write(strat, exits="inputs: [open_interest]\n")
+    assert versions.status(row)["edited"] is True and "inputs" in versions.diff(NAME, SYM)["says"]

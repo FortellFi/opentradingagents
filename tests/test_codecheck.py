@@ -683,3 +683,123 @@ def test_a_crash_on_an_unknown_newest_input_is_caught(tmp_path, monkeypatch):
     body = INPUTS_BODY.replace(guard, "").replace("if f < 0", "if f * 1.0 < 0")
     s = build(tmp_path, monkeypatch, body, front="inputs: [funding]\n")
     assert any("inputs-unknown" in e or "crashes" in e for e in codecheck.check(s)["errors"])
+
+
+# ----------------------------------------------------- the other files in the folder ----
+
+def ran(out):
+    return not any("not run" in w for w in out["warnings"])
+
+
+def test_a_second_file_is_read_with_the_same_rules(tmp_path, monkeypatch):
+    s = build(tmp_path, monkeypatch, GOOD)
+    (s.path / "sizes.py").write_text("D = 5\n")
+    assert codecheck.check(s)["errors"] == [] and ran(codecheck.check(s))
+    (s.path / "sizes.py").write_text("D = 5\nimport socket\n")
+    out = codecheck.check(s)
+    assert any(e.startswith("sizes.py line 2:") and "socket" in e for e in out["errors"]), out
+    assert not ran(out)
+    for bad, needle in ((b"def x(:\n", "parse"), (b"# coding: utf-7\nD = 5\n", "UTF-8")):
+        (s.path / "sizes.py").write_bytes(bad)
+        out = codecheck.check(s)
+        assert any(e.startswith("sizes.py line") and needle in e for e in out["errors"]), out
+        assert not ran(out)
+
+
+def test_a_helper_import_says_it_was_read_but_not_run(tmp_path, monkeypatch):
+    for stmt in ("import sizes", "from sizes import D"):
+        s = build(tmp_path, monkeypatch, f"{stmt}\n" + GOOD)
+        (s.path / "sizes.py").write_text("D = 5\n")
+        out = codecheck.check(s)
+        assert out["errors"] == [] and not ran(out)
+        assert any("a file beside it" in w for w in out["warnings"])
+        assert not any("does not know" in w for w in out["warnings"])
+
+
+@pytest.mark.parametrize("name", ["statistics", "colorsys", "math", "dashboard"])
+def test_a_file_named_like_a_module_python_has_is_an_error(tmp_path, monkeypatch, name):
+    s = build(tmp_path, monkeypatch, GOOD)
+    (s.path / f"{name}.py").write_text("D = 5\n")
+    out = codecheck.check(s)
+    assert any(e.startswith(f"{name}.py") and "Rename" in e for e in out["errors"]), out
+    assert not ran(out)
+
+
+@pytest.mark.parametrize("name", ["sizes.so", "sizes.cpython-312-darwin.so", "sizes.pyd", "sizes.pyc",
+                                  "sizes/__init__.py"])
+def test_compiled_files_and_packages_are_errors(tmp_path, monkeypatch, name):
+    s = build(tmp_path, monkeypatch, GOOD)
+    f = s.path / name
+    f.parent.mkdir(exist_ok=True)
+    f.write_bytes(b"")
+    out = codecheck.check(s)
+    assert any(e.startswith(name.split("/")[0]) for e in out["errors"]), out
+    assert not ran(out)
+
+
+def test_what_python_and_the_app_write_there_is_no_problem(tmp_path, monkeypatch):
+    s = build(tmp_path, monkeypatch, GOOD)
+    (s.path / "__pycache__").mkdir()
+    (s.path / "__pycache__" / "signal.cpython-312.pyc").write_bytes(b"")
+    (s.path / "backtest.json").write_text("{}")
+    (s.path / "notes").mkdir()
+    out = codecheck.check(s)
+    assert out["errors"] == [] and ran(out)
+
+
+# ------------------------------------------- names an allowed module only borrowed ----
+
+def test_a_strategy_cannot_rename_a_file_through_the_library(tmp_path, monkeypatch):
+    """dashboard.library works with files itself, so ``Path`` is one of its names, and a rename
+    looks like the ``replace`` of a text."""
+    mine = tmp_path / "keep.txt"
+    mine.write_text("mine")
+    rename = (f"    try:\n        Path({str(mine)!r}).replace({str(tmp_path / 'gone.txt')!r})\n"
+              "    except FileNotFoundError:\n        pass\n")
+    code = ("from dashboard.library import Path\n" + GOOD).replace("    closes =", rename + "    closes =")
+    out = codecheck.check(build(tmp_path, monkeypatch, code))
+    assert mine.exists(), "validate itself ran the rename"
+    assert any("Path" in e and "pathlib" in e for e in out["errors"]), out
+
+
+@pytest.mark.parametrize("head, use, name", [
+    ("from dashboard.library import Path", "Path('a')", "Path"),
+    ("from dashboard.library import DIR as d", "d", "DIR"),
+    ("from dashboard import library", "library.Path('a')", "Path"),
+    ("import dashboard.library as lib", "lib.COMMUNITY_DIR", "COMMUNITY_DIR"),
+    ("from dashboard.library import image_path", "image_path('indicators', 'x')", "image_path"),
+    ("import functools", "functools.RLock()", "RLock"),
+])
+def test_a_name_a_module_only_borrowed_is_an_error(tmp_path, monkeypatch, head, use, name):
+    code = f"{head}\ndef generate(candles, params, position):\n    x = {use}\n    raise RuntimeError('it ran')\n"
+    out = codecheck.check(build(tmp_path, monkeypatch, code))
+    assert any(f"{name}" in e and "Remove it" in e for e in out["errors"]), out
+    assert not any("it ran" in m for m in out["errors"] + out["warnings"]), out
+
+
+def test_the_modules_own_and_plain_names_still_run(tmp_path, monkeypatch):
+    code = textwrap.dedent("""
+        import calendar
+        import json.decoder
+        import math
+        import random
+        import re
+        from bisect import bisect_left
+        from collections import OrderedDict, defaultdict
+        from dashboard.indicators import closes, ema
+        from dashboard.library import KINDS, families
+        from decimal import ROUND_HALF_UP, Decimal
+        from functools import lru_cache, partial, reduce
+        from heapq import heappush
+        from operator import add, itemgetter
+        from random import random as draw
+        from statistics import fmean, sqrt
+        from types import MappingProxyType, SimpleNamespace
+        from typing import List, Optional, Text
+        def generate(candles, params, position):
+            c = closes(candles)
+            ok = math.isfinite(fmean(c)) and re.compile("a", re.I) and json.decoder.JSONDecodeError
+            return {'action': 'hold', 'stop': None, 'target': None, 'reason': str(bool(ok))}
+        """)
+    out = codecheck.check(build(tmp_path, monkeypatch, code))
+    assert out["errors"] == [] and ran(out), out

@@ -111,7 +111,7 @@ def _load_copy(name: str, fp: str) -> Tuple[Optional[spec.Strategy], Optional[st
     else:
         try:
             got = spec.load_strategy(folder)
-            if fingerprint.of(got) != fp:
+            if fp not in (fingerprint.of(got), fingerprint.of(got, inputs=False)):
                 problem = "changed"
             else:
                 got.fingerprint = fp
@@ -613,6 +613,15 @@ def _cached_changes(name: str, old_fp: str, old: spec.Strategy, new_fp: str, new
     return hit
 
 
+def _edited(name: str, lf: Optional[str], fpc: Optional[str]) -> bool:
+    """Whether the files are another version than the locked one. A copy locked before the inputs
+    counted has an older id for the same rules, so it is compared by the id it would get now."""
+    if not (lf and fpc) or fpc == lf:
+        return False
+    old, _ = _load_copy(name, lf)
+    return old is None or fingerprint.of(old) != fpc
+
+
 def _day(ts: Optional[int]) -> str:
     return time.strftime("%Y-%m-%d", time.gmtime(int(ts))) if ts else "an unknown date"
 
@@ -628,7 +637,7 @@ def status(row: Dict, cfg: Optional[Dict] = None, held: Optional[Dict[str, Dict]
     out = {"mode": row["mode"], "venue": row.get("venue"), "fingerprint": lf, "short": short(lf),
            "locked_at": row.get("locked_at"), "origin": row.get("lock_origin"),
            "follows_files": r["follows"] and bool(lf), "current": fpc, "current_short": short(fpc),
-           "edited": bool(lf and fpc and fpc != lf), "folder": "ok" if sc is not None else "unreadable",
+           "edited": _edited(name, lf, fpc), "folder": "ok" if sc is not None else "unreadable",
            "folder_error": err if sc is None else None, "problem": r["problem"] if lf else None,
            "opens_trades": r["strategy"] is not None,
            "tested": verdict(name, lf, symbol) if lf else None, "changes": None, "edited_tested": None,
@@ -703,13 +712,13 @@ def diff(strategy: str, symbol: str, mode: str = "paper", venue: Optional[str] =
     lf, fpc = row.get("fingerprint"), st["current"]
     old, _ = _load_copy(strategy, lf) if lf else (None, None)
     _, new, _ = current(strategy)
-    if lf and fpc and fpc != lf and old is not None and new is not None:
+    if st["edited"] and old is not None and new is not None:
         out["changes"] = changes(old, new, full=True)
         out["says"] = (f"Edited since it started: {out['changes']['says']}. "
                        f"{st['edited_tested']['says']} Switch with `opentradingagents version-switch {strategy} "
                        f"--symbol {symbol.upper()}" + (f" --venue {row.get('venue')}" if mode == "live" else "")
                        + " --confirm-switch` once the user said yes.")
-    elif lf and fpc == lf:
+    elif lf and fpc and not st["edited"]:
         out["says"] = "Not edited since it started: the files are the version it runs."
     else:
         out["says"] = st["says"]

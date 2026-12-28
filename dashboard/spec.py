@@ -36,10 +36,12 @@ that rebalances weekly simply returns the same weights in between and nothing is
 Symbols left out of the dict are flattened.
 """
 import hashlib
+import importlib.machinery
 import importlib.util
 import os
 import re
 import sys
+import sysconfig
 import threading
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -233,6 +235,42 @@ def _opt_float(v: Any) -> Optional[float]:
 _helpers_guard = threading.RLock()
 
 
+def python_has(name: str) -> bool:
+    """Whether ``name`` is one of Python's own modules (loaded or not) or this toolkit's. A file with
+    such a name beside signal.py is never loaded, and the code check calls it an error."""
+    if name in ("dashboard", "opentradingagents") or name in sys.builtin_module_names:
+        return True
+    known = getattr(sys, "stdlib_module_names", None)   # Python 3.10 and newer
+    if known is not None:
+        return name in known
+    std = [sysconfig.get_path("stdlib"), sysconfig.get_path("platstdlib")]
+    found = importlib.machinery.PathFinder.find_spec(name, std + [os.path.join(d, "lib-dynload") for d in std])
+    return found is not None and found.loader is not None
+
+
+class _FromSource(importlib.machinery.SourceFileLoader):
+    """Runs the ``.py`` file itself, never a compiled copy of it in ``__pycache__``: what runs is what
+    the code check read and the version id counts."""
+
+    def get_code(self, fullname):
+        path = self.get_filename(fullname)
+        return self.source_to_code(self.get_data(path), path)
+
+
+class _OwnFiles:
+    """Finds a strategy's helpers, and nothing else in its folder: plain ``.py`` files only, no
+    package and no compiled file, since those are not read, not copied and not counted either."""
+
+    def __init__(self, folder: Path, names: List[str]):
+        self.folder, self.names = folder, set(names)
+
+    def find_spec(self, fullname, path=None, target=None):
+        if path is not None or fullname not in self.names:
+            return None
+        file = str(self.folder / f"{fullname}.py")
+        return importlib.util.spec_from_file_location(fullname, file, loader=_FromSource(fullname, file))
+
+
 def _taken(name: str) -> bool:
     """True for a name Python already uses for something that is no strategy's helper (``json``,
     say): the import finds that one, as always, and it must never be swapped out."""
@@ -254,10 +292,12 @@ def _own_helpers(folder: Path, names: List[str], mine: Dict):
     with _helpers_guard:
         before, path = {n: sys.modules.pop(n) for n in names if n in sys.modules}, list(sys.path)
         sys.modules.update(mine)
-        sys.path.insert(0, str(folder))
+        finder = _OwnFiles(folder, names)
+        sys.meta_path.insert(0, finder)
         try:
             yield
         finally:
+            sys.meta_path.remove(finder)
             mine.update({n: sys.modules.pop(n) for n in names if n in sys.modules})
             sys.modules.update(before)
             sys.path[:] = path
@@ -270,11 +310,12 @@ def _load_generate(path: Path, name: str, fn_name: str = "generate") -> Callable
     # two locked copies) are loaded side by side in one process and must never be one module.
     where = hashlib.sha256(str(Path(path).resolve()).encode("utf-8")).hexdigest()[:12]
     mod_name = "opentradingagents_signal_" + name.replace("-", "_") + "_" + where
-    spec = importlib.util.spec_from_file_location(mod_name, path)
+    spec = importlib.util.spec_from_file_location(mod_name, path, loader=_FromSource(mod_name, str(path)))
     module = importlib.util.module_from_spec(spec)
     assert spec.loader is not None
     folder = Path(path).resolve().parent
-    helpers, mine = [p.stem for p in folder.glob("*.py") if p.name != "signal.py" and not _taken(p.stem)], {}
+    helpers, mine = [p.stem for p in folder.glob("*.py") if p.name != "signal.py"
+                     and not python_has(p.stem) and not _taken(p.stem)], {}
     if helpers:
         with _own_helpers(folder, helpers, mine):
             spec.loader.exec_module(module)

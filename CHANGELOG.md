@@ -382,6 +382,17 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   runs free. Results already saved are not changed.
 
 ### Fixed
+- `validate` reads every file in a strategy's folder, not only `signal.py`. A second `.py` file could
+  reach the network unseen, or take the place of a Python module by having its name; compiled files
+  and packages could not be read at all. All of these are errors now, and a running strategy never
+  loads them. The `.py` file itself runs, never a compiled copy of it from `__pycache__`.
+- `validate` refuses a name that an allowed module only uses itself. `from dashboard.library import
+  Path` passed, and `Path(...).replace(...)` renames a file.
+- A change to a strategy's `inputs` (funding, open interest) is now a new version, so a running
+  strategy shows it as an edit. Strategies without inputs keep their id. A copy locked before this
+  keeps running, and is not called edited while its files are the same.
+- Dashboard on a phone: the Limits table no longer shows "Opened" and "Side" on every row. Each table
+  names its own values.
 - Sharing a backtest report no longer crashes. The "Is the edge real?" block of the report was
   built and then not returned, so any run saved with those checks could not be shared.
 - A position whose stop was refused and whose emergency close failed too is no longer lost.

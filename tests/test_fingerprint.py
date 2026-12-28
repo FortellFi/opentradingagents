@@ -1,4 +1,9 @@
 """The id of a strategy's exact version: what changes it and what does not."""
+import ast
+import dataclasses
+import inspect
+import textwrap
+
 import pytest
 
 from dashboard import fingerprint, spec
@@ -12,12 +17,12 @@ timeframe: {tf}
 lookback: {lookback}
 params:
 {params}
----
+{extra}---
 {prose}
 """
 CODE = 'def generate(candles, params, position):\n    return {"action": "hold"}\n'
 USUAL = dict(desc="a sample", ver="0.1.0", markets="BTCUSDT", tf="4h", lookback=50,
-             params="  fast: 5\n  slow: 20", prose="# Sample")
+             params="  fast: 5\n  slow: 20", prose="# Sample", extra="")
 
 
 @pytest.fixture
@@ -64,3 +69,36 @@ def test_a_helper_file_counts_and_an_idea_has_no_id(make):
     (s.path / "helper.py").unlink()
     (s.path / "signal.py").unlink()
     assert fingerprint.of(s) is None
+
+
+def test_every_setting_that_counts_changes_the_id(make):
+    base = fingerprint.of(make())
+    one = {"timeframe": dict(tf="1h"), "lookback": dict(lookback=51), "params": dict(params="  fast: 6"),
+           "data": dict(extra="data: binance\n"), "risk": dict(extra="risk:\n  allow_short: false\n"),
+           "universe": dict(extra="universe:\n  kind: basket\n  symbols: [ZEPH, NODE]\n"),
+           "exits": dict(extra="exits:\n  time_limit: 9\n"), "inputs": dict(extra="inputs: [funding]\n")}
+    assert set(one) == set(fingerprint.SETTINGS)
+    ids = {k: fingerprint.of(make(**v)) for k, v in one.items()}
+    assert base not in ids.values() and len(set(ids.values())) == len(ids)
+
+
+def test_inputs_count_only_when_a_strategy_has_them(make):
+    # the id a strategy without inputs had before they counted
+    assert fingerprint.of(make()) == "86686592c531142b"
+    a = fingerprint.of(make(extra="inputs: [funding, open_interest]\n"))
+    assert a == fingerprint.of(make(extra="inputs: [open_interest, funding]\n"))
+    assert a != fingerprint.of(make(extra="inputs: [funding]\n"))
+
+
+def test_every_strategy_field_is_part_of_the_id_or_says_why_not():
+    """A new field that changes what a strategy does must not go unnoticed by the locked version, as
+    ``inputs`` did: it is added to SETTINGS, or to NOT_RULES with the reason."""
+    fields = {f.name for f in dataclasses.fields(spec.Strategy) if not f.name.startswith("_")}
+    assert fields == set(fingerprint.SETTINGS) | set(fingerprint.NOT_RULES)
+    assert not set(fingerprint.SETTINGS) & set(fingerprint.NOT_RULES)
+    # and what generate itself reads is never on the second list, but for what only names it
+    for fn in (spec.Strategy.generate, spec.Strategy.generate_universe):
+        tree = ast.parse(textwrap.dedent(inspect.getsource(fn)))
+        read = {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)
+                and isinstance(n.value, ast.Name) and n.value.id == "self"} & fields
+        assert read - {"name", "path"} <= set(fingerprint.SETTINGS), fn.__name__

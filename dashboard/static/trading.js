@@ -753,8 +753,8 @@ export function dayLabel(ms){
 }
 export function positionsTableHTML(ps){
   return `<div class="tw"><table><thead><tr><th>Market</th><th>Side</th><th class="num">Quantity</th><th class="num">Entry</th><th class="num">Unrealized P/L</th><th class="num">Liquidation${itip(`If the price reaches this level the exchange closes the position and its margin is lost.`)}</th><th class="num">Stop</th><th class="num">Target</th><th>Exchange</th><th>Opened</th></tr></thead><tbody>${
-    ps.map(p => { const c = connBy(p.connection), k = esc(posKey(p)); return `<tr><td><button class="link" data-id="${esc(idOf(p.strategy, p.symbol))}" style="font-weight:600;color:inherit">${esc(p.symbol)}</button> <span class="faint">${esc(p.strategy)}</span>${stopRowTag(p)}</td><td>${sideHTML(p.side)}</td><td class="num">${fmtQty(p.qty)}</td><td class="num">${fmtP(p.entry)}</td>
-      <td class="num"><span data-pl="${k}" data-f="pnl"></span></td><td class="num"><span data-pl="${k}" data-f="liq"></span></td><td class="num">${fmtP(p.stop)}</td><td class="num">${fmtP(p.target)}</td><td>${esc(p.connection || "")} ${netTag(c)}</td><td class="mut">${isNum(p.opened_at) ? fmtDT(tsMs(p.opened_at)) : DASH}</td></tr>`; }).join("")
+    ps.map(p => { const c = connBy(p.connection), k = esc(posKey(p)); return `<tr><td><button class="link" data-id="${esc(idOf(p.strategy, p.symbol))}" style="font-weight:600;color:inherit">${esc(p.symbol)}</button> <span class="faint">${esc(p.strategy)}</span>${stopRowTag(p)}</td><td data-label="Side">${sideHTML(p.side)}</td><td class="num" data-label="Quantity">${fmtQty(p.qty)}</td><td class="num" data-label="Entry">${fmtP(p.entry)}</td>
+      <td class="num" data-label="Unrealized P/L"><span data-pl="${k}" data-f="pnl"></span></td><td class="num" data-label="Liquidation"><span data-pl="${k}" data-f="liq"></span></td><td class="num" data-label="Stop">${fmtP(p.stop)}</td><td class="num" data-label="Target">${fmtP(p.target)}</td><td data-label="Exchange">${esc(p.connection || "")} ${netTag(c)}</td><td class="mut" data-label="Opened">${isNum(p.opened_at) ? fmtDT(tsMs(p.opened_at)) : DASH}</td></tr>`; }).join("")
   }</tbody></table></div>`;
 }
 /* How many truly independent bets the open positions are, report only. A compact line with
@@ -1551,7 +1551,7 @@ function recTableHTML(su, acct){
   const rows = Object.entries(rec.limits).map(([k, v]) => {
     const val = su.edits[k] != null ? su.edits[k] : v, cents = !INT_LIMITS.has(k) && (Number(v) % 1 !== 0);
     return `<tr><td style="font-weight:600;white-space:normal">${esc(LIMIT_NAMES[k] || k)}</td>
-      <td class="num"><span class="money" style="gap:3px;justify-content:flex-start">${INT_LIMITS.has(k) ? "" : `<span class="cur" style="font-size:14px">$</span>`}<input data-sf="${esc(k)}" type="number" min="${INT_LIMITS.has(k) ? 1 : 0}" step="${INT_LIMITS.has(k) ? 1 : cents ? "0.01" : "any"}" value="${esc(String(val))}" style="width:72px;font-size:14px"></span></td>
+      <td class="num" data-label="Recommended"><span class="money" style="gap:3px;justify-content:flex-start">${INT_LIMITS.has(k) ? "" : `<span class="cur" style="font-size:14px">$</span>`}<input data-sf="${esc(k)}" type="number" min="${INT_LIMITS.has(k) ? 1 : 0}" step="${INT_LIMITS.has(k) ? 1 : cents ? "0.01" : "any"}" value="${esc(String(val))}" style="width:72px;font-size:14px"></span></td>
       <td class="faint" style="font-size:11.5px;white-space:normal;line-height:1.35">${esc((rec.how || {})[k] || "")}</td></tr>`;
   }).join("");
   const done = su.limitsDone && !su.busy;

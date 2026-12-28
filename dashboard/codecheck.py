@@ -1,4 +1,4 @@
-"""Common-mistake checks for a strategy's ``signal.py``.
+"""Common-mistake checks for a strategy's ``signal.py`` and the other files beside it.
 
 A strategy's code runs inside the process that trades: it can read the exchange keys, and a
 wrong one gives a backtest that looks good and loses real money. ``validate`` already checks
@@ -87,6 +87,13 @@ ALLOWED_STDLIB = {
 #: Toolkit modules a strategy may import: the indicator helpers and the Library, both pure. Any
 #: other ``dashboard.*`` import reaches into the engine's own secrets, state, trader or adapters.
 ALLOWED_TOOLKIT = {"dashboard.indicators", "dashboard.library"}
+
+#: Names an allowed module offers that belong to Python itself and are plain types. Every other name
+#: taken from a module must be defined in it, or in another module on the two lists above.
+PURE_NAMES = {"EllipsisType", "GeneratorType", "MappingProxyType", "NoDefault", "NoneType",
+              "NotImplementedType", "Text"}
+#: What an allowed module defines itself and a strategy still has no use for, with why.
+REACHING_NAMES = {("dashboard.library", "image_path"): "downloads a picture and writes it to disk"}
 
 #: Module roots that reach outside the calculation, with why in plain words.
 DANGEROUS_MODULES = {
@@ -187,33 +194,18 @@ def check(strategy, execute: bool = True) -> Dict:
     if not path.exists():
         return _result(errors, warnings)  # an idea with no code yet; nothing to check
 
-    raw = path.read_bytes()
-    try:
-        # Read it the way Python will. A file that declares another encoding can say one thing to
-        # a reader and another to the interpreter, so only UTF-8 is accepted.
-        # Python also ends a line at a lone \r, so that is made a plain newline before looking.
-        lines = raw.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
-        encoding = tokenize.detect_encoding(io.BytesIO(lines).readline)[0]
-        src = raw.decode("utf-8-sig")
-    except (SyntaxError, UnicodeDecodeError):
-        encoding, src = "", ""
-    if encoding not in ("utf-8", "utf-8-sig"):
-        errors.append(_fmt(1, "the file is not plain UTF-8 text, so what is read here may differ from "
-                              "what runs. Save it as UTF-8 and remove any 'coding:' line."))
-        return _result(errors, warnings)
-    try:
-        tree = ast.parse(raw)   # the bytes that will run, not a decoded copy of them
-    except ValueError as e:   # a NUL byte
-        errors.append(_fmt(1, f"the code will not parse ({e}). Save it as plain UTF-8 text."))
-        return _result(errors, warnings)
-    except SyntaxError as e:
-        errors.append(_fmt(e.lineno, f"the code will not parse ({e.msg}). Fix the Python syntax; "
-                                     f"validate cannot run the strategy until it parses."))
+    raw, src, tree, problem = _read(path)
+    if problem:
+        errors.append(problem)
         return _result(errors, warnings)
 
-    static_errors, static_warnings, run_blocks = _static_scan(tree)
+    static_errors, static_warnings, run_blocks = _static_scan(tree, _names_beside(path.parent))
     errors += static_errors
     warnings += static_warnings
+    beside_errors, beside_warnings, beside_blocks = _files_beside(path.parent)
+    errors += beside_errors
+    warnings += beside_warnings
+    run_blocks += beside_blocks
     warnings += _param_warnings(tree, strategy, src)
     warnings += _lookback_warnings(tree, strategy)
 
@@ -233,6 +225,72 @@ def check(strategy, execute: bool = True) -> Dict:
         warnings += beh_warnings
 
     return _result(errors, warnings, not_run)
+
+
+def _read(path: Path) -> Tuple[bytes, str, Optional[ast.AST], Optional[str]]:
+    """One code file as ``(bytes, text, parsed code, what is wrong with it)``."""
+    raw = path.read_bytes()
+    try:
+        # Read it the way Python will. A file that declares another encoding can say one thing to
+        # a reader and another to the interpreter, so only UTF-8 is accepted.
+        # Python also ends a line at a lone \r, so that is made a plain newline before looking.
+        lines = raw.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+        encoding = tokenize.detect_encoding(io.BytesIO(lines).readline)[0]
+        src = raw.decode("utf-8-sig")
+    except (SyntaxError, UnicodeDecodeError):
+        encoding, src = "", ""
+    if encoding not in ("utf-8", "utf-8-sig"):
+        return raw, src, None, _fmt(1, "the file is not plain UTF-8 text, so what is read here may differ from "
+                                       "what runs. Save it as UTF-8 and remove any 'coding:' line.", path.name)
+    try:
+        return raw, src, ast.parse(raw), None   # the bytes that will run, not a decoded copy of them
+    except ValueError as e:   # a NUL byte
+        return raw, src, None, _fmt(1, f"the code will not parse ({e}). Save it as plain UTF-8 text.", path.name)
+    except SyntaxError as e:
+        return raw, src, None, _fmt(e.lineno, f"the code will not parse ({e.msg}). Fix the Python syntax; "
+                                              f"validate cannot run the strategy until it parses.", path.name)
+
+
+def _names_beside(folder: Path) -> Set[str]:
+    return {p.stem for p in folder.glob("*.py") if p.name != "signal.py" and not spec.python_has(p.stem)}
+
+
+def _files_beside(folder: Path) -> Tuple[List[str], List[str], List[str]]:
+    """The other files in the strategy's folder, as (errors, warnings, run_blocks). signal.py can
+    import a ``.py`` file beside it and the locked version copies it, so each is read with the same
+    rules. What cannot be read that way is an error: a name Python already has, a package, compiled
+    code. The loader (``spec._OwnFiles``) never loads those either."""
+    errors: List[str] = []
+    warnings: List[str] = []
+    blocks: List[str] = []
+
+    def refuse(p: Path, text: str) -> None:
+        errors.append(_fmt(1, text, p.name))
+        blocks.append(f"{p.name} cannot be part of a strategy")
+
+    for p in sorted(folder.iterdir()):
+        if p.name in ("signal.py", "__pycache__"):
+            continue
+        if p.is_dir():
+            if any(p.glob("__init__.*")):
+                refuse(p, "is a package, which is not read here, not loaded and not part of the locked "
+                          "version. Put the code in one .py file beside signal.py.")
+        elif p.suffix in (".so", ".pyd", ".pyc", ".pyo"):
+            refuse(p, "is compiled code, which cannot be read. Remove it; use the .py file it came from.")
+        elif p.suffix == ".py" and spec.python_has(p.stem):
+            refuse(p, f"has the name of the module {p.stem!r} that Python or the toolkit already has, so "
+                      f"it is not clear which one runs. Rename it.")
+        elif p.suffix == ".py":
+            _, _, tree, problem = _read(p)
+            if problem:
+                errors.append(problem)
+                blocks.append(f"{p.name} could not be read")
+                continue
+            e, w, b = _static_scan(tree, _names_beside(folder))
+            errors += [p.name + m[len("signal.py"):] for m in e]
+            warnings += [p.name + m[len("signal.py"):] for m in w]
+            blocks += [f"{p.name}: {x}" for x in b]
+    return errors, warnings, blocks
 
 
 def _result(errors: List[str], warnings: List[str], not_run: Optional[str] = None) -> Dict:
@@ -280,8 +338,9 @@ def _resolve_module(fullname: str):
         return None
 
 
-def _classify_import(fullname: str) -> Tuple[str, str]:
-    """('ok'|'error'|'warn', reason) for an imported module name."""
+def _classify_import(fullname: str, beside=frozenset()) -> Tuple[str, str]:
+    """('ok'|'error'|'warn', reason) for an imported module name. ``beside``: the names of the
+    other .py files in the strategy's folder."""
     root = _module_root(fullname)
     if root in ("dashboard", "opentradingagents"):
         if fullname in ALLOWED_TOOLKIT:
@@ -294,9 +353,33 @@ def _classify_import(fullname: str) -> Tuple[str, str]:
                          f"is a pure function; remove it and decide only from candles and params.")
     if root in ALLOWED_STDLIB:
         return "ok", ""
+    if root in beside:
+        return ("warn", f"imports {fullname!r}, a file beside it. That file is read with the same rules, but "
+                        f"the behaviour checks run one file only. Write the helper in signal.py to have "
+                        f"everything checked.")
     return ("warn", f"imports {fullname!r}, which this check does not know. If it reaches the network, "
                     f"files or processes, remove it; the core ships with the standard library and "
                     f"PyYAML only.")
+
+
+def _not_its_own(module: str, name: str, obj) -> Optional[str]:
+    """Why ``name`` of an allowed module is not for a strategy, or None when it is fine. A module's
+    public names include what it uses itself: ``dashboard.library`` has ``Path`` and folders."""
+    if (module, name) in REACHING_NAMES:
+        return f"{module}.{name}, which {REACHING_NAMES[(module, name)]}"
+    if name in PURE_NAMES or type(obj) in (bool, int, float, complex, str, bytes, type(None), tuple, list,
+                                           dict, set, frozenset):
+        return None
+    if isinstance(obj, type) and issubclass(obj, BaseException):
+        return None
+    home = getattr(obj, "__module__", None)
+    if not isinstance(home, str):   # a value, or a method of one (random.random): where its type is from
+        owner = getattr(obj, "__self__", None)
+        home = type(obj if owner is None else owner).__module__
+    # "_heapq" is the compiled half of heapq
+    if _module_is_safe(home) or _module_is_safe(home.lstrip("_")):
+        return None
+    return f"{module}.{name}, which belongs to {home} and not to {module}"
 
 
 _MISSING = object()
@@ -338,6 +421,9 @@ def _check_from_names(base: str, aliases, lineno: int, add, bindings) -> None:
                 add("error", _fmt(lineno, f"imports the module {name!r} ({full}) through {base}, which "
                                           f"reaches outside the calculation. Remove it."),
                     block=f"imports the module {base}.{name}")
+        elif _not_its_own(base, name, obj):
+            add("error", _fmt(lineno, f"imports {_not_its_own(base, name, obj)}. A strategy decides only from "
+                                      f"candles and params. Remove it."), block=f"imports {base}.{name}")
         # a plain function/class/constant is fine; nothing to bind
 
 
@@ -357,12 +443,16 @@ def _chain_module(expr, bindings: Dict[str, str]):
     return None
 
 
+def _unknown(fullname: str, beside) -> str:
+    return "a file beside it" if _module_root(fullname) in beside else "which this check does not know"
+
+
 def _ismodule(obj) -> bool:
     import types as _types
     return isinstance(obj, _types.ModuleType)
 
 
-def _static_scan(tree: ast.AST) -> Tuple[List[str], List[str], List[str]]:
+def _static_scan(tree: ast.AST, beside=frozenset()) -> Tuple[List[str], List[str], List[str]]:
     """Return (errors, warnings, run_blocks). ``run_blocks`` are short reasons the behaviour
     checks must not run. Every error also blocks; some warnings block too (fail closed)."""
     errors: List[str] = []
@@ -384,12 +474,12 @@ def _static_scan(tree: ast.AST) -> Tuple[List[str], List[str], List[str]]:
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
-                kind, reason = _classify_import(alias.name)
+                kind, reason = _classify_import(alias.name, beside)
                 if kind == "error":
                     add("error", _fmt(node.lineno, reason), block=f"imports {alias.name!r}")
                 elif kind == "warn":
                     add("warn", _fmt(node.lineno, reason),
-                        block=f"imports {alias.name!r}, which this check does not know")
+                        block=f"imports {alias.name!r}, {_unknown(alias.name, beside)}")
                 else:  # ok: bind for attribute resolution (asname -> full, else top -> top)
                     bindings[alias.asname or _module_root(alias.name)] = (
                         alias.name if alias.asname else _module_root(alias.name))
@@ -417,12 +507,12 @@ def _static_scan(tree: ast.AST) -> Tuple[List[str], List[str], List[str]]:
                                                        f"and dashboard.library."),
                             block=f"imports {alias.name!r} from the toolkit")
                 continue
-            kind, reason = _classify_import(base)
+            kind, reason = _classify_import(base, beside)
             if kind == "error":
                 add("error", _fmt(node.lineno, reason), block=f"imports from {base!r}")
             elif kind == "warn":
                 add("warn", _fmt(node.lineno, reason),
-                    block=f"imports from {base!r}, which this check does not know")
+                    block=f"imports from {base!r}, {_unknown(base, beside)}")
             else:  # base is allowed: verify each imported name against the real module
                 _check_from_names(base, node.names, node.lineno, add, bindings)
 
@@ -476,6 +566,10 @@ def _static_scan(tree: ast.AST) -> Tuple[List[str], List[str], List[str]]:
                 elif _ismodule(obj) and id(node) not in owners:
                     add("warn", _fmt(node.lineno, HANDED_ON.format(name=f"{full}.{node.attr}")),
                         block=f"hands on the module {full}.{node.attr}")
+                elif not _ismodule(obj) and _not_its_own(full, node.attr, obj):
+                    add("error", _fmt(node.lineno, f"uses {_not_its_own(full, node.attr, obj)}. A strategy "
+                                                   f"decides only from candles and params. Remove it."),
+                        block=f"uses {full}.{node.attr}")
             elif node.attr.startswith("_") and not (isinstance(node.value, ast.Name) and node.value.id in ("self", "cls")):
                 add("warn", _fmt(node.lineno, f"reads the private attribute {node.attr!r}, which this check "
                                               f"cannot follow. Use the public value instead."),

@@ -1611,8 +1611,9 @@ body.cx-open{overflow:hidden}
   .pm-table .pm-age{padding-right:0}
   .pm-table .pm-stopc{min-width:0}
 }
-/* phones: the backtest-detail trades table and the "every trade" table stack the same way, so the
-   detail views never scroll sideways either */
+/* phones: every .tw table and the "every trade" table stack the same way, so the detail views never
+   scroll sideways either. Each cell says its own column in data-label; a cell that is itself the
+   row's name has none. */
 @media (max-width:760px){
   .tw table,.tw table tbody,.tw table tr,.tw table td{display:block}
   .tw table thead{display:none}
@@ -1620,12 +1621,7 @@ body.cx-open{overflow:hidden}
   .tw table tr{border:1px solid var(--line);border-radius:10px;padding:5px 11px;margin:0 0 8px}
   .tw table td{display:flex;justify-content:space-between;align-items:center;gap:14px;padding:5px 0;border:0;border-bottom:1px solid var(--line);white-space:normal;text-align:right;min-width:0}
   .tw table tr td:last-child{border-bottom:0}
-  .tw table td::before{color:var(--text-3);font-size:10px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;text-align:left;white-space:nowrap;flex:none}
-  .tw table td:nth-child(1)::before{content:"Opened"}
-  .tw table td:nth-child(2)::before{content:"Side"}
-  .tw table td:nth-child(3)::before{content:"In \2192 out"}
-  .tw table td:nth-child(5)::before{content:"Ended on"}
-  .tw table td:nth-child(6)::before{content:"Made"}
+  .tw table td[data-label]::before{content:attr(data-label);color:var(--text-3);font-size:10px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;text-align:left;white-space:nowrap;flex:none}
   /* compact two-line trade rows (both detail pages): line 1 side / date / P&L,
      line 2 entry -> exit / closed by / R. Keeps the page short and never scrolls sideways. */
   .btv-trades{display:block;width:100%;min-width:0;font-size:12px}
