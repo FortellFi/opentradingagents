@@ -1737,6 +1737,7 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json(200, whatif.build(
                     strategy=q.get("strategy"), symbol=q.get("symbol"),
                     connection=q.get("connection"), since=q.get("since"), rule=q.get("rule"),
+                    account=q.get("account"),
                     extra_slots=int(q.get("extra_slots") or 0), cfg=self.live.cfg))
             except Exception as e:  # noqa: BLE001
                 self._json(400, {"error": str(e)})

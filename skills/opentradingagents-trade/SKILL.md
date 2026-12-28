@@ -438,8 +438,8 @@ floor cannot be judged, pass that on and never say the floor held. Always say ho
 signals a verdict rests on: under 20
 it is "too few to tell". It is an estimate from past prices of trades that could not all have
 been taken, read-only, and never a reason to raise risk or loosen a limit - do not use it to
-push the user toward changing a limit. `--rule`, `--strategy`, `--symbol`, `--connection` and
-`--since` narrow it; `--extra-slots N` shows what raising the max open positions limit by N
+push the user toward changing a limit. `--rule`, `--strategy`, `--symbol`, `--connection`,
+`--account` (current, all, a key or a label) and `--since` narrow it; `--extra-slots N` shows what raising the max open positions limit by N
 might have meant. Prices fill in the background, so a fresh signal may show as "unclear" until
 they catch up.
 

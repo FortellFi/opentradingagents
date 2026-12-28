@@ -4,7 +4,8 @@
 // account, and the honest "if you had taken every one" block. Every string put in HTML is
 // escaped. Top-level names are unique (wi*/WI) so the render test can inline this in one scope.
 import {esc} from "./util.js";
-import {fmtUsd, fmtUsdS, render} from "./state.js";
+import {S, fmtUsd, fmtUsdS, render} from "./state.js";
+import {acctBar, acctScope} from "./accounts.js";
 import {getJSON, writeHash} from "./app.js";
 import {DV, gvBar, paperTotals} from "./desk-v3.js";
 import {D, loadPaper} from "./desk.js";
@@ -40,16 +41,22 @@ function wiScope(){ return DV && DV.gv && DV.gv !== "all" ? DV.gv : null; }
 // Fetch the report for the current filters. Called when the mode is switched to What if and
 // when a server-side filter changes; never on a page poll. On completion it re-renders Desk.
 export async function ensureWhatif(force){
-  const scope = wiScope();
-  if (!force && WI.data && WI.scope === scope && WI._rule === WI.rule) return;
-  WI.loading = true; WI.err = null; WI.scope = scope; WI._rule = WI.rule;
+  // the page follows the Account menu; the line on the Desk is always about the accounts trading now
+  const scope = wiScope(), acct = S.view === "whatif" && S.data ? acctScope() : "current";
+  const same = WI.scope === scope && WI._acct === acct;
+  if (!force && (WI.data || WI.loading) && same && WI._rule === WI.rule) return;
+  if (!same) WI.data = null;   // never one account's numbers under another's name while it loads
+  const ask = WI._ask = (WI._ask || 0) + 1;
+  WI.loading = true; WI.err = null; WI.scope = scope; WI._rule = WI.rule; WI._acct = acct;
+  let data = null, err = null;
   try {
-    const qs = [];
+    const qs = ["account=" + encodeURIComponent(acct)];
     if (scope) qs.push("connection=" + encodeURIComponent(scope));
     if (WI.rule) qs.push("rule=" + encodeURIComponent(WI.rule));
-    WI.data = await getJSON("/api/whatif" + (qs.length ? "?" + qs.join("&") : ""));
-  } catch (e){ WI.err = e.message || "could not load"; WI.data = null; }
-  WI.loading = false;
+    data = await getJSON("/api/whatif?" + qs.join("&"));
+  } catch (e){ err = e.message || "could not load"; }
+  if (ask !== WI._ask) return;   // asked again since, for another account or filter: that answer counts
+  WI.data = data; WI.err = err; WI.loading = false;
   render();
 }
 
@@ -89,7 +96,7 @@ export function whatifSection(data, state){
   if (state.err) return wiShell(wiNote("Could not load the what-if view: " + esc(state.err)));
   if (!data) return wiShell(wiNote("Working out what if ..."));
   const h = data.headline || {};
-  if (!h.signals) return wiShell(wiEmpty(h));
+  if (!h.signals) return wiShell(wiEmpty(h, data));
   return wiShell(
     wiHeadline(h, data) +
     wiRuleTable(data.by_rule || [], state.rule) +
@@ -104,9 +111,11 @@ function wiShell(inner){
 }
 function wiNote(txt){ return `<div class="wi-note">${txt}</div>`; }
 
-function wiEmpty(h){
+function wiEmpty(h, data){
+  const f = (data && data.filters) || {}, narrowed = f.account_scope && f.account_scope !== "all";
   const msg = (h && h.catching_up)
     ? "Prices are catching up on the signals you did not trade. Check back in a moment."
+    : narrowed ? "Every signal was traded, or there are no signals yet, on the account in view."
     : "Every signal was traded, or there are no signals yet. Nothing was left on the table.";
   return `<div class="wi-empty"><div class="wi-empty-t">What if</div>
     <div class="wi-empty-l">${esc(msg)}</div></div>`;
@@ -126,10 +135,10 @@ function wiDay(ts){
 function wiSizes(h){
   const label = esc(h.risk_label || "what your real trades risked");
   const by = h.risk_by_account || [], known = by.filter(a => a.risk_usd != null), none = by.filter(a => a.risk_usd == null);
-  const name = a => esc(a.connection || "unnamed account");
+  const name = a => esc(a.name || a.connection || "unnamed account");
   if (!known.length && h.risk_per_trade_usd == null) return `No dollars: ${label}.`;
-  const sizes = by.length > 1 ? known.map(a => `${name(a)} ${fmtUsd(a.risk_usd, 2)}`).join(", ") : fmtUsd(h.risk_per_trade_usd, 2);
-  return `Dollars use ${label} (${sizes}).` + (none.length
+  const sizes = by.length > 1 ? ": " + known.map(a => `${name(a)} ${fmtUsd(a.risk_usd, 2)}`).join(", ") : ` (${fmtUsd(h.risk_per_trade_usd, 2)})`;
+  return `Dollars use ${label}${sizes}.` + (none.length
     ? ` <span class="wi-nosize">No dollars for ${none.map(name).join(", ")}: no real trade there yet.</span>` : "");
 }
 
@@ -232,6 +241,7 @@ function wiHonesty(data){
   const a = data.all_at_once || {};
   if (!a.trades) return "";
   const several = a.accounts > 1, unjudged = (a.accounts_not_judged || []).map(esc).join(", ");
+  const noFloor = (a.accounts_without_floor || []).map(esc).join(", ");
   let floor;
   if (a.floor_known){
     // the worst-case low in dollars against the floor, so "(worst case)" can be understood:
@@ -247,7 +257,7 @@ function wiHonesty(data){
       + (unjudged ? `<span class="wi-floornum">not judged: ${unjudged}</span>` : "");
   } else {
     floor = `<span class="wi-flag mut">${a.floor_usd == null
-      ? "no loss floor set" : `cannot be judged${several && unjudged ? " for " + unjudged : ""}: no real trade ${
+      ? "no loss floor set" : several && noFloor && !unjudged ? "no loss floor set for " + noFloor : `cannot be judged${several && unjudged ? " for " + unjudged : ""}: no real trade ${
         several ? "there " : ""}to size it by`}</span>`;
   }
   const slots = (data.extra_slots && data.extra_slots.rows || []).map(r => {
@@ -345,6 +355,8 @@ function wiShort(s){ return String(s || "").replace(/(USDT|USDC|USD|PERP)$/i, ""
 // background load so the chip can appear; after that it reads the cached payload, never polling.
 let wiKicked = false;
 export function whatifChip(data){
+  // the page was last on an ended account, or on all of them: ask again for the ones trading now
+  if (data && data === WI.data && WI._acct && WI._acct !== "current"){ ensureWhatif(); return ""; }
   if (!wiKicked && !data && typeof ensureWhatif === "function"){ wiKicked = true; ensureWhatif(); }
   const h = (data && data.headline) || {};
   if (!h.signals) return "";
@@ -372,18 +384,20 @@ export function whatifPage(data, state){
   state = state || WI;
   let bar = "";
   try { bar = gvBar(); } catch (e){ /* venue menu not ready */ }
-  // the venue menu stays alone in the bar, as on the Overview; the switch sits in the headline card. With
+  let menu = "";
+  try { menu = acctBar(DV.gv === "all" ? null : [DV.gv]); } catch (e){ /* accounts not ready */ }
+  // the venue and account menus stay alone in the bar, as on the Overview; the switch sits in the headline card. With
   // no card yet (loading, nothing to show, an error) it stands on its own line, so the way back is there.
   const card = !state.err && data && (data.headline || {}).signals;
   const top = `<div class="d3-bar"><span class="d3-meta"></span>
-    <div class="d3-topctl">${bar}</div></div>${card ? "" : `<div class="wi-swrow">${wiPageToggle()}</div>`}`;
+    <div class="d3-topctl">${bar}${menu}</div></div>${card ? "" : `<div class="wi-swrow">${wiPageToggle()}</div>`}`;
   let inner;
   if (state.err) inner = wiNote("Could not load the what-if view: " + esc(state.err));
   else if (!data && state.loading) inner = wiNote("Working out what if ...");
   else if (!data) inner = wiNote("Working out what if ...");
   else {
     const h = data.headline || {};
-    if (!h.signals) inner = wiEmpty(h);
+    if (!h.signals) inner = wiEmpty(h, data);
     else inner = wiHeadline(h, data, wiPageToggle())
       + `<div class="wi-cols">${wiRuleTable(data.by_rule || [], state.rule)}${wiCurveCard(data)}</div>`
       + wiHonesty(data)

@@ -175,11 +175,11 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   what-if trade is open are not counted; one signal sent to two accounts is counted per
   account. The headline is in R (result over risk) and in dollars at the middle planned risk of
   the real trades on the account each signal was refused on, never the per-trade limit or another
-  account's size (R only, and no word on its loss floor, while that account has no real trade); a by-rule table says whether each rule "helped" (they would have lost) or "cost you"
+  account's size (an ended account and the new one on a connection are two; R only, and no word on its loss floor, while that account has no real trade); a by-rule table says whether each rule "helped" (they would have lost) or "cost you"
   (they would have made), or is "too few to tell" under 20 finished signals; a list and a
   running-R curve sit next to the real account's result. An honest "if you had taken every
-  one" block shows the most positions open at once, the worst running drop, whether your loss
-  floor would have held at the worst moment (each account walked through time: the result so far
+  one" block shows the most positions open at once, the worst running drop, whether each
+  account's loss floor would have held at the worst moment (walked through time: the result so far
   minus the planned risk of everything open then, real and what-if), and a "with one more slot" estimate against the real trades
   for the max open positions limit plus 1, 2 and 3. It is labelled an estimate from past
   prices, not advice, and never suggests changing a limit. Losers are shown as plainly as
@@ -188,7 +188,7 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   final and never recomputed, open ones refresh when a new candle closes); nothing here calls
   a venue on a page load or from the trading loop, so a price error cannot disturb trading.
   New command `opentradingagents what-if [--strategy X] [--symbol Y] [--connection Z]
-  [--since DATE] [--rule R] [--extra-slots N]` and endpoint `GET /api/whatif` return the same
+  [--account A] [--since DATE] [--rule R] [--extra-slots N]` and endpoint `GET /api/whatif` return the same
   JSON with a `says` summary.
 - Accounts on a connection. When the account behind a connection ends (time ran out, its loss
   limit, it passed) or a new one starts on the same keys, OTA now notices it, carefully: a new

@@ -43,7 +43,9 @@ The result is in R (the result divided by what the trade risked), which does not
 account size and is the main number. Dollars are R times what real trades usually risked on the
 account the signal was refused on: the middle (median) planned risk of that account's real trades.
 The per-trade limit is never used for this, because it is the most a trade may risk, not what
-trades do risk, and neither is another account's size. Signals of an account with no real trade
+trades do risk, and neither is another account's size. An account is a connection and the account
+on it (``accounts.py``): an ended account and the new one on the same keys are two, each with its
+own trades, size and loss floor. Signals of an account with no real trade
 to size them by have no dollars, only R, and its loss floor is said to be unjudged.
 """
 from __future__ import annotations
@@ -256,6 +258,7 @@ def not_traded(trade_log: List[dict], signals: List[dict]) -> List[Dict[str, Any
         rows.append({
             "signal_id": sig_id,
             "connection": conn,
+            "account": e.get("account"),
             "strategy": parts["strategy"],
             "symbol": parts["symbol"],
             "side": parts["side"],
@@ -397,16 +400,16 @@ def dedupe_state_floods(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
 
     ``rows`` must each carry an ``outcome`` (from :func:`simulate_outcome`). Windows are
     measured in bar time (``bar_ts`` and the outcome's ``exit_ts``, both candle timestamps in
-    ms). Once a what-if trade is "open" for a ``(connection, strategy, symbol)``, later
+    ms). Once a what-if trade is "open" for an ``(account, strategy, symbol)``, later
     not-traded entries of the same key whose bar falls at or before that trade's simulated
     exit are dropped. Rows with no usable outcome (unclear) do not open a window and are kept,
     so a market with no prices is still counted as unclear rather than silently merged.
     """
     kept: List[Dict[str, Any]] = []
-    open_until: Dict[Tuple[Any, str, str], int] = {}
+    open_until: Dict[Tuple[Any, str, str], int] = {}   # by (account, strategy, symbol)
     for r in sorted(rows, key=lambda r: (int(r.get("bar_ts") or 0), r["signal_id"],
                                          str(r.get("connection")))):
-        key = (r.get("connection"), r["strategy"], r["symbol"])
+        key = (_acct(r), r["strategy"], r["symbol"])
         o = r.get("outcome") or {}
         bar = int(r.get("bar_ts") or 0)
         prev = open_until.get(key)
@@ -457,10 +460,16 @@ def _klass(o: Dict[str, Any]) -> str:
 
 # ----------------------------------------------------------------- aggregation
 
+def _acct(x) -> Tuple[Optional[str], Optional[str]]:
+    """Whose a row or a real trade is: ``(connection, account on it)``, each None when not known."""
+    get = x.get if isinstance(x, dict) else (lambda k: getattr(x, k, None))
+    return get("connection"), get("account")
+
+
 def _sizes(risk, rows: List[Dict[str, Any]]) -> Dict[Any, float]:
     """The usual dollar risk of a trade per account, only the accounts where it is known. One number
     means that size on every account."""
-    known = risk if isinstance(risk, dict) else {r.get("connection"): risk for r in rows}
+    known = risk if isinstance(risk, dict) else {_acct(r): risk for r in rows}
     return {c: float(v) for c, v in known.items() if _num(v) and v > 0}
 
 
@@ -473,12 +482,13 @@ def _in_usd(results: List[Tuple[Any, float]], sizes: Dict[Any, float]) -> Tuple[
     return sum(r * sizes[c] for c, r in results if c in sizes), out
 
 
-def _name(connection: Optional[str]) -> str:
-    return str(connection) if connection else "an unnamed account"
+def _namer(known: Optional[Dict[Any, Dict[str, Any]]]) -> Callable[[Any], str]:
+    """The name to show for an account: the one in ``known`` (:func:`_accounts_of`), else its connection."""
+    return lambda key: ((known or {}).get(key) or {}).get("name") or key[0] or "an unnamed account"
 
 
-def _names(connections) -> str:
-    names = sorted(_name(c) for c in set(connections))
+def _names(names) -> str:
+    names = sorted(set(names))
     return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1] if names else ""
 
 
@@ -487,14 +497,16 @@ def aggregate(rows: List[Dict[str, Any]], risk_per_trade_usd,
               limits: Optional[Dict] = None, extra_slots: Tuple[int, ...] = (1, 2, 3),
               catching_up: int = 0, real_open: Optional[List[Dict[str, Any]]] = None,
               period: Optional[Dict[str, Any]] = None,
-              all_trips: Optional[List[Any]] = None) -> Dict[str, Any]:
+              all_trips: Optional[List[Any]] = None,
+              accounts: Optional[Dict[Any, Dict[str, Any]]] = None) -> Dict[str, Any]:
     """Turn the deduped not-traded rows (each with an ``outcome``) into the report the page
     and the CLI read. Pure: no files, no venue, no clock beyond what is passed in.
     ``real_trips`` are the real trades in this view. ``all_trips`` (default: the same) and
     ``real_open`` are every real trade and open position, whatever the view is narrowed to: the
     loss floor and the slots are shared with the trades a filter hides. ``risk_per_trade_usd`` is
-    what a trade usually risks: a number per account, or one number for all of them."""
-    sizes = _sizes(risk_per_trade_usd, rows)
+    what a trade usually risks: a number per account, or one number for all of them. ``accounts``
+    gives each account its name and its own loss floor; without it all have the shared floor."""
+    sizes, name = _sizes(risk_per_trade_usd, rows), _namer(accounts)
 
     wins = losses = open_n = unclear = 0
     win_r = loss_r = open_r = 0.0
@@ -530,18 +542,18 @@ def aggregate(rows: List[Dict[str, Any]], risk_per_trade_usd,
     else:
         verdict = "about even"
 
-    net_usd, no_size = _in_usd([(r.get("connection"), r["outcome"]["r"]) for r in rows
+    net_usd, no_size = _in_usd([(_acct(r), r["outcome"]["r"]) for r in rows
                                 if _klass(r.get("outcome") or {}) in ("win", "loss")], sizes)
-    open_usd, _ = _in_usd([(r.get("connection"), r["outcome"].get("r") or 0.0) for r in rows
+    open_usd, _ = _in_usd([(_acct(r), r["outcome"].get("r") or 0.0) for r in rows
                            if _klass(r.get("outcome") or {}) == "open"], sizes)
-    here = {r.get("connection") for r in rows}
+    here = {_acct(r) for r in rows}
     used = {sizes[c] for c in here if c in sizes}
     headline = {
         "signals": len(rows), "wins": wins, "losses": losses, "open": open_n, "unclear": unclear,
         "finished": finished, "net_r": _r2(net_r), "net_usd": _r2(net_usd),
         "open_r": _r2(open_r), "open_usd": _r2(open_usd),
         # finished signals with no dollars, and their accounts: net_usd does not have them in it
-        "no_size": {"trades": len(no_size), "accounts": sorted({_name(c) for c in no_size})},
+        "no_size": {"trades": len(no_size), "accounts": sorted({name(c) for c in no_size})},
         # the one size every dollar here uses; None when there is none, or when accounts differ
         "risk_per_trade_usd": _r2(used.pop()) if len(used) == 1 else None, "risk_label": risk_label, "catching_up": catching_up,
         "verdict": verdict, "swing_r": _r2(swing),
@@ -551,7 +563,7 @@ def aggregate(rows: List[Dict[str, Any]], risk_per_trade_usd,
     listing = _listing(rows, sizes)
     real = _real_curve(real_trips or [], rows)
     everything = all_trips if all_trips is not None else (real_trips or [])
-    all_at_once = _all_at_once(rows, sizes, limits or {}, real_trips or [], real_open or [], everything)
+    all_at_once = _all_at_once(rows, sizes, limits or {}, real_trips or [], real_open or [], everything, accounts)
     slots = _extra_slots(rows, everything, limits or {}, sizes, extra_slots, real_open or [])
 
     report = {
@@ -607,7 +619,7 @@ def _one_rule(group: str, label: str, g: List[Dict[str, Any]],
             unclear += 1
             continue
         ts = _to_seconds(o.get("exit_ts")) or r.get("at") or 0
-        results.append((r.get("connection"), float(rv)))
+        results.append((_acct(r), float(rv)))
         finished_trades.append((float(rv), int(ts) // 86_400, r.get("strategy") or "?"))
     finished = wins + losses
 
@@ -673,7 +685,7 @@ def _listing(rows: List[Dict[str, Any]], sizes: Dict[Any, float]) -> List[Dict[s
     for r in rows:
         o = r.get("outcome") or {}
         rv = o.get("r")
-        size = sizes.get(r.get("connection"))
+        size = sizes.get(_acct(r))
         out.append({
             "at": r.get("at"), "bar_ts": r.get("bar_ts"), "strategy": r["strategy"],
             "symbol": r["symbol"], "side": r["side"], "connection": r.get("connection"),
@@ -738,7 +750,7 @@ _NEVER = 1 << 62   # "still open": it ends after everything else
 
 
 def _intervals(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """``{entry, exit, r, open, connection}`` in seconds for every what-if trade that could be
+    """``{entry, exit, r, open, account}`` in seconds for every what-if trade that could be
     judged. It enters when the signal's bar closes. A finished one is held to the end of its exit
     bar (the moment inside the bar is not known); one still open never ends and has no result."""
     out = []
@@ -757,7 +769,7 @@ def _intervals(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         elif o["ended"] in _INSIDE_BAR:
             exit_s += max(0, bar_s - 1)
         out.append({"entry": entry, "exit": max(exit_s, entry), "open": running,
-                    "r": None if running else float(o["r"]), "connection": r.get("connection")})
+                    "r": None if running else float(o["r"]), "account": _acct(r)})
     out.sort(key=lambda x: x["entry"])
     return out
 
@@ -823,7 +835,8 @@ def _worst_case(ivs: List[Dict[str, Any]], trips: List[Any], real_open: List[Dic
 
 def _all_at_once(rows: List[Dict[str, Any]], sizes: Dict[Any, float], limits: Dict,
                  trips: List[Any], real_open: List[Dict[str, Any]],
-                 all_trips: List[Any]) -> Dict[str, Any]:
+                 all_trips: List[Any],
+                 known: Optional[Dict[Any, Dict[str, Any]]] = None) -> Dict[str, Any]:
     """If EVERY one of these had been taken, ON TOP of the real trades in the period: the most
     what-if open at once, the worst running drop of the combined realised result, and whether
     the worst case (at any moment, every trade open right then hitting its stop) would have
@@ -832,7 +845,8 @@ def _all_at_once(rows: List[Dict[str, Any]], sizes: Dict[Any, float], limits: Di
     whose usual risk is not known cannot be judged: then a breach elsewhere is still reported, but
     it is never said that the floor held. An estimate from past prices, not advice."""
     ivs = _intervals(rows)
-    floor = _floor(limits)
+    shared, name = _floor(limits), _namer(known)
+    floors = {t["account"]: ((known or {}).get(t["account"]) or {"floor": shared}).get("floor") for t in ivs}
     # peak simultaneous WHAT-IF open, by a sweep line over entry (+1) and exit (-1)
     events = [(t["entry"], 1) for t in ivs] + [(t["exit"], -1) for t in ivs]
     events.sort(key=lambda e: (e[0], -e[1]))   # an open at the same instant counts before a close
@@ -848,8 +862,8 @@ def _all_at_once(rows: List[Dict[str, Any]], sizes: Dict[Any, float], limits: Di
     done = [t for t in ivs if not t["open"]]
     in_r = [(t["exit"], t["r"]) for t in done]
     # a drop with some trades left out would be too small, so it needs every account's size
-    all_sized = bool(sizes) and all(t["connection"] in sizes for t in done)
-    in_usd = [(t["exit"], t["r"] * sizes[t["connection"]]) for t in done] if all_sized else []
+    all_sized = bool(sizes) and all(t["account"] in sizes for t in done)
+    in_usd = [(t["exit"], t["r"] * sizes[t["account"]]) for t in done] if all_sized else []
     for t in trips:
         pr = getattr(t, "planned_risk", None)
         pnl = getattr(t, "pnl", None)
@@ -860,25 +874,30 @@ def _all_at_once(rows: List[Dict[str, Any]], sizes: Dict[Any, float], limits: Di
         if pr and pr > 0:
             in_r.append((int(closed), float(pnl) / float(pr)))
 
-    # Each account by itself. A real trade with no recorded account counts against every one.
+    # Each account by itself, against its own floor; the one closest to its floor, or furthest past
+    # it, is reported. A real trade that does not say whose it is counts against every one it may be.
+    def of(key, xs) -> List[Any]:
+        return [x for x in xs if all(have in (want, None) for have, want in zip(_acct(x), key))]
+
     worst: Dict[str, Any] = {}
     unknown = 0
     first_breach = None
     breached: List[str] = []
-    accounts = sorted({t["connection"] for t in ivs}, key=str)
+    accounts = sorted(floors, key=str)
     judged_accounts = [c for c in accounts if c in sizes]
-    for conn in judged_accounts:
-        w = _worst_case([t for t in ivs if t["connection"] == conn],
-                        [t for t in all_trips if getattr(t, "connection", None) in (conn, None)],
-                        [p for p in real_open if p.get("connection") in (conn, None)],
-                        sizes[conn], floor)
+    for key in judged_accounts:
+        w = _worst_case([t for t in ivs if t["account"] == key], of(key, all_trips), of(key, real_open),
+                        sizes[key], floors[key])
         unknown += w["unknown"]
         if w["breached_at"] is not None:
             first_breach = min(first_breach or w["breached_at"], w["breached_at"])
-            breached.append(_name(conn))
-        if not worst or w["low"] < worst["low"]:
-            worst = {**w, "connection": conn}
+            breached.append(name(key))
+        w["room"] = (floors[key] is None, w["low"] + (floors[key] or 0.0))   # one with a floor first
+        if not worst or w["room"] < worst["room"]:
+            worst = {**w, "name": name(key), "floor": floors[key]}
     judged = {"open", *_FINISHED}
+    floor = worst.get("floor") or next((floors[k] for k in accounts if floors[k]), None if accounts else shared)
+    no_floor = [k for k in accounts if not floors[k]]
     unpriced = sum(1 for r in rows if (r.get("outcome") or {}).get("ended") not in judged)
 
     return {
@@ -887,18 +906,19 @@ def _all_at_once(rows: List[Dict[str, Any]], sizes: Dict[Any, float], limits: Di
         "max_concurrent": peak,
         "worst_drawdown_r": _r2(_drop(in_r)),
         "worst_drawdown_usd": _r2(_drop(in_usd)) if all_sized else None,
-        "open_now": sum(1 for t in ivs if t["open"]), "real_open": sum(1 for p in real_open if p.get("connection") in (*accounts, None)),
+        "open_now": sum(1 for t in ivs if t["open"]), "real_open": sum(1 for p in real_open if any(of(k, [p]) for k in accounts)),
         # the worst moment: how many were open, what their stops would have cost, the total then
         "worst_case_at": worst.get("at"), "worst_case_open": worst.get("open"),
         "worst_case_stop_usd": _r2(worst.get("risk")), "worst_case_low_usd": _r2(worst.get("low")),
-        "worst_case_connection": worst.get("connection"), "accounts": len(accounts),
+        "worst_case_connection": worst.get("name"), "accounts": len(accounts),
         "accounts_breached": breached,
-        "accounts_not_judged": sorted(_name(c) for c in accounts if c not in sizes),
+        "accounts_not_judged": sorted(name(c) for c in accounts if c not in sizes),
+        "accounts_without_floor": sorted(name(k) for k in no_floor),
         # signals with no price and real trades with no known risk: not in the worst case
         "not_counted": unpriced + unknown,
         "floor_usd": _r2(floor) if floor else None,
-        # an answer can be given: every account was judged, or one was and it breached
-        "floor_known": bool(floor and ivs and (breached or len(judged_accounts) == len(accounts))),
+        # an answer can be given: every account was judged against a floor, or one was and it breached
+        "floor_known": bool(floor and ivs and (breached or (len(judged_accounts) == len(accounts) and not no_floor))),
         "floor_breached": first_breach is not None,
         "floor_breached_at": first_breach,
     }
@@ -953,7 +973,7 @@ def _extra_slots(rows: List[Dict[str, Any]], trips: List[Any], limits: Dict,
             continue
         named = _MAX_THEN.search(str(r.get("reason_text") or ""))
         then = int(named.group(1)) if named else base
-        cands.append((int(entry), max(int(exit_s), int(entry)), float(o["r"]), then, r.get("connection")))
+        cands.append((int(entry), max(int(exit_s), int(entry)), float(o["r"]), then, _acct(r)))
     cands.sort(key=lambda c: c[0])
     changed = sorted({c[3] for c in cands if c[3] != base})
     out: Dict[str, Any] = {"max_open_positions": base, "candidates": len(cands), "rows": [],
@@ -961,12 +981,12 @@ def _extra_slots(rows: List[Dict[str, Any]], trips: List[Any], limits: Dict,
     for n in (0,) + tuple(slots):
         taken: List[Tuple[int, int]] = []   # (entry, exit) intervals counted toward the cap
         results: List[Tuple[Any, float]] = []   # (account, r)
-        for entry, exit_s, rv, then, conn in cands:
+        for entry, exit_s, rv, then, key in cands:
             live = sum(1 for a, b in real if a <= entry < b)
             live += sum(1 for a, b in taken if a <= entry < b)
             if live < then + n:
                 taken.append((entry, exit_s))
-                results.append((conn, rv))
+                results.append((key, rv))
         net_usd, no_size = _in_usd(results, sizes)
         out["rows"].append({"extra": n, "limit": base + n, "taken": len(results),
                             "baseline": n == 0, "net_r": _r2(sum(r for _, r in results)),
@@ -1037,6 +1057,9 @@ def _says(report: Dict[str, Any]) -> List[str]:
                          f"{'is' if n_out == 1 else 'are'} left out)")
         elif not aao.get("floor_usd"):
             line += ". Whether that would have held your loss floor cannot be said: no loss floor is set"
+        elif not aao.get("floor_known") and aao["accounts_without_floor"]:
+            line += (". Whether that would have held every loss floor cannot be said: no loss floor is set for "
+                     f"{_names(aao['accounts_without_floor'])}")
         unjudged = aao["accounts_not_judged"]
         if aao.get("floor_usd") and unjudged:
             line += (f". Whether the loss floor would have held cannot be said for {_names(unjudged)}: "
@@ -1133,13 +1156,14 @@ def build(strategy: Optional[str] = None, symbol: Optional[str] = None,
           home: Optional[Path] = None, cfg: Optional[Dict] = None,
           outcomes: Optional[Dict[str, Any]] = None,
           trade_log: Optional[List[dict]] = None,
-          signals: Optional[List[dict]] = None) -> Dict[str, Any]:
+          signals: Optional[List[dict]] = None, account: Optional[str] = None) -> Dict[str, Any]:
     """The full What-if report for the page and the CLI. Pure read: it never calls a venue.
+    ``account`` is one account view (``accounts.scope``: "current", a key, or "all"); None is all.
     Outcomes come from the on-disk cache (filled in the background by :func:`refresh`); a
     signal whose outcome is not cached yet is counted as "unclear" and the report says prices
     are catching up. ``outcomes``, ``trade_log`` and ``signals`` may be injected for tests.
     """
-    from . import review   # lazy: review builds the real trips for the comparison curve
+    from . import accounts, review   # lazy: review builds the real trips for the comparison curve
     home = home or state.home()
     cfg = cfg if cfg is not None else state.load_config()
     limits = cfg.get("limits") or {}
@@ -1147,7 +1171,11 @@ def build(strategy: Optional[str] = None, symbol: Optional[str] = None,
     trade_log = trade_log if trade_log is not None else _read_jsonl(home / "trades.jsonl")
     signals = signals if signals is not None else _read_jsonl(home / "signals.jsonl")
 
-    rows = not_traded(trade_log, signals)
+    book = accounts.load(strict=False)
+    trade_log = accounts.attribute(trade_log, book)   # which account on its connection each row is of
+    rows = accounts.scope(_name_the_account(not_traded(trade_log, signals), trade_log, book), account, book)
+    if account not in (None, "all", "current"):
+        rows = [r for r in rows if r.get("account")]   # one that names no account is not shown to be this one's
     since_ts = _parse_since(since)
     if since_ts is not None:
         rows = [r for r in rows if (r.get("at") or 0) >= since_ts]
@@ -1161,7 +1189,7 @@ def build(strategy: Optional[str] = None, symbol: Optional[str] = None,
     cache = outcomes if outcomes is not None else read_cache(home)
     catching = 0
     for r in rows:
-        key = _okey(r["signal_id"], r.get("connection"))
+        key = _okey(r["signal_id"], r.get("logged_on", r.get("connection")))   # as the journal had it
         hit = cache.get(key)
         if isinstance(hit, dict) and hit.get("ended"):
             r["outcome"] = hit
@@ -1177,7 +1205,8 @@ def build(strategy: Optional[str] = None, symbol: Optional[str] = None,
     if rule:
         rows = [r for r in rows if r.get("rule") == rule]
 
-    all_trips = trips = review.build_trips(trade_log)
+    all_trips = review.build_trips(trade_log)
+    trips = review.build_trips(accounts.scope(trade_log, account, book))
     if connection:
         trips = [t for t in trips if t.connection == connection]
     if strategy:
@@ -1185,7 +1214,9 @@ def build(strategy: Optional[str] = None, symbol: Optional[str] = None,
     if since_ts is not None:
         trips = [t for t in trips if (t.closed_at or 0) >= since_ts]
     usual = _usual_risk(all_trips)
-    shown = sorted({r.get("connection") for r in rows}, key=str)
+    shown = sorted({_acct(r) for r in rows}, key=str)
+    of_each = _accounts_of(shown, limits, book)
+    name = _namer(of_each)
     risk_label = _risk_words({c: usual[c] for c in shown if c in usual}, len(shown))
 
     gen_at = int(now if now is not None else time.time())
@@ -1196,13 +1227,16 @@ def build(strategy: Optional[str] = None, symbol: Optional[str] = None,
     slots = (int(extra_slots),) if extra_slots and int(extra_slots) > 0 else (1, 2, 3)
     report = aggregate(rows, {c: v for c, (v, _) in usual.items()}, risk_label, real_trips=trips, limits=limits,
                        extra_slots=slots, catching_up=catching,
-                       real_open=_open_positions(trade_log), period=period, all_trips=all_trips)
+                       real_open=_open_positions(trade_log), period=period, all_trips=all_trips,
+                       accounts=of_each)
     report["headline"]["risk_by_account"] = [
-        {"connection": c, "risk_usd": _r2(usual[c][0]) if c in usual else None,
+        {"connection": c[0], "name": name(c), "risk_usd": _r2(usual[c][0]) if c in usual else None,
          "trades": usual[c][1] if c in usual else 0} for c in shown]
+    if not rows and any((strategy, symbol, connection, since, rule, account not in (None, "all"))):
+        report["says"] = ["Every signal was traded, or there are no signals yet, in this view."]
     report["generated_at"] = gen_at
     report["filters"] = {"strategy": strategy, "symbol": symbol, "connection": connection,
-                         "since": since, "rule": rule}
+                         "since": since, "rule": rule, "account_scope": account}
     report["disclaimer"] = (
         "An estimate from past prices of signals that were not traded, not advice and not a "
         "prediction. These trades could not all have been taken. Each outcome is judged with "
@@ -1212,6 +1246,49 @@ def build(strategy: Optional[str] = None, symbol: Optional[str] = None,
     return report
 
 
+def _accounts_of(keys: List[Any], limits: Dict, book: Dict) -> Dict[Any, Dict[str, Any]]:
+    """``{name, floor}`` of each account in ``keys``. The floor is the tighter of the shared one and the
+    one chosen for that account when it started, as the entry check has it. The name is the
+    connection, with the account's label when these are not all of one account of it."""
+    from . import risk
+    out = {}
+    for key in keys:
+        conn, acct = key
+        rec = book["accounts"].get(acct) or {}
+        several = sum(1 for c, _ in keys if c == conn) > 1
+        label = rec.get("label") or "account not known"
+        out[key] = {"name": f"{conn} ({label})" if conn and several else conn,
+                    "floor": _floor(risk.with_account_floor(limits, rec.get("floor_usd")))}
+    return out
+
+
+def _name_the_account(rows: List[Dict[str, Any]], trade_log: List[dict], book: Dict) -> List[Dict[str, Any]]:
+    """Some older rows name no connection (an order that failed before it was written down). With one
+    connection on record they can only be about that one: each gets it, and the account it had at that
+    time. A signal that was opened there after all was traded, and one already listed there counts
+    once. With several connections nothing is guessed: such a row stays unnamed."""
+    from . import accounts
+    if len(book["connections"]) != 1:
+        return rows
+    conn = next(iter(book["connections"]))
+    opened = {e.get("signal") for e in trade_log if e.get("connection") == conn
+              and e.get("event") in ("opened", "open_unknown", "open_unprotected")}
+    listed = {r["signal_id"] for r in rows if r.get("connection")}
+    began = sorted((a.get("started_at") or a.get("first_seen") or 0, a["key"]) for a in book["accounts"].values()
+                   if a.get("connection") == conn and not a.get("legacy"))
+    out = []
+    for r in rows:
+        if not r.get("connection"):
+            if r["signal_id"] in opened or r["signal_id"] in listed:
+                continue
+            at = r.get("at") or 0
+            r = {**r, "connection": conn, "logged_on": None}
+            r["account"] = (next((k for t, k in reversed(began) if t <= at), None)
+                            or accounts.account_of({"connection": conn, "at": at}, book))
+        out.append(r)
+    return out
+
+
 def _usual_risk(trips: List[Any]) -> Dict[Any, Tuple[float, int]]:
     """What one trade really risks on each account: ``(middle planned risk, trades it is from)`` of
     the account's own closed trades. An account with none that recorded a stop is not in it: the
@@ -1219,7 +1296,7 @@ def _usual_risk(trips: List[Any]) -> Dict[Any, Tuple[float, int]]:
     risks: Dict[Any, List[float]] = {}
     for t in trips:
         if t.planned_risk:
-            risks.setdefault(t.connection, []).append(float(t.planned_risk))
+            risks.setdefault(_acct(t), []).append(float(t.planned_risk))
     return {c: (median(v), len(v)) for c, v in risks.items()}
 
 
@@ -1250,7 +1327,7 @@ def _open_positions(trade_log: List[dict]) -> List[Dict[str, Any]]:
         entry, stop, qty = e.get("entry"), e.get("stop"), e.get("qty")
         risk = (abs(float(entry) - float(stop)) * float(qty)
                 if _num(entry) and _num(stop) and _num(qty) else None)
-        out.append({"connection": conn, "symbol": sym, "strategy": e.get("strategy"),
+        out.append({"connection": conn, "account": e.get("account"), "symbol": sym, "strategy": e.get("strategy"),
                     "opened_at": e.get("opened_at") or e.get("at"), "planned_risk": risk})
     return out
 

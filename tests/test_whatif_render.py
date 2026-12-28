@@ -34,6 +34,8 @@ const fmtUsdS = (v, d = 2) => (v >= 0 ? "+$" : "-$") + Math.abs(Number(v)).toFix
 const render = () => {};
 const getJSON = async () => ({});
 const DV = {gv: "all", heroMode: "whatif"};
+const S = {view: "whatif", data: {}};
+const acctScope = () => "current", acctBar = () => "<i>Account menu</i>", gvBar = () => "";
 __WHATIF__
 const out = whatifSection(__PAYLOAD__, {rule: null, q: "", loading: false, err: null});
 console.log(JSON.stringify({html: out}));
@@ -153,6 +155,36 @@ def test_floor_line_shows_dollars_against_the_floor():
     assert "wi-floornum" in html and " of " in html   # e.g. "-$3 of $10"
 
 
+def test_a_late_answer_for_another_account_is_never_shown():
+    """The Account menu is switched while the first answer is on its way: only the last one counts."""
+    js = HARNESS[:HARNESS.index("const out = ")]
+    js = js.replace("const S = ", "let S = ").replace('const acctScope = () => "current"', 'let view = "a1"; const acctScope = () => view')
+    js = js.replace("const getJSON = async () => ({});", "const waits = []; const getJSON = u => new Promise(r => waits.push([u, r]));")
+    js = js.replace("__UTIL__", _module("util")).replace("__WHATIF__", _module("whatif")) + """
+const one = ensureWhatif(); ensureWhatif(); const n = waits.length;
+view = "a2"; const two = ensureWhatif();
+waits[1][1]({headline: {signals: 2}}); await two;
+waits[0][1]({headline: {signals: 1}}); await one;
+const shown = WI.data.headline.signals;
+S = {view: "desk", data: {}};
+const chip = whatifChip(WI.data);
+console.log(JSON.stringify({n, urls: waits.map(w => w[0]), shown, chip}));
+"""
+    p = subprocess.run(["node", "--input-type=module", "-e", js], capture_output=True, text=True)
+    assert p.returncode == 0, p.stderr
+    out = json.loads(p.stdout)
+    assert out["n"] == 1 and out["shown"] == 2 and out["chip"] == ""
+    assert [u.split("account=")[1] for u in out["urls"]] == ["a1", "a2", "current"]
+
+
+def test_an_account_without_a_floor_is_named():
+    payload = dict(PAYLOAD)
+    payload["all_at_once"] = dict(PAYLOAD["all_at_once"], accounts=2, floor_known=False, floor_usd=50.0,
+                                  accounts_without_floor=["demo-exchange (Account 1)"])
+    html = _run(payload)
+    assert "no loss floor set for demo-exchange (Account 1)" in html and "inside your loss floor" not in html
+
+
 def test_worst_moment_is_shown_with_what_was_open():
     payload = dict(PAYLOAD)
     payload["all_at_once"] = dict(PAYLOAD["all_at_once"], worst_case_open=3, worst_case_stop_usd=6.0,
@@ -187,7 +219,7 @@ def test_each_account_shows_its_own_size():
     payload["all_at_once"] = dict(PAYLOAD["all_at_once"], accounts=3, floor_known=False,
                                   accounts_not_judged=[EVIL])
     html = _run(payload)
-    assert "(small $1.00, big $20.00)" in html and "No dollars for &lt;script&gt;" in html
+    assert "real trades: small $1.00, big $20.00." in html and "No dollars for &lt;script&gt;" in html
     assert '<span class="v down">-$19.00' in html      # its own sign, not the sign of the R result
     assert "cannot be judged for &lt;script&gt;" in html and "inside your loss floor" not in html
     assert "<script>" not in html and "At the worst moment" not in html
@@ -204,6 +236,11 @@ def test_empty_state():
     payload = {"headline": {"signals": 0, "catching_up": 0}, "says": []}
     html = _run(payload)
     assert "Every signal was traded" in html
+
+
+def test_an_empty_view_of_one_account_speaks_of_that_account_only():
+    html = _run({"headline": {"signals": 0, "catching_up": 0}, "says": [], "filters": {"account_scope": "current"}})
+    assert "on the account in view" in html and "Nothing was left on the table" not in html
 
 
 def test_catching_up_state():
