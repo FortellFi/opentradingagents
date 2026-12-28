@@ -192,6 +192,20 @@ Two things that are NOT a pause, and say so when a user reaches for them:
 - **Stop all trading** (the kill switch) closes every position opentradingagents opened,
   at once. That is an emergency stop, not a pause.
 
+## What losing streak is normal (tell them before they go live)
+
+Before a strategy goes live, tell the user how long a run of losses in a row is normal for it,
+so they do not switch off a good strategy after six losses when six was normal. Run
+`$CLI streak <strategy> --symbol BTCUSDT [--risk USD]`. It reads the strategy's own trades
+(live, then paper, then backtest, labelled) and the `says` line reads plainly, for example
+"In 100 trades, 6 losses in a row is typical and 9 is still normal. At your $5.00 limit a trade,
+9 in a row costs about $47.10." The money uses the risk-per-trade limit. It is report-only and
+never changes a limit or switches anything off. It needs at least 20 trades; below that it says
+so rather than guessing, and the run the strategy is on now never counts toward what is normal.
+Without `--symbol` all its markets are counted together in the order the trades closed: three
+markets that each lost their last 4 read as 12 in a row.
+The dashboard shows the same line on the Ready-to-trade card, the live page and the go-live banner.
+
 ## Switch-off rule
 
 A rule the user decides **before** it is needed: once one live strategy's own closed trades

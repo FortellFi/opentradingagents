@@ -182,7 +182,19 @@ def detail(strategy: str, symbol: str, cfg: Dict) -> Dict:
     if row and row.get("paper"):
         t["version"] = versions.status(row["paper"], cfg)
     t.setdefault("closed", [])
+    t["losing_streak"] = _losing_streak(strategy, symbol, t, cfg)
     return t
+
+
+def _losing_streak(strategy: str, symbol: str, t: Dict, cfg: Dict) -> Dict:
+    """How long a run of losses in a row is normal for this track, report-only. Uses the one
+    shared reader so the page, the CLI and the live page never disagree; it passes the paper
+    trades already in hand so no extra backtest runs, and the Monte Carlo is cached by the
+    trades it used. Room to the floor is account level and not read here, so the page stays
+    offline and fast; the cost in dollars still shows against the risk-per-trade limit."""
+    from . import losing_streak
+    return losing_streak.for_strategy(
+        strategy, symbol, cfg, paper_trades={symbol: t.get("closed") or []})
 
 
 def _charged_costs(run: dict) -> bool:

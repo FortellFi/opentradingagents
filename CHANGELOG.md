@@ -160,6 +160,10 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 - `wait --for KIND [KIND ...]`: your agent waits quietly (local files only, no venue call) until a
   signal, trade, approval, problem or stop happens and gets one answer with a `cursor`; `--since CURSOR`
   continues with no event missed or repeated. Read-only: it never approves, closes or changes anything.
+- `streak <strategy>`: report-only, how long a run of losses in a row is normal over the next 50
+  and 100 trades (plain and block resampled, the longer kept) and what the 1-in-20 run costs at
+  your risk. Without `--symbol` all the strategy's markets count together, in the order the trades
+  closed. Shows on the Ready-to-trade card, the go-live banner, and the `backtest` output.
 - `odds`: the chance to pass an account's rules (profit target, loss limits, deadline), or to be in
   profit after N trades, beside the same number with no edge and a likely range. Report only. Also on
   the connection card; `--strategy` works from a saved backtest without a connection. It gives no figure
