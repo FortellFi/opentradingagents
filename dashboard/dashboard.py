@@ -2059,8 +2059,11 @@ class _Handler(BaseHTTPRequestHandler):
                     if not m.get("built_at") or time.time() - m["built_at"] > 14 * 86400:
                         sec_13f.build_map(contact)
                     cs = sec_13f.cusips_for(sym)["cusips"]
-                    return sec_13f.build(contact, quarters, focus={sym: set(cs)} if cs else {},
-                                         rebuild_focus=bool(cs))
+                    res = sec_13f.build(contact, quarters, focus={sym: set(cs)} if cs else {},
+                                        rebuild_focus=bool(cs))
+                    if res["failed"]:      # said on the page as the job's error, never as "not built yet"
+                        raise RuntimeError(sec_13f.failed_says(res))
+                    return res
                 return self._json(200, {"on": True, "ready": True, **_start_job("funds", build_job)})
             elif u.path == "/api/mood":
                 # Read news mood and crypto mood once now (POST, token-checked, never a poll).

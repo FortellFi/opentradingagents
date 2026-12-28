@@ -98,6 +98,9 @@ KNOWN_RELEASE: Dict[str, str] = {
     # One-off: the National Day of Mourning for President Carter closed the CFTC on 2025-01-09, so
     # that week's report (as of 2025-01-07) was released Monday 2025-01-13 instead of Friday.
     "2025-01-07": "2025-01-13",
+    # Christmas 2026 falls on a Friday: the CFTC's own release schedule goes from Dec 23 to Dec 30, with
+    # no make-up day between, so a report as of Dec 23 is not out on Monday Dec 28.
+    "2026-12-23": "2026-12-30",
 }
 
 #: Before this date the Friday-of-the-week rule is not relied on: in the early years the report came

@@ -505,6 +505,16 @@ def build(contact: str, quarters: int = DEFAULT_QUARTERS, focus: Optional[Dict[s
     return {"built": done, "failed": failed, "plan": p}
 
 
+def failed_says(res: Dict) -> str:
+    """One plain line on the data sets a build could not read, or ''."""
+    bad = res.get("failed") or []
+    if not bad:
+        return ""
+    n = len(bad) + len(res.get("built") or [])
+    return (f"{len(bad)} of {n} data set(s) could not be read ({bad[0]['error']}). What was read is kept; "
+            f"build again to get the rest.")
+
+
 # ------------------------------------------------------------------ CUSIP <-> ticker (fails-to-deliver)
 
 def parse_ftd_listing(html: str) -> List[str]:

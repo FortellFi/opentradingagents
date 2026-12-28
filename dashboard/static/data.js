@@ -24,7 +24,7 @@ export const DS = {data: null, loading: false, err: null, q: "", filter: "all", 
   // never clears them (the input markup renders from here, like the search box).
   tool: {fund: {sym: "", plan: null, res: null, busy: false, err: null, poll: 0},
          news: {sym: "", phrase: "", res: null, busy: false, err: null},
-         cmood: {res: null, busy: false, loaded: false}},
+         cmood: {res: null, busy: false, loaded: false, err: null}},
   toolFocus: null};
 
 /** The label and tone for each source state (the coloured status dot and its one word). */
@@ -309,6 +309,9 @@ function dsToolOff(res, offWord){
   return "";
 }
 
+/* What a failed read says: the plain line and the reason, or "" when it did not fail. */
+function dsReadFail(res){ return res && res.error ? [res.says, res.error].filter(Boolean).join(" ") : ""; }
+
 function dsFundCard(){
   const f = DS.tool.fund;
   const on = dsIsOn("sec-13f");
@@ -319,14 +322,15 @@ function dsFundCard(){
       <input type="text" class="ds-toolin" data-dsfund value="${esc(f.sym)}" placeholder="a stock, e.g. AAPL" aria-label="Stock ticker for fund holdings" autocomplete="off" spellcheck="false">
       <button class="dbtn" data-dsfundplan ${f.busy ? "disabled" : ""}>${f.busy && !f.plan ? "Checking…" : "See the download"}</button></div>`;
     let detail = "";
-    if (f.err) detail = `<p class="ds-toolerr" role="alert">${esc(f.err)}</p>`;
+    // a failed read of the SEC page, or a build that could not read a data set, is said in full
+    const bad = f.err || dsReadFail(f.res) || (f.res && f.res.job && !f.res.job.running && f.res.job.error) || "";
+    if (bad) detail = `<p class="ds-toolerr" role="alert">${esc(bad)}</p>`;
     else if (f.res && f.res.job && f.res.job.running) detail = `<p class="ds-toolrun"><span class="ds-spin" aria-hidden="true"></span>Downloading and reading the data sets, one at a time…</p>`;
     else if (f.res && f.res.says && f.res.quarters_built) detail = `<p class="ds-toolok">${esc(f.res.says)}</p>`;
     else if (f.plan){
       const p = f.plan;
       detail = `<div class="ds-plan">
         <p class="ds-plansay">${esc(p.says || "")}</p>
-        ${p.download_mb ? `<p class="ds-planmb">About <b>${esc(p.download_mb)} MB</b> to download, each data set deleted as soon as it is read.</p>` : ""}
         <button class="dbtn" data-dsfundbuild ${f.busy ? "disabled" : ""}>${f.busy ? "Starting…" : (p.download_mb ? "Build it" : "Nothing to download")}</button></div>`;
     }
     body = input + (dsToolOff(f.res, "Big fund holdings is off.")) + detail;
@@ -338,23 +342,25 @@ function dsNewsCard(){
   const n = DS.tool.news;
   const on = dsIsOn("gdelt");
   let body;
-  if (!on) body = `<p class="ds-tooloff">News mood is off. Switch it on above, then set the search words for a market here.</p>`;
+  if (!on) body = `<p class="ds-tooloff">News mood is off. Switch it on above, then read the news for a market here.</p>`;
   else {
     const input = `<div class="ds-toolrow ds-toolrow2">
       <input type="text" class="ds-toolin ds-toolin-sm" data-dsnewssym value="${esc(n.sym)}" placeholder="market, e.g. AAPL" aria-label="Market symbol" autocomplete="off" spellcheck="false">
       <input type="text" class="ds-toolin" data-dsnewsphrase value="${esc(n.phrase)}" placeholder="exact search words, e.g. &quot;Apple Inc&quot;" aria-label="News search words" autocomplete="off">
       <button class="dbtn" data-dsnewsread ${n.busy ? "disabled" : ""}>${n.busy ? "Reading…" : "Read the news"}</button></div>`;
     let detail = "";
-    if (n.err) detail = `<p class="ds-toolerr" role="alert">${esc(n.err)}</p>`;
+    const bad = n.err || dsReadFail(n.res);
+    if (bad) detail = `<p class="ds-toolerr" role="alert">${esc(bad)}</p>`;
     else if (n.res && n.res.news){
       const nw = n.res.news;
       detail = `<div class="ds-newsres">
-        <p class="ds-toolok">${esc(nw.says || "")}</p>
+        ${nw.error ? `<p class="ds-toolerr" role="alert">The news could not be read this time: ${esc(nw.error)}</p>` : ""}
+        ${nw.error && !nw.known ? "" : `<p class="ds-toolok">${esc(nw.says || "")}</p>`}
         ${nw.attribution ? `<p class="ds-attr">${esc(nw.attribution)}</p>` : ""}</div>`;
     }
     body = input + `<p class="dnote ds-toolhint">A ticker is never searched on its own. Give the exact words so the tone is about the right company.</p>` + detail;
   }
-  return dsToolCard("news", "News search words for a market", "Set the exact words to search for a market, and read the tone of recent news for it.", body);
+  return dsToolCard("news", "News search words for a market", "Give the exact words to search for a market, and read the tone of recent news for it. The words are not saved here.", body);
 }
 
 function dsCmoodCard(){
@@ -374,6 +380,8 @@ function dsCmoodCard(){
     } else if (cm && cm.attribution){
       val = `<p class="dnote">Not read yet.</p><p class="ds-attr">${esc(cm.attribution)}</p>`;
     }
+    const bad = c.err || dsReadFail(c.res) || (cm && cm.error) || "";
+    if (bad) val += `<p class="ds-toolerr" role="alert">Crypto mood could not be read this time: ${esc(bad)}</p>`;
     body = `${val}<button class="dbtn" data-dscmood ${c.busy ? "disabled" : ""}>${c.busy ? "Reading…" : "Read now"}</button>`;
   }
   return dsToolCard("cmood", "Crypto mood", "One Fear and Greed number for the whole crypto market, shown with its source.", body);
@@ -432,9 +440,9 @@ async function dsNewsRead(){
 }
 async function dsCmoodRead(){
   const c = DS.tool.cmood;
-  c.busy = true; paintData(true);
+  c.busy = true; c.err = null; paintData(true);
   try { c.res = await post("/api/mood", {}); c.loaded = true; }
-  catch (e){ /* leave the previous value; a failure is shown by the unchanged state */ }
+  catch (e){ c.err = e.message; }       // the previous value stays, with the reason under it
   c.busy = false; paintData(true);
 }
 /* read the stored crypto mood once when the page opens, without a request to the source (GET) */

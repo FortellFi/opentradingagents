@@ -107,6 +107,12 @@ def test_the_2023_ion_incident_and_carter_mourning_use_the_announced_release():
         == dt.date(2025, 1, 13)                                   # Carter mourning closed 2025-01-09
 
 
+def test_christmas_week_2026_has_no_make_up_release():
+    # the CFTC schedule lists Dec 23 and Dec 30 and nothing between; the business-day rule alone gave Dec 28
+    assert dt.datetime.fromtimestamp(cftc._us_release_known_from("2026-12-23"), dt.timezone.utc) \
+        == dt.datetime(2026, 12, 30, 22, tzinfo=dt.timezone.utc)
+
+
 def test_weekly_sample_keeps_one_point_per_week():
     day = 86_400_000
     base = int(dt.datetime(2026, 12, 14, tzinfo=dt.timezone.utc).timestamp() * 1000)

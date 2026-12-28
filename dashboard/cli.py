@@ -1016,6 +1016,8 @@ def cmd_funds(args) -> None:
     res = sec_13f.build(contact, quarters, focus=focus, windows=windows, rebuild_focus=bool(focus))
     out = sec_13f.summary(sym)
     out["build"] = {"built": res["built"], "failed": res["failed"], "plan": p}
+    if res["failed"]:
+        out["says"] = f"{sec_13f.failed_says(res)} {out['says']}"
     if mapped:
         out["build"]["map"] = mapped
     _print(out)

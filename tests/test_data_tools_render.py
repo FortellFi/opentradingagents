@@ -51,14 +51,16 @@ const getJSON = async () => ({});
 const post = async () => ({});
 __DATA__
 DS.data = __FIX__;
+__STATE__
 paintData(true);
 process.stdout.write(el.innerHTML);
 """
 
 
-def _run(fix):
+def _run(fix, state=""):
     js = (HARNESS.replace("__UTIL__", _module("util"))
-          .replace("__DATA__", _module("data")).replace("__FIX__", json.dumps(fix)))
+          .replace("__DATA__", _module("data")).replace("__FIX__", json.dumps(fix))
+          .replace("__STATE__", state))
     r = subprocess.run(["node", "--input-type=module", "-e", js], capture_output=True, text=True, timeout=30)
     assert r.returncode == 0, r.stderr
     return r.stdout
@@ -92,3 +94,23 @@ def test_no_tools_section_when_no_such_source():
     fix = {"groups": ["prices"], "group_labels": {"prices": "Prices"}, "by_group": {"prices": []}}
     out = _run(fix)
     assert "Data tools" not in out and "Build big fund holdings" not in out and "Crypto mood" not in out
+
+
+def test_a_failed_read_says_why_and_never_looks_like_nothing_happened():
+    out = _run(_fix(), """
+      DS.tool.fund.res = {on: true, says: "Could not read the SEC's 13F page this time.", error: "sec-13f answered 503"};
+      DS.tool.news.res = {news: {on: true, known: false, says: "Nothing stored yet. Run: x", error: "gdelt answered 429"}};
+      DS.tool.cmood.loaded = true;
+      DS.tool.cmood.res = {crypto_mood: {on: true, known: true, crypto_mood: 30, label: "Fear", attribution: "by alternative.me", error: "timed out"}};
+    """)
+    assert "Could not read the SEC's 13F page this time. sec-13f answered 503" in out.replace("&#39;", "'")
+    assert "could not be read this time: gdelt answered 429" in out and "Run: x" not in out
+    assert "could not be read this time: timed out" in out and "30<i> / 100" in out      # the stored value stays
+
+
+def test_a_build_that_failed_shows_its_reason_not_the_empty_text():
+    out = _run(_fix(), """
+      DS.tool.fund.res = {on: true, says: "No 13F data is built yet.", quarters_built: [],
+                          job: {running: false, error: "1 of 2 data set(s) could not be read (not enough free disk space)"}};
+    """)
+    assert "not enough free disk space" in out and "No 13F data is built yet" not in out

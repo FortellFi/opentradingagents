@@ -134,3 +134,22 @@ def test_new_routes_need_the_page_token():
     check = src.index("self._token_ok()", post)
     for path in ("/api/insiders", "/api/positioning", "/api/funds", "/api/mood"):
         assert src.index(f'u.path == "{path}"', post) > check
+
+
+def test_a_build_that_could_not_read_a_data_set_says_so(api, monkeypatch):
+    import time as _t
+    from dashboard import dashboard as dash
+    sources.change("sec-13f", on=True)
+    sources.change("sec-edgar", contact="you@example.com")
+    monkeypatch.setattr(sec_13f, "build_map", lambda contact: {})
+    monkeypatch.setattr(sec_13f, "build", lambda *a, **k: {
+        "built": ["w1"], "failed": [{"window": "w2", "error": "sec-13f answered 503"}], "plan": {}})
+    dash._JOBS.clear()
+    assert api("/api/funds", {"symbol": "MADE", "confirm": True})[1]["started"]
+    for _ in range(100):
+        job = api("/api/funds?symbol=MADE")[1]["job"]
+        if not job["running"]:
+            break
+        _t.sleep(0.02)
+    assert job["error"].startswith("1 of 2 data set(s) could not be read (sec-13f answered 503)")
+    dash._JOBS.clear()
