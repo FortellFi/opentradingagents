@@ -239,6 +239,7 @@ def _follow(path: Path) -> Dict:
     bad, own, last = [], [], {"line": 0, "at": None, "event": None}
     since, first, region, newest, pos = None, None, 0, b"", 0
     seen: List[Tuple[int, int, str]] = []   # (start, start of the last linked line before it, how it was written)
+    past: List[Tuple[Dict, bytes]] = []     # the same lines, to name them
     for n, line in enumerate(_split(data), 1):
         start, pos = pos, pos + len(line)
         row = _linked(line)
@@ -250,9 +251,11 @@ def _follow(path: Path) -> Dict:
                 bad.append({**me, "why": "no_note"})
             if row[FIELD] == digest(data[region:start]):
                 pass
-            elif (crossed := _out_of_order(data, seen, row[FIELD], sure)) is not None:
-                if crossed:   # lines without a link are listed as such; these would look like nothing at all
-                    bad.append({**me, "why": "crossed"})
+            elif (between := _out_of_order(data, seen, row[FIELD], sure)) is not None:
+                if any(theirs != "plain" for _, _, theirs in seen[between:]):
+                    bad.append({**me, "why": "crossed"})   # these would look like nothing at all
+                if not since:   # lines without a link are listed below, but only once there is a linked one
+                    bad += [{**them, "why": _unlinked(x)} for them, x in past[between:] if x.strip()]
             else:
                 bad.append({**me, "why": "link" if "link" in unsure else "lock"} if "link" in unsure or not sure else
                            {**last, "why": "changed" if last["line"] else "gone"})
@@ -265,6 +268,7 @@ def _follow(path: Path) -> Dict:
         elif since and line.strip():
             bad.append({**me, "why": _unlinked(line)})
         seen.append((start, region, "plain" if not row else "locked" if sure else "unlocked"))
+        past.append((me, line))
         if row:
             region, newest = start, line
         last = me
@@ -277,17 +281,16 @@ def _follow(path: Path) -> Dict:
             "pending": bool(note and note.get("pending")) or any(m["why"] == "no_note" for m in bad)}
 
 
-def _out_of_order(data: bytes, seen: List[Tuple[int, int, str]], link: str, sure: bool) -> Optional[bool]:
+def _out_of_order(data: bytes, seen: List[Tuple[int, int, str]], link: str, sure: bool) -> Optional[int]:
     """Two programs wrote at once, one of them without the lock, or an older version did: does the link
-    fit the log as it was just before the lines that came in between? None: it does not. Else: was one
-    of those a linked line? A line that had the lock can only be overtaken by lines without it."""
-    crossed = False
-    for start, region, theirs in reversed(seen[-LOOK_BACK:]):
+    fit the log as it was just before the lines that came in between? None: it does not. Else: which of
+    ``seen`` is the first of those. A line that had the lock can only be overtaken by lines without it."""
+    for i in range(len(seen) - 1, max(len(seen) - LOOK_BACK, 0) - 1, -1):
+        start, region, theirs = seen[i]
         if sure and theirs == "locked":
             return None
-        crossed = crossed or theirs != "plain"
         if link == digest(data[region:start]):
-            return crossed
+            return i
     return None
 
 

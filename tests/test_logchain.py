@@ -310,6 +310,37 @@ def test_the_page_reads_it(api):
     assert status == 200 and got["ok"] is True and got["honest"]
 
 
+def _exit_of(*argv):
+    from dashboard import cli
+    try:
+        cli.main(["log-check", *argv])
+    except SystemExit as e:
+        return e.code or 0
+    return 0
+
+
+def test_the_command_ends_differently_for_each_answer(capsys, monkeypatch):
+    """0 unchanged, 1 changed or the check failed, 2 a part could not be checked: a script that only looks at
+    the exit code never takes the last one for fine."""
+    assert _exit_of() == 0                                   # nothing to check yet
+    _fill()
+    assert _exit_of() == 0
+    code = logchain.new_code()["code"]
+    with open(state.home() / TRADES, "a") as f:
+        f.write(json.dumps({"at": 1766400000, "event": "opened"}) + "\n")
+    assert logchain.check()["state"] == "not_checked" and _exit_of() == 2
+    assert _exit_of("--code", code) == 0                     # what the code covers is still as it was
+    assert _exit_of("--code", "AAAA-BBBB-CCCC") == 1
+    _edit(1)
+    assert _exit_of() == 1 and _exit_of("--code", code) == 1
+    monkeypatch.setattr(logchain, "_look", lambda: 1 / 0)
+    assert _exit_of() == 1
+    capsys.readouterr()
+    assert _exit_of("--help") == 0
+    said = " ".join(capsys.readouterr().out.split())
+    assert "exit code: 0 unchanged, 1 changed or the check failed, 2 a part could not be checked" in said
+
+
 def test_the_command_fails_when_the_log_does_not_match(capsys):
     from dashboard import cli
     _fill()
@@ -615,6 +646,50 @@ def test_an_older_version_writing_at_the_same_time_is_no_edit():
     assert [p.wait(60) for p in procs] == [0, 0, 0]
     assert len(_lines()) == 1101
     _open(["no_link"])
+
+
+def _grown(n=60):
+    """A log from before the check existed, and what this version wrote behind it."""
+    (state.home() / TRADES).write_text("".join(
+        json.dumps({"at": 1766300000 + i, "event": "opened", "symbol": "ZEPH", "i": i}) + "\n" for i in range(n)))
+    _fill(3)
+    assert logchain.check()["state"] == "unchanged"
+    return _lines()
+
+
+@pytest.mark.parametrize("more", [1, 3])
+def test_an_entry_added_just_before_the_first_linked_one_is_said(more):
+    """The first linked line holds the whole older file. A line that came in right before it looks the same
+    as one an older version wrote at that very moment: not an edit, and never "unchanged"."""
+    rows = _grown()
+    added = [json.dumps({"at": 1766400000, "event": "closed", "pnl": 900, "i": i}) for i in range(more)]
+    _save([*rows[:60], "", *rows[60:]])                                 # an empty line says nothing
+    assert logchain.check()["state"] == "unchanged"
+    _save([*rows[:60], *added, *rows[60:]])
+    got = _open(["no_link"])
+    assert [(m["line"], m["to"]) for m in got["not_checked"]] == [(61, 60 + more)], got["not_checked"]
+    trader._journal("closed", symbol="ZEPH")
+    assert _open(["no_link"])["not_checked"][0]["line"] == 61           # said for good
+
+
+def test_what_is_no_entry_before_the_first_linked_one_is_an_edit():
+    rows = _grown()
+    _save([*rows[:60], "tidied by hand", *rows[60:]])
+    assert logchain.check()["state"] == "edited"
+
+
+@pytest.mark.parametrize("back", [1, 5, logchain.LOOK_BACK - 1, logchain.LOOK_BACK, logchain.LOOK_BACK + 5])
+def test_an_entry_added_further_up_in_the_older_part_is_an_edit(back):
+    rows = _grown()
+    _save([*rows[:60 - back], json.dumps({"at": 1766400000, "event": "closed", "pnl": 900}), *rows[60 - back:]])
+    assert logchain.check()["state"] == "edited"
+
+
+def test_more_entries_than_two_programs_can_cross_are_an_edit():
+    rows = _grown()
+    many = [json.dumps({"at": 1766400000, "event": "closed", "i": i}) for i in range(logchain.LOOK_BACK + 1)]
+    _save([*rows[:60], *many, *rows[60:]])
+    assert logchain.check()["state"] == "edited"
 
 
 # ------------------------------------------------------------------ writing without the lock

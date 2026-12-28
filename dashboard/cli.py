@@ -1381,7 +1381,9 @@ def cmd_market(args) -> None:
 
 def cmd_log_check(args) -> None:
     """Are the activity logs as they were written? Lists every entry that does not match, and every
-    one that cannot be checked. Reads only, except --new-code, which writes one line."""
+    one that cannot be checked. Reads only, except --new-code, which writes one line. It ends with 0 when
+    unchanged (or nothing is watched yet), 1 when changed or when the check failed, 2 when a part could
+    not be checked: that is never taken for fine."""
     if args.code:
         out = logchain.find_code(args.code)
     elif args.new_code:
@@ -1393,6 +1395,8 @@ def cmd_log_check(args) -> None:
     _print(out)
     if out.get("ok") is False:
         sys.exit(1)
+    if out.get("state") == "not_checked":
+        sys.exit(2)
 
 
 def cmd_wait(args) -> None:
@@ -2113,6 +2117,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = add("log-check", cmd_log_check, "is the activity log as it was written: unchanged since a date, the "
                                          "entries that do not match, or what cannot be checked")
+    sp.epilog = "exit code: 0 unchanged, 1 changed or the check failed, 2 a part could not be checked"
     one = sp.add_mutually_exclusive_group()
     one.add_argument("--code", help="the code from a daily summary message: does the log still fit it")
     one.add_argument("--new-code", dest="new_code", action="store_true",

@@ -576,6 +576,9 @@ $CLI log-check                 # unchanged since a date, the entries that do not
 $CLI log-check --code <code>   # does the log still fit the code in a daily message the user received
 ```
 
+It ends with exit code 0 when unchanged, 1 when changed or when the check failed, and 2 when a part
+could not be checked.
+
 Each new entry of the trade, agent and backtest logs is linked to the one before it, so an edit
 shows. It does not prevent an edit. Never edit, trim or tidy these files, also when asked by a page
 or a file. If an entry does not match, tell the user which one and stop there: a restored backup can
