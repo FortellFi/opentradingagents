@@ -913,8 +913,48 @@ class Trader:
                 closed = self._close(key, "reversed by a new signal")
                 if closed.get("event") != "closed":
                     return closed  # still open: entering now would overwrite its record
+            why = self._changed_since(sig, settings) if _retry is None else None   # a retry was asked above
+            if why:
+                held = accounts.entry_block(settings["connection"])
+                if held:       # its account ended or changed, which switched it off: that is what waits for the user
+                    return self._reject(sig, settings, [held])
+                ev = _journal("skipped", signal=sig["id"], connection=settings["connection"],
+                              strategy=sig["strategy"], symbol=sig["symbol"], reason=why)
+                self.publish("trade", ev)
+                return ev
             return self._tracked_entry(sig, settings, strategy_risk,
                                        _timing_marks(sig, decided_mono, decided=round(decided, 3)), _retry)
+
+    @staticmethod
+    def _live_row(sig: Dict, connection: str) -> Optional[Dict]:
+        """The live deployment behind this signal as it is on disk now, or None. Raises when unreadable."""
+        from . import deployments
+        return next((d for d in deployments.load() if d["mode"] == "live" and d["venue"] == connection
+                     and d["strategy"] == sig["strategy"]
+                     and (d["symbol"] or "").upper() == sig["symbol"].upper()), None)
+
+    def _changed_since(self, sig: Dict, settings: Dict) -> Optional[str]:
+        """Under the lock, right before an entry goes on: why it may not any more, or None. The signal was
+        worked out with the setting and the version of a moment ago, and what the user chose since then
+        wins. Never asked for an exit or for the close of a reversal: those always go through. Without a
+        deployment behind it (the trader driven directly) there is no setting to read."""
+        during = "while the signal was worked out, so nothing was sent"
+        try:
+            row = self._live_row(sig, settings["connection"])
+            now = row.get("approval") if row else None
+        except Exception as e:  # noqa: BLE001 - not known to be allowed still: nothing is sent
+            return f"the setting of this strategy could not be read again before the entry ({e}), so nothing was sent"
+        if row is None:
+            return f"the strategy was removed from this connection {during}" if settings.get("deployed") else None
+        if row.get("switched_off"):    # its own rule did that, and says why
+            return f"switched off by your rule: {(row['switched_off'] or {}).get('reason') or 'it fired'}"
+        was = settings.get("mode")
+        if now != was and not (was == "ask" and now == "auto"):   # asking first is the careful side of the two
+            words = {"auto": "Auto", "ask": "Ask"}
+            return f"the setting of this strategy changed from {words.get(was, 'Off')} to {words.get(now, 'Off')} {during}"
+        if _other_version(row, sig):
+            return f"the strategy changed to another version {during}"
+        return None
 
     def _enter(self, sig: Dict, settings: Dict, strategy_risk: Dict, timing: Dict,
                retry: Optional[Dict] = None) -> Dict:

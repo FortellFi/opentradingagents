@@ -1068,7 +1068,8 @@ class Live:
             v1["fingerprint"] = fp
         if sig.get("any_version"):
             v1["any_version"] = True
-        settings = {"connection": connection, "mode": mode}
+        # ``deployed``: a live row is behind it, so the trader reads that row again before an entry
+        settings = {"connection": connection, "mode": mode, "deployed": True}
 
         def run():
             try:

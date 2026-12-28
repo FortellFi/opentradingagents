@@ -445,6 +445,11 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   runs free. Results already saved are not changed.
 
 ### Fixed
+- What you choose while a signal is being worked out now wins over it. The live loop hands an entry to the
+  trader with the setting it saw a moment before; when you switched the strategy to Off or Ask, switched its
+  version or dropped it in between, the entry could still go out. The trader now reads the live row again, under
+  its lock, before every entry, and sends nothing when it changed or cannot be read. The journal says why. An exit
+  and the close of a reversal always go through.
 - macOS: exchange keys belong to one data folder. The Keychain was asked by connection name alone, so a
   second dashboard on another `OPENTRADINGAGENTS_HOME` (a preview, a test, a copy) with a connection of
   the same name was given the keys of the first and could close its positions. The usual folder keeps
