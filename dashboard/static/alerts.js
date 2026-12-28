@@ -39,7 +39,7 @@ function tradeTitle(e){
     case "closed": return `Closed ${sideSym} at the exchange`;
     case "approval_requested": return `Approval asked · ${sideSym}`;
     case "rejected": return `Order rejected · ${sideSym}`;
-    case "failed": return e.action === "close" ? `Close failed · ${sideSym}, trying again` : `Order failed · ${sideSym}`;
+    case "failed": return e.held ? `Not closed: ${sideSym} waits for your answer` : e.action === "close" ? `Close failed · ${sideSym}, trying again` : `Order failed · ${sideSym}`;
     case "close_failed": return `Could not close · ${sideSym} is still open`;
     case "floor_reached": return `Loss floor reached · ${e.connection || ""}`;
     case "missing_but_protected": return `Not shown, but its stop is live · ${sideSym}`;

@@ -518,6 +518,36 @@ its own. `$CLI trading` shows the state under `stop_entries`. The dashboard has 
 ("Stop new trades", beside "Stop all trading"), with an amber strip while it is on. The kill switch
 wins when both are on, and turning the kill switch off does not allow new trades again.
 
+## When an account ends and a new one starts
+
+A connection can trade one account and then another (an account with a time limit ends and a
+new one opens on the same key). Each account has a short local key (`a2`) and a label
+("Account 2"); the venue's own id is never shown.
+
+```
+$CLI accounts                     # each connection's account now, the ones that ended, results
+$CLI accounts --show a1           # one account and its closed trades
+$CLI accounts --show a1 --label "First try"   # a local name only
+$CLI trading --account current    # current (default view on the page), all, a key or a label
+$CLI review --account a1          # one account's review
+```
+
+When an account ends or changes, nothing new opens on that connection: its strategies are
+switched off, waiting approvals are cancelled, and `accounts` says why (`hold.says`). Closing
+and stops keep working. **Starting on the new account is the user's own choice, on the
+dashboard page**: they set its loss floor and pick which strategies trade on it. You cannot
+do it from the command line; tell them where it is. If an account was marked ended by mistake,
+that too is theirs to undo there ("It has not ended"): the venue is read again and must say the
+account is active, limits and the loss count stay as they were, and its strategies stay off.
+A strategy you set to trade while an account is held is switched off when the user starts it. A position marked `account_unsure` was
+booked while the venue could not say which account it is on: it stays covered, and new
+entries on that connection wait until a good read of the venue clears it.
+
+A position marked `account_ask` is held for the user's answer: the app cannot tell whether it is
+its own trade or one the user opened. **The kill switch does not close it** (`kill` lists it under
+`failed` with `held: true`). Say so plainly, and tell the user to close it on the venue or to
+answer on the page when they start the account.
+
 ## Stopping everything
 
 If the user wants to stop, or anything looks wrong:

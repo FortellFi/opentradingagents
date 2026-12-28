@@ -91,6 +91,8 @@ const {versionLine} = (() => { __VERSION__
 // the shared cost helper lives in desk.js (imported by desk-v3.js); mirror it here, as the harness
 // stubs desk.js rather than inlining it
 const costed = r => { const c = r && r.costs; return !!c && ((+c.fee_bps || 0) > 0 || (+c.slippage_bps || 0) > 0); };
+// the account view (accounts.js), without its click listeners: the harness has no real document
+__ACCOUNTS__
 __DESKV3__
 const out = {};
 // Items 2/4: with paper tracks present, the default "all" scope shows a card per account (venue +
@@ -102,6 +104,32 @@ DV.gv = _single;
 DV.stageFilter = "live";
 try { out.live = renderDeskV3(); } catch (e){ out.live = "THREW: " + e.message + "\\n" + (e.stack||""); }
 try { DV.gv = "all"; out.heroall = renderDeskV3(); DV.gv = _single; } catch (e){ out.heroall = "THREW: " + e.message; }
+// the Account views (accounts.js): the Overview as it renders for each account and for all of them
+out.acctviews = {};
+// the account notice at the bottom of the sidebar, and its slim bar for narrow screens
+try {
+  const _n = "fortell-eval", _paint = acPaintDialog;
+  acPaintDialog = () => {}; document.getElementById = document.getElementById || (() => null);
+  acctOpenDialog(_n); out.acctdialog = acDialog(); out.acctkey = AC.key;
+  AC.floor[_n] = "12.5"; AC.pick[_n] = {"x|Y": "auto"}; AC.ans[_n] = {k: "mine"};
+  acctOpenDialog(_n); out.acctkept = AC.floor[_n] || "";
+  const _h = (acConns()[_n] || {}).hold;
+  if (_h && _h.to){   // the venue moves on while the window is open
+    _h.to = "a3"; out.acctmoved = acDialog();
+    acctOpenDialog(_n); out.acctcleared = [AC.floor[_n], AC.pick[_n], AC.ans[_n], AC.key].map(x => x ?? null);
+    _h.to = "a2";
+  }
+  AC.dlg = null; acPaintDialog = _paint;
+} catch (e){ out.acctdialog = "THREW: " + e.message; }
+try { out.notice = acNoticeHTML(acNotices(), false); out.noticebar = acNoticeHTML(acNotices(), true); } catch (e){ out.notice = out.noticebar = "THREW: " + e.message; }
+const _acList = ((S.data.trading || {}).accounts || {}).accounts || [];
+if (_acList.length > 1){
+  const _view = S.view; S.view = "overview";
+  ["current", "all", ..._acList.filter(a => !a.current).map(a => a.key)].forEach(k => {
+    try { out.acctviews[k] = acctWith(k, () => renderDeskV3()); } catch (e){ out.acctviews[k] = "THREW: " + e.message + "\\n" + (e.stack||""); }
+  });
+  S.view = _view;
+}
 // item 8: the account card's Paper side of the Real|Paper toggle
 try { DV.gv = "all"; DV.heroMode = "paper"; out.heropaper = renderDeskV3(); DV.heroMode = "real"; DV.gv = _single; } catch (e){ out.heropaper = "THREW: " + e.message; }
 DV.stageFilter = "paper";
@@ -200,9 +228,16 @@ def news_source() -> str:
     return src[:src.index("document.addEventListener")]
 
 
+def accounts_source() -> str:
+    """The account view module, without its document listeners."""
+    src = module("accounts")
+    return src[:src.index("document.addEventListener")]
+
+
 def render(page, d, tmp_path) -> dict:
     src = (HARNESS
            .replace("__NEWS__", news_source())
+           .replace("__ACCOUNTS__", accounts_source())
            .replace("__VERSION__", module("version"))
            .replace("__DESKV3__", module("desk-v3"))
            .replace("__PAGE__", json.dumps(page))
@@ -2719,6 +2754,150 @@ def test_every_positions_table_uses_the_full_page_width():
     css = (Path(__file__).resolve().parents[1] / "dashboard" / "dashboard.html").read_text()
     rules = re.findall(r"^\.(?:pos-wrap|pos-tbl[^{]*)\{([^}]*)\}", css, flags=re.M)
     assert rules and not any("max-width" in r for r in rules)
+
+
+# ── the Account views keep every part of the account card ─────────────────────
+
+def accounts_page(page):
+    """Two accounts on the one connection: a1 ended 10 days ago, a2 trading now."""
+    p = copy.deepcopy(page)
+    ended = NOW - 10 * 86400
+    for r in p["trading"]["journal"]:
+        if r.get("event") == "closed":
+            r["account"] = "a2"
+            r["connection"] = "fortell-eval"
+    for i, pnl in enumerate((1.2, -0.4, 2.1, -0.8, 1.5)):
+        p["trading"]["journal"].append({"at": ended - (6 - i) * 86400, "event": "closed", "connection": "fortell-eval",
+                                        "account": "a1", "strategy": "ma-envelope-reversion", "symbol": "VVVUSDT",
+                                        "side": "long", "pnl": pnl, "entry": 25.0, "exit": 25.5, "qty": 1})
+    for pos in p["trading"]["positions"]:
+        pos["account"] = "a2"
+    p["trading"]["accounts"] = {
+        "accounts": [
+            {"key": "a1", "connection": "fortell-eval", "label": "Account 1", "state": "ended", "current": False,
+             "started_at": ended - 14 * 86400, "first_seen": ended - 14 * 86400, "ended_at": ended,
+             "start_equity": 100.0, "final_equity": 103.6, "result_usd": 3.6, "reason": "its time ran out",
+             "trades": 5, "trades_wins": 3, "trades_losses": 2, "trades_pnl": 3.6, "trades_unknown_pnl": 0,
+             "legacy": False, "currency": "USD"},
+            {"key": "a2", "connection": "fortell-eval", "label": "Account 2", "state": "active", "current": True,
+             "started_at": ended + 3600, "first_seen": ended + 3600, "ended_at": None, "start_equity": 100.0,
+             "trades": 1, "trades_wins": 0, "trades_losses": 1, "trades_pnl": -0.61, "trades_unknown_pnl": 0,
+             "legacy": False, "currency": "USD"}],
+        "connections": {"fortell-eval": {"current": "a2", "removed": False, "checking": False, "hold": None}},
+        "unreadable": None}
+    return p
+
+
+@pytest.mark.parametrize("view", ["current", "all", "a1"])
+def test_every_account_view_keeps_the_chart_ranges_floor_figures_and_limits(page, d, tmp_path, view):
+    html = render(accounts_page(page), d, tmp_path)["acctviews"][view]
+    assert not html.startswith("THREW"), html
+    for part in ('class="d3-eq"', 'class="eq-chart"', 'class="eqc-wrap"', 'data-chart=',
+                 'data-eqrange="1d"', 'data-eqrange="1w"', 'data-eqrange="1m"', 'data-eqrange="all"',
+                 "worst case", "loss floor", "past floor", 'class="d3-lim', "<h2>Limits</h2>",
+                 ">Account value<", ">Profit / loss<", ">Open P&L<", ">Room left<"):
+        assert part in html, f"{part} is missing in the {view} view"
+
+
+def test_the_ended_account_shows_its_own_life_and_figures(page, d, tmp_path):
+    html = render(accounts_page(page), d, tmp_path)["acctviews"]["a1"]
+    assert "Account 1" in html and ">Ended<" in html and "Started with" in html and "Result" in html
+    assert "eqc-dot" in html, "its own trades are dots on its own line"
+    assert "in force now" in html
+    assert "+$3.60" in html
+
+
+def test_all_accounts_draws_one_line_per_account_and_keeps_the_title_elsewhere(page, d, tmp_path):
+    out = render(accounts_page(page), d, tmp_path)
+    html = out["acctviews"]["all"]
+    assert html.count("<polyline") >= 2 and "Account 1 · fortell-eval" in html and "Account 2 · fortell-eval" in html
+    assert "Every account, ended ones too" in html
+    plain = render(page, d, tmp_path)["heroall"]
+    assert ">All accounts<" in plain, "the normal view keeps its title"
+
+
+# ── the account notice: small, in the sidebar, one per kind ──────────────────
+
+def held(page, hold, label="Account 1"):
+    p = accounts_page(page)
+    p["trading"]["accounts"]["accounts"][0]["label"] = label
+    p["trading"]["accounts"]["connections"]["fortell-eval"]["hold"] = hold
+    return p
+
+
+def test_the_notice_for_a_new_account_is_small_and_complete(page, d, tmp_path):
+    out = render(held(page, {"kind": "changed", "from": "a1", "to": "a2", "offer": []}), d, tmp_path)
+    n = out["notice"]
+    assert "Account 1" in n and "ended" in n and "+$3.60" in n and "Account 2 is ready" in n
+    assert 'data-acopen="fortell-eval"' in n and "Start Account 2" in n and "Look back" in n
+    assert "Nothing trades" not in n, "no sentences in the sidebar"
+    assert 'data-acopen="fortell-eval"' in out["noticebar"] and ">Start<" in out["noticebar"]
+    for view, html in out["acctviews"].items():
+        assert "ac-note" not in html and "ac-card" not in html, f"the notice is no longer in the {view} page body"
+
+
+def test_the_notice_while_waiting_for_a_new_account(page, d, tmp_path):
+    n = render(held(page, {"kind": "ended", "from": "a1", "to": None, "offer": []}), d, tmp_path)["notice"]
+    assert "Waiting for a new account" in n and "Details" in n and "Start" not in n and "Look back" in n
+
+
+def test_a_wrong_end_can_be_undone_from_the_window(page, d, tmp_path):
+    out = render(held(page, {"kind": "ended", "from": "a1", "to": None, "offer": []}), d, tmp_path)["acctdialog"]
+    assert 'data-acreopen="fortell-eval"' in out and "It has not ended" in out and "strategies stay off" in out
+    new = render(held(page, {"kind": "changed", "from": "a1", "to": "a2", "offer": []}), d, tmp_path)["acctdialog"]
+    assert "Start on Account 2" in new and "data-acreopen" not in new, "a new account is a start, with its own floor"
+
+
+def test_a_choice_belongs_to_the_account_the_window_showed(page, d, tmp_path):
+    ended = render(held(page, {"kind": "ended", "from": "a1", "to": None, "offer": []}), d, tmp_path)
+    assert ended["acctkey"] == "a1"
+    out = render(held(page, {"kind": "changed", "from": "a1", "to": "a2", "offer": []}), d, tmp_path)
+    assert out["acctkey"] == "a2" and out["acctkept"] == "12.5", "the same account keeps what was typed"
+    moved = out["acctmoved"]
+    assert "The account changed" in moved and "Nothing was changed" in moved and "Account 2" in moved
+    assert 'data-acopen="fortell-eval"' in moved and "data-acgo" not in moved, "no Start for an account not shown"
+    assert out["acctcleared"] == [None, None, None, "a3"], "a floor typed for one account is not offered for the next"
+
+
+def test_every_account_choice_is_sent_with_the_key_that_was_shown():
+    src = (PAGE.parent / "static" / "accounts.js").read_text()
+    posts = re.findall(r'post\([^;]*?/api/accounts/(?:start|keep|reopen)[^;]*?\{([^}]*)\}', src)
+    assert len(posts) == 3 and all("account: AC.key" in p for p in posts), posts
+
+
+@pytest.mark.parametrize("to", [None, "a2"])
+def test_a_held_trade_says_stop_all_does_not_cover_it_everywhere(page, d, tmp_path, to):
+    p = held(page, {"kind": "changed" if to else "ended", "from": "a1", "to": to, "offer": []})
+    p["trading"]["positions"][0].update(connection="fortell-eval", account_ask=True)
+    out = render(p, d, tmp_path)
+    assert "Stop all skips 1 trade" in out["notice"]
+    assert "Stop all trading does not close" in out["acctdialog"]
+    assert "Stop all skips it" in out["acctviews"]["all"], "and on the position itself"
+
+
+def test_the_notice_when_the_balance_rose(page, d, tmp_path):
+    n = render(held(page, {"kind": "balance", "from": "a2", "to": "a2", "rise": 6.0, "before": 100, "after": 106}), d, tmp_path)["notice"]
+    assert ">Balance<" in n and "rose" in n and "+$6.00" in n and "Check it" in n and "not profit yet" in n
+
+
+def test_a_long_label_keeps_its_full_name_in_the_hover(page, d, tmp_path):
+    long = "My very long evaluation account name"
+    n = render(held(page, {"kind": "changed", "from": "a1", "to": "a2", "offer": []}, label=long), d, tmp_path)["notice"]
+    assert f'<span class="ac-nl">{long}</span>' in n and f'title="{long} on fortell-eval ended' in n
+
+
+def test_several_waiting_connections_make_one_notice_with_a_count(page, d, tmp_path):
+    p = held(page, {"kind": "changed", "from": "a1", "to": "a2", "offer": []})
+    p["trading"]["accounts"]["connections"]["other"] = {"current": None, "removed": False, "checking": False,
+                                                       "hold": {"kind": "ended", "from": "a1", "to": None}}
+    n = render(p, d, tmp_path)["notice"]
+    assert "2 accounts need you" in n and 'data-acopen="__list"' in n
+
+
+def test_the_sidebar_holds_a_labelled_notice_region():
+    html = PAGE.read_text()
+    assert 'id="acSide" role="region" aria-label="Account notices"' in html
+    assert 'id="acTop" role="region" aria-label="Account notices"' in html
 
 
 VERSION_HARNESS = """

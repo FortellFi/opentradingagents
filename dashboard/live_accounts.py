@@ -116,6 +116,14 @@ class LiveAccountReader:
         except Exception:  # noqa: BLE001 - the journey is optional; a failure never breaks the read
             entry["journey"] = None
         self._store(name, entry)
+        # Which account the venue shows, from the read just made (accounts.py). Only after a
+        # good read: an error is never taken as a new account.
+        watch = getattr(self._trader, "observe_account", None)
+        if watch is not None and entry["error"] is None and entry["balance"] is not None:
+            try:
+                watch(name, ad, entry["balance"])
+            except Exception:  # noqa: BLE001 - the account card must never fail over this
+                pass
 
     def _store(self, name: str, entry: Dict) -> None:
         with self._lock:
