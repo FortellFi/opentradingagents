@@ -22,7 +22,7 @@ import {L} from "./library.js";
 import {connect, loadState} from "./live.js";
 import {motionPing} from "./motion.js";
 import {P} from "./profile.js";
-import {MON, S, remoteCan, active, ago, byId, fmtClock, fmtDT, fmtDay, fmtP, fmtUsd, fmtUsdS, human, idOf, itip, now, p2, paint, render, sideHTML} from "./state.js";
+import {MON, S, remoteCan, remoteWhy, active, ago, byId, fmtClock, fmtDT, fmtDay, fmtP, fmtUsd, fmtUsdS, human, idOf, itip, now, p2, paint, render, sideHTML} from "./state.js";
 
 /* ── trading ────────────────────────────── */
 export const T = {
@@ -297,7 +297,8 @@ export function stopSummaryHTML(stop){
 const STOP_X = `<button class="tx" data-tr="stop-x" aria-label="Dismiss"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>`;
 export function stopBannerHTML(){
   const s = T.stop, tr = trading(), kill = !!tr.kill_switch, held = stopHeldHTML(stopHeld()), open = positions().length - stopHeld().length;
-  // on every banner that says trading is stopped: this button is the only way to turn it back on
+  // on every banner that says trading is stopped: this button is the only way to turn it back on.
+  // On the remote link it needs full control; below that resumeBtnHTML says where to resume.
   const resume = resumeBtnHTML();
   if (s && s.phase === "working"){
     const head = s.on ? "Stopping trading…" : "Resuming trading…";
@@ -462,7 +463,8 @@ export function stopEntriesStripHTML(){
   const n = positions().length, se = stopEntries();
   const running = n ? `${n} position${n === 1 ? " keeps" : "s keep"} running` : "No open positions";
   return `<div class="banner hold" role="status"><div class="grow"><b>New trades are stopped.</b> ${running}.${seEndsText(se.until)}</div>
-    ${remoteCan("full") ? `<button class="btn" data-tr="allow-entries" ${T.seBusy ? "disabled" : ""}>${T.seBusy ? "Allowing…" : "Allow new trades"}</button>` : `<span class="dnote">Allow them on the computer that runs the dashboard.</span>`}</div>`;
+    ${remoteCan("full") ? `<button class="btn" data-tr="allow-entries" ${T.seBusy ? "disabled" : ""}>${T.seBusy ? "Allowing…" : "Allow new trades"}</button>`
+      : `<span class="dnote">To allow them: ${esc(remoteWhy())}</span>`}</div>`;
 }
 export function confirmStopEntries(){
   const n = positions().length;
@@ -1201,6 +1203,7 @@ export function floorNoteHTML(c, tr){
   return `<span class="msg down floornote" role="status">Loss floor reached${isNum(f.loss) ? `: down ${fmtUsd(f.loss)}` : ""}${isNum(f.floor) ? ` of ${f.own ? "this account's own" : "your"} ${fmtUsd(f.floor)} floor` : ""}. Your agent closed what it opened here and places nothing new until you ${f.own ? "" : "raise the floor or "}re-measure the account.</span>`;
 }
 export function floorBtnHTML(c, busy, tr){
+  if (!remoteCan("full")) return floorOf(c, tr) || c.remeasure ? `<span class="dnote">To re-measure: ${esc(remoteWhy())}</span>` : "";
   return floorOf(c, tr) || c.remeasure ? `<button class="dbtn" data-tr="conn-rebaseline" data-name="${esc(c.name)}" ${busy ? "disabled" : ""}>${busy === "rebaseline" ? "Measuring…" : "Re-measure"}</button>` : "";
 }
 /* Whether this app's positions on a connection were checked at the venue, said plainly: when

@@ -11,6 +11,7 @@ import {paintSettings} from "./settings.js";
 import {STRAT, paintStrategy} from "./strategy.js";
 import {paintBar, paintConnections, paintSetup, paintTrading, trading} from "./trading.js";
 import {paintData} from "./data.js";
+import {paintRemoteBanner, paintRemotePanel} from "./remote.js";
 import {paintWhatif} from "./whatif.js";
 
 export const qs = new URLSearchParams(location.search);
@@ -29,6 +30,10 @@ function readRemote(){
   catch (e){ return null; }
 }
 export const remoteCan = need => !S.remote || (need === "stop" ? S.remote.access !== "read" : need === "keys" ? !!S.remote.allow_keys : S.remote.access === "full");
+/* What to do for a button that needs full control and is not here: follows "To allow them: ".
+   "" on this computer's own page. */
+export const remoteWhy = () => remoteCan("full") ? "" : S.remote.can_unlock
+  ? "enter your passphrase under Manage." : "use the computer that runs the dashboard, or raise the link to full control.";
 export const START_EQUITY = 10000;
 
 /* ── formatting ─────────────────────────── */
@@ -134,6 +139,8 @@ export function paint(){
   paintBar();
   paintSetup();
   paintAlerts();
+  paintRemoteBanner();
+  paintRemotePanel();
   paintLive(); paintClock(); applyFlash();
   // live motion: compare this fresh paint to the last one by stable key and start only the motion
   // for values that really changed (counts, row slides, card accents, meters, the live ring)

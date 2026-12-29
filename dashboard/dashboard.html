@@ -117,6 +117,11 @@ h1,h2,h3,p{margin:0}
 /* the kill switch is on: a persistent down-coloured state, never a plain green "Live" */
 .conn[data-s=stopped]{border-color:var(--down)}
 .conn .upd{color:var(--text-3)}
+/* the remote link's own pill: what this session may do, and a way out */
+.rmt{display:flex;align-items:center;gap:6px;padding:4px 5px 4px 11px;border:1px solid var(--line);border-radius:999px;background:var(--bg-sub);color:var(--text-2);font-size:12px;white-space:nowrap;min-width:0}
+.rmt[hidden]{display:none}
+.rmt-out{font:inherit;font-size:11.5px;color:var(--text-3);background:none;border:0;padding:2px 7px;border-radius:999px;cursor:pointer}
+.rmt-out:hover{color:var(--text);background:var(--bg-hover)}
 .conn .sep{width:1px;height:12px;background:var(--line-2)}
 .conn .lr-tcount{min-width:16px;height:16px;padding:0 4px;border-radius:999px;background:var(--warn);color:#161719;font-size:10px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;font-variant-numeric:tabular-nums;flex:none}
 .conn .lr-tcount:empty{display:none}
@@ -865,6 +870,34 @@ body.cx-open{overflow:hidden}
 .dialog .seopt:has(input:checked){border-color:var(--warn);background:var(--warn-bg)}
 .dialog .seopt input{accent-color:var(--warn)}
 .dialog .acts{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin-top:20px}
+
+/* ── remote access: the local banner and the panel both pages share ── */
+.rbnr{gap:8px 14px}
+.rbnr .grow{flex:1 1 320px}
+.rbnr-sub{display:block;color:var(--text-3);font-size:12px;margin-top:2px}
+.rbnr-acts{display:flex;gap:8px;flex:none;flex-wrap:wrap}
+.rp-wrap{z-index:19}
+.rp .cxhead #rp-status{grid-column:1;margin:0;color:var(--text-2)}
+.rp-body{padding:4px 20px 6px}
+.rp-sec{padding:14px 0;border-bottom:1px solid var(--line)}
+.rp-sec:last-child{border-bottom:0}
+.rp-sec h4{margin:0 0 6px;font-size:13px;font-weight:650}
+.rp-levels{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 2px}
+.rp-lvl{font:inherit;font-size:12.5px;font-weight:500;padding:6px 11px;border:1px solid var(--line-2);border-radius:999px;background:var(--bg-sub);color:var(--text-2);cursor:pointer;white-space:nowrap}
+.rp-lvl:hover{color:var(--text);border-color:var(--line-strong)}
+.rp-lvl.on{background:var(--accent-bg);border-color:var(--accent);color:var(--accent)}
+.rp-now{font-size:10px;font-weight:600;letter-spacing:.03em;opacity:.8}
+.rp-act{display:flex;align-items:flex-end;gap:10px;flex-wrap:wrap;margin-top:10px}
+.rp-form{margin-top:4px;display:flex;flex-direction:column;gap:9px}
+.rp-f{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--text-2);max-width:340px}
+.rp-f .in{max-width:340px}
+.rp .rp-guard{margin-top:12px}
+.rp #rp-act{margin-top:6px}
+.rp-act>.dnote{align-self:center}
+#rp-msg .ok{color:var(--up)}
+#rp-msg .bad{color:var(--down)}
+@media (max-width:620px){.rp-body{padding:4px 16px 6px}.rp-act{gap:8px}}
+
 /* ── empty state ───────────────────────── */
 .empty{max-width:640px;padding:56px 32px 32px}
 .empty h2{font-size:20px;font-weight:650;letter-spacing:-.015em}
@@ -3279,6 +3312,7 @@ body[data-motion=off] .app,body[data-motion=off] .side{transition:none}
 .ts-item.short .ts-f{white-space:nowrap}
 .ts-track{display:inline-flex;align-items:center;white-space:nowrap;will-change:transform;animation:tsscroll 46s linear infinite}
 .ts-track.rm{animation:none;white-space:nowrap;flex-wrap:nowrap;gap:0}
+.topbar:has(.rmt:not([hidden])) .ts-f{white-space:nowrap}   /* the remote pill leaves less room: clip, never stack */
 .topstrip.narrow .ts-track{animation:none}
 .ts-seg{display:inline-flex;align-items:center}
 .topstrip:hover .ts-track,.topstrip:focus-within .ts-track{animation-play-state:paused}
@@ -3496,6 +3530,15 @@ body[data-railstate=urgent] .lr-hdot{background:var(--warn);box-shadow:0 0 0 3px
   .topbar{flex-wrap:wrap;height:auto;min-height:48px;row-gap:0;padding-top:8px;padding-bottom:8px}
   .topbar .topstrip{order:9;flex:1 0 100%;min-height:26px;padding-top:4px}
   .topbar .topstrip:empty{display:none}
+  /* over the remote link the pill gets a row of its own too, so both stop controls stay on the screen */
+  .topbar:has(.rmt:not([hidden])){height:auto;min-height:48px;padding:8px 14px;flex-wrap:wrap;gap:8px 12px}
+  .topbar:has(.rmt:not([hidden])) .right{display:contents}
+  .topbar .topkill{margin-left:auto}
+  .topbar .rmt{order:9;flex:1 1 calc(100% - 42px)}
+  .topbar .rmt:not([hidden])~.alerts{order:10}
+  .topbar .rmt #remote-text{margin-right:auto}
+  /* with the pill present the page title yields first when space is tight */
+  .topbar:has(.rmt:not([hidden])) h1{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
   /* overview stats in a 2x2 grid; the pipeline steps stack into a 2x2 grid (no sideways scroll) */
   .d3-nums{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 18px}
   .d3-hero{padding:18px 18px;gap:14px}
@@ -4409,7 +4452,9 @@ try { if (localStorage.getItem("ota.side") === "collapsed") document.documentEle
     <header class="topbar">
       <h1 id="pageTitle">Desk</h1>
       <div class="topstrip" id="strip" aria-label="What is happening now on the desk"></div>
-      <div class="right">        <button class="conn" id="conn" type="button" data-s="wait" aria-expanded="false" aria-controls="liveRail" aria-label="Status and the Now panel">
+      <div class="right">
+        <div class="rmt" id="remote" hidden><span id="remote-text"></span><button type="button" class="rmt-out" data-remote="manage" aria-haspopup="dialog">Manage</button><button type="button" class="rmt-out" data-remote="logout">Sign out</button></div>
+        <button class="conn" id="conn" type="button" data-s="wait" aria-expanded="false" aria-controls="liveRail" aria-label="Status and the Now panel">
           <span class="conn-ico" id="conn-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 00-14-4.9M4 13a8 8 0 0014 4.9"/><path d="M18 3v4h-4M6 21v-4h4"/></svg></span>
           <span id="conn-text" class="sr-only" role="status">Connecting</span>
           <span class="upd" id="upd"></span>
@@ -4420,6 +4465,7 @@ try { if (localStorage.getItem("ota.side") === "collapsed") document.documentEle
         <div class="alerts" id="alerts"></div>
       </div>
     </header>
+    <div id="remote-banner"></div>
     <section class="ac-top" id="acTop" role="region" aria-label="Account notices" aria-live="polite" hidden></section>
     <div id="bar"></div>
     <div class="goalbar" id="goalBar" hidden></div>
@@ -4486,6 +4532,7 @@ try { if (localStorage.getItem("ota.side") === "collapsed") document.documentEle
 <div class="lr-backdrop" id="liveBackdrop"></div>
 <div id="modal"></div>
 <div id="practiceModal"></div>
+<div id="rpanel"></div>
 <div id="reload-toast" role="status" hidden><span class="rt-txt">New changes are live. Refresh to see them.</span><button class="rt-go" data-reload="refresh">Refresh</button><button class="rt-x" data-reload="dismiss" aria-label="Dismiss"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
 <div id="tipbox" role="tooltip" hidden></div>
 <div id="charttip" role="tooltip" hidden></div>

@@ -12,7 +12,7 @@
  *  read-only /api/desk/scorecards aggregate. */
 import {esc, friendlyError, fmtPct, isNum, setHTML, joinParts, joinWords, PART_SEP, bareWords, orderWords} from "./util.js";
 import {detailsButton} from "./details.js";
-import {S, active, ago, fmtClock, fmtDT, fmtP, fmtUsd, fmtUsdS, itip, sigLog} from "./state.js";
+import {S, remoteCan, active, ago, fmtClock, fmtDT, fmtP, fmtUsd, fmtUsdS, itip, sigLog} from "./state.js";
 import {D, actorOf, agentIcon, agentOf, claudeLine, costed, isClaudeAction, loadPaper, paperReady, stratHref} from "./desk.js";
 import {newsActivityLine, newsCardLine} from "./newscheck.js";
 import {versionLine} from "./version.js";
@@ -1438,16 +1438,18 @@ function goalSentence(kind, goalKind, goal){
     : "Using opentradingagents, I have a trading idea: [describe your entry, exit and stop]. Write it up, backtest it with costs, and tell me honestly how it does.";
 }
 const GOAL_KIND_WORD = {learn: "See how it works", test: "Test an idea", trade: "Trade an account"};
+// a remote link below full control can read the profile, not answer it: the way there says so
+const goalWord = w => remoteCan("full") ? w : "View";
 function describeGoalHead(){
   const n = deskNext(), goal = (n && n.goal) || "", kind = n && n.goal_kind;
   if (!goal && !kind)
     return `<div class="ds-goal none"><span class="ds-goallab">No goal yet</span>
       <span class="ds-goaltx mut">Tell your agent what you want to do here.</span>
-      <a class="ds-goalchg" data-view="profile" role="button" tabindex="0">Set a goal</a></div>`;
+      <a class="ds-goalchg" data-view="profile" role="button" tabindex="0">${goalWord("Set a goal")}</a></div>`;
   const shown = goal || (GOAL_KIND_WORD[kind] || "");
   return `<div class="ds-goal"><span class="ds-goallab">Your goal</span>
     <span class="ds-goaltx">${esc(shown)}</span>
-    <a class="ds-goalchg" data-view="profile" role="button" tabindex="0">Change</a></div>`;
+    <a class="ds-goalchg" data-view="profile" role="button" tabindex="0">${goalWord("Change")}</a></div>`;
 }
 // the two ways into the one path: let the agent find an idea for the goal, or bring your own.
 // Each carries the exact sentence to paste into the chat, with a copy button.
