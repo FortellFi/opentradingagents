@@ -72,7 +72,8 @@ def test_it_is_started_with_nothing_and_the_real_model_is_kept(agent, monkeypatc
     assert "made-up" not in json.dumps(c["env"]) and c["env"]["HOME"] == os.environ["HOME"]
     assert c["files"] == [] and not os.path.exists(c["cwd"]) and str(REPO) not in c["cwd"]
     if os.name != "nt":
-        assert c["nice"] >= 10 and c["pgid"] != os.getpgrp()
+        # ten steps behind where this test runs, which is not always 0 (19 is the end of the scale)
+        assert c["nice"] >= min(os.nice(0) + 10, 19) and c["pgid"] != os.getpgrp()
 
 
 def test_the_table_holds_no_setting_and_no_program_with_tools():
