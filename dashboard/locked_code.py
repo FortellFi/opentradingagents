@@ -70,7 +70,7 @@ MEMORY = 1 << 30                 # bytes one process may hold
 MAX_ANSWER, MAX_REASON = 1 << 20, 300
 IDLE_S, MAX_WORKERS = 300.0, 24
 #: What a strategy may import from the toolkit (codecheck.ALLOWED_TOOLKIT) and what those need.
-APP = ("__init__", "indicators", "library", "state", "kept", "miniyaml")
+APP = ("__init__", "indicators", "library", "state", "kept", "logchain", "miniyaml")
 NO_WALL = ("Auto ideas needs the system's own sandbox, to keep code nobody has read away from your files and keys. "
            "macOS has one; on Linux install bubblewrap (bwrap). There is none that works here, so it stays off.")
 NO_SANDBOX = "this computer has no sandbox that works, so code nobody has read is not run"
