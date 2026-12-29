@@ -17,7 +17,7 @@ import {askConfirm, conns} from "./trading.js";
    Not a wizard. The first run is a wizard because there is an order to it; this
    is where somebody comes back to change one thing, and making them click
    through six steps to do that would be the wrong shape.                     */
-export const P = {data: null, plan: null, late: null, loading: false, err: null, msg: ""};
+export const P = {data: null, plan: null, late: null, news: null, loading: false, err: null, msg: ""};
 // An answered question shows as one row; "Change" opens its control in place. OPEN holds the keys
 // the user has opened to change. Unanswered applicable questions are always open.
 const OPEN = new Set();
@@ -25,8 +25,8 @@ const GOAL_WORD = {learn: "See how it works", test: "Test an idea", trade: "Trad
 
 export async function profLoad(){
   P.loading = true;
-  try { [P.data, P.plan, P.late] = await Promise.all([getJSON("/api/profile"), getJSON("/api/test-plan").catch(() => null),
-      getJSON("/api/late-signal").catch(() => ({failed: true}))]); P.err = null; }
+  try { [P.data, P.plan, P.late, P.news] = await Promise.all([getJSON("/api/profile"), getJSON("/api/test-plan").catch(() => null),
+      getJSON("/api/late-signal").catch(() => ({failed: true})), getJSON("/api/news-sources").catch(() => null)]); P.err = null; }
   catch (e){ P.err = e.message; }
   P.loading = false; paintProfile(true);
 }
@@ -81,6 +81,30 @@ export function lateSetting(st){
 }
 async function lateSave(choice){
   try { P.late = await post("/api/late-signal", {choice}); P.msg = "Saved. It counts from the next signal."; }
+  catch (e){ P.msg = `Not saved: ${e.message}`; }
+  paintProfile(true);
+}
+
+/* The news check's source rule (dashboard/news_sources.py). Your agent may switch it on or take a site off
+   the list; back to one source, and a new official site, are your steps, here. */
+const NEWS_MIN = [[1, "One source", "The news check works as it always did. Sources are not counted."],
+  [2, "Two sources", "Two independent sites, or one official one. Your agent cannot reject on less."]];
+export function newsSetting(st){
+  if (!st) return "";
+  return `<div class="dcard"><div class="profgrp">News check</div>
+    <div class="profq"><div class="qh"><h3>How many sources does a news finding need?</h3></div>
+      <p class="help">Only for strategies with a news check. One made-up story on one site should not decide what runs. Before live, a finding waits for your answer either way.</p>
+      ${st.problem ? `<p class="help down" role="alert">${esc(st.problem)}.</p>` : ""}
+      <div class="opts">${NEWS_MIN.map(([v, label, note]) => `
+        <button type="button" class="opt" data-newsmin="${v}" aria-pressed="${st.min_sources === v}"><b>${label}</b><small>${note}</small></button>`).join("")}</div>
+      ${st.min_sources === 2 ? `<p class="help" style="margin-top:14px">Official sites: one of these is enough on its own.</p>
+      ${st.official.length ? `<ul class="nr-sites">${st.official.map(d => `<li>${esc(d)}<button type="button" data-newsdrop="${esc(d)}" aria-label="Take ${esc(d)} off the list">×</button></li>`).join("")}</ul>` : `<p class="dnote">None on the list.</p>`}
+      <div class="nr-add"><input type="text" id="newssite" maxlength="80" placeholder="such as your exchange's own notice site" aria-label="A site to add to the official list" autocomplete="off" spellcheck="false">
+        <button type="button" class="dbtn" data-newsadd="1">Add site</button></div>` : ""}
+      <p class="dnote" style="margin-top:8px">${esc(st.cannot_judge || "")}</p></div></div>`;
+}
+async function newsSave(change){
+  try { P.news = await post("/api/news-sources", change); P.msg = "Saved. It counts for the next news check."; }
   catch (e){ P.msg = `Not saved: ${e.message}`; }
   paintProfile(true);
 }
@@ -257,6 +281,7 @@ export function paintProfile(force){
       <div id="eventpause"></div>
       ${planSetting(P.plan)}
       ${lateSetting(P.late)}
+      ${newsSetting(P.news)}
       <div class="dcard"><div class="profq">
         <div class="qh"><h3>Appearance</h3></div>
         <p class="help">Dark is the design; light is here for anyone who prefers it, and is
@@ -404,4 +429,22 @@ document.addEventListener("click", e => {
   if (at(mode) > at(P.plan.mode)) return planSave(mode);
   askConfirm({title: "Ask for less than now?", ok: `Set to ${PLAN_MODES[at(mode)][1]}`,
     body: `<p>From the next backtest on, a result can count without a plan locked before it.</p>`, onOk: () => planSave(mode)});
+});
+document.addEventListener("click", e => {
+  const t = e.target.closest("[data-newsmin],[data-newsdrop],[data-newsadd]");
+  if (!t || !P.news) return;
+  const d = t.dataset, on = P.news.official;
+  if (d.newsdrop) return newsSave({official: on.filter(x => x !== d.newsdrop)});
+  if (d.newsadd){
+    const site = document.getElementById("newssite").value.trim();
+    if (!site) return;
+    return askConfirm({title: "Trust one source from this site?", ok: "Add site",
+      body: `<p>A finding from <b>${esc(site)}</b> will then count on its own. Add only a site that speaks for itself: an exchange's own notices, a regulator, the project's own site.</p>`,
+      onOk: () => newsSave({official: [...on, site]})});
+  }
+  const n = Number(d.newsmin);
+  if (n === P.news.min_sources) return;
+  if (n === 2) return newsSave({min_sources: 2});
+  askConfirm({title: "Go back to one source?", ok: "One source is enough",
+    body: "<p>From the next news check on, your agent can reject or hold a strategy on a single story.</p>", onOk: () => newsSave({min_sources: 1})});
 });

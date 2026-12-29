@@ -79,7 +79,7 @@ EVENT_KINDS: Dict[str, Tuple[str, ...]] = {
     "book_check_set": (), "book_record_set": (),
     "test_plan_locked": (), "test_plan_answer": (), "test_plan_setting": (), "test_not_saved": (),
     "weights_set": (), "weight_moved": (),
-    "review_ready": (), "news_check": (), "news_answer": (),
+    "review_ready": (), "news_check": (), "news_answer": (), "news_sources_set": (),
     "data_source": (),   # a data source switched on or off: a setting, not a problem
 }
 #: What a refused order says when a loss limit is the reason (dashboard/risk.py wording).
