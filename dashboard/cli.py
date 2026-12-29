@@ -9,10 +9,10 @@ import time
 from pathlib import Path
 from typing import List, Optional
 
-from . import (__version__, accounts, alerts, backtest, case_against, codecheck, costs as costs_mod, dashboard, data, deflated, deployments, exits,
-               fewtrades, fingerprint, floor_odds, inputs as inputs_mod, kept, leadtime, lessons, library, liquidation,
-               live_accounts, live_check, losing_streak, markets, nearby, newsgate, odds, paper, paper_account, paper_group, pauses,
-               pooled, random_entry, review, risk, share, sources, spec, state,
+from . import (__version__, accounts, alerts, backtest, book_check, book_record, case_against, codecheck, costs as costs_mod, dashboard, data, deflated, deployments, events, exits,
+               fewtrades, fingerprint, floor_odds, inputs as inputs_mod, kept, late_signal, leadtime, lessons, library, liquidation,
+               live_accounts, live_check, logchain, losing_streak, markets, nearby, news_sources, newsgate, odds, paper, paper_account, paper_group,
+               pauses, pooled, random_entry, review, risk, sceptic, share, sources, spec, state,
                switchoff, testplan, trader, universes, variants, versions, whatif)
 from .providers import sec_edgar, treasury
 
@@ -204,10 +204,13 @@ def _plan_now(args, s, cfg: dict, source: str, markets: List[List[str]], costs_f
         c = costs_for(m)
         return {"venue": c["venue"], "fee_bps": c["fee_bps"], "slippage_bps": c["slippage_bps"],
                 "funding_bps": args.funding_bps}
+    # the event pause in force on each market; a pooled or ranked run does not apply it
+    rec = {testplan.market_word(m): events.rule_record(events.gate_for(s, m[0])) for m in markets if len(m) == 1}
+    held = {k: v for k, v in rec.items() if v}
     return {"markets": markets, "timeframe": s.timeframe, "bars": args.bars, "data_source": source,
             "holdout_pct": args.holdout or 0, "oos_gap": str(args.oos_gap),
             "exits": None if s.is_universe else _exits(args, s, cfg), "rules": dict(cfg["rules"]),
-            "costs": {testplan.market_word(m): cost(m) for m in markets}}
+            "costs": {testplan.market_word(m): cost(m) for m in markets}, **({"event_pause": held} if held else {})}
 
 
 #: The backtest flags a test plan locks. ``--plan`` runs with the plan's own.
@@ -475,6 +478,7 @@ def _backtest_pooled(args, s: spec.Strategy, cfg: dict, source: str) -> None:
         universe=ulist["name"] if ulist else None, skipped=skipped)
     res["costs"].update(charged)
     pooled_says = res.pop("says")
+    _event_not_applied(res, s, list(candles), pooled_says)
     inputs_mod.into_result(res, inputs_mod.summary(pooled_inputs))
     if ulist:
         res["pooled"]["note"] = ulist.get("note")
@@ -518,6 +522,17 @@ def _backtest_pooled(args, s: spec.Strategy, cfg: dict, source: str) -> None:
                          "breadth": res["breadth"], "n_eff": res["n_eff"]["n_eff"]}})
 
 
+def _book_not_applied(res: dict, says=None) -> None:
+    """A backtest cannot replay the order book check: said whenever the check is on, never
+    pretended. Off adds nothing, so the output is what it always was."""
+    if book_check.load()["rule"]["mode"] == "off":
+        return
+    res["book_check"] = {"applied": False, "says": book_check.BACKTEST_NOTE}
+    res.setdefault("warnings", []).append(book_check.BACKTEST_NOTE)
+    if says is not None:
+        says.append(book_check.BACKTEST_NOTE)
+
+
 def cmd_backtest(args) -> None:
     s = spec.get(args.name)
     cfg = state.load_config()
@@ -545,18 +560,27 @@ def cmd_backtest(args) -> None:
         # A dynamic universe names an index; nothing resolves one to its members yet, so a
         # run over a handful of symbols must not read as a run over the whole index.
         res["universe_resolved"] = s.universe.get("kind") != "dynamic"
+        _event_not_applied(res, s, symbols)
     else:
         inputs_mod.require(s, source)
         candles = data.load(source, symbol, s.timeframe, args.bars)
         candles, used_inputs = inputs_mod.attach(s, source, symbol, candles)
-        res = backtest.run(s, candles, params=_params(args.param), fee_bps=charged["fee_bps"],
-                           slippage_bps=charged["slippage_bps"], exits=_exits(args, s, cfg),
-                           funding_bps=args.funding_bps,
+        bt_kwargs = dict(params=_params(args.param), fee_bps=charged["fee_bps"],
+                         slippage_bps=charged["slippage_bps"], exits=_exits(args, s, cfg),
+                         funding_bps=args.funding_bps,
+                         holdout_fraction=(args.holdout or 0.0) / 100.0,
+                         oos_gap_bars=args.oos_gap)
+        # the event pause (events.py) when one applies to this strategy and market; None runs
+        # exactly as before
+        gate = events.gate_for(s, symbol)
+        res = backtest.run(s, candles, **bt_kwargs,
                            trials=ti["trials"], trial_variance=ti["trial_variance"],
-                           holdout_fraction=(args.holdout or 0.0) / 100.0,
-                           oos_gap_bars=args.oos_gap,
                            wf_blocks=0 if args.no_walk_forward else args.wf_blocks,
-                           wf_min_gap_bars=args.wf_min_gap)
+                           wf_min_gap_bars=args.wf_min_gap, entry_gate=gate)
+        if gate is not None:
+            res["event_pause"] = {**events.rule_record(gate), **res["event_pause"]}
+        if args.event_compare:
+            res["event_compare"] = _event_compare(s, symbol, candles, bt_kwargs, gate)
         res["symbol"] = symbol
         inputs_mod.into_result(res, used_inputs)
     res["costs"].update(charged)
@@ -600,7 +624,7 @@ def cmd_backtest(args) -> None:
                 r = backtest.run(
                     s, nb_candles, params=p, fee_bps=charged["fee_bps"],
                     slippage_bps=charged["slippage_bps"], exits=exits_used,
-                    funding_bps=nb_funding, trials=1, wf_blocks=0)
+                    funding_bps=nb_funding, trials=1, wf_blocks=0, entry_gate=gate)
                 return r["all"]
 
         def nearby_fn(res):
@@ -626,11 +650,120 @@ def cmd_backtest(args) -> None:
                 block = fewtrades.analyze(
                     s, wf_candles, res.get("trades") or [], res.get("skipped_entries") or 0,
                     params=_params(args.param),
-                    slippage_bps=res["costs"].get("slippage_bps", 0.0))
+                    slippage_bps=res["costs"].get("slippage_bps", 0.0), entry_gate=gate)
                 block["available"] = True
                 return block
+    rec, ep_says = {}, []
+    if (res.get("event_pause") or {}).get("applied") is False:   # a ranked run: said, recorded
+        rec["event_pause"] = res["event_pause"]
+        ep_says.append(res["event_pause"]["says"])
+    elif res.get("event_pause"):   # the run records that the event pause held its entries
+        ep = res["event_pause"]
+        rec["event_pause"] = {k: ep.get(k) for k in ("on", "kinds", "before_hours", "after_hours", "from",
+                                                       "held", "held_unknown")}
+        ep_says.append(
+            f"Event pause on ({', '.join(ep['kinds'])}, {ep['before_hours']:g} h before, {ep['after_hours']:g} h "
+            f"after): {ep['held']} entr{'y' if ep['held'] == 1 else 'ies'} held.")
+    if res.get("event_compare"):
+        rec["event_compare"] = {k: v for k, v in res["event_compare"].items() if k != "held_entries"}
     _finish_backtest(args, s, res, cfg, source, ti, fp,
-                     random_entry_fn=random_entry_fn, nearby_fn=nearby_fn, why_few_fn=why_few_fn)
+                     random_entry_fn=random_entry_fn, nearby_fn=nearby_fn, why_few_fn=why_few_fn,
+                     extra_says=ep_says + list((res.get("event_compare") or {}).get("says") or []),
+                     record_extra=rec or None)
+
+
+def _event_not_applied(res: dict, s, symbols, says=None) -> None:
+    """Pooled and ranked-market runs do not apply the event pause: say so when it is asked for."""
+    note = events.not_applied_note(s, symbols)
+    if note:
+        res["event_pause"] = {"applied": False, "says": note}
+        res.setdefault("warnings", []).append(note)
+        if says is not None:   # verdict() writes res["says"] afresh, so the caller passes its own list
+            says.append(note)
+
+
+_COMPARE_KEYS = ("trades", "return_pct", "max_drawdown_pct", "profit_factor", "win_rate_pct", "sharpe")
+
+
+def _event_compare(s, symbol, candles, bt_kwargs, gate) -> dict:
+    """The same data run with and without the event pause, report only (never recorded as runs and
+    never a verdict). Without a pause in force, the suggested window on every kind is compared."""
+    if gate is None:
+        rule = events.effective({"on": True, "kinds": list(events.KINDS), **events.SUGGESTED, "classes": None},
+                                None, symbol)
+        cal = events.calendar()
+
+        def gate(t):   # noqa: E306 - the suggested window, for this comparison only
+            return events.window_at(t, rule, cal)
+        gate.rule = {**rule, "from": "suggested"}
+    without = backtest.run(s, candles, **bt_kwargs, wf_blocks=0, entry_gate=events.gate_for(s, symbol, probe=True))
+    with_ = backtest.run(s, candles, **bt_kwargs, wf_blocks=0, entry_gate=gate)
+    split = events.split_trades(without["trades"], gate.rule)
+    pick = lambda m: {k: m.get(k) for k in _COMPARE_KEYS if k in m}   # noqa: E731
+    held = with_["event_pause"]
+    says = [f"With the event pause: {pick(with_['all']).get('trades')} trades, return "
+            f"{with_['all'].get('return_pct')}%; without: {pick(without['all']).get('trades')} trades, return "
+            f"{without['all'].get('return_pct')}%. {held['held']} entr{'y' if held['held'] == 1 else 'ies'} held.",
+            "No trade was decided inside the window." if not split["inside"]["trades"] else
+            f"The trades it would hold made {split['inside']['total_r']} R in all "
+            f"(avg {split['inside']['avg_r']} R, win rate {split['inside']['win_rate_pct']}%)."]
+    if held["held_unknown"]:
+        cov = [c for c in events.coverage() if c["kind"] in gate.rule["kinds"]]
+        says.append(f"{held['held_unknown']} of them fell where the calendar has no dates (it covers these events "
+                    f"from {max(c['covered_from_day'] for c in cov)} to {min(c['covered_to_day'] for c in cov)}); "
+                    f"they are held as unknown, not as events.")
+    few = events.few_words(split["inside"]["trades"])
+    if few:
+        says.append(few)
+    return {"rule": events.rule_record(gate), "with": pick(with_["all"]), "without": pick(without["all"]),
+            "held": held["held"], "held_unknown": held["held_unknown"],
+            "would_have_made": split["inside"], "outside": split["outside"],
+            "not_covered": split["not_covered"], "small_sample": bool(few), "says": says}
+
+
+def cmd_events(args) -> None:
+    """The event calendar: the next scheduled releases, past ones, coverage, and a refresh from the
+    official feeds (only the sources switched on in Data; nothing else reaches the network)."""
+    if args.refresh:
+        out = events.refresh(args.source)
+        _print({**out, "says": out["says"] + ["Past dates are kept as they happened; only dates to come change."]})
+        return
+    kinds = args.kind or None
+    out = events.listing(kinds=kinds, upcoming=0 if args.coverage else args.next,
+                         past=0 if args.coverage else args.past)
+    if args.coverage:
+        out = {"coverage": out["coverage"], "times_by": out["times_by"], "warnings": out["warnings"],
+               "says": [w["says"] for w in out["warnings"]] + [c["says"] for c in out["coverage"]]}
+    _print(out)
+
+
+def cmd_event_pause(args) -> None:
+    """Show or change the event pause. Your agent may make it stricter; loosening it (off, fewer
+    kinds, shorter hours, fewer markets) is the person's, on the dashboard page."""
+    change = {}
+    if args.on:
+        change["on"] = True
+    if args.off:
+        change["on"] = False
+    if args.kinds:
+        change["kinds"] = args.kinds
+    if args.before is not None:
+        change["before_hours"] = args.before
+    if args.after is not None:
+        change["after_hours"] = args.after
+    if args.classes:
+        change["classes"] = args.classes   # "all", or a comma list such as crypto,us_equity
+    if args.clear:
+        st = events.clear_rule(source=state.agent_source(), page=False)
+        out = {"event_pause": st, "says": f"Cleared. {st['says']}"}
+    elif change:
+        st = events.set_rule(change, source=state.agent_source(), page=False)
+        out = {"event_pause": st, "says": f"Saved. {st['says']}"}
+    else:
+        st = events.status()
+        out = {"event_pause": st, "says": st["says"]}
+    out["now"] = events.now_status()
+    _print(out)
 
 
 def _finish_backtest(args, s, res, cfg, source, ti, fp,
@@ -670,6 +803,7 @@ def _finish_backtest(args, s, res, cfg, source, ti, fp,
     if res["costs"]["assumed"]:
         res.setdefault("warnings", []).append(res["costs"]["says"])
     res["says"].extend(extra_says)
+    _book_not_applied(res, res["says"])
     note = backtest.funding_note(res)
     if note:
         res["says"].append(note)
@@ -728,7 +862,8 @@ def _finish_backtest(args, s, res, cfg, source, ti, fp,
             changed_from_previous=list(args.changed or []),
             # only when --nearby ran, so a run saved without it is byte-for-byte as before
             **({"nearby": res["nearby"]} if res.get("nearby") else {}),
-            # likewise for --why-few
+            # likewise for --random-entry, which the sceptic check reads back, and for --why-few
+            **({"random_entry": res["random_entry"]} if res.get("random_entry") else {}),
             **({"why_few": res["why_few"]} if res.get("why_few") else {}),
             **({"inputs": res["inputs"]} if res.get("inputs") else {}),
             code=ti["this"]["code"],   # the rules without their settings: a copy under another name shares it
@@ -739,6 +874,12 @@ def _finish_backtest(args, s, res, cfg, source, ti, fp,
         if s.news_check and res["verdict"] == "pass" and "paper" in s.news_check["before"] and res.get("symbol"):
             res["next"] = (f"This strategy asks for a news check before paper. Look at the news, then record it: "
                            f"opentradingagents news-check {s.name} --symbol {res['symbol']}")
+        _sc = sceptic.load()["rule"]
+        if _sc["mode"] != "off" and res["verdict"] == "pass" and res.get("symbol"):   # off: output as before
+            res["sceptic"] = (f"The sceptic check is {_sc['mode']}"
+                              + (f" (held before {' and '.join(_sc['before'])})" if _sc["mode"] == "required" else "")
+                              + f". Ask a different agent, session or person to run: opentradingagents sceptic "
+                                f"brief {s.name} --symbol {res['symbol']}")
         # Record the backtest as an agent action too, so the dashboard's Agents feed can show it
         # with the acting agent's attribution. No keys, secrets, account or wallet ids: only the
         # strategy, market and the numbers.
@@ -804,6 +945,179 @@ def _finish_backtest(args, s, res, cfg, source, ti, fp,
     if not args.trades:
         res.pop("trades")
     _print(res)
+
+
+def _book_target(args):
+    conn = None
+    if getattr(args, "connection", None):
+        conn = trader.Trader(state.load_config()).connections().get(args.connection)
+        if conn is None:
+            raise ValueError(f"no connection called {args.connection!r}")
+    return book_check.resolve(args.symbol, getattr(args, "source", None), conn)
+
+
+def cmd_book(args) -> None:
+    """One read of a market's order book: spread, depth and the cost of filling your order now."""
+    src, market = _book_target(args)
+    _print(book_check.book_view(src, market, args.order_usd or [100.0]))
+
+
+_BOOK_FLAGS = {"max_cost_bps": "max_cost_bps", "max_cost_share": "max_cost_share_of_risk",
+               "max_cost_usd": "max_cost_usd", "spread_multiple": "spread_multiple",
+               "max_spread_bps": "max_spread_bps", "depth_band_bps": "depth_band_bps",
+               "min_depth_multiple": "min_depth_multiple", "unreadable": "unreadable",
+               "timeout": "timeout_s", "mode": "mode"}
+
+
+def cmd_book_check(args) -> None:
+    """Show or change the book check. An agent may only make it stricter; loosening it is the
+    user's step, on the dashboard page."""
+    change = {key: getattr(args, flag) for flag, key in _BOOK_FLAGS.items() if getattr(args, flag) is not None}
+    if args.no_cost_usd:
+        change["max_cost_usd"] = None
+    if change:
+        st = book_check.set_rule(change, source=state.agent_source(), page=False)
+        out = {"book_check": st, "says": f"Saved. {st['says']}"}
+    else:
+        st = book_check.status()
+        out = {"book_check": st, "says": st["says"]}
+    if args.history:
+        out["history"] = book_check.history()
+    if args.now:
+        if not args.symbol:
+            raise ValueError("--now needs --symbol, e.g. --symbol BTC --order-usd 35")
+        src, market = _book_target(args)
+        rule = book_check.load()["rule"]
+        trial = rule if rule["mode"] != "off" else {**rule, "mode": "block"}
+        lk = {"rule": trial, "symbol": args.symbol, "at": time.monotonic(), "src": (src, market),
+              "book": None, "error": None}
+        try:
+            bk = book_check.orderbook.read(src, market, timeout_s=trial["timeout_s"])
+            if bk.get("stale"):
+                lk["error"] = f"the book looks stale: {bk.get('stale_why')}"
+            else:
+                lk["book"] = bk
+        except book_check.orderbook.BookUnreadable as e:
+            lk["error"] = str(e)
+        lk["at"] = time.monotonic()
+        usd = (args.order_usd or [100.0])[0]
+        mid = book_check.orderbook.mid(lk["book"]) if lk["book"] else None
+        order = {"side": args.side, "qty": (usd / mid) if mid else 0.0, "risk_usd": args.risk_usd}
+        j = book_check.judge(lk, order)
+        out["now"] = {"action": j["action"], "says": j["says"], "detail": j["detail"],
+                      "as_mode": trial["mode"] + (" (the check is off: this is what block would do)"
+                                                  if rule["mode"] == "off" else "")}
+    _print(out)
+
+
+def cmd_book_record(args) -> None:
+    """The book recorder: on, off, which markets, status and size on disk."""
+    act = args.action
+    if act == "status":
+        st = book_record.status()
+        _print({"book_record": st, "says": st["says"]})
+        return
+    if act == "size":
+        st = book_record.status()
+        est = book_record.size_estimate(args.estimate_markets or max(len(st["markets_now"]), 1), st["every_minutes"])
+        _print({"size_mb": st["size_mb"], "size_cap_mb": st["size_cap_mb"], "warning": st["size_warning"],
+                "retention_months": st["keep_months"], "estimate": est,
+                "says": (f"The recorder uses {st['size_mb']:.2f} MB of its {st['size_cap_mb']:g} MB cap. "
+                         f"About {est['mb_per_year']:g} MB a year for {est['markets']} markets, month files kept "
+                         f"{st['keep_months']} months.")})
+        return
+    change = {}
+    if act in ("on", "off"):
+        change["on"] = act == "on"
+    if act == "markets":
+        if args.strategies and args.names:
+            raise ValueError("either name the markets or say --strategies, not both")
+        if not args.strategies and not args.names:
+            raise ValueError("name the markets, e.g. book-record markets phoenix:BTC phoenix:ETH, or say --strategies")
+        change["markets"] = None if args.strategies else list(args.names)
+    for flag, key in (("cap", "cap"), ("every", "every_minutes"), ("size_cap_mb", "size_cap_mb"),
+                      ("keep_months", "keep_months")):
+        if getattr(args, flag) is not None:
+            change[key] = getattr(args, flag)
+    st = book_record.set_rule(change, source=state.agent_source())
+    _print({"book_record": st, "says": f"Saved. {st['says']}"})
+
+
+def cmd_late_signals(args) -> None:
+    """Show or set what happens to an entry signal missed while the app was off: enter (the default),
+    ask or skip. An agent may make it stricter after the user's yes; looser is the user's step on the page."""
+    if args.set:
+        st = late_signal.set_choice(args.set, source=state.agent_source(), model=state.agent_model())
+        _print({"late_signal": st, "says": f"Saved. {st['says']}"})
+    else:
+        st = late_signal.status()
+        _print({"late_signal": st, "says": st["says"]})
+
+
+def _sceptic_facts(s, symbol: str, args) -> dict:
+    """The facts with reruns, unless --no-reruns. The reruns are never recorded as runs."""
+    cfg = state.load_config()
+    rerun, why = None, "asked for none (--no-reruns)"
+    if not getattr(args, "no_reruns", False):
+        run, _ = sceptic.main_run(state.read_runs(s.name), symbol, s.markets, s.timeframe)
+        if run is not None:
+            try:
+                rerun, why = sceptic.make_rerun(s, run, cfg)
+            except (ValueError, RuntimeError, OSError) as e:
+                rerun, why = None, f"the run's prices could not be read ({type(e).__name__})"
+    f = sceptic.facts(s, symbol, rerun=rerun, rerun_why=why, cfg=cfg,
+                      max_seconds=getattr(args, "max_seconds", None) or sceptic.MAX_SECONDS)
+    if f.get("run"):
+        sceptic.save_facts(f)
+    return f
+
+
+def cmd_sceptic(args) -> None:
+    """The sceptic check: facts, a brief for a different reviewer, its verdict, where it stands, and the
+    setting. Off by default; your agent may make the setting stricter, never looser."""
+    act = args.action
+    if act == "setting":
+        change = {}
+        if args.mode:
+            change["mode"] = args.mode
+        if args.before:
+            change["before"] = args.before
+        st = sceptic.set_rule(change, source=state.agent_source(), page=False) if change else sceptic.setting_status()
+        _print({"setting": st, "says": ("Saved. " if change else "") + st["says"]})
+        return
+    if act == "status" and not args.name:
+        rows = sceptic.rows()
+        st = sceptic.setting_status()
+        _print({"setting": st, "rows": rows, "says": st["says"]})
+        return
+    if not args.name or not args.symbol:
+        raise SystemExit(f"sceptic {act} needs a strategy and --symbol, e.g. sceptic {act} my-strategy --symbol BTCUSDT")
+    s, symbol = spec.get(args.name), args.symbol.upper()
+    if act == "facts":
+        f = _sceptic_facts(s, symbol, args)
+        _print({**f, "says": f["says"] + [f["not_luck"]]})
+    elif act == "brief":
+        old = sceptic.saved_facts(s.name, symbol)
+        fresh = sceptic.facts(s, symbol)
+        use = old if (old and old.get("fingerprint") == fresh.get("fingerprint")
+                      and (old.get("run") or {}).get("n") == (fresh.get("run") or {}).get("n")
+                      and not args.no_reruns) else None
+        b = sceptic.brief(s, symbol, use or _sceptic_facts(s, symbol, args))
+        _print({**b, "says": "Hand this to a different agent, session or person. They record their verdict "
+                             "with: " + b["record"]})
+    elif act == "record":
+        rec = sceptic.record(s, symbol, args.verdict, args.reason or [], args.next_test or "",
+                             reviewer=args.reviewer, reviewer_model=args.reviewer_model,
+                             wrong_if_met=args.wrong_if_met)
+        st = sceptic.status(s.name, symbol, rec["fingerprint"])
+        _print({"untrusted": sceptic.UNTRUSTED, "recorded": rec, "status": st,
+                "says": " ".join([f"Recorded: {rec['verdict']}."] + rec["warnings"] + [st["says"]])})
+    else:
+        fp = sceptic.files_fingerprint(s)
+        st = {step: sceptic.status(s.name, symbol, fp, step) for step in sceptic.STEPS}
+        _print({"untrusted": sceptic.UNTRUSTED, "status": st, "history": sceptic.read(s.name, symbol)[-5:],
+                "says": st["paper"]["says"] if st["paper"]["applies"] or not st["live"]["applies"]
+                else st["live"]["says"]})
 
 
 def cmd_test_plan(args) -> None:
@@ -890,11 +1204,18 @@ def cmd_news_check(args) -> None:
                           run, state.agent_tags())
     st = newsgate.status(s.news_check, s.name, symbol, step)
     out = {"recorded": rec, "status": st}
+    if (rec.get("confirm") or {}).get("confirmed") is False:
+        out["missing"] = (f"Not confirmed. Missing: {rec['confirm']['missing']}. "
+                          + ("The user sees it marked as not confirmed." if st["state"] == "waiting_user" else
+                             "Look for it; with it a later check may reject."))
     if st["ok"] and step == "paper" and not on_paper:
         if args.no_start:
             out["next"] = f"opentradingagents promote {s.name} --symbol {symbol}"
         elif newsgate.tested_and_passed(run, symbol):
-            out["promoted"] = deployments.send_to_paper(s.name, symbol)
+            try:
+                out["promoted"] = deployments.send_to_paper(s.name, symbol, tags=state.agent_tags())
+            except sceptic.Hold as e:   # the news is done; the sceptic check still holds paper
+                out["next"] = str(e)
         else:
             out["next"] = (f"Paper was not started: {s.name} has no backtest on {symbol} that passed your rules. "
                            f"To run it anyway: opentradingagents promote {s.name} --symbol {symbol}")
@@ -903,6 +1224,27 @@ def cmd_news_check(args) -> None:
     elif st["state"] == "waiting_user":
         out["next"] = "Tell the user what you found. They answer in the dashboard."
     _print(out)
+
+
+def cmd_news_sources(args) -> None:
+    """The two-source rule of the news check: is it on, what counts as a source, and the official list.
+    Your agent may make it stricter; back to one source, or a new official site, is the person's choice."""
+    if args.check:
+        _print({"confirm": news_sources.confirm([newsgate.parse_source(x) for x in args.check]),
+                "says": news_sources.CANNOT_JUDGE})
+        return
+    change = {}
+    if args.two:
+        change["min_sources"] = 2
+    if args.remove_official:
+        cur = news_sources.load()["rule"]["official"]
+        drop = [news_sources.clean_site(d) for d in args.remove_official]
+        missing = [d for d in drop if d not in cur]
+        if missing:
+            raise ValueError(f"{', '.join(missing)} is not on the official list. On it now: {', '.join(cur) or 'none'}.")
+        change["official"] = [d for d in cur if d not in drop]
+    st = news_sources.set_rule(change, source=state.agent_source()) if change else news_sources.status()
+    _print({"news_sources": st, "says": ("Saved. " if change else "") + st["says"]})
 
 
 def cmd_news_checks(args) -> None:
@@ -941,6 +1283,63 @@ def cmd_filings(args) -> None:
     if not contact:
         raise SystemExit("SEC EDGAR needs a contact: opentradingagents sources --on sec-edgar --contact you@example.com")
     _print(sec_edgar.recent_filings(args.symbol, contact, args.days, cli=True))
+
+
+def left_words(seconds: int) -> str:
+    return f"about {max(1, round(seconds / 60))} min left" if seconds >= 60 else "under a minute left"
+
+
+def _screen_progress():
+    """Progress of a screen on stderr, so the answer on stdout stays clean JSON: one line that counts
+    up in a terminal, a line every ten markets anywhere else (an agent reading the output)."""
+    from . import screen
+    live = sys.stderr.isatty()
+    seen = {"wide": 0}
+
+    def tell(done: int, total: int, symbol) -> None:
+        left = (screen.part(True) or {}).get("left_s") if symbol else None
+        text = f"{done} of {total} markets" + (f", reading {symbol}" if symbol else ", done") \
+            + (f", {left_words(left)}" if left else "")
+        if live:
+            seen["wide"] = max(seen["wide"], len(text))
+            sys.stderr.write("\r" + text.ljust(seen["wide"]) + ("" if symbol else "\n"))
+        elif not symbol or done % 10 == 0:
+            sys.stderr.write(text + "\n")
+        sys.stderr.flush()
+    return tell
+
+
+def cmd_screen(args) -> None:
+    """Markets worth testing a strategy on, from markets you can trade, with the reason each one is
+    in or out. It suggests what to test, never what to buy."""
+    from . import screen
+    if args.presets:
+        _print({"presets": {k: v for k, v in screen.PRESETS.items()}, "measures": screen.MEASURES,
+                "default": screen.DEFAULT_PRESET, "warnings": screen.WARNINGS})
+        return
+    if args.last:
+        got, cut = screen.last(), screen.part()
+        if cut and cut.get("result") and cut["status"] != "running":
+            # a later run that ended early: named beside the last full one, or shown when it is all there is
+            note = cut.get("stopped") or cut.get("error") or "the last run failed"
+            got = {**got, "later_run": f"A later run ended early: {note}."} if got else {**cut["result"], "stopped": note}
+        _print(got or {"says": "No screen has been run on this computer yet. Run: opentradingagents "
+                               "screen --source phoenix --class stocks"})
+        return
+    syms = [x for x in (args.symbols or "").split(",") if x.strip()] if args.symbols else None
+    classes = [x.strip() for x in (args.asset_class or "").split(",") if x.strip()] or None
+    try:
+        res = screen.run(source=args.source, universe=args.universe, symbols=syms, candles=args.candles,
+                         classes=classes, preset=args.preset, rules=args.rule, drop=args.no_rule,
+                         venue=args.venue, max_markets=args.max, order_usd=args.order_usd,
+                         progress=_screen_progress())
+    except screen.ScreenError as e:
+        raise SystemExit(str(e))
+    if args.save_universe:
+        res["saved"] = screen.save_universe(res, args.save_universe)
+    if not args.full:
+        res = {k: v for k, v in res.items() if k not in ("measures",)}
+    _print(res)
 
 
 def cmd_rates(args) -> None:
@@ -1378,6 +1777,26 @@ def cmd_market(args) -> None:
     if args.connection:
         ad = trader.Trader(cfg).adapter(args.connection)
     _print(markets.resolve(args.symbol, ad, args.connection).as_dict())
+
+
+def cmd_log_check(args) -> None:
+    """Are the activity logs as they were written? Lists every entry that does not match, and every
+    one that cannot be checked. Reads only, except --new-code, which writes one line. It ends with 0 when
+    unchanged (or nothing is watched yet), 1 when changed or when the check failed, 2 when a part could
+    not be checked: that is never taken for fine."""
+    if args.code:
+        out = logchain.find_code(args.code)
+    elif args.new_code:
+        c = logchain.new_code(state.agent_source())
+        out = {**c, "says": "Keep this code somewhere that is not on this computer. Later, "
+                            "`opentradingagents log-check --code <code>` says if the log still fits it."}
+    else:
+        out = logchain.check()
+    _print(out)
+    if out.get("ok") is False:
+        sys.exit(1)
+    if out.get("state") == "not_checked":
+        sys.exit(2)
 
 
 def cmd_wait(args) -> None:
@@ -2079,7 +2498,54 @@ def cmd_lessons(args) -> None:
 
 def cmd_dashboard(args) -> None:
     state.init_config()
-    dashboard.serve(state.load_config(), args.host, args.port, args.open)
+    cfg = state.load_config()
+    remote_opts = None
+    if args.remote:
+        from . import remote
+        rs = remote.settings(cfg)
+        port = args.remote_port or rs["port"]
+        if port == args.port:
+            _print({"error": "--remote-port must differ from --port: the remote link has its own listener"})
+            sys.exit(2)
+        remote_opts = {"port": port, "public_host": remote.clean_public_host(args.public_host or rs["public_host"]),
+                       "tunnel": not args.no_tunnel,
+                       "cloudflared": remote.find_cloudflared(args.cloudflared) if args.cloudflared else None}
+    dashboard.serve(cfg, args.host, args.port, args.open, remote_opts)
+
+
+def cmd_access_code(args) -> None:
+    """The current access code for the remote link, when it changes and until when it works.
+    Printed here and nowhere else: never in a log, a URL or the journal."""
+    from . import remote
+    st = remote.status()
+    out = {"link": st["link"], **remote.code_info(), "says": st["says"],
+           "new_sign_in_gets": st["new_sign_in_gets"]}
+    if not st["running"]:
+        out["note"] = "remote access is not running. Start it with `opentradingagents dashboard --remote`."
+    if st["new_browsers_wait_seconds"]:
+        out["new_browsers_wait_seconds"] = st["new_browsers_wait_seconds"]
+    _print(out)
+
+
+def cmd_remote(args) -> None:
+    """What the remote link may do, or lower it. The command line can only lower: raising is done
+    by the user on the dashboard page with their own passphrase, which no command takes, sets or
+    clears."""
+    from . import remote
+    who = state.agent_source()
+    if args.end_sessions:
+        _print({"ended_sessions": remote.end_all_sessions(who),
+                "note": "every browser signed in over the remote link must enter a new code, and codes given out before now no longer work"})
+        return
+    if args.access is None and args.keys is None:
+        _print(remote.status())
+        return
+    try:
+        remote.lower_from_cli(args.access, None if args.keys is None else args.keys == "on", who)
+    except remote.RemoteError as e:
+        _print({"error": str(e)})
+        sys.exit(2)
+    _print({**remote.status(), "note": "applies at once, also to browsers already signed in"})
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -2158,6 +2624,9 @@ def build_parser() -> argparse.ArgumentParser:
                          "one at a time and report how many neighbours still make money at half the "
                          "steadiness or better. Report-only robustness check, not an optimiser; it "
                          "never names a best setting and never changes the verdict")
+    sp.add_argument("--event-compare", dest="event_compare", action="store_true",
+                    help="also run the same data with and without the event pause (the suggested window when "
+                         "none is on) and report both, and what the held entries would have made; report only")
     sp.add_argument("--why-few", action="store_true",
                     help="also show a report-only funnel of where the candles went: how many were "
                          "warm-up or the final bar, spent in a trade, flat and held, and of the entry "
@@ -2177,6 +2646,26 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--oos-gap", default="0", metavar="BARS|auto",
                     help="embargo gap between the in-sample and out-of-sample parts; 'auto' sizes it from "
                          "the typical holding time. Default 0 keeps older runs comparable")
+
+    sp = add("sceptic", cmd_sceptic, "the sceptic check (off by default): facts against a strategy, a brief for a "
+                                     "different reviewer, its verdict, where it stands, and the setting")
+    sp.add_argument("action", choices=["facts", "brief", "record", "status", "setting"])
+    sp.add_argument("name", nargs="?")
+    sp.add_argument("--symbol")
+    sp.add_argument("--no-reruns", dest="no_reruns", action="store_true",
+                    help="facts from the record only, no reruns (the reruns are never recorded as tries)")
+    sp.add_argument("--max-seconds", dest="max_seconds", type=float,
+                    help=f"time budget for the reruns (default {sceptic.MAX_SECONDS:g})")
+    sp.add_argument("--verdict", choices=list(sceptic.VERDICTS), help="for record: pass, fix or reject")
+    sp.add_argument("--reason", action="append", help="for record: a reason it is wrong (repeatable, at least one)")
+    sp.add_argument("--next-test", dest="next_test", help="for record: the single test most likely to prove it wrong")
+    sp.add_argument("--reviewer", help="for record: the reviewer's name (default: the agent name in force)")
+    sp.add_argument("--reviewer-model", dest="reviewer_model", help="for record: the model the reviewer runs on")
+    sp.add_argument("--wrong-if-met", dest="wrong_if_met", choices=list(sceptic.WRONG_IF),
+                    help="for record: was the strategy's own Wrong if met by the numbers")
+    sp.add_argument("--mode", choices=list(sceptic.MODES), help="for setting: off, advice or required (stricter only)")
+    sp.add_argument("--before", action="append", choices=list(sceptic.STEPS),
+                    help="for setting: the steps a required check holds (repeatable; adding steps only)")
 
     sp = add("test-plan", cmd_test_plan, "write down and lock what will be tested before the first backtest, show "
                                          "it, or the setting (off by default)")
@@ -2200,6 +2689,11 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--mode", choices=list(testplan.MODES),
                     help="setting: off, advice or required. Stricter only; looser is the user's step on the page")
     sp.set_defaults(random_entry=None)
+
+    sp = add("late-signals", cmd_late_signals, "show or set what happens to an entry signal missed while the app was "
+                                               "off or asleep: enter (default), ask or skip")
+    sp.add_argument("--set", choices=list(late_signal.CHOICES),
+                    help="enter, ask or skip. Stricter only (toward skip); looser is the user's step on the page")
 
     sp = add("signal", cmd_signal, "compute the current signal (no orders)")
     sp.add_argument("name")
@@ -2293,12 +2787,19 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--decision", choices=list(newsgate.DECISIONS),
                     help="for a concern the agent decides: go on, wait and look again, or reject")
     sp.add_argument("--reason", help="why, in plain words (needed for a concern)")
-    sp.add_argument("--source", action="append", metavar='"URL | title | date"',
+    sp.add_argument("--source", action="append", metavar='"URL | title | date | by publisher"',
                     help="where you looked (repeatable, at least one)")
     sp.add_argument("--recheck-hours", dest="recheck_hours", type=float,
                     help="with --decision wait: when to look again (default 24)")
     sp.add_argument("--no-start", dest="no_start", action="store_true",
                     help="only record the check; do not start paper on a yes")
+    sp = add("news-sources", cmd_news_sources, "the news check's source rule (off by default): two independent "
+                                               "sources or one official one. Show it, switch it on, or test addresses")
+    sp.add_argument("--two", action="store_true", help="need two sources from now on (back to one is done on the page)")
+    sp.add_argument("--remove-official", dest="remove_official", action="append", metavar="SITE",
+                    help="take a site off the official list (adding one is done on the page)")
+    sp.add_argument("--check", action="append", metavar='"URL | title | date | by publisher"',
+                    help="say whether these sources would confirm a finding (repeatable); records nothing")
     sp = add("news-checks", cmd_news_checks, "the news checks on record")
     sp.add_argument("name", nargs="?")
     sp.add_argument("--last", type=int, default=20)
@@ -2318,6 +2819,53 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("symbol")
     sp.add_argument("--days", type=int, default=30, help="how many days back to list (default 30)")
 
+    sp = add("events", cmd_events, "the event calendar: next and past scheduled US releases (CPI, jobs, Fed), "
+                                   "coverage, and a refresh from the official feeds")
+    sp.add_argument("--next", type=int, default=10, help="how many upcoming events (default 10)")
+    sp.add_argument("--past", type=int, default=0, help="also the last N past events")
+    sp.add_argument("--kind", action="append", choices=list(events.KINDS), help="only this kind (repeatable)")
+    sp.add_argument("--coverage", action="store_true", help="only what the calendar covers, per kind")
+    sp.add_argument("--refresh", action="store_true",
+                    help="read the official feeds of the sources switched on in Data; past dates never change")
+    sp.add_argument("--source", choices=["us-events-fed", "us-events-bls"], help="with --refresh: only this one")
+
+    sp = add("event-pause", cmd_event_pause, "show or change the event pause: no new entries around scheduled "
+                                              "events (off by default; your agent may only make it stricter)")
+    sp.add_argument("--on", action="store_true", help="switch it on (the suggested window is 4 h before, 1 h after)")
+    sp.add_argument("--off", action="store_true", help="switch it off (the person's choice: on the dashboard page)")
+    sp.add_argument("--kinds", help=f"comma list of {', '.join(events.KINDS)}")
+    sp.add_argument("--before", type=float, help="hours before the event")
+    sp.add_argument("--after", type=float, help="hours after the event")
+    sp.add_argument("--classes", help="'all', or a comma list of asset classes, e.g. crypto,us_equity")
+    sp.add_argument("--clear", action="store_true", help="remove the setting (refused when it weakens any pause)")
+
+    sp = add("screen", cmd_screen, "markets worth TESTING a strategy on, with why each is in or out "
+                                   "(not what to buy)")
+    sp.add_argument("--source", help="a candle source's own market list: phoenix, hyperliquid, tradexyz, "
+                                     "pacifica, jupiter-perps, or your own with markets()")
+    sp.add_argument("--universe", help="a named list (see list --universes)")
+    sp.add_argument("--symbols", help="A,B,C: markets you name")
+    sp.add_argument("--candles", help="the candle source for daily candles (default: --source, or the "
+                                      "list's source_hint)")
+    sp.add_argument("--class", dest="asset_class", help="stocks, etfs, crypto, commodities, fx (comma list)")
+    sp.add_argument("--preset", help="a named set of rules (see screen --presets)")
+    sp.add_argument("--rule", action="append", metavar="MEASURE>=N",
+                    help="add or replace a rule, in quotes, e.g. --rule 'cost_share<=0.2' (repeat for more)")
+    sp.add_argument("--no-rule", dest="no_rule", action="append", metavar="MEASURE",
+                    help="drop the preset's rules on a measure")
+    sp.add_argument("--venue", help="charge this venue's costs (as backtests do); without it the usual "
+                                    "cost is assumed and the answer says so")
+    sp.add_argument("--max", type=int, default=80,
+                    help="screen at most this many markets, in alphabetical order (default 80, at most 150)")
+    sp.add_argument("--order-usd", dest="order_usd", type=float,
+                    help="your usual position in US dollars, to judge volume against (default: the median of "
+                         "your last real entries, else what your limit and account allow, else $1,000)")
+    sp.add_argument("--save-universe", dest="save_universe", metavar="NAME",
+                    help="keep the markets that are in as a list for backtest --universe NAME")
+    sp.add_argument("--presets", action="store_true", help="show the presets, the measures and the warnings")
+    sp.add_argument("--last", action="store_true", help="show the last screen run here; make no request")
+    sp.add_argument("--full", action="store_true", help="also print every measure's words and unit")
+
     sp = add("rates", cmd_rates, "the latest US Treasury rates known now (US Treasury source must be on)")
     sp.add_argument("--days", type=int, default=5, help="how many recent days to show (default 5)")
 
@@ -2331,6 +2879,14 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--symbol")
 
     sp = add("deployments", cmd_deployments, "what is running: paper, live, or both")
+
+    sp = add("log-check", cmd_log_check, "is the activity log as it was written: unchanged since a date, the "
+                                         "entries that do not match, or what cannot be checked")
+    sp.epilog = "exit code: 0 unchanged, 1 changed or the check failed, 2 a part could not be checked"
+    one = sp.add_mutually_exclusive_group()
+    one.add_argument("--code", help="the code from a daily summary message: does the log still fit it")
+    one.add_argument("--new-code", dest="new_code", action="store_true",
+                     help="make a code now, to keep somewhere that is not on this computer")
 
     sp = add("wait", cmd_wait, "wait quietly for a signal, a trade, an approval or a problem, then answer once")
     sp.add_argument("--for", dest="kinds", nargs="+", required=True, metavar="KIND",
@@ -2571,6 +3127,52 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--strategy", metavar="NAME",
                     help="attach the numbers from this strategy's latest recorded run")
 
+    sp = add("book", cmd_book, "one read of a market's order book: spread, depth, and what filling your order "
+                               "would cost now")
+    sp.add_argument("symbol", help="the market, e.g. BTC, ETH or GOLD")
+    sp.add_argument("--order-usd", dest="order_usd", type=float, action="append",
+                    help="an order size in dollars (repeat for several; default 100)")
+    sp.add_argument("--source", help="the price source whose book to read (default: the only one with a book)")
+    sp.add_argument("--connection", help="read the book this connection's orders fill against")
+
+    sp = add("book-check", cmd_book_check, "show or change the order book check before each new entry: off "
+                                           "(default), watch or block")
+    sp.add_argument("--mode", choices=book_check.MODES, help="off, watch (never blocks) or block")
+    sp.add_argument("--max-cost-bps", dest="max_cost_bps", type=float, help="most the fill may cost, in bps of the order")
+    sp.add_argument("--max-cost-share", dest="max_cost_share", type=float,
+                    help="most the fill may cost, as a share of what the trade risks (0.10 = a tenth)")
+    sp.add_argument("--max-cost-usd", dest="max_cost_usd", type=float, help="a fixed dollar limit on the fill cost")
+    sp.add_argument("--no-cost-usd", dest="no_cost_usd", action="store_true", help="remove the fixed dollar limit")
+    sp.add_argument("--spread-multiple", dest="spread_multiple", type=float,
+                    help="refuse when the spread is more than this many times its usual width")
+    sp.add_argument("--max-spread-bps", dest="max_spread_bps", type=float,
+                    help="the spread is never allowed over this, whatever is usual for the market")
+    sp.add_argument("--depth-band-bps", dest="depth_band_bps", type=int, choices=book_check.BANDS,
+                    help="how far from the middle depth is counted")
+    sp.add_argument("--min-depth-multiple", dest="min_depth_multiple", type=float,
+                    help="at least this many times the order must rest within the band")
+    sp.add_argument("--unreadable", choices=book_check.UNREADABLE, help="what block does when the book cannot be read")
+    sp.add_argument("--timeout", type=float, help="seconds the read may take (0.5 to 5)")
+    sp.add_argument("--history", action="store_true", help="also list the changes made to it")
+    sp.add_argument("--now", action="store_true", help="read the book once and say what the check would do")
+    sp.add_argument("--symbol", help="for --now: the market")
+    sp.add_argument("--order-usd", dest="order_usd", type=float, action="append", help="for --now: the order in dollars")
+    sp.add_argument("--risk-usd", dest="risk_usd", type=float, help="for --now: what the trade risks to its stop")
+    sp.add_argument("--side", choices=("long", "short"), default="long", help="for --now: long buys, short sells")
+    sp.add_argument("--source", help="for --now: the price source")
+    sp.add_argument("--connection", help="for --now: the connection whose book to read")
+
+    sp = add("book-record", cmd_book_record, "the order book recorder for later tests: on, off, markets, status, "
+                                             "size (off by default)")
+    sp.add_argument("action", choices=("status", "on", "off", "markets", "size"))
+    sp.add_argument("names", nargs="*", help="for markets: SOURCE:MARKET names, e.g. phoenix:BTC phoenix:ETH")
+    sp.add_argument("--strategies", action="store_true", help="for markets: the markets your strategies run on")
+    sp.add_argument("--cap", type=int, help=f"most markets recorded (1 to {book_record.CAP_MAX}, default 50)")
+    sp.add_argument("--every", type=int, choices=book_record.EVERY, help="minutes between snapshots (default 60)")
+    sp.add_argument("--size-cap-mb", dest="size_cap_mb", type=float, help="stop saving past this many MB (default 200)")
+    sp.add_argument("--keep-months", dest="keep_months", type=int, help="months of files kept (default 24)")
+    sp.add_argument("--estimate-markets", dest="estimate_markets", type=int, help="for size: estimate for this many markets")
+
     sp = add("what-if", cmd_what_if, "how the signals you did NOT trade would have ended, and which rule stopped each")
     sp.add_argument("--strategy", help="only this strategy")
     sp.add_argument("--symbol", help="only this market")
@@ -2588,6 +3190,24 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--port", type=int, default=8765)
     sp.add_argument("--host", default="127.0.0.1")
     sp.add_argument("--open", action="store_true", help="open the browser")
+    sp.add_argument("--remote", action="store_true",
+                    help="also serve a remote link behind a rotating access code (off by default)")
+    sp.add_argument("--remote-port", dest="remote_port", type=int,
+                    help="the remote listener's loopback port (default 8766); a tunnel points here")
+    sp.add_argument("--public-host", dest="public_host",
+                    help="the host name of your own HTTPS tunnel or private network; no cloudflared is started")
+    sp.add_argument("--cloudflared", metavar="PATH",
+                    help="the cloudflared to run, when it is not on PATH or in a usual install folder")
+    sp.add_argument("--no-tunnel", dest="no_tunnel", action="store_true",
+                    help="do not start cloudflared even when it is installed")
+
+    add("access-code", cmd_access_code, "the current access code for the remote link, and when it changes")
+    sp = add("remote", cmd_remote, "what the remote link may do, or lower it (raising is done on the dashboard page)")
+    sp.add_argument("--access", choices=["read", "view", "full"],
+                    help="lower only. read: see everything, change nothing | view: also press Stop all trading | full: everything but keys")
+    sp.add_argument("--keys", choices=["on", "off"], help="off: no exchange keys over the link (on is set on the dashboard page)")
+    sp.add_argument("--end-sessions", dest="end_sessions", action="store_true",
+                    help="sign out every browser signed in over the remote link")
     return p
 
 

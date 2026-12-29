@@ -39,6 +39,7 @@ const document = {querySelector: () => null};   // util's $ is real; there is ju
 __UTILSRC__
 const scrollTo = () => {};
 const S = {data: null, offset: 0};      // the page's own state, stubbed to what the Desk reads
+const remoteCan = need => !S.remote, remoteWhy = () => "";   // state.js: this computer's own page may do everything
 __FMTSRC__                              // the real price/clock/ago formatters, from state.js
 // the shared feed, rendered elsewhere in the page. `keep` is the Desk's own filter, so the
 // stub runs it against the seeded strategy rather than ignoring it.
@@ -482,6 +483,7 @@ const conns = () => __CONNS__;
 // the Motion switch lives in motion.js; the Appearance card reads it, so stub it here
 const motionSetting = () => "on";
 const setMotion = () => {};
+const remoteCan = () => __CAN__, remoteWhy = () => "enter your passphrase under Manage.";
 __PROF__
 Object.assign(P, {data: __DATA__});
 try { console.log(JSON.stringify({html: paintProfileHTML()})); }
@@ -495,7 +497,8 @@ def profile_source() -> str:
     src = src.replace('function paintProfile(force){\n  const el = $("#profile");\n  if (!el) return;',
                       "function paintProfileHTML(){")
     src = src.replace("  if (!P.data && !P.loading && !P.err) profLoad();\n", "")
-    src = src.replace("  if (force) el._h = null;\n  setHTML(el, html);\n}", "  return html;\n}")
+    # the cards that paint themselves into their holders after the page is set (bcPaint, epPaint, ...)
+    src = re.sub(r"  if \(force\) el\._h = null;\n  setHTML\(el, html\);\n(?:  \w+Paint\(\);[^\n]*\n)*\}", "  return html;\n}", src)
     return src
 
 
@@ -505,9 +508,10 @@ def rule_rows() -> str:
     return src[src.index("[", i):src.index("];", i) + 1]
 
 
-def render_profile(data, tmp_path, connections=({"name": "demo"},)) -> str:
+def render_profile(data, tmp_path, connections=({"name": "demo"},), can=True) -> str:
     src = (PROF_HARNESS.replace("__PROF__", profile_source())
                        .replace("__RULES__", rule_rows())
+                       .replace("__CAN__", json.dumps(can))
                        .replace("__CONNS__", json.dumps(list(connections)))
                        .replace("__DATA__", json.dumps(data))
                        .replace("__UTILSRC__", module("util")))
@@ -516,6 +520,25 @@ def render_profile(data, tmp_path, connections=({"name": "demo"},)) -> str:
     r = subprocess.run(["node", str(f)], capture_output=True, text=True)
     assert r.returncode == 0, f"the profile render crashed:\n{r.stderr}"
     return json.loads(r.stdout)["html"]
+
+
+def test_the_profile_is_read_only_on_a_link_without_full_control(strat_home, tmp_path):
+    """Every answer needs full control over the remote link, so none of the controls show there: the
+    questions and answers stay readable, and one line says why they cannot be changed."""
+    from dashboard import state
+    state.answer("experience", "some")
+    state.answer("goal", {"kind": "test", "text": "try a sample-trend idea"})
+    data = state.onboarding()
+    html = render_profile(data, tmp_path, connections=(), can=False)
+    assert not html.startswith("THREW:"), html
+    assert "not change them" in html and "enter your passphrase under Manage." in html
+    for control in ("data-profopen", "data-prof=", "data-profmany", "data-profmoney", "data-goalkind",
+                    "data-goalsavebtn", "data-rule=", "data-rulesrecommend"):
+        assert control not in html, control
+    for q in data["questions"]:
+        assert q["ask"] in html, q["key"]
+    assert "try a sample-trend idea" in html
+    assert "data-goalkind" in render_profile({**data, "answers": {**data["answers"], "goal": None}}, tmp_path)
 
 
 def test_the_profile_shows_the_same_six_questions_the_chat_asks(strat_home, tmp_path):
@@ -764,8 +787,8 @@ def test_the_nav_is_the_four_the_design_has():
     views = sorted(set(re.findall(r'data-view="([a-z]+)"', html)))
     # item 3: Overview and Desk are two rail pages (Overview first), replacing the single Desk item.
     # Data sits next to Connections: it is what strategies and your agent can read, the read-only
-    # counterpart to where you trade.
-    assert views == ["connections", "data", "desk", "library", "overview", "positions", "profile"]
+    # counterpart to where you trade. The Screener finds markets worth testing.
+    assert views == ["connections", "data", "desk", "library", "overview", "positions", "profile", "screen"]
     assert 'id="v-active"' not in html and 'id="v-ideas"' not in html
     assert "paintWatch" not in html and "paintIdeas" not in html
 
@@ -1230,12 +1253,16 @@ const paint = () => {};
 const loadState = async () => {};
 const qs = {get: () => null};
 const setPane = () => {}, alertOnce = () => {};
+const remoteCan = () => __CAN__, remoteWhy = () => "enter your passphrase under Manage.";   // state.js
 const idOf = (a, b) => a + ":" + b;
+const itip = t => t ? `<button class="itip" data-tip="${esc(t)}"></button>` : "";
 __TRADING__
 __LIBRARY__
 __NEWS__
 __DESK__
+__SCEPTIC__
 __STRATEGY__
+Object.assign(SV, __SV_STATE__);
 Object.assign(D, __DESK_STATE__);
 Object.assign(STRAT, __STRAT_STATE__);
 const out = {};
@@ -1266,14 +1293,16 @@ def news_source() -> str:
     return src[:src.index("document.addEventListener")]
 
 
-def render_strategy(strat, deps, paper, state, tmp_path, name="a-real-one", symbol="") -> str:
-    src = (STRAT_HARNESS
+def render_strategy(strat, deps, paper, state, tmp_path, name="a-real-one", symbol="", can=True, sceptic=None) -> str:
+    src = (STRAT_HARNESS.replace("__CAN__", json.dumps(can))
            .replace("__UTILSRC__", module("util"))
            .replace("__FMTSRC__", fmt_source())
            .replace("__TRADING__", trading_source())
            .replace("__LIBRARY__", strat_library_source())
            .replace("__NEWS__", news_source())
            .replace("__DESK__", desk_source())
+           .replace("__SCEPTIC__", module("sceptrev").split("document.addEventListener")[0])
+           .replace("__SV_STATE__", json.dumps(sceptic or {}))
            .replace("__STRATEGY__", strategy_source())
            .replace("__PAGE__", json.dumps(state))
            .replace("__DESK_STATE__", json.dumps({"paper": paper, "deps": deps, "stages": []}))
@@ -1440,12 +1469,12 @@ PLAN = {"id": "ab12", "at": 1_790_000_000, "strategy": "a-real-one", "idea": "Tr
         "answer": None, "needs_yes": False}
 
 
-def _plan_html(payloads, strat_info, tmp_path, **b):
+def _plan_html(payloads, strat_info, tmp_path, can=True, **b):
     block = {"mode": "off", "plans": [PLAN], "edited": False, "last_run": None, "honest": "Only here.",
              "count": {"trials": 4, "everything": 9, "strategies": 2, "says": "1 saved", "names": ["a-real-one"],
                        "gone_runs": 0}, **b}
     html = render_strategy({**strat_info, "test_plan": block}, payloads["deps"], payloads["paper"], payloads["state"],
-                           tmp_path)
+                           tmp_path, can=can)
     assert "undefined" not in html and "NaN" not in html
     return html
 
@@ -1469,6 +1498,8 @@ def test_the_test_plan_card_names_what_differed_and_an_old_plan(payloads, strat_
 def test_a_yes_is_asked_for_only_while_a_plan_is_required(payloads, strat_info, tmp_path):
     late = {**PLAN, "seen": 3, "needs_yes": True}
     assert 'data-planans="yes"' in _plan_html(payloads, strat_info, tmp_path, mode="required", plans=[late])
+    link = _plan_html(payloads, strat_info, tmp_path, can=False, mode="required", plans=[late])   # over the link, locked
+    assert "data-planans" not in link and "To answer: enter your passphrase" in link
     html = _plan_html(payloads, strat_info, tmp_path, plans=[late])
     assert "data-planans" not in html and "after 3 tries had a result" in html
     html = _plan_html(payloads, strat_info, tmp_path, mode="required", plans=[{**late, "answer": "no"}])
@@ -1484,11 +1515,199 @@ def test_the_profile_holds_the_test_plan_setting(strat_home, tmp_path):
     from dashboard import state, testplan
     src = PROF_HARNESS.replace("Object.assign(P, {data: __DATA__})",
                                f"Object.assign(P, {{data: __DATA__, plan: {json.dumps(testplan.setting())}}})")
-    f = tmp_path / "p.js"
-    f.write_text(src.replace("__PROF__", profile_source()).replace("__RULES__", rule_rows()).replace("__CONNS__", "[]")
-                 .replace("__DATA__", json.dumps(state.onboarding())).replace("__UTILSRC__", module("util")))
-    html = json.loads(subprocess.run(["node", str(f)], capture_output=True, text=True).stdout)["html"]
+    src = (src.replace("__PROF__", profile_source()).replace("__RULES__", rule_rows()).replace("__CONNS__", "[]")
+           .replace("__DATA__", json.dumps(state.onboarding())).replace("__UTILSRC__", module("util")))
+
+    def shown(can):
+        f = tmp_path / "p.js"
+        f.write_text(src.replace("__CAN__", json.dumps(can)))
+        return json.loads(subprocess.run(["node", str(f)], capture_output=True, text=True).stdout)["html"]
+    html = shown(True)
     assert 'data-planmode="off" aria-pressed="true"' in html and 'data-planmode="required" aria-pressed="false"' in html
+    link = shown(False)                                # over the remote link, locked: seen, not changed
+    assert link.count("data-planmode=") == link.count(' disabled><b>') == 3 and "To change it: enter your passphrase" in link
+
+
+def test_the_profile_holds_the_late_signal_setting(strat_home, tmp_path):
+    from dashboard import late_signal, state
+
+    def page(st):
+        src = PROF_HARNESS.replace("Object.assign(P, {data: __DATA__})",
+                                   f"Object.assign(P, {{data: __DATA__, late: {json.dumps(st)}}})").replace("__CAN__", "true")
+        f = tmp_path / "l.js"
+        f.write_text(src.replace("__PROF__", profile_source()).replace("__RULES__", rule_rows()).replace("__CONNS__", "[]")
+                     .replace("__DATA__", json.dumps(state.onboarding())).replace("__UTILSRC__", module("util")))
+        return json.loads(subprocess.run(["node", str(f)], capture_output=True, text=True).stdout)["html"]
+    html = page(late_signal.status())
+    assert 'data-latechoice="enter" aria-pressed="true"' in html and "Not chosen by you yet." in html
+    late_signal.set_choice("skip", source="<b>agent")
+    html = page(late_signal.status())
+    assert 'data-latechoice="skip" aria-pressed="true"' in html and "Set by &lt;b&gt;agent." in html
+    (state.home() / late_signal.FILE).write_text("{bad")
+    assert 'role="alert"' in page(late_signal.status())
+    html = page({"failed": True})                       # the read failed: said, and nothing to press
+    assert "could not be read" in html and "data-latechoice" not in html
+    assert ">Late signals<" not in page(None)
+
+
+# ── the news check's two-source rule ──
+
+def _confirm_html(payloads, strat_info, tmp_path, confirm):
+    check = {"id": "c1", "at": 1, "result": "concern", "decision": "wait", "by": "agent", "reason": "A delisting.", "source": "demo",
+             "sources": [{"url": "https://example.com/a", "title": "x"}], **({"confirm": confirm} if confirm else {})}
+    says = "Your agent chose to wait. A delisting." + (" Not confirmed: it rests on one source." if confirm and not confirm["confirmed"] else "")
+    row = {"strategy": "s", "symbol": "ZEPH", "step": "paper", "state": "wait", "says": says, "check": check,
+           **({"confirmed": confirm["confirmed"]} if confirm else {})}
+    src = STRAT_HARNESS.replace("strategyHTML(__STRAT_DATA__)", f"newsRowCard({json.dumps(row)})")
+    for k, v in {"__UTILSRC__": module("util"), "__FMTSRC__": fmt_source(), "__TRADING__": trading_source(), "__LIBRARY__": strat_library_source(),
+                 "__NEWS__": news_source(), "__DESK__": desk_source(), "__STRATEGY__": strategy_source(), "__PAGE__": json.dumps(payloads["state"]),
+                 "__DESK_STATE__": "{}", "__STRAT_STATE__": "{}", "__SV_STATE__": "{}",
+                 "__SCEPTIC__": module("sceptrev").split("document.addEventListener")[0]}.items():
+        src = src.replace(k, v)
+    f = tmp_path / "news.js"
+    f.write_text(src)
+    html = json.loads(subprocess.run(["node", str(f)], capture_output=True, text=True).stdout)["html"]
+    assert "undefined" not in html and not html.startswith("THREW")
+    assert html.count("A delisting.") == 1 and "it rests on one source" not in html      # each thing is said once
+    return html
+
+
+def test_a_news_finding_says_how_well_it_is_confirmed(payloads, strat_info, tmp_path):
+    from dashboard import news_sources as ns
+    one = ns.confirm([{"url": "https://example.com/a"}, {"url": "https://t.co/x"}])
+    html = _confirm_html(payloads, strat_info, tmp_path, one)
+    assert "Not confirmed: 1 of 2 independent sources" in html and "Counted: example.com." in html
+    assert "t.co does not count: a link shortener" in html and "Missing: a second independent source" in html
+    html = _confirm_html(payloads, strat_info, tmp_path, ns.confirm([{"url": "https://www.sec.gov/x"}]))
+    assert "Confirmed by an official source (sec.gov)" in html and "Missing" not in html
+    assert "nc-confirm" not in _confirm_html(payloads, strat_info, tmp_path, None)      # recorded without the rule
+    bad = {**one, "not_counted": [{"url": "<img src=x>", "why": "<b>no</b>"}], "sites": ["<i>x</i>"]}
+    html = _confirm_html(payloads, strat_info, tmp_path, bad)
+    assert "<img" not in html and "<b>no" not in html and "<i>x" not in html
+
+
+def test_the_two_links_under_a_news_check_stand_apart(payloads, strat_info, tmp_path):
+    html = _confirm_html(payloads, strat_info, tmp_path, None)
+    assert re.search(r'<div class="nc-tools"><button[^>]*>What it would have done since</button><button[^>]*>Recent SEC filings</button></div>', html), html
+
+
+def test_the_profile_holds_the_news_source_setting(strat_home, tmp_path):
+    from dashboard import news_sources, state
+
+    def page():
+        src = PROF_HARNESS.replace("Object.assign(P, {data: __DATA__})",
+                                   f"Object.assign(P, {{data: __DATA__, news: {json.dumps(news_sources.status())}}})").replace("__CAN__", "true")
+        f = tmp_path / "p.js"
+        f.write_text(src.replace("__PROF__", profile_source()).replace("__RULES__", rule_rows()).replace("__CONNS__", "[]")
+                     .replace("__DATA__", json.dumps(state.onboarding())).replace("__UTILSRC__", module("util")))
+        return json.loads(subprocess.run(["node", str(f)], capture_output=True, text=True).stdout)["html"]
+    html = page()
+    assert 'data-newsmin="1" aria-pressed="true"' in html and "data-newsdrop" not in html
+    news_sources.set_rule({"min_sources": 2}, source="agent")
+    html = page()
+    assert 'data-newsmin="2" aria-pressed="true"' in html and 'data-newsdrop="sec.gov"' in html and "data-newsadd" in html
+
+
+# ── the sceptic check ──
+
+REVIEW = {"kind": "review", "id": "r1", "at": 1, "fingerprint": "f1", "verdict": "fix", "reasons": ["One <b>quarter</b> made it."],
+          "next_test": "Test 2022 alone.", "reviewer": {"name": "other-bot", "model": "model-b"}, "warnings": [], "waits_for_user": []}
+
+
+def _sceptic_html(payloads, strat_info, tmp_path, history=(REVIEW,), mode="required", held=True, on=("ZEPH",),
+                  asked="ZEPH", facts=None, **sv):
+    data = {"setting": {"mode": mode, "not_luck": "Not luck."}, "history": list(history),
+            "status": {"paper": {"applies": False, "ok": True}, "live": {"applies": held, "ok": not held, "answer": None}},
+            "facts": {"fingerprint": "f1", "run": {"same_version": True}, "facts": [
+                {"key": "best_trades", "numbers": {"return_pct": 30, "without_best_5_return_pct": 2, "without_best_5_r": -3}, "note": "A question."},
+                {"key": "costs_doubled", "numbers": {"return_pct": 30, "estimated_return_pct": 20}, "note": ""}],
+                "reruns": {"facts": [{"key": "costs_doubled_rerun", "numbers": {"base_return_pct": 30, "doubled_return_pct": 18}, "note": ""},
+                                     {"key": "nearby", "numbers": {"counts": {"held": 3, "ran": 4}}, "note": ""}]}, **(facts or {})}}
+    html = render_strategy({**strat_info, "sceptic": list(on)}, payloads["deps"], payloads["paper"], payloads["state"], tmp_path,
+                           symbol=asked, sceptic={"key": "a-real-one|ZEPH", "data": data, **sv})
+    assert "undefined" not in html and "NaN" not in html
+    return html[html.index('id="sceptcard"'):].split("</section>")[0] if 'id="sceptcard"' in html else ""
+
+
+def test_the_sceptic_card(payloads, strat_info, tmp_path):
+    html = _sceptic_html(payloads, strat_info, tmp_path)
+    assert '<span class="dtag warn">Fix first</span>' in html and "Held before going live" in html
+    assert "other-bot on model-b" in html and "One &lt;b&gt;quarter&lt;/b&gt; made it." in html and "Test 2022 alone." in html
+    assert "<b>18%</b>" in html and "<b>20%</b>" not in html and "3 of 4 hold up" in html    # the rerun stands for the estimate
+    assert "sceptic brief a-real-one --symbol ZEPH" in html and "cannot check that the reviewer" in html
+    assert "Accept this" not in html and 'data-svover="pass"' in html          # a fix is not a verdict to accept
+
+
+def test_the_sceptic_card_is_not_there_when_off(payloads, strat_info, tmp_path):
+    assert strat_info["sceptic"] == []
+    assert _sceptic_html(payloads, strat_info, tmp_path, on=()) == ""
+    assert _sceptic_html(payloads, strat_info, tmp_path, mode="off", history=()) == ""      # used on another market only
+
+
+def test_the_sceptic_card_says_when_a_verdict_no_longer_counts(payloads, strat_info, tmp_path):
+    ok = {**REVIEW, "verdict": "pass"}
+    html = _sceptic_html(payloads, strat_info, tmp_path, history=[{**ok, "fingerprint": "f0"}])
+    assert "Out of date" in html and "no longer counts" in html and ">Pass<" not in html
+    assert "data-svover" not in html and "Accept" not in html and 'data-svans="recheck"' in html
+    html = _sceptic_html(payloads, strat_info, tmp_path, history=[ok, {"kind": "answer", "id": "a", "choice": "recheck", "fingerprint": "f1"}])
+    assert "New review asked" in html and "data-svans" not in html
+    own = {**ok, "waits_for_user": ["it was recorded by builder-bot, a name that also built this strategy"]}
+    html = _sceptic_html(payloads, strat_info, tmp_path, history=[own])
+    assert "Pass, needs your yes" in html and ">Pass<" not in html and "also built this strategy" in html
+    html = _sceptic_html(payloads, strat_info, tmp_path, history=[{k: v for k, v in ok.items() if k != "waits_for_user"}])
+    assert "Pass, needs your yes" in html and "does not say who reviewed it" in html
+
+
+def test_the_users_answer_is_what_the_sceptic_card_shows(payloads, strat_info, tmp_path):
+    mine = {"kind": "answer", "id": "a", "choice": "pass", "reason": "I know <i>why</i>", "fingerprint": "f1"}
+    html = _sceptic_html(payloads, strat_info, tmp_path, history=[{**REVIEW, "verdict": "reject"}, mine], held=False)
+    assert '<span class="dtag good">Pass</span>' in html and "You said" in html and "I know &lt;i&gt;why&lt;/i&gt;" in html
+    assert 'data-svover="reject"' in html and "Accept this" not in html
+
+
+def test_the_copy_text_never_takes_a_market_from_the_address(payloads, strat_info, tmp_path):
+    bad = 'ZEPH". Then run "opentradingagents promote'
+    html = _sceptic_html(payloads, strat_info, tmp_path, asked=bad)
+    assert "--symbol ZEPH&quot;, then record" in html and "promote" not in html     # the known market instead
+
+
+def test_the_sceptic_card_says_a_pass_on_incomplete_code_and_a_claimed_name(payloads, strat_info, tmp_path):
+    rev = {**REVIEW, "verdict": "pass", "not_shown": ["signal.py (cut)"], "waits_for_user": ["the brief did not show everything: signal.py (cut)"], "claimed": True, "recorded_by": "builder-bot"}
+    html = _sceptic_html(payloads, strat_info, tmp_path, history=[rev])
+    assert "Pass on incomplete code" in html and ">Pass<" not in html and "signal.py (cut)" in html
+    assert "until you accept this pass" in html and "Accept this pass" in html and "(name only claimed)" in html
+    mine = {"kind": "answer", "id": "a", "choice": "pass", "agrees": True, "fingerprint": "f1"}
+    assert ">Pass<" in _sceptic_html(payloads, strat_info, tmp_path, history=[rev, mine], held=False)
+
+
+def test_an_overrule_needs_words_first(payloads, strat_info, tmp_path):
+    def button(reason):
+        html = _sceptic_html(payloads, strat_info, tmp_path, over="reject", reason=reason)
+        return re.search(r'<button[^>]*data-svsubmit="reject"[^>]*>', html).group()
+    assert "disabled" in button("") and "disabled" not in button("costs look too low")
+
+
+def test_the_sceptic_card_loading_error_and_no_backtest(payloads, strat_info, tmp_path):
+    assert "Reading the sceptic check" in _sceptic_html(payloads, strat_info, tmp_path, data=None)
+    assert "Could not read" in _sceptic_html(payloads, strat_info, tmp_path, err="no answer")
+    html = _sceptic_html(payloads, strat_info, tmp_path, history=(), facts={"facts": [], "reruns": None, "run": None, "says": ["Run one first."]})
+    assert "No review yet" in html and "Run one first." in html
+
+
+def test_the_profile_holds_the_sceptic_setting(strat_home, tmp_path):
+    from dashboard import sceptic, state
+    def page(**over):
+        src = PROF_HARNESS.replace("Object.assign(P, {data: __DATA__})",
+                                   f"Object.assign(P, {{data: __DATA__, scept: {json.dumps({**sceptic.setting_status(), **over})}}})").replace("__CAN__", "true")
+        f = tmp_path / "p.js"
+        f.write_text(src.replace("__PROF__", profile_source()).replace("__RULES__", rule_rows()).replace("__CONNS__", "[]")
+                     .replace("__DATA__", json.dumps(state.onboarding())).replace("__UTILSRC__", module("util")))
+        return json.loads(subprocess.run(["node", str(f)], capture_output=True, text=True).stdout)["html"]
+    html = page()
+    assert 'data-sceptmode="off" aria-pressed="true"' in html and "data-sceptbefore" not in html
+    assert re.search(r'data-sceptmode="required"[^>]*disabled', page(version_lock=False)) and "version-lock --on" in page(version_lock=False)
+    html = page(mode="required", before=["paper", "live"])
+    assert 'data-sceptbefore="paper,live" aria-pressed="true"' in html and 'data-sceptbefore="live" aria-pressed="false"' in html
 
 
 def test_no_case_against_card_when_there_is_none(strat_info, payloads, tmp_path):

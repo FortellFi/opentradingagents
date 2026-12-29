@@ -25,6 +25,7 @@ HARNESS = """
 const document = {querySelector: () => null};
 __UTILSRC__
 const S = {data: __PAGE__, offset: 0};
+const remoteCan = need => !S.remote, remoteWhy = () => S.remote ? "enter your passphrase under Manage." : "";   // state.js: this computer's own page may do everything
 __FMTSRC__
 const active = () => (S.data && S.data.active) || [];
 const sigLog = () => (S.data && S.data.signal_log) || [];
@@ -88,6 +89,7 @@ __NEWS__
 // the real version line (version.js), in its own scope so its helpers cannot clash
 const {versionLine} = (() => { __VERSION__
  return {versionLine}; })();
+const logCheckLine = () => `<p id="log-check"></p>`;   // logcheck.js, rendered in test_logchain.py
 // the shared cost helper lives in desk.js (imported by desk-v3.js); mirror it here, as the harness
 // stubs desk.js rather than inlining it
 const costed = r => { const c = r && r.costs; return !!c && ((+c.fee_bps || 0) > 0 || (+c.slippage_bps || 0) > 0); };
@@ -119,6 +121,11 @@ try {
     acctOpenDialog(_n); out.acctcleared = [AC.floor[_n], AC.pick[_n], AC.ans[_n], AC.key].map(x => x ?? null);
     _h.to = "a2";
   }
+  // the same notice and window over a remote link that may not choose
+  S.remote = {access: "view", can_unlock: true}; AC.dlg = _n; AC.key = acKey(_n);
+  out.acctlink = acNoticeHTML(acNotices(), false) + acNoticeHTML(acNotices(), true) + acDialog();
+  out.goallink = overviewGoalCard() + describeGoalHead();
+  delete S.remote;
   AC.dlg = null; acPaintDialog = _paint;
 } catch (e){ out.acctdialog = "THREW: " + e.message; }
 try { out.notice = acNoticeHTML(acNotices(), false); out.noticebar = acNoticeHTML(acNotices(), true); } catch (e){ out.notice = out.noticebar = "THREW: " + e.message; }
@@ -1976,6 +1983,14 @@ def test_friendly_error_maps_known_cases(page, d, tmp_path):
     assert "$49.80" in fe["cents"] and "$49 " not in fe["cents"], fe["cents"]
 
 
+def test_a_late_signal_your_setting_skipped_is_calm(page, d, tmp_path):
+    ev = {"event": "skipped", "late_signal": True, "at": int(time.time()) - 60, "strategy": "sample-trend", "symbol": "ZEPHUSDT",
+          "reason": "its candle closed while the app was off or asleep, 71 minutes ago, so your late signal setting skipped it"}
+    out = render({**page, "trading": {**page["trading"], "journal": [ev]}}, d, tmp_path)
+    feed = out["activity"] if "activity" in out else json.dumps(out)
+    assert "missed while the app was off" in feed and "ZEPH order refused" not in feed
+
+
 def test_a_full_slots_skip_is_calm_not_an_attention_fault(page, d, tmp_path):
     html = render(page, d, tmp_path)["live"]
     # donchian-breakout could not open only because every slot is in use: a calm skip, not a fault
@@ -2853,6 +2868,22 @@ def held(page, hold, label="Account 1"):
     p["trading"]["accounts"]["accounts"][0]["label"] = label
     p["trading"]["accounts"]["connections"]["fortell-eval"]["hold"] = hold
     return p
+
+
+@pytest.mark.parametrize("hold, words", [
+    ({"kind": "changed", "from": "a1", "to": "a2", "offer": [{"strategy": "sample-trend", "symbol": "ZEPH", "approval": "ask"}]},
+     "Account 1 ended"),
+    ({"kind": "ended", "from": "a1", "to": None}, "Account 1 ended"),
+    ({"kind": "balance", "from": "a2", "to": None, "before": 100.0, "after": 150.0, "rise": 50.0}, "rose by"),
+])
+def test_a_link_without_full_control_reads_the_account_notice_and_chooses_nothing(page, d, tmp_path, hold, words):
+    html = render(held(page, hold), d, tmp_path)["acctlink"]
+    assert not html.startswith("THREW") and words in html
+    assert "To choose what happens next: enter your passphrase under Manage." in html
+    assert ">Details<" in html                                  # the window still opens, to read
+    for control in ("data-acgo", "data-ackeep", "data-acremeasure", "data-acreopen", "data-acpick", "data-acfloor",
+                    "data-acans", "It has not ended"):
+        assert control not in html, control
 
 
 def test_the_notice_for_a_new_account_is_small_and_complete(page, d, tmp_path):
