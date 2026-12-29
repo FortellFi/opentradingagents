@@ -11,6 +11,63 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 ## [Unreleased]
 
 ### Added
+- The **sceptic check**, off by default: after a backtest passes, a reviewer who did not build the
+  strategy tries to prove it wrong. `opentradingagents sceptic brief <strategy> --symbol X` gives another
+  agent, or you, the facts (the result without its best 5 trades and its best quarter, costs doubled,
+  each setting moved 20%, long and short apart, the tries, the overlap with what already runs) and seven
+  fixed questions, and `sceptic record` keeps the verdict, the reasons and the next test. The strategy page
+  shows it. Set to Advice it stops nothing; set to Required, a strategy without a pass for its exact version
+  and market is held before live, or before paper and live. Loosening it and overruling a verdict are your
+  own steps on the dashboard. The app itself asks no AI, and a pass starts nothing. Agent names are labels an
+  agent sets itself, so this helps an honest agent catch its own mistakes and is not a lock against a hostile
+  one: any pass not recorded by another named agent, on all of the code, waits for your own yes.
+- A run made with `--random-entry` keeps that result in the history.
+- **Screener**: which markets are worth testing a strategy on, and why each one is in or out. It is a
+  list to test, not a list of what to buy. `opentradingagents screen` and the new Screener page filter a
+  source's own market list, a named list or your symbols by daily volume against your own order size,
+  round-trip cost against the usual daily move, trend, distance from the one-year high, days of history
+  and likeness to what already runs. Presets and every rule are visible and can be changed. Markets are
+  read one at a time, behind the live dashboard's own price reads, with a count, the time left and a
+  Stop button; what a stopped run found is kept and never replaces the last full result. When few pass,
+  the answer names the rule that removed the most and the closest misses. `--save-universe` keeps the
+  result as a list for `backtest --universe`.
+- The news check can ask for **two sources**, off by default: `opentradingagents news-sources --two`, or Your
+  profile on the dashboard. A concern then needs two independent sites or one official one (an SEC filing, a
+  government site, a site you add such as your exchange's notices). With less, it is shown as not confirmed, and
+  before paper your agent may go on or wait a day but not reject. Link shorteners, reposts and look-alike
+  addresses do not count; that list can never be complete, so this is a help and not proof. Before live a concern waits for you, as before. The app looks only at where a source
+  is, never at what it says.
+- An **event calendar** (Data page; `opentradingagents events`): when US consumer prices, the jobs
+  report and the Fed's rate decision came out and will come out, in your own time, read from the
+  official pages (BLS from 2020 to December 2027, the Fed from 2021 to January 2028). It works offline.
+  `events --refresh` checks for changed dates, only of a source you switched on (`us-events-fed`,
+  `us-events-bls`), and changes only dates to come.
+- **No new trades around big news** (the event pause), off by default (Your profile;
+  `opentradingagents event-pause`; `GET` and `POST /api/event-pause`): no new trade from some hours
+  before to some hours after the releases you choose, on every market or some. A strategy can ask for
+  it itself with `event_pause:`. It counts at the close of the signal's candle, the same in a backtest,
+  on paper, in a practice run and live. Open trades, stops, targets and exits are never touched. Where
+  the calendar has no dates, or cannot be read, new trades are held and the reason says so. Your agent
+  may make it stricter; looser is your step on the page. `backtest --event-compare` runs the same data
+  with and without it.
+- An **order book check** before a new entry, off by default. It reads the order book the order fills
+  against, once, just before the order goes out, and works out what filling it would really cost.
+  `watch` never holds an entry back and keeps the expected cost beside the real one; `block` refuses
+  with one sentence in dollars when the fill costs over the smaller of 20 bps of the order and 10% of
+  the trade's risk, the spread is over 50 bps or over 3 times its usual width, or the book is too thin. A book that
+  cannot be read refuses in `block`, unless the user chose to let it through. Exits, stops, closes and
+  the kill switch never read it and never wait for it. An agent may make it stricter; looser is the
+  user's step on Your profile. An adapter names the book its orders fill against (`BOOK_SOURCE`);
+  the Phoenix and Fortell adapters do, and on any other venue nothing changes. With it, an optional
+  **book recorder** saves an hourly snapshot of spread and depth (about 0.75 MB a market a year, 200 MB
+  at most), which gives the check each market's usual spread. Commands: `book`, `book-check`,
+  `book-record`. See `docs/order-book.md`.
+- A choice for **late signals**: an entry signal whose candle closed while the app was off or the computer
+  asleep, found still valid but older than the first 10% of the next candle (`execution.entry_retry_cutoff`).
+  Enter it (the default, as before), ask (it waits in the approvals with its age and the price then and now)
+  or skip it (nothing sent, and noted). Only new entries on Auto; exits and stops are never held back, and
+  every limit still applies. In Your profile, or `opentradingagents late-signals [--set ask]`; your agent
+  can only make it stricter. A signal that a slow price source brings late while the app is awake is not one.
 - A **test plan**: write down the idea, why it should make money, what would prove it wrong, the
   markets, history, costs, exits, pass rules and every setting that will be tried, and lock it before the
   first result. `opentradingagents test-plan lock <strategy> --why "..." --try fast=10,12,14` locks one,
@@ -22,6 +79,14 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   dashboard. The strategy page shows the plan and the count.
 - The count of tries for the deflated Sharpe now also counts a run made with `--no-record`, a saved run
   that was removed from the history, and every try a plan registered.
+- The activity log shows when it was changed (`logchain.py`, `opentradingagents log-check`,
+  `GET /api/log-check`, one line on the Activity page). Each new line of `trades.jsonl`,
+  `journal.jsonl` and `runs.jsonl` carries the hash of what is before it; old lines are never
+  rewritten and are held by the first new one. The daily summary message carries a short code of the
+  log, so a log rebuilt from scratch no longer fits the code on your phone. It makes an edit visible,
+  it does not prevent it. Lines an older version writes, or that a crash cut off, read "not checked",
+  never "changed". Nothing about it can stop an entry from being written: another program that holds a
+  log is waited for 0.2 seconds, once a minute at most.
 - An entry that fails is followed up instead of dropped. A passing fault (the venue is busy or not
   reachable) with surely nothing placed is tried again after 1, 3 and 8 minutes, within the first 10%
   of the candle (`execution.entry_retry_cutoff`; 0 switches it off). Anything a person should decide,
@@ -475,6 +540,8 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   runs free. Results already saved are not changed.
 
 ### Fixed
+- Over the remote link, the Finish setup card could show the balance and settings from before a change for up
+  to 30 seconds, when it was read right after that change.
 - What you choose while a signal is being worked out now wins over it. The live loop hands an entry to the
   trader with the setting it saw a moment before; when you switched the strategy to Off or Ask, switched its
   version or dropped it in between, the entry could still go out. The trader now reads the live row again, under

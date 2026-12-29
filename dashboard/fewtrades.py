@@ -50,6 +50,8 @@ import sys
 from pathlib import Path
 from typing import Dict, List, Optional
 
+from .data import timeframe_ms
+
 
 # --------------------------------------------------------------------- reading the code
 
@@ -185,8 +187,9 @@ def _position_by_bar(candles: List[dict], trades: List[dict]) -> List[Optional[s
 # --------------------------------------------------------------------- the analysis
 
 def analyze(strategy, candles: List[dict], trades: List[dict], skipped_entries: int,
-            params: Optional[dict] = None, slippage_bps: float = 0.0) -> dict:
-    """Count where the candles went for one market. ``trades`` and ``skipped_entries`` are
+            params: Optional[dict] = None, slippage_bps: float = 0.0, entry_gate=None) -> dict:
+    """Count where the candles went for one market. ``entry_gate`` is the run's own event pause, so
+    an entry it held is counted as held, not as refused for its size. ``trades`` and ``skipped_entries`` are
     the run's own outputs (never recomputed), so this never changes the result. Returns the
     ``why_few`` block. Every count adds up to ``len(candles)``; ``checks`` records that it
     does."""
@@ -202,7 +205,8 @@ def analyze(strategy, candles: List[dict], trades: List[dict], skipped_entries: 
     parsed = _parse_generate(strategy.path / "signal.py")
 
     in_trade = flat_hold = entry = 0
-    became = no_stop = stop_gap = size_zero = short_blocked = 0
+    became = no_stop = stop_gap = size_zero = short_blocked = paused = 0
+    bar_ms = timeframe_ms(strategy.timeframe)
     holds: List[dict] = []          # {reason, line, bar}
 
     # Pass 1: replay generate over the same windows with the same position the engine used, and
@@ -231,6 +235,9 @@ def analyze(strategy, candles: List[dict], trades: List[dict], skipped_entries: 
         nxt = candles[i + 1]
         if nxt["ts"] in opened_ts:
             became += 1
+            continue
+        if entry_gate is not None and entry_gate(candles[i]["ts"] + bar_ms):
+            paused += 1
             continue
         stop = sig.get("stop")
         if stop is None:
@@ -273,7 +280,7 @@ def analyze(strategy, candles: List[dict], trades: List[dict], skipped_entries: 
 
     checks = {
         "candles_sum_ok": not_asked + in_trade + flat_hold + entry == total,
-        "entry_sum_ok": became + refused + short_blocked == entry,
+        "entry_sum_ok": became + refused + short_blocked + paused == entry,
         # the run's own skipped_entries is these flat refusals plus any refused flip (a signal
         # raised while in a trade that tried to flip and could not open); never less than ours.
         "skipped_consistent": skipped_entries >= refused,
@@ -293,6 +300,7 @@ def analyze(strategy, candles: List[dict], trades: List[dict], skipped_entries: 
         "refused": {"no_stop": no_stop, "stop_gap": stop_gap, "size_zero": size_zero},
         "refused_total": refused,
         "short_not_allowed": short_blocked,
+        **({"event_pause": paused} if paused else {}),
         "skipped_entries": skipped_entries,
         "refused_flips": flip_refused,
         "holds_by": holds_by,
@@ -365,7 +373,8 @@ NEXT_STEP = ("To get more trades with the same rules, add markets (--universe) o
              "A changed rule is a new try in the luck check.")
 
 
-def _signals_sentence(signals: int, became: int, refused: Dict[str, int], shorts: int) -> str:
+def _signals_sentence(signals: int, became: int, refused: Dict[str, int], shorts: int,
+                      paused: int = 0) -> str:
     """What became of the entry signals, with the reason for each one that was refused."""
     if not signals:
         return "No entry signal came."
@@ -373,7 +382,8 @@ def _signals_sentence(signals: int, became: int, refused: Dict[str, int], shorts
         return f"{signals:,} entry signal{'s' if signals != 1 else ''} came and all became trades."
     why = [f"{n:,} {words}" for n, words in (
         (refused["stop_gap"], "because the price opened past the stop"), (refused["no_stop"], "without a stop"),
-        (refused["size_zero"], "with a size of zero"), (shorts, "short, which is switched off")) if n]
+        (refused["size_zero"], "with a size of zero"), (shorts, "short, which is switched off"),
+        (paused, "held by your event pause")) if n]
     return f"{signals:,} entry signals came: {became:,} became trades, the rest were refused ({'; '.join(why)})."
 
 
@@ -388,7 +398,8 @@ def _says(o: dict) -> str:
     elif o["flat_hold"]:
         parts.append(f"{o['flat_hold']:,} held back: "
                      + ", ".join(f"{p['count']:,} at {_place_label(p)}" for p in o["hold_places"][:3]) + ".")
-    parts.append(_signals_sentence(o["entry_signals"], o["became_trade"], o["refused"], o["short_not_allowed"]))
+    parts.append(_signals_sentence(o["entry_signals"], o["became_trade"], o["refused"], o["short_not_allowed"],
+                                   o.get("event_pause", 0)))
     return " ".join(parts + [NEXT_STEP])
 
 

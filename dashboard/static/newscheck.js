@@ -101,6 +101,20 @@ function sourceHTML(src){
     ? `<li class="nc-src"><a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${title}</a>${metaHTML}</li>`
     : `<li class="nc-src"><span class="nc-noln">${title}</span>${metaHTML}</li>`;
 }
+/* The two-source rule, on a concern recorded while it was on: how many independent sources counted,
+   which sites, and why the others did not. The server looks only at where a source is, never at what
+   it says. Addresses and names are strangers' text, so all of it is escaped. */
+export function confirmBlock(check){
+  const c = check && check.confirm;
+  if (!c) return "";
+  const line = c.confirmed
+    ? ((c.official || []).length ? `Confirmed by an official source (${esc(c.official[0])})` : `Confirmed by ${esc(c.independent)} independent sources`)
+    : `Not confirmed: ${esc(c.independent)} of ${esc(c.needed)} independent sources`;
+  const not = (c.not_counted || []).map(n => `<p>${esc(hostOf(n.url) || n.url || "A source")} does not count: ${esc(n.why || "")}.</p>`).join("");
+  return `<div class="nc-confirm ${c.confirmed ? "ok" : "no"}"><p><b>${line}</b></p>
+    ${(c.sites || []).length ? `<p>Counted: ${c.sites.map(esc).join(", ")}.</p>` : ""}${not}
+    ${!c.confirmed && c.missing ? `<p>Missing: ${esc(c.missing)}.</p>` : ""}</div>`;
+}
 function whoLine(check){
   const who = check.by === "user" ? "You" : esc(agentOf(check.source).name);
   const dec = {go: "chose to go on", wait: "chose to wait", reject: "held it back",
@@ -115,7 +129,8 @@ function whoLine(check){
 /* The status line with its reason taken off the end: `says` already ends with the reason for a go,
    wait or reject, and the reason is shown once on its own below. */
 function saysPlain(r){
-  const says = r.says || "", reason = (r.check && r.check.reason) || "";
+  // how well it is confirmed has its own block below, so that sentence is taken off too
+  const says = (r.says || "").replace(r.confirmed === false ? / Not confirmed: [^.]*\.$/ : "", ""), reason = (r.check && r.check.reason) || "";
   return reason && says.endsWith(reason) ? says.slice(0, -reason.length).trim() : says;
 }
 
@@ -151,6 +166,7 @@ export function newsRowCard(r){
   const reason = explain ? `<p class="nc-reason">${esc(explain)}</p>` : "";
   const srcs = check && (check.sources || []).length
     ? `<ul class="nc-srcs">${check.sources.map(sourceHTML).join("")}</ul>` : "";
+  const confirm = confirmBlock(check);
   const who = check && check.decision ? whoLine(check) : "";
   const held = (state === "wait" || state === "rejected") ? heldToggle(strategy, symbol, step, key) : "";
   const filings = filToggle(symbol, key);
@@ -158,8 +174,9 @@ export function newsRowCard(r){
   return `<div class="nc-row" data-newsrow="${esc(key)}">
     <div class="nc-rh"><span class="nc-mkt">${esc(symbol)}</span><span class="nc-step">${esc(stepWord(step))}</span>${statePill(state)}</div>
     <p class="nc-says">${esc(saysPlain(r))}</p>
-    ${reason}${srcs}${who}${ask}${liveNote}
-    ${acts ? `<div class="nc-acts${state === "needed" ? " nc-acts-own" : ""}">${acts}</div>` : ""}${held}${filings}${err}</div>`;
+    ${reason}${srcs}${confirm}${who}${ask}${liveNote}
+    ${acts ? `<div class="nc-acts${state === "needed" ? " nc-acts-own" : ""}">${acts}</div>` : ""}
+    <div class="nc-tools">${held}${filings}</div>${err}</div>`;
 }
 
 /* Recent SEC filings for this market, from SEC EDGAR, loaded only on this click (never on a poll).
@@ -292,7 +309,8 @@ export async function newsAnswer(strategy, symbol, step, answer, checkId, start)
     // a stale check: the server answers 409 with the fresh status. Show the new content and the
     // message; never resend on the user's behalf.
     NEWS.err = {key, msg: e.message};
-    if (e.data && e.data.news_hold) await refresh(strategy); else paint();
+    // the answer is saved, and the sceptic check holds the start that was asked for with it
+    if (e.data && (e.data.news_hold || e.data.sceptic_hold)) await refresh(strategy); else paint();
   }
 }
 export async function newsHeld(strategy, symbol, step){

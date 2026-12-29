@@ -859,6 +859,12 @@ def _busy(sub: Dict) -> bool:
 
 class Adapter(BaseAdapter):
     label = "Phoenix"
+    #: orders fill against Phoenix's own book (the book check, ``orderbook.py``)
+    BOOK_SOURCE = "phoenix"
+
+    @classmethod
+    def book_market(cls, symbol: str) -> str:
+        return phoenix_symbol(symbol)
 
     def __init__(self, connection: Dict, secret: Dict[str, str]):
         super().__init__(connection, secret)

@@ -1,0 +1,106 @@
+{
+ "about": "Scheduled US releases that move markets, from official pages only. Every date was read from the source named with it on 2026-12-27; nothing is inferred. Times are US Eastern and are turned into UTC with the right daylight saving when the file is read. One line per year, each date as month-day; released_url gives the page of a past release, source_url the schedule.",
+ "checked_at": "2026-12-27",
+ "kinds": {
+  "us-cpi": {
+   "name": "US consumer prices (CPI)",
+   "country": "US",
+   "importance": "high",
+   "local_time": "08:30",
+   "source": "US Bureau of Labor Statistics",
+   "source_url": "https://www.bls.gov/schedule/news_release/cpi.htm",
+   "archive_url": "https://www.bls.gov/bls/news-release/cpi.htm",
+   "covered_from": "2020-02-01",
+   "covered_to": "2027-12-10",
+   "notes": [
+    "Past dates are the release dates in the BLS archive; future ones are the BLS schedule.",
+    "October 2025 CPI was not published because of the 2025 lapse in federal appropriations; September 2025 CPI came out on 2025-10-24.",
+    "2026-12-10 is on the BLS schedule but was not yet in the BLS archive on 2026-12-27."
+   ],
+   "released_url": "https://www.bls.gov/news.release/archives/cpi_{mm}{dd}{yyyy}.htm",
+   "released": {
+    "2020": "02-13 03-11 04-10 05-12 06-10 07-14 08-12 09-11 10-13 11-12 12-10",
+    "2021": "01-13 02-10 03-10 04-13 05-12 06-10 07-13 08-11 09-14 10-13 11-10 12-10",
+    "2022": "01-12 02-10 03-10 04-12 05-11 06-10 07-13 08-10 09-13 10-13 11-10 12-13",
+    "2023": "01-12 02-14 03-14 04-12 05-10 06-13 07-12 08-10 09-13 10-12 11-14 12-12",
+    "2024": "01-11 02-13 03-12 04-10 05-15 06-12 07-11 08-14 09-11 10-10 11-13 12-11",
+    "2025": "01-15 02-12 03-12 04-10 05-13 06-11 07-15 08-12 09-11 10-24 12-18",
+    "2026": "01-13 02-13 03-11 04-10 05-12 06-10 07-14 08-12 09-11 10-14 11-10"
+   },
+   "scheduled": {
+    "2026": "12-10",
+    "2027": "01-13 02-11 03-10 04-13 05-12 06-10 07-14 08-11 09-14 10-14 11-10 12-10"
+   },
+   "date_notes": {
+    "2025-10-24": "Moved by the 2025 lapse in federal appropriations; BLS did not publish an October 2025 CPI.",
+    "2025-12-18": "After the 2025 lapse in federal appropriations: BLS did not publish an October 2025 CPI."
+   }
+  },
+  "us-jobs": {
+   "name": "US jobs report",
+   "country": "US",
+   "importance": "high",
+   "local_time": "08:30",
+   "source": "US Bureau of Labor Statistics",
+   "source_url": "https://www.bls.gov/schedule/news_release/empsit.htm",
+   "archive_url": "https://www.bls.gov/bls/news-release/empsit.htm",
+   "covered_from": "2020-02-01",
+   "covered_to": "2027-12-03",
+   "notes": [
+    "Past dates are the release dates in the BLS archive; future ones are the BLS schedule.",
+    "October 2025 was not published because of the 2025 lapse in federal appropriations; September 2025 came out on 2025-11-20 and November 2025 on 2025-12-16."
+   ],
+   "released_url": "https://www.bls.gov/news.release/archives/empsit_{mm}{dd}{yyyy}.htm",
+   "released": {
+    "2020": "02-07 03-06 04-03 05-08 06-05 07-02 08-07 09-04 10-02 11-06 12-04",
+    "2021": "01-08 02-05 03-05 04-02 05-07 06-04 07-02 08-06 09-03 10-08 11-05 12-03",
+    "2022": "01-07 02-04 03-04 04-01 05-06 06-03 07-08 08-05 09-02 10-07 11-04 12-02",
+    "2023": "01-06 02-03 03-10 04-07 05-05 06-02 07-07 08-04 09-01 10-06 11-03 12-08",
+    "2024": "01-05 02-02 03-08 04-05 05-03 06-07 07-05 08-02 09-06 10-04 11-01 12-06",
+    "2025": "01-10 02-07 03-07 04-04 05-02 06-06 07-03 08-01 09-05 11-20 12-16",
+    "2026": "01-09 02-11 03-06 04-03 05-08 06-05 07-02 08-07 09-04 10-02 11-06 12-04"
+   },
+   "scheduled": {
+    "2027": "01-08 02-05 03-05 04-02 05-07 06-04 07-02 08-06 09-03 10-08 11-05 12-03"
+   },
+   "date_notes": {
+    "2025-11-20": "BLS: publication of September data was delayed by more than 6 weeks because of a lapse in federal appropriations.",
+    "2025-12-16": "After the 2025 lapse in federal appropriations: BLS did not publish an October 2025 jobs report."
+   }
+  },
+  "us-fomc": {
+   "name": "Fed rate decision (FOMC)",
+   "country": "US",
+   "importance": "high",
+   "local_time": "14:00",
+   "source": "Federal Reserve Board",
+   "source_url": "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm",
+   "archive_url": "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm",
+   "time_source_url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20130313a.htm",
+   "covered_from": "2021-01-01",
+   "covered_to": "2028-01-26",
+   "notes": [
+    "The statement time is the Board's own: 2 p.m. Eastern for every scheduled meeting since 13 March 2013.",
+    "Past dates are the dates of the statements linked on the Board's calendar; future ones are the last day of each meeting, tentative until the meeting before confirms it.",
+    "Unscheduled meetings and notation votes are not on the calendar in advance and are left out (2025-08-22 was a notation vote).",
+    "2027-10-27 is listed by the Board as the last day of a Monetary Policy Strategy Meeting.",
+    "2028-01-26 comes from the Board's note that a two-day meeting is scheduled for January 25-26, 2028."
+   ],
+   "released_url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary{yyyy}{mm}{dd}a.htm",
+   "released": {
+    "2021": "01-27 03-17 04-28 06-16 07-28 09-22 11-03 12-15",
+    "2022": "01-26 03-16 05-04 06-15 07-27 09-21 11-02 12-14",
+    "2023": "02-01 03-22 05-03 06-14 07-26 09-20 11-01 12-13",
+    "2024": "01-31 03-20 05-01 06-12 07-31 09-18 11-07 12-18",
+    "2025": "01-29 03-19 05-07 06-18 07-30 09-17 10-29 12-10",
+    "2026": "01-28 03-18 04-29 06-17 07-29 09-16 10-28 12-09"
+   },
+   "scheduled": {
+    "2027": "01-27 03-17 04-28 06-09 07-28 09-15 10-27 11-17"
+   },
+   "tentative": {
+    "2028": "01-26"
+   }
+  }
+ }
+}

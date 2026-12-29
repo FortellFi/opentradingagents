@@ -138,6 +138,15 @@ RANK = {lvl: i for i, lvl in enumerate(LEVELS)}
 # Anything not listed: refused at every level (fail closed).
 
 POST_RIGHTS: Dict[str, str] = {
+    "/api/sceptic/answer": "never",
+    "/api/sceptic/setting": "never",
+    "/api/screen": "never",
+    "/api/news-sources": "never",
+    "/api/event-calendar/refresh": "never",
+    "/api/event-pause": "never",
+    "/api/book-check": "never",
+    "/api/book-record": "never",
+    "/api/late-signal": "never",
     "/api/kill": "stop",
     "/api/stop-entries": "stop",   # on only lowers risk; off lets new positions open, like resuming
     "/api/connections/rebaseline": "full",   # clears a reached loss floor, so trading can go on
@@ -191,6 +200,16 @@ ACTION_RIGHTS = ("stop", "full", "keys")
 FRESH_SETUP_RIGHTS = ("full", "keys")
 
 GET_RIGHTS: Dict[str, str] = {
+    "/api/log-check": "view",
+    "/api/sceptic": "view",
+    "/api/sceptic/detail": "view",
+    "/api/screen": "view",
+    "/api/news-sources": "view",
+    "/api/event-calendar": "view",
+    "/api/event-pause": "view",
+    "/api/book-check": "view",
+    "/api/book-record": "view",
+    "/api/late-signal": "view",
     "/": "view",
     "/index.html": "view",
     "/manifest.webmanifest": "view",
@@ -1672,6 +1691,12 @@ def make_handler(base, live, port: int, public_host: Optional[str]):
             if not ok:
                 return self._json(403, {"error": why, "remote_refused": True})
             type(self)._snap[:] = [0.0, None]
+            # Before as well as after: the browser has the answer, and may ask again, before the lines
+            # below are done (the journal line about the action is written first)
+            fresh = POST_RIGHTS.get(path) in FRESH_SETUP_RIGHTS
+            if fresh:
+                with _setup_lock:
+                    SETUP_CACHE.clear()
             self._status = 0
             try:
                 super().do_POST()
@@ -1681,7 +1706,7 @@ def make_handler(base, live, port: int, public_host: Optional[str]):
                 if POST_RIGHTS.get(path) in ACTION_RIGHTS:
                     # Every action over the link, whatever the route writes itself. Never its body.
                     _note("action", route=path, status=self._status, session=_label(nonce))
-            if POST_RIGHTS.get(path) in FRESH_SETUP_RIGHTS:
+            if fresh:
                 with _setup_lock:
                     SETUP_CACHE.clear()   # something changed: the next setup read is fresh
 
