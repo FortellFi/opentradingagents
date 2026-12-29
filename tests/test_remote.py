@@ -1182,6 +1182,14 @@ def test_nothing_sent_over_the_link_ever_holds_a_stored_key(runner, signed_in, n
     assert "[hidden]" in str(res.body)
 
 
+def test_a_refusal_reads_the_same_over_the_link_as_on_the_computer(signed_in):
+    """In plain words with the original in ``detail`` (plain_words.py), not the venue's raw answer."""
+    raw = 'Fortell POST /perps/open failed (422): {"error":"stopped now","code":"entries_stopped"}'
+    trader._journal("failed", signal="s1", error=raw)
+    row = next(e for e in signed_in.get("/api/state").json()["trading"]["journal"] if e["event"] == "failed")
+    assert row["error"] == "Fortell paused new positions. No order was placed." and row["detail"] == raw
+
+
 def test_a_reset_keeps_an_emptied_remote_block_read_only():
     state.set_config_path("remote", None)
     assert remote.settings()["access"] == "read"

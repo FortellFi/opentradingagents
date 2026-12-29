@@ -1573,7 +1573,8 @@ def make_handler(base, live, port: int, public_host: Optional[str]):
             hide = self._hidden()
             if hide:
                 obj = hide_in(obj, hide)
-            self._send(code, json.dumps(obj, default=str).encode(), "application/json")
+            from . import plain_words   # the same words as on this computer, and the same look for a key
+            self._send(code, json.dumps(plain_words.payload(obj), default=str).encode(), "application/json")
 
         def _login_page(self, code: int, message: str = "", tone: str = "", extra=None) -> None:
             self._csp_sent = True

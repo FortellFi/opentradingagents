@@ -169,7 +169,7 @@ def server():
         with urllib.request.urlopen(req) as r:
             return json.loads(r.read())
 
-    get.live = live
+    get.live, get.base = live, base
     yield get
     srv.shutdown()
 
@@ -194,6 +194,20 @@ def test_the_event_stream_carries_plain_words(server):
     msg = q.get(timeout=2)
     data = json.loads(msg.split("data: ", 1)[1])
     assert data["error"] == "Fortell paused new positions. No order was placed." and data["detail"] == STOPPED
+
+
+def test_the_first_copy_of_the_event_stream_carries_them_too(server, monkeypatch):
+    """The page draws from it at once, so a raw text in it was shown until the next read, with any key in it."""
+    from dashboard import secret_scan
+    key = "ota_madeup_7d1e55b0c9f24a68"
+    secret_scan.remember_exact([key])
+    monkeypatch.setattr(server.live, "snapshot", lambda: {"trading": {"journal": [
+        {"event": "failed", "error": STOPPED}, {"event": "failed", "error": f"the key {key} was refused"}]}})
+    with urllib.request.urlopen(server.base + "/api/events", timeout=5) as r:
+        r.readline()
+        rows = json.loads(r.readline().decode().split("data: ", 1)[1])["trading"]["journal"]
+    assert rows[0]["error"] == "Fortell paused new positions. No order was placed." and rows[0]["detail"] == STOPPED
+    assert key not in json.dumps(rows)
 
 
 def test_the_cli_prints_the_plain_sentence_and_the_detail(capsys):
