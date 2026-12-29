@@ -271,6 +271,8 @@ export function claudeLine(e){
   if (e.event === "stop_entries")
     return e.on ? caIcon("warn") + `${caKw("Stopped new trades", "warn")} - open positions keep running`
                 : caIcon("up") + `${caKw("Allowed new trades", "up")} again`;
+  if (e.event === "weights_set")
+    return caIcon("accent") + `${caKw("Strategy weights", "accent")}: ${esc(e.says || "changed")}`;
   if (e.event === "limits_set"){
     const parts = Object.entries(e.changed || {}).map(([k, v]) => limitPhrase(k, v));
     return caIcon("accent") + (parts.length ? `${caKw("Limits", "accent")}: ` + parts.join("; ") : `Set the ${caKw("hard limits", "accent")}`);

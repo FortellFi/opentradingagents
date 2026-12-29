@@ -11,8 +11,8 @@ from typing import List, Optional
 from . import (__version__, accounts, alerts, backtest, book_check, book_record, case_against, certs, codecheck, costs as costs_mod, dashboard, data, deflated, deployments, events, exits,
                fewtrades, fingerprint, floor_odds, inputs as inputs_mod, kept, late_signal, leadtime, lessons, library, liquidation,
                live_accounts, live_check, logchain, losing_streak, markets, nearby, news_sources, newsgate, odds, paper, pauses, pooled,
-               random_entry, review, risk, sceptic, sessions, share, sources, spec, state,
-               switchoff, testplan, trader, universes, variants, versions, whatif)
+               random_entry, review, risk, sceptic, sessions, share, sources, spec, state, switchoff, testplan,
+               trader, universes, variants, versions, weights, whatif)
 from .providers import sec_edgar, treasury
 
 
@@ -1791,7 +1791,7 @@ def cmd_limits(args) -> None:
     # switched on is already pausing), through the same function the dashboard uses.
     rows, torn = trader._journal_rows()
     conns = list(state.read_json(trader.CONNECTIONS, {}))
-    _print({"limits": cfg["limits"], "chosen_by_you": not state.limits_are_default(),
+    _print({"limits": cfg["limits"], "strategy_weights": weights.status(), "chosen_by_you": not state.limits_are_default(),
             "config": str(state.config_path()),
             "pauses": pauses.snapshot(conns, rows, torn, cfg["limits"], time.time())})
 
@@ -1913,6 +1913,28 @@ def cmd_switch_off(args) -> None:
     _print({"rules": rows, "default": switchoff.defaults(lim) or None,
             "hint": None if rows else "No switch-off rule is set. The user chooses the numbers; "
                                       "none are set by default."})
+
+
+def cmd_weights(args) -> None:
+    """Show or change strategy weights. Your agent may switch them on up to 100%, lower a number and cap
+    one strategy; anything that raises risk is the user's own step on the dashboard page."""
+    if args.on and args.off:
+        raise ValueError("say --on or --off, not both")
+    change = {k: v for k, v in {"on": True if args.on else False if args.off else None,
+                                "floor_pct": args.floor, "max_pct": args.max}.items() if v is not None}
+    row = {"strategy": args.strategy, "symbol": args.symbol, "connection": args.connection}
+    if args.cap is not None or args.remove_cap:
+        if not all(row.values()):
+            raise ValueError("a cap names the strategy, the symbol and the connection: weights --cap 60 "
+                             "--strategy NAME --symbol SYMBOL --connection NAME")
+        change["remove_cap" if args.remove_cap else "cap"] = row if args.remove_cap else {**row, "pct": args.cap}
+    pos = list(trader.Trader(state.load_config()).positions().values())
+    if change:
+        weights.set_setting(change, source=state.agent_source(), positions=pos, tags=state.agent_tags())
+    out = weights.view(pos)
+    if not change:
+        out["rows"] = [r for r in out["rows"] if all(not v or str(r[k]).upper() == v.upper() for k, v in row.items())]
+    _print({"saved": True, **out} if change else out)
 
 
 def cmd_trading(args) -> None:
@@ -2538,6 +2560,17 @@ def build_parser() -> argparse.ArgumentParser:
                     help="e.g. --set max_drawdown_usd=50 --set max_losing_streak=4 "
                          "--set min_win_rate_pct=35 --set min_win_rate_after=20 (null removes one)")
     sp.add_argument("--clear", action="store_true", help="remove this strategy's own rule")
+    sp = add("weights", cmd_weights,
+             "show or set strategy weights: a weak live strategy risks less per trade, by its own live results")
+    sp.add_argument("--on", action="store_true", help="switch it on")
+    sp.add_argument("--off", action="store_true", help="switch it off (the user's own step, on the dashboard page)")
+    sp.add_argument("--floor", type=float, metavar="PCT", help="the lowest weight, in %% of the usual risk; lower only")
+    sp.add_argument("--max", type=float, metavar="PCT", help="the highest weight, 100 at most from here; lower only")
+    sp.add_argument("--cap", type=float, metavar="PCT", help="hold one strategy at or under this %% of the usual risk")
+    sp.add_argument("--remove-cap", action="store_true", help="remove a cap (the user's own step, on the dashboard page)")
+    sp.add_argument("--strategy", help="only this strategy, or the one to cap")
+    sp.add_argument("--symbol")
+    sp.add_argument("--connection")
     sp = add("promote", cmd_promote, "send a strategy to paper, or to real money at a venue")
     sp.add_argument("name")
     sp.add_argument("--symbol", required=True)

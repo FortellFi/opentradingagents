@@ -191,6 +191,7 @@ POST_RIGHTS: Dict[str, str] = {
     "/api/sources": "never",
     "/api/filings": "never",
     "/api/rates": "never",
+    "/api/weights": "never",      # the size of a new trade: set on this computer's own page
 }
 
 #: The routes that act on trading or settings: each one passed over the link is journalled.
@@ -229,6 +230,7 @@ GET_RIGHTS: Dict[str, str] = {
     "/api/live-check": "view",     # a report: live trades beside the same backtest
     "/api/whatif": "view",         # a report: how refused signals would have ended, from local files
     "/api/test-plan": "view",      # the setting, local files only
+    "/api/weights": "view",       # the setting and each strategy's weight, local files only
     "/api/streak": "view",         # a report: how long a losing streak is normal
     "/api/news-checks": "view",
     "/api/lessons": "view",

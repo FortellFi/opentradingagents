@@ -2756,6 +2756,7 @@ export function claudeType(e){
   if (e.event === "stop_entries") return "entries";
   if (typeof e.event === "string" && e.event.indexOf("lesson") === 0) return "lesson";
   if (e.event === "news_check") return "news";
+  if (e.event === "weights_set") return "limits";
   return "other";
 }
 export const claudeKey = e => `${e.at || 0}|${e.event || ""}|${e.event_kind || e.kind || ""}|${e.strategy || ""}|${e.symbol || ""}`;

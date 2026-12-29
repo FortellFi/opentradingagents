@@ -15,6 +15,7 @@ import {deactivate, getJSON, post} from "./app.js";
 import {L} from "./library.js";
 import {connect, loadState} from "./live.js";
 import {motionPing} from "./motion.js";
+import {paintWeights} from "./weights.js";
 import {P} from "./profile.js";
 import {MON, S, remoteCan, remoteWhy, active, ago, byId, fmtClock, fmtDT, fmtDay, fmtP, fmtUsd, fmtUsdS, human, idOf, itip, now, p2, paint, render, sideHTML} from "./state.js";
 
@@ -134,6 +135,7 @@ export function approvalHTML(a){
     ${q && q.invalid ? `<div class="why down">This can no longer be placed: ${esc(q.invalid)}</div>` : ""}
     ${held ? `<div class="why">New trades are stopped, so this cannot be approved. Allow new trades first.</div>` : ""}
     ${liqApprovalHTML((q && q.liquidation) || o.liquidation)}
+    ${q && q.size_note ? `<div class="why" data-sizenote>${esc(q.size_note)}</div>` : ""}
     ${a.asked_kind === "late" ? `<div class="why" data-asked>Late signal: ${esc(a.asked_because || "")}</div>`
       : a.asked_because ? `<div class="why" data-asked>Asked because it was not placed on its own: ${whySpan([a.asked_because], true)}</div>` : ""}
     ${sg.reason ? `<div class="why">Why: ${esc(sg.reason)}</div>` : ""}
@@ -487,6 +489,8 @@ export function journalHTML(e, timeOnly){
     case "foreign_positions": t = `<span class="down">Positions opened elsewhere</span> on ${esc(e.connection || "")}: ${(Array.isArray(e.positions) ? e.positions : []).map(f => `${esc(f.symbol || "")} ${esc(f.side || "")}`).join(", ")}`; break;
     case "switched_off": t = `<span class="down">Switched off by your rule</span>: ${esc(e.strategy || "")} on ${sym}${on}`; break;
     case "switch_off_rule": t = `Switch-off rule ${e.cleared ? "cleared" : "set"} for ${esc(e.strategy || "")} on ${sym}${on}`; break;
+    case "weights_set": t = `Strategy weights: ${esc(e.says || "changed")}`; break;
+    case "weight_moved": t = esc(e.says || "A strategy weight moved"); break;
     case "connection_added": t = `Connection ${esc(e.connection || e.name || "")} added`; break;
     case "connection_removed": t = `Connection ${esc(e.connection || e.name || "")} removed`; break;
     case "trade_settings": t = `${esc(e.strategy || "")} on ${sym} set to ${e.mode === "auto" ? "Auto" : e.mode === "ask" ? "Ask me" : "Off"}${e.connection && e.mode !== "off" ? on : ""}`; break;
@@ -496,7 +500,7 @@ export function journalHTML(e, timeOnly){
     case "book_record_set": t = `Book snapshots switched ${(e.new || {}).on ? "on" : "off"}`; break;
     default: t = esc(human(e.event || "event")) + (sym ? ` · ${sym}` : "");
   }
-  const sub = [e.strategy && !["trade_settings", "news_check", "news_answer", "switched_off", "switch_off_rule"].includes(e.event) ? esc(e.strategy) : "", why].filter(Boolean).join(" · ");
+  const sub = [e.strategy && !["trade_settings", "news_check", "news_answer", "switched_off", "switch_off_rule", "weight_moved"].includes(e.event) ? esc(e.strategy) : "", why].filter(Boolean).join(" · ");
   const delay = (e.event === "opened" || e.event === "closed") ? delayLine(e) : "";
   return `<div class="jrow"><span class="t">${isNum(e.at) ? (timeOnly ? fmtClock(tsMs(e.at)) : fmtDT(tsMs(e.at))) : ""}</span><span>${t}${delay}</span>${sub ? `<span class="x">${sub}</span>` : ""}</div>`;
 }
@@ -1349,11 +1353,19 @@ export function connectionsHTML(cs, tr){
     <div class="guard" role="note"><div><b>Your keys stay on this computer.</b> Type them only on this page, never into the chat. They are stored in ${esc(tr.keys_stored_in || "a private store")}, and your agent only ever sees "connected" or "not connected".</div></div>
     ${T.formMsg && T.formMsg.ok ? `<div class="guard" role="status" style="border-color:var(--up)"><div><b>${esc(T.formMsg.text)}</b> Next: set a strategy's trading mode under Trading.</div></div>` : ""}
     ${n ? card("Connected accounts", connectedGroups, `<span class="dnote">${n} connected</span>`) : `<div class="guard" role="note"><div><b>Nothing connected yet, so nothing can trade.</b> Add a venue below to trade on real or demo money, or keep testing on paper.</div></div>`}
-    ${n ? card("Your limits", pageLimitsHTML(tr) + pausesHTML(tr), `<span class="dnote">apply to every account</span>`) : ""}
+    ${n ? card("Your limits", pageLimitsHTML(tr) + pausesHTML(tr) + `<div id="tr-own-size"></div>`, `<span class="dnote">apply to every account</span>`) : ""}
     <div id="tr-away"></div>
     ${addPicker}
     ${card("What your agent can and cannot do", `<div class="dbody">${canDoHTML()}</div>`)}
   </div>`;
+}
+/* The user's own size settings under "Your limits": one slot each, in the order they apply to a new
+   trade (Trader.SIZE_STEPS). Each module fills its slot and keeps its unsaved choice between polls. */
+const limitSlots = () => [["tr-weights", paintWeights]];
+function paintLimitSlots(){
+  const el = $("#tr-own-size"); if (!el) return;
+  setHTML(el, limitSlots().map(([id]) => `<div id="${id}"></div>`).join(""));
+  for (const [, fill] of limitSlots()) fill();
 }
 export function paintConnections(){
   const tr = trading(), cs = conns(), cc = ccxtState();
@@ -1365,10 +1377,11 @@ export function paintConnections(){
     "<b>Keys are not entered over the remote link.</b> Connect an exchange on the computer that runs the dashboard, so its keys never cross the internet. Never type a key into the chat.");
   // keep a pause number field usable across the 60s state polls: note which one has focus (and
   // the caret), then restore it after the re-render so typing is not interrupted
-  const a0 = document.activeElement, pf = a0 && a0.dataset ? a0.dataset.pf : null;
+  const a0 = document.activeElement, pf = a0 && a0.dataset ? a0.dataset.pf || a0.dataset.keep : null;
   let caret = null; try { caret = pf ? a0.selectionStart : null; } catch (e){ /* not applicable */ }
   setHTML($("#tr-conn"), page);
-  if (pf){ const n2 = document.querySelector(`#tr-conn [data-pf="${CSS.escape(pf)}"]`); if (n2){ n2.focus(); try { if (caret != null) n2.setSelectionRange(caret, caret); } catch (e){ /* ignore */ } } }
+  paintLimitSlots();
+  if (pf && document.activeElement !== a0){ const n2 = document.querySelector(`#tr-conn [data-pf="${CSS.escape(pf)}"], #tr-conn [data-keep="${CSS.escape(pf)}"]`); if (n2){ n2.focus(); try { if (caret != null) n2.setSelectionRange(caret, caret); } catch (e){ /* ignore */ } } }
   paintConnectModal();
   paintAway();   // the away alerts card fills its slot; it keeps its own state between polls
 }
