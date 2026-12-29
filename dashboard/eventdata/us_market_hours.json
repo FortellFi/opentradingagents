@@ -1,0 +1,35 @@
+{
+  "id": "us-stocks",
+  "name": "US market",
+  "timezone": "America/New_York",
+  "days": [0, 1, 2, 3, 4],
+  "cash": ["09:30", "16:00"],
+  "from": "2025-01-01",
+  "to": "2029-12-31",
+  "checked": "2026-12-27",
+  "source": "https://www.nyse.com/trade/hours-calendars (2027 to 2029; it prints 5 July for 2028 and 2029, but its own early closes are on 3 July and the holiday is 4 July). 2026 as in Phoenix's us_equities_extended calendar and trade.xyz's holiday closures; 2025 as NYSE published it, with the 9 January day of mourning.",
+  "holidays": {
+    "2025-01-01": "New Year's Day", "2025-01-09": "a national day of mourning", "2025-01-20": "Martin Luther King Jr. Day",
+    "2025-02-17": "Presidents' Day", "2025-04-18": "Good Friday", "2025-05-26": "Memorial Day", "2025-06-19": "Juneteenth",
+    "2025-07-04": "Independence Day", "2025-09-01": "Labor Day", "2025-11-27": "Thanksgiving", "2025-12-25": "Christmas",
+    "2026-01-01": "New Year's Day", "2026-01-19": "Martin Luther King Jr. Day", "2026-02-16": "Presidents' Day",
+    "2026-04-03": "Good Friday", "2026-05-25": "Memorial Day", "2026-06-19": "Juneteenth", "2026-07-03": "Independence Day",
+    "2026-09-07": "Labor Day", "2026-11-26": "Thanksgiving", "2026-12-25": "Christmas",
+    "2027-01-01": "New Year's Day", "2027-01-18": "Martin Luther King Jr. Day", "2027-02-15": "Presidents' Day",
+    "2027-03-26": "Good Friday", "2027-05-31": "Memorial Day", "2027-06-18": "Juneteenth", "2027-07-05": "Independence Day",
+    "2027-09-06": "Labor Day", "2027-11-25": "Thanksgiving", "2027-12-24": "Christmas",
+    "2028-01-17": "Martin Luther King Jr. Day", "2028-02-21": "Presidents' Day", "2028-04-14": "Good Friday",
+    "2028-05-29": "Memorial Day", "2028-06-19": "Juneteenth", "2028-07-04": "Independence Day", "2028-09-04": "Labor Day",
+    "2028-11-23": "Thanksgiving", "2028-12-25": "Christmas",
+    "2029-01-01": "New Year's Day", "2029-01-15": "Martin Luther King Jr. Day", "2029-02-19": "Presidents' Day",
+    "2029-03-30": "Good Friday", "2029-05-28": "Memorial Day", "2029-06-19": "Juneteenth", "2029-07-04": "Independence Day",
+    "2029-09-03": "Labor Day", "2029-11-22": "Thanksgiving", "2029-12-25": "Christmas"
+  },
+  "early_close": {
+    "2025-07-03": "13:00", "2025-11-28": "13:00", "2025-12-24": "13:00",
+    "2026-11-27": "13:00", "2026-12-24": "13:00",
+    "2027-11-26": "13:00",
+    "2028-07-03": "13:00", "2028-11-24": "13:00",
+    "2029-07-03": "13:00", "2029-11-23": "13:00", "2029-12-24": "13:00"
+  }
+}

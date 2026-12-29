@@ -4,12 +4,13 @@
  *  an error page. Everything here is read from /api/strategy, which reads local files only;
  *  "where it runs" reuses the paper and deployment data the Desk already loaded and the live
  *  state the page already holds, so this page never calls a venue either. */
-import {$, DASH, esc, friendlyError, isNum, pct1, setHTML} from "./util.js";
+import {$, DASH, esc, fmtPct, friendlyError, isNum, pct1, setHTML} from "./util.js";
 import {getJSON, post} from "./app.js";
 import {SCHEM_LABELS, artSections, inline, mdHTML, schematic, schematicKey, sectionChips, sectionTakeaway} from "./library.js";
 import {BT_STATS, D, PRACTICE_USD, deskLoad, statStrip} from "./desk.js";
 import {newsDetailCard} from "./newscheck.js";
-import {ago, fmtDay, fmtUsdS} from "./state.js";
+import {svCard} from "./sceptrev.js";
+import {ago, fmtDay, fmtUsdS, remoteCan, remoteWhy} from "./state.js";
 import {accountLabel, conns, positions, stakesTag} from "./trading.js";
 
 /* What page is open and what the server said about it. The symbol, when the route carries
@@ -179,7 +180,47 @@ function backtestCard(it){
   // the author's own file is still read by an agent and shown under "For agents".
   return `<section class="dcard"><div class="dhead"><h2>Backtest</h2>
       ${run ? `<span class="dtag ${run.verdict === "pass" ? "good" : "bad"}">${run.verdict === "pass" ? "passed" : "failed"}</span>` : ""}</div>
-    ${recorded}</section>`;
+    ${recorded}${recentStrat(it)}</section>`;
+}
+
+/* ── the last 7 and 30 days of REAL trades on the
+   account trading now (server reads the journal only, no backtest). Paper recent lives on the
+   paper screen, which has the trades to window, so a paper-only market links there instead. The
+   kind is named on every line; an amber mark means a window is below what the test led to
+   expect for that many trades, information only. ── */
+function recentStrat(it){
+  const rc = it.last_days;
+  if (!rc) return "";
+  const sym = rc.symbol ? ` <span class="rc-hsym">${esc(rc.symbol)}</span>` : "";
+  if (rc.kind_available !== "real"){
+    if (!rc.paper_on_detail || !rc.symbol) return "";
+    return `<div class="rc-strat"><div class="rc-head">Last 7 and 30 days${sym}</div>
+      <p class="dnote" style="margin:4px 0 0">Its last 7 and 30 days on paper are on the
+        <a class="stratlink" href="#desk/2/paper/${encodeURIComponent(it.name)}/${encodeURIComponent(rc.symbol)}">paper screen</a>,
+        which keeps the trades to measure them.</p></div>`;
+  }
+  const cnt = n => `${n} trade${n === 1 ? "" : "s"}`;
+  const covers = w => w.run_short && isNum(w.covers_days) ? ` <small class="rc-c">covers ${Math.round(w.covers_days)} days</small>` : "";
+  const line = w => {
+    let val = "", tone = "", tip = w.says || "";
+    if (w.status === "ok"){
+      val = `${isNum(w.net_pnl) ? fmtUsdS(w.net_pnl, 0) : DASH} <small class="rc-n">${cnt(w.trades)}${covers(w)}</small>`;
+      tone = isNum(w.net_pnl) ? (w.net_pnl > 0 ? "up" : w.net_pnl < 0 ? "down" : "flat") : "";
+    } else {
+      val = `<span class="rc-mut">${w.status === "too_young" ? `running ${Math.max(0, Math.floor(w.run_days || 0))} day${Math.floor(w.run_days || 0) === 1 ? "" : "s"}` : "no trades"}</span>`;
+    }
+    return `<div class="rc-row${w.worse ? " worse" : ""}">
+      <span class="rc-l">${esc(w.label)}<span class="dtag">live</span></span>
+      <span class="rc-v ${tone} ${tip ? "jar" : ""}"${tip ? ` data-tip="${esc(tip)}"` : ""}>${w.worse ? `<i class="rc-flag" aria-hidden="true">!</i>` : ""}${val}</span></div>`;
+  };
+  const t = rc.tested;
+  const testedRow = t ? `<div class="rc-row rc-tested">
+      <span class="rc-l">Tested<span class="dtag ref">past prices</span></span>
+      <span class="rc-v rc-refv ${t.says ? "jar" : ""}"${t.says ? ` data-tip="${esc(t.says)}"` : ""}>${
+        isNum(t.return_pct) ? `${fmtPct(t.return_pct, 1)} <small class="rc-n">${esc(t.period_says || "its test")}${isNum(t.trades) ? ", " + cnt(t.trades) : ""}</small>`
+        : isNum(t.avg_r) ? `${(t.avg_r >= 0 ? "+" : "\u2212") + Math.abs(t.avg_r).toFixed(2)}R <small class="rc-n">a trade</small>` : `<span class="rc-mut">no tested number</span>`}</span></div>` : "";
+  return `<div class="rc-strat"><div class="rc-head">Last 7 and 30 days${sym}<span class="dnote" style="font-weight:400"> real trades, beside the tested result</span></div>
+    <div class="rc-rows">${(rc.windows || []).map(line).join("")}${testedRow}</div></div>`;
 }
 
 /* ── the case against: the author's own argument against the idea, from strategy.md's own
@@ -241,7 +282,7 @@ function planAsk(p, mode){
   if (p.answer || mode !== "required") return `<p class="tpnote">${seen}${p.answer ? ` You said ${esc(p.answer)}.` : ""}</p>`;
   const b = (v, word) => `<button type="button" class="dbtn" data-planans="${v}" data-plan="${esc(p.id)}" ${PLAN.busy ? "disabled" : ""}>${word}</button>`;
   return `<div class="tpask"><p><b>Your yes is needed.</b> ${seen} Its runs cannot pass until you agree, and they stay marked as changed.</p>
-    <div class="tpacts">${b("yes", "Yes, let it count")}${b("no", "No")}</div>
+    ${remoteCan("full") ? `<div class="tpacts">${b("yes", "Yes, let it count")}${b("no", "No")}</div>` : `<p class="tpnote">To answer: ${esc(remoteWhy())}</p>`}
     ${PLAN.err ? `<p class="down" role="alert">${esc(PLAN.err)}</p>` : ""}</div>`;
 }
 function planCard(it){
@@ -427,6 +468,15 @@ function realMoneyAutoBanner(it){
     Change its mode on its <a class="link" href="#desk/3">live controls</a>, where Auto always asks you to confirm.
     </div></div>`;
 }
+/* The market the sceptic card speaks about: the one asked for, else one that trades live, else one on
+   paper, else the market of the recorded run, else the first the strategy has. Only a market the server
+   lists: the address may hold anything, and the card puts it into a message the user copies. */
+function scepticSymbol(it){
+  const deps = it.deployments || [], dep = deps.find(d => (d.live || []).length) || deps[0];
+  const known = it.sceptic || [];
+  return [STRAT.symbol, dep && dep.symbol, ((it.run && it.run.symbols) || [])[0]].map(x => String(x || "").toUpperCase())
+    .find(x => known.includes(x)) || known[0] || "";
+}
 export function strategyHTML(it){
   // the Back button is cut: the browser Back, and every strategy-name link, already navigate; a button
   // that only does what Back does was clutter at the top of the page.
@@ -439,9 +489,17 @@ export function strategyHTML(it){
     ${backtestCard(it)}
     ${caseAgainstCard(it)}
     ${planCard(it)}
+    ${svCard(it, scepticSymbol(it))}
     ${howItTrades(it)}
     ${activityCard(it)}
     ${forAgents(it)}</div>`;
+}
+
+/** Words typed on the page are already in their box: take them as drawn, so the next paint does not
+    replace the box under the cursor. */
+export function strategyTyped(){
+  const el = $("#strategy");
+  if (el && STRAT.data) el._h = strategyHTML(STRAT.data);
 }
 
 export function paintStrategy(force){

@@ -5,9 +5,14 @@ Rules (kept simple and conservative so results are comparable across strategies)
 * ``generate`` sees only closed bars up to bar ``i``; its action fills at the OPEN of bar
   ``i + 1`` (no look-ahead).
 * Stops and targets are checked against each bar's high/low. If both are touched in the
-  same bar the STOP is assumed to fill first. A gap through the stop fills at the open.
+  same bar the STOP is assumed to fill first. A gap through the stop fills at the open, and
+  so does a gap past the target: venues hold both as trigger orders, which fire on the
+  first price beyond them, the open.
 * Entries are sized so that hitting the stop loses ``risk_per_trade_pct`` of equity, capped
   at ``max_leverage`` x equity in notional.
+* An entry whose target the open has already reached is skipped, as live skips it ("already
+  reached the target"), and counted in ``skipped_entries``. Live compares the target with the
+  price it reads before it sends the order, so this compares it with the open, before slippage.
 * Extra exits (``exits:`` in strategy.md, see ``exits.py``) are checked after the bar's stop
   and target: a time limit closes at the bar's close once the trade has been held that many
   bars, and only if neither the stop nor the target was hit in the bar first. A trailing
@@ -18,10 +23,16 @@ Rules (kept simple and conservative so results are comparable across strategies)
   charge every fill.
 * Funding is off by default (``funding_bps`` = 0). It is a flat rate in basis points per 8
   hours on the position's entry notional, positive meaning longs pay shorts, pro-rated by
-  bar duration (a 4h bar costs half an 8h period) for every bar the trade is held. A trade
-  closed inside a bar (stop, target, time limit) pays that whole bar; one closed at a bar's
+  the time held: a bar held through pays for the time until the next bar opens (a 4h bar
+  costs half an 8h period, and a hole in the data is still time held). A trade closed
+  inside a bar (stop, target, time limit) pays that whole bar; one closed at a bar's
   open does not pay it. Nothing here knows whether a market is a perpetual, so the caller
   decides: pass 0 for spot.
+* A stop hit inside the candle that holds the cash open of the real market behind a 24/7 market (a
+  tokenised stock) fills worse than the stop, by ``open_stop`` (``sessions.open_stop``): the price
+  jumps when that market opens. Its own cost line, and never past the candle's worst price. A stop
+  the candle already opened beyond fills at the open, as above, and pays nothing more. None (every
+  market without such hours) runs exactly the code that ran before.
 * The last ``oos_fraction`` of bars is reported separately as out-of-sample.
 * The last ``oos_fraction`` of bars is reported separately as out-of-sample. By default the
   out-of-sample part starts exactly where the in-sample part ends. ``oos_gap_bars`` inserts
@@ -44,11 +55,12 @@ It asks for TARGET WEIGHTS every bar and trades the difference from what is held
 weekly rotation simply returns the same weights in between and nothing changes hands.
 """
 import math
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 from . import edge as edge_mod
 from . import deflated as deflated_mod
 from . import exits as exits_mod
+from . import sessions
 from . import stats
 from .data import timeframe_ms
 from .spec import Strategy
@@ -168,8 +180,14 @@ def run(
     wf_blocks: int = 5,
     wf_min_gap_bars: int = 1,
     keep_curve: bool = False,
+    entry_gate: Optional[Callable[[int], Optional[Dict]]] = None,
+    open_stop: Optional[Dict] = None,
 ) -> Dict:
-    """``exits`` are the extra exits to apply (``exits.effective`` for a strategy under a
+    """``open_stop`` (``sessions.open_stop``) is the extra loss of a stop hit in the candle that holds
+    the real market's cash open; the result then says under ``costs.open_stop`` what it took. None
+    charges nothing and adds nothing.
+
+    ``exits`` are the extra exits to apply (``exits.effective`` for a strategy under a
     config). None means the strategy's own ``exits:`` block alone, without a config default.
 
     ``trade_from_ts`` makes the bars before it warm-up only: ``generate`` sees them, as it
@@ -189,11 +207,18 @@ def run(
     ``keep_curve`` adds ``curve``, the full ``[[ts, equity], ...]`` curve over the traded
     bars, unrounded and not downsampled, for a caller that combines several runs (the pooled
     backtest in ``pooled.py``). Off by default, so the result is otherwise unchanged.
+
+    ``entry_gate`` (``events.gate_for``) is the event pause: a function of a new entry's
+    decision time (the close of the candle the signal was made on, ms) that returns a hold or
+    None. A held entry is not opened (an exit or a flip's close still happens) and is listed under
+    ``event_pause``; each trade then carries its ``decided_ts``. None (the default) runs exactly
+    the code that ran before, and the result has no ``event_pause`` key.
     """
     if holdout_fraction and holdout_fraction > 0:
         return _run_with_holdout(
             strategy, candles, params, starting_equity, fee_bps, slippage_bps,
-            oos_fraction, trade_from_ts, exits, trials, trial_variance, holdout_fraction)
+            oos_fraction, trade_from_ts, exits, trials, trial_variance, holdout_fraction,
+            entry_gate=entry_gate, open_stop=open_stop)
     if len(candles) < 50:
         raise ValueError(f"need at least 50 candles, got {len(candles)}")
     first = 0
@@ -208,18 +233,25 @@ def run(
     fee = fee_bps / 10_000
     slip = slippage_bps / 10_000
     bar_ms = timeframe_ms(strategy.timeframe)
-    fund_rate = funding_bps / 10_000 * bar_ms / FUNDING_PERIOD_MS   # per bar held, long pays
+    fund_per_ms = funding_bps / 10_000 / FUNDING_PERIOD_MS   # per ms held, long pays
+    fund_rate = fund_per_ms * bar_ms                          # one whole bar
     equity = starting_equity
     pos: Optional[dict] = None
     pending: Optional[dict] = None
+    pending_at = 0   # the close of the candle the pending signal was made on (ms)
     trades: List[dict] = []
     curve: List[float] = []
     skipped = 0
+    held: List[dict] = []
+    open_stops, open_usd = 0, 0.0
     traded = candles[first:]
 
-    def close(price: float, ts: int, why: str, extra_bar: bool = False) -> None:
-        nonlocal equity, pos
+    def close(price: float, ts: int, why: str, extra_bar: bool = False, worse: float = 0.0) -> None:
+        nonlocal equity, pos, open_stops, open_usd
         d = 1 if pos["side"] == "long" else -1
+        if worse:   # a stop hit at the real market's open: it fills this far past the stop
+            price -= d * worse
+            open_stops, open_usd = open_stops + 1, open_usd + worse * pos["qty"]
         if extra_bar and fund_rate:   # closed inside a bar: that bar was held too
             owed = d * pos["qty"] * pos["entry"] * fund_rate
             equity -= owed
@@ -243,6 +275,8 @@ def run(
                 "funding_usd": pos["funding"],
                 "r": pnl / pos["risk_usd"] if pos["risk_usd"] else 0.0,
                 "exit_reason": why,
+                **({"decided_ts": pos["decided_ts"]} if "decided_ts" in pos else {}),
+                **({"open_stop_usd": worse * pos["qty"]} if worse else {}),
             }
         )
         pos = None
@@ -254,6 +288,8 @@ def run(
         fill = price * (1 + d * slip)
         if stop is None or (stop - fill) * d >= 0:
             return False  # no stop, or the open already gapped through it
+        if target is not None and (target - price) * d <= 0:
+            return False  # the open already reached the target: live skips it (trader._setup_invalid)
         risk_usd = equity * risk["risk_per_trade_pct"] / 100
         qty = risk_usd / abs(fill - stop)
         qty = min(qty, equity * risk["max_leverage"] / fill)
@@ -290,8 +326,14 @@ def run(
                 close(bar["open"], bar["ts"], "signal")
             if action in ("long", "short"):
                 if pos is None:
-                    if not open_(action, bar["open"], bar["ts"], pending["stop"], pending["target"], i):
+                    hold = entry_gate(pending_at) if entry_gate is not None else None
+                    if hold:
+                        held.append({"decided_ts": pending_at, "side": action, "why": hold["why"],
+                                     "unknown": bool(hold.get("unknown"))})
+                    elif not open_(action, bar["open"], bar["ts"], pending["stop"], pending["target"], i):
                         skipped += 1
+                    elif entry_gate is not None:
+                        pos["decided_ts"] = pending_at
                 elif pending["stop"] is not None:
                     # once the trail has moved the stop, the strategy may tighten it, never loosen it
                     pos["stop"] = (exits_mod.tighter(pos["side"], pos["stop"], pending["stop"])
@@ -306,8 +348,11 @@ def run(
             trailed = pos["trailed"]
             if (bar["open"] - stop) * d <= 0:
                 close(bar["open"], bar["ts"], "trailing_stop" if trailed else "stop_gap")
+            elif target is not None and (bar["open"] - target) * d >= 0:
+                close(bar["open"], bar["ts"], "target")   # gapped past it: fills at the open
             elif (bar["low"] if d == 1 else bar["high"]) * d <= stop * d:
-                close(stop, bar["ts"], "trailing_stop" if trailed else "stop", True)
+                close(stop, bar["ts"], "trailing_stop" if trailed else "stop", True,
+                      sessions.open_stop_worse(open_stop, pos["side"], stop, pos["r_dist"], bar))
             elif target is not None and (bar["high"] if d == 1 else bar["low"]) * d >= target * d:
                 close(target, bar["ts"], "target", True)
 
@@ -327,8 +372,9 @@ def run(
         unreal = 0.0
         if pos:
             d = 1 if pos["side"] == "long" else -1
-            if fund_rate:
-                owed = d * pos["qty"] * pos["entry"] * fund_rate
+            if fund_per_ms:   # for the time until the next bar opens: a hole is still time held
+                held_ms = candles[i + 1]["ts"] - bar["ts"] if i + 1 < len(candles) else bar_ms
+                owed = d * pos["qty"] * pos["entry"] * fund_per_ms * held_ms
                 equity -= owed
                 pos["funding"] += owed
             unreal = (bar["close"] - pos["entry"]) * pos["qty"] * d
@@ -340,6 +386,7 @@ def run(
             sig = strategy.generate(window, pos["side"] if pos else "flat", params)
             if sig["action"] != "hold":
                 pending = sig
+                pending_at = bar["ts"] + bar_ms   # the decision time: this candle's close
 
     if pos:
         close(candles[-1]["close"], candles[-1]["ts"], "end")
@@ -351,7 +398,12 @@ def run(
     bpy = bars_per_year([c["ts"] for c in candles], strategy.timeframe)
     # warm-up bars were flat at the starting equity; measuring them would only dilute
     curve = curve[first:]
-    all_metrics = _metrics(trades, curve, starting_equity, bpy)
+    # The drawdown and the Sharpe are measured from the equity before the first traded bar.
+    # Without warm-up that is the first bar itself (nothing can be held on bar 0). After a
+    # warm-up the first traded bar can already hold a trade, filled at its open from the
+    # signal before it, and its move must count.
+    measured = [starting_equity] + curve if first > 0 else curve
+    all_metrics = _metrics(trades, measured, starting_equity, bpy)
 
     # Out-of-sample split, with an optional embargo gap in front of it. The split index is
     # unchanged from before; the gap only pushes the out-of-sample START later, so with
@@ -386,7 +438,9 @@ def run(
         "warmup_bars": first,
         "from_ts": traded[0]["ts"],
         "to_ts": candles[-1]["ts"],
-        "costs": {"fee_bps": fee_bps, "slippage_bps": slippage_bps, "funding_bps": funding_bps},
+        "costs": {"fee_bps": fee_bps, "slippage_bps": slippage_bps, "funding_bps": funding_bps,
+                  **({"open_stop": sessions.open_stop_record(open_stop, open_stops, open_usd)}
+                     if open_stop is not None else {})},
         "funding_usd": round(sum(t["funding_usd"] for t in trades), 2),
         "exits": rules,
         "skipped_entries": skipped,
@@ -411,15 +465,18 @@ def run(
         result["walk_forward"] = walk_forward(
             trades, curve, traded, tf_ms, blocks=wf_blocks,
             min_gap_bars=wf_min_gap_bars, starting_equity=starting_equity)
-    _attach_deflated(result, curve, trials, trial_variance)
+    _attach_deflated(result, measured, trials, trial_variance)
     if keep_curve:
         result["curve"] = [[c["ts"], v] for c, v in zip(traded, curve)]
+    if entry_gate is not None:
+        result["event_pause"] = {"held": len(held), "held_unknown": sum(1 for h in held if h["unknown"]),
+                                 "held_entries": held[:200]}
     return result
 
 
 def _run_with_holdout(strategy, candles, params, starting_equity, fee_bps, slippage_bps,
                       oos_fraction, trade_from_ts, exits, trials, trial_variance,
-                      holdout_fraction):
+                      holdout_fraction, entry_gate=None, open_stop=None):
     """Carve the last ``holdout_fraction`` of bars off, backtest the rest as usual, and run
     the carved tail on its own (the bars before it are warm-up only, so it sees history but
     trades no bar the main run traded). The tail is reported under ``holdout``."""
@@ -434,10 +491,11 @@ def _run_with_holdout(strategy, candles, params, starting_equity, fee_bps, slipp
     result = run(strategy, candles[:cut], params=params, starting_equity=starting_equity,
                  fee_bps=fee_bps, slippage_bps=slippage_bps, oos_fraction=oos_fraction,
                  trade_from_ts=trade_from_ts, exits=exits, trials=trials,
-                 trial_variance=trial_variance)
+                 trial_variance=trial_variance, entry_gate=entry_gate, open_stop=open_stop)
     tail = run(strategy, candles, params=params, starting_equity=starting_equity,
                fee_bps=fee_bps, slippage_bps=slippage_bps, oos_fraction=0.0,
-               trade_from_ts=candles[cut]["ts"], exits=exits)
+               trade_from_ts=candles[cut]["ts"], exits=exits, entry_gate=entry_gate,
+               open_stop=open_stop)
     result["holdout"] = {
         "from_ts": candles[cut]["ts"],
         "to_ts": candles[-1]["ts"],
@@ -548,7 +606,8 @@ def run_universe(
     longest = max(len(c) for c in candles_by_symbol.values())
     fee = fee_bps / 10_000
     slip = slippage_bps / 10_000
-    fund_rate = funding_bps / 10_000 * timeframe_ms(strategy.timeframe) / FUNDING_PERIOD_MS
+    fund_per_ms = funding_bps / 10_000 / FUNDING_PERIOD_MS
+    bar_ms = timeframe_ms(strategy.timeframe)
     #: No-trade band, in weight terms. A leg is only touched once it is this far from its
     #: target, because fees alone move the equity/price ratio every bar and chasing that
     #: exactly would re-trade the whole book forever for nothing.
@@ -624,10 +683,12 @@ def run_universe(
                 trade_leg(sym, target_w * eq / px - qty, px, ts, "rebalance")
             pending = None
 
-        # 2. every leg held through this bar pays (or earns) its share of funding
-        if fund_rate:
+        # 2. every leg held through this bar pays (or earns) its share of funding, for the time
+        #    until the next bar opens
+        if fund_per_ms:
+            held_ms = stamps[i + 1] - ts if i + 1 < len(stamps) else bar_ms
             for h in held.values():
-                owed = h["qty"] * h["entry"] * fund_rate
+                owed = h["qty"] * h["entry"] * fund_per_ms * held_ms
                 cash -= owed
                 h["funding"] += owed
 

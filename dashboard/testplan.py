@@ -90,14 +90,16 @@ def setting() -> Dict:
 
 
 def set_mode(mode: Any, source: str, page: bool = False) -> Dict:
-    """Only ``page`` (the user on the dashboard) may make it looser."""
+    """Only ``page`` (the user on the dashboard) may make it looser. Read, judged and written as one
+    step, so a stricter mode saved at the same moment is never put back; ``setting`` takes no lock."""
     if mode not in MODES:
         raise ValueError(f"mode must be one of {', '.join(MODES)}")
-    old = setting()["mode"]
-    if not page and MODES.index(mode) < MODES.index(old):
-        raise ValueError(f"moving the test plan from {old} to {mode} makes it looser; {PAGE_ONLY}")
-    state.write_json(SETTING_FILE, {"mode": mode, "set_at": int(time.time())})
-    state.journal("test_plan_setting", old=old, new=mode, source=source)
+    with state.exclusive(SETTING_FILE):
+        old = setting()["mode"]
+        if not page and MODES.index(mode) < MODES.index(old):
+            raise ValueError(f"moving the test plan from {old} to {mode} makes it looser; {PAGE_ONLY}")
+        state.write_json(SETTING_FILE, {"mode": mode, "set_at": int(time.time())})
+        state.journal("test_plan_setting", old=old, new=mode, source=source)
     return setting()
 
 
@@ -115,7 +117,7 @@ def trace() -> Dict[str, List[Dict]]:
                 continue
             try:
                 e = json.loads(line)
-            except ValueError:
+            except (ValueError, RecursionError):
                 continue
             ev = e.get("event")
             # a row from before the version was kept in it cannot say which try it was
@@ -322,7 +324,7 @@ def needs_yes(plan: Dict) -> bool:
     return bool(plan.get("seen")) and not plan.get("problem")
 
 
-def answer(plan_id: str, choice: Any) -> Dict:
+def answer(plan_id: str, choice: Any, source: str = "dashboard") -> Dict:
     """The user's yes or no to a test added after a result. Given on the dashboard page only."""
     if choice not in ("yes", "no"):
         raise ValueError("answer must be yes or no")
@@ -334,14 +336,15 @@ def answer(plan_id: str, choice: Any) -> Dict:
             raise ValueError(f"plan {plan_id} cannot be answered: "
                              + (plan["problem"] or "it was locked before any result, so it needs no yes"))
         return state.journal("test_plan_answer", strategy=plan["strategy"], plan=plan_id, hash=plan["hash"],
-                             choice=choice, source="dashboard")
+                             choice=choice, source=source)
 
 
 # ------------------------------------------------------------------ a run against the plan
 
 _WORD = {"timeframe": "timeframe", "bars": "bars of history", "data_source": "price source",
          "holdout_pct": "percent held back", "oos_gap": "gap before the untuned part"}
-_COST = {"venue": "costs of", "fee_bps": "fee bps", "slippage_bps": "slippage bps", "funding_bps": "funding bps"}
+_COST = {"venue": "costs of", "fee_bps": "fee bps", "slippage_bps": "slippage bps", "funding_bps": "funding bps",
+         "open_stop_r": "extra loss in R of a stop at the US open"}
 
 
 def differences(plan: Dict, s: Any, now: Dict, params: Dict) -> List[str]:
@@ -366,7 +369,11 @@ def differences(plan: Dict, s: Any, now: Dict, params: Dict) -> List[str]:
             out.append(f"{word}: {now.get(k)}, the plan says {want.get(k)}")
     a, b = now["costs"].get(market_word(mk)) or {}, want["costs"].get(market_word(mk))
     if b is not None:
+        # a plan locked before this cost existed says nothing about it, so it is not held against a run
+        a = {k: v for k, v in a.items() if k != "open_stop_r" or k in b}
         out += [f"{word} {a.get(k)}, the plan says {b.get(k)}" for k, word in _COST.items() if a.get(k) != b.get(k)]
+    if (now.get("event_pause") or {}).get(market_word(mk)) != (want.get("event_pause") or {}).get(market_word(mk)):
+        out.append("the event pause is not the one in the plan")
     if now.get("exits") != want.get("exits"):
         out.append("the exit rules are not the ones in the plan")
     moved = [k for k, v in want["rules"].items() if now["rules"].get(k) != v]

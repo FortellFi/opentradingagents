@@ -117,6 +117,10 @@ one into the chat themselves, tell them to revoke it and make a new one.
 5. **Connect & test** reads their balance back. Then come back to the chat and finish the
    questions above: how much per trade, and ask-or-auto.
 
+If it says the site's security certificate could not be confirmed, their key is fine and was not sent. Go
+through the steps in the message with them (`steps` in the JSON; `technical` is the text for support): the
+date of the computer, its updates, a VPN or office network. Never suggest turning certificate checks off.
+
 Say plainly: an evaluation is paper money with real simulated fills, so this is the safest
 possible way to see the whole thing work. But the drawdown rail is real, and fees alone can
 end a run - a strategy trading several times a day burns it without a single bad call.
@@ -174,7 +178,10 @@ Each is its own row in the dashboard because each keeps its own margin: a strate
 ### A broker CCXT does not cover
 
 Copy `dashboard/adapters/TEMPLATE.py` to `~/.opentradingagents/adapters/<name>.py` and
-implement it - you may write the code, but the keys still go only into the dashboard.
+implement it - you may write the code, but the keys still go only into the dashboard. The user
+finds it on Connections: Connect on any venue, then **More**, **Your own**. The window's title
+then names the adapter, and the keys typed go to it alone. An add request that names both an
+adapter and a venue is refused before a key is used.
 
 ## Pausing
 
@@ -344,6 +351,50 @@ and market pairs on 4h crypto, pausing after 3 stops in 24 hours made the worst 
 smaller with no reliable gain in profit, and pausing a strategy after each loss did not improve
 results. That is one test, not a promise.
 
+**Event pause** ("No new trades around big news" on Your profile). Off by default. When on, no new
+trade from some hours before to some hours after US consumer prices, the jobs report and the Fed
+decision (`$CLI events` lists them), on every market or only some asset classes. A strategy may ask for
+it itself in strategy.md with `event_pause: true`, or its own
+`event_pause: {kinds: [us-cpi], before_hours: 6, after_hours: 2}`; the stricter of the two applies.
+Only new entries are held, judged at the close of the signal's candle, the same in the backtest, paper,
+the practice run and live. Exits, stops, targets and open positions are never touched. A held entry is
+refused with one sentence that names the event and when entries resume; it is not sent later. A live
+entry that goes out late (more than 2 minutes after its candle closed, a second try, an approval that
+waited) is checked again at the moment it is sent, and is held when the pause covers either moment; the
+reason then says that the event came near while the entry waited. Where the calendar has no dates, or cannot be
+read, an entry is held and the sentence says so.
+
+```
+$CLI event-pause                             # the setting, whether it holds entries now, the next window
+$CLI event-pause --on                        # stricter: allowed from the CLI (4 h before, 1 h after)
+$CLI event-pause --kinds us-cpi,us-jobs,us-fomc --before 6 --after 2 --classes crypto,us_equity
+$CLI backtest <strategy> --event-compare     # report only: the same data with and without the pause
+```
+
+Switching it off, dropping a release, fewer hours or fewer markets loosens it: that is the user's own
+step on the page, and the CLI refuses it and says so. Never switch it on without asking.
+`--event-compare` also says what the held entries would have made; under 30 of them it says the count is
+too small to conclude anything, and say so too. Pooled and ranked backtests do not apply the pause and
+say so.
+
+**Strategy weights.** Off by default. When on, each live strategy's risk per trade follows its own live
+trades (same strategy, market, connection, account and version; paper and backtests never count): 100%
+at first, nothing moves before 20 trades, then at most 10 points a day between 50% and 100% of the usual
+risk. A cap holds one strategy lower, whatever its results. New entries only; the hard limits all apply
+after it. It is a slow safety net: switching a truly poor strategy off helps far more
+(`docs/strategy-weights.md`). Say so when the user asks whether to switch it on.
+
+```
+$CLI weights                                 # the setting and each live row: trades, average R, weight, what it needs
+$CLI weights --on                            # after the user said yes
+$CLI weights --cap 60 --strategy NAME --symbol SYMBOL --connection NAME   # hold one at or under 60%
+```
+
+The CLI can switch it on, lower `--floor` or `--max`, and set or lower a cap. Switching it off, raising a
+number (above 100% also needs a confirm) and removing a cap are the user's own step on the dashboard
+(Connections, Your limits); the CLI refuses and says so. `limits` shows it as `strategy_weights`, an
+approval and a position say why their size changed in `size_note`.
+
 A strategy with a **time limit** (`exits: {time_limit: ...}` in its strategy.md, or a default
 in `execution.exits`) is closed at market just after the candle that uses up its time, if
 neither its stop nor its target was hit first, whatever its trading mode. The activity log
@@ -393,6 +444,14 @@ handled before is not entered again (`entry_retry` with `step: already_handled`)
 one stands, read `entry_tries` in `opentradingagents trading` (`state`, `tries`, `next_at`, `why`,
 `outcome`). Never place a failed entry by hand for the user, and never raise a limit to get it in.
 
+**A late signal.** The candle of an entry signal closed while the app was off or the computer asleep, and
+the signal is still valid when the app is back but older than `execution.entry_retry_cutoff` of a candle.
+`$CLI late-signals` shows what happens then: `enter` (the default: placed at the price now, and refused
+if the price ran too far either way, as any entry), `ask` (it waits in the approvals; `asked_because` has
+its age and the price then and now) or `skip` (nothing sent, and the journal says so). Only entries on
+Auto; never an exit or a stop, and never past a limit. With the user's yes you may make it stricter
+(`$CLI late-signals --set ask`); making it looser is their step, on the dashboard page (Your profile).
+
 **Liquidation before the stop.** With leverage the stop can sit beyond the liquidation price,
 and then the venue closes the position first. Every entry (signal, approval and missed-fill
 retry) is checked at the price then: it is **refused** when the exchange would liquidate it
@@ -422,10 +481,57 @@ row miss it with no stop or target of it still active, the same check the positi
 uses. After a close order, its stop is cancelled only when one more fresh read agrees that the
 position is gone.
 
+### Order book check and recorder (optional)
+
+**Order book check.** Off by default. It protects fills on thin markets; it is not a signal. Just
+before a new entry is sent, one read of the book the order fills against (Phoenix's, for the Phoenix
+and Fortell connections; other venues have none and nothing changes there) gives the spread, what
+this order's size would cost walking the book against the middle price, and the dollars resting
+within 0.5% on its side. `watch` never holds an entry back and records what it would have done,
+with the expected fill cost beside the real one on the journal row. `block` refuses with one
+sentence in dollars ("filling $35 now would cost about $0.40, more than your limit of $0.10") when
+the cost is over the smaller of 20 bps of the order and 10% of what the trade risks, the spread is
+over 50 bps or, once 24 snapshots are recorded, over 3 times its usual width, or under 3 times the order
+rests within 0.5%. A book that cannot be read, is stale or is crossed refuses in block by default,
+so a venue outage or rate limit stops new entries there until it reads again; exits are never read
+or delayed. A refused entry is not retried or looked at again. Out of trading hours (US stocks and
+commodities at night and at weekends) the book quotes around the venue's own price, and the sentence
+says so. Backtests cannot replay it: say so.
+
+```
+$CLI book BTC --order-usd 35 --order-usd 500        # one read: spread, depth, cost to buy and to sell
+$CLI book-check                                     # the setting, the reasons for each default
+$CLI book-check --mode watch                        # stricter: allowed from the CLI
+$CLI book-check --mode block --max-cost-bps 15      # stricter again
+$CLI book-check --now --symbol BTC --order-usd 35 --risk-usd 1   # what it would do now, nothing sent
+$CLI book-check --history                           # every change, who made it
+```
+
+Moving from block to watch or off, a higher limit, or `--unreadable allow`
+loosens it: the user's own step on the dashboard page (Your profile); the CLI refuses it and names
+the page. Never switch it on for the user without asking. It costs one request per new entry while on.
+
+**Book recorder.** Off by default. While the dashboard runs it saves one small snapshot an hour of
+each chosen market (by default the markets the strategies run on, at most 50): best bid and ask,
+middle, and dollars each side within 10, 25, 50, 100 and 200 bps. It gives way to trading reads and
+pauses itself on a rate limit; a failure is written as a gap, never touches trading. About 24 reads
+a market a day (1,200 for 50 markets) and about 37 MB a year for 50 markets, 200 MB cap, 24 months
+kept. The order book check takes each market's usual spread from it; nothing builds strategy inputs
+from it yet.
+
+```
+$CLI book-record status
+$CLI book-record on                                  # or off
+$CLI book-record markets phoenix:BTC phoenix:ETH     # a named list; --strategies for the default
+$CLI book-record size --estimate-markets 50
+```
+
 ## Reporting (read-only commands you may run)
 
 ```
 $CLI trading      # connections (never keys), open positions, pending approvals, recent activity
+                  # an open trade in a stock that trades 24/7 has market_hours: say its `says` line
+                  # ("US market opens Mon 8:00 PM") when you talk about its stop; prices jump at that bell
 $CLI review       # an honest review of the recorded trades (see the main skill); --text to read
 $CLI order-delay  # how long live trades took from signal to order, and what the delay cost
 $CLI what-if      # how the signals you did NOT trade would have ended, and which rule stopped each

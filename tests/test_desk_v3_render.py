@@ -25,6 +25,7 @@ HARNESS = """
 const document = {querySelector: () => null};
 __UTILSRC__
 const S = {data: __PAGE__, offset: 0};
+const remoteCan = need => !S.remote, remoteWhy = () => S.remote ? "enter your passphrase under Manage." : "";   // state.js: this computer's own page may do everything
 __FMTSRC__
 const active = () => (S.data && S.data.active) || [];
 const sigLog = () => (S.data && S.data.signal_log) || [];
@@ -88,9 +89,12 @@ __NEWS__
 // the real version line (version.js), in its own scope so its helpers cannot clash
 const {versionLine} = (() => { __VERSION__
  return {versionLine}; })();
+const logCheckLine = () => `<p id="log-check"></p>`;   // logcheck.js, rendered in test_logchain.py
 // the shared cost helper lives in desk.js (imported by desk-v3.js); mirror it here, as the harness
 // stubs desk.js rather than inlining it
 const costed = r => { const c = r && r.costs; return !!c && ((+c.fee_bps || 0) > 0 || (+c.slippage_bps || 0) > 0); };
+// the real reading of the US open cost (desk.js)
+__OPENSTOP__
 // the account view (accounts.js), without its click listeners: the harness has no real document
 __ACCOUNTS__
 __DESKV3__
@@ -119,6 +123,11 @@ try {
     acctOpenDialog(_n); out.acctcleared = [AC.floor[_n], AC.pick[_n], AC.ans[_n], AC.key].map(x => x ?? null);
     _h.to = "a2";
   }
+  // the same notice and window over a remote link that may not choose
+  S.remote = {access: "view", can_unlock: true}; AC.dlg = _n; AC.key = acKey(_n);
+  out.acctlink = acNoticeHTML(acNotices(), false) + acNoticeHTML(acNotices(), true) + acDialog();
+  out.goallink = overviewGoalCard() + describeGoalHead();
+  delete S.remote;
   AC.dlg = null; acPaintDialog = _paint;
 } catch (e){ out.acctdialog = "THREW: " + e.message; }
 try { out.notice = acNoticeHTML(acNotices(), false); out.noticebar = acNoticeHTML(acNotices(), true); } catch (e){ out.notice = out.noticebar = "THREW: " + e.message; }
@@ -236,6 +245,13 @@ def news_source() -> str:
     return src[:src.index("document.addEventListener")]
 
 
+def open_stop_source() -> str:
+    """desk.js's ``openStopOf``, cut out of the module as shipped."""
+    src = module("desk")
+    a = src.index("const openStopOf")
+    return src[a:src.index("\n};", a) + 3]
+
+
 def accounts_source() -> str:
     """The account view module, without its document listeners."""
     src = module("accounts")
@@ -244,7 +260,7 @@ def accounts_source() -> str:
 
 def render(page, d, tmp_path) -> dict:
     src = (HARNESS
-           .replace("__NEWS__", news_source())
+           .replace("__NEWS__", news_source()).replace("__OPENSTOP__", open_stop_source())
            .replace("__ACCOUNTS__", accounts_source())
            .replace("__VERSION__", module("version"))
            .replace("__DESKV3__", module("desk-v3"))
@@ -532,6 +548,23 @@ def test_the_positions_page_open_tab_lists_every_position(page, d, tmp_path):
     assert 'class="pos-filters"' in html and "data-possearch" in html
     # it is a page, not a body-level modal
     assert 'class="d3-modal"' not in html
+
+
+def test_a_stock_trade_shows_when_the_us_market_opens_and_nothing_is_lost(page, d, tmp_path):
+    """The line sits under the market in the Desk panel, the Positions table and the phone card, only on
+    the trade whose market has hours; with none, every view is exactly as before."""
+    ps = page["trading"]["positions"]
+    opens = (NOW + 3 * 86400) * 1000
+    hours = {"market": "US market", "open": False, "opens_at": opens, "closes_at": opens + 23_400_000,
+             "early_close": False, "holiday": None}
+    with_ = render({**page, "trading": {**page["trading"], "positions": [{**ps[0], "market_hours": hours}, *ps[1:]]}},
+                   d, tmp_path)
+    plain = render(page, d, tmp_path)
+    line = re.compile(r'<span class="mkth">US market opens \w{3} \d{1,2}:\d\d [AP]M</span>')
+    assert len(line.findall(with_["posopen"])) == 2          # the table row and its phone card
+    assert len(line.findall(with_["overview"] if "overview" in with_ else with_["ovgoal"])) == 1
+    assert "mkth" not in plain["posopen"]
+    assert line.sub("", with_["posopen"]) == plain["posopen"]
 
 
 def test_open_orders_tab_reads_from_the_venue_or_our_record(page, d, tmp_path):
@@ -1976,6 +2009,14 @@ def test_friendly_error_maps_known_cases(page, d, tmp_path):
     assert "$49.80" in fe["cents"] and "$49 " not in fe["cents"], fe["cents"]
 
 
+def test_a_late_signal_your_setting_skipped_is_calm(page, d, tmp_path):
+    ev = {"event": "skipped", "late_signal": True, "at": int(time.time()) - 60, "strategy": "sample-trend", "symbol": "ZEPHUSDT",
+          "reason": "its candle closed while the app was off or asleep, 71 minutes ago, so your late signal setting skipped it"}
+    out = render({**page, "trading": {**page["trading"], "journal": [ev]}}, d, tmp_path)
+    feed = out["activity"] if "activity" in out else json.dumps(out)
+    assert "missed while the app was off" in feed and "ZEPH order refused" not in feed
+
+
 def test_a_full_slots_skip_is_calm_not_an_attention_fault(page, d, tmp_path):
     html = render(page, d, tmp_path)["live"]
     # donchian-breakout could not open only because every slot is in use: a calm skip, not a fault
@@ -2356,7 +2397,7 @@ NEWS_CONF = {"before": ["paper", "live"], "decide": "agent", "max_age_hours": 24
 def render_news(news, tmp_path, news_check=NEWS_CONF) -> dict:
     stage = {"strategy": "sample-trend", "news_check": news_check, "news": news}
     src = (NEWS_HARNESS
-           .replace("__NEWS__", news_source())
+           .replace("__NEWS__", news_source()).replace("__OPENSTOP__", open_stop_source())
            .replace("__UTILSRC__", module("util"))
            .replace("__FMTSRC__", fmt_source())
            .replace("__STAGES__", json.dumps([stage])))
@@ -2853,6 +2894,22 @@ def held(page, hold, label="Account 1"):
     p["trading"]["accounts"]["accounts"][0]["label"] = label
     p["trading"]["accounts"]["connections"]["fortell-eval"]["hold"] = hold
     return p
+
+
+@pytest.mark.parametrize("hold, words", [
+    ({"kind": "changed", "from": "a1", "to": "a2", "offer": [{"strategy": "sample-trend", "symbol": "ZEPH", "approval": "ask"}]},
+     "Account 1 ended"),
+    ({"kind": "ended", "from": "a1", "to": None}, "Account 1 ended"),
+    ({"kind": "balance", "from": "a2", "to": None, "before": 100.0, "after": 150.0, "rise": 50.0}, "rose by"),
+])
+def test_a_link_without_full_control_reads_the_account_notice_and_chooses_nothing(page, d, tmp_path, hold, words):
+    html = render(held(page, hold), d, tmp_path)["acctlink"]
+    assert not html.startswith("THREW") and words in html
+    assert "To choose what happens next: enter your passphrase under Manage." in html
+    assert ">Details<" in html                                  # the window still opens, to read
+    for control in ("data-acgo", "data-ackeep", "data-acremeasure", "data-acreopen", "data-acpick", "data-acfloor",
+                    "data-acans", "It has not ended"):
+        assert control not in html, control
 
 
 def test_the_notice_for_a_new_account_is_small_and_complete(page, d, tmp_path):

@@ -30,9 +30,9 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-lock = threading.RLock()
+lock = threading.RLock()   # taken before a log's own locks (logchain.py), by everyone who holds both
 _files: Dict[str, Dict] = {}                          # path -> {"data", "was", "stamp"}
-_lines: Dict[str, List[Dict]] = {}                    # path -> [entry]
+_lines: Dict[str, List[Tuple[Dict, Callable]]] = {}   # path -> [(entry, how it is appended)]
 _since: Dict[str, Any] = {}
 #: Not written while a log line is only in memory: a trade taken off the positions before its "closed"
 #: line is saved would be forgotten with its loss. A switch (kill, stop new trades, the floor) never waits.
@@ -131,9 +131,15 @@ def _which(position: Any) -> Any:
 
 
 def end_of(f) -> Tuple[int, bytes]:
-    """The size of an open log, and the newline it needs first when its last line was cut off."""
-    size = f.seek(0, os.SEEK_END)
-    return size, b"\n" if size and (f.seek(size - 1), f.read(1))[1] != b"\n" else b""
+    """The size of an open log, and the newline it needs first when its last line was cut off. On Linux
+    a line that another program is writing right now can be seen half: it gets a moment to be whole, so
+    it is not taken for one that a crash cut off."""
+    for wait in (0.001, 0.002, 0.005, 0.012, 0.03, 0):
+        size = f.seek(0, os.SEEK_END)
+        if not size or (f.seek(size - 1), f.read(1))[1] == b"\n":
+            return size, b""
+        time.sleep(wait)
+    return size, b"\n"
 
 
 def whole(f, data: bytes) -> None:
@@ -155,7 +161,7 @@ def append(p: Path, entry: Dict) -> None:
         whole(f, end_of(f)[1] + (json.dumps(entry, sort_keys=True, default=str) + "\n").encode())
 
 
-def line(p: Path, entry: Dict) -> bool:
+def line(p: Path, entry: Dict, append: Callable[[Path, Dict], None] = append) -> bool:
     """``append(p, entry)`` after any earlier ones, or keep it here. Never raises."""
     try:
         json.dumps(entry, sort_keys=True, default=str)
@@ -164,7 +170,7 @@ def line(p: Path, entry: Dict) -> bool:
         return False
     with lock:
         rows = _lines.setdefault(str(p), [])
-        rows.append(entry)
+        rows.append((entry, append))
         return _flush_lines(p)
 
 
@@ -172,7 +178,7 @@ def _flush_lines(p: Path) -> bool:
     rows = _lines.get(str(p)) or []
     while rows:
         try:
-            append(p, rows[0])
+            rows[0][1](p, rows[0][0])
         except OSError as e:
             _failed(e)
             return False
@@ -188,7 +194,7 @@ def lines(p: Path) -> List[Dict]:
     if not _lines:
         return []
     with lock:
-        return [json.loads(json.dumps(e, default=str)) for e in _lines.get(str(p)) or []]
+        return [json.loads(json.dumps(e, default=str)) for e, _ in _lines.get(str(p)) or []]
 
 
 def room(p: Path, spare: int = 8192) -> bool:

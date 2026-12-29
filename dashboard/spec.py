@@ -50,7 +50,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from . import case_against
 from . import exits as exits_mod
-from . import newsgate
+from . import events, newsgate
 from . import state
 
 try:
@@ -59,8 +59,9 @@ except ImportError:  # zero-dependency fallback
     from . import miniyaml as yaml  # type: ignore
 
 ACTIONS = ("long", "short", "flat", "hold")
-#: What ``inputs:`` may name (kept in step with ``inputs.NAMES``).
-INPUT_NAMES = ("funding", "open_interest")
+#: What ``inputs:`` may name (kept in step with ``inputs.NAMES``). ``market_open`` is worked out from
+#: the market's own hours (``sessions.py``) and is never missing.
+INPUT_NAMES = ("funding", "open_interest", "market_open")
 MODES = ("algo",)
 TIMEFRAME_RE = re.compile(r"^\d+[mhdw]$")
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}$")
@@ -105,6 +106,9 @@ class Strategy:
     #: The ``news_check:`` block with its defaults filled in (see ``dashboard/newsgate.py``).
     #: Empty = no news check, which is how every strategy starts.
     news_check: Dict[str, Any] = field(default_factory=dict)
+    #: The ``event_pause:`` block (see ``dashboard/events.py``): None for a strategy that does not
+    #: opt in, which is how every strategy starts, else its kinds and hours (None = the user's).
+    event_pause: Optional[Dict[str, Any]] = None
     #: Optional: the Library slugs (indicators and concepts) the strategy was built from.
     #: Ideas, not names: strategies are written per user, so names cannot be compared, but
     #: the techniques behind them can. Unknown slugs are a warning, never an error.
@@ -431,9 +435,10 @@ def load_strategy(folder: Path) -> Strategy:
         source_url=meta.get("source_url"),
         exits=exits_mod.own(meta.get("exits")),
         news_check=newsgate.own(meta.get("news_check")),
+        event_pause=events.own(meta.get("event_pause")),
         built_from=built_from,
         inputs=list(meta.get("inputs") or []),
-        warnings=built_from_warnings(built_from),
+        warnings=built_from_warnings(built_from) + _hours_warnings(folder, meta.get("inputs")),
         case_against=case_against.read(body),
     )
 
@@ -466,6 +471,20 @@ def built_from_warnings(built_from: List[str]) -> List[str]:
     if unknown:
         return [f"built_from: the Library has no item called {', '.join(repr(u) for u in unknown)}"]
     return []
+
+
+def _hours_warnings(folder: Path, inputs: Any) -> List[str]:
+    """``atr_active`` without the ``market_open`` input is a plain ATR, silently: say so."""
+    if "market_open" in (inputs or []):
+        return []
+    try:
+        code = (folder / "signal.py").read_text()
+    except (OSError, UnicodeDecodeError):
+        return []
+    if "atr_active" not in code:
+        return []
+    return ["signal.py uses atr_active, but strategy.md does not list market_open under inputs:, so "
+            "closed candles are not left out and it is a plain ATR"]
 
 
 def validate_meta(meta: dict, folder: Path) -> List[str]:
@@ -504,6 +523,7 @@ def validate_meta(meta: dict, folder: Path) -> List[str]:
     errors.extend(_validate_universe(meta.get("universe")))
     errors.extend(exits_mod.validate(meta.get("exits")))
     errors.extend(newsgate.validate(meta.get("news_check")))
+    errors.extend(events.validate_block(meta.get("event_pause")))
     u = meta.get("universe")
     if meta.get("exits") is not None and meta.get("exits") is not False and isinstance(u, dict) and u.get("kind", "single") != "single":
         errors.append("exits apply to single-symbol strategies; a universe rebalances to weights instead")

@@ -273,8 +273,8 @@ def test_a_live_strategy_still_has_a_paper_row(papered, monkeypatch):
     state.write_json(trader.CONNECTIONS,
                      {"demo": {"kind": "fake", "exchange": "binanceusdm", "testnet": True}})
     deployments.go_live(s.name, "BTCUSDT", "demo")
-    monkeypatch.setattr(paper, "track", lambda st, sy, cfg: {"strategy": st, "symbol": sy,
-                                                             "days": 60.0, "trades": 40})
+    monkeypatch.setattr(paper, "track", lambda st, sy, cfg, **k: {"strategy": st, "symbol": sy,
+                                                                  "days": 60.0, "trades": 40})
     rows = paper.tracks(state.load_config())
     assert len(rows) == 1
     assert rows[0]["also_live_on"] == ["demo"]
@@ -412,3 +412,31 @@ def test_paper_is_judged_against_the_same_backtest_the_page_names(monkeypatch):
     assert paper._vs_backtest("s", t)["run_n"] == 1                  # not the free one, not ETH
     assert paper._pick_run(runs[1:2], "BTCUSDT")["n"] == 2          # a free run only when alone
     assert paper._pick_run(runs, "SOLUSDT")["n"] == 3               # no run on this market: last costed pass
+
+
+def test_recent_trades_shape_cap_and_agreement():
+    """The short recent list the Desk paper card reads: newest closed trades only, capped, each
+    {w, pct, at}; the open 'end' trade is dropped; and the per-trade pcts sum to the run's return
+    on the paper balance, so the sparkline, the win/loss marks and the headline agree."""
+    trades = [{"exit_ts": 1_700_000_000_000 + i * 1000, "pnl": (i - 25) * 4.0,
+               "exit_reason": "target", "r": 0.1} for i in range(60)]
+    trades.append({"exit_ts": 1_700_100_000_000, "pnl": 9999.0, "exit_reason": "end", "r": 9.0})
+    out = paper._recent_trades(trades)
+    assert len(out) == paper._RECENT_MAX == 40                      # capped to the newest 40
+    assert all(set(t) == {"w", "pct", "at"} for t in out)          # exactly the shape the card reads
+    assert out[-1]["at"] == trades[59]["exit_ts"]                  # newest last, the open trade left out
+    assert all(t["w"] == (c["pnl"] > 0) for t, c in zip(out, trades[20:60]))
+    # each pct is the trade's PnL as a percent of the 10,000 paper balance
+    assert out[0]["pct"] == pytest.approx(trades[20]["pnl"] / 10_000.0 * 100, abs=1e-6)
+    # the cumulative of the sent pcts equals the return those same closed trades make on 10,000
+    net = sum(c["pnl"] for c in trades[20:60])
+    assert sum(t["pct"] for t in out) == pytest.approx(net / 10_000.0 * 100, abs=1e-4)
+    assert paper._recent_trades([]) == [] and paper._recent_trades(None) == []
+
+
+def test_a_card_with_more_trades_than_its_line_shows_the_whole_return():
+    """The card gets the newest 40 trades: their sum is not the return of a longer run."""
+    from pathlib import Path
+    from dashboard import paper as paper_mod
+    js = (Path(paper_mod.__file__).parent / "static" / "desk-v3.js").read_text()
+    assert "r.trades > r.recent.length && r.ret != null" in js

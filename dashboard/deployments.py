@@ -38,7 +38,7 @@ import threading
 import time
 from typing import Dict, List, Optional
 
-from . import newsgate, state, versions
+from . import newsgate, sceptic, state, versions
 
 FILE = "deployments.json"
 MODES = ("paper", "live")
@@ -108,7 +108,7 @@ def send_to_paper(strategy: str, symbol: str, tags: Optional[Dict] = None) -> Di
     Its rules are copied first (``versions.save``) and the row stores their id, so an edit to
     the files later does not reach this row until it is switched. A copy that cannot be saved (a
     full disk) refuses the start before anything is written."""
-    from . import spec
+    from . import sessions, spec
     s = spec.get(strategy)                      # validates the name
     if s.is_universe:
         raise ValueError(universe_refusal(strategy))
@@ -132,8 +132,14 @@ def send_to_paper(strategy: str, symbol: str, tags: Optional[Dict] = None) -> Di
         except OSError as e:
             raise ValueError(f"{strategy} was not started: its rules could not be saved ({e}). "
                              f"Nothing was started; free some disk space and try again.") from e
+        # Saved first, then asked: the check is about the exact copy this row is locked to, so an edit
+        # between the two cannot slip past it (a copy left by a refusal is tidied away later). A strategy
+        # already on paper returned above and is never stopped by it.
+        sceptic.may_start(strategy, symbol, "paper", fp)
         now = int(time.time())
-        entry = {**want, "since": now, **versions.lock_fields(fp, "start", now)}
+        entry = {**want, "since": now, **versions.lock_fields(fp, "start", now),
+                 # a stock that trades 24/7: what a stop at the US open costs, as set when this run started
+                 **sessions.paper_mark(s, symbol)}
         items.append(entry)
         _save(items)
     state.journal("deployment", event_kind="paper", strategy=strategy, symbol=symbol,
@@ -223,6 +229,9 @@ def go_live(strategy: str, symbol: str, venue: str, account: Optional[str] = Non
             # Only when it starts trading. One already trading is not stopped by old news, and
             # switching it between ask and auto is not a new step.
             newsgate.hold(_news_check(strategy), strategy, symbol, "live")
+            # The version that would trade: the paper row's for a new live row, the row's own otherwise.
+            sceptic.may_start(strategy, symbol, "live", tested.fingerprint if tested is not None
+                              else versions.for_row(found, cfg)["fingerprint"])
         if found:
             if found.get("approval") != approval:
                 found["changed_at"] = now   # an entry waiting to be tried again ends (entry_retry.py)

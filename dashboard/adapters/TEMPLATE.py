@@ -2,7 +2,7 @@
 
 1. Copy this file to ~/.opentradingagents/adapters/<name>.py  (it stays on your machine).
 2. Fill in the methods using your broker's official API or SDK.
-3. In the dashboard: Connect exchange -> Local adapter -> <name>.
+3. In the dashboard: Connections -> Connect on any venue -> More -> Your own -> <name>.
 Your keys are stored in the OS keychain and passed to __init__ as ``secret``.
 """
 from dashboard.adapters import BaseAdapter, ProtectionError  # noqa: F401

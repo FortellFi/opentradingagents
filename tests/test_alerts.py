@@ -1,6 +1,7 @@
 """Away alerts (dashboard/alerts.py): offline. Every receiver here is a server this test runs on
 127.0.0.1; the TLS layer is swapped for plain HTTP to that same pinned address, and nothing reaches
 an outside service, a venue or the real keychain (conftest ``no_keychain``)."""
+import contextlib
 import http.client
 import json
 import socket
@@ -445,7 +446,7 @@ def test_ping_only_while_the_engine_loops_really_work(receiver):
     assert len(receiver["got"]) == 2
 
 
-def test_reconcile_loop_beats_only_after_a_finished_round(monkeypatch):
+def test_reconcile_loop_beats_only_after_a_finished_round():
     """The beat is tied to real work: a reconcile round stuck on a venue read gives none."""
     from dashboard import dashboard as dash
     live = dash.Live(state.load_config())
@@ -455,8 +456,18 @@ def test_reconcile_loop_beats_only_after_a_finished_round(monkeypatch):
         rounds.append(1)
         gate.wait(5)
         return []
-    monkeypatch.setattr(live.trader, "reconcile", stuck)
-    threading.Thread(target=live.reconcile_loop, daemon=True).start()
+
+    def one_round():
+        if rounds:
+            raise SystemExit      # ends the loop: left running, it would write into later tests' homes
+        return []
+    live.trader.reconcile = stuck              # on this test's own object, so nothing puts the real ones back
+    live.trader.check_switch_off = one_round
+
+    def loop():
+        with contextlib.suppress(SystemExit):
+            live.reconcile_loop()
+    threading.Thread(target=loop, daemon=True).start()
     deadline = time.time() + 3
     while not rounds and time.time() < deadline:
         time.sleep(0.01)
@@ -467,6 +478,10 @@ def test_reconcile_loop_beats_only_after_a_finished_round(monkeypatch):
     while "reconcile" not in alerts._beats and time.time() < deadline:
         time.sleep(0.01)
     assert "reconcile" in alerts._beats
+
+    def end():   # the loop has no stop: end its thread at the next round, or it writes into later tests' homes
+        raise SystemExit
+    live.trader.check_switch_off = end
 
 
 def test_engine_stuck_is_an_urgent_message(receiver):

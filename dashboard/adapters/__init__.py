@@ -10,6 +10,7 @@ Symbols are opentradingagents symbols such as ``BTCUSDT``. Quantities are in the
 """
 import importlib.util
 import math
+import re
 import time
 from contextlib import contextmanager
 from typing import Any, Callable, Dict, Iterator, List, Optional
@@ -274,6 +275,15 @@ class BaseAdapter:
     #: Then a position the reads stop showing is booked closed only once its deal is listed, or
     #: after ``MISS_PROTECTED_MAX_SECONDS`` (``Trader._confirm_missing``).
     LISTS_DEALS = False
+    #: The price source whose order book this adapter's orders fill against (``orderbook.py``),
+    #: or None: then the book check says there is no order book for this venue and changes
+    #: nothing. ``book_market`` maps a symbol to that source's own market name.
+    BOOK_SOURCE: Optional[str] = None
+
+    @classmethod
+    def book_market(cls, symbol: str) -> str:
+        """The market name ``BOOK_SOURCE`` uses for ``symbol`` (no network, no keys)."""
+        return str(symbol or "")
 
     def __init__(self, connection: Dict, secret: Dict[str, str]):
         self.connection = connection
@@ -560,6 +570,34 @@ def local_adapters() -> List[str]:
     return sorted(p.stem for p in d.glob("*.py")) if d.exists() else []
 
 
+def mixed_up(connection: Dict, secret: Dict[str, str]) -> Optional[str]:
+    """Why a NEW connection's parts do not belong together, or None. One connection is one venue, or
+    one adapter of the user's own. A request that names parts of two would send keys typed for one to
+    the other, so it is refused before a key is used or stored. Never says a key's value."""
+    kind = connection.get("kind", "ccxt")
+    exchange, adapter, dex = (connection.get(k) or None for k in ("exchange", "adapter", "dex"))
+    native = {e["id"]: e["kind"] for e in NATIVE_EXCHANGES}
+    if kind == "local":
+        if not adapter:
+            return "it names no adapter of yours"
+        if exchange or dex:
+            return f"it names your own adapter {str(adapter)[:40]!r} and also the venue {str(exchange or dex)[:40]!r}"
+        return None
+    if adapter:
+        return f"it names your own adapter {str(adapter)[:40]!r} and also the built-in venue {str(exchange or kind)[:40]!r}"
+    if exchange is not None and not isinstance(exchange, str):
+        return "its exchange is not a name"
+    if kind in native.values() and exchange and native.get(exchange) != kind:
+        return f"it names two venues, {str(kind)[:40]!r} and {exchange[:40]!r}"
+    if kind == "ccxt" and exchange in native:
+        return f"{exchange!r} is not reached through exchange support (ccxt)"
+    if dex and not (kind == "ccxt" and exchange == "hyperliquid"):
+        return f"it names a Hyperliquid market list ({str(dex)[:40]!r}) for {str(exchange or kind)[:40]!r}"
+    if kind in native.values() and (secret.get("wallet_address") or secret.get("private_key")):
+        return f"it carries another venue's wallet key for {str(kind)[:40]!r}"
+    return None
+
+
 def build(connection: Dict, secret: Dict[str, str]) -> BaseAdapter:
     return adapter_class(connection)(connection, secret)
 
@@ -589,9 +627,17 @@ def adapter_class(connection: Dict) -> type:
         from .ccxt_connector import CCXTAdapter
         return CCXTAdapter
     if kind == "local":
-        path = state.home() / "adapters" / f"{connection['adapter']}.py"
+        # The file is run as code, so its name is a plain name and the file sits directly in the
+        # adapters folder: no path separators, no "..", no link pointing somewhere else.
+        name = connection.get("adapter")
+        if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", name):
+            raise AdapterError("a local adapter's name may only have letters, numbers, - and _")
+        folder = (state.home() / "adapters").resolve()
+        path = state.home() / "adapters" / f"{name}.py"
         if not path.exists():
             raise AdapterError(f"local adapter {path} not found")
+        if path.resolve().parent != folder:
+            raise AdapterError(f"local adapter {name!r} must be a file in {folder}, not a link out of it")
         spec = importlib.util.spec_from_file_location(f"opentradingagents_local_{connection['adapter']}", path)
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
