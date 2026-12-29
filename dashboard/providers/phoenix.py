@@ -14,6 +14,7 @@ never trades a price nobody could have traded at.
 Symbols are Phoenix's own (``BTC``, ``AAPL``, ``EURUSD``, ``kPEPE``); ``BTCUSDT`` and
 ``BTCUSDC`` are accepted and mean ``BTC``.
 """
+import contextlib
 import json
 import os
 import re
@@ -58,6 +59,21 @@ RATE_PER_SEC = _env_float("OPENTRADINGAGENTS_PHOENIX_RATE_PER_SEC", 0.5)   # 30/
 RATE_BURST = _env_float("OPENTRADINGAGENTS_PHOENIX_RATE_BURST", 5.0)       # short burst room
 _bucket = reqbudget.TokenBucket(RATE_PER_SEC, RATE_BURST)
 _counter = reqbudget.RequestCounter()
+_ctx = threading.local()   # this thread's reads: {"background"}
+#: Tokens a background read (the screener) always leaves in the bucket, so a price read of the live
+#: dashboard never waits behind it. The total rate and burst stay the same: only the order changes.
+BACKGROUND_KEEP = 2.0
+
+
+@contextlib.contextmanager
+def background():
+    """Reads made inside this block, on this thread, only use tokens the live reads leave over."""
+    was = getattr(_ctx, "background", False)
+    _ctx.background = True
+    try:
+        yield
+    finally:
+        _ctx.background = was
 
 #: The forming candle for each (market, timeframe), built locally from successive mark prices
 #: and reseeded from this period's closed 1m candles only when a new period starts (or on
@@ -107,7 +123,13 @@ def _fetch(url: str):
     until = ratelimit.blocked_until(VENUE)
     if until:
         raise ValueError(_blocked_msg(until))
-    _bucket.acquire()       # wait for a token: pace calls so a burst cannot trip the limit
+    if getattr(_ctx, "background", False):   # a long read of many markets: the live reads go first
+        while not _bucket.try_acquire(1, max_wait=60.0, keep=min(BACKGROUND_KEEP, RATE_BURST - 1)):
+            until = ratelimit.blocked_until(VENUE)
+            if until:
+                raise ValueError(_blocked_msg(until))
+    else:
+        _bucket.acquire()   # wait for a token: pace calls so a burst cannot trip the limit
     _counter.record()
     req = urllib.request.Request(url, headers={"User-Agent": "opentradingagents/0.1"})
     try:
