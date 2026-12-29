@@ -996,7 +996,7 @@ function recentCard(rc){
         : isNum(t.avg_r) ? `${(t.avg_r >= 0 ? "+" : "\u2212") + Math.abs(t.avg_r).toFixed(2)}R <small class="rc-n">a trade${isNum(t.trades) ? ", " + cnt(t.trades) : ""}</small>`
         : `<span class="rc-mut">no tested number</span>`}</span></div>` : "";
   return `<div class="dcard pd-recent"><div class="dhead"><h2>Last 7 and 30 days</h2>
-      <span class="dnote jar" data-tip="How this strategy has done lately, beside its tested result. Real trades are shown when it trades live, else paper. A mark means a window is below what the test led to expect for that many trades, on win rate or on the average result per trade. Information only.">beside the tested result, net of costs</span></div>
+      <span class="dnote jar" data-tip="How this strategy has done lately, beside its tested result. Real trades are shown when it trades live, else paper. A mark means a window is below what the test led to expect on the average result per trade. Information only.">beside the tested result, net of costs</span></div>
     <div class="dbody rc-rows">${(rc.windows || []).map(line).join("")}${testedRow}</div></div>`;
 }
 
