@@ -14,12 +14,12 @@ THE TIMING RULE (never early). A report is published after the day its positions
 report dated ``T`` must not be treated as known before its release. Two schedules, gated by date:
 
 * **Before 2026-12-14** (the old weekly schedule): a report shows **Tuesday's** positions and is
-  published the **Friday of that week at 15:30 New York**. The rule uses that week's Friday, moved
-  forward to the next US business day if it is a federal holiday.
+  published the **Friday of that week at 15:30 New York**. The rule uses that week's Friday, and
+  never less than three US business days after ``T``: a federal holiday between the two delays it.
 * **From 2026-12-14** (:data:`NEW_SCHEDULE_FROM`; CFTC press release 9336-26): the report comes out
   **twice a week**. Wednesday carries the previous **Monday**, Friday carries the previous
   **Wednesday**, both at 15:30 New York. The rule uses the first Wednesday or Friday at least two
-  days after ``T`` (holiday-adjusted forward). A report dated on any other weekday, a Friday above
+  days, and two US business days, after ``T``. A report dated on any other weekday, a Friday above
   all, is never treated as known that same day: the two-day floor pushes it to the next release.
 
 Times use :data:`KNOWN_AT_UTC_HOUR` UTC. 22:00 UTC is after 15:30 in New York in both standard time
@@ -98,10 +98,23 @@ KNOWN_RELEASE: Dict[str, str] = {
     # One-off: the National Day of Mourning for President Carter closed the CFTC on 2025-01-09, so
     # that week's report (as of 2025-01-07) was released Monday 2025-01-13 instead of Friday.
     "2025-01-07": "2025-01-13",
+    # The same for President Bush: the government was closed on Wednesday 2018-12-05. The CFTC's notice names
+    # no new date, so the Monday is used, as in 2025: later than the Friday, never early.
+    "2018-12-04": "2018-12-10",
+    # Christmas 2008: the CFTC announced Monday 2008-12-29 for a report as of the Monday before (Dec 26, the
+    # Friday, was closed as well).
+    "2008-12-22": "2008-12-29",
+    # Christmas 2014: Dec 25 and 26 were both closed, and the CFTC announced Tuesday 2014-12-30.
+    "2014-12-23": "2014-12-30",
     # Christmas 2026 falls on a Friday: the CFTC's own release schedule goes from Dec 23 to Dec 30, with
     # no make-up day between, so a report as of Dec 23 is not out on Monday Dec 28.
     "2026-12-23": "2026-12-30",
 }
+
+#: Business days the CFTC needs between the report date and its release: three on the weekly schedule,
+#: two since it is twice a week. A holiday inside them moves the release, even when the usual day is a
+#: working day: its schedule puts the release after Thanksgiving on the Monday, not on the Friday.
+BUSINESS_DAYS_TO_RELEASE = {"weekly": 3, "twice": 2}
 
 #: Before this date the Friday-of-the-week rule is not relied on: in the early years the report came
 #: out less often and later after its date. Such a report is used only this many days after its date.
@@ -158,8 +171,10 @@ def _us_release_known_from(report_date: str) -> int:
     the first Wednesday or Friday at least two days after the report date, so a Monday report waits
     for that week's Wednesday, a Wednesday report for that week's Friday, and any other weekday (a
     Friday above all) is pushed to the next release rather than counted the same day. The chosen day
-    is moved forward past a federal holiday, then raised to any announced delayed release for the
-    date (:data:`KNOWN_RELEASE`) or the end of a suspension catch-up (:data:`KNOWN_DELAYS`)."""
+    waits until enough business days have passed (:data:`BUSINESS_DAYS_TO_RELEASE`, so a holiday in
+    between delays it) and is moved forward past a federal holiday, then raised to any announced
+    delayed release for the date (:data:`KNOWN_RELEASE`) or the end of a suspension catch-up
+    (:data:`KNOWN_DELAYS`)."""
     from . import treasury   # reuse its US-federal-holiday calendar and business-day helpers
     d = _dt.date.fromisoformat(report_date)
     if report_date >= NEW_SCHEDULE_FROM:                         # twice a week: Wed and Fri
@@ -170,6 +185,10 @@ def _us_release_known_from(report_date: str) -> int:
             rel += _dt.timedelta(days=7)
     if report_date < WEEKLY_RULE_FROM:                           # published less often and more slowly
         rel = d + _dt.timedelta(days=EARLY_YEARS_WAIT_DAYS)
+    worked = d
+    for _ in range(BUSINESS_DAYS_TO_RELEASE["twice" if report_date >= NEW_SCHEDULE_FROM else "weekly"]):
+        worked = treasury.next_business_day(worked)
+    rel = max(rel, worked)                                       # a holiday in between delays the release
     while not treasury._is_business_day(rel):                    # holiday -> next business day
         rel += _dt.timedelta(days=1)
     override = KNOWN_RELEASE.get(report_date)                    # never-early floors

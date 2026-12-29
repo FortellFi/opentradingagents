@@ -59,8 +59,8 @@ def test_known_at_is_never_before_the_report_date():
 
 def test_daylight_saving_does_not_make_it_early():
     # a summer (EDT) report: 22:00 UTC is 18:00 EDT, still after 15:30 New York
-    got = cftc._us_release_known_from("2024-07-02")          # Tue -> Fri 2024-07-05
-    assert dt.datetime.fromtimestamp(got, dt.timezone.utc) == dt.datetime(2024, 7, 5, 22, tzinfo=dt.timezone.utc)
+    got = cftc._us_release_known_from("2024-07-09")          # Tue -> Fri 2024-07-12
+    assert dt.datetime.fromtimestamp(got, dt.timezone.utc) == dt.datetime(2024, 7, 12, 22, tzinfo=dt.timezone.utc)
 
 
 def test_a_holiday_friday_pushes_to_the_next_business_day():
@@ -107,10 +107,47 @@ def test_the_2023_ion_incident_and_carter_mourning_use_the_announced_release():
         == dt.date(2025, 1, 13)                                   # Carter mourning closed 2025-01-09
 
 
+def _released(report_date):
+    return dt.datetime.fromtimestamp(cftc._us_release_known_from(report_date), dt.timezone.utc)
+
+
 def test_christmas_week_2026_has_no_make_up_release():
     # the CFTC schedule lists Dec 23 and Dec 30 and nothing between; the business-day rule alone gave Dec 28
-    assert dt.datetime.fromtimestamp(cftc._us_release_known_from("2026-12-23"), dt.timezone.utc) \
-        == dt.datetime(2026, 12, 30, 22, tzinfo=dt.timezone.utc)
+    assert _released("2026-12-23") == dt.datetime(2026, 12, 30, 22, tzinfo=dt.timezone.utc)
+    assert _released("2026-12-21").date() == dt.date(2026, 12, 23)
+    assert _released("2026-12-30").date() == dt.date(2027, 1, 4)
+
+
+@pytest.mark.parametrize("report, release", [
+    # announced by the CFTC (its Historical Special Announcements page)
+    ("2008-12-22", "2008-12-29"), ("2008-12-30", "2009-01-05"), ("2014-12-23", "2014-12-30"),
+    ("2015-06-30", "2015-07-06"), ("2020-12-21", "2020-12-28"), ("2021-06-15", "2021-06-21"),
+    # by the same rule, not announced one by one
+    ("2026-11-10", "2026-11-16"),   # Veterans Day on the Wednesday
+    ("2026-11-24", "2026-11-30"), ("2024-11-26", "2024-12-02"),   # Thanksgiving: Monday, not the Friday after it
+    ("2024-07-02", "2024-07-08"),   # the 4th on the Thursday
+    ("2018-12-04", "2018-12-10"),   # closed on the Wednesday for President Bush
+    ("2026-11-17", "2026-11-20"),   # a week without a holiday keeps its Friday
+])
+def test_a_holiday_between_the_report_and_its_release_delays_it(report, release):
+    assert _released(report).date().isoformat() == release
+
+
+#: Every release the CFTC lists for 2027 (its release schedule page, read 2026-12-29).
+SCHEDULE_2027 = {1: "4 6 8 13 15 20 22 27 29", 2: "3 5 10 12 17 19 24 26", 3: "3 5 10 12 17 19 24 26 31",
+                 4: "2 7 9 14 16 21 23 28 30", 5: "5 7 12 14 19 21 26 28", 6: "2 4 9 11 16 21 23 25 30",
+                 7: "2 7 9 14 16 21 23 28 30", 8: "4 6 11 13 18 20 25 27", 9: "1 3 8 10 15 17 22 24 29",
+                 10: "1 6 8 13 15 20 22 27 29", 11: "3 5 10 15 17 19 24 29", 12: "1 3 8 10 15 17 22 27 29"}
+
+
+def test_every_2027_report_waits_for_the_day_the_cftc_lists():
+    listed = [dt.date(2027, m, int(d)) for m, days in SCHEDULE_2027.items() for d in days.split()]
+    day, got = dt.date(2026, 12, 30), []
+    while len(got) < len(listed):
+        if day.weekday() in (0, 2):                               # as of a Monday or a Wednesday
+            got.append(_released(day.isoformat()).date())
+        day += dt.timedelta(days=1)
+    assert got == listed
 
 
 def test_weekly_sample_keeps_one_point_per_week():

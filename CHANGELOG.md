@@ -63,7 +63,9 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   `spec_net_pct` and `spec_net_pct_rank` (CFTC Commitments of Traders), `news_tone` and `news_tone_z`
   (GDELT, with `news_phrase:`) and `crypto_mood` (the Fear and Greed Index by alternative.me). Every
   value carries the moment it was published, not the date it is about, so a backtest never sees it
-  early; an unknown value opens no new position, while exits and stops still work. Commands:
+  early; an unknown value opens no new position, while exits and stops still work. A CFTC report waits
+  for the day it was really released: a federal holiday between its date and the usual release day delays
+  it (after Thanksgiving it is the Monday). Commands:
   `insiders`, `positioning`, `funds` (`--build` downloads the SEC's quarterly data sets after stating
   the size) and `mood`. The Data page gets the five cards and three tools under them. The SEC sources
   share the one contact given for SEC EDGAR. Strategies without these inputs run as before.
