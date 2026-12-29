@@ -340,6 +340,7 @@ ROUTES = {
     "/api/remote/unlock": "page", "/api/remote/passphrase": "page", "/api/remote/clear-passphrase": "page",
 
     "/api/late-signal": "looser", "/api/test-plan/setting": "page", "/api/test-plan/answer": "page",
+    "/api/sceptic/setting": "looser", "/api/sceptic/answer": "page",
 }
 
 

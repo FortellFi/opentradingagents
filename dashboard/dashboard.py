@@ -32,8 +32,8 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from . import inputs as inputs_mod
 from . import (accounts, adapters, alerts, backtest, book_check, book_record, costs, data, deployments, desk_stats,
                effective_bets as effbets, events,
-               exits, floor_odds, leadtime, lessons, library, live_accounts, live_check,
-               losing_streak, news_sources, newsgate, odds, orderbook, paper, review, risk, signals, sources,
+               exits, floor_odds, leadtime, lessons, library, live_accounts, live_check, logchain,
+               losing_streak, news_sources, newsgate, odds, orderbook, paper, review, risk, sceptic, signals, sources,
                spec, state, strategy_page, switchoff, testplan, trader, variants, versions, whatif)
 from .providers import hyperliquid, sec_edgar, treasury
 from . import kept, late_signal, secrets, weights
@@ -2025,6 +2025,9 @@ class _Handler(BaseHTTPRequestHandler):
                              "measures": screen_mod.MEASURES, "classes": list(screen_mod.CLASSES),
                              "warnings": screen_mod.WARNINGS,
                              "says": (last or {}).get("says") or "No screen has been run here yet."})
+        elif u.path == "/api/log-check":
+            # Is the activity log as it was written (logchain.py). Local files only.
+            self._json(200, logchain.check())
         elif u.path == "/api/news-checks":
             # what was held back, and what it would have done since. Reads prices, so on request only
             try:
@@ -2098,6 +2101,22 @@ class _Handler(BaseHTTPRequestHandler):
             # latest entries it held (the trade journal), with no venue or network call.
             self._json(200, {"event_pause": events.status(), "now": events.now_status(),
                              "held_recently": events.held_recently()})
+        elif u.path == "/api/sceptic":
+            self._json(200, {"setting": sceptic.setting_status()})
+        elif u.path == "/api/sceptic/detail":
+            # One strategy and market: its facts from the record (never a rerun here) and its reviews.
+            try:
+                s, symbol = spec.get(q.get("strategy", "")), (q.get("symbol") or "").upper()
+                if symbol not in sceptic.markets_of(s):   # the page builds text to copy from it
+                    raise ValueError(f"{s.name} has no such market")
+                fp = sceptic.files_fingerprint(s)
+                self._json(200, {"status": {st: sceptic.status(s.name, symbol, fp, st) for st in sceptic.STEPS},
+                                 "history": sceptic.read(s.name, symbol)[-20:],
+                                 "facts": sceptic.facts_for_page(s, symbol), "setting": sceptic.setting_status()})
+            except spec.SpecError as e:
+                self._json(404, {"error": str(e)})
+            except Exception as e:  # noqa: BLE001
+                self._json(400, {"error": str(e)})
         elif u.path == "/api/lessons":
             # Cheap and read-only: no run log is touched on a poll. The page escapes everything,
             # and the notice travels with the list so a reader is reminded these are notes, not rules.
@@ -2495,6 +2514,24 @@ class _Handler(BaseHTTPRequestHandler):
             elif u.path == "/api/event-calendar/refresh":
                 # Reads the official pages of the event sources the user switched on, and no other.
                 return self._json(200, events.refresh(body.get("source")))
+            elif u.path == "/api/sceptic/setting":
+                # Stricter from anywhere; looser (a lower mode, fewer steps held) is the user's own step.
+                change = {k: body[k] for k in ("mode", "before") if k in body}
+                if self._not_the_page(sceptic.needs_the_page(change)):
+                    return
+                return self._json(200, {"setting": sceptic.set_rule(change, source=who["source"],
+                                                                    page=self._from_page())})
+            elif u.path == "/api/sceptic/answer":
+                # Accepting or overruling a verdict is the user's own act; an agent may not.
+                if self._not_the_page("answering a sceptic verdict is the user's own choice: make it on the "
+                                      "dashboard page"):
+                    return
+                s, symbol = spec.get(body["strategy"]), str(body["symbol"]).upper()
+                res = sceptic.answer(s, symbol, body.get("answer"), body.get("reason") or "",
+                                     about=body.get("about"))
+                fp = sceptic.files_fingerprint(s)
+                return self._json(200, {"answer": res, "status": {st: sceptic.status(s.name, symbol, fp, st)
+                                                                  for st in sceptic.STEPS}})
             elif u.path == "/api/lessons":
                 # The user is on the page: added_by is "you", and the journal records it as a
                 # dashboard change. A refusal (limit, near-duplicate, secret, bad text) is a 400
@@ -2563,6 +2600,9 @@ class _Handler(BaseHTTPRequestHandler):
         except newsgate.Hold as e:
             # Not a failure either: the page shows what was found and asks the person.
             self._json(409, {"error": str(e), "news_hold": True, "status": e.status})
+        except sceptic.Hold as e:
+            # Not a failure: the message says what holds this step and what to do about it.
+            self._json(409, {"error": str(e), "sceptic_hold": True, "status": e.status})
         except Exception as e:  # noqa: BLE001
             # Whatever the route and whatever it names, a venue's words never show a stored key.
             hide = hide + [v for n in T.connections() for v in _stored_values(n)]
