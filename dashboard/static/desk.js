@@ -275,6 +275,8 @@ export function claudeLine(e){
     const parts = Object.entries(e.changed || {}).map(([k, v]) => limitPhrase(k, v));
     return caIcon("accent") + (parts.length ? `${caKw("Limits", "accent")}: ` + parts.join("; ") : `Set the ${caKw("hard limits", "accent")}`);
   }
+  if (e.event === "event_pause_set")
+    return caIcon("accent") + `${caKw("No new trades around big news", "accent")}: ${esc(e.says || "changed")}`;
   if (e.event === "size_rule_set")
     return caIcon("accent") + `${caKw("Trade size while losing", "accent")}: ${esc(e.says || "changed")}`;
   if (e.event === "switch_off_rule")

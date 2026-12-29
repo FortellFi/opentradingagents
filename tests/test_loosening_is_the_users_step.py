@@ -329,6 +329,8 @@ ROUTES = {
     "/api/accounts/label": None, "/api/approvals/decide": "looser", "/api/kill": "looser",
     "/api/practice": None, "/api/lessons": None, "/api/stop-entries": "looser",
     "/api/book-check": "looser", "/api/book-record": None,
+
+    "/api/event-pause": "looser", "/api/event-calendar/refresh": None,
     "/api/size-rule": "looser",
     "/api/test-plan/setting": "page", "/api/test-plan/answer": "page",
     # the remote link's own settings, which also need the passphrase (tests/test_remote.py)
