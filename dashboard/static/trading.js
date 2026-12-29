@@ -1392,6 +1392,31 @@ export function paintTrading(){
   setHTML($("#tr-main"), sub === "overview" ? overviewHTML() : sub === "activity" ? activityHTML() : sub === "limits" ? limitsHTML() : "");
   if (!cs.length && !T.ex) loadExchanges();   // the Overview links to Connections and names the venues
 }
+/* What the connect window has chosen: ONE venue, or ONE adapter of the user's own, never parts of
+   both. Every click that chooses goes through choose(), which sets all the parts together. Keys
+   typed for one choice are forgotten when another is made, so they can only go where they were typed for. */
+const NO_KEYS = {api_key: "", secret: "", password: "", wallet_address: "", private_key: ""};
+const choiceOf = f => f.kind === "local" ? `local|${f.adapter}` : `${f.kind}|${f.exchange}|${f.dex || ""}|${!!f.testnet}`;
+export function choose(to){
+  const f = T.form, was = choiceOf(f);
+  Object.assign(f, {kind: "ccxt", exchange: "", dex: "", testnet: false, adapter: "", q: "", confirm: false}, to);
+  if (choiceOf(f) !== was) Object.assign(f, NO_KEYS);
+  T.formMsg = null; autoName();
+}
+const chooseVenue = v => choose({kind: v.kind, exchange: v.exchange, dex: v.dex || "", testnet: v.testnet});
+/* What is sent for that choice. An own adapter never carries a venue's exchange, market or passphrase. */
+function connectBody(f, x, wallet){
+  const own = f.kind === "local";
+  const body = {name: f.name.trim(), max_total_loss_usd: Number(f.floor), kind: f.kind, testnet: f.kind === "ccxt" ? !!f.testnet : false,
+    leverage: Number(f.leverage), margin_mode: f.margin_mode, api_key: f.api_key.trim(), secret: f.secret.trim()};
+  if (own) return {...body, adapter: f.adapter};
+  body.exchange = f.exchange;   // a native venue is found again by it
+  if (f.dex) body.dex = f.dex;
+  if (wallet) Object.assign(body, {api_key: "", secret: "", wallet_address: f.wallet_address.trim(), private_key: f.private_key.trim()});
+  if (x && x.needs_password) body.password = f.password;
+  else if ((f.kind === "phoenix" || f.kind === "jupiter_perps") && f.password.trim()) body.password = f.password.trim();   // an RPC of your own
+  return body;
+}
 export function autoName(){
   const f = T.form, xa = exList().find(e => e.id === f.exchange);
   if (!f.nameAuto) return;
@@ -1407,9 +1432,9 @@ export function autoName(){
   f.name = name;
 }
 export async function submitConnection(){
-  const f = T.form, x = exList().find(e => e.id === f.exchange), name = f.name.trim(), lev = Number(f.leverage);
+  const f = T.form, own = f.kind === "local", x = own ? null : exList().find(e => e.id === f.exchange), name = f.name.trim(), lev = Number(f.leverage);
   const vw = VENUES.find(v => v.kind === f.kind && v.exchange === f.exchange && v.testnet === !!f.testnet && (v.dex || "") === (f.dex || "")), wallet = !!(vw && vw.wallet);
-  const picked = !!vw || f.kind === "local";
+  const picked = own ? !!f.adapter : !!vw;
   const bad = !picked ? "Choose a broker first." : !name ? "Give the connection a name." : !(lev >= 1) ? "Leverage must be 1 or more."
     : !(Number(f.floor) > 0) ? "Set the most you are willing to lose on this account."
     : wallet && !/^0x[0-9a-fA-F]{40}$/.test(f.wallet_address.trim()) ? "Enter your wallet address: 0x followed by 40 characters."
@@ -1424,21 +1449,17 @@ export async function submitConnection(){
     : f.kind === "jupiter_perps" && !(f.api_key.trim() && f.secret.trim()) ? "Enter the dedicated wallet address and its trading key."
     : f.kind === "jupiter_perps" && !f.confirm ? "Confirm that this wallet holds only money you are willing to trade here." : "";
   if (bad){ T.formMsg = {ok: false, text: bad}; paint(); return; }
-  const body = {name, max_total_loss_usd: Number(f.floor),
-    kind: (x && x.kind) || f.kind, testnet: f.kind === "ccxt" ? !!f.testnet : false, leverage: lev, margin_mode: f.margin_mode, api_key: f.api_key.trim(), secret: f.secret.trim()};
-  if (f.kind === "local") body.adapter = f.adapter; else body.exchange = f.exchange;   // a native venue is found again by it
-  if (f.dex) body.dex = f.dex;
-  if (wallet) Object.assign(body, {api_key: "", secret: "", wallet_address: f.wallet_address.trim(), private_key: f.private_key.trim()});
-  if (x && x.needs_password) body.password = f.password;
-  else if ((f.kind === "phoenix" || f.kind === "jupiter_perps") && f.password.trim()) body.password = f.password.trim();   // an RPC of your own
+  const body = connectBody(f, x, wallet), sent = choiceOf(f);   // another one can be chosen while this is tested
   T.formBusy = true; T.formMsg = null; paint();
   try {
     const j = await post("/api/connections/add", body);
     T.formMsg = {ok: true, text: `Connected to ${j.exchange || name}${j.testnet ? " testnet" : ""}.${isNum(j.balance) ? ` Balance: ${j.balance.toLocaleString("en-US", {maximumFractionDigits: 2})} ${j.currency || ""}.` : ""}`};
-    Object.assign(f, {name: "", nameAuto: true, exchange: "", q: "", testnet: true, leverage: "1", margin_mode: "isolated", adapter: "", dex: "", api_key: "", secret: "", password: "", wallet_address: "", private_key: "", floor: "", confirm: false});
-    T.formOpen = false;
+    if (choiceOf(f) === sent){   // else what is typed now is for another connection: it stays
+      Object.assign(f, {kind: "ccxt", name: "", nameAuto: true, exchange: "", q: "", testnet: true, leverage: "1", margin_mode: "isolated", adapter: "", dex: "", ...NO_KEYS, floor: "", confirm: false});
+      T.formOpen = false;
+    }
     openSetup(name);   // straight into choosing the account's limits, what to trade, and how
-  } catch (e){ T.formMsg = {ok: false, text: `Not connected. ${e.message}`, told: e.data}; }
+  } catch (e){ T.formMsg = {ok: false, text: `${choiceOf(f) === sent ? "Not connected." : `${name} is not connected.`} ${e.message}`, told: e.data}; }
   T.formBusy = false; await loadState(); paint();
 }
 export async function connAction(name, what){
@@ -1690,7 +1711,7 @@ document.addEventListener("click", e => {
   if (a === "veninfo"){
     const brand = brandsOf().find(x => x.key === t.dataset.v);
     if (brand) askConfirm({title: brand.name, body: venueInfoBody(brand), ok: "Connect", cancel: "Close",
-      onOk: () => { const v = brand.venues[0]; Object.assign(f, {kind: v.kind, exchange: v.exchange, dex: v.dex || "", testnet: v.testnet, adapter: "", q: "", confirm: false, adv: false}); autoName(); T.formMsg = null; T.formOpen = true; paint(); }});
+      onOk: () => { chooseVenue(brand.venues[0]); f.adv = false; T.formOpen = true; paint(); }});
     return;
   }
   if (a === "approve" || a === "skip") return void decide(t.dataset.k, a === "approve");
@@ -1736,7 +1757,7 @@ document.addEventListener("click", e => {
   if (a === "connect-venue"){
     const v = VENUES.find(x => x.k === t.dataset.v);
     const openForm = () => {
-      if (v){ Object.assign(f, {kind: v.kind, exchange: v.exchange, dex: v.dex || "", testnet: v.testnet, adapter: "", q: "", confirm: false, adv: false}); autoName(); }
+      if (v){ chooseVenue(v); f.adv = false; }
       T.formMsg = null; T.formOpen = true; paint();
     };
     // a real-money venue (not a paper testnet, not an evaluation) asks before even opening the connect
@@ -1751,12 +1772,12 @@ document.addEventListener("click", e => {
   if (a === "cx-bg"){ if (e.target !== t) return; T.formOpen = false; T.formMsg = null; paint(); return; }
   if (a === "adv"){ return; }   // <details> keeps its own state; the next paint reads it
   if (a === "lev"){ f.leverage = t.dataset.v; }
-  else if (a === "venue"){ const v = VENUES.find(x => x.k === t.dataset.v); if (v){ Object.assign(f, {kind: v.kind, exchange: v.exchange, dex: v.dex || "", testnet: v.testnet, adapter: "", q: "", confirm: false}); T.formMsg = null; autoName(); } }
-  else if (a === "kind"){ f.kind = t.dataset.v; T.formMsg = null; autoName(); }
-  else if (a === "adapter"){ f.kind = "local"; f.adapter = t.dataset.v; autoName(); }
-  else if (a === "ex"){ const x = exList().find(v => v.id === t.dataset.k); f.exchange = t.dataset.k; f.dex = ""; f.q = ""; f.testnet = !!(x && x.testnet); T.formMsg = null; autoName(); }
-  else if (a === "ex-clear"){ f.exchange = ""; autoName(); }
-  else if (a === "testnet"){ f.testnet = !f.testnet; autoName(); }
+  else if (a === "venue"){ const v = VENUES.find(x => x.k === t.dataset.v); if (v) chooseVenue(v); }
+  else if (a === "kind"){ choose({kind: t.dataset.v}); }
+  else if (a === "adapter"){ choose({kind: "local", adapter: t.dataset.v}); }
+  else if (a === "ex"){ const x = exList().find(v => v.id === t.dataset.k); choose({kind: (x && x.kind) || "ccxt", exchange: t.dataset.k, testnet: !!(x && x.testnet)}); }
+  else if (a === "ex-clear"){ choose({}); }
+  else if (a === "testnet"){ choose({kind: f.kind, exchange: f.exchange, dex: f.dex, adapter: f.adapter, testnet: !f.testnet}); }
   else if (a === "margin"){ f.margin_mode = t.dataset.v; }
   else if (a === "form-close"){ T.formOpen = false; T.formMsg = null; }
   else if (a === "act-filter"){ T.actFilter = t.dataset.v; T.actShow = 50; }

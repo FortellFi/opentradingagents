@@ -178,7 +178,10 @@ Each is its own row in the dashboard because each keeps its own margin: a strate
 ### A broker CCXT does not cover
 
 Copy `dashboard/adapters/TEMPLATE.py` to `~/.opentradingagents/adapters/<name>.py` and
-implement it - you may write the code, but the keys still go only into the dashboard.
+implement it - you may write the code, but the keys still go only into the dashboard. The user
+finds it on Connections: Connect on any venue, then **More**, **Your own**. The window's title
+then names the adapter, and the keys typed go to it alone. An add request that names both an
+adapter and a venue is refused before a key is used.
 
 ## Pausing
 
@@ -355,8 +358,10 @@ it itself in strategy.md with `event_pause: true`, or its own
 `event_pause: {kinds: [us-cpi], before_hours: 6, after_hours: 2}`; the stricter of the two applies.
 Only new entries are held, judged at the close of the signal's candle, the same in the backtest, paper,
 the practice run and live. Exits, stops, targets and open positions are never touched. A held entry is
-refused with one sentence that names the event and when entries resume; it is not sent later. An
-approval that waited is checked again when it is approved. Where the calendar has no dates, or cannot be
+refused with one sentence that names the event and when entries resume; it is not sent later. A live
+entry that goes out late (more than 2 minutes after its candle closed, a second try, an approval that
+waited) is checked again at the moment it is sent, and is held when the pause covers either moment; the
+reason then says that the event came near while the entry waited. Where the calendar has no dates, or cannot be
 read, an entry is held and the sentence says so.
 
 ```

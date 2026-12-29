@@ -553,6 +553,22 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   pass rules a program posts to the dashboard and switching the version lock off are now read, judged and written
   as one step. A set of limits is written all or none. The book recorder no longer loses one of two changes made at
   once. Trading does not wait for any of this.
+- **Keys typed for your own adapter went to a venue.** In the connect window, picking a built-in venue first and
+  then your own adapter under "More" sent the keys you typed for the adapter to that venue. The window now sends
+  only what it shows as chosen, in every order of clicks, and typed keys are cleared when you choose something
+  else. As a second guard, the dashboard refuses a request that names parts of two connections before a key is
+  used or saved. If you tried it in that order before, make a new key at your broker.
+- Phone: the tab bar no longer covers the last row of the connect window (Connect & test) and of Finish setup.
+- Three follow-ups to late signals, the event pause and the order book check. An entry that goes out late
+  (found when the app was back on, tried again after a passing fault, approved after a wait, or brought late
+  by a slow price source) is checked against the **event pause** at the moment it is sent too, and is held
+  when the pause covers either moment. An entry on time, a backtest, paper and a practice run decide as
+  before. When your own switch-off rule fires while the **order book** is read, the journal names the rule and
+  its reason, not a changed setting. Over the **remote link**, the settings that only the computer itself may
+  change (late signals, order book check, event pause, news sources, sceptic check) show their buttons as not
+  available and say where to change them.
+- Over the remote link, the Finish setup card could show the balance and settings from before a change for up
+  to 30 seconds, when it was read right after that change.
 - What you choose while a signal is being worked out now wins over it. The live loop hands an entry to the
   trader with the setting it saw a moment before; when you switched the strategy to Off or Ask, switched its
   version or dropped it in between, the entry could still go out. The trader now reads the live row again, under
