@@ -34,7 +34,7 @@ from . import (accounts, alerts, backtest, costs, data, deployments, desk_stats,
                paper, review, risk, signals, sources,
                spec, state, strategy_page, switchoff, testplan, trader, variants, versions, whatif)
 from .providers import hyperliquid, sec_edgar, treasury
-from . import kept, secrets
+from . import kept, late_signal, secrets
 from .wsclient import WebSocket
 
 HTML = Path(__file__).with_name("dashboard.html")
@@ -1607,7 +1607,26 @@ class Live:
             return
         self._price_tick(source, symbol, tf, candle)
 
+    def awake_loop(self) -> None:
+        """Write every few seconds that the app is awake (late_signal.beat): after a long gap, a laptop
+        asleep, a candle that closed in it counts as missed. Never stops anything."""
+        while True:
+            try:
+                late_signal.beat()
+            except Exception:  # noqa: BLE001 - a missed beat only makes a signal look missed, never sent
+                pass
+            time.sleep(late_signal.BEAT_SECONDS)
+
     def start(self) -> None:
+        # Before any loop can hand a signal on: a candle that closed before now was missed while the app
+        # was off (late_signal.py). Never in the way of the start: when it cannot be written (a full
+        # disk) late signals are entered as usual, and every loop below, exits included, still starts.
+        try:
+            late_signal.mark_run()
+        except Exception as e:  # noqa: BLE001
+            print(json.dumps({"late_signal": f"the start of this run could not be written ({e}); late signals are "
+                                             f"entered as usual"}), flush=True)
+        threading.Thread(target=self.awake_loop, daemon=True).start()
         threading.Thread(target=self.watch_active_file, daemon=True).start()
         threading.Thread(target=self.stream_loop, daemon=True).start()
         threading.Thread(target=self.poll_loop, daemon=True).start()
@@ -1885,6 +1904,8 @@ class _Handler(BaseHTTPRequestHandler):
                 r["variants"] = variants.for_run(by_strat.get(r.get("strategy")) or [r], r)
             self._json(200, {"runs": runs, "rules": state.load_config()["rules"],
                              "rules_chosen_by_you": not state.rules_are_default()})
+        elif u.path == "/api/late-signal":
+            self._json(200, late_signal.status())
         elif u.path == "/api/test-plan":
             self._json(200, testplan.setting())
         elif u.path == "/api/lessons":
@@ -2203,6 +2224,12 @@ class _Handler(BaseHTTPRequestHandler):
                     vals = practice._secret_values(T, body.get("connection"))
                     return self._json(400, {"error": practice.clean_error(e, vals) if vals
                                             else f"the practice run failed ({type(e).__name__})"})
+            elif u.path == "/api/late-signal":
+                # Stricter from any caller; looser only from the user's own page.
+                choice = str(body.get("choice") or "")
+                if self._not_the_page(late_signal.loosening_reason(choice)):
+                    return
+                return self._json(200, late_signal.set_choice(choice, source=who["source"], page=self._from_page()))
             elif u.path in ("/api/test-plan/setting", "/api/test-plan/answer"):
                 # Asking for less than before, and a yes to a test added after a result, are the user's own
                 # steps. Same guard as the news answer: a browser sends one of these headers, a script does not.

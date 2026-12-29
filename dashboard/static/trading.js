@@ -134,7 +134,8 @@ export function approvalHTML(a){
     ${q && q.invalid ? `<div class="why down">This can no longer be placed: ${esc(q.invalid)}</div>` : ""}
     ${held ? `<div class="why">New trades are stopped, so this cannot be approved. Allow new trades first.</div>` : ""}
     ${liqApprovalHTML((q && q.liquidation) || o.liquidation)}
-    ${a.asked_because ? `<div class="why" data-asked>Asked because it was not placed on its own: ${whySpan([a.asked_because], true)}</div>` : ""}
+    ${a.asked_kind === "late" ? `<div class="why" data-asked>Late signal: ${esc(a.asked_because || "")}</div>`
+      : a.asked_because ? `<div class="why" data-asked>Asked because it was not placed on its own: ${whySpan([a.asked_because], true)}</div>` : ""}
     ${sg.reason ? `<div class="why">Why: ${esc(sg.reason)}</div>` : ""}
     <div class="do"><span class="left" data-exp="${tsMs(a.expires_at) || ""}"></span>
       <button class="btn primary" data-tr="approve" data-k="${esc(a.id)}" ${busy || held ? "disabled" : ""}${held ? ' title="New trades are stopped. Allow new trades first."' : ""}>${busy ? "Sending…" : "Approve order"}</button>
@@ -475,7 +476,7 @@ export function journalHTML(e, timeOnly){
     case "open_unprotected": t = `<span class="down">Open without a stop</span>: ${side}${sym}${on}. The stop was refused and the close failed; still trying to close it`; break;
     case "skipped": t = `Skipped ${side}${sym}${on}`; break;
     case "nofill": t = `No fill for ${side}${sym}${on}${isNum(e.attempt) && isNum(e.of) ? ` · try ${e.attempt} of ${e.of}` : ""}`; break;
-    case "approval_requested": t = `Asked for your approval: ${side}${sym || esc((e.order || {}).symbol || "")}${on}${e.asked_because ? ", because it could not be placed on its own" : ""}`; break;
+    case "approval_requested": t = `Asked for your approval: ${side}${sym || esc((e.order || {}).symbol || "")}${on}${e.asked_kind === "late" ? ", because it was missed while the app was off" : e.asked_because ? ", because it could not be placed on its own" : ""}`; break;
     case "entry_retry": t = e.step === "scheduled" ? `Nothing was placed. Trying ${side}${sym}${on} again at ${isNum(e.retry_at) ? fmtClock(tsMs(e.retry_at)) : "the next try"}${nth}`
       : e.step === "trying" ? `Trying ${side}${sym}${on} again${nth}`
       : e.step === "already_handled" ? `Not entered twice: ${side}${sym}${on}` : `<span class="down">Stopped trying</span> ${side}${sym}${on}`; break;

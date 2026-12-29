@@ -332,6 +332,8 @@ ROUTES = {
     # the remote link's own settings, which also need the passphrase (tests/test_remote.py)
     "/api/remote/lower": None, "/api/remote/end-sessions": None, "/api/remote/raise": "page",
     "/api/remote/unlock": "page", "/api/remote/passphrase": "page", "/api/remote/clear-passphrase": "page",
+
+    "/api/late-signal": "looser", "/api/test-plan/setting": "page", "/api/test-plan/answer": "page",
 }
 
 

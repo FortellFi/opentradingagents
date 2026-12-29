@@ -393,6 +393,14 @@ handled before is not entered again (`entry_retry` with `step: already_handled`)
 one stands, read `entry_tries` in `opentradingagents trading` (`state`, `tries`, `next_at`, `why`,
 `outcome`). Never place a failed entry by hand for the user, and never raise a limit to get it in.
 
+**A late signal.** The candle of an entry signal closed while the app was off or the computer asleep, and
+the signal is still valid when the app is back but older than `execution.entry_retry_cutoff` of a candle.
+`$CLI late-signals` shows what happens then: `enter` (the default: placed at the price now, and refused
+if the price ran too far either way, as any entry), `ask` (it waits in the approvals; `asked_because` has
+its age and the price then and now) or `skip` (nothing sent, and the journal says so). Only entries on
+Auto; never an exit or a stop, and never past a limit. With the user's yes you may make it stricter
+(`$CLI late-signals --set ask`); making it looser is their step, on the dashboard page (Your profile).
+
 **Liquidation before the stop.** With leverage the stop can sit beyond the liquidation price,
 and then the venue closes the position first. Every entry (signal, approval and missed-fill
 retry) is checked at the price then: it is **refused** when the exchange would liquidate it
