@@ -12,6 +12,7 @@ import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
+from threading import RLock
 from typing import Any, Dict, Iterator, List, Optional
 
 from . import kept
@@ -20,6 +21,13 @@ try:
     import yaml
 except ImportError:  # zero-dependency fallback
     from . import miniyaml as yaml  # type: ignore
+
+try:
+    import fcntl   # a lock across processes: the dashboard and the CLI both write config.yaml
+except ImportError:  # Windows: only this process's own writers wait for each other
+    fcntl = None  # type: ignore
+
+from . import logchain
 
 DEFAULT_CONFIG = {
     "data": {"source": "binance"},
@@ -154,6 +162,17 @@ DEFAULT_CONFIG = {
         "timezone": "UTC",       # IANA zone name, e.g. Asia/Kolkata (read with zoneinfo)
         "days": 7,               # how many days back each review looks
         "keep": 30,              # how many stored reports to keep
+    },
+    # Seeing the dashboard from another device (``dashboard --remote``, see dashboard/remote.py).
+    # Nothing here is used unless remote access is started. These two are the MOST the link may
+    # do; what is in force is the lower of them and what a dashboard page approved with the
+    # user's passphrase, read on every request. Raising one by hand here changes nothing, and
+    # the CLI may only lower (``remote --access read``).
+    "remote": {
+        "access": "read",        # read: see only | view: also Stop all trading | full: all but keys
+        "allow_keys": False,     # true: exchange keys may be entered over the link (needs full)
+        "port": 8766,            # the remote listener's own loopback port; the tunnel points here
+        "public_host": None,     # the host name your own tunnel or private network uses, if any
     },
 }
 
@@ -441,8 +460,9 @@ def load_config() -> Dict[str, Any]:
     return _deep_merge(DEFAULT_CONFIG, user or {})
 
 
-#: The config sections ``init --force`` keeps from the file it replaces: each one guards trading.
-KEPT_ON_RESET = ("limits", "promotion", "rules", "execution")
+#: The config sections ``init --force`` keeps from the file it replaces: each one guards trading, or
+#: says what the remote link may do.
+KEPT_ON_RESET = ("limits", "promotion", "rules", "execution", "remote")
 
 
 def init_config(force: bool = False) -> Path:
@@ -454,6 +474,11 @@ def init_config(force: bool = False) -> Path:
     p = config_path()
     if p.exists() and not force:
         return p
+    with _config_lock():
+        return _write_defaults(p)
+
+
+def _write_defaults(p: Path) -> Path:
     cfg = copy.deepcopy(DEFAULT_CONFIG)
     if p.exists():
         try:
@@ -469,6 +494,8 @@ def init_config(force: bool = False) -> Path:
             if kept is not None and not isinstance(kept, dict):
                 raise ValueError(f"the {section} in {p} are not a mapping, so --force would lose them; "
                                  f"fix them in the file or the dashboard")
+            if section == "remote" and kept is None and section in (user or {}):
+                kept = {"access": "read"}   # an emptied block is in force as read only: keep it so
             cfg[section] = _deep_merge(DEFAULT_CONFIG[section], kept or {})
     tmp = p.with_suffix(".tmp")
     tmp.write_text("# opentradingagents config. Hard limits here override every strategy.\n"
@@ -849,20 +876,46 @@ def _config_path(cfg: Dict, path: str) -> Any:
 
 def set_config_path(path: str, value) -> Dict[str, Any]:
     """Change one value in config.yaml by dotted path, keeping everything else."""
+    return set_config_paths({path: value})
+
+
+def set_config_paths(values: Dict[str, Any]) -> Dict[str, Any]:
+    """Change several values in config.yaml in one write, keeping everything else.
+
+    One writer at a time, in this process and across processes: the dashboard and the CLI both
+    write this file, and a writer holding an older copy would put back what the other changed (a
+    limit just tightened, for one)."""
     p = config_path()
-    user = (yaml.safe_load(p.read_text()) if p.exists() else {}) or {}
-    node = user
-    parts = path.split(".")
-    for part in parts[:-1]:
-        node = node.setdefault(part, {})
-    node[parts[-1]] = value
-    # Written whole, then swapped in: a running engine re-reads this before every order, and
-    # a half-written file would read as "no limits" -- the shipped defaults.
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text("# opentradingagents config. Hard limits here override every strategy.\n"
-                   + yaml.safe_dump(_deep_merge(DEFAULT_CONFIG, user), sort_keys=False))
-    tmp.replace(p)
+    with _config_lock():
+        user = (yaml.safe_load(p.read_text()) if p.exists() else {}) or {}
+        for path, value in values.items():
+            node = user
+            parts = path.split(".")
+            for part in parts[:-1]:
+                if not isinstance(node.get(part), dict):   # missing, emptied, or not a block
+                    node[part] = {}
+                node = node[part]
+            node[parts[-1]] = value
+        # Written whole, then swapped in: a running engine re-reads this before every order, and
+        # a half-written file would read as "no limits" -- the shipped defaults.
+        tmp = p.with_suffix(".tmp")
+        tmp.write_text("# opentradingagents config. Hard limits here override every strategy.\n"
+                       + yaml.safe_dump(_deep_merge(DEFAULT_CONFIG, user), sort_keys=False))
+        tmp.replace(p)
     return load_config()
+
+
+_config_mutex = RLock()
+
+
+@contextmanager
+def _config_lock() -> Iterator[None]:
+    """Hold while config.yaml is read, changed and written back."""
+    with _config_mutex:
+        with open(home() / ".config.lock", "a") as f:
+            if fcntl:
+                fcntl.flock(f, fcntl.LOCK_EX)
+            yield   # closing the file lets the lock go
 
 
 def set_limit(key: str, value) -> Dict[str, Any]:
@@ -1002,8 +1055,7 @@ def journal(event: str, **fields: Any) -> dict:
     entry = {"at": int(time.time()), "event": event, **fields}
     if READ_ONLY:
         return entry
-    with open(home() / "journal.jsonl", "a") as f:
-        f.write(json.dumps(entry, sort_keys=True) + "\n")
+    logchain.append(home() / "journal.jsonl", entry)   # linked to the entry before it
     return entry
 
 
@@ -1012,14 +1064,14 @@ def journal(event: str, **fields: Any) -> dict:
 #: The file in OPENTRADINGAGENTS_HOME that holds the saved agent label (``agent --set``).
 AGENT_NAME_FILE = "agent"
 #: Labels an agent may never claim, because each already means something the display trusts:
-#: "dashboard" is a change the user made with their own hand, "cli" is an unmarked shell, and
-#: "unknown" is a missing source, and "you" is how a lesson you wrote yourself is signed. Matched
-#: case-insensitively. A label is only a tag and grants no right, so letting one of these through
-#: would let a tag read as one of those. "rule" and "switch_off_rule" are this app acting on the
-#: user's own switch-off rule, "account_change" is this app switching off for an account that
-#: ended or changed, and "dashboard" is also who may loosen such a rule, so this list is
-#: what keeps an agent from passing as the user.
-RESERVED_AGENT_NAMES = frozenset({"dashboard", "cli", "unknown", "you", "rule", "switch_off_rule",
+#: "dashboard" is a change the user made with their own hand, "remote" one made over the remote
+#: link, "cli" is an unmarked shell, and "unknown" is a missing source, and "you" is how a lesson
+#: you wrote yourself is signed. Matched case-insensitively. A label is only a tag and grants no
+#: right, so letting one of these through would let a tag read as one of those. "rule" and
+#: "switch_off_rule" are this app acting on the user's own switch-off rule, "account_change" is this
+#: app switching off for an account that ended or changed, and "dashboard" is also who may loosen such
+#: a rule, so this list is what keeps an agent from passing as the user.
+RESERVED_AGENT_NAMES = frozenset({"dashboard", "remote", "cli", "unknown", "you", "rule", "switch_off_rule",
                                  "account_change"})
 #: A short, plain label: a letter or digit first, then letters, digits, dash, dot, underscore,
 #: up to 32 characters. No spaces, no slashes, nothing that could read as a path or a key.
@@ -1037,6 +1089,18 @@ def valid_agent_name(name: Optional[str]) -> Optional[str]:
     if name.lower() in RESERVED_AGENT_NAMES:
         return None
     return name
+
+
+#: Names one agent goes by. Two of them in a comparison are the same agent.
+_AGENT_ALIASES = {"claude": "claude-code", "claude_code": "claude-code", "claudecode": "claude-code",
+                  "codex-cli": "codex", "openai-codex": "codex", "grok": "grokbot", "grok-bot": "grokbot"}
+
+
+def agent_identity(name: Optional[str]) -> str:
+    """One spelling per agent, for comparing names: ``claude`` and ``Claude-Code`` are the same one. A
+    name that is no valid label is ``cli``, nobody in particular."""
+    n = (valid_agent_name(name) or "cli").lower()
+    return _AGENT_ALIASES.get(n, n)
 
 
 def saved_agent_name() -> str:
@@ -1133,17 +1197,28 @@ def record_run(strategy: str, **fields: Any) -> dict:
     two tries was impossible before."""
     n = sum(1 for r in read_runs(strategy)) + 1
     entry = {"n": n, "strategy": strategy, "started_at": int(time.time()), **fields}
-    with open(home() / RUNS, "a") as f:
-        f.write(json.dumps(entry, sort_keys=True) + "\n")
+    logchain.append(home() / RUNS, entry)
     return entry
+
+
+def _entries(p: Path) -> List[dict]:
+    """The entries of a log. A line cut off by a crash, or not an entry, is left out."""
+    out = []
+    for line in p.read_text(errors="replace").splitlines():
+        try:
+            row = json.loads(line) if line.strip() else None
+        except (ValueError, RecursionError):
+            continue
+        if isinstance(row, dict):
+            out.append(logchain.plain(row))
+    return out
 
 
 def read_runs(strategy: Optional[str] = None) -> List[dict]:
     p = home() / RUNS
     if not p.exists():
         return []
-    runs = [json.loads(line) for line in p.read_text().splitlines() if line.strip()]
-    return [r for r in runs if strategy is None or r.get("strategy") == strategy]
+    return [r for r in _entries(p) if strategy is None or r.get("strategy") == strategy]
 
 
 # ---------------------------------------------------------------- share offer memory
@@ -1189,4 +1264,4 @@ def read_journal() -> List[dict]:
     p = home() / "journal.jsonl"
     if not p.exists():
         return []
-    return [json.loads(line) for line in p.read_text().splitlines() if line.strip()]
+    return [e for e in _entries(p) if str(e.get("event")) not in logchain.OWN]   # its own marks: nobody's action

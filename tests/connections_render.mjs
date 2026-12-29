@@ -60,6 +60,7 @@ const sideOf = v => /short|sell/i.test(String(v || "")) ? "short" : "long";
 const vcSrc = /export const VENUE_COSTS = \{[\s\S]*?\};/.exec(src)[0].replace(/^export /, "");  // the info modal's cost rows
 const active = () => [];   // the cards read trade modes from the active set, not booted here
 const tradingStub = () => ({});  // the snapshot trading block; a row given its own tr does not read it
+const link = {can: true};   // state.js remoteCan: this computer's own page may do everything
 const itip = () => "";      // the info tooltip adds nothing to tag balance; its content is plain text
 // item 6: the shared Details helpers live in details.js; faithful stand-ins so the lifted renderers run
 const detailsButton = (detail, title) => { const d = detail == null ? "" : String(detail);
@@ -68,9 +69,9 @@ const detailsNotice = (text, detail, opts = {}) => { const t = String(text == nu
   const tone = opts.tone ? ` ${opts.tone}` : "";
   return `<div class="detnote${tone}" role="${opts.role || "note"}"><span class="detnote-t">${esc(t)}</span>${detailsButton(detail, opts.title)}</div>`; };
 const {connRowHTML, connectionsHTML, canDoHTML, brokerRowHTML, brandGroupHTML, brandsOf, markHTML, connCard, offCard, venueInfoBody, accountStanding, standingLineHTML, estimateValue, checkHTML, pausesHTML, seedPauses} = new Function(
-  "esc", "isNum", "fmtUsd", "fmtDay", "fmtDT", "sideOf", "tsMs", "ago", "exName", "isLive", "T", "venueOf", "VENUES", "VENUE_LOGOS", "tradesHere", "active", "DASH", "floorOdds", "rulesOdds", "itip", "trading", "detailsButton", "detailsNotice",
+  "esc", "isNum", "fmtUsd", "fmtDay", "fmtDT", "sideOf", "tsMs", "ago", "exName", "isLive", "T", "venueOf", "VENUES", "VENUE_LOGOS", "tradesHere", "active", "DASH", "floorOdds", "rulesOdds", "itip", "trading", "detailsButton", "detailsNotice", "remoteCan", "remoteWhy",
   `${evalSrc}\n${lift("floorFor")}\n${lift("floorOf")}\n${lift("floorStopped")}\n${lift("floorNoteHTML")}\n${lift("floorBtnHTML")}\n${expSrc}\n${plugSrc}\n${vcSrc}\n${lift("markHTML")}\n${lift("venueKeyHelp")}\n${lift("estimateValue")}\n${lift("endedAccount")}\n${lift("accountStanding")}\n${lift("standFig")}\n${lift("standFigsHTML")}\n${lift("standCap")}\n${lift("standingLineHTML")}\n${lift("floorOddsHTML")}\n${lift("rulesOddsHTML")}\n${lift("checkHTML")}\n${lift("checkNoticeHTML")}\n${lift("connRowHTML")}\n${lift("canDoHTML")}\n${lift("brandsOf")}\n${lift("brokerRowHTML")}\n${lift("brandGroupHTML")}\n${lift("venueInfoBody")}\n${lift("connCard")}\n${lift("offCard")}\n${lift("pageLimitsHTML")}\n${lift("seedPauses")}\n${lift("pauseDirty")}\n${lift("pausesHTML")}\n${lift("connectionsHTML")}\nreturn {connRowHTML, connectionsHTML, canDoHTML, brokerRowHTML, brandGroupHTML, brandsOf, markHTML, connCard, offCard, venueInfoBody, accountStanding, standingLineHTML, estimateValue, checkHTML, pausesHTML, seedPauses};`
-)(esc, isNum, fmtUsd, fmtDay, fmtDT, sideOf, tsMs, ago, exName, isLive, T, venueOf, VENUES, VENUE_LOGOS, tradesHere, active, DASH, floorOdds, rulesOdds, itip, tradingStub, detailsButton, detailsNotice);
+)(esc, isNum, fmtUsd, fmtDay, fmtDT, sideOf, tsMs, ago, exName, isLive, T, venueOf, VENUES, VENUE_LOGOS, tradesHere, active, DASH, floorOdds, rulesOdds, itip, tradingStub, detailsButton, detailsNotice, () => link.can, () => "enter your passphrase under Manage.");
 const connCardHTML = connRowHTML;
 
 const tr = {keys_stored_in: "the macOS keychain", limits: {max_total_loss_usd: 50}};
@@ -110,6 +111,10 @@ ok(balanced(connCardHTML(real, latched)), "a latched row's tags balance");
 ok(standingLineHTML(real, latched).includes("Stopped at its loss floor") && !/left before this account stops/.test(standingLineHTML(real, latched)),
    "a latched row leads with stopped, never with money left");
 ok(!/conn-rebaseline|Loss floor reached/.test(connCardHTML(real, tr)), "a row below its floor shows neither");
+link.can = false;
+ok(!/data-tr="conn-rebaseline"/.test(connCardHTML(real, latched)) && /To re-measure: enter your passphrase/.test(connCardHTML(real, latched)),
+  "over a remote link without full control there is no re-measure button, and the reason stands in its place");
+link.can = true;
 // a floor the user set for one account counts when it is the tighter one, and is named as its own
 const accts = (floor_usd, hold) => ({accounts: [{key: "a2", floor_usd}], connections: {[real.name]: {current: "a2", hold}}});
 const roomAt = (acc, shared) => accountStanding({...real, baseline_equity: 500}, {...tr, accounts: acc, limits: {max_total_loss_usd: shared},

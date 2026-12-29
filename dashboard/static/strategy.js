@@ -9,7 +9,8 @@ import {getJSON, post} from "./app.js";
 import {SCHEM_LABELS, artSections, inline, mdHTML, schematic, schematicKey, sectionChips, sectionTakeaway} from "./library.js";
 import {BT_STATS, D, PRACTICE_USD, deskLoad, statStrip} from "./desk.js";
 import {newsDetailCard} from "./newscheck.js";
-import {ago, fmtDay, fmtUsdS} from "./state.js";
+import {svCard} from "./sceptrev.js";
+import {ago, fmtDay, fmtUsdS, remoteCan, remoteWhy} from "./state.js";
 import {accountLabel, conns, positions, stakesTag} from "./trading.js";
 import {aiCodeNotice} from "./autoideas.js";
 
@@ -242,7 +243,7 @@ function planAsk(p, mode){
   if (p.answer || mode !== "required") return `<p class="tpnote">${seen}${p.answer ? ` You said ${esc(p.answer)}.` : ""}</p>`;
   const b = (v, word) => `<button type="button" class="dbtn" data-planans="${v}" data-plan="${esc(p.id)}" ${PLAN.busy ? "disabled" : ""}>${word}</button>`;
   return `<div class="tpask"><p><b>Your yes is needed.</b> ${seen} Its runs cannot pass until you agree, and they stay marked as changed.</p>
-    <div class="tpacts">${b("yes", "Yes, let it count")}${b("no", "No")}</div>
+    ${remoteCan("full") ? `<div class="tpacts">${b("yes", "Yes, let it count")}${b("no", "No")}</div>` : `<p class="tpnote">To answer: ${esc(remoteWhy())}</p>`}
     ${PLAN.err ? `<p class="down" role="alert">${esc(PLAN.err)}</p>` : ""}</div>`;
 }
 function planCard(it){
@@ -447,6 +448,15 @@ function realMoneyAutoBanner(it){
     Change its mode on its <a class="link" href="#desk/3">live controls</a>, where Auto always asks you to confirm.
     </div></div>`;
 }
+/* The market the sceptic card speaks about: the one asked for, else one that trades live, else one on
+   paper, else the market of the recorded run, else the first the strategy has. Only a market the server
+   lists: the address may hold anything, and the card puts it into a message the user copies. */
+function scepticSymbol(it){
+  const deps = it.deployments || [], dep = deps.find(d => (d.live || []).length) || deps[0];
+  const known = it.sceptic || [];
+  return [STRAT.symbol, dep && dep.symbol, ((it.run && it.run.symbols) || [])[0]].map(x => String(x || "").toUpperCase())
+    .find(x => known.includes(x)) || known[0] || "";
+}
 export function strategyHTML(it){
   // the Back button is cut: the browser Back, and every strategy-name link, already navigate; a button
   // that only does what Back does was clutter at the top of the page.
@@ -460,9 +470,17 @@ export function strategyHTML(it){
     ${backtestCard(it)}
     ${caseAgainstCard(it)}
     ${planCard(it)}
+    ${svCard(it, scepticSymbol(it))}
     ${howItTrades(it)}
     ${activityCard(it)}
     ${forAgents(it)}</div>`;
+}
+
+/** Words typed on the page are already in their box: take them as drawn, so the next paint does not
+    replace the box under the cursor. */
+export function strategyTyped(){
+  const el = $("#strategy");
+  if (el && STRAT.data) el._h = strategyHTML(STRAT.data);
 }
 
 export function paintStrategy(force){

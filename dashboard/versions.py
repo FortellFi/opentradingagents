@@ -814,10 +814,11 @@ def switch(strategy: str, symbol: str, mode: str = "paper", venue: Optional[str]
     Paper: the paper record starts again from now, because the old one describes other rules (its
     dates stay in the journal). Live: the same checks as going live, for this exact version: a
     passing backtest, a paper record of this version that is ready, the news check if it has one,
+    the sceptic check when the user requires it (for paper too),
     and a venue that can trail its stop if it trails. ``anyway`` passes over what it passes over
     when going live (how far the record has got), and nothing else. Open positions keep the
     version they opened under; their stops at the exchange are not touched."""
-    from . import deployments, newsgate, paper, trader
+    from . import deployments, newsgate, paper, sceptic, trader
     cfg = cfg if cfg is not None else state.load_config()
     symbol = symbol.upper()
     if mode not in ("paper", "live"):
@@ -844,6 +845,14 @@ def switch(strategy: str, symbol: str, mode: str = "paper", venue: Optional[str]
         return {"switched": False, "strategy": strategy, "symbol": symbol, "mode": mode, "venue": row.get("venue"),
                 "fingerprint": fp_new, "says": f"It already runs this version ({short(fp_new)}). Nothing changed."}
     missing: List[Dict] = []
+    # A switch starts another version on this step, so the sceptic check asks about that version, on
+    # paper and live alike (off or advice: nothing here). Never escapable with --anyway.
+    try:
+        sceptic.may_start(strategy, symbol, mode, fp_new)
+    except sceptic.Hold as e:
+        missing.append({"step": "sceptic", "escapable": False, "says": str(e)})
+        if mode == "paper":
+            raise SwitchRefused(f"{strategy} on {symbol} was not switched. Missing: [sceptic] {e}", missing) from None
     if mode == "live":
         v = verdict(strategy, fp_new, symbol)
         if v["state"] != "passed":
@@ -923,10 +932,14 @@ def set_lock(on: bool, confirmed: bool = False, tags: Optional[Dict] = None) -> 
     is locked to them as they are now, so what it runs does not change at that moment. A paper
     row whose files changed meanwhile starts its record again, as a switch does. With the lock
     already on this changes no version: an edit reaches a locked row only through ``switch``."""
-    from . import deployments
+    from . import deployments, sceptic
     items = deployments.load()
     lives = [d for d in items if d["mode"] == "live"]
     if not on:
+        try:
+            sceptic.may_unlock()
+        except ValueError as e:
+            raise SwitchRefused(str(e), [{"step": "sceptic", "escapable": False, "says": str(e)}]) from None
         if lives and not confirmed:
             msg = (f"With the lock off, {len(lives)} live row{'s' if len(lives) != 1 else ''} would trade every "
                    f"edit at the next candle, with no check. Ask the user first; with their yes, run it again "

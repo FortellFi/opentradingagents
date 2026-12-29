@@ -292,6 +292,8 @@ export function claudeLine(e){
     const parts = Object.entries(e.changed || {}).map(([k, v]) => limitPhrase(k, v));
     return caIcon("accent") + (parts.length ? `${caKw("Limits", "accent")}: ` + parts.join("; ") : `Set the ${caKw("hard limits", "accent")}`);
   }
+  if (e.event === "event_pause_set")
+    return caIcon("accent") + `${caKw("No new trades around big news", "accent")}: ${esc(e.says || "changed")}`;
   if (e.event === "switch_off_rule")
     return caIcon("accent") + (e.cleared ? `${caKw("Cleared", "mut")} the switch-off rule for${sym}` : `Set a ${caKw("switch-off rule", "accent")} for${sym}`) + strat;
   if (e.event === "lesson_added" || e.event === "lesson_edited" || e.event === "lesson_removed"){
@@ -316,6 +318,16 @@ export function claudeLine(e){
     return caIcon("accent") + `Locked a ${caKw("test plan", "accent")}, ${e.planned === 1 ? "1 try" : `${esc(String(e.planned))} tries`} planned` + strat;
   if (e.event === "test_plan_setting")
     return caIcon("accent") + `Set the ${caKw("test plan", "accent")} to ${esc(String(e.new))}`;
+  if (e.event === "book_check_set")
+    return caIcon("accent") + `Set the ${caKw("order book check", "accent")} to ${esc(String((e.new || {}).mode || "off"))}`;
+  if (e.event === "book_record_set")
+    return caIcon("accent") + `Switched ${caKw("book snapshots", "accent")} ${(e.new || {}).on ? "on" : "off"}`;
+  if (e.event === "news_sources_set")
+    return caIcon("accent") + `Set the ${caKw("news check", "accent")} to need ${(e.new || {}).min_sources === 2 ? "two sources" : "one source"}`;
+  if (e.event === "sceptic_review")
+    return caIcon("accent") + `${caKw("Argued against", "accent")} a strategy on${sym}: ${esc(String(e.verdict))}` + strat;
+  if (e.event === "sceptic_setting")
+    return caIcon("accent") + `Set the ${caKw("sceptic check", "accent")} to ${esc(String((e.new || {}).mode))}`;
   if (e.event === "test_not_saved") return caIcon("mut") + `Ran a test ${caKw("without saving", "mut")}` + strat;
   if (e.event === "deployment"){
     const k = e.event_kind || e.kind;

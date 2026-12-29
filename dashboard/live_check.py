@@ -69,7 +69,7 @@ import re
 import statistics
 from typing import Callable, Dict, List, Optional, Tuple
 
-from . import stats
+from . import events, stats
 
 #: Journal events that record why a signal was NOT traded, newest wins when several share an id.
 _MISS_EVENTS = ("skipped", "rejected", "failed", "nofill", "approval_expired",
@@ -925,7 +925,8 @@ def _one_pair(cfg, s, strat, sym, conn, trips, positions, deploy_log, trade_log,
                             "the replay covers only the live trades from the covered date on; "
                             "the earlier ones are listed but cannot be matched")
     bt_result = backtest.run(s, candles, fee_bps=costs["fee_bps"], slippage_bps=costs["slippage_bps"],
-                             oos_fraction=0.0, trade_from_ts=covered_from, exits=rules)
+                             oos_fraction=0.0, trade_from_ts=covered_from, exits=rules,
+                             entry_gate=events.gate_on_record(s, sym))
 
     close_by_ts = {int(c["ts"]): c.get("close") for c in candles}
     data_source = ""

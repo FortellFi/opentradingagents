@@ -10,6 +10,7 @@ Symbols are opentradingagents symbols such as ``BTCUSDT``. Quantities are in the
 """
 import importlib.util
 import math
+import re
 import time
 from contextlib import contextmanager
 from typing import Any, Callable, Dict, Iterator, List, Optional
@@ -274,6 +275,15 @@ class BaseAdapter:
     #: Then a position the reads stop showing is booked closed only once its deal is listed, or
     #: after ``MISS_PROTECTED_MAX_SECONDS`` (``Trader._confirm_missing``).
     LISTS_DEALS = False
+    #: The price source whose order book this adapter's orders fill against (``orderbook.py``),
+    #: or None: then the book check says there is no order book for this venue and changes
+    #: nothing. ``book_market`` maps a symbol to that source's own market name.
+    BOOK_SOURCE: Optional[str] = None
+
+    @classmethod
+    def book_market(cls, symbol: str) -> str:
+        """The market name ``BOOK_SOURCE`` uses for ``symbol`` (no network, no keys)."""
+        return str(symbol or "")
 
     def __init__(self, connection: Dict, secret: Dict[str, str]):
         self.connection = connection
@@ -603,9 +613,17 @@ def adapter_class(connection: Dict) -> type:
         from .ccxt_connector import CCXTAdapter
         return CCXTAdapter
     if kind == "local":
-        path = state.home() / "adapters" / f"{connection['adapter']}.py"
+        # The file is run as code, so its name is a plain name and the file sits directly in the
+        # adapters folder: no path separators, no "..", no link pointing somewhere else.
+        name = connection.get("adapter")
+        if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", name):
+            raise AdapterError("a local adapter's name may only have letters, numbers, - and _")
+        folder = (state.home() / "adapters").resolve()
+        path = state.home() / "adapters" / f"{name}.py"
         if not path.exists():
             raise AdapterError(f"local adapter {path} not found")
+        if path.resolve().parent != folder:
+            raise AdapterError(f"local adapter {name!r} must be a file in {folder}, not a link out of it")
         spec = importlib.util.spec_from_file_location(f"opentradingagents_local_{connection['adapter']}", path)
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
