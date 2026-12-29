@@ -8,6 +8,9 @@ A fill counts only where the price it was meant to fill at is known:
   (the same test the trader labels a close with). A close far from the stop was something
   else (an account closing everything, a stop moved), and its price says nothing about how a
   stop fills, so it is left out and counted as left out;
+  A stop that filled in the candle that holds the open of the real market behind a 24/7 stock is left
+  out too, and counted apart (``left_out_at_open``): a test charges that jump on its own
+  (``sessions.open_stop``), so in this mean it would be charged a second time, and on every stop;
 * a target exit: the same against the target.
 
 Each is signed so positive is worse for the user (a higher buy, a lower sell), in bps of the
@@ -76,10 +79,25 @@ def _block(vals: List[float]) -> Dict:
     return out
 
 
-def measure(connections: Iterable[str], rows: Optional[List[Dict]] = None) -> Dict:
+def _at_open(o: Dict, c: Dict, venue: Optional[str]) -> bool:
+    """Did this close fill in the candle that holds the open of the real market behind it, so that a
+    backtest charges it the open stop cost? False for a market with no hours, and for a row with no
+    time or timeframe."""
+    from . import data, sessions
+    try:
+        bar = data.timeframe_ms(o["timeframe"])
+        start = int(float(c["at"]) * 1000) // bar * bar
+        cal = sessions.for_market(venue, o.get("symbol")) if bar < sessions.DAY_MS else None
+        return cal is not None and cal.open_inside(start, start + bar)
+    except (KeyError, TypeError, ValueError, IndexError, OverflowError):
+        return False
+
+
+def measure(connections: Iterable[str], rows: Optional[List[Dict]] = None, venue: Optional[str] = None) -> Dict:
     """Entries, stop exits and target exits on these connections, each with count, median
     and mean. ``left_out`` counts stop and target closes whose price
-    was too far from the level to be a fill of it."""
+    was too far from the level to be a fill of it. ``venue`` tells which markets follow the hours of a
+    real one; ``left_out_at_open`` counts the stops that filled as it opened."""
     conns = set(connections)
     rows = [r for r in (_rows() if rows is None else rows) if r.get("connection") in conns]
     opened = [r for r in rows if r.get("event") == "opened" and r.get("side") in ("long", "short")]
@@ -89,7 +107,7 @@ def measure(connections: Iterable[str], rows: Optional[List[Dict]] = None) -> Di
     used = set()
     stops: List[float] = []
     targets: List[float] = []
-    left_out = 0
+    left_out = left_out_at_open = 0
     for c in (r for r in rows if r.get("event") == "closed"):
         o = by_id.get(c.get("open_order_id"))
         if o is None:   # a close from before the opening order was written down: the last one like it
@@ -109,10 +127,13 @@ def measure(connections: Iterable[str], rows: Optional[List[Dict]] = None) -> Di
         if abs(exit_ - level) > LABEL_TOLERANCE * abs(entry - stop):
             left_out += 1
             continue
+        if kind == "stop" and venue and _at_open(o, c, venue):
+            left_out_at_open += 1
+            continue
         (stops if kind == "stop" else targets).append(_bps(o["side"], exit_, level, False))
     # aggregates only: no connection, account, order id or size leaves this function
     return {"entries": _block(entries), "stop_exits": _block(stops), "target_exits": _block(targets),
-            "left_out": left_out, "enough_at": ENOUGH}
+            "left_out": left_out, "left_out_at_open": left_out_at_open, "enough_at": ENOUGH}
 
 
 def connections_on(venue: str) -> List[str]:
@@ -153,4 +174,5 @@ def use(m: Dict, default_bps: float, venue: str) -> Dict:
             "says_shared": (f"Slippage {market:g} bps from the user's own fills on {venue}." if e["enough"] else "")
             + (f" Stop exits {stop:g} bps from the user's own stop fills." if s["enough"] else ""),
             "measured": {k: {f: m[k][f] for f in keep} for k in ("entries", "stop_exits", "target_exits")},
-            "left_out": m["left_out"], "enough_at": m["enough_at"]}
+            "left_out": m["left_out"], "left_out_at_open": m.get("left_out_at_open", 0),
+            "enough_at": m["enough_at"]}

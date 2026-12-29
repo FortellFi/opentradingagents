@@ -94,6 +94,38 @@ def atr(candles: Sequence[dict], period: int = 14) -> Series:
     return out
 
 
+def atr_active(candles: Sequence[dict], period: int = 14, key: str = "market_open") -> Series:
+    """Wilder's Average True Range over the candles in which the real market behind a 24/7 market was
+    open, for a tokenised stock: closed candles barely move, so a plain ATR shrinks over a weekend
+    (to a median 0.38 of its size by Monday) and puts the next stop too close and the size too big.
+
+    It needs ``inputs: [market_open]`` in strategy.md, which puts the open share on every candle. A
+    candle less than half open is left out of the average, and the value then stays what it was at
+    the last open candle. Every other candle keeps exactly the true range it has in ``atr``, so the
+    first open candle after a weekend is measured from the candle just before it: its jump at the
+    reopening counts in full, once, as a move a stop can meet. The slow drift over the closed hours
+    before it is not added on top, because no single candle made that move.
+
+    With every candle open (crypto, or a market with no hours) the result is ``atr`` itself."""
+    if all((c.get(key) is None or c[key] >= 0.5) for c in candles):
+        return atr(candles, period)
+    out: Series = [None] * len(candles)
+    seen: List[float] = []
+    prev: Optional[float] = None
+    for i in range(1, len(candles)):
+        c, pc = candles[i], candles[i - 1]["close"]
+        if c.get(key) is None or c[key] >= 0.5:
+            tr = max(c["high"] - c["low"], abs(c["high"] - pc), abs(c["low"] - pc))
+            if prev is not None:
+                prev = (prev * (period - 1) + tr) / period
+            else:
+                seen.append(tr)
+                if len(seen) == period:
+                    prev = sum(seen) / period
+        out[i] = prev
+    return out
+
+
 def highest(values: Sequence[float], period: int) -> Series:
     out: Series = [None] * len(values)
     for i in range(period - 1, len(values)):

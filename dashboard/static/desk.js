@@ -271,6 +271,8 @@ export function claudeLine(e){
   if (e.event === "stop_entries")
     return e.on ? caIcon("warn") + `${caKw("Stopped new trades", "warn")} - open positions keep running`
                 : caIcon("up") + `${caKw("Allowed new trades", "up")} again`;
+  if (e.event === "weights_set")
+    return caIcon("accent") + `${caKw("Strategy weights", "accent")}: ${esc(e.says || "changed")}`;
   if (e.event === "limits_set"){
     const parts = Object.entries(e.changed || {}).map(([k, v]) => limitPhrase(k, v));
     return caIcon("accent") + (parts.length ? `${caKw("Limits", "accent")}: ` + parts.join("; ") : `Set the ${caKw("hard limits", "accent")}`);
@@ -335,6 +337,16 @@ export const fundingOf = r => {
   const usd = +f.paid_usd || 0;
   const from = {history: "venue history", proxy: "stand-in", typed: "set by you", assumed: "assumed"}[f.model] || "several sources";
   return {text: `funding $${Math.abs(usd).toFixed(2)} ${usd < 0 ? "earned" : "paid"}, ${from}`, from, tip: f.says || "", warn: f.model === "assumed"};
+};
+
+/* What a stop hit at the US open cost this run (dashboard/sessions.py), for a stock that trades 24/7.
+   null for every other market. A run from before that cost is marked, as one without funding is. */
+export const openStopOf = r => {
+  const c = (r && r.costs) || {}, o = c.open_stop;
+  if (!o) return r && r.open_stop_missing ? {text: "made without the US open cost", word: "not charged", tip: "Saved before a stop at the US open was charged its extra loss, so it is not comparable with a newer run.", warn: true, old: true} : null;
+  if (!(+o.extra_r)) return {text: o.extra_r === null ? "made without the US open cost" : "US open cost off", word: "not charged", tip: o.says || "", warn: true, old: o.extra_r === null};
+  const usd = +o.usd || 0, n = +o.stops || 0;
+  return {text: `US open stops $${usd.toFixed(2)}`, word: `$${usd.toFixed(2)}, ${n} stop${n === 1 ? "" : "s"}`, tip: o.says || "", warn: false};
 };
 
 export const BT_STATS = [

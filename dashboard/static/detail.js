@@ -6,9 +6,9 @@
  *  every trade, and for paper the comparison against the backtest it came from, which is
  *  the entire reason paper runs at all.
  */
-import {DASH, esc, fmtPct, isNum, pct1} from "./util.js";
+import {DASH, esc, fmtPct, isNum, marketHoursLine, pct1} from "./util.js";
 import {getJSON} from "./app.js";
-import {D, PRACTICE_USD, RULE_ROWS, costed, fundingOf, stratHref} from "./desk.js";
+import {D, PRACTICE_USD, RULE_ROWS, costed, fundingOf, openStopOf, stratHref} from "./desk.js";
 import {S, ago, fmtDay, fmtDT, fmtP, fmtUsd, fmtUsdS} from "./state.js";
 import {liveDetail, runningBannerFor, themedSelect} from "./desk-v3.js";
 import {nearbyCard} from "./nearby.js";
@@ -525,10 +525,10 @@ function costSource(s){
   if (s.startsWith("your measured")) return "your own fills";
   return /^(--|execution\.)/.test(s) ? "set by you" : s.split(",")[0];
 }
-/* What each cost took over the whole run: Fee, Slippage, Funding and a total, each with its rate and
-   where that came from. Only a run that recorded them. */
+/* What each cost took over the whole run: Fee, Slippage, Funding, the stops at the US open on a stock
+   that trades 24/7, and a total, each with its rate and where that came from. Only a run that recorded them. */
 function costBlock(r){
-  const c = r.costs || {}, u = c.charged_usd, from = c.from || {}, f = c.funding || {}, fund = fundingOf(r);
+  const c = r.costs || {}, u = c.charged_usd, from = c.from || {}, f = c.funding || {}, fund = fundingOf(r), at = openStopOf(r);
   if (!u) return "";
   const took = k => `${u[k] < 0 ? "earned " : ""}${esc(fmtUsd(Math.abs(u[k]), 2))}${isNum((u.pct || {})[k]) ? ` <small>${Math.abs(u.pct[k]).toFixed(2)}%</small>` : ""}`;
   const row = (k, name, rate, src, warn) => `<div class="cst-row${k === "total" ? " cst-total" : ""}"><span class="cst-k">${name}</span>
@@ -536,12 +536,13 @@ function costBlock(r){
   const stop = isNum(c.stop_slippage_bps) && c.stop_slippage_bps !== c.slippage_bps ? `, stops ${c.stop_slippage_bps} bps` : "";
   const fundRate = f.model === "none" ? "none" : f.model === "typed" ? `${c.funding_bps} bps per 8 h`
     : f.model === "assumed" ? `${f.typical_bps_8h} bps per 8 h` : f.rate_source || "";
-  const why = [c.says, f.says, ...(f.approximations || [])].filter(Boolean);
+  const why = [c.says, f.says, (c.open_stop || {}).says, ...(f.approximations || [])].filter(Boolean);
   return `<div class="dcard cst"><div class="dhead"><h2>What the costs took</h2><span class="dnote">over the whole run, in percent of the starting money</span></div>
     <div class="dbody">
       ${row("fee", "Fee", `${c.fee_bps} bps a side`, costSource(from.fee_bps), from.fee_bps === "assumed")}
       ${row("slippage", "Slippage", `${c.slippage_bps} bps a side${stop}`, costSource(from.slippage_bps), from.slippage_bps === "assumed")}
       ${row("funding", "Funding", fundRate, fund.from, fund.warn)}
+      ${at && isNum(u.open_stop) ? row("open_stop", "Stops at the US open", +c.open_stop.extra_r ? `up to ${+c.open_stop.extra_r} R more, ${c.open_stop.stops || 0} hit` : "off", /^set for/.test(c.open_stop.from || "") ? "set by you" : "your setting", at.warn) : ""}
       ${row("total", "Total", "", "")}
       <details class="cst-more"><summary>How these were worked out</summary>${why.map(x => `<p>${esc(x)}</p>`).join("")}</details>
     </div></div>`;
@@ -560,6 +561,7 @@ function testedCard(r){
       ? `<span class="jar" data-tip="${esc(costsFrom(c).tip)}">${(fee / 100).toFixed(2)}% fee + ${(slip / 100).toFixed(2)}% slippage per side <span class="dnote">(${fee} + ${slip} bps${costsFrom(c).label ? ` · ${esc(costsFrom(c).label)}` : ""})</span></span>`
       : `<span class="jar" data-tip="A result with no costs is the best case, not the likely one. Ask your agent to re-run it with fees.">no fees or slippage</span>`],
     ["Funding", `<span class="jar${fundingOf(r).warn ? " cst-warn" : ""}" data-tip="${esc(fundingOf(r).tip)}">${esc(fundingOf(r).text)}</span>`],
+    ...(openStopOf(r) ? [["Stops at the US open", `<span class="jar" data-tip="${esc(openStopOf(r).tip)}"${openStopOf(r).warn ? ' style="color:var(--warn)"' : ""}>${esc(openStopOf(r).word)}</span>`]] : []),
     ["Starting money", `${esc(fmtUsd(PRACTICE_USD, 0))}, the practice account`],
     ["Entries skipped", isNum(r.skipped_entries)
       ? `${r.skipped_entries}${r.skipped_entries ? ` <span class="dnote">- the stop would have sat on the wrong side of the price</span>` : ""}` : DASH],
@@ -628,6 +630,7 @@ export function btDetail(r, runs){
       : costsFrom(costs).assumed ? `<span class="btv-chip warn">Costs assumed</span>` : `<span class="btv-chip ok">✓ Costs on</span>`,
     (isNum(costs.fee_bps) || isNum(costs.slippage_bps)) ? `<span class="btv-chip jar" data-tip="${esc(costsFrom(costs).tip)}">fee ${costs.fee_bps} bps · slippage ${costs.slippage_bps} bps${costsFrom(costs).label && !costsFrom(costs).assumed ? ` · ${esc(costsFrom(costs).label)}` : ""}</span>` : "",
     fundingChip(r),
+    openStopOf(r) ? `<span class="btv-chip jar${openStopOf(r).warn ? " warn" : ""}" data-tip="${esc(openStopOf(r).tip)}">${esc(openStopOf(r).text)}</span>` : "",
     `<span class="btv-chip">${esc([srcLabel(r.data_source), tf].filter(Boolean).join(" "))} candles</span>`,
     windowSay ? `<span class="btv-chip">${esc(windowSay)}</span>` : "",
     isNum(r.bars) ? `<span class="btv-chip">${r.bars.toLocaleString("en-US")} bars</span>` : "",
@@ -837,7 +840,7 @@ function holdingCell(t){
       ? `Opened ${esc(ago(o.entry_ts))}${isNum(o.unrealized_pct)
           ? ` · <b class="${o.unrealized_pct >= 0 ? "up" : "down"}">${esc(fmtPct(o.unrealized_pct, 2))}</b> so far, not counted yet.` : ", not counted yet."}`
       : r ? `${esc(r.state || "Watching")}, last price ${isNum(r.price) ? esc(fmtP(r.price)) : DASH}.`
-          : `Nothing is reporting on this one right now.`}</div>`;
+          : `Nothing is reporting on this one right now.`}${o ? marketHoursLine(t.market_hours) : ""}</div>`;
 }
 
 /** The last round trip that actually closed. */
@@ -984,11 +987,58 @@ function fromRow(run){
     costed(run) ? `costs ${+run.costs.fee_bps || 0} + ${+run.costs.slippage_bps || 0} bps`
       : run.costs ? `<b style="color:var(--warn)">no costs charged</b>` : "costs not recorded",
     fundingOf(run).old ? `<span class="cst-warn">made without funding</span>` : esc(fundingOf(run).text),
+    openStopOf(run) ? (openStopOf(run).warn ? `<span style="color:var(--warn)">${esc(openStopOf(run).text)}</span>` : esc(openStopOf(run).text)) : "",
   ].filter(Boolean);
   return `<div class="dcard"><div class="dbody pd-from">
     <span class="dnote">${bits.join(" · ")}</span>
     <button class="dbtn" data-detbt="${esc(run.strategy)}|${run.n}">See the backtest</button></div></div>`;
 }
+
+/** Recent form: the last 7 and 30 days beside the long tested result, so a strategy that has
+ *  quietly stopped paying shows up without reading the whole run. The maths is all server side
+ *  (dashboard/recent.py); this only lays the two windows out. Real trades win over paper when
+ *  the account trading now has any; the kind is named on every line so the two are never
+ *  confused. A quiet amber mark means the window is below what the test led to expect for that
+ *  many trades; it is information only and switches nothing. */
+function recentCard(rc){
+  if (!rc || !rc.kind_available) return "";
+  const cnt = n => `${n} trade${n === 1 ? "" : "s"}`;
+  const covers = w => w.run_short && isNum(w.covers_days) ? ` <small class="rc-c">covers ${Math.round(w.covers_days)} days</small>` : "";
+  const line = w => {
+    const tag = w.kind === "real" ? `<span class="dtag">live</span>`
+      : w.kind === "paper" ? `<span class="dtag">on paper</span>` : "";
+    let val, tone = "", tip = w.says || "";
+    if (w.status === "ok" && w.kind === "real"){
+      val = `${isNum(w.net_pnl) ? fmtUsdS(w.net_pnl, 0) : DASH} <small class="rc-n">${cnt(w.trades)}${covers(w)}</small>`;
+      tone = isNum(w.net_pnl) ? toneOf(w.net_pnl) : "";
+    } else if (w.status === "ok"){
+      val = `${isNum(w.return_pct) ? fmtPct(w.return_pct, 1) : DASH} <small class="rc-n">${cnt(w.trades)}${covers(w)}</small>`;
+      tone = isNum(w.return_pct) ? toneOf(w.return_pct) : "";
+      tip = w.basis ? `${w.says} The percent is ${w.basis}.` : w.says;
+    } else {
+      // honest "little data": running N days, or no trades, as a muted word in place of a number
+      val = `<span class="rc-mut">${w.status === "too_young" ? `running ${ago0(w.run_days)}` : "no trades"}</span>`;
+    }
+    return `<div class="rc-row${w.worse ? " worse" : ""}">
+      <span class="rc-l">${esc(w.label)}${tag}</span>
+      <span class="rc-v ${tone} ${tip ? "jar" : ""}"${tip ? ` data-tip="${esc(tip)}"` : ""}>${w.worse ? `<i class="rc-flag" aria-hidden="true">!</i>` : ""}${val}</span></div>`;
+  };
+  // the quiet reference row, so the recent rows are compared against a shown number, like with
+  // like: per-trade measures, with the test's period spelled out, never a years percent read as 7 days
+  const t = rc.tested;
+  const testedRow = t ? `<div class="rc-row rc-tested">
+      <span class="rc-l">Tested<span class="dtag ref">past prices</span></span>
+      <span class="rc-v rc-refv ${t.says ? "jar" : ""}"${t.says ? ` data-tip="${esc(t.says)}"` : ""}>${
+        isNum(t.return_pct) ? `${fmtPct(t.return_pct, 1)} <small class="rc-n">${esc(t.period_says || "its test")}${isNum(t.trades) ? ", " + cnt(t.trades) : ""}</small>`
+        : isNum(t.avg_r) ? `${(t.avg_r >= 0 ? "+" : "\u2212") + Math.abs(t.avg_r).toFixed(2)}R <small class="rc-n">a trade${isNum(t.trades) ? ", " + cnt(t.trades) : ""}</small>`
+        : `<span class="rc-mut">no tested number</span>`}</span></div>` : "";
+  return `<div class="dcard pd-recent"><div class="dhead"><h2>Last 7 and 30 days</h2>
+      <span class="dnote jar" data-tip="How this strategy has done lately, beside its tested result. Real trades are shown when it trades live, else paper. A mark means a window is below what the test led to expect on the average result per trade. Information only.">beside the tested result, net of costs</span></div>
+    <div class="dbody rc-rows">${(rc.windows || []).map(line).join("")}${testedRow}</div></div>`;
+}
+
+/** Whole days as a short word, for the "running N days" honest state. */
+function ago0(d){ const n = Math.max(0, Math.floor(d || 0)); return n < 1 ? "under a day" : `${n} day${n === 1 ? "" : "s"}`; }
 
 export function paperDetail(t, run, cmp){
   cmp = cmp || {symbol: t.symbol, onSymbol: true, otherMarket: ""};
@@ -1036,6 +1086,7 @@ export function paperDetail(t, run, cmp){
       : cf.assumed ? `<span class="btv-chip warn">Costs assumed</span>` : `<span class="btv-chip ok">✓ Costs on</span>`,
     on ? `<span class="btv-chip jar" data-tip="${esc(cf.tip)}">fee ${fee} bps · slippage ${slip} bps${cf.label && !cf.assumed ? ` · ${esc(cf.label)}` : ""}</span>` : "",
     fundingChip(t),
+    openStopOf(t) ? `<span class="btv-chip jar${openStopOf(t).warn ? " warn" : ""}" data-tip="${esc(openStopOf(t).tip)}">${esc(openStopOf(t).text)}</span>` : "",
     t.data_source ? `<span class="btv-chip">${esc([srcLabel(t.data_source), t.timeframe].filter(Boolean).join(" "))} candles</span>` : "",
     `<span class="btv-chip">on paper since ${esc(fmtDay(t.since * 1000, true))} · ${esc(String(t.days))} day${t.days === 1 ? "" : "s"}</span>`,
     isNum(t.bars) ? `<span class="btv-chip">${t.bars.toLocaleString("en-US")} bars</span>` : "",
@@ -1109,6 +1160,7 @@ export function paperDetail(t, run, cmp){
   <div class="btv-chips">${chips}</div>${versionLine(t.strategy, t.symbol, "paper")}
   ${tiles}
   ${now3}
+  ${recentCard(t.last_days)}
   ${eqCard}
   ${paperSplit(t, run, cmp)}
   ${fills}

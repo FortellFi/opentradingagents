@@ -90,14 +90,16 @@ def setting() -> Dict:
 
 
 def set_mode(mode: Any, source: str, page: bool = False) -> Dict:
-    """Only ``page`` (the user on the dashboard) may make it looser."""
+    """Only ``page`` (the user on the dashboard) may make it looser. Read, judged and written as one
+    step, so a stricter mode saved at the same moment is never put back; ``setting`` takes no lock."""
     if mode not in MODES:
         raise ValueError(f"mode must be one of {', '.join(MODES)}")
-    old = setting()["mode"]
-    if not page and MODES.index(mode) < MODES.index(old):
-        raise ValueError(f"moving the test plan from {old} to {mode} makes it looser; {PAGE_ONLY}")
-    state.write_json(SETTING_FILE, {"mode": mode, "set_at": int(time.time())})
-    state.journal("test_plan_setting", old=old, new=mode, source=source)
+    with state.exclusive(SETTING_FILE):
+        old = setting()["mode"]
+        if not page and MODES.index(mode) < MODES.index(old):
+            raise ValueError(f"moving the test plan from {old} to {mode} makes it looser; {PAGE_ONLY}")
+        state.write_json(SETTING_FILE, {"mode": mode, "set_at": int(time.time())})
+        state.journal("test_plan_setting", old=old, new=mode, source=source)
     return setting()
 
 
@@ -342,14 +344,16 @@ def answer(plan_id: str, choice: Any, source: str = "dashboard") -> Dict:
 _WORD = {"timeframe": "timeframe", "bars": "bars of history", "data_source": "price source",
          "holdout_pct": "percent held back", "oos_gap": "gap before the untuned part"}
 _COST = {"venue": "costs of", "fee_bps": "fee bps", "slippage_bps": "slippage bps",
-         "stop_slippage_bps": "stop slippage bps", "funding_bps": "flat funding bps"}
+         "stop_slippage_bps": "stop slippage bps", "funding_bps": "flat funding bps",
+         "open_stop_r": "extra loss in R of a stop at the US open"}
 #: A cost read from the user's own fills moves a little with each fill; that is not a changed plan.
 MEASURED_BPS = 1.0
 
 
 def cost_terms(charged: Dict) -> Dict:
     """The costs a run is charged (``costs.charge``), as a plan keeps them. ``funding_bps`` is the flat
-    rate that was typed, or None for the venue's own funding."""
+    rate that was typed, or None for the venue's own funding. ``open_stop_r`` is added by the caller, for a
+    market that has it (``cli._plan_now``)."""
     return {**{k: charged.get(k) for k in ("venue", "fee_bps", "slippage_bps", "stop_slippage_bps")},
             "measured": any("measured" in str(v) for v in charged["from"].values()),
             "funding_bps": charged["funding"]["typed_bps"]}

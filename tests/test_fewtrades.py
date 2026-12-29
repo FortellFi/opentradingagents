@@ -169,6 +169,18 @@ def test_refused_count_matches_skipped_entries_when_there_are_no_flips(tmp_path,
     assert wf["refused_flips"] == 0
 
 
+@pytest.mark.parametrize("side,stop,target", [("long", 0.5, 0.9), ("short", 1.5, 1.1)])
+def test_a_target_already_reached_is_its_own_refusal_reason(tmp_path, monkeypatch, side, stop, target):
+    body = ("def generate(candles, params, position):\n"
+            "    c = candles[-1]['close']\n"
+            f"    return {{'action': '{side}', 'stop': c * {stop}, 'target': c * {target}}}\n")
+    s = _strat(tmp_path, monkeypatch, "attarget", body)
+    res, wf = _analyze(s, make_candles(300), slippage_bps=10)
+    assert wf["refused"]["at_target"] == wf["entry_signals"] == res["skipped_entries"] > 0
+    assert wf["refused"]["size_zero"] == 0 and all(wf["checks"].values())
+    assert "because the price opened at or past the target" in wf["says"]
+
+
 def test_no_stop_is_its_own_refusal_reason(tmp_path, monkeypatch):
     body = ("def generate(candles, params, position):\n"
             "    return {'action': 'long', 'stop': None}\n")
@@ -429,6 +441,16 @@ def test_card_shows_the_funnel_numbers_and_bars():
     assert "Why so few trades?" in html
     assert "1,500" in html and "Entry signals" in html and "became trades" in html
     assert "fwbar" in html and "if fast &lt;= slow" in html
+
+
+@pytestmark_node
+def test_card_names_entries_refused_because_the_target_was_reached():
+    wf = {"candles": 300, "flat_asked": 250, "entry_signals": 5, "became_trade": 2, "flat_hold": 245,
+          "refused": {"no_stop": 0, "stop_gap": 1, "at_target": 2, "size_zero": 0}}
+    html = _render_card(wf)
+    assert "2 opened at or past the target" in html and "1 opened past the stop" in html
+    del wf["refused"]["at_target"]   # a run saved before this was counted
+    assert "target" not in _render_card(wf)
 
 
 @pytestmark_node

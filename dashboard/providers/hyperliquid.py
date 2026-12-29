@@ -55,6 +55,30 @@ def coin(symbol: str, dex: str = "") -> str:
     return f"{dex}:{s}" if dex else s
 
 
+#: trade.xyz's US stock and ETF markets by the time their outside prices start (ET): 04:00 on the day,
+#: or the evening before. They end at 20:00 (docs.trade.xyz, Specification Index and Holiday Closures, read 2026-12-27).
+#: Its foreign stocks, indices, commodities and FX keep other hours and have none here.
+_XYZ_US = {
+    "20:05": frozenset(
+        "TSLA NVDA GOOGL INTC MU PLTR ORCL MSTR MSFT META AMZN AMD AAPL COIN HOOD NFLX CRCL SNDK RIVN TSM "
+        "EWY EWJ EWT BABA CRWV HIMS COST LLY DRAM XLE LITE GME RKLB MRVL EWZ CBRS ARM ASML IBM DELL AVGO "
+        "NOW WDC NBIS SPCX BE SMH NOK QCOM STRC AMAT SKHY GEV IREN AAOI RDDT NET CRWD MAGS MRNA XBI BMNR "
+        "KSTR SNXX CVX UMC LRCX GLW MUU TTWO ANT TQQQ APP COHR RBLX SMCI SNOW STX PANW ACN NU TLT".split()),
+    "04:00": frozenset("URNM DKNG BIRD BX ZM EBAY BB BOT SHAZ LYTE NCLD TWST ICE WULF KRE MELI U".split()),
+    "21:15": frozenset("USAR PURRDAT QNT KORU SOXL SOXS".split()),
+}
+
+
+def calendar(symbol: str, dex: str = "") -> Optional[dict]:
+    """The hours of the real market behind one market of a dex (``sessions.py``), or None."""
+    if dex != "xyz":
+        return None
+    from .. import sessions
+    name = coin(symbol, dex).split(":", 1)[1].upper()
+    start = next((t for t, names in _XYZ_US.items() if name in names), None)
+    return sessions.us_stocks((start, "20:00")) if start else None
+
+
 def _post(body: dict) -> list:
     req = urllib.request.Request(URL, data=json.dumps(body).encode(), method="POST",
                                  headers={"Content-Type": "application/json",

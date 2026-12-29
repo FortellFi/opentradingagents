@@ -127,7 +127,7 @@ def charge(cfg: Dict, strategy: Optional[str] = None, symbol: Optional[str] = No
     where["stop_slippage_bps"] = where["slippage_bps"]
     if measured and name and typed["slippage_bps"] is None and not ex.get("slippage_bps"):
         from . import slippage
-        used = slippage.use(slippage.measure(slippage.connections_on(name)), out["slippage_bps"], name)
+        used = slippage.use(slippage.measure(slippage.connections_on(name), venue=name), out["slippage_bps"], name)
         out["slippage_measured"] = used
         if used["from"] == "measured":
             out["slippage_bps"] = used["market_bps"]
@@ -160,12 +160,14 @@ def charge(cfg: Dict, strategy: Optional[str] = None, symbol: Optional[str] = No
 #: list. Anything else a cost dict picks up inside the code (connection names, accounts, fills)
 #: is dropped here, so a field added later cannot leak by accident.
 PUBLIC = ("fee_bps", "slippage_bps", "stop_slippage_bps", "funding_bps", "venue", "from", "assumed",
-          "says", "says_shared", "model", "funding", "charged_usd", "slippage_measured")
+          "says", "says_shared", "model", "funding", "charged_usd", "slippage_measured", "open_stop")
 PUBLIC_FUNDING = ("model", "venue", "rate_source", "note", "typical_bps_8h", "counts", "paid_usd",
                   "paid_pct", "settlements_held", "assumed", "says", "approximations", "errors")
-PUBLIC_CHARGED = ("fee", "slippage", "funding", "total", "pct", "funding_settlements")
+PUBLIC_CHARGED = ("fee", "slippage", "funding", "open_stop", "total", "pct", "funding_settlements")
 PUBLIC_MEASURED = ("venue", "market_bps", "stop_bps", "from", "stop_from", "says", "measured", "left_out",
-                   "enough_at")
+                   "left_out_at_open", "enough_at")
+#: The extra loss of a stop hit at the real market's open (``sessions.open_stop_record``).
+PUBLIC_OPEN_STOP = ("extra_r", "market", "from", "stops", "usd", "says")
 
 
 def public(c: Dict, shared: bool = False) -> Dict:
@@ -183,6 +185,8 @@ def public(c: Dict, shared: bool = False) -> Dict:
         out["funding"] = f
     if isinstance(out.get("charged_usd"), dict):
         out["charged_usd"] = {k: out["charged_usd"][k] for k in PUBLIC_CHARGED if k in out["charged_usd"]}
+    if isinstance(out.get("open_stop"), dict):
+        out["open_stop"] = {k: out["open_stop"][k] for k in PUBLIC_OPEN_STOP if k in out["open_stop"]}
     if isinstance(out.get("slippage_measured"), dict):
         m = out["slippage_measured"]
         out["slippage_measured"] = {k: m[k] for k in PUBLIC_MEASURED if k in m}
@@ -205,8 +209,9 @@ def took_says(c: Dict) -> str:
     """How funding was charged on a run, and what each cost took over the whole of it."""
     u = c["charged_usd"]
     money = {k: f"${abs(u[k]):,.2f}" for k in ("fee", "slippage", "funding", "total")}
+    at_open = f", stops at the {c['open_stop']['market']} open ${u['open_stop']:,.2f}" if u.get("open_stop") else ""
     return (f"{c['funding']['says']} Over the run: fee {money['fee']}, slippage {money['slippage']}, "
-            f"funding {money['funding']} {'earned' if u['funding'] < 0 else 'paid'}. Together {money['total']}"
+            f"funding {money['funding']} {'earned' if u['funding'] < 0 else 'paid'}{at_open}. Together {money['total']}"
             f"{' earned' if u['total'] < 0 else ''}.")
 
 

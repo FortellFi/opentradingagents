@@ -225,10 +225,11 @@ def setting_status(loaded: Optional[Dict] = None) -> Dict:
             "choices": {"modes": list(MODES), "before": list(STEPS), "default": DEFAULT}}
 
 
-def needs_the_page(change: Dict) -> Optional[str]:
+def needs_the_page(change: Dict, old: Optional[Dict] = None) -> Optional[str]:
     """Why only the person may make this change, or None when it is as strict as now or stricter.
-    Raises ValueError for a change that is not a setting."""
-    old = load()
+    Raises ValueError for a change that is not a setting. ``old``: the setting it is compared with
+    (``load``), read now when not given."""
+    old = old or load()
     rule = validate({**old["rule"], **(change or {})})
     if old["problem"]:
         return (f"the sceptic setting in force cannot be read, so a stricter one cannot be told from a looser "
@@ -239,19 +240,22 @@ def needs_the_page(change: Dict) -> Optional[str]:
 
 def set_rule(change: Dict, source: str, page: bool = False) -> Dict:
     """Write the setting. ``page`` is the person on the dashboard page: only then may it loosen.
-    Raises ValueError and writes nothing on a refusal."""
+    Raises ValueError and writes nothing on a refusal. Read, judged and written as one step, so a
+    stricter setting saved at the same moment is never put back. Trading never waits for it: ``load``
+    takes no lock, and nothing that holds the deployments lock takes this one."""
     from . import versions
-    old = load()
-    rule = validate({**old["rule"], **(change or {})})
-    if rule["mode"] == "required" and not versions.enabled():
-        raise ValueError("required cannot go with the version lock off: every edit would run without a review. "
-                         "Switch the lock on first (opentradingagents version-lock --on).")
-    why = None if page else needs_the_page(change)
-    if why:
-        raise ValueError(why)
-    state.write_json(SETTING_FILE, {**rule, "set_by": source, "set_at": int(time.time())})
-    state.journal("sceptic_setting", old=old["rule"], new=rule, says=describe(rule), source=source,
-                  **({k: v for k, v in state.agent_tags().items() if k == "model"} if not page else {}))
+    with state.exclusive(SETTING_FILE):
+        old = load()
+        rule = validate({**old["rule"], **(change or {})})
+        if rule["mode"] == "required" and not versions.enabled():
+            raise ValueError("required cannot go with the version lock off: every edit would run without a review. "
+                             "Switch the lock on first (opentradingagents version-lock --on).")
+        why = None if page else needs_the_page(change, old)
+        if why:
+            raise ValueError(why)
+        state.write_json(SETTING_FILE, {**rule, "set_by": source, "set_at": int(time.time())})
+        state.journal("sceptic_setting", old=old["rule"], new=rule, says=describe(rule), source=source,
+                      **({k: v for k, v in state.agent_tags().items() if k == "model"} if not page else {}))
     return setting_status()
 
 
@@ -374,9 +378,12 @@ def quarters(trades: List[Dict], start: float, from_ts: Optional[int] = None,
 
 
 def _charged(run: Dict, trades: List[Dict]) -> Optional[Tuple[float, float]]:
-    """What the run paid in fees and in slippage, in dollars, worked out from its trades. None when a
-    trade does not record its size and prices."""
+    """What the run paid in fees and in slippage, in dollars: as it recorded them (``charged_usd``, the
+    slippage of its stops included), else worked out from its trades. None when neither is on record."""
     c = run.get("costs") or {}
+    took = c.get("charged_usd") or {}
+    if _num(took.get("fee")) and _num(took.get("slippage")):
+        return took["fee"], took["slippage"]
     if not trades or not all(_num(t.get(k)) for t in trades for k in ("entry", "exit", "qty")):
         return None
     if not (_num(c.get("fee_bps")) and _num(c.get("slippage_bps"))):
@@ -668,8 +675,10 @@ def rerun_facts(run: Dict, rerun: Callable[[Dict, float], Dict], rules: Dict,
 
 def make_rerun(s: Any, run: Dict, cfg: Dict) -> Tuple[Optional[Callable[[Dict, float], Dict]], str]:
     """A rerun of ``run`` on its own data source and window, or None and why not. Loads candles the
-    way a backtest does (a cache first), so it may read the source once; nothing is recorded."""
-    from . import backtest, data, exits as exits_mod
+    way a backtest does (a cache first), so it may read the source once; nothing is recorded. It is
+    charged what the run was: the same slippage of a stop, funding from the same place, and the same
+    loss of a stop at the US open. A run from before a cost existed is not charged it."""
+    from . import backtest, data, exits as exits_mod, funding as funding_mod, sessions
     if getattr(s, "is_universe", False):
         return None, "a strategy that ranks markets is not rerun here"
     if getattr(s, "inputs", None):
@@ -692,12 +701,21 @@ def make_rerun(s: Any, run: Dict, cfg: Dict) -> Tuple[Optional[Callable[[Dict, f
     if len(candles) < bars * 0.95:
         return None, "the prices at hand no longer cover the run's dates; run the backtest again"
     c = run.get("costs") or {}
-    fee, slip, funding = (float(c.get(k) or 0) for k in ("fee_bps", "slippage_bps", "funding_bps"))
+    fee, slip, flat = (float(c.get(k) or 0) for k in ("fee_bps", "slippage_bps", "funding_bps"))
+    stop_slip = float(c["stop_slippage_bps"]) if _num(c.get("stop_slippage_bps")) else None
+    events = None
+    if isinstance(c.get("funding"), dict) and c["funding"].get("model") in ("history", "proxy", "assumed"):
+        events = funding_mod.events_for(funding_mod.plan(c.get("venue"), source, None, syms[0]), syms[0],
+                                        candles[0]["ts"], candles[-1]["ts"] + data.timeframe_ms(s.timeframe))["events"]
+    at_open = c["open_stop"].get("extra_r") if isinstance(c.get("open_stop"), dict) else None
+    open_stop = sessions.open_stop(cfg, source, syms[0], s.timeframe, typed=at_open) if _num(at_open) else None
     rules = run.get("exits") if isinstance(run.get("exits"), dict) else exits_mod.effective(s, cfg)
 
     def rerun(params: Dict, factor: float) -> Dict:
         return backtest.run(s, candles, params=params, fee_bps=fee * factor, slippage_bps=slip * factor,
-                            funding_bps=funding, exits=rules, trials=1, wf_blocks=0)["all"]
+                            stop_slippage_bps=None if stop_slip is None else stop_slip * factor,
+                            funding_bps=flat, funding_events=events, open_stop=open_stop,
+                            exits=rules, trials=1, wf_blocks=0)["all"]
     return rerun, ""
 
 

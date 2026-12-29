@@ -27,7 +27,7 @@ import math
 import time
 from typing import Dict, List, Optional, Tuple
 
-from . import adapters, book_check, costs as costs_mod, deployments, events, newsgate, paper, risk, secrets, signals, spec, state
+from . import adapters, book_check, certs, costs as costs_mod, deployments, events, newsgate, paper, risk, secrets, signals, size_steps, spec, state
 
 
 def _secret_values(tr, connection: Optional[str]) -> List[str]:
@@ -644,7 +644,9 @@ def _could_not_check(out: Dict, tr, connection: Optional[str], err, lead: str,
     """A finished run that could not reach a verdict, with the error text redacted (a venue can
     echo a key). Shows only the error's class when the stored values cannot be read."""
     values = _secret_values(tr, connection)
-    detail = clean_error(err, values) if values else type(err).__name__
+    bad = certs.problem(err) if isinstance(err, BaseException) else None
+    # the words for a certificate are this app's own and hold nothing from the venue
+    detail = certs.say(err, key=True) if bad else clean_error(err, values) if values else type(err).__name__
     res = {**out, "verdict": "could not check", "says": f"{lead}: {detail}",
            "next": "Try again in a moment."}
     if signal is not None:
@@ -703,7 +705,8 @@ def _order_out(order: Dict, v1: Dict) -> Dict:
             "wanted_qty": order.get("wanted_qty"), "would_place": qty > 0, "shown_qty": shown,
             "price": order["price"], "stop": order.get("stop"), "target": order.get("target"),
             "leverage": order.get("leverage"), "margin_mode": order.get("margin_mode"),
-            "risk_usd": order.get("risk_usd"), "notional_usd": round(shown * price, 2)}
+            "risk_usd": order.get("risk_usd"), "notional_usd": round(shown * price, 2),
+            **size_steps.kept(order)}
 
 
 def _if_stopped(order: Dict, bal) -> Dict:

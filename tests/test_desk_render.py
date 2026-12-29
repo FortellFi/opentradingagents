@@ -30,6 +30,13 @@ def module(name: str) -> str:
     # no re.S: with it, ".*?;" spans lines and swallows the code after the imports
     src = re.sub(r"^import .*;$", "", src, flags=re.M)
     return re.sub(r"^export ", "", src, flags=re.M)
+
+
+def state_line(name: str) -> str:
+    """One line of state.js as it is: what a test sees over the link is then what the page does."""
+    return next(x for x in module("state").splitlines() if x.startswith(f"const {name} = "))
+
+
 pytestmark = pytest.mark.skipif(not shutil.which("node"),
                                 reason="node is needed to run the page's render functions")
 
@@ -227,7 +234,7 @@ def seeded(strategy_factory, strat_home):
 def payloads(seeded, monkeypatch):
     """Exactly what the four endpoints serve, from the functions they call."""
     from dashboard import dashboard as dash, deployments, paper as paper_mod, state
-    monkeypatch.setattr(paper_mod, "track", lambda st, sy, cfg: {
+    monkeypatch.setattr(paper_mod, "track", lambda st, sy, cfg, **k: {
         "strategy": st, "symbol": sy, "since": 0, "days": 60.0, "timeframe": "1h",
         "bars": 1400, "complete": True, "trades": 41,
         "metrics": {"return_pct": 6.4, "trades": 41, "sharpe": 1.31, "max_drawdown_pct": 4.1},
@@ -484,11 +491,12 @@ const conns = () => __CONNS__;
 const motionSetting = () => "on";
 const setMotion = () => {};
 const remoteCan = () => __CAN__, remoteWhy = () => "enter your passphrase under Manage.";
+__HERE__
 __PROF__
 Object.assign(P, {data: __DATA__});
 try { console.log(JSON.stringify({html: paintProfileHTML()})); }
 catch (e){ console.log(JSON.stringify({html: "THREW: " + e.message})); }
-"""
+""".replace("__HERE__", state_line("hereOnly"))
 
 
 def profile_source() -> str:
@@ -1254,6 +1262,7 @@ const loadState = async () => {};
 const qs = {get: () => null};
 const setPane = () => {}, alertOnce = () => {};
 const remoteCan = () => __CAN__, remoteWhy = () => "enter your passphrase under Manage.";   // state.js
+__HERE__
 const idOf = (a, b) => a + ":" + b;
 const itip = t => t ? `<button class="itip" data-tip="${esc(t)}"></button>` : "";
 __TRADING__
@@ -1269,7 +1278,7 @@ const out = {};
 try { out.html = strategyHTML(__STRAT_DATA__); }
 catch (e){ out.html = "THREW: " + e.message; }
 console.log(JSON.stringify(out));
-"""
+""".replace("__HERE__", state_line("hereOnly"))
 
 
 def strat_library_source() -> str:
@@ -1615,7 +1624,7 @@ REVIEW = {"kind": "review", "id": "r1", "at": 1, "fingerprint": "f1", "verdict":
 
 
 def _sceptic_html(payloads, strat_info, tmp_path, history=(REVIEW,), mode="required", held=True, on=("ZEPH",),
-                  asked="ZEPH", facts=None, **sv):
+                  asked="ZEPH", facts=None, can=True, **sv):
     data = {"setting": {"mode": mode, "not_luck": "Not luck."}, "history": list(history),
             "status": {"paper": {"applies": False, "ok": True}, "live": {"applies": held, "ok": not held, "answer": None}},
             "facts": {"fingerprint": "f1", "run": {"same_version": True}, "facts": [
@@ -1624,7 +1633,7 @@ def _sceptic_html(payloads, strat_info, tmp_path, history=(REVIEW,), mode="requi
                 "reruns": {"facts": [{"key": "costs_doubled_rerun", "numbers": {"base_return_pct": 30, "doubled_return_pct": 18}, "note": ""},
                                      {"key": "nearby", "numbers": {"counts": {"held": 3, "ran": 4}}, "note": ""}]}, **(facts or {})}}
     html = render_strategy({**strat_info, "sceptic": list(on)}, payloads["deps"], payloads["paper"], payloads["state"], tmp_path,
-                           symbol=asked, sceptic={"key": "a-real-one|ZEPH", "data": data, **sv})
+                           symbol=asked, can=can, sceptic={"key": "a-real-one|ZEPH", "data": data, **sv})
     assert "undefined" not in html and "NaN" not in html
     return html[html.index('id="sceptcard"'):].split("</section>")[0] if 'id="sceptcard"' in html else ""
 
@@ -1924,6 +1933,19 @@ def test_the_results_page_shows_what_each_cost_took(tmp_path):
 def test_earned_and_assumed_funding_read_as_what_they_are(tmp_path):
     page = _cost_page(tmp_path, _full_costs(model="assumed", typical_bps_8h=1, paid_usd=-12.5))
     assert "earned $12.50" in page and "funding $12.50 earned, assumed" in page and "1 bps per 8 h" in page
+
+
+def test_stops_at_the_us_open_are_their_own_line_and_the_rows_add_up(tmp_path):
+    c = _full_costs()
+    c["open_stop"] = {"extra_r": 0.25, "market": "US market", "from": "execution.open_stop_extra_r", "stops": 3,
+                      "usd": 75.0, "says": "Stops at the US market open: x."}
+    c["charged_usd"].update(open_stop=75.0, total=290.32)
+    c["charged_usd"]["pct"]["open_stop"] = 0.75
+    page = _cost_page(tmp_path, c)
+    for part in ("Stops at the US open", "up to 0.25 R more, 3 hit", "$75.00", "$290.32", "Stops at the US market open: x.",
+                 "US open stops $75.00", "funding $128.35 paid, venue history"):
+        assert part in page, part
+    assert "up to 0.25 R more" not in _cost_page(tmp_path, _full_costs())      # and not on any other market
 
 
 def test_a_run_from_before_funding_was_charged_is_marked(tmp_path):

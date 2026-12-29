@@ -8,11 +8,11 @@ import time
 from pathlib import Path
 from typing import List, Optional
 
-from . import (__version__, accounts, alerts, backtest, book_check, book_record, case_against, codecheck, costs as costs_mod, dashboard, data, deflated, deployments, events, exits,
+from . import (__version__, accounts, alerts, backtest, book_check, book_record, case_against, certs, codecheck, costs as costs_mod, dashboard, data, deflated, deployments, events, exits,
                fewtrades, fingerprint, floor_odds, funding as funding_mod, inputs as inputs_mod, kept, late_signal, leadtime, lessons, library, liquidation,
                live_accounts, live_check, logchain, losing_streak, markets, nearby, news_sources, newsgate, odds, paper, pauses, pooled,
-               random_entry, review, risk, sceptic, share, sources, spec, state,
-               switchoff, testplan, trader, universes, variants, versions, whatif)
+               random_entry, review, risk, sceptic, sessions, share, sources, spec, state, switchoff, testplan,
+               trader, universes, variants, versions, weights, whatif)
 from .providers import sec_edgar, treasury
 
 
@@ -213,22 +213,42 @@ def _cost_block(res: dict, charged: dict, infos: List[dict]) -> None:
         "funding": funding_mod.summary(funding_mod.together(infos), res["cost_usd"])})
 
 
+def _open_stop_arg(text: str) -> float:
+    try:
+        return sessions.open_stop_r(text)
+    except ValueError as e:
+        raise argparse.ArgumentTypeError(str(e))
+
+
+def _open_stop_for(args, cfg: dict, source: str, symbol: str, timeframe: str) -> Optional[dict]:
+    """What a stop hit at the real market's open costs on this market (sessions.py), or None for a
+    market with no hours of its own. A market Phoenix listed lately is looked up first."""
+    if source in ("phoenix", "fortell"):
+        data.phoenix.learn_stocks(symbol)
+    return sessions.open_stop(cfg, source, symbol, timeframe, typed=getattr(args, "open_stop_cost", None))
+
+
 def _plan_now(args, s, cfg: dict, source: str, markets: List[List[str]], costs_for) -> dict:
     """What a backtest does, in the words a test plan keeps (``testplan.differences``). The same
     function writes the plan and reads a run, so the two never name a setting differently.
     ``costs_for`` gives the costs of one market list."""
+    def cost(m):
+        # a strategy that ranks markets trades to weights and has no stop, so it never pays this one
+        stops = [] if s.is_universe else [r["extra_r"] for r in (
+            _open_stop_for(args, cfg, source, x, s.timeframe) for x in m) if r]
+        return {**testplan.cost_terms(costs_for(m)), **({"open_stop_r": max(stops)} if stops else {})}
     # the event pause in force on each market; a pooled or ranked run does not apply it
     rec = {testplan.market_word(m): events.rule_record(events.gate_for(s, m[0])) for m in markets if len(m) == 1}
     held = {k: v for k, v in rec.items() if v}
     return {"markets": markets, "timeframe": s.timeframe, "bars": args.bars, "data_source": source,
             "holdout_pct": args.holdout or 0, "oos_gap": str(args.oos_gap),
             "exits": None if s.is_universe else _exits(args, s, cfg), "rules": dict(cfg["rules"]),
-            "costs": {testplan.market_word(m): testplan.cost_terms(costs_for(m)) for m in markets}, **({"event_pause": held} if held else {})}
+            "costs": {testplan.market_word(m): cost(m) for m in markets}, **({"event_pause": held} if held else {})}
 
 
 #: The backtest flags a test plan locks. ``--plan`` runs with the plan's own.
 PLAN_FLAGS = ("symbol", "symbols", "universe", "all_markets", "bars", "data", "venue", "fee_bps", "slippage_bps",
-              "funding_bps", "stop_slippage_bps", "time_limit", "trail", "holdout", "oos_gap")
+              "funding_bps", "stop_slippage_bps", "open_stop_cost", "time_limit", "trail", "holdout", "oos_gap")
 
 
 def _typed(args, name: str) -> bool:
@@ -249,7 +269,8 @@ def _use_plan(args, s) -> None:
     plan = mine[-1]
     if plan["problem"]:
         raise ValueError(f"plan {plan['id']} cannot be run: {plan['problem']}. Lock a new one with --change")
-    flags = dict(plan["flags"])
+    # a plan from before these costs names none
+    flags = {"open_stop_cost": None, "stop_slippage_bps": None, **plan["flags"]}
     planned = flags.pop("symbol") or []
     other = [k for k, v in flags.items() if _typed(args, k) and getattr(args, k) != v]
     if args.symbol and args.symbol.upper() not in planned:
@@ -485,13 +506,14 @@ def _backtest_pooled(args, s: spec.Strategy, cfg: dict, source: str) -> None:
     funds = {sym: _funding_for(charged, sym, candles[sym], s.timeframe) for sym in candles}
     paid = {"funding_bps": args.funding_bps or 0.0, "stop_slippage_bps": charged["stop_slippage_bps"],
             "funding_by_symbol": {k: v["events"] for k, v in funds.items() if v["events"] is not None}}
+    open_stops = {k: r for k in candles for r in [_open_stop_for(args, cfg, source, k, s.timeframe)] if r}
     res = pooled.run_pooled(
         s, candles, params=_params(args.param), fee_bps=charged["fee_bps"],
         slippage_bps=charged["slippage_bps"], exits=_exits(args, s, cfg), **paid,
         trials=ti["trials"], trial_variance=ti["trial_variance"], oos_gap_bars=args.oos_gap,
         wf_blocks=0 if args.no_walk_forward else args.wf_blocks, wf_min_gap_bars=args.wf_min_gap,
         max_open_positions=cfg["limits"].get("max_open_positions"),
-        universe=ulist["name"] if ulist else None, skipped=skipped)
+        universe=ulist["name"] if ulist else None, skipped=skipped, open_stop_by_symbol=open_stops)
     _cost_block(res, charged, list(funds.values()))
     pooled_says = res.pop("says")
     _event_not_applied(res, s, list(candles), pooled_says)
@@ -515,7 +537,7 @@ def _backtest_pooled(args, s: spec.Strategy, cfg: dict, source: str) -> None:
                 slippage_bps=charged["slippage_bps"], exits=exits_used,
                 trials=1, wf_blocks=0, **paid,
                 max_open_positions=cfg["limits"].get("max_open_positions"),
-                universe=ulist["name"] if ulist else None)
+                universe=ulist["name"] if ulist else None, open_stop_by_symbol=open_stops)
             return r["all"]
 
         def nearby_fn(res):
@@ -587,11 +609,12 @@ def cmd_backtest(args) -> None:
         funds = {symbol: _funding_for(charged, symbol, candles, s.timeframe)}
         paid = {"funding_bps": args.funding_bps or 0.0, "funding_events": funds[symbol]["events"],
                 "stop_slippage_bps": charged["stop_slippage_bps"]}
+        open_stop = _open_stop_for(args, cfg, source, symbol, s.timeframe)
         bt_kwargs = dict(params=_params(args.param), fee_bps=charged["fee_bps"],
                          slippage_bps=charged["slippage_bps"], exits=_exits(args, s, cfg),
                          **paid,
                          holdout_fraction=(args.holdout or 0.0) / 100.0,
-                         oos_gap_bars=args.oos_gap)
+                         oos_gap_bars=args.oos_gap, open_stop=open_stop)
         # the event pause (events.py) when one applies to this strategy and market; None runs
         # exactly as before
         gate = events.gate_for(s, symbol)
@@ -613,7 +636,8 @@ def cmd_backtest(args) -> None:
             return random_entry.baseline(
                 res.get("trades") or [], candles, s.risk, s.timeframe,
                 fee_bps=charged["fee_bps"], slippage_bps=charged["slippage_bps"],
-                funding_events=paid["funding_events"], stop_slippage_bps=paid["stop_slippage_bps"],
+                funding_bps=paid["funding_bps"], funding_events=paid["funding_events"],
+                stop_slippage_bps=paid["stop_slippage_bps"], open_stop=open_stop,
                 runs=args.random_entry, seed=args.random_entry_seed,
                 real_return_pct=res["all"].get("return_pct"),
                 real_profit_factor=res["all"].get("profit_factor"))
@@ -641,7 +665,7 @@ def cmd_backtest(args) -> None:
                 r = backtest.run(
                     s, nb_candles, params=p, fee_bps=charged["fee_bps"],
                     slippage_bps=charged["slippage_bps"], exits=exits_used,
-                    trials=1, wf_blocks=0, entry_gate=gate, **paid)
+                    trials=1, wf_blocks=0, entry_gate=gate, open_stop=open_stop, **paid)
                 return r["all"]
 
         def nearby_fn(res):
@@ -820,6 +844,8 @@ def _finish_backtest(args, s, res, cfg, source, ti, fp,
     res["says"].append(costs_mod.took_says(res["costs"]))
     if res["costs"]["funding"]["assumed"]:
         res.setdefault("warnings", []).append(res["costs"]["funding"]["says"])
+    if res["costs"].get("open_stop"):
+        res["says"].append(res["costs"]["open_stop"]["says"])
     if res["costs"]["assumed"]:
         res.setdefault("warnings", []).append(res["costs"]["says"])
     res["says"].extend(extra_says)
@@ -1478,7 +1504,11 @@ def cmd_paper(args) -> None:
     """What every forward test has done since it started, and whether it is ready."""
     cfg = state.load_config()
     if args.name:
-        t = paper.track(args.name, args.symbol, cfg)
+        from . import recent
+        # with_trades so the recent 7/30 day view can slice this run's own closed trades; no
+        # second backtest is run for it.
+        t = paper.track(args.name, args.symbol, cfg, with_trades=True)
+        t["last_days"] = recent.for_strategy(args.name, args.symbol, cfg, paper_track=t)
         _print({**t, "readiness": paper.readiness(t, cfg)})
     else:
         _print({"paper": paper.tracks(cfg)})
@@ -1764,17 +1794,17 @@ def cmd_limits(args) -> None:
         proposed[k] = risk.validate_limit(k, proposed[k])
     changed = {}
     if proposed:
-        # the default switch-off rule is checked as a whole before anything is written
-        switchoff.validate_limits({**cfg["limits"], **proposed})
-        # The CLI may only tighten. If any value in this command loosens a limit (or sets the
-        # floor for the first time), refuse the whole command, write nothing, and say where to
-        # go. Loosening is a decision the user makes in the dashboard, not the agent's to make.
-        refusal = state.limits_loosening_reason(proposed, cfg["limits"])
-        if refusal:
-            raise ValueError(refusal)
-        for k, value in proposed.items():
-            cfg = state.set_limit(k, value)
-            changed[k] = value
+        def judge(now):
+            # the default switch-off rule is checked as a whole before anything is written
+            switchoff.validate_limits({**now, **proposed})
+            # The CLI may only tighten. If any value in this command loosens a limit (or sets the
+            # floor for the first time), refuse the whole command, write nothing, and say where to
+            # go. Loosening is a decision the user makes in the dashboard, not the agent's to make.
+            return state.limits_loosening_reason(proposed, now)
+        # judged against the limits in force at the write, not the ones read above: the user may
+        # have tightened one on the page in between
+        cfg = state.set_limits(proposed, judge)
+        changed = dict(proposed)
     if changed:
         # record which agent set these, so the Desk's recent-actions panel can say so (a person
         # typing the command themselves is attributed to "agent", not to any named agent)
@@ -1785,7 +1815,7 @@ def cmd_limits(args) -> None:
     # switched on is already pausing), through the same function the dashboard uses.
     rows, torn = trader._journal_rows()
     conns = list(state.read_json(trader.CONNECTIONS, {}))
-    _print({"limits": cfg["limits"], "chosen_by_you": not state.limits_are_default(),
+    _print({"limits": cfg["limits"], "strategy_weights": weights.status(), "chosen_by_you": not state.limits_are_default(),
             "config": str(state.config_path()),
             "pauses": pauses.snapshot(conns, rows, torn, cfg["limits"], time.time())})
 
@@ -1909,6 +1939,28 @@ def cmd_switch_off(args) -> None:
                                       "none are set by default."})
 
 
+def cmd_weights(args) -> None:
+    """Show or change strategy weights. Your agent may switch them on up to 100%, lower a number and cap
+    one strategy; anything that raises risk is the user's own step on the dashboard page."""
+    if args.on and args.off:
+        raise ValueError("say --on or --off, not both")
+    change = {k: v for k, v in {"on": True if args.on else False if args.off else None,
+                                "floor_pct": args.floor, "max_pct": args.max}.items() if v is not None}
+    row = {"strategy": args.strategy, "symbol": args.symbol, "connection": args.connection}
+    if args.cap is not None or args.remove_cap:
+        if not all(row.values()):
+            raise ValueError("a cap names the strategy, the symbol and the connection: weights --cap 60 "
+                             "--strategy NAME --symbol SYMBOL --connection NAME")
+        change["remove_cap" if args.remove_cap else "cap"] = row if args.remove_cap else {**row, "pct": args.cap}
+    pos = list(trader.Trader(state.load_config()).positions().values())
+    if change:
+        weights.set_setting(change, source=state.agent_source(), positions=pos, tags=state.agent_tags())
+    out = weights.view(pos)
+    if not change:
+        out["rows"] = [r for r in out["rows"] if all(not v or str(r[k]).upper() == v.upper() for k, v in row.items())]
+    _print({"saved": True, **out} if change else out)
+
+
 def cmd_trading(args) -> None:
     """Read-only trading status. Connecting exchanges and entering keys happens ONLY in the dashboard."""
     cfg = state.load_config()
@@ -1922,6 +1974,7 @@ def cmd_trading(args) -> None:
                              if accounts.account_of(p, data) in
                              ({c.get("current") for c in data["connections"].values()} if scope == "current" else {scope})]
         summ["account_scope"] = scope
+    dashboard.add_market_hours(cfg, summ["positions"])
     bets = dashboard.effective_bets_for(cfg, summ["positions"]) if summ["positions"] else None
     _print({**summ, "floors": t.floors(), "effective_bets": bets})
 
@@ -2384,6 +2437,10 @@ def build_parser() -> argparse.ArgumentParser:
                          "history; positive means longs pay shorts, pro-rated by the time held. 0 runs "
                          "with no funding. Left out: the venue's own history, else a named stand-in, else "
                          "a stated typical rate")
+    sp.add_argument("--open-stop-cost", type=_open_stop_arg, default=None, metavar="R",
+                    help="for a stock that trades 24/7: the extra loss, in R, of a stop hit in the candle that "
+                         "holds the US market's open, in place of execution.open_stop_extra_r in your config "
+                         "(0.25). off charges none. Nothing else is touched")
     sp.add_argument("--write", action="store_true", help="write backtest.json into the strategy folder")
     sp.add_argument("--trades", action="store_true", help="include the trade list")
     sp.add_argument("--changed", action="append", metavar="LINE",
@@ -2475,6 +2532,7 @@ def build_parser() -> argparse.ArgumentParser:
     for flag, default in (("--fee-bps", None), ("--slippage-bps", None), ("--stop-slippage-bps", None),
                           ("--funding-bps", None), ("--holdout", None)):
         sp.add_argument(flag, type=float, default=default, help="lock: as in backtest")
+    sp.add_argument("--open-stop-cost", type=_open_stop_arg, default=None, metavar="R", help="lock: as in backtest")
     sp.add_argument("--oos-gap", default="0", help="lock: as in backtest")
     sp.add_argument("--mode", choices=list(testplan.MODES),
                     help="setting: off, advice or required. Stricter only; looser is the user's step on the page")
@@ -2532,6 +2590,17 @@ def build_parser() -> argparse.ArgumentParser:
                     help="e.g. --set max_drawdown_usd=50 --set max_losing_streak=4 "
                          "--set min_win_rate_pct=35 --set min_win_rate_after=20 (null removes one)")
     sp.add_argument("--clear", action="store_true", help="remove this strategy's own rule")
+    sp = add("weights", cmd_weights,
+             "show or set strategy weights: a weak live strategy risks less per trade, by its own live results")
+    sp.add_argument("--on", action="store_true", help="switch it on")
+    sp.add_argument("--off", action="store_true", help="switch it off (the user's own step, on the dashboard page)")
+    sp.add_argument("--floor", type=float, metavar="PCT", help="the lowest weight, in %% of the usual risk; lower only")
+    sp.add_argument("--max", type=float, metavar="PCT", help="the highest weight, 100 at most from here; lower only")
+    sp.add_argument("--cap", type=float, metavar="PCT", help="hold one strategy at or under this %% of the usual risk")
+    sp.add_argument("--remove-cap", action="store_true", help="remove a cap (the user's own step, on the dashboard page)")
+    sp.add_argument("--strategy", help="only this strategy, or the one to cap")
+    sp.add_argument("--symbol")
+    sp.add_argument("--connection")
     sp = add("promote", cmd_promote, "send a strategy to paper, or to real money at a venue")
     sp.add_argument("name")
     sp.add_argument("--symbol", required=True)
@@ -2946,7 +3015,7 @@ def main(argv: Optional[List[str]] = None) -> None:
         if kept.status():
             sys.exit(1)
     except (spec.SpecError, ValueError, RuntimeError, OSError) as e:
-        _print({"error": str(e)})
+        _print(certs.fields(e))
         sys.exit(2)
 
 

@@ -98,11 +98,14 @@ def universe_refusal(strategy: str) -> str:
             f"cannot run that kind of strategy yet. You can backtest it with --symbols.")
 
 
-def paper_start(now: int) -> Dict:
+def paper_start(strategy, symbol: str, now: int) -> Dict:
     """What a paper record that starts now carries. It charges every cost, funding included
-    (``paper.track`` reads ``costs_model``); one already running keeps the costs it started with."""
+    (``paper.track`` reads ``costs_model``), and on a stock that trades 24/7 a stop at the US open as
+    the setting stands now (``sessions.paper_mark``). One already running keeps the costs it started
+    with. A start and a switch to another version both begin here, so neither forgets a cost."""
+    from . import sessions
     from .backtest import COSTS_MODEL
-    return {"since": now, "costs_model": COSTS_MODEL}
+    return {"since": now, "costs_model": COSTS_MODEL, **sessions.paper_mark(strategy, symbol)}
 
 
 def send_to_paper(strategy: str, symbol: str, tags: Optional[Dict] = None) -> Dict:
@@ -115,7 +118,7 @@ def send_to_paper(strategy: str, symbol: str, tags: Optional[Dict] = None) -> Di
     Its rules are copied first (``versions.save``) and the row stores their id, so an edit to
     the files later does not reach this row until it is switched. A copy that cannot be saved (a
     full disk) refuses the start before anything is written."""
-    from . import spec
+    from . import sessions, spec
     s = spec.get(strategy)                      # validates the name
     if s.is_universe:
         raise ValueError(universe_refusal(strategy))
@@ -143,7 +146,8 @@ def send_to_paper(strategy: str, symbol: str, tags: Optional[Dict] = None) -> Di
         # already on paper returned above and is never stopped by it.
         sceptic.may_start(strategy, symbol, "paper", fp)
         now = int(time.time())
-        entry = {**want, **paper_start(now), **versions.lock_fields(fp, "start", now)}
+        # what a stop at the US open costs is kept as set now (sessions.paper_mark), funding by the cost model
+        entry = {**want, **paper_start(s, symbol, now), **versions.lock_fields(fp, "start", now)}
         items.append(entry)
         _save(items)
     state.journal("deployment", event_kind="paper", strategy=strategy, symbol=symbol,

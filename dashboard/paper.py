@@ -27,8 +27,8 @@ the available history.
 import time
 from typing import Dict, List, Optional
 
-from . import (backtest, costs as costs_mod, data, deployments, events, exits, funding, inputs as inputs_mod, spec, state,
-               stats, versions)
+from . import (backtest, certs, costs as costs_mod, data, deployments, events, exits, funding, inputs as inputs_mod,
+               sessions, spec, state, stats, versions)
 
 DAY = 86_400.0
 #: A backtest needs a minimum of bars before its numbers mean anything.
@@ -70,7 +70,8 @@ def _source_label(src: str) -> str:
 
 
 def track(strategy: str, symbol: str, cfg: Dict, candles: Optional[List[dict]] = None,
-          with_trades: bool = False, since: Optional[int] = None) -> Dict:
+          with_trades: bool = False, since: Optional[int] = None,
+          recent_ctx: Optional[Dict] = None) -> Dict:
     """What the paper deployment of one strategy and market has done since it started.
 
     ``since`` measures from a moment of the caller's own instead, for a strategy that is not on
@@ -83,8 +84,9 @@ def track(strategy: str, symbol: str, cfg: Dict, candles: Optional[List[dict]] =
         since = d["since"]
     # Funding is charged on a paper record that STARTED under the full cost model
     # (``deployments.paper_start``). One started before keeps the fee and slippage it started with,
-    # so its numbers never change in the middle of a run; it says so below.
-    full = bool(d and (d.get("costs_model") or 0) >= backtest.COSTS_MODEL)
+    # so its numbers never change in the middle of a run; it says so below. With no row at all (worked
+    # out afresh from ``since``) every cost is charged, as a record that starts now would be.
+    full = d is None or (d.get("costs_model") or 0) >= backtest.COSTS_MODEL
     # The paper row's own version (versions.py), so an edit to the files never rewrites what paper
     # did. A strategy not on paper here (``since`` given) is measured as its files are now.
     s = versions.paper_strategy(strategy, symbol, cfg)
@@ -115,6 +117,7 @@ def track(strategy: str, symbol: str, cfg: Dict, candles: Optional[List[dict]] =
     # backtest page does. Derived, not stored, and never fatal to the track if it cannot be read.
     # Labelled, so a file path or a feed URL never reaches the page.
     data_source = _source_label(source) if source else ""
+    open_stop, open_absent = sessions.for_paper(d, cfg, source, symbol, s.timeframe)
     base = {"strategy": strategy, "symbol": symbol.upper(), "since": since,
             "days": round(days, 1), "timeframe": s.timeframe, "complete": complete,
             "fingerprint": s.fingerprint,
@@ -126,6 +129,7 @@ def track(strategy: str, symbol: str, cfg: Dict, candles: Optional[List[dict]] =
             "costs": costs_mod.without_funding(costs, "This record started under fee and slippage only, and is "
                                                       "kept that way so its numbers never change in the middle of a run."
                                                if not full else "There are no prices to work with yet.")}
+    open_cost = {"open_stop": open_absent} if open_absent else {}
     if used_inputs:
         base["inputs"] = {n: used_inputs[n]["says"] for n in used_inputs["used"]}
     fund = None
@@ -139,18 +143,30 @@ def track(strategy: str, symbol: str, cfg: Dict, candles: Optional[List[dict]] =
     if window and len(warm) + len(window) >= MIN_BARS:
         res = backtest.run(s, warm + window, fee_bps=costs["fee_bps"], slippage_bps=costs["slippage_bps"],
                            oos_fraction=0.0, trade_from_ts=window[0]["ts"], exits=exits.effective(s, cfg),
-                           entry_gate=gate, funding_events=fund["events"] if fund else None)
+                           entry_gate=gate, funding_events=fund["events"] if fund else None, open_stop=open_stop)
         if gate is not None:
             base["event_pause"] = {"rule": events.rule_record(gate), "held": res["event_pause"]["held"]}
+        if open_stop:
+            open_cost = {"open_stop": res["costs"]["open_stop"]}
     if fund:
         took = res["cost_usd"] if res else {"funding": 0.0, "funding_settlements": 0, "pct": {"funding": 0.0}}
         base["costs"] = costs_mod.public({**costs, "model": backtest.COSTS_MODEL,
                                           **({"charged_usd": took} if res else {}),
                                           "funding": funding.summary(fund, took)})
+    base["costs"].update(open_cost)   # stops at the US open, on their own line whatever else is charged
     # What paper holds right now: its own run's last trade, if the run ended inside it. Not the
     # full-history backtest's open trade, which can have been entered before this started.
     position = ({k: res["trades"][-1][k] for k in ("side", "entry", "entry_ts")}
                 if res and res["trades"] and res["trades"][-1]["exit_reason"] == "end" else None)
+    hours = sessions.for_position([source], symbol) if position else None
+    if hours:   # a stock that trades 24/7: when its real market next opens or closes
+        base["market_hours"] = hours
+    # Recent form, from the trades this run already computed (never a second replay). Only when a
+    # caller passes the shared context (built once for the whole Desk in ``recent.ctx_all``); the
+    # live windows and the tested reference come from there, not from a per-strategy read here.
+    if recent_ctx is not None:
+        from . import recent as recent_mod
+        base["last_days"] = recent_mod.from_track(res["trades"] if res else None, round(days, 1), recent_ctx)
     if res is None or len(window) < MIN_BARS:
         # Honest rather than wrong: a return computed from four bars is not a result. What it
         # has done so far -- its trades, and the position it is in -- is still a fact worth
@@ -159,14 +175,36 @@ def track(strategy: str, symbol: str, cfg: Dict, candles: Optional[List[dict]] =
         return {**base, "bars": len(window), "metrics": None, "position": position,
                 "trades": res["all"]["trades"] if res else None,
                 "last_trade": _last_trade(res["trades"]) if res else None, "bars_need": MIN_BARS,
+                "recent": _recent_trades(res["trades"] if res else None),
                 "says": f"Started {_ago(days)}. Too early to say anything yet."}
     return {**base, "bars": res["bars"], "metrics": res["all"], "trades": res["all"]["trades"],
             "position": position, "last_trade": _last_trade(res["trades"]),
+            "recent": _recent_trades(res["trades"]),
             "equity_curve": res["equity_curve"],
             # Only the detail page asks for these: the list of every paper track would carry
             # every trade of every strategy on each poll.
             **({"closed": res["trades"]} if with_trades else {}),
             "says": _says(days, res["all"])}
+
+
+#: The paper starting balance every per-trade percent below is measured on, matching
+#: ``backtest.run``'s default ``starting_equity``, so the card's cumulative line reads as a true
+#: return percent.
+_PAPER_BALANCE = 10_000.0
+#: How many of the newest closed paper trades the Desk list carries per track. The whole run is not
+#: sent on every poll; this short tail is enough to draw the sparkline and the win/loss marks.
+_RECENT_MAX = 40
+
+
+def _recent_trades(trades: Optional[List[dict]]) -> List[Dict]:
+    """The newest closed round trips in the shape the Desk paper card reads: ``{"w", "pct", "at"}``,
+    newest last. ``pct`` is the trade's PnL as a percent of the paper balance, so the card's
+    cumulative line, its win/loss marks and the headline return it shows are all the one series.
+    These come from the trades the run already computed (no second replay). The open position (the
+    trailing ``end`` trade) is left out; the card shows the holding on its own."""
+    done = [t for t in (trades or []) if t.get("exit_reason") != "end"]
+    return [{"w": t["pnl"] > 0, "pct": round(t["pnl"] / _PAPER_BALANCE * 100, 4), "at": t["exit_ts"]}
+            for t in done[-_RECENT_MAX:]]
 
 
 def _last_trade(trades: List[dict]) -> Optional[Dict]:
@@ -198,6 +236,10 @@ def detail(strategy: str, symbol: str, cfg: Dict) -> Dict:
     """One paper track with everything the row has no room for: every closed trade, the
     readiness gates, and where else it runs. Derived on demand like the track itself."""
     t = track(strategy, symbol, cfg, with_trades=True)
+    # Recent form: the last 7 and 30 days beside the long tested result, from the trades this
+    # track already computed (plus any real trades on the account trading now). No new backtest.
+    from . import recent
+    t["last_days"] = recent.for_strategy(strategy, symbol, cfg, paper_track=t)
     t["readiness"] = readiness(t, cfg)
     row = next((r for r in deployments.summary()
                 if r["strategy"] == strategy and r["symbol"] == symbol.upper()), None)
@@ -366,14 +408,19 @@ def check_ready(strategy: str, symbol: str, cfg: Dict, anyway: bool = False,
 def tracks(cfg: Dict) -> List[Dict]:
     """Every paper deployment, with its readiness. A strategy that has gone live keeps its
     row here, tagged with where else it is running, because paper is still the control."""
+    from . import recent
+    rows = deployments.summary()
+    # One journal read and one runs read for the whole Desk, not one per strategy; no backtest.
+    ctx_map = recent.ctx_all([r for r in rows if r["paper"]], cfg)
     out = []
-    for row in deployments.summary():
+    for row in rows:
         if not row["paper"]:
             continue
         try:
-            t = track(row["strategy"], row["symbol"], cfg)
+            t = track(row["strategy"], row["symbol"], cfg,
+                      recent_ctx=ctx_map.get((row["strategy"], row["symbol"].upper())))
         except Exception as e:  # noqa: BLE001 - one unreachable data source must not hide the rest
-            out.append({"strategy": row["strategy"], "symbol": row["symbol"], "error": str(e)})
+            out.append({"strategy": row["strategy"], "symbol": row["symbol"], **certs.fields(e)})
             continue
         t["readiness"] = readiness(t, cfg)
         t["also_live_on"] = [d["venue"] for d in row["live"]]

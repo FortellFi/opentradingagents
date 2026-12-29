@@ -815,7 +815,7 @@ def switch(strategy: str, symbol: str, mode: str = "paper", venue: Optional[str]
         if enabled(cfg):
             r.pop("follows_files", None)
         if mode == "paper":
-            r.update(deployments.paper_start(now))
+            r.update(deployments.paper_start(s_new, symbol, now))
         deployments._save(items)
     cancelled = 0
     if mode == "live":
@@ -848,25 +848,26 @@ def set_lock(on: bool, confirmed: bool = False, tags: Optional[Dict] = None) -> 
     row whose files changed meanwhile starts its record again, as a switch does. With the lock
     already on this changes no version: an edit reaches a locked row only through ``switch``."""
     from . import deployments, sceptic
-    items = deployments.load()
-    lives = [d for d in items if d["mode"] == "live"]
     if not on:
-        try:
-            sceptic.may_unlock()
-        except ValueError as e:
-            raise SwitchRefused(str(e), [{"step": "sceptic", "escapable": False, "says": str(e)}]) from None
-        if lives and not confirmed:
-            msg = (f"With the lock off, {len(lives)} live row{'s' if len(lives) != 1 else ''} would trade every "
-                   f"edit at the next candle, with no check. Ask the user first; with their yes, run it again "
-                   f"with --confirm-switch.")
-            raise SwitchRefused(msg, [{"step": "confirm", "escapable": False, "says": msg}])
-        with edit_lock():
-            items = deployments.load()
-            for d in items:
-                if d["mode"] == "live":
+        # The sceptic setting's own lock, outermost: a check set to required at this moment is seen, or
+        # is refused itself because the version lock is off. The live rows counted are the ones marked.
+        with state.exclusive(sceptic.SETTING_FILE):
+            try:
+                sceptic.may_unlock()
+            except ValueError as e:
+                raise SwitchRefused(str(e), [{"step": "sceptic", "escapable": False, "says": str(e)}]) from None
+            with edit_lock():
+                items = deployments.load()
+                lives = [d for d in items if d["mode"] == "live"]
+                if lives and not confirmed:
+                    msg = (f"With the lock off, {len(lives)} live row{'s' if len(lives) != 1 else ''} would trade "
+                           f"every edit at the next candle, with no check. Ask the user first; with their yes, run "
+                           f"it again with --confirm-switch.")
+                    raise SwitchRefused(msg, [{"step": "confirm", "escapable": False, "says": msg}])
+                for d in lives:
                     d["follows_files"] = True
-            deployments._save(items)
-        state.set_config_path("execution.lock_version", False)
+                deployments._save(items)
+            state.set_config_path("execution.lock_version", False)
         state.journal("version_lock", on=False, live_rows_follow=len(lives), **(tags or {}))
         return {"lock_version": False, "live_rows_follow_files": len(lives),
                 "says": "The lock is off: paper follows the files" + (", and so do the live rows now running."
@@ -890,7 +891,7 @@ def set_lock(on: bool, confirmed: bool = False, tags: Optional[Dict] = None) -> 
                          "venue": d.get("venue"), "fingerprint": fp}
                     if d["mode"] == "paper":   # the old record was not all made by these rules
                         r.update(paper_record_from=d.get("since"), paper_record_to=now)
-                        d.update(deployments.paper_start(now))
+                        d.update(deployments.paper_start(s, d["symbol"], now))
                     relocked.append(r)
             d.pop("follows_files", None)
         deployments._save(items)

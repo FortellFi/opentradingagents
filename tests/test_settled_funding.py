@@ -601,7 +601,9 @@ def test_the_live_card_says_it_leaves_funding_out(strategy_factory):
 
 def test_a_switched_version_starts_a_record_that_charges_every_cost():
     from dashboard import deployments
-    assert deployments.paper_start(5) == {"since": 5, "costs_model": backtest.COSTS_MODEL}
+    assert deployments.paper_start(None, "ZEPHUSDT", 5) == {"since": 5, "costs_model": backtest.COSTS_MODEL}
+    # a stock that trades 24/7 also starts with the cost of a stop at the US open as it is set now
+    assert deployments.paper_start(None, "NVDA", 5)["open_stop_extra_r"] == 0.25
 
 
 # ---------------------------------------------------------------- a test plan keeps the costs it was locked with

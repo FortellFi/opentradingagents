@@ -19,7 +19,8 @@ How one random run is built
   works out the same way.
 * **The same holding times.** Each random trade borrows a real trade's holding time in bars.
   A stop touched inside that window still closes the trade early, exactly as in the backtest.
-* **The same costs.** The run's ``fee_bps`` and ``slippage_bps`` are charged on both fills.
+* **The same costs.** The run's ``fee_bps`` and ``slippage_bps`` are charged on both fills, and the
+  same slippage of a stop, funding and loss of a stop at the US open.
 
 Then it does this ``runs`` times from a fixed ``seed`` and reports where the real run's return
 and profit factor sit in that cloud: the median random outcome, the 95th percentile, and the
@@ -47,7 +48,8 @@ from the forced entry. It reuses what the real trades *did*:
 import random as _random
 from typing import Dict, List, Optional
 
-from .backtest import Settlements, _trade_metrics
+from . import sessions
+from .backtest import FUNDING_PERIOD_MS, Settlements, _trade_metrics
 from .data import timeframe_ms
 
 #: The honest small print, carried in the result so the CLI and any page show it verbatim.
@@ -107,18 +109,48 @@ def _hold_bars(trade: dict, tf_ms: int) -> Optional[int]:
     return max(1, round((b - a) / tf_ms))
 
 
+class HeldFunding:
+    """What one unit held long pays in funding, as ``backtest.run`` charges it: at each settlement on
+    the candle price nearest it, or a flat rate on the entry price for the time held. Summed once
+    over the candles, because a baseline asks for thousands of spans."""
+
+    def __init__(self, candles: List[dict], bar_ms: int, events: Optional[list], funding_bps: float = 0.0):
+        self.candles, self.bar_ms = candles, bar_ms
+        self.settled = None if events is None else Settlements(events)
+        self.per_ms = 0.0 if self.settled else funding_bps / 10_000 / FUNDING_PERIOD_MS
+        self.to_open = [0.0]   # paid from the first bar's open up to and at each bar's open
+        for a, b in zip(candles, candles[1:]) if self.settled else ():
+            end = a["ts"] + bar_ms - 1
+            self.to_open.append(self.to_open[-1] + self.settled.between(a["ts"], end)[0] * a["close"]
+                                + self.settled.between(end, b["ts"])[0] * b["open"])
+
+    def per_unit(self, e: int, i: int, how: str, entry: float) -> float:
+        """From the open of bar ``e`` to an exit in bar ``i``: at its ``open``, ``inside`` it (half way
+        through) or at its ``close``."""
+        bar = self.candles[i]
+        if self.settled is None:
+            held = bar["ts"] - self.candles[e]["ts"] + (0 if how == "open" else self.bar_ms)
+            return entry * self.per_ms * held
+        out = self.to_open[i] - self.to_open[e]
+        if how == "inside":
+            out += self.settled.between(bar["ts"], bar["ts"] + self.bar_ms // 2)[0] * bar["open"]
+        elif how == "close":
+            out += self.settled.between(bar["ts"], bar["ts"] + self.bar_ms)[0] * bar["close"]
+        return out
+
+
 def _simulate_trade(candles: List[dict], e: int, side: str, stop_frac: float, hold_bars: int,
                     equity: float, risk: Dict, fee: float, slip: float,
-                    settled: Optional[Settlements] = None, bar_ms: int = 0,
-                    stop_slip: Optional[float] = None) -> Optional[float]:
+                    funding: Optional["HeldFunding"] = None, stop_slip: Optional[float] = None,
+                    open_stop: Optional[Dict] = None) -> Optional[float]:
     """Enter at bar ``e``'s open and manage one trade exactly as the backtester would: size
     by ``risk_per_trade_pct`` against the stop, cap at ``max_leverage``, charge ``fee`` and
     ``slip`` on both fills, stop out inside the holding window, else close at the close of the
     last held bar. Returns the trade pnl, or None if it could not be sized.
 
-    ``settled`` (``backtest.Settlements``) charges the same funding the
-    engine would: the settlements after the entry open up to the exit (half way through a bar
-    the stop is hit inside, the bar's end for a close), on size times the entry fill."""
+    Every cost is the engine's own: a stop slips by ``stop_slip`` (None: like the other fills), one hit
+    in the candle that holds the real market's open first loses ``open_stop``
+    (``sessions.open_stop_worse``), and ``funding`` is what the time held paid (``HeldFunding``)."""
     d = 1 if side == "long" else -1
     entry_fill = candles[e]["open"] * (1 + d * slip)
     if entry_fill <= 0:
@@ -135,22 +167,21 @@ def _simulate_trade(candles: List[dict], e: int, side: str, stop_frac: float, ho
 
     s_slip = slip if stop_slip is None else stop_slip
 
-    def booked(exit_price: float, exit_ms: int, at_stop: bool) -> float:
+    def booked(exit_price: float, i: int, how: str, at_stop: bool) -> float:
         fill = exit_price * (1 - d * (s_slip if at_stop else slip))
         exit_pnl = (fill - entry_fill) * qty * d - fill * qty * fee
-        owed = 0.0
-        if settled is not None:
-            owed = d * qty * entry_fill * settled.between(candles[e]["ts"], exit_ms)[0]
+        owed = d * qty * funding.per_unit(e, i, how, entry_fill) if funding is not None else 0.0
         return exit_pnl - entry_fee - owed
 
     last = min(e + hold_bars - 1, len(candles) - 1)
     for i in range(e, last + 1):
         bar = candles[i]
         if (bar["open"] - stop) * d <= 0:                      # gapped through the stop
-            return booked(bar["open"], bar["ts"], True)
+            return booked(bar["open"], i, "open", True)
         if (bar["low"] if d == 1 else bar["high"]) * d <= stop * d:
-            return booked(stop, bar["ts"] + bar_ms // 2, True)
-    return booked(candles[last]["close"], candles[last]["ts"] + bar_ms, False)
+            worse = sessions.open_stop_worse(open_stop, side, stop, dist, bar)
+            return booked(stop - d * worse, i, "inside", True)
+    return booked(candles[last]["close"], last, "close", False)
 
 
 def baseline(
@@ -166,12 +197,16 @@ def baseline(
     seed: int = 0,
     real_return_pct: Optional[float] = None,
     real_profit_factor: Optional[float] = None,
+    funding_bps: float = 0.0,
     funding_events: Optional[list] = None,
     stop_slippage_bps: Optional[float] = None,
+    open_stop: Optional[Dict] = None,
 ) -> Dict:
     """Compare the real run against ``runs`` random-entry runs. Report-only: it decides no
     pass or fail. ``real_return_pct`` / ``real_profit_factor`` are the real run's own numbers
     (from the backtest) so the comparison uses the engine's figures, not a re-derivation.
+    ``funding_events``, else the flat ``funding_bps``, ``stop_slippage_bps`` and ``open_stop`` are the ones
+    the real run was charged, so both sides pay every cost.
 
     Returns a dict with the real numbers, the random median and 95th percentile, the empirical
     p-value (share of random runs matching or beating the real return), one plain sentence and
@@ -203,7 +238,8 @@ def baseline(
     fee = fee_bps / 10_000
     slip = slippage_bps / 10_000
     stop_slip = None if stop_slippage_bps is None else stop_slippage_bps / 10_000
-    settled = Settlements(funding_events) if funding_events else None
+    funding = (HeldFunding(candles, tf_ms, funding_events, funding_bps)
+               if funding_events is not None or funding_bps else None)
     lo, hi = 0, max(1, len(candles) - 1)          # entries never land on the final bar
     rnd = _random.Random(seed)
 
@@ -225,7 +261,7 @@ def baseline(
             pool = by_side.get(side) or pooled
             frac, held = rnd.choice(pool)
             pnl = _simulate_trade(candles, entries[k], side, frac, held, equity, risk, fee, slip,
-                                  settled, tf_ms, stop_slip)
+                                  funding, stop_slip, open_stop)
             if pnl is None:
                 continue
             equity += pnl
@@ -247,8 +283,10 @@ def baseline(
         "trades_per_run": n,
         "sides": {"long": longs, "short": shorts},
         "costs": {"fee_bps": fee_bps, "slippage_bps": slippage_bps,
-                  "funding": "settled history" if funding_events else "none",
-                  **({"stop_slippage_bps": stop_slippage_bps} if stop_slippage_bps is not None else {})},
+                  "funding": "settled history" if funding_events is not None else
+                  f"a flat {funding_bps:g} bps per 8 h" if funding_bps else "none",
+                  **({"stop_slippage_bps": stop_slippage_bps} if stop_slippage_bps is not None else {}),
+                  **({"open_stop_extra_r": open_stop["extra_r"]} if open_stop else {})},
         "real": {"return_pct": round(real_ret, 2), "profit_factor": real_profit_factor},
         "random": {
             "return_pct": {
