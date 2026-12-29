@@ -417,6 +417,14 @@ handled before is not entered again (`entry_retry` with `step: already_handled`)
 one stands, read `entry_tries` in `opentradingagents trading` (`state`, `tries`, `next_at`, `why`,
 `outcome`). Never place a failed entry by hand for the user, and never raise a limit to get it in.
 
+**A late signal.** The candle of an entry signal closed while the app was off or the computer asleep, and
+the signal is still valid when the app is back but older than `execution.entry_retry_cutoff` of a candle.
+`$CLI late-signals` shows what happens then: `enter` (the default: placed at the price now, and refused
+if the price ran too far either way, as any entry), `ask` (it waits in the approvals; `asked_because` has
+its age and the price then and now) or `skip` (nothing sent, and the journal says so). Only entries on
+Auto; never an exit or a stop, and never past a limit. With the user's yes you may make it stricter
+(`$CLI late-signals --set ask`); making it looser is their step, on the dashboard page (Your profile).
+
 **Liquidation before the stop.** With leverage the stop can sit beyond the liquidation price,
 and then the venue closes the position first. Every entry (signal, approval and missed-fill
 retry) is checked at the price then: it is **refused** when the exchange would liquidate it
@@ -445,6 +453,51 @@ booked closed (and its leftover stop or target cancelled) only once two separate
 row miss it with no stop or target of it still active, the same check the position monitor
 uses. After a close order, its stop is cancelled only when one more fresh read agrees that the
 position is gone.
+
+### Order book check and recorder (optional)
+
+**Order book check.** Off by default. It protects fills on thin markets; it is not a signal. Just
+before a new entry is sent, one read of the book the order fills against (Phoenix's, for the Phoenix
+and Fortell connections; other venues have none and nothing changes there) gives the spread, what
+this order's size would cost walking the book against the middle price, and the dollars resting
+within 0.5% on its side. `watch` never holds an entry back and records what it would have done,
+with the expected fill cost beside the real one on the journal row. `block` refuses with one
+sentence in dollars ("filling $35 now would cost about $0.40, more than your limit of $0.10") when
+the cost is over the smaller of 20 bps of the order and 10% of what the trade risks, the spread is
+over 50 bps or, once 24 snapshots are recorded, over 3 times its usual width, or under 3 times the order
+rests within 0.5%. A book that cannot be read, is stale or is crossed refuses in block by default,
+so a venue outage or rate limit stops new entries there until it reads again; exits are never read
+or delayed. A refused entry is not retried or looked at again. Out of trading hours (US stocks and
+commodities at night and at weekends) the book quotes around the venue's own price, and the sentence
+says so. Backtests cannot replay it: say so.
+
+```
+$CLI book BTC --order-usd 35 --order-usd 500        # one read: spread, depth, cost to buy and to sell
+$CLI book-check                                     # the setting, the reasons for each default
+$CLI book-check --mode watch                        # stricter: allowed from the CLI
+$CLI book-check --mode block --max-cost-bps 15      # stricter again
+$CLI book-check --now --symbol BTC --order-usd 35 --risk-usd 1   # what it would do now, nothing sent
+$CLI book-check --history                           # every change, who made it
+```
+
+Moving from block to watch or off, a higher limit, or `--unreadable allow`
+loosens it: the user's own step on the dashboard page (Your profile); the CLI refuses it and names
+the page. Never switch it on for the user without asking. It costs one request per new entry while on.
+
+**Book recorder.** Off by default. While the dashboard runs it saves one small snapshot an hour of
+each chosen market (by default the markets the strategies run on, at most 50): best bid and ask,
+middle, and dollars each side within 10, 25, 50, 100 and 200 bps. It gives way to trading reads and
+pauses itself on a rate limit; a failure is written as a gap, never touches trading. About 24 reads
+a market a day (1,200 for 50 markets) and about 37 MB a year for 50 markets, 200 MB cap, 24 months
+kept. The order book check takes each market's usual spread from it; nothing builds strategy inputs
+from it yet.
+
+```
+$CLI book-record status
+$CLI book-record on                                  # or off
+$CLI book-record markets phoenix:BTC phoenix:ETH     # a named list; --strategies for the default
+$CLI book-record size --estimate-markets 50
+```
 
 ## Reporting (read-only commands you may run)
 

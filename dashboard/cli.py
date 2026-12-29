@@ -8,8 +8,8 @@ import time
 from pathlib import Path
 from typing import List, Optional
 
-from . import (__version__, accounts, alerts, backtest, case_against, codecheck, costs as costs_mod, dashboard, data, deflated, deployments, events, exits,
-               fewtrades, fingerprint, floor_odds, inputs as inputs_mod, kept, leadtime, lessons, library, liquidation,
+from . import (__version__, accounts, alerts, backtest, book_check, book_record, case_against, codecheck, costs as costs_mod, dashboard, data, deflated, deployments, events, exits,
+               fewtrades, fingerprint, floor_odds, inputs as inputs_mod, kept, late_signal, leadtime, lessons, library, liquidation,
                live_accounts, live_check, losing_streak, markets, nearby, newsgate, odds, paper, pauses, pooled,
                random_entry, review, risk, share, sources, spec, state,
                switchoff, testplan, trader, universes, variants, versions, whatif)
@@ -521,6 +521,17 @@ def _backtest_pooled(args, s: spec.Strategy, cfg: dict, source: str) -> None:
                          "breadth": res["breadth"], "n_eff": res["n_eff"]["n_eff"]}})
 
 
+def _book_not_applied(res: dict, says=None) -> None:
+    """A backtest cannot replay the order book check: said whenever the check is on, never
+    pretended. Off adds nothing, so the output is what it always was."""
+    if book_check.load()["rule"]["mode"] == "off":
+        return
+    res["book_check"] = {"applied": False, "says": book_check.BACKTEST_NOTE}
+    res.setdefault("warnings", []).append(book_check.BACKTEST_NOTE)
+    if says is not None:
+        says.append(book_check.BACKTEST_NOTE)
+
+
 def cmd_backtest(args) -> None:
     s = spec.get(args.name)
     cfg = state.load_config()
@@ -791,6 +802,7 @@ def _finish_backtest(args, s, res, cfg, source, ti, fp,
     if res["costs"]["assumed"]:
         res.setdefault("warnings", []).append(res["costs"]["says"])
     res["says"].extend(extra_says)
+    _book_not_applied(res, res["says"])
     note = backtest.funding_note(res)
     if note:
         res["says"].append(note)
@@ -927,6 +939,113 @@ def _finish_backtest(args, s, res, cfg, source, ti, fp,
     _print(res)
 
 
+def _book_target(args):
+    conn = None
+    if getattr(args, "connection", None):
+        conn = trader.Trader(state.load_config()).connections().get(args.connection)
+        if conn is None:
+            raise ValueError(f"no connection called {args.connection!r}")
+    return book_check.resolve(args.symbol, getattr(args, "source", None), conn)
+
+
+def cmd_book(args) -> None:
+    """One read of a market's order book: spread, depth and the cost of filling your order now."""
+    src, market = _book_target(args)
+    _print(book_check.book_view(src, market, args.order_usd or [100.0]))
+
+
+_BOOK_FLAGS = {"max_cost_bps": "max_cost_bps", "max_cost_share": "max_cost_share_of_risk",
+               "max_cost_usd": "max_cost_usd", "spread_multiple": "spread_multiple",
+               "max_spread_bps": "max_spread_bps", "depth_band_bps": "depth_band_bps",
+               "min_depth_multiple": "min_depth_multiple", "unreadable": "unreadable",
+               "timeout": "timeout_s", "mode": "mode"}
+
+
+def cmd_book_check(args) -> None:
+    """Show or change the book check. An agent may only make it stricter; loosening it is the
+    user's step, on the dashboard page."""
+    change = {key: getattr(args, flag) for flag, key in _BOOK_FLAGS.items() if getattr(args, flag) is not None}
+    if args.no_cost_usd:
+        change["max_cost_usd"] = None
+    if change:
+        st = book_check.set_rule(change, source=state.agent_source(), page=False)
+        out = {"book_check": st, "says": f"Saved. {st['says']}"}
+    else:
+        st = book_check.status()
+        out = {"book_check": st, "says": st["says"]}
+    if args.history:
+        out["history"] = book_check.history()
+    if args.now:
+        if not args.symbol:
+            raise ValueError("--now needs --symbol, e.g. --symbol BTC --order-usd 35")
+        src, market = _book_target(args)
+        rule = book_check.load()["rule"]
+        trial = rule if rule["mode"] != "off" else {**rule, "mode": "block"}
+        lk = {"rule": trial, "symbol": args.symbol, "at": time.monotonic(), "src": (src, market),
+              "book": None, "error": None}
+        try:
+            bk = book_check.orderbook.read(src, market, timeout_s=trial["timeout_s"])
+            if bk.get("stale"):
+                lk["error"] = f"the book looks stale: {bk.get('stale_why')}"
+            else:
+                lk["book"] = bk
+        except book_check.orderbook.BookUnreadable as e:
+            lk["error"] = str(e)
+        lk["at"] = time.monotonic()
+        usd = (args.order_usd or [100.0])[0]
+        mid = book_check.orderbook.mid(lk["book"]) if lk["book"] else None
+        order = {"side": args.side, "qty": (usd / mid) if mid else 0.0, "risk_usd": args.risk_usd}
+        j = book_check.judge(lk, order)
+        out["now"] = {"action": j["action"], "says": j["says"], "detail": j["detail"],
+                      "as_mode": trial["mode"] + (" (the check is off: this is what block would do)"
+                                                  if rule["mode"] == "off" else "")}
+    _print(out)
+
+
+def cmd_book_record(args) -> None:
+    """The book recorder: on, off, which markets, status and size on disk."""
+    act = args.action
+    if act == "status":
+        st = book_record.status()
+        _print({"book_record": st, "says": st["says"]})
+        return
+    if act == "size":
+        st = book_record.status()
+        est = book_record.size_estimate(args.estimate_markets or max(len(st["markets_now"]), 1), st["every_minutes"])
+        _print({"size_mb": st["size_mb"], "size_cap_mb": st["size_cap_mb"], "warning": st["size_warning"],
+                "retention_months": st["keep_months"], "estimate": est,
+                "says": (f"The recorder uses {st['size_mb']:.2f} MB of its {st['size_cap_mb']:g} MB cap. "
+                         f"About {est['mb_per_year']:g} MB a year for {est['markets']} markets, month files kept "
+                         f"{st['keep_months']} months.")})
+        return
+    change = {}
+    if act in ("on", "off"):
+        change["on"] = act == "on"
+    if act == "markets":
+        if args.strategies and args.names:
+            raise ValueError("either name the markets or say --strategies, not both")
+        if not args.strategies and not args.names:
+            raise ValueError("name the markets, e.g. book-record markets phoenix:BTC phoenix:ETH, or say --strategies")
+        change["markets"] = None if args.strategies else list(args.names)
+    for flag, key in (("cap", "cap"), ("every", "every_minutes"), ("size_cap_mb", "size_cap_mb"),
+                      ("keep_months", "keep_months")):
+        if getattr(args, flag) is not None:
+            change[key] = getattr(args, flag)
+    st = book_record.set_rule(change, source=state.agent_source())
+    _print({"book_record": st, "says": f"Saved. {st['says']}"})
+
+
+def cmd_late_signals(args) -> None:
+    """Show or set what happens to an entry signal missed while the app was off: enter (the default),
+    ask or skip. An agent may make it stricter after the user's yes; looser is the user's step on the page."""
+    if args.set:
+        st = late_signal.set_choice(args.set, source=state.agent_source(), model=state.agent_model())
+        _print({"late_signal": st, "says": f"Saved. {st['says']}"})
+    else:
+        st = late_signal.status()
+        _print({"late_signal": st, "says": st["says"]})
+
+
 def cmd_test_plan(args) -> None:
     """The test plan: lock one before the first backtest, show where a strategy stands, or the
     setting. An agent may make the setting stricter; looser is the user's step on the page."""
@@ -1015,7 +1134,7 @@ def cmd_news_check(args) -> None:
         if args.no_start:
             out["next"] = f"opentradingagents promote {s.name} --symbol {symbol}"
         elif newsgate.tested_and_passed(run, symbol):
-            out["promoted"] = deployments.send_to_paper(s.name, symbol)
+            out["promoted"] = deployments.send_to_paper(s.name, symbol, tags=state.agent_tags())
         else:
             out["next"] = (f"Paper was not started: {s.name} has no backtest on {symbol} that passed your rules. "
                            f"To run it anyway: opentradingagents promote {s.name} --symbol {symbol}")
@@ -1964,7 +2083,54 @@ def cmd_lessons(args) -> None:
 
 def cmd_dashboard(args) -> None:
     state.init_config()
-    dashboard.serve(state.load_config(), args.host, args.port, args.open)
+    cfg = state.load_config()
+    remote_opts = None
+    if args.remote:
+        from . import remote
+        rs = remote.settings(cfg)
+        port = args.remote_port or rs["port"]
+        if port == args.port:
+            _print({"error": "--remote-port must differ from --port: the remote link has its own listener"})
+            sys.exit(2)
+        remote_opts = {"port": port, "public_host": remote.clean_public_host(args.public_host or rs["public_host"]),
+                       "tunnel": not args.no_tunnel,
+                       "cloudflared": remote.find_cloudflared(args.cloudflared) if args.cloudflared else None}
+    dashboard.serve(cfg, args.host, args.port, args.open, remote_opts)
+
+
+def cmd_access_code(args) -> None:
+    """The current access code for the remote link, when it changes and until when it works.
+    Printed here and nowhere else: never in a log, a URL or the journal."""
+    from . import remote
+    st = remote.status()
+    out = {"link": st["link"], **remote.code_info(), "says": st["says"],
+           "new_sign_in_gets": st["new_sign_in_gets"]}
+    if not st["running"]:
+        out["note"] = "remote access is not running. Start it with `opentradingagents dashboard --remote`."
+    if st["new_browsers_wait_seconds"]:
+        out["new_browsers_wait_seconds"] = st["new_browsers_wait_seconds"]
+    _print(out)
+
+
+def cmd_remote(args) -> None:
+    """What the remote link may do, or lower it. The command line can only lower: raising is done
+    by the user on the dashboard page with their own passphrase, which no command takes, sets or
+    clears."""
+    from . import remote
+    who = state.agent_source()
+    if args.end_sessions:
+        _print({"ended_sessions": remote.end_all_sessions(who),
+                "note": "every browser signed in over the remote link must enter a new code, and codes given out before now no longer work"})
+        return
+    if args.access is None and args.keys is None:
+        _print(remote.status())
+        return
+    try:
+        remote.lower_from_cli(args.access, None if args.keys is None else args.keys == "on", who)
+    except remote.RemoteError as e:
+        _print({"error": str(e)})
+        sys.exit(2)
+    _print({**remote.status(), "note": "applies at once, also to browsers already signed in"})
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -2088,6 +2254,11 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--mode", choices=list(testplan.MODES),
                     help="setting: off, advice or required. Stricter only; looser is the user's step on the page")
     sp.set_defaults(random_entry=None)
+
+    sp = add("late-signals", cmd_late_signals, "show or set what happens to an entry signal missed while the app was "
+                                               "off or asleep: enter (default), ask or skip")
+    sp.add_argument("--set", choices=list(late_signal.CHOICES),
+                    help="enter, ask or skip. Stricter only (toward skip); looser is the user's step on the page")
 
     sp = add("signal", cmd_signal, "compute the current signal (no orders)")
     sp.add_argument("name")
@@ -2416,6 +2587,52 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--strategy", metavar="NAME",
                     help="attach the numbers from this strategy's latest recorded run")
 
+    sp = add("book", cmd_book, "one read of a market's order book: spread, depth, and what filling your order "
+                               "would cost now")
+    sp.add_argument("symbol", help="the market, e.g. BTC, ETH or GOLD")
+    sp.add_argument("--order-usd", dest="order_usd", type=float, action="append",
+                    help="an order size in dollars (repeat for several; default 100)")
+    sp.add_argument("--source", help="the price source whose book to read (default: the only one with a book)")
+    sp.add_argument("--connection", help="read the book this connection's orders fill against")
+
+    sp = add("book-check", cmd_book_check, "show or change the order book check before each new entry: off "
+                                           "(default), watch or block")
+    sp.add_argument("--mode", choices=book_check.MODES, help="off, watch (never blocks) or block")
+    sp.add_argument("--max-cost-bps", dest="max_cost_bps", type=float, help="most the fill may cost, in bps of the order")
+    sp.add_argument("--max-cost-share", dest="max_cost_share", type=float,
+                    help="most the fill may cost, as a share of what the trade risks (0.10 = a tenth)")
+    sp.add_argument("--max-cost-usd", dest="max_cost_usd", type=float, help="a fixed dollar limit on the fill cost")
+    sp.add_argument("--no-cost-usd", dest="no_cost_usd", action="store_true", help="remove the fixed dollar limit")
+    sp.add_argument("--spread-multiple", dest="spread_multiple", type=float,
+                    help="refuse when the spread is more than this many times its usual width")
+    sp.add_argument("--max-spread-bps", dest="max_spread_bps", type=float,
+                    help="the spread is never allowed over this, whatever is usual for the market")
+    sp.add_argument("--depth-band-bps", dest="depth_band_bps", type=int, choices=book_check.BANDS,
+                    help="how far from the middle depth is counted")
+    sp.add_argument("--min-depth-multiple", dest="min_depth_multiple", type=float,
+                    help="at least this many times the order must rest within the band")
+    sp.add_argument("--unreadable", choices=book_check.UNREADABLE, help="what block does when the book cannot be read")
+    sp.add_argument("--timeout", type=float, help="seconds the read may take (0.5 to 5)")
+    sp.add_argument("--history", action="store_true", help="also list the changes made to it")
+    sp.add_argument("--now", action="store_true", help="read the book once and say what the check would do")
+    sp.add_argument("--symbol", help="for --now: the market")
+    sp.add_argument("--order-usd", dest="order_usd", type=float, action="append", help="for --now: the order in dollars")
+    sp.add_argument("--risk-usd", dest="risk_usd", type=float, help="for --now: what the trade risks to its stop")
+    sp.add_argument("--side", choices=("long", "short"), default="long", help="for --now: long buys, short sells")
+    sp.add_argument("--source", help="for --now: the price source")
+    sp.add_argument("--connection", help="for --now: the connection whose book to read")
+
+    sp = add("book-record", cmd_book_record, "the order book recorder for later tests: on, off, markets, status, "
+                                             "size (off by default)")
+    sp.add_argument("action", choices=("status", "on", "off", "markets", "size"))
+    sp.add_argument("names", nargs="*", help="for markets: SOURCE:MARKET names, e.g. phoenix:BTC phoenix:ETH")
+    sp.add_argument("--strategies", action="store_true", help="for markets: the markets your strategies run on")
+    sp.add_argument("--cap", type=int, help=f"most markets recorded (1 to {book_record.CAP_MAX}, default 50)")
+    sp.add_argument("--every", type=int, choices=book_record.EVERY, help="minutes between snapshots (default 60)")
+    sp.add_argument("--size-cap-mb", dest="size_cap_mb", type=float, help="stop saving past this many MB (default 200)")
+    sp.add_argument("--keep-months", dest="keep_months", type=int, help="months of files kept (default 24)")
+    sp.add_argument("--estimate-markets", dest="estimate_markets", type=int, help="for size: estimate for this many markets")
+
     sp = add("what-if", cmd_what_if, "how the signals you did NOT trade would have ended, and which rule stopped each")
     sp.add_argument("--strategy", help="only this strategy")
     sp.add_argument("--symbol", help="only this market")
@@ -2433,6 +2650,24 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--port", type=int, default=8765)
     sp.add_argument("--host", default="127.0.0.1")
     sp.add_argument("--open", action="store_true", help="open the browser")
+    sp.add_argument("--remote", action="store_true",
+                    help="also serve a remote link behind a rotating access code (off by default)")
+    sp.add_argument("--remote-port", dest="remote_port", type=int,
+                    help="the remote listener's loopback port (default 8766); a tunnel points here")
+    sp.add_argument("--public-host", dest="public_host",
+                    help="the host name of your own HTTPS tunnel or private network; no cloudflared is started")
+    sp.add_argument("--cloudflared", metavar="PATH",
+                    help="the cloudflared to run, when it is not on PATH or in a usual install folder")
+    sp.add_argument("--no-tunnel", dest="no_tunnel", action="store_true",
+                    help="do not start cloudflared even when it is installed")
+
+    add("access-code", cmd_access_code, "the current access code for the remote link, and when it changes")
+    sp = add("remote", cmd_remote, "what the remote link may do, or lower it (raising is done on the dashboard page)")
+    sp.add_argument("--access", choices=["read", "view", "full"],
+                    help="lower only. read: see everything, change nothing | view: also press Stop all trading | full: everything but keys")
+    sp.add_argument("--keys", choices=["on", "off"], help="off: no exchange keys over the link (on is set on the dashboard page)")
+    sp.add_argument("--end-sessions", dest="end_sessions", action="store_true",
+                    help="sign out every browser signed in over the remote link")
     return p
 
 
