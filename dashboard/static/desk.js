@@ -297,6 +297,10 @@ export function claudeLine(e){
     return caIcon("accent") + `Switched ${caKw("book snapshots", "accent")} ${(e.new || {}).on ? "on" : "off"}`;
   if (e.event === "news_sources_set")
     return caIcon("accent") + `Set the ${caKw("news check", "accent")} to need ${(e.new || {}).min_sources === 2 ? "two sources" : "one source"}`;
+  if (e.event === "sceptic_review")
+    return caIcon("accent") + `${caKw("Argued against", "accent")} a strategy on${sym}: ${esc(String(e.verdict))}` + strat;
+  if (e.event === "sceptic_setting")
+    return caIcon("accent") + `Set the ${caKw("sceptic check", "accent")} to ${esc(String((e.new || {}).mode))}`;
   if (e.event === "test_not_saved") return caIcon("mut") + `Ran a test ${caKw("without saving", "mut")}` + strat;
   if (e.event === "deployment"){
     const k = e.event_kind || e.kind;

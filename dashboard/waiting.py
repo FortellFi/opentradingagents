@@ -78,7 +78,9 @@ EVENT_KINDS: Dict[str, Tuple[str, ...]] = {
     # the order book check and recorder (book_check.py, book_record.py): a setting changed
     "book_check_set": (), "book_record_set": (),
     "test_plan_locked": (), "test_plan_answer": (), "test_plan_setting": (), "test_not_saved": (),
+    "sceptic_setting": (), "sceptic_review": (), "sceptic_answer": (),
     "review_ready": (), "news_check": (), "news_answer": (), "news_sources_set": (),
+    "log_code": (), "log_started": (),   # the log check's own marks (logchain.py)
     "data_source": (),   # a data source switched on or off: a setting, not a problem
 }
 #: What a refused order says when a loss limit is the reason (dashboard/risk.py wording).
@@ -115,7 +117,10 @@ def clean(v: Any, cap: int = TEXT_CAP) -> Optional[str]:
 def _num(v: Any) -> Optional[float]:
     if isinstance(v, bool) or not isinstance(v, (int, float)):
         return None
-    return float(v) if math.isfinite(v) else None
+    try:
+        return float(v) if math.isfinite(v) else None
+    except OverflowError:   # a whole number too long for a float
+        return None
 
 
 def _stamp(epoch: float) -> str:
@@ -420,7 +425,7 @@ def _scan(key: str, path: Path, cur: Dict[str, Any], t: int, notices: List[str])
         ev = None
         try:
             row = json.loads(line.decode("utf-8", "replace")) if line.strip() else None
-        except ValueError:
+        except (ValueError, RecursionError):
             row = None
         if isinstance(row, dict):
             ev = make_event(key, row)
