@@ -2654,7 +2654,8 @@ class _Handler(BaseHTTPRequestHandler):
         with self.live.lock:
             self.live.subscribers.append(q)
         try:
-            first = f"event: state\ndata: {json.dumps(self.live.snapshot(), default=str)}\n\n"
+            # the same words, with the same keys hidden, as /api/state: this first copy is what the page shows
+            first = f"event: state\ndata: {json.dumps(plain_words.payload(self.live.snapshot()), default=str)}\n\n"
             self.wfile.write(first.encode())
             self.wfile.flush()
             while True:
