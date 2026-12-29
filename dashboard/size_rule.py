@@ -199,17 +199,21 @@ def needs_page(new: Dict, loaded: Optional[Dict] = None) -> Optional[str]:
 def set_rule(new_rule: Dict, source: str, page: bool = False, confirm_bigger: bool = False,
              tags: Optional[Dict] = None) -> Dict:
     """Write the rule. ``page``: the user on the dashboard page, the only one who may loosen it.
-    Bigger needs ``confirm_bigger`` as well. Raises ValueError and writes nothing on a refusal.
-    Journalled as ``size_rule_set``."""
-    rule, old = validate(new_rule), load()
-    why = needs_page(rule, old)
-    if why and not page:
-        raise ValueError(why)
-    if why and rule["mode"] == "bigger" and not confirm_bigger:   # a smaller "bigger" needs none
-        raise ValueError(f"bigger needs an explicit confirm (confirm_bigger). {WARNING}")
-    state.write_json(FILE, {**rule, "set_by": source, "set_at": int(time.time())})
+    Bigger needs ``confirm_bigger`` as well. Raises ValueError and writes nothing on a refusal. Read,
+    judged and written as one step, so of two changes at once none is judged by an older rule. An
+    entry never waits for it: ``load`` takes no lock. Journalled as ``size_rule_set``."""
+    rule = validate(new_rule)
     from . import trader   # late: trader imports this module
-    trader._journal("size_rule_set", old=old["rule"], new=rule, says=describe(rule), **{**(tags or {}), "source": source})
+    with state.exclusive(FILE):
+        old = load()
+        why = needs_page(rule, old)
+        if why and not page:
+            raise ValueError(why)
+        if why and rule["mode"] == "bigger" and not confirm_bigger:   # a smaller "bigger" needs none
+            raise ValueError(f"bigger needs an explicit confirm (confirm_bigger). {WARNING}")
+        state.write_json(FILE, {**rule, "set_by": source, "set_at": int(time.time())})
+        trader._journal("size_rule_set", old=old["rule"], new=rule, says=describe(rule),
+                        **{**(tags or {}), "source": source})
     return status()
 
 

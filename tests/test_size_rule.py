@@ -4,7 +4,9 @@ for byte, smaller by the loss, bigger only by the user with a confirm, and every
 Made-up data only: a demo-exchange fake connection, a sample-trend strategy."""
 import json
 import math
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -466,3 +468,39 @@ def test_where_each_account_stands_asks_no_venue(t, monkeypatch):
     assert now[CONN]["used_pct"] == 60 and now[CONN]["size_pct"] == 50
     choose("same")
     assert size_rule.now_for(floors) == {}
+
+
+# ---------------------------------------------------------------- two at once
+
+def _while_judged(monkeypatch, mod, then):
+    """``then`` runs in another thread while the first change is between its read and its write."""
+    real, other = mod.loosening_reason, []
+
+    def slow(old, new):
+        why = real(old, new)
+        if not other:
+            other.append(threading.Thread(target=then))
+            other[0].start()
+            other[0].join(0.5)
+        return why
+    monkeypatch.setattr(mod, "loosening_reason", slow)
+    return other
+
+
+def test_an_agents_save_never_puts_back_a_looser_rule_than_the_user_just_chose(strat_home, monkeypatch):
+    """The agent read "off" and saves smaller at 80%; the user chooses 25% in between."""
+    user = [{"from_pct": 50.0, "size_pct": 25.0}]
+    other = _while_judged(monkeypatch, size_rule, lambda: choose("smaller", user))
+    size_rule.set_rule({"mode": "smaller", "steps": [{"from_pct": 50, "size_pct": 80}]}, source="agent")
+    other[0].join()
+    ld = size_rule.load()
+    assert ld["rule"]["steps"] == user and ld["set_by"] == "dashboard"
+    said = [r for r in journal(strat_home) if r["event"] == "size_rule_set"]
+    assert [r["source"] for r in said] == ["agent", "dashboard"] and said[1]["old"] == said[0]["new"]
+
+
+def test_an_entry_never_waits_for_a_change_of_the_rule(t):
+    choose("smaller")
+    lose(600)
+    with ThreadPoolExecutor(1) as pool, state.exclusive(size_rule.FILE):
+        assert pool.submit(size, t).result(timeout=5)["risk_usd"] == pytest.approx(rec(size(t))["risk_usd"], rel=0.01)
