@@ -320,7 +320,7 @@ def write_csv(path: Path, candles: List[dict]) -> None:
 
 def fetch_binance(symbol: str, timeframe: str, bars: int) -> List[dict]:
     """Fetch the most recent ``bars`` candles, using and extending a local cache."""
-    cache = state.home() / "cache" / f"binance-{symbol}-{timeframe}.csv"
+    cache = state.home() / "cache" / f"binance-{state.safe_name(symbol)}-{timeframe}.csv"
     tf = timeframe_ms(timeframe)
     have = read_csv(cache) if cache.exists() else []
     now_ms = int(time.time() * 1000)
