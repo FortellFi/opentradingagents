@@ -9,7 +9,7 @@
  *  sees no clash. */
 import {$, esc, setHTML} from "./util.js";
 import {getJSON, post} from "./app.js";
-import {itip} from "./state.js";
+import {hereOnly, itip} from "./state.js";
 import {ecDay} from "./eventcal.js";
 
 export const EP = {data: null, err: null, loading: false, busy: false, msg: null, edit: null, at: 0};
@@ -76,12 +76,12 @@ export function epCard(){
     <p class="help">Prices can jump the moment US inflation, the jobs report or the Fed decision comes out. This opens no new trade for some hours around them, in backtests, on paper and live. Open trades, stops, targets and exits are never touched.</p>
     ${r.problem ? `<p class="help down" role="alert">${esc(r.problem)}.</p>` : ""}
     ${notes.map(n => `<p class="ec-note" role="status">${esc(n)}</p>`).join("")}
-    <div class="opts">${opt("0", "Off", "New trades open as usual, also around big news.")}
+    ${hereOnly(`<div class="opts">${opt("0", "Off", "New trades open as usual, also around big news.")}
       ${opt("1", "On", `Suggested: from ${esc(sug.before_hours)} hours before to ${esc(sug.after_hours)} hour${sug.after_hours === 1 ? "" : "s"} after.`)}</div>
     ${e.on ? epFields() : ""}
     <div class="ep-act"><button type="button" class="dbtn" data-epsave ${EP.busy || wrong || !epDirty() ? "disabled" : ""}>${EP.busy ? "Saving…" : "Save"}</button>
       <span class="dnote ${wrong || (EP.msg && EP.msg.bad) ? "down" : ""}" role="status">${esc(wrong || (EP.msg ? EP.msg.text : ""))}</span>
-      <a class="link ep-cal" data-view="data" role="button" tabindex="0">See the event calendar</a></div></div>`);
+      <a class="link ep-cal" data-view="data" role="button" tabindex="0">See the event calendar</a></div>`)}</div>`);
 }
 
 /* Paint into the holder Your profile keeps for it. A repaint keeps the field being typed in. */

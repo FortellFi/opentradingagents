@@ -43,7 +43,8 @@ export function whyFewCard(wf){
     + `</div>`;
 
   const r = wf.refused || {};
-  const lost = [[r.stop_gap, "opened past the stop"], [r.no_stop, "had no stop"], [r.size_zero, "had a size of zero"],
+  const lost = [[r.stop_gap, "opened past the stop"], [r.at_target, "opened at or past the target"],
+                [r.no_stop, "had no stop"], [r.size_zero, "had a size of zero"],
                 [wf.short_not_allowed, "short, switched off"], [wf.event_pause, "held by the event pause"]].filter(([n]) => n > 0);
   const refused = lost.length ? `<div class="fwsub dnote">Refused</div><p class="fwline">${lost.map(([n, w]) => `${fwNum(n)} ${esc(w)}`).join(" · ")}</p>` : "";
 

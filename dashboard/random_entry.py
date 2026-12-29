@@ -47,6 +47,7 @@ from the forced entry. It reuses what the real trades *did*:
 import random as _random
 from typing import Dict, List, Optional
 
+from . import sessions
 from .backtest import _trade_metrics
 from .data import timeframe_ms
 
@@ -108,7 +109,8 @@ def _hold_bars(trade: dict, tf_ms: int) -> Optional[int]:
 
 
 def _simulate_trade(candles: List[dict], e: int, side: str, stop_frac: float, hold_bars: int,
-                    equity: float, risk: Dict, fee: float, slip: float) -> Optional[float]:
+                    equity: float, risk: Dict, fee: float, slip: float,
+                    open_stop: Optional[Dict] = None) -> Optional[float]:
     """Enter at bar ``e``'s open and manage one trade exactly as the backtester would: size
     by ``risk_per_trade_pct`` against the stop, cap at ``max_leverage``, charge ``fee`` and
     ``slip`` on both fills, stop out inside the holding window, else close at the close of the
@@ -138,7 +140,7 @@ def _simulate_trade(candles: List[dict], e: int, side: str, stop_frac: float, ho
         if (bar["open"] - stop) * d <= 0:                      # gapped through the stop
             return booked(bar["open"])
         if (bar["low"] if d == 1 else bar["high"]) * d <= stop * d:
-            return booked(stop)
+            return booked(stop - d * sessions.open_stop_worse(open_stop, side, stop, dist, bar))
     return booked(candles[last]["close"])
 
 
@@ -155,10 +157,12 @@ def baseline(
     seed: int = 0,
     real_return_pct: Optional[float] = None,
     real_profit_factor: Optional[float] = None,
+    open_stop: Optional[Dict] = None,
 ) -> Dict:
     """Compare the real run against ``runs`` random-entry runs. Report-only: it decides no
     pass or fail. ``real_return_pct`` / ``real_profit_factor`` are the real run's own numbers
     (from the backtest) so the comparison uses the engine's figures, not a re-derivation.
+    ``open_stop`` is the one the real run was charged, so both sides pay it.
 
     Returns a dict with the real numbers, the random median and 95th percentile, the empirical
     p-value (share of random runs matching or beating the real return), one plain sentence and
@@ -209,7 +213,8 @@ def baseline(
             side = sides[k]
             pool = by_side.get(side) or pooled
             frac, held = rnd.choice(pool)
-            pnl = _simulate_trade(candles, entries[k], side, frac, held, equity, risk, fee, slip)
+            pnl = _simulate_trade(candles, entries[k], side, frac, held, equity, risk, fee, slip,
+                                  open_stop)
             if pnl is None:
                 continue
             equity += pnl
@@ -230,7 +235,8 @@ def baseline(
         "seed": seed,
         "trades_per_run": n,
         "sides": {"long": longs, "short": shorts},
-        "costs": {"fee_bps": fee_bps, "slippage_bps": slippage_bps},
+        "costs": {"fee_bps": fee_bps, "slippage_bps": slippage_bps,
+                  **({"open_stop_extra_r": open_stop["extra_r"]} if open_stop else {})},
         "real": {"return_pct": round(real_ret, 2), "profit_factor": real_profit_factor},
         "random": {
             "return_pct": {

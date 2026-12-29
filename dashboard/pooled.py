@@ -36,7 +36,7 @@ from typing import Dict, List, Optional
 
 from . import backtest
 from . import edge as edge_mod
-from . import effective_bets
+from . import effective_bets, sessions
 from .data import timeframe_ms
 
 DAY_MS = 86_400_000
@@ -157,6 +157,13 @@ def _concentration(rows: List[dict], start: float) -> Dict:
             "without_top_return_pct": without, "says": says}
 
 
+def _pooled_open_stop(runs: Dict[str, Dict], rules: Optional[Dict[str, Dict]]) -> Dict:
+    """``{"open_stop": block}`` for the markets that have such a cost, added up; empty for none."""
+    rows = [runs[s]["costs"]["open_stop"] for s in (rules or {}) if s in runs]
+    return {"open_stop": sessions.open_stop_record(
+        next(iter(rules.values())), sum(r["stops"] for r in rows), sum(r["usd"] for r in rows))} if rows else {}
+
+
 def run_pooled(
     strategy,
     candles_by_symbol: Dict[str, List[dict]],
@@ -175,9 +182,12 @@ def run_pooled(
     max_open_positions: Optional[int] = None,
     universe: Optional[str] = None,
     skipped: Optional[List[dict]] = None,
+    open_stop_by_symbol: Optional[Dict[str, Dict]] = None,
 ) -> Dict:
     """Backtest a single-market strategy on every market in ``candles_by_symbol`` (in its
-    order) with equal capital, and report the pooled result. See the module docstring."""
+    order) with equal capital, and report the pooled result. See the module docstring.
+    ``open_stop_by_symbol`` holds the cost of a stop at the real market's open for the markets that
+    have one (``sessions.open_stop``)."""
     if strategy.is_universe:
         raise ValueError(f"{strategy.name} ranks markets against each other: use run_universe()")
     if not candles_by_symbol:
@@ -196,7 +206,7 @@ def run_pooled(
         r = backtest.run(strategy, candles_by_symbol[sym], params=params, starting_equity=share,
                          fee_bps=fee_bps, slippage_bps=slippage_bps, oos_fraction=oos_fraction,
                          exits=exits, funding_bps=funding_bps, trials=1, wf_blocks=0,
-                         keep_curve=True)
+                         keep_curve=True, open_stop=(open_stop_by_symbol or {}).get(sym))
         series[sym] = {bucket(ts): v for ts, v in r.pop("curve")}
         bars_by_sym[sym] = {bucket(c["ts"]): c for c in candles_by_symbol[sym]}
         runs[sym] = r
@@ -278,7 +288,8 @@ def run_pooled(
         "bars": len(stamps),
         "from_ts": stamps[0],
         "to_ts": stamps[-1],
-        "costs": {"fee_bps": fee_bps, "slippage_bps": slippage_bps, "funding_bps": funding_bps},
+        "costs": {"fee_bps": fee_bps, "slippage_bps": slippage_bps, "funding_bps": funding_bps,
+                  **_pooled_open_stop(runs, open_stop_by_symbol)},
         "funding_usd": round(sum(t["funding_usd"] for t in trades), 2),
         "exits": first["exits"],
         "skipped_entries": sum(r["skipped_entries"] for r in runs.values()),

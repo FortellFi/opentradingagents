@@ -58,7 +58,7 @@ import time
 from typing import Callable, Dict, List, Optional, Tuple
 
 from . import costs as costs_mod
-from . import data, markets, ratelimit, state, universes
+from . import certs, data, markets, ratelimit, state, universes
 
 #: Enough for a whole asset class of a venue (Phoenix lists about 50 stocks and about 60 crypto
 #: markets); at Phoenix's paced 0.5 requests a second that is under three minutes, once a day.
@@ -382,7 +382,7 @@ def _hl_meta(dex: str) -> List[Dict]:
         with urllib.request.urlopen(req, timeout=30) as r:
             res = json.loads(r.read(5_000_001) or b"{}")
     except Exception as e:  # noqa: BLE001
-        raise ScreenError(f"Hyperliquid's market list could not be read: {str(e)[:150]}") from None
+        raise ScreenError(f"Hyperliquid's market list could not be read: {certs.brief(e, 150)}") from None
     uni = res.get("universe") if isinstance(res, dict) else None
     if not isinstance(uni, list):
         raise ScreenError("Hyperliquid did not return a market list; try --universe or --symbols")
@@ -875,7 +875,7 @@ def run(*, source: Optional[str] = None, universe: Optional[str] = None,
         stopped_by = "you"
         stopped = f"you stopped it after {len(rows)} of {len(todo)} markets; what was found is kept"
     except BaseException as e:
-        prog.say("failed", build, force=True, error=str(e)[:200])
+        prog.say("failed", build, force=True, error=certs.say(e, limit=200))
         raise
     res = build(stopped)
     res["stopped_by"] = stopped_by
@@ -899,7 +899,7 @@ def _one(m: Dict, candle_src: str, running: Dict, rt_pct: float, order: float,
         c, fetched = daily(candle_src, m["symbol"], BARS)
     except Exception as e:  # noqa: BLE001 - one market that fails is listed, not fatal
         row.update({"in": False, "too_little_data": True, "measures": {"history_days": 0},
-                    "reasons": [f"out: its daily candles could not be read ({str(e)[:120]})"]})
+                    "reasons": [f"out: its daily candles could not be read ({certs.brief(e, 120)})"]})
         return row, False, True
     others = {k: v for k, v in running.items() if k != m["symbol"]}
     ms = measure(c, rt_pct, others, order)

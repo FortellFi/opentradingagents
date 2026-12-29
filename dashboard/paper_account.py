@@ -489,11 +489,13 @@ def bar_exit(side: str, stop: float, target: Optional[float], bar: dict,
              trailed: bool = False) -> Optional[Tuple[float, str, bool]]:
     """Does the stop or the target end a trade inside ``bar``, and at what price?
 
-    ``(price, reason, inside_bar)`` or None. A gap through the stop fills at the open
-    (``inside_bar`` False). When both are touched the stop is taken first."""
+    ``(price, reason, inside_bar)`` or None. A gap through the stop, and a gap past the target,
+    fill at the open (``inside_bar`` False). When both are touched the stop is taken first."""
     d = _d(side)
     if (bar["open"] - stop) * d <= 0:
         return bar["open"], ("trailing_stop" if trailed else "stop_gap"), False
+    if target is not None and (bar["open"] - target) * d >= 0:
+        return bar["open"], "target", False   # gapped past it: fills at the open, like a stop gap
     if (bar["low"] if d == 1 else bar["high"]) * d <= stop * d:
         return stop, ("trailing_stop" if trailed else "stop"), True
     if target is not None and (bar["high"] if d == 1 else bar["low"]) * d >= target * d:
