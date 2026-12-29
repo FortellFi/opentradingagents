@@ -1606,7 +1606,7 @@ function liveCard(x){
     <div class="gh"><a class="snm" href="${stratHref(strat)}" title="Open the ${esc(strat)} strategy page">${esc(strat)}</a>${syms.length ? `<span class="sy">${esc(symLabel)}</span>` : ""}</div>
     <div class="gp ${bigTone}"${pnlBreak ? ` title="${esc(pnlBreak)}"` : ""}>${big}</div>
     <div class="gsub" title="${esc(sub)}">${esc(sub)}</div>
-    ${liveConnLine(strat, mine)}${ruleCardLine(strat)}${nextCheckLine(strat, syms)}${newsCardLine(s)}${versionLine(strat, "", "live")}
+    ${liveConnLine(strat, mine)}${recentLine(recentSide(recentBlockFor(strat, syms[0]), "live"))}${ruleCardLine(strat)}${nextCheckLine(strat, syms)}${newsCardLine(s)}${versionLine(strat, "", "live")}
     ${oooNote(st)}${cardSpark(cardSeries("live", strat, mine), inTrade ? (toneOf(openPnl) === "down" ? "down" : "up") : undefined)}${gnext(offBy ? "next: you decide if it goes back on" : st.next)}</div>`;
 }
 function backtestCards(pos){
@@ -1899,6 +1899,33 @@ function paperModel(t){
   return {t, strategy: t.strategy, symbol: t.symbol, error: t.error, days, dNeed, trades, tNeed, fill, verdictIn,
           ready, paperWin, expWin, ret, group, pill, why, gatesMet, slower, recent: t.recent || [], position: t.position || null};
 }
+/* ── the one-line recent form on a Desk card: "7d +1.4%  30d +3.1%", so the user sees at a
+   glance which strategy has stopped working. Counts, kind and the amber mark are in the hover.
+   All of the maths is server side (dashboard/recent.py), carried on each paper track row
+   (recent prefers real trades over paper), so this adds no request and no replay. ── */
+function recentCell(w){
+  let txt, cls = "";
+  if (w.status === "ok"){
+    if (w.kind === "real"){ txt = fmtUsdS(w.net_pnl, 0); cls = w.net_pnl > 0 ? "up" : w.net_pnl < 0 ? "down" : "flat"; }
+    else { txt = fmtPct(w.return_pct, 1); cls = w.return_pct > 0 ? "up" : w.return_pct < 0 ? "down" : "flat"; }
+  } else if (w.status === "too_young"){ txt = "new"; cls = "mut"; }
+  else if (w.status === "no_trades"){ txt = "none"; cls = "mut"; }
+  else return "";
+  return `<span class="rc1 ${cls}${w.worse ? " worse" : ""}" title="${esc(w.says || "")}">${w.days}d ${w.worse ? "! " : ""}${txt}</span>`;
+}
+function recentLine(rc){
+  if (!rc || !rc.kind_available) return "";
+  const cells = (rc.windows || []).map(recentCell).filter(Boolean).join("");
+  if (!cells) return "";
+  const kind = rc.kind_available === "real" ? "live" : "paper";
+  return `<div class="pr-recent" title="Last 7 and 30 days (${kind}), beside the tested result">${cells}<span class="rc1 mut">${kind === "live" ? "live trades" : "on paper"}</span></div>`;
+}
+function recentBlockFor(strat, sym){ const t = (D.paper || []).find(x => x.strategy === strat && x.symbol === sym); return t && t.last_days; }
+/* The recent block carries a paper side and a live side so each Desk step names the one it is:
+   the Paper step always shows paper, the Live step shows live. Older payloads have no sides, so we
+   fall back to the block itself. */
+function recentSide(rc, which){ if (!rc) return null; return rc[which] || rc; }
+
 /* A paper track as a card, matching the Idea/Backtest/Live stage cards: the pill, a progress
    meter, the W/L dots, the holding and backtest reference, the numbers, and the journey track.
    The whole card opens the paper page; only the strategy name links to the strategy page. */
@@ -1923,7 +1950,8 @@ function paperCard(r, byStrat, pos){
   const ref = r.expWin != null ? `<span class="pr-ref">backtest: ${Math.round(r.expWin)}% win</span>` : "";
   // the headline return and the sparkline are the same series (cumulative simulated P&L), so they
   // always agree; fall back to the saved metric when there are no recent trades to plot
-  const ps = cardSeries("paper", r.recent), pret = ps.end != null ? ps.end : r.ret;
+  // more trades than the recent line holds: show the whole saved return, not the tail the dots sum
+  const ps = cardSeries("paper", r.recent), pret = ps.end != null && !(r.trades > r.recent.length && r.ret != null) ? ps.end : r.ret;
   const nums = (r.paperWin != null || pret != null) ? `<div class="pc-nums">
       ${pret != null ? `<span class="pr-pnl2 ${toneOf(pret)}" title="Return on paper so far, after costs">${fmtPct(pret, 1)}</span>` : ""}
       ${r.paperWin != null ? `<span class="pr-win2" title="Win rate on paper${r.expWin != null ? `, vs the backtest's ${Math.round(r.expWin)}%` : ""}">${Math.round(r.paperWin)}% win</span>` : ""}</div>` : "";
@@ -1932,7 +1960,7 @@ function paperCard(r, byStrat, pos){
     <div class="gh"><a class="snm" href="${stratHref(r.strategy, r.symbol)}">${esc(r.strategy)}</a> <span class="sy">${esc(shortSym(r.symbol))}</span><span class="rpill ${pcls} has-tip tip-r pc-pill">${pw}${pillTip}</span></div>
     <div class="pr-prog has-tip"><div class="pbar"><i style="width:${r.fill.toFixed(0)}%"></i></div><div class="pr-progl">${esc(prog)}</div>${progTip}</div>
     ${dotsRow || hold || ref ? `<div class="pc-foot">${dotsRow}${hold}${ref}</div>` : ""}
-    ${nums}${newsCardLine(byStrat[r.strategy])}${versionLine(r.strategy, r.symbol, "paper")}${cardSpark(ps)}
+    ${nums}${recentLine(recentSide(r.t && r.t.last_days, "paper"))}${newsCardLine(byStrat[r.strategy])}${versionLine(r.strategy, r.symbol, "paper")}${cardSpark(ps)}
   </div>`;
 }
 

@@ -128,6 +128,11 @@ def info(name: str) -> Dict:
         default_source = cfg["data"]["source"]
     except Exception:  # noqa: BLE001 - a missing config must not break a read-only page
         cfg, default_source = None, None
+    # Recent form beside the long tested result, for the market this page is most about. Read
+    # from the trade journal (real trades on the account trading now) and the recorded runs
+    # only -- no backtest and no venue, so the page keeps its "always works, local only"
+    # guarantee. Paper recent lives on the paper screen, which has the trades to window.
+    recent_block = _recent(s, rows, run, cfg)
     return {
         "name": s.name,
         "kind": _kind(s.tags),
@@ -154,6 +159,7 @@ def info(name: str) -> Dict:
             **s.case_against, "written": case_against.timing(s.case_against, state.read_runs(s.name))},
         "backtest_json": _backtest_json(folder),
         "deployments": rows,
+        **({"last_days": recent_block} if recent_block else {}),
         "activity": _activity(s.name),
         # How long this strategy's live trades took from signal to order (live only; paper has no
         # order, so it never appears here). Read-only, from the journal file.
@@ -163,3 +169,32 @@ def info(name: str) -> Dict:
         "sceptic": (sceptic.markets_of(s) if sceptic.load()["rule"]["mode"] != "off" or sceptic.read(s.name) else []),
         **({"inputs": _inputs(s, s.data or default_source)} if s.inputs else {}),
     }
+
+
+def _recent(s: spec.Strategy, rows: List[Dict], run: Optional[Dict], cfg: Optional[Dict]) -> Optional[Dict]:
+    """The recent 7/30 day view for the one market this page leads with, or ``None`` when there
+    is nothing worth showing (no config, or the market neither trades live nor has a tested run).
+
+    The market is chosen the way the page chooses it: one that trades live, else one on paper,
+    else the tested run's market, else the first the strategy lists. Only live trades and the
+    recorded runs are read here, so this never runs a backtest or touches a venue."""
+    if cfg is None:
+        return None
+    live_row = next((r for r in rows if r.get("live")), None)
+    paper_row = next((r for r in rows if r.get("paper")), None)
+    run_sym = next((x for x in ((run or {}).get("symbols") or []) if x), None)
+    symbol = ((live_row or paper_row or {}).get("symbol") or run_sym
+              or (list(s.markets)[0] if s.markets else None))
+    if not symbol:
+        return None
+    from . import recent as recent_mod
+    try:
+        block = recent_mod.for_strategy(s.name, symbol, cfg, paper_track=None)
+    except Exception:  # noqa: BLE001 - a read-only page must never break on this
+        return None
+    block["symbol"] = str(symbol).upper()
+    # The strategy page has no paper trades to window (that needs the paper engine run, which the
+    # paper screen does). So only real recent form is shown here; when the market is paper-only,
+    # point to the paper screen rather than show an empty window.
+    block["paper_on_detail"] = bool(paper_row) and block.get("kind_available") != "real"
+    return block

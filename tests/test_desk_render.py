@@ -227,7 +227,7 @@ def seeded(strategy_factory, strat_home):
 def payloads(seeded, monkeypatch):
     """Exactly what the four endpoints serve, from the functions they call."""
     from dashboard import dashboard as dash, deployments, paper as paper_mod, state
-    monkeypatch.setattr(paper_mod, "track", lambda st, sy, cfg: {
+    monkeypatch.setattr(paper_mod, "track", lambda st, sy, cfg, **k: {
         "strategy": st, "symbol": sy, "since": 0, "days": 60.0, "timeframe": "1h",
         "bars": 1400, "complete": True, "trades": 41,
         "metrics": {"return_pct": 6.4, "trades": 41, "sharpe": 1.31, "max_drawdown_pct": 4.1},
