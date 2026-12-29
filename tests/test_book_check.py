@@ -227,7 +227,7 @@ def _run_entry_and_exit(tr, pair):
     assert ev["event"] == "opened", ev
     tr.handle_signal(dict(pair[1]), AUTO, RISK)
     rows = [{k: v for k, v in r.items() if k not in ("at", "opened_at", "closed_at", "ts", "order_id",
-                                                     "duration_s", "held_s", "timing", "delay")}
+                                                     "duration_s", "held_s", "timing", "delay", "chain", "chain_unsure")}
             for r in journal() if r.get("event") in ("opened", "closed")]
     return ev, rows, copy.deepcopy(fake.BOOK["orders"])
 

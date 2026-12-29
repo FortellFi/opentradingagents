@@ -11,6 +11,17 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 ## [Unreleased]
 
 ### Added
+- The **sceptic check**, off by default: after a backtest passes, a reviewer who did not build the
+  strategy tries to prove it wrong. `opentradingagents sceptic brief <strategy> --symbol X` gives another
+  agent, or you, the facts (the result without its best 5 trades and its best quarter, costs doubled,
+  each setting moved 20%, long and short apart, the tries, the overlap with what already runs) and seven
+  fixed questions, and `sceptic record` keeps the verdict, the reasons and the next test. The strategy page
+  shows it. Set to Advice it stops nothing; set to Required, a strategy without a pass for its exact version
+  and market is held before live, or before paper and live. Loosening it and overruling a verdict are your
+  own steps on the dashboard. The app itself asks no AI, and a pass starts nothing. Agent names are labels an
+  agent sets itself, so this helps an honest agent catch its own mistakes and is not a lock against a hostile
+  one: any pass not recorded by another named agent, on all of the code, waits for your own yes.
+- A run made with `--random-entry` keeps that result in the history.
 - **Screener**: which markets are worth testing a strategy on, and why each one is in or out. It is a
   list to test, not a list of what to buy. `opentradingagents screen` and the new Screener page filter a
   source's own market list, a named list or your symbols by daily volume against your own order size,
@@ -80,6 +91,14 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   dashboard. The strategy page shows the plan and the count.
 - The count of tries for the deflated Sharpe now also counts a run made with `--no-record`, a saved run
   that was removed from the history, and every try a plan registered.
+- The activity log shows when it was changed (`logchain.py`, `opentradingagents log-check`,
+  `GET /api/log-check`, one line on the Activity page). Each new line of `trades.jsonl`,
+  `journal.jsonl` and `runs.jsonl` carries the hash of what is before it; old lines are never
+  rewritten and are held by the first new one. The daily summary message carries a short code of the
+  log, so a log rebuilt from scratch no longer fits the code on your phone. It makes an edit visible,
+  it does not prevent it. Lines an older version writes, or that a crash cut off, read "not checked",
+  never "changed". Nothing about it can stop an entry from being written: another program that holds a
+  log is waited for 0.2 seconds, once a minute at most.
 - An entry that fails is followed up instead of dropped. A passing fault (the venue is busy or not
   reachable) with surely nothing placed is tried again after 1, 3 and 8 minutes, within the first 10%
   of the candle (`execution.entry_retry_cutoff`; 0 switches it off). Anything a person should decide,
