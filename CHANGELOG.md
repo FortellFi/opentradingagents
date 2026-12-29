@@ -11,6 +11,12 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 ## [Unreleased]
 
 ### Added
+- The news check can ask for **two sources**, off by default: `opentradingagents news-sources --two`, or Your
+  profile on the dashboard. A concern then needs two independent sites or one official one (an SEC filing, a
+  government site, a site you add such as your exchange's notices). With less, it is shown as not confirmed, and
+  before paper your agent may go on or wait a day but not reject. Link shorteners, reposts and look-alike
+  addresses do not count; that list can never be complete, so this is a help and not proof. Before live a concern waits for you, as before. The app looks only at where a source
+  is, never at what it says.
 - An **event calendar** (Data page; `opentradingagents events`): when US consumer prices, the jobs
   report and the Fed's rate decision came out and will come out, in your own time, read from the
   official pages (BLS from 2020 to December 2027, the Fed from 2021 to January 2028). It works offline.
