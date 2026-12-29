@@ -58,11 +58,12 @@ except ImportError:  # zero-dependency fallback
 
 ACTIONS = ("long", "short", "flat", "hold")
 #: What ``inputs:`` may name (kept in step with ``inputs.NAMES``). ``funding`` and ``open_interest``
-#: come from the candle source; ``insider_*`` and ``spec_*`` are fixed-source inputs (SEC Form 4,
-#: CFTC), keyed by the market symbol and read from their own source regardless of the candle source.
-#: ``fund_*`` (SEC Form 13F), ``news_tone*`` (GDELT, with ``news_phrase``) and ``crypto_mood``
-#: (alternative.me) are fixed-source inputs the same way.
-INPUT_NAMES = ("funding", "open_interest", "insider_buy_usd", "insider_buyers",
+#: come from the candle source; ``market_open`` is worked out from the market's own hours
+#: (``sessions.py``) and is never missing. ``insider_*`` and ``spec_*`` are fixed-source inputs
+#: (SEC Form 4, CFTC), keyed by the market symbol and read from their own source regardless of the
+#: candle source. ``fund_*`` (SEC Form 13F), ``news_tone*`` (GDELT, with ``news_phrase``) and
+#: ``crypto_mood`` (alternative.me) are fixed-source inputs the same way.
+INPUT_NAMES = ("funding", "open_interest", "market_open", "insider_buy_usd", "insider_buyers",
                "spec_net_pct", "spec_net_pct_rank", "fund_holders", "fund_holders_chg",
                "fund_shares_chg_pct", "news_tone", "news_tone_z", "crypto_mood")
 #: The inputs that search the news, and so need ``news_phrase``: the exact words to search.
@@ -367,7 +368,7 @@ def load_strategy(folder: Path) -> Strategy:
         built_from=built_from,
         inputs=list(meta.get("inputs") or []),
         news_phrase=meta.get("news_phrase"),
-        warnings=built_from_warnings(built_from),
+        warnings=built_from_warnings(built_from) + _hours_warnings(folder, meta.get("inputs")),
         case_against=case_against.read(body),
     )
 
@@ -400,6 +401,20 @@ def built_from_warnings(built_from: List[str]) -> List[str]:
     if unknown:
         return [f"built_from: the Library has no item called {', '.join(repr(u) for u in unknown)}"]
     return []
+
+
+def _hours_warnings(folder: Path, inputs: Any) -> List[str]:
+    """``atr_active`` without the ``market_open`` input is a plain ATR, silently: say so."""
+    if "market_open" in (inputs or []):
+        return []
+    try:
+        code = (folder / "signal.py").read_text()
+    except (OSError, UnicodeDecodeError):
+        return []
+    if "atr_active" not in code:
+        return []
+    return ["signal.py uses atr_active, but strategy.md does not list market_open under inputs:, so "
+            "closed candles are not left out and it is a plain ATR"]
 
 
 def validate_meta(meta: dict, folder: Path) -> List[str]:

@@ -38,6 +38,11 @@ value was published, never the date it is about. Live, a value is also never use
 computer first read it where the source gives no exact publication time. A source that is off, a
 market it does not cover, or a last good read that is too old gives ``None``. Live they never read
 inline: the stored values are used at once and a refresh runs in the background.
+
+``market_open`` is different: it is worked out, not read. It is how much of the candle had prices
+from the real market behind a 24/7 market, 0 to 1 (``sessions.py``), from hours published ahead of
+time, and 1.0 on every candle of a market with no such hours. So it is never missing and never
+holds a trade back. ``indicators.atr_active`` reads it.
 """
 import bisect
 import json
@@ -46,11 +51,14 @@ import threading
 import time
 from typing import Dict, List, Optional, Tuple
 
-from . import data, spec, state
+from . import certs, data, spec, state
 
 NAMES = spec.INPUT_NAMES
 HOUR = 3_600_000
 DAY = 86_400_000
+
+#: Worked out from the market's own hours: no source to read, on any candle source.
+COMPUTED = ("market_open",)
 
 #: Fixed-source inputs: their value does not come from the candle source but from a dedicated
 #: outside source keyed only by the market symbol, so the same input works on any candle source.
@@ -78,7 +86,7 @@ FUNDS_MAX_AGE_MS = 120 * DAY
 NEWS_MAX_AGE_MS = 2 * DAY
 CRYPTO_MOOD_MAX_AGE_MS = 2 * DAY + 2 * HOUR
 
-MAX_AGE_MS = {"funding": 12 * HOUR, "open_interest": 2 * HOUR,
+MAX_AGE_MS = {"funding": 12 * HOUR, "open_interest": 2 * HOUR, "market_open": 0,
               "insider_buy_usd": INSIDER_WINDOW_MS, "insider_buyers": INSIDER_WINDOW_MS,
               "spec_net_pct": POSITIONING_MAX_AGE_MS, "spec_net_pct_rank": POSITIONING_MAX_AGE_MS,
               "fund_holders": FUNDS_MAX_AGE_MS, "fund_holders_chg": FUNDS_MAX_AGE_MS,
@@ -86,6 +94,8 @@ MAX_AGE_MS = {"funding": 12 * HOUR, "open_interest": 2 * HOUR,
               "news_tone_z": NEWS_MAX_AGE_MS, "crypto_mood": CRYPTO_MOOD_MAX_AGE_MS}
 UNITS = {"funding": "basis points per 8 hours, settled rate (1.0 = 0.01%; positive: longs pay)",
          "open_interest": "coins (base asset) held open on the perpetual",
+         "market_open": "how much of the candle had prices from the real market behind a 24/7 market, 0 "
+                        "to 1; 1 on every candle of a market with no hours of its own (crypto)",
          "insider_buy_usd": "US dollars of open-market insider purchases over the trailing 90 days "
                             "(code P, acquired; by filing acceptance time, never the trade date)",
          "insider_buyers": "distinct insiders who made an open-market purchase in the trailing 90 days",
@@ -104,13 +114,13 @@ UNITS = {"funding": "basis points per 8 hours, settled rate (1.0 = 0.01%; positi
          "news_tone_z": "news_tone against its own trailing 180 days, in standard deviations",
          "crypto_mood": "Crypto Fear and Greed Index, 0 (extreme fear) to 100 (extreme greed); one value "
                         "for the whole crypto market, computed from Bitcoin (source: alternative.me)"}
-WORDS = {"funding": "funding", "open_interest": "open interest",
+WORDS = {"funding": "funding", "open_interest": "open interest", "market_open": "market hours",
          "insider_buy_usd": "insider buying (dollars)", "insider_buyers": "insider buyers",
          "spec_net_pct": "speculator net position", "spec_net_pct_rank": "speculator net position rank",
          "fund_holders": "fund holders", "fund_holders_chg": "change in fund holders",
          "fund_shares_chg_pct": "change in fund shares", "news_tone": "news tone",
          "news_tone_z": "news tone against its usual", "crypto_mood": "crypto mood"}
-SHORT_UNITS = {"funding": "bps per 8 h, settled", "open_interest": "coins",
+SHORT_UNITS = {"funding": "bps per 8 h, settled", "open_interest": "coins", "market_open": "0-1, share of the candle",
                "insider_buy_usd": "USD, trailing 90 d", "insider_buyers": "count, trailing 90 d",
                "spec_net_pct": "% of open interest", "spec_net_pct_rank": "0-100, trailing 3 y",
                "fund_holders": "managers, quarterly", "fund_holders_chg": "managers vs last quarter",
@@ -161,7 +171,7 @@ def which_have(name: str) -> List[str]:
 
 def require(strategy, source: str) -> None:
     """Raise a clear error when ``source`` lacks an input ``strategy`` declares."""
-    wanted = [n for n in (getattr(strategy, "inputs", None) or []) if not is_fixed(n)]
+    wanted = [n for n in (getattr(strategy, "inputs", None) or []) if not is_fixed(n) and n not in COMPUTED]
     if not wanted:
         return
     missing = [n for n in wanted if n not in _have(source)]
@@ -186,7 +196,7 @@ def describe() -> Dict:
             out[src] = {"error": str(e)[:200]}
             continue
         row = {}
-        for n in (n for n in NAMES if not is_fixed(n)):
+        for n in (n for n in NAMES if not is_fixed(n) and n not in COMPUTED):
             if entry and n in entry:
                 row[n] = f"{entry['label']}, {(entry.get('history') or {}).get(n, 'history as served')}"
             else:
@@ -197,9 +207,12 @@ def describe() -> Dict:
             row["why_not"] = dict(entry["why_not"])
         out[src] = row
     fixed = {n: {"from": FIXED_INPUT_SOURCE[n], "unit": UNITS[n]} for n in NAMES if is_fixed(n)}
-    return {"inputs": {n: {"unit": UNITS[n], "max_age_hours": MAX_AGE_MS[n] / HOUR} for n in NAMES},
+    return {"inputs": {n: {"unit": UNITS[n], "max_age_hours": MAX_AGE_MS[n] / HOUR}
+                       for n in NAMES if n not in COMPUTED},
             "timing": "a candle gets the newest value known at or before its close (ts + timeframe)",
             "sources": out, "fixed_inputs": fixed,
+            "computed_inputs": {n: {"from": "the market's own hours (sessions.py), on any source", "unit": UNITS[n]}
+                                for n in COMPUTED},
             "not_available": "null means that candle source has no history of it here; csv:<path> and "
                              "- carry none. A source of your own can add funding(symbol, start_ms, "
                              "end_ms) and open_interest(...) returning [{known_at, value}]. The "
@@ -287,7 +300,7 @@ def series(source: str, name: str, symbol: str, start_ms: int, live: bool = Fals
                     mem["from"] = a if mem["from"] is None else min(mem["from"], a)
             mem["error"], mem["read_at"] = None, now
         except Exception as e:  # noqa: BLE001 - a failed read is reported, not fatal live
-            mem["failed_at"], mem["error"] = now, str(e)[:200]
+            mem["failed_at"], mem["error"] = now, certs.brief(e, 200)
             if live and time.monotonic() - t0 >= SLOW_S:
                 _slow[source] = now
             if not live:
@@ -340,7 +353,9 @@ def attach(strategy, source: str, symbol: str, candles: List[dict], live: bool =
                     "each candle's close (ts + timeframe)"}
     if entry.get("note"):
         report["note"] = entry["note"]
-    for n in (n for n in wanted if not is_fixed(n)):
+    if "market_open" in wanted:
+        _attach_market_open(source, symbol, out, tf, report)
+    for n in (n for n in wanted if not is_fixed(n) and n not in COMPUTED):
         got = series(source, n, symbol, first_close - MAX_AGE_MS[n], live=live, now=now)
         rows = got["rows"]
         known = 0
@@ -868,6 +883,31 @@ def cached_fixed(kind: str, key: str) -> Dict:
     k = (kind, key.upper())
     mem = _fixed_mem.get(k) or _load_fixed(_fixed_cache_name(*k))
     return _snapshot_from(mem)
+
+
+def attach_computed(strategy, source: Optional[str], symbol: str, candles: List[dict]) -> List[dict]:
+    """``candles`` with the inputs that need no reading (``COMPUTED``) when the strategy declares them,
+    else the same list: for What if, which reads no other input."""
+    if not source or not candles or "market_open" not in (getattr(strategy, "inputs", None) or []):
+        return candles
+    out = [dict(c) for c in candles]
+    _attach_market_open(source, symbol, out, data.timeframe_ms(strategy.timeframe), {})
+    return out
+
+
+def _attach_market_open(source: str, symbol: str, out: List[dict], tf: int, report: Dict) -> None:
+    from . import sessions
+    vals, cal = sessions.market_open(source, symbol, out, tf)
+    for c, v in zip(out, vals):
+        c["market_open"] = v
+    shut = sum(1 for v in vals if v < 0.5)
+    report["market_open"] = {
+        "unit": UNITS["market_open"], "max_age_hours": None, "history": cal.name if cal else None,
+        "bars": len(out), "known_bars": len(out), "missing_pct": 0.0, "first_known_ts": out[0]["ts"],
+        "last_is_known": True, "closed_bars": shut,
+        "says": (f"The {cal.name} gave no prices for most of {shut} of {len(out)} candles (weekends, holidays "
+                 f"and the like)" if cal else
+                 f"{symbol.upper()} on {source} has no market hours here, so every candle counts as open")}
 
 
 def coverage_says(name: str, candles: List[dict], tf: int) -> str:
