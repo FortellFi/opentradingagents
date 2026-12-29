@@ -10,7 +10,7 @@ from typing import List, Optional
 
 from . import (__version__, accounts, alerts, backtest, book_check, book_record, case_against, codecheck, costs as costs_mod, dashboard, data, deflated, deployments, events, exits,
                fewtrades, fingerprint, floor_odds, inputs as inputs_mod, kept, late_signal, leadtime, lessons, library, liquidation,
-               live_accounts, live_check, losing_streak, markets, nearby, newsgate, odds, paper, pauses, pooled,
+               live_accounts, live_check, losing_streak, markets, nearby, news_sources, newsgate, odds, paper, pauses, pooled,
                random_entry, review, risk, sessions, share, sources, spec, state,
                switchoff, testplan, trader, universes, variants, versions, whatif)
 from .providers import sec_edgar, treasury
@@ -1153,6 +1153,10 @@ def cmd_news_check(args) -> None:
                           run, state.agent_tags())
     st = newsgate.status(s.news_check, s.name, symbol, step)
     out = {"recorded": rec, "status": st}
+    if (rec.get("confirm") or {}).get("confirmed") is False:
+        out["missing"] = (f"Not confirmed. Missing: {rec['confirm']['missing']}. "
+                          + ("The user sees it marked as not confirmed." if st["state"] == "waiting_user" else
+                             "Look for it; with it a later check may reject."))
     if st["ok"] and step == "paper" and not on_paper:
         if args.no_start:
             out["next"] = f"opentradingagents promote {s.name} --symbol {symbol}"
@@ -1166,6 +1170,27 @@ def cmd_news_check(args) -> None:
     elif st["state"] == "waiting_user":
         out["next"] = "Tell the user what you found. They answer in the dashboard."
     _print(out)
+
+
+def cmd_news_sources(args) -> None:
+    """The two-source rule of the news check: is it on, what counts as a source, and the official list.
+    Your agent may make it stricter; back to one source, or a new official site, is the person's choice."""
+    if args.check:
+        _print({"confirm": news_sources.confirm([newsgate.parse_source(x) for x in args.check]),
+                "says": news_sources.CANNOT_JUDGE})
+        return
+    change = {}
+    if args.two:
+        change["min_sources"] = 2
+    if args.remove_official:
+        cur = news_sources.load()["rule"]["official"]
+        drop = [news_sources.clean_site(d) for d in args.remove_official]
+        missing = [d for d in drop if d not in cur]
+        if missing:
+            raise ValueError(f"{', '.join(missing)} is not on the official list. On it now: {', '.join(cur) or 'none'}.")
+        change["official"] = [d for d in cur if d not in drop]
+    st = news_sources.set_rule(change, source=state.agent_source()) if change else news_sources.status()
+    _print({"news_sources": st, "says": ("Saved. " if change else "") + st["says"]})
 
 
 def cmd_news_checks(args) -> None:
@@ -1204,6 +1229,63 @@ def cmd_filings(args) -> None:
     if not contact:
         raise SystemExit("SEC EDGAR needs a contact: opentradingagents sources --on sec-edgar --contact you@example.com")
     _print(sec_edgar.recent_filings(args.symbol, contact, args.days, cli=True))
+
+
+def left_words(seconds: int) -> str:
+    return f"about {max(1, round(seconds / 60))} min left" if seconds >= 60 else "under a minute left"
+
+
+def _screen_progress():
+    """Progress of a screen on stderr, so the answer on stdout stays clean JSON: one line that counts
+    up in a terminal, a line every ten markets anywhere else (an agent reading the output)."""
+    from . import screen
+    live = sys.stderr.isatty()
+    seen = {"wide": 0}
+
+    def tell(done: int, total: int, symbol) -> None:
+        left = (screen.part(True) or {}).get("left_s") if symbol else None
+        text = f"{done} of {total} markets" + (f", reading {symbol}" if symbol else ", done") \
+            + (f", {left_words(left)}" if left else "")
+        if live:
+            seen["wide"] = max(seen["wide"], len(text))
+            sys.stderr.write("\r" + text.ljust(seen["wide"]) + ("" if symbol else "\n"))
+        elif not symbol or done % 10 == 0:
+            sys.stderr.write(text + "\n")
+        sys.stderr.flush()
+    return tell
+
+
+def cmd_screen(args) -> None:
+    """Markets worth testing a strategy on, from markets you can trade, with the reason each one is
+    in or out. It suggests what to test, never what to buy."""
+    from . import screen
+    if args.presets:
+        _print({"presets": {k: v for k, v in screen.PRESETS.items()}, "measures": screen.MEASURES,
+                "default": screen.DEFAULT_PRESET, "warnings": screen.WARNINGS})
+        return
+    if args.last:
+        got, cut = screen.last(), screen.part()
+        if cut and cut.get("result") and cut["status"] != "running":
+            # a later run that ended early: named beside the last full one, or shown when it is all there is
+            note = cut.get("stopped") or cut.get("error") or "the last run failed"
+            got = {**got, "later_run": f"A later run ended early: {note}."} if got else {**cut["result"], "stopped": note}
+        _print(got or {"says": "No screen has been run on this computer yet. Run: opentradingagents "
+                               "screen --source phoenix --class stocks"})
+        return
+    syms = [x for x in (args.symbols or "").split(",") if x.strip()] if args.symbols else None
+    classes = [x.strip() for x in (args.asset_class or "").split(",") if x.strip()] or None
+    try:
+        res = screen.run(source=args.source, universe=args.universe, symbols=syms, candles=args.candles,
+                         classes=classes, preset=args.preset, rules=args.rule, drop=args.no_rule,
+                         venue=args.venue, max_markets=args.max, order_usd=args.order_usd,
+                         progress=_screen_progress())
+    except screen.ScreenError as e:
+        raise SystemExit(str(e))
+    if args.save_universe:
+        res["saved"] = screen.save_universe(res, args.save_universe)
+    if not args.full:
+        res = {k: v for k, v in res.items() if k not in ("measures",)}
+    _print(res)
 
 
 def cmd_rates(args) -> None:
@@ -2381,12 +2463,19 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--decision", choices=list(newsgate.DECISIONS),
                     help="for a concern the agent decides: go on, wait and look again, or reject")
     sp.add_argument("--reason", help="why, in plain words (needed for a concern)")
-    sp.add_argument("--source", action="append", metavar='"URL | title | date"',
+    sp.add_argument("--source", action="append", metavar='"URL | title | date | by publisher"',
                     help="where you looked (repeatable, at least one)")
     sp.add_argument("--recheck-hours", dest="recheck_hours", type=float,
                     help="with --decision wait: when to look again (default 24)")
     sp.add_argument("--no-start", dest="no_start", action="store_true",
                     help="only record the check; do not start paper on a yes")
+    sp = add("news-sources", cmd_news_sources, "the news check's source rule (off by default): two independent "
+                                               "sources or one official one. Show it, switch it on, or test addresses")
+    sp.add_argument("--two", action="store_true", help="need two sources from now on (back to one is done on the page)")
+    sp.add_argument("--remove-official", dest="remove_official", action="append", metavar="SITE",
+                    help="take a site off the official list (adding one is done on the page)")
+    sp.add_argument("--check", action="append", metavar='"URL | title | date | by publisher"',
+                    help="say whether these sources would confirm a finding (repeatable); records nothing")
     sp = add("news-checks", cmd_news_checks, "the news checks on record")
     sp.add_argument("name", nargs="?")
     sp.add_argument("--last", type=int, default=20)
@@ -2425,6 +2514,33 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--after", type=float, help="hours after the event")
     sp.add_argument("--classes", help="'all', or a comma list of asset classes, e.g. crypto,us_equity")
     sp.add_argument("--clear", action="store_true", help="remove the setting (refused when it weakens any pause)")
+
+    sp = add("screen", cmd_screen, "markets worth TESTING a strategy on, with why each is in or out "
+                                   "(not what to buy)")
+    sp.add_argument("--source", help="a candle source's own market list: phoenix, hyperliquid, tradexyz, "
+                                     "pacifica, jupiter-perps, or your own with markets()")
+    sp.add_argument("--universe", help="a named list (see list --universes)")
+    sp.add_argument("--symbols", help="A,B,C: markets you name")
+    sp.add_argument("--candles", help="the candle source for daily candles (default: --source, or the "
+                                      "list's source_hint)")
+    sp.add_argument("--class", dest="asset_class", help="stocks, etfs, crypto, commodities, fx (comma list)")
+    sp.add_argument("--preset", help="a named set of rules (see screen --presets)")
+    sp.add_argument("--rule", action="append", metavar="MEASURE>=N",
+                    help="add or replace a rule, in quotes, e.g. --rule 'cost_share<=0.2' (repeat for more)")
+    sp.add_argument("--no-rule", dest="no_rule", action="append", metavar="MEASURE",
+                    help="drop the preset's rules on a measure")
+    sp.add_argument("--venue", help="charge this venue's costs (as backtests do); without it the usual "
+                                    "cost is assumed and the answer says so")
+    sp.add_argument("--max", type=int, default=80,
+                    help="screen at most this many markets, in alphabetical order (default 80, at most 150)")
+    sp.add_argument("--order-usd", dest="order_usd", type=float,
+                    help="your usual position in US dollars, to judge volume against (default: the median of "
+                         "your last real entries, else what your limit and account allow, else $1,000)")
+    sp.add_argument("--save-universe", dest="save_universe", metavar="NAME",
+                    help="keep the markets that are in as a list for backtest --universe NAME")
+    sp.add_argument("--presets", action="store_true", help="show the presets, the measures and the warnings")
+    sp.add_argument("--last", action="store_true", help="show the last screen run here; make no request")
+    sp.add_argument("--full", action="store_true", help="also print every measure's words and unit")
 
     sp = add("rates", cmd_rates, "the latest US Treasury rates known now (US Treasury source must be on)")
     sp.add_argument("--days", type=int, default=5, help="how many recent days to show (default 5)")

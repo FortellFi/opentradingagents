@@ -293,6 +293,8 @@ export function claudeLine(e){
     return caIcon("accent") + `Set the ${caKw("order book check", "accent")} to ${esc(String((e.new || {}).mode || "off"))}`;
   if (e.event === "book_record_set")
     return caIcon("accent") + `Switched ${caKw("book snapshots", "accent")} ${(e.new || {}).on ? "on" : "off"}`;
+  if (e.event === "news_sources_set")
+    return caIcon("accent") + `Set the ${caKw("news check", "accent")} to need ${(e.new || {}).min_sources === 2 ? "two sources" : "one source"}`;
   if (e.event === "test_not_saved") return caIcon("mut") + `Ran a test ${caKw("without saving", "mut")}` + strat;
   if (e.event === "deployment"){
     const k = e.event_kind || e.kind;
