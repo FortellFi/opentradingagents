@@ -2,8 +2,10 @@
 import {$, esc, setHTML} from "./util.js";
 import {getJSON, post} from "./app.js";
 import {RULE_ROWS} from "./desk.js";
+import {epPaint} from "./eventpause.js";
 import {connect} from "./live.js";
-import {S, fmtUsd, now} from "./state.js";
+import {S, fmtUsd, now, remoteCan, remoteWhy} from "./state.js";
+import {bcPaint} from "./bookcheck.js";
 import {motionSetting, setMotion} from "./motion.js";
 import {askConfirm, conns} from "./trading.js";
 
@@ -15,7 +17,7 @@ import {askConfirm, conns} from "./trading.js";
    Not a wizard. The first run is a wizard because there is an order to it; this
    is where somebody comes back to change one thing, and making them click
    through six steps to do that would be the wrong shape.                     */
-export const P = {data: null, plan: null, loading: false, err: null, msg: ""};
+export const P = {data: null, plan: null, late: null, news: null, loading: false, err: null, msg: ""};
 // An answered question shows as one row; "Change" opens its control in place. OPEN holds the keys
 // the user has opened to change. Unanswered applicable questions are always open.
 const OPEN = new Set();
@@ -23,7 +25,8 @@ const GOAL_WORD = {learn: "See how it works", test: "Test an idea", trade: "Trad
 
 export async function profLoad(){
   P.loading = true;
-  try { [P.data, P.plan] = await Promise.all([getJSON("/api/profile"), getJSON("/api/test-plan").catch(() => null)]); P.err = null; }
+  try { [P.data, P.plan, P.late, P.news] = await Promise.all([getJSON("/api/profile"), getJSON("/api/test-plan").catch(() => null),
+      getJSON("/api/late-signal").catch(() => ({failed: true})), getJSON("/api/news-sources").catch(() => null)]); P.err = null; }
   catch (e){ P.err = e.message; }
   P.loading = false; paintProfile(true);
 }
@@ -49,11 +52,59 @@ export function planSetting(st){
       <p class="help">Your agent can try many ideas fast, and the more it tries, the more pass by luck. A plan locks the idea, the markets, the costs and every setting it will try.</p>
       ${st.problem ? `<p class="help down" role="alert">${esc(st.problem)}.</p>` : ""}
       <div class="opts">${PLAN_MODES.map(([v, label, note]) => `
-        <button type="button" class="opt" data-planmode="${v}" aria-pressed="${st.mode === v}"><b>${label}</b><small>${note}</small></button>`).join("")}</div>
+        <button type="button" class="opt" data-planmode="${v}" aria-pressed="${st.mode === v}" ${remoteCan("full") ? "" : "disabled"}><b>${label}</b><small>${note}</small></button>`).join("")}</div>
+      ${remoteCan("full") ? "" : `<p class="dnote" style="margin-top:8px">To change it: ${esc(remoteWhy())}</p>`}
       <p class="dnote" style="margin-top:8px">Runs already saved keep their result. ${esc(st.honest || "")}</p></div></div>`;
 }
 async function planSave(mode){
   try { P.plan = await post("/api/test-plan/setting", {mode}); P.msg = "Saved. It counts for the next backtest."; }
+  catch (e){ P.msg = `Not saved: ${e.message}`; }
+  paintProfile(true);
+}
+
+/* Late signals (dashboard/late_signal.py): what happens to an entry signal whose candle closed while the
+   app was off or asleep. Your agent may make it stricter; making it looser is your step, here. */
+const LATE_CHOICES = [["enter", "Enter it", "Placed at the price now, with the usual checks. The default."],
+  ["ask", "Ask me", "Waits for your approval, with its age and the price then and now."],
+  ["skip", "Skip it", "Not placed, and noted in the activity."]];
+export function lateSetting(st){
+  if (!st) return "";
+  const by = st.is_default ? "Not chosen by you yet." : st.chosen_by_you ? "Chosen by you." : st.set_by ? `Set by ${st.set_by}.` : "";
+  return `<div class="dcard"><div class="profgrp">Late signals</div>
+    <div class="profq"><div class="qh"><h3>What if a signal came while the app was off or asleep?</h3></div>
+      ${st.failed ? `<p class="help down" role="alert">This setting could not be read. Open this page again to retry.</p></div></div>` : `
+      <p class="help">For a new entry on Auto that is still valid when the app is back. Never an exit or a stop, and your limits always apply.</p>
+      ${st.problem ? `<p class="help down" role="alert">${esc(st.problem)}.</p>` : ""}
+      <div class="opts">${LATE_CHOICES.map(([v, label, note]) => `
+        <button type="button" class="opt" data-latechoice="${v}" aria-pressed="${st.choice === v}"><b>${label}</b><small>${note}</small></button>`).join("")}</div>
+      <p class="dnote" style="margin-top:8px">${esc(by)}</p></div></div>`}`;
+}
+async function lateSave(choice){
+  try { P.late = await post("/api/late-signal", {choice}); P.msg = "Saved. It counts from the next signal."; }
+  catch (e){ P.msg = `Not saved: ${e.message}`; }
+  paintProfile(true);
+}
+
+/* The news check's source rule (dashboard/news_sources.py). Your agent may switch it on or take a site off
+   the list; back to one source, and a new official site, are your steps, here. */
+const NEWS_MIN = [[1, "One source", "The news check works as it always did. Sources are not counted."],
+  [2, "Two sources", "Two independent sites, or one official one. Your agent cannot reject on less."]];
+export function newsSetting(st){
+  if (!st) return "";
+  return `<div class="dcard"><div class="profgrp">News check</div>
+    <div class="profq"><div class="qh"><h3>How many sources does a news finding need?</h3></div>
+      <p class="help">Only for strategies with a news check. One made-up story on one site should not decide what runs. Before live, a finding waits for your answer either way.</p>
+      ${st.problem ? `<p class="help down" role="alert">${esc(st.problem)}.</p>` : ""}
+      <div class="opts">${NEWS_MIN.map(([v, label, note]) => `
+        <button type="button" class="opt" data-newsmin="${v}" aria-pressed="${st.min_sources === v}"><b>${label}</b><small>${note}</small></button>`).join("")}</div>
+      ${st.min_sources === 2 ? `<p class="help" style="margin-top:14px">Official sites: one of these is enough on its own.</p>
+      ${st.official.length ? `<ul class="nr-sites">${st.official.map(d => `<li>${esc(d)}<button type="button" data-newsdrop="${esc(d)}" aria-label="Take ${esc(d)} off the list">×</button></li>`).join("")}</ul>` : `<p class="dnote">None on the list.</p>`}
+      <div class="nr-add"><input type="text" id="newssite" maxlength="80" placeholder="such as your exchange's own notice site" aria-label="A site to add to the official list" autocomplete="off" spellcheck="false">
+        <button type="button" class="dbtn" data-newsadd="1">Add site</button></div>` : ""}
+      <p class="dnote" style="margin-top:8px">${esc(st.cannot_judge || "")}</p></div></div>`;
+}
+async function newsSave(change){
+  try { P.news = await post("/api/news-sources", change); P.msg = "Saved. It counts for the next news check."; }
   catch (e){ P.msg = `Not saved: ${e.message}`; }
   paintProfile(true);
 }
@@ -178,9 +229,13 @@ export function paintProfile(force){
         : q.kind === "one" ? optLabel(q, a)
         : q.kind === "money" ? `$${esc(String(a))}` : esc(String(a));
     const why = q => `<button type="button" class="qwhy" title="${esc(q.why)}" aria-label="Why this is asked: ${esc(q.why)}">i</button>`;
+    const canAnswer = remoteCan("full");   // over the remote link an answer needs full control
     const renderQ = q => {
       const answer = d.answers[q.key];
       const has = answered(q, answer);
+      if (!canAnswer)
+        return `<div class="profrow"><div class="profrow-l"><span class="profrow-lab">${esc(q.ask)}${why(q)}</span>
+          ${has ? `<span class="profrow-ans">${["goal", "one"].includes(q.kind) ? shownAnswer(q, answer) : summary(q, answer)}</span>` : ""}</div>${tagFor(q)}</div>`;
       // a question that does not apply yet and has no answer is one quiet row, not a form
       if (!has && !applies(q))
         return `<div class="profrow muted"><div class="profrow-l"><span class="profrow-lab">${esc(q.ask)}${why(q)}</span></div>
@@ -212,6 +267,7 @@ export function paintProfile(force){
     html = `<p class="lsay">Your goal shapes everything your agent does; the rest shapes how it
         talks to you and how careful it is with your money. Change any of it here, or just tell
         your agent.</p>
+      ${canAnswer ? "" : `<div class="guard"><div><b>You can read your answers here, not change them.</b> To change them: ${esc(remoteWhy())}</div></div>`}
       ${missing.length ? `<div class="guard"><div><b>${missing.length} still unanswered.</b>
           Your agent will ask about ${missing.length === 1 ? "it" : "those"} and nothing else -
           it never re-asks something you have already told it.</div></div>` : ""}
@@ -221,7 +277,11 @@ export function paintProfile(force){
       ${group("About you", ["experience", "trader_type"])}
       ${group("Where you trade", ["venues"])}
       ${group("Limits and rules", ["rules", "risk_per_trade_usd", "max_total_loss_usd"])}
+      <div id="bookcheck"></div>
+      <div id="eventpause"></div>
       ${planSetting(P.plan)}
+      ${lateSetting(P.late)}
+      ${newsSetting(P.news)}
       <div class="dcard"><div class="profq">
         <div class="qh"><h3>Appearance</h3></div>
         <p class="help">Dark is the design; light is here for anyone who prefers it, and is
@@ -240,6 +300,8 @@ export function paintProfile(force){
   }
   if (force) el._h = null;
   setHTML(el, html);
+  bcPaint();   // the order book check paints its own card into its holder
+  epPaint();   // the event pause paints its own card into its holder
 }
 
 document.addEventListener("click", e => {
@@ -350,10 +412,39 @@ document.addEventListener("click", e => {
   if (prof && !prof.hidden) paintProfile(true);        // refresh the control's label
 });
 document.addEventListener("click", e => {
+  const t = e.target.closest("[data-latechoice]");
+  // the same choice again only matters while it is the default (it then becomes yours) or cannot be read
+  if (!t || !P.late || (t.dataset.latechoice === P.late.choice && !P.late.is_default && !P.late.problem)) return;
+  const choice = t.dataset.latechoice, at = v => LATE_CHOICES.findIndex(c => c[0] === v);
+  if (at(choice) >= at(P.late.choice)) return lateSave(choice);
+  askConfirm({title: "Loosen this setting?", danger: true, ok: "Loosen it",
+    body: choice === "enter" ? `<p>A signal missed while the app was off will be placed without asking you.</p>`
+      : `<p>A signal missed while the app was off will wait for your approval instead of being skipped.</p>`,
+    onOk: () => lateSave(choice)});
+});
+document.addEventListener("click", e => {
   const t = e.target.closest("[data-planmode]");
   if (!t || !P.plan || t.dataset.planmode === P.plan.mode) return;
   const mode = t.dataset.planmode, at = v => PLAN_MODES.findIndex(m => m[0] === v);
   if (at(mode) > at(P.plan.mode)) return planSave(mode);
   askConfirm({title: "Ask for less than now?", ok: `Set to ${PLAN_MODES[at(mode)][1]}`,
     body: `<p>From the next backtest on, a result can count without a plan locked before it.</p>`, onOk: () => planSave(mode)});
+});
+document.addEventListener("click", e => {
+  const t = e.target.closest("[data-newsmin],[data-newsdrop],[data-newsadd]");
+  if (!t || !P.news) return;
+  const d = t.dataset, on = P.news.official;
+  if (d.newsdrop) return newsSave({official: on.filter(x => x !== d.newsdrop)});
+  if (d.newsadd){
+    const site = document.getElementById("newssite").value.trim();
+    if (!site) return;
+    return askConfirm({title: "Trust one source from this site?", ok: "Add site",
+      body: `<p>A finding from <b>${esc(site)}</b> will then count on its own. Add only a site that speaks for itself: an exchange's own notices, a regulator, the project's own site.</p>`,
+      onOk: () => newsSave({official: [...on, site]})});
+  }
+  const n = Number(d.newsmin);
+  if (n === P.news.min_sources) return;
+  if (n === 2) return newsSave({min_sources: 2});
+  askConfirm({title: "Go back to one source?", ok: "One source is enough",
+    body: "<p>From the next news check on, your agent can reject or hold a strategy on a single story.</p>", onOk: () => newsSave({min_sources: 1})});
 });

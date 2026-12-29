@@ -39,6 +39,7 @@ const document = {querySelector: () => null};   // util's $ is real; there is ju
 __UTILSRC__
 const scrollTo = () => {};
 const S = {data: null, offset: 0};      // the page's own state, stubbed to what the Desk reads
+const remoteCan = need => !S.remote, remoteWhy = () => "";   // state.js: this computer's own page may do everything
 __FMTSRC__                              // the real price/clock/ago formatters, from state.js
 // the shared feed, rendered elsewhere in the page. `keep` is the Desk's own filter, so the
 // stub runs it against the seeded strategy rather than ignoring it.
@@ -482,6 +483,7 @@ const conns = () => __CONNS__;
 // the Motion switch lives in motion.js; the Appearance card reads it, so stub it here
 const motionSetting = () => "on";
 const setMotion = () => {};
+const remoteCan = () => __CAN__, remoteWhy = () => "enter your passphrase under Manage.";
 __PROF__
 Object.assign(P, {data: __DATA__});
 try { console.log(JSON.stringify({html: paintProfileHTML()})); }
@@ -495,7 +497,8 @@ def profile_source() -> str:
     src = src.replace('function paintProfile(force){\n  const el = $("#profile");\n  if (!el) return;',
                       "function paintProfileHTML(){")
     src = src.replace("  if (!P.data && !P.loading && !P.err) profLoad();\n", "")
-    src = src.replace("  if (force) el._h = null;\n  setHTML(el, html);\n}", "  return html;\n}")
+    # the cards that paint themselves into their holders after the page is set (bcPaint, epPaint, ...)
+    src = re.sub(r"  if \(force\) el\._h = null;\n  setHTML\(el, html\);\n(?:  \w+Paint\(\);[^\n]*\n)*\}", "  return html;\n}", src)
     return src
 
 
@@ -505,9 +508,10 @@ def rule_rows() -> str:
     return src[src.index("[", i):src.index("];", i) + 1]
 
 
-def render_profile(data, tmp_path, connections=({"name": "demo"},)) -> str:
+def render_profile(data, tmp_path, connections=({"name": "demo"},), can=True) -> str:
     src = (PROF_HARNESS.replace("__PROF__", profile_source())
                        .replace("__RULES__", rule_rows())
+                       .replace("__CAN__", json.dumps(can))
                        .replace("__CONNS__", json.dumps(list(connections)))
                        .replace("__DATA__", json.dumps(data))
                        .replace("__UTILSRC__", module("util")))
@@ -516,6 +520,25 @@ def render_profile(data, tmp_path, connections=({"name": "demo"},)) -> str:
     r = subprocess.run(["node", str(f)], capture_output=True, text=True)
     assert r.returncode == 0, f"the profile render crashed:\n{r.stderr}"
     return json.loads(r.stdout)["html"]
+
+
+def test_the_profile_is_read_only_on_a_link_without_full_control(strat_home, tmp_path):
+    """Every answer needs full control over the remote link, so none of the controls show there: the
+    questions and answers stay readable, and one line says why they cannot be changed."""
+    from dashboard import state
+    state.answer("experience", "some")
+    state.answer("goal", {"kind": "test", "text": "try a sample-trend idea"})
+    data = state.onboarding()
+    html = render_profile(data, tmp_path, connections=(), can=False)
+    assert not html.startswith("THREW:"), html
+    assert "not change them" in html and "enter your passphrase under Manage." in html
+    for control in ("data-profopen", "data-prof=", "data-profmany", "data-profmoney", "data-goalkind",
+                    "data-goalsavebtn", "data-rule=", "data-rulesrecommend"):
+        assert control not in html, control
+    for q in data["questions"]:
+        assert q["ask"] in html, q["key"]
+    assert "try a sample-trend idea" in html
+    assert "data-goalkind" in render_profile({**data, "answers": {**data["answers"], "goal": None}}, tmp_path)
 
 
 def test_the_profile_shows_the_same_six_questions_the_chat_asks(strat_home, tmp_path):
@@ -1230,6 +1253,7 @@ const paint = () => {};
 const loadState = async () => {};
 const qs = {get: () => null};
 const setPane = () => {}, alertOnce = () => {};
+const remoteCan = () => __CAN__, remoteWhy = () => "enter your passphrase under Manage.";   // state.js
 const idOf = (a, b) => a + ":" + b;
 __TRADING__
 __LIBRARY__
@@ -1266,8 +1290,8 @@ def news_source() -> str:
     return src[:src.index("document.addEventListener")]
 
 
-def render_strategy(strat, deps, paper, state, tmp_path, name="a-real-one", symbol="") -> str:
-    src = (STRAT_HARNESS
+def render_strategy(strat, deps, paper, state, tmp_path, name="a-real-one", symbol="", can=True) -> str:
+    src = (STRAT_HARNESS.replace("__CAN__", json.dumps(can))
            .replace("__UTILSRC__", module("util"))
            .replace("__FMTSRC__", fmt_source())
            .replace("__TRADING__", trading_source())
@@ -1440,12 +1464,12 @@ PLAN = {"id": "ab12", "at": 1_790_000_000, "strategy": "a-real-one", "idea": "Tr
         "answer": None, "needs_yes": False}
 
 
-def _plan_html(payloads, strat_info, tmp_path, **b):
+def _plan_html(payloads, strat_info, tmp_path, can=True, **b):
     block = {"mode": "off", "plans": [PLAN], "edited": False, "last_run": None, "honest": "Only here.",
              "count": {"trials": 4, "everything": 9, "strategies": 2, "says": "1 saved", "names": ["a-real-one"],
                        "gone_runs": 0}, **b}
     html = render_strategy({**strat_info, "test_plan": block}, payloads["deps"], payloads["paper"], payloads["state"],
-                           tmp_path)
+                           tmp_path, can=can)
     assert "undefined" not in html and "NaN" not in html
     return html
 
@@ -1469,6 +1493,8 @@ def test_the_test_plan_card_names_what_differed_and_an_old_plan(payloads, strat_
 def test_a_yes_is_asked_for_only_while_a_plan_is_required(payloads, strat_info, tmp_path):
     late = {**PLAN, "seen": 3, "needs_yes": True}
     assert 'data-planans="yes"' in _plan_html(payloads, strat_info, tmp_path, mode="required", plans=[late])
+    link = _plan_html(payloads, strat_info, tmp_path, can=False, mode="required", plans=[late])   # over the link, locked
+    assert "data-planans" not in link and "To answer: enter your passphrase" in link
     html = _plan_html(payloads, strat_info, tmp_path, plans=[late])
     assert "data-planans" not in html and "after 3 tries had a result" in html
     html = _plan_html(payloads, strat_info, tmp_path, mode="required", plans=[{**late, "answer": "no"}])
@@ -1484,11 +1510,96 @@ def test_the_profile_holds_the_test_plan_setting(strat_home, tmp_path):
     from dashboard import state, testplan
     src = PROF_HARNESS.replace("Object.assign(P, {data: __DATA__})",
                                f"Object.assign(P, {{data: __DATA__, plan: {json.dumps(testplan.setting())}}})")
-    f = tmp_path / "p.js"
-    f.write_text(src.replace("__PROF__", profile_source()).replace("__RULES__", rule_rows()).replace("__CONNS__", "[]")
-                 .replace("__DATA__", json.dumps(state.onboarding())).replace("__UTILSRC__", module("util")))
-    html = json.loads(subprocess.run(["node", str(f)], capture_output=True, text=True).stdout)["html"]
+    src = (src.replace("__PROF__", profile_source()).replace("__RULES__", rule_rows()).replace("__CONNS__", "[]")
+           .replace("__DATA__", json.dumps(state.onboarding())).replace("__UTILSRC__", module("util")))
+
+    def shown(can):
+        f = tmp_path / "p.js"
+        f.write_text(src.replace("__CAN__", json.dumps(can)))
+        return json.loads(subprocess.run(["node", str(f)], capture_output=True, text=True).stdout)["html"]
+    html = shown(True)
     assert 'data-planmode="off" aria-pressed="true"' in html and 'data-planmode="required" aria-pressed="false"' in html
+    link = shown(False)                                # over the remote link, locked: seen, not changed
+    assert link.count("data-planmode=") == link.count(' disabled><b>') == 3 and "To change it: enter your passphrase" in link
+
+
+def test_the_profile_holds_the_late_signal_setting(strat_home, tmp_path):
+    from dashboard import late_signal, state
+
+    def page(st):
+        src = PROF_HARNESS.replace("Object.assign(P, {data: __DATA__})",
+                                   f"Object.assign(P, {{data: __DATA__, late: {json.dumps(st)}}})").replace("__CAN__", "true")
+        f = tmp_path / "l.js"
+        f.write_text(src.replace("__PROF__", profile_source()).replace("__RULES__", rule_rows()).replace("__CONNS__", "[]")
+                     .replace("__DATA__", json.dumps(state.onboarding())).replace("__UTILSRC__", module("util")))
+        return json.loads(subprocess.run(["node", str(f)], capture_output=True, text=True).stdout)["html"]
+    html = page(late_signal.status())
+    assert 'data-latechoice="enter" aria-pressed="true"' in html and "Not chosen by you yet." in html
+    late_signal.set_choice("skip", source="<b>agent")
+    html = page(late_signal.status())
+    assert 'data-latechoice="skip" aria-pressed="true"' in html and "Set by &lt;b&gt;agent." in html
+    (state.home() / late_signal.FILE).write_text("{bad")
+    assert 'role="alert"' in page(late_signal.status())
+    html = page({"failed": True})                       # the read failed: said, and nothing to press
+    assert "could not be read" in html and "data-latechoice" not in html
+    assert ">Late signals<" not in page(None)
+
+
+# ── the news check's two-source rule ──
+
+def _confirm_html(payloads, strat_info, tmp_path, confirm):
+    check = {"id": "c1", "at": 1, "result": "concern", "decision": "wait", "by": "agent", "reason": "A delisting.", "source": "demo",
+             "sources": [{"url": "https://example.com/a", "title": "x"}], **({"confirm": confirm} if confirm else {})}
+    says = "Your agent chose to wait. A delisting." + (" Not confirmed: it rests on one source." if confirm and not confirm["confirmed"] else "")
+    row = {"strategy": "s", "symbol": "ZEPH", "step": "paper", "state": "wait", "says": says, "check": check,
+           **({"confirmed": confirm["confirmed"]} if confirm else {})}
+    src = STRAT_HARNESS.replace("strategyHTML(__STRAT_DATA__)", f"newsRowCard({json.dumps(row)})")
+    for k, v in {"__UTILSRC__": module("util"), "__FMTSRC__": fmt_source(), "__TRADING__": trading_source(), "__LIBRARY__": strat_library_source(),
+                 "__NEWS__": news_source(), "__DESK__": desk_source(), "__STRATEGY__": strategy_source(), "__PAGE__": json.dumps(payloads["state"]),
+                 "__DESK_STATE__": "{}", "__STRAT_STATE__": "{}"}.items():
+        src = src.replace(k, v)
+    f = tmp_path / "news.js"
+    f.write_text(src)
+    html = json.loads(subprocess.run(["node", str(f)], capture_output=True, text=True).stdout)["html"]
+    assert "undefined" not in html and not html.startswith("THREW")
+    assert html.count("A delisting.") == 1 and "it rests on one source" not in html      # each thing is said once
+    return html
+
+
+def test_a_news_finding_says_how_well_it_is_confirmed(payloads, strat_info, tmp_path):
+    from dashboard import news_sources as ns
+    one = ns.confirm([{"url": "https://example.com/a"}, {"url": "https://t.co/x"}])
+    html = _confirm_html(payloads, strat_info, tmp_path, one)
+    assert "Not confirmed: 1 of 2 independent sources" in html and "Counted: example.com." in html
+    assert "t.co does not count: a link shortener" in html and "Missing: a second independent source" in html
+    html = _confirm_html(payloads, strat_info, tmp_path, ns.confirm([{"url": "https://www.sec.gov/x"}]))
+    assert "Confirmed by an official source (sec.gov)" in html and "Missing" not in html
+    assert "nc-confirm" not in _confirm_html(payloads, strat_info, tmp_path, None)      # recorded without the rule
+    bad = {**one, "not_counted": [{"url": "<img src=x>", "why": "<b>no</b>"}], "sites": ["<i>x</i>"]}
+    html = _confirm_html(payloads, strat_info, tmp_path, bad)
+    assert "<img" not in html and "<b>no" not in html and "<i>x" not in html
+
+
+def test_the_two_links_under_a_news_check_stand_apart(payloads, strat_info, tmp_path):
+    html = _confirm_html(payloads, strat_info, tmp_path, None)
+    assert re.search(r'<div class="nc-tools"><button[^>]*>What it would have done since</button><button[^>]*>Recent SEC filings</button></div>', html), html
+
+
+def test_the_profile_holds_the_news_source_setting(strat_home, tmp_path):
+    from dashboard import news_sources, state
+
+    def page():
+        src = PROF_HARNESS.replace("Object.assign(P, {data: __DATA__})",
+                                   f"Object.assign(P, {{data: __DATA__, news: {json.dumps(news_sources.status())}}})").replace("__CAN__", "true")
+        f = tmp_path / "p.js"
+        f.write_text(src.replace("__PROF__", profile_source()).replace("__RULES__", rule_rows()).replace("__CONNS__", "[]")
+                     .replace("__DATA__", json.dumps(state.onboarding())).replace("__UTILSRC__", module("util")))
+        return json.loads(subprocess.run(["node", str(f)], capture_output=True, text=True).stdout)["html"]
+    html = page()
+    assert 'data-newsmin="1" aria-pressed="true"' in html and "data-newsdrop" not in html
+    news_sources.set_rule({"min_sources": 2}, source="agent")
+    html = page()
+    assert 'data-newsmin="2" aria-pressed="true"' in html and 'data-newsdrop="sec.gov"' in html and "data-newsadd" in html
 
 
 def test_no_case_against_card_when_there_is_none(strat_info, payloads, tmp_path):

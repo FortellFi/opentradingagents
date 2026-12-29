@@ -224,13 +224,13 @@ function limitPhrase(k, v){
     rides along as a quiet tag; the symbol is in the sentence itself. */
 /** The journal entries that are actions in the agents list, as opposed to the exchange's own
     trade events (opened/closed/rejected/failed). An agent action carries a source that is not
-    "dashboard"; a change you make in the dashboard carries source "dashboard" and is NOT listed
-    here (the page says so). A legacy deployment entry with no source at all is kept visible, but
+    "dashboard"; a change you make in the dashboard carries source "dashboard" (over the remote link,
+    "remote") and is NOT listed here (the page says so). A legacy deployment entry with no source at all is kept visible, but
     is credited to no one. Strategy builds and backtests are not journaled at all (they go to
     runs.jsonl / stages with no wall-clock time), so they cannot appear here. */
 // the user's own switch-off rule acting ("rule", and the deployment it stops) is not an agent's action
 const RULE_SOURCES = new Set(["rule", "switch_off_rule", "account_change"]);
-export const isClaudeAction = e => !!e && !RULE_SOURCES.has(e.source) && e.source !== "dashboard" && (!!e.source || e.event === "deployment");
+export const isClaudeAction = e => !!e && !RULE_SOURCES.has(e.source) && e.source !== "dashboard" && e.source !== "remote" && (!!e.source || e.event === "deployment");
 /* The repo is generic: any agent can drive the CLI, and the journal's "source" says which. Map it to a
    name, a tone and a short mark. We use lettermarks (C / O / X / A), not sourced brand logos, since we
    cannot ship those cleanly. A missing source is never credited to an agent: it reads "Not recorded",
@@ -242,6 +242,7 @@ export function agentOf(src){
   if (/codex|chatgpt|openai|gpt/.test(s)) return {name: "Codex", mark: "O", tone: "up"};
   if (/grok|xai/.test(s)) return {name: "GrokBot", mark: "X", tone: "down"};
   if (s === "cli") return {name: "Command line", mark: ">", tone: "mut"};   // no marker: cannot tell who ran it
+  if (s === "remote") return {name: "Remote link", mark: "R", tone: "mut"};   // the user over the remote link, never an agent
   return {name: src, mark: "A", tone: "mut"};   // unknown source: generic mark + the raw name
 }
 export function agentIcon(src){
@@ -274,6 +275,8 @@ export function claudeLine(e){
     const parts = Object.entries(e.changed || {}).map(([k, v]) => limitPhrase(k, v));
     return caIcon("accent") + (parts.length ? `${caKw("Limits", "accent")}: ` + parts.join("; ") : `Set the ${caKw("hard limits", "accent")}`);
   }
+  if (e.event === "event_pause_set")
+    return caIcon("accent") + `${caKw("No new trades around big news", "accent")}: ${esc(e.says || "changed")}`;
   if (e.event === "switch_off_rule")
     return caIcon("accent") + (e.cleared ? `${caKw("Cleared", "mut")} the switch-off rule for${sym}` : `Set a ${caKw("switch-off rule", "accent")} for${sym}`) + strat;
   if (e.event === "lesson_added" || e.event === "lesson_edited" || e.event === "lesson_removed"){
@@ -286,6 +289,12 @@ export function claudeLine(e){
     return caIcon("accent") + `Locked a ${caKw("test plan", "accent")}, ${e.planned === 1 ? "1 try" : `${esc(String(e.planned))} tries`} planned` + strat;
   if (e.event === "test_plan_setting")
     return caIcon("accent") + `Set the ${caKw("test plan", "accent")} to ${esc(String(e.new))}`;
+  if (e.event === "book_check_set")
+    return caIcon("accent") + `Set the ${caKw("order book check", "accent")} to ${esc(String((e.new || {}).mode || "off"))}`;
+  if (e.event === "book_record_set")
+    return caIcon("accent") + `Switched ${caKw("book snapshots", "accent")} ${(e.new || {}).on ? "on" : "off"}`;
+  if (e.event === "news_sources_set")
+    return caIcon("accent") + `Set the ${caKw("news check", "accent")} to need ${(e.new || {}).min_sources === 2 ? "two sources" : "one source"}`;
   if (e.event === "test_not_saved") return caIcon("mut") + `Ran a test ${caKw("without saving", "mut")}` + strat;
   if (e.event === "deployment"){
     const k = e.event_kind || e.kind;

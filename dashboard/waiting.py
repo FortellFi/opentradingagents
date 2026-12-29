@@ -55,6 +55,7 @@ EVENT_KINDS: Dict[str, Tuple[str, ...]] = {
     "open_unprotected": ("problem",), "open_unknown": ("problem",), "open_not_filled": ("problem",),
     "nofill": ("problem",), "missing_but_protected": ("problem",), "missing_no_close_shown": ("problem",),
     "journal_unreadable": ("problem",), "entry_record_reset": ("problem",),
+    "late_signal_set": (),   # the late signal setting changed (late_signal.py): journal.jsonl
     "entry_retry": (),   # the "failed" before it is the problem; an ask is an approval
     "kill_switch": (),   # a stop only when it was switched on, see _kinds
     "stop_entries": (),  # the same: a stop only when new trades were stopped, see _kinds
@@ -73,9 +74,11 @@ EVENT_KINDS: Dict[str, Tuple[str, ...]] = {
     "account_seen": (), "account_started": (), "account_reopened": (), "account_kept": (), "account_position_kept": (),
     "account_other_trade_left": (),
     # journal.jsonl
-    "limits_set": (), "trade_settings": (), "deployment": (), "backtest": (),
+    "limits_set": (), "event_pause_set": (), "trade_settings": (), "deployment": (), "backtest": (),
+    # the order book check and recorder (book_check.py, book_record.py): a setting changed
+    "book_check_set": (), "book_record_set": (),
     "test_plan_locked": (), "test_plan_answer": (), "test_plan_setting": (), "test_not_saved": (),
-    "review_ready": (), "news_check": (), "news_answer": (),
+    "review_ready": (), "news_check": (), "news_answer": (), "news_sources_set": (),
     "data_source": (),   # a data source switched on or off: a setting, not a problem
 }
 #: What a refused order says when a loss limit is the reason (dashboard/risk.py wording).

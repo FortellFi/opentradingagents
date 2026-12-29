@@ -54,6 +54,7 @@ const fmtUsd = (v, d) => isNum(v) ? "$" + Math.abs(v).toFixed(d == null ? 2 : d)
 const fmtUsdS = v => isNum(v) ? (v >= 0 ? "+$" : "\u2212$") + Math.abs(v).toFixed(2) : "n/a";
 const human = s => String(s || ""), idOf = (a, b) => a + ":" + b, byId = () => null;
 const itip = () => "", p2 = n => String(n), sideHTML = s => String(s || "");
+const remoteCan = need => !S.remote;   // state.js: this computer's own page may do everything
 const alertOnce = () => {}, deactivate = () => {}, getJSON = async () => ({});
 const L = {}, P = {}, connect = () => {};
 let PAINTS = 0; const paint = () => { PAINTS++; paintBar(); }, render = () => {};   // real paint() ends in paintBar()
