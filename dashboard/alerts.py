@@ -444,7 +444,9 @@ def classify(source: str, row: Dict, mid: str, rows_for_r=None) -> Optional[Dict
         if not isinstance(exp, (int, float)) or a.get("status") not in (None, "pending"):
             exp = None
         return _msg(mid, at, "decisions", "approval", "Approval waiting",
-                    [_what(row, row.get("order")), (f"Expires {_clock(exp)}. " if exp else "") + "Answer it on the dashboard."],
+                    [_what(row, row.get("order")), ("Its candle closed while the app was off or asleep. "
+                                                     if row.get("asked_kind") == "late" else "")
+                     + (f"Expires {_clock(exp)}. " if exp else "") + "Answer it on the dashboard."],
                     expires=int(exp) if exp else None)
     if ev == "opened":
         money = []

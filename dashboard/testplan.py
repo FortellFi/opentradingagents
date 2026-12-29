@@ -322,7 +322,7 @@ def needs_yes(plan: Dict) -> bool:
     return bool(plan.get("seen")) and not plan.get("problem")
 
 
-def answer(plan_id: str, choice: Any) -> Dict:
+def answer(plan_id: str, choice: Any, source: str = "dashboard") -> Dict:
     """The user's yes or no to a test added after a result. Given on the dashboard page only."""
     if choice not in ("yes", "no"):
         raise ValueError("answer must be yes or no")
@@ -334,7 +334,7 @@ def answer(plan_id: str, choice: Any) -> Dict:
             raise ValueError(f"plan {plan_id} cannot be answered: "
                              + (plan["problem"] or "it was locked before any result, so it needs no yes"))
         return state.journal("test_plan_answer", strategy=plan["strategy"], plan=plan_id, hash=plan["hash"],
-                             choice=choice, source="dashboard")
+                             choice=choice, source=source)
 
 
 # ------------------------------------------------------------------ a run against the plan
@@ -367,6 +367,8 @@ def differences(plan: Dict, s: Any, now: Dict, params: Dict) -> List[str]:
     a, b = now["costs"].get(market_word(mk)) or {}, want["costs"].get(market_word(mk))
     if b is not None:
         out += [f"{word} {a.get(k)}, the plan says {b.get(k)}" for k, word in _COST.items() if a.get(k) != b.get(k)]
+    if (now.get("event_pause") or {}).get(market_word(mk)) != (want.get("event_pause") or {}).get(market_word(mk)):
+        out.append("the event pause is not the one in the plan")
     if now.get("exits") != want.get("exits"):
         out.append("the exit rules are not the ones in the plan")
     moved = [k for k, v in want["rules"].items() if now["rules"].get(k) != v]
