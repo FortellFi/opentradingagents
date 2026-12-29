@@ -11,6 +11,21 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 ## [Unreleased]
 
 ### Added
+- **Screener**: which markets are worth testing a strategy on, and why each one is in or out. It is a
+  list to test, not a list of what to buy. `opentradingagents screen` and the new Screener page filter a
+  source's own market list, a named list or your symbols by daily volume against your own order size,
+  round-trip cost against the usual daily move, trend, distance from the one-year high, days of history
+  and likeness to what already runs. Presets and every rule are visible and can be changed. Markets are
+  read one at a time, behind the live dashboard's own price reads, with a count, the time left and a
+  Stop button; what a stopped run found is kept and never replaces the last full result. When few pass,
+  the answer names the rule that removed the most and the closest misses. `--save-universe` keeps the
+  result as a list for `backtest --universe`.
+- The news check can ask for **two sources**, off by default: `opentradingagents news-sources --two`, or Your
+  profile on the dashboard. A concern then needs two independent sites or one official one (an SEC filing, a
+  government site, a site you add such as your exchange's notices). With less, it is shown as not confirmed, and
+  before paper your agent may go on or wait a day but not reject. Link shorteners, reposts and look-alike
+  addresses do not count; that list can never be complete, so this is a help and not proof. Before live a concern waits for you, as before. The app looks only at where a source
+  is, never at what it says.
 - An **event calendar** (Data page; `opentradingagents events`): when US consumer prices, the jobs
   report and the Fed's rate decision came out and will come out, in your own time, read from the
   official pages (BLS from 2020 to December 2027, the Fed from 2021 to January 2028). It works offline.

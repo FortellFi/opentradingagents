@@ -33,7 +33,7 @@ from . import inputs as inputs_mod
 from . import (accounts, adapters, alerts, backtest, book_check, book_record, costs, data, deployments, desk_stats,
                effective_bets as effbets, events,
                exits, floor_odds, leadtime, lessons, library, live_accounts, live_check,
-               losing_streak, newsgate, odds, orderbook, paper, review, risk, signals, sources,
+               losing_streak, news_sources, newsgate, odds, orderbook, paper, review, risk, signals, sources,
                spec, state, strategy_page, switchoff, testplan, trader, variants, versions, whatif)
 from .providers import cftc, hyperliquid, sec_13f, sec_edgar, sec_form4, treasury
 from . import kept, late_signal, secrets
@@ -352,22 +352,32 @@ def _stored_values(name: str) -> List[str]:
         return []
 
 
-#: Long reads started from the page (a 13F build) run off the request thread, one of each at a time;
-#: the GET of the same route says whether one is running and how it ended.
+#: Long reads started from the page (a screen run, a 13F build) run off the request thread, one
+#: of each at a time; the GET of the same route says whether one is running and how it ended.
 _JOBS: Dict[str, Dict] = {}
 _JOBS_LOCK = threading.Lock()
 
 
-def _start_job(kind: str, fn: Callable[[], Any]) -> Dict:
+def _start_job(kind: str, fn: Callable[..., Any], steps: bool = False) -> Dict:
+    """``steps``: a job that says how far it is and can be stopped. It is called with
+    ``progress(done, total, what)``, kept in the job's status, and ``should_stop()``."""
     with _JOBS_LOCK:
         cur = _JOBS.get(kind) or {}
         if cur.get("running"):
             return {"started": False, "running": True, "says": "One is already running; wait for it."}
         _JOBS[kind] = {"running": True, "started_at": int(time.time()), "error": None, "result": None}
 
+    def progress(done: int, total: int, what: Optional[str]) -> None:
+        with _JOBS_LOCK:
+            _JOBS[kind].update({"done": done, "total": total, "now": what})
+
+    def should_stop() -> bool:
+        with _JOBS_LOCK:
+            return bool(_JOBS[kind].get("stopping"))
+
     def run():
         try:
-            res = fn()
+            res = fn(progress=progress, should_stop=should_stop) if steps else fn()
             with _JOBS_LOCK:
                 _JOBS[kind].update({"running": False, "result": res, "ended_at": int(time.time())})
         except Exception as e:  # noqa: BLE001 - a data job never breaks the dashboard
@@ -376,6 +386,16 @@ def _start_job(kind: str, fn: Callable[[], Any]) -> Dict:
 
     threading.Thread(target=run, daemon=True).start()
     return {"started": True, "running": True}
+
+
+def _stop_job(kind: str) -> Dict:
+    """Ask a job started with ``steps`` to end after the step it is on."""
+    with _JOBS_LOCK:
+        j = _JOBS.get(kind) or {}
+        if not j.get("running"):
+            return {"stopping": False, "running": False, "says": "Nothing is running."}
+        j["stopping"] = True
+    return {"stopping": True, "running": True}
 
 
 def job_status(kind: str) -> Dict:
@@ -2000,6 +2020,27 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json(400, {"error": str(e)})
         elif u.path == "/api/alerts":
             self._json(200, alerts.status())
+        elif u.path == "/api/screen":
+            # The last screen run on this computer, and whether one is running: never a request.
+            from . import screen as screen_mod
+            last, job = screen_mod.last(), job_status("screen")
+            if q.get("plan"):
+                # how long a run with these choices would take, from what is kept here: never a request
+                try:
+                    kw = screen_mod.check_page_input({
+                        k: v for k, v in {"source": q.get("source"), "universe": q.get("universe"),
+                                          "candles": q.get("candles"),
+                                          "symbols": [x.strip() for x in q.get("symbols", "").split(",") if x.strip()],
+                                          "classes": [x for x in q.get("classes", "").split(",") if x]}.items() if v})
+                    return self._json(200, {"plan": {**screen_mod.plan(**kw),
+                                                     "order_usd": screen_mod.order_size(state.load_config())[0]}})
+                except Exception as e:  # noqa: BLE001 - a line of help, never an error on the page
+                    return self._json(200, {"plan": {"known": False}, "says": str(e)[:200]})
+            self._json(200, {"last": last, "job": job, "part": screen_mod.part(bool(job.get("running"))),
+                             "presets": {k: v for k, v in screen_mod.PRESETS.items()},
+                             "measures": screen_mod.MEASURES, "classes": list(screen_mod.CLASSES),
+                             "warnings": screen_mod.WARNINGS,
+                             "says": (last or {}).get("says") or "No screen has been run here yet."})
         elif u.path == "/api/funds":
             # Big fund holdings for one stock, from what is built here: never a request.
             try:
@@ -2044,6 +2085,8 @@ class _Handler(BaseHTTPRequestHandler):
                              "rules_chosen_by_you": not state.rules_are_default()})
         elif u.path == "/api/late-signal":
             self._json(200, late_signal.status())
+        elif u.path == "/api/news-sources":
+            self._json(200, news_sources.status())
         elif u.path == "/api/test-plan":
             self._json(200, testplan.setting())
         elif u.path == "/api/book-check":
@@ -2198,6 +2241,28 @@ class _Handler(BaseHTTPRequestHandler):
                 except Exception as e:  # noqa: BLE001 - a data source can never break a page
                     return self._json(200, {"on": True, "ready": True, "error": str(e)[:200],
                                             "says": "Could not reach SEC EDGAR this time."})
+            elif u.path == "/api/screen":
+                # Run a screen (POST, token-checked, never a poll), off the request thread.
+                from . import screen as screen_mod
+                if body.get("stop") is True:      # ends after the market being read, keeps what was found
+                    return self._json(200, _stop_job("screen"))
+                def _list(v):
+                    return [x.strip() for x in v.split(",") if x.strip()] if isinstance(v, str) else v
+                syms = _list(body.get("symbols"))
+                kw = {"source": body.get("source") or None, "universe": body.get("universe") or None,
+                      "symbols": syms or None, "candles": body.get("candles") or None,
+                      "classes": _list(body.get("classes")) or None, "preset": body.get("preset") or None,
+                      "rules": _list(body.get("rules")) or None, "drop": _list(body.get("drop")) or None,
+                      "venue": body.get("venue") or None, "max_markets": body.get("max", screen_mod.DEFAULT_MAX),
+                      "order_usd": body.get("order_usd")}
+                try:
+                    # names and symbols only: never "-", "csv:<path>" or a path (those are CLI only),
+                    # so a request can never make the dashboard read a local file. No list is saved
+                    # from here; saving one is the CLI's --save-universe.
+                    kw = screen_mod.check_page_input(kw)
+                except screen_mod.ScreenError as e:
+                    return self._json(400, {"error": str(e)})
+                return self._json(200, _start_job("screen", lambda **steps: screen_mod.run(**kw, **steps), steps=True))
             elif u.path == "/api/insiders":
                 # Open-market insider purchases for one symbol, POST and token-checked like filings:
                 # only on a user/agent action, never a poll; a failure is a plain error, never fatal.
@@ -2321,6 +2386,13 @@ class _Handler(BaseHTTPRequestHandler):
                     res = deployments.send_to_paper(body["strategy"], body["symbol"], tags=who)
                 self.live.publish("state", self.live.snapshot())
                 return self._json(200, {"promoted": res, "deployments": deployments.summary()})
+            elif u.path == "/api/news-sources":
+                # Stricter from anywhere (two sources, a site off the official list); back to one source, or a
+                # new official site, is the user's own step.
+                change = {k: body[k] for k in ("min_sources", "official") if k in body}
+                if self._not_the_page(news_sources.needs_the_page(change)):
+                    return
+                return self._json(200, news_sources.set_rule(change, source=who["source"], page=self._from_page()))
             elif u.path == "/api/news-check/answer":
                 # The user's own answer to a news check. The page is the only place to give it:
                 # the CLI can record what an agent found, never answer for the user.

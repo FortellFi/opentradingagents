@@ -322,9 +322,11 @@ ROUTES = {
     "/api/activate": None, "/api/deactivate": None, "/api/connections/add": "page",
     "/api/connections/test": None, "/api/connections/rebaseline": "page", "/api/connections/remove": "page",
     "/api/connections/limits": "looser", "/api/sources": None, "/api/filings": None, "/api/rates": None,
+    "/api/screen": None,                    # reads candles for a list of markets to test
     # reads of the outside sources a user switched on: they loosen nothing
     "/api/insiders": None, "/api/positioning": None, "/api/funds": None, "/api/mood": None,
     "/api/ccxt/install": None, "/api/promote": "looser", "/api/news-check/answer": "page",
+    "/api/news-sources": "looser",
     "/api/alerts/": "page", "/api/version/switch": "page", "/api/stop": None, "/api/discard": None,
     "/api/profile": "looser", "/api/rules": "looser", "/api/trade-settings": "looser",
     "/api/accounts/start": "page", "/api/accounts/keep": "page", "/api/accounts/reopen": "page",
