@@ -9,7 +9,7 @@ import {getJSON, post} from "./app.js";
 import {SCHEM_LABELS, artSections, inline, mdHTML, schematic, schematicKey, sectionChips, sectionTakeaway} from "./library.js";
 import {BT_STATS, D, PRACTICE_USD, deskLoad, statStrip} from "./desk.js";
 import {newsDetailCard} from "./newscheck.js";
-import {ago, fmtDay, fmtUsdS} from "./state.js";
+import {ago, fmtDay, fmtUsdS, remoteCan, remoteWhy} from "./state.js";
 import {accountLabel, conns, positions, stakesTag} from "./trading.js";
 
 /* What page is open and what the server said about it. The symbol, when the route carries
@@ -242,7 +242,7 @@ function planAsk(p, mode){
   if (p.answer || mode !== "required") return `<p class="tpnote">${seen}${p.answer ? ` You said ${esc(p.answer)}.` : ""}</p>`;
   const b = (v, word) => `<button type="button" class="dbtn" data-planans="${v}" data-plan="${esc(p.id)}" ${PLAN.busy ? "disabled" : ""}>${word}</button>`;
   return `<div class="tpask"><p><b>Your yes is needed.</b> ${seen} Its runs cannot pass until you agree, and they stay marked as changed.</p>
-    <div class="tpacts">${b("yes", "Yes, let it count")}${b("no", "No")}</div>
+    ${remoteCan("full") ? `<div class="tpacts">${b("yes", "Yes, let it count")}${b("no", "No")}</div>` : `<p class="tpnote">To answer: ${esc(remoteWhy())}</p>`}
     ${PLAN.err ? `<p class="down" role="alert">${esc(PLAN.err)}</p>` : ""}</div>`;
 }
 function planCard(it){

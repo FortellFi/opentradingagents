@@ -217,6 +217,36 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   New command `opentradingagents what-if [--strategy X] [--symbol Y] [--connection Z]
   [--account A] [--since DATE] [--rule R] [--extra-slots N]` and endpoint `GET /api/whatif` return the same
   JSON with a `says` summary.
+- See the dashboard from another device, behind a rotating access code. Off by default; the
+  local dashboard does not change. `dashboard --remote` adds a second listener on its own
+  loopback port (8766) where every request needs a session, starts a Cloudflare quick tunnel
+  when `cloudflared` is installed (or takes `--public-host` for your own tunnel or Tailscale),
+  and prints the link. `access-code` prints the 10-digit code, which changes every 10 minutes.
+  Wrong codes slow down rather than pause: after 5, each one makes the next try wait longer, up
+  to a minute, and a browser that signed in before has its own count, so a stranger with the link
+  cannot block the owner. A browser stays signed in for 12 hours, with Sign out and
+  `remote --end-sessions`. What the link may do is checked by the server on every request:
+  `read` (see everything, change nothing, the default), `view` (also press Stop all trading and
+  Stop new trades; allowing new trades again needs `full`),
+  `full` (all but keys) and keys over the link. Only the user raises it, on a dashboard page,
+  with a passphrase only they know (stored as a salted PBKDF2 hash, never shown by any command);
+  the first one is set, and a forgotten one cleared, only on the page of the computer that runs the
+  dashboard, never over the link and by no command, so nobody else can claim it that way;
+  the command line can only lower. What is in force is the lower of config.yaml and what a page
+  approved, so a hand edit of config.yaml raises nothing. Power is per browser: one that only
+  entered the code gets view and stop at most; full control and keys need the passphrase in that
+  browser, and lowering ends every unlock at once. Sign-ins, wrong codes, unlocks, raises and
+  lowers are journalled, and every action over the link is marked `remote`, never `dashboard`. This computer's own page shows a calm "Remote access
+  is on" banner (what the link may do, how many browsers are signed in and unlocked, End all
+  sessions, Manage); a user who never used remote access sees nothing. Both pages open a **Remote
+  access** panel, on this computer from the banner's Manage and on the remote page from Manage in
+  the top bar: it shows what the link may do now, picks a level with its risk note, carries the
+  passphrase field only when raising, changes the passphrase (and on this computer's page also sets
+  the first one and clears a forgotten one), and offers Unlock on a locked remote browser.
+  Passphrase fields are cleared after every answer and the live form is never rebuilt while you
+  type. The tunnel stops with the dashboard, also when the dashboard is killed. Remote pages update every few
+  seconds and say which mode they are in. New skill `opentradingagents-remote`, and GrokBot in
+  INSTALL.md.
 - Accounts on a connection. When the account behind a connection ends (time ran out, its loss
   limit, it passed) or a new one starts on the same keys, OTA now notices it, carefully: a new
   account id must show on two good reads, an error or a read with no id never counts. Nothing
@@ -456,6 +486,11 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   runs free. Results already saved are not changed.
 
 ### Fixed
+- What you choose while a signal is being worked out now wins over it. The live loop hands an entry to the
+  trader with the setting it saw a moment before; when you switched the strategy to Off or Ask, switched its
+  version or dropped it in between, the entry could still go out. The trader now reads the live row again, under
+  its lock, before every entry, and sends nothing when it changed or cannot be read. The journal says why. An exit
+  and the close of a reversal always go through.
 - macOS: exchange keys belong to one data folder. The Keychain was asked by connection name alone, so a
   second dashboard on another `OPENTRADINGAGENTS_HOME` (a preview, a test, a copy) with a connection of
   the same name was given the keys of the first and could close its positions. The usual folder keeps
