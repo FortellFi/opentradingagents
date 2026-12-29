@@ -526,6 +526,40 @@ $CLI sources --off sec-edgar
   2-year and 10-year rates and the 10y-2y gap. A past day's rate is used only from the day after it
   was set, so a backtest never sees it early.
 
+## "Which markets should I test this on?" (the screener)
+
+```
+$CLI screen --source phoenix --class stocks --venue phoenix --order-usd 500   # a source's own market list
+$CLI screen --universe us-sector-etfs --preset above-200-day-average
+$CLI screen --symbols NVDA,AMD,AAPL --candles phoenix --rule 'cost_share<=0.2' --no-rule history_days
+$CLI screen --presets      # the named presets, their rules, the measures, the warnings
+$CLI screen --last         # the last run here, no request
+$CLI screen ... --save-universe my-list    # then: $CLI backtest NAME --universe my-list
+```
+
+It filters markets the user can trade and says, for each one, why it is in or out, from daily
+candles: average dollar volume (the source's quote volume when it has one), that volume measured in
+the user's own orders (`volume_vs_order`: `--order-usd`; else the median of their last real
+entries, at least 5; else the smaller of `limits.max_notional_usd` and what their connected account
+could hold, from stored equity times leverage; else `limits.max_notional_usd`; else $1,000. The
+answer says which. The presets want the order to be at most 2% of a day's trading, so when it is not
+from `--order-usd` or their entries, ask the user their usual size), typical daily move, round-trip cost as a share of that move (the
+`--venue` costs, as backtests use them; without a venue the usual cost is assumed and it says so),
+the last close against its 200-day average and its one-year high, days of history, and how alike it
+moves to markets already running. Rules
+are visible and changeable (`--rule 'measure>=N'`, always in quotes, `--no-rule measure`). It suggests what to TEST,
+never what to buy: never present it as a buy list or rank it as advice. Always relay how many were
+screened, how many had too little data, and the survivorship and many-tries warnings, and a row's
+short-history warning (a preset asks only for the history its own measures need, at least 120
+days). When nothing or few pass, `says` names the rule that removed the most and the closest misses:
+relay them. It takes at most `--max` markets in alphabetical order (default 80, enough for a whole
+asset class of a venue; at most 150), one at a time, and stops at a back-off. The first run on
+Phoenix takes about 3 to 6 minutes (one request in two seconds, behind the live dashboard's own
+reads: do not try to speed it up); markets read already are kept, so the next run takes seconds.
+Progress goes to stderr ("34 of 80 markets, reading AAVE, about 3 min left"): tell the user it is
+working. Ctrl-C, or Stop on the page, keeps what was found and never replaces the last full result.
+When `left_out_by_max` is above zero, say so and offer to go on with `--max`.
+
 ## "Any signals?" / "What's happening?"
 
 ```

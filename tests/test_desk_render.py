@@ -787,8 +787,8 @@ def test_the_nav_is_the_four_the_design_has():
     views = sorted(set(re.findall(r'data-view="([a-z]+)"', html)))
     # item 3: Overview and Desk are two rail pages (Overview first), replacing the single Desk item.
     # Data sits next to Connections: it is what strategies and your agent can read, the read-only
-    # counterpart to where you trade.
-    assert views == ["connections", "data", "desk", "library", "overview", "positions", "profile"]
+    # counterpart to where you trade. The Screener finds markets worth testing.
+    assert views == ["connections", "data", "desk", "library", "overview", "positions", "profile", "screen"]
     assert 'id="v-active"' not in html and 'id="v-ideas"' not in html
     assert "paintWatch" not in html and "paintIdeas" not in html
 
