@@ -59,8 +59,7 @@ from statistics import median
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from . import exits as exits_mod
-from . import sessions
-from . import state
+from . import logchain, sessions, state
 
 # Fewest finished (won or lost) signals a rule row needs before its verdict is trusted.
 MIN_FINISHED = 20
@@ -158,14 +157,16 @@ def _read_jsonl(path: Path) -> List[dict]:
     if not path.exists():
         return []
     out = []
-    for line in path.read_text().splitlines():
+    for line in path.read_text(errors="replace").splitlines():
         line = line.strip()
         if not line:
             continue
         try:
-            out.append(json.loads(line))
-        except json.JSONDecodeError:
+            row = json.loads(line)
+        except (ValueError, RecursionError):
             continue
+        if isinstance(row, dict) and isinstance(row.get("at") or 0, (int, float)):
+            out.append(logchain.plain(row))
     return out
 
 

@@ -27,6 +27,8 @@ try:
 except ImportError:  # Windows: only this process's own writers wait for each other
     fcntl = None  # type: ignore
 
+from . import logchain
+
 DEFAULT_CONFIG = {
     "data": {"source": "binance"},
     "account": {"starting_equity_usd": 10000.0},
@@ -1045,8 +1047,7 @@ def journal(event: str, **fields: Any) -> dict:
     entry = {"at": int(time.time()), "event": event, **fields}
     if READ_ONLY:
         return entry
-    with open(home() / "journal.jsonl", "a") as f:
-        f.write(json.dumps(entry, sort_keys=True) + "\n")
+    logchain.append(home() / "journal.jsonl", entry)   # linked to the entry before it
     return entry
 
 
@@ -1080,6 +1081,18 @@ def valid_agent_name(name: Optional[str]) -> Optional[str]:
     if name.lower() in RESERVED_AGENT_NAMES:
         return None
     return name
+
+
+#: Names one agent goes by. Two of them in a comparison are the same agent.
+_AGENT_ALIASES = {"claude": "claude-code", "claude_code": "claude-code", "claudecode": "claude-code",
+                  "codex-cli": "codex", "openai-codex": "codex", "grok": "grokbot", "grok-bot": "grokbot"}
+
+
+def agent_identity(name: Optional[str]) -> str:
+    """One spelling per agent, for comparing names: ``claude`` and ``Claude-Code`` are the same one. A
+    name that is no valid label is ``cli``, nobody in particular."""
+    n = (valid_agent_name(name) or "cli").lower()
+    return _AGENT_ALIASES.get(n, n)
 
 
 def saved_agent_name() -> str:
@@ -1176,17 +1189,28 @@ def record_run(strategy: str, **fields: Any) -> dict:
     two tries was impossible before."""
     n = sum(1 for r in read_runs(strategy)) + 1
     entry = {"n": n, "strategy": strategy, "started_at": int(time.time()), **fields}
-    with open(home() / RUNS, "a") as f:
-        f.write(json.dumps(entry, sort_keys=True) + "\n")
+    logchain.append(home() / RUNS, entry)
     return entry
+
+
+def _entries(p: Path) -> List[dict]:
+    """The entries of a log. A line cut off by a crash, or not an entry, is left out."""
+    out = []
+    for line in p.read_text(errors="replace").splitlines():
+        try:
+            row = json.loads(line) if line.strip() else None
+        except (ValueError, RecursionError):
+            continue
+        if isinstance(row, dict):
+            out.append(logchain.plain(row))
+    return out
 
 
 def read_runs(strategy: Optional[str] = None) -> List[dict]:
     p = home() / RUNS
     if not p.exists():
         return []
-    runs = [json.loads(line) for line in p.read_text().splitlines() if line.strip()]
-    return [r for r in runs if strategy is None or r.get("strategy") == strategy]
+    return [r for r in _entries(p) if strategy is None or r.get("strategy") == strategy]
 
 
 # ---------------------------------------------------------------- share offer memory
@@ -1232,4 +1256,4 @@ def read_journal() -> List[dict]:
     p = home() / "journal.jsonl"
     if not p.exists():
         return []
-    return [json.loads(line) for line in p.read_text().splitlines() if line.strip()]
+    return [e for e in _entries(p) if str(e.get("event")) not in logchain.OWN]   # its own marks: nobody's action

@@ -309,7 +309,8 @@ export async function newsAnswer(strategy, symbol, step, answer, checkId, start)
     // a stale check: the server answers 409 with the fresh status. Show the new content and the
     // message; never resend on the user's behalf.
     NEWS.err = {key, msg: e.message};
-    if (e.data && e.data.news_hold) await refresh(strategy); else paint();
+    // the answer is saved, and the sceptic check holds the start that was asked for with it
+    if (e.data && (e.data.news_hold || e.data.sceptic_hold)) await refresh(strategy); else paint();
   }
 }
 export async function newsHeld(strategy, symbol, step){

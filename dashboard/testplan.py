@@ -115,7 +115,7 @@ def trace() -> Dict[str, List[Dict]]:
                 continue
             try:
                 e = json.loads(line)
-            except ValueError:
+            except (ValueError, RecursionError):
                 continue
             ev = e.get("event")
             # a row from before the version was kept in it cannot say which try it was

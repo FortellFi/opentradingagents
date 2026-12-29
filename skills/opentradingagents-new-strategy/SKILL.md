@@ -477,6 +477,17 @@ a pass, say plainly which version it is and how many versions you tried to get i
 the first try is worth more than the best of twenty; presenting the best of twenty as if it
 were the first try is the one thing this feature exists to prevent.
 
+## After a pass: the sceptic check, when it is on
+
+When `$CLI sceptic setting` says `advice` or `required`, a passing backtest ends with a `sceptic`
+line. You built this strategy, so you are not its reviewer: tell the user, and hand
+`$CLI sceptic brief <strategy> --symbol X` to a different agent, session or person. Do not record a
+verdict on your own strategy, and do not edit it to get past one: an edit makes the verdict out of
+date and the review starts again. The facts in the brief (the result without its best trades and
+best quarter, costs doubled, settings moved 20%, long and short apart, tries, and overlap with
+running strategies) are questions, not proofs; read each note. Details are in the opentradingagents
+skill.
+
 ## After a result: sharpen one lesson
 
 Once you have a result, add or sharpen **one** lesson, and only when it would change a future
