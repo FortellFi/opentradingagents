@@ -1457,7 +1457,11 @@ def cmd_paper(args) -> None:
     """What every forward test has done since it started, and whether it is ready."""
     cfg = state.load_config()
     if args.name:
-        t = paper.track(args.name, args.symbol, cfg)
+        from . import recent
+        # with_trades so the recent 7/30 day view can slice this run's own closed trades; no
+        # second backtest is run for it.
+        t = paper.track(args.name, args.symbol, cfg, with_trades=True)
+        t["last_days"] = recent.for_strategy(args.name, args.symbol, cfg, paper_track=t)
         _print({**t, "readiness": paper.readiness(t, cfg)})
     else:
         _print({"paper": paper.tracks(cfg)})

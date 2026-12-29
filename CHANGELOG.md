@@ -11,6 +11,17 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 ## [Unreleased]
 
 ### Added
+- **Recent form: the last 7 and 30 days beside the long tested result.** A backtest or forward test
+  tells you a strategy worked over its whole history, not whether it is still working now. Every paper
+  card, the paper detail page, the strategy page and `opentradingagents paper <strategy> --symbol X`
+  now carry a `last_days` block: the last 7 and 30 days, each window naming its kind (real live trades
+  when the strategy trades live on the account trading now, else paper) with the trade count beside it,
+  and a quiet reference row of the tested result so the two are compared per trade, not a years percent
+  against a 7 day one. A window is marked `worse` only when its average result per trade is below what
+  the test's own trades would give by bad luck in all but 1 in 100 draws (it takes at least 8 recent and
+  30 tested trades; with fewer it says it cannot tell). The mark is information only and switches nothing
+  off. The paper card also now shows its newest closed trades as win/loss marks. No new backtest is run:
+  the windows reuse the trades each track already computed and one scoped read of the trade journal.
 - The **sceptic check**, off by default: after a backtest passes, a reviewer who did not build the
   strategy tries to prove it wrong. `opentradingagents sceptic brief <strategy> --symbol X` gives another
   agent, or you, the facts (the result without its best 5 trades and its best quarter, costs doubled,
