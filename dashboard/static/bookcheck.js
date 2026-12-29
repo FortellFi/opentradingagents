@@ -10,7 +10,7 @@
  *  scope, sees no clash with the other pages. */
 import {$, esc, setHTML} from "./util.js";
 import {getJSON, post} from "./app.js";
-import {S, fmtUsd, itip} from "./state.js";
+import {S, fmtUsd, hereOnly, itip, remoteCan} from "./state.js";
 import {askConfirm} from "./trading.js";
 
 export const BC = {data: null, loading: false, err: null, busy: false, msg: null, edit: null, showLimits: false, at: 0};
@@ -153,14 +153,14 @@ export function bcCard(){
   return wrap(`<div class="profq"><div class="qh"><h3>Should a new entry be checked against the order book first?${itip(st.applies_to || "New entries only. Never an exit, a stop, a target or a close.")}</h3></div>
     <p class="help">On a thin market an order can pay far more than the price you see. Just before an entry goes out, this reads the book and works out what filling it would really cost.</p>
     ${st.problem ? `<p class="help down" role="alert">${esc(st.problem)}.</p>` : ""}
-    <div class="opts">${BC_MODES.map(([v, label, note]) => `
+    ${hereOnly(`<div class="opts">${BC_MODES.map(([v, label, note]) => `
       <button type="button" class="opt" data-bcmode="${v}" aria-pressed="${e.mode === v}"><b>${label}</b><small>${note}</small></button>`).join("")}</div>
     ${on ? `<p class="bc-ex" data-bcex>${esc(bcExample(e.mode, e))}</p>
-    <button type="button" class="link" data-bclimits aria-expanded="${BC.showLimits}">${BC.showLimits ? "Hide the limits" : "Change the limits"}</button>
+    <button type="button" class="link" data-bclimits data-look aria-expanded="${BC.showLimits}">${BC.showLimits ? "Hide the limits" : remoteCan("here") ? "Change the limits" : "See the limits"}</button>
     ${BC.showLimits ? bcLimits() : ""}` : ""}
     <p class="dnote">${bcVenues()}${on ? " Backtests cannot apply this check: past order books are not known." : ""}</p>
     <div class="bc-act"><button type="button" class="dbtn" data-bcsave ${BC.busy || !dirty ? "disabled" : ""}>${BC.busy ? "Saving…" : "Save"}</button>
-      <span class="bc-msg ${BC.msg && BC.msg.bad ? "down" : ""}" role="status">${BC.msg ? esc(BC.msg.text) : ""}</span></div>
+      <span class="bc-msg ${BC.msg && BC.msg.bad ? "down" : ""}" role="status">${BC.msg ? esc(BC.msg.text) : ""}</span></div>`)}
     ${bcTable()}</div>`);
 }
 

@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 from typing import List, Optional
 
-from . import (__version__, accounts, alerts, backtest, book_check, book_record, case_against, codecheck, costs as costs_mod, dashboard, data, deflated, deployments, events, exits,
+from . import (__version__, accounts, alerts, backtest, book_check, book_record, case_against, certs, codecheck, costs as costs_mod, dashboard, data, deflated, deployments, events, exits,
                fewtrades, fingerprint, floor_odds, inputs as inputs_mod, kept, late_signal, leadtime, lessons, library, liquidation,
                live_accounts, live_check, logchain, losing_streak, markets, nearby, news_sources, newsgate, odds, paper, pauses, pooled,
                random_entry, review, risk, sceptic, share, sources, spec, state,
@@ -1747,17 +1747,17 @@ def cmd_limits(args) -> None:
         proposed[k] = risk.validate_limit(k, proposed[k])
     changed = {}
     if proposed:
-        # the default switch-off rule is checked as a whole before anything is written
-        switchoff.validate_limits({**cfg["limits"], **proposed})
-        # The CLI may only tighten. If any value in this command loosens a limit (or sets the
-        # floor for the first time), refuse the whole command, write nothing, and say where to
-        # go. Loosening is a decision the user makes in the dashboard, not the agent's to make.
-        refusal = state.limits_loosening_reason(proposed, cfg["limits"])
-        if refusal:
-            raise ValueError(refusal)
-        for k, value in proposed.items():
-            cfg = state.set_limit(k, value)
-            changed[k] = value
+        def judge(now):
+            # the default switch-off rule is checked as a whole before anything is written
+            switchoff.validate_limits({**now, **proposed})
+            # The CLI may only tighten. If any value in this command loosens a limit (or sets the
+            # floor for the first time), refuse the whole command, write nothing, and say where to
+            # go. Loosening is a decision the user makes in the dashboard, not the agent's to make.
+            return state.limits_loosening_reason(proposed, now)
+        # judged against the limits in force at the write, not the ones read above: the user may
+        # have tightened one on the page in between
+        cfg = state.set_limits(proposed, judge)
+        changed = dict(proposed)
     if changed:
         # record which agent set these, so the Desk's recent-actions panel can say so (a person
         # typing the command themselves is attributed to "agent", not to any named agent)
@@ -2361,7 +2361,7 @@ def build_parser() -> argparse.ArgumentParser:
                     help="slippage per side in bps, in place of the venue's. 0 runs with none")
     sp.add_argument("--funding-bps", type=float, default=0.0,
                     help="perpetual funding in bps per 8 hours on position notional; positive means "
-                         "longs pay shorts. Pro-rated by bar duration. Leave 0 for spot markets")
+                         "longs pay shorts. Pro-rated by the time held. Leave 0 for spot markets")
     sp.add_argument("--write", action="store_true", help="write backtest.json into the strategy folder")
     sp.add_argument("--trades", action="store_true", help="include the trade list")
     sp.add_argument("--changed", action="append", metavar="LINE",
@@ -2923,7 +2923,7 @@ def main(argv: Optional[List[str]] = None) -> None:
         if kept.status():
             sys.exit(1)
     except (spec.SpecError, ValueError, RuntimeError, OSError) as e:
-        _print({"error": str(e)})
+        _print(certs.fields(e))
         sys.exit(2)
 
 
