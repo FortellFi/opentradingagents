@@ -149,6 +149,7 @@ exits:                     # optional; off unless set
   trailing_stop:           # R = the entry's stop distance, the unit the trade was sized on
     activation_r: 1.0      # start trailing once the best close is 1R in profit
     distance_r: 0.5        # keep the stop 0.5R behind the best close; it only ever tightens
+event_pause: true          # optional; no new trades around CPI, the jobs report and the Fed decision
 news_check: true           # optional; look at the news before paper and before live (see below)
 tags: [trend]
 built_from: [vwap, value-area]   # optional: the Library slugs the idea uses (see below)
