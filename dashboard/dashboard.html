@@ -2876,6 +2876,10 @@ body.cx-open{overflow:hidden}
 .opt small{color:var(--text-2);font-size:12px;line-height:1.4}
 .opt:hover{border-color:var(--line-2);background:var(--bg-hover)}
 .opt[aria-pressed=true]{border-color:var(--accent);background:var(--accent-bg)}
+/* a control that is not available here (over the remote link, or not yet) looks it: the choice in force stays readable */
+.opt:disabled,.ep-chip:disabled,.pf-num:disabled,.bc-num :disabled,.nr-sites button:disabled,.nr-add input:disabled{opacity:.6;cursor:not-allowed}
+.opt:disabled:not([aria-pressed=true]):hover{border-color:var(--line);background:var(--surface)}
+.hereonly{margin-top:8px}
 .money{display:flex;align-items:center;gap:10px}
 .money input{font:inherit;font-size:21px;font-weight:600;color:var(--text);background:none;border:0;
              border-bottom:1px solid var(--line-2);padding:5px 0;outline:0;width:150px;font-variant-numeric:tabular-nums}
