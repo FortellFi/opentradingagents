@@ -221,3 +221,28 @@ def test_a_stop_on_the_wrong_side_shows_short_prices():
     from dashboard import plain_words as pw
     assert pw.plain("the stop 40.91823763855046 is on the wrong side of the price 40.9") == \
         "The stop (40.9182) is on the wrong side of the price (40.9)."
+
+
+@pytest.mark.parametrize("code,said", [(10, "as expired"), (62, "for another name"), (20, "who issued")])
+def test_a_certificate_error_keeps_its_cause_and_its_next_step(code, said):
+    """certs.py words it first; this layer must not turn it into "could not reach", and a key an address
+    carries in the technical text is hidden like in any other text."""
+    import ssl
+
+    from dashboard import certs
+    from dashboard import plain_words as pw
+    from dashboard import secret_scan
+    c = ssl.SSLCertVerificationError(1, "[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed (_ssl.c:1010)")
+    c.verify_code = code
+    key = "ota_madeup_4f9c2b7de1a84c03"
+    secret_scan.remember_exact([key])
+    for text in (f"Fortell GET /whoami failed: {c}",
+                 f"Fortell GET /whoami failed: {c}. The balance was not read, so nothing was changed"):
+        e = RuntimeError(text)
+        e.__cause__ = c
+        was = certs.fields(e, key=True)
+        out = pw.payload({**was, "account_technical": f"/v1/{key}/me: {c}", "technical": f"/v1/{key}/me: {c}"})
+        assert out["error"] == was["error"] and said in out["error"] and "detail" not in out
+        assert out.get("steps") == was.get("steps")
+        for k in ("technical", "account_technical"):
+            assert key not in out[k] and "CERTIFICATE_VERIFY_FAILED" in out[k]

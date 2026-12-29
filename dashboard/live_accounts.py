@@ -17,7 +17,7 @@ import threading
 import time
 from typing import Callable, Dict, List, Optional
 
-from . import secrets
+from . import certs, secrets
 
 #: The account_summary fields that are safe to put on the page: money and timing, never a key
 #: or an account identifier. account_id, account numbers and the like are deliberately absent.
@@ -39,7 +39,7 @@ def _msg(e: Exception, name: str) -> str:
         hide = [str(v) for v in (secrets.load(name) or {}).values()]
     except Exception:  # noqa: BLE001 - an unreadable store has nothing to hide
         hide = []
-    return secrets.redact(str(e), hide) or e.__class__.__name__
+    return secrets.redact(certs.say(e, key=True), hide) or e.__class__.__name__
 
 
 def _public_summary(summary) -> Optional[Dict]:
