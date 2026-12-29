@@ -262,3 +262,13 @@ def test_trading_reads_every_setting_while_one_is_being_saved():
     finally:
         go.set()
         t.join(5)
+
+
+def test_a_check_that_writes_the_config_itself_fails_at_once_and_blocks_nobody():
+    """The file lock would wait for itself for ever, and every later change of a setting behind it."""
+    before = state.load_config()["limits"]
+    with pytest.raises(RuntimeError, match="nothing was written"):
+        state.set_limits({"max_risk_per_trade_usd": 1.0}, lambda now: state.set_limit("max_daily_loss_usd", 2.0) and None)
+    assert state.load_config()["limits"] == before
+    state.set_limits({"max_risk_per_trade_usd": 1.0})            # the lock is free again
+    assert state.load_config()["limits"]["max_risk_per_trade_usd"] == 1.0

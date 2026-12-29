@@ -15,11 +15,8 @@ import ssl
 import sys
 from typing import Any, Dict, Iterable, List, Optional
 
-from . import secrets
-from .adapters import NoFillError, ProtectionError, UnknownOrderError
-
 #: What an order came to is never reworded, whatever caused it: "it may be live, with no stop" stands.
-OUTCOMES = (UnknownOrderError, ProtectionError, NoFillError)
+OUTCOMES = ("UnknownOrderError", "ProtectionError", "NoFillError")
 
 #: OpenSSL's verify codes, in the groups a person can act on.
 CODES = {10: "expired", 9: "early", 62: "name", 63: "name", 64: "name",
@@ -59,6 +56,22 @@ NOT_SENT = "Nothing was sent on this connection: the certificate is checked firs
 KEY_NOT_SENT = "Your key was not sent on this connection: the certificate is checked first."
 
 
+def _outcome(x: BaseException) -> bool:
+    """Whether ``x`` says what an order came to. The adapters are asked only when they are loaded: without
+    them no such error exists, and paper, the reviews and Auto ideas use this module and never load them."""
+    mod = sys.modules.get(f"{__package__}.adapters")
+    return isinstance(x, tuple(c for c in (getattr(mod, n, None) for n in OUTCOMES) if c is not None))
+
+
+def _redact(text: str, hide: Iterable[str]) -> str:
+    """``secrets.redact``. The key store is loaded only by a caller that has key values to hide."""
+    hide = list(hide)
+    if not hide:
+        return text
+    from . import secrets
+    return secrets.redact(text, hide)
+
+
 def _next(e: BaseException) -> List[BaseException]:
     """What ``e`` was raised from. An adapter's ``raise ... from None`` still keeps its cause in
     ``__context__``; ``requests`` (CCXT) wraps the real error in ``args`` and ``reason``."""
@@ -76,7 +89,7 @@ def _chain(e: BaseException) -> List[BaseException]:
         if id(x) in seen:
             continue
         seen.add(id(x))
-        if isinstance(x, OUTCOMES):
+        if _outcome(x):
             return []
         if isinstance(x, ssl.SSLCertVerificationError):
             return path
@@ -162,7 +175,7 @@ def technical(e: BaseException, hide: Iterable[str] = ()) -> Optional[str]:
     text = str(e)
     if "CERTIFICATE_VERIFY_FAILED" not in text or str(c) not in text:   # CCXT names only the address
         text = f"{text.rstrip('. ')}: {c}"
-    text = re.sub(r"\?[^\s'\")>]*", "?...", secrets.redact(text, hide))   # a signed address: its query is not needed
+    text = re.sub(r"\?[^\s'\")>]*", "?...", _redact(text, hide))   # a signed address: its query is not needed
     return text[:600]
 
 
@@ -170,7 +183,7 @@ def fields(e: BaseException, hide: Iterable[str] = (), key: bool = False, limit:
     """``{"error": ...}`` for a JSON answer. When it was reworded, ``"technical"`` beside it is the text
     as Python gave it, and ``"steps"`` the same message in parts. ``hide``: key values that must not show."""
     hide = list(hide)
-    out: Dict[str, Any] = {"error": secrets.redact(say(e, key, limit), hide)}
+    out: Dict[str, Any] = {"error": _redact(say(e, key, limit), hide)}
     c = problem(e)
     if c is not None:
         out["technical"] = technical(e, hide)

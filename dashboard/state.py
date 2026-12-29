@@ -897,16 +897,25 @@ def set_config_paths(values: Dict[str, Any],
 
 
 _config_mutex = RLock()
+_config_held = threading.local()
 
 
 @contextmanager
 def _config_lock() -> Iterator[None]:
-    """Hold while config.yaml is read, changed and written back."""
+    """Hold while config.yaml is read, changed and written back. Never taken twice by one thread: the
+    file lock would then wait for itself for ever, and every later change of a setting behind it. A
+    ``judge`` that writes the config is a mistake in the code, so it fails at once and says so."""
     with _config_mutex:
+        if getattr(_config_held, "on", False):
+            raise RuntimeError("the config is being changed already by this same step, so nothing was written")
         with open(home() / ".config.lock", "a") as f:
             if fcntl:
                 fcntl.flock(f, fcntl.LOCK_EX)
-            yield   # closing the file lets the lock go
+            _config_held.on = True
+            try:
+                yield   # closing the file lets the lock go
+            finally:
+                _config_held.on = False
 
 
 def set_limit(key: str, value) -> Dict[str, Any]:

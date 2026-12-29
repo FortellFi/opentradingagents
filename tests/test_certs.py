@@ -4,6 +4,7 @@ The errors are real ones: a TLS server on this computer shows a certificate made
 (tests/fixtures/certs), and Python's own check refuses it. Nothing here reaches a venue."""
 import io
 import json
+import os
 import re
 import shutil
 import ssl
@@ -21,6 +22,7 @@ import pytest
 from dashboard import certs, cli, dashboard, data, entry_retry, paper, practice, screen, sources, state, trader
 from dashboard.adapters import AdapterError, NoFillError, ProtectionError, UnknownOrderError, fortell, orders
 
+ROOT = Path(__file__).resolve().parents[1]
 FIX = Path(__file__).parent / "fixtures" / "certs"
 KEY = "sample-key-0123456789"
 
@@ -332,6 +334,23 @@ def test_wording_an_error_changes_nothing_an_order_is_decided_by(site):
 
 
 # ------------------------------------------------------------------ what is left alone
+
+def test_wording_an_error_loads_no_adapter_and_no_key_store():
+    """Paper, the daily review and Auto ideas word their errors here too, and must stay apart from trading."""
+    code = ("import sys, ssl\nfrom dashboard import certs\n"
+            "e = ssl.SSLCertVerificationError(1, 'certificate has expired')\nassert certs.fields(e)['steps']\n"
+            "print([m for m in sys.modules if m in ('dashboard.adapters', 'dashboard.secrets', 'dashboard.trader')])")
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60, cwd=str(ROOT),
+                       env={**os.environ, "PYTHONPATH": str(ROOT)})
+    assert r.stdout.strip() == "[]", r.stdout + r.stderr
+
+
+@pytest.mark.parametrize("kind", [UnknownOrderError, ProtectionError, NoFillError])
+def test_what_an_order_came_to_is_never_reworded(kind):
+    e = kind("it may be live, with no stop")
+    e.__cause__ = ssl.SSLCertVerificationError(1, "certificate has expired")
+    assert certs.problem(e) is None and certs.fields(e) == {"error": "it may be live, with no stop"}
+
 
 def test_what_the_rest_of_a_message_says_is_kept(site):
     bad = refused(site("other-name"))
