@@ -483,6 +483,8 @@ are. The user can do this on the Data page; you can do it on the command line.
 $CLI sources                                        # list every source and its state
 $CLI sources --on sec-edgar --contact you@example.com   # switch SEC EDGAR on and give its contact
 $CLI sources --on us-treasury                        # US Treasury rates (no contact needed)
+$CLI sources --on us-events-fed                      # Fed meeting dates, for the event calendar (no contact)
+$CLI sources --on us-events-bls --contact you@example.com   # US jobs and CPI dates; BLS asks for a contact
 $CLI sources --test sec-edgar                        # one small request to check it
 $CLI sources --off sec-edgar
 ```
@@ -495,6 +497,12 @@ $CLI sources --off sec-edgar
   a strategy has a news check on a US stock and this source is on, the news check brief lists the
   important recent filings as sources to look at. You still decide; a filing blocks nothing by
   itself. A crypto, commodity or ETF with no matching ticker just says "no filings for this market".
+- **Event calendar** (Economy): `$CLI events` lists the next US consumer prices (CPI), jobs report and
+  Fed decision (FOMC) with their times in UTC, `--past N` the last ones, `--coverage` how far the dates
+  go. The dates ship with the code, read from the official pages, so this works with both sources off.
+  `$CLI events --refresh` checks the official pages of the sources that are on; it changes only dates to
+  come, and refuses a page that drops a known date. A moment outside the covered days is unknown, never
+  "no event". The event pause (see the trade skill) uses it.
 - **US Treasury** daily rates (Economy): `$CLI rates [--days N]` shows the latest known 3-month,
   2-year and 10-year rates and the 10y-2y gap. A past day's rate is used only from the day after it
   was set, so a backtest never sees it early.

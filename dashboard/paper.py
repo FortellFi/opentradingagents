@@ -27,7 +27,8 @@ the available history.
 import time
 from typing import Dict, List, Optional
 
-from . import backtest, costs as costs_mod, data, deployments, exits, inputs as inputs_mod, sessions, spec, state, stats, versions
+from . import (backtest, costs as costs_mod, data, deployments, events, exits, inputs as inputs_mod, sessions, spec,
+               state, stats, versions)
 
 DAY = 86_400.0
 #: A backtest needs a minimum of bars before its numbers mean anything.
@@ -126,10 +127,15 @@ def track(strategy: str, symbol: str, cfg: Dict, candles: Optional[List[dict]] =
     if used_inputs:
         base["inputs"] = {n: used_inputs[n]["says"] for n in used_inputs["used"]}
     res = None
+    # the event pause as it stood at each decision (events.gate_on_record): switching it on or
+    # changing it never rewrites an earlier paper trade. None runs exactly as before.
+    gate = events.gate_on_record(s, symbol)
     if window and len(warm) + len(window) >= MIN_BARS:
         res = backtest.run(s, warm + window, fee_bps=costs["fee_bps"], slippage_bps=costs["slippage_bps"],
                            oos_fraction=0.0, trade_from_ts=window[0]["ts"], exits=exits.effective(s, cfg),
-                           open_stop=open_stop)
+                           entry_gate=gate, open_stop=open_stop)
+        if gate is not None:
+            base["event_pause"] = {"rule": events.rule_record(gate), "held": res["event_pause"]["held"]}
         if open_stop:
             base["costs"] = {**costs, "open_stop": res["costs"]["open_stop"]}
     # What paper holds right now: its own run's last trade, if the run ended inside it. Not the

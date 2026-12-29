@@ -370,6 +370,8 @@ def differences(plan: Dict, s: Any, now: Dict, params: Dict) -> List[str]:
         # a plan locked before this cost existed says nothing about it, so it is not held against a run
         a = {k: v for k, v in a.items() if k != "open_stop_r" or k in b}
         out += [f"{word} {a.get(k)}, the plan says {b.get(k)}" for k, word in _COST.items() if a.get(k) != b.get(k)]
+    if (now.get("event_pause") or {}).get(market_word(mk)) != (want.get("event_pause") or {}).get(market_word(mk)):
+        out.append("the event pause is not the one in the plan")
     if now.get("exits") != want.get("exits"):
         out.append("the exit rules are not the ones in the plan")
     moved = [k for k, v in want["rules"].items() if now["rules"].get(k) != v]

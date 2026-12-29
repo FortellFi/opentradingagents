@@ -69,7 +69,7 @@ import re
 import statistics
 from typing import Callable, Dict, List, Optional, Tuple
 
-from . import stats
+from . import events, stats
 
 #: Journal events that record why a signal was NOT traded, newest wins when several share an id.
 _MISS_EVENTS = ("skipped", "rejected", "failed", "nofill", "approval_expired",
@@ -934,7 +934,8 @@ def _one_pair(cfg, s, strat, sym, conn, trips, positions, deploy_log, trade_log,
     # a stop at the US open costs what it costs in a backtest (sessions.py); nothing for other markets
     open_stop = sessions.open_stop_shown(cfg, price_source, sym, s.timeframe)
     bt_result = backtest.run(s, candles, fee_bps=costs["fee_bps"], slippage_bps=costs["slippage_bps"],
-                             oos_fraction=0.0, trade_from_ts=covered_from, exits=rules, open_stop=open_stop)
+                             oos_fraction=0.0, trade_from_ts=covered_from, exits=rules,
+                             entry_gate=events.gate_on_record(s, sym), open_stop=open_stop)
     if open_stop:
         costs = {**costs, "open_stop": bt_result["costs"]["open_stop"]}
 

@@ -3769,6 +3769,35 @@ a.dbtn.ghost{text-decoration:none}
 .br-facts div{display:flex;justify-content:space-between;gap:12px}
 .br-facts dt{color:var(--text-3)}
 .br-facts dd{margin:0;text-align:right}
+
+/* ── the event calendar (Data) and the event pause (Your profile) ── */
+.ec-note{margin:0;font-size:12.5px;line-height:1.5;padding:9px 12px;border:1px solid color-mix(in srgb,var(--warn) 40%,var(--line));border-radius:8px;background:var(--warn-bg)}
+.ec-list{list-style:none;margin:0;padding:0;font-size:12.5px}
+.ec-list li{display:grid;grid-template-columns:170px 1fr auto;gap:4px 14px;align-items:baseline;padding:9px 0;border-bottom:1px solid var(--line)}
+.ec-list li:last-child{border-bottom:0}
+.ec-list b{display:block;font-size:13px}
+.ec-list span{color:var(--text-3);font-size:12px}
+.ec-list .link{text-decoration:none;font-size:12px}
+.ec-list em{font-style:normal;color:var(--warn)}
+.ec-list.ec-held li{grid-template-columns:110px 1fr auto}
+.ec-more,.ep-cal{font-size:12.5px;align-self:flex-start;cursor:pointer}
+.ec-cov{display:flex;flex-wrap:wrap;gap:4px 18px;font-size:12px;color:var(--text-2)}
+.ec-cov b{flex-basis:100%;font-size:11.5px;color:var(--text-3)}
+#eventpause .ec-note{margin-bottom:12px}
+.ep-fields{display:flex;flex-direction:column;gap:8px;margin:12px 0;padding:14px;border:1px solid var(--line);border-radius:12px;background:var(--bg)}
+.ep-lab{font-size:11.5px;font-weight:700;color:var(--text-3)}
+.ep-chips{display:flex;flex-wrap:wrap;gap:7px;margin-bottom:4px}
+.ep-chip{font:inherit;font-size:12.5px;color:var(--text-2);background:var(--bg-sub);border:1px solid var(--line);border-radius:9px;padding:6px 11px;cursor:pointer}
+.ep-chip[aria-pressed=true]{border-color:var(--accent);background:var(--accent-bg);color:var(--text)}
+.ep-cmd{display:block;margin-top:6px;overflow-wrap:anywhere}
+#eventpause .dnote{line-height:1.5;margin-top:6px}
+.ep-act{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:12px}
+#eventpause .ep-act .dnote{margin:0}
+.ep-act .ep-cal{margin-left:auto;align-self:center}
+@media(max-width:760px){
+  .ec-list li{grid-template-columns:1fr auto}
+  .ec-list .ec-when{grid-column:1/-1;display:flex;gap:8px;align-items:baseline}
+}
 </style>
 </head>
 <body data-pane="list">
