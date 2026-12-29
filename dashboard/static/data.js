@@ -17,6 +17,7 @@
 import {$, esc, setHTML} from "./util.js";
 import {post} from "./app.js";
 import {ago} from "./state.js";
+import {brPaint} from "./bookrecord.js";
 
 export const DS = {data: null, loading: false, err: null, q: "", filter: "all", msg: "", busy: null};
 
@@ -310,11 +311,13 @@ export function paintData(force){
       </div>
       ${nothing ? `<div class="dcard"><div class="dempty">No sources match. Clear the search or the filter.</div></div>` : ""}
       ${cards ? `<section class="sr-group"><h2>Sources</h2><div class="srs">${cards}</div></section>` : ""}
+      <section class="sr-group"><h2>Order book</h2><div class="srs" id="bookrecord"></div></section>
       ${prices.length ? `<section class="sr-group"><h2>Prices · built in</h2>
         <div class="sr-pgrid">${prices.map(dsPriceRow).join("")}</div></section>` : ""}`;
   }
   if (force) el._h = null;
   setHTML(el, html);
+  brPaint();   // the order book recorder paints its own card into its holder
 }
 
 /* ── events ── */

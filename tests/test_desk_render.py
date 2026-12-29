@@ -497,7 +497,7 @@ def profile_source() -> str:
     src = src.replace('function paintProfile(force){\n  const el = $("#profile");\n  if (!el) return;',
                       "function paintProfileHTML(){")
     src = src.replace("  if (!P.data && !P.loading && !P.err) profLoad();\n", "")
-    src = src.replace("  if (force) el._h = null;\n  setHTML(el, html);\n}", "  return html;\n}")
+    src = src.replace("  if (force) el._h = null;\n  setHTML(el, html);\n  bcPaint();   // the order book check paints its own card into its holder\n}", "  return html;\n}")
     return src
 
 
@@ -1520,6 +1520,28 @@ def test_the_profile_holds_the_test_plan_setting(strat_home, tmp_path):
     assert 'data-planmode="off" aria-pressed="true"' in html and 'data-planmode="required" aria-pressed="false"' in html
     link = shown(False)                                # over the remote link, locked: seen, not changed
     assert link.count("data-planmode=") == link.count(' disabled><b>') == 3 and "To change it: enter your passphrase" in link
+
+
+def test_the_profile_holds_the_late_signal_setting(strat_home, tmp_path):
+    from dashboard import late_signal, state
+
+    def page(st):
+        src = PROF_HARNESS.replace("Object.assign(P, {data: __DATA__})",
+                                   f"Object.assign(P, {{data: __DATA__, late: {json.dumps(st)}}})").replace("__CAN__", "true")
+        f = tmp_path / "l.js"
+        f.write_text(src.replace("__PROF__", profile_source()).replace("__RULES__", rule_rows()).replace("__CONNS__", "[]")
+                     .replace("__DATA__", json.dumps(state.onboarding())).replace("__UTILSRC__", module("util")))
+        return json.loads(subprocess.run(["node", str(f)], capture_output=True, text=True).stdout)["html"]
+    html = page(late_signal.status())
+    assert 'data-latechoice="enter" aria-pressed="true"' in html and "Not chosen by you yet." in html
+    late_signal.set_choice("skip", source="<b>agent")
+    html = page(late_signal.status())
+    assert 'data-latechoice="skip" aria-pressed="true"' in html and "Set by &lt;b&gt;agent." in html
+    (state.home() / late_signal.FILE).write_text("{bad")
+    assert 'role="alert"' in page(late_signal.status())
+    html = page({"failed": True})                       # the read failed: said, and nothing to press
+    assert "could not be read" in html and "data-latechoice" not in html
+    assert ">Late signals<" not in page(None)
 
 
 def test_no_case_against_card_when_there_is_none(strat_info, payloads, tmp_path):
