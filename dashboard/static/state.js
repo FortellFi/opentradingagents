@@ -10,7 +10,9 @@ import {paintProfile} from "./profile.js";
 import {STRAT, paintStrategy} from "./strategy.js";
 import {paintBar, paintConnections, paintSetup, paintTrading, trading} from "./trading.js";
 import {paintData} from "./data.js";
+import {paintRemoteBanner, paintRemotePanel} from "./remote.js";
 import {paintWhatif} from "./whatif.js";
+import {paintScreen, scLoadSources} from "./screen.js";
 
 export const qs = new URLSearchParams(location.search);
 if (qs.get("theme")) document.documentElement.dataset.theme = qs.get("theme");
@@ -19,7 +21,19 @@ export const S = {
   data: null, view: "overview", sel: null, sigOpen: null,
   bt: new Map(), busy: null, err: null, pending: null,
   sse: false, offset: 0, lastMsg: 0, flash: new Map(), flashId: new Map(), dtab: {}, dseen: {},
+  remote: readRemote(),
 };
+/* On the remote link the page says so: {access, allow_keys, says}. null on this computer's own page.
+   The server decides every action; this only hides or explains what it would refuse. */
+function readRemote(){
+  try { const m = document.querySelector('meta[name="opentradingagents-remote"]'); return m ? JSON.parse(m.content) : null; }
+  catch (e){ return null; }
+}
+export const remoteCan = need => !S.remote || (need === "stop" ? S.remote.access !== "read" : need === "keys" ? !!S.remote.allow_keys : S.remote.access === "full");
+/* What to do for a button that needs full control and is not here: follows "To allow them: ".
+   "" on this computer's own page. */
+export const remoteWhy = () => remoteCan("full") ? "" : S.remote.can_unlock
+  ? "enter your passphrase under Manage." : "use the computer that runs the dashboard, or raise the link to full control.";
 export const START_EQUITY = 10000;
 
 /* ── formatting ─────────────────────────── */
@@ -136,7 +150,7 @@ export function paint(){
   document.querySelectorAll(".nav button").forEach(b => b.setAttribute("aria-current", String((b.dataset.view || b.dataset.goto) === S.view)));
   paintNav();
   const TITLES = {overview: "Overview", desk: "Desk", positions: "Positions", activity: "Activity", agents: "Agents", library: "Library",
-                  trading: "Trading", connections: "Connections", data: "Data", profile: "Your profile", whatif: "What if"};
+                  trading: "Trading", connections: "Connections", data: "Data", profile: "Your profile", whatif: "What if", screen: "Screener"};
   const title = $("#pageTitle");
   if (title) title.textContent = S.view === "strategy" ? (STRAT.name || "Strategy") : (TITLES[S.view] || "Overview");
   // Overview and Desk are two nav pages that share the #v-desk container; the view sets which sub-view
@@ -162,11 +176,15 @@ export function paint(){
   if (S.view === "connections") paintConnections();
   const dv = $("#v-data");
   if (dv){ dv.hidden = S.view !== "data"; if (S.view === "data") paintData(); }
+  const scv = $("#v-screen");
+  if (scv){ scv.hidden = S.view !== "screen"; if (S.view === "screen"){ scLoadSources(); paintScreen(); } }
   const wv = $("#v-whatif");
   if (wv){ wv.hidden = S.view !== "whatif"; if (S.view === "whatif") paintWhatif(); }
   paintBar();
   paintSetup();
   paintAlerts();
+  paintRemoteBanner();
+  paintRemotePanel();
   paintLive(); paintClock(); applyFlash();
   // live motion: compare this fresh paint to the last one by stable key and start only the motion
   // for values that really changed (counts, row slides, card accents, meters, the live ring)

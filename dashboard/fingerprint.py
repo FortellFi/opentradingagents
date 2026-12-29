@@ -27,6 +27,7 @@ NOT_RULES = {
     "tags": "words", "source_url": "words", "built_from": "where the idea came from",
     "case_against": "a note, read back beside the numbers", "mode": "only one value exists",
     "markets": "a market more does not change the rules", "news_check": "a gate before trading, not a rule",
+    "event_pause": "a gate before trading, not a rule",
     "warnings": "worked out while loading", "fingerprint": "the id itself",
 }
 LENGTH = 16   # hex digits: 64 bits, far more than one user's strategies can make collide
