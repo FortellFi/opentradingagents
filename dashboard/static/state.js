@@ -29,11 +29,16 @@ function readRemote(){
   try { const m = document.querySelector('meta[name="opentradingagents-remote"]'); return m ? JSON.parse(m.content) : null; }
   catch (e){ return null; }
 }
-export const remoteCan = need => !S.remote || (need === "stop" ? S.remote.access !== "read" : need === "keys" ? !!S.remote.allow_keys : S.remote.access === "full");
+export const remoteCan = need => !S.remote || (need === "here" ? false : need === "stop" ? S.remote.access !== "read" : need === "keys" ? !!S.remote.allow_keys : S.remote.access === "full");
 /* What to do for a button that needs full control and is not here: follows "To allow them: ".
    "" on this computer's own page. */
 export const remoteWhy = () => remoteCan("full") ? "" : S.remote.can_unlock
   ? "enter your passphrase under Manage." : "use the computer that runs the dashboard, or raise the link to full control.";
+/* A setting that is changed only on this computer itself: the server refuses it over the link at every level
+   ("never" in remote.POST_RIGHTS). Wrap the controls of such a card in this one call. On this computer they
+   come back untouched. Over the link each one is off, and one line says where to change it. The (i) hovers
+   and a control marked data-look (it only shows more) keep working. */
+export const hereOnly = (html, to = "To change it") => remoteCan("here") || !html ? html : html.replace(/<(button|input|select|textarea)\b(?![^>]*\s(?:class="itip"|data-look|disabled)[\s>])/g, "<$1 disabled") + `<p class="dnote hereonly">${to}: use the computer that runs the dashboard.</p>`;
 export const START_EQUITY = 10000;
 
 /* ── formatting ─────────────────────────── */
