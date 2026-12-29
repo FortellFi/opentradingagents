@@ -2,6 +2,7 @@
 import {$, esc, setHTML} from "./util.js";
 import {getJSON, post} from "./app.js";
 import {RULE_ROWS} from "./desk.js";
+import {epPaint} from "./eventpause.js";
 import {connect} from "./live.js";
 import {S, fmtUsd, now, remoteCan, remoteWhy} from "./state.js";
 import {bcPaint} from "./bookcheck.js";
@@ -253,6 +254,7 @@ export function paintProfile(force){
       ${group("Where you trade", ["venues"])}
       ${group("Limits and rules", ["rules", "risk_per_trade_usd", "max_total_loss_usd"])}
       <div id="bookcheck"></div>
+      <div id="eventpause"></div>
       ${planSetting(P.plan)}
       ${lateSetting(P.late)}
       <div class="dcard"><div class="profq">
@@ -274,6 +276,7 @@ export function paintProfile(force){
   if (force) el._h = null;
   setHTML(el, html);
   bcPaint();   // the order book check paints its own card into its holder
+  epPaint();   // the event pause paints its own card into its holder
 }
 
 document.addEventListener("click", e => {

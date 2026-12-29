@@ -50,6 +50,7 @@ const ago = () => "";
 const getJSON = async () => ({});
 const post = async () => ({});
 const brPaint = () => {};   // the order book recorder paints its own card (test_bookrecord_render.py)
+const EC = {}, ecPaint = () => {};   // the event calendar paints itself (test_eventcal_render.py)
 __DATA__
 DS.data = __FIX__;
 __STATE__

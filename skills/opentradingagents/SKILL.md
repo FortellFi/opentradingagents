@@ -483,6 +483,8 @@ are. The user can do this on the Data page; you can do it on the command line.
 $CLI sources                                        # list every source and its state
 $CLI sources --on sec-edgar --contact you@example.com   # switch SEC EDGAR on and give its contact
 $CLI sources --on us-treasury                        # US Treasury rates (no contact needed)
+$CLI sources --on us-events-fed                      # Fed meeting dates, for the event calendar (no contact)
+$CLI sources --on us-events-bls --contact you@example.com   # US jobs and CPI dates; BLS asks for a contact
 $CLI sources --on sec-insiders                       # insider buying (SEC Form 4); shares SEC EDGAR's contact
 $CLI sources --on sec-13f                            # big fund holdings (SEC Form 13F); shares SEC EDGAR's contact
 $CLI sources --on cftc                               # big traders' positions (CFTC); no contact
@@ -500,6 +502,12 @@ $CLI sources --off sec-edgar
   a strategy has a news check on a US stock and this source is on, the news check brief lists the
   important recent filings as sources to look at. You still decide; a filing blocks nothing by
   itself. A crypto, commodity or ETF with no matching ticker just says "no filings for this market".
+- **Event calendar** (Economy): `$CLI events` lists the next US consumer prices (CPI), jobs report and
+  Fed decision (FOMC) with their times in UTC, `--past N` the last ones, `--coverage` how far the dates
+  go. The dates ship with the code, read from the official pages, so this works with both sources off.
+  `$CLI events --refresh` checks the official pages of the sources that are on; it changes only dates to
+  come, and refuses a page that drops a known date. A moment outside the covered days is unknown, never
+  "no event". The event pause (see the trade skill) uses it.
 - **Insider buying (SEC Form 4)** (Company filings), for US stocks. Shares SEC EDGAR's contact, so
   set that first. `$CLI insiders AAPL --days 90` lists, in plain words, how many dollars of
   open-market purchases (code P only) a company's officers, directors and 10% owners made and how
