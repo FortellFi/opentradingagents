@@ -468,6 +468,10 @@ def test_reconcile_loop_beats_only_after_a_finished_round(monkeypatch):
         time.sleep(0.01)
     assert "reconcile" in alerts._beats
 
+    def end():   # the loop has no stop: end its thread at the next round, or it writes into later tests' homes
+        raise SystemExit
+    live.trader.check_switch_off = end
+
 
 def test_engine_stuck_is_an_urgent_message(receiver):
     _add(receiver)

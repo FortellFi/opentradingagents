@@ -1,6 +1,11 @@
 """The chat is not on the remote link. It steers an agent that runs commands on this computer and its boxes can
 use money, so no level opens it there: a visitor can neither read it, write in it, change what the agent may do
 nor answer a box."""
+import json
+import pathlib
+import shutil
+import subprocess
+
 import pytest
 from test_remote import (Session, approve, call, cookie_of, login, quick_hash_and_clean_memory,  # noqa: F401 - fixtures
                          refused, runner)
@@ -55,3 +60,20 @@ def test_the_chat_guards_itself_when_the_list_of_rights_were_wrong(runner, monke
         r = s.post(path, body)
         assert r.status == 403 and r.json() == dash._Handler._REMOTE_CHAT, path
     assert chat.history(last=10)["messages"] == []
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node is needed to run the page's code")
+@pytest.mark.parametrize("link", [True, False])
+def test_the_page_shows_the_button_only_on_this_computers_own_page(tmp_path, link):
+    src = pathlib.Path(dash.__file__).with_name("static").joinpath("chat.js").read_text().replace("export ", "")
+    f = tmp_path / "chat.js"
+    f.write_text("""
+const btn = {hidden: false, clicks: 0, dataset: {}, classList: {toggle(){}}, getAttribute: () => null, setAttribute(){},
+  querySelector: () => null, addEventListener(){ this.clicks++; }};
+globalThis.addEventListener = () => {};
+globalThis.document = {readyState: "complete", addEventListener(){}, body: {classList: {toggle(){}}},
+  getElementById: id => id === "askBtn" ? btn : null,
+  querySelector: q => q.includes("opentradingagents-remote") && LINK ? {content: "{}"} : null};
+""".replace("LINK", json.dumps(link)) + src + "\nconsole.log(JSON.stringify([btn.hidden, btn.clicks]));")
+    out = subprocess.run(["node", str(f)], capture_output=True, text=True)
+    assert json.loads(out.stdout or "null") == ([True, 0] if link else [False, 1]), out.stderr[-400:]

@@ -287,6 +287,10 @@ export function claudeLine(e){
     return caIcon("accent") + `Locked a ${caKw("test plan", "accent")}, ${e.planned === 1 ? "1 try" : `${esc(String(e.planned))} tries`} planned` + strat;
   if (e.event === "test_plan_setting")
     return caIcon("accent") + `Set the ${caKw("test plan", "accent")} to ${esc(String(e.new))}`;
+  if (e.event === "book_check_set")
+    return caIcon("accent") + `Set the ${caKw("order book check", "accent")} to ${esc(String((e.new || {}).mode || "off"))}`;
+  if (e.event === "book_record_set")
+    return caIcon("accent") + `Switched ${caKw("book snapshots", "accent")} ${(e.new || {}).on ? "on" : "off"}`;
   if (e.event === "test_not_saved") return caIcon("mut") + `Ran a test ${caKw("without saving", "mut")}` + strat;
   if (e.event === "deployment"){
     const k = e.event_kind || e.kind;
