@@ -2593,7 +2593,7 @@ body.cx-open{overflow:hidden}
 .ai-seg.wrap .ai-segb{border:1px solid var(--line-2);border-radius:999px}
 .ai-segb:last-child{border-right:0}
 .ai-segb.on{background:color-mix(in srgb,var(--accent) 14%,transparent);color:var(--accent)}
-.ai-segb:disabled{opacity:.5;cursor:not-allowed}
+.ai-segb:disabled,.ai-barfld input:disabled{opacity:.5;cursor:not-allowed}
 /* the How-often buttons keep a short label on a phone, so no word wraps inside the 32px pill */
 .ai-segshort{display:none}
 @media (max-width:480px){.ai-seglong{display:none}.ai-segshort{display:inline}}
@@ -2624,8 +2624,7 @@ body.cx-open{overflow:hidden}
 .ai-modalbox .d3-modalbody{padding:8px 20px 18px}
 /* a footer that stays in view while the body scrolls (settings, run) */
 .ai-modalfoot{flex:none;display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px;padding:12px 20px;border-top:1px solid var(--line)}
-.ai-foottx{margin-right:auto}
-.ai-foottx{font-size:13px;font-weight:600;color:var(--text-2)}
+.ai-foottx{margin-right:auto;font-size:13px;font-weight:600;color:var(--text-2)}
 .ai-setbox .d3-modalbody{padding-top:14px}
 /* run one now: what will happen */
 /* run one now: calm name/value rows, not bullets */
