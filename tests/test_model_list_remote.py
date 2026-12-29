@@ -21,4 +21,7 @@ def test_this_computers_own_page_still_can(api, monkeypatch):
     monkeypatch.setattr(model_list, "catalog", lambda **k: seen.append(k) or {})
     api("/api/model-list?refresh=1")
     api("/api/model-list")
-    assert seen == [{"force": True, "allow_fetch": True}, {"force": False, "allow_fetch": True}]
+    # the merged /api/model-list handler also passes auto-ideas's program_filter (None without a ?program);
+    # the force/allow_fetch gate is unchanged
+    assert seen == [{"force": True, "allow_fetch": True, "program_filter": None},
+                    {"force": False, "allow_fetch": True, "program_filter": None}]
