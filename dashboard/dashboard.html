@@ -1964,6 +1964,12 @@ body.cx-open{overflow:hidden}
 /* round 5 item 1: the page name is in the top bar, so the Activity/Agents pages drop the in-body title
    and keep only a slim count meta on the left */
 .ap-top.ap-metaonly{margin-bottom:10px}
+/* one line above the filters: is the activity log as it was written (logcheck.js) */
+.ap-log{display:flex;align-items:center;gap:4px 14px;flex-wrap:wrap;margin:0 0 12px;font-size:12px;line-height:1.5;color:var(--text-3)}
+.ap-log:empty{display:none}
+.ap-log.bad>span:first-child{color:var(--down)}
+.ap-log.warn>span:first-child{color:var(--warn)}
+.ap-logcode b{font-family:var(--mono,ui-monospace,monospace);font-weight:600;color:var(--text-2);letter-spacing:.02em}
 .ap-top.ap-metaonly .ap-count{margin-left:0}
 .d3-back2{font:inherit;font-size:13px;color:var(--text-2);background:var(--bg-sub);border:1px solid var(--line);border-radius:8px;padding:5px 11px;cursor:pointer}
 .d3-back2:hover{color:var(--text);border-color:var(--line-strong)}

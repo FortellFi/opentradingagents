@@ -32,7 +32,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from . import inputs as inputs_mod
 from . import (accounts, adapters, alerts, backtest, book_check, book_record, costs, data, deployments, desk_stats,
                effective_bets as effbets, events,
-               exits, floor_odds, leadtime, lessons, library, live_accounts, live_check,
+               exits, floor_odds, leadtime, lessons, library, live_accounts, live_check, logchain,
                losing_streak, news_sources, newsgate, odds, orderbook, paper, review, risk, sceptic, signals, sources,
                spec, state, strategy_page, switchoff, testplan, trader, variants, versions, whatif)
 from .providers import hyperliquid, sec_edgar, treasury
@@ -2025,6 +2025,9 @@ class _Handler(BaseHTTPRequestHandler):
                              "measures": screen_mod.MEASURES, "classes": list(screen_mod.CLASSES),
                              "warnings": screen_mod.WARNINGS,
                              "says": (last or {}).get("says") or "No screen has been run here yet."})
+        elif u.path == "/api/log-check":
+            # Is the activity log as it was written (logchain.py). Local files only.
+            self._json(200, logchain.check())
         elif u.path == "/api/news-checks":
             # what was held back, and what it would have done since. Reads prices, so on request only
             try:

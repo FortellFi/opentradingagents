@@ -79,6 +79,14 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   dashboard. The strategy page shows the plan and the count.
 - The count of tries for the deflated Sharpe now also counts a run made with `--no-record`, a saved run
   that was removed from the history, and every try a plan registered.
+- The activity log shows when it was changed (`logchain.py`, `opentradingagents log-check`,
+  `GET /api/log-check`, one line on the Activity page). Each new line of `trades.jsonl`,
+  `journal.jsonl` and `runs.jsonl` carries the hash of what is before it; old lines are never
+  rewritten and are held by the first new one. The daily summary message carries a short code of the
+  log, so a log rebuilt from scratch no longer fits the code on your phone. It makes an edit visible,
+  it does not prevent it. Lines an older version writes, or that a crash cut off, read "not checked",
+  never "changed". Nothing about it can stop an entry from being written: another program that holds a
+  log is waited for 0.2 seconds, once a minute at most.
 - An entry that fails is followed up instead of dropped. A passing fault (the venue is busy or not
   reachable) with surely nothing placed is tried again after 1, 3 and 8 minutes, within the first 10%
   of the candle (`execution.entry_retry_cutoff`; 0 switches it off). Anything a person should decide,

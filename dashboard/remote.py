@@ -200,6 +200,7 @@ ACTION_RIGHTS = ("stop", "full", "keys")
 FRESH_SETUP_RIGHTS = ("full", "keys")
 
 GET_RIGHTS: Dict[str, str] = {
+    "/api/log-check": "view",
     "/api/sceptic": "view",
     "/api/sceptic/detail": "view",
     "/api/screen": "view",
