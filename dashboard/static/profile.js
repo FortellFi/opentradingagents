@@ -3,7 +3,7 @@ import {$, esc, setHTML} from "./util.js";
 import {getJSON, post} from "./app.js";
 import {RULE_ROWS} from "./desk.js";
 import {connect} from "./live.js";
-import {S, fmtUsd, now} from "./state.js";
+import {S, fmtUsd, now, remoteCan, remoteWhy} from "./state.js";
 import {motionSetting, setMotion} from "./motion.js";
 import {askConfirm, conns} from "./trading.js";
 
@@ -50,7 +50,8 @@ export function planSetting(st){
       <p class="help">Your agent can try many ideas fast, and the more it tries, the more pass by luck. A plan locks the idea, the markets, the costs and every setting it will try.</p>
       ${st.problem ? `<p class="help down" role="alert">${esc(st.problem)}.</p>` : ""}
       <div class="opts">${PLAN_MODES.map(([v, label, note]) => `
-        <button type="button" class="opt" data-planmode="${v}" aria-pressed="${st.mode === v}"><b>${label}</b><small>${note}</small></button>`).join("")}</div>
+        <button type="button" class="opt" data-planmode="${v}" aria-pressed="${st.mode === v}" ${remoteCan("full") ? "" : "disabled"}><b>${label}</b><small>${note}</small></button>`).join("")}</div>
+      ${remoteCan("full") ? "" : `<p class="dnote" style="margin-top:8px">To change it: ${esc(remoteWhy())}</p>`}
       <p class="dnote" style="margin-top:8px">Runs already saved keep their result. ${esc(st.honest || "")}</p></div></div>`;
 }
 async function planSave(mode){
@@ -202,9 +203,13 @@ export function paintProfile(force){
         : q.kind === "one" ? optLabel(q, a)
         : q.kind === "money" ? `$${esc(String(a))}` : esc(String(a));
     const why = q => `<button type="button" class="qwhy" title="${esc(q.why)}" aria-label="Why this is asked: ${esc(q.why)}">i</button>`;
+    const canAnswer = remoteCan("full");   // over the remote link an answer needs full control
     const renderQ = q => {
       const answer = d.answers[q.key];
       const has = answered(q, answer);
+      if (!canAnswer)
+        return `<div class="profrow"><div class="profrow-l"><span class="profrow-lab">${esc(q.ask)}${why(q)}</span>
+          ${has ? `<span class="profrow-ans">${["goal", "one"].includes(q.kind) ? shownAnswer(q, answer) : summary(q, answer)}</span>` : ""}</div>${tagFor(q)}</div>`;
       // a question that does not apply yet and has no answer is one quiet row, not a form
       if (!has && !applies(q))
         return `<div class="profrow muted"><div class="profrow-l"><span class="profrow-lab">${esc(q.ask)}${why(q)}</span></div>
@@ -236,6 +241,7 @@ export function paintProfile(force){
     html = `<p class="lsay">Your goal shapes everything your agent does; the rest shapes how it
         talks to you and how careful it is with your money. Change any of it here, or just tell
         your agent.</p>
+      ${canAnswer ? "" : `<div class="guard"><div><b>You can read your answers here, not change them.</b> To change them: ${esc(remoteWhy())}</div></div>`}
       ${missing.length ? `<div class="guard"><div><b>${missing.length} still unanswered.</b>
           Your agent will ask about ${missing.length === 1 ? "it" : "those"} and nothing else -
           it never re-asks something you have already told it.</div></div>` : ""}
