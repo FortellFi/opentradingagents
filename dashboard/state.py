@@ -134,6 +134,12 @@ DEFAULT_CONFIG = {
         # to pin your own for every run.
         "fee_bps": 0.0,
         "slippage_bps": 0.0,
+        # What a stop costs when it is hit as the US stock market opens, on a stock that trades 24/7:
+        # the price jumps there, so the trade loses this much more than planned, in R (0.25 = 1.25
+        # times the planned loss). Backtests and new paper runs charge it as its own cost line; it
+        # never touches a live order, crypto, commodities or daily candles. 0 or off = not charged.
+        # Measured, with its spread, in docs/stock-hours.md.
+        "open_stop_extra_r": 0.25,
         "intent_ttl_minutes": 15,
         # Seconds between checks that each open position is still open at the exchange (its
         # stop or target may have fired there). Unset = the venue's own pace: 15 s, or 60 s on

@@ -6,9 +6,9 @@
  *  every trade, and for paper the comparison against the backtest it came from, which is
  *  the entire reason paper runs at all.
  */
-import {DASH, esc, fmtPct, isNum, pct1} from "./util.js";
+import {DASH, esc, fmtPct, isNum, marketHoursLine, pct1} from "./util.js";
 import {getJSON} from "./app.js";
-import {D, PRACTICE_USD, RULE_ROWS, costed, stratHref} from "./desk.js";
+import {D, PRACTICE_USD, RULE_ROWS, costed, openStopOf, stratHref} from "./desk.js";
 import {S, ago, fmtDay, fmtDT, fmtP, fmtUsd, fmtUsdS} from "./state.js";
 import {liveDetail, runningBannerFor, themedSelect} from "./desk-v3.js";
 import {nearbyCard} from "./nearby.js";
@@ -530,6 +530,7 @@ function testedCard(r){
     ["Costs charged", fee || slip
       ? `<span class="jar" data-tip="${esc(costsFrom(c).tip)}">${(fee / 100).toFixed(2)}% fee + ${(slip / 100).toFixed(2)}% slippage per side <span class="dnote">(${fee} + ${slip} bps${costsFrom(c).label ? ` · ${esc(costsFrom(c).label)}` : ""})</span></span>`
       : `<span class="jar" data-tip="A result with no costs is the best case, not the likely one. Ask your agent to re-run it with fees.">no fees or slippage</span>`],
+    ...(openStopOf(r) ? [["Stops at the US open", `<span class="jar" data-tip="${esc(openStopOf(r).tip)}"${openStopOf(r).warn ? ' style="color:var(--warn)"' : ""}>${esc(openStopOf(r).word)}</span>`]] : []),
     ["Starting money", `${esc(fmtUsd(PRACTICE_USD, 0))}, the practice account`],
     ["Entries skipped", isNum(r.skipped_entries)
       ? `${r.skipped_entries}${r.skipped_entries ? ` <span class="dnote">- the stop would have sat on the wrong side of the price</span>` : ""}` : DASH],
@@ -597,6 +598,7 @@ export function btDetail(r, runs){
     !(costs.fee_bps || costs.slippage_bps) ? `<span class="btv-chip">costs off</span>`
       : costsFrom(costs).assumed ? `<span class="btv-chip warn">Costs assumed</span>` : `<span class="btv-chip ok">✓ Costs on</span>`,
     (isNum(costs.fee_bps) || isNum(costs.slippage_bps)) ? `<span class="btv-chip jar" data-tip="${esc(costsFrom(costs).tip)}">fee ${costs.fee_bps} bps · slippage ${costs.slippage_bps} bps${costsFrom(costs).label && !costsFrom(costs).assumed ? ` · ${esc(costsFrom(costs).label)}` : ""}</span>` : "",
+    openStopOf(r) ? `<span class="btv-chip jar${openStopOf(r).warn ? " warn" : ""}" data-tip="${esc(openStopOf(r).tip)}">${esc(openStopOf(r).text)}</span>` : "",
     `<span class="btv-chip">${esc([srcLabel(r.data_source), tf].filter(Boolean).join(" "))} candles</span>`,
     windowSay ? `<span class="btv-chip">${esc(windowSay)}</span>` : "",
     isNum(r.bars) ? `<span class="btv-chip">${r.bars.toLocaleString("en-US")} bars</span>` : "",
@@ -805,7 +807,7 @@ function holdingCell(t){
       ? `Opened ${esc(ago(o.entry_ts))}${isNum(o.unrealized_pct)
           ? ` · <b class="${o.unrealized_pct >= 0 ? "up" : "down"}">${esc(fmtPct(o.unrealized_pct, 2))}</b> so far, not counted yet.` : ", not counted yet."}`
       : r ? `${esc(r.state || "Watching")}, last price ${isNum(r.price) ? esc(fmtP(r.price)) : DASH}.`
-          : `Nothing is reporting on this one right now.`}</div>`;
+          : `Nothing is reporting on this one right now.`}${o ? marketHoursLine(t.market_hours) : ""}</div>`;
 }
 
 /** The last round trip that actually closed. */
@@ -951,6 +953,7 @@ function fromRow(run){
     esc(run.timeframe || ""),
     costed(run) ? `costs ${+run.costs.fee_bps || 0} + ${+run.costs.slippage_bps || 0} bps`
       : run.costs ? `<b style="color:var(--warn)">no costs charged</b>` : "costs not recorded",
+    openStopOf(run) ? (openStopOf(run).warn ? `<span style="color:var(--warn)">${esc(openStopOf(run).text)}</span>` : esc(openStopOf(run).text)) : "",
   ].filter(Boolean);
   return `<div class="dcard"><div class="dbody pd-from">
     <span class="dnote">${bits.join(" · ")}</span>
@@ -1048,6 +1051,7 @@ export function paperDetail(t, run, cmp){
     !on ? `<span class="btv-chip warn">no costs charged</span>`
       : cf.assumed ? `<span class="btv-chip warn">Costs assumed</span>` : `<span class="btv-chip ok">✓ Costs on</span>`,
     on ? `<span class="btv-chip jar" data-tip="${esc(cf.tip)}">fee ${fee} bps · slippage ${slip} bps${cf.label && !cf.assumed ? ` · ${esc(cf.label)}` : ""}</span>` : "",
+    openStopOf(t) ? `<span class="btv-chip jar${openStopOf(t).warn ? " warn" : ""}" data-tip="${esc(openStopOf(t).tip)}">${esc(openStopOf(t).text)}</span>` : "",
     t.data_source ? `<span class="btv-chip">${esc([srcLabel(t.data_source), t.timeframe].filter(Boolean).join(" "))} candles</span>` : "",
     `<span class="btv-chip">on paper since ${esc(fmtDay(t.since * 1000, true))} · ${esc(String(t.days))} day${t.days === 1 ? "" : "s"}</span>`,
     isNum(t.bars) ? `<span class="btv-chip">${t.bars.toLocaleString("en-US")} bars</span>` : "",

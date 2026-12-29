@@ -33,7 +33,7 @@ from . import inputs as inputs_mod
 from . import (accounts, adapters, alerts, backtest, book_check, book_record, certs, costs, data, deployments, desk_stats,
                effective_bets as effbets, events,
                exits, floor_odds, leadtime, lessons, library, live_accounts, live_check, logchain,
-               losing_streak, news_sources, newsgate, odds, orderbook, paper, review, risk, sceptic, signals, sources,
+               losing_streak, news_sources, newsgate, odds, orderbook, paper, review, risk, sceptic, sessions, signals, sources,
                spec, state, strategy_page, switchoff, testplan, trader, variants, versions, whatif)
 from .providers import hyperliquid, sec_edgar, treasury
 from . import kept, late_signal, secrets
@@ -606,6 +606,23 @@ def _position_source(pos: Dict, cfg: Dict, strategies: Dict[str, "spec.Strategy"
     return _conn_price_source(conns.get(pos.get("connection"))) or cfg["data"]["source"]
 
 
+def add_market_hours(cfg: Dict, positions: List[Dict]) -> None:
+    """Put ``market_hours`` on each open trade in a stock that trades around the clock: whether the
+    real market is open now and when it next opens or closes (``sessions.for_position``). A trade in
+    any other market is left as it is. Local files only; never raises."""
+    conns = state.read_json(trader.CONNECTIONS, {}) if positions else {}
+    for p in positions:
+        try:
+            src = _conn_price_source(conns.get(p.get("connection")))
+            if src is None:   # a venue with no candles of its own: the strategy's own price source
+                src = versions.for_position(p, cfg).data or cfg["data"]["source"]
+            hours = sessions.for_position([src], p.get("symbol") or "")
+        except Exception:  # noqa: BLE001 - a nicety beside a trade must never break the snapshot
+            hours = None
+        if hours:
+            p["market_hours"] = hours
+
+
 def effective_bets_for(cfg: Dict, positions: List[Dict], *, force: bool = False) -> Dict:
     """Report-only summary of how many independent bets ``positions`` are. Cached for a few
     minutes per position set. Degrades to ``missing`` entries when a market has no data; never
@@ -655,7 +672,12 @@ def evaluate(s: spec.Strategy, symbol: str, candles: List[dict], cfg: Dict, log:
     bt = backtest.run(s, candles, fee_bps=charged["fee_bps"], slippage_bps=charged["slippage_bps"],
                       exits=exits.effective(s, cfg),
                       # the event pause as it stood at each decision, so the card mirrors live
-                      entry_gate=events.gate_on_record(s, symbol))
+                      entry_gate=events.gate_on_record(s, symbol),
+                      # moves no signal and no exit time, only what a stop at the US open cost
+                      open_stop=sessions.open_stop_shown(
+                          cfg, source or strategy_source(s, cfg, _entry_for(s.name, symbol)), symbol, s.timeframe))
+    if "open_stop" in bt["costs"]:
+        charged = {**charged, "open_stop": bt["costs"]["open_stop"]}
     trades = bt["trades"]
     open_trade = trades[-1] if trades and trades[-1]["exit_reason"] == "end" else None
     position = open_trade["side"] if open_trade else "flat"
@@ -1194,6 +1216,7 @@ class Live:
         live = {f"{p['connection']}:{p['symbol']}": p.get("live") for p in self.live_positions}
         for pos in summ["positions"]:
             pos["live"] = live.get(f"{pos['connection']}:{pos['symbol']}")
+        add_market_hours(self.cfg, summ["positions"])
         for a in summ.get("approvals", []):   # a fresh re-price so each card shows the real trade
             try:
                 a["quote"] = self.trader.approval_quote(a)
@@ -2057,6 +2080,7 @@ class _Handler(BaseHTTPRequestHandler):
                 runs = [{k: v for k, v in r.items() if k != "trades"} for r in full]
             for r in runs:
                 r["variants"] = variants.for_run(by_strat.get(r.get("strategy")) or [r], r)
+            sessions.mark_older_runs(runs)
             self._json(200, {"runs": runs, "rules": state.load_config()["rules"],
                              "rules_chosen_by_you": not state.rules_are_default()})
         elif u.path == "/api/late-signal":

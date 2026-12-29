@@ -79,6 +79,17 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   or skip it (nothing sent, and noted). Only new entries on Auto; exits and stops are never held back, and
   every limit still applies. In Your profile, or `opentradingagents late-signals [--set ask]`; your agent
   can only make it stricter. A signal that a slow price source brings late while the app is awake is not one.
+- Stocks that trade around the clock (`sessions.py`, `docs/stock-hours.md`). A price source may state
+  the hours of the real market behind a symbol (`calendar(symbol)`: Phoenix, Fortell and trade.xyz do;
+  US holidays and early closes from 2025 to 2029). (1) The optional input `market_open` and
+  `indicators.atr_active`, an ATR without the closed candles; a market with no hours gets exactly
+  `atr`, and no existing strategy changes by itself. (2) A stop hit inside the candle that holds the
+  US open costs up to 0.25 R more in backtests, new paper runs, the strategy card, live vs backtest and
+  What if, as its own line (`costs.open_stop`), never past the candle's worst price;
+  `execution.open_stop_extra_r` or `--open-stop-cost`, 0 or off for none. Runs made before it are
+  marked, running paper keeps its old costs, and no live order is touched. (3) When the US market next
+  opens or closes, beside each open stock trade and in `opentradingagents trading` and `paper`
+  (`market_hours`).
 - A **test plan**: write down the idea, why it should make money, what would prove it wrong, the
   markets, history, costs, exits, pass rules and every setting that will be tried, and lock it before the
   first result. `opentradingagents test-plan lock <strategy> --why "..." --try fast=10,12,14` locks one,

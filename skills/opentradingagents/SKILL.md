@@ -718,6 +718,8 @@ is set to trade on, else `execution.venue`, else the only connected venue. `--ve
 tests another one, and `--fee-bps` / `--slippage-bps` replace the numbers (0 runs free). The
 result's `costs` says what was charged and why. When `costs.assumed` is true no venue was known:
 say so, and ask where the user plans to trade before calling the result good.
+On a stock that trades 24/7, `costs.open_stop` is the extra loss of stops hit as the US market opens
+(up to 0.25 R each; `--open-stop-cost off` leaves it out). A run without it is not comparable with one that has it.
 Never present them as a promise.
 
 ## Share a result — including the ones that failed

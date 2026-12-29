@@ -512,6 +512,8 @@ $CLI book-record size --estimate-markets 50
 
 ```
 $CLI trading      # connections (never keys), open positions, pending approvals, recent activity
+                  # an open trade in a stock that trades 24/7 has market_hours: say its `says` line
+                  # ("US market opens Mon 8:00 PM") when you talk about its stop; prices jump at that bell
 $CLI review       # an honest review of the recorded trades (see the main skill); --text to read
 $CLI order-delay  # how long live trades took from signal to order, and what the delay cost
 $CLI what-if      # how the signals you did NOT trade would have ended, and which rule stopped each

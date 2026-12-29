@@ -27,8 +27,8 @@ the available history.
 import time
 from typing import Dict, List, Optional
 
-from . import (backtest, certs, costs as costs_mod, data, deployments, events, exits, inputs as inputs_mod, spec, state, stats,
-               versions)
+from . import (backtest, certs, costs as costs_mod, data, deployments, events, exits, inputs as inputs_mod, sessions, spec,
+               state, stats, versions)
 
 DAY = 86_400.0
 #: A backtest needs a minimum of bars before its numbers mean anything.
@@ -76,6 +76,7 @@ def track(strategy: str, symbol: str, cfg: Dict, candles: Optional[List[dict]] =
 
     ``since`` measures from a moment of the caller's own instead, for a strategy that is not on
     paper: what it would have done from there (see ``newsgate.held_back``)."""
+    d = None
     if since is None:
         d = next((x for x in deployments.for_strategy(strategy, symbol) if x["mode"] == "paper"), None)
         if d is None:
@@ -106,10 +107,13 @@ def track(strategy: str, symbol: str, cfg: Dict, candles: Optional[List[dict]] =
     # Where the prices come from, so the detail page can name the source the same way the
     # backtest page does. Derived, not stored, and never fatal to the track if it cannot be read.
     # Labelled, so a file path or a feed URL never reaches the page.
+    price_source = None
     try:
-        data_source = _source_label(_source_for(s, strategy, symbol, cfg))
+        price_source = _source_for(s, strategy, symbol, cfg)
+        data_source = _source_label(price_source)
     except Exception:  # noqa: BLE001
         data_source = ""
+    open_stop, open_absent = sessions.for_paper(d, cfg, price_source, symbol, s.timeframe)
     base = {"strategy": strategy, "symbol": symbol.upper(), "since": since,
             "days": round(days, 1), "timeframe": s.timeframe, "complete": complete,
             "fingerprint": s.fingerprint,
@@ -119,6 +123,8 @@ def track(strategy: str, symbol: str, cfg: Dict, candles: Optional[List[dict]] =
             # net of costs rather than the best case.
             "fee_bps": costs["fee_bps"], "slippage_bps": costs["slippage_bps"],
             "costs": costs}
+    if open_absent:
+        base["costs"] = {**costs, "open_stop": open_absent}
     if used_inputs:
         base["inputs"] = {n: used_inputs[n]["says"] for n in used_inputs["used"]}
     res = None
@@ -128,13 +134,18 @@ def track(strategy: str, symbol: str, cfg: Dict, candles: Optional[List[dict]] =
     if window and len(warm) + len(window) >= MIN_BARS:
         res = backtest.run(s, warm + window, fee_bps=costs["fee_bps"], slippage_bps=costs["slippage_bps"],
                            oos_fraction=0.0, trade_from_ts=window[0]["ts"], exits=exits.effective(s, cfg),
-                           entry_gate=gate)
+                           entry_gate=gate, open_stop=open_stop)
         if gate is not None:
             base["event_pause"] = {"rule": events.rule_record(gate), "held": res["event_pause"]["held"]}
+        if open_stop:
+            base["costs"] = {**costs, "open_stop": res["costs"]["open_stop"]}
     # What paper holds right now: its own run's last trade, if the run ended inside it. Not the
     # full-history backtest's open trade, which can have been entered before this started.
     position = ({k: res["trades"][-1][k] for k in ("side", "entry", "entry_ts")}
                 if res and res["trades"] and res["trades"][-1]["exit_reason"] == "end" else None)
+    hours = sessions.for_position([price_source], symbol) if position else None
+    if hours:   # a stock that trades 24/7: when its real market next opens or closes
+        base["market_hours"] = hours
     # Recent form, from the trades this run already computed (never a second replay). Only when a
     # caller passes the shared context (built once for the whole Desk in ``recent.ctx_all``); the
     # live windows and the tested reference come from there, not from a per-strategy read here.

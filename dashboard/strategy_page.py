@@ -107,7 +107,8 @@ def _inputs(s: spec.Strategy, source: Optional[str]) -> List[Dict]:
         entry = {}
     return [{"name": n, "word": inputs.WORDS[n], "unit": inputs.SHORT_UNITS[n],
              "max_age_hours": inputs.MAX_AGE_MS[n] / inputs.HOUR,
-             "from": entry.get("label") if n in entry else None} for n in s.inputs]
+             "from": "the market's own hours" if n in inputs.COMPUTED else entry.get("label") if n in entry else None}
+            for n in s.inputs]
 
 
 def info(name: str) -> Dict:
