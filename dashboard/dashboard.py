@@ -456,19 +456,22 @@ def finish_setup(T: "trader.Trader", name: str, cfg: Dict) -> Dict:
 
 
 def apply_limits(chosen: Dict, engine: Optional["Live"] = None, source: str = "dashboard",
-                 by_user: Optional[bool] = None) -> Dict:
+                 by_user: Optional[bool] = None, tighten_only: bool = False) -> Dict:
     """Write the limits the user kept, through the very path ``opentradingagents limits
     --set`` uses, so the floor rules keep working and ``chosen_by_you`` becomes true. Only
     the known hard limits may be set; anything else is a mistake worth naming. ``by_user``: whether the
-    user did it, on the page or in a browser unlocked over the remote link (default: ``source`` says so)."""
+    user did it, on the page or in a browser unlocked over the remote link (default: ``source`` says so).
+    ``tighten_only``: the caller is not the page, so a value looser than the limit in force at the moment
+    of the write is refused, and nothing is written."""
     unknown = [k for k in chosen if k not in state.DEFAULT_CONFIG["limits"]]
     if unknown:
         raise ValueError(f"unknown limit {unknown[0]!r}. Known: {', '.join(state.DEFAULT_CONFIG['limits'])}")
     chosen = {k: risk.validate_limit(k, v) for k, v in chosen.items()}
-    cfg = state.load_config()
-    switchoff.validate_limits({**cfg["limits"], **chosen})
-    for k, v in chosen.items():
-        cfg = state.set_limit(k, v)
+
+    def judge(now: Dict) -> Optional[str]:
+        switchoff.validate_limits({**now, **chosen})
+        return state.limits_loosening_reason(chosen, now) if tighten_only else None
+    cfg = state.set_limits(chosen, judge) if chosen else state.load_config()
     if chosen:
         trader._journal("limits_set", source=source, changed=dict(chosen))
         if any(k in switchoff.CONFIG_KEYS for k in chosen):
@@ -2194,7 +2197,8 @@ class _Handler(BaseHTTPRequestHandler):
                 limits = body.get("limits") or {}
                 if self._not_the_page(state.limits_loosening_reason(limits, state.load_config()["limits"])):
                     return
-                return self._json(200, apply_limits(limits, self.live, source=who["source"], by_user=user))
+                return self._json(200, apply_limits(limits, self.live, source=who["source"], by_user=user,
+                                                    tighten_only=not self._from_page()))
             elif u.path == "/api/sources":
                 # The Data page's one door, token-checked like every other action: with no id it
                 # returns the source list (which reveals settings, so it is not a plain GET); with
@@ -2379,7 +2383,7 @@ class _Handler(BaseHTTPRequestHandler):
                     if k == "notes":
                         state.set_profile(notes=v)
                     else:
-                        state.answer(k, v, from_dashboard=self._from_page())
+                        state.answer(k, v, from_dashboard=self._from_page(), tighten_only=not self._from_page())
                         if k == "max_total_loss_usd" and self._from_page():
                             release_raised_floor(state.load_config()["limits"].get(k), self.live)
                 return self._json(200, state.onboarding())
@@ -2389,11 +2393,12 @@ class _Handler(BaseHTTPRequestHandler):
                 if self._not_the_page(state.rules_loosening_reason(body.get("rules") or {},
                                                                    state.load_config()["rules"])):
                     return
-                for k, v in (body.get("rules") or {}).items():
+                chosen = body.get("rules") or {}
+                for k in chosen:
                     if k not in state.DEFAULT_CONFIG["rules"]:
                         raise ValueError(f"unknown rule {k!r}")
-                    state.set_rule(k, float(v))
-                rules = state.load_config()["rules"]
+                rules = state.set_rules({k: float(v) for k, v in chosen.items()},
+                                        tighten_only=not self._from_page())["rules"]
                 return self._json(200, {"rules": rules, "chosen_by_you": not state.rules_are_default(),
                                         "strategies": reevaluate(rules)})
             elif u.path == "/api/trade-settings":

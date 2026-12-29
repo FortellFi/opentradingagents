@@ -540,6 +540,12 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   runs free. Results already saved are not changed.
 
 ### Fixed
+- A safety setting you had just made stricter could be put back to the looser one. When you saved it on the page
+  in the same moment as your agent saved a change, the agent's change was judged against the older setting and
+  then written over yours. The sceptic check, late signals, the news sources, the test plan, the hard limits, the
+  pass rules a program posts to the dashboard and switching the version lock off are now read, judged and written
+  as one step. A set of limits is written all or none. The book recorder no longer loses one of two changes made at
+  once. Trading does not wait for any of this.
 - What you choose while a signal is being worked out now wins over it. The live loop hands an entry to the
   trader with the setting it saw a moment before; when you switched the strategy to Off or Ask, switched its
   version or dropped it in between, the entry could still go out. The trader now reads the live row again, under

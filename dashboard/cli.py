@@ -1743,17 +1743,17 @@ def cmd_limits(args) -> None:
         proposed[k] = risk.validate_limit(k, proposed[k])
     changed = {}
     if proposed:
-        # the default switch-off rule is checked as a whole before anything is written
-        switchoff.validate_limits({**cfg["limits"], **proposed})
-        # The CLI may only tighten. If any value in this command loosens a limit (or sets the
-        # floor for the first time), refuse the whole command, write nothing, and say where to
-        # go. Loosening is a decision the user makes in the dashboard, not the agent's to make.
-        refusal = state.limits_loosening_reason(proposed, cfg["limits"])
-        if refusal:
-            raise ValueError(refusal)
-        for k, value in proposed.items():
-            cfg = state.set_limit(k, value)
-            changed[k] = value
+        def judge(now):
+            # the default switch-off rule is checked as a whole before anything is written
+            switchoff.validate_limits({**now, **proposed})
+            # The CLI may only tighten. If any value in this command loosens a limit (or sets the
+            # floor for the first time), refuse the whole command, write nothing, and say where to
+            # go. Loosening is a decision the user makes in the dashboard, not the agent's to make.
+            return state.limits_loosening_reason(proposed, now)
+        # judged against the limits in force at the write, not the ones read above: the user may
+        # have tightened one on the page in between
+        cfg = state.set_limits(proposed, judge)
+        changed = dict(proposed)
     if changed:
         # record which agent set these, so the Desk's recent-actions panel can say so (a person
         # typing the command themselves is attributed to "agent", not to any named agent)
