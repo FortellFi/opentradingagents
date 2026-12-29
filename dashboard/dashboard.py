@@ -77,16 +77,16 @@ def watched() -> List[Dict]:
     return deployments.watched()
 
 
-def activate(strategy: str, symbol: str) -> Dict:
+def activate(strategy: str, symbol: str, tags: Optional[Dict] = None) -> Dict:
     """The old name for sending a strategy to paper. Kept so that an agent working from
     older instructions, or the page before it is replaced, still does the right thing."""
-    return deployments.send_to_paper(strategy, symbol, tags=deployments.DASHBOARD)
+    return deployments.send_to_paper(strategy, symbol, tags=tags or deployments.DASHBOARD)
 
 
-def deactivate(strategy: str, symbol: str) -> Dict:
+def deactivate(strategy: str, symbol: str, tags: Optional[Dict] = None) -> Dict:
     """The old name for discarding. Stopping watching was always the same as giving up on a
     strategy; a position it holds is left to its stop-loss at the exchange."""
-    return {"discarded": deployments.discard(strategy, symbol, tags=deployments.DASHBOARD)}
+    return {"discarded": deployments.discard(strategy, symbol, tags=tags or deployments.DASHBOARD)}
 
 
 def trades_more(strategy: str, symbol: str, connection: Optional[str], mode: str) -> bool:
@@ -342,6 +342,14 @@ def strategies_on_source(source: Optional[str], rules: Dict) -> List[Dict]:
     return out
 
 
+def _stored_values(name: str) -> List[str]:
+    """A connection's stored key values, only to hide them in error text. Never returned."""
+    try:
+        return [str(v) for v in (secrets.load(name) or {}).values()]
+    except Exception:  # noqa: BLE001 - an unreadable store has nothing to hide
+        return []
+
+
 def finish_setup(T: "trader.Trader", name: str, cfg: Dict) -> Dict:
     """Everything the "Finish setup" step needs for one connection, in one read: the
     account(s) behind it with a recommended set of limits for each, what the user could set
@@ -362,7 +370,7 @@ def finish_setup(T: "trader.Trader", name: str, cfg: Dict) -> Dict:
                 continue
             accounts.append({**a, "recommended": risk.recommend_limits(a)})
     except Exception as e:  # noqa: BLE001 - a venue that cannot answer leaves the card empty
-        account_error = str(e)
+        account_error = secrets.redact(str(e), _stored_values(name))
     rules = cfg["rules"]
     passed = strategies_on_source(source, rules)
     active = [{"strategy": a["strategy"], "symbol": a["symbol"],
@@ -392,10 +400,12 @@ def finish_setup(T: "trader.Trader", name: str, cfg: Dict) -> Dict:
             "strategies": {"passed": passed, "active": active}}
 
 
-def apply_limits(chosen: Dict, engine: Optional["Live"] = None, source: str = "dashboard") -> Dict:
+def apply_limits(chosen: Dict, engine: Optional["Live"] = None, source: str = "dashboard",
+                 by_user: Optional[bool] = None) -> Dict:
     """Write the limits the user kept, through the very path ``opentradingagents limits
     --set`` uses, so the floor rules keep working and ``chosen_by_you`` becomes true. Only
-    the known hard limits may be set; anything else is a mistake worth naming."""
+    the known hard limits may be set; anything else is a mistake worth naming. ``by_user``: whether the
+    user did it, on the page or in a browser unlocked over the remote link (default: ``source`` says so)."""
     unknown = [k for k in chosen if k not in state.DEFAULT_CONFIG["limits"]]
     if unknown:
         raise ValueError(f"unknown limit {unknown[0]!r}. Known: {', '.join(state.DEFAULT_CONFIG['limits'])}")
@@ -410,7 +420,7 @@ def apply_limits(chosen: Dict, engine: Optional["Live"] = None, source: str = "d
             switchoff.sync_defaults(source)
 
 
-    if source == switchoff.USER_SOURCE:
+    if source == switchoff.USER_SOURCE if by_user is None else by_user:
         release_raised_floor(chosen.get("max_total_loss_usd"), engine, cfg)
     if engine is not None:
         # The running engine sizes and checks every order from the config it loaded at
@@ -755,6 +765,7 @@ class Live:
         self._poll: Dict[Tuple[str, str, str], Dict] = {}   # pairs whose source has no stream
         self._active_mtime = 0.0
         self._news_mtime = (0.0, 0)   # (mtime, size) of the news-checks file, watched for CLI changes
+        self._remote_seen: Optional[Dict] = None   # the remote link as last told to the page
         self._last_tick: Dict[str, float] = {}
         # Which (connection, strategy, symbol, action) was last dispatched, and on which bar,
         # so a signal reaches each connection once per bar without depending on the display
@@ -836,7 +847,13 @@ class Live:
                                "connections": a.get("trades") or entry_trades(a)})
             ws = dict(self.ws)
         ws["phoenix_rpm"] = round(data.phoenix.requests_per_minute(), 1)
-        from . import __version__, next_step
+        from . import __version__, next_step, remote
+        try:
+            # for this computer's own page: is the remote link on, what may it do, who is in.
+            # The remote listener takes this key out before it answers.
+            link = remote.link_info()
+        except Exception:  # noqa: BLE001 - the banner must never break the page
+            link = None
         summ = versions.annotate(deployments.summary(), self.cfg)
         # "What is next": the one derivation of where the user is on the path, so the Overview
         # and the Desk cannot disagree with the CLI. Read-only; the post-Live journeys come from
@@ -878,7 +895,8 @@ class Live:
         return {"server_time": int(time.time()), "ws": ws, "active": active, "version": __version__,
                 "ui_build": ui_fingerprint(),
                 "deployments": summ, "next": nxt,
-                "signal_log": signal_log(), "trading": self.trading_snapshot()}
+                "signal_log": signal_log(), "trading": self.trading_snapshot(),
+                "remote_link": link}
 
     # ---- evaluation
     def _refresh_pair(self, source: str, symbol: str, timeframe: str) -> None:
@@ -1069,7 +1087,8 @@ class Live:
             v1["fingerprint"] = fp
         if sig.get("any_version"):
             v1["any_version"] = True
-        settings = {"connection": connection, "mode": mode}
+        # ``deployed``: a live row is behind it, so the trader reads that row again before an entry
+        settings = {"connection": connection, "mode": mode, "deployed": True}
 
         def run():
             try:
@@ -1516,6 +1535,19 @@ class Live:
         if nm != self._news_mtime:
             self._news_mtime = nm
             self.publish("state", self.snapshot())
+        self._watch_remote()
+
+    def _watch_remote(self) -> None:
+        """A sign-in over the link, or a changed right (also from the command line), must reach
+        this computer's page within seconds: the banner is how the user notices someone got in."""
+        from . import remote
+        try:
+            link = remote.link_info()
+        except Exception:  # noqa: BLE001 - the same reading that the snapshot guards
+            return
+        before, self._remote_seen = self._remote_seen, link
+        if before is not None and before != link:
+            self.publish("state", self.snapshot())
 
     def stream_loop(self) -> None:
         backoff = 1
@@ -1596,6 +1628,31 @@ class _Handler(BaseHTTPRequestHandler):
     token: str = ""
     port: int = 0
     protocol_version = "HTTP/1.1"
+    remote = False
+    #: who acts, for both journals: "dashboard" here, "remote" on the remote listener (remote.py)
+    source = "dashboard"
+
+    def _tags(self) -> Dict[str, str]:
+        return {"source": self.source}
+
+    def _link_full(self) -> bool:
+        """Whether this request is from a remote browser with full control unlocked. Never here: this
+        is this computer's own page. The remote listener answers for its own sessions (remote.py)."""
+        return False
+
+    def _remote_route(self, fn, body: Dict, browser: bool = False):
+        """The remote link's own settings. On this computer's page and over the link alike: the
+        page token and host checks already passed. Errors are fixed sentences, never an input.
+        With ``--host 0.0.0.0`` this page answers other computers too: those are not "here"."""
+        from . import remote
+        if browser and not self._from_page():
+            return self._json(403, {"error": remote.BROWSER_ONLY})
+        here = not self.remote and ipaddress.ip_address(self.client_address[0]).is_loopback
+        try:
+            return self._json(200, fn(body if isinstance(body, dict) else {}, nonce=getattr(self, "_nonce", None),
+                                      source=self.source, local=here))
+        except remote.RemoteError as e:
+            return self._json(e.status, {"error": str(e), **e.extra})
 
     def _host_ok(self) -> bool:
         """Only answer requests addressed to this machine (blocks DNS-rebinding attacks).
@@ -1641,6 +1698,17 @@ class _Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+    def _page_html(self) -> bytes:
+        """The dashboard page, with this listener's action token in it."""
+        page = HTML.read_text().replace(
+            "</head>", f'<meta name="opentradingagents-token" content="{self.token}">\n</head>', 1)
+        page = page.replace('src="/static/app.js"', f'src="/static/app.js?v={_static_stamp()}"')
+        return page.encode()
+
+    def _body_bytes(self) -> bytes:
+        """A POST's body. The remote listener reads and checks it first, then hands it here."""
+        return self.rfile.read(int(self.headers.get("Content-Length") or 0))
+
     def _bytes(self, code: int, body: bytes, ctype: str) -> None:
         self.send_response(code)
         self.send_header("Content-Type", ctype)
@@ -1664,16 +1732,7 @@ class _Handler(BaseHTTPRequestHandler):
         u = urllib.parse.urlparse(self.path)
         q = dict(urllib.parse.parse_qsl(u.query))
         if u.path in ("/", "/index.html"):
-            page = HTML.read_text().replace(
-                "</head>", f'<meta name="opentradingagents-token" content="{self.token}">\n</head>', 1)
-            page = page.replace('src="/static/app.js"', f'src="/static/app.js?v={_static_stamp()}"')
-            body = page.encode()
-            self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            self.wfile.write(body)
+            self._bytes(200, self._page_html(), "text/html; charset=utf-8")
         elif u.path == "/manifest.webmanifest":
             # lets a browser install this as a desktop app: its own window, its own icon in
             # the Dock, and the desktop alerts it already sends stop depending on a tab
@@ -1844,7 +1903,7 @@ class _Handler(BaseHTTPRequestHandler):
             try:
                 self._json(200, finish_setup(self.live.trader, q["name"], self.live.cfg))
             except Exception as e:  # noqa: BLE001
-                self._json(400, {"error": str(e)})
+                self._json(400, {"error": secrets.redact(str(e), _stored_values(q.get("name", "")))})
         elif u.path == "/api/events":
             self._events()
         else:
@@ -1858,10 +1917,13 @@ class _Handler(BaseHTTPRequestHandler):
         # Who is acting. A script never acts with the user's rights, also when what it asks only
         # tightens: the engine then treats it as it treats the CLI (a losing streak stays counted, a
         # reached floor stays reached, a row its rule covers is not dropped).
-        who = deployments.DASHBOARD if self._from_page() else {"source": "script"}
+        # Over the remote link everything carries "remote" (remote.py).
+        who = self._tags() if self.remote or self._from_page() else {"source": "script"}
+        # the user: on this computer's page, or in a browser unlocked over the link
+        user = self._from_page() and (not self.remote or self._link_full())
         hide: List[str] = []
         try:
-            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+            body = json.loads(self._body_bytes() or b"{}")
             if u.path == "/api/activate":
                 deployments.send_to_paper(body["strategy"], body["symbol"], tags=who)
             elif u.path == "/api/deactivate":
@@ -1872,7 +1934,7 @@ class _Handler(BaseHTTPRequestHandler):
                 secret = {k: body[k] for k in ("api_key", "secret", "password", "wallet_address", "private_key")
                           if body.get(k)}
                 hide = list(secret.values())   # a venue's error text must never show them back
-                res = T.add_connection(body.get("name", ""), body, secret)
+                res = T.add_connection(body.get("name", ""), body, secret, source=self.source)
                 floor = body.get("max_total_loss_usd")
                 if floor is not None:   # chosen while connecting: the only moment the size is known
                     state.set_limit("max_total_loss_usd", float(floor))
@@ -1894,13 +1956,13 @@ class _Handler(BaseHTTPRequestHandler):
                 if self._not_the_page("measuring the loss floor again is the user's own step: press Re-measure "
                                       "on the dashboard page (Connections)"):
                     return
-                return self._json(200, T.rebaseline(body["name"]))
+                return self._json(200, T.rebaseline(body["name"], source=self.source))
             elif u.path == "/api/connections/remove":
                 # It also forgets a reached floor and today's loss. Stopping there is Off or the kill switch.
                 if self._not_the_page("removing a connection is the user's own step: do it on the dashboard page "
                                       "(Connections)"):
                     return
-                T.remove_connection(body["name"])
+                T.remove_connection(body["name"], source=self.source)
                 return self._json(200, {"ok": True})
             elif u.path == "/api/connections/limits":
                 # The limits the user kept in "Finish setup", written the same way the CLI
@@ -1908,7 +1970,7 @@ class _Handler(BaseHTTPRequestHandler):
                 limits = body.get("limits") or {}
                 if self._not_the_page(state.limits_loosening_reason(limits, state.load_config()["limits"])):
                     return
-                return self._json(200, apply_limits(limits, self.live, source=who["source"]))
+                return self._json(200, apply_limits(limits, self.live, source=who["source"], by_user=user))
             elif u.path == "/api/sources":
                 # The Data page's one door, token-checked like every other action: with no id it
                 # returns the source list (which reveals settings, so it is not a plain GET); with
@@ -1985,7 +2047,7 @@ class _Handler(BaseHTTPRequestHandler):
                                                 "strategy": body["strategy"], "symbol": str(body["symbol"]).upper()})
                     res = deployments.go_live(body["strategy"], body["symbol"], body["venue"],
                                               body.get("account"), body.get("approval", "ask"),
-                                              tags=deployments.DASHBOARD,
+                                              tags=self._tags(),
                                               checked=ready["track"].get("fingerprint"))
                 else:
                     res = deployments.send_to_paper(body["strategy"], body["symbol"], tags=who)
@@ -1998,10 +2060,10 @@ class _Handler(BaseHTTPRequestHandler):
                     return
                 s, symbol, step = spec.get(body["strategy"]), str(body["symbol"]).upper(), body.get("step")
                 res = newsgate.answer(s.news_check, s.name, symbol, step, body.get("answer"),
-                                      body.get("reason") or "", about=body["check"])
+                                      body.get("reason") or "", about=body["check"], source=self.source)
                 started = None
                 if body.get("answer") == "go" and step == "paper" and body.get("start"):
-                    started = deployments.send_to_paper(s.name, symbol)
+                    started = deployments.send_to_paper(s.name, symbol, tags=self._tags())
                     threading.Thread(target=self.live.sync_active, daemon=True).start()
                 self.live.publish("state", self.live.snapshot())
                 return self._json(200, {"answer": res, "started": started,
@@ -2040,7 +2102,7 @@ class _Handler(BaseHTTPRequestHandler):
                 try:
                     res = versions.switch(body["strategy"], body["symbol"], body.get("mode") or "paper",
                                           body.get("venue") or None, self.live.cfg, anyway=bool(body.get("anyway")),
-                                          confirmed=True, tags=deployments.DASHBOARD)
+                                          confirmed=True, tags=self._tags())
                 except versions.SwitchRefused as e:
                     return self._json(409, {"error": str(e), "refused": True, "missing": e.missing,
                                             "can_anyway": all(m.get("escapable") for m in e.missing)})
@@ -2100,12 +2162,13 @@ class _Handler(BaseHTTPRequestHandler):
                 # "account": the key of the account the page showed; missing or no longer the one
                 # there, the choice was not made for it and is refused
                 if u.path == "/api/accounts/keep":
-                    res = T.keep_counting_account(body["connection"], body.get("account"))
+                    res = T.keep_counting_account(body["connection"], body.get("account"), source=self.source)
                 elif u.path == "/api/accounts/reopen":
-                    res = T.reopen_account(body["connection"], body.get("account"))
+                    res = T.reopen_account(body["connection"], body.get("account"), source=self.source)
                 else:
                     res = T.start_account(body["connection"], body.get("floor_usd"), body.get("choices") or [],
-                                          account=body.get("account"), positions=body.get("positions") or {})
+                                          account=body.get("account"), positions=body.get("positions") or {},
+                                          source=self.source)
                 self.live.publish("state", self.live.snapshot())
                 return self._json(200, res)
             elif u.path == "/api/accounts/label":
@@ -2126,7 +2189,7 @@ class _Handler(BaseHTTPRequestHandler):
                                       "turning trading back on is the user's own step: press Resume trading "
                                       "on the dashboard page"):
                     return
-                res = T.kill(bool(body.get("on")), source=who["source"])
+                res = T.kill(bool(body.get("on")), source=who["source"], link_full=self._link_full())
                 self.live.publish("state", self.live.snapshot())
                 return self._json(200, res)
             elif u.path == "/api/practice":
@@ -2152,14 +2215,15 @@ class _Handler(BaseHTTPRequestHandler):
                 if self._not_the_page(f"the test plan: {testplan.PAGE_ONLY}"):
                     return
                 if u.path.endswith("/setting"):
-                    return self._json(200, testplan.set_mode(body.get("mode"), source="dashboard", page=True))
-                return self._json(200, {"answer": testplan.answer(str(body.get("plan") or ""), body.get("answer"))})
+                    return self._json(200, testplan.set_mode(body.get("mode"), source=self.source, page=True))
+                return self._json(200, {"answer": testplan.answer(str(body.get("plan") or ""), body.get("answer"),
+                                                                  source=self.source)})
             elif u.path == "/api/lessons":
                 # The user is on the page: added_by is "you", and the journal records it as a
                 # dashboard change. A refusal (limit, near-duplicate, secret, bad text) is a 400
                 # with the plain sentence the page shows inline.
                 act = body.get("action")
-                me = {"source": "you"}
+                me = {"source": "you"} if self.source == "dashboard" else self._tags()
                 if act == "add":
                     return self._json(200, lessons.add(body.get("text"), about=body.get("about"),
                                                        strategy=body.get("strategy"), added_by=me))
@@ -2182,6 +2246,27 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._json(200, {"ok": True, "size_while_losing": size_rule.set_rule(
                     rule, source=who["source"], page=self._from_page(),
                     confirm_bigger=body.get("confirm_bigger") is True)})
+            # The remote link's ceiling and passphrase. Raising, unlocking and the passphrase need
+            # a browser and the passphrase; lowering and ending sessions need neither. Clearing a
+            # forgotten passphrase needs a browser on this computer, and lowers the link to read.
+            elif u.path == "/api/remote/lower":
+                from . import remote
+                return self._remote_route(remote.api_lower, body)
+            elif u.path == "/api/remote/raise":
+                from . import remote
+                return self._remote_route(remote.api_raise, body, browser=True)
+            elif u.path == "/api/remote/unlock":
+                from . import remote
+                return self._remote_route(remote.api_unlock, body, browser=True)
+            elif u.path == "/api/remote/passphrase":
+                from . import remote
+                return self._remote_route(remote.api_set_passphrase, body, browser=True)
+            elif u.path == "/api/remote/clear-passphrase":
+                from . import remote
+                return self._remote_route(remote.api_clear_passphrase, body, browser=True)
+            elif u.path == "/api/remote/end-sessions":
+                from . import remote
+                return self._remote_route(remote.api_end_sessions, body)
             elif u.path == "/api/stop-entries":
                 # Stop or allow NEW entries account-wide. Never closes a position: open trades keep
                 # their stop, target and exits. "for" (seconds, optional) sets a self-resume time.
@@ -2198,7 +2283,7 @@ class _Handler(BaseHTTPRequestHandler):
                 if dur is not None and (isinstance(dur, bool) or not isinstance(dur, (int, float))):
                     return self._json(400, {"error": "for must be a number of seconds, or left out"})
                 try:
-                    res = T.set_stop_entries(on, dur, source=who["source"])
+                    res = T.set_stop_entries(on, dur, source=who["source"], link_full=self._link_full())
                 except trader.TradeError as e:
                     return self._json(400, {"error": str(e)})
                 self.live.publish("state", self.live.snapshot())
@@ -2211,6 +2296,8 @@ class _Handler(BaseHTTPRequestHandler):
             # Not a failure either: the page shows what was found and asks the person.
             self._json(409, {"error": str(e), "news_hold": True, "status": e.status})
         except Exception as e:  # noqa: BLE001
+            # Whatever the route and whatever it names, a venue's words never show a stored key.
+            hide = hide + [v for n in T.connections() for v in _stored_values(n)]
             self._json(400, {"error": secrets.redact(str(e), hide)})
 
     def _events(self):
@@ -2276,7 +2363,10 @@ def _page_token() -> str:
     return token
 
 
-def serve(cfg: Dict, host: str, port: int, open_browser: bool) -> None:
+def serve(cfg: Dict, host: str, port: int, open_browser: bool, remote_opts: Optional[Dict] = None) -> None:
+    """Run the dashboard. ``remote_opts`` (from ``dashboard --remote``) adds the remote listener
+    on its own loopback port, behind the access code; see dashboard/remote.py. Without it,
+    nothing here differs from a plain local run."""
     # the output may be a file on a disk that is full: a loop must not end over its own report
     sys.stdout, sys.stderr = kept.Guarded(sys.stdout), kept.Guarded(sys.stderr)
     shown = "127.0.0.1" if host in ("0.0.0.0", "::") else host
@@ -2287,11 +2377,27 @@ def serve(cfg: Dict, host: str, port: int, open_browser: bool) -> None:
     try:
         server = ThreadingHTTPServer((host, port), handler)
     except OSError:  # already running: just show it
-        print(json.dumps({"dashboard": url, "already_running": True}), flush=True)
+        msg = {"dashboard": url, "already_running": True}
+        if remote_opts is not None:
+            msg["remote"] = {"started": False,
+                             "note": "a dashboard already runs here, so remote access was not added to it. "
+                                     "Stop that one, then start again with --remote."}
+        print(json.dumps(msg), flush=True)
         if open_browser:
             webbrowser.open(url)
         return
     server.daemon_threads = True
+    runner = None
+    if remote_opts is not None:
+        from . import remote
+        try:
+            runner = remote.Runner(live, _Handler, remote_opts["port"], remote_opts.get("public_host"),
+                                   tunnel=remote_opts.get("tunnel", True),
+                                   cloudflared=remote_opts.get("cloudflared"))
+        except OSError:
+            server.server_close()
+            raise OSError(f"port {remote_opts['port']} is in use, so remote access cannot start. Stop "
+                          f"what uses it, or pick another with --remote-port") from None
     if host not in ("127.0.0.1", "localhost", "::1"):
         print(json.dumps({"warning": "this dashboard is reachable from your network, not just "
                                      "this computer. Anyone who can open the page can stop "
@@ -2307,7 +2413,28 @@ def serve(cfg: Dict, host: str, port: int, open_browser: bool) -> None:
 
     server.handle_error = quiet_errors
     live.start()
-    print(json.dumps({"dashboard": url, "watching": deployments.listed(watched())}), flush=True)
+    out = {"dashboard": url, "watching": deployments.listed(watched())}
+    if runner is not None:
+        import signal
+        if threading.current_thread() is threading.main_thread():
+            # a plain `kill` must still stop the tunnel this process started
+            signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+        # The tunnel can take up to a minute to connect (two tries): the local page answers
+        # all that time, and the start line is printed once the link is known.
+        local = threading.Thread(target=server.serve_forever, daemon=True)
+        local.start()
+        try:
+            out["remote"] = runner.start()
+            print(json.dumps(out), flush=True)
+            if open_browser:
+                webbrowser.open(url)
+            while local.is_alive():
+                local.join(1)
+        finally:
+            runner.stop()
+            server.shutdown()
+        return
+    print(json.dumps(out), flush=True)
     if open_browser:
         webbrowser.open(url)
     server.serve_forever()
