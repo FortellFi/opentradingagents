@@ -20,6 +20,17 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   rows still while new events arrive (counted as "3 new"). The whole record is read once from
   `GET /api/activity` while one of these pages is open; if that read fails, the newest rows still
   page and a note says the older ones could not be loaded. Works down to 390px.
+- **Recent form: the last 7 and 30 days beside the long tested result.** A backtest or forward test
+  tells you a strategy worked over its whole history, not whether it is still working now. Every paper
+  card, the paper detail page, the strategy page and `opentradingagents paper <strategy> --symbol X`
+  now carry a `last_days` block: the last 7 and 30 days, each window naming its kind (real live trades
+  when the strategy trades live on the account trading now, else paper) with the trade count beside it,
+  and a quiet reference row of the tested result so the two are compared per trade, not a years percent
+  against a 7 day one. A window is marked `worse` only when its average result per trade is below what
+  the test's own trades would give by bad luck in all but 1 in 100 draws (it takes at least 8 recent and
+  30 tested trades; with fewer it says it cannot tell). The mark is information only and switches nothing
+  off. The paper card also now shows its newest closed trades as win/loss marks. No new backtest is run:
+  the windows reuse the trades each track already computed and one scoped read of the trade journal.
 - The **sceptic check**, off by default: after a backtest passes, a reviewer who did not build the
   strategy tries to prove it wrong. `opentradingagents sceptic brief <strategy> --symbol X` gives another
   agent, or you, the facts (the result without its best 5 trades and its best quarter, costs doubled,
@@ -77,6 +88,17 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   or skip it (nothing sent, and noted). Only new entries on Auto; exits and stops are never held back, and
   every limit still applies. In Your profile, or `opentradingagents late-signals [--set ask]`; your agent
   can only make it stricter. A signal that a slow price source brings late while the app is awake is not one.
+- Stocks that trade around the clock (`sessions.py`, `docs/stock-hours.md`). A price source may state
+  the hours of the real market behind a symbol (`calendar(symbol)`: Phoenix, Fortell and trade.xyz do;
+  US holidays and early closes from 2025 to 2029). (1) The optional input `market_open` and
+  `indicators.atr_active`, an ATR without the closed candles; a market with no hours gets exactly
+  `atr`, and no existing strategy changes by itself. (2) A stop hit inside the candle that holds the
+  US open costs up to 0.25 R more in backtests, new paper runs, the strategy card, live vs backtest and
+  What if, as its own line (`costs.open_stop`), never past the candle's worst price;
+  `execution.open_stop_extra_r` or `--open-stop-cost`, 0 or off for none. Runs made before it are
+  marked, running paper keeps its old costs, and no live order is touched. (3) When the US market next
+  opens or closes, beside each open stock trade and in `opentradingagents trading` and `paper`
+  (`market_hours`).
 - A **test plan**: write down the idea, why it should make money, what would prove it wrong, the
   markets, history, costs, exits, pass rules and every setting that will be tried, and lock it before the
   first result. `opentradingagents test-plan lock <strategy> --why "..." --try fast=10,12,14` locks one,
@@ -86,6 +108,16 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   and both count. Optional by default; `test-plan setting --mode required` lets a run pass only as
   planned. Making that looser, and a yes to a test added after a result, are the user's steps on the
   dashboard. The strategy page shows the plan and the count.
+- **Strategy weights**, off by default (Connections, Your limits; `opentradingagents weights`; `GET` and
+  `POST /api/weights`). When on, a live strategy's risk per trade follows its own closed live trades,
+  counted in R for the version, account and connection it runs now. Everyone starts at 100%; nothing
+  moves before 20 trades; the average is pulled toward the group's; the weight stays between 50% and
+  100% and moves at most 10 points a day. You can also cap one strategy yourself. Above 100% (to 150%)
+  only on the page with a confirm, and never past a hard limit. New entries only, in auto, ask and the
+  practice run, and the approval card, the position and the journal say why a size changed. A record
+  that cannot be read never raises a size. Your agent may switch it on, lower a number or set a cap;
+  anything that raises risk is your step on the page. Off adds nothing to an order. The rule and a test
+  of whether it helps are in `docs/strategy-weights.md` (`tools/weights_sim.py`).
 - The count of tries for the deflated Sharpe now also counts a run made with `--no-record`, a saved run
   that was removed from the history, and every try a plan registered.
 - The activity log shows when it was changed (`logchain.py`, `opentradingagents log-check`,
@@ -549,6 +581,50 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   runs free. Results already saved are not changed.
 
 ### Fixed
+- The backtest now fills four edge cases the way live trading does. **A backtest you run again can show
+  other numbers than before, with the same rules and the same prices**; a saved run keeps its numbers until
+  you run it again, paper results are worked out again by themselves. Longs and shorts are treated the same.
+  - A price that jumps over the target fills at the open it jumped to, not at the target, as a jump over
+    the stop already did. Results with such jumps get better.
+  - An entry whose target the next open has already reached is skipped, as live skips it, and counted in
+    `skipped_entries`. It used to be booked at the target, a price that may never have traded. The check
+    behind `--why-few` counts these on their own.
+  - In a run with a warm-up (paper, live against backtest, the held-out part), the first traded bar now
+    counts in the worst drop, the Sharpe and the deflated Sharpe. A trade that lost 20% on that bar showed
+    a worst drop of 0%.
+  - `--funding-bps` is paid for the time a position is held, also over hours that are missing from the
+    data, in single-market and ranking strategies. On candles of the US session only, a position held over
+    nights and weekends paid for about a fifth of that time.
+  - The What if page judges a new result by the same two target rules. A finished one keeps its number.
+- A connection refused over a security certificate now says what to do. "CERTIFICATE_VERIFY_FAILED ...
+  (_ssl.c:1032)" told nobody that the date on the computer was wrong. The connect window, Test, the Finish setup
+  card, price reads, the data sources and the command line now say the likely cause, what to do, how to check
+  whether the site itself is at fault, and that the key was not sent. An expired certificate, one from an unknown
+  issuer (with the "Install Certificates" step for Python from python.org on a Mac) and one for another name are
+  told apart. The technical text is kept behind the message, without keys, and in the trade journal. Certificate
+  checks stay on, with no setting to turn them off, and nothing about orders changed.
+- A safety setting you had just made stricter could be put back to the looser one. When you saved it on the page
+  in the same moment as your agent saved a change, the agent's change was judged against the older setting and
+  then written over yours. The sceptic check, late signals, the news sources, the test plan, the hard limits, the
+  pass rules a program posts to the dashboard and switching the version lock off are now read, judged and written
+  as one step. A set of limits is written all or none. The book recorder no longer loses one of two changes made at
+  once. Trading does not wait for any of this.
+- **Keys typed for your own adapter went to a venue.** In the connect window, picking a built-in venue first and
+  then your own adapter under "More" sent the keys you typed for the adapter to that venue. The window now sends
+  only what it shows as chosen, in every order of clicks, and typed keys are cleared when you choose something
+  else. As a second guard, the dashboard refuses a request that names parts of two connections before a key is
+  used or saved. If you tried it in that order before, make a new key at your broker.
+- Phone: the tab bar no longer covers the last row of the connect window (Connect & test) and of Finish setup.
+- Three follow-ups to late signals, the event pause and the order book check. An entry that goes out late
+  (found when the app was back on, tried again after a passing fault, approved after a wait, or brought late
+  by a slow price source) is checked against the **event pause** at the moment it is sent too, and is held
+  when the pause covers either moment. An entry on time, a backtest, paper and a practice run decide as
+  before. When your own switch-off rule fires while the **order book** is read, the journal names the rule and
+  its reason, not a changed setting. Over the **remote link**, the settings that only the computer itself may
+  change (late signals, order book check, event pause, news sources, sceptic check) show their buttons as not
+  available and say where to change them.
+- Over the remote link, the Finish setup card could show the balance and settings from before a change for up
+  to 30 seconds, when it was read right after that change.
 - What you choose while a signal is being worked out now wins over it. The live loop hands an entry to the
   trader with the setting it saw a moment before; when you switched the strategy to Off or Ask, switched its
   version or dropped it in between, the entry could still go out. The trader now reads the live row again, under

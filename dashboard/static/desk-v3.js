@@ -10,10 +10,10 @@
  *  Claude, a stop-loss close at the exchange is not a Claude action. It renders; it never
  *  trades. Read from /api/state, /api/stages, /api/runs, /api/paper, /api/deployments and the
  *  read-only /api/desk/scorecards aggregate. */
-import {esc, friendlyError, fmtPct, isNum, setHTML, joinParts, joinWords, PART_SEP, bareWords, orderWords} from "./util.js";
+import {esc, friendlyError, fmtPct, isNum, marketHoursLine, setHTML, joinParts, joinWords, PART_SEP, bareWords, orderWords} from "./util.js";
 import {detailsButton} from "./details.js";
 import {S, remoteCan, active, ago, fmtClock, fmtDT, fmtP, fmtUsd, fmtUsdS, itip, sigLog} from "./state.js";
-import {D, actorOf, agentIcon, agentOf, claudeLine, costed, isClaudeAction, loadPaper, paperReady, stratHref} from "./desk.js";
+import {D, actorOf, agentIcon, agentOf, claudeLine, costed, focusAgentTab, isClaudeAction, loadPaper, openStopOf, paperReady, stratHref} from "./desk.js";
 import {newsActivityLine, newsCardLine} from "./newscheck.js";
 import {versionLine} from "./version.js";
 import {logCheckLine} from "./logcheck.js";
@@ -1052,7 +1052,7 @@ function modalRows(pos, linkOrders){
     const near = isNum(p.distPct) && p.distPct <= 1.5, mid = isNum(p.distPct) && p.distPct <= 7;
     const prox = isNum(p.distPct) ? clamp(100 - Math.min(p.distPct, 10) / 10 * 100) : 0;
     return `<tr${DV.hilite && p.symbol === DV.hilite ? ' class="hl"' : ""}>
-      <td class="pm-mkt" data-label="Market">${esc(shortSym(p.symbol))}</td>
+      <td class="pm-mkt" data-label="Market">${esc(shortSym(p.symbol))}${marketHoursLine(p.market_hours)}</td>
       <td data-label="Side"><span class="pp-side ${p.side === "short" ? "s" : "l"}">${esc(p.side || "")}</span>${fillUnknownTag(p)}${liqPosTag(p)}</td>
       <td data-label="Strategy"><a class="pm-strat" href="${stratHref(p.strategy, p.symbol)}">${esc(p.strategy)}</a></td>
       <td class="mut" data-label="Venue">${esc(venueTabName(p.connection || "") || "n/a")}</td>
@@ -1107,7 +1107,7 @@ function posPanelRow(p){
   return `<div class="pp-row" data-m-tone="${p.side === "short" ? "red" : "green"}" title="${esc(title)}">
     <div class="pp-mkt"><span class="pp-sym">${esc(shortSym(p.symbol))}</span><span class="pp-side ${p.side === "short" ? "s" : "l"}">${esc(p.side || "")}</span>${fillUnknownTag(p)}${liqPosTag(p)}<span class="pp-strat">${esc(p.strategy)}${ven ? PART_SEP + esc(ven) : ""}</span></div>
     <div class="pp-stop" title="${dist ? dist + " to stop" : "no stop distance"}"><div class="pp-bar ${barCls}"><i style="width:${prox.toFixed(0)}%"></i></div><span class="pp-dist">${dist || "n/a"}</span></div>
-    <div class="pp-rt"><span class="pp-pnl ${toneOf(p.openPnl)}">${isNum(p.openPnl) ? fmtUsdS(p.openPnl) : "n/a"}</span>${isNum(p.riskUsd) ? `<span class="pp-risk">${fmtUsd(p.riskUsd)}</span>` : ""}</div></div>`;
+    <div class="pp-rt"><span class="pp-pnl ${toneOf(p.openPnl)}">${isNum(p.openPnl) ? fmtUsdS(p.openPnl) : "n/a"}</span>${isNum(p.riskUsd) ? `<span class="pp-risk">${fmtUsd(p.riskUsd)}</span>` : ""}</div>${marketHoursLine(p.market_hours)}</div>`;
 }
 
 /* ── the pipeline header (real counts; filters the cards) ──────────────────── */
@@ -1212,7 +1212,7 @@ function runInfo(btRun, runsAll){
   }
   const c = btRun.costs;
   let cost, amber = false;
-  if (costed(btRun)) cost = `costs ${bps(c.fee_bps)} + ${bps(c.slippage_bps)} bps`;
+  if (costed(btRun)) cost = `costs ${bps(c.fee_bps)} + ${bps(c.slippage_bps)} bps${openStopOf(btRun) ? `, ${openStopOf(btRun).text}` : ""}`;
   else if (c){ cost = "no costs charged"; amber = true; }
   else cost = "costs not recorded";
   return {which, cost, amber};
@@ -1298,7 +1298,8 @@ function stageState(s, pos){
             ["Trades", isNum(m.trades) ? String(m.trades) : null],
             ["Market", btSyms.length ? `${btSyms.slice(0, 2).map(shortSym).join(", ")}${tf ? " " + tf : ""}` : null],
             ["From", ri ? ri.which : null],
-            ["Costs", shown.costs ? (costed(shown) ? `${bps(shown.costs.fee_bps)} + ${bps(shown.costs.slippage_bps)} bps${shown.costs.venue ? `, ${shown.costs.venue}` : shown.costs.assumed ? ", assumed" : ""}` : "none charged") : "not recorded"]];
+            ["Costs", shown.costs ? (costed(shown) ? `${bps(shown.costs.fee_bps)} + ${bps(shown.costs.slippage_bps)} bps${shown.costs.venue ? `, ${shown.costs.venue}` : shown.costs.assumed ? ", assumed" : ""}` : "none charged") : "not recorded"],
+            ...(openStopOf(shown) ? [["Stops at the open", openStopOf(shown).word]] : [])];
     btNote = !btPass && reason ? reason : (!btOnMkt && liveMkts.size ? "Tested on another market" : "");
   }
   // paper
@@ -1659,7 +1660,7 @@ function liveCard(x){
     <div class="gh"><a class="snm" href="${stratHref(strat)}" title="Open the ${esc(strat)} strategy page">${esc(strat)}</a>${syms.length ? `<span class="sy">${esc(symLabel)}</span>` : ""}</div>
     <div class="gp ${bigTone}"${pnlBreak ? ` title="${esc(pnlBreak)}"` : ""}>${big}</div>
     <div class="gsub" title="${esc(sub)}">${esc(sub)}${subDetail ? detailsButton(subDetail, "Why the venue refused") : ""}</div>
-    ${liveConnLine(strat, mine)}${ruleCardLine(strat)}${nextCheckLine(strat, syms)}${newsCardLine(s)}${versionLine(strat, "", "live")}
+    ${liveConnLine(strat, mine)}${recentLine(recentSide(recentBlockFor(strat, syms[0]), "live"))}${ruleCardLine(strat)}${nextCheckLine(strat, syms)}${newsCardLine(s)}${versionLine(strat, "", "live")}
     ${oooNote(st)}${cardSpark(cardSeries("live", strat, mine), inTrade ? (toneOf(openPnl) === "down" ? "down" : "up") : undefined)}${gnext(offBy ? "next: you decide if it goes back on" : st.next)}</div>`;
 }
 function backtestCards(pos){
@@ -1893,7 +1894,7 @@ function comparedWith(run){
   if (!run) return null;
   const tag = isNum(run.n) ? `try ${run.n}` : "last run";
   const c = run.costs;
-  return `${tag}, ${costed(run) ? `${bps(c.fee_bps)} + ${bps(c.slippage_bps)} bps` : c ? "no costs" : "costs not recorded"}`;
+  return `${tag}, ${costed(run) ? `${bps(c.fee_bps)} + ${bps(c.slippage_bps)} bps${openStopOf(run) ? `, ${openStopOf(run).text}` : ""}` : c ? "no costs" : "costs not recorded"}`;
 }
 function expectedFor(strategy, symbol){ const r = expectedRunFor(strategy, symbol); return r ? r.metrics : null; }
 const tsMs = t => isNum(t) ? (t < 1e12 ? t * 1000 : t) : Date.now();
@@ -1953,6 +1954,33 @@ function paperModel(t){
   return {t, strategy: t.strategy, symbol: t.symbol, error: t.error, days, dNeed, trades, tNeed, fill, verdictIn,
           ready, paperWin, expWin, ret, group, pill, why, gatesMet, slower, recent: t.recent || [], position: t.position || null};
 }
+/* ── the one-line recent form on a Desk card: "7d +1.4%  30d +3.1%", so the user sees at a
+   glance which strategy has stopped working. Counts, kind and the amber mark are in the hover.
+   All of the maths is server side (dashboard/recent.py), carried on each paper track row
+   (recent prefers real trades over paper), so this adds no request and no replay. ── */
+function recentCell(w){
+  let txt, cls = "";
+  if (w.status === "ok"){
+    if (w.kind === "real"){ txt = fmtUsdS(w.net_pnl, 0); cls = w.net_pnl > 0 ? "up" : w.net_pnl < 0 ? "down" : "flat"; }
+    else { txt = fmtPct(w.return_pct, 1); cls = w.return_pct > 0 ? "up" : w.return_pct < 0 ? "down" : "flat"; }
+  } else if (w.status === "too_young"){ txt = "new"; cls = "mut"; }
+  else if (w.status === "no_trades"){ txt = "none"; cls = "mut"; }
+  else return "";
+  return `<span class="rc1 ${cls}${w.worse ? " worse" : ""}" title="${esc(w.says || "")}">${w.days}d ${w.worse ? "! " : ""}${txt}</span>`;
+}
+function recentLine(rc){
+  if (!rc || !rc.kind_available) return "";
+  const cells = (rc.windows || []).map(recentCell).filter(Boolean).join("");
+  if (!cells) return "";
+  const kind = rc.kind_available === "real" ? "live" : "paper";
+  return `<div class="pr-recent" title="Last 7 and 30 days (${kind}), beside the tested result">${cells}<span class="rc1 mut">${kind === "live" ? "live trades" : "on paper"}</span></div>`;
+}
+function recentBlockFor(strat, sym){ const t = (D.paper || []).find(x => x.strategy === strat && x.symbol === sym); return t && t.last_days; }
+/* The recent block carries a paper side and a live side so each Desk step names the one it is:
+   the Paper step always shows paper, the Live step shows live. Older payloads have no sides, so we
+   fall back to the block itself. */
+function recentSide(rc, which){ if (!rc) return null; return rc[which] || rc; }
+
 /* A paper track as a card, matching the Idea/Backtest/Live stage cards: the pill, a progress
    meter, the W/L dots, the holding and backtest reference, the numbers, and the journey track.
    The whole card opens the paper page; only the strategy name links to the strategy page. */
@@ -1977,7 +2005,8 @@ function paperCard(r, byStrat, pos){
   const ref = r.expWin != null ? `<span class="pr-ref">backtest: ${Math.round(r.expWin)}% win</span>` : "";
   // the headline return and the sparkline are the same series (cumulative simulated P&L), so they
   // always agree; fall back to the saved metric when there are no recent trades to plot
-  const ps = cardSeries("paper", r.recent), pret = ps.end != null ? ps.end : r.ret;
+  // more trades than the recent line holds: show the whole saved return, not the tail the dots sum
+  const ps = cardSeries("paper", r.recent), pret = ps.end != null && !(r.trades > r.recent.length && r.ret != null) ? ps.end : r.ret;
   const nums = (r.paperWin != null || pret != null) ? `<div class="pc-nums">
       ${pret != null ? `<span class="pr-pnl2 ${toneOf(pret)}" title="Return on paper so far, after costs">${fmtPct(pret, 1)}</span>` : ""}
       ${r.paperWin != null ? `<span class="pr-win2" title="Win rate on paper${r.expWin != null ? `, vs the backtest's ${Math.round(r.expWin)}%` : ""}">${Math.round(r.paperWin)}% win</span>` : ""}</div>` : "";
@@ -1986,7 +2015,7 @@ function paperCard(r, byStrat, pos){
     <div class="gh"><a class="snm" href="${stratHref(r.strategy, r.symbol)}">${esc(r.strategy)}</a> <span class="sy">${esc(shortSym(r.symbol))}</span><span class="rpill ${pcls} has-tip tip-r pc-pill">${pw}${pillTip}</span></div>
     <div class="pr-prog has-tip"><div class="pbar"><i style="width:${r.fill.toFixed(0)}%"></i></div><div class="pr-progl">${esc(prog)}</div>${progTip}</div>
     ${dotsRow || hold || ref ? `<div class="pc-foot">${dotsRow}${hold}${ref}</div>` : ""}
-    ${nums}${newsCardLine(byStrat[r.strategy])}${versionLine(r.strategy, r.symbol, "paper")}${cardSpark(ps)}
+    ${nums}${recentLine(recentSide(r.t && r.t.last_days, "paper"))}${newsCardLine(byStrat[r.strategy])}${versionLine(r.strategy, r.symbol, "paper")}${cardSpark(ps)}
   </div>`;
 }
 /* ── activity (calm) + Claude card ────────────────────────────────────────── */
@@ -2088,7 +2117,7 @@ function detOf(e){
    one comes, still shows as a warning. tests/test_event_lists.py fails on an engine event that is
    neither drawn below nor listed here. */
 const ACTIVITY_NOT_DRAWN = new Set(["approval_requested", "approvals_cancelled", "book_check_set", "book_record_set", "connection_added", "connection_removed",
-  "event_pause_set", "foreign_positions", "journal_unreadable", "kill_switch", "limits_set", "stop_moved", "switch_off_rule", "trade_settings"]);
+  "event_pause_set", "foreign_positions", "journal_unreadable", "kill_switch", "limits_set", "stop_moved", "switch_off_rule", "trade_settings", "weight_moved", "weights_set"]);
 const ACCOUNT_WORDS = {account_seen: "account", account_ended: "account ended", account_changed: "new account",
                        account_started: "account started", account_reopened: "account not ended", account_balance_rose: "balance rose", account_kept: "account"};
 /* An account event as one short line. The server's full sentence is never dropped: it opens in the
@@ -2466,7 +2495,7 @@ function scopedJournal(){ return (tr().journal || []).filter(e => DV.gv === "all
 function paperPositions(){
   return (D.paper || []).filter(t => t.position).map(t => ({symbol: t.symbol, side: t.position.side, strategy: t.strategy,
     connection: "Paper", entry: t.position.entry, price: null, stop: null, target: null, distPct: null, riskUsd: null,
-    openPnl: null, openedAt: t.position.entry_ts ? tsMs(t.position.entry_ts) : null, qty: null}));
+    openPnl: null, openedAt: t.position.entry_ts ? tsMs(t.position.entry_ts) : null, qty: null, market_hours: t.market_hours}));
 }
 function sideBadge(side){ return side ? `<span class="pp-side ${side === "short" ? "s" : "l"}">${esc(side)}</span>` : ""; }
 function mcard(l1, l2, l3){ return `<div class="pos-card"><div class="pc-l1">${l1}</div><div class="pc-l2">${l2}</div><div class="pc-l3">${l3}</div></div>`; }
@@ -2485,7 +2514,7 @@ function openPositionsTable(pos){
     `${esc(shortSym(p.symbol))} ${sideBadge(p.side)}${fillUnknownTag(p)}${liqPosTag(p)} <span class="pc-strat">${esc(p.strategy || "")}</span>`,
     `${isNum(p.entry) ? esc(fmtP(p.entry)) : "n/a"} → ${isNum(p.price) ? esc(fmtP(p.price)) : "n/a"} <span class="${toneOf(p.openPnl)}">${isNum(p.openPnl) ? esc(fmtUsdS(p.openPnl)) : "n/a"}</span>`,
     joinDot([isNum(p.stop) ? `stop ${fmtP(p.stop)}` : "", isNum(p.distPct) ? `${p.distPct.toFixed(1)}% to stop` : "", venueTabName(p.connection || "") || "", p.openedAt ? ago(p.openedAt) : ""])
-      + (p.order_id ? ` <button type="button" class="po-tradelink" data-ordersof="${esc(p.order_id)}">Orders</button>` : "")
+      + (p.order_id ? ` <button type="button" class="po-tradelink" data-ordersof="${esc(p.order_id)}">Orders</button>` : "") + marketHoursLine(p.market_hours)
   )).join("");
   // a total row: what is lost if every open stop hits at once (the sum of the Risk column). It never
   // sums across venues as a safety figure -- it is simply the total stop risk of what is shown.
@@ -2951,6 +2980,7 @@ export function claudeType(e){
   if (e.event === "stop_entries") return "entries";
   if (typeof e.event === "string" && e.event.indexOf("lesson") === 0) return "lesson";
   if (e.event === "news_check") return "news";
+  if (e.event === "weights_set") return "limits";
   return "other";
 }
 export const claudeKey = e => `${e.at || 0}|${e.event || ""}|${e.event_kind || e.kind || ""}|${e.strategy || ""}|${e.symbol || ""}`;
@@ -3451,6 +3481,13 @@ function lcFees(lv){
   return lv.fees_off > 0 ? lcHover([["recorded", fmtUsdS(lv.pnl)], ["fees taken off", fmtUsd(lv.fees_off)]]) : "All fees included";
 }
 
+/* what stops at the US open cost the backtest side, for a stock that trades 24/7; empty for the rest */
+function lcOpenStop(p){
+  const o = (p.costs || {}).open_stop;
+  if (!o) return "";
+  return +o.extra_r ? `backtest costs: US open stops ${fmtUsd(+o.usd || 0)}, ${o.stops || 0} hit` : "backtest costs: US open cost off";
+}
+
 function liveCheckPair(p){
   if (p.error) return `<div class="lc-pair"><div class="lc-head"><b>${esc(shortSym(p.symbol || ""))}</b>${p.connection ? `<span class="mut">${esc(venueTabName(p.connection))}</span>` : ""}</div>
     <div class="ld-empty">${esc(p.error)}</div></div>`;
@@ -3523,6 +3560,7 @@ function liveCheckPair(p){
   return `<div class="lc-pair">
     <div class="lc-head"><b>${esc(shortSym(p.symbol || ""))}</b>${p.connection ? `<span class="mut">${esc(venueTabName(p.connection))}</span>` : ""}</div>
     ${p.data_source ? `<div class="lc-src mut">prices: ${esc(p.data_source)}</div>` : ""}
+    ${lcOpenStop(p) ? `<div class="lc-src mut">${esc(lcOpenStop(p))}</div>` : ""}
     <div class="lc-says">${esc(p.says || "")}</div>
     ${stats}
     ${table}
@@ -3583,7 +3621,7 @@ export function liveDetail(strategy, det, streakRowHTML){
       <th>Market</th><th>Side</th><th>Venue</th><th class="num">Entry</th><th class="num">Now</th><th class="num">Stop</th><th>To stop</th><th class="num">Risk</th><th class="num">P&amp;L</th><th class="num">Age</th></tr></thead>
     <tbody>${mine.map(p => {
       const near = isNum(p.distPct) && p.distPct <= 1.5, mid = isNum(p.distPct) && p.distPct <= 7, prox = isNum(p.distPct) ? clamp(100 - Math.min(p.distPct, 10) / 10 * 100) : 0;
-      return `<tr${hl && p.symbol === hl ? ' class="hl"' : ""}><td class="pm-mkt" data-label="Market">${esc(shortSym(p.symbol))}</td><td data-label="Side"><span class="pp-side ${p.side === "short" ? "s" : "l"}">${esc(p.side || "")}</span>${fillUnknownTag(p)}${liqPosTag(p)}</td>
+      return `<tr${hl && p.symbol === hl ? ' class="hl"' : ""}><td class="pm-mkt" data-label="Market">${esc(shortSym(p.symbol))}${marketHoursLine(p.market_hours)}</td><td data-label="Side"><span class="pp-side ${p.side === "short" ? "s" : "l"}">${esc(p.side || "")}</span>${fillUnknownTag(p)}${liqPosTag(p)}</td>
         <td class="mut" data-label="Venue">${esc(venueTabName(p.connection || "") || "n/a")}</td>
         <td class="num" data-label="Entry">${isNum(p.entry) ? fmtP(p.entry) : "n/a"}</td><td class="num" data-label="Now">${isNum(p.price) ? fmtP(p.price) : "n/a"}</td><td class="num" data-label="Stop">${isNum(p.stop) ? fmtP(p.stop) : "n/a"}</td>
         <td class="pm-stopc" data-label="To stop"><div class="pp-bar ${near ? "down" : mid ? "warn" : "ok"}"><i style="width:${prox.toFixed(0)}%"></i></div><span class="pm-dist">${isNum(p.distPct) ? p.distPct.toFixed(1) + "%" : "n/a"}</span></td>

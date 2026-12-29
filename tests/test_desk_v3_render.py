@@ -116,6 +116,8 @@ const logCheckLine = () => `<p id="log-check"></p>`;   // logcheck.js, rendered 
 // the shared cost helper lives in desk.js (imported by desk-v3.js); mirror it here, as the harness
 // stubs desk.js rather than inlining it
 const costed = r => { const c = r && r.costs; return !!c && ((+c.fee_bps || 0) > 0 || (+c.slippage_bps || 0) > 0); };
+// the real reading of the US open cost (desk.js)
+__OPENSTOP__
 // the account view (accounts.js), without its click listeners: the harness has no real document
 __ACCOUNTS__
 // the pages of the two long lists (paging.js), as shipped: with no real document it never fetches
@@ -240,6 +242,7 @@ out.fe = {
   wrongSide: friendlyError({reasons: ["the stop 40.918 is on the wrong side of the price 40.9", "6 positions are already open (your max is 6)"]}),
   keyExpired: friendlyError('{"retCode":33004,"retMsg":"Your api key has expired."}'),
   signalExpired: friendlyError("signal expired before it could be traded"),
+  certificate: friendlyError("The balance could not be read: this computer reads the site's security certificate as expired. Your key was not sent."),
   closeOnly: friendlyError("Symbol is unavailable for new positions (close only)"),
   entriesPaused: friendlyError({event: "rejected", reasons: ["Perps entries are paused"], code: "entries_stopped"}),
   cents: friendlyError("this trade could lose $49.80 at its stop; with a 20% allowance for stops filling late that is $59.76, but only $50.00 is left before your floor"),
@@ -269,6 +272,13 @@ def news_source() -> str:
     return src[:src.index("document.addEventListener")]
 
 
+def open_stop_source() -> str:
+    """desk.js's ``openStopOf``, cut out of the module as shipped."""
+    src = module("desk")
+    a = src.index("const openStopOf")
+    return src[a:src.index("\n};", a) + 3]
+
+
 def accounts_source() -> str:
     """The account view module, without its document listeners."""
     src = module("accounts")
@@ -277,7 +287,7 @@ def accounts_source() -> str:
 
 def render(page, d, tmp_path) -> dict:
     src = (HARNESS
-           .replace("__NEWS__", news_source())
+           .replace("__NEWS__", news_source()).replace("__OPENSTOP__", open_stop_source())
            .replace("__ACCOUNTS__", accounts_source())
            .replace("__VERSION__", module("version"))
            .replace("__PAGING__", module("paging"))
@@ -568,6 +578,23 @@ def test_the_positions_page_open_tab_lists_every_position(page, d, tmp_path):
     assert 'class="pos-filters"' in html and "data-possearch" in html
     # it is a page, not a body-level modal
     assert 'class="d3-modal"' not in html
+
+
+def test_a_stock_trade_shows_when_the_us_market_opens_and_nothing_is_lost(page, d, tmp_path):
+    """The line sits under the market in the Desk panel, the Positions table and the phone card, only on
+    the trade whose market has hours; with none, every view is exactly as before."""
+    ps = page["trading"]["positions"]
+    opens = (NOW + 3 * 86400) * 1000
+    hours = {"market": "US market", "open": False, "opens_at": opens, "closes_at": opens + 23_400_000,
+             "early_close": False, "holiday": None}
+    with_ = render({**page, "trading": {**page["trading"], "positions": [{**ps[0], "market_hours": hours}, *ps[1:]]}},
+                   d, tmp_path)
+    plain = render(page, d, tmp_path)
+    line = re.compile(r'<span class="mkth">US market opens \w{3} \d{1,2}:\d\d [AP]M</span>')
+    assert len(line.findall(with_["posopen"])) == 2          # the table row and its phone card
+    assert len(line.findall(with_["overview"] if "overview" in with_ else with_["ovgoal"])) == 1
+    assert "mkth" not in plain["posopen"]
+    assert line.sub("", with_["posopen"]) == plain["posopen"]
 
 
 def test_open_orders_tab_reads_from_the_venue_or_our_record(page, d, tmp_path):
@@ -1991,6 +2018,8 @@ def test_friendly_error_maps_known_cases(page, d, tmp_path):
     # an expired API KEY is not an expired signal: it needs the key reconnected, not a shrug
     assert fe["keyExpired"] == "The venue key has expired; reconnect it in the dashboard"
     assert fe["signalExpired"] == "Signal expired before it could trade"
+    # a site's certificate is neither a signal nor a venue key: its own words stay
+    assert "security certificate as expired" in fe["certificate"] and "reconnect" not in fe["certificate"]
     # "close only" and a paused venue are NOT a server fault, and entries are never retried: say the
     # venue takes no new trades now, open ones can still be closed, and nothing was placed
     for k in ("closeOnly", "entriesPaused"):
@@ -2487,7 +2516,7 @@ NEWS_CONF = {"before": ["paper", "live"], "decide": "agent", "max_age_hours": 24
 def render_news(news, tmp_path, news_check=NEWS_CONF) -> dict:
     stage = {"strategy": "sample-trend", "news_check": news_check, "news": news}
     src = (NEWS_HARNESS
-           .replace("__NEWS__", news_source())
+           .replace("__NEWS__", news_source()).replace("__OPENSTOP__", open_stop_source())
            .replace("__UTILSRC__", module("util"))
            .replace("__FMTSRC__", fmt_source())
            .replace("__STAGES__", json.dumps([stage])))
