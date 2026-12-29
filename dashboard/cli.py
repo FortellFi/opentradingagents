@@ -2357,7 +2357,7 @@ def build_parser() -> argparse.ArgumentParser:
                     help="slippage per side in bps, in place of the venue's. 0 runs with none")
     sp.add_argument("--funding-bps", type=float, default=0.0,
                     help="perpetual funding in bps per 8 hours on position notional; positive means "
-                         "longs pay shorts. Pro-rated by bar duration. Leave 0 for spot markets")
+                         "longs pay shorts. Pro-rated by the time held. Leave 0 for spot markets")
     sp.add_argument("--write", action="store_true", help="write backtest.json into the strategy folder")
     sp.add_argument("--trades", action="store_true", help="include the trade list")
     sp.add_argument("--changed", action="append", metavar="LINE",

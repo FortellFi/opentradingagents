@@ -331,14 +331,14 @@ Costs are on by default and follow the venue the user trades on, not the price s
 with `--venue` when nothing is connected yet; `--fee-bps` / `--slippage-bps` replace the numbers.
 If the result warns that costs were assumed, say so and ask where the user plans to trade.
 
-For a strategy that holds for days on a perpetual market, add `--funding-bps PER_8H` (positive means longs pay shorts, pro-rated by bar duration); leave it at 0 for spot, since the backtester does not know the instrument type.
+For a strategy that holds for days on a perpetual market, add `--funding-bps PER_8H` (positive means longs pay shorts, pro-rated by the time held, so hours missing from the data count too); leave it at 0 for spot, since the backtester does not know the instrument type.
 
 Read the result and check each of these. Every one is a real bug that passes `validate`:
 
 | What you see | What it usually means |
 |---|---|
 | `trades: 0` | the entry condition never fires — a warm-up `hold` that never ends, or an indicator that is always `None` |
-| `skipped_entries` > 0 | entries had no stop, or the stop was on the wrong side of the price |
+| `skipped_entries` > 0 | entries had no stop, or the next open was already past the stop or the target (live skips those too) |
 | every trade the same side | a crossover tested in one direction only, or `allow_short` off without meaning to |
 | `win_rate` above ~0.7 | usually look-ahead: an indicator using the bar it is deciding on |
 | `exit_reason` is mostly `time_limit` | the time limit is shorter than the idea needs; the trades never get the chance to reach the target |
