@@ -78,6 +78,7 @@ EVENT_KINDS: Dict[str, Tuple[str, ...]] = {
     # the order book check and recorder (book_check.py, book_record.py): a setting changed
     "book_check_set": (), "book_record_set": (),
     "test_plan_locked": (), "test_plan_answer": (), "test_plan_setting": (), "test_not_saved": (),
+    "sceptic_setting": (), "sceptic_review": (), "sceptic_answer": (),
     "review_ready": (), "news_check": (), "news_answer": (), "news_sources_set": (),
     "data_source": (),   # a data source switched on or off: a setting, not a problem
 }
