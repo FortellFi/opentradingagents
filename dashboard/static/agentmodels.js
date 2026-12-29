@@ -9,14 +9,14 @@
  *  never hardcoded; the default is the panel's first choice, and a small "Use default" reset stays.
  *
  *  Reads /api/agent-models and writes one kind at a time with POST /api/agent-models. Choosing a model
- *  saves at once and says so with the shared toast; an error stays at the field. On a remote read-only
- *  or view link it is shown but not editable (remoteCan("full")), like the safety controls.
+ *  saves at once and says so with the shared toast; an error stays at the field. Over the remote link it
+ *  is shown but not editable, with one line saying where to change it (hereOnly in state.js).
  *
  *  Top-level names are prefixed `am`/`AM` so the render harness, which inlines every module into one
  *  scope, sees no clash with the other pages. */
 import {$, esc, setHTML} from "./util.js";
 import {post, getJSON} from "./app.js";
-import {remoteCan} from "./state.js";
+import {hereOnly, remoteCan} from "./state.js";
 import {mpTrigger, mpRegister, mpClose} from "./modelpick.js";
 import {showToast} from "./alerts.js";
 
@@ -58,7 +58,7 @@ export function amPaint(){
 
 function amBody(){
   const d = AM.data;
-  const ro = !remoteCan("full");
+  const ro = !remoteCan("here");   // the server takes this from this computer only, at every level of the link
   const problem = d.problem ? `<p class="am-problem" role="alert">${esc(d.problem)}</p>` : "";
   // register each kind's picker (idempotent) before its trigger is rendered
   if (!ro) (d.kinds || []).forEach(k => mpRegister("am-" + k.key, {
@@ -73,7 +73,7 @@ function amBody(){
   return `<div class="am-card">
     <p class="am-truth">${esc(d.truth || "")}</p>
     ${problem}
-    <div class="am-rows">${rows}</div>
+    ${hereOnly(`<div class="am-rows">${rows}</div>`)}
   </div>`;
 }
 

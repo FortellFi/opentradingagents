@@ -12,6 +12,8 @@ from pathlib import Path
 
 import pytest
 
+from test_bookcheck_render import _state   # state.js's own remoteCan and hereOnly
+
 STATIC = Path(__file__).resolve().parents[1] / "dashboard" / "static"
 pytestmark = pytest.mark.skipif(not shutil.which("node"), reason="node runs the page's render function")
 
@@ -53,11 +55,11 @@ const document = {querySelector: () => el, getElementById: () => el, addEventLis
   createElement: () => ({}), body: {appendChild: () => {}}};
 __UTIL__
 const info = (t, l) => "";
-const remoteCan = need => !S.remote || S.remote.access === "full";
 const getJSON = async () => ({});
 const post = async () => ({});
 const showToast = () => {};
 const S = {remote: __REMOTE__};
+__STATE__
 __MP__
 __AM__
 AM.data = __FIX__; AM.loading = false;
@@ -71,7 +73,7 @@ def _run(remote="null", fix=None):
           .replace("__MP__", _module("modelpick"))
           .replace("__AM__", _module("agentmodels"))
           .replace("__FIX__", json.dumps(fix or _fix()))
-          .replace("__REMOTE__", remote))
+          .replace("__STATE__", _state("remoteCan", "hereOnly")).replace("__REMOTE__", remote))
     r = subprocess.run(["node", "--input-type=module", "-e", js], capture_output=True, text=True, timeout=30)
     assert r.returncode == 0, r.stderr
     return r.stdout
@@ -132,7 +134,10 @@ def test_hostile_label_is_escaped():
     assert "&lt;script&gt;" in out
 
 
-def test_read_only_link_shows_no_editor():
-    out = _run(remote='{"access":"read"}')
+@pytest.mark.parametrize("remote", ['{"access":"read"}', '{"access":"full","allow_keys":true}'])
+def test_the_link_shows_no_editor_and_says_where_to_change_it(remote):
+    out = _run(remote=remote)              # the server takes a change from this computer only, at every level
+    assert out.count("To change it: use the computer that runs the dashboard.") == 1
+    assert "To change it" not in _run() and "data-amreset" not in out
     assert "data-mp-open" not in out       # no openable picker on a read-only link
     assert "mp-rovalue" in out             # the value is shown read-only instead

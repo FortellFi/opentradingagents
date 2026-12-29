@@ -10,7 +10,7 @@
  *  (`it.sceptic`, the markets it may speak about): with the check off and never used the card does not exist and nothing is fetched. */
 import {esc, isNum} from "./util.js";
 import {getJSON, post} from "./app.js";
-import {S, ago, fmtUsd, itip, paint} from "./state.js";
+import {S, ago, fmtUsd, hereOnly, itip, paint} from "./state.js";
 import {strategyTyped} from "./strategy.js";
 
 /* key is strategy|symbol; it the page data the detail was read for, so a page that is read again reads
@@ -141,7 +141,7 @@ export function svCard(it, symbol){
       ${answered && state === "reviewed" ? svRow("You said", `${esc(SV_VERDICT[answered.choice][0])}${answered.reason ? `. ${esc(answered.reason)}` : ""}`) : ""}
       ${(rev.warnings || []).map(w => `<p class="dnote">${esc(w)}</p>`).join("")}` : "";
   const msg = `Be the sceptic for ${it.name} on ${sym}: try to prove it wrong. Read the brief with "opentradingagents sceptic brief ${it.name} --symbol ${sym}", then record your verdict with "opentradingagents sceptic record". You must be a different agent or session than the one that built it.`;
-  return svShell(`${notes}${verdict}${svActions(rev, state, answered)}
+  return svShell(`${notes}${verdict}${hereOnly(svActions(rev, state, answered), "To answer")}
     ${SV.msg ? `<p class="down" role="alert">${esc(SV.msg)}</p>` : ""}
     ${svFacts(d)}
     <div class="svhand"><p class="dnote">Hand the review to a different agent. Copy this and send it. An agent sets its own name, so the app cannot check that the reviewer was really someone else. Your own yes is the part that counts.</p>

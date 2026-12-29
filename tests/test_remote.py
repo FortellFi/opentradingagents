@@ -925,6 +925,22 @@ def test_the_setup_read_is_cached_on_the_remote_listener(runner, signed_in, monk
     assert calls == ["c1", "c2", "c1", "c1"]
 
 
+def test_a_change_makes_the_next_setup_read_fresh_even_when_the_log_is_slow(runner, monkeypatch):
+    """The browser has its answer before the journal line about the change is written. A read in that
+    moment must not get the answer from before the change."""
+    s = Session(runner.port, cookie_of(login(runner.port)))
+    calls = []
+    _two_connections(runner, monkeypatch, lambda T, name, cfg: calls.append(name) or {"n": len(calls)})
+    approve("full")
+    s.unlock()
+    s.get("/api/connections/setup?name=c1")
+    real = remote._note
+    monkeypatch.setattr(remote, "_note", lambda *a, **k: (time.sleep(0.4), real(*a, **k)))
+    assert s.post("/api/rules", {"rules": {}}).status == 200
+    s.get("/api/connections/setup?name=c1")
+    assert len(calls) == 2
+
+
 def test_only_a_change_that_needs_full_control_makes_the_next_setup_read_fresh(runner):
     """Each fresh read asks the venue. A view browser may press a stop, or lower the link, as often as
     it likes, so none of that may empty the cache and get round the limit."""

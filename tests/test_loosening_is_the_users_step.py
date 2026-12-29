@@ -324,6 +324,7 @@ ROUTES = {
     "/api/connections/limits": "looser", "/api/sources": None, "/api/filings": None, "/api/rates": None,
     "/api/screen": None,                    # reads candles for a list of markets to test
     "/api/ccxt/install": None, "/api/promote": "looser", "/api/news-check/answer": "page",
+    "/api/weights": "looser",
     "/api/news-sources": "looser",
     "/api/alerts/": "page", "/api/version/switch": "page", "/api/stop": None, "/api/discard": None,
     "/api/profile": "looser", "/api/rules": "looser", "/api/trade-settings": "looser",

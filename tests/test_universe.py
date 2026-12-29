@@ -188,3 +188,18 @@ def test_out_of_sample_counts_a_rebalanced_book(rotation):
     assert res["out_of_sample"]["trades"] > 0
     assert all(t["exit_ts"] >= res["out_of_sample"]["from_ts"]
                for t in res["trades"] if t["exit_ts"] >= res["out_of_sample"]["from_ts"])
+
+
+@pytest.mark.parametrize("sign", [1, -1])
+def test_universe_funding_is_charged_for_the_hours_held_across_a_hole(rotation, sign):
+    """Funding is a rate per 8 hours. A bar missing from every symbol is still time held."""
+    s = rotation(body="\n    def generate_universe(candles, params, positions):\n"
+                      f"        return {{x: {sign} * 0.3 for x in candles}}\n")
+    hole = set(range(150, 155))
+    full = {sym: bars(300) for sym in ("AAA", "BBB", "CCC")}
+    holed = {sym: bars(300, skip=hole) for sym in ("AAA", "BBB", "CCC")}
+    a = backtest.run_universe(s, full, funding_bps=10)
+    b = backtest.run_universe(s, holed, funding_bps=10)
+    # flat prices, so the same book is held throughout: the same hours pay the same funding
+    assert a["funding_usd"] * sign > 0
+    assert b["funding_usd"] == pytest.approx(a["funding_usd"], rel=1e-6)

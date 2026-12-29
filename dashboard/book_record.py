@@ -135,12 +135,14 @@ def load() -> Dict:
 
 
 def set_rule(change: Dict, source: str) -> Dict:
-    """Change the recorder. It never touches trading, so an agent may change it too."""
-    old = load()
-    rule = validate({**old["rule"], **(change or {})})
-    state.write_json(FILE, {**rule, "set_by": source, "set_at": int(time.time())})
+    """Change the recorder. It never touches trading, so an agent may change it too. Read and
+    written as one step, so of two changes at once neither is lost."""
     from . import trader
-    trader._journal("book_record_set", old=old["rule"], new=rule, source=source)
+    with state.exclusive(FILE):
+        old = load()
+        rule = validate({**old["rule"], **(change or {})})
+        state.write_json(FILE, {**rule, "set_by": source, "set_at": int(time.time())})
+        trader._journal("book_record_set", old=old["rule"], new=rule, source=source)
     return status()
 
 

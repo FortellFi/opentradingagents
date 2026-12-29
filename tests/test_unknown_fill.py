@@ -233,18 +233,20 @@ def named(ev):
 
 
 def test_an_unknown_outcome_is_never_retried_and_is_recorded(t, unknown):
-    ev = t.handle_signal(sig(), AUTO, RISK)
+    s = sig()                       # built once: its id holds the time, so a second one can differ
+    ev = t.handle_signal(s, AUTO, RISK)
     assert unknown["calls"] == 1                                 # nofill_retries is 2: not used
     assert ev["event"] == "open_unknown"
     pos = t.positions()["test:BTCUSDT"]
     assert pos["provisional"] and pos["stop"] == pytest.approx(59_400.0) and pos["target"] == pytest.approx(61_200.0)
-    assert pos["signal"] == sig()["id"] and pos["order_id"] == "ota-abc"
+    assert pos["signal"] == s["id"] and pos["order_id"] == "ota-abc"
     assert named("nofill") == [] and named("opened") == []
 
 
 def test_the_same_signal_again_does_not_place_a_second_order(t, unknown):
-    t.handle_signal(sig(), AUTO, RISK)
-    t.handle_signal(sig(), AUTO, RISK)
+    s = sig()
+    t.handle_signal(s, AUTO, RISK)
+    t.handle_signal(s, AUTO, RISK)
     assert unknown["calls"] == 1
 
 
