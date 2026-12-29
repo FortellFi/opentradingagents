@@ -12,8 +12,8 @@ const acToken = (document.querySelector('meta[name="opentradingagents-token"]') 
 let acOpen = false;
 let acPoll = 0;
 let acData = {messages: [], summary: {state: "not_listening", session: null, agent: null, waiting: 0, last_status: null, ask: false}, given: null, perms: null, proposal: null};
-const acLink = !!document.querySelector('meta[name="opentradingagents-remote"]');   // this page came over the remote link
-let acRemote = acLink;  // true when the dashboard is being viewed from another computer: the chat is not there
+const acOverLink = !!document.querySelector('meta[name="opentradingagents-remote"]');   // this page came over the remote link
+let acRemote = acOverLink;  // true when the dashboard is being viewed from another computer: the chat is not there
 let acCtxOn = true;
 let acConfirmClear = false;
 let acBusy = false;       // a box decision is in flight
@@ -980,7 +980,7 @@ async function acDoClear(){
 /* ── boot ── */
 function acBoot(){
   const btn = acEl("askBtn");
-  if (btn && acLink){ btn.hidden = true; return; }   // the server refuses the chat over the link
+  if (btn && acOverLink){ btn.hidden = true; return; }   // the server refuses the chat over the link
   if (btn) btn.addEventListener("click", () => acToggle());
   document.addEventListener("click", e => {
     if (e.target.closest && e.target.closest("#askPanel")) acBodyClick(e);

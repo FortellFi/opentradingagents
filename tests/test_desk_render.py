@@ -497,7 +497,8 @@ def profile_source() -> str:
     src = src.replace('function paintProfile(force){\n  const el = $("#profile");\n  if (!el) return;',
                       "function paintProfileHTML(){")
     src = src.replace("  if (!P.data && !P.loading && !P.err) profLoad();\n", "")
-    src = src.replace("  if (force) el._h = null;\n  setHTML(el, html);\n  bcPaint();   // the order book check paints its own card into its holder\n}", "  return html;\n}")
+    # the cards that paint themselves into their holders after the page is set (bcPaint, epPaint, ...)
+    src = re.sub(r"  if \(force\) el\._h = null;\n  setHTML\(el, html\);\n(?:  \w+Paint\(\);[^\n]*\n)*\}", "  return html;\n}", src)
     return src
 
 

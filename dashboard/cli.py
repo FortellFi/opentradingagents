@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 from typing import List, Optional
 
-from . import (__version__, accounts, alerts, backtest, book_check, book_record, case_against, chat as chat_mod, codecheck, costs as costs_mod, dashboard, data, deflated, deployments, exits,
+from . import (__version__, accounts, alerts, backtest, book_check, book_record, case_against, chat as chat_mod, codecheck, costs as costs_mod, dashboard, data, deflated, deployments, events, exits,
                fewtrades, fingerprint, floor_odds, inputs as inputs_mod, kept, late_signal, leadtime, lessons, library, liquidation,
                live_accounts, live_check, losing_streak, markets, nearby, newsgate, odds, paper, pauses, pooled,
                random_entry, review, risk, share, sources, spec, state,
@@ -203,10 +203,13 @@ def _plan_now(args, s, cfg: dict, source: str, markets: List[List[str]], costs_f
         c = costs_for(m)
         return {"venue": c["venue"], "fee_bps": c["fee_bps"], "slippage_bps": c["slippage_bps"],
                 "funding_bps": args.funding_bps}
+    # the event pause in force on each market; a pooled or ranked run does not apply it
+    rec = {testplan.market_word(m): events.rule_record(events.gate_for(s, m[0])) for m in markets if len(m) == 1}
+    held = {k: v for k, v in rec.items() if v}
     return {"markets": markets, "timeframe": s.timeframe, "bars": args.bars, "data_source": source,
             "holdout_pct": args.holdout or 0, "oos_gap": str(args.oos_gap),
             "exits": None if s.is_universe else _exits(args, s, cfg), "rules": dict(cfg["rules"]),
-            "costs": {testplan.market_word(m): cost(m) for m in markets}}
+            "costs": {testplan.market_word(m): cost(m) for m in markets}, **({"event_pause": held} if held else {})}
 
 
 #: The backtest flags a test plan locks. ``--plan`` runs with the plan's own.
@@ -474,6 +477,7 @@ def _backtest_pooled(args, s: spec.Strategy, cfg: dict, source: str) -> None:
         universe=ulist["name"] if ulist else None, skipped=skipped)
     res["costs"].update(charged)
     pooled_says = res.pop("says")
+    _event_not_applied(res, s, list(candles), pooled_says)
     inputs_mod.into_result(res, inputs_mod.summary(pooled_inputs))
     if ulist:
         res["pooled"]["note"] = ulist.get("note")
@@ -555,18 +559,27 @@ def cmd_backtest(args) -> None:
         # A dynamic universe names an index; nothing resolves one to its members yet, so a
         # run over a handful of symbols must not read as a run over the whole index.
         res["universe_resolved"] = s.universe.get("kind") != "dynamic"
+        _event_not_applied(res, s, symbols)
     else:
         inputs_mod.require(s, source)
         candles = data.load(source, symbol, s.timeframe, args.bars)
         candles, used_inputs = inputs_mod.attach(s, source, symbol, candles)
-        res = backtest.run(s, candles, params=_params(args.param), fee_bps=charged["fee_bps"],
-                           slippage_bps=charged["slippage_bps"], exits=_exits(args, s, cfg),
-                           funding_bps=args.funding_bps,
+        bt_kwargs = dict(params=_params(args.param), fee_bps=charged["fee_bps"],
+                         slippage_bps=charged["slippage_bps"], exits=_exits(args, s, cfg),
+                         funding_bps=args.funding_bps,
+                         holdout_fraction=(args.holdout or 0.0) / 100.0,
+                         oos_gap_bars=args.oos_gap)
+        # the event pause (events.py) when one applies to this strategy and market; None runs
+        # exactly as before
+        gate = events.gate_for(s, symbol)
+        res = backtest.run(s, candles, **bt_kwargs,
                            trials=ti["trials"], trial_variance=ti["trial_variance"],
-                           holdout_fraction=(args.holdout or 0.0) / 100.0,
-                           oos_gap_bars=args.oos_gap,
                            wf_blocks=0 if args.no_walk_forward else args.wf_blocks,
-                           wf_min_gap_bars=args.wf_min_gap)
+                           wf_min_gap_bars=args.wf_min_gap, entry_gate=gate)
+        if gate is not None:
+            res["event_pause"] = {**events.rule_record(gate), **res["event_pause"]}
+        if args.event_compare:
+            res["event_compare"] = _event_compare(s, symbol, candles, bt_kwargs, gate)
         res["symbol"] = symbol
         inputs_mod.into_result(res, used_inputs)
     res["costs"].update(charged)
@@ -610,7 +623,7 @@ def cmd_backtest(args) -> None:
                 r = backtest.run(
                     s, nb_candles, params=p, fee_bps=charged["fee_bps"],
                     slippage_bps=charged["slippage_bps"], exits=exits_used,
-                    funding_bps=nb_funding, trials=1, wf_blocks=0)
+                    funding_bps=nb_funding, trials=1, wf_blocks=0, entry_gate=gate)
                 return r["all"]
 
         def nearby_fn(res):
@@ -636,11 +649,120 @@ def cmd_backtest(args) -> None:
                 block = fewtrades.analyze(
                     s, wf_candles, res.get("trades") or [], res.get("skipped_entries") or 0,
                     params=_params(args.param),
-                    slippage_bps=res["costs"].get("slippage_bps", 0.0))
+                    slippage_bps=res["costs"].get("slippage_bps", 0.0), entry_gate=gate)
                 block["available"] = True
                 return block
+    rec, ep_says = {}, []
+    if (res.get("event_pause") or {}).get("applied") is False:   # a ranked run: said, recorded
+        rec["event_pause"] = res["event_pause"]
+        ep_says.append(res["event_pause"]["says"])
+    elif res.get("event_pause"):   # the run records that the event pause held its entries
+        ep = res["event_pause"]
+        rec["event_pause"] = {k: ep.get(k) for k in ("on", "kinds", "before_hours", "after_hours", "from",
+                                                       "held", "held_unknown")}
+        ep_says.append(
+            f"Event pause on ({', '.join(ep['kinds'])}, {ep['before_hours']:g} h before, {ep['after_hours']:g} h "
+            f"after): {ep['held']} entr{'y' if ep['held'] == 1 else 'ies'} held.")
+    if res.get("event_compare"):
+        rec["event_compare"] = {k: v for k, v in res["event_compare"].items() if k != "held_entries"}
     _finish_backtest(args, s, res, cfg, source, ti, fp,
-                     random_entry_fn=random_entry_fn, nearby_fn=nearby_fn, why_few_fn=why_few_fn)
+                     random_entry_fn=random_entry_fn, nearby_fn=nearby_fn, why_few_fn=why_few_fn,
+                     extra_says=ep_says + list((res.get("event_compare") or {}).get("says") or []),
+                     record_extra=rec or None)
+
+
+def _event_not_applied(res: dict, s, symbols, says=None) -> None:
+    """Pooled and ranked-market runs do not apply the event pause: say so when it is asked for."""
+    note = events.not_applied_note(s, symbols)
+    if note:
+        res["event_pause"] = {"applied": False, "says": note}
+        res.setdefault("warnings", []).append(note)
+        if says is not None:   # verdict() writes res["says"] afresh, so the caller passes its own list
+            says.append(note)
+
+
+_COMPARE_KEYS = ("trades", "return_pct", "max_drawdown_pct", "profit_factor", "win_rate_pct", "sharpe")
+
+
+def _event_compare(s, symbol, candles, bt_kwargs, gate) -> dict:
+    """The same data run with and without the event pause, report only (never recorded as runs and
+    never a verdict). Without a pause in force, the suggested window on every kind is compared."""
+    if gate is None:
+        rule = events.effective({"on": True, "kinds": list(events.KINDS), **events.SUGGESTED, "classes": None},
+                                None, symbol)
+        cal = events.calendar()
+
+        def gate(t):   # noqa: E306 - the suggested window, for this comparison only
+            return events.window_at(t, rule, cal)
+        gate.rule = {**rule, "from": "suggested"}
+    without = backtest.run(s, candles, **bt_kwargs, wf_blocks=0, entry_gate=events.gate_for(s, symbol, probe=True))
+    with_ = backtest.run(s, candles, **bt_kwargs, wf_blocks=0, entry_gate=gate)
+    split = events.split_trades(without["trades"], gate.rule)
+    pick = lambda m: {k: m.get(k) for k in _COMPARE_KEYS if k in m}   # noqa: E731
+    held = with_["event_pause"]
+    says = [f"With the event pause: {pick(with_['all']).get('trades')} trades, return "
+            f"{with_['all'].get('return_pct')}%; without: {pick(without['all']).get('trades')} trades, return "
+            f"{without['all'].get('return_pct')}%. {held['held']} entr{'y' if held['held'] == 1 else 'ies'} held.",
+            "No trade was decided inside the window." if not split["inside"]["trades"] else
+            f"The trades it would hold made {split['inside']['total_r']} R in all "
+            f"(avg {split['inside']['avg_r']} R, win rate {split['inside']['win_rate_pct']}%)."]
+    if held["held_unknown"]:
+        cov = [c for c in events.coverage() if c["kind"] in gate.rule["kinds"]]
+        says.append(f"{held['held_unknown']} of them fell where the calendar has no dates (it covers these events "
+                    f"from {max(c['covered_from_day'] for c in cov)} to {min(c['covered_to_day'] for c in cov)}); "
+                    f"they are held as unknown, not as events.")
+    few = events.few_words(split["inside"]["trades"])
+    if few:
+        says.append(few)
+    return {"rule": events.rule_record(gate), "with": pick(with_["all"]), "without": pick(without["all"]),
+            "held": held["held"], "held_unknown": held["held_unknown"],
+            "would_have_made": split["inside"], "outside": split["outside"],
+            "not_covered": split["not_covered"], "small_sample": bool(few), "says": says}
+
+
+def cmd_events(args) -> None:
+    """The event calendar: the next scheduled releases, past ones, coverage, and a refresh from the
+    official feeds (only the sources switched on in Data; nothing else reaches the network)."""
+    if args.refresh:
+        out = events.refresh(args.source)
+        _print({**out, "says": out["says"] + ["Past dates are kept as they happened; only dates to come change."]})
+        return
+    kinds = args.kind or None
+    out = events.listing(kinds=kinds, upcoming=0 if args.coverage else args.next,
+                         past=0 if args.coverage else args.past)
+    if args.coverage:
+        out = {"coverage": out["coverage"], "times_by": out["times_by"], "warnings": out["warnings"],
+               "says": [w["says"] for w in out["warnings"]] + [c["says"] for c in out["coverage"]]}
+    _print(out)
+
+
+def cmd_event_pause(args) -> None:
+    """Show or change the event pause. Your agent may make it stricter; loosening it (off, fewer
+    kinds, shorter hours, fewer markets) is the person's, on the dashboard page."""
+    change = {}
+    if args.on:
+        change["on"] = True
+    if args.off:
+        change["on"] = False
+    if args.kinds:
+        change["kinds"] = args.kinds
+    if args.before is not None:
+        change["before_hours"] = args.before
+    if args.after is not None:
+        change["after_hours"] = args.after
+    if args.classes:
+        change["classes"] = args.classes   # "all", or a comma list such as crypto,us_equity
+    if args.clear:
+        st = events.clear_rule(source=state.agent_source(), page=False)
+        out = {"event_pause": st, "says": f"Cleared. {st['says']}"}
+    elif change:
+        st = events.set_rule(change, source=state.agent_source(), page=False)
+        out = {"event_pause": st, "says": f"Saved. {st['says']}"}
+    else:
+        st = events.status()
+        out = {"event_pause": st, "says": st["says"]}
+    out["now"] = events.now_status()
+    _print(out)
 
 
 def _finish_backtest(args, s, res, cfg, source, ti, fp,
@@ -2244,6 +2366,9 @@ def build_parser() -> argparse.ArgumentParser:
                          "one at a time and report how many neighbours still make money at half the "
                          "steadiness or better. Report-only robustness check, not an optimiser; it "
                          "never names a best setting and never changes the verdict")
+    sp.add_argument("--event-compare", dest="event_compare", action="store_true",
+                    help="also run the same data with and without the event pause (the suggested window when "
+                         "none is on) and report both, and what the held entries would have made; report only")
     sp.add_argument("--why-few", action="store_true",
                     help="also show a report-only funnel of where the candles went: how many were "
                          "warm-up or the final bar, spent in a trade, flat and held, and of the entry "
@@ -2408,6 +2533,26 @@ def build_parser() -> argparse.ArgumentParser:
                                      "must be on)")
     sp.add_argument("symbol")
     sp.add_argument("--days", type=int, default=30, help="how many days back to list (default 30)")
+
+    sp = add("events", cmd_events, "the event calendar: next and past scheduled US releases (CPI, jobs, Fed), "
+                                   "coverage, and a refresh from the official feeds")
+    sp.add_argument("--next", type=int, default=10, help="how many upcoming events (default 10)")
+    sp.add_argument("--past", type=int, default=0, help="also the last N past events")
+    sp.add_argument("--kind", action="append", choices=list(events.KINDS), help="only this kind (repeatable)")
+    sp.add_argument("--coverage", action="store_true", help="only what the calendar covers, per kind")
+    sp.add_argument("--refresh", action="store_true",
+                    help="read the official feeds of the sources switched on in Data; past dates never change")
+    sp.add_argument("--source", choices=["us-events-fed", "us-events-bls"], help="with --refresh: only this one")
+
+    sp = add("event-pause", cmd_event_pause, "show or change the event pause: no new entries around scheduled "
+                                              "events (off by default; your agent may only make it stricter)")
+    sp.add_argument("--on", action="store_true", help="switch it on (the suggested window is 4 h before, 1 h after)")
+    sp.add_argument("--off", action="store_true", help="switch it off (the person's choice: on the dashboard page)")
+    sp.add_argument("--kinds", help=f"comma list of {', '.join(events.KINDS)}")
+    sp.add_argument("--before", type=float, help="hours before the event")
+    sp.add_argument("--after", type=float, help="hours after the event")
+    sp.add_argument("--classes", help="'all', or a comma list of asset classes, e.g. crypto,us_equity")
+    sp.add_argument("--clear", action="store_true", help="remove the setting (refused when it weakens any pause)")
 
     sp = add("rates", cmd_rates, "the latest US Treasury rates known now (US Treasury source must be on)")
     sp.add_argument("--days", type=int, default=5, help="how many recent days to show (default 5)")

@@ -11,6 +11,19 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 ## [Unreleased]
 
 ### Added
+- An **event calendar** (Data page; `opentradingagents events`): when US consumer prices, the jobs
+  report and the Fed's rate decision came out and will come out, in your own time, read from the
+  official pages (BLS from 2020 to December 2027, the Fed from 2021 to January 2028). It works offline.
+  `events --refresh` checks for changed dates, only of a source you switched on (`us-events-fed`,
+  `us-events-bls`), and changes only dates to come.
+- **No new trades around big news** (the event pause), off by default (Your profile;
+  `opentradingagents event-pause`; `GET` and `POST /api/event-pause`): no new trade from some hours
+  before to some hours after the releases you choose, on every market or some. A strategy can ask for
+  it itself with `event_pause:`. It counts at the close of the signal's candle, the same in a backtest,
+  on paper, in a practice run and live. Open trades, stops, targets and exits are never touched. Where
+  the calendar has no dates, or cannot be read, new trades are held and the reason says so. Your agent
+  may make it stricter; looser is your step on the page. `backtest --event-compare` runs the same data
+  with and without it.
 - An **order book check** before a new entry, off by default. It reads the order book the order fills
   against, once, just before the order goes out, and works out what filling it would really cost.
   `watch` never holds an entry back and keeps the expected cost beside the real one; `block` refuses
