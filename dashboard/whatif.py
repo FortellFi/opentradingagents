@@ -56,7 +56,7 @@ from statistics import median
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from . import exits as exits_mod
-from . import state
+from . import logchain, state
 
 # Fewest finished (won or lost) signals a rule row needs before its verdict is trusted.
 MIN_FINISHED = 20
@@ -75,6 +75,8 @@ RULE_LABELS: List[Tuple[str, str]] = [
     ("below_min_size", "Under the minimum size"),
     ("already_in_market", "Already in this market"),
     ("news_check", "News check"),
+    ("book_check", "The order book could not fill it well"),
+    ("event_pause", "Held around a scheduled event"),
     ("ai_filter", "AI filter"),
     ("not_approved", "You skipped or did not approve"),
     ("order_failed", "Orders that failed"),
@@ -88,6 +90,7 @@ RULE_LABELS: List[Tuple[str, str]] = [
     ("no_short", "This strategy does not go short"),
     ("no_stop", "The signal had no stop"),
     ("stop_wrong_side", "The stop was on the wrong side"),
+    ("late_signal", "Missed while the app was off"),
     ("other", "Other rule"),
 ]
 _RULE_LABEL = dict(RULE_LABELS)
@@ -96,12 +99,15 @@ _RULE_LABEL = dict(RULE_LABELS)
 # pauses.py; matching on a substring keeps a new or venue-specific wording grouping itself
 # sensibly without a hardcoded exact string.
 _REASON_GROUPS: Tuple[Tuple[str, str], ...] = (
+    ("around a scheduled event", "event_pause"),   # events.PHRASE: first, before the looser words
+    ("late signal setting", "late_signal"),
     ("kill switch", "trading_off"),
     ("trading is off", "trading_off"),
     ("trading was off", "trading_off"),
     ("switched off or removed", "trading_off"),
     ("already has a position", "already_in_market"),
     ("already a ", "already_in_market"),
+    ("order book check", "book_check"),            # book_check.PHRASE: before "minimum" and "notional"
     ("minimum", "below_min_size"),
     ("below the exchange", "below_min_size"),
     ("your max on one side", "max_same_side"),   # before the plain one: it says "already open" too
@@ -148,14 +154,16 @@ def _read_jsonl(path: Path) -> List[dict]:
     if not path.exists():
         return []
     out = []
-    for line in path.read_text().splitlines():
+    for line in path.read_text(errors="replace").splitlines():
         line = line.strip()
         if not line:
             continue
         try:
-            out.append(json.loads(line))
-        except json.JSONDecodeError:
+            row = json.loads(line)
+        except (ValueError, RecursionError):
             continue
+        if isinstance(row, dict) and isinstance(row.get("at") or 0, (int, float)):
+            out.append(logchain.plain(row))
     return out
 
 

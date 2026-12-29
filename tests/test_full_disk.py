@@ -17,7 +17,7 @@ import pytest
 from conftest import make_candles
 from test_trader import RISK, no_keychain, sig, t  # noqa: F401 - the trader fixture
 
-from dashboard import accounts, alerts, entry_retry, kept, state, trader
+from dashboard import accounts, alerts, entry_retry, kept, logchain, state, trader
 from dashboard import dashboard as dash
 from dashboard.adapters import AdapterError, fake
 
@@ -356,6 +356,8 @@ def refuse(monkeypatch):
             raise OSError(28, "No space left on device")
     monkeypatch.setattr(state, "write_json", lambda n, d: (refused(n), write(n, d))[1])
     monkeypatch.setattr(kept, "append", lambda p, e: (refused(p.name), append(p, e))[1])
+    linked = logchain.append      # the trade log goes through this one
+    monkeypatch.setattr(logchain, "append", lambda p, e, default=None: (refused(p.name), linked(p, e, default))[1])
     fits = kept.room
     monkeypatch.setattr(kept, "room", lambda p, spare=8192: not names & {"trades.jsonl", "*"} and fits(p, spare))
     return names

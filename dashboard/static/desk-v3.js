@@ -12,11 +12,12 @@
  *  read-only /api/desk/scorecards aggregate. */
 import {esc, friendlyError, fmtPct, isNum, setHTML, joinParts, joinWords, PART_SEP, bareWords, orderWords} from "./util.js";
 import {detailsButton} from "./details.js";
-import {S, active, ago, fmtClock, fmtDT, fmtP, fmtUsd, fmtUsdS, itip, sigLog} from "./state.js";
+import {S, remoteCan, active, ago, fmtClock, fmtDT, fmtP, fmtUsd, fmtUsdS, itip, sigLog} from "./state.js";
 import {D, actorOf, agentIcon, agentOf, claudeLine, costed, isClaudeAction, loadPaper, paperReady, stratHref} from "./desk.js";
 import {newsActivityLine, newsCardLine} from "./newscheck.js";
 import {versionLine} from "./version.js";
-import {accountLabel, accountStanding, brandsOf, conns, exName, floorFor, markHTML, stakesTag, stopRowTag, venueOf} from "./trading.js";
+import {logCheckLine} from "./logcheck.js";
+import {accountLabel, accountStanding, brandsOf, conns, exName, floorFor, markHTML, stakesTag, stopRowTag, venueOf, faultWords} from "./trading.js";
 import {lessonsButton, lessonsEnsure, lessonsKeepForm, lessonsKeepModal, lessonsModalHTML} from "./lessons.js";
 import {acctAll, acctAllExtras, acctAllRows, acctBar, acctEndedExtras, acctEndedPnl, acctIsAll, acctOf, acctTrading, acctViewed, acctWith} from "./accounts.js";
 import {WI, whatifChip, wireWhatif} from "./whatif.js";
@@ -1438,16 +1439,18 @@ function goalSentence(kind, goalKind, goal){
     : "Using opentradingagents, I have a trading idea: [describe your entry, exit and stop]. Write it up, backtest it with costs, and tell me honestly how it does.";
 }
 const GOAL_KIND_WORD = {learn: "See how it works", test: "Test an idea", trade: "Trade an account"};
+// a remote link below full control can read the profile, not answer it: the way there says so
+const goalWord = w => remoteCan("full") ? w : "View";
 function describeGoalHead(){
   const n = deskNext(), goal = (n && n.goal) || "", kind = n && n.goal_kind;
   if (!goal && !kind)
     return `<div class="ds-goal none"><span class="ds-goallab">No goal yet</span>
       <span class="ds-goaltx mut">Tell your agent what you want to do here.</span>
-      <a class="ds-goalchg" data-view="profile" role="button" tabindex="0">Set a goal</a></div>`;
+      <a class="ds-goalchg" data-view="profile" role="button" tabindex="0">${goalWord("Set a goal")}</a></div>`;
   const shown = goal || (GOAL_KIND_WORD[kind] || "");
   return `<div class="ds-goal"><span class="ds-goallab">Your goal</span>
     <span class="ds-goaltx">${esc(shown)}</span>
-    <a class="ds-goalchg" data-view="profile" role="button" tabindex="0">Change</a></div>`;
+    <a class="ds-goalchg" data-view="profile" role="button" tabindex="0">${goalWord("Change")}</a></div>`;
 }
 // the two ways into the one path: let the agent find an idea for the goal, or bring your own.
 // Each carries the exact sentence to paste into the chat, with a copy button.
@@ -1999,10 +2002,11 @@ function recentRefusal(strategy, symbol){
 }
 /* The reasons a journal row carries: the `reasons` list, or an older single reason/error. */
 const reasonsOf = e => Array.isArray(e && e.reasons) ? e.reasons : (e && e.reason ? [e.reason] : (e && e.error ? [e.error] : []));
-/* Some refusals are not a strategy fault, only a calm skip: the book is full, or the market is
-   already held by another strategy. Returns {kind} with the detail, else null for a real problem
+/* Some refusals are not a strategy fault, only a calm skip: the book is full, the market is already
+   held by another strategy, or your own late signal setting skipped it. Returns {kind} with the detail, else null for a real problem
    (margin, a wrong-side stop, an exchange fault) that does deserve attention. */
 function calmSkip(e){
+  if (e.late_signal) return {kind: "late"};
   const raw = reasonsOf(e)[0] || "", txt = raw.toLowerCase();
   if (/already open|position limit|max[_ ]?open|slots?\s+in\s+use/.test(txt)){
     const m = txt.match(/your max is (\d+)/) || txt.match(/(\d+)\s+of\s+(\d+)/) || txt.match(/(\d+)\s+positions?/);
@@ -2016,6 +2020,7 @@ function calmSkip(e){
 function skipReason(e, skip){
   if (skip.kind === "full") return `all ${skip.cap || "available"} slots in use`;
   if (skip.kind === "held") return `${shortSym(skip.symbol || "")} held by ${skip.by}`;
+  if (skip.kind === "late") return "missed while the app was off";
   return "skipped";
 }
 const EV_WORD = {signal: "Signal", fill: "Fill", close: "Close", skipped: "Skipped", refused: "Refused", risk: "Risk", claude: "Agent", news: "News check"};
@@ -2072,8 +2077,8 @@ function detOf(e){
    agent action (shown as the agent's row when an agent did it), or a routine step. A message, when
    one comes, still shows as a warning. tests/test_event_lists.py fails on an engine event that is
    neither drawn below nor listed here. */
-const ACTIVITY_NOT_DRAWN = new Set(["approval_requested", "approvals_cancelled", "connection_added", "connection_removed",
-  "foreign_positions", "journal_unreadable", "kill_switch", "limits_set", "stop_moved", "switch_off_rule", "trade_settings"]);
+const ACTIVITY_NOT_DRAWN = new Set(["approval_requested", "approvals_cancelled", "book_check_set", "book_record_set", "connection_added", "connection_removed",
+  "event_pause_set", "foreign_positions", "journal_unreadable", "kill_switch", "limits_set", "stop_moved", "switch_off_rule", "trade_settings"]);
 const ACCOUNT_WORDS = {account_seen: "account", account_ended: "account ended", account_changed: "new account",
                        account_started: "account started", account_reopened: "account not ended", account_balance_rose: "balance rose", account_kept: "account"};
 /* An account event as one short line. The server's full sentence is never dropped: it opens in the
@@ -2413,6 +2418,7 @@ function activityPage(){
     : emptyState(EMPTY_ICONS.search, "No matching activity", "No events match these filters.");
   return `<div class="ap-wrap pagepad">
     <div class="ap-top ap-metaonly">${acctBar(null)}<span class="ap-count">${items.length === all.length ? `${all.length}` : `${items.length} of ${all.length}`} event${all.length === 1 ? "" : "s"}</span></div>
+    ${logCheckLine()}
     ${apFilters(all)}
     <div class="ap-timeline">${body}</div></div>`;
 }
@@ -2882,7 +2888,7 @@ export function claudeType(e){
   if (e.event === "backtest") return "backtest";
   if (e.event === "deployment"){ const k = e.event_kind || e.kind; return k === "stopped" ? "stopped" : k === "live" ? "live" : "paper"; }
   if (e.event === "trade_settings") return "trade settings";
-  if (e.event === "limits_set" || e.event === "switch_off_rule") return "limits";   // a switch-off rule is a limit the user chose
+  if (e.event === "limits_set" || e.event === "event_pause_set" || e.event === "switch_off_rule") return "limits";   // a switch-off rule is a limit the user chose
   if (e.event === "kill_switch") return "kill";
   if (e.event === "stop_entries") return "entries";
   if (typeof e.event === "string" && e.event.indexOf("lesson") === 0) return "lesson";
