@@ -11,6 +11,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from test_bookcheck_render import _state   # state.js's own remoteCan and hereOnly
 
 STATIC = Path(__file__).resolve().parents[1] / "dashboard" / "static"
 pytestmark = pytest.mark.skipif(not shutil.which("node"), reason="node runs the page's render functions")
@@ -71,7 +72,9 @@ const document = {{querySelector: () => el, getElementById: () => el, createElem
 {_module("util")}
 const getJSON = async () => ({{}}), post = async () => ({{}}), render = () => {{}};
 const loadState = async () => {{}}, stratLoad = async () => {{}};
-const remoteCan = () => {full}, info = (t, l) => (t ? '<button class="itip" data-tip="' + t + '"></button>' : ""),
+const S = {{remote: {full} ? null : {{access: "full", allow_keys: true}}}};   // "false": the most a link can ever have
+{_state("remoteCan", "hereOnly")}
+const info = (t, l) => (t ? '<button class="itip" data-tip="' + t + '"></button>' : ""),
   now = () => 1700000000000, ago = () => "2h ago";
 {_module("modelpick")}
 {_module("autoideas")}
@@ -91,9 +94,32 @@ def test_off_shows_the_turn_on_and_how_it_works():
     assert 'data-ai="pause"' not in h
 
 
-def test_off_on_a_read_only_link_hides_the_turn_on():
+SAYS = "use the computer that runs the dashboard."
+
+
+def _off(html, *still):
+    """Every control that would change something is off, and the page says once where to change it."""
+    live = [c for c in re.findall(r"<(?:button|input|select|textarea)\b[^>]*>", html) if " disabled" not in c
+            and 'class="itip"' not in c and not any(f'data-ai="{x}"' in c for x in still)]
+    assert not live, live
+    assert html.count(SAYS) == 1
+
+
+def test_off_over_the_link_shows_the_turn_on_but_not_as_working():
     h = _render("aiCard()", _data(state="off", now=None), full="false")
-    assert "Turn on" not in h and "read-only" in h
+    assert 'data-ai="turnon"' in h
+    _off(h, "how")
+    assert SAYS not in _render("aiCard()", _data(state="off", now=None))
+
+
+def test_over_the_link_the_card_can_be_read_and_nothing_started():
+    """Pause, resume and "Run now" are "never" in remote.POST_RIGHTS, at every level; the settings can be read."""
+    h = _render("aiCard()", _data(), full="false")
+    head = h[:h.index('class="ai-body"')]
+    assert 'data-ai="pause"' in head and 'data-ai="run"' in head
+    _off(head, "how", "settings")
+    assert "Recent ideas" in h and 'data-ai="list"' in h       # looking still works
+    assert SAYS not in _render("aiCard()", _data())
 
 
 def test_running_shows_the_four_steps_and_the_idea_line():
@@ -197,7 +223,9 @@ def test_the_settings_form_is_read_only_on_a_view_link():
                 mode='"settings"',
                 form=json.dumps({"every_hours": 2, "markets": ["crypto"], "max_per_day": 8, "model": "", "to_paper": True}),
                 full="false")
-    assert "read-only" in h and 'data-ai="start"' not in h and 'data-ai="save"' not in h
+    assert 'data-ai="start"' not in h and 'data-ai="save"' not in h and 'data-ai="turnoff"' not in h
+    _off(h, "close", "cancel")
+    assert 'data-ai-paper checked' in h and 'data-ai-bar="trades_min"' in h      # what is set can be read
 
 
 def test_how_it_works_modal_has_the_steps_and_notes_from_the_contract():
@@ -271,9 +299,11 @@ def test_the_code_window_shows_the_code_tabs_rules_and_the_read_button():
     assert "Why your agent tried it." in h
     assert 'data-ai="cver"' in h and "paper" in h and "BTCUSDT live" in h   # version tabs with where
     assert 'data-ai="codeok"' in h and "I have read this code" in h
-    # a read-only link cannot say it read the code
+    # over the link the code can be read, but only this computer can say it was
     h2 = _render("aiCodeModal(" + json.dumps(o) + ")", _data(), full="false")
-    assert 'data-ai="codeok"' not in h2
+    assert "def generate(candles)" in h2 and f"To say you have read it: {SAYS}" in h2
+    _off(h2, "close", "cver")
+    assert SAYS not in h
     # once the version is read, the button is a note, not a control
     o2 = dict(o); o2["cread"] = True
     h3 = _render("aiCodeModal(" + json.dumps(o2) + ")", _data())
@@ -319,7 +349,7 @@ const document = {{ getElementById: id => store[id] || null, createElement: () =
 {_module("util")}
 const getJSON = async () => ({{}}), post = async () => ({{}}), render = () => {{}};
 const loadState = async () => {{}}, stratLoad = async () => {{}};
-const remoteCan = () => true, info = () => "", now = () => 1700000000000, ago = () => "2h ago";
+const remoteCan = () => true, hereOnly = h => h, info = () => "", now = () => 1700000000000, ago = () => "2h ago";
 {_module("modelpick")}
 {_module("autoideas")}
 AI.data = {json.dumps(_data())};
@@ -351,7 +381,7 @@ const waiting = {{}}, posted = [];
 const getJSON = url => new Promise(ok => {{ waiting[url.split("code=")[1]] = ok; }});
 const post = async (u, b) => {{ posted.push(b.code); }}, render = () => {{}};
 const loadState = async () => {{}}, stratLoad = async () => {{}};
-const remoteCan = () => true, info = () => "", now = () => 1700000000000, ago = () => "2h ago";
+const remoteCan = () => true, hereOnly = h => h, info = () => "", now = () => 1700000000000, ago = () => "2h ago";
 {_module("modelpick")}
 {_module("autoideas")}
 const o = AI.overlay = {{kind: "code", strat: "sample-trend", ver: 0, extra: {{}},
@@ -381,7 +411,7 @@ const document = {{ getElementById: id => id === "ai-overlay-host" ? host : null
 {_module("util")}
 const getJSON = async () => ({{}}), post = {post}, render = () => {{}};
 const loadState = async () => {{}}, stratLoad = async () => {{}};
-const remoteCan = () => true, info = () => "", now = () => 1700000000000, ago = () => "2h ago";
+const remoteCan = () => true, hereOnly = h => h, info = () => "", now = () => 1700000000000, ago = () => "2h ago";
 {_module("modelpick")}
 {_module("autoideas")}
 AI.data = {json.dumps(_data())};

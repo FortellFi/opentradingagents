@@ -10,7 +10,7 @@
  *  every module into one scope, sees no clash. */
 import {esc, setHTML, isNum, CHECK_ICON} from "./util.js";
 import {getJSON, post} from "./app.js";
-import {remoteCan, info, render, now, ago} from "./state.js";
+import {remoteCan, hereOnly, info, render, now, ago} from "./state.js";
 import {mpTrigger, mpRegister} from "./modelpick.js";
 // after the server records a read, it is the only truth: re-read the state and the strategy page so the
 // notice updates. These are function-declaration exports, so the import cycles resolve safely.
@@ -134,33 +134,31 @@ function aiHeadPlain(){
 const AI_WORD = {waiting: "On", running: "Testing", paused: "Paused", cap: "Daily limit reached",
   no_agent: "No agent", signed_out: "Signed out", failed: "Paused"};
 function aiHead(){
-  const d = AI.data, st = d.state, ro = !remoteCan("full");
+  const d = AI.data, st = d.state;
   // the state word is the state only (On, Paused, ...). A run shows the idea number. The last result
   // belongs to the strip below, never here, so "Passed" is not said twice.
   let word = AI_WORD[st] || "On", wc = st === "waiting" ? "up" : st === "cap" || st === "no_agent" ? "mut" : "";
   if (d.now){ word = d.now.step === "result" ? "Result" : `Testing idea ${d.now.number}`; wc = "accent"; }
   const running = !!d.now;
   const paused = st === "paused" || st === "failed";
-  const acts = ro ? `<span class="ai-ronote">A read-only link</span>` : [
+  const acts = [
     `<button type="button" class="dbtn sm" data-ai="${paused ? "resume" : "pause"}" ${AI.busy ? "disabled" : ""}>${AI_IC[paused ? "play" : "pause"]}${paused ? "Resume" : "Pause"}</button>`,
-    `<button type="button" class="dbtn sm" data-ai="settings">${AI_IC.gear}Settings</button>`,
+    `<button type="button" class="dbtn sm" data-ai="settings" data-look>${AI_IC.gear}Settings</button>`,
     running ? "" : `<button type="button" class="dbtn sm" data-ai="run" ${AI.busy || st === "cap" ? "disabled" : ""}>${AI_IC.play}<span>Run <span class="ai-wideword">one </span>now</span></button>`,
   ].join("");
   return `<div class="ai-top"><span class="ai-name">Auto ideas</span>
     <span class="ai-state ${wc}">${esc(word)}</span>
     <button type="button" class="ai-hiw" data-ai="how">${AI_IC.info}How it works</button>
-    <div class="ai-acts">${acts}</div></div>`;
+    ${hereOnly(`<div class="ai-acts">${acts}</div>`)}</div>`;
 }
 
 function aiOffCard(){
-  const ro = !remoteCan("full");
   return `<section class="ai-card ai-off accent" aria-label="Auto ideas">
     <div class="ai-top"><span class="ai-ico">${AI_IC.bolt}</span>
       <div class="ai-lead"><span class="ai-name lg">Auto ideas</span>
         <p>Your agent writes and tests one new idea on a schedule, and can keep a pass on paper.
           <button type="button" class="ai-hiw" data-ai="how">${AI_IC.info}How it works</button></p></div>
-      ${ro ? `<span class="ai-ronote">A read-only link</span>`
-        : `<button type="button" class="dbtn primary" data-ai="turnon">Turn on</button>`}</div>
+      ${hereOnly(`<button type="button" class="dbtn primary" data-ai="turnon">Turn on</button>`)}</div>
   </section>`;
 }
 
@@ -290,25 +288,25 @@ export function aiUses(f){
 function aiSettingsModal(){
   const f = AI.form || aiFormFrom((AI.data && AI.data.settings) || {every_hours: 4, markets: ["crypto"], max_per_day: 8, model: "", to_paper: false});
   const bar = (AI.data && AI.data.settings && AI.data.settings.bar) || {};
-  const ro = !remoteCan("full");
+  const ro = !remoteCan("here");   // over the link these can be read, never changed (remote.POST_RIGHTS)
   const seg = (name, opts, val) => `<div class="ai-seg" role="group">${opts.map(([v, l, sh]) =>
-    `<button type="button" class="ai-segb${String(val) === String(v) ? " on" : ""}" data-ai-set="${name}" data-ai-val="${esc(String(v))}" aria-pressed="${String(val) === String(v)}" ${ro ? "disabled" : ""}>${sh ? `<span class="ai-seglong">${esc(l)}</span><span class="ai-segshort">${esc(sh)}</span>` : esc(l)}</button>`).join("")}</div>`;
+    `<button type="button" class="ai-segb${String(val) === String(v) ? " on" : ""}" data-ai-set="${name}" data-ai-val="${esc(String(v))}" aria-pressed="${String(val) === String(v)}">${sh ? `<span class="ai-seglong">${esc(l)}</span><span class="ai-segshort">${esc(sh)}</span>` : esc(l)}</button>`).join("")}</div>`;
   const mkts = `<div class="ai-seg wrap" role="group">${AI_MARKETS.map(([v, l]) => {
     const on = f.markets.includes(v);
-    return `<button type="button" class="ai-segb${on ? " on" : ""}" data-ai-mkt="${v}" aria-pressed="${on}" ${ro ? "disabled" : ""}>${esc(l)}</button>`;
+    return `<button type="button" class="ai-segb${on ? " on" : ""}" data-ai-mkt="${v}" aria-pressed="${on}">${esc(l)}</button>`;
   }).join("")}</div>`;
   const modelErr = AI.msg && AI.msg.bad && /\bmodel\b/i.test(AI.msg.text) ? AI.msg.text : "";
   const otherMsg = AI.msg && !modelErr ? AI.msg : null;
   const fb = {...bar, ...(f.bar || {})};   // the bar in force, with the person's edits on top
   const barFields = AI_BAR.map(([k, lab, step]) => `<label class="ai-barfld"><span>${esc(lab)}</span>
-    <input type="number" inputmode="decimal" step="${step}" data-ai-bar="${k}" value="${esc(isNum(fb[k]) ? String(fb[k]) : "")}" ${ro ? "disabled" : ""}></label>`).join("");
+    <input type="number" inputmode="decimal" step="${step}" data-ai-bar="${k}" value="${esc(isNum(fb[k]) ? String(fb[k]) : "")}"></label>`).join("");
   const start = AI.started;
   const confirming = AI.overlay && AI.overlay.confirmClose;
   const foot = confirming
     ? `<span class="ai-foottx">Discard changes?</span>
        <button type="button" class="dbtn danger" data-ai="discard">Discard</button>
        <button type="button" class="dbtn" data-ai="keepedit">Keep editing</button>`
-    : ro ? `<span class="ai-ronote">A read-only link: change this on the computer that runs the dashboard</span>`
+    : ro ? `<button type="button" class="dbtn" data-ai="cancel">Close</button>`
     : `<button type="button" class="dbtn primary" data-ai="${start ? "start" : "save"}" ${AI.busy ? "disabled" : ""}>${AI.busy ? "Saving" : start ? "Start" : "Save"}</button>
        <button type="button" class="dbtn" data-ai="cancel">Cancel</button>
        ${start ? "" : `<button type="button" class="dbtn danger" data-ai="turnoff">Turn off</button>`}`;
@@ -318,17 +316,17 @@ function aiSettingsModal(){
         <button type="button" class="d3-modalx" data-ai="close" aria-label="Close">${esc("✕")}</button></div>
       <div class="d3-modalbody">
         <p class="ai-uses">${esc(aiUses(f))}</p>
-        <div class="ai-cfg">
+        ${hereOnly(`<div class="ai-cfg">
           <div class="ai-fld ai-wide"><span class="ai-fldl">How often</span>${seg("every_hours", AI_EVERY, f.every_hours)}</div>
           <div class="ai-fld ai-wide"><span class="ai-fldl">Daily limit</span>${seg("max_per_day", AI_CAP, f.max_per_day)}</div>
           <div class="ai-fld ai-wide"><span class="ai-fldl">Markets</span>${mkts}</div>
           ${aiModelField(f, ro, modelErr)}
           <div class="ai-fld"><span class="ai-fldl">On a pass</span>
-            <label class="ai-switch"><input type="checkbox" data-ai-paper ${f.to_paper ? "checked" : ""} ${ro ? "disabled" : ""}><span>Start it on paper by itself</span></label></div>
+            <label class="ai-switch"><input type="checkbox" data-ai-paper ${f.to_paper ? "checked" : ""}><span>Start it on paper by itself</span></label></div>
         </div>
         <div class="ai-fld ai-wide ai-barbox"><span class="ai-fldl">The pass bar ${info("A strategy must clear every one of these to pass. You can make it stricter anywhere; you can loosen it only here, on the page, and never below your own pass rules.", "The pass bar")}</span>
           <div class="ai-bargrid">${barFields}</div>
-          <span class="ai-fldnote">Stricter from anywhere, looser only here on the page. It can never go below your own pass rules.</span></div>
+          <span class="ai-fldnote">Stricter from anywhere, looser only here on the page. It can never go below your own pass rules.</span></div>`)}
         ${otherMsg ? `<p class="ai-msg ${otherMsg.bad ? "bad" : "ok"}" role="status">${esc(otherMsg.text)}</p>` : ""}
       </div>
       <div class="ai-modalfoot">${foot}</div>
@@ -556,8 +554,8 @@ export function aiCodeModal(o){
   const read = v.read || o.cread;
   const foot = o.cmsg ? `<p class="ai-msg bad" role="status">${esc(o.cmsg)}</p>` : "";
   const btn = read ? `<span class="ai-cread">${AI_IC.check || ""}You have read this version.</span>`
-    : (remoteCan("full") && o.text != null && !o.cerr
-        ? `<button type="button" class="dbtn sm" data-ai="codeok" ${o.cbusy ? "disabled" : ""}>${o.cbusy ? "Saving" : "I have read this code"}</button>` : "");
+    : (o.text != null && !o.cerr
+        ? hereOnly(`<button type="button" class="dbtn sm" data-ai="codeok" ${o.cbusy ? "disabled" : ""}>${o.cbusy ? "Saving" : "I have read this code"}</button>`, "To say you have read it") : "");
   return `<div class="d3-modal ai-modal" role="dialog" aria-modal="true" aria-label="Read the code">
     <div class="d3-modalbox ai-modalbox ai-codebox" tabindex="-1">
       <div class="d3-modalhd"><span class="ai-ico sm">${AI_IC.lock}</span><h2>${esc(o.strat)}</h2>

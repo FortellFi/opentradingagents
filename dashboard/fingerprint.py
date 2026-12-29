@@ -18,7 +18,7 @@ import json
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-SETTINGS = ("timeframe", "lookback", "data", "params", "risk", "universe", "exits", "inputs")
+SETTINGS = ("timeframe", "lookback", "data", "params", "risk", "universe", "exits", "inputs", "event_pause")
 #: Every other field of a strategy, and why it is not part of the id. A new field goes in one of the
 #: two (a test checks it), so a rule cannot be left out by accident.
 NOT_RULES = {
@@ -27,7 +27,6 @@ NOT_RULES = {
     "tags": "words", "source_url": "words", "built_from": "where the idea came from",
     "case_against": "a note, read back beside the numbers", "mode": "only one value exists",
     "markets": "a market more does not change the rules", "news_check": "a gate before trading, not a rule",
-    "event_pause": "a gate before trading, not a rule",
     "warnings": "worked out while loading", "fingerprint": "the id itself",
 }
 LENGTH = 16   # hex digits: 64 bits, far more than one user's strategies can make collide
@@ -65,6 +64,8 @@ def of(strategy, params: Optional[Dict] = None, inputs: bool = True) -> Optional
         settings["inputs"] = sorted(strategy.inputs)
     else:   # left out, so a strategy without inputs keeps the id it has
         del settings["inputs"]
+    if not settings.get("event_pause"):   # left out, so a strategy that does not opt in keeps the id it has
+        settings.pop("event_pause", None)
     h = hashlib.sha256(b"strategy-1\0")
     h.update(json.dumps(_plain(settings), sort_keys=True, separators=(",", ":")).encode("utf-8"))
     for name, data in files.items():
