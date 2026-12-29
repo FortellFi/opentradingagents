@@ -3208,11 +3208,12 @@ a.profrow-chg[href]:hover{border-color:var(--accent)}
 .side .brand-tx{min-width:0;display:flex;flex-direction:column;gap:3px}
 .side .brand-top{display:flex;align-items:center;gap:6px;min-width:0;flex-wrap:nowrap}
 /* version sits quietly on the status line, under the app name, on its own with the state and time */
-.side .brand-ver{font-size:11px;font-weight:600;color:var(--text-3);font-family:var(--num);letter-spacing:.01em;padding-right:8px;border-right:1px solid var(--line-2)}
+.side .brand-ver{flex:none;font-size:11px;font-weight:600;color:var(--text-3);font-family:var(--num);letter-spacing:.01em}
 .side .brand-ver:empty{display:none}
 .side .brand small{display:block;color:var(--ink-3);font-size:11.5px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .side .brand-stat{display:flex;align-items:center;gap:8px;color:var(--text-3);font-size:11px;margin-top:3px}
-.side .brand-state{display:inline-flex;align-items:center;gap:6px;margin-left:8px}
+.side .brand-state{display:inline-flex;align-items:center;gap:6px;margin-left:8px;padding-left:8px;border-left:1px solid var(--line-2)}
+.side .brand-state:empty{display:none}
 .side .nav{display:flex;flex-direction:column;gap:2px;min-height:0;overflow-y:auto;flex:0 1 auto}
 .side .nav button{position:relative;display:flex;align-items:center;gap:11px;width:100%;min-height:42px;padding:0 12px;border-radius:10px;
       color:var(--ink-2);font-weight:500;text-align:left;border:1px solid transparent;font-size:14px;
@@ -4416,7 +4417,6 @@ a.dbtn.ghost{text-decoration:none}
   .set-menu-item{padding:10px 11px}
   .set-menu-item small{display:none}
   .set-menu-tx b{font-size:12px}
-}
   /* item 7: on a phone the inner cards use the full width of the section card, with calm, roomy
      spacing and touch-size choices that share the row evenly (three or two across), the group row's
      "Custom" dropping to its own line rather than pushing "Never" off the row. The outer .setwrap drops
@@ -4425,6 +4425,7 @@ a.dbtn.ghost{text-decoration:none}
   /* item 8: the safety boxes line up on the same left edge as their group heading (no extra inset) */
   .set-cbody .set-sfgrid{padding:12px 0}
   .set-sfgroup{padding:10px}
+}
 /* ── Screener (#screen) ───────────────────────────────────────────────────────── */
 #v-screen .lsay{margin-bottom:16px}
 .sc-frow{display:grid;grid-template-columns:1fr 1fr 1fr;gap:22px}
