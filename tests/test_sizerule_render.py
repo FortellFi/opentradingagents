@@ -18,6 +18,7 @@ const document = {addEventListener: () => {}, getElementById: () => null, queryS
 __UTIL__
 const itip = t => `<i data-tip="${esc(t)}"></i>`;
 const fmtUsd = v => "$" + Number(v).toFixed(2);
+const hereOnly = h => h;
 const S = {data: {trading: {limits: __LIMITS__}}};
 let POSTED = null;
 const getJSON = async () => { if (__FAIL__) throw new Error("<b>server</b> down"); return __DATA__; };
@@ -106,6 +107,36 @@ def test_where_each_account_stands_escaped():
         "Account 2": {"used_pct": None, "size_pct": 50, "says": "cannot be read"}})["html"]
     assert "<img" not in html and "<script" not in html
     assert "60% of the limit used" in html and "loss not read" in html and "risks 50% of the usual amount" in html
+
+
+def test_bigger_beside_strategy_weights_says_what_holds_it():
+    row = {"used_pct": 60, "size_pct": 150, "says": "x"}
+    html = show({"mode": "bigger"}, now={"Account 2": {**row, "held_by_weight": True}})["html"]
+    assert "risks 150% of the usual amount, never over its strategy weight" in html
+    assert "strategy weight" not in show({"mode": "bigger"}, now={"Account 2": row})["html"]
+
+
+@pytest.mark.parametrize("can", [True, False])
+def test_over_the_remote_link_every_control_is_off(can):
+    """The painted card, through the page's own hereOnly: the server refuses this change over the link."""
+    from test_bookcheck_render import _state
+    from test_here_only import SAYS, controls, off
+    js = (HARNESS.replace("const hereOnly = h => h;", f"const remoteCan = () => {json.dumps(can)};\n{_state('hereOnly')}")
+          .replace("getElementById: () => null", "getElementById: () => SLOT, activeElement: null")
+          .replace("let POSTED = null;", "let POSTED = null; const SLOT = {innerHTML: '', contains: () => false};")
+          .replace("console.log(JSON.stringify({loading, html,", "paintSizeRule();\nconsole.log(JSON.stringify({loading, html: SLOT.innerHTML,"))
+    for k, v in {"UTIL": _module("util"), "SIZE": _module("sizerule"), "LIMITS": "{}", "EDIT": "null", "CONFIRM": "false",
+                 "SAVE": "false", "FAIL": "false", "DATA": json.dumps({"now": {}, "size_while_losing": size_rule.status(
+                     {"rule": size_rule.validate({"mode": "smaller"}), "is_default": False})})}.items():
+        js = js.replace(f"__{k}__", v)
+    r = subprocess.run(["node", "--input-type=module", "-e", js], capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stderr
+    html = json.loads(r.stdout)["html"]
+    assert 'data-szmode="smaller" aria-pressed="true"' in html      # still readable
+    if can:
+        assert SAYS not in html and [c for c in controls(html) if " disabled" in c] == [c for c in controls(html) if "data-szsave" in c]
+    else:
+        off(html)
 
 
 def test_a_damaged_file_and_a_failed_read_are_said():

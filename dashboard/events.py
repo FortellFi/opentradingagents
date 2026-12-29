@@ -35,8 +35,10 @@ Only new entries are held. Exits, stops, targets and open positions are never to
 entry is refused with one plain sentence that names the event and when entries resume; it is not
 queued or sent later. The decision time is the candle close the signal was made on, the same in
 the backtest, paper, the practice run and live (:func:`check` for the trader, :func:`gate_for` for
-the backtester), so the two cannot disagree. An approval that waited is checked again when it is
-approved.
+the backtester), so the two cannot disagree. A real entry sent later than that is checked again
+at the moment it goes out (:func:`mark_sending`): an approval that waited, a second try after a
+passing fault, a signal found when the app was back on, or one that a slow price source brought
+late. The pause then holds it when it covers the signal's moment or the moment of sending.
 
 Who may change it: the person's agent may make it stricter (switch it on, add kinds, widen hours,
 add asset classes). Loosening is the person's, on the dashboard page, as with the other limits.
@@ -52,7 +54,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from . import state
+from . import certs, state
 
 #: The kinds of events, in the order they are shown.
 KINDS = ("us-cpi", "us-jobs", "us-fomc")
@@ -67,8 +69,13 @@ USER_SOURCE = "dashboard"
 PAGE_ONLY = "that is the user's own choice: they make it on the dashboard page (Your profile)"
 APPLIES = ("New entries only, at the candle close the signal was made on, in the backtest, paper, "
            "the practice run and live. Open positions, stops, targets and exits are never touched; a "
-           "held entry is not queued or sent later.")
+           "held entry is not queued or sent later. A live entry that goes out late is checked again when it is sent.")
 _HOUR_MS = 3_600_000
+#: An entry sent within this many seconds of its candle's close is on time and is decided at that close
+#: alone, as in the backtest. It covers a normal poll of a price source and the read of an order book.
+ON_TIME_S = 120.0
+#: Said first when only the second look, at the moment of sending, holds an entry.
+CAME_NEAR = "The event came near while this entry waited, so it was not sent"
 #: What the rule does at a moment the calendar has no dates for. Shown with the setting and the coverage.
 WHEN_UNKNOWN = ("Where the calendar has no dates (before its first covered day, or after its last), or cannot be "
                 "read, an event then is unknown, never read as no event: while the event pause applies, a new entry there is "
@@ -658,6 +665,17 @@ def _unread(e: Exception) -> Dict:
             "why": f"No new entries {PHRASE}: the event calendar could not be read ({str(e)[:80]})"}
 
 
+def mark_sending(order: Dict, waited: bool = False) -> Dict:
+    """Called for a real entry about to go out, never for a backtest, paper or a practice run. When it
+    goes out late, :func:`check` looks at the moment of sending too. ``waited``: it is known to have
+    waited (an approval, a second try), however short. Nothing is marked when no rule can apply."""
+    if SIGNAL_KEY in order or "decided_ms" in order:
+        decided = order.get("decided_ms")
+        if waited or (_num(decided) and time.time() * 1000 - decided > ON_TIME_S * 1000):
+            order["event_recheck_now"] = True
+    return order
+
+
 def check(order: Dict, ctx: Dict) -> List[str]:
     """The event pause as a refusal for ``risk.check``: empty when no rule applies (so the check is
     unchanged for every strategy without it). Reads the person's rule from ``ctx["event_rule"]``
@@ -671,15 +689,15 @@ def check(order: Dict, ctx: Dict) -> List[str]:
     now_ms = int((time.time() if now is None else float(now)) * 1000)
     times = [int(order["decided_ms"])] if _num(order.get("decided_ms")) else [now_ms]
     if order.get("event_recheck_now") and now_ms not in times:
-        times.append(now_ms)   # an approval that waited: the window may have started since
+        times.append(now_ms)   # it goes out late (mark_sending): the window may have started since
     try:
         cal = calendar()
     except Exception as e:  # noqa: BLE001 - a calendar that cannot be read holds, never opens
         return [_unread(e)["why"]]
-    for t in times:
+    for i, t in enumerate(times):
         w = window_at(t, eff, cal)
-        if w:
-            return [w["why"]]
+        if w:   # a day the calendar does not cover is not an event that came near: only its own sentence
+            return [f"{CAME_NEAR}. {w['why']}" if i and not w["unknown"] else w["why"]]
     return []
 
 
@@ -972,8 +990,8 @@ def refresh(source_id: Optional[str] = None, now_ms: Optional[int] = None) -> Di
         try:
             by, bad = _feed(sid)
         except (polite.SourceError, ValueError, OSError) as e:
-            results.append({"source": sid, "ok": False, "error": str(e)[:300],
-                            "says": f"{sid}: {str(e)[:300]}; the schedule was kept as it was"})
+            results.append({"source": sid, "ok": False, **certs.fields(e, limit=300),
+                            "says": f"{sid}: {certs.brief(e, 300)}; the schedule was kept as it was"})
             continue
         for k in kinds:
             known = [e for e in cal["events"] if e["kind"] == k]

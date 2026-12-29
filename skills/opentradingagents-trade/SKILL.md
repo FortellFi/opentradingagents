@@ -117,6 +117,10 @@ one into the chat themselves, tell them to revoke it and make a new one.
 5. **Connect & test** reads their balance back. Then come back to the chat and finish the
    questions above: how much per trade, and ask-or-auto.
 
+If it says the site's security certificate could not be confirmed, their key is fine and was not sent. Go
+through the steps in the message with them (`steps` in the JSON; `technical` is the text for support): the
+date of the computer, its updates, a VPN or office network. Never suggest turning certificate checks off.
+
 Say plainly: an evaluation is paper money with real simulated fills, so this is the safest
 possible way to see the whole thing work. But the drawdown rail is real, and fees alone can
 end a run - a strategy trading several times a day burns it without a single bad call.
@@ -174,7 +178,10 @@ Each is its own row in the dashboard because each keeps its own margin: a strate
 ### A broker CCXT does not cover
 
 Copy `dashboard/adapters/TEMPLATE.py` to `~/.opentradingagents/adapters/<name>.py` and
-implement it - you may write the code, but the keys still go only into the dashboard.
+implement it - you may write the code, but the keys still go only into the dashboard. The user
+finds it on Connections: Connect on any venue, then **More**, **Your own**. The window's title
+then names the adapter, and the keys typed go to it alone. An add request that names both an
+adapter and a venue is refused before a key is used.
 
 ## Pausing
 
@@ -341,7 +348,9 @@ is not choosing the money limits, so it never flips `limits_are_default`.
 used (the nearer of the user's limit and the venue's), your agent risks less per trade, and the usual
 size again under that mark. Shipped as from 50% used, half the usual risk; up to 3 steps. `bigger` is
 the opposite and reaches the loss limit faster: say so whenever it comes up. New entries only; the
-hard limits all apply after it. A loss that cannot be read means the smallest size.
+hard limits all apply after it. A loss that cannot be read means the smallest size. With strategy weights
+on, both apply, the weight first (80%, then half of that); `bigger` never lifts a trade over its weight,
+unless the user let weights go above 100%.
 
 ```
 $CLI size-rule                               # the rule, and is_default until somebody chose one
@@ -368,8 +377,10 @@ it itself in strategy.md with `event_pause: true`, or its own
 `event_pause: {kinds: [us-cpi], before_hours: 6, after_hours: 2}`; the stricter of the two applies.
 Only new entries are held, judged at the close of the signal's candle, the same in the backtest, paper,
 the practice run and live. Exits, stops, targets and open positions are never touched. A held entry is
-refused with one sentence that names the event and when entries resume; it is not sent later. An
-approval that waited is checked again when it is approved. Where the calendar has no dates, or cannot be
+refused with one sentence that names the event and when entries resume; it is not sent later. A live
+entry that goes out late (more than 2 minutes after its candle closed, a second try, an approval that
+waited) is checked again at the moment it is sent, and is held when the pause covers either moment; the
+reason then says that the event came near while the entry waited. Where the calendar has no dates, or cannot be
 read, an entry is held and the sentence says so.
 
 ```
@@ -384,6 +395,24 @@ step on the page, and the CLI refuses it and says so. Never switch it on without
 `--event-compare` also says what the held entries would have made; under 30 of them it says the count is
 too small to conclude anything, and say so too. Pooled and ranked backtests do not apply the pause and
 say so.
+
+**Strategy weights.** Off by default. When on, each live strategy's risk per trade follows its own live
+trades (same strategy, market, connection, account and version; paper and backtests never count): 100%
+at first, nothing moves before 20 trades, then at most 10 points a day between 50% and 100% of the usual
+risk. A cap holds one strategy lower, whatever its results. New entries only; the hard limits all apply
+after it. It is a slow safety net: switching a truly poor strategy off helps far more
+(`docs/strategy-weights.md`). Say so when the user asks whether to switch it on.
+
+```
+$CLI weights                                 # the setting and each live row: trades, average R, weight, what it needs
+$CLI weights --on                            # after the user said yes
+$CLI weights --cap 60 --strategy NAME --symbol SYMBOL --connection NAME   # hold one at or under 60%
+```
+
+The CLI can switch it on, lower `--floor` or `--max`, and set or lower a cap. Switching it off, raising a
+number (above 100% also needs a confirm) and removing a cap are the user's own step on the dashboard
+(Connections, Your limits); the CLI refuses and says so. `limits` shows it as `strategy_weights`, an
+approval and a position say why their size changed in `size_note`.
 
 A strategy with a **time limit** (`exits: {time_limit: ...}` in its strategy.md, or a default
 in `execution.exits`) is closed at market just after the candle that uses up its time, if
@@ -520,6 +549,8 @@ $CLI book-record size --estimate-markets 50
 
 ```
 $CLI trading      # connections (never keys), open positions, pending approvals, recent activity
+                  # an open trade in a stock that trades 24/7 has market_hours: say its `says` line
+                  # ("US market opens Mon 8:00 PM") when you talk about its stop; prices jump at that bell
 $CLI review       # an honest review of the recorded trades (see the main skill); --text to read
 $CLI order-delay  # how long live trades took from signal to order, and what the delay cost
 $CLI what-if      # how the signals you did NOT trade would have ended, and which rule stopped each

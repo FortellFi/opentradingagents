@@ -7,7 +7,7 @@
  *  keeps the unsaved choice, which lives in SZ.edit. */
 import {esc, isNum, setHTML} from "./util.js";
 import {getJSON, post} from "./app.js";
-import {S, fmtUsd, itip} from "./state.js";
+import {S, fmtUsd, hereOnly, itip} from "./state.js";
 
 export const SZ = {data: null, at: 0, loading: false, err: null, busy: false, msg: null, edit: null, confirm: false};
 const SZ_FRESH_MS = 60000;
@@ -62,7 +62,7 @@ function szNowHTML(r){
   if (!names.length) return `<p class="pf-off sz-line">Each account is read every 2 minutes. Where the rule stands shows here then.</p>`;
   return `<div class="sz-now" aria-label="Where each account stands"><div class="pf-off">Now, with the saved choice</div>${names.map(n => `<div title="${esc(now[n].says || "")}"><b>${esc(n)}</b>
       <span>${isNum(now[n].used_pct) ? `${now[n].used_pct}% of the limit used` : "loss not read"}</span>
-      <span>a new trade risks ${esc(now[n].size_pct)}% of the usual amount</span></div>`).join("")}</div>`;
+      <span>a new trade risks ${esc(now[n].size_pct)}% of the usual amount${now[n].held_by_weight ? ", never over its strategy weight" : ""}</span></div>`).join("")}</div>`;
 }
 
 export function sizeRuleHTML(){
@@ -93,14 +93,14 @@ export function sizeRuleHTML(){
 export function paintSizeRule(){
   const el = document.getElementById("tr-sizerule");
   if (!el) return;
-  setHTML(el, sizeRuleHTML());
+  setHTML(el, hereOnly(sizeRuleHTML()));
   if (!SZ.loading && Date.now() - SZ.at > SZ_FRESH_MS) szLoad();
 }
 /* a repaint of only this slot, with the field in use kept */
 function szPaint(){
   const el = document.getElementById("tr-sizerule"); if (!el) return;
   const a = document.activeElement, k = a && el.contains(a) && a.dataset ? a.dataset.keep : null;
-  if (setHTML(el, sizeRuleHTML()) && k){ const n = el.querySelector(`[data-keep="${k}"]`); if (n) n.focus(); }
+  if (setHTML(el, hereOnly(sizeRuleHTML())) && k){ const n = el.querySelector(`[data-keep="${k}"]`); if (n) n.focus(); }
 }
 
 export function szBody(){

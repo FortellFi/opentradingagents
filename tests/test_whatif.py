@@ -181,6 +181,27 @@ def test_entry_gaps_past_stop_is_unclear():
     assert o["ended"] == "unclear" and o["r"] is None
 
 
+@pytest.mark.parametrize("side", ["long", "short"])
+def test_gap_past_the_target_fills_at_the_open(side):
+    cs, stop, target, exit_ = _long_candles(), 98.0, 104.0, 107.0
+    cs[6] = mk(6, 107, 108, 106, 107)   # opens beyond the target
+    if side == "short":
+        cs = [{**c, "open": 200 - c["open"], "high": 200 - c["low"], "low": 200 - c["high"],
+               "close": 200 - c["close"]} for c in cs]
+        stop, target, exit_ = 102.0, 96.0, 93.0
+    o = whatif.simulate_outcome(side, 0, cs, stop, target, 0, 0)
+    assert o["ended"] == "target" and o["exit"] == pytest.approx(exit_)
+    assert o["r"] == pytest.approx(3.5)
+
+
+@pytest.mark.parametrize("side,stop,target", [("long", 90.0, 99.0), ("long", 90.0, 100.0),
+                                              ("short", 110.0, 101.0), ("short", 110.0, 100.0)])
+def test_entry_that_opens_at_or_past_its_target_is_unclear(side, stop, target):
+    # the backtest and live both take no trade here
+    o = whatif.simulate_outcome(side, 0, _long_candles(), stop, target, 0, 0)
+    assert o["ended"] == "unclear" and o["r"] is None
+
+
 def test_missing_prices_is_unclear():
     assert whatif.simulate_outcome("long", 0, [], 98.0, 104.0, 0, 0)["ended"] == "unclear"
     # the next bar has not formed yet

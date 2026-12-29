@@ -65,9 +65,10 @@ def status(loaded: Optional[Dict] = None) -> Dict:
                            "switch and the switch-off rule still apply.")}
 
 
-def loosening_reason(choice: str) -> Optional[str]:
-    """Why only the user's page may save ``choice`` now, or None: it is not looser than what is in force."""
-    old = load()
+def loosening_reason(choice: str, old: Optional[Dict] = None) -> Optional[str]:
+    """Why only the user's page may save ``choice`` now, or None: it is not looser than what is in
+    force (``old``, read now when not given)."""
+    old = old or load()
     if old["problem"]:
         return ("the late signal setting in force cannot be read, so a stricter one cannot be told from a "
                 f"looser one; {PAGE_ONLY}")
@@ -78,16 +79,19 @@ def loosening_reason(choice: str) -> Optional[str]:
 
 def set_choice(choice: str, source: str, page: bool = False, model: Optional[str] = None) -> Dict:
     """Save ``choice``. Without the page (an agent, a program) it may only get stricter. Raises
-    ValueError and writes nothing on a refusal. Journalled as ``late_signal_set``."""
+    ValueError and writes nothing on a refusal. Read, judged and written as one step, so a stricter
+    choice saved at the same moment is never put back; trading never waits for it (``load`` takes no
+    lock). Journalled as ``late_signal_set``."""
     if choice not in CHOICES:
         raise ValueError(f"choose one of: {', '.join(CHOICES)}")
-    old = load()
-    why = None if page else loosening_reason(choice)
-    if why:
-        raise ValueError(why)
-    state.write_json(FILE, {"choice": choice, "set_by": source, "set_at": int(time.time())})
-    state.journal("late_signal_set", old=old["choice"], new=choice, says=SAYS[choice],
-                  source=source, **({"model": model} if model else {}))
+    with state.exclusive(FILE):
+        old = load()
+        why = None if page else loosening_reason(choice, old)
+        if why:
+            raise ValueError(why)
+        state.write_json(FILE, {"choice": choice, "set_by": source, "set_at": int(time.time())})
+        state.journal("late_signal_set", old=old["choice"], new=choice, says=SAYS[choice],
+                      source=source, **({"model": model} if model else {}))
     return status()
 
 

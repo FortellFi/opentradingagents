@@ -12,6 +12,10 @@ One setting of the user, three choices:
   left before the loss limit and the max open risk hold it, and the caps on position size still
   cut the order after it.
 
+With the strategy weights on (``weights.py``) both apply, the weight first: 80% and then 50% of that.
+Bigger never lifts a trade over what its weight allows: a strategy at 100% or less stays at its weight, and
+only one the user let go above 100% can be raised by both.
+
 "Used" for smaller is ``1 - room left / total loss limit``, where the room is the nearer of the
 user's own limit and the venue's loss room, as ``risk.loss_room`` gives it to the entry check. A
 venue that allows less than the user's own limit therefore counts as partly used from the start.
@@ -52,6 +56,8 @@ USER_SOURCE = "dashboard"
 PAGE_ONLY = "choosing that is the user's own step: do it on the dashboard page (Connections, Your limits)"
 WARNING = ("Bigger risks more per trade while the account is losing, so a bad run reaches your loss "
            "limit faster. Every hard limit still applies.")
+#: The words for the ceiling a strategy weight of 100% or less puts on "bigger" (``Trader._size_while_losing``).
+WEIGHT_HOLDS = "its strategy weight"
 APPLIES = ("New entries only, for auto, ask and the practice run. Open positions, stops, targets and "
            "exits are never touched.")
 
@@ -270,7 +276,8 @@ def apply(rule: Dict, risk_usd: float, m: Dict, caps: Optional[Dict[str, float]]
     if changed:
         says += f"This trade risks at most {_usd(out)} instead of {_usd(risk_usd)}" + (f", held at {held}." if held else ".")
     else:
-        says += f"This trade risks the usual {_usd(risk_usd)}" + (f": {held} leaves no room for more." if held else ".")
+        says += (f"This trade stays at {_usd(risk_usd)}: {held} leaves no room for more." if held else
+                 f"This trade risks the usual {_usd(risk_usd)}.")
     return {"name": NAME, "mode": rule["mode"], "size_pct": round(f * 100, 1), "used_pct": got["used_pct"],
             "from_usd": round(risk_usd, 2), "risk_usd": out, "changed": changed, "held_by": held, "says": says}
 
@@ -281,6 +288,11 @@ def now_for(floors: Dict, loaded: Optional[Dict] = None) -> Dict:
     rule = (loaded or load())["rule"]
     if rule["mode"] == OFF:
         return {}
+    weighed = False
+    if rule["mode"] == "bigger":
+        from . import weights
+        ld = weights.load()
+        weighed = bool(ld["problem"] or ld["setting"]["on"])
     out = {}
     for name, f in (floors or {}).items():
         got = _factor(rule, measure(f, f))
@@ -288,4 +300,7 @@ def now_for(floors: Dict, loaded: Optional[Dict] = None) -> Dict:
         why = got["why"][0].upper() + got["why"][1:]
         out[name] = {"used_pct": got["used_pct"], "size_pct": size,
                      "says": f"{why}. A new trade risks {size:g}% of the usual amount."}
+        if weighed and size > 100:   # as Trader._size_while_losing holds it
+            out[name]["held_by_weight"] = True
+            out[name]["says"] += " Strategy weights are on, so a strategy at 100% or less stays at its weight."
     return out

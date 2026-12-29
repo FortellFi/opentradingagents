@@ -271,6 +271,8 @@ export function claudeLine(e){
   if (e.event === "stop_entries")
     return e.on ? caIcon("warn") + `${caKw("Stopped new trades", "warn")} - open positions keep running`
                 : caIcon("up") + `${caKw("Allowed new trades", "up")} again`;
+  if (e.event === "weights_set")
+    return caIcon("accent") + `${caKw("Strategy weights", "accent")}: ${esc(e.says || "changed")}`;
   if (e.event === "limits_set"){
     const parts = Object.entries(e.changed || {}).map(([k, v]) => limitPhrase(k, v));
     return caIcon("accent") + (parts.length ? `${caKw("Limits", "accent")}: ` + parts.join("; ") : `Set the ${caKw("hard limits", "accent")}`);
@@ -325,6 +327,16 @@ export const PRACTICE_USD = 10000;
 /* A run "charged costs" when it recorded a fee or slippage above zero. A run that recorded
    its costs as zero (none charged) or that has no costs field (an older run) did not. */
 export const costed = r => { const c = r && r.costs; return !!c && ((+c.fee_bps || 0) > 0 || (+c.slippage_bps || 0) > 0); };
+
+/* What a stop hit at the US open cost this run (dashboard/sessions.py), for a stock that trades 24/7.
+   null for every other market. A run from before that cost is marked, as one without funding is. */
+export const openStopOf = r => {
+  const c = (r && r.costs) || {}, o = c.open_stop;
+  if (!o) return r && r.open_stop_missing ? {text: "made without the US open cost", word: "not charged", tip: "Saved before a stop at the US open was charged its extra loss, so it is not comparable with a newer run.", warn: true, old: true} : null;
+  if (!(+o.extra_r)) return {text: o.extra_r === null ? "made without the US open cost" : "US open cost off", word: "not charged", tip: o.says || "", warn: true, old: o.extra_r === null};
+  const usd = +o.usd || 0, n = +o.stops || 0;
+  return {text: `US open stops $${usd.toFixed(2)}`, word: `$${usd.toFixed(2)}, ${n} stop${n === 1 ? "" : "s"}`, tip: o.says || "", warn: false};
+};
 
 export const BT_STATS = [
   // dollars, not percent: "made $1,262" is read; "+12.6%" has to be converted first

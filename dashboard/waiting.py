@@ -79,6 +79,7 @@ EVENT_KINDS: Dict[str, Tuple[str, ...]] = {
     "book_check_set": (), "book_record_set": (),
     "test_plan_locked": (), "test_plan_answer": (), "test_plan_setting": (), "test_not_saved": (),
     "sceptic_setting": (), "sceptic_review": (), "sceptic_answer": (),
+    "weights_set": (), "weight_moved": (),
     "review_ready": (), "news_check": (), "news_answer": (), "news_sources_set": (),
     "log_code": (), "log_started": (),   # the log check's own marks (logchain.py)
     "data_source": (),   # a data source switched on or off: a setting, not a problem
