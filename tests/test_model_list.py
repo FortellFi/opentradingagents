@@ -153,10 +153,12 @@ def test_cli_agent_models_list_and_search(strat_home, monkeypatch, capsys):
     cli.main(["agent", "models", "--list"])
     out = _json.loads(capsys.readouterr().out)
     assert any(g["vendor"] == "anthropic" for g in out["groups"])
-    cli.main(["agent", "models", "--list", "gpt"])
-    out = _json.loads(capsys.readouterr().out)
-    vendors = {g["vendor"] for g in out["groups"]}
-    assert vendors == {"openai"}          # the search kept only the matching company
+    for words in (["models", "--list", "gpt"], ["models", "gpt", "--list"]):
+        cli.main(["agent", *words])
+        out = _json.loads(capsys.readouterr().out)
+        assert {g["vendor"] for g in out["groups"]} == {"openai"}, words      # only the matching company
+    cli.main(["agent", "--list", "models"])                                   # the other order lists them all
+    assert len(_json.loads(capsys.readouterr().out)["groups"]) > 1
 
 
 def test_cli_list_with_no_saved_copy_fetches_in_the_foreground(strat_home, monkeypatch, capsys):
