@@ -117,6 +117,10 @@ one into the chat themselves, tell them to revoke it and make a new one.
 5. **Connect & test** reads their balance back. Then come back to the chat and finish the
    questions above: how much per trade, and ask-or-auto.
 
+If it says the site's security certificate could not be confirmed, their key is fine and was not sent. Go
+through the steps in the message with them (`steps` in the JSON; `technical` is the text for support): the
+date of the computer, its updates, a VPN or office network. Never suggest turning certificate checks off.
+
 Say plainly: an evaluation is paper money with real simulated fills, so this is the safest
 possible way to see the whole thing work. But the drawdown rail is real, and fees alone can
 end a run - a strategy trading several times a day burns it without a single bad call.
@@ -174,7 +178,10 @@ Each is its own row in the dashboard because each keeps its own margin: a strate
 ### A broker CCXT does not cover
 
 Copy `dashboard/adapters/TEMPLATE.py` to `~/.opentradingagents/adapters/<name>.py` and
-implement it - you may write the code, but the keys still go only into the dashboard.
+implement it - you may write the code, but the keys still go only into the dashboard. The user
+finds it on Connections: Connect on any venue, then **More**, **Your own**. The window's title
+then names the adapter, and the keys typed go to it alone. An add request that names both an
+adapter and a venue is refused before a key is used.
 
 ## Pausing
 
@@ -351,8 +358,10 @@ it itself in strategy.md with `event_pause: true`, or its own
 `event_pause: {kinds: [us-cpi], before_hours: 6, after_hours: 2}`; the stricter of the two applies.
 Only new entries are held, judged at the close of the signal's candle, the same in the backtest, paper,
 the practice run and live. Exits, stops, targets and open positions are never touched. A held entry is
-refused with one sentence that names the event and when entries resume; it is not sent later. An
-approval that waited is checked again when it is approved. Where the calendar has no dates, or cannot be
+refused with one sentence that names the event and when entries resume; it is not sent later. A live
+entry that goes out late (more than 2 minutes after its candle closed, a second try, an approval that
+waited) is checked again at the moment it is sent, and is held when the pause covers either moment; the
+reason then says that the event came near while the entry waited. Where the calendar has no dates, or cannot be
 read, an entry is held and the sentence says so.
 
 ```
@@ -521,6 +530,8 @@ $CLI book-record size --estimate-markets 50
 
 ```
 $CLI trading      # connections (never keys), open positions, pending approvals, recent activity
+                  # an open trade in a stock that trades 24/7 has market_hours: say its `says` line
+                  # ("US market opens Mon 8:00 PM") when you talk about its stop; prices jump at that bell
 $CLI review       # an honest review of the recorded trades (see the main skill); --text to read
 $CLI order-delay  # how long live trades took from signal to order, and what the delay cost
 $CLI what-if      # how the signals you did NOT trade would have ended, and which rule stopped each

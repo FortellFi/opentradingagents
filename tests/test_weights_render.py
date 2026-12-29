@@ -17,6 +17,7 @@ HARNESS = """
 const document = {addEventListener: () => {}, getElementById: () => null, querySelector: () => null};
 __UTIL__
 const itip = t => `<i data-tip="${esc(t)}"></i>`;
+const hereOnly = h => h;
 const fmtUsdS = v => (v < 0 ? "-$" : "+$") + Math.abs(v).toFixed(2);
 const S = {data: {trading: {limits: __LIMITS__}}};
 let POSTED = null;

@@ -59,7 +59,7 @@ from statistics import median
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from . import exits as exits_mod
-from . import logchain, state
+from . import logchain, sessions, state
 
 # Fewest finished (won or lost) signals a rule row needs before its verdict is trusted.
 MIN_FINISHED = 20
@@ -300,7 +300,8 @@ def simulate_outcome(side: str, bar_ts: int, candles: List[dict], stop: Optional
                      target: Optional[float], fee_bps: float, slippage_bps: float,
                      rules: Optional[Dict] = None, timeframe: Optional[str] = None,
                      exit_signal: Optional[Callable[[List[dict], str], str]] = None,
-                     default_target_r: Optional[float] = None) -> Dict[str, Any]:
+                     default_target_r: Optional[float] = None,
+                     open_stop: Optional[Dict] = None) -> Dict[str, Any]:
     """How one refused entry would have ended, judged exactly as the backtest judges a trade.
 
     ``bar_ts`` is the signal bar's open time; the entry fills at the OPEN of the next bar.
@@ -310,11 +311,13 @@ def simulate_outcome(side: str, bar_ts: int, candles: List[dict], stop: Optional
     optional callable ``(window, position) -> action`` for the strategy's own exit rule, used
     only when the strategy is still present; left None, only stop, target and the extra exits
     decide the end (a removed or changed strategy). Pure: no venue, no clock, no files.
+    ``open_stop`` (``sessions.open_stop``) is the extra loss of a stop hit at the US open, for a stock
+    that trades 24/7: the outcome then carries ``open_stop``, the rule's R and the R it took.
 
     Returns ``{ended, r, entry, exit, exit_ts, bars_held}``. ``ended`` is one of ``target``,
     ``stop``, ``trailing_stop``, ``stop_gap``, ``exit_rule``, ``time_limit``, ``open`` (still
-    running at the last candle) or ``unclear`` (no price to judge, or the entry gapped past
-    its stop). ``r`` is None when ``ended`` is ``unclear``.
+    running at the last candle) or ``unclear`` (no price to judge, or the open was already past
+    the stop or the target, so the backtest takes no trade). ``r`` is None when ``ended`` is ``unclear``.
     """
     unclear = {"ended": "unclear", "r": None, "entry": None, "exit": None,
                "exit_ts": None, "bars_held": 0}
@@ -338,6 +341,8 @@ def simulate_outcome(side: str, bar_ts: int, candles: List[dict], stop: Optional
     fill = candles[entry_i]["open"] * (1 + d * slip)
     if (stop - fill) * d >= 0:
         return unclear   # the open already gapped through the stop: the backtest takes no trade
+    if target is not None and (target - candles[entry_i]["open"]) * d <= 0:
+        return unclear   # the open already reached the target: the backtest takes no trade
     r_dist = abs(fill - stop)
     if target is None and default_target_r:
         target = fill + d * float(default_target_r) * r_dist
@@ -350,14 +355,17 @@ def simulate_outcome(side: str, bar_ts: int, candles: List[dict], stop: Optional
     pending_exit = False
     lookback = 0  # exit_signal gets the full history up to each bar; cheap for one trade
 
-    def _close(price: float, ended: str, ts: int, held: int) -> Dict[str, Any]:
+    def _close(price: float, ended: str, ts: int, held: int, worse: float = 0.0) -> Dict[str, Any]:
+        price -= d * worse
         exit_fill = price * (1 - d * slip)
         # pnl per unit qty=1, both fees charged on notional, exactly as backtest.close does
         gross = (exit_fill - fill) * d
         cost = fill * fee + exit_fill * fee
         pnl = gross - cost
         return {"ended": ended, "r": pnl / r_dist if r_dist else 0.0,
-                "entry": fill, "exit": exit_fill, "exit_ts": int(ts), "bars_held": held}
+                "entry": fill, "exit": exit_fill, "exit_ts": int(ts), "bars_held": held,
+                **({"open_stop": {"extra_r": open_stop["extra_r"], "market": open_stop["market"],
+                                  "r": worse / r_dist if r_dist else 0.0}} if open_stop else {})}
 
     for j in range(entry_i, len(candles)):
         bar = candles[j]
@@ -368,9 +376,12 @@ def simulate_outcome(side: str, bar_ts: int, candles: List[dict], stop: Optional
         # 2. stop and target inside this bar; the stop is assumed to fill first
         if (bar["open"] - cur_stop) * d <= 0:
             return _close(bar["open"], "trailing_stop" if trailed else "stop_gap", bar["ts"], held)
+        if target is not None and (bar["open"] - target) * d >= 0:
+            return _close(bar["open"], "target", bar["ts"], held)   # gapped past it: fills at the open
         low_or_high = bar["low"] if d == 1 else bar["high"]
         if low_or_high * d <= cur_stop * d:
-            return _close(cur_stop, "trailing_stop" if trailed else "stop", bar["ts"], held)
+            return _close(cur_stop, "trailing_stop" if trailed else "stop", bar["ts"], held,
+                          sessions.open_stop_worse(open_stop, side, cur_stop, r_dist, bar))
         high_or_low = bar["high"] if d == 1 else bar["low"]
         if target is not None and high_or_low * d >= target * d:
             return _close(target, "target", bar["ts"], held)
@@ -702,6 +713,8 @@ def _listing(rows: List[Dict[str, Any]], sizes: Dict[Any, float]) -> List[Dict[s
             "reason": r.get("reason_text"), "ended": o.get("ended") or "unclear",
             "r": _r2(rv), "usd": _r2(rv * size) if (size and rv is not None) else None,
             "estimated": not r.get("strategy_present", True),
+            **({"open_stop_r": _r2(o["open_stop"]["r"])} if (o.get("open_stop") or {}).get("r") else {}),
+            **({"open_stop_missing": True} if r.get("open_stop_missing") else {}),
         })
     out.sort(key=lambda x: -(x.get("at") or 0))
     return out
@@ -1212,6 +1225,7 @@ def build(strategy: Optional[str] = None, symbol: Optional[str] = None,
     rows = dedupe_state_floods(rows)
     if rule:
         rows = [r for r in rows if r.get("rule") == rule]
+    open_stop = _open_stop_summary(rows, cfg)
 
     all_trips = review.build_trips(trade_log)
     trips = review.build_trips(accounts.scope(trade_log, account, book))
@@ -1242,6 +1256,8 @@ def build(strategy: Optional[str] = None, symbol: Optional[str] = None,
          "trades": usual[c][1] if c in usual else 0} for c in shown]
     if not rows and any((strategy, symbol, connection, since, rule, account not in (None, "all"))):
         report["says"] = ["Every signal was traded, or there are no signals yet, in this view."]
+    if open_stop:
+        report["open_stop"] = open_stop
     report["generated_at"] = gen_at
     report["filters"] = {"strategy": strategy, "symbol": symbol, "connection": connection,
                          "since": since, "rule": rule, "account_scope": account}
@@ -1318,6 +1334,47 @@ def _risk_words(usual: Dict[Any, Tuple[float, int]], accounts: int) -> str:
     return f"the middle planned risk of your {n} real trades" if n > 1 else "the planned risk of your 1 real trade"
 
 
+def _open_stop_summary(rows: List[Dict[str, Any]], cfg: Dict) -> Optional[Dict[str, Any]]:
+    """What stops at the US open took from these what-if trades, or None when none is in a stock that
+    trades 24/7. An outcome saved before that cost existed is final and stays as it was: when its stop
+    was hit in the candle that holds the open it is marked ``open_stop_missing`` and counted."""
+    from . import spec   # lazy, as in refresh
+    rules: Dict[Tuple, Optional[Dict]] = {}
+    seen, stops, took, missing, market, extra = 0, 0, 0.0, 0, None, None
+    for r in rows:
+        o = r.get("outcome") or {}
+        got = o.get("open_stop")
+        if got:
+            seen, market, extra = seen + 1, got["market"], got["extra_r"]
+            stops, took = stops + (1 if got["r"] else 0), took + got["r"]
+            continue
+        if o.get("ended") not in ("stop", "trailing_stop") or not o.get("exit_ts"):
+            continue
+        key = (r["strategy"], str(r["symbol"]), r.get("timeframe"))
+        if key not in rules:
+            try:
+                s = spec.get(key[0])
+            except Exception:  # noqa: BLE001 - removed since
+                s = None
+            rules[key] = sessions.open_stop_shown(cfg, _refresh_source(s, cfg, key[1]), key[1],
+                                                  key[2] or (s.timeframe if s else ""))
+        rule = rules[key]
+        if rule and rule["covers"](int(o["exit_ts"])):
+            r["open_stop_missing"] = True
+            missing, market = missing + 1, rule["market"]
+    if not seen and not missing:
+        return None
+    says = []
+    if seen:
+        says.append(f"Stops at the {market} open: {stops} of these paid {round(took, 2):g} R more in all."
+                    if extra or took else f"Stops at the {market} open: not charged, because the setting is off.")
+    if missing:
+        says.append(f"{missing} older result{'s were' if missing > 1 else ' was'} saved before that cost existed "
+                    f"and {'are' if missing > 1 else 'is'} kept as {'they were' if missing > 1 else 'it was'}.")
+    return {"market": market, "extra_r": extra, "stops": stops, "r": _r2(took), "not_charged": missing,
+            "says": " ".join(says)}
+
+
 def _open_positions(trade_log: List[dict]) -> List[Dict[str, Any]]:
     """The real positions still open at the end of the log: an open on a ``connection:symbol`` key
     (also one whose fill or stop was never confirmed) with no later ``closed`` or not filled. Each carries ``opened_at`` and, when
@@ -1370,7 +1427,7 @@ def refresh(home: Optional[Path] = None, cfg: Optional[Dict] = None, now: Option
     ``fetch(source, symbol, timeframe, bars) -> candles`` is injected in tests; by default it
     uses the shared candle cache through the data layer. Returns a small status dict.
     """
-    from . import costs, data, ratelimit, spec   # lazy: all heavy, and trading must not need them
+    from . import costs, data, inputs as inputs_mod, ratelimit, spec   # lazy: all heavy, and trading must not need them
     home = home or state.home()
     cfg = cfg if cfg is not None else state.load_config()
     limits = cfg.get("limits") or {}
@@ -1443,6 +1500,9 @@ def refresh(home: Optional[Path] = None, cfg: Optional[Dict] = None, now: Option
         last_bar = int(candles[-1]["ts"]) if candles else 0
         first_bar = int(candles[0]["ts"]) if candles else 0
         charged = _refresh_costs(costs, cfg, strat_name, sym, grp)
+        open_stop = sessions.open_stop_shown(cfg, source, sym, timeframe)
+        if s:
+            candles = inputs_mod.attach_computed(s, source, sym, candles)
         exit_fn = (lambda window, pos, _s=s: _s.generate(window, pos).get("action")) if s else None
         rules = exits_mod.effective(s, cfg) if s else {}
         for r in grp:
@@ -1460,7 +1520,7 @@ def refresh(home: Optional[Path] = None, cfg: Optional[Dict] = None, now: Option
                 charged.get(r.get("connection"), {}).get("fee_bps", 0.0),
                 charged.get(r.get("connection"), {}).get("slippage_bps", 0.0),
                 rules=rules, timeframe=timeframe, exit_signal=exit_fn,
-                default_target_r=default_target_r)
+                default_target_r=default_target_r, open_stop=open_stop)
             out["strategy_present"] = s is not None
             out["final"] = out["ended"] in _FINISHED
             out["last_bar_ts"] = last_bar

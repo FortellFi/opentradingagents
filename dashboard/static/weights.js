@@ -8,7 +8,7 @@
  *  choice, which lives in WG.edit and WG.cap. */
 import {cls, esc, isNum, setHTML} from "./util.js";
 import {getJSON, post} from "./app.js";
-import {S, fmtUsdS, itip} from "./state.js";
+import {S, fmtUsdS, hereOnly, itip} from "./state.js";
 
 export const WG = {data: null, at: 0, loading: false, err: null, busy: false, msg: null, edit: null, confirm: false, cap: {}};
 const WG_FRESH_MS = 60000;
@@ -83,14 +83,14 @@ export function weightsHTML(){
 export function paintWeights(){
   const el = document.getElementById("tr-weights");
   if (!el) return;
-  setHTML(el, weightsHTML());
+  setHTML(el, hereOnly(weightsHTML()));
   if (!WG.loading && Date.now() - WG.at > WG_FRESH_MS) wgLoad();
 }
 /* a repaint of only this slot, with the field in use kept */
 function wgPaint(){
   const el = document.getElementById("tr-weights"); if (!el) return;
   const a = document.activeElement, k = a && el.contains(a) && a.dataset ? a.dataset.keep : null;
-  if (setHTML(el, weightsHTML()) && k){ const n = el.querySelector(`[data-keep="${k}"]`); if (n) n.focus(); }
+  if (setHTML(el, hereOnly(weightsHTML())) && k){ const n = el.querySelector(`[data-keep="${k}"]`); if (n) n.focus(); }
 }
 
 export function wgBody(){

@@ -21,6 +21,12 @@ def _module(name):
     return re.sub(r"^export ", "", src, flags=re.M)
 
 
+def _state(*names):
+    """Lines of state.js as they are, so what these tests see over the link is what the page does."""
+    src = _module("state").splitlines()
+    return "\n".join(next(x for x in src if x.startswith(f"const {n} = ")) for n in names)
+
+
 def _fix(**over):
     return {"event_pause": events.status(), "now": events.now_status(), "held_recently": [], **over}
 
@@ -30,7 +36,8 @@ const el = {innerHTML: "", contains: () => false};
 const document = {querySelector: () => el, addEventListener: () => {}, activeElement: null};
 __UTIL__
 const itip = t => `<i>${esc(t)}</i>`, getJSON = async () => ({}), post = async () => ({});
-const ecDay = d => d;
+const ecDay = d => d, S = {remote: __REMOTE__};
+__STATE__
 __EP__
 EP.data = __FIX__;
 if (EP.data) epReset();
@@ -39,9 +46,10 @@ process.stdout.write(typeof out === "undefined" ? epCard() : JSON.stringify(out)
 """
 
 
-def _run(fix, do=""):
+def _run(fix, do="", remote=None):
     js = (HARNESS.replace("__UTIL__", _module("util")).replace("__EP__", _module("eventpause"))
-          .replace("__FIX__", json.dumps(fix)).replace("__DO__", do))
+          .replace("__FIX__", json.dumps(fix)).replace("__DO__", do)
+          .replace("__REMOTE__", json.dumps(remote)).replace("__STATE__", _state("remoteCan", "hereOnly")))
     r = subprocess.run(["node", "--input-type=module", "-e", js], capture_output=True, text=True, timeout=30)
     assert r.returncode == 0, r.stderr
     return r.stdout

@@ -326,6 +326,16 @@ export const PRACTICE_USD = 10000;
    its costs as zero (none charged) or that has no costs field (an older run) did not. */
 export const costed = r => { const c = r && r.costs; return !!c && ((+c.fee_bps || 0) > 0 || (+c.slippage_bps || 0) > 0); };
 
+/* What a stop hit at the US open cost this run (dashboard/sessions.py), for a stock that trades 24/7.
+   null for every other market. A run from before that cost is marked, as one without funding is. */
+export const openStopOf = r => {
+  const c = (r && r.costs) || {}, o = c.open_stop;
+  if (!o) return r && r.open_stop_missing ? {text: "made without the US open cost", word: "not charged", tip: "Saved before a stop at the US open was charged its extra loss, so it is not comparable with a newer run.", warn: true, old: true} : null;
+  if (!(+o.extra_r)) return {text: o.extra_r === null ? "made without the US open cost" : "US open cost off", word: "not charged", tip: o.says || "", warn: true, old: o.extra_r === null};
+  const usd = +o.usd || 0, n = +o.stops || 0;
+  return {text: `US open stops $${usd.toFixed(2)}`, word: `$${usd.toFixed(2)}, ${n} stop${n === 1 ? "" : "s"}`, tip: o.says || "", warn: false};
+};
+
 export const BT_STATS = [
   // dollars, not percent: "made $1,262" is read; "+12.6%" has to be converted first
   ["return_pct", "return", null,
