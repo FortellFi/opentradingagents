@@ -109,6 +109,13 @@ def last_retry_at(sig: Dict, share: float) -> float:
     return at + share * (float(sig["expires_at"]) - at)
 
 
+def age_text(sig: Dict, now: Optional[float] = None) -> str:
+    mins = max(0, int(((now or time.time()) - signal_time(sig)) // 60))
+    if mins >= 120:
+        return f"{mins // 60} hours"
+    return f"{mins} minute{'s' if mins != 1 else ''}"
+
+
 def next_try(sig: Dict, tries: int, now: float, share: float) -> Optional[float]:
     """When to try again after ``tries`` failed tries. None: no tries left, or too late."""
     if not 1 <= tries <= len(WAITS):

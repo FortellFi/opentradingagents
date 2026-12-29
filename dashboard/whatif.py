@@ -92,6 +92,7 @@ RULE_LABELS: List[Tuple[str, str]] = [
     ("no_short", "This strategy does not go short"),
     ("no_stop", "The signal had no stop"),
     ("stop_wrong_side", "The stop was on the wrong side"),
+    ("late_signal", "Missed while the app was off"),
     ("other", "Other rule"),
 ]
 _RULE_LABEL = dict(RULE_LABELS)
@@ -100,6 +101,7 @@ _RULE_LABEL = dict(RULE_LABELS)
 # pauses.py; matching on a substring keeps a new or venue-specific wording grouping itself
 # sensibly without a hardcoded exact string.
 _REASON_GROUPS: Tuple[Tuple[str, str], ...] = (
+    ("late signal setting", "late_signal"),
     ("kill switch", "trading_off"),
     ("trading is off", "trading_off"),
     ("trading was off", "trading_off"),

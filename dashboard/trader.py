@@ -23,8 +23,8 @@ try:
 except ImportError:  # pragma: no cover - not on this platform
     fcntl = None  # type: ignore
 
-from . import (accounts, adapters, book_check, entry_retry, exits, kept, liquidation, markets, orderbook, pauses, risk,
-               secrets, signals, state, switchoff)
+from . import (accounts, adapters, book_check, entry_retry, exits, kept, late_signal, liquidation, markets, orderbook,
+               pauses, risk, secrets, signals, state, switchoff)
 
 CONNECTIONS, POSITIONS, APPROVALS, JOURNAL = "connections.json", "positions.json", "approvals.json", "trades.jsonl"
 CHECKS = "checks.json"   # per connection: when its positions were last read at the venue, and how it went
@@ -420,9 +420,9 @@ class Trader:
     def connections(self) -> Dict[str, Dict]:
         return state.read_json(CONNECTIONS, {})
 
-    def add_connection(self, name: str, conn: Dict, secret: Dict[str, str]) -> Dict:
+    def add_connection(self, name: str, conn: Dict, secret: Dict[str, str], source: Optional[str] = None) -> Dict:
         name = name.strip()
-        if not name or not all(c.isalnum() or c in "-_ " for c in name):
+        if not secrets.name_ok(name):
             raise TradeError("give the connection a simple name (letters, numbers, spaces, - or _)")
         dex = conn.get("dex")   # which of a venue's markets this connection trades (Hyperliquid's HIP-3 dexes)
         conn = {"kind": conn.get("kind", "ccxt"), "exchange": conn.get("exchange"), "adapter": conn.get("adapter"),
@@ -465,14 +465,17 @@ class Trader:
         except Exception as e:  # noqa: BLE001 - the connection is saved; the next good read fixes the record
             _journal("failed", connection=name, action="accounts", error=str(e))
         _journal("connection_added", connection=name, exchange=conn["exchange"] or conn["adapter"],
-                 testnet=conn["testnet"])
+                 testnet=conn["testnet"], **({"source": source} if source else {}))
         try:
             self.apply_account_changes()
         except Exception:  # noqa: BLE001 - done again on the next reconcile round
             pass
         return {"ok": True, "connection": name, **result}
 
-    def remove_connection(self, name: str) -> None:
+    def remove_connection(self, name: str, source: Optional[str] = None) -> None:
+        # an unknown name touches nothing: it may never reach the key store, which builds a path from it
+        if name not in self.connections():
+            raise TradeError(f"no connection called {name!r}")
         if any(p["connection"] == name for p in self.positions().values()):
             raise TradeError("close the positions on this connection first (or use the kill switch)")
         all_ = self.connections()
@@ -483,7 +486,7 @@ class Trader:
         self._reset_day(name, None)
         accounts.on_removed(name)
         self.release_floor(name, "the connection was removed in the dashboard")
-        _journal("connection_removed", connection=name)
+        _journal("connection_removed", connection=name, **({"source": source} if source else {}))
 
     def adapter(self, name: str) -> adapters.BaseAdapter:
         if name not in self._adapters:
@@ -606,7 +609,7 @@ class Trader:
         self.publish("trade", ev)
 
     def set_stop_entries(self, on: bool, duration_s: Optional[float] = None,
-                         source: str = "user", model: str = "") -> Dict:
+                         source: str = "user", model: str = "", link_full: bool = False) -> Dict:
         """Turn the stop-new-trades switch on or off. It never touches exits, stops, reconcile, the
         kill switch or the loss floor: every open position keeps running.
 
@@ -614,9 +617,11 @@ class Trader:
         None means until switched off). Turning on NEVER makes an existing stop end sooner: a shorter
         or earlier end is refused and the later end is kept (so a tiny duration can never be used to
         allow new trades without the explicit resume). Turning off needs ``source`` "dashboard":
-        lifting the stop is the user's step, never the CLI's. Who flipped it is journalled.
+        lifting the stop is the user's step, never the CLI's. Over the remote link (``source``
+        "remote") it also needs ``link_full``: the remote handler says so only for a browser that has
+        full control unlocked with the passphrase. Who flipped it is journalled.
         Returns {"stop_entries", "until", "kept"}."""
-        if not on and source != switchoff.USER_SOURCE:
+        if not on and source != switchoff.USER_SOURCE and not (source == "remote" and link_full):
             raise TradeError("allowing new trades is the user's step: press Allow new trades in the dashboard")
         now = int(time.time())
         if on and duration_s is not None:
@@ -1016,14 +1021,42 @@ class Trader:
                     return closed  # still open: entering now would overwrite its record
             if before_entry:
                 return _ENTRY_IS_NEXT
-            changed = self._changed_during_read(sig, settings["connection"])
-            if changed:
+            # a change made while the order book was read says so; a retry was asked above
+            why = self._changed_during_read(sig, settings["connection"]) \
+                or (self._changed_since(sig, settings) if _retry is None else None)
+            if why:
+                held = accounts.entry_block(settings["connection"])
+                if held:       # its account ended or changed, which switched it off: that is what waits for the user
+                    return self._reject(sig, settings, [held])
                 ev = _journal("skipped", signal=sig["id"], connection=settings["connection"],
-                              strategy=sig["strategy"], symbol=sig["symbol"], reason=changed)
+                              strategy=sig["strategy"], symbol=sig["symbol"], reason=why)
                 self.publish("trade", ev)
                 return ev
             return self._tracked_entry(sig, settings, strategy_risk,
                                        _timing_marks(sig, decided_mono, decided=round(decided, 3)), _retry)
+
+    def _changed_since(self, sig: Dict, settings: Dict) -> Optional[str]:
+        """Under the lock, right before an entry goes on: why it may not any more, or None. The signal was
+        worked out with the setting and the version of a moment ago, and what the user chose since then
+        wins. Never asked for an exit or for the close of a reversal: those always go through. Without a
+        deployment behind it (the trader driven directly) there is no setting to read."""
+        during = "while the signal was worked out, so nothing was sent"
+        try:
+            row = self._live_row(sig, settings["connection"])
+            now = row.get("approval") if row else None
+        except Exception as e:  # noqa: BLE001 - not known to be allowed still: nothing is sent
+            return f"the setting of this strategy could not be read again before the entry ({e}), so nothing was sent"
+        if row is None:
+            return f"the strategy was removed from this connection {during}" if settings.get("deployed") else None
+        if row.get("switched_off"):    # its own rule did that, and says why
+            return f"switched off by your rule: {(row['switched_off'] or {}).get('reason') or 'it fired'}"
+        was = settings.get("mode")
+        if now != was and not (was == "ask" and now == "auto"):   # asking first is the careful side of the two
+            words = {"auto": "Auto", "ask": "Ask"}
+            return f"the setting of this strategy changed from {words.get(was, 'Off')} to {words.get(now, 'Off')} {during}"
+        if _other_version(row, sig):
+            return f"the strategy changed to another version {during}"
+        return None
 
     def _enter(self, sig: Dict, settings: Dict, strategy_risk: Dict, timing: Dict,
                retry: Optional[Dict] = None) -> Dict:
@@ -1287,7 +1320,11 @@ class Trader:
              "strategy_risk": strategy_risk or {}, "managed": managed,
              "status": "pending", "created_at": int(time.time()), "expires_at": sig["expires_at"]}
         because = because or settings.get("ask_because")
+        if settings.get("ask_kind") == "late" and _finite(sig.get("ref_price")) and _finite(order.get("price")):
+            because += f". Price then {sig['ref_price']:.6g}, now {order['price']:.6g}"
         why = {"asked_because": because} if because else {}   # an entry that would not have been asked
+        if settings.get("ask_kind"):
+            why["asked_kind"] = settings["ask_kind"]
         a.update(why)
         all_[a["id"]] = a
         state.write_json(APPROVALS, all_)
@@ -1337,6 +1374,14 @@ class Trader:
                 settings = dict(settings, mode="ask", ask_because="The record of entry tries was damaged after "
                                 "this signal, so it may have been tried already. Check the venue first")
         settings = dict(settings, entry_record=tid)
+        # a first try only: a retry has its own cut-off. One a stopped run claimed and never sent is one too
+        if settings["mode"] == "auto" and (retry is None or (retry.get("taken_over") and not retry.get("tries"))):
+            late = self._late_choice(sig)
+            if late == "skip":
+                return self._skip_late(tid, sig, conn)
+            if late == "ask":   # the normal Ask me path, with every check
+                settings.update(mode="ask", ask_kind="late", ask_because=f"Its candle closed while the app was off "
+                                f"or asleep, {entry_retry.age_text(sig)} ago")
         if retry:
             settings["retry_since"] = retry["first_at"]
             if retry.get("tries"):
@@ -1356,6 +1401,25 @@ class Trader:
         except Exception as e:  # noqa: BLE001 - never turns an opened trade into a failure
             self._retry_note("gave_up", sig, conn, f"The record of entry tries could not be saved after this try "
                              f"({e}), so it is not tried again. The line before says what happened to the order")
+        return ev
+
+    def _late_choice(self, sig: Dict) -> Optional[str]:
+        """``late_signal``'s choice for a signal missed while the app was off and older than the retry
+        cut-off, or None for any other signal (entered as usual)."""
+        if not late_signal.missed_while_off(entry_retry.signal_time(sig)) \
+                or time.time() <= entry_retry.last_retry_at(sig, entry_retry.cutoff_share(self.cfg)):
+            return None
+        return late_signal.load()["choice"]
+
+    def _skip_late(self, tid: str, sig: Dict, conn: str) -> Dict:
+        try:
+            entry_retry.finish(tid, "skipped")
+        except Exception:  # noqa: BLE001 - the skip stands: a record not finished is not entered again by this run
+            pass
+        ev = _journal("skipped", signal=sig["id"], connection=conn, strategy=sig["strategy"], symbol=sig["symbol"],
+                      late_signal=True, reason=f"its candle closed while the app was off or asleep, "
+                      f"{entry_retry.age_text(sig)} ago, so your late signal setting skipped it. Nothing was sent")
+        self.publish("trade", ev)
         return ev
 
     def _entry_failed(self, sig: Dict, settings: Dict, err: Exception, nothing_sent: Optional[bool],
@@ -3313,13 +3377,14 @@ class Trader:
             rows, _ = _journal_rows()
         return accounts.public(rows)
 
-    def kill(self, on: bool, source: str = "user", model: str = "") -> Dict:
+    def kill(self, on: bool, source: str = "user", model: str = "", link_full: bool = False) -> Dict:
         """Stop (or resume) all trading. Stopping skips every waiting approval and closes every
         position this app opened. Each one is tried on its own: a connection that cannot be
         reached never keeps the others open. Returns the closes that went through in ``closed``
         and the ones that did not in ``failed``; reconcile keeps trying those. Turning it off needs
-        ``source`` "dashboard": trading again is the user's step, never the CLI's."""
-        if not on and source != switchoff.USER_SOURCE:
+        ``source`` "dashboard": trading again is the user's step, never the CLI's. Over the remote link
+        it needs ``link_full``, as in ``set_stop_entries``."""
+        if not on and source != switchoff.USER_SOURCE and not (source == "remote" and link_full):
             raise TradeError("turning trading back on is the user's step: press Resume trading in the dashboard")
         # on is kept in memory when the disk is full (kept.py); off is not: it raises, and stays on
         (state.write_json_or_keep if on else state.write_json)("kill.json", {"on": on, "at": int(time.time())})
@@ -3362,7 +3427,7 @@ class Trader:
         except adapters.AdapterError as e:
             raise TradeError(f"could not read the account to measure it: {e}") from e
 
-    def rebaseline(self, connection: str) -> Dict:
+    def rebaseline(self, connection: str, source: Optional[str] = None) -> Dict:
         """Measure the total-loss floor from the account's equity NOW. Needed after a deposit
         or a withdrawal, which would otherwise read as profit or loss."""
         conns = self.connections()
@@ -3380,7 +3445,8 @@ class Trader:
             conns[connection].pop("baseline_currency", None)
         state.write_json(CONNECTIONS, conns)
         self._adapters.pop(connection, None)   # the next read uses the connection as saved now
-        _journal("floor_rebaselined", connection=connection, equity=conns[connection]["baseline_equity"])
+        _journal("floor_rebaselined", connection=connection, equity=conns[connection]["baseline_equity"],
+                 **({"source": source} if source else {}))
         self._reset_day(connection, conns[connection]["baseline_equity"])   # money moved in or out is not today's profit or loss
         self.release_floor(connection, "the account was re-measured in the dashboard")
         return {"ok": True, "connection": connection, "baseline_equity": conns[connection]["baseline_equity"]}

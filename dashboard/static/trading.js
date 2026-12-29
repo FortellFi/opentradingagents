@@ -16,7 +16,7 @@ import {L} from "./library.js";
 import {connect, loadState} from "./live.js";
 import {motionPing} from "./motion.js";
 import {P} from "./profile.js";
-import {MON, S, active, ago, byId, fmtClock, fmtDT, fmtDay, fmtP, fmtUsd, fmtUsdS, human, idOf, itip, now, p2, paint, render, sideHTML} from "./state.js";
+import {MON, S, remoteCan, remoteWhy, active, ago, byId, fmtClock, fmtDT, fmtDay, fmtP, fmtUsd, fmtUsdS, human, idOf, itip, now, p2, paint, render, sideHTML} from "./state.js";
 
 /* ── trading ────────────────────────────── */
 export const T = {
@@ -134,7 +134,8 @@ export function approvalHTML(a){
     ${q && q.invalid ? `<div class="why down">This can no longer be placed: ${esc(q.invalid)}</div>` : ""}
     ${held ? `<div class="why">New trades are stopped, so this cannot be approved. Allow new trades first.</div>` : ""}
     ${liqApprovalHTML((q && q.liquidation) || o.liquidation)}
-    ${a.asked_because ? `<div class="why" data-asked>Asked because it was not placed on its own: ${whySpan([a.asked_because], true)}</div>` : ""}
+    ${a.asked_kind === "late" ? `<div class="why" data-asked>Late signal: ${esc(a.asked_because || "")}</div>`
+      : a.asked_because ? `<div class="why" data-asked>Asked because it was not placed on its own: ${whySpan([a.asked_because], true)}</div>` : ""}
     ${sg.reason ? `<div class="why">Why: ${esc(sg.reason)}</div>` : ""}
     <div class="do"><span class="left" data-exp="${tsMs(a.expires_at) || ""}"></span>
       <button class="btn primary" data-tr="approve" data-k="${esc(a.id)}" ${busy || held ? "disabled" : ""}${held ? ' title="New trades are stopped. Allow new trades first."' : ""}>${busy ? "Sending…" : "Approve order"}</button>
@@ -157,13 +158,16 @@ export function paintBar(){
       <div class="tmsg">${n.text}</div>
       <button class="tx" data-tr="notice-x" data-k="${n.id}" aria-label="Dismiss"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>`).join(""));
   const opBusy = !!(T.stop && (T.stop.phase === "working" || T.stop.phase === "checking"));
-  const killBtn = conns().length && !kill && !opBusy ? `<button class="topstop" data-tr="kill" aria-label="Stop all trading" title="Closes every position now.&#10;Stops all trading."><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1.5"/></svg><span class="topstop-lab">Stop all trading</span></button>` : "";
+  const killBtn = conns().length && !kill && !opBusy && remoteCan("stop") ? `<button class="topstop" data-tr="kill" aria-label="Stop all trading" title="Closes every position now.&#10;Stops all trading."><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1.5"/></svg><span class="topstop-lab">Stop all trading</span></button>` : "";
   // the calmer, secondary control sits to the LEFT of the red one and can never be mistaken for it:
   // amber, a pause glyph, and a hover that says what it keeps. When new trades ARE stopped it turns
   // into a FILLED amber "New trades stopped" button, in the same spot on every page, that opens the
   // Allow dialog (so the state is always visible and always reversible, not just on the Desk).
   const pauseGlyph = `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="6" width="3.2" height="12" rx="1"/><rect x="13.8" y="6" width="3.2" height="12" rx="1"/></svg>`;
-  const stopBtn = !conns().length || kill ? ""
+  // over the remote link: stopping needs view and stop, allowing again needs full control
+  const canAllow = remoteCan("full"), canHold = remoteCan("stop");
+  const stopBtn = !conns().length || kill || !(se.on || canHold) ? ""
+    : se.on && !canAllow ? `<button class="topstop seon" disabled aria-label="New trades stopped" title="New trades are stopped.&#10;To allow them: ${esc(remoteWhy())}">${pauseGlyph}<span class="topstop-lab">New trades stopped</span></button>`
     : se.on ? `<button class="topstop seon" data-tr="allow-entries" aria-label="New trades stopped" title="New trades are stopped.&#10;Tap to allow new trades.">${pauseGlyph}<span class="topstop-lab">New trades stopped</span></button>`
     : `<button class="topstop secondary" data-tr="stopentries" aria-label="Stop new trades" title="Keeps your open positions.&#10;Opens nothing new.">${pauseGlyph}<span class="topstop-lab">Stop new trades</span></button>`;
   setHTML($("#topkill"), stopBtn + killBtn);
@@ -178,6 +182,7 @@ export function paintBar(){
     moreSe.dataset.tr = se.on ? "allow-entries" : "stopentries";
     moreSe.lastChild.nodeValue = se.on ? "New trades stopped" : "Stop new trades";
     moreSe.classList.toggle("on", se.on);
+    moreSe.hidden = !(se.on ? canAllow : canHold);
   }
   const np = positions().length, nt = $("#n-trading");   // Trading has no rail seat at the moment
   if (nt) nt.textContent = np ? np : "";
@@ -291,8 +296,10 @@ export function stopSummaryHTML(stop){
 const STOP_X = `<button class="tx" data-tr="stop-x" aria-label="Dismiss"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>`;
 export function stopBannerHTML(){
   const s = T.stop, tr = trading(), kill = !!tr.kill_switch, held = stopHeldHTML(stopHeld()), open = positions().length - stopHeld().length;
-  // on every banner that says trading is stopped: this button is the only way to turn it back on
-  const resume = `<button class="btn" data-tr="resume" ${T.killBusy ? "disabled" : ""}>${T.killBusy ? "Resuming…" : "Resume trading"}</button>`;
+  // on every banner that says trading is stopped: this button is the only way to turn it back on.
+  // On the remote link it needs full control; below that the banner says where to resume.
+  const resume = remoteCan("full") ? `<button class="btn" data-tr="resume" ${T.killBusy ? "disabled" : ""}>${T.killBusy ? "Resuming…" : "Resume trading"}</button>`
+    : `<span class="dnote">Resume on the computer that runs the dashboard.</span>`;
   if (s && s.phase === "working"){
     const head = s.on ? "Stopping trading…" : "Resuming trading…";
     const frac = s.on && s.total ? Math.round(100 * Math.min(s.seen.length, s.total) / s.total) : 0;
@@ -357,7 +364,8 @@ export function stopEntriesStripHTML(){
   const n = positions().length, se = stopEntries();
   const running = n ? `${n} position${n === 1 ? " keeps" : "s keep"} running` : "No open positions";
   return `<div class="banner hold" role="status"><div class="grow"><b>New trades are stopped.</b> ${running}.${seEndsText(se.until)}</div>
-    <button class="btn" data-tr="allow-entries" ${T.seBusy ? "disabled" : ""}>${T.seBusy ? "Allowing…" : "Allow new trades"}</button></div>`;
+    ${remoteCan("full") ? `<button class="btn" data-tr="allow-entries" ${T.seBusy ? "disabled" : ""}>${T.seBusy ? "Allowing…" : "Allow new trades"}</button>`
+      : `<span class="dnote">To allow them: ${esc(remoteWhy())}</span>`}</div>`;
 }
 export function confirmStopEntries(){
   const n = positions().length;
@@ -468,7 +476,7 @@ export function journalHTML(e, timeOnly){
     case "open_unprotected": t = `<span class="down">Open without a stop</span>: ${side}${sym}${on}. The stop was refused and the close failed; still trying to close it`; break;
     case "skipped": t = `Skipped ${side}${sym}${on}`; break;
     case "nofill": t = `No fill for ${side}${sym}${on}${isNum(e.attempt) && isNum(e.of) ? ` · try ${e.attempt} of ${e.of}` : ""}`; break;
-    case "approval_requested": t = `Asked for your approval: ${side}${sym || esc((e.order || {}).symbol || "")}${on}${e.asked_because ? ", because it could not be placed on its own" : ""}`; break;
+    case "approval_requested": t = `Asked for your approval: ${side}${sym || esc((e.order || {}).symbol || "")}${on}${e.asked_kind === "late" ? ", because it was missed while the app was off" : e.asked_because ? ", because it could not be placed on its own" : ""}`; break;
     case "entry_retry": t = e.step === "scheduled" ? `Nothing was placed. Trying ${side}${sym}${on} again at ${isNum(e.retry_at) ? fmtClock(tsMs(e.retry_at)) : "the next try"}${nth}`
       : e.step === "trying" ? `Trying ${side}${sym}${on} again${nth}`
       : e.step === "already_handled" ? `Not entered twice: ${side}${sym}${on}` : `<span class="down">Stopped trying</span> ${side}${sym}${on}`; break;
@@ -719,7 +727,11 @@ export function connectModalHTML(){
   const f = T.form, cc = ccxtState();
   const v = VENUES.find(x => x.kind === f.kind && x.exchange === f.exchange && x.testnet === !!f.testnet && (x.dex || "") === (f.dex || ""));
   const needsCcxt = f.kind === "ccxt" && !cc.installed;
-  const body = needsCcxt
+  const noKeys = !remoteCan("keys");   // the remote link refuses keys unless the owner allowed them
+  const body = noKeys
+    ? `<section class="cxq"><h4>Not over the remote link</h4>
+       <p class="help">Exchange keys cannot be entered through the remote link. Type them into the dashboard on the computer that runs it, so they never cross the internet. Ask your agent for the safe ways to do that.</p></section>`
+    : needsCcxt
     ? `<section class="cxq"><h4>One-time setup</h4>
        <p class="help">${esc(v ? v.name : "This broker")} needs exchange support: a download of about 60 MB, around a minute. Fortell needs none of it.</p>
        ${cc.installing ? `<p class="cxsay">Installing… you can keep using the rest of the dashboard.</p>`
@@ -735,10 +747,10 @@ export function connectModalHTML(){
         <button type="button" class="iconbtn" data-tr="form-close" aria-label="Close">✕</button>
         ${sub}</div>
       ${body}
-      <div class="cxfoot"><span class="msg">${T.formMsg && !T.formMsg.ok ? `<span class="bad">${esc(T.formMsg.text)}</span>`
+      <div class="cxfoot"><span class="msg">${noKeys ? "Nothing is sent from here." : T.formMsg && !T.formMsg.ok ? `<span class="bad">${esc(T.formMsg.text)}</span>`
         : `Checks the keys by reading your balance. Nothing is bought or sold.`}</span>
         <span class="right"><button type="button" class="dbtn" data-tr="form-close">Cancel</button>
-          <button class="dbtn primary" type="submit" ${T.formBusy || needsCcxt ? "disabled" : ""}>${T.formBusy ? "Testing your keys…" : "Connect &amp; test"}</button></span></div>
+          <button class="dbtn primary" type="submit" ${T.formBusy || needsCcxt || noKeys ? "disabled" : ""}>${T.formBusy ? "Testing your keys…" : "Connect &amp; test"}</button></span></div>
     </form></div></div>`;
 }
 const say_err = t => `<p class="cxsay warn">The install did not finish: ${esc(t)}</p>`;
@@ -808,7 +820,7 @@ export function overviewHTML(){
     <div class="sec"><h3>Recent activity</h3><span class="aux">${log.length ? `<a class="link" href="#trading/activity">View all activity →</a>` : ""}</span></div>
     ${log.length ? `<div class="jlist">${log.slice(0, 5).map(e => journalHTML(e)).join("")}</div>` : `<p class="note" style="padding-top:0">Nothing yet.</p>`}
     ${cs.length || kill ? `<div class="sec"><h3>Emergency stop${itip("Stops everything at once: closes the positions Open Trading Agents opened, skips pending approval requests, and places no new orders until you resume.")}</h3></div><div class="trow">
-      ${kill ? `<button class="btn primary" data-tr="resume" ${T.killBusy ? "disabled" : ""}>Resume trading</button>` : `<button class="btn stop" data-tr="kill" ${T.killBusy ? "disabled" : ""}>Stop all trading</button>`}</div>` : ""}`;
+      ${kill ? (remoteCan("full") ? `<button class="btn primary" data-tr="resume" ${T.killBusy ? "disabled" : ""}>Resume trading</button>` : `<span class="dnote">Resume on the computer that runs the dashboard.</span>`) : remoteCan("stop") ? `<button class="btn stop" data-tr="kill" ${T.killBusy ? "disabled" : ""}>Stop all trading</button>` : `<span class="dnote">This link is read only. Stop trading on the computer that runs the dashboard.</span>`}</div>` : ""}`;
 }
 export function activityHTML(){
   const all = journal(), f = T.actFilter, list = all.filter(e => jIn(e, f)), shown = list.slice(0, T.actShow);
@@ -973,6 +985,7 @@ export function floorNoteHTML(c, tr){
   return `<span class="msg down floornote" role="status">Loss floor reached${isNum(f.loss) ? `: down ${fmtUsd(f.loss)}` : ""}${isNum(f.floor) ? ` of ${f.own ? "this account's own" : "your"} ${fmtUsd(f.floor)} floor` : ""}. Your agent closed what it opened here and places nothing new until you ${f.own ? "" : "raise the floor or "}re-measure the account.</span>`;
 }
 export function floorBtnHTML(c, busy, tr){
+  if (!remoteCan("full")) return floorOf(c, tr) || c.remeasure ? `<span class="dnote">To re-measure: ${esc(remoteWhy())}</span>` : "";
   return floorOf(c, tr) || c.remeasure ? `<button class="dbtn" data-tr="conn-rebaseline" data-name="${esc(c.name)}" ${busy ? "disabled" : ""}>${busy === "rebaseline" ? "Measuring…" : "Re-measure"}</button>` : "";
 }
 /* Whether this app's positions on a connection were checked at the venue, said plainly: when
@@ -1335,11 +1348,15 @@ export function paintConnections(){
   const tr = trading(), cs = conns(), cc = ccxtState();
   if (cc.installed && !(T.ex && (T.ex.exchanges || []).length) && !T.exAfter){ T.exAfter = true; loadExchanges(true); }
   else if (!T.ex) loadExchanges();
+  let page = connectionsHTML(cs, tr);
+  // on a remote link that refuses keys, the page must not invite them: say where they go instead
+  if (!remoteCan("keys")) page = page.replace(/<b>Your keys stay on this computer\.<\/b>[^<]*/,
+    "<b>Keys are not entered over the remote link.</b> Connect an exchange on the computer that runs the dashboard, so its keys never cross the internet. Never type a key into the chat.");
   // keep a pause number field usable across the 60s state polls: note which one has focus (and
   // the caret), then restore it after the re-render so typing is not interrupted
   const a0 = document.activeElement, pf = a0 && a0.dataset ? a0.dataset.pf : null;
   let caret = null; try { caret = pf ? a0.selectionStart : null; } catch (e){ /* not applicable */ }
-  setHTML($("#tr-conn"), connectionsHTML(cs, tr));
+  setHTML($("#tr-conn"), page);
   if (pf){ const n2 = document.querySelector(`#tr-conn [data-pf="${CSS.escape(pf)}"]`); if (n2){ n2.focus(); try { if (caret != null) n2.setSelectionRange(caret, caret); } catch (e){ /* ignore */ } } }
   paintConnectModal();
   paintAway();   // the away alerts card fills its slot; it keeps its own state between polls
