@@ -37,6 +37,12 @@ class TokenBucket:
         self._sleep = sleep
         self._updated = clock()
         self._lock = threading.Lock()
+        #: Tokens only a priority taker may use (``try_acquire(priority=True)``); 0 = none. While a
+        #: priority taker waits, ``acquire`` takes nothing, so it gets the next token. With no
+        #: reserve and no priority taker, ``acquire`` behaves exactly as it always did. The total
+        #: rate and burst never change: priority only decides who gets a token, never adds one.
+        self.reserve = 0.0
+        self._prio_waiting = 0
 
     def _refill(self, now: float) -> None:
         self._tokens = min(self.capacity, self._tokens + (now - self._updated) * self.rate)
@@ -48,11 +54,46 @@ class TokenBucket:
             with self._lock:
                 now = self._clock()
                 self._refill(now)
-                if self._tokens >= n:
+                held = min(max(self.reserve, 0.0), self.capacity - n)
+                if self._tokens >= n + held and not self._prio_waiting:
                     self._tokens -= n
                     return
-                wait = (n - self._tokens) / self.rate
+                # short of tokens: the same wait as always; else only a priority taker is ahead
+                wait = (n + held - self._tokens) / self.rate if self._tokens < n + held else 0.001
             self._sleep(wait)      # released the lock first: other threads keep refilling
+
+    def try_acquire(self, n: float = 1.0, max_wait: float = 0.0, keep: float = 0.0,
+                    priority: bool = False) -> bool:
+        """Take ``n`` tokens if they come within ``max_wait`` seconds while leaving at least
+        ``keep`` tokens in the bucket; else take nothing and return False. A short read with a
+        time limit (an order book look before an entry) waits a little and never longer; a
+        background reader passes ``keep`` so it only spends what trading reads would not need.
+        ``priority`` may use the reserve and goes before every ``acquire`` that waits.
+        ``acquire`` is unchanged."""
+        need = float(n) + (0.0 if priority else max(float(keep), 0.0, min(self.reserve, self.capacity - n)))
+        if need > self.capacity:
+            return False
+        deadline = self._clock() + max(float(max_wait), 0.0)
+        waiting = False
+        try:
+            while True:
+                with self._lock:
+                    now = self._clock()
+                    self._refill(now)
+                    if self._tokens >= need and (priority or not self._prio_waiting):
+                        self._tokens -= n
+                        return True
+                    wait = max((need - self._tokens) / self.rate, 0.001)
+                    if now + wait > deadline:
+                        return False
+                    if priority and not waiting:
+                        self._prio_waiting += 1
+                        waiting = True
+                self._sleep(wait)
+        finally:
+            if waiting:
+                with self._lock:
+                    self._prio_waiting -= 1
 
     def tokens(self) -> float:
         with self._lock:

@@ -49,6 +49,7 @@ __UTIL__
 const ago = () => "";
 const getJSON = async () => ({});
 const post = async () => ({});
+const brPaint = () => {};   // the order book recorder paints its own card (test_bookrecord_render.py)
 __DATA__
 DS.data = __FIX__;
 __STATE__
