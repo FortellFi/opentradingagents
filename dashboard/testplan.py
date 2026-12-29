@@ -393,6 +393,8 @@ def differences(plan: Dict, s: Any, now: Dict, params: Dict) -> List[str]:
     a, b = now["costs"].get(market_word(mk)) or {}, want["costs"].get(market_word(mk))
     if b is not None:
         out += _cost_differences(a, b)
+    if (now.get("event_pause") or {}).get(market_word(mk)) != (want.get("event_pause") or {}).get(market_word(mk)):
+        out.append("the event pause is not the one in the plan")
     if now.get("exits") != want.get("exits"):
         out.append("the exit rules are not the ones in the plan")
     moved = [k for k, v in want["rules"].items() if now["rules"].get(k) != v]

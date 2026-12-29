@@ -52,7 +52,7 @@ weekly rotation simply returns the same weights in between and nothing changes h
 """
 import bisect
 import math
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from . import edge as edge_mod
 from . import deflated as deflated_mod
@@ -212,6 +212,7 @@ def run(
     wf_blocks: int = 5,
     wf_min_gap_bars: int = 1,
     keep_curve: bool = False,
+    entry_gate: Optional[Callable[[int], Optional[Dict]]] = None,
     funding_events: Optional[Sequence[Tuple[int, float]]] = None,
     stop_slippage_bps: Optional[float] = None,
 ) -> Dict:
@@ -244,12 +245,19 @@ def run(
     ``keep_curve`` adds ``curve``, the full ``[[ts, equity], ...]`` curve over the traded
     bars, unrounded and not downsampled, for a caller that combines several runs (the pooled
     backtest in ``pooled.py``). Off by default, so the result is otherwise unchanged.
+
+    ``entry_gate`` (``events.gate_for``) is the event pause: a function of a new entry's
+    decision time (the close of the candle the signal was made on, ms) that returns a hold or
+    None. A held entry is not opened (an exit or a flip's close still happens) and is listed under
+    ``event_pause``; each trade then carries its ``decided_ts``. None (the default) runs exactly
+    the code that ran before, and the result has no ``event_pause`` key.
     """
     if holdout_fraction and holdout_fraction > 0:
         return _run_with_holdout(
             strategy, candles, params, starting_equity, fee_bps, slippage_bps,
             oos_fraction, trade_from_ts, exits, trials, trial_variance, holdout_fraction,
-            funding_bps=funding_bps, funding_events=funding_events, stop_slippage_bps=stop_slippage_bps)
+            entry_gate=entry_gate, funding_bps=funding_bps, funding_events=funding_events,
+            stop_slippage_bps=stop_slippage_bps)
     if len(candles) < 50:
         raise ValueError(f"need at least 50 candles, got {len(candles)}")
     first = 0
@@ -274,9 +282,11 @@ def run(
     equity = starting_equity
     pos: Optional[dict] = None
     pending: Optional[dict] = None
+    pending_at = 0   # the close of the candle the pending signal was made on (ms)
     trades: List[dict] = []
     curve: List[float] = []
     skipped = 0
+    held: List[dict] = []
     traded = candles[first:]
 
     def settle(upto: int, price: float) -> None:
@@ -319,6 +329,7 @@ def run(
                 "funding_usd": pos["funding"],
                 "r": pnl / pos["risk_usd"] if pos["risk_usd"] else 0.0,
                 "exit_reason": why,
+                **({"decided_ts": pos["decided_ts"]} if "decided_ts" in pos else {}),
             }
         )
         pos = None
@@ -371,8 +382,14 @@ def run(
                 close(bar["open"], bar["ts"], "signal")
             if action in ("long", "short"):
                 if pos is None:
-                    if not open_(action, bar["open"], bar["ts"], pending["stop"], pending["target"], i):
+                    hold = entry_gate(pending_at) if entry_gate is not None else None
+                    if hold:
+                        held.append({"decided_ts": pending_at, "side": action, "why": hold["why"],
+                                     "unknown": bool(hold.get("unknown"))})
+                    elif not open_(action, bar["open"], bar["ts"], pending["stop"], pending["target"], i):
                         skipped += 1
+                    elif entry_gate is not None:
+                        pos["decided_ts"] = pending_at
                 elif pending["stop"] is not None:
                     # once the trail has moved the stop, the strategy may tighten it, never loosen it
                     pos["stop"] = (exits_mod.tighter(pos["side"], pos["stop"], pending["stop"])
@@ -427,6 +444,7 @@ def run(
             sig = strategy.generate(window, pos["side"] if pos else "flat", params)
             if sig["action"] != "hold":
                 pending = sig
+                pending_at = bar["ts"] + bar_ms   # the decision time: this candle's close
 
     if pos:
         close(candles[-1]["close"], candles[-1]["ts"], "end")
@@ -503,12 +521,16 @@ def run(
     _attach_deflated(result, curve, trials, trial_variance)
     if keep_curve:
         result["curve"] = [[c["ts"], v] for c, v in zip(traded, curve)]
+    if entry_gate is not None:
+        result["event_pause"] = {"held": len(held), "held_unknown": sum(1 for h in held if h["unknown"]),
+                                 "held_entries": held[:200]}
     return result
 
 
 def _run_with_holdout(strategy, candles, params, starting_equity, fee_bps, slippage_bps,
                       oos_fraction, trade_from_ts, exits, trials, trial_variance,
-                      holdout_fraction, funding_bps=0.0, funding_events=None, stop_slippage_bps=None):
+                      holdout_fraction, entry_gate=None, funding_bps=0.0, funding_events=None,
+                      stop_slippage_bps=None):
     """Carve the last ``holdout_fraction`` of bars off, backtest the rest as usual, and run
     the carved tail on its own (the bars before it are warm-up only, so it sees history but
     trades no bar the main run traded). The tail is reported under ``holdout``."""
@@ -523,11 +545,11 @@ def _run_with_holdout(strategy, candles, params, starting_equity, fee_bps, slipp
     result = run(strategy, candles[:cut], params=params, starting_equity=starting_equity,
                  fee_bps=fee_bps, slippage_bps=slippage_bps, oos_fraction=oos_fraction,
                  trade_from_ts=trade_from_ts, exits=exits, trials=trials,
-                 trial_variance=trial_variance, funding_bps=funding_bps, funding_events=funding_events,
-                 stop_slippage_bps=stop_slippage_bps)
+                 trial_variance=trial_variance, entry_gate=entry_gate, funding_bps=funding_bps,
+                 funding_events=funding_events, stop_slippage_bps=stop_slippage_bps)
     tail = run(strategy, candles, params=params, starting_equity=starting_equity,
                fee_bps=fee_bps, slippage_bps=slippage_bps, oos_fraction=0.0,
-               trade_from_ts=candles[cut]["ts"], exits=exits, funding_bps=funding_bps,
+               trade_from_ts=candles[cut]["ts"], exits=exits, entry_gate=entry_gate, funding_bps=funding_bps,
                funding_events=funding_events, stop_slippage_bps=stop_slippage_bps)
     result["holdout"] = {
         "from_ts": candles[cut]["ts"],

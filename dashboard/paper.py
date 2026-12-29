@@ -27,7 +27,8 @@ the available history.
 import time
 from typing import Dict, List, Optional
 
-from . import backtest, costs as costs_mod, data, deployments, exits, funding, inputs as inputs_mod, spec, state, stats, versions
+from . import (backtest, costs as costs_mod, data, deployments, events, exits, funding, inputs as inputs_mod, spec, state,
+               stats, versions)
 
 DAY = 86_400.0
 #: A backtest needs a minimum of bars before its numbers mean anything.
@@ -132,10 +133,15 @@ def track(strategy: str, symbol: str, cfg: Dict, candles: Optional[List[dict]] =
         fund = funding.events_for(costs["funding"], symbol, candles[0]["ts"],
                                   candles[-1]["ts"] + data.timeframe_ms(s.timeframe))
     res = None
+    # the event pause as it stood at each decision (events.gate_on_record): switching it on or
+    # changing it never rewrites an earlier paper trade. None runs exactly as before.
+    gate = events.gate_on_record(s, symbol)
     if window and len(warm) + len(window) >= MIN_BARS:
         res = backtest.run(s, warm + window, fee_bps=costs["fee_bps"], slippage_bps=costs["slippage_bps"],
                            oos_fraction=0.0, trade_from_ts=window[0]["ts"], exits=exits.effective(s, cfg),
-                           funding_events=fund["events"] if fund else None)
+                           entry_gate=gate, funding_events=fund["events"] if fund else None)
+        if gate is not None:
+            base["event_pause"] = {"rule": events.rule_record(gate), "held": res["event_pause"]["held"]}
     if fund:
         took = res["cost_usd"] if res else {"funding": 0.0, "funding_settlements": 0, "pct": {"funding": 0.0}}
         base["costs"] = costs_mod.public({**costs, "model": backtest.COSTS_MODEL,
