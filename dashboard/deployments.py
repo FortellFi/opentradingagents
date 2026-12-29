@@ -38,7 +38,7 @@ import threading
 import time
 from typing import Callable, Dict, List, Optional
 
-from . import newsgate, state, versions
+from . import newsgate, sceptic, state, versions
 
 FILE = "deployments.json"
 MODES = ("paper", "live")
@@ -139,6 +139,10 @@ def send_to_paper(strategy: str, symbol: str, tags: Optional[Dict] = None, still
         except OSError as e:
             raise ValueError(f"{strategy} was not started: its rules could not be saved ({e}). "
                              f"Nothing was started; free some disk space and try again.") from e
+        # Saved first, then asked: the check is about the exact copy this row is locked to, so an edit
+        # between the two cannot slip past it (a copy left by a refusal is tidied away later). A strategy
+        # already on paper returned above and is never stopped by it.
+        sceptic.may_start(strategy, symbol, "paper", fp)
         if still:
             still(fp)
         now = int(time.time())
@@ -232,6 +236,9 @@ def go_live(strategy: str, symbol: str, venue: str, account: Optional[str] = Non
             # Only when it starts trading. One already trading is not stopped by old news, and
             # switching it between ask and auto is not a new step.
             newsgate.hold(_news_check(strategy), strategy, symbol, "live")
+            # The version that would trade: the paper row's for a new live row, the row's own otherwise.
+            sceptic.may_start(strategy, symbol, "live", tested.fingerprint if tested is not None
+                              else versions.for_row(found, cfg)["fingerprint"])
         if still:
             still(runs.fingerprint if found is None else versions.for_row(found, cfg)["fingerprint"])
         if found:

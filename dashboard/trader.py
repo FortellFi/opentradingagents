@@ -12,7 +12,6 @@ approvals.json, trades.jsonl (append-only journal), kill.json, day_equity.json.
 """
 import json
 import math
-import os
 import threading
 import time
 from contextlib import contextmanager
@@ -23,8 +22,9 @@ try:
 except ImportError:  # pragma: no cover - not on this platform
     fcntl = None  # type: ignore
 
-from . import (accounts, adapters, book_check, entry_retry, events, exits, kept, late_signal, liquidation, markets, orderbook,
-               pauses, risk, secrets, signals, state, switchoff)
+from . import (accounts, adapters, book_check, entry_retry, events, exits, kept, late_signal, liquidation, logchain, markets, orderbook,
+               pauses, risk, secrets, signals,
+               state, switchoff)
 
 CONNECTIONS, POSITIONS, APPROVALS, JOURNAL = "connections.json", "positions.json", "approvals.json", "trades.jsonl"
 CHECKS = "checks.json"   # per connection: when its positions were last read at the venue, and how it went
@@ -117,7 +117,10 @@ FLOOR_REASON = "loss floor reached"
 
 
 def _finite(x) -> bool:
-    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+    try:
+        return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+    except OverflowError:   # a whole number too long for a float
+        return False
 
 
 #: Said wherever a position held for the user's answer (``account_ask``) is not closed. It may be
@@ -213,8 +216,8 @@ def _other_version(pos: Dict, sig: Dict) -> bool:
 
 
 def _journal(event: str, **fields) -> Dict:
-    """Append one entry (``kept.append``). On a full disk it is kept in memory and written later: no
-    line of this log may stop a close."""
+    """Append one entry, linked to the one before it (logchain.py). On a full disk it is kept in memory
+    and written later (kept.py): no line of this log, and nothing about its link, may stop a close."""
     if fields.get("connection") and "account" not in fields:
         # which account on the connection this is about (accounts.py); none for a connection
         # whose account is not known yet, and then the row is attributed when it is read
@@ -224,7 +227,7 @@ def _journal(event: str, **fields) -> Dict:
     elif "account" in fields and fields["account"] is None:
         fields.pop("account")
     entry = {"at": int(time.time()), "event": event, **fields}
-    kept.line(state.home() / JOURNAL, entry)
+    kept.line(state.home() / JOURNAL, entry, lambda p, e: logchain.append(p, e, default=str))
     return entry
 
 
@@ -245,10 +248,10 @@ def _journal_rows() -> Tuple[List[Dict], List[Optional[int]]]:
             continue
         try:
             r = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             r = None
         if isinstance(r, dict) and isinstance(r.get("event"), str) and _finite(r.get("at")):
-            rows.append(r)
+            rows.append(logchain.plain(r))
             torn += [int(r["at"])] * waiting
             waiting = 0
         else:

@@ -160,3 +160,14 @@ def test_take_live_passes_the_checked_version_to_the_lock(monkeypatch):
     monkeypatch.setattr(deployments, "go_live", lambda *a, **k: seen.update(checked=k.get("checked")) or {})
     ca.execute("take_live", FIELDS, TARGET, {"source": "x"}, approved={"run": "r", "version": "v7"})
     assert seen == {"venue": "live", "checked": "v7"}
+
+
+def test_the_sceptic_check_holds_a_start_from_the_chat_too(strategy_factory):
+    from dashboard import sceptic
+    s = strategy_factory(name="sample-trend")
+    sceptic.set_rule({"mode": "required", "before": ["paper", "live"]}, source="dashboard", page=True)
+    f = {"strategy": s.name, "symbol": s.markets[0]}
+    shown = {**ca.bound_to("start_paper", f, {}, deployments.load(), state.load_config()), "run": "r"}
+    with pytest.raises(sceptic.Hold):
+        ca.execute("start_paper", f, {}, {"source": "dashboard"}, approved=shown)
+    assert deployments.load() == []
