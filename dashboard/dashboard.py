@@ -17,6 +17,7 @@ import re
 import queue
 import socket
 import secrets as pysecrets
+import statistics
 import sys
 import hashlib
 import threading
@@ -29,12 +30,12 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from . import inputs as inputs_mod
-from . import (accounts, alerts, backtest, costs, data, deployments, desk_stats, effective_bets as effbets, exits,
-               floor_odds, leadtime, lessons, library, live_accounts, live_check, losing_streak, newsgate, odds,
-               paper, review, risk, signals, sources,
+from . import (accounts, adapters, alerts, backtest, book_check, book_record, costs, data, deployments, desk_stats,
+               effective_bets as effbets, exits, floor_odds, leadtime, lessons, library, live_accounts, live_check,
+               losing_streak, newsgate, odds, orderbook, paper, review, risk, signals, sources,
                spec, state, strategy_page, switchoff, testplan, trader, variants, versions, whatif)
 from .providers import hyperliquid, sec_edgar, treasury
-from . import kept, secrets
+from . import kept, late_signal, secrets
 from .wsclient import WebSocket
 
 HTML = Path(__file__).with_name("dashboard.html")
@@ -1608,7 +1609,30 @@ class Live:
             return
         self._price_tick(source, symbol, tf, candle)
 
+    def awake_loop(self) -> None:
+        """Write every few seconds that the app is awake (late_signal.beat): after a long gap, a laptop
+        asleep, a candle that closed in it counts as missed. Never stops anything."""
+        while True:
+            try:
+                late_signal.beat()
+            except Exception:  # noqa: BLE001 - a missed beat only makes a signal look missed, never sent
+                pass
+            time.sleep(late_signal.BEAT_SECONDS)
+
     def start(self) -> None:
+        try:   # the book check's budget room, set before the first candle close (book_check.py)
+            book_check.load()
+        except Exception:  # noqa: BLE001 - never stops the dashboard
+            pass
+        # Before any loop can hand a signal on: a candle that closed before now was missed while the app
+        # was off (late_signal.py). Never in the way of the start: when it cannot be written (a full
+        # disk) late signals are entered as usual, and every loop below, exits included, still starts.
+        try:
+            late_signal.mark_run()
+        except Exception as e:  # noqa: BLE001
+            print(json.dumps({"late_signal": f"the start of this run could not be written ({e}); late signals are "
+                                             f"entered as usual"}), flush=True)
+        threading.Thread(target=self.awake_loop, daemon=True).start()
         threading.Thread(target=self.watch_active_file, daemon=True).start()
         threading.Thread(target=self.stream_loop, daemon=True).start()
         threading.Thread(target=self.poll_loop, daemon=True).start()
@@ -1619,9 +1643,73 @@ class Live:
         threading.Thread(target=self.review_loop, daemon=True).start()
         alerts.start_if_needed()   # away alerts: no thread at all unless the user set one up
         threading.Thread(target=self.whatif_loop, daemon=True).start()
+        threading.Thread(target=self.book_record_loop, daemon=True, name="book-record").start()
+
+    def _book_markets(self) -> List[Tuple[str, str]]:
+        """The (source, market) books the user's strategies run on: the markets this loop watches
+        on a source with a book, and each live deployment's market on a connection that fills on
+        one (from its adapter class: no keys, no network)."""
+        out = set()
+        for key in list(self.candles):
+            src, sym = key[0], key[1]
+            if orderbook.has_book(src):
+                out.add((src, orderbook.market_of(src, sym)))
+        conns = state.read_json(trader.CONNECTIONS, {}) or {}
+        for d in deployments.load():
+            c = conns.get(d.get("venue")) if d.get("mode") == "live" else None
+            if not c or c.get("kind") == "local":
+                continue
+            try:
+                m = orderbook.for_adapter_class(adapters.adapter_class(c), d.get("symbol") or "")
+            except Exception:  # noqa: BLE001
+                m = None
+            if m:
+                out.add(m)
+        return sorted(out)
+
+    def book_record_loop(self) -> None:
+        """The book recorder (book_record.py). Off by default: then it only reads its small setting
+        file once a minute and makes no request. A failure here never touches trading."""
+        rec = book_record.Recorder()
+        time.sleep(20)
+        while True:
+            try:
+                nap = rec.tick(self._book_markets)
+            except Exception:  # noqa: BLE001
+                traceback.print_exc()
+                nap = 60.0
+            time.sleep(nap)
 
 
 # ----------------------------------------------------------------- HTTP
+
+def _book_refusals(limit: int = 20) -> List[Dict]:
+    """The latest entries the order book check refused, from the trade journal (local file only)."""
+    rows, _ = trader._journal_rows()
+    out = [{k: r.get(k) for k in ("at", "strategy", "symbol", "connection", "signal", "reasons", "book_check")}
+           for r in rows if r.get("event") == "rejected" and r.get("book_check")]
+    return out[-limit:]
+
+
+def _usual_order() -> Optional[float]:
+    """The user's usual order in dollars: the middle one of their last 20 real entries, for the plain
+    example on the page. From the trade journal alone; None before the first entry."""
+    rows, _ = trader._journal_rows()
+    sizes = [r["qty"] * r["entry"] for r in rows if r.get("event") == "opened"
+             and isinstance(r.get("qty"), (int, float)) and isinstance(r.get("entry"), (int, float))][-20:]
+    return round(statistics.median(sizes), 2) if sizes else None
+
+
+def _book_checks(limit: int = 20) -> List[Dict]:
+    """The latest entries the order book check looked at and let through (opened rows that carry a
+    book_check: a pass, or a watch note that would have refused). These hold both the expected cost
+    and the real fill cost, so the check can be read as right or wrong. Local journal only."""
+    rows, _ = trader._journal_rows()
+    out = [{"at": r.get("at"), "strategy": r.get("strategy"), "symbol": r.get("symbol"),
+            "connection": r.get("connection"), "book_check": r.get("book_check")}
+           for r in rows if r.get("event") == "opened" and r.get("book_check")]
+    return out[-limit:]
+
 
 class _Handler(BaseHTTPRequestHandler):
     live: Live
@@ -1886,8 +1974,32 @@ class _Handler(BaseHTTPRequestHandler):
                 r["variants"] = variants.for_run(by_strat.get(r.get("strategy")) or [r], r)
             self._json(200, {"runs": runs, "rules": state.load_config()["rules"],
                              "rules_chosen_by_you": not state.rules_are_default()})
+        elif u.path == "/api/late-signal":
+            self._json(200, late_signal.status())
         elif u.path == "/api/test-plan":
             self._json(200, testplan.setting())
+        elif u.path == "/api/book-check":
+            # The order book check: the setting with the reasons for its defaults, its changes, the
+            # entries it refused and the ones it looked at (the trade journal), and which connected
+            # venues have an order book. No venue or network call: the book flag is read from the
+            # adapter class alone, and each venue is named by the user's own connection name.
+            venues = []
+            for name, conn in (self.live.trader.connections() or {}).items():
+                src = None
+                try:
+                    cls = adapters.adapter_class(conn)
+                    bs = getattr(cls, "BOOK_SOURCE", None)
+                    if bs and orderbook.has_book(bs):
+                        src = str(bs)
+                except Exception:  # noqa: BLE001 - an unknown adapter simply has no book here
+                    src = None
+                venues.append({"name": name, "has_book": src is not None, "source": src})
+            self._json(200, {"book_check": book_check.status(), "history": book_check.history(),
+                             "refused_recently": _book_refusals(), "checked_recently": _book_checks(),
+                             "venues": venues, "usual_order_usd": _usual_order()})
+        elif u.path == "/api/book-record":
+            # The book recorder: on or off, its markets, requests a day, size on disk. No network call.
+            self._json(200, {"book_record": book_record.status()})
         elif u.path == "/api/lessons":
             # Cheap and read-only: no run log is touched on a poll. The page escapes everything,
             # and the notice travels with the list so a reader is reminded these are notes, not rules.
@@ -2204,6 +2316,12 @@ class _Handler(BaseHTTPRequestHandler):
                     vals = practice._secret_values(T, body.get("connection"))
                     return self._json(400, {"error": practice.clean_error(e, vals) if vals
                                             else f"the practice run failed ({type(e).__name__})"})
+            elif u.path == "/api/late-signal":
+                # Stricter from any caller; looser only from the user's own page.
+                choice = str(body.get("choice") or "")
+                if self._not_the_page(late_signal.loosening_reason(choice)):
+                    return
+                return self._json(200, late_signal.set_choice(choice, source=who["source"], page=self._from_page()))
             elif u.path in ("/api/test-plan/setting", "/api/test-plan/answer"):
                 # Asking for less than before, and a yes to a test added after a result, are the user's own
                 # steps. Same guard as the news answer: a browser sends one of these headers, a script does not.
@@ -2213,6 +2331,18 @@ class _Handler(BaseHTTPRequestHandler):
                     return self._json(200, testplan.set_mode(body.get("mode"), source=self.source, page=True))
                 return self._json(200, {"answer": testplan.answer(str(body.get("plan") or ""), body.get("answer"),
                                                                   source=self.source)})
+            elif u.path == "/api/book-check":
+                # The order book check. Stricter from anywhere; looser (block to watch or off, higher
+                # limits, letting an unreadable book through) is the user's own step, on the page.
+                change = {k: body[k] for k in book_check.DEFAULT if k in body}
+                if self._not_the_page(book_check.page_only_reason(change)):
+                    return
+                return self._json(200, {"ok": True, "book_check": book_check.set_rule(
+                    change, source=who["source"], page=self._from_page())})
+            elif u.path == "/api/book-record":
+                # The book recorder: on, off, markets (a list, or null for the strategies' markets), cap.
+                change = {k: body[k] for k in book_record.DEFAULT if k in body}
+                return self._json(200, {"ok": True, "book_record": book_record.set_rule(change, source=who["source"])})
             elif u.path == "/api/lessons":
                 # The user is on the page: added_by is "you", and the journal records it as a
                 # dashboard change. A refusal (limit, near-duplicate, secret, bad text) is a 400

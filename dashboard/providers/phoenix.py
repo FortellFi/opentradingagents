@@ -16,6 +16,8 @@ Symbols are Phoenix's own (``BTC``, ``AAPL``, ``EURUSD``, ``kPEPE``); ``BTCUSDT`
 """
 import json
 import os
+import re
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -350,3 +352,266 @@ def forming(symbol: str, timeframe: str) -> Optional[dict]:
                "close": price}
     _forming[key] = cur
     return dict(cur)
+
+
+# ------------------------------------------------------------------ order book (orderbook.py)
+#
+# GET /v1/view/orderbook/{symbol} (docs.phoenix.trade/api/exchange/get-orderbook): public, no
+# key. ``bids`` and ``asks`` are [price, size] pairs, price in USD and size in base units (BTC,
+# shares, ounces), every level Phoenix shows; ``slot`` is the Solana slot of the snapshot and the
+# only time it carries (no clock time). Stock and commodity markets have trading hours: out of
+# them Phoenix prices from its own oracle and caps fills to a band around the last outside price
+# (docs: real-world-assets/mark-price-and-bounds), so the book is real but quotes around that
+# price. Whether a market is in its hours comes from
+# GET /v1/market/{symbol}/next-market-calendar-transition (``currentState`` open or afterHours
+# and the time of the next change); a market with no hours (crypto) answers 404
+# market_calendar_not_configured. That answer is kept until the next change (or a day for a
+# market with no hours), so it costs about one request per market per open or close.
+
+BOOK_URL = API + "/v1/view/orderbook/"
+CALENDAR_URL = API + "/v1/market/"
+BOOK_MAX_BYTES = 2_000_000          # a deep book is about 10 KB; anything this big is refused
+SESSIONS_FILE = "book-sessions.json"
+NO_HOURS_KEEP_MS = 86_400_000       # a market with no hours is asked again after a day
+SESSION_RETRY_MS = 600_000          # a calendar that could not be read is asked again after 10 min
+#: Staleness by slot. Solana makes a slot about every 0.4 s; the slowest normal pace is used to
+#: work out the lowest slot a fresh book could have since an earlier read, so a fast chain only
+#: makes a book look newer. A book more than STALE_AFTER_S behind that is stale. Earlier reads
+#: older than SLOT_REF_KEEP_S are not used (the pace is not steady enough over longer).
+SLOT_SECONDS_SLOW = 0.45
+STALE_AFTER_S = 30.0
+SLOT_REF_KEEP_S = 600.0
+_slot_ref: Dict[str, float] = {}    # {"slot": newest slot seen, "at": time.time() it was seen}
+_last_book: Dict[str, Tuple[int, float]] = {}   # market -> (slot, time.time()) of its last read
+_sessions: Dict[str, dict] = {}
+NAMES_URL = API + "/v1/view/exchange"
+NAMES_FILE = "book-markets.json"
+NAMES_KEEP_S = 86_400.0             # Phoenix's market names are asked again after a day
+_names: Dict[str, object] = {}      # {"names": [...], "at": time.time()}
+_NAME_OK = re.compile(r"[A-Za-z0-9._-]{1,32}")
+
+
+#: The read just before an entry goes before candle reads for the next token, and while the book
+#: check is on ENTRY_RESERVE tokens of the bucket are kept for it (candle reads get the rest of the
+#: same burst). The total rate and burst are unchanged, so the venue never sees more than before.
+#: So candle reads a decision needs are not starved, at most PRIORITY_PER_MIN reads a minute go
+#: first; past that a book read waits in line like any other. A recorded back-off still stops all.
+ENTRY_RESERVE = min(_env_float("OPENTRADINGAGENTS_PHOENIX_ENTRY_RESERVE", 2.0), RATE_BURST - 1)
+PRIORITY_PER_MIN = int(_env_float("OPENTRADINGAGENTS_PHOENIX_PRIORITY_PER_MIN", 10.0))
+_prio_counter = reqbudget.RequestCounter()
+_ctx = threading.local()   # this thread's priority read: {"priority", "until"}
+
+
+def set_entry_reserve(on: bool) -> None:
+    """Keep ``ENTRY_RESERVE`` tokens for the pre-entry read while the book check is on; none when
+    it is off, so candle reads are exactly what they were."""
+    _bucket.reserve = ENTRY_RESERVE if on else 0.0
+
+
+def _fetch_quick(url: str, timeout_s: float, keep_tokens: float = 0.0):
+    """One GET with a short time limit, through the same back-off record, request budget and
+    counter as ``_fetch``. It waits for a budget token at most ``timeout_s`` and leaves
+    ``keep_tokens`` in the bucket (a background reader keeps room for trading). Returns
+    (status, parsed JSON). A 429 records the same back-off ``_fetch`` records."""
+    global _backoff_step
+    from .. import orderbook
+    until = ratelimit.blocked_until(VENUE)
+    if until:
+        raise orderbook.RateLimited(_blocked_msg(until), until)
+    prio = bool(getattr(_ctx, "priority", False)) and _prio_counter.per_minute() < PRIORITY_PER_MIN
+    until = getattr(_ctx, "until", None)
+    wait = max(0.0, until - time.monotonic()) if (prio or until) and until else timeout_s
+    if not _bucket.try_acquire(1, max_wait=wait, keep=keep_tokens, priority=prio):
+        raise orderbook.BudgetBusy("the shared Phoenix request budget is busy with trading reads right now")
+    _counter.record()
+    if prio:
+        _prio_counter.record()
+    req = urllib.request.Request(url, headers={"User-Agent": "opentradingagents/0.1"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout_s) as r:
+            raw = r.read(BOOK_MAX_BYTES + 1)
+        if len(raw) > BOOK_MAX_BYTES:
+            raise ValueError("Phoenix sent more than 2 MB for one book, so it was not used")
+        _backoff_step = 0
+        return 200, json.loads(raw or b"null")
+    except urllib.error.HTTPError as e:
+        body = (e.read(4096) or b"")
+        if e.code == 429:
+            secs = ratelimit.retry_after_seconds(body, getattr(e, "headers", None), RETRY_AFTER_FIELDS)
+            if not secs:
+                secs = _DEFAULT_BACKOFF[min(_backoff_step, len(_DEFAULT_BACKOFF) - 1)]
+                _backoff_step += 1
+            until = ratelimit.record(VENUE, secs)
+            raise orderbook.RateLimited(_blocked_msg(until) if until else "Phoenix rate-limited us", until) from e
+        try:
+            return e.code, json.loads(body or b"null")
+        except ValueError:
+            return e.code, None
+    except (TimeoutError, OSError) as e:   # socket.timeout is an OSError on 3.9
+        if "timed out" in str(e).lower() or isinstance(e, TimeoutError):
+            raise ValueError(f"the Phoenix book read timed out after {timeout_s:g} s") from e
+        raise ValueError(f"Phoenix could not be reached: {str(e)[:120]}") from e
+    except json.JSONDecodeError as e:
+        raise ValueError("Phoenix answered with something that is not JSON") from e
+
+
+def _session_rows() -> Dict[str, dict]:
+    if not _sessions:
+        disk = state.read_json(SESSIONS_FILE, {})
+        if isinstance(disk, dict):
+            _sessions.update({k: v for k, v in disk.items() if isinstance(v, dict)})
+    return _sessions
+
+
+def _iso_ms(v) -> Optional[int]:
+    if not isinstance(v, str):
+        return None
+    from datetime import datetime
+    try:
+        return int(datetime.fromisoformat(v.replace("Z", "+00:00")[:32]).timestamp() * 1000)
+    except ValueError:
+        return None
+
+
+def session(symbol: str, timeout_s: float = 2.0, keep_tokens: float = 0.0) -> Tuple[Optional[str], Optional[int]]:
+    """("open" | "closed" | "always" | None, ms of the next change) for one market, from the
+    calendar answer kept until it can have changed. None when it is not known."""
+    m = market(symbol)
+    now = int(time.time() * 1000)
+    rows = _session_rows()
+    row = rows.get(m)
+    if row and isinstance(row.get("until_ms"), int) and now < row["until_ms"]:
+        return row.get("session"), row.get("change_ms")
+    try:
+        code, res = _fetch_quick(CALENDAR_URL + urllib.parse.quote(m) + "/next-market-calendar-transition",
+                                 timeout_s, keep_tokens)
+    except ValueError:
+        rows[m] = {"session": None, "change_ms": None, "until_ms": now + SESSION_RETRY_MS}
+        return None, None
+    if code == 404 and isinstance(res, dict) and res.get("error") == "market_calendar_not_configured":
+        rows[m] = {"session": "always", "change_ms": None, "until_ms": now + NO_HOURS_KEEP_MS}
+    elif code == 200 and isinstance(res, dict) and res.get("currentState") in ("open", "afterHours"):
+        change = _iso_ms(res.get("utcNextTransition"))
+        until = change if change and change > now else now + SESSION_RETRY_MS
+        rows[m] = {"session": "open" if res["currentState"] == "open" else "closed",
+                   "change_ms": change, "until_ms": min(until, now + NO_HOURS_KEEP_MS)}
+    else:
+        rows[m] = {"session": None, "change_ms": None, "until_ms": now + SESSION_RETRY_MS}
+    try:
+        state.write_json(SESSIONS_FILE, rows)
+    except OSError:
+        pass
+    return rows[m].get("session"), rows[m].get("change_ms")
+
+
+def _stale(m: str, slot: int, now: float) -> Optional[str]:
+    """Why a book with this slot looks stale, or None. Uses earlier reads in this process only."""
+    ref = _slot_ref
+    if ref and now - ref["at"] <= SLOT_REF_KEEP_S:
+        lowest = ref["slot"] + (now - ref["at"]) / SLOT_SECONDS_SLOW
+        behind = (lowest - slot) * SLOT_SECONDS_SLOW
+        if behind > STALE_AFTER_S:
+            return f"the book is from about {behind:.0f} s before the newest Solana slot seen"
+    last = _last_book.get(m)
+    if last and slot == last[0] and now - last[1] > STALE_AFTER_S:
+        return f"the book has not changed slot in {now - last[1]:.0f} s"
+    return None
+
+
+def market_names(timeout_s: float = 2.0, keep_tokens: float = 0.0) -> Optional[List[str]]:
+    """Phoenix's own market names, kept a day (one request), or None when they cannot be read."""
+    now = time.time()
+    if not _names:
+        disk = state.read_json(NAMES_FILE, {})
+        if isinstance(disk, dict) and isinstance(disk.get("names"), list):
+            _names.update(disk)
+    if isinstance(_names.get("names"), list) and now - float(_names.get("at") or 0) < NAMES_KEEP_S:
+        return list(_names["names"])
+    try:
+        code, res = _fetch_quick(NAMES_URL, timeout_s, keep_tokens)
+    except ValueError:
+        return None
+    rows = res.get("markets") if code == 200 and isinstance(res, dict) else None
+    if not isinstance(rows, list):
+        return None
+    names = sorted({str(m["symbol"]) for m in rows if isinstance(m, dict) and isinstance(m.get("symbol"), str)
+                    and _NAME_OK.fullmatch(m["symbol"])})
+    _names.clear()
+    _names.update({"names": names, "at": now})
+    try:
+        state.write_json(NAMES_FILE, dict(_names))
+    except OSError:
+        pass
+    return names
+
+
+def _one_book(m: str, timeout_s: float, keep_tokens: float):
+    code, res = _fetch_quick(BOOK_URL + urllib.parse.quote(m), timeout_s, keep_tokens)
+    if code == 200 and isinstance(res, dict):
+        return res
+    return None
+
+
+def book(symbol: str, timeout_s: float = 2.0, keep_tokens: float = 0.0, priority: bool = False,
+         budget_wait_s: Optional[float] = None) -> Dict:
+    """``priority``: the read just before an entry (see ``ENTRY_RESERVE``); it may wait up to
+    ``budget_wait_s`` in all for budget tokens, and each request still has ``timeout_s``."""
+    if not priority and budget_wait_s is None:
+        return _book(symbol, timeout_s, keep_tokens)
+    _ctx.priority = priority
+    _ctx.until = time.monotonic() + (budget_wait_s if budget_wait_s is not None else timeout_s)
+    try:
+        return _book(symbol, timeout_s, keep_tokens)
+    finally:
+        _ctx.priority = False
+        _ctx.until = None
+
+
+def _book(symbol: str, timeout_s: float = 2.0, keep_tokens: float = 0.0) -> Dict:
+    """The raw book for ``orderbook.read``: bids, asks, the slot as ``seq``, the session and
+    whether it looks stale. One request, plus the calendar when its kept answer has run out.
+
+    ``symbol`` is used exactly as given (the adapter already named the market its order goes to);
+    the answer must be for that very market. A name Phoenix spells in another case (KPEPE for
+    kPEPE) is matched through Phoenix's market list only when exactly one market matches;
+    anything else has no book here, so another market is never checked."""
+    m = str(symbol or "")
+    if not _NAME_OK.fullmatch(m):
+        raise ValueError(f"{m[:40]!r} is not a Phoenix market name, so there is no book to check")
+    started = time.monotonic()
+    res = _one_book(m, timeout_s, keep_tokens)
+    if res is None or res.get("symbol") != m:
+        names = market_names(max(0.3, timeout_s - (time.monotonic() - started)), keep_tokens)
+        if names is None:
+            raise ValueError(f"Phoenix showed no book named exactly {m}, and its market list could not be "
+                             f"read to find its own spelling")
+        same = [n for n in names if n.upper() == m.upper()]
+        if len(same) != 1:
+            raise ValueError(f"Phoenix has no market that is surely {m} ({len(same)} match), so there is "
+                             f"no book to check")
+        m = same[0]
+        res = res if (res is not None and res.get("symbol") == m) else _one_book(
+            m, max(0.3, timeout_s - (time.monotonic() - started)), keep_tokens)
+        if res is None or res.get("symbol") != m:
+            raise ValueError(f"Phoenix did not answer with the book of {m}, so there is no book to check")
+    slot = res.get("slot")
+    slot = slot if isinstance(slot, int) and not isinstance(slot, bool) and slot >= 0 else None
+    now = time.time()
+    stale = _stale(m, slot, now) if slot is not None else None
+    if slot is not None and not stale:
+        if not _slot_ref or slot > _slot_ref.get("slot", -1):
+            _slot_ref.update({"slot": slot, "at": now})
+        if m not in _last_book or _last_book[m][0] != slot:
+            _last_book[m] = (slot, now)
+    left = max(0.3, timeout_s - (time.monotonic() - started))
+    sess, change = session(m, left, keep_tokens)
+    return {"bids": res.get("bids"), "asks": res.get("asks"), "seq": slot, "session": sess,
+            "session_until_ms": change, "stale": bool(stale), "stale_why": stale, "market": m}
+
+
+def _register_book() -> None:
+    from .. import orderbook
+    orderbook.register(VENUE, book, market, reserve=set_entry_reserve)
+
+
+_register_book()
