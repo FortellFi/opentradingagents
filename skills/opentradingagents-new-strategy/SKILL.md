@@ -257,6 +257,30 @@ return {"action": "flat", "reason": "crowd not short"}
 - The funding a strategy READS is not the funding it is CHARGED. Charging is still
   `--funding-bps` on the backtest, a flat rate you choose; reading it changes no cost.
 
+### `market_open`: for a stock that trades 24/7
+
+Use it for every strategy on a tokenised stock or ETF (`phoenix`, `fortell`, `tradexyz`) that places
+its stop with an ATR. The real market is closed on weekends and holidays, those candles barely move,
+and a plain ATR shrinks to about 0.4 of its size by Monday: the stop is then too close and the size too big.
+
+```yaml
+inputs: [market_open]
+```
+
+```python
+from dashboard.indicators import atr_active
+a = atr_active(candles, 14)[-1]     # Wilder's ATR without the closed candles
+```
+
+- `market_open` is how much of the candle had prices from the real market, 0 to 1. It is worked out
+  from published hours, never missing, and 1 on every candle of crypto or a market with no hours,
+  where `atr_active` is exactly `atr`. So one signal.py is safe on both.
+- Without `inputs: [market_open]` it silently is a plain ATR; `validate` warns.
+- Nothing changes for a strategy that already runs. Offer the switch, never make it unasked: it moves
+  every stop and size, so it is a new version that needs its own backtest and paper run.
+- It makes stops honest, not the idea better. Holidays are known from 2025 to 2029. Details:
+  `docs/stock-hours.md`.
+
 ## 4. signal.py
 
 ```python
@@ -336,15 +360,17 @@ strategy someone else sent still needs reading.
 Costs are on by default and follow the venue the user trades on, not the price source. Name it
 with `--venue` when nothing is connected yet; `--fee-bps` / `--slippage-bps` replace the numbers.
 If the result warns that costs were assumed, say so and ask where the user plans to trade.
+On a stock that trades 24/7 a stop hit as the US market opens also loses up to 0.25 R more than planned
+(`costs.open_stop`); say how many stops paid it. Never compare such a run with one made without it.
 
-For a strategy that holds for days on a perpetual market, add `--funding-bps PER_8H` (positive means longs pay shorts, pro-rated by bar duration); leave it at 0 for spot, since the backtester does not know the instrument type.
+For a strategy that holds for days on a perpetual market, add `--funding-bps PER_8H` (positive means longs pay shorts, pro-rated by the time held, so hours missing from the data count too); leave it at 0 for spot, since the backtester does not know the instrument type.
 
 Read the result and check each of these. Every one is a real bug that passes `validate`:
 
 | What you see | What it usually means |
 |---|---|
 | `trades: 0` | the entry condition never fires — a warm-up `hold` that never ends, or an indicator that is always `None` |
-| `skipped_entries` > 0 | entries had no stop, or the stop was on the wrong side of the price |
+| `skipped_entries` > 0 | entries had no stop, or the next open was already past the stop or the target (live skips those too) |
 | every trade the same side | a crossover tested in one direction only, or `allow_short` off without meaning to |
 | `win_rate` above ~0.7 | usually look-ahead: an indicator using the bar it is deciding on |
 | `exit_reason` is mostly `time_limit` | the time limit is shorter than the idea needs; the trades never get the chance to reach the target |

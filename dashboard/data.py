@@ -37,6 +37,10 @@ table ``INPUT_SOURCES`` below. A source of your own may supply them too, by defi
 each returning a list of ``{"known_at": ms, "value": float}`` (or ``[known_at, value]``)
 oldest first. ``known_at`` is the earliest moment the value could have been read, never
 earlier; funding is the settled rate in basis points per 8 hours, open interest is in coins.
+
+A source whose markets trade around the clock while the real market behind them keeps hours may
+also define ``calendar(symbol)``, returning those hours as the dict ``sessions.py`` describes, or
+None for a market with no hours.
 """
 import csv
 import functools
@@ -49,7 +53,7 @@ import urllib.request
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
-from . import ratelimit, reqbudget, state
+from . import certs, ratelimit, reqbudget, state
 from .providers import binance_futures, fortell, hyperliquid, jupiter_perps, pacifica, phoenix, yahoo
 
 BINANCE_URL = "https://data-api.binance.vision/api/v3/klines"
@@ -195,6 +199,19 @@ def forming(source: str, symbol: str, timeframe: str) -> Optional[dict]:
     return None
 
 
+def calendar(source: str, symbol: str) -> Optional[dict]:
+    """The hours of the real market behind ``symbol`` on this source (see ``sessions.py``), or None
+    when it has none or the source prints candles only while that market is open. No network."""
+    if source in ("phoenix", "fortell"):   # Fortell's markets are Phoenix's
+        return phoenix.calendar(symbol)
+    if source in hyperliquid.DEXES:
+        return hyperliquid.calendar(symbol, hyperliquid.DEXES[source])
+    if source in BUILTIN:
+        return None
+    mod = _local(source)
+    return mod.calendar(symbol) if mod is not None and hasattr(mod, "calendar") else None
+
+
 def load(source: str, symbol: str, timeframe: str, bars: int, closed_only: bool = True) -> List[dict]:
     if source == "-":
         candles = parse_json(sys.stdin.read())
@@ -259,7 +276,7 @@ def load_many(source: str, symbols: List[str], timeframe: str,
             got = load(source, sym, timeframe, bars)
         except Exception as e:  # noqa: BLE001 - one bad market is listed, not fatal
             stop_if_blocked(i + 1)
-            skipped.append({"symbol": sym, "error": str(e)[:200]})
+            skipped.append({"symbol": sym, "error": certs.brief(e, 200)})
             continue
         if len(got) < MIN_BARS:
             skipped.append({"symbol": sym,
