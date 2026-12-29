@@ -24,9 +24,10 @@ How it counts, without re-simulating the engine or perturbing the recorded run:
   the trading engine, so results are untouched.
 * An entry signal (one raised while flat) became a trade when a trade opened on the next bar
   (matched by timestamp, the engine's own record); otherwise it was refused. The refusal
-  reason -- no stop, the open gapped through the stop, or a zero size -- is read with the
-  very same test ``backtest.open_`` uses. A short raised while ``allow_short`` is off is
-  counted on its own, since the engine turns it into a flat (no trade, no skip).
+  reason -- no stop, the open gapped through the stop, the open already at or past the
+  target, or a zero size -- is read with the very same tests ``backtest.open_`` uses. A
+  short raised while ``allow_short`` is off is counted on its own, since the engine turns it
+  into a flat (no trade, no skip).
 
 For a flat hold, WHERE in the strategy's own code the hold was decided is found two ways,
 preferring the one the strategy itself offers:
@@ -202,7 +203,7 @@ def analyze(strategy, candles: List[dict], trades: List[dict], skipped_entries: 
     parsed = _parse_generate(strategy.path / "signal.py")
 
     in_trade = flat_hold = entry = 0
-    became = no_stop = stop_gap = size_zero = short_blocked = 0
+    became = no_stop = stop_gap = at_target = size_zero = short_blocked = 0
     holds: List[dict] = []          # {reason, line, bar}
 
     # Pass 1: replay generate over the same windows with the same position the engine used, and
@@ -232,14 +233,16 @@ def analyze(strategy, candles: List[dict], trades: List[dict], skipped_entries: 
         if nxt["ts"] in opened_ts:
             became += 1
             continue
-        stop = sig.get("stop")
+        stop, target = sig.get("stop"), sig.get("target")
         if stop is None:
             no_stop += 1
             continue
         d = 1 if action == "long" else -1
-        fill = nxt["open"] * (1 + d * slip)              # the exact test backtest.open_ uses
+        fill = nxt["open"] * (1 + d * slip)              # the exact tests backtest.open_ uses
         if (stop - fill) * d >= 0:
             stop_gap += 1
+        elif target is not None and (target - nxt["open"]) * d <= 0:
+            at_target += 1
         else:
             size_zero += 1
 
@@ -267,7 +270,7 @@ def analyze(strategy, candles: List[dict], trades: List[dict], skipped_entries: 
     asked = in_trade + flat_hold + entry
     not_asked = total - asked
     warmup = max(0, not_asked - 1)                       # the last bar is never asked
-    refused = no_stop + stop_gap + size_zero
+    refused = no_stop + stop_gap + at_target + size_zero
 
     hold_places, holds_by = _hold_places(holds, parsed, flat_hold)
 
@@ -290,7 +293,7 @@ def analyze(strategy, candles: List[dict], trades: List[dict], skipped_entries: 
         "flat_hold": flat_hold,
         "entry_signals": entry,
         "became_trade": became,
-        "refused": {"no_stop": no_stop, "stop_gap": stop_gap, "size_zero": size_zero},
+        "refused": {"no_stop": no_stop, "stop_gap": stop_gap, "at_target": at_target, "size_zero": size_zero},
         "refused_total": refused,
         "short_not_allowed": short_blocked,
         "skipped_entries": skipped_entries,
@@ -372,7 +375,8 @@ def _signals_sentence(signals: int, became: int, refused: Dict[str, int], shorts
     if became == signals:
         return f"{signals:,} entry signal{'s' if signals != 1 else ''} came and all became trades."
     why = [f"{n:,} {words}" for n, words in (
-        (refused["stop_gap"], "because the price opened past the stop"), (refused["no_stop"], "without a stop"),
+        (refused["stop_gap"], "because the price opened past the stop"),
+        (refused["at_target"], "because the price opened at or past the target"), (refused["no_stop"], "without a stop"),
         (refused["size_zero"], "with a size of zero"), (shorts, "short, which is switched off")) if n]
     return f"{signals:,} entry signals came: {became:,} became trades, the rest were refused ({'; '.join(why)})."
 
@@ -405,7 +409,7 @@ def analyze_pooled(strategy, candles_by_symbol: Dict[str, List[dict]], trades: L
     totals = {k: 0 for k in ("candles", "not_asked", "warmup_bars", "in_trade", "flat_hold",
                              "entry_signals", "became_trade", "short_not_allowed",
                              "refused_total", "trades")}
-    refused_totals = {"no_stop": 0, "stop_gap": 0, "size_zero": 0}
+    refused_totals = {"no_stop": 0, "stop_gap": 0, "at_target": 0, "size_zero": 0}
     no_signal_markets = []
     sums_ok = True
     for sym, candles in candles_by_symbol.items():

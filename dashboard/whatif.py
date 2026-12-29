@@ -305,8 +305,8 @@ def simulate_outcome(side: str, bar_ts: int, candles: List[dict], stop: Optional
 
     Returns ``{ended, r, entry, exit, exit_ts, bars_held}``. ``ended`` is one of ``target``,
     ``stop``, ``trailing_stop``, ``stop_gap``, ``exit_rule``, ``time_limit``, ``open`` (still
-    running at the last candle) or ``unclear`` (no price to judge, or the entry gapped past
-    its stop). ``r`` is None when ``ended`` is ``unclear``.
+    running at the last candle) or ``unclear`` (no price to judge, or the open was already past
+    the stop or the target, so the backtest takes no trade). ``r`` is None when ``ended`` is ``unclear``.
     """
     unclear = {"ended": "unclear", "r": None, "entry": None, "exit": None,
                "exit_ts": None, "bars_held": 0}
@@ -330,6 +330,8 @@ def simulate_outcome(side: str, bar_ts: int, candles: List[dict], stop: Optional
     fill = candles[entry_i]["open"] * (1 + d * slip)
     if (stop - fill) * d >= 0:
         return unclear   # the open already gapped through the stop: the backtest takes no trade
+    if target is not None and (target - candles[entry_i]["open"]) * d <= 0:
+        return unclear   # the open already reached the target: the backtest takes no trade
     r_dist = abs(fill - stop)
     if target is None and default_target_r:
         target = fill + d * float(default_target_r) * r_dist
@@ -360,6 +362,8 @@ def simulate_outcome(side: str, bar_ts: int, candles: List[dict], stop: Optional
         # 2. stop and target inside this bar; the stop is assumed to fill first
         if (bar["open"] - cur_stop) * d <= 0:
             return _close(bar["open"], "trailing_stop" if trailed else "stop_gap", bar["ts"], held)
+        if target is not None and (bar["open"] - target) * d >= 0:
+            return _close(bar["open"], "target", bar["ts"], held)   # gapped past it: fills at the open
         low_or_high = bar["low"] if d == 1 else bar["high"]
         if low_or_high * d <= cur_stop * d:
             return _close(cur_stop, "trailing_stop" if trailed else "stop", bar["ts"], held)

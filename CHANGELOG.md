@@ -475,6 +475,21 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   runs free. Results already saved are not changed.
 
 ### Fixed
+- The backtest now fills four edge cases the way live trading does. **A backtest you run again can show
+  other numbers than before, with the same rules and the same prices**; a saved run keeps its numbers until
+  you run it again, paper results are worked out again by themselves. Longs and shorts are treated the same.
+  - A price that jumps over the target fills at the open it jumped to, not at the target, as a jump over
+    the stop already did. Results with such jumps get better.
+  - An entry whose target the next open has already reached is skipped, as live skips it, and counted in
+    `skipped_entries`. It used to be booked at the target, a price that may never have traded. The check
+    behind `--why-few` counts these on their own.
+  - In a run with a warm-up (paper, live against backtest, the held-out part), the first traded bar now
+    counts in the worst drop, the Sharpe and the deflated Sharpe. A trade that lost 20% on that bar showed
+    a worst drop of 0%.
+  - `--funding-bps` is paid for the time a position is held, also over hours that are missing from the
+    data, in single-market and ranking strategies. On candles of the US session only, a position held over
+    nights and weekends paid for about a fifth of that time.
+  - The What if page judges a new result by the same two target rules. A finished one keeps its number.
 - What you choose while a signal is being worked out now wins over it. The live loop hands an entry to the
   trader with the setting it saw a moment before; when you switched the strategy to Off or Ask, switched its
   version or dropped it in between, the entry could still go out. The trader now reads the live row again, under
