@@ -324,6 +324,7 @@ ROUTES = {
     "/api/connections/limits": "looser", "/api/sources": None, "/api/filings": None, "/api/rates": None,
     "/api/screen": None,                    # reads candles for a list of markets to test
     "/api/ccxt/install": None, "/api/promote": "looser", "/api/news-check/answer": "page",
+    "/api/weights": "looser",
     "/api/news-sources": "looser",
     "/api/alerts/": "page",
     # price watches: no key, no address, no trading; a program on this computer may add one, and the

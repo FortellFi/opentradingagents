@@ -384,6 +384,8 @@ function wiHonesty(data){
       <div class="wi-n"><span class="k">Loss floor</span><span class="v">${floor}</span></div>
       ${worstLine}
       ${openLine}
+      ${data.open_stop ? `<div class="wi-n" title="${esc(data.open_stop.says || "")}"><span class="k">Cost of stops at the US open</span><span class="v">${
+        data.open_stop.r ? wiLoss(data.open_stop.r) : "0 R"}</span>${data.open_stop.not_charged ? `<span class="wi-floornum">${data.open_stop.not_charged} older not charged</span>` : ""}</div>` : ""}
     </div>
     ${slots ? `<div class="wi-slots"><div class="wi-sl-h">With more slots${base != null
         ? ` (your max is ${base})` : ""}</div>${slots}${earlier.length ? `<div class="wi-est">Your max was ${earlier.map(esc).join(" or ")} for some of these. Extra slots are counted from the max in force then.</div>` : ""}</div>` : ""}
@@ -418,6 +420,8 @@ function wiList(rows, state){
   const body = r.slice(0, 300).map(x => {
     const ended = WI_ENDED[x.ended] || esc(x.ended || "");
     const est = x.estimated ? ` <span class="wi-est-mk" title="the strategy was removed or changed; judged on stop and target only">estimate</span>` : "";
+    const os = x.open_stop_missing ? ` <span class="wi-est-mk" title="saved before a stop at the US open was charged its extra loss, and kept as it was">older</span>`
+      : x.open_stop_r ? ` <span class="wi-est-mk" title="the stop was hit as the US market opened: ${esc(String(x.open_stop_r))} R more than planned">US open</span>` : "";
     const res = x.r == null ? "" : wiR(x.r, true);   // unclear / no result: leave blank, not 0 R
     return `<div class="wi-row">
       <span class="wi-c-t">${esc(wiDT(x.at))}</span>
@@ -427,7 +431,7 @@ function wiList(rows, state){
       <span class="wi-c-px wi-c-st down" title="Stop">${wiPx(x.stop)}</span>
       <span class="wi-c-px wi-c-tg up" title="Target">${wiPx(x.target)}</span>
       <span class="wi-c-r">${esc(x.reason || "")}</span>
-      <span class="wi-c-end">${ended}${est}</span>
+      <span class="wi-c-end">${ended}${est}${os}</span>
       <span class="wi-c-res ${wiTone(x.r)}" title="${esc(R_HOVER)}">${res}</span>
     </div>`;
   }).join("");

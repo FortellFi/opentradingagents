@@ -3,7 +3,7 @@
  *  or moves by a percent within a time. Everything the server sends is escaped here. */
 import {$, esc, friendlyError, PART_SEP, setHTML} from "./util.js";
 import {post, TOKEN} from "./app.js";
-import {S, fmtFeedTime, itip} from "./state.js";
+import {S, fmtFeedTime, hereOnly, itip} from "./state.js";
 
 const KINDS = [["above", "goes to or above"], ["below", "goes to or below"],
                ["up", "goes up by"], ["down", "goes down by"]];
@@ -124,9 +124,9 @@ export function marketCardHTML(a){
     ? `<div class="ma-rows">${list.map(rowHTML).join("")}</div>${footHTML(list)}`
     : `<div class="ma-foot ma-empty"><p class="dnote">No watch yet. Tell your agent something like "tell me when SPY hits $800" or "tell me if BTC drops 5% in a day".</p>
         <p class="dnote">A watch only tells you. It never trades.</p></div>${footHTML(list)}`;
-  return `<div class="dcard" id="market-card"><div class="dhead"><h2>Market alerts${itip(tip)}</h2><span class="dnote">${note}</span>
+  return `<div class="dcard" id="market-card">${hereOnly(`<div class="dhead"><h2>Market alerts${itip(tip)}</h2><span class="dnote">${note}</span>
       <button class="dbtn" data-ma="add" ${full ? "disabled title=\"the most watches are set\"" : ""}>Add</button></div>
-    ${body}${MA.err ? `<p class="pf-err ma-err" role="alert">${esc(MA.err)}</p>` : ""}</div>`;
+    ${body}${MA.err ? `<p class="pf-err ma-err" role="alert">${esc(MA.err)}</p>` : ""}`)}</div>`;
 }
 
 // ── the add dialog: one sentence, with the market's price shown live, and the rest tucked away ──

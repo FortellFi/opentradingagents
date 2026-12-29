@@ -7,7 +7,11 @@ missed-while-asleep note, grouping reads, the per-channel away toggle, and the r
 Every test drives ``Engine.tick`` itself (AUTOSTART off, no thread) and feeds candles through a
 monkeypatched ``data.load``, so nothing reaches the network and no exchange key is used.
 """
+import json
 import os
+import re
+import shutil
+import subprocess
 from pathlib import Path
 import time
 
@@ -641,3 +645,29 @@ def test_price_get_needs_the_page_token(monkeypatch):
         assert get("/api/market-alerts") == 200
     finally:
         srv.shutdown()
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node runs the page's render function")
+def test_over_the_link_the_card_can_be_read_and_says_where_to_change_it():
+    """The server never takes a watch over the link, so no control there may look as if it worked."""
+    from test_bookcheck_render import _state
+    src = (Path(alerts.__file__).parent / "static" / "marketalerts.js").read_text()
+    src = src[src.index("const KINDS"):src.index("// ── the add dialog")].replace("export ", "")
+    util = re.sub(r"^import .*;$", "", (Path(alerts.__file__).parent / "static" / "util.js").read_text(), flags=re.M).replace("export ", "")
+    row = {"id": "w1", "market": "ZEPH", "kind": "above", "level": 30, "status": "armed", "sentence": "ZEPH goes to or above $30"}
+    data = {"trading": {"alerts": {"channels": [{"name": "phone", "on": True, "market": True}]}}}
+
+    def run(link):
+        js = (f"{util}\nconst S = {json.dumps({'remote': link, 'data': data})}, itip = () => '', fmtFeedTime = String;\n"
+              f"{_state('remoteCan', 'hereOnly')}\n{src}\n"
+              f"process.stdout.write(marketCardHTML({json.dumps({'alerts': [row, {**row, 'id': 'w2', 'status': 'fired'}], 'armed': 1, 'max': 50})}));")
+        r = subprocess.run(["node", "--input-type=module", "-e", js], capture_output=True, text=True, timeout=30)
+        assert r.returncode == 0, r.stderr
+        return r.stdout
+
+    says = "To change it: use the computer that runs the dashboard."
+    here, link = run(None), run({"access": "full", "allow_keys": True})
+    buttons = re.findall(r"<button\b[^>]*>", link)
+    assert len(buttons) == 5 and all(" disabled" in b for b in buttons)
+    assert link.count(says) == 1 and "ZEPH goes to or above $30" in link
+    assert says not in here and not [b for b in re.findall(r"<button\b[^>]*>", here) if " disabled" in b]

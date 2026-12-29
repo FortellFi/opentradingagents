@@ -194,6 +194,7 @@ POST_RIGHTS: Dict[str, str] = {
     # tell me when (price watches): adding reads a public price, so like the Data page it is this
     # computer's own page and the CLI only; a viewer may read the list of watches but not change it.
     "/api/market-alerts/": "never",
+    "/api/weights": "never",      # the size of a new trade: set on this computer's own page
 }
 
 #: The routes that act on trading or settings: each one passed over the link is journalled.
@@ -234,6 +235,7 @@ GET_RIGHTS: Dict[str, str] = {
     "/api/live-check": "view",     # a report: live trades beside the same backtest
     "/api/whatif": "view",         # a report: how refused signals would have ended, from local files
     "/api/test-plan": "view",      # the setting, local files only
+    "/api/weights": "view",       # the setting and each strategy's weight, local files only
     "/api/streak": "view",         # a report: how long a losing streak is normal
     "/api/news-checks": "view",
     "/api/lessons": "view",
@@ -1653,7 +1655,7 @@ def make_handler(base, live, port: int, public_host: Optional[str]):
                 try:
                     code, obj = 200, d.finish_setup(self.live.trader, name, self.live.cfg)
                 except Exception as e:  # noqa: BLE001
-                    code, obj = 400, {"error": d.secrets.redact(str(e), d._stored_values(name))}
+                    code, obj = 400, d.certs.fields(e, d._stored_values(name), key=True)
                 with _setup_lock:
                     SETUP_CACHE[name] = (time.time(), code, obj)
             return self._json(code, obj)
@@ -1696,6 +1698,12 @@ def make_handler(base, live, port: int, public_host: Optional[str]):
             if not ok:
                 return self._json(403, {"error": why, "remote_refused": True})
             type(self)._snap[:] = [0.0, None]
+            # Before as well as after: the browser has the answer, and may ask again, before the lines
+            # below are done (the journal line about the action is written first)
+            fresh = POST_RIGHTS.get(path) in FRESH_SETUP_RIGHTS
+            if fresh:
+                with _setup_lock:
+                    SETUP_CACHE.clear()
             self._status = 0
             try:
                 super().do_POST()
@@ -1705,7 +1713,7 @@ def make_handler(base, live, port: int, public_host: Optional[str]):
                 if POST_RIGHTS.get(path) in ACTION_RIGHTS:
                     # Every action over the link, whatever the route writes itself. Never its body.
                     _note("action", route=path, status=self._status, session=_label(nonce))
-            if POST_RIGHTS.get(path) in FRESH_SETUP_RIGHTS:
+            if fresh:
                 with _setup_lock:
                     SETUP_CACHE.clear()   # something changed: the next setup read is fresh
 
