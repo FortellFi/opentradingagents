@@ -138,6 +138,8 @@ RANK = {lvl: i for i, lvl in enumerate(LEVELS)}
 # Anything not listed: refused at every level (fail closed).
 
 POST_RIGHTS: Dict[str, str] = {
+    "/api/book-check": "never",
+    "/api/book-record": "never",
     "/api/late-signal": "never",
     "/api/kill": "stop",
     "/api/stop-entries": "stop",   # on only lowers risk; off lets new positions open, like resuming
@@ -192,6 +194,8 @@ ACTION_RIGHTS = ("stop", "full", "keys")
 FRESH_SETUP_RIGHTS = ("full", "keys")
 
 GET_RIGHTS: Dict[str, str] = {
+    "/api/book-check": "view",
+    "/api/book-record": "view",
     "/api/late-signal": "view",
     "/": "view",
     "/index.html": "view",
