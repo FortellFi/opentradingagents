@@ -53,7 +53,7 @@ import urllib.request
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
-from . import ratelimit, reqbudget, state
+from . import certs, ratelimit, reqbudget, state
 from .providers import binance_futures, fortell, hyperliquid, jupiter_perps, pacifica, phoenix, yahoo
 
 BINANCE_URL = "https://data-api.binance.vision/api/v3/klines"
@@ -276,7 +276,7 @@ def load_many(source: str, symbols: List[str], timeframe: str,
             got = load(source, sym, timeframe, bars)
         except Exception as e:  # noqa: BLE001 - one bad market is listed, not fatal
             stop_if_blocked(i + 1)
-            skipped.append({"symbol": sym, "error": str(e)[:200]})
+            skipped.append({"symbol": sym, "error": certs.brief(e, 200)})
             continue
         if len(got) < MIN_BARS:
             skipped.append({"symbol": sym,

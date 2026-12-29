@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from . import inputs as inputs_mod
-from . import (accounts, adapters, alerts, backtest, book_check, book_record, costs, data, deployments, desk_stats,
+from . import (accounts, adapters, alerts, backtest, book_check, book_record, certs, costs, data, deployments, desk_stats,
                effective_bets as effbets, events,
                exits, floor_odds, leadtime, lessons, library, live_accounts, live_check, logchain,
                losing_streak, news_sources, newsgate, odds, orderbook, paper, review, risk, sceptic, sessions, signals, sources,
@@ -382,7 +382,7 @@ def _start_job(kind: str, fn: Callable[..., Any], steps: bool = False) -> Dict:
                 _JOBS[kind].update({"running": False, "result": res, "ended_at": int(time.time())})
         except Exception as e:  # noqa: BLE001 - a data job never breaks the dashboard
             with _JOBS_LOCK:
-                _JOBS[kind].update({"running": False, "error": str(e)[:300], "ended_at": int(time.time())})
+                _JOBS[kind].update({"running": False, "error": certs.say(e, limit=300), "ended_at": int(time.time())})
 
     threading.Thread(target=run, daemon=True).start()
     return {"started": True, "running": True}
@@ -417,7 +417,7 @@ def finish_setup(T: "trader.Trader", name: str, cfg: Dict) -> Dict:
         raise trader.TradeError(f"no connection called {name!r}")
     source = conn_source(conn)
     accounts: List[Dict] = []
-    account_error = None
+    account_error, account_told = None, {}
     try:
         rows = T.adapter(name).accounts()
         for a in rows:
@@ -425,7 +425,8 @@ def finish_setup(T: "trader.Trader", name: str, cfg: Dict) -> Dict:
                 continue
             accounts.append({**a, "recommended": risk.recommend_limits(a)})
     except Exception as e:  # noqa: BLE001 - a venue that cannot answer leaves the card empty
-        account_error = secrets.redact(str(e), _stored_values(name))
+        said = certs.fields(e, _stored_values(name), key=True)
+        account_error, account_told = said.pop("error"), said
     rules = cfg["rules"]
     passed = strategies_on_source(source, rules)
     active = [{"strategy": a["strategy"], "symbol": a["symbol"],
@@ -451,24 +452,28 @@ def finish_setup(T: "trader.Trader", name: str, cfg: Dict) -> Dict:
             "source": source,
             "accounts": accounts, "account": accounts[0] if accounts else None,
             "account_error": account_error,
+            **{f"account_{k}": v for k, v in account_told.items()},   # account_technical, account_steps (certs.py)
             "limits": state.load_config()["limits"], "limits_chosen_by_you": not state.limits_are_default(),
             "strategies": {"passed": passed, "active": active}}
 
 
 def apply_limits(chosen: Dict, engine: Optional["Live"] = None, source: str = "dashboard",
-                 by_user: Optional[bool] = None) -> Dict:
+                 by_user: Optional[bool] = None, tighten_only: bool = False) -> Dict:
     """Write the limits the user kept, through the very path ``opentradingagents limits
     --set`` uses, so the floor rules keep working and ``chosen_by_you`` becomes true. Only
     the known hard limits may be set; anything else is a mistake worth naming. ``by_user``: whether the
-    user did it, on the page or in a browser unlocked over the remote link (default: ``source`` says so)."""
+    user did it, on the page or in a browser unlocked over the remote link (default: ``source`` says so).
+    ``tighten_only``: the caller is not the page, so a value looser than the limit in force at the moment
+    of the write is refused, and nothing is written."""
     unknown = [k for k in chosen if k not in state.DEFAULT_CONFIG["limits"]]
     if unknown:
         raise ValueError(f"unknown limit {unknown[0]!r}. Known: {', '.join(state.DEFAULT_CONFIG['limits'])}")
     chosen = {k: risk.validate_limit(k, v) for k, v in chosen.items()}
-    cfg = state.load_config()
-    switchoff.validate_limits({**cfg["limits"], **chosen})
-    for k, v in chosen.items():
-        cfg = state.set_limit(k, v)
+
+    def judge(now: Dict) -> Optional[str]:
+        switchoff.validate_limits({**now, **chosen})
+        return state.limits_loosening_reason(chosen, now) if tighten_only else None
+    cfg = state.set_limits(chosen, judge) if chosen else state.load_config()
     if chosen:
         trader._journal("limits_set", source=source, changed=dict(chosen))
         if any(k in switchoff.CONFIG_KEYS for k in chosen):
@@ -777,7 +782,7 @@ def scan_active(cfg: Dict) -> Dict:
             item, _ = evaluate(s, a["symbol"], _load_candles(src, a["symbol"], s.timeframe), cfg, source=src)
             rows.append(item)
         except Exception as e:  # noqa: BLE001
-            errors.append({"strategy": a["strategy"], "symbol": a["symbol"], "error": str(e)})
+            errors.append({"strategy": a["strategy"], "symbol": a["symbol"], **certs.fields(e)})
     return {"rows": rows, "errors": errors, "signal_log": signal_log(50)}
 
 
@@ -1008,7 +1013,7 @@ class Live:
                         item, new_sig = evaluate(s, symbol, candles, self.cfg, log=log, source=source)
                     except Exception as e:  # noqa: BLE001
                         item, new_sig = {"id": f"{s.name}:{symbol}", "strategy": s.name, "symbol": symbol,
-                                         "timeframe": timeframe, "state": "Error", "error": str(e)}, None
+                                         "timeframe": timeframe, "state": "Error", **certs.fields(e)}, None
                     if forming:
                         item["candle"] = forming
                         _mark(item, forming["close"])
@@ -2151,7 +2156,7 @@ class _Handler(BaseHTTPRequestHandler):
             try:
                 self._json(200, finish_setup(self.live.trader, q["name"], self.live.cfg))
             except Exception as e:  # noqa: BLE001
-                self._json(400, {"error": secrets.redact(str(e), _stored_values(q.get("name", "")))})
+                self._json(400, certs.fields(e, _stored_values(q.get("name", "")), key=True))
         elif u.path == "/api/events":
             self._events()
         else:
@@ -2218,7 +2223,8 @@ class _Handler(BaseHTTPRequestHandler):
                 limits = body.get("limits") or {}
                 if self._not_the_page(state.limits_loosening_reason(limits, state.load_config()["limits"])):
                     return
-                return self._json(200, apply_limits(limits, self.live, source=who["source"], by_user=user))
+                return self._json(200, apply_limits(limits, self.live, source=who["source"], by_user=user,
+                                                    tighten_only=not self._from_page()))
             elif u.path == "/api/sources":
                 # The Data page's one door, token-checked like every other action: with no id it
                 # returns the source list (which reveals settings, so it is not a plain GET); with
@@ -2250,7 +2256,7 @@ class _Handler(BaseHTTPRequestHandler):
                     return self._json(200, {"on": True, "ready": True,
                                             **sec_edgar.recent_filings(body.get("symbol", ""), contact, days)})
                 except Exception as e:  # noqa: BLE001 - a data source can never break a page
-                    return self._json(200, {"on": True, "ready": True, "error": str(e)[:200],
+                    return self._json(200, {"on": True, "ready": True, **certs.fields(e, limit=200),
                                             "says": "Could not reach SEC EDGAR this time."})
             elif u.path == "/api/screen":
                 # Run a screen (POST, token-checked, never a poll), off the request thread.
@@ -2292,7 +2298,7 @@ class _Handler(BaseHTTPRequestHandler):
                     return self._json(200, {"on": True, "days": days, "rates": rows,
                                             "note": "Rates for the past are used only from the day after they were set."})
                 except Exception as e:  # noqa: BLE001
-                    return self._json(200, {"on": True, "error": str(e)[:200],
+                    return self._json(200, {"on": True, **certs.fields(e, limit=200),
                                             "says": "Could not reach the US Treasury this time."})
             elif u.path == "/api/ccxt/install":
                 threading.Thread(target=self.live.install_ccxt, daemon=True).start()
@@ -2403,7 +2409,7 @@ class _Handler(BaseHTTPRequestHandler):
                     if k == "notes":
                         state.set_profile(notes=v)
                     else:
-                        state.answer(k, v, from_dashboard=self._from_page())
+                        state.answer(k, v, from_dashboard=self._from_page(), tighten_only=not self._from_page())
                         if k == "max_total_loss_usd" and self._from_page():
                             release_raised_floor(state.load_config()["limits"].get(k), self.live)
                 return self._json(200, state.onboarding())
@@ -2413,11 +2419,12 @@ class _Handler(BaseHTTPRequestHandler):
                 if self._not_the_page(state.rules_loosening_reason(body.get("rules") or {},
                                                                    state.load_config()["rules"])):
                     return
-                for k, v in (body.get("rules") or {}).items():
+                chosen = body.get("rules") or {}
+                for k in chosen:
                     if k not in state.DEFAULT_CONFIG["rules"]:
                         raise ValueError(f"unknown rule {k!r}")
-                    state.set_rule(k, float(v))
-                rules = state.load_config()["rules"]
+                rules = state.set_rules({k: float(v) for k, v in chosen.items()},
+                                        tighten_only=not self._from_page())["rules"]
                 return self._json(200, {"rules": rules, "chosen_by_you": not state.rules_are_default(),
                                         "strategies": reevaluate(rules)})
             elif u.path == "/api/trade-settings":
@@ -2618,7 +2625,9 @@ class _Handler(BaseHTTPRequestHandler):
         except Exception as e:  # noqa: BLE001
             # Whatever the route and whatever it names, a venue's words never show a stored key.
             hide = hide + [v for n in T.connections() for v in _stored_values(n)]
-            self._json(400, {"error": secrets.redact(str(e), hide)})
+            # A certificate this computer cannot verify is told in plain words (certs.py).
+            self._json(400, certs.fields(e, hide, key=u.path in (
+                "/api/connections/add", "/api/connections/test", "/api/connections/rebaseline")))
 
     def _events(self):
         q: queue.Queue = queue.Queue(maxsize=500)

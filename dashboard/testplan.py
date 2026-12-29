@@ -90,14 +90,16 @@ def setting() -> Dict:
 
 
 def set_mode(mode: Any, source: str, page: bool = False) -> Dict:
-    """Only ``page`` (the user on the dashboard) may make it looser."""
+    """Only ``page`` (the user on the dashboard) may make it looser. Read, judged and written as one
+    step, so a stricter mode saved at the same moment is never put back; ``setting`` takes no lock."""
     if mode not in MODES:
         raise ValueError(f"mode must be one of {', '.join(MODES)}")
-    old = setting()["mode"]
-    if not page and MODES.index(mode) < MODES.index(old):
-        raise ValueError(f"moving the test plan from {old} to {mode} makes it looser; {PAGE_ONLY}")
-    state.write_json(SETTING_FILE, {"mode": mode, "set_at": int(time.time())})
-    state.journal("test_plan_setting", old=old, new=mode, source=source)
+    with state.exclusive(SETTING_FILE):
+        old = setting()["mode"]
+        if not page and MODES.index(mode) < MODES.index(old):
+            raise ValueError(f"moving the test plan from {old} to {mode} makes it looser; {PAGE_ONLY}")
+        state.write_json(SETTING_FILE, {"mode": mode, "set_at": int(time.time())})
+        state.journal("test_plan_setting", old=old, new=mode, source=source)
     return setting()
 
 

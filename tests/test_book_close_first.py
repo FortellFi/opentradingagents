@@ -229,6 +229,18 @@ def test_a_setting_changed_during_the_read_sends_nothing_and_never_holds_the_clo
     assert rows("skipped")[-1]["reason"] == ev["reason"]
 
 
+@pytest.mark.parametrize("reversal", [False, True])
+def test_a_rule_that_switched_it_off_during_the_read_is_named(t, reversal):
+    if reversal:
+        held(t, "watch")
+    else:
+        book_check.set_rule({"mode": "watch"}, source="dashboard", page=True)
+    t.during = lambda: deploy("off", switched_off={"reason": "3 losses in a row", "at": int(time.time())})
+    ev = t.handle_signal(sig("short"), {**AUTO, "deployed": True}, RISK)
+    assert ev["event"] == "skipped" and ev["reason"] == "switched off by your rule: 3 losses in a row"
+    assert sent() == (["close"] if reversal else []) and rows("skipped")[-1]["reason"] == ev["reason"]
+
+
 def test_an_exit_is_never_held_back_by_the_setting(t):
     held(t, "block")
     (state.home() / "deployments.json").write_text("{not json")

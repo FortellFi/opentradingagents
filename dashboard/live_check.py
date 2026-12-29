@@ -69,7 +69,7 @@ import re
 import statistics
 from typing import Callable, Dict, List, Optional, Tuple
 
-from . import events, stats
+from . import certs, events, stats
 
 #: Journal events that record why a signal was NOT traded, newest wins when several share an id.
 _MISS_EVENTS = ("skipped", "rejected", "failed", "nofill", "approval_expired",
@@ -864,9 +864,9 @@ def report(cfg: Dict, strategy: Optional[str] = None, symbol: Optional[str] = No
                                    costs_mod, deployments, exits, now))
         except Exception as e:  # noqa: BLE001 - one unreachable market must not hide the rest
             pairs.append({"strategy": strat, "symbol": sym, "connection": conn,
-                          "error": f"{e}. Check the market's candle source is reachable and reaches "
+                          "error": f"{certs.brief(e)}. Check the market's candle source is reachable and reaches "
                                    f"back to the first live trade, then try again.",
-                          "says": f"{strat} on {sym}: could not replay ({e}). Check the candle "
+                          "says": f"{strat} on {sym}: could not replay ({certs.brief(e)}). Check the candle "
                                   f"source and try again."})
 
     overall = _overall(pairs)

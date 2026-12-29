@@ -307,10 +307,11 @@ def _changed(old: Dict, change: Optional[Dict]) -> Dict:
     return validate({k: v for k, v in {**old["rule"], **(change or {})}.items() if k != "ever_listed"})
 
 
-def needs_the_page(change: Dict) -> Optional[str]:
+def needs_the_page(change: Dict, old: Optional[Dict] = None) -> Optional[str]:
     """Why only the person may make this change, or None when it is as strict as now or stricter.
-    Raises ValueError for a change that is not a setting."""
-    old = load()
+    Raises ValueError for a change that is not a setting. ``old``: the rule it is compared with
+    (``load``), read now when not given."""
+    old = old or load()
     rule = _changed(old, change)
     if old["problem"]:
         return f"the news source rule in force cannot be read; {PAGE_ONLY}"
@@ -319,14 +320,16 @@ def needs_the_page(change: Dict) -> Optional[str]:
 
 
 def set_rule(change: Dict, source: str, page: bool = False) -> Dict:
-    """Write the rule. Only the page may loosen it."""
-    old = load()
-    rule = _changed(old, change)
-    why = None if page else needs_the_page(change)
-    if why:
-        raise ValueError(why)
-    ever = [d for d in guarded({**old["rule"], "official": old["rule"]["official"] + rule["official"]})
-            if d not in DEFAULT_OFFICIAL]
-    state.write_json(FILE, {**rule, "ever_listed": ever, "set_by": source, "set_at": int(time.time())})
-    state.journal("news_sources_set", old=old["rule"], new=rule, says=describe(rule), source=source)
+    """Write the rule. Only the page may loosen it. Read, judged and written as one step, so a
+    stricter rule saved at the same moment is never put back; ``load`` takes no lock."""
+    with state.exclusive(FILE):
+        old = load()
+        rule = _changed(old, change)
+        why = None if page else needs_the_page(change, old)
+        if why:
+            raise ValueError(why)
+        ever = [d for d in guarded({**old["rule"], "official": old["rule"]["official"] + rule["official"]})
+                if d not in DEFAULT_OFFICIAL]
+        state.write_json(FILE, {**rule, "ever_listed": ever, "set_by": source, "set_at": int(time.time())})
+        state.journal("news_sources_set", old=old["rule"], new=rule, says=describe(rule), source=source)
     return status()

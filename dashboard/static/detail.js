@@ -960,6 +960,52 @@ function fromRow(run){
     <button class="dbtn" data-detbt="${esc(run.strategy)}|${run.n}">See the backtest</button></div></div>`;
 }
 
+/** Recent form: the last 7 and 30 days beside the long tested result, so a strategy that has
+ *  quietly stopped paying shows up without reading the whole run. The maths is all server side
+ *  (dashboard/recent.py); this only lays the two windows out. Real trades win over paper when
+ *  the account trading now has any; the kind is named on every line so the two are never
+ *  confused. A quiet amber mark means the window is below what the test led to expect for that
+ *  many trades; it is information only and switches nothing. */
+function recentCard(rc){
+  if (!rc || !rc.kind_available) return "";
+  const cnt = n => `${n} trade${n === 1 ? "" : "s"}`;
+  const covers = w => w.run_short && isNum(w.covers_days) ? ` <small class="rc-c">covers ${Math.round(w.covers_days)} days</small>` : "";
+  const line = w => {
+    const tag = w.kind === "real" ? `<span class="dtag">live</span>`
+      : w.kind === "paper" ? `<span class="dtag">on paper</span>` : "";
+    let val, tone = "", tip = w.says || "";
+    if (w.status === "ok" && w.kind === "real"){
+      val = `${isNum(w.net_pnl) ? fmtUsdS(w.net_pnl, 0) : DASH} <small class="rc-n">${cnt(w.trades)}${covers(w)}</small>`;
+      tone = isNum(w.net_pnl) ? toneOf(w.net_pnl) : "";
+    } else if (w.status === "ok"){
+      val = `${isNum(w.return_pct) ? fmtPct(w.return_pct, 1) : DASH} <small class="rc-n">${cnt(w.trades)}${covers(w)}</small>`;
+      tone = isNum(w.return_pct) ? toneOf(w.return_pct) : "";
+      tip = w.basis ? `${w.says} The percent is ${w.basis}.` : w.says;
+    } else {
+      // honest "little data": running N days, or no trades, as a muted word in place of a number
+      val = `<span class="rc-mut">${w.status === "too_young" ? `running ${ago0(w.run_days)}` : "no trades"}</span>`;
+    }
+    return `<div class="rc-row${w.worse ? " worse" : ""}">
+      <span class="rc-l">${esc(w.label)}${tag}</span>
+      <span class="rc-v ${tone} ${tip ? "jar" : ""}"${tip ? ` data-tip="${esc(tip)}"` : ""}>${w.worse ? `<i class="rc-flag" aria-hidden="true">!</i>` : ""}${val}</span></div>`;
+  };
+  // the quiet reference row, so the recent rows are compared against a shown number, like with
+  // like: per-trade measures, with the test's period spelled out, never a years percent read as 7 days
+  const t = rc.tested;
+  const testedRow = t ? `<div class="rc-row rc-tested">
+      <span class="rc-l">Tested<span class="dtag ref">past prices</span></span>
+      <span class="rc-v rc-refv ${t.says ? "jar" : ""}"${t.says ? ` data-tip="${esc(t.says)}"` : ""}>${
+        isNum(t.return_pct) ? `${fmtPct(t.return_pct, 1)} <small class="rc-n">${esc(t.period_says || "its test")}${isNum(t.trades) ? ", " + cnt(t.trades) : ""}</small>`
+        : isNum(t.avg_r) ? `${(t.avg_r >= 0 ? "+" : "\u2212") + Math.abs(t.avg_r).toFixed(2)}R <small class="rc-n">a trade${isNum(t.trades) ? ", " + cnt(t.trades) : ""}</small>`
+        : `<span class="rc-mut">no tested number</span>`}</span></div>` : "";
+  return `<div class="dcard pd-recent"><div class="dhead"><h2>Last 7 and 30 days</h2>
+      <span class="dnote jar" data-tip="How this strategy has done lately, beside its tested result. Real trades are shown when it trades live, else paper. A mark means a window is below what the test led to expect on the average result per trade. Information only.">beside the tested result, net of costs</span></div>
+    <div class="dbody rc-rows">${(rc.windows || []).map(line).join("")}${testedRow}</div></div>`;
+}
+
+/** Whole days as a short word, for the "running N days" honest state. */
+function ago0(d){ const n = Math.max(0, Math.floor(d || 0)); return n < 1 ? "under a day" : `${n} day${n === 1 ? "" : "s"}`; }
+
 export function paperDetail(t, run, cmp){
   cmp = cmp || {symbol: t.symbol, onSymbol: true, otherMarket: ""};
   const live = t.also_live_on || [], r = t.readiness || {}, curve = t.equity_curve || [], closed = t.closed || [];
@@ -1079,6 +1125,7 @@ export function paperDetail(t, run, cmp){
   <div class="btv-chips">${chips}</div>${versionLine(t.strategy, t.symbol, "paper")}
   ${tiles}
   ${now3}
+  ${recentCard(t.last_days)}
   ${eqCard}
   ${paperSplit(t, run, cmp)}
   ${fills}
