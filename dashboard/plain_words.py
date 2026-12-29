@@ -23,11 +23,16 @@ import json
 import re
 from typing import Any, Dict, Iterable, List, Optional, Tuple  # noqa: F401
 
+from . import certs
+
 #: Fields shown to people that may carry an error or a reason. Each keeps its name and holds the
 #: plain sentence; ``detail`` beside it holds the original when it differs.
 FIELDS = ("error", "reason", "account_loss_error")
 LIST_FIELDS = ("reasons",)
 DETAIL = "detail"
+#: The technical text of a certificate this computer could not verify (certs.py), folded on the page:
+#: shown as it is, with anything key-like hidden like every other text.
+HIDE_ONLY = ("technical", "account_technical")
 #: The general sentence for an error no rule knows.
 UNKNOWN = "Something went wrong. The details have the full text."
 
@@ -206,6 +211,8 @@ def _own(text: str) -> Optional[str]:
 @functools.lru_cache(maxsize=4096)
 def _plain(text: str, status_view: bool) -> str:
     s = text.strip()
+    if any(said in s for said in certs.SHORT.values()):
+        return text   # certs.py already said it plainly: the cause must not become "could not reach"
     own = _own(s)
     if own:
         return own
@@ -352,6 +359,10 @@ def fields(d: Dict[str, Any], status_view: Optional[bool] = None) -> Dict[str, A
                 out = out if out is not None else dict(d)
                 out[k] = new
                 details.extend(_hide(x) for x, y in zip(v, new) if x in changed and _differs(y, _hide(x)))
+    for k in HIDE_ONLY:
+        if isinstance(d.get(k), str) and _hide(d[k]) != d[k]:
+            out = out if out is not None else dict(d)
+            out[k] = _hide(d[k])
     if isinstance(d.get(DETAIL), str) and _hide(d[DETAIL]) != d[DETAIL]:   # a detail of its own
         out = out if out is not None else dict(d)
         out[DETAIL] = _hide(d[DETAIL])

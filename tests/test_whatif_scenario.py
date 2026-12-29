@@ -172,20 +172,23 @@ def test_a_refused_signal_with_no_connection_belongs_to_the_account_of_its_time(
                 "at": int(at), "error": "busy"}
     log = [failed(began - 5 * 86400), *log, failed(now - 60)]
     rows = whatif.not_traded(log, [])
-    mine = whatif._name_the_account(rows, log, "current")
+    book = accounts.load(strict=False)
+    named = whatif._name_the_account(rows, log, book)
+    mine = accounts.scope(named, "current", book)
     assert [r["at"] for r in mine if r["strategy"] == "box-fade"] == [now - 60]
     assert all(r["connection"] == CONN and r["account"] == "a2"
                for r in mine if r["strategy"] == "box-fade")
-    assert len(whatif._name_the_account(rows, log, "all")) == len(rows)
+    assert len(named) == len(rows)
 
 
 def test_a_failed_try_that_opened_after_all_was_traded():
+    from dashboard import accounts
     now = int(time.time())
     write_home(now, [{"name": "sample-trend", "symbol": "ZEPH", "live": [1.0], "ref": None}])
     sig = f"box-fade:GLID:{(now - 90) * 1000}:enter_long"
     log = [{"event": "failed", "signal": sig, "at": now - 80, "error": "busy"},
            {"event": "opened", "signal": sig, "at": now - 60, "connection": CONN, "symbol": "GLID"}]
-    assert whatif._name_the_account(whatif.not_traded(log, []), log, "current") == []
+    assert whatif._name_the_account(whatif.not_traded(log, []), log, accounts.load(strict=False)) == []
 
 
 # ------------------------------------------------------------- the replayed pools never hold a request

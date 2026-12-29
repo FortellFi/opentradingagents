@@ -13,7 +13,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 from threading import RLock
-from typing import Any, Dict, Iterator, List, Optional
+from typing import Any, Callable, Dict, Iterator, List, Optional
 
 from . import kept
 
@@ -134,6 +134,12 @@ DEFAULT_CONFIG = {
         # to pin your own for every run.
         "fee_bps": 0.0,
         "slippage_bps": 0.0,
+        # What a stop costs when it is hit as the US stock market opens, on a stock that trades 24/7:
+        # the price jumps there, so the trade loses this much more than planned, in R (0.25 = 1.25
+        # times the planned loss). Backtests and new paper runs charge it as its own cost line; it
+        # never touches a live order, crypto, commodities or daily candles. 0 or off = not charged.
+        # Measured, with its spread, in docs/stock-hours.md.
+        "open_stop_extra_r": 0.25,
         "intent_ttl_minutes": 15,
         # Seconds between checks that each open position is still open at the exchange (its
         # stop or target may have fired there). Unset = the venue's own pace: 15 s, or 60 s on
@@ -669,7 +675,7 @@ def set_profile(**fields) -> Dict[str, Any]:
     return profile()
 
 
-def answer(key: str, value: Any, from_dashboard: bool = False) -> Dict[str, Any]:
+def answer(key: str, value: Any, from_dashboard: bool = False, tighten_only: bool = False) -> Dict[str, Any]:
     """Record one onboarding answer, wherever it belongs.
 
     The caller does not need to know whether a question shapes the conversation or the
@@ -682,7 +688,8 @@ def answer(key: str, value: Any, from_dashboard: bool = False) -> Dict[str, Any]
     journalled as ``limits_set``. A first floor is refused there as ``limits --set`` refuses
     it: it is set in the dashboard while connecting. The dashboard, where the user is and
     which confirms the change, passes ``from_dashboard=True`` and may set or loosen it. A
-    refused answer writes nothing and is not marked answered."""
+    refused answer writes nothing and is not marked answered. ``tighten_only``: pass rules may
+    only get stricter too (a program that posts to the dashboard; the CLI's own rule is unchanged)."""
     q = _BY_KEY.get(key)
     if q is None:
         raise ValueError(f"unknown onboarding question {key!r}. "
@@ -695,8 +702,7 @@ def answer(key: str, value: Any, from_dashboard: bool = False) -> Dict[str, Any]
     elif target == "profile":
         set_profile(**{key: value})
     elif key == "rules":
-        for k, v in value.items():
-            set_rule(k, v)
+        set_rules(value, tighten_only=tighten_only)
     elif path.startswith("limits.") and not from_dashboard:
         _answer_limit(path.split(".", 1)[1], value)
     else:
@@ -727,10 +733,7 @@ def _answer_limit(key: str, value: Any) -> None:
     written and journalled the same way. Raises ValueError and writes nothing if refused."""
     from . import risk, trader   # here, not at the top: both import this module
     value = risk.validate_limit(key, value)
-    refusal = limits_loosening_reason({key: value}, load_config()["limits"])
-    if refusal:
-        raise ValueError(refusal)
-    set_limit(key, value)
+    set_limits({key: value}, lambda now: limits_loosening_reason({key: value}, now))
     trader._journal("limits_set", changed={key: value}, **agent_tags())   # who asked, as limits --set
 
 
@@ -865,15 +868,23 @@ def set_config_path(path: str, value) -> Dict[str, Any]:
     return set_config_paths({path: value})
 
 
-def set_config_paths(values: Dict[str, Any]) -> Dict[str, Any]:
+def set_config_paths(values: Dict[str, Any],
+                     judge: Optional[Callable[[Dict[str, Any]], Optional[str]]] = None) -> Dict[str, Any]:
     """Change several values in config.yaml in one write, keeping everything else.
 
     One writer at a time, in this process and across processes: the dashboard and the CLI both
     write this file, and a writer holding an older copy would put back what the other changed (a
-    limit just tightened, for one)."""
+    limit just tightened, for one).
+
+    ``judge`` gets the config as it is under that lock and answers why this change is refused, or
+    None. A check made before the lock would judge an older file. A refusal is a ValueError and
+    writes nothing. It must not write the config itself (the lock is not re-entrant)."""
     p = config_path()
     with _config_lock():
         user = (yaml.safe_load(p.read_text()) if p.exists() else {}) or {}
+        why = judge(_deep_merge(DEFAULT_CONFIG, user)) if judge else None
+        if why:
+            raise ValueError(why)
         for path, value in values.items():
             node = user
             parts = path.split(".")
@@ -892,16 +903,25 @@ def set_config_paths(values: Dict[str, Any]) -> Dict[str, Any]:
 
 
 _config_mutex = RLock()
+_config_held = threading.local()
 
 
 @contextmanager
 def _config_lock() -> Iterator[None]:
-    """Hold while config.yaml is read, changed and written back."""
+    """Hold while config.yaml is read, changed and written back. Never taken twice by one thread: the
+    file lock would then wait for itself for ever, and every later change of a setting behind it. A
+    ``judge`` that writes the config is a mistake in the code, so it fails at once and says so."""
     with _config_mutex:
+        if getattr(_config_held, "on", False):
+            raise RuntimeError("the config is being changed already by this same step, so nothing was written")
         with open(home() / ".config.lock", "a") as f:
             if fcntl:
                 fcntl.flock(f, fcntl.LOCK_EX)
-            yield   # closing the file lets the lock go
+            _config_held.on = True
+            try:
+                yield   # closing the file lets the lock go
+            finally:
+                _config_held.on = False
 
 
 def set_limit(key: str, value) -> Dict[str, Any]:
@@ -913,22 +933,41 @@ def set_limit(key: str, value) -> Dict[str, Any]:
     negative) can never be stored. This is a value check, not a direction check: the dashboard
     may still loosen a limit, it just may not store nonsense. ``None`` is allowed (the floor
     before it is set), and 0 is allowed (the strictest value, never "unlimited")."""
-    if _is_number(value):
-        if not math.isfinite(value):
-            raise ValueError(f"{key} must be a finite amount, not {value}")
-        if value < 0:
-            raise ValueError(f"{key} must be zero or more, not {_fmt_amount(value)}")
-    return _set_section("limits", key, value)
+    return set_limits({key: value})
+
+
+def set_limits(values: Dict[str, Any],
+               judge: Optional[Callable[[Dict[str, Any]], Optional[str]]] = None) -> Dict[str, Any]:
+    """``set_limit`` for several limits in one write, all or none. ``judge`` gets the limits in force
+    at the moment of the write and answers why the change is refused, or None (``set_config_paths``):
+    how a caller that may only tighten is held to a limit the user tightened a moment ago."""
+    def check(now: Dict[str, Any]) -> Optional[str]:
+        why = judge(now) if judge else None
+        for key, value in values.items():
+            if why is None and _is_number(value) and not math.isfinite(value):
+                why = f"{key} must be a finite amount, not {value}"
+            if why is None and _is_number(value) and value < 0:
+                why = f"{key} must be zero or more, not {_fmt_amount(value)}"
+        return why
+    return _set_section("limits", values, check)
 
 
 def set_rule(key: str, value) -> Dict[str, Any]:
     """Change one pass rule. Moving one re-decides every strategy's verdict, which is the
     point: the rules are settings, not a readout."""
-    return _set_section("rules", key, value)
+    return set_rules({key: value})
 
 
-def _set_section(section: str, key: str, value) -> Dict[str, Any]:
-    return set_config_path(f"{section}.{key}", value)
+def set_rules(values: Dict[str, Any], tighten_only: bool = False) -> Dict[str, Any]:
+    """``set_rule`` for several pass rules in one write, all or none. ``tighten_only``: refused when
+    one of them is looser than the rule in force at the moment of the write."""
+    return _set_section("rules", values,
+                        (lambda now: rules_loosening_reason(values, now)) if tighten_only else None)
+
+
+def _set_section(section: str, values: Dict[str, Any], judge=None) -> Dict[str, Any]:
+    return set_config_paths({f"{section}.{k}": v for k, v in values.items()},
+                            (lambda cfg: judge(cfg[section])) if judge else None)
 
 
 # ---------------------------------------------------------------- JSON helpers
@@ -970,32 +1009,45 @@ _exclusive_depth = threading.local()
 
 
 @contextmanager
-def exclusive(name: str) -> Iterator[None]:
+def exclusive(name: str, wait: bool = True) -> Iterator[bool]:
     """Hold ``<home>/<name>.lock`` for a read-modify-write of a file both the dashboard and the
     command line write (deployments.json and the locked copies of strategies). Re-entrant in one
-    thread, so a door that calls another door does not wait on itself."""
+    thread, so a door that calls another door does not wait on itself. Gives True while it is held.
+    ``wait`` False: when another thread or program holds it, give False at once and hold nothing."""
     key = str(home() / name)
     with _exclusive_guard:
         rl = _exclusive_locks.setdefault(key, threading.RLock())
-    with rl:
+    if not rl.acquire(blocking=wait):
+        yield False
+        return
+    try:
         held = getattr(_exclusive_depth, "keys", None)
         if held is None:
             held = _exclusive_depth.keys = {}
         if held.get(key):
             held[key] += 1
             try:
-                yield
+                yield True
             finally:
                 held[key] -= 1
             return
         with open(home() / (name + ".lock"), "a") as f:
+            mine = True
             if fcntl:
-                fcntl.flock(f, fcntl.LOCK_EX)
+                try:
+                    fcntl.flock(f, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:   # another program holds it, and we do not wait
+                    mine = False
+            if not mine:
+                yield False
+                return
             held[key] = 1
             try:
-                yield
+                yield True
             finally:
                 held[key] = 0   # closing the file lets the lock go
+    finally:
+        rl.release()
 
 
 @contextmanager

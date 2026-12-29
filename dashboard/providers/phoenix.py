@@ -595,3 +595,55 @@ def _register_book() -> None:
 
 
 _register_book()
+
+
+# ------------------------------------------------------------------ market hours (sessions.py)
+#
+# Phoenix's own hours for its stock and ETF markets, its ``us_equities_extended`` calendar (GET
+# /v1/market/{symbol}/market-calendar, read 2026-12-27; docs: real-world-assets/index-price):
+# prices come from outside from 20:00 ET the evening before a trading day to 20:00 ET on the day,
+# or to an early close at 13:00; otherwise (weekends, holidays, the evening before a holiday)
+# Phoenix prices from its own book. tests/test_sessions.py checks the rule against every date that
+# calendar lists. Its commodity markets follow another calendar and have none here.
+
+STOCK_HOURS = ("20:00", "20:00")
+#: Every market with that calendar in GET /v1/view/exchange/markets on 2026-12-27.
+STOCKS = frozenset(
+    "AAPL AMAT AMD AMZN ANT ARM ASML AVGO BABA BAC CBRS COIN CRCL CRDO CRM CRWD CRWV CSCO DELL EWY "
+    "GOOGL HOOD IBM INTC IREN JPM KLAC KORU KRE LLY META MRNA MRVL MSFT MSTR MU NBIS NET NFLX NVDA "
+    "ORCL PANW PLTR QCOM QQQ SHAZ SKHY SNDK SNOW SOXL SPCX SPY TLT TSLA TSM TXN".split())
+STOCKS_URL = API + "/v1/view/exchange/markets"
+STOCKS_FILE = "phoenix-stock-markets.json"   # markets listed since, as Phoenix answered
+
+
+def _listed_since() -> dict:
+    got = state.read_json(STOCKS_FILE, {})
+    return got if isinstance(got, dict) and isinstance(got.get("names"), list) else {"names": [], "at": 0}
+
+
+def calendar(symbol: str) -> Optional[dict]:
+    """The hours of the real market behind one Phoenix market, or None (crypto, commodities, FX)."""
+    from .. import sessions
+    m = market(symbol)
+    if m.upper() in STOCKS or m in _listed_since()["names"]:
+        return sessions.us_stocks(STOCK_HOURS)
+    return None
+
+
+def learn_stocks(symbol: str) -> None:
+    """Ask Phoenix which markets are stocks, for a market it may have listed since ``STOCKS`` was
+    written: one request, at most once a day, only from a command a person ran. A failure changes
+    nothing: the market then has no hours, as before."""
+    from .. import markets as kinds
+    if calendar(symbol) or kinds.asset_class(symbol) not in ("us_equity", "etf", "unknown"):
+        return
+    if time.time() - float(_listed_since().get("at") or 0) < 86_400:
+        return
+    try:
+        rows = _fetch(STOCKS_URL)
+        names = sorted({str(r["symbol"]) for r in rows
+                        if ((r.get("metadata") or {}).get("calendar") or {}).get("id") == "us_equities_extended"
+                        and _NAME_OK.fullmatch(str(r["symbol"]))})
+        state.write_json(STOCKS_FILE, {"names": names, "at": time.time()})
+    except (ValueError, OSError, KeyError, TypeError, AttributeError):
+        pass

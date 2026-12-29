@@ -622,6 +622,7 @@ function claudeShort(e){
       : e.mode === "ask" ? `set ${sym} to ask-first`.trim()
       : `trading off for ${sym}, still on paper`.replace(" for ,", ",");   // mode off: not "stopped watching"
   }
+  if (e.event === "weights_set") return "changed the strategy weights";
   if (e.event === "kill_switch") return e.on ? "used the kill switch" : "cleared the kill switch";
   if (e.event === "limits_set") return "changed the limits";
   if (e.event === "switch_off_rule") return `${e.cleared ? "cleared" : "set"} a switch-off rule`;

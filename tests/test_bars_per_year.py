@@ -147,7 +147,8 @@ def test_holdout_uses_the_same_rate(daily_strategy):
     cut = len(candles) - int(len(candles) * 0.3)
     tail = backtest.run(s, candles, oos_fraction=0.0, trade_from_ts=candles[cut]["ts"],
                         keep_curve=True)
-    per_bar = _per_bar_sharpe([v for _, v in tail["curve"]])
+    # measured from the equity before its first bar, which can already hold a trade
+    per_bar = _per_bar_sharpe([10_000.0] + [v for _, v in tail["curve"]])
     bpy = backtest.bars_per_year(stamps, "1d")
     assert res["holdout"]["sharpe"] == round(per_bar * math.sqrt(bpy), 3)
 

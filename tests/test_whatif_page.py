@@ -376,6 +376,21 @@ def test_nothing_lost_limit_details_holds_extra_and_earlier():
     assert "Your max was" in html                                    # the earlier-limits note
 
 
+def test_worst_details_judge_each_account_by_itself():
+    """Two accounts: which one breaches, which one cannot be judged and which has no limit are each named."""
+    def details(**aao):
+        wf = whatif_fixture()
+        wf["all_at_once"] = {**wf["all_at_once"], "accounts": 2, "worst_case_connection": "big", **aao}
+        wf["headline"] = {**wf["headline"], "risk_per_trade_usd": None}
+        return _run(wf, size_fixture(), None, {"choice": "worst", "open": {"worst": True}})["html"]
+    html = details(floor_breached=True, accounts_breached=["big"], accounts_not_judged=["<b>small"])
+    assert "would breach on big" in html and "not judged: &lt;b&gt;small" in html and "<b>small" not in html
+    html = details(floor_known=False, accounts_not_judged=["small"])
+    assert "cannot be judged for small: no real trade there to size it by" in html
+    html = details(floor_known=False, accounts_not_judged=[], accounts_without_floor=["small"])
+    assert "no loss limit set for small" in html
+
+
 def test_nothing_lost_worst_details_holds_the_past_moment():
     html = _details_open("worst")
     assert "The worst past moment" in html

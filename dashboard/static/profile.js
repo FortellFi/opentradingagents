@@ -4,7 +4,7 @@ import {getJSON, post} from "./app.js";
 import {RULE_ROWS} from "./desk.js";
 import {epPaint} from "./eventpause.js";
 import {connect} from "./live.js";
-import {S, fmtUsd, info, now, remoteCan, remoteWhy} from "./state.js";
+import {S, fmtUsd, hereOnly, info, now, remoteCan, remoteWhy} from "./state.js";
 import {bcPaint} from "./bookcheck.js";
 import {askConfirm, conns} from "./trading.js";
 
@@ -75,8 +75,8 @@ export function lateSetting(st){
       ${st.failed ? `<p class="help down" role="alert">This setting could not be read. Open this page again to retry.</p></div></div>` : `
       <p class="help">For a new entry on Auto that is still valid when the app is back. Never an exit or a stop, and your limits always apply.</p>
       ${st.problem ? `<p class="help down" role="alert">${esc(st.problem)}.</p>` : ""}
-      <div class="opts">${LATE_CHOICES.map(([v, label, note]) => `
-        <button type="button" class="opt" data-latechoice="${v}" aria-pressed="${st.choice === v}"><b>${label}</b><small>${note}</small></button>`).join("")}</div>
+      ${hereOnly(`<div class="opts">${LATE_CHOICES.map(([v, label, note]) => `
+        <button type="button" class="opt" data-latechoice="${v}" aria-pressed="${st.choice === v}"><b>${label}</b><small>${note}</small></button>`).join("")}</div>`)}
       <p class="dnote" style="margin-top:8px">${esc(by)}</p></div></div>`}`;
 }
 async function lateSave(choice){
@@ -95,12 +95,12 @@ export function newsSetting(st){
     <div class="profq"><div class="qh"><h3>How many sources does a news finding need?</h3></div>
       <p class="help">Only for strategies with a news check. One made-up story on one site should not decide what runs. Before live, a finding waits for your answer either way.</p>
       ${st.problem ? `<p class="help down" role="alert">${esc(st.problem)}.</p>` : ""}
-      <div class="opts">${NEWS_MIN.map(([v, label, note]) => `
+      ${hereOnly(`<div class="opts">${NEWS_MIN.map(([v, label, note]) => `
         <button type="button" class="opt" data-newsmin="${v}" aria-pressed="${st.min_sources === v}"><b>${label}</b><small>${note}</small></button>`).join("")}</div>
       ${st.min_sources === 2 ? `<p class="help" style="margin-top:14px">Official sites: one of these is enough on its own.</p>
       ${st.official.length ? `<ul class="nr-sites">${st.official.map(d => `<li>${esc(d)}<button type="button" data-newsdrop="${esc(d)}" aria-label="Take ${esc(d)} off the list">×</button></li>`).join("")}</ul>` : `<p class="dnote">None on the list.</p>`}
       <div class="nr-add"><input type="text" id="newssite" maxlength="80" placeholder="such as your exchange's own notice site" aria-label="A site to add to the official list" autocomplete="off" spellcheck="false">
-        <button type="button" class="dbtn" data-newsadd="1">Add site</button></div>` : ""}
+        <button type="button" class="dbtn" data-newsadd="1">Add site</button></div>` : ""}`)}
       <p class="dnote" style="margin-top:8px">${esc(st.cannot_judge || "")}</p></div></div>`;
 }
 async function newsSave(change){
@@ -121,10 +121,10 @@ export function scepticSetting(st){
     <div class="profq"><div class="qh"><h3>Must someone else try to prove a strategy wrong?</h3></div>
       <p class="help">After a backtest passes, a different agent, session or person argues against it and records a verdict. A strategy already running is never stopped by it.</p>
       ${st.problem ? `<p class="help down" role="alert">${esc(st.problem)}.</p>` : ""}
-      <div class="opts">${SCEPT_MODES.map(([v, label, note]) => `
+      ${hereOnly(`<div class="opts">${SCEPT_MODES.map(([v, label, note]) => `
         <button type="button" class="opt" data-sceptmode="${v}" aria-pressed="${st.mode === v}" ${v === "required" && lockOff && st.mode !== v ? "disabled" : ""}><b>${label}</b><small>${note}</small></button>`).join("")}</div>
       ${st.mode === "required" ? `<p class="help" style="margin-top:14px">When is it held?</p><div class="opts">${SCEPT_BEFORE.map(([v, label, note]) => `
-        <button type="button" class="opt" data-sceptbefore="${v}" aria-pressed="${both === (v !== "live")}"><b>${label}</b><small>${note}</small></button>`).join("")}</div>` : ""}
+        <button type="button" class="opt" data-sceptbefore="${v}" aria-pressed="${both === (v !== "live")}"><b>${label}</b><small>${note}</small></button>`).join("")}</div>` : ""}`)}
       ${lockOff ? `<p class="dnote" style="margin-top:8px">Required needs the version lock, or an edit would run without a review. Switch it on with <code>${esc(st.version_lock_cmd)}</code>.</p>` : ""}
       <p class="dnote" style="margin-top:8px">${esc(st.limit || "")}</p></div></div>`;
 }

@@ -4,7 +4,7 @@
 // account, and the honest "if you had taken every one" block. Every string put in HTML is
 // escaped. Top-level names are unique (wi*/WI) so the render test can inline this in one scope.
 import {esc, numHTML, joinParts, PART_SEP} from "./util.js";
-import {fmtUsd, fmtUsdS, info, now, render} from "./state.js";
+import {S, fmtUsd, fmtUsdS, info, now, render} from "./state.js";
 import {getJSON, writeHash} from "./app.js";
 import {DV, gvBar, positionOpenPnl} from "./desk-v3.js";
 import {trading} from "./trading.js";
@@ -50,17 +50,22 @@ function wiScope(){ return DV && DV.gv && DV.gv !== "all" ? DV.gv : null; }
 // Fetch the report for the current filters. Called when the mode is switched to What if and
 // when a server-side filter changes; never on a page poll. On completion it re-renders Desk.
 export async function ensureWhatif(force){
-  const scope = wiScope(), acct = acctScope();   // and the account in view (the Account menu)
-  if (!force && WI.data && WI.scope === scope && WI._rule === WI.rule && WI._acct === acct) return;
+  // the page follows the Account menu; the line on the Desk is always about the accounts trading now
+  const scope = wiScope(), acct = S.view === "whatif" && S.data ? acctScope() : "current";
+  const same = WI.scope === scope && WI._acct === acct;
+  if (!force && (WI.data || WI.loading) && same && WI._rule === WI.rule) return;
+  if (!same) WI.data = null;   // never one account's numbers under another's name while it loads
+  const ask = WI._ask = (WI._ask || 0) + 1;
   WI.loading = true; WI.err = null; WI.scope = scope; WI._rule = WI.rule; WI._acct = acct;
+  let data = null, err = null;
   try {
-    const qs = [];
+    const qs = ["account=" + encodeURIComponent(acct)];
     if (scope) qs.push("connection=" + encodeURIComponent(scope));
-    if (acct && acct !== "current") qs.push("account=" + encodeURIComponent(acct));
     if (WI.rule) qs.push("rule=" + encodeURIComponent(WI.rule));
-    WI.data = await getJSON("/api/whatif" + (qs.length ? "?" + qs.join("&") : ""));
-  } catch (e){ WI.err = e.message || "could not load"; WI.data = null; }
-  WI.loading = false;
+    data = await getJSON("/api/whatif?" + qs.join("&"));
+  } catch (e){ err = e.message || "could not load"; }
+  if (ask !== WI._ask) return;   // asked again since, for another account or filter: that answer counts
+  WI.data = data; WI.err = err; WI.loading = false;
   render();
 }
 
@@ -248,7 +253,7 @@ export function whatifSection(data, state){
   if (state.err) return wiShell(wiNote("Could not load the what-if view: " + esc(state.err)));
   if (!data) return wiShell(wiNote("Working out what if ..."));
   const h = data.headline || {};
-  if (!h.signals) return wiShell(wiEmpty(h));
+  if (!h.signals) return wiShell(wiEmpty(h, data));
   return wiShell(
     wiHeadline(h, data) +
     wiRuleTable(data.by_rule || [], state.rule) +
@@ -263,9 +268,11 @@ function wiShell(inner){
 }
 function wiNote(txt){ return `<div class="wi-note">${txt}</div>`; }
 
-function wiEmpty(h){
+function wiEmpty(h, data){
+  const f = (data && data.filters) || {}, narrowed = f.account_scope && f.account_scope !== "all";
   const msg = (h && h.catching_up)
     ? "Prices are catching up on the signals you did not trade. Check back in a moment."
+    : narrowed ? "Every signal was traded, or there are no signals yet, on the account in view."
     : "Every signal was traded, or there are no signals yet. Nothing was left on the table.";
   return `<div class="wi-empty"><div class="wi-empty-t">What if</div>
     <div class="wi-empty-l">${esc(msg)}</div></div>`;
@@ -281,17 +288,29 @@ function wiDay(ts){
   } catch (e){ return ""; }
 }
 
+// where the dollars come from (one size, or each account's own), and what to say when an account has
+// none yet. Plain text: the first goes in the hover, the second stays on the card.
+function wiSizes(h){
+  const label = h.risk_label || "what your real trades risked";
+  const by = h.risk_by_account || [], known = by.filter(a => a.risk_usd != null), none = by.filter(a => a.risk_usd == null);
+  const name = a => a.name || a.connection || "unnamed account";
+  if (!known.length && h.risk_per_trade_usd == null) return {use: "", missing: `No dollars: ${label}.`};
+  const sizes = by.length > 1 ? ": " + known.map(a => `${name(a)} ${fmtUsd(a.risk_usd, 2)}`).join(", ") : ` (${fmtUsd(h.risk_per_trade_usd, 2)})`;
+  return {use: `Dollars use ${label}${sizes}.`,
+    missing: none.length ? `No dollars for ${none.map(name).join(", ")}: no real trade there yet.` : ""};
+}
+
 function wiHeadline(h, data, toggle){
   const sayRaw = (data.says && data.says[0]) ? String(data.says[0]) : "";
   const p = data.period || {};
   const period = p.from ? `<span class="wi-period">since ${esc(wiDay(p.from))}</span>` : "";
   const num = (k, lab, v, tone, title) =>
     `<div class="wi-n"${title ? ` title="${esc(title)}"` : ""}><span class="k">${lab}</span><span class="v ${tone || ""}">${v}</span></div>`;
-  const usd = h.net_usd == null ? "n/a" : fmtUsdS(h.net_usd, 2);
   const resTone = h.verdict === "about even" ? "flat" : wiTone(h.net_r);
   const nums =
     num("result", "Result", wiR(h.net_r, true), resTone, R_HOVER) +
-    num("usd", "In dollars", usd, resTone) +
+    (h.net_usd == null ? "" : num("usd", "In dollars", fmtUsdS(h.net_usd, 2),
+      h.verdict === "about even" ? "flat" : wiTone(h.net_usd))) +   // its own sign: accounts differ in size
     num("w", "Wins", h.wins, "up") +
     num("l", "Losses", h.losses, "down") +
     num("o", "Still open", h.open, "mut") +
@@ -299,14 +318,14 @@ function wiHeadline(h, data, toggle){
   const catch_ = h.catching_up ? `<span class="wi-catch">${h.catching_up} catching up on prices</span>` : "";
   // item 2: the six numbers stay; the long sentence and the "R is ..." explanation move behind a small
   // info button next to the title, so the card reads at a glance.
-  const riskLine = `R is the result divided by what each trade risked (${R_HOVER}). ${h.risk_per_trade_usd != null
-    ? `Dollars use ${h.risk_label || "what your real trades risked"} (${fmtUsd(h.risk_per_trade_usd, 2)}).`
-    : `No dollars: ${h.risk_label || "no real trade yet shows what a trade risks"}.`}`;
+  const sizes = wiSizes(h);
+  const riskLine = [`R is the result divided by what each trade risked (${R_HOVER}).`, sizes.use].filter(Boolean).join(" ");
   const explain = [sayRaw, riskLine].filter(Boolean).join("  ");
   const infoBtn = info(explain, "What these numbers mean");
   return `<div class="wi-hero">
     <div class="wi-herohd"><span class="wi-ttl">What if you had taken them</span>${infoBtn}${period}${catch_}${toggle || ""}</div>
-    <div class="wi-nums">${nums}</div>
+    <div class="wi-nums">${nums}</div>${sizes.missing ? `
+    <div class="wi-risk wi-nosize">${esc(sizes.missing)}</div>` : ""}
   </div>`;
 }
 
@@ -486,6 +505,8 @@ if (typeof document !== "undefined" && document.addEventListener){
 function wiHonesty(data){
   const a = data.all_at_once || {};
   if (!a.trades) return "";
+  const several = a.accounts > 1, unjudged = (a.accounts_not_judged || []).map(esc).join(", ");
+  const noFloor = (a.accounts_without_floor || []).map(esc).join(", ");
   let floor;
   if (a.floor_known){
     // the worst-case low in dollars against the floor, so "(worst case)" can be understood:
@@ -496,12 +517,14 @@ function wiHonesty(data){
       ? `<span class="wi-floornum">${low >= 0 ? `never below your start, limit ${fmtUsd(a.floor_usd, 0)}`
         : `${fmtUsd(low, 0)} of ${fmtUsd(a.floor_usd, 0)}`}</span>` : "";
     floor = (a.floor_breached
-      ? `<span class="wi-flag down">would breach your loss floor${a.accounts > 1 && a.worst_case_connection
-        ? " on " + esc(a.worst_case_connection) : ""} (worst case)</span>`
-      : `<span class="wi-flag up">inside your loss floor (worst case)</span>`) + amt;
+      ? `<span class="wi-flag down">would breach your loss floor${several && (a.accounts_breached || []).length
+        ? " on " + a.accounts_breached.map(esc).join(", ") : ""} (worst case)</span>`
+      : `<span class="wi-flag up">inside your loss floor (worst case)</span>`) + amt
+      + (unjudged ? `<span class="wi-floornum">not judged: ${unjudged}</span>` : "");
   } else {
     floor = `<span class="wi-flag mut">${a.floor_usd == null
-      ? "no loss floor set" : "no real trade to size them by"}</span>`;
+      ? "no loss floor set" : several && noFloor && !unjudged ? "no loss floor set for " + noFloor : `cannot be judged${several && unjudged ? " for " + unjudged : ""}: no real trade ${
+        several ? "there " : ""}to size it by`}</span>`;
   }
   const slots = (data.extra_slots && data.extra_slots.rows || []).map(r => {
     const lab = r.baseline ? `Your current max (${r.limit})` : `+${r.extra} slot${r.extra === 1 ? "" : "s"} (max ${r.limit})`;
@@ -516,7 +539,7 @@ function wiHonesty(data){
         a.open_now} what if, ${a.real_open} real</span></div>` : "";
   const worstLine = a.floor_known && a.worst_case_open
     ? `<div class="wi-n" title="Real and what-if trades open together when it would have been worst">
-        <span class="k">At the worst moment</span><span class="v mut">${a.worst_case_open} open, ${
+        <span class="k">At the worst moment${several && a.worst_case_connection ? ", " + esc(a.worst_case_connection) : ""}</span><span class="v mut">${a.worst_case_open} open, ${
         fmtUsd(a.worst_case_stop_usd, 0)} at their stops</span></div>` : "";
   const out = a.floor_known && a.not_counted
     ? `${a.not_counted} trade${a.not_counted === 1 ? "" : "s"} with no known price or risk ${
@@ -530,7 +553,7 @@ function wiHonesty(data){
       ${worstLine}
       ${openLine}
       ${data.open_stop ? `<div class="wi-n" title="${esc(data.open_stop.says || "")}"><span class="k">Cost of stops at the US open</span><span class="v">${
-        data.open_stop.r ? wiLoss(data.open_stop.r) : "0 R"}</span>${data.open_stop.not_charged ? `<span class="wi-est">${data.open_stop.not_charged} older not charged</span>` : ""}</div>` : ""}
+        data.open_stop.r ? wiLoss(data.open_stop.r) : "0 R"}</span>${data.open_stop.not_charged ? `<span class="wi-floornum">${data.open_stop.not_charged} older not charged</span>` : ""}</div>` : ""}
     </div>
     ${slots ? `<div class="wi-slots"><div class="wi-sl-h">With more slots${base != null
         ? ` (your max is ${base})` : ""}</div>${slots}${earlier.length ? `<div class="wi-est">Your max was ${earlier.map(esc).join(" or ")} for some of these. Extra slots are counted from the max in force then.</div>` : ""}</div>` : ""}
@@ -606,6 +629,8 @@ function wiShort(s){ return String(s || "").replace(/(USDT|USDC|USD|PERP)$/i, ""
 // background load so the chip can appear; after that it reads the cached payload, never polling.
 let wiKicked = false;
 export function whatifChip(data){
+  // the page was last on an ended account, or on all of them: ask again for the ones trading now
+  if (data && data === WI.data && WI._acct && WI._acct !== "current"){ ensureWhatif(); return ""; }
   if (!wiKicked && !data && typeof ensureWhatif === "function"){ wiKicked = true; ensureWhatif(); }
   const h = (data && data.headline) || {};
   if (!h.signals) return "";
@@ -1154,15 +1179,20 @@ function wiWorstPanel(data, state){
   const sub = room ? wiSub(`Room to ${room.by}. The mark is where the stops would leave it.`) : "";
   // the worst PAST moment, a separate block, from the corrected timeline walk (read with fallbacks
   // so the page works before and after that correction is merged)
-  const low = a.worst_case_low_usd, floor = a.floor_usd;
+  const low = a.worst_case_low_usd, floor = a.floor_usd, several = a.accounts > 1;
+  const unjudged = (a.accounts_not_judged || []).map(esc).join(", "), noFloor = (a.accounts_without_floor || []).map(esc).join(", ");
   let floorLine;
   if (a.floor_known && isN(low) && isN(floor)){
     floorLine = `<div class="wi-n"><span class="k">Loss limit at the worst moment</span>
-      <span class="v ${a.floor_breached ? "down" : "up"}">${fmtUsdS(low)} of ${fmtUsd(floor)}${a.floor_breached ? ", would breach" : ""}</span></div>`;
+      <span class="v ${a.floor_breached ? "down" : "up"}">${fmtUsdS(low)} of ${fmtUsd(floor)}${a.floor_breached ? `, would breach${several && (a.accounts_breached || []).length ? " on " + a.accounts_breached.map(esc).join(", ") : ""}` : ""}</span>${
+        unjudged ? `<span class="wi-est">not judged: ${unjudged}</span>` : ""}</div>`;
   } else {
-    const why = (!isN(data.headline && data.headline.risk_per_trade_usd)) ? "no real trade yet, so this shows R only and does not judge the loss limit"
+    // each account is judged by its own real trades and its own limit: say which one could not be
+    const why = several && unjudged ? `cannot be judged for ${unjudged}: no real trade there to size it by`
+      : several && noFloor && floor != null ? `no loss limit set for ${noFloor}`
+      : !isN(data.headline && data.headline.risk_per_trade_usd) && !several ? "no real trade yet, so this shows R only and does not judge the loss limit"
       : (floor == null ? "no loss limit set" : "not known for this period");
-    floorLine = `<div class="wi-n"><span class="k">Loss limit</span><span class="v mut">${esc(why)}</span></div>`;
+    floorLine = `<div class="wi-n"><span class="k">Loss limit</span><span class="v mut">${why}</span></div>`;   // names are escaped above
   }
   const where = (a.accounts > 1 && a.worst_case_connection) ? ` on ${esc(a.worst_case_connection)}` : "";
   const worstCase = isN(a.worst_case_stop_usd)
