@@ -1,5 +1,5 @@
 /** Connections: exchanges, keys, limits, positions and the journal. */
-import {$, DASH, cls, esc, friendlyError, isNum, setHTML} from "./util.js";
+import {$, DASH, cls, esc, friendlyError, isNum, marketHoursLine, setHTML} from "./util.js";
 /** A raw venue reason, shown as one plain sentence with the raw text behind a hover. */
 function whySpan(parts, plain){
   const raw = parts.filter(Boolean).join("; ");
@@ -15,6 +15,7 @@ import {deactivate, getJSON, post} from "./app.js";
 import {L} from "./library.js";
 import {connect, loadState} from "./live.js";
 import {motionPing} from "./motion.js";
+import {paintWeights} from "./weights.js";
 import {P} from "./profile.js";
 import {MON, S, remoteCan, remoteWhy, active, ago, byId, fmtClock, fmtDT, fmtDay, fmtP, fmtUsd, fmtUsdS, human, idOf, itip, now, p2, paint, render, sideHTML} from "./state.js";
 
@@ -134,6 +135,7 @@ export function approvalHTML(a){
     ${q && q.invalid ? `<div class="why down">This can no longer be placed: ${esc(q.invalid)}</div>` : ""}
     ${held ? `<div class="why">New trades are stopped, so this cannot be approved. Allow new trades first.</div>` : ""}
     ${liqApprovalHTML((q && q.liquidation) || o.liquidation)}
+    ${q && q.size_note ? `<div class="why" data-sizenote>${esc(q.size_note)}</div>` : ""}
     ${a.asked_kind === "late" ? `<div class="why" data-asked>Late signal: ${esc(a.asked_because || "")}</div>`
       : a.asked_because ? `<div class="why" data-asked>Asked because it was not placed on its own: ${whySpan([a.asked_because], true)}</div>` : ""}
     ${sg.reason ? `<div class="why">Why: ${esc(sg.reason)}</div>` : ""}
@@ -487,6 +489,8 @@ export function journalHTML(e, timeOnly){
     case "foreign_positions": t = `<span class="down">Positions opened elsewhere</span> on ${esc(e.connection || "")}: ${(Array.isArray(e.positions) ? e.positions : []).map(f => `${esc(f.symbol || "")} ${esc(f.side || "")}`).join(", ")}`; break;
     case "switched_off": t = `<span class="down">Switched off by your rule</span>: ${esc(e.strategy || "")} on ${sym}${on}`; break;
     case "switch_off_rule": t = `Switch-off rule ${e.cleared ? "cleared" : "set"} for ${esc(e.strategy || "")} on ${sym}${on}`; break;
+    case "weights_set": t = `Strategy weights: ${esc(e.says || "changed")}`; break;
+    case "weight_moved": t = esc(e.says || "A strategy weight moved"); break;
     case "connection_added": t = `Connection ${esc(e.connection || e.name || "")} added`; break;
     case "connection_removed": t = `Connection ${esc(e.connection || e.name || "")} removed`; break;
     case "trade_settings": t = `${esc(e.strategy || "")} on ${sym} set to ${e.mode === "auto" ? "Auto" : e.mode === "ask" ? "Ask me" : "Off"}${e.connection && e.mode !== "off" ? on : ""}`; break;
@@ -496,7 +500,7 @@ export function journalHTML(e, timeOnly){
     case "book_record_set": t = `Book snapshots switched ${(e.new || {}).on ? "on" : "off"}`; break;
     default: t = esc(human(e.event || "event")) + (sym ? ` · ${sym}` : "");
   }
-  const sub = [e.strategy && !["trade_settings", "news_check", "news_answer", "switched_off", "switch_off_rule"].includes(e.event) ? esc(e.strategy) : "", why].filter(Boolean).join(" · ");
+  const sub = [e.strategy && !["trade_settings", "news_check", "news_answer", "switched_off", "switch_off_rule", "weight_moved"].includes(e.event) ? esc(e.strategy) : "", why].filter(Boolean).join(" · ");
   const delay = (e.event === "opened" || e.event === "closed") ? delayLine(e) : "";
   return `<div class="jrow"><span class="t">${isNum(e.at) ? (timeOnly ? fmtClock(tsMs(e.at)) : fmtDT(tsMs(e.at))) : ""}</span><span>${t}${delay}</span>${sub ? `<span class="x">${sub}</span>` : ""}</div>`;
 }
@@ -748,11 +752,21 @@ export function connectModalHTML(){
         <button type="button" class="iconbtn" data-tr="form-close" aria-label="Close">✕</button>
         ${sub}</div>
       ${body}
-      <div class="cxfoot"><span class="msg">${noKeys ? "Nothing is sent from here." : T.formMsg && !T.formMsg.ok ? `<span class="bad">${esc(T.formMsg.text)}</span>`
+      ${T.formMsg && !T.formMsg.ok ? toldHTML(T.formMsg.told, "Not connected") : ""}
+      <div class="cxfoot"><span class="msg">${noKeys ? "Nothing is sent from here." : T.formMsg && !T.formMsg.ok ? `<span class="bad">${esc(toldSteps(T.formMsg.told) ? "Not connected. What to do is above." : T.formMsg.text)}</span>`
         : `Checks the keys by reading your balance. Nothing is bought or sold.`}</span>
         <span class="right"><button type="button" class="dbtn" data-tr="form-close">Cancel</button>
           <button class="dbtn primary" type="submit" ${T.formBusy || needsCcxt || noKeys ? "disabled" : ""}>${T.formBusy ? "Testing your keys…" : "Connect &amp; test"}</button></span></div>
     </form></div></div>`;
+}
+/* A certificate this computer could not verify (certs.py): the cause and the next step in parts, and
+   the technical text folded behind them for support. */
+export function toldSteps(d){ return d && Array.isArray(d.steps) && d.steps.length ? d.steps : null; }
+export function toldHTML(d, title){
+  const s = toldSteps(d); if (!s) return "";
+  return `<section class="cxtold" role="alert"><h4>${esc(title)}</h4>
+    <dl>${s.map(x => `<dt>${esc(x.label)}</dt><dd>${esc(x.text)}</dd>`).join("")}</dl>
+    ${d.technical ? `<details class="sr-details"><summary>Technical text for support</summary><p class="cxtech">${esc(d.technical)}</p></details>` : ""}</section>`;
 }
 const say_err = t => `<p class="cxsay warn">The install did not finish: ${esc(t)}</p>`;
 export const journal = () => (trading().journal || []).slice().sort((x, y) => (tsMs(y.at) || 0) - (tsMs(x.at) || 0));   // newest first, whatever order it arrives in
@@ -771,7 +785,7 @@ export function dayLabel(ms){
 }
 export function positionsTableHTML(ps){
   return `<div class="tw"><table><thead><tr><th>Market</th><th>Side</th><th class="num">Quantity</th><th class="num">Entry</th><th class="num">Unrealized P/L</th><th class="num">Liquidation${itip(`If the price reaches this level the exchange closes the position and its margin is lost.`)}</th><th class="num">Stop</th><th class="num">Target</th><th>Exchange</th><th>Opened</th></tr></thead><tbody>${
-    ps.map(p => { const c = connBy(p.connection), k = esc(posKey(p)); return `<tr><td><button class="link" data-id="${esc(idOf(p.strategy, p.symbol))}" style="font-weight:600;color:inherit">${esc(p.symbol)}</button> <span class="faint">${esc(p.strategy)}</span>${stopRowTag(p)}</td><td>${sideHTML(p.side)}</td><td class="num">${fmtQty(p.qty)}</td><td class="num">${fmtP(p.entry)}</td>
+    ps.map(p => { const c = connBy(p.connection), k = esc(posKey(p)); return `<tr><td><button class="link" data-id="${esc(idOf(p.strategy, p.symbol))}" style="font-weight:600;color:inherit">${esc(p.symbol)}</button> <span class="faint">${esc(p.strategy)}</span>${stopRowTag(p)}${marketHoursLine(p.market_hours)}</td><td>${sideHTML(p.side)}</td><td class="num">${fmtQty(p.qty)}</td><td class="num">${fmtP(p.entry)}</td>
       <td class="num"><span data-pl="${k}" data-f="pnl"></span></td><td class="num"><span data-pl="${k}" data-f="liq"></span></td><td class="num">${fmtP(p.stop)}</td><td class="num">${fmtP(p.target)}</td><td>${esc(p.connection || "")} ${netTag(c)}</td><td class="mut">${isNum(p.opened_at) ? fmtDT(tsMs(p.opened_at)) : DASH}</td></tr>`; }).join("")
   }</tbody></table></div>`;
 }
@@ -967,7 +981,7 @@ export function connRowHTML(c, tr){
       ${acts}
     </div>
     ${floorNoteHTML(c, tr)}
-    ${m ? `<span class="msg ${m.ok ? "up" : "down"}" role="status">${esc(m.text)}</span>` : ""}</div>`;
+    ${m && toldSteps(m.told) ? toldHTML(m.told, "The test did not get through") : m ? `<span class="msg ${m.ok ? "up" : "down"}" role="status">${esc(m.text)}</span>` : ""}</div>`;
 }
 /* The loss floor was reached on this connection: your agent closed what it opened there and
    places nothing new until you raise the floor (Review limits) or re-measure the account. */
@@ -1102,7 +1116,7 @@ export function connCard(c, tr){
       <button class="dbtn danger" data-tr="conn-remove" data-name="${esc(c.name)}" ${busy ? "disabled" : ""}>${busy === "remove" ? "Removing…" : "Remove"}</button>
     </div>
     ${c.experimental || (v && v.experimental) ? EXP_TAG : ""}
-    ${m ? `<span class="msg ${m.ok ? "up" : "down"}" role="status">${esc(m.text)}</span>` : ""}</div>`;
+    ${m && toldSteps(m.told) ? toldHTML(m.told, "The test did not get through") : m ? `<span class="msg ${m.ok ? "up" : "down"}" role="status">${esc(m.text)}</span>` : ""}</div>`;
 }
 /* A compact card for a venue with no connection: logo, name, what it needs, and Connect (which
    opens the existing connect flow for that venue). */
@@ -1339,11 +1353,19 @@ export function connectionsHTML(cs, tr){
     <div class="guard" role="note"><div><b>Your keys stay on this computer.</b> Type them only on this page, never into the chat. They are stored in ${esc(tr.keys_stored_in || "a private store")}, and your agent only ever sees "connected" or "not connected".</div></div>
     ${T.formMsg && T.formMsg.ok ? `<div class="guard" role="status" style="border-color:var(--up)"><div><b>${esc(T.formMsg.text)}</b> Next: set a strategy's trading mode under Trading.</div></div>` : ""}
     ${n ? card("Connected accounts", connectedGroups, `<span class="dnote">${n} connected</span>`) : `<div class="guard" role="note"><div><b>Nothing connected yet, so nothing can trade.</b> Add a venue below to trade on real or demo money, or keep testing on paper.</div></div>`}
-    ${n ? card("Your limits", pageLimitsHTML(tr) + pausesHTML(tr), `<span class="dnote">apply to every account</span>`) : ""}
+    ${n ? card("Your limits", pageLimitsHTML(tr) + pausesHTML(tr) + `<div id="tr-own-size"></div>`, `<span class="dnote">apply to every account</span>`) : ""}
     <div id="tr-away"></div>
     ${addPicker}
     ${card("What your agent can and cannot do", `<div class="dbody">${canDoHTML()}</div>`)}
   </div>`;
+}
+/* The user's own size settings under "Your limits": one slot each, in the order they apply to a new
+   trade (Trader.SIZE_STEPS). Each module fills its slot and keeps its unsaved choice between polls. */
+const limitSlots = () => [["tr-weights", paintWeights]];
+function paintLimitSlots(){
+  const el = $("#tr-own-size"); if (!el) return;
+  setHTML(el, limitSlots().map(([id]) => `<div id="${id}"></div>`).join(""));
+  for (const [, fill] of limitSlots()) fill();
 }
 export function paintConnections(){
   const tr = trading(), cs = conns(), cc = ccxtState();
@@ -1355,10 +1377,11 @@ export function paintConnections(){
     "<b>Keys are not entered over the remote link.</b> Connect an exchange on the computer that runs the dashboard, so its keys never cross the internet. Never type a key into the chat.");
   // keep a pause number field usable across the 60s state polls: note which one has focus (and
   // the caret), then restore it after the re-render so typing is not interrupted
-  const a0 = document.activeElement, pf = a0 && a0.dataset ? a0.dataset.pf : null;
+  const a0 = document.activeElement, pf = a0 && a0.dataset ? a0.dataset.pf || a0.dataset.keep : null;
   let caret = null; try { caret = pf ? a0.selectionStart : null; } catch (e){ /* not applicable */ }
   setHTML($("#tr-conn"), page);
-  if (pf){ const n2 = document.querySelector(`#tr-conn [data-pf="${CSS.escape(pf)}"]`); if (n2){ n2.focus(); try { if (caret != null) n2.setSelectionRange(caret, caret); } catch (e){ /* ignore */ } } }
+  paintLimitSlots();
+  if (pf && document.activeElement !== a0){ const n2 = document.querySelector(`#tr-conn [data-pf="${CSS.escape(pf)}"], #tr-conn [data-keep="${CSS.escape(pf)}"]`); if (n2){ n2.focus(); try { if (caret != null) n2.setSelectionRange(caret, caret); } catch (e){ /* ignore */ } } }
   paintConnectModal();
   paintAway();   // the away alerts card fills its slot; it keeps its own state between polls
 }
@@ -1382,6 +1405,31 @@ export function paintTrading(){
   setHTML($("#tr-main"), sub === "overview" ? overviewHTML() : sub === "activity" ? activityHTML() : sub === "limits" ? limitsHTML() : "");
   if (!cs.length && !T.ex) loadExchanges();   // the Overview links to Connections and names the venues
 }
+/* What the connect window has chosen: ONE venue, or ONE adapter of the user's own, never parts of
+   both. Every click that chooses goes through choose(), which sets all the parts together. Keys
+   typed for one choice are forgotten when another is made, so they can only go where they were typed for. */
+const NO_KEYS = {api_key: "", secret: "", password: "", wallet_address: "", private_key: ""};
+const choiceOf = f => f.kind === "local" ? `local|${f.adapter}` : `${f.kind}|${f.exchange}|${f.dex || ""}|${!!f.testnet}`;
+export function choose(to){
+  const f = T.form, was = choiceOf(f);
+  Object.assign(f, {kind: "ccxt", exchange: "", dex: "", testnet: false, adapter: "", q: "", confirm: false}, to);
+  if (choiceOf(f) !== was) Object.assign(f, NO_KEYS);
+  T.formMsg = null; autoName();
+}
+const chooseVenue = v => choose({kind: v.kind, exchange: v.exchange, dex: v.dex || "", testnet: v.testnet});
+/* What is sent for that choice. An own adapter never carries a venue's exchange, market or passphrase. */
+function connectBody(f, x, wallet){
+  const own = f.kind === "local";
+  const body = {name: f.name.trim(), max_total_loss_usd: Number(f.floor), kind: f.kind, testnet: f.kind === "ccxt" ? !!f.testnet : false,
+    leverage: Number(f.leverage), margin_mode: f.margin_mode, api_key: f.api_key.trim(), secret: f.secret.trim()};
+  if (own) return {...body, adapter: f.adapter};
+  body.exchange = f.exchange;   // a native venue is found again by it
+  if (f.dex) body.dex = f.dex;
+  if (wallet) Object.assign(body, {api_key: "", secret: "", wallet_address: f.wallet_address.trim(), private_key: f.private_key.trim()});
+  if (x && x.needs_password) body.password = f.password;
+  else if ((f.kind === "phoenix" || f.kind === "jupiter_perps") && f.password.trim()) body.password = f.password.trim();   // an RPC of your own
+  return body;
+}
 export function autoName(){
   const f = T.form, xa = exList().find(e => e.id === f.exchange);
   if (!f.nameAuto) return;
@@ -1397,9 +1445,9 @@ export function autoName(){
   f.name = name;
 }
 export async function submitConnection(){
-  const f = T.form, x = exList().find(e => e.id === f.exchange), name = f.name.trim(), lev = Number(f.leverage);
+  const f = T.form, own = f.kind === "local", x = own ? null : exList().find(e => e.id === f.exchange), name = f.name.trim(), lev = Number(f.leverage);
   const vw = VENUES.find(v => v.kind === f.kind && v.exchange === f.exchange && v.testnet === !!f.testnet && (v.dex || "") === (f.dex || "")), wallet = !!(vw && vw.wallet);
-  const picked = !!vw || f.kind === "local";
+  const picked = own ? !!f.adapter : !!vw;
   const bad = !picked ? "Choose a broker first." : !name ? "Give the connection a name." : !(lev >= 1) ? "Leverage must be 1 or more."
     : !(Number(f.floor) > 0) ? "Set the most you are willing to lose on this account."
     : wallet && !/^0x[0-9a-fA-F]{40}$/.test(f.wallet_address.trim()) ? "Enter your wallet address: 0x followed by 40 characters."
@@ -1414,21 +1462,17 @@ export async function submitConnection(){
     : f.kind === "jupiter_perps" && !(f.api_key.trim() && f.secret.trim()) ? "Enter the dedicated wallet address and its trading key."
     : f.kind === "jupiter_perps" && !f.confirm ? "Confirm that this wallet holds only money you are willing to trade here." : "";
   if (bad){ T.formMsg = {ok: false, text: bad}; paint(); return; }
-  const body = {name, max_total_loss_usd: Number(f.floor),
-    kind: (x && x.kind) || f.kind, testnet: f.kind === "ccxt" ? !!f.testnet : false, leverage: lev, margin_mode: f.margin_mode, api_key: f.api_key.trim(), secret: f.secret.trim()};
-  if (f.kind === "local") body.adapter = f.adapter; else body.exchange = f.exchange;   // a native venue is found again by it
-  if (f.dex) body.dex = f.dex;
-  if (wallet) Object.assign(body, {api_key: "", secret: "", wallet_address: f.wallet_address.trim(), private_key: f.private_key.trim()});
-  if (x && x.needs_password) body.password = f.password;
-  else if ((f.kind === "phoenix" || f.kind === "jupiter_perps") && f.password.trim()) body.password = f.password.trim();   // an RPC of your own
+  const body = connectBody(f, x, wallet), sent = choiceOf(f);   // another one can be chosen while this is tested
   T.formBusy = true; T.formMsg = null; paint();
   try {
     const j = await post("/api/connections/add", body);
     T.formMsg = {ok: true, text: `Connected to ${j.exchange || name}${j.testnet ? " testnet" : ""}.${isNum(j.balance) ? ` Balance: ${j.balance.toLocaleString("en-US", {maximumFractionDigits: 2})} ${j.currency || ""}.` : ""}`};
-    Object.assign(f, {name: "", nameAuto: true, exchange: "", q: "", testnet: true, leverage: "1", margin_mode: "isolated", adapter: "", dex: "", api_key: "", secret: "", password: "", wallet_address: "", private_key: "", floor: "", confirm: false});
-    T.formOpen = false;
+    if (choiceOf(f) === sent){   // else what is typed now is for another connection: it stays
+      Object.assign(f, {kind: "ccxt", name: "", nameAuto: true, exchange: "", q: "", testnet: true, leverage: "1", margin_mode: "isolated", adapter: "", dex: "", ...NO_KEYS, floor: "", confirm: false});
+      T.formOpen = false;
+    }
     openSetup(name);   // straight into choosing the account's limits, what to trade, and how
-  } catch (e){ T.formMsg = {ok: false, text: `Not connected. ${e.message}`}; }
+  } catch (e){ T.formMsg = {ok: false, text: `${choiceOf(f) === sent ? "Not connected." : `${name} is not connected.`} ${e.message}`, told: e.data}; }
   T.formBusy = false; await loadState(); paint();
 }
 export async function connAction(name, what){
@@ -1436,7 +1480,7 @@ export async function connAction(name, what){
   try {
     const j = await post(`/api/connections/${what}`, {name});
     if (what === "test") T.connMsg[name] = {ok: true, text: `Working.${isNum(j.balance) ? ` Balance ${j.balance.toLocaleString("en-US", {maximumFractionDigits: 2})} ${j.currency || ""}` : ""}`};
-  } catch (e){ T.connMsg[name] = {ok: false, text: e.message}; }
+  } catch (e){ T.connMsg[name] = {ok: false, text: e.message, told: e.data}; }
   delete T.connBusy[name]; await loadState(); paint();
 }
 export async function installCcxt(){
@@ -1640,7 +1684,7 @@ export function setupModalHTML(){
           ? "We couldn't read an account on this connection. Start an evaluation at the venue first, then reopen this."
           : "This venue didn't report an account, so there are no numbers to suggest limits from. You can still set your limits by asking your agent.")
         : "No account is active on this connection yet. Start one at the venue first.";
-      step1 = `<p class="cxsay">${esc(msg)}</p>`;
+      step1 = toldHTML({steps: d.account_steps, technical: d.account_technical}, "The account could not be read") || `<p class="cxsay">${esc(msg)}</p>`;
     } else {
       const acct = accts[su.acct || 0] || accts[0];
       const chooser = accts.length > 1
@@ -1680,7 +1724,7 @@ document.addEventListener("click", e => {
   if (a === "veninfo"){
     const brand = brandsOf().find(x => x.key === t.dataset.v);
     if (brand) askConfirm({title: brand.name, body: venueInfoBody(brand), ok: "Connect", cancel: "Close",
-      onOk: () => { const v = brand.venues[0]; Object.assign(f, {kind: v.kind, exchange: v.exchange, dex: v.dex || "", testnet: v.testnet, adapter: "", q: "", confirm: false, adv: false}); autoName(); T.formMsg = null; T.formOpen = true; paint(); }});
+      onOk: () => { chooseVenue(brand.venues[0]); f.adv = false; T.formOpen = true; paint(); }});
     return;
   }
   if (a === "approve" || a === "skip") return void decide(t.dataset.k, a === "approve");
@@ -1726,7 +1770,7 @@ document.addEventListener("click", e => {
   if (a === "connect-venue"){
     const v = VENUES.find(x => x.k === t.dataset.v);
     const openForm = () => {
-      if (v){ Object.assign(f, {kind: v.kind, exchange: v.exchange, dex: v.dex || "", testnet: v.testnet, adapter: "", q: "", confirm: false, adv: false}); autoName(); }
+      if (v){ chooseVenue(v); f.adv = false; }
       T.formMsg = null; T.formOpen = true; paint();
     };
     // a real-money venue (not a paper testnet, not an evaluation) asks before even opening the connect
@@ -1741,12 +1785,12 @@ document.addEventListener("click", e => {
   if (a === "cx-bg"){ if (e.target !== t) return; T.formOpen = false; T.formMsg = null; paint(); return; }
   if (a === "adv"){ return; }   // <details> keeps its own state; the next paint reads it
   if (a === "lev"){ f.leverage = t.dataset.v; }
-  else if (a === "venue"){ const v = VENUES.find(x => x.k === t.dataset.v); if (v){ Object.assign(f, {kind: v.kind, exchange: v.exchange, dex: v.dex || "", testnet: v.testnet, adapter: "", q: "", confirm: false}); T.formMsg = null; autoName(); } }
-  else if (a === "kind"){ f.kind = t.dataset.v; T.formMsg = null; autoName(); }
-  else if (a === "adapter"){ f.kind = "local"; f.adapter = t.dataset.v; autoName(); }
-  else if (a === "ex"){ const x = exList().find(v => v.id === t.dataset.k); f.exchange = t.dataset.k; f.dex = ""; f.q = ""; f.testnet = !!(x && x.testnet); T.formMsg = null; autoName(); }
-  else if (a === "ex-clear"){ f.exchange = ""; autoName(); }
-  else if (a === "testnet"){ f.testnet = !f.testnet; autoName(); }
+  else if (a === "venue"){ const v = VENUES.find(x => x.k === t.dataset.v); if (v) chooseVenue(v); }
+  else if (a === "kind"){ choose({kind: t.dataset.v}); }
+  else if (a === "adapter"){ choose({kind: "local", adapter: t.dataset.v}); }
+  else if (a === "ex"){ const x = exList().find(v => v.id === t.dataset.k); choose({kind: (x && x.kind) || "ccxt", exchange: t.dataset.k, testnet: !!(x && x.testnet)}); }
+  else if (a === "ex-clear"){ choose({}); }
+  else if (a === "testnet"){ choose({kind: f.kind, exchange: f.exchange, dex: f.dex, adapter: f.adapter, testnet: !f.testnet}); }
   else if (a === "margin"){ f.margin_mode = t.dataset.v; }
   else if (a === "form-close"){ T.formOpen = false; T.formMsg = null; }
   else if (a === "act-filter"){ T.actFilter = t.dataset.v; T.actShow = 50; }

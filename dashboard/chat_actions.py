@@ -832,10 +832,20 @@ def _set_limits(limits: Dict[str, Any], *, loosen: bool, tags: Dict[str, Any],
     if FLOOR in new and current.get(FLOOR) is None:
         raise Refused("the total loss floor is set for the first time in the dashboard, not here")
     switchoff.validate_limits({**current, **new})   # all of them are checked before any is written
-    if still:
-        still()     # the limits have no lock of their own: this is the last thing before the first write
-    for k, v in new.items():
-        state.set_limit(k, v)
+
+    def judge(now_limits: Dict[str, Any]) -> Optional[str]:
+        # Run under the config lock, right before the write (state.set_limits), so the box is checked
+        # again here and a tighten is held to the limit as it stands at the write, never to the copy
+        # read above: a limit the user tightened a moment ago is not put back by this.
+        if still:
+            still()
+        if not loosen:
+            reason = state.limits_loosening_reason(new, now_limits or {})
+            if reason:
+                raise Refused(reason)
+        return None
+
+    state.set_limits(new, judge=judge)   # all or none, atomic with the tighten-only check
     try:
         from . import trader
         trader._journal("limits_set", changed=new, **tags)

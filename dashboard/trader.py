@@ -15,6 +15,7 @@ import math
 import threading
 import time
 from contextlib import contextmanager
+from functools import partial
 from typing import Callable, Dict, List, Optional, Tuple
 
 try:
@@ -22,9 +23,8 @@ try:
 except ImportError:  # pragma: no cover - not on this platform
     fcntl = None  # type: ignore
 
-from . import (accounts, adapters, book_check, entry_retry, events, exits, kept, late_signal, liquidation, logchain, markets, orderbook,
-               pauses, risk, secrets, signals,
-               state, switchoff)
+from . import (accounts, adapters, book_check, certs, entry_retry, events, exits, kept, late_signal, liquidation, logchain, markets,
+               orderbook, pauses, risk, secrets, signals, size_steps, state, switchoff, weights)
 
 CONNECTIONS, POSITIONS, APPROVALS, JOURNAL = "connections.json", "positions.json", "approvals.json", "trades.jsonl"
 CHECKS = "checks.json"   # per connection: when its positions were last read at the venue, and how it went
@@ -213,6 +213,11 @@ def _other_version(pos: Dict, sig: Dict) -> bool:
         return False
     a, b = pos.get("fingerprint"), sig.get("fingerprint")
     return bool(a and b and a != b)
+
+
+def _off_by_rule(row: Dict) -> str:
+    """The user's own switch-off rule and its reason, said the same way wherever it stops an entry."""
+    return f"switched off by your rule: {(row.get('switched_off') or {}).get('reason') or 'it fired'}"
 
 
 def _journal(event: str, **fields) -> Dict:
@@ -427,6 +432,10 @@ class Trader:
         name = name.strip()
         if not secrets.name_ok(name):
             raise TradeError("give the connection a simple name (letters, numbers, spaces, - or _)")
+        why = adapters.mixed_up(conn, secret)   # before any key is used: keys go only where they were typed for
+        if why:
+            raise TradeError(f"this request mixes two connections: {why}. No key was used or saved. Reload the "
+                             f"dashboard page, choose one venue or one adapter, and type its keys again")
         dex = conn.get("dex")   # which of a venue's markets this connection trades (Hyperliquid's HIP-3 dexes)
         conn = {"kind": conn.get("kind", "ccxt"), "exchange": conn.get("exchange"), "adapter": conn.get("adapter"),
                 "testnet": bool(conn.get("testnet", True)), "leverage": float(conn.get("leverage") or 1),
@@ -943,6 +952,8 @@ class Trader:
                     f"nothing was sent")
         if row is None:
             return f"the strategy was removed from this connection {during}"
+        if row.get("switched_off"):    # not a choice of the user's a moment ago: their own rule, and why
+            return _off_by_rule(row)
         if mode != "auto":
             return f"the setting of this strategy changed from Auto to {'Ask' if mode == 'ask' else 'Off'} {during}"
         if _other_version(row, sig):
@@ -1054,7 +1065,7 @@ class Trader:
         if row is None:
             return f"the strategy was removed from this connection {during}" if settings.get("deployed") else None
         if row.get("switched_off"):    # its own rule did that, and says why
-            return f"switched off by your rule: {(row['switched_off'] or {}).get('reason') or 'it fired'}"
+            return _off_by_rule(row)
         was = settings.get("mode")
         if now != was and not (was == "ask" and now == "auto"):   # asking first is the careful side of the two
             words = {"auto": "Auto", "ask": "Ask"}
@@ -1066,13 +1077,15 @@ class Trader:
     def _enter(self, sig: Dict, settings: Dict, strategy_risk: Dict, timing: Dict,
                retry: Optional[Dict] = None) -> Dict:
         """Size, check and place (or ask for) one entry, under the lock."""
+        self._keep_weights()
         try:
             order = self._size(sig, settings, strategy_risk)
         except adapters.AdapterError as e:
             if not settings.get("entry_record"):
                 raise
             return self._entry_failed(sig, settings, e, nothing_sent=True)
-        problems = risk.check(order, self._ctx(settings["connection"]), self.cfg)
+        problems = risk.check(self._sending(order, settings) if settings["mode"] == "auto" else order,
+                              self._ctx(settings["connection"]), self.cfg)
         if problems:
             return self._reject(sig, settings, problems)
         # entries are placed one at a time, each sized on fresh price and free margin. The
@@ -1086,9 +1099,17 @@ class Trader:
         return self._place(sig, settings, strategy_risk, settings["mode"], cap_qty=cap,
                            account=order.get("account"), timing=timing)
 
+    @staticmethod
+    def _sending(order: Dict, settings: Dict) -> Dict:
+        """``order`` as ``risk.check`` gets it when it goes out if the check passes. Every path that sends a
+        real entry uses this, so an event pause that started since the signal holds one that is late (an
+        approval, a second try, a late signal: events.mark_sending). An entry that will only be asked is
+        looked at again when it is approved."""
+        return events.mark_sending(order, bool(settings.get("waited")) or settings.get("retry_since") is not None)
+
     def _place(self, sig: Dict, settings: Dict, strategy_risk: Dict, mode: str,
                cap_qty: Optional[float] = None, account: Optional[str] = None,
-               timing: Optional[Dict] = None, approved: bool = False) -> Dict:
+               timing: Optional[Dict] = None) -> Dict:
         """Re-price on the CURRENT price and free margin, refuse only a broken setup, check limits,
         then ask or open. A polled 1m signal often arrives after price has drifted; we re-size at
         the price now (so risk stays within the per-trade limit, stop distance measured from the
@@ -1127,9 +1148,6 @@ class Trader:
             return self._entry_failed(sig, settings, e, nothing_sent=True)
         if account:   # the account it was prepared for (an approval asked earlier, say), not the one now
             order["account"] = account
-        if approved and (events.SIGNAL_KEY in order or "decided_ms" in order):
-            # an approval that waited: an event window that started since also holds it (events.py)
-            order["event_recheck_now"] = True
         self._cap_qty(order, cap_qty)
         broken = self._setup_invalid(sig, order["price"], settings.get("max_chase"))
         if broken:
@@ -1149,7 +1167,8 @@ class Trader:
                 f"{sig['symbol']} already has a position from {held['strategy']}"
                 if held["strategy"] != sig["strategy"] else
                 f"{sig['symbol']} already has a {held['side']} open from this strategy, so a second one was not opened"])
-        problems = risk.check(order, self._ctx(settings["connection"]), self.cfg)
+        problems = risk.check(order if mode == "ask" else self._sending(order, settings),
+                              self._ctx(settings["connection"]), self.cfg)
         if problems:
             return self._reject(sig, settings, problems)
         if mode == "ask":
@@ -1233,11 +1252,16 @@ class Trader:
                 # decide, and ``decide`` places it under the same limit
                 "invalid": self._setup_invalid(sig, price),
                 # the liquidation check at the price now: approving would refuse when it does
-                "liquidation": order.get("liquidation")}
+                "liquidation": order.get("liquidation"), **size_steps.kept(order)}
+
+    #: The user's settings that change the risk of one new entry, in the order they apply
+    #: (size_steps.py). Each is given the risk the one before it left.
+    SIZE_STEPS = ("_strategy_weight",)
 
     def _size(self, sig: Dict, settings: Dict, strategy_risk: Dict, ad=None) -> Dict:
         # ``ad`` lets a caller (a practice run) size through a read-only wrapper over the real
         # adapter; the default is the real one, so a live entry is sized exactly as before.
+        given = ad
         ad = ad if ad is not None else self.adapter(settings["connection"])
         conn = self.connections()[settings["connection"]]
         price = ad.price(sig["symbol"])
@@ -1249,7 +1273,6 @@ class Trader:
         stop = sig["stop"]
         risk_usd = min(bal * float(strategy_risk.get("risk_per_trade_pct", 1.0)) / 100, lim["max_risk_per_trade_usd"])
         dist = abs(price - stop) if stop is not None else 0.0
-        qty = risk_usd / dist if dist > 0 else 0.0
         # never ask for more margin than is free (other positions use some); how much of it a
         # position may use is the venue's rule (fees, reserves), so the adapter says
         slip = float(self.cfg["execution"].get("max_slippage_pct", 0.2))
@@ -1259,12 +1282,21 @@ class Trader:
                 raise adapters.AdapterError(f"the exchange's {what} for {sig['symbol']} is {x!r}, not a number, "
                                             f"so nothing is placed")
         notional_cap = min(cap, lim["max_notional_usd"])   # the venue's free-margin cap or your own ceiling
-        qty = min(qty, notional_cap / price)
-        if strategy_risk.get("max_leverage") is not None:
-            # the strategy's own cap, as in the backtest: never more than max_leverage x equity
-            qty = min(qty, max(bal, 0.0) * float(strategy_risk["max_leverage"]) / price)
-        wanted = qty
+        qty = wanted = usual = self._capped_qty(risk_usd, dist, price, notional_cap, bal, strategy_risk)
+        # the user's own size settings start from what this order really risks: a cap on the position's
+        # value can hold it under ``risk_usd``, and half of a risk it never had would change nothing
+        most_usd = dist * self._capped_qty(math.inf, dist, price, notional_cap, bal, strategy_risk)
+        try:
+            steps, left_usd = size_steps.run([partial(getattr(self, n), sig=sig, settings=settings, ad=given,
+                                                      most_usd=most_usd) for n in self.SIZE_STEPS],
+                                             min(risk_usd, usual * dist), lim["max_risk_per_trade_usd"])
+        except ValueError as e:
+            raise adapters.AdapterError(str(e))
+        if steps:
+            qty = wanted = self._capped_qty(left_usd, dist, price, notional_cap, bal, strategy_risk)
         qty = ad.round_qty(sig["symbol"], qty)
+        if steps and qty <= 0 and wanted < usual and ad.round_qty(sig["symbol"], usual) > 0:
+            steps[-1]["below_minimum"] = size_steps.below_minimum(steps)
         mkt = markets.resolve(sig["symbol"], ad, conn.get("exchange") or conn.get("kind"))
         liq = self._liquidation_check(ad, sig["symbol"], signals.side(sig), price, stop, conn, mkt, slip)
         return {"account": accounts.key_for(settings["connection"]), "symbol": sig["symbol"], "side": signals.side(sig), "qty": qty, "price": price, "stop": stop,
@@ -1279,7 +1311,45 @@ class Trader:
                 # where the exchange would liquidate this entry, against its stop; risk.check
                 # refuses it when the liquidation comes first (dashboard/liquidation.py)
                 "liquidation": liq,
-                **self._event_fields(sig)}
+                **self._event_fields(sig),
+                # what the user's own size settings changed; absent when they changed nothing
+                **({size_steps.KEY: steps} if steps else {})}
+
+    @staticmethod
+    def _capped_qty(risk_usd: float, dist: float, price: float, notional_cap: float, bal: float,
+                    strategy_risk: Dict) -> float:
+        """The size for ``risk_usd`` under every cap on the position's value, before rounding."""
+        qty = risk_usd / dist if dist > 0 else 0.0
+        qty = min(qty, notional_cap / price)
+        if strategy_risk.get("max_leverage") is not None:
+            # the strategy's own cap, as in the backtest: never more than max_leverage x equity
+            qty = min(qty, max(bal, 0.0) * float(strategy_risk["max_leverage"]) / price)
+        return qty
+
+    def _room_now(self, connection: str, ad, most_usd: float) -> Tuple[Dict, Dict, Dict]:
+        """For a size step: the limits in force on ``connection``, what its account has lost (read
+        from the venue now, as the entry check does, through ``ad`` when a practice run gives one),
+        and the hard ceilings a size above the usual one may never pass, ``{words: usd}``.
+        ``most_usd`` is what the caps on the position's value leave."""
+        lim = risk.with_account_floor(self.cfg["limits"], accounts.floor_for(connection))
+        held = list(self.positions().values())
+        mine = risk.exposure([p for p in held if p.get("connection") == connection])
+        ctx = {**self.account_state(connection, ad=ad), "account_open_risk_usd": mine["open_risk_usd"],
+               "account_open_risk_unmeasured": mine["open_risk_unmeasured"]}
+        caps = {"your max risk per trade": lim.get("max_risk_per_trade_usd"), "your position size limits": most_usd}
+        try:
+            over = risk.validate_limit("stop_overshoot_pct", lim.get("stop_overshoot_pct", risk.STOP_OVERSHOOT_PCT))
+            allowed = risk.loss_room(ctx, lim, over)["new_risk_allowed_usd"]
+            # a cent under: it is rounded to cents, and the entry check compares the exact amount
+            caps["the room left before your loss limit"] = max(0.0, allowed - 0.01) if _finite(allowed) else None
+        except ValueError:   # the entry check refuses and says why; nothing goes above the usual size
+            caps["the room left before your loss limit"] = 0.0
+        if lim.get("max_open_risk_usd") is not None:
+            total = risk.exposure(held)
+            caps["your max open risk"] = 0.0 if total["open_risk_unmeasured"] or not _finite(lim["max_open_risk_usd"]) \
+                else max(0.0, lim["max_open_risk_usd"] - total["open_risk_usd"])
+        # a ceiling that is not known holds the size at the usual one
+        return lim, ctx, {k: float(v) if _finite(v) else 0.0 for k, v in caps.items()}
 
     @staticmethod
     def _event_fields(sig: Dict) -> Dict:
@@ -1317,6 +1387,27 @@ class Trader:
                                 margined=getattr(mkt, "kind", "unknown") != "spot")
         res["leverage_set"] = conn.get("leverage")
         return res
+
+    def _strategy_weight(self, risk_usd: float, sig: Dict, settings: Dict, ad, most_usd: float) -> Optional[Dict]:
+        """The strategy-weight step for one new entry (weights.py). None while it is off, with only
+        the setting read, and None at 100%. The account is read only for a weight above 100%."""
+        conn = settings["connection"]
+        try:
+            row = weights.for_entry(sig["strategy"], sig["symbol"], conn, sig.get("fingerprint"),
+                                    positions=self.positions().values())
+        except Exception as e:  # noqa: BLE001 - a weight nobody can state places nothing
+            raise ValueError(f"the strategy weight could not be worked out ({type(e).__name__}), so nothing is placed")
+        if row is None:
+            return None
+        return weights.apply(row, risk_usd, self._room_now(conn, ad, most_usd)[2] if row["weight"] > 1 else {})
+
+    def _keep_weights(self) -> None:
+        """Before a real entry: store and journal the weight moves since the last one. It never stops
+        the entry: the weight in use is worked out from the trade record, stored or not."""
+        try:
+            weights.keep(self.positions().values())
+        except Exception:  # noqa: BLE001 - the same moves are worked out and stored at the next entry
+            pass
 
     def _reject(self, sig, settings, problems, **kept_with) -> Dict:
         e = _journal("rejected", signal=sig["id"], connection=settings["connection"], strategy=sig["strategy"],
@@ -1511,7 +1602,7 @@ class Trader:
         if row is None:
             return "the trade was removed from this connection"
         if row.get("switched_off"):
-            return f"switched off by your rule: {(row['switched_off'] or {}).get('reason') or 'it fired'}"
+            return _off_by_rule(row)
         if row.get("approval") not in ("ask", "auto"):
             return "the trade was switched off"
         if _other_version(row, sig):   # its stop and target are the locked version's that made the signal
@@ -1668,7 +1759,8 @@ class Trader:
                 self.publish("trade", e)
                 return a
             # asked after a failed try: the venue is read before anything is sent, as on a retry
-            settings = {"connection": a["connection"], "mode": "ask", "tried_before": bool(a.get("asked_because"))}
+            settings = {"connection": a["connection"], "mode": "ask", "tried_before": bool(a.get("asked_because")),
+                        "waited": True}
             # the world moved while you decided: re-size on fresh price/margin and place, but never
             # above the qty you approved (an adverse move may only shrink it); refuse only a broken
             # setup (past the stop or target, most of the way to the stop, or chasing a run our way)
@@ -1678,7 +1770,7 @@ class Trader:
                                 wait_asked=a.get("created_at"), wait_given=a.get("decided_at"))
             return self._place(a["signal"], settings, a.get("strategy_risk") or {}, "auto",
                                cap_qty=(a.get("order") or {}).get("qty"), timing=tmg,
-                               account=(a.get("order") or {}).get("account"), approved=True)
+                               account=(a.get("order") or {}).get("account"))
 
     def _open(self, sig, settings, order, strategy_risk=None, cap_qty=None, timing: Optional[Dict] = None) -> Dict:
         ad = self.adapter(settings["connection"])
@@ -1758,7 +1850,7 @@ class Trader:
                                   reason=f"after a missed fill, {broken}")
                     self.publish("trade", ev)
                     return ev
-                problems = risk.check(order, self._ctx(settings["connection"]), self.cfg)
+                problems = risk.check(self._sending(order, settings), self._ctx(settings["connection"]), self.cfg)
                 if not problems and settings.get("retry_since") is not None:   # as before its first send
                     why = self._entry_stopped(sig, settings["connection"], settings["retry_since"])
                     problems = [f"{why}, so the retry was not sent again"] if why else []
@@ -1785,6 +1877,7 @@ class Trader:
                # the version of the strategy it opened under: its exits stay that version's until
                # it closes, whatever the strategy is switched to meanwhile (versions.py)
                **({"fingerprint": sig["fingerprint"]} if sig.get("fingerprint") else {})}
+        pos.update(size_steps.kept(order))   # why its size differs from the usual one, when it does
         liq = order.get("liquidation")
         if isinstance(liq, dict):   # what the entry check found: shown in the position's details
             pos["liquidation_check"] = {k: liq.get(k) for k in LIQ_KEPT}
@@ -1832,7 +1925,7 @@ class Trader:
                "expected_price": order["price"], "timeframe": sig.get("timeframe"),
                "initial_stop": order["stop"], "trailed": False,
                **({"fingerprint": sig["fingerprint"]} if sig.get("fingerprint") else {}),
-               "provisional": {"since": now, "reason": str(err)}}
+               "provisional": {"since": now, "reason": str(err)}, **size_steps.kept(order)}
         pos = self._book_position(key, pos, order.get("account"))
         ev = _journal("open_unknown", **{k: v for k, v in pos.items() if k != "provisional"},
                       error=str(err),
@@ -1911,7 +2004,7 @@ class Trader:
                "target": order["target"], "order_id": got.get("order_id") or f"unprotected:{sig['id']}",
                "stop_order_id": None, "target_order_id": None, "signal": sig["id"], "opened_at": now,
                "expected_price": order["price"], "timeframe": sig.get("timeframe"),
-               "initial_stop": order["stop"], "trailed": False, "unprotected": True,
+               "initial_stop": order["stop"], "trailed": False, "unprotected": True, **size_steps.kept(order),
                **({"fingerprint": sig["fingerprint"]} if sig.get("fingerprint") else {})}
         pos = self._book_position(key, pos, order.get("account"))
         ev = _journal("open_unprotected", **pos, error=str(err),
@@ -2383,7 +2476,7 @@ class Trader:
                 live = self.adapter(pos["connection"]).position(pos["symbol"])
             except Exception as e:  # noqa: BLE001 - network: try again next round
                 errors.setdefault(pos["connection"], str(e))
-                out.append({**pos, "live": None, "error": str(e)})
+                out.append({**pos, "live": None, **certs.fields(e, key=True)})
                 continue
             if pos.get("provisional"):   # an entry whose fill is unknown: the venue settles it
                 if live is not None:
