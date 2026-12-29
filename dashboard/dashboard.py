@@ -31,7 +31,8 @@ from typing import Dict, List, Optional, Tuple
 
 from . import inputs as inputs_mod
 from . import (accounts, adapters, alerts, backtest, book_check, book_record, costs, data, deployments, desk_stats,
-               effective_bets as effbets, exits, floor_odds, leadtime, lessons, library, live_accounts, live_check,
+               effective_bets as effbets, events,
+               exits, floor_odds, leadtime, lessons, library, live_accounts, live_check,
                losing_streak, newsgate, odds, orderbook, paper, review, risk, signals, sources,
                spec, state, strategy_page, switchoff, testplan, trader, variants, versions, whatif)
 from .providers import hyperliquid, sec_edgar, treasury
@@ -594,7 +595,9 @@ def evaluate(s: spec.Strategy, symbol: str, candles: List[dict], cfg: Dict, log:
         candles, used_inputs = inputs_mod.attach(s, src, symbol, candles, live=True)
     charged = costs.charge(cfg, s.name, symbol)   # the same costs a backtest and paper charge
     bt = backtest.run(s, candles, fee_bps=charged["fee_bps"], slippage_bps=charged["slippage_bps"],
-                      exits=exits.effective(s, cfg))
+                      exits=exits.effective(s, cfg),
+                      # the event pause as it stood at each decision, so the card mirrors live
+                      entry_gate=events.gate_on_record(s, symbol))
     trades = bt["trades"]
     open_trade = trades[-1] if trades and trades[-1]["exit_reason"] == "end" else None
     position = open_trade["side"] if open_trade else "flat"
@@ -1087,6 +1090,7 @@ class Live:
             v1["fingerprint"] = fp
         if sig.get("any_version"):
             v1["any_version"] = True
+        events.carry(v1, s)   # this version's own event pause, when it opts in
         # ``deployed``: a live row is behind it, so the trader reads that row again before an entry
         settings = {"connection": connection, "mode": mode, "deployed": True}
 
@@ -1999,6 +2003,25 @@ class _Handler(BaseHTTPRequestHandler):
         elif u.path == "/api/book-record":
             # The book recorder: on or off, its markets, requests a day, size on disk. No network call.
             self._json(200, {"book_record": book_record.status()})
+        elif u.path == "/api/event-calendar":
+            # The event calendar: local files only (the shipped dates and any refreshed copy).
+            try:
+                n_next = max(0, min(int(q.get("next") or 10), 200))
+                n_past = max(0, min(int(q.get("past") or 0), 500))
+            except ValueError:
+                return self._json(400, {"error": "next and past must be whole numbers"})
+            try:
+                out = events.listing(kinds=[k for k in (q.get("kind") or "").split(",") if k] or None,
+                                     upcoming=n_next, past=n_past)
+            except (KeyError, ValueError, OSError) as e:
+                return self._json(500, {"error": f"the event calendar could not be read ({str(e)[:120]})"})
+            out["sources"] = [sources.status(sid) for sid in ("us-events-fed", "us-events-bls")]
+            self._json(200, out)
+        elif u.path == "/api/event-pause":
+            # The event pause: the setting, whether it holds entries now, the next window, and the
+            # latest entries it held (the trade journal), with no venue or network call.
+            self._json(200, {"event_pause": events.status(), "now": events.now_status(),
+                             "held_recently": events.held_recently()})
         elif u.path == "/api/lessons":
             # Cheap and read-only: no run log is touched on a poll. The page escapes everything,
             # and the notice travels with the list so a reader is reminded these are notes, not rules.
@@ -2354,6 +2377,19 @@ class _Handler(BaseHTTPRequestHandler):
                 # The book recorder: on, off, markets (a list, or null for the strategies' markets), cap.
                 change = {k: body[k] for k in book_record.DEFAULT if k in body}
                 return self._json(200, {"ok": True, "book_record": book_record.set_rule(change, source=who["source"])})
+            elif u.path == "/api/event-pause":
+                # The event pause. Stricter from anywhere; looser (off, fewer kinds, shorter hours,
+                # fewer markets) is the user's own step, on the page.
+                change = {k: body[k] for k in events.DEFAULT if k in body}
+                clear = body.get("clear") is True
+                if self._not_the_page(events.page_only_reason(change, clear=clear)):
+                    return
+                st = (events.clear_rule(source=who["source"], page=self._from_page()) if clear
+                      else events.set_rule(change, source=who["source"], page=self._from_page()))
+                return self._json(200, {"ok": True, "event_pause": st, "now": events.now_status()})
+            elif u.path == "/api/event-calendar/refresh":
+                # Reads the official pages of the event sources the user switched on, and no other.
+                return self._json(200, events.refresh(body.get("source")))
             elif u.path == "/api/lessons":
                 # The user is on the page: added_by is "you", and the journal records it as a
                 # dashboard change. A refusal (limit, near-duplicate, secret, bad text) is a 400

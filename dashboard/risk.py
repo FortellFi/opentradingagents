@@ -7,7 +7,7 @@ import math
 import time
 from typing import Dict, List, Optional
 
-from . import pauses, size_steps
+from . import events, pauses, size_steps
 
 
 def _r(x: float, places: int = 2) -> float:
@@ -460,6 +460,8 @@ def check(order: Dict, ctx: Dict, cfg: Dict) -> List[str]:
     v.extend(_exposure_checks(order, ctx, lim))
     v.extend(_room_checks(order, ctx, lim))
     v.extend(pauses.check(order, ctx, lim))
+    # the event pause (events.py): new entries only; nothing when no rule applies
+    v.extend(events.check(order, ctx))
     v.extend(_liquidation_checks(order))
     return v
 

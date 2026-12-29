@@ -485,6 +485,7 @@ export function journalHTML(e, timeOnly){
     case "entry_record_reset": t = `<span class="down">Record of entry tries was damaged</span>. Older signals are asked, not sent`; break;
     case "kill_switch": t = e.on === false ? "Kill switch turned off. Trading resumed." : "Kill switch turned on. All trading stopped."; break;
     case "stop_entries": t = e.on === false ? "New trades allowed again" : `New trades stopped${e.until ? ` until ${fmtClock(tsMs(e.until))}` : ""}. Open positions keep running`; break;
+    case "event_pause_set": t = `No new trades around big news: ${esc(e.says || "changed")}`; break;
     case "foreign_positions": t = `<span class="down">Positions opened elsewhere</span> on ${esc(e.connection || "")}: ${(Array.isArray(e.positions) ? e.positions : []).map(f => `${esc(f.symbol || "")} ${esc(f.side || "")}`).join(", ")}`; break;
     case "switched_off": t = `<span class="down">Switched off by your rule</span>: ${esc(e.strategy || "")} on ${sym}${on}`; break;
     case "switch_off_rule": t = `Switch-off rule ${e.cleared ? "cleared" : "set"} for ${esc(e.strategy || "")} on ${sym}${on}`; break;
@@ -765,7 +766,7 @@ export const JCAT = {opened: "trades", closed: "trades", approval_requested: "tr
   floor_reached: "problems", floor_released: "settings",
   missing_but_protected: "problems", closed_after_missing: "problems", liquidation_before_stop: "problems",
   open_unknown: "problems", open_confirmed: "trades", open_not_filled: "trades",
-  trade_settings: "settings", kill_switch: "settings", switched_off: "settings", switch_off_rule: "settings", book_check_set: "settings", book_record_set: "settings", connection_added: "settings", connection_removed: "settings",
+  trade_settings: "settings", kill_switch: "settings", switched_off: "settings", switch_off_rule: "settings", book_check_set: "settings", book_record_set: "settings", event_pause_set: "settings", connection_added: "settings", connection_removed: "settings",
   news_check: "settings", news_answer: "settings"};
 export const jIn = (e, f) => f === "all" || JCAT[e.event] === f;
 export function dayLabel(ms){

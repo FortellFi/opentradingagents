@@ -344,6 +344,30 @@ and market pairs on 4h crypto, pausing after 3 stops in 24 hours made the worst 
 smaller with no reliable gain in profit, and pausing a strategy after each loss did not improve
 results. That is one test, not a promise.
 
+**Event pause** ("No new trades around big news" on Your profile). Off by default. When on, no new
+trade from some hours before to some hours after US consumer prices, the jobs report and the Fed
+decision (`$CLI events` lists them), on every market or only some asset classes. A strategy may ask for
+it itself in strategy.md with `event_pause: true`, or its own
+`event_pause: {kinds: [us-cpi], before_hours: 6, after_hours: 2}`; the stricter of the two applies.
+Only new entries are held, judged at the close of the signal's candle, the same in the backtest, paper,
+the practice run and live. Exits, stops, targets and open positions are never touched. A held entry is
+refused with one sentence that names the event and when entries resume; it is not sent later. An
+approval that waited is checked again when it is approved. Where the calendar has no dates, or cannot be
+read, an entry is held and the sentence says so.
+
+```
+$CLI event-pause                             # the setting, whether it holds entries now, the next window
+$CLI event-pause --on                        # stricter: allowed from the CLI (4 h before, 1 h after)
+$CLI event-pause --kinds us-cpi,us-jobs,us-fomc --before 6 --after 2 --classes crypto,us_equity
+$CLI backtest <strategy> --event-compare     # report only: the same data with and without the pause
+```
+
+Switching it off, dropping a release, fewer hours or fewer markets loosens it: that is the user's own
+step on the page, and the CLI refuses it and says so. Never switch it on without asking.
+`--event-compare` also says what the held entries would have made; under 30 of them it says the count is
+too small to conclude anything, and say so too. Pooled and ranked backtests do not apply the pause and
+say so.
+
 **Strategy weights.** Off by default. When on, each live strategy's risk per trade follows its own live
 trades (same strategy, market, connection, account and version; paper and backtests never count): 100%
 at first, nothing moves before 20 trades, then at most 10 points a day between 50% and 100% of the usual

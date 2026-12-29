@@ -27,7 +27,7 @@ import math
 import time
 from typing import Dict, List, Optional, Tuple
 
-from . import adapters, book_check, costs as costs_mod, deployments, newsgate, paper, risk, secrets, signals, size_steps, spec, state
+from . import adapters, book_check, costs as costs_mod, deployments, events, newsgate, paper, risk, secrets, signals, size_steps, spec, state
 
 
 def _secret_values(tr, connection: Optional[str]) -> List[str]:
@@ -582,6 +582,7 @@ def run(strategy: str, symbol: str, connection: Optional[str], cfg: Dict, tr,
     v1 = signals.make(s.name, s.version, symbol, tf_ms, s.timeframe,
                       int(picked["bar_ts"]), picked["action"], float(picked["price"]),
                       picked.get("stop"), picked.get("target"), picked.get("reason") or "practice")
+    events.carry(v1, s)   # this version's own event pause, when it opts in
 
     # the SAME sizing the engine hands to open(), through the read-only adapter
     try:
