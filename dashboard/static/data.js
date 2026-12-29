@@ -22,6 +22,8 @@
 import {$, esc, setHTML} from "./util.js";
 import {post} from "./app.js";
 import {ago, info} from "./state.js";
+import {brPaint} from "./bookrecord.js";
+import {EC, ecPaint} from "./eventcal.js";
 
 export const DS = {data: null, loading: false, err: null, q: "", filter: "all", msg: null, busy: null,
   modal: null, byId: {}, test: {}, msgTimer: 0};
@@ -117,7 +119,7 @@ export async function dsSend(body, note){
     if (r.ok === false){ text = `Test failed: ${r.error}`; kind = "bad"; DS.test[body.id] = text; }
     dsSetMsg(text, kind);
   } catch (e){ dsSetMsg(`Not saved: ${e.message}`, "bad"); }
-  DS.busy = null;
+  DS.busy = null; EC.at = 0;   // the calendar shows whether its two sources are on
   await dsLoad();              // reload so each card shows its fresh state
 }
 
@@ -401,6 +403,8 @@ export function paintData(force){
       </div>
       ${nothing ? `<div class="dcard"><div class="dempty">No sources match. Clear the search or the filter.</div></div>` : ""}
       ${cards ? `<section class="sr-group"><h2>Sources</h2><div class="srs">${cards}</div></section>` : ""}
+      <section class="sr-group"><h2>Order book</h2><div class="srs" id="bookrecord"></div></section>
+      <section class="sr-group"><h2>Event calendar</h2><div id="eventcal"></div></section>
       ${prices.length ? `<section class="sr-group"><h2>Built-in prices</h2>
         <div class="sr-pgrid">${prices.map(dsPriceRow).join("")}</div></section>` : ""}
       ${dsToast()}`;
@@ -408,6 +412,8 @@ export function paintData(force){
   if (force) el._h = null;
   setHTML(el, html);
   paintDsModal();
+  brPaint();   // the order book recorder paints its own card into its holder
+  ecPaint();   // the event calendar paints itself into its holder
 }
 
 /* ── the Details window ────────────────────────────────────────────────────────

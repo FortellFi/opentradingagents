@@ -29,7 +29,7 @@ import time
 from typing import Any, Callable, Dict, List, Optional
 
 from . import ratelimit, state
-from .providers import polite, sec_edgar, treasury
+from .providers import bls_calendar, fed_calendar, polite, sec_edgar, treasury
 
 SETTINGS_FILE = "sources.json"
 MAX_CONTACT = 200
@@ -79,11 +79,53 @@ _OUTSIDE: List[Dict[str, Any]] = [
         "covers": "1990 to today",
         "used_by": "No strategy yet",
     },
+    {
+        "id": fed_calendar.SOURCE, "group": "economy", "name": "Fed meeting dates",
+        "gives": "When the Fed announces its rate decision (FOMC), 14:00 US Eastern on the last day of each "
+                 "scheduled meeting, for the event calendar and the event pause. The dates from 2021 to "
+                 "January 2028 ship with the code and work with this off; switching it on lets a refresh "
+                 "read the Board's calendar page for changes.",
+        "short": "Fed rate decision dates, for the event calendar.",
+        "needs": "nothing",
+        "official_url": fed_calendar.URL,
+        "terms_note": "The Board says information on its website is in the public domain and may be copied "
+                      "and distributed without permission; it asks to be cited as the source. The 2 p.m. "
+                      "time is the Board's own (press release of 13 March 2013). Unscheduled meetings are "
+                      "never on the calendar in advance.",
+        "limits": "Only when you refresh the calendar: one page read, at most one every 2 seconds. Trading "
+                  "and the page never start one.",
+        "covers": "US, 2021 to January 2028",
+        "used_by": "the event calendar",
+    },
+    {
+        "id": bls_calendar.SOURCE, "group": "economy", "name": "US jobs and CPI dates",
+        "gives": "When the US jobs report and consumer prices (CPI) come out, 08:30 US Eastern, from the "
+                 "Bureau of Labor Statistics, for the event calendar and the event pause. The dates from "
+                 "2020 to December 2027 ship with the code and work with this off; switching it on lets a "
+                 "refresh read the BLS release calendar for changes.",
+        "short": "Jobs report and CPI dates, for the event calendar.",
+        "needs": "contact",
+        "contact_why": "BLS says it may block automated readers that carry no way to contact their owner. "
+                       "Yours is sent only to BLS, with no other use.",
+        "official_url": bls_calendar.URL,
+        "terms_note": "BLS says everything it publishes is in the public domain and free to use without "
+                      "permission; it asks to be cited as the source. Past dates are what really happened "
+                      "(the 2025 shutdown moved several releases); a refresh changes only dates still to come.",
+        "limits": "Only when you refresh the calendar: one feed read, at most one every 2 seconds. Trading "
+                  "and the page never start one.",
+        "covers": "US, 2020 to December 2027",
+        "used_by": "the event calendar",
+    },
 ]
+
+#: The event calendar's kinds behind each of its two sources (events.py).
+_EVENT_KINDS = {fed_calendar.SOURCE: ("us-fomc",), bls_calendar.SOURCE: ("us-cpi", "us-jobs")}
 
 _TESTS: Dict[str, Callable[[Dict], Dict]] = {
     sec_edgar.SOURCE: lambda cfg: sec_edgar.test(cfg.get("contact") or ""),
     treasury.SOURCE: lambda cfg: treasury.test(),
+    fed_calendar.SOURCE: lambda cfg: fed_calendar.test(),
+    bls_calendar.SOURCE: lambda cfg: bls_calendar.test(cfg.get("contact") or ""),
 }
 
 
@@ -324,6 +366,9 @@ def _strategies_by_source() -> Dict[str, List[str]]:
             if s.news_check:
                 out.setdefault(sec_edgar.SOURCE, []).append(s.name)
                 out.setdefault("news-check", []).append(s.name)
+            if s.event_pause:   # its own event pause reads the event calendar
+                out.setdefault(fed_calendar.SOURCE, []).append(s.name)
+                out.setdefault(bls_calendar.SOURCE, []).append(s.name)
     except Exception:  # noqa: BLE001
         pass
     return {k: sorted(set(v)) for k, v in out.items()}
@@ -371,6 +416,13 @@ def status(source_id: str, strategies: Optional[Dict[str, List[str]]] = None) ->
         "strategies": strategies.get(source_id, []),
         "state": st["state"], "state_text": st["reason"],
     }
+    if source_id in _EVENT_KINDS:   # the event calendar's dates are running out: said with the source
+        try:
+            from . import events
+            warn = events.ending_soon(kinds=_EVENT_KINDS[source_id])
+        except Exception:  # noqa: BLE001 - a calendar that cannot be read must not hide the page
+            warn = []
+        out["warning"] = " ".join(w["says"] for w in warn) or None
     return out
 
 

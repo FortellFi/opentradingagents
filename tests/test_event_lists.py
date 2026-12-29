@@ -17,7 +17,7 @@ from dashboard import strategy_page
 PKG = Path(strategy_page.__file__).resolve().parent
 STATIC = PKG / "static"
 #: The two wrappers whose first argument is passed on: their callers' names are collected instead.
-WRAPPERS = {("lessons.py", "event")}
+WRAPPERS = {("lessons.py", "event"), ("remote.py", "f'remote_{event}'")}
 
 
 def _names(node):
