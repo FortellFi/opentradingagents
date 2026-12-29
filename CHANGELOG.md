@@ -540,6 +540,13 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   runs free. Results already saved are not changed.
 
 ### Fixed
+- A connection refused over a security certificate now says what to do. "CERTIFICATE_VERIFY_FAILED ...
+  (_ssl.c:1032)" told nobody that the date on the computer was wrong. The connect window, Test, the Finish setup
+  card, price reads, the data sources and the command line now say the likely cause, what to do, how to check
+  whether the site itself is at fault, and that the key was not sent. An expired certificate, one from an unknown
+  issuer (with the "Install Certificates" step for Python from python.org on a Mac) and one for another name are
+  told apart. The technical text is kept behind the message, without keys, and in the trade journal. Certificate
+  checks stay on, with no setting to turn them off, and nothing about orders changed.
 - A safety setting you had just made stricter could be put back to the looser one. When you saved it on the page
   in the same moment as your agent saved a change, the agent's change was judged against the older setting and
   then written over yours. The sceptic check, late signals, the news sources, the test plan, the hard limits, the

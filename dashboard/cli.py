@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 from typing import List, Optional
 
-from . import (__version__, accounts, alerts, backtest, book_check, book_record, case_against, codecheck, costs as costs_mod, dashboard, data, deflated, deployments, events, exits,
+from . import (__version__, accounts, alerts, backtest, book_check, book_record, case_against, certs, codecheck, costs as costs_mod, dashboard, data, deflated, deployments, events, exits,
                fewtrades, fingerprint, floor_odds, inputs as inputs_mod, kept, late_signal, leadtime, lessons, library, liquidation,
                live_accounts, live_check, logchain, losing_streak, markets, nearby, news_sources, newsgate, odds, paper, pauses, pooled,
                random_entry, review, risk, sceptic, share, sources, spec, state,
@@ -2919,7 +2919,7 @@ def main(argv: Optional[List[str]] = None) -> None:
         if kept.status():
             sys.exit(1)
     except (spec.SpecError, ValueError, RuntimeError, OSError) as e:
-        _print({"error": str(e)})
+        _print(certs.fields(e))
         sys.exit(2)
 
 

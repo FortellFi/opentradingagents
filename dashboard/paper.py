@@ -27,7 +27,7 @@ the available history.
 import time
 from typing import Dict, List, Optional
 
-from . import (backtest, costs as costs_mod, data, deployments, events, exits, inputs as inputs_mod, spec, state, stats,
+from . import (backtest, certs, costs as costs_mod, data, deployments, events, exits, inputs as inputs_mod, spec, state, stats,
                versions)
 
 DAY = 86_400.0
@@ -356,7 +356,7 @@ def tracks(cfg: Dict) -> List[Dict]:
         try:
             t = track(row["strategy"], row["symbol"], cfg)
         except Exception as e:  # noqa: BLE001 - one unreachable data source must not hide the rest
-            out.append({"strategy": row["strategy"], "symbol": row["symbol"], "error": str(e)})
+            out.append({"strategy": row["strategy"], "symbol": row["symbol"], **certs.fields(e)})
             continue
         t["readiness"] = readiness(t, cfg)
         t["also_live_on"] = [d["venue"] for d in row["live"]]

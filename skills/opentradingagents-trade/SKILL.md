@@ -117,6 +117,10 @@ one into the chat themselves, tell them to revoke it and make a new one.
 5. **Connect & test** reads their balance back. Then come back to the chat and finish the
    questions above: how much per trade, and ask-or-auto.
 
+If it says the site's security certificate could not be confirmed, their key is fine and was not sent. Go
+through the steps in the message with them (`steps` in the JSON; `technical` is the text for support): the
+date of the computer, its updates, a VPN or office network. Never suggest turning certificate checks off.
+
 Say plainly: an evaluation is paper money with real simulated fills, so this is the safest
 possible way to see the whole thing work. But the drawdown rail is real, and fees alone can
 end a run - a strategy trading several times a day burns it without a single bad call.

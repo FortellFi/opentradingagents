@@ -50,7 +50,7 @@ from contextlib import contextmanager
 from typing import Any, Dict, Iterator, List, Optional
 from urllib.parse import urlsplit
 
-from . import news_sources, state
+from . import certs, news_sources, state
 
 try:
     import fcntl   # one writer at a time across processes: the command line and the dashboard
@@ -505,7 +505,7 @@ def _filings_for_brief(symbol: str) -> Dict:
     try:
         res = sec_edgar.recent_filings(symbol, contact, days=14)
     except Exception as e:  # noqa: BLE001 - a data source can never break a news check
-        return {"on": True, "ready": True, "error": str(e)[:200],
+        return {"on": True, "ready": True, **certs.fields(e, limit=200),
                 "says": "Could not reach SEC EDGAR this time; carry on with web news."}
     if not res.get("matched"):
         return {"on": True, "ready": True, "matched": False, "says": res.get("says")}

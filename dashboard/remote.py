@@ -1648,7 +1648,7 @@ def make_handler(base, live, port: int, public_host: Optional[str]):
                 try:
                     code, obj = 200, d.finish_setup(self.live.trader, name, self.live.cfg)
                 except Exception as e:  # noqa: BLE001
-                    code, obj = 400, {"error": d.secrets.redact(str(e), d._stored_values(name))}
+                    code, obj = 400, d.certs.fields(e, d._stored_values(name), key=True)
                 with _setup_lock:
                     SETUP_CACHE[name] = (time.time(), code, obj)
             return self._json(code, obj)

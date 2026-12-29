@@ -22,7 +22,7 @@ try:
 except ImportError:  # pragma: no cover - not on this platform
     fcntl = None  # type: ignore
 
-from . import (accounts, adapters, book_check, entry_retry, events, exits, kept, late_signal, liquidation, logchain, markets, orderbook,
+from . import (accounts, adapters, book_check, certs, entry_retry, events, exits, kept, late_signal, liquidation, logchain, markets, orderbook,
                pauses, risk, secrets, signals,
                state, switchoff)
 
@@ -2383,7 +2383,7 @@ class Trader:
                 live = self.adapter(pos["connection"]).position(pos["symbol"])
             except Exception as e:  # noqa: BLE001 - network: try again next round
                 errors.setdefault(pos["connection"], str(e))
-                out.append({**pos, "live": None, "error": str(e)})
+                out.append({**pos, "live": None, **certs.fields(e, key=True)})
                 continue
             if pos.get("provisional"):   # an entry whose fill is unknown: the venue settles it
                 if live is not None:
