@@ -970,32 +970,45 @@ _exclusive_depth = threading.local()
 
 
 @contextmanager
-def exclusive(name: str) -> Iterator[None]:
+def exclusive(name: str, wait: bool = True) -> Iterator[bool]:
     """Hold ``<home>/<name>.lock`` for a read-modify-write of a file both the dashboard and the
     command line write (deployments.json and the locked copies of strategies). Re-entrant in one
-    thread, so a door that calls another door does not wait on itself."""
+    thread, so a door that calls another door does not wait on itself. Gives True while it is held.
+    ``wait`` False: when another thread or program holds it, give False at once and hold nothing."""
     key = str(home() / name)
     with _exclusive_guard:
         rl = _exclusive_locks.setdefault(key, threading.RLock())
-    with rl:
+    if not rl.acquire(blocking=wait):
+        yield False
+        return
+    try:
         held = getattr(_exclusive_depth, "keys", None)
         if held is None:
             held = _exclusive_depth.keys = {}
         if held.get(key):
             held[key] += 1
             try:
-                yield
+                yield True
             finally:
                 held[key] -= 1
             return
         with open(home() / (name + ".lock"), "a") as f:
+            mine = True
             if fcntl:
-                fcntl.flock(f, fcntl.LOCK_EX)
+                try:
+                    fcntl.flock(f, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:   # another program holds it, and we do not wait
+                    mine = False
+            if not mine:
+                yield False
+                return
             held[key] = 1
             try:
-                yield
+                yield True
             finally:
                 held[key] = 0   # closing the file lets the lock go
+    finally:
+        rl.release()
 
 
 @contextmanager

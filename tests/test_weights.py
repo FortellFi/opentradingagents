@@ -4,7 +4,9 @@ count, every hard limit still binds, and only the user raises risk.
 
 Made-up data only: a demo-exchange fake connection, a sample-trend strategy, invented trades."""
 import json
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -690,3 +692,76 @@ def test_who_may_change_what_while_off(t, change, agent_ok, caller):
     else:
         with pytest.raises(ValueError, match="dashboard page"):
             weights.set_setting(change, source="cli", page=False, confirm_above=True)
+
+
+# ---------------------------------------------------------------- two at once
+
+ROW = {"strategy": "sample-trend", "symbol": "BTCUSDT", "connection": CONN}
+KEY = weights.row_key("sample-trend", "BTCUSDT", CONN)
+
+
+def _while(monkeypatch, name, then):
+    """``then`` runs in another thread during the first call of ``weights.<name>``: after the setting was
+    read and before anything is written."""
+    real, other = getattr(weights, name), []
+
+    def slow(*a, **k):
+        out = real(*a, **k)
+        if not other:
+            other.append(threading.Thread(target=then))
+            other[0].start()
+            other[0].join(0.5)
+        return out
+    monkeypatch.setattr(weights, name, slow)
+    return other
+
+
+@pytest.mark.parametrize("agent, user, want", [
+    # stricter than what the agent read, looser than what the user chose in between: the user's stands
+    ({"floor_pct": 40.0}, {"floor_pct": 25.0}, {"floor_pct": 25.0, "caps": {}}),
+    ({"cap": {**ROW, "pct": 80}}, {"cap": {**ROW, "pct": 30}}, {"caps": {KEY: 30.0}}),
+    # two that tighten different things: neither is lost
+    ({"cap": {**ROW, "pct": 60}}, {"floor_pct": 25.0}, {"floor_pct": 25.0, "caps": {KEY: 60.0}})])
+def test_an_agents_save_never_puts_back_what_the_user_just_tightened(t, monkeypatch, agent, user, want):
+    switch_on()
+    other = _while(monkeypatch, "loosening_reason",
+                   lambda: weights.set_setting(user, source="dashboard", page=True))
+    weights.set_setting(agent, source="agent")
+    other[0].join()
+    ld = weights.load()
+    assert {k: ld["setting"][k] for k in want} == want and ld["set_by"] == "dashboard"
+    stored = weights._load_state()[0]                   # what stands when the setting cannot be read
+    assert {k: stored[k] for k in want} == want
+
+
+def test_an_entry_never_stores_older_caps_over_the_ones_the_user_just_lowered(t, monkeypatch):
+    switch_on()
+    put_trades([-0.5] * 25)
+    other = _while(monkeypatch, "compute",
+                   lambda: weights.set_setting({"cap": {**ROW, "pct": 30}}, source="dashboard", page=True))
+    weights.keep(t.positions().values())                 # what an entry does first
+    other[0].join()
+    stored = weights._load_state()[0]
+    assert stored["caps"] == {KEY: 30.0} and KEY in stored["rows"]
+    moves = [r for r in trader._journal_rows()[0] if r["event"] == "weight_moved" and r["connection"] == CONN]
+    assert len({(r["old_pct"], r["new_pct"]) for r in moves}) == len(moves) > 0     # no move said twice
+
+
+@pytest.mark.parametrize("holder", ["thread", "program"])
+def test_an_entry_never_waits_for_who_holds_the_lock(t, holder):
+    switch_on()
+    put_trades([-0.5] * 25)
+    if holder == "thread":
+        held = state.exclusive(weights.FILE)
+    else:                    # another program: its own open file, not this process's lock
+        fcntl = pytest.importorskip("fcntl")
+        held = open(state.home() / (weights.FILE + ".lock"), "a")
+        fcntl.flock(held, fcntl.LOCK_EX)
+    before = weights._load_state()[0]
+    with ThreadPoolExecutor(1) as pool, held:
+        ev = pool.submit(t.handle_signal, sig(), {"connection": CONN, "mode": "auto"}, RISK).result(timeout=5)
+        assert ev["event"] == "opened" and weights._load_state()[0] == before     # weighted, and nothing stored now
+    w = weights.all_rows()[KEY]["weight"]
+    assert w == pytest.approx(0.5) and "50%" in ev["size_note"]
+    weights.keep(())                                     # free again: the next entry stores it
+    assert weights._load_state()[0]["rows"][KEY]["weight"] == w

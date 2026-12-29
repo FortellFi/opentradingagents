@@ -515,10 +515,18 @@ def _store(out: Dict[str, Dict], stored: Dict, ld: Dict) -> None:
 
 def keep(positions: Iterable[Dict] = (), now: Optional[float] = None) -> None:
     """Store every live row's weight and journal its moves. Called before a real entry, so a quote or
-    a practice run writes nothing. Nothing is read beyond the setting while it is off."""
+    a practice run writes nothing. Nothing is read beyond the setting while it is off.
+
+    The stored state has one writer at a time, the same lock as a change of the setting, so an entry
+    cannot put back caps the user just lowered. The entry never waits for it: while another holds it,
+    nothing is stored now. The weight in use does not need it, and the next entry stores the moves."""
     ld = load()
-    if ld["setting"]["on"] and not ld["problem"]:
-        all_rows(positions, now=now, save=True, loaded=ld)
+    if not ld["setting"]["on"] or ld["problem"]:
+        return
+    with state.exclusive(FILE, wait=False) as mine:
+        ld = load() if mine else None   # as it is under the lock
+        if ld and ld["setting"]["on"] and not ld["problem"]:
+            all_rows(positions, now=now, save=True, loaded=ld)
 
 
 def for_entry(strategy: str, symbol: str, connection: str, fingerprint: Optional[str],
@@ -630,29 +638,31 @@ def set_setting(change: Dict, source: str, page: bool = False, confirm_above: bo
                 positions: Iterable[Dict] = (), now: Optional[float] = None, tags: Optional[Dict] = None) -> Dict:
     """Change the setting (see ``merge``). ``page``: the user on the dashboard page, the only one who
     may raise risk. On with a highest weight above 100% that is not in force yet needs
-    ``confirm_above`` too. Raises ValueError and writes nothing on a refusal. Journalled as
-    ``weights_set``."""
+    ``confirm_above`` too. Raises ValueError and writes nothing on a refusal. Read, judged and written
+    as one step, so of two changes at once neither is lost and none is judged by an older setting. An
+    entry never waits for it: ``load`` takes no lock, and see ``keep``. Journalled as ``weights_set``."""
     now = float(now if now is not None else time.time())
-    ld = load()
-    old, new = ld["setting"], merge(change, now, ld)
-    why = None if page else needs_page(new, ld)
-    if why:
-        raise ValueError(why)
-    in_force = old["on"] and not ld["problem"] and old["max_pct"] >= new["max_pct"] - 1e-9
-    if new["on"] and new["max_pct"] > 100 and not in_force and not confirm_above:
-        raise ValueError(f"above 100% needs an explicit confirm (confirm_above). {WARNING_ABOVE}")
-    # what each row has reached under the old setting is kept, so the new one takes over from there
-    # and moves on only by its daily step
-    if old["on"] and new["on"] and not ld["problem"]:
-        all_rows(positions, now=now, save=True, loaded=ld)
-    # the caps and the floor go into the stored state at once, so they stand when the setting later
-    # cannot be read
-    _save_state(_load_state()[0]["rows"], new)
-    state.write_json(FILE, {**new, "set_by": source, "set_at": int(now)})
     from . import trader   # late: trader imports this module
-    keys = ("on", "floor_pct", "max_pct", "caps")
-    trader._journal("weights_set", old={k: old[k] for k in keys}, new={k: new[k] for k in keys}, says=describe(new),
-                    **{**(tags or {}), "source": source})
+    with state.exclusive(FILE):
+        ld = load()
+        old, new = ld["setting"], merge(change, now, ld)
+        why = None if page else needs_page(new, ld)
+        if why:
+            raise ValueError(why)
+        in_force = old["on"] and not ld["problem"] and old["max_pct"] >= new["max_pct"] - 1e-9
+        if new["on"] and new["max_pct"] > 100 and not in_force and not confirm_above:
+            raise ValueError(f"above 100% needs an explicit confirm (confirm_above). {WARNING_ABOVE}")
+        # what each row has reached under the old setting is kept, so the new one takes over from there
+        # and moves on only by its daily step
+        if old["on"] and new["on"] and not ld["problem"]:
+            all_rows(positions, now=now, save=True, loaded=ld)
+        # the caps and the floor go into the stored state at once, so they stand when the setting later
+        # cannot be read
+        _save_state(_load_state()[0]["rows"], new)
+        state.write_json(FILE, {**new, "set_by": source, "set_at": int(now)})
+        keys = ("on", "floor_pct", "max_pct", "caps")
+        trader._journal("weights_set", old={k: old[k] for k in keys}, new={k: new[k] for k in keys},
+                        says=describe(new), **{**(tags or {}), "source": source})
     return status()
 
 
