@@ -432,6 +432,10 @@ class Trader:
         name = name.strip()
         if not secrets.name_ok(name):
             raise TradeError("give the connection a simple name (letters, numbers, spaces, - or _)")
+        why = adapters.mixed_up(conn, secret)   # before any key is used: keys go only where they were typed for
+        if why:
+            raise TradeError(f"this request mixes two connections: {why}. No key was used or saved. Reload the "
+                             f"dashboard page, choose one venue or one adapter, and type its keys again")
         dex = conn.get("dex")   # which of a venue's markets this connection trades (Hyperliquid's HIP-3 dexes)
         conn = {"kind": conn.get("kind", "ccxt"), "exchange": conn.get("exchange"), "adapter": conn.get("adapter"),
                 "testnet": bool(conn.get("testnet", True)), "leverage": float(conn.get("leverage") or 1),

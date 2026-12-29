@@ -540,6 +540,12 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   runs free. Results already saved are not changed.
 
 ### Fixed
+- **Keys typed for your own adapter went to a venue.** In the connect window, picking a built-in venue first and
+  then your own adapter under "More" sent the keys you typed for the adapter to that venue. The window now sends
+  only what it shows as chosen, in every order of clicks, and typed keys are cleared when you choose something
+  else. As a second guard, the dashboard refuses a request that names parts of two connections before a key is
+  used or saved. If you tried it in that order before, make a new key at your broker.
+- Phone: the tab bar no longer covers the last row of the connect window (Connect & test) and of Finish setup.
 - Three follow-ups to late signals, the event pause and the order book check. An entry that goes out late
   (found when the app was back on, tried again after a passing fault, approved after a wait, or brought late
   by a slow price source) is checked against the **event pause** at the moment it is sent too, and is held

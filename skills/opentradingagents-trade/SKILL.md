@@ -174,7 +174,10 @@ Each is its own row in the dashboard because each keeps its own margin: a strate
 ### A broker CCXT does not cover
 
 Copy `dashboard/adapters/TEMPLATE.py` to `~/.opentradingagents/adapters/<name>.py` and
-implement it - you may write the code, but the keys still go only into the dashboard.
+implement it - you may write the code, but the keys still go only into the dashboard. The user
+finds it on Connections: Connect on any venue, then **More**, **Your own**. The window's title
+then names the adapter, and the keys typed go to it alone. An add request that names both an
+adapter and a venue is refused before a key is used.
 
 ## Pausing
 
