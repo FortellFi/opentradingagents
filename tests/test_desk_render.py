@@ -787,8 +787,8 @@ def test_the_nav_is_the_four_the_design_has():
     views = sorted(set(re.findall(r'data-view="([a-z]+)"', html)))
     # item 3: Overview and Desk are two rail pages (Overview first), replacing the single Desk item.
     # Data sits next to Connections: it is what strategies and your agent can read, the read-only
-    # counterpart to where you trade.
-    assert views == ["connections", "data", "desk", "library", "overview", "positions", "profile"]
+    # counterpart to where you trade. The Screener finds markets worth testing.
+    assert views == ["connections", "data", "desk", "library", "overview", "positions", "profile", "screen"]
     assert 'id="v-active"' not in html and 'id="v-ideas"' not in html
     assert "paintWatch" not in html and "paintIdeas" not in html
 
@@ -1543,6 +1543,63 @@ def test_the_profile_holds_the_late_signal_setting(strat_home, tmp_path):
     html = page({"failed": True})                       # the read failed: said, and nothing to press
     assert "could not be read" in html and "data-latechoice" not in html
     assert ">Late signals<" not in page(None)
+
+
+# ── the news check's two-source rule ──
+
+def _confirm_html(payloads, strat_info, tmp_path, confirm):
+    check = {"id": "c1", "at": 1, "result": "concern", "decision": "wait", "by": "agent", "reason": "A delisting.", "source": "demo",
+             "sources": [{"url": "https://example.com/a", "title": "x"}], **({"confirm": confirm} if confirm else {})}
+    says = "Your agent chose to wait. A delisting." + (" Not confirmed: it rests on one source." if confirm and not confirm["confirmed"] else "")
+    row = {"strategy": "s", "symbol": "ZEPH", "step": "paper", "state": "wait", "says": says, "check": check,
+           **({"confirmed": confirm["confirmed"]} if confirm else {})}
+    src = STRAT_HARNESS.replace("strategyHTML(__STRAT_DATA__)", f"newsRowCard({json.dumps(row)})")
+    for k, v in {"__UTILSRC__": module("util"), "__FMTSRC__": fmt_source(), "__TRADING__": trading_source(), "__LIBRARY__": strat_library_source(),
+                 "__NEWS__": news_source(), "__DESK__": desk_source(), "__STRATEGY__": strategy_source(), "__PAGE__": json.dumps(payloads["state"]),
+                 "__DESK_STATE__": "{}", "__STRAT_STATE__": "{}"}.items():
+        src = src.replace(k, v)
+    f = tmp_path / "news.js"
+    f.write_text(src)
+    html = json.loads(subprocess.run(["node", str(f)], capture_output=True, text=True).stdout)["html"]
+    assert "undefined" not in html and not html.startswith("THREW")
+    assert html.count("A delisting.") == 1 and "it rests on one source" not in html      # each thing is said once
+    return html
+
+
+def test_a_news_finding_says_how_well_it_is_confirmed(payloads, strat_info, tmp_path):
+    from dashboard import news_sources as ns
+    one = ns.confirm([{"url": "https://example.com/a"}, {"url": "https://t.co/x"}])
+    html = _confirm_html(payloads, strat_info, tmp_path, one)
+    assert "Not confirmed: 1 of 2 independent sources" in html and "Counted: example.com." in html
+    assert "t.co does not count: a link shortener" in html and "Missing: a second independent source" in html
+    html = _confirm_html(payloads, strat_info, tmp_path, ns.confirm([{"url": "https://www.sec.gov/x"}]))
+    assert "Confirmed by an official source (sec.gov)" in html and "Missing" not in html
+    assert "nc-confirm" not in _confirm_html(payloads, strat_info, tmp_path, None)      # recorded without the rule
+    bad = {**one, "not_counted": [{"url": "<img src=x>", "why": "<b>no</b>"}], "sites": ["<i>x</i>"]}
+    html = _confirm_html(payloads, strat_info, tmp_path, bad)
+    assert "<img" not in html and "<b>no" not in html and "<i>x" not in html
+
+
+def test_the_two_links_under_a_news_check_stand_apart(payloads, strat_info, tmp_path):
+    html = _confirm_html(payloads, strat_info, tmp_path, None)
+    assert re.search(r'<div class="nc-tools"><button[^>]*>What it would have done since</button><button[^>]*>Recent SEC filings</button></div>', html), html
+
+
+def test_the_profile_holds_the_news_source_setting(strat_home, tmp_path):
+    from dashboard import news_sources, state
+
+    def page():
+        src = PROF_HARNESS.replace("Object.assign(P, {data: __DATA__})",
+                                   f"Object.assign(P, {{data: __DATA__, news: {json.dumps(news_sources.status())}}})").replace("__CAN__", "true")
+        f = tmp_path / "p.js"
+        f.write_text(src.replace("__PROF__", profile_source()).replace("__RULES__", rule_rows()).replace("__CONNS__", "[]")
+                     .replace("__DATA__", json.dumps(state.onboarding())).replace("__UTILSRC__", module("util")))
+        return json.loads(subprocess.run(["node", str(f)], capture_output=True, text=True).stdout)["html"]
+    html = page()
+    assert 'data-newsmin="1" aria-pressed="true"' in html and "data-newsdrop" not in html
+    news_sources.set_rule({"min_sources": 2}, source="agent")
+    html = page()
+    assert 'data-newsmin="2" aria-pressed="true"' in html and 'data-newsdrop="sec.gov"' in html and "data-newsadd" in html
 
 
 def test_no_case_against_card_when_there_is_none(strat_info, payloads, tmp_path):
