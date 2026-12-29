@@ -24,7 +24,7 @@ and ``rules``, the user's own pass rules (so the count of neighbours that also c
 measured with the very same ``backtest.verdict`` the main run was judged by).
 """
 import math
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 #: The percentage nudges applied to each numeric parameter, one at a time.
 STEPS = (-20, -10, 10, 20)
@@ -45,7 +45,7 @@ def _sig(x: float, figs: int = _FLOAT_SIG) -> float:
     return round(x, d)
 
 
-def _int_neighbours(value: int) -> List[Tuple[int, int]]:
+def _int_neighbours(value: int, steps: Sequence[int] = STEPS) -> List[Tuple[int, int]]:
     """The integer nudges of ``value``: round ``value * (1 + step)`` for each nominal step,
     enforce only a minimum move of one (never below magnitude 1 when the original is 1 or
     more), and let two steps that round to the same number merge. So 2 gives 1 and 3, 5 gives
@@ -54,7 +54,7 @@ def _int_neighbours(value: int) -> List[Tuple[int, int]]:
     sign = 1 if value >= 0 else -1
     mag = abs(value)
     out: List[Tuple[int, int]] = []
-    for pct in STEPS:
+    for pct in steps:
         r = int(round(mag * (1 + pct / 100.0)))
         if r == mag:                              # a small value must still move by at least one
             r = mag + (1 if pct > 0 else -1)
@@ -64,10 +64,10 @@ def _int_neighbours(value: int) -> List[Tuple[int, int]]:
     return out
 
 
-def _float_neighbours(value: float) -> List[Tuple[int, float]]:
+def _float_neighbours(value: float, steps: Sequence[int] = STEPS) -> List[Tuple[int, float]]:
     """The four float nudges of ``value``, each kept to a sensible precision. The sign is kept
     because the multiplier is positive."""
-    return [(pct, _sig(value * (1 + pct / 100.0))) for pct in STEPS]
+    return [(pct, _sig(value * (1 + pct / 100.0))) for pct in steps]
 
 
 def _change_pct(original, new) -> Optional[int]:
@@ -79,7 +79,7 @@ def _change_pct(original, new) -> Optional[int]:
     return int(round((new - original) / abs(original) * 100))
 
 
-def neighbours(params: Dict) -> Tuple[List[Dict], List[Dict]]:
+def neighbours(params: Dict, steps: Sequence[int] = STEPS) -> Tuple[List[Dict], List[Dict]]:
     """Split ``params`` into the neighbours to try and the numeric ones that cannot be varied.
 
     Returns ``(to_try, not_checked)``. ``to_try`` is a list of
@@ -104,11 +104,12 @@ def neighbours(params: Dict) -> Tuple[List[Dict], List[Dict]]:
             not_checked.append({"param": name,
                                 "reason": "a value of 0 has no scale to vary by a percentage"})
             continue
-        steps = _int_neighbours(value) if isinstance(value, int) else _float_neighbours(value)
+        nudged = (_int_neighbours(value, steps) if isinstance(value, int)
+                  else _float_neighbours(value, steps))
         # Merge by value, keeping the smallest nominal step so a value also reachable by a 10%
         # step survives when the 20% steps are dropped under the run cap.
         by_value: Dict = {}
-        for pct, nv in steps:
+        for pct, nv in nudged:
             if nv == value:                       # drop anything equal to the original
                 continue
             if nv not in by_value or abs(pct) < abs(by_value[nv]):
@@ -166,7 +167,7 @@ _LABEL_WORDS = {
 
 
 def check(params: Dict, base_metrics: Dict, run_fn: Callable[[Dict], Dict], rules: Dict,
-          max_runs: int = MAX_RUNS) -> Dict:
+          max_runs: int = MAX_RUNS, steps: Sequence[int] = STEPS) -> Dict:
     """Vary each numeric parameter a little and report how many neighbours still hold up.
 
     ``params`` are the run's effective parameters, ``base_metrics`` the run's own metrics
@@ -179,6 +180,8 @@ def check(params: Dict, base_metrics: Dict, run_fn: Callable[[Dict], Dict], rule
     counted and it never aborts the check. When there are more neighbours than ``max_runs`` the
     20% steps are dropped first (and said so); if still too many, whole parameters are left
     unchecked (and named). Nothing is ever truncated silently.
+
+    ``steps`` are the nudges to try (default ``STEPS``); the sceptic check passes ``(-20, 20)``.
     """
     base_ret = base_metrics.get("return_pct")
     base_sharpe = base_metrics.get("sharpe")
@@ -210,7 +213,7 @@ def check(params: Dict, base_metrics: Dict, run_fn: Callable[[Dict], Dict], rule
         base_passes = False
 
     numeric = _numeric_param_count(params)
-    to_try, not_checked = neighbours(params)
+    to_try, not_checked = neighbours(params, steps)
     notes: List[str] = []
 
     if numeric == 0:
@@ -228,7 +231,7 @@ def check(params: Dict, base_metrics: Dict, run_fn: Callable[[Dict], Dict], rule
 
     # Budget. Drop the 20% steps first; if that is still too many, leave whole parameters out
     # (so a parameter is never half-checked) and name them. Keep the parameter file's order.
-    if len(to_try) > max_runs:
+    if len(to_try) > max_runs and any(abs(n["pct"]) != 20 for n in to_try):
         to_try = [n for n in to_try if abs(n["pct"]) != 20]
         notes.append("Too many settings to try within the run budget, so the 20% steps were "
                      "dropped and only the 10% steps were checked.")

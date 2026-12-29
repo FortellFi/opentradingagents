@@ -156,6 +156,7 @@ export function shouldOpenFirstRun(data, setUp){
 // Started one microtask later: this module is evaluated before app.js (they import each other), and
 // both reads need app.js's TOKEN, which does not exist until app.js has run.
 Promise.resolve().then(() => Promise.all([profLoad(), loadState().catch(() => {})])).then(() => {
-  if (!P.data) return;
+  // a view-only remote session cannot answer the questions, so it is never stopped by them
+  if (!P.data || (S.remote && S.remote.access !== "full")) return;
   if (shouldOpenFirstRun(P.data, clearlySetUp())) openFirstRun();
 });

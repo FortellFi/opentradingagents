@@ -282,9 +282,13 @@ class _Handler(dashboard._Handler):
         self.token = "tok"
         self.resp = None
 
+        class _Trader:   # no connections: an error is redacted against no stored keys
+            @staticmethod
+            def connections():
+                return {}
+
         class _Live:
-            class trader:
-                connections = staticmethod(dict)
+            trader = _Trader()
             cfg = {}
         self.live = _Live()
         if body is not None:
