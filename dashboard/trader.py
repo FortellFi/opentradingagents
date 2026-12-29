@@ -412,9 +412,9 @@ class Trader:
     def connections(self) -> Dict[str, Dict]:
         return state.read_json(CONNECTIONS, {})
 
-    def add_connection(self, name: str, conn: Dict, secret: Dict[str, str]) -> Dict:
+    def add_connection(self, name: str, conn: Dict, secret: Dict[str, str], source: Optional[str] = None) -> Dict:
         name = name.strip()
-        if not name or not all(c.isalnum() or c in "-_ " for c in name):
+        if not secrets.name_ok(name):
             raise TradeError("give the connection a simple name (letters, numbers, spaces, - or _)")
         dex = conn.get("dex")   # which of a venue's markets this connection trades (Hyperliquid's HIP-3 dexes)
         conn = {"kind": conn.get("kind", "ccxt"), "exchange": conn.get("exchange"), "adapter": conn.get("adapter"),
@@ -457,14 +457,17 @@ class Trader:
         except Exception as e:  # noqa: BLE001 - the connection is saved; the next good read fixes the record
             _journal("failed", connection=name, action="accounts", error=str(e))
         _journal("connection_added", connection=name, exchange=conn["exchange"] or conn["adapter"],
-                 testnet=conn["testnet"])
+                 testnet=conn["testnet"], **({"source": source} if source else {}))
         try:
             self.apply_account_changes()
         except Exception:  # noqa: BLE001 - done again on the next reconcile round
             pass
         return {"ok": True, "connection": name, **result}
 
-    def remove_connection(self, name: str) -> None:
+    def remove_connection(self, name: str, source: Optional[str] = None) -> None:
+        # an unknown name touches nothing: it may never reach the key store, which builds a path from it
+        if name not in self.connections():
+            raise TradeError(f"no connection called {name!r}")
         if any(p["connection"] == name for p in self.positions().values()):
             raise TradeError("close the positions on this connection first (or use the kill switch)")
         all_ = self.connections()
@@ -475,7 +478,7 @@ class Trader:
         self._reset_day(name, None)
         accounts.on_removed(name)
         self.release_floor(name, "the connection was removed in the dashboard")
-        _journal("connection_removed", connection=name)
+        _journal("connection_removed", connection=name, **({"source": source} if source else {}))
 
     def adapter(self, name: str) -> adapters.BaseAdapter:
         if name not in self._adapters:
@@ -598,7 +601,7 @@ class Trader:
         self.publish("trade", ev)
 
     def set_stop_entries(self, on: bool, duration_s: Optional[float] = None,
-                         source: str = "user", model: str = "") -> Dict:
+                         source: str = "user", model: str = "", link_full: bool = False) -> Dict:
         """Turn the stop-new-trades switch on or off. It never touches exits, stops, reconcile, the
         kill switch or the loss floor: every open position keeps running.
 
@@ -606,9 +609,11 @@ class Trader:
         None means until switched off). Turning on NEVER makes an existing stop end sooner: a shorter
         or earlier end is refused and the later end is kept (so a tiny duration can never be used to
         allow new trades without the explicit resume). Turning off needs ``source`` "dashboard":
-        lifting the stop is the user's step, never the CLI's. Who flipped it is journalled.
+        lifting the stop is the user's step, never the CLI's. Over the remote link (``source``
+        "remote") it also needs ``link_full``: the remote handler says so only for a browser that has
+        full control unlocked with the passphrase. Who flipped it is journalled.
         Returns {"stop_entries", "until", "kept"}."""
-        if not on and source != switchoff.USER_SOURCE:
+        if not on and source != switchoff.USER_SOURCE and not (source == "remote" and link_full):
             raise TradeError("allowing new trades is the user's step: press Allow new trades in the dashboard")
         now = int(time.time())
         if on and duration_s is not None:
@@ -3211,13 +3216,14 @@ class Trader:
             rows, _ = _journal_rows()
         return accounts.public(rows)
 
-    def kill(self, on: bool, source: str = "user", model: str = "") -> Dict:
+    def kill(self, on: bool, source: str = "user", model: str = "", link_full: bool = False) -> Dict:
         """Stop (or resume) all trading. Stopping skips every waiting approval and closes every
         position this app opened. Each one is tried on its own: a connection that cannot be
         reached never keeps the others open. Returns the closes that went through in ``closed``
         and the ones that did not in ``failed``; reconcile keeps trying those. Turning it off needs
-        ``source`` "dashboard": trading again is the user's step, never the CLI's."""
-        if not on and source != switchoff.USER_SOURCE:
+        ``source`` "dashboard": trading again is the user's step, never the CLI's. Over the remote link
+        it needs ``link_full``, as in ``set_stop_entries``."""
+        if not on and source != switchoff.USER_SOURCE and not (source == "remote" and link_full):
             raise TradeError("turning trading back on is the user's step: press Resume trading in the dashboard")
         # on is kept in memory when the disk is full (kept.py); off is not: it raises, and stays on
         (state.write_json_or_keep if on else state.write_json)("kill.json", {"on": on, "at": int(time.time())})
@@ -3260,7 +3266,7 @@ class Trader:
         except adapters.AdapterError as e:
             raise TradeError(f"could not read the account to measure it: {e}") from e
 
-    def rebaseline(self, connection: str) -> Dict:
+    def rebaseline(self, connection: str, source: Optional[str] = None) -> Dict:
         """Measure the total-loss floor from the account's equity NOW. Needed after a deposit
         or a withdrawal, which would otherwise read as profit or loss."""
         conns = self.connections()
@@ -3278,7 +3284,8 @@ class Trader:
             conns[connection].pop("baseline_currency", None)
         state.write_json(CONNECTIONS, conns)
         self._adapters.pop(connection, None)   # the next read uses the connection as saved now
-        _journal("floor_rebaselined", connection=connection, equity=conns[connection]["baseline_equity"])
+        _journal("floor_rebaselined", connection=connection, equity=conns[connection]["baseline_equity"],
+                 **({"source": source} if source else {}))
         self._reset_day(connection, conns[connection]["baseline_equity"])   # money moved in or out is not today's profit or loss
         self.release_floor(connection, "the account was re-measured in the dashboard")
         return {"ok": True, "connection": connection, "baseline_equity": conns[connection]["baseline_equity"]}
