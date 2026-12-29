@@ -30,7 +30,7 @@ except ImportError:  # pragma: no cover - 3.8 and older are not supported, but f
     ZoneInfo = None  # type: ignore
     ZoneInfoNotFoundError = Exception  # type: ignore
 
-from . import state, stats
+from . import logchain, state, stats
 
 # ----------------------------------------------------------------- tuning
 
@@ -133,14 +133,16 @@ def _read_jsonl(path: Path) -> List[dict]:
     if not path.exists():
         return []
     out = []
-    for line in path.read_text().splitlines():
+    for line in path.read_text(errors="replace").splitlines():
         line = line.strip()
         if not line:
             continue
         try:
-            out.append(json.loads(line))
-        except json.JSONDecodeError:
+            row = json.loads(line)
+        except (ValueError, RecursionError):
             continue
+        if not (isinstance(row, dict) and str(row.get("event")) in logchain.OWN):   # the log check's own marks
+            out.append(logchain.plain(row) if isinstance(row, dict) else row)
     return out
 
 
@@ -478,6 +480,7 @@ def _overshoot(trips: List[Trip]) -> Dict[str, Any]:
 # ----------------------------------------------------------------- refused entries
 
 _REASON_TYPES = (
+    ("order book check", "book_check"),
     ("cannot be checked because this account's loss", "floor_unmeasured"),
     ("reached your loss floor", "floor_reached"),
     ("kill switch", "kill_switch"),

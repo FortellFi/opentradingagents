@@ -147,12 +147,22 @@ RATE_LIMITED = {"code": "rate_limited", "retry": True}
 class Adapter(BaseAdapter):
     label = "Fortell"
     LISTS_DEALS = True   # GET /perps/trades has one row per closing deal
+    #: Fortell trades Phoenix perps, so an order here fills against Phoenix's book (the book
+    #: check, ``orderbook.py``): PHOENIX-PERP-BTC is Phoenix's BTC.
+    BOOK_SOURCE = "phoenix"
     # Stops, targets and the auto-close run on Fortell's server, so a position needs no
     # 15-second watch from here; every read counts against the key's daily budget (6,000
     # calls a day on evaluations), and a 15-second check alone would spend ~5,800 of it.
     reconcile_every = 60.0
     ACCOUNT_TTL = 5.0  # one /perps/positions read serves every position checked in a round
     OWNER_RETRY = 600.0  # when Fortell cannot say who opened a position, ask again this often
+
+    @classmethod
+    def book_market(cls, symbol: str) -> str:
+        """The market the order itself is sent to (``market_id``), without its prefix and in its
+        upper case. The book reader then finds Phoenix's own spelling for it (kPEPE) only when
+        exactly one Phoenix market matches; otherwise there is no book for it, never another one."""
+        return market_id(symbol)[len("PHOENIX-PERP-"):]
 
     def __init__(self, connection: Dict, secret: Dict[str, str]):
         super().__init__(connection, secret)

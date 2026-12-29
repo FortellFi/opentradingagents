@@ -444,7 +444,9 @@ def classify(source: str, row: Dict, mid: str, rows_for_r=None) -> Optional[Dict
         if not isinstance(exp, (int, float)) or a.get("status") not in (None, "pending"):
             exp = None
         return _msg(mid, at, "decisions", "approval", "Approval waiting",
-                    [_what(row, row.get("order")), (f"Expires {_clock(exp)}. " if exp else "") + "Answer it on the dashboard."],
+                    [_what(row, row.get("order")), ("Its candle closed while the app was off or asleep. "
+                                                     if row.get("asked_kind") == "late" else "")
+                     + (f"Expires {_clock(exp)}. " if exp else "") + "Answer it on the dashboard."],
                     expires=int(exp) if exp else None)
     if ev == "opened":
         money = []
@@ -487,6 +489,22 @@ def daily_summary(rows: List[Dict], now: float, open_now: int, kill_on: bool) ->
              f"{urgent} urgent in the last 24 hours"]
     day = time.strftime("%Y-%m-%d", time.localtime(now))
     return _msg(f"daily:{day}", now, "daily", "daily", "Daily summary", lines, [f"P&L {pnl:+.2f} USD, closed trades"])
+
+
+def _with_log_code(msg: Dict) -> Dict:
+    """The daily message with today's short code of the activity log (logchain.py), so the code is
+    kept where the files on this computer cannot reach it, and a line when the log is not as it was
+    written, or when that could not be told."""
+    from . import logchain
+    got = logchain.check()   # never raises: a check that failed is said
+    try:
+        code = [f"Log code {logchain.new_code()['code']}"]
+    except Exception:  # noqa: BLE001 - the message goes out without it, and says so
+        code, got = [], {"state": "failed"}
+    word = {"edited": "The activity log was changed. See Activity on the dashboard.",
+            "not_checked": "A part of the activity log could not be checked. See Activity on the dashboard.",
+            "failed": "The activity log could not be checked."}.get(got["state"])
+    return {**msg, "lines": msg["lines"] + code + ([word] if word else [])}
 
 
 # ------------------------------------------------------------------ the engine's heartbeat
@@ -606,7 +624,7 @@ class Worker:
         for raw in chunk[:end].split(b"\n"):
             try:
                 row = json.loads(raw)
-            except ValueError:
+            except (ValueError, RecursionError):
                 continue
             if isinstance(row, dict) and isinstance(row.get("event"), str):
                 out.append((hashlib.sha256(source.encode() + b"|" + raw).hexdigest()[:20], row))
@@ -725,7 +743,7 @@ class Worker:
             return
         for n in wants:
             self.st["daily"][n] = day
-        self.enqueue(msg, conf)
+        self.enqueue(_with_log_code(msg), conf)
 
     # -- sending
     def deliver(self, conf: Dict, now: float) -> None:

@@ -112,6 +112,7 @@ __NEWS__
 // the real version line (version.js), in its own scope so its helpers cannot clash
 const {versionLine} = (() => { __VERSION__
  return {versionLine}; })();
+const logCheckLine = () => `<p id="log-check"></p>`;   // logcheck.js, rendered in test_logchain.py
 // the shared cost helper lives in desk.js (imported by desk-v3.js); mirror it here, as the harness
 // stubs desk.js rather than inlining it
 const costed = r => { const c = r && r.costs; return !!c && ((+c.fee_bps || 0) > 0 || (+c.slippage_bps || 0) > 0); };
@@ -1993,6 +1994,14 @@ def test_friendly_error_maps_known_cases(page, d, tmp_path):
                          "closed. The order was not placed"), fe[k]
     # a dollar amount keeps its cents: "$49.80" is never cut to "$49"
     assert "$49.80" in fe["cents"] and "$49 " not in fe["cents"], fe["cents"]
+
+
+def test_a_late_signal_your_setting_skipped_is_calm(page, d, tmp_path):
+    ev = {"event": "skipped", "late_signal": True, "at": int(time.time()) - 60, "strategy": "sample-trend", "symbol": "ZEPHUSDT",
+          "reason": "its candle closed while the app was off or asleep, 71 minutes ago, so your late signal setting skipped it"}
+    out = render({**page, "trading": {**page["trading"], "journal": [ev]}}, d, tmp_path)
+    feed = out["activity"] if "activity" in out else json.dumps(out)
+    assert "missed while the app was off" in feed and "ZEPH order refused" not in feed
 
 
 def test_a_full_slots_skip_is_calm_not_an_attention_fault(page, d, tmp_path):
