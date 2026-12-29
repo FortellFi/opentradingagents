@@ -10,6 +10,7 @@ import {paintProfile} from "./profile.js";
 import {STRAT, paintStrategy} from "./strategy.js";
 import {paintBar, paintConnections, paintSetup, paintTrading, trading} from "./trading.js";
 import {paintData} from "./data.js";
+import {paintRemoteBanner, paintRemotePanel} from "./remote.js";
 import {paintWhatif} from "./whatif.js";
 
 export const qs = new URLSearchParams(location.search);
@@ -19,7 +20,19 @@ export const S = {
   data: null, view: "overview", sel: null, sigOpen: null,
   bt: new Map(), busy: null, err: null, pending: null,
   sse: false, offset: 0, lastMsg: 0, flash: new Map(), flashId: new Map(), dtab: {}, dseen: {},
+  remote: readRemote(),
 };
+/* On the remote link the page says so: {access, allow_keys, says}. null on this computer's own page.
+   The server decides every action; this only hides or explains what it would refuse. */
+function readRemote(){
+  try { const m = document.querySelector('meta[name="opentradingagents-remote"]'); return m ? JSON.parse(m.content) : null; }
+  catch (e){ return null; }
+}
+export const remoteCan = need => !S.remote || (need === "stop" ? S.remote.access !== "read" : need === "keys" ? !!S.remote.allow_keys : S.remote.access === "full");
+/* What to do for a button that needs full control and is not here: follows "To allow them: ".
+   "" on this computer's own page. */
+export const remoteWhy = () => remoteCan("full") ? "" : S.remote.can_unlock
+  ? "enter your passphrase under Manage." : "use the computer that runs the dashboard, or raise the link to full control.";
 export const START_EQUITY = 10000;
 
 /* ── formatting ─────────────────────────── */
@@ -167,6 +180,8 @@ export function paint(){
   paintBar();
   paintSetup();
   paintAlerts();
+  paintRemoteBanner();
+  paintRemotePanel();
   paintLive(); paintClock(); applyFlash();
   // live motion: compare this fresh paint to the last one by stable key and start only the motion
   // for values that really changed (counts, row slides, card accents, meters, the live ring)
