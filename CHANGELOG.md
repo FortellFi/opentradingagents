@@ -540,6 +540,12 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   runs free. Results already saved are not changed.
 
 ### Fixed
+- **Keys typed for your own adapter went to a venue.** In the connect window, picking a built-in venue first and
+  then your own adapter under "More" sent the keys you typed for the adapter to that venue. The window now sends
+  only what it shows as chosen, in every order of clicks, and typed keys are cleared when you choose something
+  else. As a second guard, the dashboard refuses a request that names parts of two connections before a key is
+  used or saved. If you tried it in that order before, make a new key at your broker.
+- Phone: the tab bar no longer covers the last row of the connect window (Connect & test) and of Finish setup.
 - What you choose while a signal is being worked out now wins over it. The live loop hands an entry to the
   trader with the setting it saw a moment before; when you switched the strategy to Off or Ask, switched its
   version or dropped it in between, the entry could still go out. The trader now reads the live row again, under
