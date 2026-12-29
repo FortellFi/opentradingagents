@@ -38,7 +38,7 @@ import threading
 import time
 from typing import Dict, List, Optional, Tuple
 
-from . import data, spec, state
+from . import certs, data, spec, state
 
 NAMES = spec.INPUT_NAMES
 HOUR = 3_600_000
@@ -210,7 +210,7 @@ def series(source: str, name: str, symbol: str, start_ms: int, live: bool = Fals
                     mem["from"] = a if mem["from"] is None else min(mem["from"], a)
             mem["error"], mem["read_at"] = None, now
         except Exception as e:  # noqa: BLE001 - a failed read is reported, not fatal live
-            mem["failed_at"], mem["error"] = now, str(e)[:200]
+            mem["failed_at"], mem["error"] = now, certs.brief(e, 200)
             if live and time.monotonic() - t0 >= SLOW_S:
                 _slow[source] = now
             if not live:

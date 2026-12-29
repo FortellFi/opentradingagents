@@ -729,6 +729,12 @@ body.cx-open{overflow:hidden}
 .cxmore[open]>summary::before{transform:rotate(45deg)}
 .cxmore>summary:hover{color:var(--text)}
 .cxmore .inner{padding-bottom:16px;display:grid;gap:14px}
+.cxtold{border-top:1px solid var(--line);padding:14px 20px;font-size:12.5px;line-height:1.5}
+.cxtold h4{margin:0 0 8px;font-size:13px;color:var(--down)}
+.cxtold dl{display:grid;grid-template-columns:74px minmax(0,1fr);gap:7px 12px;margin:0 0 10px}
+.cxtold dt{color:var(--text-2);font-weight:700}
+.cxtold dd{margin:0;color:var(--text)}
+.cxtech{margin:8px 0 0;font:11.5px/1.5 var(--mono,ui-monospace,monospace);color:var(--text-2);overflow-wrap:anywhere}
 .cxfoot{display:flex;align-items:center;gap:12px;padding:13px 20px;background:var(--bg-sub)}
 .cxfoot .msg{flex:1;font-size:12.5px;color:var(--text-2);min-width:0}
 .cxfoot .msg .bad{color:var(--down)}
@@ -2876,6 +2882,10 @@ body.cx-open{overflow:hidden}
 .opt small{color:var(--text-2);font-size:12px;line-height:1.4}
 .opt:hover{border-color:var(--line-2);background:var(--bg-hover)}
 .opt[aria-pressed=true]{border-color:var(--accent);background:var(--accent-bg)}
+/* a control that is not available here (over the remote link, or not yet) looks it: the choice in force stays readable */
+.opt:disabled,.ep-chip:disabled,.pf-num:disabled,.bc-num :disabled,.nr-sites button:disabled,.nr-add input:disabled{opacity:.6;cursor:not-allowed}
+.opt:disabled:not([aria-pressed=true]):hover{border-color:var(--line);background:var(--surface)}
+.hereonly{margin-top:8px}
 .money{display:flex;align-items:center;gap:10px}
 .money input{font:inherit;font-size:21px;font-weight:600;color:var(--text);background:none;border:0;
              border-bottom:1px solid var(--line-2);padding:5px 0;outline:0;width:150px;font-variant-numeric:tabular-nums}
@@ -3038,6 +3048,9 @@ body.cx-open{overflow:hidden}
   /* the word "connect" does not fit a phone tab, and the bubble without it is only a blank blue dot */
   .side .nav #n-connections{display:none}
   .main{min-height:0;padding-bottom:60px}
+  /* a window of questions ends above the tab bar, or the bar covers its last row (Connect & test).
+     The away alerts window lies over the bar already */
+  .cxwrap:not([data-aw]){bottom:calc(57px + env(safe-area-inset-bottom,0))}   /* 56px of tabs and their line */
   .topbar{padding:0 14px;height:48px}
   /* over the remote link the pill and the bell get a row of their own, so both stop buttons stay on the screen */
   .topbar:has(.rmt:not([hidden])){height:auto;min-height:48px;padding:8px 14px;flex-wrap:wrap;gap:8px 12px}
