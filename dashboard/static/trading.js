@@ -134,7 +134,8 @@ export function approvalHTML(a){
     ${q && q.invalid ? `<div class="why down">This can no longer be placed: ${esc(q.invalid)}</div>` : ""}
     ${held ? `<div class="why">New trades are stopped, so this cannot be approved. Allow new trades first.</div>` : ""}
     ${liqApprovalHTML((q && q.liquidation) || o.liquidation)}
-    ${a.asked_because ? `<div class="why" data-asked>Asked because it was not placed on its own: ${whySpan([a.asked_because], true)}</div>` : ""}
+    ${a.asked_kind === "late" ? `<div class="why" data-asked>Late signal: ${esc(a.asked_because || "")}</div>`
+      : a.asked_because ? `<div class="why" data-asked>Asked because it was not placed on its own: ${whySpan([a.asked_because], true)}</div>` : ""}
     ${sg.reason ? `<div class="why">Why: ${esc(sg.reason)}</div>` : ""}
     <div class="do"><span class="left" data-exp="${tsMs(a.expires_at) || ""}"></span>
       <button class="btn primary" data-tr="approve" data-k="${esc(a.id)}" ${busy || held ? "disabled" : ""}${held ? ' title="New trades are stopped. Allow new trades first."' : ""}>${busy ? "Sending…" : "Approve order"}</button>
@@ -475,13 +476,14 @@ export function journalHTML(e, timeOnly){
     case "open_unprotected": t = `<span class="down">Open without a stop</span>: ${side}${sym}${on}. The stop was refused and the close failed; still trying to close it`; break;
     case "skipped": t = `Skipped ${side}${sym}${on}`; break;
     case "nofill": t = `No fill for ${side}${sym}${on}${isNum(e.attempt) && isNum(e.of) ? ` · try ${e.attempt} of ${e.of}` : ""}`; break;
-    case "approval_requested": t = `Asked for your approval: ${side}${sym || esc((e.order || {}).symbol || "")}${on}${e.asked_because ? ", because it could not be placed on its own" : ""}`; break;
+    case "approval_requested": t = `Asked for your approval: ${side}${sym || esc((e.order || {}).symbol || "")}${on}${e.asked_kind === "late" ? ", because it was missed while the app was off" : e.asked_because ? ", because it could not be placed on its own" : ""}`; break;
     case "entry_retry": t = e.step === "scheduled" ? `Nothing was placed. Trying ${side}${sym}${on} again at ${isNum(e.retry_at) ? fmtClock(tsMs(e.retry_at)) : "the next try"}${nth}`
       : e.step === "trying" ? `Trying ${side}${sym}${on} again${nth}`
       : e.step === "already_handled" ? `Not entered twice: ${side}${sym}${on}` : `<span class="down">Stopped trying</span> ${side}${sym}${on}`; break;
     case "entry_record_reset": t = `<span class="down">Record of entry tries was damaged</span>. Older signals are asked, not sent`; break;
     case "kill_switch": t = e.on === false ? "Kill switch turned off. Trading resumed." : "Kill switch turned on. All trading stopped."; break;
     case "stop_entries": t = e.on === false ? "New trades allowed again" : `New trades stopped${e.until ? ` until ${fmtClock(tsMs(e.until))}` : ""}. Open positions keep running`; break;
+    case "event_pause_set": t = `No new trades around big news: ${esc(e.says || "changed")}`; break;
     case "foreign_positions": t = `<span class="down">Positions opened elsewhere</span> on ${esc(e.connection || "")}: ${(Array.isArray(e.positions) ? e.positions : []).map(f => `${esc(f.symbol || "")} ${esc(f.side || "")}`).join(", ")}`; break;
     case "switched_off": t = `<span class="down">Switched off by your rule</span>: ${esc(e.strategy || "")} on ${sym}${on}`; break;
     case "switch_off_rule": t = `Switch-off rule ${e.cleared ? "cleared" : "set"} for ${esc(e.strategy || "")} on ${sym}${on}`; break;
@@ -490,6 +492,8 @@ export function journalHTML(e, timeOnly){
     case "trade_settings": t = `${esc(e.strategy || "")} on ${sym} set to ${e.mode === "auto" ? "Auto" : e.mode === "ask" ? "Ask me" : "Off"}${e.connection && e.mode !== "off" ? on : ""}`; break;
     case "news_check": t = `News check for ${esc(e.strategy || "")}${sym ? ` on ${sym}` : ""} · ${e.result === "clear" ? "nothing in the way" : "news found"}${e.decision && e.decision !== "recheck" ? ` · ${esc(e.decision)}` : ""}`; break;
     case "news_answer": t = `You answered the news check${sym ? ` for ${sym}` : ""} · ${esc(e.decision || "")}`; break;
+    case "book_check_set": t = `Order book check set to ${esc(human((e.new || {}).mode || "off"))}`; break;
+    case "book_record_set": t = `Book snapshots switched ${(e.new || {}).on ? "on" : "off"}`; break;
     default: t = esc(human(e.event || "event")) + (sym ? ` · ${sym}` : "");
   }
   const sub = [e.strategy && !["trade_settings", "news_check", "news_answer", "switched_off", "switch_off_rule"].includes(e.event) ? esc(e.strategy) : "", why].filter(Boolean).join(" · ");
@@ -758,7 +762,7 @@ export const JCAT = {opened: "trades", closed: "trades", approval_requested: "tr
   floor_reached: "problems", floor_released: "settings",
   missing_but_protected: "problems", closed_after_missing: "problems", liquidation_before_stop: "problems",
   open_unknown: "problems", open_confirmed: "trades", open_not_filled: "trades",
-  trade_settings: "settings", kill_switch: "settings", switched_off: "settings", switch_off_rule: "settings", connection_added: "settings", connection_removed: "settings",
+  trade_settings: "settings", kill_switch: "settings", switched_off: "settings", switch_off_rule: "settings", book_check_set: "settings", book_record_set: "settings", event_pause_set: "settings", connection_added: "settings", connection_removed: "settings",
   news_check: "settings", news_answer: "settings"};
 export const jIn = (e, f) => f === "all" || JCAT[e.event] === f;
 export function dayLabel(ms){

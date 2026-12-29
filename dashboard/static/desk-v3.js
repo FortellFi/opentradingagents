@@ -15,6 +15,7 @@ import {S, remoteCan, active, ago, fmtClock, fmtDT, fmtP, fmtUsd, fmtUsdS, itip,
 import {D, agentIcon, agentOf, claudeLine, costed, isClaudeAction, paperReady, stratHref} from "./desk.js";
 import {newsActivityLine, newsCardLine} from "./newscheck.js";
 import {versionLine} from "./version.js";
+import {logCheckLine} from "./logcheck.js";
 import {accountLabel, accountStanding, brandsOf, conns, exName, markHTML, stakesTag, venueOf, stopRowTag, faultWords} from "./trading.js";
 import {acctAll, acctAllExtras, acctAllRows, acctBar, acctEndedExtras, acctEndedPnl, acctIsAll, acctOf, acctTrading, acctViewed, acctWith} from "./accounts.js";
 import {lessonsCardHTML, lessonsEnsure, lessonsKeepForm} from "./lessons.js";
@@ -1958,10 +1959,11 @@ function recentRefusal(strategy, symbol){
 }
 /* The reasons a journal row carries: the `reasons` list, or an older single reason/error. */
 const reasonsOf = e => Array.isArray(e && e.reasons) ? e.reasons : (e && e.reason ? [e.reason] : (e && e.error ? [e.error] : []));
-/* Some refusals are not a strategy fault, only a calm skip: the book is full, or the market is
-   already held by another strategy. Returns {kind} with the detail, else null for a real problem
+/* Some refusals are not a strategy fault, only a calm skip: the book is full, the market is already
+   held by another strategy, or your own late signal setting skipped it. Returns {kind} with the detail, else null for a real problem
    (margin, a wrong-side stop, an exchange fault) that does deserve attention. */
 function calmSkip(e){
+  if (e.late_signal) return {kind: "late"};
   const raw = reasonsOf(e)[0] || "", txt = raw.toLowerCase();
   if (/already open|position limit|max[_ ]?open|slots?\s+in\s+use/.test(txt)){
     const m = txt.match(/your max is (\d+)/) || txt.match(/(\d+)\s+of\s+(\d+)/) || txt.match(/(\d+)\s+positions?/);
@@ -1975,6 +1977,7 @@ function calmSkip(e){
 function skipReason(e, skip){
   if (skip.kind === "full") return `all ${skip.cap || "available"} slots in use`;
   if (skip.kind === "held") return `${shortSym(skip.symbol || "")} held by ${skip.by}`;
+  if (skip.kind === "late") return "missed while the app was off";
   return "skipped";
 }
 const EV_WORD = {signal: "Signal", fill: "Fill", close: "Close", skipped: "Skipped", refused: "Refused", risk: "Risk", claude: "Agent", news: "News check"};
@@ -2272,6 +2275,7 @@ function activityPage(){
     : emptyState(EMPTY_ICONS.search, "No matching activity", "No events match these filters.");
   return `<div class="ap-wrap pagepad">
     <div class="ap-top ap-metaonly">${acctBar(null)}<span class="ap-count">${items.length === all.length ? `${all.length}` : `${items.length} of ${all.length}`} event${all.length === 1 ? "" : "s"}</span></div>
+    ${logCheckLine()}
     ${apFilters(all)}
     <div class="ap-timeline">${body}</div></div>`;
 }
@@ -2718,7 +2722,7 @@ export function claudeType(e){
   if (e.event === "backtest") return "backtest";
   if (e.event === "deployment"){ const k = e.event_kind || e.kind; return k === "stopped" ? "stopped" : k === "live" ? "live" : "paper"; }
   if (e.event === "trade_settings") return "trade settings";
-  if (e.event === "limits_set" || e.event === "switch_off_rule") return "limits";   // a switch-off rule is a limit the user chose
+  if (e.event === "limits_set" || e.event === "event_pause_set" || e.event === "switch_off_rule") return "limits";   // a switch-off rule is a limit the user chose
   if (e.event === "kill_switch") return "kill";
   if (e.event === "stop_entries") return "entries";
   if (typeof e.event === "string" && e.event.indexOf("lesson") === 0) return "lesson";

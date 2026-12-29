@@ -305,6 +305,7 @@ function claudeShort(e){
   }
   if (e.event === "kill_switch") return e.on ? "used the kill switch" : "cleared the kill switch";
   if (e.event === "limits_set") return "changed the limits";
+  if (e.event === "event_pause_set") return "changed the pause around big news";
   if (e.event === "news_check") return e.symbol ? `checked the news for ${e.symbol}` : "checked the news";
   return String(e.event || "").replace(/_/g, " ");
 }

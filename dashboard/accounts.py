@@ -144,7 +144,10 @@ def edit(change: Callable[[Dict], Any]) -> Any:
 # ---------------------------------------------------------------- helpers
 
 def _finite(x) -> bool:
-    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+    try:
+        return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+    except OverflowError:   # a whole number too long for a float
+        return False
 
 
 def _ts(x) -> Optional[int]:
@@ -227,7 +230,7 @@ def _has_legacy(connection: str, before: Optional[int] = None) -> bool:
                 try:
                     if float(json.loads(line).get("at") or 0) < before:
                         return True
-                except ValueError:
+                except (ValueError, RecursionError):
                     return True
     except OSError:
         return True   # cannot tell: keep an earlier-account bucket rather than guess
@@ -248,7 +251,7 @@ def _gone_connections(connected) -> Dict[str, int]:
     for line in text.splitlines():
         try:
             r = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
         name = r.get("connection") if isinstance(r, dict) else None
         if isinstance(name, str) and name and name not in connected and _finite(r.get("at")):
